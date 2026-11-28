@@ -1452,11 +1452,12 @@ class Watcher:
         churn (a spinner/clock that trips the fingerprint) does NOT reset it, so
         time-in-state stays honest even across re-parses. Persisted per pane so an
         unchanged re-parse leaves it put and the clock keeps climbing. A failed read with
-        nothing to show ("unknown"), fresh or cached, is no reading: it leaves the clock to
-        the next read that succeeds. One that keeps a card keys it as usual (a fallback can
-        move it)."""
+        nothing to show ("unknown"), fresh or cached, is no reading: it keeps any
+        timestamp already on the pane (or stamps the first sighting) without keying the
+        state, leaving the clock to the next read that succeeds. One that keeps a card —
+        or retires a vanished question — keys it as usual (a fallback can move it)."""
         if not self._parse_valid.get(pane_id) and state.get("activity") == "unknown":
-            return self._state_since.get(pane_id, now)
+            return self._state_since.setdefault(pane_id, now)
         key = self._pending_key(state)
         if self._state_key.get(pane_id) != key:
             # Restart amnesia (#129): these clocks live in daemon memory, so a restart
@@ -1814,6 +1815,8 @@ class Watcher:
             # multi-question dialog's next tab), so its buttons would answer the new ask.
             if retired and prompt_gone(text, self._question_prompt(state) or ""):
                 state.update(question=None, activity="unknown", waiting_on=None)
+                self._state_key[pane.id] = self._pending_key(state)
+                self._state_since[pane.id] = now
             # Codex's rollout is a read even when the screen was not: an open turn is
             # running on the kept card too, unless it still holds a question (one just
             # retired above no longer counts).
