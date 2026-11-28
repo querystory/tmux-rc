@@ -1141,6 +1141,11 @@ def test_an_ask_the_agent_wrote_past_is_history():
     quoting = f'{green} The "Fire the kiln" note said: {notice}'
     calls, _ = _rereads(_kiln_screen(ask, quoting, notice), ask, quoting)
     assert len(calls) == 2 and green in calls[1]
+    # When a reply and a later notice share the same opening row, neither is unambiguously
+    # the reply's start, so the gate treats it as inconclusive instead of dropping a newer ask.
+    shared = f"{notice}\n  {green}"
+    calls, result = _rereads(_kiln_screen(ask, shared, notice), ask, shared)
+    assert len(calls) == 1 and result["activity"] == "waiting"
 
 
 @pytest.mark.parametrize("shown, said", [
