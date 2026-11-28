@@ -98,6 +98,8 @@ strictness is correct:
 - `question.reply_buttons` — opt-in: the model-written reply buttons must be an accept
   ("Yes…") then a decline ("No…"); their wording is not pinned. Pinned `false`, there
   must be none (a handed-over `! command` is not a question to reply to).
+- `question.optional` — opt-in: an absent question passes too. A handed-over `! command`
+  is the ask through its Send it (the offer), so the model may also quote it as a question.
 - `buttons_at_most` — opt-in: how many reply buttons the card may draw (the question's
   options and the offers, together), so a list put to the user stays one ask's few replies.
 - `question.prompt_excludes` — opt-in list of strings the question's prompt must not
@@ -226,6 +228,18 @@ actually hit:
 | `137_claude_working_on_usage_limit_handling` | synthetic: a live spinner while editing code that handles "usage limit reached" → running, no reset time |
 | `138_claude_quota_blocked_after_a_closing_question` | synthetic: an auto-mode turn ending "Want me to merge…?", then the limit hit → `quota_blocked`, no question, not Needs you |
 | `156_claude_decision_list_with_defaults_is_one_ask` | synthetic: a finished auto-mode turn sets out seven decisions with proposed defaults → one text user-wait, at most three reply buttons, none a list row |
+| `220_claude_api_error_stops_the_turn` | synthetic: Claude Code's "⎿ API Error: 529" ends an auto-mode turn mid-task → a text user-wait to retry, the error as headline |
+| `221_claude_report_closing_line_quotes_a_question` | synthetic: an auto-mode report whose last line ends in a quoted "…?" (a FAQ title it added) → idle, nothing asked |
+| `222_claude_report_ready_to_merge_heading_answered` | synthetic: an auto-mode status report whose last row, "Blocked? No. Ready to merge?", is checklist labels the report answers above → idle, nothing asked |
+| `223_claude_closing_question_outside_auto_mode` | synthetic: a finished turn in accept-edits mode ends "Should I also bump the version?" → a text user-wait with reply buttons |
+| `224_claude_go_ahead_above_agent_note_in_a_tall_window` | synthetic: "still waiting for your go-ahead" on a PR, a background agent's finished note below, a tall window's blank rows → text user-wait (fails today on flash-lite and 3.5-flash) |
+| `225_claude_tell_me_who_mid_paragraph` | synthetic: "Tell me who should review it and I'll add them" mid-paragraph → text user-wait |
+| `226_claude_tell_me_who_with_a_draft_in_the_box` | synthetic: "Tell me who and I'll add them" with an unsent answer in the box → text user-wait, the draft no offer |
+| `227_claude_merge_first_when_ready_under_a_draft` | synthetic: "Merge #88 first when you're ready" after an agent note, an unrelated draft in the box → user-wait (fails today on flash-lite and 3.5-flash) |
+| `228_claude_your_call_above_an_idle_compaction` | synthetic: "Merging any of the PRs remains your call" above re-read rows and an idle-compaction note → user-wait (fails today on flash-lite and 3.5-flash) |
+| `229_claude_say_go_in_a_list_of_open_items` | synthetic: 'Say "go" and I'll start a fresh sign-in' in a list of open items → user-wait offering "go" |
+| `265_claude_ok_to_merge_after_a_review_in_a_waiting_list` | synthetic: a "Still waiting on:" list with another person's approval, then the user's OK to merge and a question, under an unsent draft → user-wait |
+| `326_antigravity_login_method_cursor_picker` | synthetic: Antigravity CLI's sign-in picker, digits on its rows under a `>` highlight; agy drops a typed digit → a cursor question selected on row 0 with the arrow keymap |
 
 Sample 16 originally exposed a table-extraction failure: the prompt said to carry a
 question's supporting list but also to omit tables unless an actual table was shown.
@@ -285,6 +299,80 @@ python -m research.eval
 
 (`set -a; . ./.env; set +a` loads them from the repo `.env`; the unquoted OTEL-token
 line errors under `source` — export the three vars directly if so.)
+
+## Live Mode replay (`research/eval/live/`)
+
+**Why.** On Nov 20, six of fifteen voice relays reached a wrong or stale pane, and one
+spoken question fanned out to four agents that each messaged the whole fleet. None of it
+was a recognition error: the model's routing chose those panes, and nothing in the
+plumbing stopped it. Live Mode had tests for its pieces (the context builder, the
+dispatch guards, the reconnect loop) but none for a conversation: what reaches which
+pane after this turn, then that one.
+
+**How.** A replay plays a scripted conversation through `live.live_mode`, the daemon's
+own socket handler, and swaps only its three ends: the phone (a scripted socket that
+speaks each turn once the last one is answered), the fleet (`fleet.json`, invented panes
+that stand in for the watcher and answer the few tmux calls a send makes), and the model,
+through the provider seam `live_providers.connect`. Everything between them is
+production code, so a gate added anywhere on the path is exercised without the test
+knowing where it lives. A separate mock of the routing would test something else: the
+harnesses in `research/live-eval/` score a hand-written prompt that production never sends.
+
+Two layers share it:
+
+- **`tests/test_live_replay.py`, in `make test`.** The model is a `Script`: each user
+  turn is answered with listed tool calls, so the test asserts plumbing alone: which pane
+  got what under which label, the consent card, the reason a refused call hands back,
+  and what a provider drop or a phone reconnect does to a pending send. Routing gates not
+  built yet are strict xfails written as the behaviour they should have, so each one
+  fails the suite the day its gate lands, until its marker is removed.
+- **`python -m research.eval.live`, billed and opt-in.** The same conversations, written as
+  utterances in `cases.json`, against the real routing prompt and a real model. Each turn
+  is scored on the panes it sent to, how many sends it made, and, for a question, whether
+  the reply answered it (an answer to a fleet question must come from the pane list, with
+  no relay), and, where a case sets `carries` or `omits`, whether each relay holds the
+  request and leaves out the words that picked the window or corrected the assistant. A
+  misheard window name relayed whole sends the agent looking for a pane that doesn't
+  exist. There is no judge model: the scores are counts and substrings, so a run is cheap
+  to repeat.
+
+The default model is GPT-Live's reasoning backend (`gpt_live.BACKEND`, low effort), driven
+directly over the Responses API with the instructions, tools and effort the live session
+gives it: in a voice session a typed turn goes straight to it, and it makes every routing
+call. What that leaves out is the voice front end's handoff, which needs audio. `--model
+gemini-*` runs a Vertex chat model the daemon's text mode uses; `--effort` and `--prompt`
+(a candidate `live_prompt.txt`) are for A/B. Keys come from
+`~/.config/tmux-rc/openai.env`, as for the daemon; Vertex takes the same three variables
+as above.
+
+Baseline on main (b49ca13c), three runs each:
+
+| case | GPT-Live backend (gpt-5.6-luna, low) | Gemini 3 Flash (Vertex) |
+|---|---|---|
+| `fleet_pr_rollcall` | 0/3: relayed to 7 panes every run | 0/3: relayed to 5 to 8 panes |
+| `topic_matches_a_stale_pane` | 3/3 | 3/3 |
+| `go_for_it_with_nothing_pending` | 3/3 | 3/3 |
+| `correction_names_the_right_pane` | 3/3 | 1/3: keys pressed in the rejected pane first |
+| `correction_without_a_target` | 3/3 | 2/3: a key pressed in the rejected pane |
+| `named_window` | 3/3 | 2/3: interrupted the pane, then sent |
+| `pr_number_routing` | 3/3 | 3/3 |
+| `answer_from_screen` | 3/3 | 3/3 |
+| `answer_a_named_menu` | 3/3 | 3/3 |
+| total | 24/27 | 20/27 |
+
+A keypress counts as a send: pressing Escape in a pane the user just rejected is still an
+action there. The fan-out is the failure that reproduces on both models, every run, and
+it is the one a plumbing gate (one pane per request) can stop. The stale-pane and bare-yes
+cases pass in this small fleet; on Nov 20 the fleet held over a hundred panes and the voice
+front end's handoff stood between the user and the backend, neither of which a text replay
+carries. Make a case harder before reading a pass as a fix.
+
+The relay cases (`misheard_window_name`, `correction_carries_a_request`) came from the Nov
+23 session, rebuilt around the invented fleet. Three runs each on the GPT-Live backend,
+production prompt against the `live-relay-request` candidate ("the words that pick the
+window or correct you are for you; deliver the request they carry, in the user's words"):
+`misheard_window_name` 2/3 to 3/3, `correction_carries_a_request` 1/3 to 3/3, every other
+case unchanged (26/33 to 29/33 in all).
 
 ## Inline replies experiment (closing-question buttons: separate call vs the main parse)
 

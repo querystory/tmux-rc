@@ -20,7 +20,7 @@ import re
 import subprocess
 import textwrap
 from functools import lru_cache
-from itertools import islice
+from itertools import islice, product
 from pathlib import Path
 from typing import NamedTuple
 
@@ -65,12 +65,6 @@ _CHECKLIST_LINE_RE = re.compile(
     r"(?im)^[ \t│├└─|+*-]*(?:(?P<done>☑|✓|✔|\uf14a|\[[x✓]\])|☐|\uf096|\[[ •]\])"
     r"[ \t]*(?P<text>\S.*)$",
 )
-_OPENCODE_RUNNING_RE = re.compile(
-    # OpenCode 1.18's spinner is ■/⬝ blocks, or "[⋯]" with animations off; a first Esc
-    # press turns the label into "esc again to interrupt".
-    r"^[ \t]*(?:[▰▱▮▯■⬝□▪▫█▓▒░]+|\[⋯\])[ \t]+esc[ \t]+(?:again[ \t]+to[ \t]+)?interrupt[ \t]*$",
-    re.IGNORECASE | re.MULTILINE,
-)
 _CLAUDE_TURN_RE = re.compile(
     # Claude Code's turn status row: a live spinner ("✶ Befuddling… (1m 7s · ↓ 2k tokens)")
     # or the finished stamp ("✻ Worked for 40s · done 4:47 AM · 1 shell still running").
@@ -80,43 +74,35 @@ _CLAUDE_TURN_RE = re.compile(
     r"(?:(?P<live>…[ \t]*\((?:\d+[hms]|esc to interrupt))| for \d+[hms][\dhms ]*(?:[·│]|$))",
     re.MULTILINE,
 )
-# Codex's live status row: "Working (2m 32s • esc to interrupt)", and the same row while its
-# own reviewer weighs an approval: "Reviewing approval request (17m 00s • esc to interrupt)".
-# Unindented, its elapsed time, and nothing under it but its own detail rows (└ the command,
-# ↳ a queued message) above the input row. Codex hides it while a menu waits on the user,
-# so under it nothing is asking.
-_CODEX_LIVE_RE = re.compile(
-    r"^(?:• )?\w[^\n(]*\(\d+[hms](?: \d+[hms])* • esc to interrupt\).*"
-    r"(?=(?:\n(?:[ \t]+[└↳⌥].*|[ \t]*))*\n[ \t]*›)", re.MULTILINE)
-# A provider error that aborted the turn, per tool: Codex's "■ Selected model is at
-# capacity…" (not its "■ Conversation interrupted"), Claude Code's "⎿ API Error: 529 …".
-_TURN_ERROR_RE = {
-    "codex": re.compile(r"^[ \t]*■[ \t]+(?!.*\binterrupted\b)(?P<text>.*\S)", re.MULTILINE),
-    "claude": re.compile(r"^[ \t]*⎿[ \t]*(?P<text>API Error\b.*\S)", re.MULTILINE),
-}
 # A prompt row, bare or inside Claude's box ("│ ❯ …"); with text after it, the user typed.
 _PROMPT_ROW = f"^[ \\t│]*[{PROMPT_GLYPHS}]"
 # Codex's live composer: a › row with no transcript cell ("• …") under it. An earlier
 # turn's row is always followed by Codex's reply to it, and a shell's ❯ is no composer.
 _CODEX_COMPOSER_RE = re.compile(r"^[ \t]*›(?![\s\S]*^• )", re.MULTILINE)
 _USER_ROW_RE = re.compile(_PROMPT_ROW + "[ \\xa0]*[^\\s│]", re.MULTILINE)
-# Claude Code's bash mode echoes a command typed after "!" (no prompt glyph) and runs it
-# without starting a turn, so below a finished turn it is the user acting on that turn.
-_BASH_ROW_RE = re.compile(r"^[ \t│]*! +\S", re.MULTILINE)
 # Claude's input box: its top rule (flat, or framed from a ╭ corner), then its prompt row
 # (❯, or "!" in bash mode).
 _INPUT_BOX_RE = re.compile(r"^[ \t]*╭?[─━]{3,}.*\n[ \t│]*[❯!]", re.MULTILINE)
 
 
-def _spent(visible: str, turn: re.Match | None) -> bool:
-    """Whether a command run in bash mode below Claude's finished turn spent what that turn
-    asked or offered (a sent offer above all), however the command is doing. Not once a ❯
-    row with text follows (a newer prompt, or a dialog's cursor row); the input box's
-    unsent draft is neither."""
+def _ran(offers: list[str], text: str) -> list[str]:
+    """The offered `! command`s the user already ran: each fills whole rows again below
+    Claude's finished turn, under its stamp, where bash mode echoes a sent command above
+    its output (wrapped over up to three rows in a narrow pane). A longer command, or
+    output that mentions it, fills no such rows."""
+    view = _ask_view(text)
+    *_, turn = [None, *_CLAUDE_TURN_RE.finditer(view)]
     if not turn or turn["live"]:
-        return False
-    after = _below_turn(visible, turn.end())
-    return bool(_BASH_ROW_RE.search(after)) and not _USER_ROW_RE.search(after)
+        return []
+    rows = [row.strip() for row in _below_turn(view, turn.end()).split("\n")]
+    # Spaces within a row are the command's, as typed; a wrap that fell on one keeps it on
+    # neither row. The echo ends where its output (⎿) or a blank row begins, so a longer
+    # command's first rows are not it.
+    echoed = {rows[i] + "".join(gap + row for gap, row in zip(gaps, rows[i + 1:j], strict=True))
+              for i in range(len(rows)) for j in range(i + 1, min(i + 4, len(rows) + 1))
+              if j == len(rows) or not rows[j] or rows[j].startswith("⎿")
+              for gaps in product(("", " "), repeat=j - i - 1)}
+    return [o for o in offers if o.startswith("! ") and o.strip() in echoed]
 
 
 def _below_turn(visible: str, end: int) -> str:
@@ -169,21 +155,6 @@ _HIGHLIGHT_RE = re.compile(
 _LIVE_COUNT = r"\(\d+ of \d+\)"
 _LIVE_COUNT_RE = re.compile(rf"\s*{_LIVE_COUNT}\s*$")
 _WIDGET_END_RE = re.compile(r"^\s*(?:(?P<rule>[─━]{3,})|╰)", re.MULTILINE)
-# A picker footer advertising its search box, where a typed key filters.
-_SEARCH_FOOTER_RE = re.compile(r"(?:^|[·│])\s*Type to search(?:\s*[·│]|$)", re.IGNORECASE)
-# Codex's compact key-hint footer, led by its commit key: "enter continue · esc back".
-_ENTER_FOOTER_RE = re.compile(r"\s*(?:enter \w+ · |↑/↓ Navigate · enter (?:Select|Confirm))")
-
-
-def arrow_driven(question: dict, text: str) -> bool:
-    """Whether numbered `question` is a picker to walk, not answer with a digit: the
-    screen ends in Codex's compact key-hint footer, where a digit need not commit (its
-    trust dialog takes "1" as a move to row 1), and shows the highlighted row a walk
-    needs. Its approval box ("Press enter to confirm …") takes digits."""
-    visible, rows = _visible(text), question.get("options")
-    return (any(map(_ENTER_FOOTER_RE.match, visible.rstrip().splitlines()[-3:]))
-            and isinstance(rows, list)
-            and highlighted_row(visible, _question_prompt(question) or "", rows) is not None)
 
 
 def _widget_end(visible: str, start: int) -> int:
@@ -421,10 +392,6 @@ def _checklist_text(text: str) -> str:
     return " ".join(text.split()).casefold()
 
 
-def _opencode_running(text: str) -> bool:
-    """Recognize OpenCode's live interrupt row, not an older row in scrollback."""
-    last = next((line for line in reversed(text.splitlines()) if line.strip()), "")
-    return _OPENCODE_RUNNING_RE.fullmatch(last) is not None
 
 # A concrete CLI section cue needs a local clarification, not more rules applied
 # to every unrelated pane. The model still identifies and classifies the workers.
@@ -633,7 +600,7 @@ def _ask_view(text: str) -> str:
     if re.search(bullet, _AGENT_LIST_RE.sub("", visible)):
         return visible
     *_, start = [None, *re.finditer(bullet, plain := _visible(history) if mark else "")]
-    message = plain[start.end():] if start else ""  # from its first word, as _final_message reads
+    message = plain[start.end():] if start else ""  # from its first word
     if not message or _USER_ROW_RE.search(message):
         return visible
     # The boundary sat between two rows: joined without the blank row it would leave, so
@@ -663,17 +630,12 @@ def _supported_question(question, text: str, tool, pane: Pane) -> bool:
     if tool == "shell" and _answered_prompt(question, visible):
         return False
     # The user's own turn or draft (a ❯/› row) or a gutter-numbered file line is not the
-    # agent asking; a live spinner below the text means the agent is working again; and a
-    # finished turn's question followed by typed input has been answered.
+    # agent asking.
     idle_box = _EMPTY_INPUT_RE.search(visible)
     row = found and visible.rfind("\n", 0, found.start()) + 1
     return found is not None and not (
         (idle_box and found.start() > idle_box.start())
         or _NOT_ASKING_ROW_RE.match(visible[row:])
-        or any(turn["live"] or _USER_ROW_RE.search(_below_turn(visible, turn.end()))
-               for turn in (_CLAUDE_TURN_RE.finditer(visible, found.end())
-                            if tool == "claude" else ()))
-        or (tool == "codex" and _CODEX_LIVE_RE.search(visible, row))  # the prompt's own row too
     )
 
 
@@ -931,47 +893,12 @@ def _restate(question: dict, replies_fn) -> str | None:
 
 
 _CONTEXT_ENTRY_RE = re.compile(r"(?i)\(?\d+%\s*(?:ctx|context)\b.*")
-_LIST_ITEM_RE = re.compile(r"[-*•]\s+|\d+[.)]\s+")
 # A box's side bars, a block quote's left bar (Claude Code draws "▎"), and the bar Claude
 # Code draws down the right of its transcript.
 _FRAME_BARS_RE = re.compile(r"(?m)^[ \t]*[│┃▎▍▌][ \t]?|[ \t]*[│┃][ \t]*$")
 # A terminal hyperlink as the capture spells it (tmux._materialize_links): "[label](url)".
 _LINK_TARGET_RE = re.compile(
     r"\[((?:[^][\n]|\[[^][\n]*\])*)\]\((?:[^()\s]|\([^()\s]*\))*\)")
-
-
-def _final_paragraph(message: str) -> str:
-    """The message's last paragraph as one line: terminal wrapping splits a long question
-    across rows. Reading back from the end it stops at a blank row, and at a list item (kept
-    when it is the last row or the rows after it are its indented continuation)."""
-    rows: list[str] = []
-    for row in reversed(message.splitlines()):
-        text = row.strip()
-        if not text:
-            if rows:
-                break
-            continue
-        if _LIST_ITEM_RE.match(text):
-            indent = len(row) - len(row.lstrip())
-            if not rows or len(rows[-1]) - len(rows[-1].lstrip()) > indent:
-                rows.append(row)  # the item itself, or the one the wrapped rows continue
-            break
-        rows.append(row)
-    return " ".join(r.strip() for r in reversed(rows))
-
-
-def _final_message(visible: str, tool: str) -> str | None:
-    """A finished turn's final assistant message, up to its stamp or through the provider
-    error that stopped it, or None while it runs. Anything typed after: the user acted."""
-    error_re = _TURN_ERROR_RE[tool]
-    turns = _CLAUDE_TURN_RE.finditer(visible) if tool == "claude" else ()
-    stop = max([*turns, *error_re.finditer(visible)], key=re.Match.start, default=None)
-    if stop is None or stop.groupdict().get("live") or _USER_ROW_RE.search(visible, stop.end()):
-        return None
-    end = stop.end() if stop.re is error_re else stop.start()
-    # The turn's final assistant message, without the bars framing its rows: a bar left on
-    # a blank row joins paragraphs, and one after a "?" hides that the row asks.
-    return _FRAME_BARS_RE.sub("", visible[:end].rsplit("\n● ", 1)[-1])
 
 
 @lru_cache(maxsize=256)
@@ -1032,7 +959,7 @@ def _invited(reply: str, view: str) -> bool:
     return False
 
 
-def screen_offers(offers: object, text: str, copied: object = ()) -> list[str]:
+def screen_offers(offers: object, text: str) -> list[str]:
     """The model's offers that hold up on `text`, three at most: each is on the screen
     (_quoted), and a `! command` is one bash reads whole and that does not end in a line
     continuation (which bash -n accepts). Classify's gate, and the watcher's on a screen it
@@ -1042,9 +969,7 @@ def screen_offers(offers: object, text: str, copied: object = ()) -> list[str]:
     that `! ` even where the model's copy dropped it: it is what makes Send it run the
     command rather than say it to the agent. Any other sighting (an older turn, a reply to
     type) leaves it as is. A reply ("delete it" for "I'd delete this job, unless you want to
-    keep it") is the user's words, so it is on the screen word by word rather than whole.
-    Text the model `copied` (its copyables, on one line) that is such a handed-over command
-    is offered too, as the model sometimes keeps it a copyable only."""
+    keep it") is the user's words, so it is on the screen word by word rather than whole."""
     listed = offers if isinstance(offers, list) else ()
     visible = _ask_view(text)
     # The final assistant message (from its bullet, or the top when the view begins inside
@@ -1056,9 +981,6 @@ def screen_offers(offers: object, text: str, copied: object = ()) -> list[str]:
     flat = lambda texts: (re.sub(r"[ \t]*\n[ \t]*", " ", o.strip())  # noqa: E731
                           for o in texts if isinstance(o, str))
     whole = [f"! {o}" if not o.startswith("!") and handed(f"! {o}") else o for o in flat(listed)]
-    # A copyable keeps its real newlines (the model joins wraps), so one with rows is no line.
-    whole += [o for o in (o if o.startswith("! ") else f"! {o}" for o in flat(
-        c for c in copied if isinstance(c, str) and "\n" not in c.strip())) if handed(o)]
     # A reply is the user's own words for the final message's ask ("merge PR #5144" for
     # "Approvals to merge PR #5385 and PR #5144"), read off one paragraph (_invited). A
     # `! command` the agent wrote without its "!" is on the screen as the command alone.
@@ -1068,48 +990,6 @@ def screen_offers(offers: object, text: str, copied: object = ()) -> list[str]:
     kept = [o for o in dict.fromkeys(whole)
             if shown(o) and not (o.startswith("! ") and (o.endswith("\\") or not _parses(o[2:])))]
     return [o for o in kept if f"! {o}" not in kept][:3]  # the command, not its plain copy too
-
-
-def _final_ask(visible: str, tool: str, message: str, offers: list[str], waiting: bool = False,
-               ) -> dict | None:
-    """What a finished turn leaves blocked on the user: a provider error to retry, or in
-    auto mode (where the agent stops only when it needs the user) a closing question or a
-    `! command` handed over to run on a row of its own, or anything the message offers, or
-    (`waiting`: the model read the turn as waiting on the user without quoting its ask) the
-    closing paragraph, so the wait has something to answer."""
-    lines = [line.strip() for line in message.splitlines() if line.strip()]
-    if not lines:
-        return None
-    if error := _TURN_ERROR_RE[tool].match(lines[-1]):
-        return {"prompt": error["text"], "answer_style": "text", "options": ["try again"]}
-    if "auto mode" not in (m[1] for m in _CLAUDE_MODE_RE.finditer(visible)):
-        return None
-    # An offered command ending the message hands it over, its own "?" or wrapped rows and
-    # all: read on the whole last paragraph (a wrapped "* glob" row is no list item there).
-    blocks = re.split(r"\n\s*\n", message.strip())
-    paragraphs = [" ".join(p.split()) for p in blocks]
-    # An offer as a whole word or command: "push" is not offered by "unpushed".
-    offered = "|".join(rf"(?<!\w){re.escape(' '.join(o.split()))}(?!\w)" for o in offers)
-    paragraph = paragraphs[-1]
-    if not (offered and re.search(rf"(?:{offered})\Z", paragraph)):
-        closing = _final_paragraph(message)
-        if closing.rstrip("*_\"'`)").endswith("?"):
-            return {"prompt": closing, "answer_style": "text"}
-        # An offer elsewhere (a command, a reply asked for): the paragraph holding it.
-        paragraph = next((p for p in reversed(paragraphs)
-                          if offered and re.search(offered, p)), None)
-        if paragraph is None:
-            # A `! command` row hands over its whole paragraph (a narrow pane wraps the
-            # command over several rows) with the one leading into it, each row's own
-            # spacing kept ('a  b' is the command's).
-            handoff = next((i for i in reversed(range(len(blocks)))
-                            if _BASH_ROW_RE.search(blocks[i])), None)
-            if handoff is None:  # the closing paragraph the model read as waiting on the user
-                return {"prompt": closing, "answer_style": "text"} if waiting else None
-            paragraph = " ".join(row.strip() for block in blocks[max(handoff - 1, 0):handoff + 1]
-                                 for row in block.splitlines() if row.strip())
-    # Not a question: no reply buttons, since "Yes, proceed" typed back runs nothing.
-    return {"prompt": paragraph, "answer_style": "text", "options": []}
 
 
 def _clean_options(raw: object, *prompts: str) -> list[str]:
@@ -1122,17 +1002,6 @@ def _clean_options(raw: object, *prompts: str) -> list[str]:
                 and o.strip().casefold() not in repeats):
             picks.setdefault(o.strip().lower(), o.strip())
     return list(picks.values())
-
-
-def _same_question(model_q: object, ask: dict) -> dict:
-    """The parser's own question when the deterministic ask that replaces it is the same
-    question (one prompt contains the other), else {}: its suggested replies and the rows
-    it cites are kept."""
-    if not isinstance(model_q, dict) or model_q.get("answer_style", "text") != "text":
-        return {}
-    old, new = str(model_q.get("prompt", "")).strip(), ask["prompt"]
-    return model_q if old and (
-        old.casefold() in new.casefold() or new.casefold() in old.casefold()) else {}
 
 
 # What kind of question it is, and so what the buttons are, is the model's call: one small
@@ -1488,7 +1357,7 @@ def classify(
     = events already reported (so the model doesn't repeat them). `prev_activity` is the
     pane's last classified activity, held onto when the parse fails (see below). `reply`
     is the agent's last message from its transcript, whose code blocks become copyables;
-    `turn_live` whether Codex's rollout has a turn open (transcript.codex_turn_live).
+    `turn_live` whether Codex's rollout has its turn open (transcript.turn_live).
     Returns the model's JSON with pane_id/label merged in; on no/failed LLM a minimal
     heuristic dict."""
     visible = _visible(text)
@@ -1507,7 +1376,9 @@ def classify(
         if _host_tool(pane) == "antigravity":
             prompt += ("\nThis pane runs Antigravity CLI (agy). Include antigravity among the "
                        "allowed tool values and report tool=antigravity. The selected model "
-                       "(Gemini, Argon, Claude, etc.) is its backend, not the host agent.\n")
+                       "(Gemini, Argon, Claude, etc.) is its backend, not the host agent. "
+                       "Its pickers ignore digits, so a list whose rows carry digits under a "
+                       '> highlight is still answer_style "cursor", selected on the > row.\n')
         if re.search(
             r"(?im)^\s*(?:Background terminals\s*:|\d+ background terminals? running\b)", text,
         ):
@@ -1582,9 +1453,6 @@ def classify(
         result["tasks"] = validated
     if result.get("tasks") == []:
         result.pop("tasks")
-    # Apply authoritative live chrome AFTER a bounded retry can replace activity.
-    if result.get("tool") == "opencode" and _opencode_running(text):
-        result["activity"] = "running"
     # omp's title is its run state (title-generator.ts), and the title is itself a read,
     # so it stands even after a failed parse. "π >": the turn is over, so job rows still on
     # screen are finished history, and so are its workers (any omp still tracks stay
@@ -1610,75 +1478,30 @@ def classify(
     elif state and result.get("activity") != "compacting":
         result["activity"] = "running"
         result.pop("parse_ok", None)
-    # Claude's turn is read on the ask view: a long final message, its stamp and a bash
-    # row that spent it may all sit above the viewport (tmux.VIEWPORT_ROWS).
-    view = _ask_view(text) if result.get("tool") == "claude" else visible
-    *_, turn = [None, *_CLAUDE_TURN_RE.finditer(view)]
-    # Either row is itself a read of the screen, so it stands even after a failed parse.
-    spent = result.get("tool") == "claude" and _spent(view, turn)
-    if spent:
-        # A quota notice under that row stands, when this read (not a carried one) saw it.
-        if result.get("activity") != "quota_blocked" or "parse_ok" in result:
-            result["activity"] = "idle"
-        result.pop("question", None)
-        result.pop("parse_ok", None)
-    elif result.get("tool") == "claude" and turn:
-        if turn["live"] and result.get("activity") in (None, "idle", "unknown"):
-            result["activity"] = "running"
-            result.pop("parse_ok", None)
-        elif (not turn["live"] and result.get("activity") == "running"
-              and not _USER_ROW_RE.search(view, turn.end())):  # no newer turn began
-            result["activity"] = "idle"  # The turn is over; background shells don't count.
-            result.pop("parse_ok", None)
-    # Codex's live row is a read too: a user wait with no question under it, or an ask the
-    # re-read could not place, is its turn running. A finished turn's "idle" stands.
-    if (result.get("tool") == "codex" and result.get("activity") in ("waiting", "unknown", None)
-            and not result.get("question") and result.get("waiting_on") != "external"
-            and _CODEX_LIVE_RE.search(visible)):
-        result["activity"] = "running"
-        result.pop("parse_ok", None)
-    # So is a turn Codex's own rollout has open: its "Working" row hides while a message
+    # A turn Codex's own rollout has open is running: its "Working" row hides while a message
     # prints mid-turn, which reads as a finished turn on screen. A failed parse stays one,
     # to be retried: the open turn may be waiting on an approval the parse missed.
     if (result.get("tool") == "codex" and turn_live and not result.get("question")
             and result.get("activity") in ("idle", "unknown", None)):
         result["activity"] = "running"
-    # Each agent's own turn chrome only: a shell or Claude printing "■ Build failed" is not
-    # a Codex error, and Claude chrome quoted inside Codex is not Codex's turn.
-    # The finished turn's own chrome is authoritative over any model question: nothing was
-    # typed after it, so a live menu (whose ❯/› rows would count as typed) is ruled out.
-    tool = result.get("tool")
-    blocked = result.get("activity") == "quota_blocked"  # its ask already dropped (_unblocked_ask)
-    over = spent or blocked
-    # Claude's final message is read on the ask view: a long one begins above the viewport.
-    final = not over and tool in _TURN_ERROR_RE and _final_message(view, tool)
-    # Only Claude Code's finished turn hands a command over as `! command`; a "!" row in a
-    # running turn's tool output or another program is bash's own. In auto mode, where the
-    # agent stops only when it needs the user, its handoff row is the turn's ask (_final_ask);
-    # elsewhere the row may just show code, so the model's own offer is needed.
-    cps = result.get("copyables")
-    copied = [c.get("text") for c in cps if isinstance(c, dict)] if (
-        isinstance(cps, list) and tool == "claude" and final
-        and claude_mode(visible) == "auto mode") else []
-    if (offers := screen_offers(result.pop("offers", None), text, copied)) and not over:
-        result["offers"] = offers = [_from_reply(offer, reply) for offer in offers]
-    # The model's own read of this screen (not an activity carried over a failed parse) that
-    # the turn waits on the user, where no question of its own survived grounding.
-    waiting = ("parse_ok" not in result and not result.get("question")
-               and result.get("activity") == "waiting" and result.get("waiting_on") != "external")
-    if final and (ask := _final_ask(visible, tool, final, offers, waiting)):
-        if ask.get("options") == ["try again"]:
-            result["headline"] = ask["prompt"]  # A stopped provider error outranks old progress.
-        own = _same_question(result.get("question"), ask)
-        if "options" not in ask and (
-            options := _clean_options(own.get("options"), str(own.get("prompt", "")).strip(),
-                                      ask["prompt"])[:4]
-            or _reply_options(ask["prompt"], replies_fn)
-        ):
-            ask["options"] = options
-        ask.update({k: own[k] for k in ("items", "subject", "link") if k in own})
-        result["question"] = ask
-        result.pop("parse_ok", None)  # Grounded in the turn's own chrome, not the model.
+    blocked = result.get("activity") == "quota_blocked"  # its ask already dropped
+    offers = screen_offers(result.pop("offers", None), text)
+    ran = _ran(offers, text) if result.get("tool") == "claude" else []
+    if ran == offers and ran and not result.get("question") and result.get("activity") == "waiting":
+        result["activity"] = "idle"  # what the turn handed over is done: nothing waits on them
+        result.pop("waiting_on", None)
+    if (offers := [o for o in offers if o not in ran]) and not blocked:
+        result["offers"] = [_from_reply(offer, reply) for offer in offers]
+    # An agent's text question the model gave no replies for gets its buttons from their own
+    # call; not a shell's (its program reads its own input, "y" rather than "Yes"), nor a
+    # handed-over `! command`, whose Send it runs it ("Yes" typed back runs nothing).
+    question = result.get("question")
+    if (isinstance(question, dict) and question.get("answer_style", "text") == "text"
+            and not question.get("options") and result.get("tool") != "shell"
+            and not any(o.startswith("! ") for o in result.get("offers", ()))
+            and (asked := _question_prompt(question))
+            and (options := _reply_options(asked.strip(), replies_fn))):
+        question["options"] = options
     if result.get("tool") == "claude" and _tabbed_panel_open(visible):
         # Authoritative over the model, a failed parse included: the screen is a settings
         # panel, so nothing is asked. Only a turn the model saw still running stays running
@@ -1687,29 +1510,7 @@ def classify(
         if result.pop("parse_ok", True) is False or result.get("activity") != "running":
             result["activity"] = "idle"
     question = result.get("question")
-    footer = visible.rstrip().splitlines()[-3:]
-    search = any(map(_SEARCH_FOOTER_RE.search, footer))
-    # Digits win (the parser prompt): a highlighted row drawn behind its digit ("❯ 1. Yes")
-    # is a menu, whose digit commits any row in one key, however the model styled it. A
-    # walk needs its prompt found as a row, which a question wrapped into a paragraph is not.
-    # Not where the footer sends a digit elsewhere: into a search box, or (Codex's
-    # arrow-only footer) to a mere move.
-    if (isinstance(question, dict) and question.get("answer_style") == "cursor"
-            and not search and not any(map(_ENTER_FOOTER_RE.match, footer))
-            and (row := next(reversed(list(_HIGHLIGHT_RE.finditer(visible))), None))
-            and row["digit"]):
-        question["answer_style"] = "menu"
-    # A numbered picker driven by arrows is walked, not answered with a digit, where the
-    # screen shows its highlighted row, which a walk needs.
-    if (isinstance(question, dict) and question.get("answer_style") == "menu"
-            and arrow_driven(question, text)):
-        question.update(answer_style="cursor", keymap={
-            "next": "Down", "prev": "Up", "select": "Enter", "search": False})
-    # A cursor picker's advertised search binding is evidence, not a model guess.
     if isinstance(question, dict) and question.get("answer_style") == "cursor":
-        keymap = question.get("keymap")
-        if isinstance(keymap, dict) and search:
-            keymap["search"] = True
         rows, asked = question.get("options"), _question_prompt(question)
         if asked:  # the walk and /send hold the prompt across moves, which redraw the count
             question["prompt"] = asked = _LIVE_COUNT_RE.sub("", asked)
@@ -1924,6 +1725,7 @@ def classify(
 
     # The agent's own code blocks beat the model's re-typing of them (see transcript.py);
     # the model's picks remain for shells and for replies with no code.
+    cps = result.get("copyables")
     good = list(islice(_valid(_code_blocks(reply), transcript=True), 3)) or (
         list(islice(_valid(cps), 3)) if isinstance(cps, list) else [])
     question = result.get("question")
@@ -1949,6 +1751,11 @@ def classify(
             e in (result.get("model"), result.get("cost")) or (
                 result.get("context_pct") is not None and isinstance(e, str)
                 and _CONTEXT_ENTRY_RE.fullmatch(e.strip())))]
+    # A model name is read off the screen, so one it doesn't show is a guess (a narrow
+    # pane whose status line was cut off before its model slot read "Claude 3.5 Sonnet").
+    # Dropped after the filter above, so a guess copied into status_entries goes too.
+    if not _quoted(result.get("model"), visible):
+        result.pop("model", None)
     working_prs = _working_prs(
         result.get("working_prs"), repository, "\n".join([*(prior or []), text]))
     if working_prs:
