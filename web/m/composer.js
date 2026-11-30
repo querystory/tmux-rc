@@ -123,7 +123,9 @@ export class Composer {
   attach(file) {
     if (!file || this.editor.contentEditable !== "true") return;
     if (this.images && !/^image\/(png|jpeg|webp|gif)$/.test(file.type)) { this.error("Choose a PNG, JPEG, WebP, or GIF."); return; }
-    const big = tooBig([file]);
+    // Chat downscales its images before they go, so the pane's upload cap isn't its; it keeps
+    // the original 50 MB guard on what the browser must decode.
+    const big = tooBig([file], this.images ? 50 * 2 ** 20 : uploads.limit);
     if (big) { this.error(`${big} Not attached.`); return; }
     this.insert(this.chip(file));
   }

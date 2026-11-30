@@ -58,3 +58,10 @@ test("a file over the limit is refused at attach, named, with the limit", () => 
   assert.deepEqual(c.inserted, []);
   assert.deepEqual(c.errors, ["New Recording.m4a is 51 MB; the limit is 50 MB. Not attached."]);
 });
+
+test("Chat's images keep their own guard, not the pane's upload cap", () => {
+  const c = fakeComposer(); c.images = true;
+  const before = uploads.limit; uploads.limit = 10 * MB;
+  try { c.attach(file("photo.png", 20 * MB, "image/png")); } finally { uploads.limit = before; }
+  assert.deepEqual(c.inserted, ["photo.png"]);
+});
