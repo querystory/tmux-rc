@@ -1252,7 +1252,7 @@ class Watcher:
         )
 
     def _pane_event(
-        self, event: str, *, pane_id: str, label: str, tool: str | None
+        self, event: str, *, pane_id: str, label: str | None = None, tool: str | None = None
     ) -> None:
         """Best-effort pane-lifecycle telemetry. server_uid is constant for this daemon
         run, so a departing pane's uid is reconstructable from its id alone."""
@@ -1268,15 +1268,8 @@ class Watcher:
 
     def _forget(self, pane_id: str) -> None:
         # Emit pane_removed from the ONE choke point where a pane's state is dropped
-        # (covers both a vanished pane via _gc and the old occupant of a recycled id),
-        # using its last-known label/tool before we discard them.
-        last = self._state.get(pane_id) or {}
-        self._pane_event(
-            "pane_removed",
-            pane_id=pane_id,
-            label=last.get("label", pane_id),
-            tool=last.get("tool"),
-        )
+        # (covers both a vanished pane via _gc and the old occupant of a recycled id).
+        self._pane_event("pane_removed", pane_id=pane_id)
         with self._pane_lock(pane_id):  # not out from under an input-driven read
             for store in self._stores():
                 store.pop(pane_id, None)
@@ -1695,10 +1688,9 @@ class Watcher:
         dropped_texts = [e["text"] for e in dropped]
         if dropped_texts and dropped_texts != self._last_dropped.get(pane.id):
             logger.info(
-                "%s: dropped %d re-emitted event(s), e.g. %r",
+                "%s: dropped %d re-emitted event(s)",
                 pane.id,
                 len(dropped_texts),
-                dropped_texts[0][:80],
             )
         self._last_dropped[pane.id] = dropped_texts
         state["events"] = new_events  # dups also don't reach the UI activity feed

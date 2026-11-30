@@ -1235,11 +1235,13 @@ def test_copyable_survives_a_url_the_program_hard_wrapped(caplog):
     result = classify(_pane(), shown, _llm({"copyables": [{"label": "Reply", "text": text}]}))
     assert result["copyables"][0]["text"] == text
     # A token the screen never showed is still no copy, and the journal says so.
+    marker = "Garden label from model"
     with caplog.at_level("INFO", logger="openbus.classify"):
         result = classify(_pane(), shown, _llm({"copyables": [
-            {"label": "Reply", "text": text.replace("NOTES", "PLAN")}]}))
+            {"label": marker, "text": text.replace("NOTES", "PLAN")}]}))
     assert "copyables" not in result
-    assert any("%0: copyable 'Reply'" in r.getMessage() for r in caplog.records)
+    assert "%0: copyable is not on screen, dropped" in caplog.messages
+    assert marker not in caplog.text
 
 
 def test_copyable_cannot_cut_a_summary_out_of_prose():

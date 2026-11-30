@@ -1661,7 +1661,7 @@ def classify(
                 continue
             lines = stripped.replace("\\\n", "").splitlines()  # as copy_source joins them
             if not _shown("\n".join(lines[-3:]) if transcript else stripped):
-                logger.info("%s: copyable %r is not on screen, dropped", pane.id, c.get("label"))
+                logger.info("%s: copyable is not on screen, dropped", pane.id)
                 continue
             yield {"label": str(c.get("label") or "")[:200], "text": c["text"]}
 

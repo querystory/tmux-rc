@@ -600,17 +600,19 @@ def publish(d: dict, root: Path) -> None:
 
 
 def model():
-    """(ask, usage): openbus.llm's own Gemini call, given the minutes one large request
-    needs (its timeout is read at import), a model that writes better than the parser's fast
-    one, and that model's price from the repo's rate cards."""
     load_dotenv(dotenv_path())  # the daemon's own configuration and model credentials
     load_dotenv(Path.home() / ".config/tmux-rc/openai.env")
     os.environ.setdefault("TMUXRC_LLM_TIMEOUT_MS", "600000")
-    name = os.environ["TMUXRC_GEMINI_MODEL"] = os.environ.get(
-        "TMUXRC_DIGEST_MODEL", "gemini-3-flash-preview")
-    from openbus import live_providers, llm
-    for card in (m.rates for m in live_providers.models() if m.model == name):
-        llm._IN_PER_M, llm._OUT_PER_M = card.text_in, card.text_out  # noqa: SLF001 - its rates
+    from openbus.llm_compatible import classifier_configured
+    legacy = not classifier_configured() and os.environ.get("TMUXRC_NO_LLM") != "1"
+    if legacy:
+        name = os.environ["TMUXRC_GEMINI_MODEL"] = os.environ.get(
+            "TMUXRC_DIGEST_MODEL", "gemini-3-flash-preview")
+    from openbus import llm
+    if legacy:
+        from openbus import live_providers
+        for card in (m.rates for m in live_providers.models() if m.model == name):
+            llm._IN_PER_M, llm._OUT_PER_M = card.text_in, card.text_out  # noqa: SLF001 - its rates
     effort = os.environ.get("TMUXRC_DIGEST_THINKING", "low") or None  # "" for its default
     return (lambda system, text: llm.classify_text(system, text, kind="digest", thinking=effort),
             llm.usage_totals)
