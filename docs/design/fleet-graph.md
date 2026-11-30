@@ -12,6 +12,9 @@ are satellites, and hubs group the panes by a lens:
 - **Session**, the default: the tmux sessions, as every other surface already groups them.
 - **Account**: the agent account each pane draws on. With one account this lens says
   nothing, so it is hidden until there are several.
+- **Machine**: with peers (multi-machine.md), the machine each pane runs on, then its
+  tmux session. Hidden without peers. In the other lenses a peer's pane carries its
+  machine's name under its own.
 - **Repo / dir**: the repository a pane works in, then the directory inside it.
 - **Worktree**: the git checkout a pane sits in. A checkout with two agents busy in it is
   ringed in amber, since that is where two agents' edits collide.
