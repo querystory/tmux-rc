@@ -2648,7 +2648,11 @@ $("key-mode").addEventListener("click", () => { if (keysOn()) $("terminal-scroll
 // Not sendKeys: a keystroke must not hold the global `sending` lock (which locks the
 // composer and refuses the next key), nor refresh the whole state on every press.
 const paneInput = inputQueue(({ pane, keys, literal }) => post(paneUrl(pane, "send"), { keys, literal, enter: false })
-  .then(() => true, () => { notice("A keystroke could not be delivered. Check the terminal before typing on."); return false; }));
+  .then(() => true, (error) => {
+    if (error?.status === 404) leaveMissingPane(pane);
+    notice("A keystroke could not be delivered. Check the terminal before typing on.");
+    return false;
+  }));
 const passing = () => keysOn() && WIDE.matches && active && terminalVisible();
 document.addEventListener("keydown", (e) => {
   if (!passing() || e.defaultPrevented) return;

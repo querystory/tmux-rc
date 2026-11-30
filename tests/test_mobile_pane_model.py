@@ -522,6 +522,8 @@ import { runInNewContext } from "node:vm";
 const mobile = process.argv[2];
 const { block, sendBlock } = await import(new URL("composer.js", mobile));
 const paneModel = await import(new URL("pane-model.js", mobile));
+const { STALE, UNTAKEN } = await import(new URL("../cursor-pick.js", mobile));
+const { inputQueue } = await import(new URL("keys.js", mobile));
 const { LAUNCH_GRACE_MS } = paneModel;
 const source = readFileSync(new URL("app.js", mobile), "utf8");
 const paneImport = source.match(/^import\s*\{([^}]+)\}\s*from\s*"\/m\/pane-model\.js";/m);
@@ -546,6 +548,29 @@ for (const name of ["KEPT", "online", "paneUrl", "post", "text"]) {
 const replySubmit = source.match(/^\$\("reply-form"\)\.onsubmit = [\s\S]*?^};/m);
 assert.ok(replySubmit, "Could not extract the reply-form submit handler from app.js");
 functions.push(replySubmit[0]);
+const paneInput = source.match(/^const paneInput = inputQueue\([\s\S]*?\n.*?\)\);/m);
+assert.ok(paneInput, "Could not extract paneInput from app.js");
+functions.push(paneInput[0]);
+const selectPattern = [
+  'post\\(paneUrl\\(id, followPhone === "on" \\? "select" : "select\\?follow=0"\\)\\)',
+  '\\.catch\\(\\(error\\) => \\{[\\s\\S]*?\\n    \\}\\);',
+].join("");
+const selectCatch = source.match(new RegExp(selectPattern, "m"));
+assert.ok(selectCatch, "Could not extract the select 404 handler from app.js");
+functions.push(`function selectMissingFor(id) {
+  const followPhone = "off";
+  return ${selectCatch[0]}
+}`);
+const livePattern = [
+  'if \\(error\\.status === 404\\) \\{[\\s\\S]*?leaveMissingPane\\(id\\);',
+  '\\n        return;\\n      \\}',
+].join("");
+const liveCatch = source.match(new RegExp(livePattern, "m"));
+assert.ok(liveCatch, "Could not extract the live-stream 404 handler from app.js");
+functions.push(`function liveGoneFor(id) {
+  const error = { status: 404 };
+  ${liveCatch[0]}
+}`);
 
 const active = "%7", other = "%8", keys = { keys: "Tab" };
 const unavailable = "This pane is not available right now.";
@@ -566,7 +591,7 @@ function app({ panes = [], launched = { id: active, at: Date.now() }, status = 2
   const keyButtons = [button(), button()];
   const nodes = {
     send: button(), attach: button(), secret: {}, reply: {}, "draft-status": {},
-    "reply-form": { onsubmit: null },
+    "reply-form": { onsubmit: null }, "terminal-status": {},
     keys: { querySelectorAll: () => keyButtons },
     connection: { classList: { contains: (name) => name === "online" } },
   };
@@ -577,7 +602,8 @@ function app({ panes = [], launched = { id: active, at: Date.now() }, status = 2
     return { ok: true };
   };
   const context = {
-    ...paneBindings, active, panes, launched, sending: false, block, sendBlock,
+    ...paneBindings, active, panes, launched, STALE, UNTAKEN, inputQueue,
+    sending: false, block, sendBlock,
     $: (id) => nodes[id], draft: () => draft, FormData,
     paneInput: { run: (_id, send) => send() },
     viewerDrafts: new Map(), renderSidebar: { drafts: new Map() },
@@ -592,7 +618,7 @@ function app({ panes = [], launched = { id: active, at: Date.now() }, status = 2
     },
     startState: () => {},
   };
-  runInNewContext(functions.join("\n"), context);
+  runInNewContext(`${functions.join("\n")}\nObject.assign(globalThis, { paneInput });`, context);
   return { context, draft, keyButtons, nodes, notices, requests, navigations, holds, settlements };
 }
 
@@ -643,6 +669,67 @@ test("Reply form sends a fresh launch missing from state", async () => {
   assertComposeRequest(requests, "/api/panes/%257/compose");
   assert.equal(draft.segments().length, 0);
   assert.equal(nodes["draft-status"].textContent, "Sent");
+});
+
+test("Reply form refuses an expired launch", async () => {
+  const { context, nodes, notices, requests } = app({
+    launched: { id: active, at: Date.now() - LAUNCH_GRACE_MS },
+  });
+  context.updateComposer();
+  nodes["reply-form"].onsubmit({ preventDefault() {} });
+  await setImmediate();
+  assert.deepEqual(requests, []);
+  assert.equal(notices.at(-1), unavailable);
+});
+
+test("A listed pane is deliverable without launch grace", async () => {
+  const { context, keyButtons, nodes, requests } = app({
+    panes: [{ pane_id: active }], launched: null,
+  });
+  context.updateComposer();
+  assert.equal(nodes.send["aria-disabled"], "false");
+  for (const button of keyButtons) assert.equal(button["aria-disabled"], "false");
+  assert.equal(context.sendWhy(), "");
+  nodes["reply-form"].onsubmit({ preventDefault() {} });
+  await setImmediate();
+  assertComposeRequest(requests, "/api/panes/%257/compose");
+});
+
+test("Terminal passthrough 404 clears the launch grace", async () => {
+  const { context, navigations } = app({ status: 404 });
+  context.paneInput({ pane: active, keys: "Tab", literal: false });
+  await setImmediate();
+  await setImmediate();
+  assert.equal(context.launched, null);
+  assert.deepEqual(navigations, [leavePane]);
+});
+
+test("Terminal passthrough 500 keeps the launch grace", async () => {
+  const { context, navigations } = app({ status: 500 });
+  context.paneInput({ pane: active, keys: "Tab", literal: false });
+  await setImmediate();
+  await setImmediate();
+  assert.equal(context.launched?.id, active);
+  assert.deepEqual(navigations, []);
+});
+
+test("The select 404 leaves the missing pane", async () => {
+  const { context, navigations } = app({ status: 404 });
+  await context.selectMissingFor(active);
+  assert.equal(context.launched, null);
+  assert.deepEqual(navigations, [leavePane]);
+});
+
+test("The live-stream 404 leaves the missing pane", () => {
+  const { context, navigations } = app();
+  context.liveGoneFor(active);
+  assert.equal(context.launched, null);
+  assert.deepEqual(navigations, [leavePane]);
+});
+
+test("A cursor-walk 409 reports a stale step", async () => {
+  const { context } = app({ panes: [{ pane_id: active }], status: 409 });
+  assert.equal(await context.sendKeys({ ...keys, picker: { rows: 1 } }, active), STALE);
 });
 
 test("compose sends to its explicit target while another pane is active", async () => {
