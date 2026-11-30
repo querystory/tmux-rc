@@ -17,7 +17,8 @@ changes across versions and tools):
 - Is the pane actively working (a spinner, a "thinking" word, an elapsed timer,
   streaming output), waiting on the user (a question, or a finished turn whose final
   message asks them to act or decide), or idle at a prompt? A past-tense duration with
-  a clock time marks a finished turn, not a live spinner.
+  a clock time marks a finished turn, not a live spinner, even when the stamp goes on to
+  list shells still running in the background ("· 1 shell still running", however it wraps).
 - Is the agent COMPACTING — busy summarizing/condensing its own conversation history
   to reclaim context window (a "Compacting conversation…" progress bar, a /compact
   command running, an "auto-compact"/"summarizing previous conversation" indicator)?
@@ -385,7 +386,8 @@ survey at most as a minor event.
 DIGITS WIN. Many widgets show a ❯ cursor AND numbered rows (Claude Code's permission
 box: "❯ 1. Yes / 2. Yes, and don't ask again / 3. No"). That is "menu", NOT "cursor" —
 a ❯ alone does not make a cursor list. Choose "cursor" ONLY when there is no digit to
-press. When unsure, prefer "text" (typing the answer is safe; sending a stray digit is
+press, or when a digit only moves the highlight and Enter commits (Codex's folder-trust
+dialog: "› 1. Trust and continue" over "enter continue · esc back"). When unsure, prefer "text" (typing the answer is safe; sending a stray digit is
 not).
 
 For "cursor" ONLY, two extra fields make the list drivable:
