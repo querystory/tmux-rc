@@ -421,10 +421,10 @@ def opened(root: Path, visits: list[tuple[str, float]], n: int,
     found = list(islice(((item, at) for name, at in visits
                          if (item := read(root, root / name))), n))
     _progress([i for i, _ in found], states)
-    return [_link(i, at) for i, at in found]
+    return [link(i, at) for i, at in found]
 
 
-def _link(i: dict, at: float) -> dict:
+def link(i: dict, at: float) -> dict:
     """A page as the app links it: its title and link, `at`, and whether it is still being
     made (not stopped)."""
     return {"title": i["title"], "href": i["href"], "at": at,
@@ -665,27 +665,54 @@ def made_by(root: Path, pane: str, *who) -> list[dict]:
     one made before a restore still finds the session in its new pane."""
     listed = items(root)
     resolve(listed, *who)
-    return [_link(i, i["updated"]) for i in listed if i["pane"] == pane]
+    return [link(i, i["updated"]) for i in listed if i["pane"] == pane]
 
 
-def page(root: Path, states: list[dict], profiles: list[dict], style: Path,
-         pane_of=lambda _entry: None, sidecars=lambda _listed: None, docs: str = DOCS,
-         *, archived: bool = False) -> str:
-    """The gallery, with `style` the app's stylesheet, `pane_of` the pane a running
-    agent-history entry is in (live.running_pane), `sidecars` what queues the missing
-    thumbnails and descriptions (scratch_sidecars.queue) and `docs` its documentation;
-    `archived`, the archive's instead (an archived page is still served at its link)."""
+def _listed(root: Path, states: list[dict], profiles: list[dict], pane_of, sidecars,
+            *, archived: bool = False) -> tuple[list[dict], str]:
+    """The gallery's cards, each resolved (who made it, its state), and the tag the open
+    gallery's check compares (tag), queueing the missing sidecars on the way."""
     listed = listing(root, archived=archived)
     sidecars([i for i in listed if not (i["pending"] or archived)])  # nothing to shoot yet
     unresolved = [dict(i) for i in listed]  # as the open gallery's check lists it
     resolve(listed, states, profiles, pane_of)
-    seen = tag(unresolved, states)  # by the panes resolve read each card from
+    return listed, tag(unresolved, states)  # by the panes resolve read each card from
+
+
+def merged(seen: str, tags: list[str]) -> str:
+    """The gallery's tag with each peer's (peers.Fleet.scratch): any machine's change is one."""
+    return str(hash((seen, *tags))) if tags else seen
+
+
+# What a card says, as GET /api/scratch lists it for a hub (peers.py) to show beside its own.
+CARD = ("name", "title", "description", "pane", "href", "created", "updated", "updating",
+        "pending", "state", "thumb", "shot", "who", "where", "tool", "account", "color", "icon")
+
+
+def cards(root: Path, states: list[dict], profiles: list[dict], _style: Path,
+          pane_of=lambda _entry: None, sidecars=lambda _listed: None) -> dict:
+    """The gallery as data: its tag and each card (CARD), as page() would draw them."""
+    listed, seen = _listed(root, states, profiles, pane_of, sidecars)
+    return {"tag": seen, "pages": [{k: i.get(k) for k in CARD} for i in listed]}
+
+
+def page(root: Path, states: list[dict], profiles: list[dict], style: Path,
+         pane_of=lambda _entry: None, sidecars=lambda _listed: None, docs: str = DOCS,
+         *, archived: bool = False, others: list[dict] = (), tags: list[str] = ()) -> str:
+    """The gallery, with `style` the app's stylesheet, `pane_of` the pane a running
+    agent-history entry is in (live.running_pane), `sidecars` what queues the missing
+    thumbnails and descriptions (scratch_sidecars.queue) and `docs` its documentation;
+    `archived`, the archive's instead (an archived page is still served at its link).
+    `others` are other machines' cards, resolved there and named as the hub names them,
+    and `tags` their listings' tags (peers.Fleet.scratch)."""
+    listed, seen = _listed(root, states, profiles, pane_of, sidecars, archived=archived)
     for i in listed if archived else ():  # its own link: the name may be taken again since
         i["under"] = f"{scratch_markdown.ARCHIVE}/"
         i["href"] = i["under"] + i["href"]
+    listed = sorted([*listed, *others], key=lambda i: -i["updated"])
     listed.sort(key=lambda i: not i["pending"] or i["state"] == "stopped")  # in progress: first
     out = _PAGE.read_text().replace("/*tokens*/", scratch_markdown.tokens(style)).replace(
-        "DOCS_URL", docs).replace("LISTING_TAG", seen)
+        "DOCS_URL", docs).replace("LISTING_TAG", merged(seen, list(tags)))
     if archived:
         out = out.replace("<html>", '<html class="archived">')
     elif not listed:  # what scratch is, and how agents come to publish here

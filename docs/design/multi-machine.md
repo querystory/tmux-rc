@@ -67,8 +67,9 @@ and Origin checks. A request goes to a peer when it names one:
 2. **In `?machine=lab`:** calls that name no pane, like `/api/launchers` and
    `/api/sessions/dirs`, and `POST /api/sessions` for a new session there.
 3. **In its JSON body:** a `pane_id`, `pane` or `session` with a peer's prefix, such as
-   a new window in `lab:main`. The prefix is stripped before forwarding. A body that
-   names two machines is refused.
+   a new window in `lab:main`. The prefix is stripped before forwarding, also from the
+   body of a request its path already sent to that peer. A request that names two
+   machines is refused.
 
 A JSON reply's top-level `pane_id`, `pane` and `session` come back prefixed, so the
 window the hub just opened on lab is `lab:%9` to the phone. Origin, Referer and
@@ -84,6 +85,33 @@ hub's `version` is its watcher's version plus `seq`. Both only grow, so the sum 
 too, and the phone's long-poll ends on a change on any machine. A peer that stops
 answering drops out of the list, the app says once that it can't be reached, and it is
 polled again every 5s.
+
+## Scratch: listed and forwarded, never copied
+
+Each page stays on the machine that made it, beside the repo and the agent that wrote it.
+The hub only lists and forwards:
+
+- **Listing.** Wherever the hub lists pages (the Scratch gallery, Recent scratch, a pane's
+  Links), it adds each online peer's, read from that peer's `GET /api/scratch` (the gallery
+  as data, cards resolved there, where the panes and transcripts are). A peer's folder
+  `wip` is `lab:wip` on the hub, and the pane that made it `lab:%9`, so "made by this pane"
+  needs no special case. A peer offline, slow (5s) or without scratch adds nothing. The
+  open gallery's five-second check compares the hub's tag with every peer's, so a page
+  landing on any machine reloads it.
+- **Serving.** `/scratch/lab:wip/...` goes to lab's `/scratch/wip/...` through
+  `PeerProxy`, and `/api/scratch/lab:wip/...` (the viewer's maker, version and move) to
+  lab's `/api/scratch/wip/...`. The folder must be one folder name and no segment may be
+  `.` or `..`, so nothing climbs out. The hub's own `no_cache` middleware runs outside
+  the proxy, so a forwarded page gets the hub's sandbox and `no-store`, never the peer's
+  headers. A peer's redirect into its `/scratch/` is renamed under `lab:`.
+- **Ready and Updated.** The hub already follows each peer's `/api/state`, which carries
+  that peer's news (push.py). The hub adds it to its own, renamed, so every open app shows
+  the notice, and pushes each one that is new since it last looked: the phone subscribes
+  only at the hub. What a peer lists as it comes online is old news.
+- **Feedback.** The viewer's composer asks the page's machine for its maker, so a peer's
+  page answers with a peer pane (`lab:%9`) and the message goes there, its `Re scratch
+  wip: ` naming the folder as that agent knows it. The To chip offers only that machine's
+  panes. Archive and Delete of a peer's page go to the peer.
 
 ## Reaching a peer
 
@@ -116,6 +144,10 @@ refused, or has no route.
 - **Accounts** are per machine. The New session sheet's account picker lists the hub's
   accounts, so it is skipped for a peer, and agents there start on that machine's
   default account.
-- **Scratch pages, pins, Recent and history** (the heatmap and usage) stay per machine.
-  A peer's scratch links point at the peer, and the hub does not serve them.
+- **Pins, the Archived shelf and history** (the heatmap and usage) stay per machine. A
+  peer's page can't be pinned on the hub, and its archived pages are listed only on the
+  peer (Undo after an Archive still works from the hub).
+- **A peer's placeholder** (its page still in progress) links its maker as `/m/#pane=%9`,
+  the peer's own id, and its newer pages under the peer's `/scratch/`: rendered by the
+  peer, it does not know the hub's names for them.
 - **Live Mode** (voice) routes only to the hub's panes.
