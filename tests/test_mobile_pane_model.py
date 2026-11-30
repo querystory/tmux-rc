@@ -510,3 +510,135 @@ def test_pane_model_behaviour(tmp_path):
         check=False,
     )
     assert res.returncode == 0, res.stderr
+
+
+APP_DELIVERY_SCRIPT = r"""
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { runInNewContext } from "node:vm";
+
+const mobile = process.argv[2];
+const { block, sendBlock } = await import(new URL("composer.js", mobile));
+const { LAUNCH_GRACE_MS, needsYou, paneDeliverable } =
+  await import(new URL("pane-model.js", mobile));
+const source = readFileSync(new URL("app.js", mobile), "utf8");
+const functions = ["updateComposer", "sendWhy", "sendKeys", "compose"].map((name) => {
+  const match = source.match(new RegExp(`^(?:async )?function ${name}\\(.*\\n[\\s\\S]*?^}`, "m"));
+  assert.ok(match, `Could not extract ${name} from app.js`);
+  return match[0];
+});
+for (const name of ["KEPT", "online", "paneUrl", "text"]) {
+  const match = source.match(new RegExp(`^const ${name} = .+$`, "m"));
+  assert.ok(match, `Could not extract ${name} from app.js`);
+  functions.push(match[0]);
+}
+
+const active = "%7", other = "%8", keys = { keys: "Tab" };
+const unavailable = "This pane is not available right now.";
+const message = [{ text: "Sort the seed packets." }];
+
+function app({ panes = [], launched = { id: active, at: Date.now() }, status = 200 } = {}) {
+  let segments = message;
+  const draft = {
+    segments: () => segments,
+    replace: (value) => { segments = value; },
+    adopt: (value) => value,
+  };
+  const button = () => ({
+    dataset: {},
+    setAttribute(name, value) { this[name] = value; },
+  });
+  const keyButtons = [button(), button()];
+  const nodes = {
+    send: button(), attach: button(), secret: {}, reply: {}, "draft-status": {},
+    keys: { querySelectorAll: () => keyButtons },
+    connection: { classList: { contains: (name) => name === "online" } },
+  };
+  const requests = [], notices = [], departed = [];
+  const submit = async (url, body) => {
+    requests.push({ url, body });
+    if (status !== 200) throw Object.assign(new Error(`Request failed (${status})`), { status });
+    return { ok: true };
+  };
+  const context = {
+    active, panes, launched, sending: false, block, sendBlock, paneDeliverable, needsYou,
+    $: (id) => nodes[id], draft: () => draft, FormData,
+    paneInput: { run: (_id, send) => send() },
+    viewerDrafts: new Map(), renderSidebar: { drafts: new Map() },
+    post: submit, request: (url, options) => submit(url, options.body),
+    notice: (value) => notices.push(value), render: () => context.updateComposer(),
+    leaveMissingPane: (id) => { departed.push(id); notices.push("That pane isn't running."); },
+    startState: () => {},
+  };
+  runInNewContext(functions.join("\n"), context);
+  return { context, draft, keyButtons, nodes, notices, requests, departed };
+}
+
+for (const [name, options, why] of [
+  ["fresh launch missing from state", {}, ""],
+  ["missing pane with no launch", { launched: null }, unavailable],
+  ["expired launch missing from state",
+    { launched: { id: active, at: Date.now() - LAUNCH_GRACE_MS } }, unavailable],
+]) {
+  test(`updateComposer sets the key row and Send: ${name}`, () => {
+    const { context, keyButtons, nodes } = app(options);
+    context.updateComposer();
+    for (const button of [...keyButtons, nodes.send]) {
+      assert.equal(button["aria-disabled"], String(Boolean(why)));
+      assert.equal(button.dataset.why, why);
+    }
+  });
+
+  test(`sendWhy checks: ${name}`, () => {
+    assert.equal(app(options).context.sendWhy(), why);
+  });
+
+  test(`sendKeys checks: ${name}`, async () => {
+    const { context, requests } = app(options);
+    assert.equal(await context.sendKeys(keys), !why);
+    assert.deepEqual(requests, why ? [] : [{ url: "/api/panes/%257/send", body: keys }]);
+  });
+}
+
+const rejectedSends = [[active, 404, true], [other, 404, false], [active, 500, false]];
+for (const method of ["compose", "sendKeys"]) {
+  for (const [id, status, clear] of rejectedSends) {
+    test(`${method} handles HTTP ${status} for ${id}`, async () => {
+      const panes = id === other ? [{ pane_id: other }] : [];
+      const { context, draft, nodes, notices, requests, departed } = app({ panes, status });
+      const launch = context.launched;
+      const result = method === "compose"
+        ? await context.compose(id, draft)
+        : await context.sendKeys(keys, id);
+      assert.equal(result, false);
+      assert.equal(requests.length, 1);
+      assert.deepEqual(Array.from(draft.segments()), message);
+      assert.equal(notices.at(-1), method === "compose"
+        ? "Delivery could not be confirmed. Draft kept; check the terminal before retrying."
+        : "Delivery could not be confirmed. Check the terminal before retrying.");
+      assert.equal(context.launched, clear ? null : launch);
+      assert.deepEqual(departed, clear ? [id] : []);
+      assert.equal(context.sendWhy(), clear ? unavailable : "");
+      assert.equal(nodes.send["aria-disabled"], String(clear));
+      if (clear) {
+        assert.equal(await context.sendKeys(keys), false);
+        assert.equal(requests.length, 1);
+      }
+    });
+  }
+}
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_mobile_app_pane_delivery(tmp_path):
+    script = tmp_path / "mobile_app_pane_delivery.mjs"
+    script.write_text(APP_DELIVERY_SCRIPT)
+    result = subprocess.run(
+        ["node", str(script), (WEB / "m").as_uri() + "/"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr

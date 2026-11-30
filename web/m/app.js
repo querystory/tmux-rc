@@ -1961,6 +1961,10 @@ async function sendKeys(body, id = active) {
     if (delivered && active === id) text($("draft-status"), "Sent");
     startState();
   } catch (error) {
+    if (error?.status === 404 && launched?.id === id) {
+      launched = null;
+      leaveMissingPane(id);
+    }
     // 409 on a cursor walk's step: nothing was sent, and the walk rereads and goes again.
     if ("picker" in body && error.status === 409) delivered = STALE;
     // 409 on a menu answer: the pane holds a different question now, and nothing was sent.
@@ -2141,7 +2145,7 @@ async function compose(id, value, birth, fields = {}) {
     if (active === id && !(secret ? value.value : draft(id).segments().length)) text($("draft-status"), "Sent");
     settle(true); startState();
     return true;
-  } catch {
+  } catch (error) {
     if (secret) { if (active === id && !value.value) value.value = sent; } // the one field is the open pane's
     else {
       // Into whichever composer holds this pane's draft now: opening the pane mid-send moves
@@ -2149,6 +2153,10 @@ async function compose(id, value, birth, fields = {}) {
       // The viewer's composer keeps its own.
       const owner = [...viewerDrafts.values(), renderSidebar.drafts.get(id)].includes(value) ? value : draft(id), typed = owner.segments();
       owner.replace([...owner.adopt(sent), ...typed.length ? [{ text: "\n" }] : [], ...typed]);
+    }
+    if (error?.status === 404 && launched?.id === id) {
+      launched = null;
+      leaveMissingPane(id);
     }
     notice(KEPT);
     settle(false); return false; // last: it renders, and a render that throws must not lose the draft
