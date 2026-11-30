@@ -1870,7 +1870,9 @@ async function pollState(signal) {
       const wasRunning = loaded ? tmuxRunning : null; // null: the first answer always asks
       scratchNews(data.scratch); statePanes = data.panes || []; showPanes(); loaded = true; booted = data.booted !== false; tmuxRunning = data.tmux_running !== false; prefix = data.prefix || "C-b"; host = data.host || ""; machines = data.machines || [];
       const gone = machines.filter((m) => !m.online).map((m) => m.name).join(", ");
-      if (gone && gone !== offline) notice(`Can't reach ${gone}: its panes are back when it answers.`);
+      // The notice says which machines are down now: it changes as they do, and goes once all answer.
+      const said = $("notice").textContent.startsWith("Can't reach ");
+      if (gone !== offline && (gone || said)) notice(gone ? `Can't reach ${gone}: its panes are back when it answers.` : "");
       offline = gone;
       if (wasRunning !== tmuxRunning || restore.due()) restore.refresh(); // a server came or went: the offer changes
       $("ctrl-b").hidden = data.prefix === "C-b"; // absent prefix: can't know it's C-b, so show it
