@@ -240,7 +240,7 @@ actually hit:
 | `229_claude_say_go_in_a_list_of_open_items` | synthetic: 'Say "go" and I'll start a fresh sign-in' in a list of open items → user-wait offering "go" |
 | `265_claude_ok_to_merge_after_a_review_in_a_waiting_list` | synthetic: a "Still waiting on:" list with another person's approval, then the user's OK to merge and a question, under an unsent draft → user-wait |
 | `326_antigravity_login_method_cursor_picker` | synthetic: Antigravity CLI's sign-in picker, digits on its rows under a `>` highlight; agy drops a typed digit → a cursor question selected on row 0 with the arrow keymap |
-| `327_codex_daemon_restart_picker_is_cursor` | synthetic: Codex's background-server restart dialog, digits on its rows under a `›` highlight and no key-hint footer; a digit only moves Codex's highlight → a cursor question selected on row 1 with the arrow keymap |
+| `330_codex_daemon_restart_picker_is_cursor` | synthetic: Codex's background-server restart dialog, digits on its rows under a `›` highlight and no key-hint footer; a digit only moves Codex's highlight → a cursor question selected on row 1 with the arrow keymap |
 
 Sample 16 originally exposed a table-extraction failure: the prompt said to carry a
 question's supporting list but also to omit tables unless an actual table was shown.
