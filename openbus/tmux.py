@@ -76,21 +76,54 @@ _PASSWORD_PROMPT = re.compile(r"\b(password|passphrase|pin)\b.*:\s*$", re.IGNORE
 _UNREADABLE = (OSError, termios.error, subprocess.CalledProcessError, ValueError)
 
 
+def _foreground_pgrp(tty_fd: int, shell_pid: str) -> int:
+    """Foreground process group of `shell_pid`'s tty. Linux /proc is not on macOS;
+    `ps -o tpgid` is. `tcgetpgrp` is tried first and ignored if it fails: it raises
+    ENOTTY unless `tty_fd` is this process's controlling terminal, and the tty is
+    opened O_NOCTTY so reading a pane never makes it one."""
+    try:
+        return os.tcgetpgrp(tty_fd)
+    except OSError:
+        pass  # ENOTTY on Linux, and on macOS for an O_NOCTTY fd: fall through
+    proc = f"/proc/{int(shell_pid)}/stat"
+    try:
+        with open(proc) as stat:
+            # Field 8 (index 5 after the command's closing ")") is tpgid. Same read
+            # the Linux-only path used, kept so a readable /proc never needs ps.
+            return int(stat.read().rpartition(")")[2].split()[5])
+    except (OSError, IndexError, ValueError):
+        pass  # no /proc (macOS), or the process is gone: ps is the portable read
+    try:
+        out = subprocess.check_output(
+            ["ps", "-o", "tpgid=", "-p", str(int(shell_pid))], text=True, timeout=2,
+        )
+    except subprocess.TimeoutExpired as exc:
+        # _run maps a wedged child the same way: the watcher thread must not stall,
+        # and CalledProcessError is already "can't tell" for both callers.
+        raise subprocess.CalledProcessError(124, exc.cmd) from exc
+    fields = out.strip().split()
+    if not fields:
+        raise ValueError("ps returned no tpgid")
+    return int(fields[0])
+
+
 def _quiet_reader(tty: str, shell_pid: str) -> bool:
     """Something reads `tty` with ECHO off that is not the pane's idle shell: either
     line editing (ICANON) is on, which readline never leaves on, or the foreground
-    process group (the shell's tpgid, /proc field 8) is not the shell's own."""
+    process group (the shell's tpgid) is not the shell's own."""
     fd = os.open(tty, os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
     try:
         lflag = termios.tcgetattr(fd)[3]
+        if lflag & termios.ECHO:
+            return False
+        if lflag & termios.ICANON:
+            return True
+        # Hold the fd across the group read: tcgetpgrp needs it. Closing it and then
+        # opening /proc made a missing /proc raise here, before the cursor row was
+        # checked, and the send path treated that raise as a password prompt.
+        return _foreground_pgrp(fd, shell_pid) != int(shell_pid)
     finally:
         os.close(fd)
-    if lflag & termios.ECHO:
-        return False
-    if lflag & termios.ICANON:
-        return True
-    with open(f"/proc/{int(shell_pid)}/stat") as stat:
-        return stat.read().rpartition(")")[2].split()[5] != shell_pid
 
 
 def _password_prompt(pane_id: str, tty: str, shell_pid: str) -> bool:
