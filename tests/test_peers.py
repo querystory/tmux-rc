@@ -92,8 +92,37 @@ def test_unreachable_machine_is_a_502():
     assert r.status_code == 502
 
 
+def follow_until_down(answers):
+    def peer(request):
+        if answers:
+            return answers.pop(0)
+        raise httpx.ConnectError("refused")
+
+    async def go():
+        fleet = fleet_with(peer)
+        task = asyncio.create_task(fleet.run())
+        for _ in range(100):
+            await asyncio.sleep(0.01)
+            if fleet.peers["lab"].error:
+                break
+        task.cancel()
+        return fleet
+    return asyncio.run(go())
+
+
+def test_a_blip_shorter_than_the_grace_keeps_the_peers_panes(monkeypatch):
+    # A relay reconnecting drops the peer for seconds: its panes stay, and it reads as online.
+    monkeypatch.setattr(peers, "RETRY", 0.01)
+    fleet = follow_until_down([httpx.Response(200, json=STATE)])
+    lab = fleet.peers["lab"]
+    assert lab.error and lab.state == STATE
+    assert fleet.machines("hub")[1]["online"] is True
+    assert [p["pane_id"] for p in fleet.panes()] == ["lab:%3"]
+
+
 def test_follow_tracks_a_peer_coming_and_going(monkeypatch):
     monkeypatch.setattr(peers, "RETRY", 0.01)
+    monkeypatch.setattr(peers, "GRACE", 0)
     answers = [httpx.Response(200, json=STATE), httpx.Response(200, json=STATE)]
 
     def peer(request):

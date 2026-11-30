@@ -23,6 +23,7 @@ import json
 import logging
 import os
 import sys
+import time
 from contextlib import suppress
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -46,6 +47,10 @@ SEP = ":"
 STATE_READ = 40.0  # a peer holds /api/state ~25s before answering unchanged
 FORWARD_READ = 300.0  # a forwarded call may hold as long (live frames) or work longer (compose)
 RETRY = 5.0  # after a failed poll: a peer that is down is retried, not hammered
+# A peer down no longer than this keeps its last panes: a tunnel relay that caps each
+# connection (an hour, say) drops it for a few seconds as it reconnects, and a fleet whose
+# panes vanish and return on every such blip tells the user a machine is gone when it is not.
+GRACE = 30.0
 ROUTED = ("pane_id", "pane", "session")  # fields, in a body or a reply, that name a peer's object
 BODY_MAX = 1 << 20  # a JSON body larger than this is an upload, not an address: never parsed
 IAP = "iap+"  # a peer URL's prefix: the peer sits behind an identity-aware proxy
@@ -140,9 +145,14 @@ class Fleet:
             if why:
                 if peer.error is None:
                     logger.warning("Machine %s unreachable at %s: %s", peer.name, peer.url, why)
+                    down = time.monotonic()
                 was = peer.state, peer.error
-                peer.state, peer.error, version = None, why, None
-                if was != (None, peer.error):
+                peer.error, version = why, None
+                if peer.state is not None and time.monotonic() - down >= GRACE:
+                    logger.warning("Machine %s still unreachable after %.0fs: panes dropped",
+                                   peer.name, GRACE)
+                    peer.state = None
+                if was != (peer.state, peer.error):
                     self._bump()
                 await asyncio.sleep(RETRY)
                 continue
