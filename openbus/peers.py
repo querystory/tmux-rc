@@ -95,6 +95,12 @@ def refusal(peer: Peer, r: httpx.Response) -> str | None:
     return peer_auth.REFUSED if r.status_code == 403 else None
 
 
+def passed(headers) -> list[tuple[str, str]]:
+    """The request headers a call forwarded to a peer keeps: its identity headers among
+    them, so the peer's audit log still says who acted."""
+    return [(k, v) for k, v in headers.items() if k not in DROP and not k.startswith("sec-fetch-")]
+
+
 def tag(value, name: str):
     return f"{name}{SEP}{value}" if isinstance(value, str) and value else value
 
@@ -164,9 +170,19 @@ class Fleet:
                 with suppress(asyncio.CancelledError):
                     await t
 
-    def panes(self) -> list[dict]:
+    def unseen(self) -> set[str]:
+        """The peers whose panes are out of sight: unreachable, or a state their own watcher
+        says is stale or not yet booted. What a push may not judge from (push.py)."""
+        return {p.name for p in self.peers.values() if p.state is None
+                or p.state.get("stale") or not p.state.get("booted", True)}
+
+    def panes(self, *, current: bool = False) -> list[dict]:
+        """Every peer's panes, prefixed. `current`: only the peers not unseen()."""
         out = []
+        skip = self.unseen() if current else set()
         for peer in self.peers.values():
+            if peer.name in skip:
+                continue
             for pane in (peer.state or {}).get("panes", []):
                 out.append({**pane, "machine": peer.name,  # noqa: PERF401 (nested loop)
                             **{k: tag(pane.get(k), peer.name) for k in ("pane_id", "session")}})
@@ -184,10 +200,31 @@ class Fleet:
         name, sep, rest = value.partition(SEP)
         return (self.peers[name], rest) if sep and name in self.peers else None
 
+    async def send(self, pane_id: str, body: dict, headers: list) -> None:
+        """POST `body` to /send on the peer pane `pane_id` names (a notification's answer,
+        push.py). The peer guards it; its refusal comes back as a ValueError."""
+        hit = self.route(pane_id)
+        if hit is None:
+            raise ValueError(f"no machine for {pane_id}")
+        peer, pane = hit
+        try:
+            r = await self.client.post(
+                f"{peer.url}/api/panes/{quote(pane, safe='')}/send", json=body,
+                headers=[*headers, *(await peer_auth.headers_for(peer)).items()])
+        except (httpx.HTTPError, peer_auth.AuthError) as e:
+            raise ValueError(f"Machine {peer.name} is unreachable: {e}") from e
+        if why := refusal(peer, r):
+            raise ValueError(f"Machine {peer.name}: {why}")
+        if not r.is_success:
+            try:
+                why = r.json().get("detail")
+            except (ValueError, AttributeError):
+                why = None
+            raise ValueError(why or f"Machine {peer.name}: HTTP {r.status_code}")
+
     async def forward(self, request: Request, peer: Peer, path: str, query: list,
                       body: bytes | None) -> Response:
-        headers = [(k, v) for k, v in request.headers.items()
-                   if k not in DROP and not k.startswith("sec-fetch-")]
+        headers = passed(request.headers)
         try:
             headers += (await peer_auth.headers_for(peer)).items()
             req = self.client.build_request(request.method, peer.url + path, params=query,
