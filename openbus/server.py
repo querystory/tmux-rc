@@ -180,8 +180,11 @@ _FROM_CHECKOUT = _repo_web.is_dir()
 WEB_DIR = _repo_web if _FROM_CHECKOUT else _PKG_DIR / "web"
 # Uploaded files land here so the agent can read them by path. Kept out of the repo.
 IMG_DIR = Path(tempfile.gettempdir()) / "tmux-rc-images"
-# Generous for phone photos and documents; blocks memory-ballooning uploads.
-UPLOAD_MAX_BYTES = 50 * 2**20
+# The most file bytes one send carries: generous for phone photos, voice memos and documents,
+# and blocks memory-ballooning uploads. Configurable because the front door may cap a request
+# lower (a tunnel through Cloud Run takes 32 MiB); the client reads it from /api/version and
+# refuses a bigger draft before sending it, rather than losing it to a proxy.
+UPLOAD_MAX_BYTES = int(float(os.environ.get("TMUXRC_UPLOAD_MAX_MB") or 50) * 2**20)
 # A client-error report is a handful of short structural fields plus one capped message;
 # anything larger is malformed/hostile, so reject before parsing (fields are re-capped in
 # telemetry too — this bounds the READ so a huge body can't balloon memory).
@@ -700,7 +703,7 @@ def get_version():
                for m in live_providers.models() if not m.available()]
     return {"version": _web_version(), "live_enabled": live.enabled() and bool(offered or keyless),
             "live_models": offered + keyless, "docs": DOCS_MOUNTED,
-            "scratch": bool(_scratch_dir)}
+            "scratch": bool(_scratch_dir), "upload_max_bytes": UPLOAD_MAX_BYTES}
 
 
 _export_sizes: dict = {"at": float("-inf")}
@@ -2246,7 +2249,7 @@ async def _compose(pane_id: str, request: Request):
     # Multipart parsing finishes before delivery. Limits also bound the time a single
     # draft can occupy the pane lock; no client round trips happen inside that lock.
     async with request.form(max_files=16, max_fields=128, max_part_size=UPLOAD_MAX_BYTES) as form:
-        text_bytes = 0
+        text_bytes = file_bytes = 0
         for kind, value in form.multi_items():
             if kind == "text" and isinstance(value, str):
                 text_bytes += len(value.encode())
@@ -2255,9 +2258,11 @@ async def _compose(pane_id: str, request: Request):
                 segments.append(value)
             elif kind == "file" and not isinstance(value, str):
                 mime = value.content_type or "application/octet-stream"
-                data = await value.read(UPLOAD_MAX_BYTES + 1)
-                if len(data) > UPLOAD_MAX_BYTES:
-                    raise HTTPException(413, "file too large")
+                data = await value.read(UPLOAD_MAX_BYTES - file_bytes + 1)
+                file_bytes += len(data)
+                if file_bytes > UPLOAD_MAX_BYTES:
+                    raise HTTPException(
+                        413, f"attachments over the {UPLOAD_MAX_BYTES / 2**20:g} MB limit")
                 # Only an image's bytes stay in memory, for the clipboard; anything else
                 # is delivered by its path, so the draft holds no copy of it.
                 path = _stage_file(data, mime, value.filename)

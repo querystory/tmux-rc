@@ -64,6 +64,41 @@ def test_any_file_stages_under_a_generated_name(client, monkeypatch, tmp_path, f
     assert events == ["read this", (b"", str(staged)), "Enter"]  # no copy of the bytes rides along
 
 
+def test_a_voice_memo_goes_in_as_its_path(client, monkeypatch, tmp_path):
+    """Audio is a file like any other: staged under its own extension, typed as a path."""
+    events = []
+    monkeypatch.setattr(tmux, "_run", typed(events.append))
+    monkeypatch.setattr(server, "_deliver_image", lambda pane, data, path, pid:
+                        events.append((data, path)))
+    response = client.post("/api/panes/%1/compose", files=[
+        ("file", ("New Recording.m4a", b"\0\0\0\x20ftypM4A ", "audio/x-m4a")),
+        ("file", ("shot.png", b"png", "image/png")), ("text", (None, "transcribe this")),
+    ])
+    assert response.status_code == 200
+    memo, = tmp_path.glob("file-*.m4a")
+    assert events[0] == (b"", str(memo)) and events[-2:] == ["transcribe this", "Enter"]
+
+
+def test_attachments_over_the_limit_in_all_type_nothing(client, monkeypatch):
+    """The limit is on a send's files together, as the client checks it before sending."""
+    events = []
+    monkeypatch.setattr(tmux, "_run", typed(events.append))
+    monkeypatch.setattr(server, "UPLOAD_MAX_BYTES", 10)
+    send = lambda *sizes: client.post("/api/panes/%1/compose", files=[  # noqa: E731
+        ("text", (None, "hi")), *[("file", (f"f{i}.bin", b"x" * n, "application/octet-stream"))
+                                  for i, n in enumerate(sizes)]])
+    response = send(6, 5)
+    assert response.status_code == 413
+    assert "limit" in response.json()["detail"]
+    assert events == []
+    assert send(6, 4).status_code == 200
+
+
+def test_version_reports_the_upload_limit(client, monkeypatch):
+    monkeypatch.setattr(server, "UPLOAD_MAX_BYTES", 30 * 2**20)
+    assert client.get("/api/version").json()["upload_max_bytes"] == 30 * 2**20
+
+
 def test_a_send_from_the_scratch_viewer_names_its_page(client, monkeypatch, tmp_path):
     (tmp_path / "bugs").mkdir()
     (tmp_path / "bugs" / "index.html").write_text("<title>Bugs</title>")
