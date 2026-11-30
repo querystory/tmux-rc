@@ -516,27 +516,41 @@ APP_DELIVERY_SCRIPT = r"""
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { setImmediate } from "node:timers/promises";
 import { runInNewContext } from "node:vm";
 
 const mobile = process.argv[2];
 const { block, sendBlock } = await import(new URL("composer.js", mobile));
-const { LAUNCH_GRACE_MS, needsYou, paneDeliverable } =
-  await import(new URL("pane-model.js", mobile));
+const paneModel = await import(new URL("pane-model.js", mobile));
+const { LAUNCH_GRACE_MS } = paneModel;
 const source = readFileSync(new URL("app.js", mobile), "utf8");
-const functions = ["updateComposer", "sendWhy", "sendKeys", "compose"].map((name) => {
+const paneImport = source.match(/^import\s*\{([^}]+)\}\s*from\s*"\/m\/pane-model\.js";/m);
+assert.ok(paneImport, "Could not extract the pane-model import from app.js");
+const paneBindings = Object.fromEntries(
+  paneImport[1].split(",").map((name) => name.trim()).filter(Boolean).map((name) => {
+    assert.ok(Object.hasOwn(paneModel, name), `pane-model.js does not export ${name}`);
+    return [name, paneModel[name]];
+  }),
+);
+const functionNames = ["updateComposer", "sendWhy", "sendKeys", "compose", "leaveMissingPane"];
+const functions = functionNames.map((name) => {
   const match = source.match(new RegExp(`^(?:async )?function ${name}\\(.*\\n[\\s\\S]*?^}`, "m"));
   assert.ok(match, `Could not extract ${name} from app.js`);
   return match[0];
 });
-for (const name of ["KEPT", "online", "paneUrl", "text"]) {
+for (const name of ["KEPT", "online", "paneUrl", "post", "text"]) {
   const match = source.match(new RegExp(`^const ${name} = .+$`, "m"));
   assert.ok(match, `Could not extract ${name} from app.js`);
   functions.push(match[0]);
 }
+const replySubmit = source.match(/^\$\("reply-form"\)\.onsubmit = [\s\S]*?^};/m);
+assert.ok(replySubmit, "Could not extract the reply-form submit handler from app.js");
+functions.push(replySubmit[0]);
 
 const active = "%7", other = "%8", keys = { keys: "Tab" };
 const unavailable = "This pane is not available right now.";
 const message = [{ text: "Sort the seed packets." }];
+const leavePane = [null, "summary", { mode: "replace" }];
 
 function app({ panes = [], launched = { id: active, at: Date.now() }, status = 200 } = {}) {
   let segments = message;
@@ -552,27 +566,43 @@ function app({ panes = [], launched = { id: active, at: Date.now() }, status = 2
   const keyButtons = [button(), button()];
   const nodes = {
     send: button(), attach: button(), secret: {}, reply: {}, "draft-status": {},
+    "reply-form": { onsubmit: null },
     keys: { querySelectorAll: () => keyButtons },
     connection: { classList: { contains: (name) => name === "online" } },
   };
-  const requests = [], notices = [], departed = [];
-  const submit = async (url, body) => {
-    requests.push({ url, body });
+  const requests = [], notices = [], navigations = [], holds = [], settlements = [];
+  const request = async (url, { method = "GET", body } = {}) => {
+    requests.push({ url, method, body });
     if (status !== 200) throw Object.assign(new Error(`Request failed (${status})`), { status });
     return { ok: true };
   };
   const context = {
-    active, panes, launched, sending: false, block, sendBlock, paneDeliverable, needsYou,
+    ...paneBindings, active, panes, launched, sending: false, block, sendBlock,
     $: (id) => nodes[id], draft: () => draft, FormData,
     paneInput: { run: (_id, send) => send() },
     viewerDrafts: new Map(), renderSidebar: { drafts: new Map() },
-    post: submit, request: (url, options) => submit(url, options.body),
+    request,
     notice: (value) => notices.push(value), render: () => context.updateComposer(),
-    leaveMissingPane: (id) => { departed.push(id); notices.push("That pane isn't running."); },
+    location: { hash: "#pane=%257" }, ending: new Map(),
+    navigate: (id, view, options) => navigations.push([id, view, { ...options }]),
+    isAnswered: () => false, questionKey: (question) => question.prompt,
+    hold: (...args) => {
+      holds.push(args);
+      return (delivered) => settlements.push(delivered);
+    },
     startState: () => {},
   };
   runInNewContext(functions.join("\n"), context);
-  return { context, draft, keyButtons, nodes, notices, requests, departed };
+  return { context, draft, keyButtons, nodes, notices, requests, navigations, holds, settlements };
+}
+
+function assertComposeRequest(requests, url) {
+  assert.equal(requests.length, 1);
+  const [request] = requests;
+  assert.equal(request.url, url);
+  assert.equal(request.method, "POST");
+  assert.ok(request.body instanceof FormData);
+  assert.deepEqual(Array.from(request.body), [["text", message[0].text]]);
 }
 
 for (const [name, options, why] of [
@@ -597,28 +627,106 @@ for (const [name, options, why] of [
   test(`sendKeys checks: ${name}`, async () => {
     const { context, requests } = app(options);
     assert.equal(await context.sendKeys(keys), !why);
-    assert.deepEqual(requests, why ? [] : [{ url: "/api/panes/%257/send", body: keys }]);
+    assert.deepEqual(requests, why ? [] : [
+      { url: "/api/panes/%257/send", method: "POST", body: JSON.stringify(keys) },
+    ]);
   });
 }
+
+test("Reply form sends a fresh launch missing from state", async () => {
+  const { context, draft, nodes, requests } = app();
+  context.updateComposer();
+  let prevented = false;
+  nodes["reply-form"].onsubmit({ preventDefault: () => { prevented = true; } });
+  await setImmediate();
+  assert.equal(prevented, true);
+  assertComposeRequest(requests, "/api/panes/%257/compose");
+  assert.equal(draft.segments().length, 0);
+  assert.equal(nodes["draft-status"].textContent, "Sent");
+});
+
+test("compose sends to its explicit target while another pane is active", async () => {
+  const { context, draft, requests } = app({ panes: [{ pane_id: other }] });
+  assert.equal(await context.compose(other, draft), true);
+  assertComposeRequest(requests, "/api/panes/%258/compose");
+});
+
+test("sendKeys sends to its explicit target while another pane is active", async () => {
+  const { context, requests } = app({ panes: [{ pane_id: other }] });
+  assert.equal(await context.sendKeys(keys, other), true);
+  assert.deepEqual(requests, [
+    { url: "/api/panes/%258/send", method: "POST", body: JSON.stringify(keys) },
+  ]);
+});
+
+for (const status of [200, 404]) {
+  test(`compose settles the needs-you hold on HTTP ${status}`, async () => {
+    const pane = { pane_id: active, activity: "waiting", state_since: 123,
+      question: { prompt: "Which seeds should go first?" } };
+    const { context, draft, holds, settlements } = app({ panes: [pane], status });
+    const delivered = status === 200;
+    assert.equal(await context.compose(active, draft), delivered);
+    assert.equal(holds.length, 1);
+    const [[id, pending]] = holds;
+    assert.equal(id, active);
+    assert.equal(pending.key, pane.question.prompt);
+    assert.equal(pending.since, pane.state_since);
+    assert.deepEqual(settlements, [delivered]);
+    assert.deepEqual(Array.from(draft.segments()), delivered ? [] : message);
+  });
+}
+
+test("leaveMissingPane clears the current launch and disables Send", () => {
+  const { context, navigations, notices } = app();
+  assert.equal(context.sendWhy(), "");
+  context.leaveMissingPane(active);
+  assert.equal(context.launched, null);
+  assert.equal(context.sendWhy(), unavailable);
+  assert.deepEqual(navigations, [leavePane]);
+  assert.deepEqual(notices, ["That pane isn't running."]);
+});
+
+test("leaveMissingPane clears a launch even after the user moves to another pane", () => {
+  const { context, navigations, notices } = app();
+  context.location.hash = "#pane=%258";
+  context.leaveMissingPane(active);
+  assert.equal(context.launched, null);
+  assert.deepEqual(navigations, []);
+  assert.deepEqual(notices, []);
+  context.location.hash = "#pane=%257";
+  assert.equal(context.sendWhy(), unavailable);
+});
+
+test("leaveMissingPane keeps a different pane's launch", () => {
+  const launched = { id: other, at: Date.now() };
+  const { context, navigations } = app({ launched });
+  context.leaveMissingPane(active);
+  assert.equal(context.launched, launched);
+  assert.deepEqual(navigations, [leavePane]);
+});
 
 const rejectedSends = [[active, 404, true], [other, 404, false], [active, 500, false]];
 for (const method of ["compose", "sendKeys"]) {
   for (const [id, status, clear] of rejectedSends) {
     test(`${method} handles HTTP ${status} for ${id}`, async () => {
       const panes = id === other ? [{ pane_id: other }] : [];
-      const { context, draft, nodes, notices, requests, departed } = app({ panes, status });
+      const { context, draft, nodes, notices, requests, navigations } = app({ panes, status });
       const launch = context.launched;
       const result = method === "compose"
         ? await context.compose(id, draft)
         : await context.sendKeys(keys, id);
       assert.equal(result, false);
-      assert.equal(requests.length, 1);
+      const target = id === active ? "%257" : "%258";
+      if (method === "compose") assertComposeRequest(requests, `/api/panes/${target}/compose`);
+      else assert.deepEqual(requests, [
+        { url: `/api/panes/${target}/send`, method: "POST", body: JSON.stringify(keys) },
+      ]);
       assert.deepEqual(Array.from(draft.segments()), message);
       assert.equal(notices.at(-1), method === "compose"
         ? "Delivery could not be confirmed. Draft kept; check the terminal before retrying."
         : "Delivery could not be confirmed. Check the terminal before retrying.");
       assert.equal(context.launched, clear ? null : launch);
-      assert.deepEqual(departed, clear ? [id] : []);
+      assert.deepEqual(navigations, clear ? [leavePane] : []);
       assert.equal(context.sendWhy(), clear ? unavailable : "");
       assert.equal(nodes.send["aria-disabled"], String(clear));
       if (clear) {
