@@ -6,6 +6,7 @@ before (home paths, real project names, accounts) and anything shaped like a cre
 import json
 import re
 
+from openbus import peers
 from openbus.history import History
 from openbus.plan_usage import PlanUsage
 from scripts import demo_fleet as demo
@@ -93,3 +94,13 @@ def test_restore_offer_shows_every_default_and_a_refusal(tmp_path, monkeypatch):
     assert panes.pop(None) == (False, None)
     assert panes.pop("Eval harness flakes") == (False, "it's already running")
     assert set(panes.values()) == {(True, None)}
+
+
+def test_the_peer_machine_is_fictional_and_merges_onto_work():
+    lab = demo.peer_accounts()
+    assert not PRIVATE.findall(json.dumps([demo.peer_panes(), lab]))
+    merged = peers.merge_accounts(demo.accounts(), {"lab": lab})
+    names = {p["name"]: p for p in merged["profiles"]}
+    assert set(names) == {"Work", "Codex", "Codex · lab"}  # lab's Claude is the hub's Work login
+    assert names["Work"]["on"] == {"": "~/.claude", "lab": "~/.claude-work"}
+    assert names["Codex · lab"]["panes"] == ["lab:%2"]

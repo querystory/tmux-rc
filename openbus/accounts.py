@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import glob
+import hashlib
 import http.client
 import json
 import os
@@ -256,7 +257,10 @@ def _profiles(pane_dirs) -> list[dict]:
                         and q.get("_key") == p["_key"]]
     for p in out:  # the login's email, which the UI shows to tell each dir's login apart
         p["login"] = p.pop("_more", ["", ""])[1]
-        p.pop("_key", None)
+        # The login as another machine's daemon names it too, so a hub can tell one account
+        # on two machines from two accounts (peers.merge_accounts); a digest, not the ids.
+        key = p.pop("_key", None)
+        p["identity"] = hashlib.sha256(":".join(key).encode()).hexdigest()[:16] if key else None
     return out
 
 
