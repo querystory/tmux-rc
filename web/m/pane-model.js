@@ -134,6 +134,9 @@ export const LAUNCH_GRACE_MS = 30000;
 export const awaitingLaunch = (launched, id, nowMs = Date.now()) =>
   !!id && launched?.id === id && nowMs - launched.at < LAUNCH_GRACE_MS;
 
+export const paneDeliverable = (panes, id, launched, nowMs = Date.now()) =>
+  panes.some((pane) => pane.pane_id === id) || awaitingLaunch(launched, id, nowMs);
+
 // shownAt's fallback without state_since: the parser's timestamp when it has one, else the moment
 // the pane's state last changed, never later than when an idle pane went idle.
 export function lastActivity(pane) {
