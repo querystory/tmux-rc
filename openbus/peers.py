@@ -14,6 +14,10 @@ without knowing machines exist.
 How the hub reaches a peer is docs/design/peer-reachability.md: a URL written
 `iap+https://host` sits behind an identity-aware proxy, and every request to it carries
 the user's ID token (peer_auth.py).
+
+Scratch stays on the machine that made it. The hub lists each peer's pages beside its own,
+named `lab:<folder>` as panes are, from the peer's GET /api/scratch, and forwards
+/scratch/lab:<folder>/... to that peer's /scratch/<folder>/... (docs/scratch.md).
 """
 
 from __future__ import annotations
@@ -26,7 +30,7 @@ import sys
 from contextlib import suppress
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
-from urllib.parse import quote, urlsplit
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
 import httpx
 from dotenv import load_dotenv
@@ -34,7 +38,7 @@ from starlette.background import BackgroundTask
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse, Response, StreamingResponse
 
-from . import peer_auth
+from . import peer_auth, scratch
 from .config import dotenv_path
 
 if TYPE_CHECKING:
@@ -48,6 +52,10 @@ FORWARD_READ = 300.0  # a forwarded call may hold as long (live frames) or work 
 RETRY = 5.0  # after a failed poll: a peer that is down is retried, not hammered
 ROUTED = ("pane_id", "pane", "session")  # fields, in a body or a reply, that name a peer's object
 BODY_MAX = 1 << 20  # a JSON body larger than this is an upload, not an address: never parsed
+LISTING_READ = 5.0  # a peer's scratch listing: a gallery waits on it, so a slow peer is left out
+# Paths whose next segment names a peer's object: a pane, or a folder of its scratch.
+PATHS = ("/api/panes/", "/api/scratch/", "/scratch/")
+HUB_ANSWERS = {("/api/panes/", "scratch")}  # a peer pane's Links: from the listing (server.py)
 IAP = "iap+"  # a peer URL's prefix: the peer sits behind an identity-aware proxy
 # Not forwarded: the hop's own framing, the browser's origin headers, which the hub has
 # already checked and which name the hub, not the peer (browser_security.py), and whatever
@@ -64,6 +72,7 @@ class Peer:
     state: dict | None = None  # its last /api/state; None until it answers, or once it stops
     error: str | None = None
     iap: bool = False  # sign every request as the user (peer_auth.py)
+    news_at: int | None = None  # the newest scratch news (push.py) already seen; None till online
 
 
 def parse(spec: str) -> list[Peer]:
@@ -99,12 +108,57 @@ def tag(value, name: str):
     return f"{name}{SEP}{value}" if isinstance(value, str) and value else value
 
 
+def under(name: str, href: str) -> str:
+    """A link relative to /scratch/ on a peer, as the hub serves it. The colon is escaped,
+    or `lab:wip/` would read as a URL of scheme `lab`."""
+    return quote(name + SEP, safe="") + href
+
+
+_TEXT = ("name", "title", "description", "pane", "href", "updating", "state", "shot", "who",
+         "where", "tool", "account", "color", "icon")
+
+
+def card(c, name: str) -> dict | None:
+    """A peer's scratch card (scratch.CARD) as the hub's gallery draws it: its folder, pane,
+    place and link named under the machine. Only the fields a card has, of their types, so
+    a peer on another version can't break the hub's gallery; None for one that is no card."""
+    if not isinstance(c, dict):
+        return None
+    out = {k: c[k] if isinstance(c.get(k), str) else None for k in _TEXT}
+    try:
+        out.update(created=float(c["created"]), updated=float(c["updated"]))
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not (scratch.folder_name(out["name"]) and out["href"]):
+        return None
+    pending = bool(c.get("pending"))
+    return {**out, "pending": pending, "thumb": bool(c.get("thumb")), "machine": name,
+            "state": out["state"] if out["state"] in scratch.STATES else "working",
+            "title": out["title"] or out["name"], "description": out["description"] or "",
+            "who": out["who"] or "unknown", "where": tag(out["where"], name) or "",
+            "name": tag(out["name"], name), "pane": tag(out["pane"], name),
+            "href": under(name, out["href"]), "updating": out["updating"] or ""}
+
+
+def news(n, name: str) -> dict | None:
+    """A peer's "Ready" or "Updated" (push.py's news) as the hub tells it: its link opens
+    the page through the hub, and its tag is the page's on this machine."""
+    if not (isinstance(n, dict) and isinstance(n.get("at"), int)):
+        return None
+    where = dict(parse_qsl(urlsplit(str(n.get("url", ""))).fragment))
+    if (page := where.get("open", "")).startswith("/scratch/"):
+        where["open"] = "/scratch/" + under(name, page.removeprefix("/scratch/"))
+    return {**n, "tag": f"scratch:{tag(str(n.get('tag', '')).removeprefix('scratch:'), name)}",
+            "url": "/m#" + urlencode(where)}
+
+
 class Fleet:
     def __init__(self, peers: list[Peer]):
         self.peers = {p.name: p for p in peers}
         self.seq = 0  # bumps on every change to any peer's state; part of the hub's version
         self._changed = asyncio.Event()
         self.client = httpx.AsyncClient(timeout=httpx.Timeout(10.0, read=FORWARD_READ))
+        self.announce = lambda _message: None  # a push to every device (server.py: PushSender)
 
     @classmethod
     def from_env(cls) -> Fleet | None:
@@ -141,7 +195,7 @@ class Fleet:
                 if peer.error is None:
                     logger.warning("Machine %s unreachable at %s: %s", peer.name, peer.url, why)
                 was = peer.state, peer.error
-                peer.state, peer.error, version = None, why, None
+                peer.state, peer.error, version, peer.news_at = None, why, None, None
                 if was != (None, peer.error):
                     self._bump()
                 await asyncio.sleep(RETRY)
@@ -149,6 +203,7 @@ class Fleet:
             if peer.state is None or state.get("version") != version:
                 if peer.error:
                     logger.info("Machine %s is back", peer.name)
+                self._landed(peer, state)
                 peer.state, peer.error = state, None
                 self._bump()
             version = state.get("version")
@@ -163,6 +218,59 @@ class Fleet:
                 t.cancel()
                 with suppress(asyncio.CancelledError):
                     await t
+
+    def _landed(self, peer: Peer, state: dict) -> None:
+        """Push each page that landed on the peer since the hub last looked (its push.py
+        news, newer than the newest seen): the phone subscribes only here. Whatever a peer
+        lists as it comes online is old news, as push.py's own startup scan is."""
+        fresh = [n for n in state.get("scratch") or []
+                 if isinstance(n, dict) and isinstance(n.get("at"), int)]
+        newest = max((n["at"] for n in fresh), default=peer.news_at or 0)
+        for n in fresh if peer.news_at is not None else ():
+            if n["at"] > peer.news_at and (message := news(n, peer.name)):
+                self.announce({k: v for k, v in message.items() if k != "at"})
+        peer.news_at = max(peer.news_at or 0, newest)
+
+    def news(self) -> list[dict]:
+        """Every peer's scratch news, as the hub tells it (news), for /api/state."""
+        return [m for p in self.peers.values() for n in (p.state or {}).get("scratch") or []
+                if (m := news(n, p.name))]
+
+    async def scratch(self, *, pages: bool = True) -> tuple[list[str], list[dict]]:
+        """Each online peer's scratch, from its own listing (GET /api/scratch): the tag its
+        open gallery compares, and its cards named as the hub names them (card). A peer that
+        is offline, slow or without scratch adds nothing."""
+        online = [p for p in self.peers.values() if p.state is not None]
+        docs = await asyncio.gather(*(self._listing(p, pages) for p in online))
+        tags, cards = [], []
+        for peer, doc in zip(online, docs, strict=True):
+            if isinstance(doc, dict) and isinstance(doc.get("tag"), str):
+                tags.append(f"{peer.name}={doc['tag']}")
+                listed = doc.get("pages") if isinstance(doc.get("pages"), list) else []
+                cards += [c for raw in listed if (c := card(raw, peer.name))]
+        return tags, cards
+
+    async def _listing(self, peer: Peer, pages: bool):
+        try:
+            r = await self.client.get(f"{peer.url}/api/scratch",
+                                      params={} if pages else {"pages": "0"},
+                                      headers=await peer_auth.headers_for(peer),
+                                      timeout=LISTING_READ)
+            return None if refusal(peer, r) or not r.is_success else r.json()
+        except (httpx.HTTPError, ValueError, peer_auth.AuthError) as e:
+            logger.info("Scratch of %s not listed: %s", peer.name, e or type(e).__name__)
+            return None
+
+    async def scratch_act(self, peer: Peer, action: str, names: list[str]) -> list[str]:
+        """Archive, restore or delete these folders of a peer's scratch (POST /api/scratch
+        there); the folders done, named as the hub names them."""
+        r = await self.client.post(f"{peer.url}/api/scratch",
+                                   json={"action": action, "names": names},
+                                   headers=await peer_auth.headers_for(peer))
+        if why := refusal(peer, r):
+            raise peer_auth.AuthError(why)
+        r.raise_for_status()
+        return [tag(n, peer.name) for n in r.json().get("done", [])]
 
     def panes(self) -> list[dict]:
         out = []
@@ -203,6 +311,8 @@ class Fleet:
             await r.aclose()
             return PlainTextResponse(f"Machine {peer.name}: {why}", status_code=502)
         keep = {k: v for k, v in r.headers.items() if k not in DROP}
+        if (to := keep.get("location", "")).startswith("/scratch/"):  # its folder, as the hub's
+            keep["location"] = "/scratch/" + under(peer.name, to.removeprefix("/scratch/"))
         if not r.headers.get("content-type", "").startswith("application/json"):
             return StreamingResponse(r.aiter_bytes(), r.status_code, headers=keep,
                                      background=BackgroundTask(r.aclose))
@@ -225,17 +335,18 @@ class PeerProxy:
 
     async def __call__(self, scope, receive, send):
         fleet = scope["type"] == "http" and getattr(scope["app"].state, "fleet", None)
-        if not fleet or not scope["path"].startswith("/api/"):
+        if not fleet or not scope["path"].startswith(("/api/", "/scratch/")):
             return await self.app(scope, receive, send)
         request = Request(scope, receive)
         query = [(k, v) for k, v in request.query_params.multi_items() if k != "machine"]
-        path, body, hit = scope["path"], None, None
-        pane, slash, rest = path.removeprefix("/api/panes/").partition("/")
-        if path.startswith("/api/panes/") and (hit := fleet.route(pane)):
-            path = f"/api/panes/{quote(hit[1], safe='')}{slash}{rest}"
-        elif (machine := request.query_params.get("machine")) in fleet.peers:
+        body, hit = None, None
+        try:
+            path, hit = _by_path(fleet, scope["path"])
+        except ValueError as e:
+            return await PlainTextResponse(str(e), status_code=404)(scope, receive, send)
+        if not hit and (machine := request.query_params.get("machine")) in fleet.peers:
             hit = (fleet.peers[machine], "")
-        elif request.method in ("POST", "PUT") and request.headers.get(
+        if request.method in ("POST", "PUT") and request.headers.get(
                 "content-type", "").startswith("application/json") and int(
                 request.headers.get("content-length") or 0) <= BODY_MAX:
             body = await request.body()
@@ -243,11 +354,11 @@ class PeerProxy:
                 doc = json.loads(body)
                 routes = {k: r for k in ROUTED
                           if isinstance(doc, dict) and (r := fleet.route(doc.get(k)))}
-                if len({r[0].name for r in routes.values()}) > 1:
+                if len({r[0].name for r in [*routes.values(), *([hit] if hit else [])]}) > 1:
                     return await PlainTextResponse("One request, one machine",
                                                    status_code=400)(scope, receive, send)
                 if routes:
-                    hit = next(iter(routes.values()))
+                    hit = hit or next(iter(routes.values()))
                     body = json.dumps({**doc, **{k: r[1] for k, r in routes.items()}}).encode()
         if hit:
             resp = await fleet.forward(request, hit[0], path, query, body)
@@ -255,6 +366,23 @@ class PeerProxy:
         if body is not None:  # read to look for an address: the hub's own route reads it again
             receive = _replay(body, receive)
         return await self.app(scope, receive, send)
+
+
+def _by_path(fleet: Fleet, path: str) -> tuple[str, tuple[Peer, str] | None]:
+    """The peer a path names in its next segment after one of PATHS, and the path as that
+    peer serves it: /api/panes/lab:%3/live is lab's /api/panes/%3/live, and
+    /scratch/lab:wip/a.png its /scratch/wip/a.png. A folder is one folder of scratch, and no
+    segment climbs (ValueError): the peer serves what the hub asks, wherever it points."""
+    for base in PATHS:
+        first, slash, rest = path.removeprefix(base).partition("/")
+        if not path.startswith(base) or not (hit := fleet.route(first)) or (
+                (base, rest) in HUB_ANSWERS):
+            continue
+        if any(s in (".", "..") or "\\" in s or "\0" in s for s in rest.split("/")) or (
+                base != "/api/panes/" and not scratch.folder_name(hit[1])):
+            raise ValueError("No such page")
+        return f"{base}{quote(hit[1], safe='')}{slash}{quote(rest)}", hit
+    return path, None
 
 
 def _replay(body: bytes, receive):

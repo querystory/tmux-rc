@@ -271,5 +271,16 @@ tmux-rc fills in the rest in the background, so the gallery never waits for it:
   its own `$TMUX_PANE`, since the subagent runs in that pane; a worker in another pane
   rewrites it with its own when it starts.
 
+## Several machines
+
+With [several machines](design/multi-machine.md), each keeps its own scratch, served by
+its own daemon. The hub's gallery, Recent and each pane's Links show every online
+machine's pages beside its own, a peer's folder `wip` named `lab:wip`, and open them
+through the hub at `/scratch/lab:wip/`, under the same sandbox. Nothing is copied: a page
+stays where its agent wrote it, and a peer that is offline simply drops out of the list.
+Its Ready notice and push, and messages from the viewer, reach the peer's pane. Pins and
+the Archived shelf stay per machine. The hub needs `TMUXRC_SCRATCH_DIR` set too, for the
+gallery to exist there.
+
 The reasoning behind the gallery, the sandbox, the sidecars and the archive is in the
 [design note](design/scratch-previews.md).
