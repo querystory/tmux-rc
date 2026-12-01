@@ -39,6 +39,7 @@ from .telemetry import emit_pane_event
 logger = logging.getLogger(__name__)
 
 POLL_SECONDS = 1.5
+STALE_AFTER_SECONDS = 40 * POLL_SECONDS
 # A user wait no earlier parse read is published only when a second capture this long after
 # the first still shows that screen: Codex flashes its own approval review for a moment, and
 # a ~1.5s tick plus the parse would otherwise hold that flash on the card (and push it).
@@ -473,7 +474,7 @@ class Watcher:
         instead of silently serving stale cards (as happened after a resize/reload)."""
         return (
             self._collection_failed
-            or (self._last_tick > 0 and (time.time() - self._last_tick) > 5 * POLL_SECONDS)
+            or (self._last_tick > 0 and (time.time() - self._last_tick) > STALE_AFTER_SECONDS)
         )
 
     def booted(self) -> bool:

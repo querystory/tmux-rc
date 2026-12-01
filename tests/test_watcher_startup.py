@@ -439,6 +439,14 @@ def test_failed_pane_collection_reports_stale(inventory, monkeypatch):
     assert w.is_stale()
 
 
+def test_a_slow_classifier_is_not_stale_between_pane_heartbeats(inventory):
+    w, _ = inventory
+    w._last_tick = time.time() - 20
+    assert not w.is_stale()
+    w._last_tick = time.time() - W.STALE_AFTER_SECONDS - 1
+    assert w.is_stale()
+
+
 def test_slow_tick_still_beats_per_pane(inventory, monkeypatch):
     w, _ = inventory
     w._last_tick = ended = time.time() - 60  # the previous tick ended long ago
