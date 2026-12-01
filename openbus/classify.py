@@ -23,6 +23,7 @@ from functools import lru_cache
 from itertools import islice, product
 from pathlib import Path
 
+from .config import summary_language_prompt
 from .tmux import (
     DIM_CLOSE,
     DIM_OPEN,
@@ -395,11 +396,15 @@ def compose_prompt(read_prompt) -> str:
 
 
 def parser_prompt() -> str:
-    return compose_prompt(_load_prompt)
+    return compose_prompt(_load_prompt) + summary_language_prompt(
+        "`headline`, each `events[].text` and `events[].meta`"
+    )
 
 
 def bootstrap_prompt() -> str:
-    return _load_prompt("bootstrap_prompt.txt")
+    return _load_prompt("bootstrap_prompt.txt") + summary_language_prompt(
+        "`name`, `summary`, and each `events[].text`"
+    )
 
 
 def _codex_model_segments(line: str) -> list[int]:

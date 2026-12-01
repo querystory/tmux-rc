@@ -17,6 +17,7 @@ import time
 from concurrent.futures import Future
 from functools import cache
 
+from .config import summary_language_prompt
 from .telemetry import emit_parse
 
 logger = logging.getLogger(__name__)
@@ -421,6 +422,7 @@ def one_sentence(prompt: str) -> str | None:
     wait, t0 = _admit()
     if wait > 0:
         return None  # skip while rate-limited — same gate as classify_text
+    prompt += summary_language_prompt("the sentence")
     try:
         types = genai_types()
         resp = _generate(model=_MODEL, contents=[prompt],

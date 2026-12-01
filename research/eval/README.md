@@ -153,6 +153,7 @@ loosen the score.
   "prior": ["…an earlier frame…"],    // optional: earlier captures, sent as production does
   "reply": "…agent message…",         // optional: the agent's last message, from its transcript
   "processes": ["node …/bin/codex"],  // optional: argv under the pane, for node/bun-hosted agents
+  "summary_language": "zh-CN",        // optional: run this sample with that summary language
   "expected": { "tool": "claude", "activity": "idle", "headline": "…" }
 }
 ```

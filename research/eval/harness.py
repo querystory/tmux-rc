@@ -37,6 +37,7 @@ bench) — one place that assembles the production payload and calls the model.
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -74,6 +75,7 @@ class Sample:
     reply: str | None = None  # the agent's last transcript message, as the watcher reads it
     turn_live: bool | None = None  # Codex's rollout has a turn open, as the watcher reads it
     processes: tuple[str, ...] = ()  # the process tree under the pane, argv space-joined
+    summary_language: str | None = None
 
     @classmethod
     def load(cls, path: Path) -> Sample:
@@ -88,6 +90,7 @@ class Sample:
             reply=d.get("reply"),
             turn_live=d.get("turn_live"),
             processes=tuple(d.get("processes", ())),
+            summary_language=d.get("summary_language"),
             capture=d["capture"],
             expected=d["expected"],
         )
@@ -121,7 +124,9 @@ def run_classifier(sample: Sample, llm_fn) -> dict:
         title=sample.title or sample.name,
         pid="0" if procs else "",
     )
-    with patch.object(classify_mod, "processes", lambda _pid: list(procs)), \
+    with patch.dict(os.environ, {
+        "TMUXRC_SUMMARY_LANGUAGE": sample.summary_language or "",
+    }), patch.object(classify_mod, "processes", lambda _pid: list(procs)), \
          patch.object(tmux, "proc_read", lambda p, _name: procs[p]):  # program() reads it
         return classify(
             pane, sample.capture, llm_fn=llm_fn, prior=list(sample.prior),

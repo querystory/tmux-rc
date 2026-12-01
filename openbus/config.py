@@ -1,5 +1,4 @@
-"""Env-driven JSON list config — the one shape launchers and Live models share: an env var
-holding an inline JSON list, or a path to a file containing one."""
+"""Environment-backed configuration shared by the daemon, launchers and tools."""
 
 from __future__ import annotations
 
@@ -10,6 +9,51 @@ from collections.abc import Callable
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
+
+
+_ENGLISH = frozenset({"en", "en-gb", "en-us", "english"})
+_LANGUAGE_NAMES = {
+    "zh": "Simplified Chinese (zh-CN)",
+    "zh-cn": "Simplified Chinese (zh-CN)",
+    "zh_cn": "Simplified Chinese (zh-CN)",
+    "zh-hans": "Simplified Chinese (zh-Hans)",
+    "zh_hans": "Simplified Chinese (zh-Hans)",
+    "zh-hans-cn": "Simplified Chinese (zh-Hans-CN)",
+    "zh-sg": "Simplified Chinese (zh-SG)",
+    "chinese": "Simplified Chinese (zh-CN)",
+    "simplified chinese": "Simplified Chinese (zh-CN)",
+    "中文": "Simplified Chinese (zh-CN)",
+    "简体中文": "Simplified Chinese (zh-CN)",
+    "zh-hant": "Traditional Chinese (zh-Hant)",
+    "zh_hant": "Traditional Chinese (zh-Hant)",
+    "zh-hant-tw": "Traditional Chinese (zh-Hant-TW)",
+    "zh-hk": "Traditional Chinese (zh-HK)",
+    "zh-tw": "Traditional Chinese (zh-TW)",
+    "traditional chinese": "Traditional Chinese (zh-Hant)",
+    "繁體中文": "Traditional Chinese (zh-Hant)",
+    "繁体中文": "Traditional Chinese (zh-Hant)",
+}
+
+
+def summary_language() -> str | None:
+    raw = " ".join(os.environ.get("TMUXRC_SUMMARY_LANGUAGE", "").split())
+    if not raw or raw.casefold() in _ENGLISH:
+        return None
+    return _LANGUAGE_NAMES.get(raw.casefold(), raw)
+
+
+def summary_language_prompt(fields: str) -> str:
+    language = summary_language()
+    if language is None:
+        return ""
+    return (
+        f"\n\nSUMMARY LANGUAGE: Write {fields} entirely in {language}, regardless of the "
+        "language of the instructions and examples above. Translate short notes in those "
+        "fields too. Keep every other field, and all quoted terminal text, commands, code, "
+        "URLs, file paths, identifiers, PR titles, agent and model names, offers, "
+        "copyables, and question text and options exactly as shown. Do not translate "
+        "literal text the user must send or compare.\n"
+    )
 
 
 def dotenv_path() -> Path:

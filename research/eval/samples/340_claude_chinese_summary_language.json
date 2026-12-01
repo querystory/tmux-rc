@@ -1,0 +1,16 @@
+{
+  "description": "Synthetic: TMUXRC_SUMMARY_LANGUAGE=zh-CN makes the headline Chinese while the classifier contract and the user's literal question stay unchanged.",
+  "current_command": "claude",
+  "summary_language": "zh-CN",
+  "capture": "\u001e[visible screen]\u001f\n❯ add the overdue filter to the invoice list\n\n● Added an overdue filter backed by the invoice due date, with the empty state\n  covered. The list tests pass.\n\n  Should I open the pull request now?\n\n✻ Worked for 16s · done 9:42 AM\n──────────────────────────────────────────────────────────────────────────────────\n❯\n──────────────────────────────────────────────────────────────────────────────────\n  ~/src/brightmoor/ledger on main | Opus 5.5 | dev@example.com\n  session: +34/-7 lines · 11% ctx · 21m · $1.40\n  ⏵⏵ accept edits on (shift+tab to cycle)",
+  "expected": {
+    "tool": "claude",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "question": {
+      "answer_style": "text",
+      "reply_buttons": true
+    },
+    "headline": "正在询问是否现在为发票逾期筛选创建 PR"
+  }
+}

@@ -20,7 +20,7 @@ from urllib.parse import quote
 
 from dotenv import load_dotenv
 
-from openbus.config import dotenv_path
+from openbus.config import dotenv_path, summary_language_prompt
 from openbus.pr_titles import run_gh
 from openbus.repository import github_repository
 from openbus.scratch_markdown import tokens
@@ -385,7 +385,11 @@ def build(facts: dict, reg: dict, ask) -> dict:
     or None."""
     reg.setdefault("themes", {})
     d = lay(reg, facts)
-    reply = ask((HERE / "digest_prompt.txt").read_text(), json.dumps({
+    system = (HERE / "digest_prompt.txt").read_text() + summary_language_prompt(
+        "`themes[].name`, `themes[].short`, `themes[].outcome`, `asks[].text`, "
+        "`daily`, and `weekly`"
+    )
+    reply = ask(system, json.dumps({
         "themes": [{**{k: t[k] for k in ("id", "name", "short", "holds", "outcome")},
                     "state": STATES[t["state"]], "share": t["share"],
                     "work": [{"repo": hidden(p["repo"]) or p["repo"], "title": p["title"],
