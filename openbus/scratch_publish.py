@@ -212,6 +212,13 @@ def _failed(root: Path, name: str, inode: int, why: str | None) -> None:
                                        **({"publish_failed": why} if why else {})}, inode)
 
 
+def kept(meta: Path) -> dict:
+    """What a writer regenerating a folder's meta.json carries over: its opt-in, its failure
+    and any update mark, which it drops only once every file of the folder is written."""
+    return {k: v for k, v in scratch.load(meta, {}).items()
+            if k in ("publish", "publish_failed", "updating")}
+
+
 def _without(meta: dict, *fields: str) -> dict:
     return {k: v for k, v in meta.items() if k not in fields}
 

@@ -25,6 +25,7 @@ from openbus.pr_titles import run_gh
 from openbus.repository import github_repository
 from openbus.scratch import load
 from openbus.scratch_markdown import tokens
+from openbus.scratch_publish import kept
 
 DAY = 86400
 HERE = Path(__file__).parent
@@ -584,10 +585,8 @@ def publish(d: dict, root: Path) -> None:
     for name, (_, title, verdict, _) in views.items():
         folder = root / f"digest-{name}"
         folder.mkdir(parents=True, exist_ok=True)
-        published = {k: v for k, v in load(folder / "meta.json", {}).items()
-                     if k in ("publish", "publish_failed", "updating")}
-        (folder / "meta.json").write_text(json.dumps({  # its opt-in and mark kept
-            "title": title, "description": verdict.split(". ")[0], **published,
+        (folder / "meta.json").write_text(json.dumps({
+            "title": title, "description": verdict.split(". ")[0], **kept(folder / "meta.json"),
             "pane": os.environ.get("TMUX_PANE", ""), "created": when.isoformat("T", "seconds")}))
         picks = "".join(f'<input type="radio" name="view" id="{v}"{" checked" * (v == name)}>'
                         for v in views)
