@@ -340,7 +340,7 @@ def test_a_walk_down_a_counted_picker_is_sent(monkeypatch):
 @pytest.mark.parametrize("alternate_layout", [False, True])
 def test_quoted_rows_distinguish_duplicate_titles(monkeypatch, alternate_layout):
     sample = Path(__file__).resolve().parents[1] / (
-        "research/eval/samples/235_codex_resume_duplicate_titles.json"
+        "research/eval/samples/332_codex_resume_duplicate_titles.json"
     )
     second = json.loads(sample.read_text())["capture"]
     first = second.replace("  › 2d", "    2d").replace("    2d", "  › 2d", 1)
