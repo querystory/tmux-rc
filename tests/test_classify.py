@@ -2133,3 +2133,8 @@ def test_a_draft_under_a_blank_first_row_is_not_fresh():
     typed = _NEW_SESSION.replace("❯ ", "❯ plant the tomatoes first")
     r = classify(_pane("claude"), typed, _llm(fresh))
     assert not {"fresh", "resumable"} & r.keys()
+    # Codex's box has no bottom rule: it runs to its footer, the screen's last row.
+    codex = {"tool": "codex", "activity": "idle", "fresh": True}
+    for draft, want in (("", True), ("\n  plant the tomatoes first\n", None)):
+        screen = f">_ OpenAI Codex (v0.1)\n\n› \n{draft}\n  ? for shortcuts"
+        assert classify(_pane("codex"), screen, _llm(codex)).get("resumable") is want, draft

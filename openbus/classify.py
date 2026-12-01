@@ -242,21 +242,19 @@ _EMPTY_INPUT_RE = re.compile(_PROMPT_ROW + r"[ \xa0\t│]*$(?![\s\S]*" + _PROMPT
                              re.MULTILINE)
 
 
-def _input_end(visible: str, box: re.Match) -> int:
+def _input_end(visible: str, box: re.Match, ruled: bool) -> int:
     """Where the input box an empty prompt row (_EMPTY_INPUT_RE) opens ends: past the rows a
-    draft begun on a blank first row goes on to, up to the box's edge. A box with a bottom
-    rule (Claude Code's, the last rule on screen: one above it is a typed draft row) keeps
-    the draft's blank rows inside it; one without (Codex's) ends at a blank row, under
-    which its footer goes."""
+    draft begun on a blank first row goes on to, blank rows included, up to the box's edge.
+    A ruled box's (Claude Code's) edge is the last rule on screen, so a typed rule-like row
+    above it is draft; any other box's (Codex's) is the last row on screen, its footer."""
     rows = visible[box.end() + 1:].split("\n")
-    rules = [i for i, r in enumerate(rows)
-             if r.strip(" \t\xa0│") and not r.strip(" \t\xa0│╰╯─━")]
+    shown = [i for i, r in enumerate(rows) if r.strip(" \t\xa0│")]
+    rules = [i for i in shown if not rows[i].strip(" \t\xa0│╰╯─━")] if ruled else []
+    edge = (rules or shown or [0])[-1]
     end = stop = box.end()
-    for i, row in enumerate(rows):
+    for i, row in enumerate(rows[:edge]):
         stop += len(row) + 1
-        if rules[-1:] == [i] or not (row.strip(" \t\xa0│") or rules):
-            break
-        if row.strip(" \t\xa0│"):
+        if i in shown:
             end = stop
     return end
 
@@ -660,7 +658,8 @@ def _ground_visible_fields(
     # Below an idle input box is only chrome: the re-read never sees it, so a list there
     # cannot be read as the question again.
     box = _EMPTY_INPUT_RE.search(visible)
-    evidence = (visible[:_input_end(visible, box)] if box else visible) if bad_action \
+    ruled = (host_tool or result.get("tool")) == "claude"
+    evidence = (visible[:_input_end(visible, box, ruled)] if box else visible) if bad_action \
         else identity_chrome
     receipt = None
     if bad_question and host_tool == "omp" and (
@@ -1217,7 +1216,8 @@ def _ground_fresh(result: dict, visible: str) -> None:
     result.pop("resumable", None)
     tool = result.get("tool")
     box = _EMPTY_INPUT_RE.search(visible)
-    empty = tool not in ("claude", "codex") or bool(box and _input_end(visible, box) == box.end())
+    empty = tool not in ("claude", "codex") or bool(
+        box and _input_end(visible, box, tool == "claude") == box.end())
     if not (fresh is True and empty and tool in _AGENT_TOOLS
             and result.get("activity") == "idle"
             and not any(result.get(k) for k in ("question", "rewind", "offers"))):
