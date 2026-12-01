@@ -297,7 +297,7 @@ DETAIL = {
     "backup verify": {"secret": True, "headline": "sudo is asking for a password.",
                       "status_line": "sudo is asking for a password."},
     "e2e triage": {
-        "model": "Opus 5", "context_pct": 41, "cost": "$3.12", "mode": "accept-edits",
+        "model": "Opus 5", "context_pct": 41, "cost": "$3.12", "mode": "accept edits",
         "session_summary": "The checkout flake reproduces only when the payment iframe loads "
                         "after the coupon request. A traced 20x rerun is in progress; next is "
                         "waiting on the iframe instead of network idle, then a PR.",
@@ -380,7 +380,7 @@ DETAIL = {
     "terraform plan review": {
         "activity": "waiting", "waiting_on": "external", "model": "Opus 5", "context_pct": 58,
         "cost": "$2.05",
-        "mode": "plan", "agents": 3,
+        "mode": "plan mode", "agents": 3,
         "subagents": [{"label": "Check replacements for data loss", "state": "running",
                     "elapsed": "3m", "tokens": "21.7k"},
                    {"label": "Cross-check IAM changes", "state": "running", "elapsed": "2m",
