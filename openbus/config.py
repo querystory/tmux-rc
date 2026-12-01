@@ -11,197 +11,40 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 
-_ENGLISH = frozenset({"en", "en-gb", "en-us", "english"})
-_LANGUAGE_ALIASES = {
-    "zh": "Simplified Chinese (zh-CN)",
-    "zh-cn": "Simplified Chinese (zh-CN)",
-    "zh_cn": "Simplified Chinese (zh-CN)",
-    "zh-hans": "Simplified Chinese (zh-Hans)",
-    "zh_hans": "Simplified Chinese (zh-Hans)",
-    "zh-hans-cn": "Simplified Chinese (zh-Hans-CN)",
-    "zh-sg": "Simplified Chinese (zh-SG)",
+_MAJOR_LANGUAGES = {
+    "es": "Spanish",
+    "fr": "French",
+    "de": "German",
+    "ja": "Japanese",
+    "pt": "Portuguese",
+}
+_CHINESE_NAMES = {
     "chinese": "Simplified Chinese (zh-CN)",
     "simplified chinese": "Simplified Chinese (zh-CN)",
     "中文": "Simplified Chinese (zh-CN)",
     "简体中文": "Simplified Chinese (zh-CN)",
-    "zh-hant": "Traditional Chinese (zh-Hant)",
-    "zh_hant": "Traditional Chinese (zh-Hant)",
-    "zh-hant-tw": "Traditional Chinese (zh-Hant-TW)",
-    "zh-hk": "Traditional Chinese (zh-HK)",
-    "zh-tw": "Traditional Chinese (zh-TW)",
     "traditional chinese": "Traditional Chinese (zh-Hant)",
     "繁體中文": "Traditional Chinese (zh-Hant)",
     "繁体中文": "Traditional Chinese (zh-Hant)",
-    "arabic": "Arabic",
-    "العربية": "Arabic",
-    "bengali": "Bengali",
-    "বাংলা": "Bengali",
-    "czech": "Czech",
-    "čeština": "Czech",
-    "cestina": "Czech",
-    "danish": "Danish",
-    "dansk": "Danish",
-    "dutch": "Dutch",
-    "nederlands": "Dutch",
-    "filipino": "Filipino",
-    "tagalog": "Filipino",
-    "finnish": "Finnish",
-    "suomi": "Finnish",
-    "french": "French",
-    "français": "French",
-    "francais": "French",
-    "german": "German",
-    "deutsch": "German",
-    "greek": "Greek",
-    "ελληνικά": "Greek",
-    "hebrew": "Hebrew",
-    "עברית": "Hebrew",
-    "hindi": "Hindi",
-    "हिन्दी": "Hindi",
-    "हिंदी": "Hindi",
-    "hungarian": "Hungarian",
-    "magyar": "Hungarian",
-    "indonesian": "Indonesian",
-    "bahasa indonesia": "Indonesian",
-    "italian": "Italian",
-    "italiano": "Italian",
-    "japanese": "Japanese",
-    "日本語": "Japanese",
-    "korean": "Korean",
-    "한국어": "Korean",
-    "malay": "Malay",
-    "bahasa melayu": "Malay",
-    "norwegian": "Norwegian",
-    "norsk": "Norwegian",
-    "persian": "Persian",
-    "farsi": "Persian",
-    "فارسی": "Persian",
-    "polish": "Polish",
-    "polski": "Polish",
-    "portuguese": "Portuguese",
-    "português": "Portuguese",
-    "portugues": "Portuguese",
-    "romanian": "Romanian",
-    "română": "Romanian",
-    "romana": "Romanian",
-    "russian": "Russian",
-    "русский": "Russian",
-    "spanish": "Spanish",
-    "español": "Spanish",
-    "espanol": "Spanish",
-    "swahili": "Swahili",
-    "kiswahili": "Swahili",
-    "swedish": "Swedish",
-    "svenska": "Swedish",
-    "thai": "Thai",
-    "ไทย": "Thai",
-    "turkish": "Turkish",
-    "türkçe": "Turkish",
-    "turkce": "Turkish",
-    "ukrainian": "Ukrainian",
-    "українська": "Ukrainian",
-    "urdu": "Urdu",
-    "اردو": "Urdu",
-    "vietnamese": "Vietnamese",
-    "tiếng việt": "Vietnamese",
-    "tieng viet": "Vietnamese",
-}
-_LANGUAGE_CODES = {
-    "af": "Afrikaans",
-    "am": "Amharic",
-    "ar": "Arabic",
-    "az": "Azerbaijani",
-    "be": "Belarusian",
-    "bg": "Bulgarian",
-    "bn": "Bengali",
-    "bs": "Bosnian",
-    "ca": "Catalan",
-    "cs": "Czech",
-    "cy": "Welsh",
-    "da": "Danish",
-    "de": "German",
-    "el": "Greek",
-    "es": "Spanish",
-    "et": "Estonian",
-    "eu": "Basque",
-    "fa": "Persian",
-    "fi": "Finnish",
-    "fil": "Filipino",
-    "fr": "French",
-    "ga": "Irish",
-    "gl": "Galician",
-    "gu": "Gujarati",
-    "he": "Hebrew",
-    "hi": "Hindi",
-    "hr": "Croatian",
-    "hu": "Hungarian",
-    "hy": "Armenian",
-    "id": "Indonesian",
-    "is": "Icelandic",
-    "it": "Italian",
-    "ja": "Japanese",
-    "ka": "Georgian",
-    "kk": "Kazakh",
-    "km": "Khmer",
-    "kn": "Kannada",
-    "ko": "Korean",
-    "lo": "Lao",
-    "lt": "Lithuanian",
-    "lv": "Latvian",
-    "mk": "Macedonian",
-    "ml": "Malayalam",
-    "mn": "Mongolian",
-    "mr": "Marathi",
-    "ms": "Malay",
-    "my": "Burmese",
-    "nb": "Norwegian",
-    "ne": "Nepali",
-    "nl": "Dutch",
-    "no": "Norwegian",
-    "pa": "Punjabi",
-    "pl": "Polish",
-    "ps": "Pashto",
-    "pt": "Portuguese",
-    "ro": "Romanian",
-    "ru": "Russian",
-    "si": "Sinhala",
-    "sk": "Slovak",
-    "sl": "Slovenian",
-    "so": "Somali",
-    "sq": "Albanian",
-    "sr": "Serbian",
-    "sv": "Swedish",
-    "sw": "Swahili",
-    "ta": "Tamil",
-    "te": "Telugu",
-    "th": "Thai",
-    "tl": "Filipino",
-    "tr": "Turkish",
-    "uk": "Ukrainian",
-    "ur": "Urdu",
-    "uz": "Uzbek",
-    "vi": "Vietnamese",
-    "zu": "Zulu",
 }
 
 
 def summary_language() -> str | None:
     raw = " ".join(os.environ.get("TMUXRC_SUMMARY_LANGUAGE", "").split())
-    key = raw.casefold()
-    if not raw or key in _ENGLISH:
+    if not raw:
         return None
-    if key in _LANGUAGE_ALIASES:
-        return _LANGUAGE_ALIASES[key]
-    tag = key.replace("_", "-")
+    tag = raw.casefold().replace("_", "-")
     base = tag.split("-", 1)[0]
-    if base in {"en", "zh"}:
-        if base == "en":
-            return None
+    if base == "en" or tag == "english":
+        return None
+    if tag in _CHINESE_NAMES:
+        return _CHINESE_NAMES[tag]
+    if base == "zh":
         traditional = any(part in tag for part in ("hant", "tw", "hk", "mo"))
         script = "Traditional" if traditional else "Simplified"
         code = "zh-CN" if tag == "zh" else raw
         return f"{script} Chinese ({code})"
-    if name := _LANGUAGE_CODES.get(base):
+    if name := _MAJOR_LANGUAGES.get(base):
         return f"{name} ({raw})"
     return raw
 

@@ -279,7 +279,7 @@ Loaded from `.env` at startup (real shell env vars still override). See `.env.ex
 | `TMUXRC_GEMINI_MODEL` | `gemini-3.1-flash-lite` | the classifier model |
 | `TMUXRC_IN_PER_M` / `TMUXRC_OUT_PER_M` | `0.25` / `1.50` | its USD prices per 1M tokens, for the cost figures |
 | `TMUXRC_LLM_TIMEOUT_MS` | `20000` | per-call timeout |
-| `TMUXRC_SUMMARY_LANGUAGE` | unset (English) | language for model-written summaries and digest prose: a BCP-47 tag or language name. Built-ins include Chinese, Japanese, Korean, French, German, Spanish, Portuguese, Italian, Russian, Arabic, Hindi, Bengali, Indonesian, Malay, Thai, Vietnamese, Turkish, Dutch, Polish, Swedish, Norwegian, Danish, Finnish, Czech, Greek, Hebrew, Ukrainian, Romanian, Hungarian, Persian, Urdu, Swahili and Filipino; other valid names and tags also pass through |
+| `TMUXRC_SUMMARY_LANGUAGE` | unset (English) | language for model-written summaries and digest prose: a BCP-47 tag or language name. Built in: English, German, French, Spanish, Japanese, Simplified Chinese, Traditional Chinese and Portuguese; other values pass through as written |
 | `TMUXRC_NO_LLM` | unset | `1` runs heuristics-only (no model calls) |
 | `TMUXRC_TARGET` | unset (all panes) | watch one pane: a pane id (`%3`) or `session:window[.pane]` by index. The derived labels `.env.example` describes also work; a card's title does not |
 | `TMUXRC_TMUX_SOCKET` | unset (default server) | a `tmux -L` socket name, for a dev daemon that must not touch your real server |

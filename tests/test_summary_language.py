@@ -28,29 +28,30 @@ def test_english_is_the_default(monkeypatch, value):
     [
         ("zh", "Simplified Chinese (zh-CN)"),
         ("zh-CN", "Simplified Chinese (zh-CN)"),
-        ("zh_hans", "Simplified Chinese (zh-Hans)"),
         ("Chinese", "Simplified Chinese (zh-CN)"),
         ("简体中文", "Simplified Chinese (zh-CN)"),
         ("zh-TW", "Traditional Chinese (zh-TW)"),
+        ("繁體中文", "Traditional Chinese (zh-Hant)"),
         ("Japanese", "Japanese"),
         ("ja", "Japanese (ja)"),
         ("ja-JP", "Japanese (ja-JP)"),
-        ("ko-KR", "Korean (ko-KR)"),
-        ("français", "French"),
         ("de-DE", "German (de-DE)"),
         ("es-MX", "Spanish (es-MX)"),
+        ("pt", "Portuguese (pt)"),
         ("pt-BR", "Portuguese (pt-BR)"),
-        ("ru", "Russian (ru)"),
-        ("ar", "Arabic (ar)"),
-        ("hi-IN", "Hindi (hi-IN)"),
-        ("العربية", "Arabic"),
-        ("fil-PH", "Filipino (fil-PH)"),
-        ("unknown-language", "unknown-language"),
     ],
 )
 def test_language_aliases(monkeypatch, value, language):
     _set(monkeypatch, value)
     assert summary_language() == language
+
+
+@pytest.mark.parametrize(
+    "value", ["ko-KR", "ru", "ar", "hi-IN", "العربية", "fil-PH", "français"]
+)
+def test_other_languages_pass_through(monkeypatch, value):
+    _set(monkeypatch, value)
+    assert summary_language() == value
 
 
 def test_language_prompt_names_only_summary_fields(monkeypatch):
