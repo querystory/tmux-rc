@@ -66,7 +66,7 @@ CHECKPOINT_EVENTS = 100
 DEAD_SERVER_RETENTION = 30 * 86400
 # Bump when classification changes meaning: every pane's stored card is then read again,
 # instead of restoring an older parser's card. Its clocks stand while its screen does.
-CARD_VERSION = 116
+CARD_VERSION = 121
 # LLM parse cadence. We capture every tick (cheap, for the snapshot buffer) but only
 # PARSE when the content fingerprint CHANGED vs. the last parse (or on a forced reparse).
 # `changed` compares against _prev_fp, which is written only on a SUCCESSFUL parse — so a
