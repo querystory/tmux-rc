@@ -1286,8 +1286,9 @@ button.picked:is(:disabled, [aria-disabled="true"]) { opacity: 1; }
 .mach-chip svg { flex: none; }
 .mach-chip em { font-style: normal; font-weight: 500; }
 .mach-chip.off { --m: var(--muted) !important; border-style: dashed; }
-/* A row with both chips: the session text gives way before the pane's name does. */
-.sb-open .t > b { flex-shrink: .2; }
+/* A row with both chips: the session text gives way before the pane's name does. Never a
+   shrink factor under 1: once the session is gone the name shrinks alone, and flex removes
+   only that fraction of the overflow, pushing the chips over the row's age. */
 .sb-open .t > .s { flex-shrink: 3; }
 .acct-opt .mach-this, .acct-opt .mach-n { margin-left: 6px; color: var(--muted); font-size: 11px; font-weight: 400; }
 .sb-acct, .row-acct { display: inline-flex; gap: 4px; align-items: center; min-width: 0; }
