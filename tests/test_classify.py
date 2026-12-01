@@ -2116,11 +2116,12 @@ def test_a_draft_under_a_blank_first_row_is_not_fresh():
     # Shift+Enter first, then words: the prompt row is blank and the draft goes on below it.
     # The re-read sees the whole input box, and the session is not fresh: Resume would land
     # its command after the draft.
-    # Blank rows inside the draft are still the box's, down to its bottom rule.
+    # Blank rows inside the draft are still the box's, down to its bottom rule, and so is a
+    # typed row that looks like a rule.
     bad = {"tool": "claude", "activity": "waiting", "fresh": True,
            "question": {"prompt": "Which bed first?", "answer_style": "text"}}
     fresh = {"tool": "claude", "activity": "idle", "fresh": True}
-    for gap in ("\n", "\n\n"):
+    for gap in ("\n", "\n\n", "\n  ───\n"):
         screen = _NEW_SESSION.replace("❯ \n", f"❯ {gap}  plant the tomatoes first\n")
         seen, reads = [], [bad, fresh]
         def read(_system, user, **_k):

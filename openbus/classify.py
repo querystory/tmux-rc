@@ -245,14 +245,16 @@ _EMPTY_INPUT_RE = re.compile(_PROMPT_ROW + r"[ \xa0\t│]*$(?![\s\S]*" + _PROMPT
 def _input_end(visible: str, box: re.Match) -> int:
     """Where the input box an empty prompt row (_EMPTY_INPUT_RE) opens ends: past the rows a
     draft begun on a blank first row goes on to, up to the box's edge. A box with a bottom
-    rule (Claude Code's) keeps the draft's blank rows inside it; one without (Codex's)
-    ends at a blank row, under which its footer goes."""
+    rule (Claude Code's, the last rule on screen: one above it is a typed draft row) keeps
+    the draft's blank rows inside it; one without (Codex's) ends at a blank row, under
+    which its footer goes."""
     rows = visible[box.end() + 1:].split("\n")
-    rule = [bool(r.strip(" \t\xa0│")) and not r.strip(" \t\xa0│╰╯─━") for r in rows]
+    rules = [i for i, r in enumerate(rows)
+             if r.strip(" \t\xa0│") and not r.strip(" \t\xa0│╰╯─━")]
     end = stop = box.end()
-    for row, edge in zip(rows, rule, strict=True):
+    for i, row in enumerate(rows):
         stop += len(row) + 1
-        if edge or not (row.strip(" \t\xa0│") or any(rule)):
+        if rules[-1:] == [i] or not (row.strip(" \t\xa0│") or rules):
             break
         if row.strip(" \t\xa0│"):
             end = stop
