@@ -1429,6 +1429,12 @@ def classify(
         result.update(tool="shell", activity="idle")
         result.pop("question", None)
         result.pop("rewind", None)
+    # The mode is Claude Code's status line, read as it is for the model's context, in the
+    # words the screen shows: the model's own "mode" picks from a list with no auto mode.
+    # Only on a Claude card, since another agent's last rows may quote that line.
+    result.pop("mode", None)
+    if result.get("tool") == "claude" and (mode := claude_mode(visible)):
+        result["mode"] = mode
     _fold_sends(result)
     # Before grounding, since a misquoted ask would otherwise send the re-read a viewport
     # cut above the quota notice (the re-read's own ask is dropped inside it).
