@@ -539,7 +539,8 @@ async def lifespan(app: FastAPI):
     app.state.watcher.start()
     _advertise_scratch()
     app.state.push = PushManager(app.state.watcher, scratch=_scratch_dir and Path(_scratch_dir),
-                                 shoot=lambda item: (_sidecars([item]), _republish(item)))
+                                 shoot=lambda item: _sidecars([item]),
+                                 settled=lambda item: _republish(item))  # defined below
     app.state.push.start()
     app.state.usage = PlanUsage(app.state.history, profiles=accounts.metered)
     app.state.worktrees = Worktrees()

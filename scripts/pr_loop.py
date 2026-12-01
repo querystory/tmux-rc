@@ -25,7 +25,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from openbus.scratch_publish import kept
+from openbus.scratch_publish import finished, kept
 
 COPILOT = "copilot-pull-request-reviewer"
 MARKER = "<!-- pr-loop -->"  # tags our own replies, so a rerun can tell them apart
@@ -1072,8 +1072,7 @@ def gate(ctx, outcome):
         (folder / "meta.json").write_text(json.dumps(meta))
         (folder / "index.html").write_text(render_page(m, brand_kit(), when))
         (folder / "index.md").unlink(missing_ok=True)  # an older run's page
-        del meta["updating"]
-        (folder / "meta.json").write_text(json.dumps(meta))
+        finished(folder / "meta.json")
         url = os.environ.get("TMUXRC_SCRATCH_URL")
         where = f"{url}/{folder.name}/" if url else str(folder)
     print("\n" + summary_text(m, where))

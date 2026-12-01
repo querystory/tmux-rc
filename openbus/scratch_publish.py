@@ -219,6 +219,12 @@ def kept(meta: Path) -> dict:
             if k in ("publish", "publish_failed", "updating")}
 
 
+def finished(meta: Path) -> None:
+    """Drop the update mark once every file is written, from meta.json as it is now: an
+    Unpublish made meanwhile stays made."""
+    meta.write_text(json.dumps(_without(scratch.load(meta, {}), "updating")))
+
+
 def _without(meta: dict, *fields: str) -> dict:
     return {k: v for k, v in meta.items() if k not in fields}
 
@@ -278,9 +284,10 @@ def later(job, name: str, tell) -> None:
 
 
 def ready(root: Path, name: str, web: Path, tell) -> None:
-    """A page landed (push.landed), or its thumbnail did: copy it again if it is published
-    and not being revised."""
-    if _copyable(scratch.named(root, name)):
+    """A folder changed and is whole (push.landed), or its thumbnail landed: copy it again if
+    it is published and not being revised. Not after a failed copy: that waits for the user's
+    retry (Publish), so a refusal is not pushed again at every change."""
+    if _copyable(card := scratch.named(root, name)) and not card["publish_failed"]:
         later(lambda: publish(root, name, web), name, tell)
 
 

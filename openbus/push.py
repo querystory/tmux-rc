@@ -491,7 +491,8 @@ def _push_text(value, limit: int) -> str:
 
 class PushManager:
     def __init__(self, watcher, store: PushStore | None = None, *, clock=time.monotonic,
-                 sender=None, scratch: Path | None = None, shoot=lambda _item: None):
+                 sender=None, scratch: Path | None = None, shoot=lambda _item: None,
+                 settled=lambda _item: None):
         self.watcher = watcher
         self.store = store or PushStore()
         self.sender = sender or PushSender(self.store)
@@ -504,6 +505,7 @@ class PushManager:
         self._task: asyncio.Task | None = None
         self.scratch = scratch  # the scratch dir whose pending pages notify as they land
         self.shoot = shoot  # what queues a landed page's thumbnail (scratch_sidecars.queue)
+        self.settled = settled  # told of every folder seen whole after a change, news or not
         self._mtimes: dict[str, tuple] | None = None
         self._waiting: dict[tuple[str, int], str] = {}
         self._marked: dict[tuple[str, int], float] = {}  # when an update's mark was made
@@ -607,6 +609,8 @@ class PushManager:
                      if (seen or {}).get(n) != at or n in waiting]:
             item = scratch.read(self.scratch, self.scratch / name)
             key = item and (name, item["inode"])
+            if item and not (item["pending"] or item["revising"]):
+                self.settled(item)  # its published copy follows (scratch_publish.ready)
             if item:  # a folder replaced under its name: the old one's wait is over
                 self._waiting = {k: v for k, v in self._waiting.items()
                                  if k[0] != name or k == key}

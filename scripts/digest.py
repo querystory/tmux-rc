@@ -23,9 +23,8 @@ from dotenv import load_dotenv
 from openbus.config import dotenv_path
 from openbus.pr_titles import run_gh
 from openbus.repository import github_repository
-from openbus.scratch import load
 from openbus.scratch_markdown import tokens
-from openbus.scratch_publish import kept
+from openbus.scratch_publish import finished, kept
 
 DAY = 86400
 HERE = Path(__file__).parent
@@ -600,8 +599,7 @@ def publish(d: dict, root: Path) -> None:
         "themes": [{"name": t["name"], "state": STATES[t["state"]], "share": round(t["part"], 3)}
                    for t in d["drawn"]]}))
     for name in views:  # every file in place: only now is a copy of it whole (scratch_publish)
-        meta = root / f"digest-{name}/meta.json"
-        meta.write_text(json.dumps({k: v for k, v in load(meta, {}).items() if k != "updating"}))
+        finished(root / f"digest-{name}/meta.json")
 
 
 def model():

@@ -129,13 +129,15 @@ def test_a_copy_started_before_an_unpublish_sends_nothing(root, monkeypatch):
     assert BUCKET == {}
 
 
-def test_a_ready_page_is_copied_unless_unpublished_or_revising(root, monkeypatch):
+def test_a_ready_page_is_copied_unless_unpublished_revising_or_failed(root, monkeypatch):
     jobs = []
     monkeypatch.setattr(P, "later", lambda job, name, tell: jobs.append(name))
     item = {"publish": "https://pages.example/ada/tea%20notes/"}
     meta = root / "tea notes/meta.json"
-    for publish, updating in ((item["publish"], ""), (item["publish"], "v2"), (None, "")):
-        meta.write_text(json.dumps({"publish": publish, "updating": updating}))
+    for publish, updating, failed in ((item["publish"], "", None), (item["publish"], "v2", None),
+                                      (None, "", None), (item["publish"], "", "403 Forbidden")):
+        meta.write_text(json.dumps({"publish": publish, "updating": updating,
+                                    "publish_failed": failed}))
         P.ready(root, "tea notes", WEB_DIR, None)  # as it is now, not as it was queued
     assert jobs == ["tea notes"]
 
