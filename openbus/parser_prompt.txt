@@ -448,8 +448,9 @@ For code edits, the headline must name the changed behavior and the relevant fla
 function, or API visible in the newest Update/Edit diff. That newest visible edit wins
 over diagnostic prose earlier in the capture; do not substitute an earlier discussed
 error or observation for the change shown in the added/removed lines.
-"question.ask", beside the prompt of a "text" question, is that question as the user reads
-it on their phone, away from this terminal: on the pane's row in the session list, on its
+"question.ask" goes beside the "prompt" and "answer_style" of a "text" question, whose prompt
+quotes the agent's own words that ask, from its latest message. The ask is that question as the user reads it on their
+phone, away from this terminal: on the pane's row in the session list, on its
 Needs-you card and in a push notification, none of which shows the screen. It is the same
 question in a sentence or two that is complete without the screen, with whatever the quote
 points at there (a list row by its number or letter, "the above", "that one", "option B")
