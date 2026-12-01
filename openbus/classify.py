@@ -1205,16 +1205,32 @@ def _fold_sends(result: dict) -> None:
 _AGENT_TOOLS = frozenset(_PROCESS_TOOLS.values())
 
 
+# A startup banner the model misses as a welcome screen (Codex's bare header), and what any
+# turn leaves under one: a reply (Codex's "• ", Gemini's "✦ ") or the user's echoed prompt
+# (Gemini's "> …"; Codex's is a › row, which _USER_ROW_RE catches). A banner with neither
+# is a session not begun. Only Codex's banner is read: its input box is proven empty below
+# (_input_end), where Gemini's is not, so a banner there could put Resume over a draft.
+_BANNER_RE = {"codex": re.compile(r"^[ \t]*>_ OpenAI Codex \(v", re.MULTILINE)}
+_TURN_LEFT_RE = {"codex": re.compile(r"^• ", re.MULTILINE),
+                 "gemini": re.compile(r"^[ \t]*(?:✦|> \S)", re.MULTILINE)}
+
+
 def _ground_fresh(result: dict, visible: str) -> None:
     """Keep the model's "fresh" (an agent at its welcome screen with an empty input box, no
-    conversation yet) where its own other fields agree: a known agent, idle, nothing asked.
-    "resumable" is the card's Resume and its sessions, offered wherever the session is fresh;
-    each recent session must be on screen, as everything else the card shows is. Claude
-    Code's and Codex's input box must be empty on screen too, down to its end: Resume types
-    its command into it, which after a draft would go out with it as one prompt."""
+    conversation yet), or read it off a startup banner (_BANNER_RE) with no turn under it,
+    where the model's other fields agree: a known agent, idle, nothing asked. "resumable"
+    is the card's Resume and its sessions, offered wherever the session is fresh; each
+    recent session must be on screen, as everything else the card shows is. Claude Code's
+    and Codex's input box must be empty on screen too, down to its end: Resume types its
+    command into it, which after a draft would go out with it as one prompt."""
     fresh, recent = result.pop("fresh", None), result.pop("recent_sessions", None)
     result.pop("resumable", None)
     tool = result.get("tool")
+    # A turn under the banner rules out the model's "fresh" as much as the banner's.
+    turned = tool in _TURN_LEFT_RE and _TURN_LEFT_RE[tool].search(visible)
+    fresh = not turned and (fresh is True or bool(
+        tool in _BANNER_RE and _BANNER_RE[tool].search(visible)
+        and not _USER_ROW_RE.search(visible)))
     box = _EMPTY_INPUT_RE.search(visible)
     empty = tool not in ("claude", "codex") or bool(
         box and _input_end(visible, box, tool == "claude") == box.end())

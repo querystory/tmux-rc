@@ -2112,6 +2112,29 @@ def test_a_corrective_read_decides_fresh():
         assert (r.get("fresh"), reads) == (fresh, [])
 
 
+def test_a_startup_banner_with_no_turn_under_it_is_fresh():
+    # Codex's bare banner over a › composer holding only its placeholder, which the model
+    # does not read as a welcome: the banner makes it fresh, with Resume. A typed prompt, or
+    # a turn under the banner (a reply, or Codex's sent › row), drops both, and a turn under
+    # Gemini's banner drops the model's own "fresh" too.
+    codex = ("  >_ OpenAI Codex (v0.169.0)\n     ~/src/tide-charts\n\n  Ask about the tides.\n\n"
+             f"› {tmux.PLACEHOLDER_OPEN}Ask Codex to do anything{tmux.PLACEHOLDER_CLOSE}\n\n"
+             "  gpt-6-codex medium · Context 100% left · Context 0% used")
+    composer = codex.split("\n")[5]
+    gemini = (" Gemini CLI v0.68.0\n Signed in with Google /auth\n > scale it\n\n ✦ Scaled.\n"
+              "╭──────────────╮\n│ >  │\n╰──────────────╯\n [INSERT]")
+    for tool, shown, want in (
+            ("codex", codex, (True, True)),
+            ("codex", codex.replace(composer, "› slice it"), (None, None)),
+            ("codex", codex.replace(composer, f"› chart the tides\n\n• Charted.\n\n{composer}"),
+             (None, None)),
+            ("gemini", gemini, (None, None))):
+        for said in ({}, {"fresh": True}):
+            r = classify(_pane(tool), f"{VISIBLE_SCREEN}\n{shown}",
+                         _llm({"tool": tool, "activity": "idle", **said}))
+            assert (r.get("fresh"), r.get("resumable")) == want, (tool, said, shown)
+
+
 def test_a_draft_under_a_blank_first_row_is_not_fresh():
     # Shift+Enter first, then words: the prompt row is blank and the draft goes on below it.
     # The re-read sees the whole input box, and the session is not fresh: Resume would land
