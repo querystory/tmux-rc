@@ -45,6 +45,7 @@ POLL_SECONDS = 1.5
 CONFIRM_SECONDS = 1.2
 MAX_PRS_PER_PANE = 64  # retain recent evidence, bound state/Live payloads
 REPOSITORY_REFRESH_SECONDS = 60.0
+MAX_KNOWN_REPOSITORIES = 20  # each is a few words in every parse's context line
 # Between full ticks, re-check ONLY the focused pane id this often (one cheap tmux call,
 # no capture/LLM) so a pane switch reflects on the phone near-instantly (see _loop). 0.1s
 # is the perceived floor for "instant" switching; the cost is one local `display-message`
@@ -66,7 +67,7 @@ CHECKPOINT_EVENTS = 100
 DEAD_SERVER_RETENTION = 30 * 86400
 # Bump when classification or the fingerprint changes meaning: stored cards then miss
 # their hash once and every pane is re-read, instead of restoring an older parser's card.
-CARD_VERSION = 121
+CARD_VERSION = 122
 # LLM parse cadence. We capture every tick (cheap, for the snapshot buffer) but only
 # PARSE when the content fingerprint CHANGED vs. the last parse (or on a forced reparse).
 # `changed` compares against _prev_fp, which is written only on a SUCCESSFUL parse — so a
@@ -847,6 +848,9 @@ class Watcher:
         unread = set()
         if not prepublish:
             states = [None] * len(panes)
+        if self.use_llm:  # every checkout is known, and current, before a pane is read
+            for p in panes:
+                self._repository_for(p)
         ticks = {self._pool.submit(self._tick_pane, p): (i, p) for i, p in enumerate(panes)}
         for future in as_completed(ticks):
             index, p = ticks[future]
@@ -1107,6 +1111,7 @@ class Watcher:
                     tmux.capture_pane(p.id, lines=BOOTSTRAP_LINES, mark_dim=True),
                     llm_fn,
                     repository=self._repository_for(p),
+                    known=self._known_repositories(),
                 )
             except Exception:  # one pane must never wedge the watcher
                 logger.warning("bootstrap failed for %s", p.id, exc_info=True)
@@ -1179,6 +1184,12 @@ class Watcher:
             cached = (cwd, github_repository(cwd), now + REPOSITORY_REFRESH_SECONDS)
             self._repositories[pane.id] = cached
         return cached[1]
+
+    def _known_repositories(self) -> tuple[str, ...]:
+        """The GitHub repositories the fleet's panes sit in: the checkouts an agent can be
+        working in from another pane's directory, already looked up and cached."""
+        found = {cached[1] for cached in list(self._repositories.values()) if cached[1]}
+        return tuple(sorted(found)[:MAX_KNOWN_REPOSITORIES])
 
     def _accumulate_prs(self, pane_id: str, candidates: list[dict]) -> None:
         """Keep a bounded, most-recently-evidenced set of classifier-confirmed PR work."""
@@ -1643,6 +1654,7 @@ class Watcher:
             # What we last knew, so a failed parse holds that instead of guessing.
             prev_activity=(previous or {}).get("activity"),
             repository=self._repository_for(pane) if self.use_llm else None,
+            known=self._known_repositories(),
         )
         state["turn"] = _turn(said, text)
         # Preserve the parsed conversation name before session is stamped with the

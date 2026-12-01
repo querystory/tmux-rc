@@ -29,17 +29,32 @@ def run_gh(args: list[str], timeout: float, stopping: Event | None = None) -> st
         return None
 
 
+_PR_QUERY = ("query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name)"
+             "{pullRequest(number:$number){title state}}}")
+
+
 def fetch_pr(repo: str, number: int, stopping: Event | None = None) -> dict | None:
-    stdout = run_gh(["pr", "view", str(number), "--repo", repo, "--json", "title,state"], 8,
-                    stopping)
+    """The PR's title and state; state MISSING only when GitHub itself answers that the
+    repository has no such PR (a bare #N about another repo lands on the pane's own).
+    None for every failure that proves nothing: network, auth, rate limit, a repository
+    this login cannot see."""
+    owner, _, name = repo.partition("/")
+    stdout = run_gh(["api", "graphql", "-f", f"query={_PR_QUERY}", "-f", f"owner={owner}",
+                     "-f", f"name={name}", "-F", f"number={number}"], 8, stopping)
     try:
-        data = json.loads(stdout or "")
-        title, state = data.get("title"), data.get("state")
+        reply = json.loads(stdout or "")
+        pr = reply["data"]["repository"]["pullRequest"]
+        if pr is None:
+            where = ["repository", "pullRequest"]
+            missing = any(e.get("type") == "NOT_FOUND" and e.get("path") == where
+                          for e in reply["errors"])
+            return {"title": None, "state": "MISSING"} if missing else None
+        title, state = pr.get("title"), pr.get("state")
         return {
             "title": title.strip()[:300] if isinstance(title, str) and title.strip() else None,
             "state": state if state in ("OPEN", "MERGED", "CLOSED") else None,
         }
-    except (ValueError, AttributeError):
+    except (ValueError, AttributeError, LookupError, TypeError):
         return None
 
 
@@ -61,7 +76,8 @@ class PRTitles:
         self._pool.shutdown(wait=False, cancel_futures=True)
 
     def enrich(self, prs: list[dict]) -> list[dict]:
-        """Titled copies of the still-open PRs; merged/closed ones are dropped."""
+        """Titled copies of the still-open PRs; merged, closed and nonexistent ones are
+        dropped."""
         with self._lock:
             return self._enrich(prs)
 
@@ -88,8 +104,8 @@ class PRTitles:
                     # stop() runs on the event loop while enrich() runs in a worker.
                     if not self._closed:
                         raise
-            if (info or {}).get("state") in ("MERGED", "CLOSED"):
-                continue  # finished upstream: no longer a link worth showing
+            if (info or {}).get("state") in ("MERGED", "CLOSED", "MISSING"):
+                continue  # finished upstream, or never there: no link worth showing
             title = (info or {}).get("title")
             out.append({**pr, **({"title": title} if title else {})})
         return out
