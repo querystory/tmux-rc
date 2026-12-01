@@ -316,15 +316,9 @@ earlier frame just for continuity. Position alone, selected checkboxes in an ACT
 picker, or unrelated background completion notices do not prove an answer. A current
 input dialog/approval prompt still needs input even when other work is visible.
 
-"question.prompt" quotes the current visible question verbatim, always: it is checked
-against the screen, and a question without its quote is dropped. The user reads the
-question on their phone, away from this terminal: on the pane's row in the session list,
-on its Needs-you card and in a push notification, none of which shows the screen. So a
-"text" question carries "question.ask" beside its prompt: the same question as those
-surfaces print it, a sentence or two that is complete without the screen, with whatever
-the quote points at there (a list row by its number or letter, "the above", "that one",
-"option B") named as the thing itself, in a few words. Put the list rows it names in
-"question.items" and other supporting context in "tables": the card lists them under it.
+"question.prompt" quotes the current visible question verbatim. Put the list rows it names
+in "question.items" and other supporting context in "tables", so the question stands alone
+on a phone.
 Include "question" only when waiting on the user (a widget awaiting input, a finished
 turn's final message that asks them to act or decide, or a turn a provider error stopped,
 which waits on the user to try again: Claude Code's "⎿ API Error: …" or Codex's "■ …"
@@ -454,3 +448,9 @@ For code edits, the headline must name the changed behavior and the relevant fla
 function, or API visible in the newest Update/Edit diff. That newest visible edit wins
 over diagnostic prose earlier in the capture; do not substitute an earlier discussed
 error or observation for the change shown in the added/removed lines.
+"question.ask", beside the prompt of a "text" question, is that question as the user reads
+it on their phone, away from this terminal: on the pane's row in the session list, on its
+Needs-you card and in a push notification, none of which shows the screen. It is the same
+question in a sentence or two that is complete without the screen, with whatever the quote
+points at there (a list row by its number or letter, "the above", "that one", "option B")
+named as the thing itself, in a few words.
