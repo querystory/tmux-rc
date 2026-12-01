@@ -394,7 +394,7 @@ for launched, pane_id, now, expected in [
     # a tick already classifying holds the publish up for as long as an LLM call takes.
     ({"id": "%1", "at": NOW_MS - 20000}, "%1", NOW_MS, True),
     # Expired: the pane really is not coming.
-    ({"id": "%1", "at": NOW_MS - 31000}, "%1", NOW_MS, False),
+    ({"id": "%1", "at": NOW_MS - 300_000}, "%1", NOW_MS, False),
     # Nothing has been launched this session.
     (None, "%1", NOW_MS, False),
     ({"id": "%1", "at": LAUNCH_AT}, None, NOW_MS, False),
@@ -405,16 +405,35 @@ for launched, pane_id, now, expected in [
     ))
 
 CASES += [
+    (
+        "awaitingLaunch: a stalled watcher keeps a launch waiting past its deadline",
+        "awaitingLaunch",
+        [{"id": "%1", "at": NOW_MS - 600_000}, "%1", NOW_MS, True],
+        True,
+    ),
+    (
+        "awaitingLaunch: a fresh state still expires an old launch",
+        "awaitingLaunch",
+        [{"id": "%1", "at": NOW_MS - 600_000}, "%1", NOW_MS, False],
+        False,
+    ),
+]
+
+CASES += [
     ("paneDeliverable: a pane in state is deliverable",
      "paneDeliverable", [[{"pane_id": "%1"}], "%1", None, NOW_MS], True),
     ("paneDeliverable: a fresh launch is deliverable before state lists it",
      "paneDeliverable", [[], "%1", {"id": "%1", "at": LAUNCH_AT}, NOW_MS], True),
     ("paneDeliverable: an absent launch stops being deliverable at the deadline",
-     "paneDeliverable", [[], "%1", {"id": "%1", "at": NOW_MS - 30000}, NOW_MS], False),
+     "paneDeliverable", [[], "%1", {"id": "%1", "at": NOW_MS - 300_000}, NOW_MS], False),
     ("paneDeliverable: a fresh launch does not make a different pane deliverable",
      "paneDeliverable", [[], "%1", {"id": "%2", "at": LAUNCH_AT}, NOW_MS], False),
     ("paneDeliverable: an absent pane without a launch record is unavailable",
      "paneDeliverable", [[], "%1", None, NOW_MS], False),
+    ("paneDeliverable: a stalled watcher keeps an absent launch deliverable",
+     "paneDeliverable", [[], "%1", {"id": "%1", "at": NOW_MS - 600_000}, NOW_MS, True], True),
+    ("paneDeliverable: a fresh state expires an absent launch",
+     "paneDeliverable", [[], "%1", {"id": "%1", "at": NOW_MS - 600_000}, NOW_MS, False], False),
 ]
 
 # paneName heads every card. The regression: the phone rendered `label` alone — a tmux
@@ -577,7 +596,9 @@ const unavailable = "This pane is not available right now.";
 const message = [{ text: "Sort the seed packets." }];
 const leavePane = [null, "summary", { mode: "replace" }];
 
-function app({ panes = [], launched = { id: active, at: Date.now() }, status = 200 } = {}) {
+function app({
+  panes = [], launched = { id: active, at: Date.now() }, status = 200, stateStale = false,
+} = {}) {
   let segments = message;
   const draft = {
     segments: () => segments,
@@ -602,7 +623,7 @@ function app({ panes = [], launched = { id: active, at: Date.now() }, status = 2
     return { ok: true };
   };
   const context = {
-    ...paneBindings, active, panes, launched, STALE, UNTAKEN, inputQueue,
+    ...paneBindings, active, panes, launched, stateStale, STALE, UNTAKEN, inputQueue,
     sending: false, block, sendBlock,
     $: (id) => nodes[id], draft: () => draft, FormData,
     paneInput: { run: (_id, send) => send() },
@@ -693,6 +714,20 @@ test("A listed pane is deliverable without launch grace", async () => {
   nodes["reply-form"].onsubmit({ preventDefault() {} });
   await setImmediate();
   assertComposeRequest(requests, "/api/panes/%257/compose");
+});
+
+test("A stalled watcher keeps a launched pane sendable", async () => {
+  const { context, nodes, requests } = app({
+    launched: { id: active, at: Date.now() - LAUNCH_GRACE_MS - 1000 },
+    stateStale: true,
+  });
+  context.updateComposer();
+  assert.equal(nodes.send["aria-disabled"], "false");
+  assert.equal(context.sendWhy(), "");
+  assert.equal(await context.sendKeys(keys), true);
+  assert.deepEqual(requests, [
+    { url: "/api/panes/%257/send", method: "POST", body: JSON.stringify(keys) },
+  ]);
 });
 
 test("Terminal passthrough 404 clears the launch grace", async () => {

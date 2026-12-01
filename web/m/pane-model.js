@@ -130,12 +130,12 @@ export const stillOnPane = (hash, id) => !!id && parseHash(hash).pane === id;
 // classification, so a hung parse can't hold identity hostage. That is a watcher change
 // (a second publisher racing _publish_states from another thread), not a client one, and
 // it belongs in its own PR — not bolted onto a launcher fix.
-export const LAUNCH_GRACE_MS = 30000;
-export const awaitingLaunch = (launched, id, nowMs = Date.now()) =>
-  !!id && launched?.id === id && nowMs - launched.at < LAUNCH_GRACE_MS;
+export const LAUNCH_GRACE_MS = 300000;
+export const awaitingLaunch = (launched, id, nowMs = Date.now(), stale = false) =>
+  !!id && launched?.id === id && (stale || nowMs - launched.at < LAUNCH_GRACE_MS);
 
-export const paneDeliverable = (panes, id, launched, nowMs = Date.now()) =>
-  panes.some((pane) => pane.pane_id === id) || awaitingLaunch(launched, id, nowMs);
+export const paneDeliverable = (panes, id, launched, nowMs = Date.now(), stale = false) =>
+  panes.some((pane) => pane.pane_id === id) || awaitingLaunch(launched, id, nowMs, stale);
 
 // shownAt's fallback without state_since: the parser's timestamp when it has one, else the moment
 // the pane's state last changed, never later than when an idle pane went idle.
