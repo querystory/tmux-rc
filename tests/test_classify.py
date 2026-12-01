@@ -2146,7 +2146,7 @@ def test_a_draft_under_a_blank_first_row_is_not_fresh():
     fresh = {"tool": "claude", "activity": "idle", "fresh": True}
     for gap in ("\n", "\n\n", "\n  ───\n"):
         screen = _NEW_SESSION.replace("❯ \n", f"❯ {gap}  plant the tomatoes first\n")
-        seen, reads = [], [bad, fresh]
+        seen, reads = [], [{**bad}, {**fresh}]
         def read(_system, user, **_k):
             seen.append(user)  # noqa: B023
             return reads.pop(0)  # noqa: B023
@@ -2154,8 +2154,11 @@ def test_a_draft_under_a_blank_first_row_is_not_fresh():
         assert "plant the tomatoes first" in seen[-1]
         assert not {"fresh", "resumable"} & r.keys()
     typed = _NEW_SESSION.replace("❯ ", "❯ plant the tomatoes first")
-    r = classify(_pane("claude"), typed, _llm(fresh))
+    r = classify(_pane("claude"), typed, _llm({**fresh}))
     assert not {"fresh", "resumable"} & r.keys()
+    # Panels under the box, ruled off as wide as it, are not in it: Resume stays.
+    panels = f"{_NEW_SESSION}\n  {'─' * 40}\n  Active sessions:\n  live  Water the seedlings"
+    assert classify(_pane("claude"), panels, _llm({**fresh})).get("resumable") is True
     # Codex's box has no bottom rule: it runs to its footer, the screen's last row.
     codex = {"tool": "codex", "activity": "idle", "fresh": True}
     for draft, want in (("", True), ("\n  plant the tomatoes first\n", None)):

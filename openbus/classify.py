@@ -245,12 +245,16 @@ _EMPTY_INPUT_RE = re.compile(_PROMPT_ROW + r"[ \xa0\t│]*$(?![\s\S]*" + _PROMPT
 def _input_end(visible: str, box: re.Match, ruled: bool) -> int:
     """Where the input box an empty prompt row (_EMPTY_INPUT_RE) opens ends: past the rows a
     draft begun on a blank first row goes on to, blank rows included, up to the box's edge.
-    A ruled box's (Claude Code's) edge is the last rule on screen, so a typed rule-like row
-    above it is draft; any other box's (Codex's) is the last row on screen, its footer."""
+    A ruled box's (Claude Code's) edge is the first rule as wide as the one atop the box, so a
+    shorter typed rule-like row is draft and the rules of the panels under it are not; with
+    no such rule, the last on screen. Any other box's (Codex's) is the last row on screen,
+    its footer."""
     rows = visible[box.end() + 1:].split("\n")
     shown = [i for i, r in enumerate(rows) if r.strip(" \t\xa0│")]
     rules = [i for i in shown if not rows[i].strip(" \t\xa0│╰╯─━")] if ruled else []
-    edge = (rules or shown or [0])[-1]
+    top = len(["", *visible[:box.start()].split("\n")][-2].strip(" \t\xa0"))
+    edge = next((i for i in rules if len(rows[i].strip(" \t\xa0")) == top),
+                (rules or shown or [0])[-1])
     end = stop = box.end()
     for i, row in enumerate(rows[:edge]):
         stop += len(row) + 1
