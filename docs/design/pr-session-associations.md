@@ -98,11 +98,21 @@ apply; select **All** to find an idle pane. Search does not create associations.
 
 The pane overview's **Links** section also offers every tracked PR as a tappable
 GitHub title with `owner/repo#number` beneath it, on mobile and desktop. Titles come
-from `gh pr view --json title,state`, not the LLM. The same lookup carries the PR's GitHub
+from one GitHub GraphQL lookup through `gh`, not the LLM. The same lookup carries the PR's GitHub
 state: once it reports merged or closed, the PR is retired from the pane's published `prs`
 (and the accumulator) so finished work stops cluttering Links, search and routing. This is a
 interim, state-only retirement until the lifecycle follow-up's per-session status lands; a failed
-lookup keeps the last known state. Two background workers fetch titles with
+lookup keeps the last known state.
+
+The lookup is also the last evidence gate on the repository. A bare `#N` is grounded in the
+pane's own origin, so an agent discussing another repository's PR from this checkout yields
+a link to a PR that was never there. When GitHub answers that the repository has no pull
+request with that number, the PR is retired the same way. Only that answer counts: a
+network, authentication or rate-limit failure, or a repository the login cannot see, proves
+nothing and keeps the link. This is why the lookup is a GraphQL query rather than
+`gh pr view`, whose not-found is told apart from its other failures only by the wording on
+stderr. Dropping was chosen over guessing the intended repository, which nothing on screen
+names with the number. Two background workers fetch titles with
 an eight-second timeout; a shared 512-entry cache refreshes successes after 15 minutes
 and retries failures after one minute. Failed refreshes retain the last title. If gh,
 authentication or network access is unavailable, the link falls back to the reference.
