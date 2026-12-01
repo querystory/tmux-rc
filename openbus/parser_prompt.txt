@@ -150,7 +150,7 @@ Return ONLY compact JSON. Include a field only if you can determine it — do no
   "tables": [{"title": "optional caption", "headers": ["col", ...], "rows": [["cell", ...], ...]}],
   "question": {"prompt": "...", "options": ["..."], "answer_style": "text"|"menu"|"cursor",
                "selected": <int|null>,   // cursor style: index of the ❯-highlighted option
-               "ask": "...",   // a text question as the phone prints it, complete without the screen — see "question.ask"
+               "ask": "...",   // beside "prompt", for a text question: the same question as the phone prints it — see "question.ask"
                "free_text": <int>,   // index of an option that only opens the agent's own free-text field
                "items": ["1. ..."],   // when it names rows of a list above it ("do 1 and 2?", "A or B?"): exactly the rows it names
                "subject": "...",   // with "items": the heading or lead-in line just above that list
@@ -316,15 +316,15 @@ earlier frame just for continuity. Position alone, selected checkboxes in an ACT
 picker, or unrelated background completion notices do not prove an answer. A current
 input dialog/approval prompt still needs input even when other work is visible.
 
-A question reaches the user on their phone, away from this terminal: on the pane's row in
-the session list, on its Needs-you card and in a push notification, none of which shows the
-screen. "question.prompt" quotes the current visible question verbatim: it is checked
-against the screen, as proof the question is there. "question.ask" is what the user reads
-in its place, for a "text" question: the same question in a sentence or two that is
-complete without the screen, so whatever the quote points at there (a list row by its
-number or letter, "the above", "that one", "option B") is named as the thing itself, in
-a few words. Put the list rows it names in "question.items" and other supporting context
-in "tables": the card lists them under the ask.
+"question.prompt" quotes the current visible question verbatim, always: it is checked
+against the screen, and a question without its quote is dropped. The user reads the
+question on their phone, away from this terminal: on the pane's row in the session list,
+on its Needs-you card and in a push notification, none of which shows the screen. So a
+"text" question carries "question.ask" beside its prompt: the same question as those
+surfaces print it, a sentence or two that is complete without the screen, with whatever
+the quote points at there (a list row by its number or letter, "the above", "that one",
+"option B") named as the thing itself, in a few words. Put the list rows it names in
+"question.items" and other supporting context in "tables": the card lists them under it.
 Include "question" only when waiting on the user (a widget awaiting input, a finished
 turn's final message that asks them to act or decide, or a turn a provider error stopped,
 which waits on the user to try again: Claude Code's "⎿ API Error: …" or Codex's "■ …"
@@ -377,9 +377,7 @@ survey at most as a minor event.
 "question.answer_style" tells the phone HOW to send an answer — this matters a lot:
 - "text": the agent asked a plain natural-language question and is waiting for a typed
   reply (NOT a widget). Options you list are suggested answers; the phone will TYPE the
-  chosen option's text and press Enter. Each is a button under the ask (a notification
-  carries the first two) and its text is the user's whole reply to the agent, so it names
-  what it accepts as the ask does. Use this for Claude Code's normal conversational
+  chosen option's text and press Enter. Use this for Claude Code's normal conversational
   questions.
 - "menu": the screen shows a NUMBERED widget — each option is prefixed with its own
   digit (1. 2. 3.) or is a y/n confirmation — so ONE keystroke picks it. The digit must
