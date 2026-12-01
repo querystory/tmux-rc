@@ -274,6 +274,17 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
     prompt = str(got_q.get("prompt")) if isinstance(got_q, dict) else ""
     if quoted := [t for t in (want_q or {}).get("prompt_excludes", []) if t in prompt]:
         diffs.append(f"question.prompt: quotes {quoted!r}")
+    # Opt-in: the question as the phone prints it (its ask, else its prompt), away from the
+    # screen: words it must carry, and words neither it nor a reply button may (a bare row
+    # number says nothing there).
+    if isinstance(want_q, dict) and isinstance(got_q, dict):
+        shown = str(got_q.get("ask") or got_q.get("prompt")).lower()
+        if missing := [t for t in want_q.get("shown_includes", []) if t.lower() not in shown]:
+            diffs.append(f"question as shown: {shown!r} lacks {missing!r}")
+        buttons = opts if isinstance(opts, list) else []
+        words = set(re.findall(r"\w+", " ".join([shown, *map(str, buttons)]).lower()))
+        if bare := [t for t in want_q.get("shown_excludes", []) if t in words]:
+            diffs.append(f"question as shown: {shown!r} / {opts!r} keeps {bare!r}")
     # Presence-only fields. `copyables` is here rather than compared by content: the
     # LABEL is free prose and the TEXT is a verbatim payload whose exact whitespace we
     # don't want to bless brittlely — what must not regress is "the model noticed there
