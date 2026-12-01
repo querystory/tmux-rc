@@ -434,6 +434,12 @@ CASES += [
      "paneDeliverable", [[], "%1", {"id": "%1", "at": NOW_MS - 600_000}, NOW_MS, True], True),
     ("paneDeliverable: a fresh state expires an absent launch",
      "paneDeliverable", [[], "%1", {"id": "%1", "at": NOW_MS - 600_000}, NOW_MS, False], False),
+    ("loadedAssetVersion: reads the module's versioned URL",
+     "loadedAssetVersion", ["https://tmux-rc.invalid/v/abc123/m/app.js"], "abc123"),
+    ("loadedAssetVersion: an unversioned module has no baseline",
+     "loadedAssetVersion", ["https://tmux-rc.invalid/m/app.js"], None),
+    ("loadedAssetVersion: a malformed URL has no baseline",
+     "loadedAssetVersion", ["http://["], None),
 ]
 
 # paneName heads every card. The regression: the phone rendered `label` alone — a tmux
@@ -545,6 +551,8 @@ const { STALE, UNTAKEN } = await import(new URL("../cursor-pick.js", mobile));
 const { inputQueue } = await import(new URL("keys.js", mobile));
 const { LAUNCH_GRACE_MS } = paneModel;
 const source = readFileSync(new URL("app.js", mobile), "utf8");
+assert.match(source, /^let assetVersion = loadedAssetVersion\(import\.meta\.url\);$/m,
+  "app.js must seed update detection from its own module URL");
 const paneImport = source.match(/^import\s*\{([^}]+)\}\s*from\s*"\/m\/pane-model\.js";/m);
 assert.ok(paneImport, "Could not extract the pane-model import from app.js");
 const paneBindings = Object.fromEntries(
