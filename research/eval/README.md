@@ -149,6 +149,7 @@ loosen the score.
   "description": "why this sample exists / what it asserts",
   "current_command": "node",          // the pane's tmux foreground process
   "repository": "owner/name",         // optional local GitHub repository context
+  "known_repositories": ["owner/b"],  // optional: other local checkouts' repositories
   "capture": "…the pane text…",       // what the model sees
   "prior": ["…an earlier frame…"],    // optional: earlier captures, sent as production does
   "reply": "…agent message…",         // optional: the agent's last message, from its transcript

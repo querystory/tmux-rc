@@ -165,7 +165,7 @@ def test_scrollback_bootstrap_rehydrates_pr_associations(monkeypatch):
     monkeypatch.setattr(W.tmux, "capture_pane", lambda *args, **kwargs: "scrollback")
     monkeypatch.setattr(W.tmux, "pane_uid", lambda pane: "server:%1")
 
-    def bootstrap(pane, text, llm_fn, repository=None):
+    def bootstrap(pane, text, llm_fn, repository=None, known=()):
         assert repository == "example-org/example-app"
         return {
             "summary": "Addressed review feedback",
