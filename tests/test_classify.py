@@ -509,6 +509,11 @@ def test_payload_supplies_repository_for_semantic_pr_classification():
 
     classify(_pane(cmd="codex"), "working", llm, repository="querystory/tmux-rc")
     assert "GitHub repository is 'querystory/tmux-rc'" in seen["text"].splitlines()[0]
+    assert "other local checkouts" not in seen["text"]
+    classify(_pane(cmd="codex"), "working", llm, repository="querystory/tmux-rc",
+             known=("example-org/widgets", "querystory/tmux-rc", "example-org/gears"))
+    assert ("other local checkouts' GitHub repositories are example-org/gears, "
+            "example-org/widgets]") in seen["text"].splitlines()[0]
 
 
 def test_working_prs_are_validated_bounded_and_deduped():
@@ -558,6 +563,11 @@ def test_working_pr_repo_is_the_panes_origin_or_written_with_its_number():
     assert r["working_prs"] == [
         *({"repo": "acme/shop-app", "number": n} for n in (215, 212, 213)),
         {"repo": "acme/ops-scripts", "number": 216}]
+    # Another local checkout's repository is the model's to pick for a bare number.
+    r = classify(_pane(), screen, _llm({"activity": "idle", "working_prs": guessed}),
+                 repository="acme/shop-app", known=("acme/Demo",))
+    assert {"repo": "acme/demo", "number": 212} in r["working_prs"]
+    assert {"repo": "acme/ops-scripts", "number": 212} not in r["working_prs"]
 
 
 def test_pipes_llm_json_through():
