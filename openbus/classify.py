@@ -824,7 +824,7 @@ ASK_MAX = 300  # a text question's ask: a sentence or two, well inside push.PUSH
 _asks: dict[tuple, str] = {}  # by (prompt, widget): one call per ask, not per tick
 
 
-def _one_line(value, limit: int) -> str:
+def _card_line(value, limit: int) -> str:
     """A model's sentence as a card prints it: one printable line of at most `limit`
     characters, else ""."""
     line = " ".join(value.split()) if isinstance(value, str) else ""
@@ -847,7 +847,7 @@ def _restate(question: dict, replies_fn) -> str | None:
         options = [o for o in question.get("options") or () if isinstance(o, str)]
         reply = replies_fn(_ASK_SYSTEM, "\n\n".join(
             [question["context"], question["prompt"], "Options: " + " / ".join(options)]))
-        ask = _one_line(reply.get("ask") if isinstance(reply, dict) else None, 160)
+        ask = _card_line(reply.get("ask") if isinstance(reply, dict) else None, 160)
         # Only the asked-for shape replaces the prompt (and becomes the push body); stray
         # prose falls back to the grounded prompt. The length allows the mismatch form.
         if ask.startswith(("The agent wants to ", "The agent says it will ")) and (
@@ -1474,7 +1474,7 @@ def classify(
             and (asked := _question_prompt(question))
             # Buttons for the question as the phone prints it, so they read alone as it does.
             and (options := _reply_options(
-                _one_line(question.get("ask"), ASK_MAX) or asked.strip(), replies_fn))):
+                _card_line(question.get("ask"), ASK_MAX) or asked.strip(), replies_fn))):
         question["options"] = options
     if result.get("tool") == "claude" and _tabbed_panel_open(visible):
         # Authoritative over the model, a failed parse included: the screen is a settings
@@ -1500,7 +1500,7 @@ def classify(
         # text question's ask is the model's own wording of its prompt for the phone, where
         # the screen is out of view: the prompt, checked on screen, is its evidence.
         question.pop("context", None)
-        worded = _one_line(question.pop("ask", None), ASK_MAX)
+        worded = _card_line(question.pop("ask", None), ASK_MAX)
         # The rows the model cites for the question, and what they decide, must be on screen.
         items = question.pop("items", None)
         view = _ask_view(text) if result.get("tool") == "claude" else visible
