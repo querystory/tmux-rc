@@ -16,7 +16,7 @@ def _set(monkeypatch, value):
         monkeypatch.setenv("TMUXRC_SUMMARY_LANGUAGE", value)
 
 
-@pytest.mark.parametrize("value", [None, "", "en", "English", "en-GB"])
+@pytest.mark.parametrize("value", [None, "", "en", "English", "en-GB", "en-AU"])
 def test_english_is_the_default(monkeypatch, value):
     _set(monkeypatch, value)
     assert summary_language() is None
@@ -33,6 +33,19 @@ def test_english_is_the_default(monkeypatch, value):
         ("简体中文", "Simplified Chinese (zh-CN)"),
         ("zh-TW", "Traditional Chinese (zh-TW)"),
         ("Japanese", "Japanese"),
+        ("ja", "Japanese (ja)"),
+        ("ja-JP", "Japanese (ja-JP)"),
+        ("ko-KR", "Korean (ko-KR)"),
+        ("français", "French"),
+        ("de-DE", "German (de-DE)"),
+        ("es-MX", "Spanish (es-MX)"),
+        ("pt-BR", "Portuguese (pt-BR)"),
+        ("ru", "Russian (ru)"),
+        ("ar", "Arabic (ar)"),
+        ("hi-IN", "Hindi (hi-IN)"),
+        ("العربية", "Arabic"),
+        ("fil-PH", "Filipino (fil-PH)"),
+        ("unknown-language", "unknown-language"),
     ],
 )
 def test_language_aliases(monkeypatch, value, language):
