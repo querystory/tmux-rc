@@ -1717,12 +1717,18 @@ def test_a_draft_with_a_hyperlink_is_copyable_as_shown():
 
 def test_claude_mode_is_read_off_the_status_line_and_given_to_the_model():
     seen = []
-    classify(_pane("claude"), _auto_screen("Done."),  # its last row: "⏵⏵ auto mode on"
-             lambda _s, text: seen.append(text) or {"tool": "claude"})
+    card = classify(_pane("claude"), _auto_screen("Done."),  # its last row: "⏵⏵ auto mode on"
+                    lambda _s, text: seen.append(text) or {"tool": "claude", "mode": "plan"})
     assert "mode: 'auto mode'" in seen[0]
+    assert card["mode"] == "auto mode"  # the screen's words, not the model's guess
     quoted = "\x1e[visible screen]\x1f\n• ⏵⏵ auto mode on\n" + "\n".join(["out"] * 5) + "\n› "
-    classify(_pane("codex"), quoted, lambda _s, text: seen.append(text) or {"tool": "codex"})
+    card = classify(_pane("codex"), quoted,
+                    lambda _s, text: seen.append(text) or {"tool": "codex", "mode": "plan"})
     assert "mode:" not in seen[1]  # quoted above the last rows: not the status line
+    assert "mode" not in card
+    quoted = "\x1e[visible screen]\x1f\n• Claude's footer read:\n  ⏸ plan mode on\n› "
+    card = classify(_pane("codex"), quoted, lambda _s, _t: {"tool": "codex"})
+    assert "mode" not in card  # in the last rows, but another agent's card
 
 
 def test_bare_command_after_a_colon_ending_its_paragraph_is_offered():
