@@ -848,10 +848,9 @@ class Watcher:
         unread = set()
         if not prepublish:
             states = [None] * len(panes)
-        if self.use_llm:  # every checkout is known before the first pane is read
+        if self.use_llm:  # every checkout is known, and current, before a pane is read
             for p in panes:
-                if p.id not in self._repositories:
-                    self._repository_for(p)
+                self._repository_for(p)
         ticks = {self._pool.submit(self._tick_pane, p): (i, p) for i, p in enumerate(panes)}
         for future in as_completed(ticks):
             index, p = ticks[future]

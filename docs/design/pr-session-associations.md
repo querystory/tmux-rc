@@ -82,8 +82,11 @@ The context line therefore also lists the GitHub repositories of the fleet's oth
 panes, and validation accepts those as well. Which repository a PR belongs to remains
 the model's judgement from what the screen says; the list only supplies exact,
 locally-proven `owner/name` values to choose from, so no owner is ever guessed. The
-source is the per-pane lookup above, already cached, so it costs one local git call per
-pane when it first appears and nothing after. It is capped at 20 repositories.
+source is the per-pane lookup above, refreshed for every pane before a tick reads any
+(one local git call per pane a minute). It is capped at 20 repositories. A card is not
+read again merely because the list changed: that would spend a model call on every pane
+each time a checkout opens or closes, to correct the rare idle pane whose PR was waiting
+for it, which its next screen change corrects anyway.
 Scanning the directories beside the checkout was rejected: a projects folder can hold
 hundreds of entries, each a git call, to find repositories no agent is running in. The
 cost of the choice is that a repository with no pane open is not offered; its PRs fall
