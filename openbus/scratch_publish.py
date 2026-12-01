@@ -261,13 +261,17 @@ def act(root: Path, action: str, names: list[str], web: Path, tell) -> list[str]
     """The gallery's Publish or Unpublish (`action`): each folder opted in or out at once,
     its copy made or removed in the background; none of them if any is refused."""
     publishing = action == "publish"
-    if whys := [w for n in names if (w := _refused(root, n, publishing))]:
+    listed = {e.name: e.name for at in (root, scratch.archive(root)) if at.is_dir()
+              for e in os.scandir(at)}  # each name as scratch lists it, never as sent
+    folders = [listed.get(n) for n in names]
+    if whys := [w for n, f in zip(names, folders, strict=True) if (
+            w := _refused(root, f, publishing) if f else f"{n} is not a folder of {root}")]:
         raise ValueError("; ".join(whys))
-    for name in names:
+    for name in folders:
         opt(root, name, publishing)
         later(lambda n=name: publish(root, n, web) if publishing else unpublish(root, n),
               name, tell)
-    return names
+    return folders
 
 
 def later(job, name: str, tell) -> None:
