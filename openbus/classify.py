@@ -768,8 +768,43 @@ def _widget_text(prompt: str, visible: str) -> str:
     return textwrap.dedent(text).strip("\n")
 
 
+def one_key(key: object) -> bool:
+    """A key answer's key: one printable character, typed as itself, or a chord of Ctrl
+    or Alt and one ("C-k", "M-j", tmux's own names), sent by name. Nothing else: a word
+    sent by name could be any tmux key, and typed it is a line, not a key."""
+    char = key[2:] if isinstance(key, str) and key[:2] in ("C-", "M-") else key
+    return isinstance(char, str) and len(char) == 1 and char.isprintable() and not char.isspace()
+
+
+def _key_notice_rows(question: dict, visible: str) -> str:
+    """A key notice's own rows, for its frame: the whole box around the row holding its
+    prompt (the rows sharing that row's left border, agy's ┃), or, unboxed, from the rule
+    drawn from column 0 above it (else the screen's top) to the next one (else the end).
+    The notice's command and key hint are in it, whichever row the prompt quotes, so a new
+    ask under the same keys is a new frame, while rows outside it that keep moving (agy's
+    swarm workers, their count and timers on the status line) are not. A prompt on no row
+    keeps the normalized screen, as for any question; one on several (also quoted in a
+    command) is ambiguous, so the frame is the whole visible screen, verbatim."""
+    prompt = question.get("prompt") or None
+    lines = visible.split("\n")
+    at = [i for i, line in enumerate(lines) if isinstance(prompt, str) and prompt in line]
+    if len(at) != 1:
+        return visible if at else ""
+    head = lines[at[0]]
+    border = head[:len(head) - len(head.lstrip(" │┃"))].rstrip()
+    rule = ("───", "━━━", "▔▔▔")
+    def inside(line: str) -> bool:
+        return line.startswith(border) if border.strip() else not line.startswith(rule)
+    start = at[0]
+    while start > 0 and inside(lines[start - 1]):
+        start -= 1
+    end = next((i for i in range(at[0] + 1, len(lines)) if not inside(lines[i])), len(lines))
+    return "\n".join(lines[start:end])
+
+
 def question_rows(question: dict, text: str) -> str:
-    """The rows a menu `question` reads off capture `text`, verbatim, so a command or an
+    """The rows a menu `question` (or a key notice, _key_notice_rows) reads off capture
+    `text`, verbatim, so a command or an
     option that differs only in a duration or a cost still differs: from its widget's top
     edge (Claude draws ▔▔▔ or ─── from column 0; an indented rule is a command's own row)
     down to the screen's last numbered row and the rows indented under it (its wrapped
@@ -784,6 +819,8 @@ def question_rows(question: dict, text: str) -> str:
     question. Were one drawn that way, the stale digit would type into a text prompt,
     which approves nothing until someone presses Enter."""
     visible = _visible(text)
+    if question.get("answer_style") == "key":
+        return _key_notice_rows(question, visible)
     end = list(_OPTION_ROW_RE.finditer(visible))
     if question.get("answer_style") != "menu" or not question.get("options") or not end:
         return ""  # only a menu's digit needs it; any other question keeps the whole frame
@@ -1337,7 +1374,9 @@ def classify(
                        "allowed tool values and report tool=antigravity. The selected model "
                        "(Gemini, Argon, Claude, etc.) is its backend, not the host agent. "
                        "Its pickers ignore digits, so a list whose rows carry digits under a "
-                       '> highlight is still answer_style "cursor", selected on the > row.\n')
+                       '> highlight is still answer_style "cursor", selected on the > row. '
+                       'A key notice whose hint names chords ("ctrl+k approve") gives each '
+                       'key in tmux form: ctrl+k => "C-k", alt+j => "M-j".\n')
         if re.search(
             r"(?im)^\s*(?:Background terminals\s*:|\d+ background terminals? running\b)", text,
         ):
@@ -1523,9 +1562,8 @@ def classify(
         # A key answer sends exactly one key per option, so each must be one key.
         keys, options = question.get("keys"), question.get("options")
         if style == "key" and not (isinstance(keys, list) and isinstance(options, list)
-                                   and len(keys) == len(options) > 0 and all(
-                                       isinstance(k, str) and len(k) == 1 and k.isprintable()
-                                       and not k.isspace() for k in keys)):
+                                   and len(keys) == len(options) > 0
+                                   and all(map(one_key, keys))):
             style = question["answer_style"] = "text"
             question.pop("options", None)
         if style != "key":
