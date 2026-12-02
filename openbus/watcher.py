@@ -1373,7 +1373,9 @@ class Watcher:
         unchanged. Its parsed card, if any, then goes back in as if just parsed, so an
         unchanged screen costs no LLM call. The session's own record (the bootstrap's
         name and summary, and the activity log) belongs to the process, not the screen,
-        so it comes back whatever the screen shows now or however its last parse went."""
+        so it comes back whatever the screen shows now or however its last parse went. So
+        do its PRs: they were checked when added and GitHub retires them, so a re-read
+        (a new screen, a CARD_VERSION bump) must not cost the pane the ones scrolled away."""
         uid = pane_key(self._server, pane.id, self._birth.get(pane.id))
         row = (self._checkpoints or {}).pop(uid, None)
         same = row is not None and row["fp"] == fp
@@ -1389,10 +1391,12 @@ class Watcher:
                                          now)
             if state.get("summary"):
                 self._summary[pid] = state["summary"]
-            self._prs[pid] = list(state.get("prs") or [])
             self._link_seen[pid] = {link["href"]: link["seen"] for link in state.get("links") or []
                                     if isinstance(link, dict) and isinstance(link.get("href"), str)
                                     and isinstance(link.get("seen"), (int, float))}
+        prs = card.get("prs", (card.get("state") or {}).get("prs"))
+        if prs:
+            self._prs[pid] = list(prs)
         if state or card.get("boot"):
             self.events_log[pid] = card["events"]
             # The counter the phone last saw, never a smaller one it could match again.
@@ -1438,6 +1442,7 @@ class Watcher:
                         "state": dict(s) if valid else None,  # a later read updates s
                         "events": self.events_log.get(p.id, [])[-CHECKPOINT_EVENTS:],
                         "events_seq": s.get("events_seq", 0),
+                        "prs": s.get("prs"),
                         "boot": boot and {k: boot.get(k) for k in ("summary", "name", "tool")},
                     },
                 })
