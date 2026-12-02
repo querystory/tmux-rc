@@ -54,7 +54,7 @@ def summary_language_prompt(fields: str) -> str:
     if language is None:
         return ""
     return (
-        f"\n\nSUMMARY LANGUAGE: Write {fields} entirely in {language}, regardless of the "
+        f"\n\nSUMMARY LANGUAGE: Write {fields} entirely in `{language}`, regardless of the "
         "language of the instructions and examples above. Translate short notes in those "
         "fields too. Keep every other field, and all quoted terminal text, commands, code, "
         "URLs, file paths, identifiers, PR titles, agent and model names, offers, "

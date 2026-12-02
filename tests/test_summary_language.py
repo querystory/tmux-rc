@@ -47,17 +47,24 @@ def test_language_aliases(monkeypatch, value, language):
 
 
 @pytest.mark.parametrize(
-    "value", ["ko-KR", "ru", "ar", "hi-IN", "العربية", "fil-PH", "français"]
+    "value",
+    ["ko", "ko-KR", "Korean", "한국어", "ru", "ar", "hi-IN", "العربية", "fil-PH", "français"],
 )
 def test_other_languages_pass_through(monkeypatch, value):
     _set(monkeypatch, value)
     assert summary_language() == value
 
 
+@pytest.mark.parametrize("value", ["ko", "Korean", "한국어"])
+def test_other_languages_reach_the_prompt(monkeypatch, value):
+    _set(monkeypatch, value)
+    assert f"entirely in `{value}`" in summary_language_prompt("`headline`")
+
+
 def test_language_prompt_names_only_summary_fields(monkeypatch):
     _set(monkeypatch, "zh-CN")
     prompt = summary_language_prompt("`headline` and each `events[].text`")
-    assert "Write `headline` and each `events[].text` entirely in Simplified Chinese" in prompt
+    assert "Write `headline` and each `events[].text` entirely in `Simplified Chinese" in prompt
     for literal in ("commands", "URLs", "file paths", "offers", "copyables", "question"):
         assert literal in prompt
 
