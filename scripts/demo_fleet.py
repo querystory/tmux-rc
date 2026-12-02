@@ -330,7 +330,7 @@ DETAIL = {
         "session_summary": "Moving money fields to a structured type changed two public "
                         "endpoints. Both break existing clients, so they move to a v3 API.",
         "prs": [{"repo": "example-org/shop-api", "number": 409,
-              "title": "Structured money type for order totals"}]},
+              "title": "Structured money type for order totals", "draft": True}]},
     # The tmux-rc session (TMUXRC_DEMO_GRAPH=1): what the zoomed Fleet graph labels.
     "graph zoom controls": {"model": "Opus 5", "context_pct": 52, "cost": "$1.12"},
     "docs screenshot refresh": {

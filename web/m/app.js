@@ -49,6 +49,7 @@ const LUCIDE = {
   layers: '<path d="m12 3 10 6-10 6L2 9l10-6ZM2 15l10 6 10-6M2 12l10 6 10-6"/>',
   alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4M12 17h.01"/>',
   chevron: '<path d="m9 18 6-6-6-6"/>',
+  pullRequest: '<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><path d="M6 9v12"/>',
   external: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
   chevronUp: '<path d="m18 15-6-6-6 6"/>',
   chevronDown: '<path d="m6 9 6 6 6-6"/>',
@@ -1343,20 +1344,25 @@ function copyHere(el, value, icon) {
   copyText(value, () => { swap("check"); text($("copied"), "Copied to clipboard."); setTimeout(() => { swap(icon); text($("copied"), ""); }, 1500); });
 }
 
-// One tappable link row: the Links list's, and the one leading a question's card. A tap opens
-// it; a long press gives the system's own link menu (Copy Link, Open).
-function renderLinks(el, links) {
+// One tappable link row: the Links list's, and the one leading a question's card (with a
+// chevron). A tap opens it; a long press gives the system's own link menu (Copy Link, Open).
+// A page's row leads with its thumbnail; a PR's or a page's ends with its state.
+function renderLinks(el, links, chevron = false) {
   reconcile(el, links, (link) => link.href, () => {
     const anchor = document.createElement("a");
     anchor.target = "_blank"; anchor.rel = "noopener noreferrer";
-    anchor.innerHTML = '<span></span><small></small>' + licon("chevron", 16);
+    // The title stays first: a scratch row opens in the viewer under it (viewLink).
+    anchor.innerHTML = '<span></span><small></small><img alt="" loading="lazy" hidden><b class="link-state" hidden></b>' + (chevron ? licon("chevron", 16) : "");
     return anchor;
   }, (anchor, link) => {
-    const host = new URL(link.href).host;
+    const host = new URL(link.href).host, img = anchor.querySelector("img"), state = anchor.querySelector(".link-state");
     anchor.href = link.href;
-    text(anchor.firstChild, Array.from(String(link.text || host).replace(/[\u202A-\u202E\u2066-\u2069]/g, "")).slice(0, 160).join(""));
+    text(anchor.querySelector("span"), Array.from(String(link.text || host).replace(/[\u202A-\u202E\u2066-\u2069]/g, "")).slice(0, 160).join(""));
     text(anchor.querySelector("small"), link.detail || host);
-    anchor.querySelector("small").classList.toggle("pending", !!link.pending);
+    img.hidden = !link.thumb;
+    if (link.thumb && img.getAttribute("src") !== link.thumb) img.src = link.thumb;
+    text(state, link.state || ""); state.hidden = !link.state; state.dataset.state = link.state || "";
+    state.classList.toggle("pending", !!link.pending);
   });
 }
 
@@ -1369,7 +1375,8 @@ function pageLinks(pane) {
     scratchPages.set(key, { at: Date.now(), links: had?.links || [] });
     request(`/api/panes/${encodeURIComponent(id)}/scratch`).then((pages) => {
       scratchPages.set(key, { at: Date.now(), links: pages.map((p) => ({ href: new URL(`/scratch/${p.href}`, location.href).href, text: p.title, pending: p.pending,
-        detail: p.pending ? "In progress" : `Scratch · ${since({ state_since: p.at })} ago` })) });
+        detail: `${since({ state_since: p.at })} ago`, state: p.pending ? "In progress" : "",
+        thumb: p.thumb && new URL(`/scratch/${p.thumb}`, location.href).href })) });
       if (paneKey(active) === key) renderRichContent(panes.find((p) => p.pane_id === active));
     }, () => {});
   }
@@ -1380,14 +1387,17 @@ function renderRichContent(pane) {
   accounts.paneCard(pane, $("signin-section"));
   // The link the question asks you to open leads its card instead of waiting in Links.
   const ask = pane?.question && needsYou(pane) ? askLink(pane) : null;
-  const { top, pages, prs } = linkGroups(pane, pageLinks(pane)), links = top.filter((link) => link.href !== ask?.href);
-  const more = { "more-pages": pages.some((p) => !top.includes(p)) && pages.length, "more-prs": prs.length }, making = pages.filter((p) => p.pending).length;
-  renderLinks($("ask-link"), ask ? [ask] : []);
-  show("link-section", !!(links.length || more["more-pages"] || prs.length));
+  const all = linkGroups(pane, pageLinks(pane)), [links, prs, pages] = [all.screen, all.prs, all.pages].map((list) => list.filter((link) => link.href !== ask?.href));
+  renderLinks($("ask-link"), ask ? [ask] : [], true);
+  show("link-section", !!(links.length || prs.length || pages.length));
+  for (const [id, list] of [["screen-group", links], ["pr-group", prs], ["page-group", pages]]) { show(id, !!list.length); text($(id).querySelector(".count"), list.length); }
+  // Three of each kind; the header unfolds the rest of the PRs, or opens all the pages.
   renderLinks($("links"), links);
-  for (const [id, n] of Object.entries(more)) { show(id, !!n); text($(id).querySelector(".count"), n); }
-  text($("more-pages").querySelector("small"), making ? `${making} In progress` : "From this pane");
-  renderLinks($("pr-links"), prs);
+  renderLinks($("pr-links"), prs.slice(0, 3));
+  renderLinks($("pr-more"), prs.slice(3));
+  show("more-prs", prs.length > 3); text($("more-prs").firstChild, `${prs.length - 3} more`);
+  renderLinks($("page-links"), pages.slice(0, 3));
+  text($("more-pages").firstChild, `See all ${all.pages.length}`); // the question's page too
   const tables = (Array.isArray(pane?.tables) ? pane.tables : []).filter((table) => table && Array.isArray(table.rows));
   show("table-section", !!tables.length);
   // Reconcile inside stable scroll containers so a poll never resets a table's position.
@@ -1412,8 +1422,9 @@ function renderRichContent(pane) {
 // The rest of the Links: this pane's pages open in Scratch, filtered to it; its PRs unfold here.
 $("more-pages").onclick = () => { scratchFrom = active; openPage("scratch"); };
 $("more-prs").onclick = () => foldPrs($("more-prs").getAttribute("aria-expanded") !== "true");
-function foldPrs(open) { $("more-prs").setAttribute("aria-expanded", String(open)); show("pr-links", open); }
-for (const id of ["more-pages", "more-prs"]) $(id).insertAdjacentHTML("beforeend", licon("chevron", 16));
+function foldPrs(open) { $("more-prs").setAttribute("aria-expanded", String(open)); show("pr-more", open); }
+for (const id of ["more-pages", "more-prs"]) $(id).insertAdjacentHTML("beforeend", licon(id === "more-prs" ? "chevronDown" : "chevron", 14));
+for (const [id, name] of [["screen-group", "external"], ["pr-group", "pullRequest"], ["page-group", "images"]]) $(id).firstChild.insertAdjacentHTML("afterbegin", licon(name, 15));
 
 function renderTasks(pane) {
   // A copyable of an offer's text would repeat the question card's.
