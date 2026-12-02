@@ -209,11 +209,14 @@ export function block(button, why) {
 // request, so each file goes ahead in slices through `post(id, slice)`, and the form
 // carries only its name and type, after the `upload` id the daemon finds its bytes under.
 export const SLICE = 4 * 2 ** 20;
+// 32 random hex digits. getRandomValues, unlike randomUUID, needs no secure context (the
+// daemon's plain-HTTP LAN address).
+export const randomHex = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
 export async function draftForm(segments, post) {
   const form = new FormData();
   for (const { file, text } of segments) {
     if (!file) { form.append("text", text); continue; }
-    const id = crypto.randomUUID().replaceAll("-", "");
+    const id = randomHex();
     let at = 0;
     do await post(id, file.slice(at, at += SLICE)); while (at < file.size); // an empty file is one empty slice
     form.append("upload", id);

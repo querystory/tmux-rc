@@ -2,7 +2,7 @@ import { headerPicker, dismissable } from "/m/header-picker.js";
 import { renderAtlas, renderFleet, refreshAtlasHistory, renderHeatView, detailCard, pageHead } from '/m/atlas.js';
 import { renderCaptureLines, linkifyText, besideHeld, keptRows } from "/terminal.js";
 import { setupLiveMode } from "/m/live.js";
-import { Composer, bindAttach, draftForm, enterSubmits, sendBlock, block } from "/m/composer.js";
+import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, block } from "/m/composer.js";
 import { answerBody, pickCursorRow, STALE, UNTAKEN } from "/cursor-pick.js";
 import { setupPush } from "/push.js";
 import { linkGroups, askLink } from "/pr-links.js";
@@ -209,10 +209,9 @@ let latestFrame = "", paintedFrame = "", shown = { kept: [], count: 0 }; // the 
 const EARLIER_LINES = 500;
 let earlier = { top: 0, end: 0, screen: "" }, latestGeometry = [0, ""], shownTop = 0; // shownTop: the painted frame's first row
 let wheel = overscrollState(), wheelQueued = 0, wheelInFlight = 0, wheelSpring = 0, touchY = null, wheelLine = Promise.resolve();
-// CSPRNG-random or omitted, never guessed. getRandomValues, unlike randomUUID, needs no
-// secure context, and a reconnecting chat finds its parked cards by this id.
+// CSPRNG-random or omitted, never guessed: a reconnecting chat finds its parked cards by this id.
 const liveSession = (() => {
-  try { return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join(""); }
+  try { return randomHex(); }
   catch { return ""; }
 })();
 

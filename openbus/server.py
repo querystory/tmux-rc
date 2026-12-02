@@ -2242,13 +2242,18 @@ async def upload_slice(pane_id: str, upload_id: str, request: Request):  # noqa:
     about 7 MB a request, so the composer sends each file ahead in slices and its draft
     carries only the file's name and type, after the `upload` id these were appended under.
     The path names the pane, so a hub forwards the slices to the machine its draft goes to."""
-    path = _part(upload_id)
+    path, data = _part(upload_id), bytearray()
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > UPLOAD_MAX_BYTES:
+            raise HTTPException(413, "file too large")
+    # Received whole, then checked and appended with no await between: another request on
+    # this id, or the compose that reads it, never sees half a slice or slips past the cap.
     with path.open("ab") as fh:
-        async for chunk in request.stream():
-            if fh.tell() + len(chunk) > UPLOAD_MAX_BYTES:
-                path.unlink(missing_ok=True)
-                raise HTTPException(413, "file too large")
-            fh.write(chunk)
+        if fh.tell() + len(data) > UPLOAD_MAX_BYTES:
+            path.unlink(missing_ok=True)
+            raise HTTPException(413, "file too large")
+        fh.write(data)
     return {"ok": True}
 
 
