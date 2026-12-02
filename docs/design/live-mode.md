@@ -24,8 +24,8 @@ stay in the backend prompt; the voice prompt covers conversation and delegation.
 
 Configure `OPENAI_API_KEY` in `~/.config/tmux-rc/openai.env`, outside every checkout.
 Set `TMUXRC_LIVE_MODE=1` in the daemon environment (or root `.env`) and restart the
-daemon to load both settings. GPT-Live 1.1 and GPT-Live 1 then appear first in the picker,
-1.1 as the default voice model; picking another entry by its label still wins — but it is NOT a `TMUXRC_LIVE_MODELS` entry and cannot be
+daemon to load both settings. GPT-Live 1.1 then appears first in the picker as the default
+voice model; picking another entry by its label still wins — but it is NOT a `TMUXRC_LIVE_MODELS` entry and cannot be
 one: the seam opens a *connection* and hands it to the shared coroutines, whereas this
 adapter owns the whole *session*. So it is routed by label ahead of the table lookup and
 put first in `/api/version`'s menu under the same "only if its key is set" rule the table
