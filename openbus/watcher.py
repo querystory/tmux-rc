@@ -396,7 +396,7 @@ class Watcher:
             str, tuple[str, str | None, float]
         ] = {}  # pane_id -> (cwd, GitHub owner/name, monotonic expiry)
         self._prs: dict[str, list[dict]] = {}  # pane_id -> accumulated semantic associations
-        self._link_seen: dict[str, tuple] = {}  # pane_id -> (read at, {screen link: first shown})
+        self._link_seen: dict[str, dict[str, float]] = {}  # pane_id -> screen link -> first shown
         self._pr_titles = PRTitles()
         self._birth: dict[str, str] = {}  # pane_id -> pane pid; detects recycled ids
         self._forgotten: set[str] = set()  # checkpoint keys Expunge deleted
@@ -927,32 +927,28 @@ class Watcher:
                              history_server=history_server, unread=unread)
         self._gc(alive)
 
-    def _first_seen(self, s: dict) -> None:
-        """Stamp each of the card's screen links `seen`, when it first showed on its pane,
-        so the overview can lead with what is new. One that leaves the screen (a read with
-        none counts) and comes back is new again. Only the newest read moves the record: a
-        full pass can finish an older card after an input-driven read finished a newer one.
-        A stamp the card already carries (a card restored after a restart, or kept through a
-        failed read) stands; a failed tick's stub, never parsed, observes nothing."""
+    def _first_seen(self, s: dict) -> dict:
+        """Stamp each of a read's screen links `seen`, when it first showed on its pane, so
+        the overview can lead with what is new. One that leaves the screen (a read with none
+        counts) and comes back is new again; a stamp the card already carries (one restored
+        after a restart, or kept through a failed parse) stands. Called once per read, in
+        order, under the pane's lock (_tick_pane)."""
         links, pid = s.get("links"), s.get("pane_id")
-        if links is None and "parsed_at" not in s:
-            return
         at = s.get("updated_at") or time.time()
         valid = [link for link in (links if isinstance(links, list) else [])
                  if isinstance(link, dict) and isinstance(link.get("href"), str)]
-        when, had = self._link_seen.get(pid, (0, {}))
+        had = self._link_seen.get(pid, {})
         seen = {link["href"]: had.get(link["href"], link.get("seen") or at) for link in valid}
-        if at >= when:
-            self._link_seen[pid] = (at, seen)
+        self._link_seen[pid] = seen
         if valid:
             s["links"] = [{**link, "seen": seen[link["href"]]} if any(link is v for v in valid)
                           else link for link in links]
+        return s
 
     def _finish(self, s: dict, p) -> dict:
         """Merge the per-pane products kept outside the parse into a card for the deck."""
         with self._pane_lock(p.id):  # against a read accumulating PRs meanwhile
             s["events_seq"] = self._events_seq.get(s.get("pane_id"), 0)
-            self._first_seen(s)
             s["prs"] = self._pr_titles.enrich(self._prs.get(s.get("pane_id"), []))
             if s.get("pane_id") in self._prs:  # retire merged/closed for every consumer
                 self._prs[s["pane_id"]] = list(s["prs"])
@@ -1521,7 +1517,7 @@ class Watcher:
         buffers and so take turns. `since`: parse even an unchanged screen, unless a parse
         of a capture taken after then has landed meanwhile (input changed the pane)."""
         with self._pane_lock(pane.id):
-            return self._read_pane(pane, since)
+            return self._first_seen(self._read_pane(pane, since))
 
     def _pane_lock(self, pane_id: str) -> threading.RLock:
         return self._pane_locks.setdefault(pane_id, threading.RLock())

@@ -717,7 +717,8 @@ def test_failed_parse_still_publishes_the_links_it_read(monkeypatch):
         w._forced_this_tick = set()
         state = w._tick_pane(pane)
         assert state["headline"] == "Working", "the rest of the card is kept whole"
-        assert state.get("links") == (None if text == "Working" else [link])
+        links = [{k: v for k, v in x.items() if k != "seen"} for x in state.get("links") or []]
+        assert links == ([] if text == "Working" else [link])  # stamped when first shown
 
 
 def test_failed_parse_never_restores_the_last_cards_offers(monkeypatch):
