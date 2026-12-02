@@ -236,8 +236,7 @@ def test_a_screen_link_keeps_when_it_first_showed_until_it_leaves():
     assert seen(300, [b, a]) == [300, 200]  # a: still when it first showed
     assert seen(400, None) == []  # a read with no links: both left the screen
     assert seen(500, [a]) == [500]  # so a is new again
-    w._link_seen.clear()  # a restart: the restored card's stamp stands
-    assert seen(600, [{**a, "seen": 500}, b]) == [500, 600]
+    assert seen(600, [{**a, "seen": 1}]) == [500]  # the model's own "seen" is no stamp
     w._first_seen({"pane_id": "%1", "updated_at": 700, "links": [{"href": []}, a]})  # no TypeError
     w._gc(alive=set())
     assert "%1" not in w._link_seen

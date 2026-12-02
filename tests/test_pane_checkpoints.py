@@ -77,6 +77,16 @@ def test_unchanged_screen_restores_clocks_and_card_without_llm(monkeypatch, tmp_
     assert saves == [] and calls == []
 
 
+def test_a_restart_keeps_when_each_screen_link_first_showed(monkeypatch, tmp_path):
+    db, a, b = tmp_path / "h.db", {"href": "https://a.example/"}, {"href": "https://b.example/"}
+    daemon(monkeypatch, db, read={"links": [a]})
+    w, calls = daemon(monkeypatch, db, now=20_000.0, activity="19000", read={"links": [a, b]})
+    assert calls == [] and [x["seen"] for x in w.states[0]["links"]] == [10_000.0]
+    w._force_parse.add("%1")  # read again at once: a is still the one from before the restart
+    w._tick()
+    assert [x["seen"] for x in w.states[0]["links"]] == [10_000.0, 20_000.0]
+
+
 @pytest.mark.parametrize("change", [{"screen": "› something new"}, {"pid": "202"}])
 def test_changed_screen_or_recycled_pid_falls_back(monkeypatch, tmp_path, change):
     db = tmp_path / "h.db"
