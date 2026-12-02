@@ -171,10 +171,10 @@ def test_binding_follows_the_foreground_agent(server, tmp_path, monkeypatch):
     recorder = R.Recorder(History(tmp_path / "h.db"))
     pids = {pane: tmux("display-message", "-p", "-t", pane, "#{pane_pid}")}
     front = {"harness": "codex", "session_id": "front", "account": str(codex)}
-    assert recorder._bindings(pids, {}) == {pane: front}
+    assert recorder._bindings(pids, {}, {}) == {pane: front}
     # agent-history can't tell now: the same foreground keeps its binding.
     live = {"sessions": {}, "unknown": ["codex"]}
-    assert recorder._bindings(pids, {}) == {pane: front}
+    assert recorder._bindings(pids, {}, {}) == {pane: front}
     # It was resumed with "front" and has run /new since: its status bar names the thread
     # it is on now, which wins over its command line, but only at session-id's place: a
     # UUID-shaped branch on a bar that doesn't show the id is no thread.
@@ -183,28 +183,28 @@ def test_binding_follows_the_foreground_agent(server, tmp_path, monkeypatch):
                    "ts": time.time()}]}
     (codex / "config.toml").write_text('[tui]\nstatus_line = ["model", "current-dir", '
                                        '"git-branch"]\n')
-    assert recorder._bindings(pids, bar) == {pane: front}
+    assert recorder._bindings(pids, bar, {}) == {pane: front}
     (codex / "config.toml").write_text('[tui]\nstatus_line = ["model", "current-dir", '
                                        '"session-id"]\n')
     # A capture from before this client started may be a previous client's footer.
-    assert recorder._bindings(pids, {pane: [{**bar[pane][0], "ts": 0}]}) == {pane: front}
-    assert recorder._bindings(pids, bar) == {pane: {**front, "session_id": shown}}
+    assert recorder._bindings(pids, {pane: [{**bar[pane][0], "ts": 0}]}, {}) == {pane: front}
+    assert recorder._bindings(pids, bar, {}) == {pane: {**front, "session_id": shown}}
     # The daemon lets "front" go, so nothing lists this client any more; its bar still
     # says which thread it shows.
     live = {"sessions": {}, "unknown": []}
-    assert recorder._bindings(pids, bar) == {pane: {**front, "session_id": shown}}
+    assert recorder._bindings(pids, bar, {}) == {pane: {**front, "session_id": shown}}
     # A menu hides the footer for a tick: unbound then, bound again once it is back.
-    assert recorder._bindings(pids, {}) == {}
-    assert recorder._bindings(pids, bar) == {pane: {**front, "session_id": shown}}
+    assert recorder._bindings(pids, {}, {}) == {}
+    assert recorder._bindings(pids, bar, {}) == {pane: {**front, "session_id": shown}}
     # Two sessions in the foreground: unbound, footer or not.
     live = {"sessions": {"front": sessions["front"], "other": sessions["front"]}, "unknown": []}
-    assert recorder._bindings(pids, bar) == {}
+    assert recorder._bindings(pids, bar, {}) == {}
     # Another client by the same pid (another start time) inherits nothing cached.
     live = {"sessions": {"front": sessions["front"]}, "unknown": []}
-    assert recorder._bindings(pids, bar) == {pane: {**front, "session_id": shown}}
+    assert recorder._bindings(pids, bar, {}) == {pane: {**front, "session_id": shown}}
     recorder._bound[pane] = (sessions["front"]["pid"], ["1"]), recorder._bound[pane][1]
     live = {"sessions": {}, "unknown": []}
-    assert recorder._bindings(pids, bar) == {}
+    assert recorder._bindings(pids, bar, {}) == {}
     tmux("send-keys", "-t", pane, "C-c", "")
 
 
@@ -246,13 +246,22 @@ def test_a_fresh_codex_is_bound_by_what_its_screen_names(server, tmp_path, monke
     # Two panes naming one thread: neither.
     both = {one: "Fix the parser | api", two: "Fix the parser | api"}
     assert recorder._bindings(pids, {}, both) == {}
+    # A closed thread sharing the live one's name: the name says neither.
+    index = (codex / "session_index.jsonl").read_text()
+    (codex / "session_index.jsonl").write_text(index + json.dumps(
+        {"id": closed, "thread_name": "Fix the parser"}) + "\n")
+    assert recorder._bindings(pids, {}, {one: "Fix the parser | api"}) == {}
+    (codex / "session_index.jsonl").write_text(index)
     # The status bar's id, where the account configures session-id; a capture from before
     # the client started doesn't count.
     (codex / "config.toml").write_text('[tui]\nstatus_line = ["model", "current-dir", '
                                        '"session-id"]\n')
     bar = [{"text": f"› \n  gpt-5.5 high · ~/src/example-org/api · {thread}\n", "ts": time.time()}]
-    assert recorder._bindings(pids, {two: bar}) == {two: bound}
-    assert recorder._bindings(pids, {two: [{**bar[0], "ts": 0}]}) == {}
+    assert recorder._bindings(pids, {two: bar}, {}) == {two: bound}
+    # Another pane showing the same id unbinds both, whatever was bound before.
+    assert recorder._bindings(pids, {one: bar, two: bar}, {}) == {}
+    assert recorder._bindings(pids, {two: bar}, {}) == {two: bound}
+    assert recorder._bindings(pids, {two: [{**bar[0], "ts": 0}]}, {}) == {}
     # A shell showing the same title is no Codex client.
     tmux("send-keys", "-t", two, "C-c", "")
     clients(1)
