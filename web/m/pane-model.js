@@ -1,4 +1,5 @@
 import { parseHash } from "./url-state.js";
+import { bareSession } from "./machines.js";
 // Pure pane predicates for the mobile UI: no DOM, no clock of their own (time is injected),
 // so tests/test_mobile_pane_model.py can run them under node against fixture panes.
 
@@ -182,7 +183,8 @@ export function tabIconKey({ pane, page, dashboard }, panes, asks, away) {
 let solo = null;
 export const noteSessions = (panes) => { const s = new Set(panes.map((p) => p.session)); solo = s.size === 1 ? [...s][0] : null; };
 export const oneSession = () => solo !== null;
-export const sessionOf = (pane) => pane?.session === solo ? "" : pane?.session || "";
+// A peer's pane names its session without the machine: its machine chip says that (machines.js).
+export const sessionOf = (pane) => pane?.session === solo ? "" : bareSession(pane);
 // What a question decides, then the list rows it names ("do 1 now?", "A or B?"), one per
 // line, so it reads alone.
 // `said`: answer labels on buttons beside it, whose rows (numbered or not) it leaves to them.

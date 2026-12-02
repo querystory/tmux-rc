@@ -319,7 +319,7 @@ export function setupSidebar(ctx) {
       ctx.paneLink(b, p.pane_id);
       markEnding(b, p);
       const agents = subagentCount(p);
-      b.ariaLabel = `${[sessionOf(p), paneName(p)].filter(Boolean).join(" / ")}${agents ? `, ${agents} sub-agent${agents === 1 ? "" : "s"} working` : ""}${ctx.outside(p) ? ", outside filter" : ""}`;
+      b.ariaLabel = `${[sessionOf(p) && p.session, paneName(p)].filter(Boolean).join(" / ")}${agents ? `, ${agents} sub-agent${agents === 1 ? "" : "s"} working` : ""}${ctx.outside(p) ? ", outside filter" : ""}`;
       b.classList.toggle("need", ctx.asks(p));
       b.dataset.state = ctx.asks(p) ? "need" : isRunning(p) ? "run" : "";
       b.classList.toggle("outside", ctx.outside(p));

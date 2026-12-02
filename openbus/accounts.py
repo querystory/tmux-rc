@@ -8,8 +8,10 @@ docs/design/agent-accounts.md.
 """
 from __future__ import annotations
 
+import base64
 import contextlib
 import glob
+import hashlib
 import http.client
 import json
 import os
@@ -83,12 +85,13 @@ def tilde(path: str) -> str:
 
 
 def identity(provider: str, config: Path, codex_says: bool = False) -> dict | None:
-    """Who is signed in to this dir, from non-secret files only; None when nobody is.
-    Codex keeps no such file, so only its login's presence is checked, never read: its
-    auth.json, else what `codex login status` said (codex_says, asked by the caller)."""
+    """Who is signed in to this dir; None when nobody is. Claude's comes from non-secret
+    files. Codex keeps no such file: it is signed in when its auth.json exists, else when
+    `codex login status` said so (codex_says, asked by the caller), and its key is only a
+    digest's input read from that auth.json (_codex_key)."""
     if provider == "codex":
         signed_in = (config / "auth.json").exists() or codex_says
-        return {"who": "", "plan": ""} if signed_in else None
+        return {"who": "", "plan": "", "_key": _codex_key(config)} if signed_in else None
     account = plan_usage.oauth_account(config, plan_usage.env_for("claude", config))
     if not account.get("accountUuid"):
         return None
@@ -104,6 +107,41 @@ def identity(provider: str, config: Path, codex_says: bool = False) -> dict | No
             # without the organisation's id, no key, since a name may be shared.
             "_key": account.get("organizationUuid") and [account["accountUuid"],
                                                           account["organizationUuid"]]}
+
+
+_CODEX_KEYS: dict[Path, tuple[tuple[int, int], list[str] | None]] = {}  # auth.json -> (stamp, key)
+
+
+def _codex_key(config: Path) -> list[str] | None:
+    """The Codex login in this dir as ["codex", user, workspace], for the digest that names
+    it to a hub (_profiles); None for an API key, a keyring login or anything unreadable.
+
+    auth.json holds the tokens, so this reads it for these two ids alone and keeps nothing
+    else: no token, no email, nothing logged. The id_token's claims are decoded unverified,
+    since they only name the login (a forged file fools nobody but its own machine). Like
+    Claude's person plus organisation, it takes both ids: the ChatGPT account id is the
+    workspace, which a whole team shares, and one person in two workspaces is two plans.
+    The email is left out: the user id already names the person, and stays when the email
+    changes. Cached by the file's mtime and size, since the accounts are read on every poll."""
+    auth = config / "auth.json"
+    try:
+        st = auth.stat()
+    except OSError:
+        return None
+    stamp = (st.st_mtime_ns, st.st_size)
+    if (seen := _CODEX_KEYS.get(auth)) and seen[0] == stamp:
+        return seen[1]
+    key = None
+    with contextlib.suppress(OSError, ValueError, AttributeError, TypeError, LookupError):
+        tokens = json.loads(auth.read_text()).get("tokens") or {}
+        payload = tokens["id_token"].split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+        login = claims.get("https://api.openai.com/auth") or {}
+        user = login.get("chatgpt_user_id") or login.get("user_id") or claims.get("sub")
+        account = tokens.get("account_id") or login.get("chatgpt_account_id")
+        key = ["codex", user, account] if user and account else None
+    _CODEX_KEYS[auth] = (stamp, key)
+    return key
 
 
 _CODEX_SEEN: dict[Path, tuple[float, bool]] = {}  # dir -> (when answered, the answer)
@@ -256,7 +294,10 @@ def _profiles(pane_dirs) -> list[dict]:
                         and q.get("_key") == p["_key"]]
     for p in out:  # the login's email, which the UI shows to tell each dir's login apart
         p["login"] = p.pop("_more", ["", ""])[1]
-        p.pop("_key", None)
+        # The login as another machine's daemon names it too, so a hub can tell one account
+        # on two machines from two accounts (peers.merge_accounts); a digest, not the ids.
+        key = p.pop("_key", None)
+        p["identity"] = hashlib.sha256(":".join(key).encode()).hexdigest()[:16] if key else None
     return out
 
 
