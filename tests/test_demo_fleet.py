@@ -4,7 +4,10 @@ A cheap guard, not a proof: it catches the ways real data has leaked into screen
 before (home paths, real project names, accounts) and anything shaped like a credential.
 """
 import json
+import os
 import re
+import subprocess
+import sys
 
 from openbus import peers
 from openbus.history import History
@@ -105,3 +108,15 @@ def test_the_peer_machine_is_fictional_and_merges_onto_work():
     assert set(names) == {"Work", "Codex", "Codex · lab"}  # lab's Claude is the hub's Work login
     assert names["Work"]["on"] == {"": "~/.claude", "lab": "~/.claude-work"}
     assert names["Codex · lab"]["panes"] == ["lab:%2"]
+
+
+def test_a_demo_run_leaves_no_temp_dir_and_clears_those_a_kill_left(tmp_path):
+    gone = subprocess.Popen(["true"])
+    gone.wait()
+    killed, *kept = (tmp_path / f"tmux-rc-demo-{pid}-x"  # a live one's, or none at all
+                     for pid in (gone.pid, os.getpid(), "9" * 20, "scratch"))
+    for run in (killed, *kept):
+        (run / "scratch-x").mkdir(parents=True)
+    subprocess.run([sys.executable, "-c", "import scripts.demo_server"], check=True, timeout=60,
+                   env={**os.environ, "TMPDIR": str(tmp_path)})
+    assert set(tmp_path.iterdir()) == set(kept)
