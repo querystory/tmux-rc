@@ -540,18 +540,22 @@ def annotate(meta: Path, root: Path, field: str, value: str, inode: int = 0) -> 
 
 def daemon_panes() -> set[str]:
     """The panes the running Codex app-server daemons were started from: the TMUX_PANE
-    they inherited, which every Codex session's tool calls report as their own. Read
-    afresh at most every DAEMONS seconds: walking /proc takes tens of ms, and every card,
-    overview and viewer bar resolves."""
+    they inherited, which every Codex session's tool calls report as their own. Only a
+    daemon started under this tmux server counts (the server pid in its TMUX), since pane
+    ids repeat across servers. Read afresh at most every DAEMONS seconds: walking /proc
+    takes tens of ms, and every card, overview and viewer bar resolves."""
     if time.monotonic() - _daemons[0] > DAEMONS:
-        found = set()
+        found, server = set(), tmux.server_uid().rpartition(":")[2]
         with suppress(OSError):  # no /proc: no daemon to know of
-            pids = [p for p in os.listdir("/proc") if p.isdigit()]
-            found = {v for pid in pids if tmux.proc_read(pid, "comm").strip() == "codex"
-                     and "app-server" in tmux.proc_read(pid, "cmdline").split("\0")
-                     for k, _, v in (kv.partition("=") for kv in
-                                     tmux.proc_read(pid, "environ").split("\0"))
-                     if k == "TMUX_PANE" and v}
+            for pid in (p for p in os.listdir("/proc") if p.isdigit()):
+                # The subcommand, as Codex spawns it: a client's prompt may say app-server too.
+                if (tmux.proc_read(pid, "comm").strip() != "codex"
+                        or tmux.proc_read(pid, "cmdline").split("\0")[1:2] != ["app-server"]):
+                    continue
+                env = dict(kv.partition("=")[::2]
+                           for kv in tmux.proc_read(pid, "environ").split("\0"))
+                if env.get("TMUX_PANE") and env.get("TMUX", "").split(",")[1:2] == [server]:
+                    found.add(env["TMUX_PANE"])
         _daemons[:] = [time.monotonic(), found]
     return _daemons[1]
 

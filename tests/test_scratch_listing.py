@@ -566,17 +566,21 @@ def test_the_codex_daemons_pane_is_distrusted_whatever_it_runs_now(tmp_path, mon
 
 
 def test_daemon_panes_are_what_codex_app_servers_inherited(monkeypatch):
-    procs = {"11": ("codex", "/opt/codex\0app-server\0daemon\0", "HOME=/h\0TMUX_PANE=%3\0"),
-             "12": ("codex", "/opt/codex\0resume\0", "TMUX_PANE=%9\0"),  # a client
-             "13": ("bash", "bash\0-c\0codex app-server\0", "TMUX_PANE=%7\0"),
+    here, there = "TMUX=/tmp/tmux-1/default,500,0\0", "TMUX=/tmp/tmux-1/other,600,0\0"
+    procs = {"11": ("codex", "/opt/codex\0app-server\0daemon\0", f"{here}TMUX_PANE=%3\0"),
+             "12": ("codex", "/opt/codex\0resume\0", f"{here}TMUX_PANE=%9\0"),  # a client
+             "16": ("codex", "/opt/codex\0exec\0app-server\0", f"{here}TMUX_PANE=%5\0"),  # a prompt
+             "13": ("bash", "bash\0-c\0codex app-server\0", f"{here}TMUX_PANE=%7\0"),
+             "17": ("codex", "/opt/codex\0app-server\0", f"{there}TMUX_PANE=%4\0"),  # elsewhere
              "14": ("codex", "/opt/codex\0app-server\0", "HOME=/h\0")}  # outside tmux
     fields = ("comm", "cmdline", "environ")
     monkeypatch.setattr(scratch.os, "listdir", lambda _d: [*procs, "self"])
     monkeypatch.setattr(scratch.tmux, "proc_read",
                         lambda pid, name: procs[pid][fields.index(name)])
+    monkeypatch.setattr(scratch.tmux, "server_uid", lambda: "boot:500")
     monkeypatch.setattr(scratch, "_daemons", [float("-inf"), set()])
     assert DAEMON_PANES() == {"%3"}
-    procs["15"] = ("codex", "/opt/codex\0app-server\0", "TMUX_PANE=%8\0")
+    procs["15"] = ("codex", "/opt/codex\0app-server\0", f"{here}TMUX_PANE=%8\0")
     assert DAEMON_PANES() == {"%3"}  # read again only after DAEMONS seconds
 
 
