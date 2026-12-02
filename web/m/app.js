@@ -284,7 +284,8 @@ function pause(ms, signal) {
   });
 }
 // A notice stays until replaced or cleared; with `ms` it also clears itself, for a short
-// result. `action`, a [label, fn] pair, adds one button (an Undo) that clears it and runs fn.
+// result. `action`, a [label, fn] pair, adds one button (an Undo) that clears it and runs fn;
+// with an href too, [label, fn, href], a link, so the browser opens it in a tab of its own.
 let noticeTimer;
 // Restore is a view of its own, so the dashboard behind it stays whole. An offer that turns up
 // on the bare app (no pane, no view chosen) opens it; a spent one leaves it.
@@ -300,7 +301,8 @@ function notice(message = "", ms = 0, action = null) {
   shared = null; clearTimeout(noticeTimer); for (const id of ["notice", "viewer-notice"]) show(id, false);
   const box = $($("scratch-viewer").open ? "viewer-notice" : "notice");
   text(box, message); box.hidden = !message;
-  if (action) box.append(" ", Object.assign(document.createElement("button"), { type: "button", textContent: action[0], onclick: () => { notice(); action[1](); } }));
+  if (action) { const [label, go, href] = action, run = () => { notice(); go(); };
+    box.append(" ", Object.assign(document.createElement(href ? "a" : "button"), { textContent: label, onclick: href ? inApp(run) : run }, href ? { href } : { type: "button" })); }
   if (message && ms) noticeTimer = setTimeout(() => notice(), ms);
 }
 
@@ -1086,7 +1088,7 @@ function paintViewerForm() {
   // Last, so the size is the frame's beside the finished box (read now, it lays out).
   if (frame?.clientHeight && !document.documentElement.classList.contains("editing")) viewerSize = `${frame.clientWidth}x${frame.clientHeight}`;
 }
-$("viewer-to").onclick = (event) => { event.preventDefault(); navigate(viewerTo.pane); }; // leaving Scratch closes the viewer (route)
+$("viewer-to").onclick = inApp(() => navigate(viewerTo.pane)); // leaving Scratch closes the viewer (route)
 $("viewer-form").onsubmit = async (event) => {
   event.preventDefault();
   const p = viewerPane(), why = p ? viewerWhy(p) : "Choose the pane to send to.";
@@ -1120,7 +1122,7 @@ function askSend(ask) {
     $("send-dialog").close();
     const now = sendIntent({ intent: "send", pane: pane.pane_id, text: line }, panes);
     if (!now || now.pane.birth !== pane.birth) return notice(`${name} changed since you were asked. Nothing was sent.`);
-    if (await compose(pane.pane_id, { segments: () => [{ text: line }], replace() {} }, pane.birth)) notice(`Sent to ${name}.`, 8000, ["Open the pane", () => navigate(pane.pane_id)]);
+    if (await compose(pane.pane_id, { segments: () => [{ text: line }], replace() {} }, pane.birth)) notice(`Sent to ${name}.`, 8000, ["Open the pane", () => navigate(pane.pane_id), `#${hashFor(pane.pane_id)}`]);
   };
   $("send-edit").onclick = () => { $("send-dialog").close(); navigate(pane.pane_id, "summary", { draft: line }); };
   $("send-dialog").showModal();
@@ -3147,16 +3149,18 @@ const openLink = (url) => {
   const how = historyMode(location.hash, new URL(url, location.href).hash);
   history[`${how}State`](how === "replace" ? history.state : null, "", url); route();
 };
-// Pages that landed (push.py's news in /api/state), each told once: a notice with Open and the
-// Recent pages read again. A notification is the push's alone, so a device that turned them
-// off gets none, and two tabs never show one twice. A first state's news is old.
+// Pages that landed (push.py's news in /api/state), each told once: a notice with Open (a link
+// to the page itself, or to the gallery for several) and the Recent pages read again. A
+// notification is the push's alone, so a device that turned them off gets none, and two tabs
+// never show one twice. A first state's news is old.
 let newsAt = null;
 function scratchNews(news = []) {
   const fresh = newsAt === null ? [] : news.filter((n) => n.at > newsAt);
   newsAt = Math.max(newsAt ?? 0, ...news.map((n) => n.at));
   const one = fresh.length === 1 && fresh[0]; // several at once: one notice, the gallery to open
   const gallery = () => { viewer.close(); scratchFrom = null; openLink("#view=scratch"); }; // all of it, out of any page
-  if (fresh.length) { notice(one ? one.title : `Ready: ${fresh.length} pages`, 10000, ["Open", one ? () => openLink(one.url) : gallery]); openRecent(); }
+  const open = one ? [() => openLink(one.url), parseHash(new URL(one.url, location.href).hash).open] : [gallery, "#view=scratch"];
+  if (fresh.length) { notice(one ? one.title : `Ready: ${fresh.length} pages`, 10000, ["Open", ...open]); openRecent(); }
 }
 // Only catch up a frame that was held for a selection; composer keystrokes also fire this.
 document.addEventListener("selectionchange", () => { if (terminalVisible() && captureDirty) paintCapture(); });
