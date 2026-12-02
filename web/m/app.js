@@ -1436,7 +1436,8 @@ function renderLinks(el, links, chevron = false) {
   reconcile(el, links, (link) => link.href, () => {
     const anchor = document.createElement("a");
     anchor.target = "_blank"; anchor.rel = "noopener noreferrer";
-    anchor.innerHTML = '<img alt="" loading="lazy" hidden><span></span><small></small><b class="link-state" hidden></b>' + (chevron ? licon("chevron", 16) : "");
+    // The title stays first: a scratch row opens in the viewer under it (viewLink).
+    anchor.innerHTML = '<span></span><small></small><img alt="" loading="lazy" hidden><b class="link-state" hidden></b>' + (chevron ? licon("chevron", 16) : "");
     return anchor;
   }, (anchor, link) => {
     const host = new URL(link.href).host, img = anchor.querySelector("img"), state = anchor.querySelector(".link-state");
