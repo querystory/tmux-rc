@@ -284,10 +284,11 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
 /* A pane's Links, by kind (app.js renderRichContent): each kind's icon, name and count, and
    at its right the rest of that kind. */
 .link-group:not([hidden]) ~ .link-group { margin-top: 16px; }
-.link-group h3 { display: flex; align-items: center; gap: 6px; min-height: 44px; margin: 0; font-size: 13px; }
+.link-group h3 { display: flex; align-items: center; gap: 6px; min-height: 36px; margin: 0; font-size: 13px; }
 .link-group h3 > svg { color: var(--muted); flex: none; }
 .link-group .count { color: var(--muted); font-weight: 400; }
-.link-act { display: inline-flex; align-items: center; gap: 2px; margin-left: auto; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+/* Its hover box hugs the label and chevron evenly (the chevron draws its own inset at the right); the negative margin keeps them flush with the rows' right edge. */
+.link-act { display: inline-flex; align-items: center; gap: 2px; min-height: 0; margin: 0 -3px 0 auto; padding: 3px 3px 3px 6px; border: 0; color: var(--accent); font: inherit; font-size: 12px; line-height: 18px; font-weight: 600; cursor: pointer; }
 #more-prs[aria-expanded="true"] svg { transform: rotate(180deg); }
 /* A link row: a long press opens the system's link menu, not a selection of its words. A
    page's thumbnail leads it, a PR's or page's state ends it. */

@@ -224,19 +224,20 @@ def test_a_pane_outside_a_checkout_publishes_only_the_pr_its_screen_names(monkey
     assert w._tick_pane(pane)["prs"] == [{"repo": "acme/shop", "number": 817}]
 
 
-def test_a_screen_link_keeps_when_it_first_showed_until_it_leaves(monkeypatch):
+def test_a_screen_link_keeps_when_it_first_showed_until_it_leaves():
     w = Watcher(None, use_llm=False)
-    now = [100.0]
-    monkeypatch.setattr(W.time, "time", lambda: now[0])
     a, b = {"href": "https://a.example/", "text": "A"}, {"href": "https://b.example/"}
 
-    def seen(links):
-        now[0] += 100
-        return [x["seen"] for x in w._first_seen("%1", links)]
-    assert seen([a]) == [200.0]
-    assert seen([b, a]) == [300.0, 200.0]  # a: still when it first showed
-    assert seen([b]) == [300.0]
-    assert seen([a]) == [500.0]  # it left the screen, so it is new again
-    assert w._first_seen("%1", None) is None
+    def seen(at, links):
+        card = {"pane_id": "%1", "updated_at": at, **({"links": links} if links else {})}
+        w._first_seen(card)
+        return [x["seen"] for x in card.get("links") or []]
+    assert seen(200, [a]) == [200]
+    assert seen(300, [b, a]) == [300, 200]  # a: still when it first showed
+    assert seen(250, [b]) == [300]  # an older read, finished late, moves nothing
+    assert seen(300, [a]) == [200]
+    assert seen(400, None) == []  # a read with no links: a left the screen
+    assert seen(500, [a]) == [500]  # so it is new again
+    w._first_seen({"pane_id": "%1", "updated_at": 600, "links": [{"href": []}, a]})  # no TypeError
     w._gc(alive=set())
     assert "%1" not in w._link_seen
