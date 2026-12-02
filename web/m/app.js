@@ -2,7 +2,7 @@ import { headerPicker, dismissable } from "/m/header-picker.js";
 import { renderAtlas, renderFleet, refreshAtlasHistory, renderHeatView, detailCard, pageHead } from '/m/atlas.js';
 import { renderCaptureLines, linkifyText, besideHeld, keptRows } from "/terminal.js";
 import { setupLiveMode } from "/m/live.js";
-import { Composer, bindAttach, enterSubmits, sendBlock, block, quoteOf, tooBig, uploads } from "/m/composer.js";
+import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, block, quoteOf, tooBig, uploads } from "/m/composer.js";
 import { answerBody, pickCursorRow, STALE, UNTAKEN } from "/cursor-pick.js";
 import { setupPush } from "/push.js";
 import { linkGroups, askLink } from "/pr-links.js";
@@ -249,10 +249,9 @@ let latestFrame = "", paintedFrame = "", shown = { kept: [], count: 0 }; // the 
 const EARLIER_LINES = 500;
 let earlier = { top: 0, end: 0, screen: "" }, latestGeometry = [0, ""], shownTop = 0; // shownTop: the painted frame's first row
 let wheel = overscrollState(), wheelQueued = 0, wheelInFlight = 0, wheelSpring = 0, touchY = null, wheelLine = Promise.resolve();
-// CSPRNG-random or omitted, never guessed. getRandomValues, unlike randomUUID, needs no
-// secure context, and a reconnecting chat finds its parked cards by this id.
+// CSPRNG-random or omitted, never guessed: a reconnecting chat finds its parked cards by this id.
 const liveSession = (() => {
-  try { return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join(""); }
+  try { return randomHex(); }
   catch { return ""; }
 })();
 
@@ -2221,22 +2220,20 @@ async function compose(id, value, birth, fields = {}) {
   if (big) { notice(compose.why = big); return false; }
   const pane = panes.find((p) => p.pane_id === id);
   const settle = pane && needsYou(pane) && !isAnswered(pane) ? hold(id, { key: questionKey(pane.question), since: pane.state_since }) : () => {};
-  const bytes = secret ? 0 : files(sent).reduce((sum, file) => sum + file.size, 0);
-  const form = new FormData();
-  if (birth) form.append("birth", birth);
-  for (const [name, field] of Object.entries(fields)) form.append(name, field);
-  if (secret) form.append("secret", sent);
-  else for (const segment of sent) {
-    if (segment.file) form.append("file", segment.file);
-    else form.append("text", segment.text);
-  }
   if (secret) value.value = "";
   else value.replace([]);
   sending = true;
   try {
     notice(); render(); // inside the try, as sendKeys
-    // A phone's uplink can take minutes over a voice memo: allow 1 s per 100 kB on top.
-    await paneInput.run(id, () => request(paneUrl(id, "compose"), { method: "POST", body: form }, 45000 + bytes / 100));
+    // In the pane's input queue from Send on, so keys typed during the uploads follow the draft;
+    // bound to the pane as Send saw it, so one recycled meanwhile gets nothing.
+    await paneInput.run(id, async () => {
+      const form = secret ? new FormData() : await draftForm(sent, (upload, slice) => request(paneUrl(id, `uploads/${upload}`), { method: "POST", body: slice }, 45000));
+      if (birth || pane?.birth) form.append("birth", birth || pane.birth);
+      for (const [name, field] of Object.entries(fields)) form.append(name, field);
+      if (secret) form.append("secret", sent);
+      return request(paneUrl(id, "compose"), { method: "POST", body: form }, 45000);
+    });
     // Not over a next draft typed while this one went: that one is unsent.
     if (active === id && !(secret ? value.value : draft(id).segments().length)) text($("draft-status"), "Sent");
     settle(true); startState();
