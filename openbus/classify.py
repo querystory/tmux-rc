@@ -392,6 +392,16 @@ def _checklist_text(text: str) -> str:
     return " ".join(text.split()).casefold()
 
 
+# The review tab of Claude Code's multi-question picker lists the answers above two
+# numbered rows, which the shared prompt reads as a list to quote (items) rather than
+# the widget's own replies: no buttons. Every shared-prompt wording tried that fixed it
+# flipped unrelated Claude samples, so it rides only on the screen that shows it.
+_REVIEW_ANSWERS_HINT = """
+Claude Code's "Review your answers" screen, the last tab of its multi-question picker,
+is a menu: its numbered rows ("1. Submit answers", "2. Cancel") are the question's
+"options", each the row's words after its digit. It has no "items": omit that field.
+"""
+
 # The production parser prompt lives in parser_prompt.txt (a load-bearing ~120-line
 # artifact — kept as its own file so it can be edited/diffed as prose, not wrangled
 # inside a Python string). Stable between edits ⇒ hits Gemini's context cache.
@@ -1439,6 +1449,8 @@ def classify(
                        "words after its digit, wrapped lines and all. "
                        "Its pickers ignore digits, so a list whose rows carry digits under a "
                        '> highlight is still answer_style "cursor", selected on the > row.\n')
+        if "Review your answers" in visible:
+            prompt += _REVIEW_ANSWERS_HINT
         result = llm_fn(prompt, payload)
     if not isinstance(result, dict):
         # A failed parse knows nothing about the screen, so it must not INVENT a state.
