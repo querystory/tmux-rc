@@ -31,11 +31,8 @@ adapter owns the whole *session*. So it is routed by label ahead of the table lo
 put first in `/api/version`'s menu under the same "only if its key is set" rule the table
 entries follow; the two lists have to agree on what is selectable, or the socket would
 refuse the one pick the menu just offered.
-1.1 is the default because it is a strict improvement on 1 at the same price: OpenAI
-reports more accurate transcription and a steadier accent across languages, over the same
-session protocol, so the two differ only in the model id `session.start` sends. 1 stays in
-the picker rather than being dropped, because each model has its own concurrent-session
-limit and a regression in the newer one should be one tap away from a comparison.
+GPT-Live 1 is not offered: OpenAI shuts it down on 2027-06-01, and 1.1 speaks the same
+session protocol at the same price, with more accurate transcription and a steadier accent.
 `TMUXRC_GPT_LIVE_VOICE` chooses the voice (default `marin`).
 `TMUXRC_GPT_LIVE_BACKEND` chooses the Responses model; changing it requires explicit
 input/cached/output prices (see `.env.example`). This adapter reaches OpenAI directly —
