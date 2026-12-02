@@ -1,11 +1,3 @@
-"""Minimal Gemini Flash-Lite client (Vertex, or AI Studio by key) for the classification pass.
-
-This is a deliberate ~1-screen reimplementation of the small slice of the main app's
-`backend.genai.llm` we need, so tmux-rc stays standalone (no FastAPI/SQLAlchemy/
-WorkOS pull-in). Vertex credentials come from Google ADC, with GOOGLE_CLOUD_PROJECT and an
-optional region from the environment; without a project, GEMINI_API_KEY selects AI Studio.
-"""
-
 from __future__ import annotations
 
 import hashlib
@@ -15,8 +7,11 @@ import os
 import threading
 import time
 from concurrent.futures import Future
-from functools import cache
+from contextlib import suppress
+from functools import cache, partial
+from http.client import HTTPException
 
+from . import llm_compatible
 from .telemetry import emit_parse
 
 logger = logging.getLogger(__name__)
@@ -44,6 +39,8 @@ _MODEL = os.environ.get("TMUXRC_GEMINI_MODEL", "gemini-3.1-flash-lite")
 # this daemon ever reported was ~2.5x under reality. Cached input bills at 10% of list.
 _IN_PER_M = float(os.environ.get("TMUXRC_IN_PER_M", "0.25"))
 _OUT_PER_M = float(os.environ.get("TMUXRC_OUT_PER_M", "1.50"))
+_COMPAT_IN_PER_M = float(os.environ.get("TMUXRC_IN_PER_M", "0"))
+_COMPAT_OUT_PER_M = float(os.environ.get("TMUXRC_OUT_PER_M", "0"))
 
 # Durable per-call metrics log (JSONL): one line per LLM call with tokens/cost/latency,
 # so "add it all up / averages" is a real query (and the seed for QueryStory
@@ -96,8 +93,6 @@ def usage_totals() -> dict:
     }
 
 
-# Dedicated LLM trace log so we can grep exactly what the model saw and returned.
-# Path override via TMUXRC_LLM_LOG; default alongside the repo. tail -f to watch.
 _trace = logging.getLogger("openbus.llm.trace")
 if not _trace.handlers:
     _path = os.environ.get("TMUXRC_LLM_LOG", "/tmp/tmux-rc-llm.log")
@@ -124,20 +119,28 @@ _slots = threading.BoundedSemaphore(_MAX_CALLS)
 
 def _generate(**kwargs):
     """generate_content under the overall deadline (see _DEADLINE_S)."""
+    return _with_deadline(lambda: _client().models.generate_content(**kwargs), "vertex")
+
+
+def _with_deadline(request, backend: str):
     slots = _slots  # the one this call took, released by this call's thread
     if not slots.acquire(blocking=False):
-        raise TimeoutError(f"{_MAX_CALLS} Vertex calls are still hung")
+        raise TimeoutError
     future = Future()
 
     def call():
         try:
-            future.set_result(_client().models.generate_content(**kwargs))
+            future.set_result(request())
         except BaseException as e:  # noqa: BLE001 - handed to the caller, raised there
             future.set_exception(e)
         finally:
             slots.release()
 
-    threading.Thread(target=call, daemon=True, name="vertex").start()
+    try:
+        threading.Thread(target=call, daemon=True, name=backend).start()
+    except RuntimeError:
+        slots.release()
+        raise
     return future.result(timeout=_DEADLINE_S)
 
 
@@ -265,50 +268,48 @@ def backing_off() -> bool:
     return _backoff_remaining() > 0
 
 
-def _handle_llm_error(e: Exception, t0: float | None = None) -> str:
-    """Log an LLM failure at the right fidelity and return a short user-facing message.
-
-    Known OPERATIONAL failures — quota (429), expired auth, timeouts, malformed model
-    JSON — are states of the world, not bugs: they log as one line. A full stack trace
-    for an expected condition is noise that buries real bugs (a 429 burst was dumping
-    dozens of 40-line tracebacks into the daemon output). Unknown failures keep
-    exc_info so real bugs stay debuggable.
-    An operational failure also arms the shared backoff so the watcher stops hammering
-    Vertex while the condition persists; `t0` is when the failed call started."""
-    msg, t0 = str(e), time.time() if t0 is None else t0
-    if getattr(e, "code", None) == 429 or "RESOURCE_EXHAUSTED" in msg or " 429 " in msg:
-        delay = _arm_backoff("rate limited (429)", t0)
-        short = f"rate limited (429) — backing off {delay:.0f}s"
-        logger.warning("LLM %s", short)
-    elif "Reauthentication is needed" in msg or "RefreshError" in type(e).__name__:
-        short = "Google auth expired — run: gcloud auth application-default login"
-        logger.warning("LLM parse failed: %s", short)
-        _arm_backoff(short, t0)  # nothing will succeed until a human runs gcloud
-    elif "timeout" in msg.lower() or "Timeout" in type(e).__name__:
-        short = "Vertex request timed out"
-        logger.warning("LLM parse failed: %s", short)
+def _handle_llm_error(e: Exception, t0: float | None = None, backend: str = "Google") -> str:
+    t0 = time.time() if t0 is None else t0
+    if isinstance(e, json.JSONDecodeError):
+        short = "model returned malformed JSON"
+    elif isinstance(e, llm_compatible.InvalidCompletionError):
+        short = "model returned an invalid response"
+    elif isinstance(e, llm_compatible.ClassifierConfigError):
+        short = str(e)
         _arm_backoff(short, t0)
-    elif "JSONDecodeError" in type(e).__name__:
-        # A misbehaving model is the same class of event as a 429 — a state of the
-        # world, not a bug in this code. One line, no traceback.
-        #
-        # But it does NOT arm the shared backoff, unlike the failures above. Those are
-        # service health: the endpoint is rate-limiting, unreachable, or unauthenticated,
-        # so every pane's next call would fail the same way and pausing all of them is
-        # right. Malformed JSON is the opposite — it is a property of ONE pane's screen
-        # and the completion it provoked. Arming a global pause on it lets a single odd
-        # screen stop classification for every other pane for up to two minutes, and the
-        # refusals it hands them are themselves failed parses under this PR, so they
-        # spin unread until the window ends. The watcher's own retry is the right
-        # response here: re-read that pane, and leave the others alone.
-        short = f"model returned malformed JSON: {msg[:80]}"
-        logger.warning("LLM parse failed: %s", short)
+    elif isinstance(e, llm_compatible.ClassifierHTTPError):
+        if e.status == 429:
+            return _rate_limited(t0)
+        short = f"{backend} classifier returned HTTP {e.status}"
+        if e.status in (401, 403, 404, 408) or 300 <= e.status < 400 or e.status >= 500:
+            _arm_backoff(short, t0)
+    elif isinstance(e, TimeoutError) or "Timeout" in type(e).__name__:
+        short = f"{backend} request timed out"
+        _arm_backoff(short, t0)
+    elif backend in ("openai", "anthropic") and isinstance(e, (OSError, HTTPException)):
+        short = f"{backend} classifier connection failed"
+        _arm_backoff(short, t0)
     else:
-        short = msg[:200]
-        # exc_info=e, not True: this helper is CALLED from the handler rather than being
-        # one, so there is no "current" exception for True to pick up. Passing `e`
-        # explicitly is both what LOG014 asks for and what actually logs the right trace.
-        logger.warning("LLM parse failed (unexpected)", exc_info=e)
+        short = "LLM classifier failed"
+        if backend in ("Google", "vertex", "gemini-api"):
+            message = str(e)
+            if (getattr(e, "code", None) == 429 or "RESOURCE_EXHAUSTED" in message
+                    or " 429 " in message):
+                return _rate_limited(t0)
+            if "Reauthentication is needed" in message or "RefreshError" in type(e).__name__:
+                short = "Google auth expired — run: gcloud auth application-default login"
+                _arm_backoff(short, t0)
+            elif "timeout" in message.lower():
+                short = f"{backend} request timed out"
+                _arm_backoff(short, t0)
+    logger.warning("LLM parse failed: %s", short)
+    return short
+
+
+def _rate_limited(t0: float) -> str:
+    delay = _arm_backoff("rate limited (429)", t0)
+    short = f"rate limited (429) — backing off {delay:.0f}s"
+    logger.warning("LLM %s", short)
     return short
 
 
@@ -320,15 +321,65 @@ def _parse_json(text: str) -> dict:
     "Extra data" on that tail and throws away a perfectly good parse. Take the first
     object and ignore the rest; only output with no leading object still raises."""
     try:
-        return json.loads(text)
+        obj = json.loads(text)
     except json.JSONDecodeError:
         stripped = text.strip()  # raw_decode chokes on leading whitespace
-        obj, end = json.JSONDecoder().raw_decode(stripped)
+        if not stripped.startswith("{"):
+            raise
+        obj, _ = json.JSONDecoder().raw_decode(stripped)
         logger.warning(
             "LLM model returned trailing data after JSON; salvaged first object"
         )
-        _trace.info("TRAILING after salvaged JSON: %r", stripped[end:][:500])
-        return obj
+    if not isinstance(obj, dict):
+        raise llm_compatible.InvalidCompletionError
+    return obj
+
+
+def _complete(
+    endpoint: llm_compatible.ClassifierEndpoint | None,
+    system: str | None,
+    text: str,
+    *,
+    image_png: bytes | None = None,
+    thinking: str | None = None,
+) -> tuple[str, tuple[int, int, int, float]]:
+    if endpoint is not None:
+        answer, (in_tok, cached, out_tok) = _with_deadline(partial(
+            llm_compatible.complete, endpoint, system, text, image_png=image_png,
+            timeout=_TIMEOUT_MS / 1000,
+            deadline=time.monotonic() + _DEADLINE_S,
+        ), endpoint.api)
+        cost = (in_tok * _COMPAT_IN_PER_M + out_tok * _COMPAT_OUT_PER_M) / 1e6
+        return answer, (in_tok, cached, out_tok, cost)
+    types = genai_types()
+    parts = [text]
+    if image_png is not None:
+        parts.append(types.Part.from_bytes(data=image_png, mime_type="image/png"))
+    config = {"temperature": 0.0}
+    if system is not None:
+        config.update(system_instruction=system, response_mime_type="application/json",
+                      thinking_config=thinking and types.ThinkingConfig(thinking_level=thinking))
+    resp = _generate(model=_MODEL, contents=parts, config=types.GenerateContentConfig(**config))
+    answer = resp.text
+    if not isinstance(answer, str) or not answer.strip():
+        raise llm_compatible.InvalidCompletionError
+    return answer, _tokens_cost(resp)
+
+
+def _success(t0: float) -> None:
+    with _backoff_lock:
+        if _backoff["armed"] < t0:
+            _backoff.update(delay=0.0, until=0.0)
+            last_error["msg"] = None
+
+
+def _failure(exc: Exception, t0: float, backend: str, kind: str) -> str:
+    msg = _handle_llm_error(exc, t0, backend)
+    last_error["msg"] = msg
+    _totals["errors"] += 1
+    _metrics.info(json.dumps({"ts": time.time(), "provider": backend, "error": msg}))
+    _trace.info("%s provider=%s latency=%.3fs error=%s", kind, backend, time.time() - t0, msg)
+    return msg
 
 
 def classify_text(
@@ -341,69 +392,29 @@ def classify_text(
     kind: str = "parse",
     thinking: str | None = None,
 ) -> dict | None:
-    """Send pane text (and optionally a rendered screenshot) to Flash Lite and get
-    structured JSON back. Returns the parsed dict, or None on any failure (caller falls
-    back). `image_png` is wired for the future image-input mode; text-only by default.
-    `changed` (a real content-change parse vs a heartbeat re-parse) and the pane's stable
-    `pane_uid`/`pane_label` are passed straight through to the benchmark telemetry.
-    `thinking` caps a thinking model's effort ("low", "medium"); None leaves its default."""
+    del pane_label
+    if os.environ.get("TMUXRC_NO_LLM") == "1":
+        return None
     wait, t0 = _admit()
     if wait > 0:
-        # Rate-limited: skip the call entirely (no tokens burned, no telemetry — nothing
-        # happened). The UI still shows why cards are degrading via last_error.
         last_error["msg"] = f"{_backoff['reason']} — retrying in {wait:.0f}s"
         return None
-    # Which pane, and which exact payload: the tail alone is the same auto-mode trailer on
-    # every call, so it can't tell one call from another or spot a resend.
-    # The uid too: split panes share a window label.
-    who = f"{pane_label} {pane_uid} {hashlib.sha256(text.encode()).hexdigest()[:12]}"
+    backend, model = "configuration", None
     try:
-        types = genai_types()
-
-        parts: list = [text]
-        if image_png is not None:
-            parts.append(types.Part.from_bytes(data=image_png, mime_type="image/png"))
-        resp = _generate(
-            model=_MODEL,
-            contents=parts,
-            config=types.GenerateContentConfig(
-                system_instruction=system,
-                response_mime_type="application/json",
-                temperature=0.0,
-                thinking_config=thinking and types.ThinkingConfig(thinking_level=thinking),
-            ),
-        )
-        result = _parse_json(resp.text)
-        # Trace the tail we sent and what came back — grep /tmp/tmux-rc-llm.log.
-        _trace.info("IN%s [%s]: %r", "+img" if image_png else "", who, text[-500:])
-        _trace.info("OUT: %s", json.dumps(result))
-        _record(resp)  # tokens/cost/latency → metrics jsonl + running totals
-        _emit(
-            text, result, time.time() - t0, resp, changed, pane_uid, pane_label, None,
-            kind,
-        )  # OTLP benchmark record
-        # Healthy again; forget the failure streak and its reason. Unless it began after
-        # this call did: with panes read in parallel, a call already in flight must not
-        # lift that brake, nor hide why it is on.
-        with _backoff_lock:
-            if _backoff.get("armed", 0.0) < t0:
-                _backoff.update(delay=0.0, until=0.0)
-                last_error["msg"] = None
-        return result
+        endpoint = llm_compatible.classifier_endpoint()
+        backend, model = (endpoint.api, endpoint.model) if endpoint else (provider(), _MODEL)
+        answer, usage = _complete(endpoint, system, text, image_png=image_png, thinking=thinking)
+        result = _parse_json(answer)
     except Exception as e:  # noqa: BLE001 - parse pass must never break the watcher
-        _trace.info("ERROR on IN [%s]: %r", who, text[-500:])
-        # Remember WHY (last_error → UI shows "LLM unavailable: <reason>" instead of
-        # silently degrading to a blank heuristic card). _handle_llm_error picks the log
-        # fidelity and arms the shared backoff.
-        msg = _handle_llm_error(e, t0)
-        last_error["msg"] = msg[:200]
-        _totals["errors"] += 1
-        _metrics.info(json.dumps({"ts": time.time(), "error": msg[:120]}))
-        _emit(
-            text, None, time.time() - t0, None, changed, pane_uid, pane_label, msg,
-            kind,
-        )  # record the failure too
+        msg = _failure(e, t0, backend, kind)
+        if model is not None:
+            _emit(text, time.time() - t0, None, changed, pane_uid, msg, kind, backend, model)
         return None
+    _record(usage, backend, model)
+    _trace.info("%s provider=%s latency=%.3fs ok", kind, backend, time.time() - t0)
+    _emit(text, time.time() - t0, usage, changed, pane_uid, None, kind, backend, model)
+    _success(t0)
+    return result
 
 
 def summarize_events(event_texts: list[str]) -> str | None:
@@ -418,19 +429,23 @@ def summarize_events(event_texts: list[str]) -> str | None:
 def one_sentence(prompt: str) -> str | None:
     """The model's one-line answer to `prompt` as plain text, or None on failure. Cheap: no
     schema, tiny output."""
+    if os.environ.get("TMUXRC_NO_LLM") == "1":
+        return None
     wait, t0 = _admit()
     if wait > 0:
         return None  # skip while rate-limited — same gate as classify_text
+    backend = "configuration"
     try:
-        types = genai_types()
-        resp = _generate(model=_MODEL, contents=[prompt],
-                         config=types.GenerateContentConfig(temperature=0.0))
-        _record(resp)
-        return (resp.text or "").strip()[:200] or None
+        endpoint = llm_compatible.classifier_endpoint()
+        backend, model = (endpoint.api, endpoint.model) if endpoint else (provider(), _MODEL)
+        answer, usage = _complete(endpoint, None, prompt)
     except Exception as e:  # noqa: BLE001
-        _handle_llm_error(e, t0)  # was fully silent before; now logs + arms the backoff
-        _totals["errors"] += 1
+        _failure(e, t0, backend, "summary")
         return None
+    _record(usage, backend, model)
+    _trace.info("summary provider=%s latency=%.3fs ok", backend, time.time() - t0)
+    _success(t0)
+    return answer.strip()[:200]
 
 
 def _tokens_cost(resp) -> tuple[int, int, int, float]:
@@ -448,11 +463,11 @@ def _tokens_cost(resp) -> tuple[int, int, int, float]:
     return in_tok, cached, out_tok, cost
 
 
-def _record(resp) -> None:
+def _record(usage, backend: str, model: str) -> None:
     """Update running totals and append a metrics line. Best-effort — metering must
     never break a parse."""
     try:
-        in_tok, cached, out_tok, cost = _tokens_cost(resp)
+        in_tok, cached, out_tok, cost = usage
         _totals["calls"] += 1
         _totals["in_tokens"] += in_tok
         _totals["out_tokens"] += out_tok
@@ -461,6 +476,8 @@ def _record(resp) -> None:
             json.dumps(
                 {
                     "ts": time.time(),
+                    "provider": backend,
+                    "model": model,
                     "in": in_tok,
                     "cached": cached,
                     "out": out_tok,
@@ -474,42 +491,32 @@ def _record(resp) -> None:
 
 def _emit(
     text: str,
-    result: dict | None,
     latency: float,
-    resp,
+    usage,
     changed: bool,
     pane_uid: str,
-    pane_label: str,
     error: str | None,
-    kind: str = "parse",
+    kind: str,
+    backend: str,
+    model: str,
 ) -> None:
-    """Adapt a Gemini call to the OTLP benchmark record. Best-effort. TTFT isn't exposed
-    by the non-streaming google-genai call, so it's left None here (a streaming provider
-    path can fill it)."""
-    try:
-        in_tok, cached, out_tok, cost = (
-            _tokens_cost(resp) if resp is not None else (0, 0, 0, 0.0)
-        )
+    with suppress(Exception):
+        in_tok, cached, out_tok, cost = usage or (0, 0, 0, 0.0)
         emit_parse(
-            model=_MODEL,
-            provider=provider(),
+            model=model,
+            provider=backend,
             pane_uid=pane_uid,
-            pane_label=pane_label,
-            pane_text=text,
-            output=result,
+            input_sha256=hashlib.sha256(text.encode(errors="surrogatepass")).hexdigest(),
             latency=latency,
             ttft=None,
             in_tokens=in_tok,
             cached_tokens=cached,
             out_tokens=out_tok,
             cost=cost,
-            activity=(result or {}).get("activity"),
             changed=changed,
             error=error,
             kind=kind,
         )
-    except Exception:  # telemetry must never break a parse
-        logger.debug("telemetry emit failed", exc_info=True)  # visible, but never fatal
 
 
 # Last LLM failure reason (or None if the last call succeeded), surfaced to the UI.

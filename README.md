@@ -277,8 +277,12 @@ Loaded from `.env` at startup (real shell env vars still override). See `.env.ex
 | `GOOGLE_APPLICATION_CREDENTIALS` | — | absolute path to the Vertex service-account key ([why](docs/design/durable-vertex-auth.md)) |
 | `VERTEX_AI_REGION_GEMINI` | `global` | Vertex region |
 | `TMUXRC_GEMINI_MODEL` | `gemini-3.1-flash-lite` | the classifier model |
-| `TMUXRC_IN_PER_M` / `TMUXRC_OUT_PER_M` | `0.25` / `1.50` | its USD prices per 1M tokens, for the cost figures |
-| `TMUXRC_LLM_TIMEOUT_MS` | `20000` | per-call timeout |
+| `TMUXRC_LLM_API` | unset | `openai` for Chat Completions or `anthropic` for Messages. With all compatible-provider settings unset, the classifier uses Vertex or AI Studio |
+| `TMUXRC_LLM_BASE_URL` | unset | API base URL including any path prefix |
+| `TMUXRC_LLM_MODEL` | unset | model ID as advertised by the configured endpoint |
+| `TMUXRC_LLM_API_KEY` | unset | dedicated optional key for the configured endpoint. Keep it in `~/.config/tmux-rc/openai.env` (mode 600) |
+| `TMUXRC_IN_PER_M` / `TMUXRC_OUT_PER_M` | Gemini `0.25` / `1.50`, compatible endpoints `0` / `0` | estimated USD per 1M input/output tokens. Compatible endpoints use a flat input rate including cached tokens |
+| `TMUXRC_LLM_TIMEOUT_MS` | `20000` | HTTP timeout in milliseconds. The overall call deadline adds 10 seconds |
 | `TMUXRC_NO_LLM` | unset | `1` runs heuristics-only (no model calls) |
 | `TMUXRC_TARGET` | unset (all panes) | watch one pane: a pane id (`%3`) or `session:window[.pane]` by index. The derived labels `.env.example` describes also work; a card's title does not |
 | `TMUXRC_TMUX_SOCKET` | unset (default server) | a `tmux -L` socket name, for a dev daemon that must not touch your real server |
@@ -309,9 +313,33 @@ Loaded from `.env` at startup (real shell env vars still override). See `.env.ex
 | `TMUXRC_PREFER_IPV4` | `1` | outbound connections prefer IPv4; `0` if your v6 works and v4 does not |
 | `TMUXRC_RELOAD` | `1` from a checkout, `0` installed | restart on source changes (`make dev`); the unit sets `0` |
 | `TMUXRC_LOG_LEVEL` | `INFO` | daemon log level |
-| `TMUXRC_METRICS_LOG` / `TMUXRC_LLM_LOG` | `/tmp/tmux-rc-metrics.jsonl` / `/tmp/tmux-rc-llm.log` | per-call cost ledger (JSONL) and the model's inputs and outputs, for debugging |
+| `TMUXRC_METRICS_LOG` / `TMUXRC_LLM_LOG` | `/tmp/tmux-rc-metrics.jsonl` / `/tmp/tmux-rc-llm.log` | per-call usage ledger (JSONL) and classifier status, timing, and safe failure reasons |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_EXPORTER_OTLP_HEADERS` | unset | OTLP/gRPC receiver for per-call telemetry, and its `authorization=Bearer <token>`; unset = off |
-| `TMUXRC_QSDEBUG` | unset | `1` also sends raw pane text and model output to telemetry (privacy: content leaves the host) |
+| `TMUXRC_QSDEBUG` | unset | `1` enables additional content telemetry for actions, Live Mode and client errors |
+
+Set these three variables together in `.env` to use a compatible classifier endpoint.
+
+```dotenv
+TMUXRC_LLM_API=openai
+TMUXRC_LLM_BASE_URL=https://api.example.com/gateway/v1
+TMUXRC_LLM_MODEL=example-model
+```
+
+Replace the example URL and model ID with values supported by your endpoint. tmux-rc
+appends `/chat/completions` for `openai` or `/messages` for `anthropic`. HTTPS is
+required outside loopback. If the endpoint requires authentication, set
+`TMUXRC_LLM_API_KEY` in `~/.config/tmux-rc/openai.env`.
+
+These settings cover pane cards, idle summaries, and the scheduled digest. Chat
+Completions requires JSON-object mode for structured calls. Messages requests JSON in
+the prompt and allows up to 8,192 output tokens for structured calls. Image input
+requires a model that accepts PNGs. An invalid explicit configuration surfaces a
+classifier error and uses heuristics. Live Mode uses its own settings.
+
+The scheduled digest uses the same configured endpoint and model, and defaults to a
+600-second HTTP timeout when `TMUXRC_LLM_TIMEOUT_MS` is unset. Its Gemini-only model
+and thinking overrides apply on the legacy route. Classifier logs and OTLP parse records
+contain operational metadata. The model requests themselves carry the content to classify.
 
 ### What it costs
 

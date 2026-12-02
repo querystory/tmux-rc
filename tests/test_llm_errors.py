@@ -57,10 +57,10 @@ def test_success_message_shape_for_auth_and_timeout():
     assert "timed out" in llm._handle_llm_error(TimeoutError("read timed out"))
 
 
-def test_unknown_error_passes_through_truncated():
+def test_unknown_error_hides_exception_details():
     _reset()
     msg = llm._handle_llm_error(ValueError("x" * 500))
-    assert msg == "x" * 200
+    assert msg == "LLM classifier failed"
     assert llm._backoff["until"] == 0.0
 
 
@@ -77,8 +77,7 @@ def test_parse_json_raises_on_garbage():
 def test_malformed_json_is_expected_single_line_error():
     _reset()
     msg = llm._handle_llm_error(json.JSONDecodeError("Extra data", "{}", 2))
-    assert msg.startswith("model returned malformed JSON:")
-    assert "Extra data" in msg
+    assert msg == "model returned malformed JSON"
     # Still must NOT arm the SHARED backoff (#210): that pause applies to every pane, and
     # malformed JSON is a property of ONE pane's screen. The retry for that pane is
     # bounded per-pane in the watcher instead — see PARSE_RETRIES.

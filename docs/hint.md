@@ -34,6 +34,10 @@ telemetry.
 
 ### The benchmark payload (what we actually analyze)
 
+Current classifier records contain operational metadata. The `activity`, `pane_label`,
+`pane_text` and `output_json` fields described below apply to historical classifier records.
+`TMUXRC_QSDEBUG` continues to control content fields for actions, Live Mode and client errors.
+
 - **`model`** — the parser model that did this classification, e.g. `gemini-3.1-flash-lite`.
   The dimension to compare across when benchmarking.
 - **`provider`** — inference backend serving the model, e.g. `vertex`, `cerebras`, `groq`.
@@ -103,8 +107,8 @@ telemetry.
 
 Separate records, one per pane appearing or disappearing, so you can reconstruct which
 panes existed when. Distinguished from parse records by **`body = 'tmux-rc pane'`** and an
-**`event`** attribute; they carry `pane_uid`, `pane_label`, and (for created) `tool`, but
-NONE of the parse metrics (model/latency/tokens/etc.).
+**`event`** attribute and carry `pane_uid`. Creation records can also include `pane_label`
+and `tool`. A removal record carries only `event` and `pane_uid`.
 
 - **`event`** — `pane_created` (a pane first observed, or a recycled `%N` reborn) or
   `pane_removed` (a pane vanished, or the old occupant of a recycled `%N`).

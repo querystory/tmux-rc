@@ -86,6 +86,6 @@ follow-up work.
 
 ## Telemetry
 
-`TMUXRC_QSDEBUG=1` sends raw pane text and model output to the configured OTLP endpoint.
-It is off unless you set it. Terminal contents can contain secrets — don't enable it
-against a sink you don't control.
+Classifier logs and OTLP parse records carry operational metadata. `TMUXRC_QSDEBUG=1`
+can add typed input, Live Mode transcripts, and client error details to the configured OTLP
+endpoint. Those fields can contain secrets. Enable this setting only for a sink you control.
