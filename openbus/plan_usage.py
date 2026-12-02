@@ -25,7 +25,7 @@ from datetime import datetime
 from functools import partial
 from pathlib import Path
 
-from . import tmux
+from . import google_quota, tmux
 
 logger = logging.getLogger(__name__)
 POLL = 60  # Codex logs are local and cheap; the Claude endpoint is still CLAUDE_TTL
@@ -431,8 +431,12 @@ class PlanUsage:
             self.history.record_usage(rows)
 
     def _used(self, tool: str, key: str, now: float, name: str) -> bool:
-        return bool(self.history and self.history.used_since(tool, key, name,
-                                                             now - USED_DAYS * 86400))
+        """Whether this window's family read above 0% lately, under any window length: a
+        pool read as 7d that refills is read as 5h next (google_quota.span)."""
+        fam = name.split(" ", 1)[-1]
+        return bool(self.history) and any(
+            self.history.used_since(tool, key, f"{google_quota.window_name(s)} {fam}",
+                                    now - USED_DAYS * 86400) for s in google_quota.SPANS)
 
     def _prior(self, tool: str, key: str, now: float) -> dict:
         """The length each window still open was read as (google_quota.span)."""

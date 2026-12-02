@@ -178,3 +178,25 @@ def test_an_answer_with_no_metered_model_is_unavailable(monkeypatch, tmp_path):
     [account] = q.accounts([]).values()
     with pytest.raises(ValueError, match="no quota"):
         q.fetch("antigravity", account, NOW, {})
+
+
+def test_a_gemini_pane_keeps_only_its_own_homes_expired_login(monkeypatch, tmp_path):
+    monkeypatch.setattr(google_quota.time, "time", lambda: NOW)
+    for home, expires in (("a", NOW - 1), ("b", NOW + H)):
+        (tmp_path / home / ".gemini").mkdir(parents=True)
+        (tmp_path / home / ".gemini/oauth_creds.json").write_text(
+            json.dumps({"access_token": f"tok-{home}", "expiry_date": expires * 1000}))
+    monkeypatch.setenv("HOME", str(tmp_path / "a"))
+    q, _ = _quota({}, {})
+    accounts = q.accounts([("gemini", {"HOME": str(tmp_path / "b")}, "%1")])
+    assert [a["login"]["token"] for a in accounts.values()] == ["tok-b"]
+
+
+def test_a_family_used_under_another_window_length_stays_shown(tmp_path):
+    history = History(tmp_path / "h.sqlite3")
+    history.record_usage([("antigravity", "pat@example.com", "7d Claude", 7 * 86400,
+                           NOW - 9 * H, 40.0, NOW - 6 * H),
+                          ("antigravity", "pat@example.com", "5h Claude", 5 * H, NOW, 0.0, None)])
+    usage = PlanUsage(history, profiles=list)
+    assert usage._used("antigravity", "pat@example.com", NOW, "5h Claude")
+    assert not usage._used("antigravity", "pat@example.com", NOW, "5h GPT")

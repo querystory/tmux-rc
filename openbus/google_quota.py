@@ -159,6 +159,11 @@ def gemini_quotas(data: dict) -> list[tuple]:
             for b in data["buckets"] or [] if b.get("modelId")]
 
 
+def _home(env: dict) -> Path:
+    """The home a Gemini CLI pane keeps its .gemini in."""
+    return Path(env.get("GEMINI_CLI_HOME") or env.get("HOME") or Path.home())
+
+
 def _adc(tool: str, env: dict) -> bool:
     """An agy pane signed in by gcloud ADC: it neither uses nor refreshes the keyring login."""
     return tool == "antigravity" and env.get("AGY_ADC_AUTH", "").lower() in ("1", "true")
@@ -197,12 +202,12 @@ class GoogleQuota:
         whether or not a pane runs it, so the meters show before one starts. An agy pane
         on gcloud ADC (AGY_ADC_AUTH) is not on that login."""
         envs = [(t, e, p) for t, e, p in envs if not _adc(t, e)]
-        homes = {("gemini", Path(e.get("GEMINI_CLI_HOME") or e.get("HOME") or Path.home()))
-                 for t, e, _ in envs if t == "gemini"}
+        homes = {("gemini", _home(e)) for t, e, _ in envs if t == "gemini"}
         out: dict[tuple[str, str], dict] = {}
         for tool, home in sorted({("antigravity", Path.home()), ("gemini", Path.home()), *homes}):
             login = self.login(tool, home)
-            running = any(t == tool for t, *_ in envs)
+            running = any(t == tool and (tool == "antigravity" or _home(e) == home)
+                          for t, e, _ in envs)  # an agy login is machine-wide, Gemini's per home
             if not login or (login["expires"] <= time.time() and not running):
                 continue  # signed out, or a token left to expire by a CLI nobody runs
             where = AGY_DIR if tool == "antigravity" else home / ".gemini"
@@ -212,7 +217,7 @@ class GoogleQuota:
                                                    "project": None})
             account["homes"] += [where] if where not in account["homes"] else []
         for tool, env, pane_id in envs:
-            home = Path(env.get("GEMINI_CLI_HOME") or env.get("HOME") or Path.home())
+            home = _home(env)
             for (t, _), account in out.items():
                 if t == tool and (tool == "antigravity" or home / ".gemini" in account["homes"]):
                     account["panes"] += [pane_id] if pane_id not in account["panes"] else []
