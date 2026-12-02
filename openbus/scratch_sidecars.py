@@ -328,8 +328,9 @@ def whole(url: str, size: tuple[int, int], scale: int, *, dark: bool,
                 def layout():  # every element's place, two frames on (a resize drawn)
                     return call("Runtime.evaluate", tab, awaitPromise=True, returnByValue=True,
                                 expression="new Promise(r => requestAnimationFrame(() => "
-                                "requestAnimationFrame(() => r([...document.querySelectorAll('*')]"
-                                ".map(e => [e.offsetTop, e.offsetHeight]).join()))))")["result"]
+                                "requestAnimationFrame(() => r(JSON.stringify([...document."
+                                "querySelectorAll('*')].map(e => e.getBoundingClientRect()))))))"
+                                )["result"]
 
                 height = math.ceil(call("Page.getLayoutMetrics", tab)["cssContentSize"]["height"])
                 drawn = min(height, MAX_HEIGHT)

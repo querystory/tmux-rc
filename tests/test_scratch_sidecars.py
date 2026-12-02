@@ -307,7 +307,9 @@ GREEN = "<body style='margin:0;background:#0a0'>"
      "style='border:0;display:block;height:300px'>"),
     "<div style='height:100vh'></div><div style='height:300px;background:#0a0'></div>",
     ("<div style='height:2300px;overflow:hidden'><div style='height:100vh'></div>"  # same height
-     "<div style='height:300px;background:#0a0'></div></div>")])
+     "<div style='height:300px;background:#0a0'></div></div>"),
+    ("<div style='height:2300px;overflow:hidden'><div style='height:300px;background:#0a0;"
+     "transform:translateY(100vh)'></div></div>")])
 def test_the_foot_of_a_page_is_in_its_shot(tmp_path, page):
     _page(tmp_path, "foot", page=f"<body style='margin:0'>{page}")
     png, *_ = S.capture(tmp_path, WEB_DIR, "foot", "", (390, 844), 1, dark=False)
