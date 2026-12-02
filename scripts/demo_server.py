@@ -12,7 +12,9 @@ at the subprocess seam, so nothing served from here can read or touch a real pan
 from __future__ import annotations
 
 import asyncio
+import atexit
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -30,7 +32,8 @@ from types import SimpleNamespace
 # mount is decided at import, so its dir must exist now (install() fills it).
 os.environ.update(OTEL_EXPORTER_OTLP_ENDPOINT="", TMUXRC_LAUNCHERS="",
                   TMUXRC_HOST_NAME="kestrel", AGENT_HISTORY_DIR="/nonexistent-demo-agent-history",
-                  TMUXRC_SCRATCH_DIR=tempfile.mkdtemp(prefix="tmux-rc-demo-scratch-"))
+                  TMUXRC_SCRATCH_DIR=tempfile.mkdtemp(prefix="scratch-", dir=tempfile.mkdtemp(
+                      prefix=f"tmux-rc-demo-{os.getpid()}-")))
 
 import uvicorn
 from fastapi.responses import JSONResponse
@@ -57,6 +60,25 @@ except ImportError:
     restore = None
 
 from . import demo_fleet as demo
+
+
+def _prune(tmp: Path) -> None:
+    """Remove the runs whose server is gone: scripts/demo_browser.mjs SIGKILLs it, so no
+    run can clean up after itself, and thousands of them once filled /tmp."""
+    for old in tmp.glob("tmux-rc-demo-*-*"):
+        if (pid := old.name.split("-")[3]).isdigit():
+            try:
+                os.kill(int(pid), 0)
+            except ProcessLookupError:
+                shutil.rmtree(old, ignore_errors=True)
+            except OSError:  # alive, as another user
+                pass
+
+
+# This run's files (history, scratch), named by its pid so a later run can tell it is gone.
+RUN = Path(os.environ["TMUXRC_SCRATCH_DIR"]).parent
+atexit.register(shutil.rmtree, RUN, ignore_errors=True)
+_prune(RUN.parent)
 
 
 def _no_tmux(args, *_a, **_kw):
@@ -132,7 +154,7 @@ def _expunge_demo(root: Path):
 
 @asynccontextmanager
 async def lifespan(app):
-    with tempfile.TemporaryDirectory(prefix="tmux-rc-demo-") as tmp:
+    with tempfile.TemporaryDirectory(dir=RUN) as tmp:
         if hasattr(server, "_pane_session"):
             server._pane_session = _expunge_demo(Path(tmp) / "claude")  # noqa: SLF001
         app.state.history = demo.seed_history(DemoHistory(Path(tmp) / "history.sqlite3"))
