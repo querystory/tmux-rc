@@ -782,13 +782,15 @@ def _key_notice_rows(question: dict, visible: str) -> str:
     unboxed, to the next rule drawn from column 0 or the screen's end. The notice's
     command and key hint are in it, so a new ask under the same keys is a new frame,
     while rows outside it that keep moving (agy's swarm workers, their count and timers on
-    the status line) are not. A prompt not found on one row keeps the whole screen."""
+    the status line) are not. A prompt not found on exactly one row (none, or also quoted
+    in a command) keeps the whole screen: a frame begun at the wrong copy could miss rows
+    that change the ask."""
     prompt = question.get("prompt") or None
     lines = visible.split("\n")
     at = [i for i, line in enumerate(lines) if isinstance(prompt, str) and prompt in line]
-    if not at:
+    if len(at) != 1:
         return ""
-    rows = lines[at[-1]:]
+    rows = lines[at[0]:]
     head = rows[0]
     border = head[:len(head) - len(head.lstrip(" │┃"))].rstrip()
     end = next((i for i, line in enumerate(rows[1:], 1)

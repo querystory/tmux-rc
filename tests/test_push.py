@@ -617,6 +617,8 @@ def test_key_notice_frame_is_its_own_rows():
     assert question_rows(codex, f"● Ran ls\n{notice}") == notice
     # The prompt on no row of its own: the whole screen stands, as for any other question.
     assert question_rows({**question, "prompt": "Approve it?"}, screen()) == ""
+    # Quoted in the command too: which copy starts the box is unknown, so the whole screen.
+    assert question_rows(question, screen(command="echo worker needs approval for Bash")) == ""
 
 
 def test_action_refuses_a_screen_advanced_from_the_keyboard(tmp_path, monkeypatch, _screen):
