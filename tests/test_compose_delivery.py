@@ -64,6 +64,25 @@ def test_any_file_stages_under_a_generated_name(client, monkeypatch, tmp_path, f
     assert events == ["read this", (b"", str(staged)), "Enter"]  # no copy of the bytes rides along
 
 
+def test_a_file_sent_ahead_in_slices_arrives_whole(client, monkeypatch, tmp_path):
+    """A file too big for the tunnel's one request arrives as slices plus the draft's last."""
+    events = []
+    monkeypatch.setattr(tmux, "_run", typed(events.append))
+    monkeypatch.setattr(server, "_deliver_image", lambda pane, data, path, pid: events.append(path))
+    upload = "ab" * 16
+    for part in (b"one-", b"two-"):
+        assert client.post(f"/api/panes/%1/uploads/{upload}", content=part).is_success
+    assert client.post("/api/panes/%1/compose", files=[
+        ("upload", (None, upload)), ("file", ("bundle.zip", b"end", "application/zip")),
+    ]).is_success
+    staged, = tmp_path.iterdir()  # the slices are gone, joined into the one staged file
+    assert staged.read_bytes() == b"one-two-end" and events == [str(staged), "Enter"]
+    assert client.post("/api/panes/%1/uploads/x", content=b"").status_code == 400
+    monkeypatch.setattr(server, "UPLOAD_MAX_BYTES", 3)
+    assert client.post(f"/api/panes/%1/uploads/{upload}", content=b"four").status_code == 413
+    assert not list(tmp_path.glob("part-*"))
+
+
 def test_a_send_from_the_scratch_viewer_names_its_page(client, monkeypatch, tmp_path):
     (tmp_path / "bugs").mkdir()
     (tmp_path / "bugs" / "index.html").write_text("<title>Bugs</title>")

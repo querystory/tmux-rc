@@ -2,7 +2,7 @@ import { headerPicker, dismissable } from "/m/header-picker.js";
 import { renderAtlas, renderFleet, refreshAtlasHistory, renderHeatView, detailCard, pageHead } from '/m/atlas.js';
 import { renderCaptureLines, linkifyText, besideHeld, keptRows } from "/terminal.js";
 import { setupLiveMode } from "/m/live.js";
-import { Composer, bindAttach, enterSubmits, sendBlock, block } from "/m/composer.js";
+import { Composer, bindAttach, draftForm, enterSubmits, sendBlock, block } from "/m/composer.js";
 import { answerBody, pickCursorRow, STALE, UNTAKEN } from "/cursor-pick.js";
 import { setupPush } from "/push.js";
 import { linkGroups, askLink } from "/pr-links.js";
@@ -2123,19 +2123,15 @@ async function compose(id, value, birth, fields = {}) {
   const pane = panes.find((p) => p.pane_id === id);
   const settle = pane && needsYou(pane) && !isAnswered(pane) ? hold(id, { key: questionKey(pane.question), since: pane.state_since }) : () => {};
   const secret = value === $("secret"), sent = secret ? value.value : value.segments();
-  const form = new FormData();
-  if (birth) form.append("birth", birth);
-  for (const [name, field] of Object.entries(fields)) form.append(name, field);
-  if (secret) form.append("secret", sent);
-  else for (const segment of sent) {
-    if (segment.file) form.append("file", segment.file);
-    else form.append("text", segment.text);
-  }
   if (secret) value.value = "";
   else value.replace([]);
   sending = true;
   try {
     notice(); render(); // inside the try, as sendKeys
+    const form = secret ? new FormData() : await draftForm(sent, (upload, slice) => request(paneUrl(id, `uploads/${upload}`), { method: "POST", body: slice }, 45000));
+    if (birth) form.append("birth", birth);
+    for (const [name, field] of Object.entries(fields)) form.append(name, field);
+    if (secret) form.append("secret", sent);
     await paneInput.run(id, () => request(paneUrl(id, "compose"), { method: "POST", body: form }, 45000));
     // Not over a next draft typed while this one went: that one is unsent.
     if (active === id && !(secret ? value.value : draft(id).segments().length)) text($("draft-status"), "Sent");

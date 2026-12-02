@@ -40,6 +40,7 @@ shaped for the phone and carries only the events new since the last parse.
 | --- | --- |
 | `POST /api/panes/{id}/send` | Type text or keys, including an answer to the pending question |
 | `POST /api/panes/{id}/compose` | Send a draft of text and files (any type, 50MB each); a file goes in as a path the agent opens |
+| `POST /api/panes/{id}/uploads/{upload}` | Append a slice of a file too big for one request (a tunnel caps each at ~7 MB); the draft's `upload` field names it before the file part that ends it |
 | `POST /api/panes/{id}/image` | Attach one image (clipboard paste, falling back to a path) |
 | `POST /api/panes/{id}/click`, `/wheel` | Mouse click and scroll for apps that take them |
 | `POST /api/panes/{id}/fit` | Fit the pane's window width to the phone ([fit width](design/fit-width.md)) |
