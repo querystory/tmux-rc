@@ -23,7 +23,7 @@ test("transient link metadata cannot spoof the destination host", () => {
 });
 
 test("tracked PRs stay tappable without a current-frame link and preserve other links", () => {
-  const pr = { href: "https://github.com/example-org/example-app/pull/4955", text: "example-org/example-app#4955" };
+  const pr = { href: "https://github.com/example-org/example-app/pull/4955", text: "example-org/example-app#4955", state: "Open" };
   assert.deepEqual(paneLinks(pane), [pr]);
   const preview = { href: "https://example.com/preview", text: "Preview" };
   assert.deepEqual(paneLinks({ ...pane, prs: [...pane.prs, ...pane.prs], links: [
@@ -127,17 +127,18 @@ test("a session's scratch pages stay in Links after their URL leaves the screen"
   assert.deepEqual(paneLinks({ prs: many }, [page]).at(-1), page); // its own cap, not the PRs'
 });
 
-test("Links lead with pages In progress, the newest page and the PR evidenced last", () => {
+test("Links group by kind: the screen's own first, then PRs and pages, each led by what the screen links", () => {
   const page = (n, pending = false) => ({ href: `https://deck.example/scratch/p${n}/`, text: `p${n}`, pending });
   const pages = [page(1), page(2, true), page(3), page(4, true)];
-  const prs = [1, 2, 3].map((number) => ({ repo: "a/b", number })), pr = (n) => `https://github.com/a/b/pull/${n}`;
+  const prs = [1, 2, 3].map((number) => ({ repo: "a/b", number, draft: number === 2 })), pr = (n) => `https://github.com/a/b/pull/${n}`;
   const links = linkGroups({ prs, links: [{ href: "https://screen.example/", text: "now" }] }, pages);
-  assert.deepEqual(links.top.map((l) => l.href), [pages[1].href, pages[3].href, pages[0].href, "https://screen.example/"]);
-  assert.equal(links.pages.length, 4);
-  assert.deepEqual(links.prs.map((l) => l.href), [pr(3), pr(2), pr(1)]); // newest first, none on top
-  assert.deepEqual(linkGroups({ prs }, [page(5)]).top.map((l) => l.href), [page(5).href, pr(3)]);
-  // A page or PR the screen links now leads, titled, and leaves the rest.
+  assert.deepEqual(links.screen.map((l) => l.href), ["https://screen.example/"]);
+  assert.deepEqual(links.pages.map((l) => l.text), ["p2", "p4", "p1", "p3"]); // In progress, then newest
+  assert.deepEqual(links.prs.map((l) => l.href), [pr(3), pr(2), pr(1)]); // newest first
+  assert.deepEqual(links.prs.map((l) => l.state), ["Open", "Draft", "Open"]);
+  // A page or PR the screen links now leads its own kind, titled, and is not repeated.
   const shown = linkGroups({ prs, links: [{ href: pr(1), text: "raw" }, { href: pages[2].href }] }, pages);
-  assert.deepEqual(shown.top.slice(3).map((l) => l.text), ["a/b#1", "p3"]);
-  assert.deepEqual(shown.prs.map((l) => l.href), [pr(3), pr(2)]);
+  assert.deepEqual(shown.screen, []);
+  assert.deepEqual(shown.prs.map((l) => l.href), [pr(1), pr(3), pr(2)]);
+  assert.deepEqual(shown.pages.map((l) => l.text), ["p3", "p2", "p4", "p1"]);
 });
