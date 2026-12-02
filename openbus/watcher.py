@@ -1698,6 +1698,9 @@ class Watcher:
             known=self._known_repositories(),
         )
         state["turn"] = _turn(said, text)
+        for link in state.get("links") or []:  # the model's is no stamp: _first_seen's alone
+            if isinstance(link, dict):
+                link.pop("seen", None)
         # Preserve the parsed conversation name before session is stamped with the
         # tmux session. It must survive cached ticks and tmux renames independently.
         parsed_title = state.get("session")
