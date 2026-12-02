@@ -79,8 +79,9 @@ def test_a_file_sent_ahead_in_slices_arrives_whole(client, monkeypatch, tmp_path
     assert staged.read_bytes() == b"one-two-end" and events == [str(staged), "Enter"]
     assert client.post("/api/panes/%1/uploads/x", content=b"").status_code == 400
     monkeypatch.setattr(server, "UPLOAD_MAX_BYTES", 3)
+    assert client.post(f"/api/panes/%1/uploads/{upload}", content=b"ok").is_success
     assert client.post(f"/api/panes/%1/uploads/{upload}", content=b"four").status_code == 413
-    assert not list(tmp_path.glob("part-*"))
+    assert not list(tmp_path.glob("part-*"))  # the accepted slice went with it
 
 
 def test_a_send_from_the_scratch_viewer_names_its_page(client, monkeypatch, tmp_path):

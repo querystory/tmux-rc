@@ -2246,9 +2246,10 @@ async def upload_slice(pane_id: str, upload_id: str, request: Request):  # noqa:
     async for chunk in request.stream():
         data += chunk
         if len(data) > UPLOAD_MAX_BYTES:
-            raise HTTPException(413, "file too large")
+            break  # over on its own: refused below with the rest of the upload
     # Received whole, then checked and appended with no await between: another request on
     # this id, or the compose that reads it, never sees half a slice or slips past the cap.
+    # A refusal drops the whole upload, so no compose can take the part as a complete file.
     with path.open("ab") as fh:
         if fh.tell() + len(data) > UPLOAD_MAX_BYTES:
             path.unlink(missing_ok=True)
