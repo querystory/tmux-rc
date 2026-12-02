@@ -2128,11 +2128,15 @@ async function compose(id, value, birth, fields = {}) {
   sending = true;
   try {
     notice(); render(); // inside the try, as sendKeys
-    const form = secret ? new FormData() : await draftForm(sent, (upload, slice) => request(paneUrl(id, `uploads/${upload}`), { method: "POST", body: slice }, 45000));
-    if (birth) form.append("birth", birth);
-    for (const [name, field] of Object.entries(fields)) form.append(name, field);
-    if (secret) form.append("secret", sent);
-    await paneInput.run(id, () => request(paneUrl(id, "compose"), { method: "POST", body: form }, 45000));
+    // In the pane's input queue from Send on, so keys typed during the uploads follow the draft;
+    // bound to the pane as Send saw it, so one recycled meanwhile gets nothing.
+    await paneInput.run(id, async () => {
+      const form = secret ? new FormData() : await draftForm(sent, (upload, slice) => request(paneUrl(id, `uploads/${upload}`), { method: "POST", body: slice }, 45000));
+      if (birth || pane?.birth) form.append("birth", birth || pane.birth);
+      for (const [name, field] of Object.entries(fields)) form.append(name, field);
+      if (secret) form.append("secret", sent);
+      return request(paneUrl(id, "compose"), { method: "POST", body: form }, 45000);
+    });
     // Not over a next draft typed while this one went: that one is unsent.
     if (active === id && !(secret ? value.value : draft(id).segments().length)) text($("draft-status"), "Sent");
     settle(true); startState();

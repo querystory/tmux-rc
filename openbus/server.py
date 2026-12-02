@@ -2233,7 +2233,7 @@ def _stage_dir() -> Path:
 def _part(upload_id: str) -> Path:
     if len(upload_id) != 32 or not set(upload_id) <= set("0123456789abcdef"):
         raise HTTPException(400, "an upload id is 32 hex digits")
-    return _stage_dir() / f"part-{upload_id}"
+    return _stage_dir() / f"part-{int(upload_id, 16):032x}"  # a number: no client text in the path
 
 
 @app.post("/api/panes/{pane_id}/uploads/{upload_id}")
