@@ -1,6 +1,7 @@
 # Several machines, one fleet
 
-Status: implemented (`openbus/peers.py`, `TMUXRC_PEERS`, the New session sheet's Machine).
+Status: implemented (`openbus/peers.py`, `TMUXRC_PEERS`, the New session sheet's Machine,
+accounts merged across machines, the machine chip and filter).
 
 ## Why
 
@@ -113,6 +114,30 @@ The hub only lists and forwards:
   wip: ` naming the folder as that agent knows it. The To chip offers only that machine's
   panes. Archive and Delete of a peer's page go to the peer.
 
+## Accounts: one login, one account
+
+Each daemon lists its own accounts and meters their plans, since both read local files.
+The hub asks each answering peer for its `/api/accounts` and `/api/usage` whenever the
+phone asks it, and merges them (`peers.merge_accounts`, `peers.merge_usage`):
+
+- A login is matched by `identity`, a digest of its Claude account and organisation ids
+  that `accounts.py` reports for each signed-in profile. Never by dir, which is each
+  machine's own, nor by name, which two people in one organisation can share.
+- A peer's profile on a login the hub already has joins it: its panes (prefixed) are the
+  account's, so the chip, the filter, the graph's Account lens and Move all see one
+  account. The profile keeps `on`, its dir on each machine (`""` is the hub), and `also`,
+  those dirs as the phone names them, so a call to a machine names that machine's dir.
+- A login only a peer has is its own account, named `Work · lab`, in a free colour, and
+  listed read-only in Settings: its rename and removal belong to that machine.
+- Usage is one meter per login: a peer's row for a login already metered is the same
+  plan, so its panes join that meter and it is not counted twice.
+- The New session sheet offers, for a window on a peer, the accounts signed in there,
+  and sends that machine's dir. A machine that does not answer is left out, as its panes
+  are.
+
+The machine itself shows as a chip on a peer's panes and as a filter
+([machine-chip.md](machine-chip.md)).
+
 ## Reaching a peer
 
 The daemon has no authentication of its own: it trusts the network (docs/PRD.md).
@@ -141,9 +166,9 @@ refused, or has no route.
 - **Push notifications** come from each daemon's own watcher, and the phone subscribes
   only at the hub, so a peer's pane that needs you shows up in the list but sends no
   push. Next step: the hub raises pushes from the peer states it already follows.
-- **Accounts** are per machine. The New session sheet's account picker lists the hub's
-  accounts, so it is skipped for a peer, and agents there start on that machine's
-  default account.
+- **Codex accounts** are never merged across machines: Codex keeps no non-secret file
+  that names its login, so a peer's Codex account is always its own, labelled with the
+  machine, and its meter is shown beside the hub's even when it is the same login.
 - **Pins, the Archived shelf and history** (the heatmap and usage) stay per machine. A
   peer's page can't be pinned on the hub, and its archived pages are listed only on the
   peer (Undo after an Archive still works from the hub).

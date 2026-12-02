@@ -722,16 +722,28 @@ def page(root: Path, states: list[dict], profiles: list[dict], style: Path,
     return out.replace("<!--cards-->", "".join(_card(i) for i in listed))
 
 
+# Lucide's server, as app.js's LUCIDE map draws the machine chip's.
+_SERVER = ('<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+           'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+           '<rect width="20" height="8" x="2" y="2" rx="2" ry="2"/>'
+           '<rect width="20" height="8" x="2" y="14" rx="2" ry="2"/>'
+           '<path d="M6 6h.01M6 18h.01"/></svg>')
+
+
 def _chip(i: dict, e: dict) -> str:
     """The agent, then its account as the app's own chip (accounts.js badge); a tap on
     either filters the cards to it."""
     tool = (f'<button type="button" class="who tool">{e["tool"]}</button>' if "tool" in e
             else '<span class="tool">unknown</span>')
+    if i.get("machine"):  # a peer's page: its machine's chip, as the app's rows wear it
+        slot = int(i.get("machine_color") or 0)
+        tool += (f'<button type="button" class="who mach-chip" style="--m:var(--mach-{slot})">'
+                 f'{_SERVER}<span>{e["machine"]}</span></button>')
     if not i.get("account") or i["account"].lower() == (i.get("tool") or "").lower():
         return tool
-    return (f'{tool}<button type="button" class="who acct-badge" '
-            f'style="--a:var(--acct-{e.get("color", "")})"><i class="acct-dot"></i>'
-            f'<span>{e["account"]}</span></button>')
+    color = f'var(--acct-{int(i["color"])})' if isinstance(i.get("color"), int) else "var(--muted)"
+    return (f'{tool}<button type="button" class="who acct-badge" style="--a:{color}">'
+            f'<i class="acct-dot"></i><span>{e["account"]}</span></button>')
 
 
 def _where(i: dict, e: dict) -> str:
