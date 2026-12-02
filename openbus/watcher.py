@@ -65,9 +65,9 @@ CHECKPOINT_EVENTS = 100
 # A dead tmux server's checkpoints are the only record of what it ran (after a reboot,
 # say). Keep them all until the server's newest activity is this old.
 DEAD_SERVER_RETENTION = 30 * 86400
-# Bump when classification changes meaning: every pane's stored card is then read again,
-# instead of restoring an older parser's card. Its clocks stand while its screen does.
-CARD_VERSION = 129
+# Bump when classification or the fingerprint changes meaning: stored cards then miss
+# their hash once and every pane is re-read, instead of restoring an older parser's card.
+CARD_VERSION = 130
 # LLM parse cadence. We capture every tick (cheap, for the snapshot buffer) but only
 # PARSE when the content fingerprint CHANGED vs. the last parse (or on a forced reparse).
 # `changed` compares against _prev_fp, which is written only on a SUCCESSFUL parse — so a
