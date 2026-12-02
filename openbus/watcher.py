@@ -934,14 +934,15 @@ class Watcher:
         pane's lock (_tick_pane); a restored card seeds the record (_restore)."""
         links, pid = s.get("links"), s.get("pane_id")
         at = s.get("updated_at") or time.time()
-        valid = [link for link in (links if isinstance(links, list) else [])
-                 if isinstance(link, dict) and isinstance(link.get("href"), str)]
+        def valid(link):
+            return isinstance(link, dict) and isinstance(link.get("href"), str)
+        listed = links if isinstance(links, list) else []
         had = self._link_seen.get(pid, {})
-        seen = {link["href"]: had.get(link["href"], at) for link in valid}
+        seen = {link["href"]: had.get(link["href"], at) for link in listed if valid(link)}
         self._link_seen[pid] = seen
-        if valid:
-            s["links"] = [{**link, "seen": seen[link["href"]]} if any(link is v for v in valid)
-                          else link for link in links]
+        if seen:
+            s["links"] = [{**link, "seen": seen[link["href"]]} if valid(link) else link
+                          for link in listed]
         return s
 
     def _finish(self, s: dict, p) -> dict:
