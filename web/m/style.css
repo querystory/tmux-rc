@@ -11,7 +11,7 @@
      an account is not an error, and a red chip reads as one. */
   --acct-0: #5eead4; --acct-1: #c4b5fd; --acct-2: #a8b3c4; --acct-3: #fcd34d; --acct-4: #7dd3fc; --acct-5: #d9f99d;
   /* Machines (machines.js), by a peer's place in TMUXRC_PEERS: hues the accounts' do not use. */
-  --mach-0: #fb923c; --mach-1: #e879f9; --mach-2: #bef264; --mach-3: #86efac; --mach-4: #a5b4fc; --mach-5: #d6d3d1;
+  --mach-0: #a5b4fc; --mach-1: #e879f9; --mach-2: #bef264; --mach-3: #86efac; --mach-4: #fb923c; --mach-5: #d6d3d1;
 }
 :root.light {
   color-scheme: light;
@@ -20,7 +20,7 @@
   --amber: #815600; --amber-bg: #fff2d4; --red: #b52c36; --purple: #8250df;
   --chart-s0: #f2ad32; --chart-s1: #39b978; --chart-s2: #e3e8ed; --chart-s3: #d1d8e2; --chart-s4: #9363c4; --chart-s5: #729cc1; --chart-s6: #b52c36;
   --acct-0: #0f766e; --acct-1: #7c3aed; --acct-2: #64748b; --acct-3: #b45309; --acct-4: #0369a1; --acct-5: #4d7c0f;
-  --mach-0: #c2410c; --mach-1: #a21caf; --mach-2: #4d7c0f; --mach-3: #15803d; --mach-4: #4338ca; --mach-5: #57534e;
+  --mach-0: #4338ca; --mach-1: #a21caf; --mach-2: #4d7c0f; --mach-3: #15803d; --mach-4: #c2410c; --mach-5: #57534e;
 }
 * { box-sizing: border-box; letter-spacing: 0; -webkit-tap-highlight-color: transparent; }
 [hidden] { display: none !important; }
@@ -1655,7 +1655,7 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
    app's dark state colours, so amber still means needs you. */
 .fg-dark :is(.fg-view, .fg-mini) { color-scheme: dark; --surface: #070c18; --raised: #141c30; --line: #1f2a44; --fg: #dfe5f0; --muted: #7d89a6; --amber: #f1c56a; --accent: #83ddb3; --accent-bg: #193c2c; --bg: #03060d;
   --chart-s0: #f1bd53; --chart-s1: #60c992; --chart-s2: #3f4a55; --chart-s3: #4a5261; --chart-s4: #bea5ee; --chart-s5: #8bbdf5; --chart-s6: #ff9696;
-  --acct-0: #5eead4; --acct-1: #c4b5fd; --acct-2: #a8b3c4; --acct-3: #fcd34d; --acct-4: #7dd3fc; --acct-5: #d9f99d; --mach-0: #fb923c; --mach-1: #e879f9; --mach-2: #bef264; --mach-3: #86efac; --mach-4: #a5b4fc; --mach-5: #d6d3d1; }
+  --acct-0: #5eead4; --acct-1: #c4b5fd; --acct-2: #a8b3c4; --acct-3: #fcd34d; --acct-4: #7dd3fc; --acct-5: #d9f99d; --mach-0: #a5b4fc; --mach-1: #e879f9; --mach-2: #bef264; --mach-3: #86efac; --mach-4: #fb923c; --mach-5: #d6d3d1; }
 .fg-tools { position: absolute; top: 10px; right: 10px; display: flex; flex-direction: column; gap: 6px; }
 .fg-tools > button { width: 36px; height: 36px; min-height: 36px; padding: 0; display: grid; place-items: center; border-radius: 10px; border: 1px solid var(--line); background: color-mix(in oklab, var(--surface) 85%, transparent); color: var(--fg); }
 .fg-tools > [aria-pressed="true"] { color: var(--accent); }

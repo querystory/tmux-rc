@@ -251,3 +251,17 @@ def test_usage_is_one_meter_per_login():
         (["/home/u/.claude"], ["%1", "lab:%3"]), (["/home/u/.claude-home"], ["%2"]),
         (["lab:/home/u/.claude"], ["lab:%4"])]
     assert peers.merge_usage(merged, local, {}) == local
+
+
+def test_a_peers_scratch_card_wears_the_hubs_account_and_its_machines_colour():
+    raw = {"name": "wip", "title": "WIP", "href": "wip/", "created": 1.0, "updated": 2.0,
+           "account": "Work", "color": 4, "tool": "claude"}
+    c = peers.card(raw, "lab", 2)
+    assert (c["machine"], c["machine_color"], c["color"]) == ("lab", 2, 4)
+    remote = {"lab": {"profiles": [{"name": "Work", "dir": "/home/u/.claude"}]}}
+    on = {"": "/x", "lab": "/home/u/.claude"}
+    merged = {"profiles": [{"name": "Team", "color": 1, "on": on}]}
+    assert {k: peers.rename_accounts([c], merged, remote)[0][k] for k in ("account", "color")} \
+        == {"account": "Team", "color": 1}
+    # An account the hub can't place keeps its name, and none of the peer's colour.
+    assert peers.rename_accounts([c], {"profiles": []}, remote)[0]["color"] is None
