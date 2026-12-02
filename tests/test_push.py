@@ -12,6 +12,7 @@ from py_vapid import Vapid
 from pydantic import ValidationError
 
 from openbus import push
+from openbus.classify import _visible as visible
 from openbus.classify import _widget_text, question_rows
 from openbus.watcher import Watcher as RealWatcher
 from openbus.watcher import _fingerprint, _turn
@@ -614,11 +615,18 @@ def test_key_notice_frame_is_its_own_rows():
     # Unboxed (Codex's notice): down to a column-0 rule, or the screen's end.
     codex = {**question, "prompt": "press R to continue here."}
     notice = "  Close it there and press R to continue here.\n\n   r retry   f fork\n"
-    assert question_rows(codex, f"● Ran ls\n{notice}") == notice
+    assert question_rows(codex, f"● Ran ls\n{notice}") == f"● Ran ls\n{notice}"
+    assert question_rows(codex, f"● Ran ls\n{'─' * 30}\n{notice}") == notice
+    # The prompt quoting the hint row: the whole box still, so its command is in the frame.
+    hint = {**question, "prompt": "ctrl+k approve · alt+j manage"}
+    assert question_rows(hint, screen()) == rows
     # The prompt on no row of its own: the whole screen stands, as for any other question.
     assert question_rows({**question, "prompt": "Approve it?"}, screen()) == ""
     # Quoted in the command too: which copy starts the box is unknown, so the whole screen.
-    assert question_rows(question, screen(command="echo worker needs approval for Bash")) == ""
+    def quoted(wait):
+        return screen(command=f"sleep {wait}; echo worker needs approval for Bash")
+    assert question_rows(question, quoted("10s")) == visible(quoted("10s"))
+    assert question_rows(question, quoted("10s")) != question_rows(question, quoted("20s"))
 
 
 def test_action_refuses_a_screen_advanced_from_the_keyboard(tmp_path, monkeypatch, _screen):

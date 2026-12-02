@@ -777,26 +777,29 @@ def one_key(key: object) -> bool:
 
 
 def _key_notice_rows(question: dict, visible: str) -> str:
-    """A key notice's own rows, for its frame: from the last row holding its prompt down
-    to the end of its box (the first row off the prompt row's left border, agy's ┃) or,
-    unboxed, to the next rule drawn from column 0 or the screen's end. The notice's
-    command and key hint are in it, so a new ask under the same keys is a new frame,
-    while rows outside it that keep moving (agy's swarm workers, their count and timers on
-    the status line) are not. A prompt not found on exactly one row (none, or also quoted
-    in a command) keeps the whole screen: a frame begun at the wrong copy could miss rows
-    that change the ask."""
+    """A key notice's own rows, for its frame: the whole box around the row holding its
+    prompt (the rows sharing that row's left border, agy's ┃), or, unboxed, from the rule
+    drawn from column 0 above it (else the screen's top) to the next one (else the end).
+    The notice's command and key hint are in it, whichever row the prompt quotes, so a new
+    ask under the same keys is a new frame, while rows outside it that keep moving (agy's
+    swarm workers, their count and timers on the status line) are not. A prompt on no row
+    keeps the normalized screen, as for any question; one on several (also quoted in a
+    command) is ambiguous, so the frame is the whole visible screen, verbatim."""
     prompt = question.get("prompt") or None
     lines = visible.split("\n")
     at = [i for i, line in enumerate(lines) if isinstance(prompt, str) and prompt in line]
     if len(at) != 1:
-        return ""
-    rows = lines[at[0]:]
-    head = rows[0]
+        return visible if at else ""
+    head = lines[at[0]]
     border = head[:len(head) - len(head.lstrip(" │┃"))].rstrip()
-    end = next((i for i, line in enumerate(rows[1:], 1)
-                if (not line.startswith(border) if border.strip()
-                    else line.startswith(("───", "━━━", "▔▔▔")))), len(rows))
-    return "\n".join(rows[:end])
+    rule = ("───", "━━━", "▔▔▔")
+    def inside(line: str) -> bool:
+        return line.startswith(border) if border.strip() else not line.startswith(rule)
+    start = at[0]
+    while start > 0 and inside(lines[start - 1]):
+        start -= 1
+    end = next((i for i in range(at[0] + 1, len(lines)) if not inside(lines[i])), len(lines))
+    return "\n".join(lines[start:end])
 
 
 def question_rows(question: dict, text: str) -> str:
