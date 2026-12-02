@@ -22,23 +22,17 @@ import websockets
 
 from . import live, live_providers
 
-# GPT-Live's stand-in table entries, newest first: the first offered is the default. The
-# adapter owns a whole SESSION, not the connection the seam knows how to open, so they are
-# deliberately not in the configured table — but live.offered() puts them first in the one
-# menu the picker and the socket share, and _Meter is constructed from a table entry, so
-# each needs to BE one. The rate card is never consulted — the adapter installs its own
-# Usage, which prices voice by duration — so each entry states its own hint rather than
-# letting a per-1M card be rendered for a model that does not bill that way. 1.1 speaks the
-# same protocol at the same price (better transcription and accent consistency); 1 stays
-# pickable, since the two have separate concurrent-session limits.
-ENTRIES = tuple(
-    live_providers.LiveModel(
-        label=label, model=model, backend="openai",
-        flags={"hint": "OpenAI · $0.05/min + backend"},
-    )
-    for label, model in (("GPT-Live 1.1", "gpt-live-1.1"), ("GPT-Live 1", "gpt-live-1"))
+# GPT-Live's stand-in table entry. The adapter owns a whole SESSION, not the connection the
+# seam knows how to open, so it is deliberately not in the configured table — but
+# live.offered() puts it first (the default) in the one menu the picker and the socket
+# share, and _Meter is constructed from a table entry, so it needs to BE one. The rate card
+# is never consulted — the adapter installs its own Usage, which prices voice by duration —
+# so the entry states its own hint rather than letting a per-1M card be rendered for a model
+# that does not bill that way.
+ENTRY = live_providers.LiveModel(
+    label="GPT-Live 1.1", model="gpt-live-1.1", backend="openai",
+    flags={"hint": "OpenAI · $0.05/min + backend"},
 )
-ENTRY = ENTRIES[0]
 BACKEND = "gpt-5.6-luna"
 URL = "wss://api.openai.com/v1/live/sessions"
 logger = logging.getLogger(__name__)

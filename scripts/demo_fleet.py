@@ -297,7 +297,7 @@ DETAIL = {
     "backup verify": {"secret": True, "headline": "sudo is asking for a password.",
                       "status_line": "sudo is asking for a password."},
     "e2e triage": {
-        "model": "Opus 5", "context_pct": 41, "cost": "$3.12", "mode": "accept-edits",
+        "model": "Opus 5", "context_pct": 41, "cost": "$3.12", "mode": "accept edits",
         "session_summary": "The checkout flake reproduces only when the payment iframe loads "
                         "after the coupon request. A traced 20x rerun is in progress; next is "
                         "waiting on the iframe instead of network idle, then a PR.",
@@ -380,7 +380,7 @@ DETAIL = {
     "terraform plan review": {
         "activity": "waiting", "waiting_on": "external", "model": "Opus 5", "context_pct": 58,
         "cost": "$2.05",
-        "mode": "plan", "agents": 3,
+        "mode": "plan mode", "agents": 3,
         "subagents": [{"label": "Check replacements for data loss", "state": "running",
                     "elapsed": "3m", "tokens": "21.7k"},
                    {"label": "Cross-check IAM changes", "state": "running", "elapsed": "2m",
@@ -757,8 +757,8 @@ egress doubled with the image CDN move.</p>
 # the daemon leaves it beside its page in scratch (SCRATCH's digest-daily).
 DIGEST = {
     "generated": datetime.fromtimestamp(NOW - 9 * 3600, UTC).isoformat(),
-    "verdict": "Refunds work end to end on your machine and are ready to ship. "
-               "The checkout tests are still stuck on the slow iframe.",
+    "verdict": "Refunds work end to end and are ready to ship. "
+               "Checkout tests are still stuck.",
     "needs_you": [{"text": "Refunds can merge: reviewed and green",
                    "href": f"https://{ORG}/shop-api/pull/413"}],
     "more": 1, "pace": "On pace",
