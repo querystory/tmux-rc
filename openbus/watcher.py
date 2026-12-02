@@ -919,13 +919,17 @@ class Watcher:
         """Stamp each of the card's screen links `seen`, when it first showed on its pane,
         so the overview can lead with what is new. One that leaves the screen (a read with
         none counts) and comes back is new again. Only the newest read moves the record: a
-        full pass can finish an older card after an input-driven read finished a newer one."""
+        full pass can finish an older card after an input-driven read finished a newer one.
+        A stamp the card already carries (a card restored after a restart, or kept through a
+        failed read) stands; a failed tick's stub, never parsed, observes nothing."""
         links, pid = s.get("links"), s.get("pane_id")
+        if links is None and "parsed_at" not in s:
+            return
         at = s.get("updated_at") or time.time()
         valid = [link for link in (links if isinstance(links, list) else [])
                  if isinstance(link, dict) and isinstance(link.get("href"), str)]
         when, had = self._link_seen.get(pid, (0, {}))
-        seen = {link["href"]: had.get(link["href"], at) for link in valid}
+        seen = {link["href"]: had.get(link["href"], link.get("seen") or at) for link in valid}
         if at >= when:
             self._link_seen[pid] = (at, seen)
         if valid:
