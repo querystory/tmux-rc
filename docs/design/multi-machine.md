@@ -92,9 +92,12 @@ Each daemon lists its own accounts and meters their plans, since both read local
 The hub asks each answering peer for its `/api/accounts` and `/api/usage` whenever the
 phone asks it, and merges them (`peers.merge_accounts`, `peers.merge_usage`):
 
-- A login is matched by `identity`, a digest of its Claude account and organisation ids
-  that `accounts.py` reports for each signed-in profile. Never by dir, which is each
-  machine's own, nor by name, which two people in one organisation can share.
+- A login is matched by `identity`, a digest that `accounts.py` reports for each
+  signed-in profile: of its Claude account and organisation ids, or of its Codex user and
+  workspace ids (read from `auth.json` for that alone; no token or email leaves it). Never
+  by dir, which is each machine's own, nor by name, which two people in one organisation
+  can share. A Codex login by API key, or kept only in the keyring, has no identity, so it
+  stays the machine's own.
 - A peer's profile on a login the hub already has joins it: its panes (prefixed) are the
   account's, so the chip, the filter, the graph's Account lens and Move all see one
   account. The profile keeps `on`, its dir on each machine (`""` is the hub), and `also`,
@@ -138,9 +141,6 @@ refused, or has no route.
 - **Push notifications** come from each daemon's own watcher, and the phone subscribes
   only at the hub, so a peer's pane that needs you shows up in the list but sends no
   push. Next step: the hub raises pushes from the peer states it already follows.
-- **Codex accounts** are never merged across machines: Codex keeps no non-secret file
-  that names its login, so a peer's Codex account is always its own, labelled with the
-  machine, and its meter is shown beside the hub's even when it is the same login.
 - **Scratch pages, pins, Recent and history** (the heatmap and usage) stay per machine.
   A peer's scratch links point at the peer, and the hub does not serve them.
 - **Live Mode** (voice) routes only to the hub's panes.

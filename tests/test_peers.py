@@ -161,6 +161,13 @@ def test_identity_not_name_or_dir_matches():
     merged = peers.merge_accounts(HUB, {"gpu": other})
     names = [p["name"] for p in merged["profiles"]]
     assert names == ["Work", "Home", "Work · gpu", "Codex · gpu"]  # no identity: never merged
+    # A Codex login is matched like a Claude one: by its identity, on any machine.
+    codex = profile("/home/u/.codex", "Codex", "ddd", 2, ["%6"], provider="codex")
+    hub = {**HUB, "profiles": [*HUB["profiles"], codex]}
+    gpu = {"profiles": [profile("/home/u/.codex-w", "Codex", "ddd", 0, ["%7"], provider="codex")]}
+    merged = peers.merge_accounts(hub, {"gpu": gpu})
+    assert [p["name"] for p in merged["profiles"]] == ["Work", "Home", "Codex"]
+    assert merged["profiles"][2]["panes"] == ["%6", "gpu:%7"]
     # Two peers on one login that the hub lacks share one account too.
     merged = peers.merge_accounts(HUB, {"lab": LAB, "gpu": {"profiles": [
         profile("/home/u/.claude-x", "Lab only", "ccc", 0, ["%5"])]}})
