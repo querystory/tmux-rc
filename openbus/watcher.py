@@ -393,6 +393,7 @@ class Watcher:
             str, tuple[str, str | None, float]
         ] = {}  # pane_id -> (cwd, GitHub owner/name, monotonic expiry)
         self._prs: dict[str, list[dict]] = {}  # pane_id -> accumulated semantic associations
+        self._link_seen: dict[str, dict[str, float]] = {}  # pane_id -> screen link -> first shown
         self._pr_titles = PRTitles()
         self._birth: dict[str, str] = {}  # pane_id -> pane pid; detects recycled ids
         self._forgotten: set[str] = set()  # checkpoint keys Expunge deleted
@@ -914,6 +915,24 @@ class Watcher:
                              history_server=history_server, unread=unread)
         self._gc(alive)
 
+    def _first_seen(self, s: dict) -> dict:
+        """Stamp each of a read's screen links `seen`, when it first showed on its pane, so
+        the overview can lead with what is new. One that leaves the screen (a read with none
+        counts) and comes back is new again. Called once per read, in order, under the
+        pane's lock (_tick_pane); a restored card seeds the record (_restore)."""
+        links, pid = s.get("links"), s.get("pane_id")
+        at = s.get("updated_at") or time.time()
+        def valid(link):
+            return isinstance(link, dict) and isinstance(link.get("href"), str)
+        listed = links if isinstance(links, list) else []
+        had = self._link_seen.get(pid, {})
+        seen = {link["href"]: had.get(link["href"], at) for link in listed if valid(link)}
+        self._link_seen[pid] = seen
+        if seen:
+            s["links"] = [{**link, "seen": seen[link["href"]]} if valid(link) else link
+                          for link in listed]
+        return s
+
     def _finish(self, s: dict, p) -> dict:
         """Merge the per-pane products kept outside the parse into a card for the deck."""
         with self._pane_lock(p.id):  # against a read accumulating PRs meanwhile
@@ -1243,6 +1262,7 @@ class Watcher:
             self._summary,
             self._repositories,
             self._prs,
+            self._link_seen,
             self._birth,
             self._boot,
             self._boot_tries,
@@ -1372,6 +1392,9 @@ class Watcher:
                                          now)
             if state.get("summary"):
                 self._summary[pid] = state["summary"]
+            self._link_seen[pid] = {link["href"]: link["seen"] for link in state.get("links") or []
+                                    if isinstance(link, dict) and isinstance(link.get("href"), str)
+                                    and isinstance(link.get("seen"), (int, float))}
         prs = card.get("prs", (card.get("state") or {}).get("prs"))
         if prs:
             self._prs[pid] = list(prs)
@@ -1470,7 +1493,7 @@ class Watcher:
         buffers and so take turns. `since`: parse even an unchanged screen, unless a parse
         of a capture taken after then has landed meanwhile (input changed the pane)."""
         with self._pane_lock(pane.id):
-            return self._read_pane(pane, since)
+            return self._first_seen(self._read_pane(pane, since))
 
     def _pane_lock(self, pane_id: str) -> threading.RLock:
         return self._pane_locks.setdefault(pane_id, threading.RLock())

@@ -43,7 +43,8 @@ function groups(pane, pages) {
   const [prs, kept] = [tracked, pages].map((list) => list.slice(0, 64).filter(accept)); // a cap each
   // A screen link to a page or PR is that link, titled, wherever it would otherwise sit.
   const durable = new Map([...prs, ...kept].map((link) => [key(link.href), link]));
-  const screen = Array.isArray(pane?.links) ? pane.links : [];
+  // Newest on the screen first (the watcher stamps when each first showed), else as listed.
+  const screen = (Array.isArray(pane?.links) ? pane.links : []).toSorted((a, b) => (Number(b?.seen) || 0) - (Number(a?.seen) || 0));
   const transient = [...new Set(screen.map((link) => durable.get(key(link?.href))).filter(Boolean)),
     ...screen.filter(accept).slice(0, 3).map(({ href, text }) => ({ href, text }))];
   return { prs, kept, transient };

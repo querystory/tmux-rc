@@ -142,3 +142,8 @@ test("Links group by kind: the screen's own first, then PRs and pages, each led 
   assert.deepEqual(shown.prs.map((l) => l.href), [pr(1), pr(3), pr(2)]);
   assert.deepEqual(shown.pages.map((l) => l.text), ["p3", "p2", "p4", "p1"]);
 });
+
+test("On screen leads with the link that showed last", () => {
+  const links = [{ href: "https://old.example/", seen: 100 }, { href: "https://new.example/", seen: 200 }, { href: "https://plain.example/" }];
+  assert.deepEqual(linkGroups({ links }).screen.map((l) => l.href), ["https://new.example/", "https://old.example/", "https://plain.example/"]);
+});
