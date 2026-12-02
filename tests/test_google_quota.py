@@ -113,6 +113,7 @@ def test_accounts_skip_adc_panes_and_expired_idle_logins(monkeypatch, tmp_path):
     q, _ = _quota({"gemini": _agy_item(expires=NOW - 1)}, {})
     assert q.accounts([]) == {}  # expired, and no agy is running to refresh it
     assert list(q.accounts(envs[:1])) == [("antigravity", "pat@example.com")]
+    assert q.accounts(envs[1:]) == {}  # an ADC pane never refreshes the keyring login
 
 
 def test_plan_usage_polls_google_at_ttl_and_names_the_login(monkeypatch, tmp_path):
@@ -159,10 +160,21 @@ def test_gemini_cli_finds_its_project_once(monkeypatch, tmp_path):
     raw = json.dumps({"token": {"accessToken": "tok-g", "expiresAt": (NOW + H) * 1000}}).encode()
     q, calls = _quota({"gemini-cli-oauth": raw}, {
         "loadCodeAssist": {"cloudaicompanionProject": "invented-project"},
-        "retrieveUserQuota": {"buckets": []}})
+        "retrieveUserQuota": {"buckets": [{"modelId": "gemini-2.5-pro", "remainingFraction": 0.5,
+                                           "resetTime": _iso(NOW + 9 * H)}]}})
     [(key, account)] = q.accounts([]).items()
     assert key[0] == "gemini"
     q.fetch("gemini", account, NOW, {})
     q.fetch("gemini", account, NOW, {})
     assert [c[0] for c in calls] == ["loadCodeAssist", "retrieveUserQuota", "retrieveUserQuota"]
     assert calls[-1][2] == {"project": "invented-project"}
+
+
+def test_an_answer_with_no_metered_model_is_unavailable(monkeypatch, tmp_path):
+    monkeypatch.setattr(google_quota.time, "time", lambda: NOW)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    q, _ = _quota({"gemini": _agy_item()}, {"fetchAvailableModels": {"models": {
+        "tab_complete": MODELS["models"]["tab_complete"]}}})
+    [account] = q.accounts([]).values()
+    with pytest.raises(ValueError, match="no quota"):
+        q.fetch("antigravity", account, NOW, {})

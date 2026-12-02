@@ -159,6 +159,11 @@ def gemini_quotas(data: dict) -> list[tuple]:
             for b in data["buckets"] or [] if b.get("modelId")]
 
 
+def _adc(tool: str, env: dict) -> bool:
+    """An agy pane signed in by gcloud ADC: it neither uses nor refreshes the keyring login."""
+    return tool == "antigravity" and env.get("AGY_ADC_AUTH", "").lower() in ("1", "true")
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *_):  # urllib would carry the token to any redirect target
         return None
@@ -191,6 +196,7 @@ class GoogleQuota:
         """Every signed-in login, keyed by email, with the panes on it: each CLI's own slot
         whether or not a pane runs it, so the meters show before one starts. An agy pane
         on gcloud ADC (AGY_ADC_AUTH) is not on that login."""
+        envs = [(t, e, p) for t, e, p in envs if not _adc(t, e)]
         homes = {("gemini", Path(e.get("GEMINI_CLI_HOME") or e.get("HOME") or Path.home()))
                  for t, e, _ in envs if t == "gemini"}
         out: dict[tuple[str, str], dict] = {}
@@ -206,8 +212,6 @@ class GoogleQuota:
                                                    "project": None})
             account["homes"] += [where] if where not in account["homes"] else []
         for tool, env, pane_id in envs:
-            if tool == "antigravity" and env.get("AGY_ADC_AUTH", "").lower() in ("1", "true"):
-                continue
             home = Path(env.get("GEMINI_CLI_HOME") or env.get("HOME") or Path.home())
             for (t, _), account in out.items():
                 if t == tool and (tool == "antigravity" or home / ".gemini" in account["homes"]):
@@ -221,7 +225,7 @@ class GoogleQuota:
             raise PermissionError("token expired")
         if tool == "antigravity":
             data = self.post(AGY_URL, "fetchAvailableModels", login["token"], {}, AGY_AGENT)
-            return samples(agy_quotas(data), now, prior)
+            return _some(samples(agy_quotas(data), now, prior))
         project = account.get("project") or self._projects.get(account["key"])
         if not project:  # as Gemini CLI finds it: the project Code Assist assigns the login
             meta = {"ideType": "IDE_UNSPECIFIED", "platform": "PLATFORM_UNSPECIFIED",
@@ -230,4 +234,12 @@ class GoogleQuota:
                                 {"metadata": meta})["cloudaicompanionProject"]
             self._projects[account["key"]] = project
         data = self.post(GEMINI_URL, "retrieveUserQuota", login["token"], {"project": project})
-        return samples(gemini_quotas(data), now, prior)
+        return _some(samples(gemini_quotas(data), now, prior))
+
+
+def _some(found: list[dict]) -> list[dict]:
+    """An answer with no metered model reads "unavailable", so an old reading goes stale
+    rather than standing as current."""
+    if not found:
+        raise ValueError("no quota in the answer")
+    return found

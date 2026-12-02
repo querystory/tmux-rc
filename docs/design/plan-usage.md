@@ -299,6 +299,10 @@ reset, and no shorter than the open window was already read as, since a weekly q
 hours also fit in 5h. A Gemini CLI quota first read late in its day can be named 5h until it
 resets; after that it reads 1d.
 
+Google reports one quota per model and has no weekly field. Antigravity Pro and Ultra refresh
+every 5h until a weekly cap binds, and that cap shows only then, as a `resetTime` days out;
+`span()` reads it as the 7d window.
+
 **One meter per model family, at its most used model.** Antigravity reports about twenty
 models, but they draw on a few shared pools: every Gemini model showed one fraction and one
 reset, and the Claude models another. A meter per model would be twenty identical cards; the
