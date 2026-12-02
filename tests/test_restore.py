@@ -261,6 +261,11 @@ def test_a_fresh_codex_is_bound_by_what_its_screen_names(server, tmp_path, monke
     # Another pane showing the same id unbinds both, whatever was bound before.
     assert recorder._bindings(pids, {one: bar, two: bar}, {}) == {}
     assert recorder._bindings(pids, {two: bar}, {}) == {two: bound}
+    # Liveness unknown for a tick: what the screen bound stands, footer shown or not.
+    live.update(sessions={}, unknown=["codex"])
+    assert recorder._bindings(pids, {two: bar}, {}) == {two: bound}
+    assert recorder._bindings(pids, {}, {}) == {two: bound}
+    live.update(sessions={thread: {"pid": 0, "harness": "codex"}}, unknown=[])
     assert recorder._bindings(pids, {two: [{**bar[0], "ts": 0}]}, {}) == {}
     # A shell showing the same title is no Codex client.
     tmux("send-keys", "-t", two, "C-c", "")

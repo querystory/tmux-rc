@@ -39,7 +39,7 @@ READY = 60  # seconds an agent gets to reach its prompt before its slot passes o
 _PANES = ("#{session_name}\t#{session_path}\t#{session_group}\t#{window_id}\t#{window_index}"
           "\t#{window_active}\t#{window_name}\t#{automatic-rename}\t#{window_zoomed_flag}"
           "\t#{window_layout}\t#{pane_id}\t#{pane_index}\t#{pane_active}\t#{pane_pid}"
-          "\t#{pane_current_path}\t#{pane_current_command}")
+          "\t#{pane_current_path}\t#{pane_current_command}\t#{pane_title}")
 
 
 def identity() -> str:
@@ -97,10 +97,11 @@ class Recorder:
         sessions: dict[str, dict] = {}
         windows: dict[str, dict] = {}
         rows = tmux.rows("list-panes", _PANES)
-        titles = {p: s.get("title") or "" for p, s in by_pane.items()}
+        # The title the agent set, never a name the user gave the pane (Pane.display_title).
+        titles = {r[10]: "\t".join(r[16:]) for r in rows}
         seen, bound = set(), self._bindings({r[10]: r[13] for r in rows}, screens, titles)
         for (name, path, group, wid, windex, current, wname, auto, zoomed, layout,
-             pane, index, active, _pid, cwd, command) in rows:
+             pane, index, active, _pid, cwd, command, *_title) in rows:
             if name not in sessions:
                 sessions[name] = {"name": name, "path": path, "group": group, "windows": [],
                                   "accounts": _session_accounts(name)}
@@ -156,6 +157,7 @@ class Recorder:
                     "harness": harness, "session_id": sid,
                     **({"account": _account(run)} if harness in ENV else {})}))
         out, keep, claims = {}, {}, {}
+        unsure = live is None or "codex" in live["unknown"]  # a thread's liveness, unknown
         threads = {sid for sid, run in (live or {}).get("sessions", {}).items()
                    if run.get("harness") == "codex"}
         for pane, group in foreground.items():
@@ -181,7 +183,7 @@ class Recorder:
                 # What the screen bound is claimed afresh each tick, so a second pane
                 # naming its thread unbinds both, as it would with nothing cached.
                 keep.pop(pane, None)
-                if (claim := out.pop(pane))["session_id"] in threads:
+                if (claim := out.pop(pane))["session_id"] in threads or unsure:
                     claims.setdefault(claim["session_id"], []).append((pane, client, claim))
             elif pane not in out and threads and (claim := _named_thread(
                     group, screens.get(pane), titles.get(pane) or "", threads)):
