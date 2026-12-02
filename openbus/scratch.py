@@ -755,7 +755,7 @@ def cards(root: Path, states: list[dict], profiles: list[dict], _style: Path,
     return {"tag": seen, "pages": [{k: i.get(k) for k in CARD} for i in listed]}
 
 
-def page(root: Path, states: list[dict], profiles: list[dict], style: Path,
+def page(root: Path, states: list[dict], profiles: list[dict], style: Path,  # noqa: PLR0913 (publish UI and peer cards each add one)
          pane_of=lambda _entry: None, sidecars=lambda _listed: None, docs: str = DOCS,
          *, archived: bool = False, publishing: bool = False, others: list[dict] = (),
          tags: list[str] = ()) -> str:

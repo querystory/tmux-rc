@@ -545,7 +545,7 @@ import { setImmediate } from "node:timers/promises";
 import { runInNewContext } from "node:vm";
 
 const mobile = process.argv[2];
-const { block, sendBlock } = await import(new URL("composer.js", mobile));
+const { block, sendBlock, tooBig, draftForm } = await import(new URL("composer.js", mobile));
 const paneModel = await import(new URL("pane-model.js", mobile));
 const { STALE, UNTAKEN } = await import(new URL("../cursor-pick.js", mobile));
 const { inputQueue } = await import(new URL("keys.js", mobile));
@@ -567,7 +567,7 @@ const functions = functionNames.map((name) => {
   assert.ok(match, `Could not extract ${name} from app.js`);
   return match[0];
 });
-for (const name of ["KEPT", "online", "paneUrl", "post", "text"]) {
+for (const name of ["KEPT", "files", "online", "paneUrl", "post", "text"]) {
   const match = source.match(new RegExp(`^const ${name} = .+$`, "m"));
   assert.ok(match, `Could not extract ${name} from app.js`);
   functions.push(match[0]);
@@ -632,7 +632,7 @@ function app({
   };
   const context = {
     ...paneBindings, active, panes, launched, stateStale, STALE, UNTAKEN, inputQueue,
-    sending: false, block, sendBlock,
+    sending: false, block, sendBlock, tooBig, draftForm,
     $: (id) => nodes[id], draft: () => draft, FormData,
     paneInput: { run: (_id, send) => send() },
     viewerDrafts: new Map(), renderSidebar: { drafts: new Map() },

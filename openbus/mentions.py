@@ -13,7 +13,8 @@ from collections.abc import Callable
 from pathlib import Path
 
 from . import live, telemetry, tmux
-from .scratch import _load, _save
+from .scratch import load as _load  # scratch-sync made them public
+from .scratch import save as _save
 
 logger = logging.getLogger(__name__)
 AGENTS = ("claude", "codex", "gemini", "omp")  # each takes an opening prompt as its last argument

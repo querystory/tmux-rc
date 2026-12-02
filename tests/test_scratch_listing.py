@@ -571,8 +571,8 @@ def test_the_codex_daemons_pane_is_distrusted_whatever_it_runs_now(tmp_path, mon
     assert items["atlas"]["where"] == "s:Tide tables" and items["atlas"]["sure"]
     assert (items["notes"]["pane"], items["notes"]["sure"]) == ("%5", True)
     assert searched == [{"atlas"}]
-    assert scratch.maker(tmp_path, "atlas", states, lambda _e: "%44")["pane_id"] == "%44"
-    assert scratch.maker(tmp_path, "atlas", states, lambda _e: None) is None  # in no pane
+    assert scratch.maker(tmp_path, "atlas", states, lambda _e: "%44")[0]["pane_id"] == "%44"
+    assert scratch.maker(tmp_path, "atlas", states, lambda _e: None)[0] is None  # in no pane
     # A subagent only the index knows has no pane to follow, and the daemon's is not one.
     monkeypatch.setattr(agent_history, "get_many", lambda _ids: {})
     monkeypatch.setattr(agent_history, "indexed", lambda ids: {
