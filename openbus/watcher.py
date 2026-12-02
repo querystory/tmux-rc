@@ -918,15 +918,14 @@ class Watcher:
     def _first_seen(self, s: dict) -> dict:
         """Stamp each of a read's screen links `seen`, when it first showed on its pane, so
         the overview can lead with what is new. One that leaves the screen (a read with none
-        counts) and comes back is new again; a stamp the card already carries (one restored
-        after a restart, or kept through a failed parse) stands. Called once per read, in
-        order, under the pane's lock (_tick_pane)."""
+        counts) and comes back is new again. Called once per read, in order, under the
+        pane's lock (_tick_pane); a restored card seeds the record (_restore)."""
         links, pid = s.get("links"), s.get("pane_id")
         at = s.get("updated_at") or time.time()
         valid = [link for link in (links if isinstance(links, list) else [])
                  if isinstance(link, dict) and isinstance(link.get("href"), str)]
         had = self._link_seen.get(pid, {})
-        seen = {link["href"]: had.get(link["href"], link.get("seen") or at) for link in valid}
+        seen = {link["href"]: had.get(link["href"], at) for link in valid}
         self._link_seen[pid] = seen
         if valid:
             s["links"] = [{**link, "seen": seen[link["href"]]} if any(link is v for v in valid)
@@ -1391,6 +1390,9 @@ class Watcher:
             if state.get("summary"):
                 self._summary[pid] = state["summary"]
             self._prs[pid] = list(state.get("prs") or [])
+            self._link_seen[pid] = {link["href"]: link["seen"] for link in state.get("links") or []
+                                    if isinstance(link, dict) and isinstance(link.get("href"), str)
+                                    and isinstance(link.get("seen"), (int, float))}
         if state or card.get("boot"):
             self.events_log[pid] = card["events"]
             # The counter the phone last saw, never a smaller one it could match again.
@@ -1665,9 +1667,6 @@ class Watcher:
             repository=self._repository_for(pane) if self.use_llm else None,
         )
         state["turn"] = _turn(said, text)
-        for link in state.get("links") or []:  # the model's is no stamp: _first_seen's alone
-            if isinstance(link, dict):
-                link.pop("seen", None)
         # Preserve the parsed conversation name before session is stamped with the
         # tmux session. It must survive cached ticks and tmux renames independently.
         parsed_title = state.get("session")

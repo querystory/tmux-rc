@@ -3,6 +3,7 @@
 Each "daemon" is a fresh Watcher over the same SQLite file. tmux, the clock, the
 parser and the bootstrap are stubbed; a parse or bootstrap call stands for an LLM call."""
 
+import copy
 import json
 import os
 import sqlite3
@@ -16,7 +17,7 @@ SCREEN = f"old scrollback\n{W.tmux.VISIBLE_SCREEN}\n› done, tests pass"
 
 
 def daemon(monkeypatch, db, *, screen=SCREEN, pid="101", now=10_000.0, activity="9000",
-           history=None, listed=True, server=lambda **_kwargs: "boot:1", prs=()):
+           history=None, listed=True, server=lambda **_kwargs: "boot:1", parsed=None):
     pane = W.tmux.Pane("work", "0", "agent", "0", "%1", "node", "Task", pid=pid,
                        window_activity=activity)
     monkeypatch.setattr(W.tmux, "server_running", lambda: True)
@@ -31,7 +32,7 @@ def daemon(monkeypatch, db, *, screen=SCREEN, pid="101", now=10_000.0, activity=
     def parse(pane, text, llm_fn=None, **_kwargs):
         calls.append("parse")
         return {"pane_id": pane.id, "activity": "idle", "tool": "codex",
-                "headline": "Fixed the flaky test", "working_prs": list(prs),
+                "headline": "Fixed the flaky test", **copy.deepcopy(parsed or {}),
                 "events": [{"text": "ran the suite"}], "parse_ok": "unreadable" not in text}
 
     def boot(*_args, **_kwargs):
@@ -76,6 +77,16 @@ def test_unchanged_screen_restores_clocks_and_card_without_llm(monkeypatch, tmp_
     assert saves == [] and calls == []
 
 
+def test_a_restart_keeps_when_each_screen_link_first_showed(monkeypatch, tmp_path):
+    db, a, b = tmp_path / "h.db", {"href": "https://a.example/"}, {"href": "https://b.example/"}
+    daemon(monkeypatch, db, parsed={"links": [a]})
+    w, calls = daemon(monkeypatch, db, now=20_000.0, activity="19000", parsed={"links": [a, b]})
+    assert calls == [] and [x["seen"] for x in w.states[0]["links"]] == [10_000.0]
+    w._force_parse.add("%1")  # read again at once: a is still the one from before the restart
+    w._tick()
+    assert [x["seen"] for x in w.states[0]["links"]] == [10_000.0, 20_000.0]
+
+
 @pytest.mark.parametrize("change", [{"screen": "› something new"}, {"pid": "202"}])
 def test_changed_screen_or_recycled_pid_falls_back(monkeypatch, tmp_path, change):
     db = tmp_path / "h.db"
@@ -93,7 +104,8 @@ def test_changed_screen_or_recycled_pid_falls_back(monkeypatch, tmp_path, change
 @pytest.mark.parametrize("bump", [0, 1])
 def test_a_card_version_bump_drops_prs_an_older_parser_saved(monkeypatch, tmp_path, bump):
     db = tmp_path / "h.db"
-    daemon(monkeypatch, db, prs=[{"repo": "acme/demo", "number": 212}])  # a guessed repo
+    guessed = {"working_prs": [{"repo": "acme/demo", "number": 212}]}  # a guessed repo
+    daemon(monkeypatch, db, parsed=guessed)
     monkeypatch.setattr(W, "CARD_VERSION", W.CARD_VERSION + bump)
     w, calls = daemon(monkeypatch, db, now=20_000.0, activity="19000")
     assert calls == (["parse"] if bump else [])
