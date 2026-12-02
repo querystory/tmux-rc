@@ -24,6 +24,7 @@ from openbus.config import dotenv_path
 from openbus.pr_titles import run_gh
 from openbus.repository import github_repository
 from openbus.scratch_markdown import tokens
+from openbus.scratch_publish import finished, kept
 
 DAY = 86400
 HERE = Path(__file__).parent
@@ -584,7 +585,7 @@ def publish(d: dict, root: Path) -> None:
         folder = root / f"digest-{name}"
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "meta.json").write_text(json.dumps({
-            "title": title, "description": verdict.split(". ")[0],
+            "title": title, "description": verdict.split(". ")[0], **kept(folder / "meta.json"),
             "pane": os.environ.get("TMUX_PANE", ""), "created": when.isoformat("T", "seconds")}))
         picks = "".join(f'<input type="radio" name="view" id="{v}"{" checked" * (v == name)}>'
                         for v in views)
@@ -597,6 +598,8 @@ def publish(d: dict, root: Path) -> None:
         "more": len(d["actions"][3:]),
         "themes": [{"name": t["name"], "state": STATES[t["state"]], "share": round(t["part"], 3)}
                    for t in d["drawn"]]}))
+    for name in views:  # every file in place: only now is a copy of it whole (scratch_publish)
+        finished(root / f"digest-{name}/meta.json")
 
 
 def model():

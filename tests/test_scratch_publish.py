@@ -54,7 +54,7 @@ def test_publish_sends_what_changed_and_unpublish_removes_it(root, capsys):
     there = "https://pages.example/ada/tea%20notes/"
     assert capsys.readouterr().out == there + "\n"
     assert _meta(root) == {"title": "Tea", "pane": "%9", "publish": there}
-    assert sorted(BUCKET) == ["tea notes/_app/scratch.svg", "tea notes/index.html",
+    assert sorted(BUCKET) == ["index.html", "tea notes/_app/scratch.svg", "tea notes/index.html",
                               "tea notes/index.md", "tea notes/leaf.txt"]  # never meta.json
     BUCKET["tea notes/index.md"] = b"as sent"  # the next copy sends only what changed
     (root / "tea notes/leaf.txt").unlink()
@@ -72,6 +72,12 @@ def test_publish_sends_what_changed_and_unpublish_removes_it(root, capsys):
 
 
 def test_only_a_folder_with_an_index_is_published(root):
+    (root / "tea notes/index.md").rename(root / "tea notes/page.md")
+    (root / "tea notes/index.md").symlink_to("page.md")  # one export leaves out
+    with pytest.raises(SystemExit):
+        P.cli(["publish", "tea notes"], WEB_DIR)
+    (root / "tea notes/index.md").unlink()
+    (root / "tea notes/page.md").rename(root / "tea notes/index.md")
     (root / "tea notes/index.md").rename(root / "tea notes/report.md")
     with pytest.raises(SystemExit):  # its URL, the folder's, would open nothing
         P.cli(["publish", "tea notes"], WEB_DIR)
@@ -96,7 +102,7 @@ def test_an_unreadable_record_refuses_rather_than_forget_the_copy(root):
     P.store().write_text("[")
     assert P.hosted("other")  # a delete tries, and its failure is pushed
     with pytest.raises(SystemExit, match="unreadable"):
-        P.unpublish("tea notes")
+        P.cli(["unpublish", "tea notes"], WEB_DIR)
     assert BUCKET and P.store().read_text() == "["
 
 
@@ -109,14 +115,30 @@ def test_an_archived_folder_unpublishes_too(root, capsys):
         (root / ".archive/tea notes/meta.json").read_text())
 
 
-def test_a_ready_page_is_copied_unless_unpublished_or_revising(root, monkeypatch):
+def test_a_copy_started_before_an_unpublish_sends_nothing(root, monkeypatch):
+    P.cli(["publish", "tea notes"], WEB_DIR)
+    P.cli(["unpublish", "tea notes"], WEB_DIR)
+    (root / "tea notes/meta.json").write_text(json.dumps({**_meta(root), "publish": "x"}))
+    flock = P.fcntl.flock
+
+    def unpublished_meanwhile(*args):  # Unpublish lands while this copy waits for the lock
+        P.opt(root, "tea notes", on=False)
+        flock(*args)
+    monkeypatch.setattr(P.fcntl, "flock", unpublished_meanwhile)
+    P.publish(root, "tea notes", WEB_DIR)  # not opted in by the time it would copy: nothing
+    assert BUCKET == {}
+
+
+def test_a_ready_page_is_copied_unless_unpublished_revising_or_failed(root, monkeypatch):
     jobs = []
     monkeypatch.setattr(P, "later", lambda job, name, tell: jobs.append(name))
-    item = {"name": "tea notes", "publish": "https://pages.example/ada/tea%20notes/",
-            "revising": False}
-    P.ready(root, item, WEB_DIR, None)
-    P.ready(root, {**item, "revising": True}, WEB_DIR, None)
-    P.ready(root, {**item, "publish": None}, WEB_DIR, None)
+    item = {"publish": "https://pages.example/ada/tea%20notes/"}
+    meta = root / "tea notes/meta.json"
+    for publish, updating, failed in ((item["publish"], "", None), (item["publish"], "v2", None),
+                                      (None, "", None), (item["publish"], "", "403 Forbidden")):
+        meta.write_text(json.dumps({"publish": publish, "updating": updating,
+                                    "publish_failed": failed}))
+        P.ready(root, "tea notes", WEB_DIR, None)  # as it is now, not as it was queued
     assert jobs == ["tea notes"]
 
 
@@ -128,17 +150,85 @@ def test_a_failed_copy_is_pushed_and_never_raises(root, monkeypatch):
     monkeypatch.setattr(Fake, "fail", 1)
     told = []
     for job in (lambda: P.publish(root, "tea notes", WEB_DIR),
-                lambda: monkeypatch.setenv("TMUXRC_SCRATCH_PUBLISH", "") or P.unpublish("x")):
+                lambda: monkeypatch.setenv("TMUXRC_SCRATCH_PUBLISH", "") or P.unpublish(root, "x")):
         P.later(job, "tea notes", told.append)
         for t in threading.enumerate():
             if t.name == "scratch-publish":
                 t.join()
     assert [m["body"][:30] for m in told] == ["403 Forbidden", "set TMUXRC_SCRATCH_PUBLISH (gs"]
     assert {m["title"] for m in told} == {"Publish failed: tea notes"}
-    assert len(BUCKET) == 1
+    assert len(BUCKET) == 1 and _meta(root)["publish_failed"] == "403 Forbidden"  # its card's
     monkeypatch.setenv("TMUXRC_SCRATCH_PUBLISH", "gs://bkt/people/ada")
-    P.unpublish("tea notes")  # what was sent before the refusal is on record all the same
+    monkeypatch.setattr(Fake, "fail", 0)
+    with monkeypatch.context() as m:  # a job superseded under the lock leaves it be
+        m.setattr(P, "_sync", lambda *a: False)
+        P.publish(root, "tea notes", WEB_DIR)
+    assert _meta(root)["publish_failed"]
+    P.publish(root, "tea notes", WEB_DIR)  # copied at last: the failure goes
+    assert "publish_failed" not in _meta(root)
+    P.cli(["unpublish", "tea notes"], WEB_DIR)  # what was sent before a refusal is on record
     assert BUCKET == {}
+
+
+def test_the_index_lists_what_is_published_while_anything_is(root):
+    (root / "rye").mkdir()
+    (root / "rye/index.html").write_text("<title>Rye</title>")
+    P.cli(["publish", "tea notes"], WEB_DIR)
+    (root / "tea notes/meta.json").write_text(json.dumps({**_meta(root), "description": "a <b>"}))
+    P.act(root, "publish", ["rye"], WEB_DIR, None)  # the gallery's Publish, in the background
+    for t in threading.enumerate():
+        if t.name == "scratch-publish":
+            t.join()
+    index = BUCKET["index.html"].decode()
+    assert '<a href="rye/">Rye</a>' in index and '<a href="tea%20notes/">Tea</a>' in index
+    assert "a &lt;b&gt;" in index and _meta(root)["publish"].endswith("/ada/tea%20notes/")
+    BUCKET["index.html"] = b"as sent"
+    P.publish(root, "rye", WEB_DIR)  # nothing listed changed: not sent again
+    assert BUCKET["index.html"] == b"as sent"
+    (root / "index.html").mkdir()  # a folder named as the root's page is staged apart
+    (root / "index.html/index.html").write_text("<title>Odd</title>")
+    P.cli(["publish", "index.html"], WEB_DIR)
+    assert "Odd" in BUCKET["index.html"].decode() and "index.html/index.html" in BUCKET
+    P.cli(["unpublish", "index.html"], WEB_DIR)
+    P.cli(["unpublish", "tea notes"], WEB_DIR)
+    assert "tea%20notes" not in BUCKET["index.html"].decode()
+    with pytest.raises(ValueError, match="not a folder"):  # a path is never one, and one
+        P.act(root, "publish", ["tea notes", "../rye"], WEB_DIR, None)  # refuses them all
+    assert "publish" not in _meta(root)
+    (root / ".archive").mkdir()  # archived, and its name taken by a folder never opted in
+    (root / "rye").rename(root / ".archive/rye")
+    (root / "rye").mkdir()
+    (root / "rye/index.html").write_text("<title>Other</title>")
+    P.cli(["publish", "tea notes"], WEB_DIR)
+    assert '<a href="rye/">Rye</a>' in BUCKET["index.html"].decode()  # the opted-in one's
+    P.unpublish(root, "rye")
+    P.unpublish(root, "tea notes")  # still opted in: an older Unpublish job removes nothing
+    assert "tea notes/index.md" in BUCKET
+    P.cli(["unpublish", "tea notes"], WEB_DIR)
+    assert BUCKET == {}
+
+
+def test_a_target_inside_another_keeps_its_own_records(root, monkeypatch):
+    monkeypatch.setattr(Fake, "__init__", lambda self, target: None)
+    (root / "rye").mkdir()
+    (root / "rye/index.html").write_text("<title>Rye</title>")
+    monkeypatch.setenv("TMUXRC_SCRATCH_PUBLISH", "gs://bkt/people/ada/rye")
+    P.cli(["publish", "tea notes"], WEB_DIR)
+    monkeypatch.setenv("TMUXRC_SCRATCH_PUBLISH", "gs://bkt/people/ada")  # its parent, whose
+    P.cli(["publish", "rye"], WEB_DIR)  # folder rye is named as the first target is
+    assert '<a href="rye/">' in BUCKET["index.html"].decode()
+    assert "tea" not in BUCKET["index.html"].decode()  # the nested target's is not its own
+    P.cli(["unpublish", "rye"], WEB_DIR)
+    record = json.loads(P.store().read_text())
+    assert set(record) == {"gs://bkt/people/ada/rye/", "gs://bkt/people/ada/rye/tea notes"}
+
+
+def test_an_index_on_record_at_its_old_key_moves(root):
+    P.store().parent.mkdir(parents=True)
+    P.store().write_text('{"gs://bkt/people/ada": {"index.html": "old"}}')
+    P.cli(["publish", "tea notes"], WEB_DIR)
+    assert set(json.loads(P.store().read_text())) == {
+        "gs://bkt/people/ada/", "gs://bkt/people/ada/tea notes"} and "index.html" in BUCKET
 
 
 def test_the_gcs_driver_writes_and_deletes_by_name_and_never_lists(tmp_path, monkeypatch):

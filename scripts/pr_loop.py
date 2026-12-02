@@ -25,6 +25,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from openbus.scratch_publish import finished, kept
+
 COPILOT = "copilot-pull-request-reviewer"
 MARKER = "<!-- pr-loop -->"  # tags our own replies, so a rerun can tell them apart
 SIGNATURE = "🤖 Generated with [Claude Code](https://claude.com/claude-code)"
@@ -1064,10 +1066,13 @@ def gate(ctx, outcome):
         when = run(["date", "-Iseconds"]).strip()
         meta = {"title": f"Merge {ctx.repo.split('/')[1]} #{ctx.pr}?",
                 "description": meta_description(m),
-                "pane": os.environ.get("TMUX_PANE", ""), "created": when}
-        (folder / "meta.json").write_text(json.dumps(meta))  # first: the link shows "building"
+                "pane": os.environ.get("TMUX_PANE", ""), "created": when,
+                **kept(folder / "meta.json"), "updating": "Rebuilding the page"}
+        # first, marked: the link shows "building", and a published copy waits for the page
+        (folder / "meta.json").write_text(json.dumps(meta))
         (folder / "index.html").write_text(render_page(m, brand_kit(), when))
         (folder / "index.md").unlink(missing_ok=True)  # an older run's page
+        finished(folder / "meta.json")
         url = os.environ.get("TMUXRC_SCRATCH_URL")
         where = f"{url}/{folder.name}/" if url else str(folder)
     print("\n" + summary_text(m, where))
