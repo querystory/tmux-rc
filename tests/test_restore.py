@@ -208,6 +208,58 @@ def test_binding_follows_the_foreground_agent(server, tmp_path, monkeypatch):
     tmux("send-keys", "-t", pane, "C-c", "")
 
 
+def test_a_fresh_codex_is_bound_by_what_its_screen_names(server, tmp_path, monkeypatch):
+    # A plain `codex` names no thread: agent-history lists the thread the shared daemon
+    # holds with no pid, so only the pane's title or status bar can say which it shows.
+    codex = tmp_path / "codex"
+    (tmp_path / "bin").mkdir()
+    codex.mkdir()
+    shutil.copy(shutil.which("sleep"), tmp_path / "bin" / "codex")  # comm "codex"
+    monkeypatch.setenv("CODEX_HOME", str(codex))
+
+    def clients(n):  # this test's own, not any Codex the machine runs
+        deadline = time.time() + 5
+        while len(subprocess.run(["pgrep", "-f", f"{tmp_path}/bin/codex"], capture_output=True,
+                                 text=True, check=False).stdout.split()) != n:
+            assert time.time() < deadline
+            time.sleep(0.05)
+
+    server()
+    tmux("new-session", "-d", "-s", "work")
+    tmux("new-window", "-d", "-t", "work:1")
+    one, two = (tmux("display-message", "-p", "-t", f"work:{w}", "#{pane_id}") for w in (0, 1))
+    for pane, secs in ((one, 303), (two, 304)):
+        tmux("send-keys", "-t", pane, f"{tmp_path}/bin/codex {secs}", "Enter")
+    clients(2)
+    thread, closed = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e"
+    (codex / "session_index.jsonl").write_text(
+        json.dumps({"id": thread, "thread_name": "Fix the parser"}) + "\n"
+        + json.dumps({"id": closed, "thread_name": "Old work"}) + "\n")
+    live = {"sessions": {thread: {"pid": 0, "harness": "codex"}}, "unknown": []}
+    monkeypatch.setattr(R.agent_history, "live", lambda: live)
+    recorder = R.Recorder(History(tmp_path / "h.db"))
+    pids = {p: tmux("display-message", "-p", "-t", p, "#{pane_pid}") for p in (one, two)}
+    bound = {"harness": "codex", "session_id": thread, "account": str(codex)}
+    assert recorder._bindings(pids, {}, {one: "Fix the parser | api"}) == {one: bound}
+    # A closed thread isn't bound, though its name is in the index.
+    assert recorder._bindings(pids, {}, {one: "Old work | api"}) == {}
+    # Two panes naming one thread: neither.
+    both = {one: "Fix the parser | api", two: "Fix the parser | api"}
+    assert recorder._bindings(pids, {}, both) == {}
+    # The status bar's id, where the account configures session-id; a capture from before
+    # the client started doesn't count.
+    (codex / "config.toml").write_text('[tui]\nstatus_line = ["model", "current-dir", '
+                                       '"session-id"]\n')
+    bar = [{"text": f"› \n  gpt-5.5 high · ~/src/example-org/api · {thread}\n", "ts": time.time()}]
+    assert recorder._bindings(pids, {two: bar}) == {two: bound}
+    assert recorder._bindings(pids, {two: [{**bar[0], "ts": 0}]}) == {}
+    # A shell showing the same title is no Codex client.
+    tmux("send-keys", "-t", two, "C-c", "")
+    clients(1)
+    assert recorder._bindings(pids, {two: bar}, {two: "Fix the parser | api"}) == {}
+    tmux("send-keys", "-t", one, "C-c", "")
+
+
 def test_a_reused_pid_is_a_dead_server(server):
     server()
     tmux("new-session", "-d", "-s", "work")
