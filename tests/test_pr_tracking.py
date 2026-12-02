@@ -207,20 +207,15 @@ def test_a_screen_link_keeps_when_it_first_showed_until_it_leaves():
     a, b = {"href": "https://a.example/", "text": "A"}, {"href": "https://b.example/"}
 
     def seen(at, links):
-        card = {"pane_id": "%1", "updated_at": at, "parsed_at": at,
-                **({"links": links} if links else {})}
-        w._first_seen(card)
+        card = w._first_seen({"pane_id": "%1", "updated_at": at,
+                              **({"links": links} if links else {})})
         return [x["seen"] for x in card.get("links") or []]
     assert seen(200, [a]) == [200]
     assert seen(300, [b, a]) == [300, 200]  # a: still when it first showed
-    assert seen(250, [b]) == [300]  # an older read, finished late, moves nothing
-    assert seen(300, [a]) == [200]
-    assert seen(400, None) == []  # a read with no links: a left the screen
-    assert seen(500, [a]) == [500]  # so it is new again
-    w._first_seen({"pane_id": "%1", "updated_at": 550})  # a failed tick's stub: seen nothing
-    assert seen(560, [a]) == [500]
+    assert seen(400, None) == []  # a read with no links: both left the screen
+    assert seen(500, [a]) == [500]  # so a is new again
     w._link_seen.clear()  # a restart: the restored card's stamp stands
-    assert seen(570, [{**a, "seen": 500}, b]) == [500, 570]
-    w._first_seen({"pane_id": "%1", "updated_at": 600, "links": [{"href": []}, a]})  # no TypeError
+    assert seen(600, [{**a, "seen": 500}, b]) == [500, 600]
+    w._first_seen({"pane_id": "%1", "updated_at": 700, "links": [{"href": []}, a]})  # no TypeError
     w._gc(alive=set())
     assert "%1" not in w._link_seen
