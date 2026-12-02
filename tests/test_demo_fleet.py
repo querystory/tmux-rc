@@ -101,9 +101,10 @@ def test_restore_offer_shows_every_default_and_a_refusal(tmp_path, monkeypatch):
 def test_a_demo_run_leaves_no_temp_dir_and_clears_those_a_kill_left(tmp_path):
     gone = subprocess.Popen(["true"])
     gone.wait()
-    killed, alive = (tmp_path / f"tmux-rc-demo-{pid}-x" for pid in (gone.pid, os.getpid()))
-    for run in (killed, alive):
+    killed, *kept = (tmp_path / f"tmux-rc-demo-{pid}-x"  # a live one's, or none at all
+                     for pid in (gone.pid, os.getpid(), "9" * 20, "scratch"))
+    for run in (killed, *kept):
         (run / "scratch-x").mkdir(parents=True)
     subprocess.run([sys.executable, "-c", "import scripts.demo_server"], check=True, timeout=60,
                    env={**os.environ, "TMPDIR": str(tmp_path)})
-    assert [p.name for p in tmp_path.iterdir()] == [alive.name]
+    assert set(tmp_path.iterdir()) == set(kept)

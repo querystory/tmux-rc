@@ -1,3 +1,4 @@
+# ruff: noqa: E402 - the environment below is set, in a /tmp cleared first, before openbus loads
 """Serve the real tmux-rc app against the fictional fleet in scripts/demo_fleet.py.
 
     uv run python -m scripts.demo_server [port]
@@ -24,6 +25,25 @@ from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
+
+def _prune(tmp: Path) -> None:
+    """Remove the runs whose server is gone: scripts/demo_browser.mjs SIGKILLs it, so no
+    run can clean up after itself, and thousands of them once filled /tmp."""
+    for old in tmp.glob("tmux-rc-demo-*-*"):
+        try:
+            os.kill(int(old.name.split("-")[3]), 0)
+        except ProcessLookupError:
+            shutil.rmtree(old, ignore_errors=True)
+        except (OSError, ValueError, OverflowError):  # alive (as another user), or not a run
+            pass
+
+
+# This run's files (history, scratch), named by its pid so a later run can tell it is gone,
+# made once the gone ones are cleared: a full /tmp may have room for nothing else.
+_prune(Path(tempfile.gettempdir()))
+RUN = Path(tempfile.mkdtemp(prefix=f"tmux-rc-demo-{os.getpid()}-"))
+atexit.register(shutil.rmtree, RUN, ignore_errors=True)
+
 # Before openbus.server loads .env: an existing variable wins over the file, so an empty
 # one keeps a checkout's real telemetry endpoint from receiving demo traffic and its own
 # launcher menu (labels, icons) out of the shots — empty means the shipped
@@ -32,8 +52,7 @@ from types import SimpleNamespace
 # mount is decided at import, so its dir must exist now (install() fills it).
 os.environ.update(OTEL_EXPORTER_OTLP_ENDPOINT="", TMUXRC_LAUNCHERS="",
                   TMUXRC_HOST_NAME="kestrel", AGENT_HISTORY_DIR="/nonexistent-demo-agent-history",
-                  TMUXRC_SCRATCH_DIR=tempfile.mkdtemp(prefix="scratch-", dir=tempfile.mkdtemp(
-                      prefix=f"tmux-rc-demo-{os.getpid()}-")))
+                  TMUXRC_SCRATCH_DIR=tempfile.mkdtemp(prefix="scratch-", dir=RUN))
 
 import uvicorn
 from fastapi.responses import JSONResponse
@@ -60,25 +79,6 @@ except ImportError:
     restore = None
 
 from . import demo_fleet as demo
-
-
-def _prune(tmp: Path) -> None:
-    """Remove the runs whose server is gone: scripts/demo_browser.mjs SIGKILLs it, so no
-    run can clean up after itself, and thousands of them once filled /tmp."""
-    for old in tmp.glob("tmux-rc-demo-*-*"):
-        if (pid := old.name.split("-")[3]).isdigit():
-            try:
-                os.kill(int(pid), 0)
-            except ProcessLookupError:
-                shutil.rmtree(old, ignore_errors=True)
-            except OSError:  # alive, as another user
-                pass
-
-
-# This run's files (history, scratch), named by its pid so a later run can tell it is gone.
-RUN = Path(os.environ["TMUXRC_SCRATCH_DIR"]).parent
-atexit.register(shutil.rmtree, RUN, ignore_errors=True)
-_prune(RUN.parent)
 
 
 def _no_tmux(args, *_a, **_kw):
