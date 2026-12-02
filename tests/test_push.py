@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import queue
@@ -7,6 +8,7 @@ import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
+import httpx
 import pytest
 from py_vapid import Vapid
 from pydantic import ValidationError
@@ -1289,3 +1291,130 @@ def test_a_screen_s_turn_is_the_same_under_any_card_version_or_width(monkeypatch
     assert _turn(None, box("sleep 10s")) != _turn(None, box("sleep 20s"))
     assert _turn(None, box("ls a b")) != _turn(None, box("ls ab"))
     assert _turn("t1", box("ls")) == "t1"  # the transcript, when there is one
+
+
+# ── a hub's pushes for its peers' panes (peers.py, docs/design/multi-machine.md) ──────────
+
+
+def hub_with_peer(tmp_path, peer_send=lambda _request: httpx.Response(200, json={"ok": True})):
+    """A hub with no panes of its own and one peer, lab, whose state the test sets: what
+    Fleet.run would have read from lab's /api/state. Answers go to `peer_send`."""
+    from openbus import peers
+
+    fleet = peers.Fleet(peers.parse("lab=http://lab.test:18030"))
+    fleet.client = httpx.AsyncClient(transport=httpx.MockTransport(peer_send))
+    clock, watcher = [100.0], Watcher()
+    service, sender = manager(tmp_path, watcher, clock)
+    service.fleet = fleet
+    lab = fleet.peers["lab"]
+
+    def show(*panes, **state):
+        lab.state = None if panes == (None,) else {"version": 1, "booted": True,
+                                                   "stale": False, "panes": list(panes),
+                                                   **state}
+
+    def settle():
+        for _ in range(2):
+            service.evaluate()
+            clock[0] += push.SETTLE_SECONDS
+    return service, sender, show, settle
+
+
+def peer_ask(**fields):
+    """lab's pane %3 holding a menu, as lab's /api/state publishes it: with its token."""
+    pane = {**waiting(held(**fields)), "pane_id": "%3", "session": "main"}
+    pane["question"] = {**pane["question"], "fp": "digest:4:frame"}
+    return pane
+
+
+def test_a_peer_pane_that_needs_you_pushes_once_from_the_hub(tmp_path):
+    service, sender, show, settle = hub_with_peer(tmp_path)
+    show(peer_ask())
+    settle()
+    settle()  # the next long-poll answer, the same ask: no repeat
+    assert len(sender.payloads) == 1
+    payload = sender.payloads[0]
+    assert payload["tag"] == "block:lab:%3"
+    assert payload["url"] == "/m#pane=lab%3A%253&from=push"  # opens lab's pane on the hub
+    assert payload["body"] == "List the files?"
+    assert [a["title"] for a in payload["actions"]] == ["Yes", "No"]
+    # The same turn after lab drops out and comes back is still old news, and the hub
+    # keeps lab's told turns while it is away.
+    show(None)
+    settle()
+    show(peer_ask())
+    settle()
+    assert len(sender.payloads) == 1
+    assert "lab:%3:123" in json.loads(service.store.path.read_text())["turns"]
+
+
+def test_an_unreachable_stale_or_unparsed_peer_pushes_nothing(tmp_path):
+    _, sender, show, settle = hub_with_peer(tmp_path)
+    for state in ({"stale": True}, {"booted": False}):
+        show(peer_ask(), **state)
+        settle()
+    show(None)
+    settle()
+    show({**peer_ask(), "parse_ok": False})  # a question kept over lab's failed reparse
+    settle()
+    assert sender.payloads == []
+
+
+def test_a_peer_answer_goes_to_the_peer_with_its_own_token(tmp_path):
+    """The hub adds no guard of its own: it sends the digit and the token lab published,
+    and lab's /send claims it against lab's pane, generation and screen."""
+    seen = []
+
+    def lab(request):
+        seen.append(request)
+        return httpx.Response(200, json={"ok": True})
+    service, sender, show, settle = hub_with_peer(tmp_path, lab)
+    show(peer_ask())
+    settle()
+    nonce = sender.payloads[0]["nonce"]
+    reply = service.reply(nonce, 0, [("x-tunnel-user", "the-owner")])
+    assert asyncio.run(reply) == ("lab:%3", "1")
+    assert str(seen[0].url) == "http://lab.test:18030/api/panes/%253/send"
+    assert json.loads(seen[0].content) == {"keys": "1", "enter": False, "literal": True,
+                                           "question": "digest:4:frame"}
+    assert seen[0].headers["x-tunnel-user"] == "the-owner"  # lab's audit names them
+    with pytest.raises(ValueError, match="already used"):
+        asyncio.run(service.reply(nonce, 0))
+    with pytest.raises(ValueError, match="answered by its own machine"):  # never typed here
+        service._type({"token": "t"}, 0)
+
+
+def test_a_peer_s_refusal_reaches_the_tap(tmp_path):
+    service, sender, show, settle = hub_with_peer(tmp_path, lambda _r: httpx.Response(
+        409, json={"detail": "the pending question has changed"}))
+    show(peer_ask())
+    settle()
+    with pytest.raises(ValueError, match="question has changed"):
+        asyncio.run(service.reply(sender.payloads[0]["nonce"], 0))
+
+
+def test_a_peer_question_without_a_token_opens_the_app_only(tmp_path):
+    """lab issues a token for menus alone, so a text question there has nothing for lab to
+    claim: its notification carries no answer actions."""
+    _, sender, show, settle = hub_with_peer(tmp_path)
+    pane = {**waiting(held(answer_style="text")), "pane_id": "%3"}
+    show(pane)
+    settle()
+    assert len(sender.payloads) == 1
+    assert sender.payloads[0]["actions"] == [] and sender.payloads[0]["nonce"] is None
+
+
+def test_state_marks_a_question_kept_over_a_failed_parse(monkeypatch, _screen):
+    """What a hub skips, as this machine's own push does: it cannot ask our watcher."""
+    watcher = Watcher()
+    watcher.states = [waiting(held())]
+    _send_app(monkeypatch, watcher)
+    from fastapi.testclient import TestClient
+
+    from openbus import server
+    client = TestClient(server.app)
+    def state():
+        return client.get("/api/state").json()
+    assert "parse_ok" not in state()["panes"][0]
+    watcher.parse_valid = False
+    assert state()["panes"][0]["parse_ok"] is False

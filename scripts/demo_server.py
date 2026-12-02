@@ -111,6 +111,7 @@ class DemoWatcher:
 
     def state_version(self): return 1
     def pane_birth(self, _pane_id): return None
+    def pane_parse_valid(self, _pane_id): return True
     def is_stale(self): return False
     def booted(self): return True
     def snapshot_text(self, *_): return None

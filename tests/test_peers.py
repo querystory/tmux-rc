@@ -67,6 +67,18 @@ def test_pane_path_goes_to_its_machine():
     assert json.loads(seen[0].content) == {"text": "hi"}
 
 
+def test_push_subscriptions_and_answers_stay_on_the_hub():
+    """The phone subscribes at the hub alone, so a peer has no device to push to and never
+    doubles a push the hub raises for its pane; a notification's answer is the hub's to
+    route (push.PushManager.reply)."""
+    seen = []
+    client = hub(fleet_with(lambda r: seen.append(r) or httpx.Response(200)))
+    for path, body in (("/api/push/subscribe", {"endpoint": "https://x", "keys": {}}),
+                       ("/api/push/answer", {"nonce": "n" * 16, "option_index": 0})):
+        assert client.post(path, json=body).status_code == 404  # this hub app has no route
+    assert seen == []
+
+
 def test_machine_query_and_body_addresses():
     seen = []
 
