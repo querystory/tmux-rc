@@ -206,20 +206,18 @@ export function block(button, why) {
   button.dataset.why = why;
 }
 // The draft as a compose form. The tunnel in front of the daemon carries about 7 MB a
-// request, so a bigger file goes ahead in slices through `post(id, slice)`, and the form
-// carries only its last slice, after the `upload` id the daemon joins it to.
+// request, so each file goes ahead in slices through `post(id, slice)`, and the form
+// carries only its name and type, after the `upload` id the daemon finds its bytes under.
 export const SLICE = 4 * 2 ** 20;
 export async function draftForm(segments, post) {
   const form = new FormData();
   for (const { file, text } of segments) {
     if (!file) { form.append("text", text); continue; }
-    const last = Math.max(0, Math.ceil(file.size / SLICE) - 1) * SLICE;
-    if (last) {
-      const id = crypto.randomUUID().replaceAll("-", "");
-      for (let at = 0; at < last; at += SLICE) await post(id, file.slice(at, at + SLICE));
-      form.append("upload", id);
-    }
-    form.append("file", last ? new File([file.slice(last)], file.name, { type: file.type }) : file);
+    const id = crypto.randomUUID().replaceAll("-", "");
+    let at = 0;
+    do await post(id, file.slice(at, at += SLICE)); while (at < file.size); // an empty file is one empty slice
+    form.append("upload", id);
+    form.append("file", new File([], file.name, { type: file.type }));
   }
   return form;
 }

@@ -65,7 +65,7 @@ def test_any_file_stages_under_a_generated_name(client, monkeypatch, tmp_path, f
 
 
 def test_a_file_sent_ahead_in_slices_arrives_whole(client, monkeypatch, tmp_path):
-    """A file too big for the tunnel's one request arrives as slices plus the draft's last."""
+    """A file sent ahead in slices arrives whole, joined to the draft's part that names it."""
     events = []
     monkeypatch.setattr(tmux, "_run", typed(events.append))
     monkeypatch.setattr(server, "_deliver_image", lambda pane, data, path, pid: events.append(path))

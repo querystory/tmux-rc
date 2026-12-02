@@ -2239,8 +2239,8 @@ def _part(upload_id: str) -> Path:
 @app.post("/api/panes/{pane_id}/uploads/{upload_id}")
 async def upload_slice(pane_id: str, upload_id: str, request: Request):  # noqa: ARG001 (a hub routes by it)
     """Append one slice of a large attachment. The tunnel in front of the daemon carries
-    about 7 MB a request, so the composer sends a bigger file ahead in slices and its
-    draft carries only the last one, after the `upload` id these were appended under.
+    about 7 MB a request, so the composer sends each file ahead in slices and its draft
+    carries only the file's name and type, after the `upload` id these were appended under.
     The path names the pane, so a hub forwards the slices to the machine its draft goes to."""
     path = _part(upload_id)
     with path.open("ab") as fh:
@@ -2280,7 +2280,7 @@ async def _compose(pane_id: str, request: Request):
                 if text_bytes > 256 * 1024:
                     raise HTTPException(413, "composer text too large")
                 segments.append(value)
-            elif kind == "upload" and isinstance(value, str):  # slices sent ahead of the next file
+            elif kind == "upload" and isinstance(value, str):  # the next file's bytes, sent ahead
                 path = _part(value)
                 try:
                     head = path.read_bytes()
