@@ -324,14 +324,20 @@ def whole(url: str, size: tuple[int, int], scale: int, *, dark: bool,
                         return None
                     time.sleep(0.1)
                 time.sleep(0.5)  # what the page draws once loaded (a chart, a fetch-free table)
-                height = math.ceil(call("Page.getLayoutMetrics", tab)["cssContentSize"]["height"])
-                drawn = min(height, MAX_HEIGHT)
+
+                def measure():
+                    return math.ceil(call("Page.getLayoutMetrics", tab)["cssContentSize"]["height"])
+
+                drawn = min(height := measure(), MAX_HEIGHT)
                 # A window as tall as the shot, drawn a frame later: captureBeyondViewport left
-                # what an iframe draws blank or half-painted in most shots.
+                # what an iframe draws blank or half-painted in most shots. Unless that relays
+                # the page (100vh sections): then back to its window, and beyond it.
                 window(drawn)
                 call("Runtime.evaluate", tab, awaitPromise=True, expression=(
                     "new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"))
-                png = call("Page.captureScreenshot", tab, format="png",
+                if vh := measure() != height:
+                    window(size[1])
+                png = call("Page.captureScreenshot", tab, format="png", captureBeyondViewport=vh,
                            clip={"x": 0, "y": 0, "width": size[0], "height": drawn,
                                  "scale": min(1, MAX_PIXELS / (drawn * scale))})
                 return base64.b64decode(png["data"]), drawn, height
