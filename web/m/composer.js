@@ -4,6 +4,20 @@
 // could not show it, and the spacer survives typing, copy and paste where no marker could.
 const ZW = /\u200B/g;
 const spacer = () => document.createTextNode("\u200B");
+// The most file bytes one send may carry: the daemon's upload_max_bytes (/api/version), which
+// the app sets here once it knows; until then the daemon's default.
+export const uploads = { limit: 50 * 2 ** 20 };
+const mb = (bytes) => `${Number((bytes / 2 ** 20).toFixed(1))} MB`;
+// Why `files` can't go in one send, or "" when they can. Said before sending: a proxy that
+// refuses a big upload loses it mid-flight, and all the app could then say is that delivery
+// was unconfirmed.
+export function tooBig(files, limit = uploads.limit) {
+  const total = files.reduce((sum, file) => sum + file.size, 0);
+  if (total <= limit) return "";
+  // One file over the limit is named; several that only add up to it are totalled.
+  const one = files.length === 1 ? files[0] : files.find((file) => file.size > limit);
+  return `${one ? `${one.name || "That file"} is` : "These attachments total"} ${mb(one ? one.size : total)}; the limit is ${mb(limit)}.`;
+}
 export class Composer {
   // The Live chat (/live-chat.js) reuses this editor under its own id and label.
   constructor(changed, error, { id = "reply", label = "Message this pane", max = Infinity, images = false } = {}) {
@@ -109,7 +123,10 @@ export class Composer {
   attach(file) {
     if (!file || this.editor.contentEditable !== "true") return;
     if (this.images && !/^image\/(png|jpeg|webp|gif)$/.test(file.type)) { this.error("Choose a PNG, JPEG, WebP, or GIF."); return; }
-    if (file.size > 50 * 1024 * 1024) { this.error(`${file.name || "That file"} is over 50 MB; not attached.`); return; }
+    // Chat downscales its images before they go, so the pane's upload cap isn't its; it keeps
+    // the original 50 MB guard on what the browser must decode.
+    const big = tooBig([file], this.images ? 50 * 2 ** 20 : uploads.limit);
+    if (big) { this.error(`${big} Not attached.`); return; }
     this.insert(this.chip(file));
   }
   // A chip owned by this composer: an image's thumbnail, or a file's name. Its remove
@@ -203,9 +220,10 @@ export function quoteOf(selected, max = 280) {
 // Why a Send can't go now, or "" when it can: one answer for both the greyed look and what
 // a tap on it says. A greyed Send with no reason left the user relaunching the app to learn
 // it was waiting on a send that would never finish.
-export function sendBlock({ sending, available = true, online = true, secret = false, empty }) {
+export function sendBlock({ sending, available = true, online = true, secret = false, empty, big = "" }) {
   if (sending) return "Still sending the last message…";
   if (!available) return online ? "This pane is not available right now." : "Reconnecting to tmux-rc…";
+  if (big) return big;
   return empty ? (secret ? "Type the password first." : "Nothing to send yet.") : "";
 }
 // Grey `button` for `why` ("" clears it). Not `disabled`, which swallows the tap that should
