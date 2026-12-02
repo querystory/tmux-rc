@@ -297,6 +297,16 @@ def test_a_whole_page_is_drawn_at_its_width_and_ratio_and_cut_when_tall(tmp_path
         assert im.size[1] == S.MAX_PIXELS and im.size[0] == round(780 * S.MAX_PIXELS / 12000)
 
 
+@pytest.mark.skipif(not S.browser(), reason="no bundled headless shell here")
+def test_what_a_sandboxed_frame_draws_below_the_fold_is_in_the_shot(tmp_path):
+    frame = "<body style='margin:0;background:#0a0'>"
+    _page(tmp_path, "framed", page="<body style='margin:0'><div style='height:2000px'></div>"
+          f"<iframe sandbox srcdoc=\"{frame}\" style='border:0;display:block;height:300px'>")
+    png, drawn, _ = S.capture(tmp_path, WEB_DIR, "framed", "", (390, 844), 1, dark=False)
+    with Image.open(io.BytesIO(png)) as im:
+        assert im.convert("RGB").getpixel((10, drawn - 10)) == (0, 170, 0)
+
+
 def test_a_folder_archived_before_its_shot_is_shot_once_restored(tmp_path, monkeypatch):
     shots = []
     monkeypatch.setattr(S, "_tried", set())

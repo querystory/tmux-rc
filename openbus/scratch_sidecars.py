@@ -307,8 +307,12 @@ def whole(url: str, size: tuple[int, int], scale: int, *, dark: bool,
 
                 target = call("Target.createTarget", url="about:blank")["targetId"]
                 tab = call("Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
-                call("Emulation.setDeviceMetricsOverride", tab, width=size[0], height=size[1],
-                     deviceScaleFactor=scale, mobile=False)  # laid out as in a frame: no 980px page
+
+                def window(height):  # laid out as in a frame: no 980px page
+                    call("Emulation.setDeviceMetricsOverride", tab, width=size[0], height=height,
+                         deviceScaleFactor=scale, mobile=False)
+
+                window(size[1])
                 call("Emulation.setEmulatedMedia", tab, features=[
                     {"name": "prefers-color-scheme", "value": "dark" if dark else "light"}])
                 call("Page.navigate", tab, url=url)
@@ -322,7 +326,12 @@ def whole(url: str, size: tuple[int, int], scale: int, *, dark: bool,
                 time.sleep(0.5)  # what the page draws once loaded (a chart, a fetch-free table)
                 height = math.ceil(call("Page.getLayoutMetrics", tab)["cssContentSize"]["height"])
                 drawn = min(height, MAX_HEIGHT)
-                png = call("Page.captureScreenshot", tab, format="png", captureBeyondViewport=True,
+                # A window as tall as the shot, drawn a frame later: captureBeyondViewport left
+                # what an iframe draws blank or half-painted in most shots.
+                window(drawn)
+                call("Runtime.evaluate", tab, awaitPromise=True, expression=(
+                    "new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"))
+                png = call("Page.captureScreenshot", tab, format="png",
                            clip={"x": 0, "y": 0, "width": size[0], "height": drawn,
                                  "scale": min(1, MAX_PIXELS / (drawn * scale))})
                 return base64.b64decode(png["data"]), drawn, height
