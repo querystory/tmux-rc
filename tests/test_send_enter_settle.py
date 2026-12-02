@@ -109,10 +109,11 @@ def test_the_settle_is_inside_the_send_lock(monkeypatch):
 
 
 def test_composer_sends_one_complete_draft():
-    mobile = (Path(__file__).resolve().parents[1] / "web/m/app.js").read_text()
-    assert 'form.append("text",' in mobile
-    assert 'form.append("file",' in mobile
-    assert 'paneUrl(id, "compose")' in mobile
+    web = Path(__file__).resolve().parents[1] / "web/m"
+    draft = (web / "composer.js").read_text()
+    assert 'form.append("text",' in draft
+    assert 'form.append("file",' in draft
+    assert 'paneUrl(id, "compose")' in (web / "app.js").read_text()
 
 
 def test_a_settle_on_one_pane_does_not_stall_another(monkeypatch):
