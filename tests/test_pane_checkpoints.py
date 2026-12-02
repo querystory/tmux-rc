@@ -91,21 +91,23 @@ def test_changed_screen_or_recycled_pid_falls_back(monkeypatch, tmp_path, change
 
 
 @pytest.mark.parametrize("bump", [0, 1])
-def test_a_card_version_bump_drops_prs_an_older_parser_saved(monkeypatch, tmp_path, bump):
+def test_a_card_version_bump_rereads_the_card_but_keeps_its_prs(monkeypatch, tmp_path, bump):
+    """The PRs a pane worked on are its own record, not the parser's reading: the new
+    parser reads the screen again (which no longer shows them) and they stand."""
     db = tmp_path / "h.db"
-    daemon(monkeypatch, db, prs=[{"repo": "acme/demo", "number": 212}])  # a guessed repo
+    daemon(monkeypatch, db, prs=[{"repo": "acme/demo", "number": 212}])
     monkeypatch.setattr(W, "CARD_VERSION", W.CARD_VERSION + bump)
     w, calls = daemon(monkeypatch, db, now=20_000.0, activity="19000")
     assert calls == (["parse"] if bump else [])
-    assert w._prs.get("%1", []) == ([] if bump else [{"repo": "acme/demo", "number": 212}])
+    assert w._prs["%1"] == [{"repo": "acme/demo", "number": 212}]
 
 
 def test_a_restart_keeps_the_sessions_name_over_a_failed_parse(monkeypatch, tmp_path):
     """The bootstrap names the session, not the screen: a pane whose last parse failed,
     or whose screen moved on, keeps its title and log across a restart instead of
-    waiting its turn in the deep-read queue behind every other pane."""
+    waiting its turn in the deep-read queue behind every other pane. Its PRs likewise."""
     db = tmp_path / "h.db"
-    daemon(monkeypatch, db)
+    daemon(monkeypatch, db, prs=[{"repo": "acme/demo", "number": 212}])
     seen = card(daemon(monkeypatch, db, screen="› unreadable", now=15_000.0)[0])["events_seq"]
     published, publish = [], W.Watcher._publish_states
     monkeypatch.setattr(W.Watcher, "_publish_states", lambda self, states, **kwargs: (
@@ -117,6 +119,7 @@ def test_a_restart_keeps_the_sessions_name_over_a_failed_parse(monkeypatch, tmp_
     assert w.states[0]["bootstrap_title"] == "Flaky test"
     assert card(w)["session_summary"] == "Hunting a flaky test"
     assert w.events_log["%1"][0]["text"] == "found the race"
+    assert w._prs["%1"] == [{"repo": "acme/demo", "number": 212}]
     assert card(w)["events_seq"] > seen, "a counter the phone already saw hides new events"
 
 
