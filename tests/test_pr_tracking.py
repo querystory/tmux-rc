@@ -222,3 +222,21 @@ def test_a_pane_outside_a_checkout_publishes_only_the_pr_its_screen_names(monkey
     pane = _Pane()
     monkeypatch.setattr(pane, "cwd", "/home/dev/src/acme")
     assert w._tick_pane(pane)["prs"] == [{"repo": "acme/shop", "number": 817}]
+
+
+def test_a_screen_link_keeps_when_it_first_showed_until_it_leaves(monkeypatch):
+    w = Watcher(None, use_llm=False)
+    now = [100.0]
+    monkeypatch.setattr(W.time, "time", lambda: now[0])
+    a, b = {"href": "https://a.example/", "text": "A"}, {"href": "https://b.example/"}
+
+    def seen(links):
+        now[0] += 100
+        return [x["seen"] for x in w._first_seen("%1", links)]
+    assert seen([a]) == [200.0]
+    assert seen([b, a]) == [300.0, 200.0]  # a: still when it first showed
+    assert seen([b]) == [300.0]
+    assert seen([a]) == [500.0]  # it left the screen, so it is new again
+    assert w._first_seen("%1", None) is None
+    w._gc(alive=set())
+    assert "%1" not in w._link_seen

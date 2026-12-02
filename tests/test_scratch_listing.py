@@ -660,3 +660,8 @@ def test_a_pane_keeps_its_sessions_pages_after_a_restore(tmp_path, monkeypatch):
     states[0]["activity"] = "running"
     made = scratch.made_by(tmp_path, "%9", states, [], lambda e: e["running"]["tmux_pane"])
     assert [(m["href"], m["pending"]) for m in made] == [("status/", False), ("older/", True)]
+    # Its row leads with the page's thumbnail; one still being made has none of its own yet.
+    for name in ("status", "older"):
+        (tmp_path / name / "thumb.webp").write_bytes(b"RIFF")
+    made = scratch.made_by(tmp_path, "%9", states, [], lambda e: e["running"]["tmux_pane"])
+    assert [m["thumb"] for m in made] == ["status/thumb.webp", None]

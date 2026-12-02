@@ -396,6 +396,7 @@ class Watcher:
             str, tuple[str, str | None, float]
         ] = {}  # pane_id -> (cwd, GitHub owner/name, monotonic expiry)
         self._prs: dict[str, list[dict]] = {}  # pane_id -> accumulated semantic associations
+        self._link_seen: dict[str, dict[str, float]] = {}  # pane_id -> screen link -> first shown
         self._pr_titles = PRTitles()
         self._birth: dict[str, str] = {}  # pane_id -> pane pid; detects recycled ids
         self._forgotten: set[str] = set()  # checkpoint keys Expunge deleted
@@ -926,10 +927,24 @@ class Watcher:
                              history_server=history_server, unread=unread)
         self._gc(alive)
 
+    def _first_seen(self, pane_id: str | None, links):
+        """The screen's links, each stamped `seen`, when it first showed on this pane, so
+        the overview can lead with what is new. One that leaves the screen and comes back
+        is new again."""
+        if not isinstance(links, list):
+            return links
+        had, now = self._link_seen.get(pane_id, {}), time.time()
+        seen = {link["href"]: had.get(link["href"], now) for link in links
+                if isinstance(link, dict) and isinstance(link.get("href"), str)}
+        self._link_seen[pane_id] = seen
+        return [{**link, "seen": seen[link["href"]]} if isinstance(link, dict)
+                and link.get("href") in seen else link for link in links]
+
     def _finish(self, s: dict, p) -> dict:
         """Merge the per-pane products kept outside the parse into a card for the deck."""
         with self._pane_lock(p.id):  # against a read accumulating PRs meanwhile
             s["events_seq"] = self._events_seq.get(s.get("pane_id"), 0)
+            s["links"] = self._first_seen(s.get("pane_id"), s.get("links"))
             s["prs"] = self._pr_titles.enrich(self._prs.get(s.get("pane_id"), []))
             if s.get("pane_id") in self._prs:  # retire merged/closed for every consumer
                 self._prs[s["pane_id"]] = list(s["prs"])
@@ -1268,6 +1283,7 @@ class Watcher:
             self._summary,
             self._repositories,
             self._prs,
+            self._link_seen,
             self._birth,
             self._boot,
             self._boot_tries,
