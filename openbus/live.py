@@ -1788,7 +1788,7 @@ def offered() -> list[live_providers.LiveModel]:
     GPT-Live is added rather than configured: the seam opens a CONNECTION and hands it
     to the shared coroutines, while the adapter owns a whole SESSION, so it cannot be a
     table entry. The TABLE wins a label collision — an operator who names an entry
-    "GPT-Live 1" gets the entry they configured, not a second row shadowing it — and it
+    "GPT-Live 1.1" gets the entry they configured, not a second row shadowing it — and it
     wins even while that entry is KEYLESS and therefore off the menu. A label is owned by
     whoever configured it, not by whoever currently has credentials: otherwise a remembered
     pick would silently change which model answers as keys come and go, which is the one
@@ -1800,9 +1800,8 @@ def offered() -> list[live_providers.LiveModel]:
     # is two chances for the halves to disagree.
     table = live_providers.models()
     menu = [m for m in table if m.available()]
-    if os.environ.get("OPENAI_API_KEY"):
-        taken = {m.label for m in table}
-        menu[:0] = [m for m in gpt_live.ENTRIES if m.label not in taken]
+    if os.environ.get("OPENAI_API_KEY") and all(m.label != gpt_live.ENTRY.label for m in table):
+        menu.insert(0, gpt_live.ENTRY)
     return menu
 
 
@@ -1846,7 +1845,7 @@ async def live_mode(websocket: WebSocket) -> None:
     # Which runner, decided by identity rather than by re-reading the label: `offered()`
     # already settled who owns this pick, including a table entry that claimed the
     # adapter's label.
-    use_gpt = any(model is m for m in gpt_live.ENTRIES)
+    use_gpt = model is gpt_live.ENTRY
     await websocket.accept()
     watcher = websocket.app.state.watcher
     # Per-session UUID — the summable key that ties this voice session's cost (emit_live_turn)
