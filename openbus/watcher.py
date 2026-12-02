@@ -1216,7 +1216,7 @@ class Watcher:
     def frame_fp(self, text: str, question: dict | None = None) -> str:
         """A capture's hash, as _tick_pane keys its parses. The screen alone: a checkpoint
         keeps its clocks across a parser change, and only its card is versioned
-        (_card_version). With a menu `question`, only its own rows, verbatim
+        (_card_version). With a menu or key `question`, only its own rows, verbatim
         (classify.question_rows): the normalized screen can't tell "sleep 10s" from
         "sleep 20s", and an answer token must, yet output still streaming above the menu
         must not make it look stale."""
