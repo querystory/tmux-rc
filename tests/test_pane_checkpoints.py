@@ -98,14 +98,14 @@ def test_a_card_version_bump_drops_the_card_but_keeps_the_clocks(monkeypatch, tm
     """A new parser reads the card again; the screen is the same, so the pane has not
     moved since: tmux's activity (a resize or footer redraw at 19000) is not its age."""
     db = tmp_path / "h.db"
-    pr = {"repo": "acme/demo", "number": 212}  # a guessed repo
+    pr = {"repo": "acme/demo", "number": 212}  # its own record: it stands (#773)
     first, _ = daemon(monkeypatch, db, read={"activity": state, "working_prs": [pr]})
     since = card(first)["state_since"]  # tmux's 9000 when idle, else when first seen
     monkeypatch.setattr(W, "CARD_VERSION", W.CARD_VERSION + bump)
     w, calls = daemon(monkeypatch, db, now=20_000.0, activity="19000",
                       read={"activity": state})
     assert calls == (["parse"] if bump else [])  # the session's name stands too (#739)
-    assert w._prs.get("%1", []) == ([] if bump else [pr])
+    assert w._prs["%1"] == [pr]
     assert (card(w)["last_activity_at"], card(w)["state_since"]) == (9000.0, since)
 
 
@@ -132,9 +132,9 @@ def test_a_failed_first_read_leaves_the_restored_clock(monkeypatch, tmp_path, st
 def test_a_restart_keeps_the_sessions_name_over_a_failed_parse(monkeypatch, tmp_path):
     """The bootstrap names the session, not the screen: a pane whose last parse failed,
     or whose screen moved on, keeps its title and log across a restart instead of
-    waiting its turn in the deep-read queue behind every other pane."""
+    waiting its turn in the deep-read queue behind every other pane. Its PRs likewise."""
     db = tmp_path / "h.db"
-    daemon(monkeypatch, db)
+    daemon(monkeypatch, db, read={"working_prs": [{"repo": "acme/demo", "number": 212}]})
     seen = card(daemon(monkeypatch, db, screen="› unreadable", now=15_000.0)[0])["events_seq"]
     published, publish = [], W.Watcher._publish_states
     monkeypatch.setattr(W.Watcher, "_publish_states", lambda self, states, **kwargs: (
@@ -146,6 +146,7 @@ def test_a_restart_keeps_the_sessions_name_over_a_failed_parse(monkeypatch, tmp_
     assert w.states[0]["bootstrap_title"] == "Flaky test"
     assert card(w)["session_summary"] == "Hunting a flaky test"
     assert w.events_log["%1"][0]["text"] == "found the race"
+    assert w._prs["%1"] == [{"repo": "acme/demo", "number": 212}]
     assert card(w)["events_seq"] > seen, "a counter the phone already saw hides new events"
 
 

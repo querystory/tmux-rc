@@ -1373,7 +1373,9 @@ class Watcher:
         back in as if just parsed, so an unchanged screen costs no LLM call. The session's
         own record (the bootstrap's name and summary, and the activity log) belongs to the
         process, not the screen, so it comes back whatever the screen shows now, however
-        its last parse went and whichever parser wrote it."""
+        its last parse went and whichever parser wrote it. So do its PRs: they were checked
+        when added and GitHub retires them, so a re-read (a new screen, a CARD_VERSION bump)
+        must not cost the pane the ones scrolled away."""
         uid = pane_key(self._server, pane.id, self._birth.get(pane.id))
         row = (self._checkpoints or {}).pop(uid, None)
         same = row is not None and row["fp"] == fp
@@ -1390,7 +1392,9 @@ class Watcher:
             self._checkpointed[pid] = None  # see _checkpoint
             if state.get("summary"):
                 self._summary[pid] = state["summary"]
-            self._prs[pid] = list(state.get("prs") or [])
+        prs = card.get("prs", (card.get("state") or {}).get("prs"))
+        if prs:
+            self._prs[pid] = list(prs)
         if card:  # its log and counter, whatever the screen or parser
             self.events_log[pid] = card["events"]
             # The counter the phone last saw, never a smaller one it could match again.
@@ -1437,6 +1441,7 @@ class Watcher:
                         "state": dict(s) if valid else None,  # a later read updates s
                         "events": self.events_log.get(p.id, [])[-CHECKPOINT_EVENTS:],
                         "events_seq": s.get("events_seq", 0),
+                        "prs": s.get("prs"),
                         "boot": boot and {k: boot.get(k) for k in ("summary", "name", "tool")},
                     },
                 })
