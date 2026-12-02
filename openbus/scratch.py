@@ -665,9 +665,9 @@ def made_by(root: Path, pane: str, *who) -> list[dict]:
     one made before a restore still finds the session in its new pane."""
     listed = items(root)
     resolve(listed, *who)
-    # Each with its thumbnail, if one shows this page: a pending folder's is an earlier
-    # page's, as on its card.
-    return [{**_link(i, i["updated"]), "thumb": f'{quote(i["name"])}/thumb.webp'
+    # Each with its thumbnail, if one shows this page (a pending folder's is an earlier
+    # page's, as on its card), named by when it was shot so a new shot is fetched anew.
+    return [{**_link(i, i["updated"]), "thumb": f'{quote(i["name"])}/thumb.webp?v={int(i["thumb"])}'
              if i["thumb"] and not i["pending"] else None} for i in listed if i["pane"] == pane]
 
 

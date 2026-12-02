@@ -70,6 +70,9 @@ def test_title_change_publishes_idle_pane():
     before = Watcher._deck_fp([pane])
     pane["prs"][0]["title"] = "Track PRs per session"
     assert Watcher._deck_fp([pane]) != before
+    before = Watcher._deck_fp([pane])
+    pane["prs"][0]["draft"] = True  # and a draft marked ready, or back
+    assert Watcher._deck_fp([pane]) != before
 
 
 def test_shutdown_between_closed_check_and_submit_is_safe():

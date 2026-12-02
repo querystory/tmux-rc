@@ -1386,7 +1386,7 @@ function renderRichContent(pane) {
   accounts.paneCard(pane, $("signin-section"));
   // The link the question asks you to open leads its card instead of waiting in Links.
   const ask = pane?.question && needsYou(pane) ? askLink(pane) : null;
-  const { screen, prs, pages } = linkGroups(pane, pageLinks(pane)), links = screen.filter((link) => link.href !== ask?.href);
+  const all = linkGroups(pane, pageLinks(pane)), [links, prs, pages] = [all.screen, all.prs, all.pages].map((list) => list.filter((link) => link.href !== ask?.href));
   renderLinks($("ask-link"), ask ? [ask] : [], true);
   show("link-section", !!(links.length || prs.length || pages.length));
   for (const [id, list] of [["screen-group", links], ["pr-group", prs], ["page-group", pages]]) { show(id, !!list.length); text($(id).querySelector(".count"), list.length); }
@@ -1396,7 +1396,7 @@ function renderRichContent(pane) {
   renderLinks($("pr-more"), prs.slice(3));
   show("more-prs", prs.length > 3); text($("more-prs").firstChild, `${prs.length - 3} more`);
   renderLinks($("page-links"), pages.slice(0, 3));
-  text($("more-pages").firstChild, `See all ${pages.length}`);
+  text($("more-pages").firstChild, `See all ${all.pages.length}`); // the question's page too
   const tables = (Array.isArray(pane?.tables) ? pane.tables : []).filter((table) => table && Array.isArray(table.rows));
   show("table-section", !!tables.length);
   // Reconcile inside stable scroll containers so a poll never resets a table's position.
