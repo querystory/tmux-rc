@@ -298,6 +298,26 @@ def test_a_whole_page_is_drawn_at_its_width_and_ratio_and_cut_when_tall(tmp_path
         assert im.size[1] == S.MAX_PIXELS and im.size[0] == round(780 * S.MAX_PIXELS / 12000)
 
 
+GREEN = "<body style='margin:0;background:#0a0'>"
+
+
+@pytest.mark.skipif(not S.browser(), reason="no bundled headless shell here")
+@pytest.mark.parametrize("page", [  # what a sandboxed frame draws below the fold; a footer
+    # under a section as tall as the window, which a taller window would push out of the shot
+    (f"<div style='height:2000px'></div><iframe sandbox srcdoc=\"{GREEN}\" "
+     "style='border:0;display:block;height:300px'>"),
+    "<div style='height:100vh'></div><div style='height:300px;background:#0a0'></div>",
+    ("<div style='height:2300px;overflow:hidden'><div style='height:100vh'></div>"  # same height
+     "<div style='height:300px;background:#0a0'></div></div>"),
+    ("<div style='height:2300px;overflow:hidden'><div style='height:300px;background:#0a0;"
+     "transform:translateY(100vh)'></div></div>")])
+def test_the_foot_of_a_page_is_in_its_shot(tmp_path, page):
+    _page(tmp_path, "foot", page=f"<body style='margin:0'>{page}")
+    png, *_ = S.capture(tmp_path, WEB_DIR, "foot", "", (390, 844), 1, dark=False)
+    with Image.open(io.BytesIO(png)) as im:
+        assert (0, 170, 0) in {px for _, px in im.convert("RGB").getcolors()}
+
+
 def test_a_folder_archived_before_its_shot_is_shot_once_restored(tmp_path, monkeypatch):
     shots = []
     monkeypatch.setattr(S, "_tried", set())
