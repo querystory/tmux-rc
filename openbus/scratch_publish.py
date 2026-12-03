@@ -138,13 +138,16 @@ def _sync(root: Path, name: str, web: Path | None) -> bool:
     sending only what changed, and the index what is then published; whether it did. The
     caller holds _alone()."""
     target = _target()[0]
+    held = scratch.locked(root / name) if web and (root / name).is_dir() else (
+        contextlib.nullcontext())  # the folder's lock while it is exported: no update starts
     with tempfile.TemporaryDirectory() as tmp:
-        card = scratch.named(root, name)  # a job superseded (opted out, or in again) does nothing
-        if not (_copyable(card) if web else not (card and card["publish"])):
-            return False
-        if web:
-            scratch.export(root / name, out := Path(tmp) / "folder" / name, web)  # a folder
-            # may be named index.html: its export never meets the root's page
+        with held:  # (stamp) between the check and the export; released before any upload
+            card = scratch.named(root, name)  # a job superseded (out, or in again) does nothing
+            if not (_copyable(card) if web else not (card and card["publish"])):
+                return False
+            if web:
+                scratch.export(root / name, out := Path(tmp) / "folder" / name, web)  # a
+                # folder may be named index.html: its export never meets the root's page
         record = _inventory()
         was = record.get(f"{target}/{name}", {})
         now = {f.relative_to(out).as_posix(): hashlib.sha256(f.read_bytes()).hexdigest()
@@ -159,6 +162,7 @@ def _sync(root: Path, name: str, web: Path | None) -> bool:
         for rel in was.keys() - now.keys():
             driver.drop(f"{name}/{rel}")
         record[f"{target}/{name}"] = now
+        scratch.save(store(), {k: v for k, v in record.items() if v})  # before the index's
         if set(record.get(target, ())) == {"index.html"} and f"{target}/" not in record:
             record[f"{target}/"] = record.pop(target)  # the index's, before it had its own key
         # the index is on record at target/, and a folder at target/name: no name holds "/",

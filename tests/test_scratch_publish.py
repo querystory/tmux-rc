@@ -71,6 +71,28 @@ def test_publish_sends_what_changed_and_unpublish_removes_it(root, capsys):
         P.publish(root, "tea notes", WEB_DIR)
 
 
+def test_a_failed_index_never_hides_a_folder_published_again(root, monkeypatch):
+    (root / "green").mkdir()
+    (root / "green/index.md").write_text("# Sencha")
+    for name in ("tea notes", "green"):
+        P.opt(root, name, on=True)
+        P.publish(root, name, WEB_DIR)
+    P.opt(root, "tea notes", on=False)
+    put = Fake.put
+
+    def no_index(self, key, path):  # the folder's copy goes, then the index fails
+        if key == "index.html":
+            raise RuntimeError("503")
+        put(self, key, path)
+    monkeypatch.setattr(Fake, "put", no_index)
+    with pytest.raises(RuntimeError):
+        P.unpublish(root, "tea notes")
+    monkeypatch.setattr(Fake, "put", put)
+    P.opt(root, "tea notes", on=True)
+    P.publish(root, "tea notes", WEB_DIR)  # sent whole again, not skipped as unchanged
+    assert "tea notes/index.md" in BUCKET
+
+
 def test_only_a_folder_with_an_index_is_published(root):
     (root / "tea notes/index.md").rename(root / "tea notes/page.md")
     (root / "tea notes/index.md").symlink_to("page.md")  # one export leaves out
