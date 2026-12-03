@@ -1136,7 +1136,7 @@ $("send-cancel").onclick = () => $("send-dialog").close();
 // Not a close queued before a reopen.
 const unview = () => viewer.open || !parseHash(location.hash).open || writeHash(formatHash({ ...parseHash(location.hash), open: null }));
 viewer.addEventListener("close", () => {
-  if (viewer.open) return; viewer.querySelector("iframe")?.remove();
+  if (viewer.open) return; viewer.querySelector("iframe")?.remove(); paintTab(); // the view's again, whether or not a route follows
   const back = parseHash(location.hash).open && history.state?.viewer;
   if (!back) return unview();
   if (globalThis.navigation?.entries().some((e) => e.key === back)) navigation.traverseTo(back); else history.back();
