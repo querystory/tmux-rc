@@ -93,6 +93,14 @@ def test_a_failed_index_never_hides_a_folder_published_again(root, monkeypatch):
     assert "tea notes/index.md" in BUCKET
 
 
+def test_a_copy_failing_after_an_unpublish_marks_nothing(root):
+    P.opt(root, "tea notes", on=True)
+    inode = (root / "tea notes").stat().st_ino
+    P.opt(root, "tea notes", on=False)  # Unpublish lands while the copy is failing
+    P._failed(root, "tea notes", inode, "403 Forbidden")  # noqa: SLF001
+    assert {"publish", "publish_failed"}.isdisjoint(_meta(root))
+
+
 def test_only_a_folder_with_an_index_is_published(root):
     (root / "tea notes/index.md").rename(root / "tea notes/page.md")
     (root / "tea notes/index.md").symlink_to("page.md")  # one export leaves out

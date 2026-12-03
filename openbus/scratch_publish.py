@@ -210,10 +210,10 @@ def publish(root: Path, name: str, web: Path) -> str:
 
 def _failed(root: Path, name: str, inode: int, why: str | None) -> None:
     """Keep why the last copy failed in meta.json as "publish_failed", for its card: the
-    folder copied (`inode`), never one archived or replaced meanwhile."""
+    folder copied (`inode`), never one archived or replaced meanwhile, nor unpublished."""
     scratch.rewrite(root / name / "meta.json", root, lambda m: None if m.get(
-        "publish_failed") == why else {**_without(m, "publish_failed"),
-                                       **({"publish_failed": why} if why else {})}, inode)
+        "publish_failed") == why or (why and not m.get("publish")) else {
+            **_without(m, "publish_failed"), **({"publish_failed": why} if why else {})}, inode)
 
 
 def stamp(meta: Path, fields: dict) -> None:
