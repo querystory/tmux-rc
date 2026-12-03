@@ -23,7 +23,9 @@ from dotenv import load_dotenv
 from openbus.config import dotenv_path
 from openbus.pr_titles import run_gh
 from openbus.repository import github_repository
+from openbus.scratch import locked
 from openbus.scratch_markdown import tokens
+from openbus.scratch_publish import finished, stamp
 
 DAY = 86400
 HERE = Path(__file__).parent
@@ -583,9 +585,9 @@ def publish(d: dict, root: Path) -> None:
     for name, (_, title, verdict, _) in views.items():
         folder = root / f"digest-{name}"
         folder.mkdir(parents=True, exist_ok=True)
-        (folder / "meta.json").write_text(json.dumps({
+        stamp(folder / "meta.json", {
             "title": title, "description": verdict.split(". ")[0],
-            "pane": os.environ.get("TMUX_PANE", ""), "created": when.isoformat("T", "seconds")}))
+            "pane": os.environ.get("TMUX_PANE", ""), "created": when.isoformat("T", "seconds")})
         picks = "".join(f'<input type="radio" name="view" id="{v}"{" checked" * (v == name)}>'
                         for v in views)
         (folder / "index.html").write_text(
@@ -597,6 +599,8 @@ def publish(d: dict, root: Path) -> None:
         "more": len(d["actions"][3:]),
         "themes": [{"name": t["name"], "state": STATES[t["state"]], "share": round(t["part"], 3)}
                    for t in d["drawn"]]}))
+    for name in views:  # every file in place: only now is a copy of it whole (scratch_publish)
+        finished(root / f"digest-{name}/meta.json")
 
 
 def model():
@@ -622,8 +626,9 @@ def main() -> None:
     root = Path(os.environ.get("TMUXRC_SCRATCH_DIR") or STATE.parent / "scratch")
     for meta in (root / "digest-daily/meta.json", root / "digest-weekly/meta.json"):
         if meta.exists():  # its own two pages: scratch then announces each as it lands
-            marked = json.loads(meta.read_text()) | {"updating": "Today's digest"}
-            meta.write_text(json.dumps(marked))
+            with locked(meta.parent):  # opt()'s lock: an Unpublish meanwhile stays made
+                meta.write_text(json.dumps(json.loads(meta.read_text())
+                                           | {"updating": "Today's digest"}))
     facts = gather(time.time())
     (STATE / "facts.json").write_text(json.dumps(facts))  # what `make digest-eval DIR=` scores
     registry = STATE / "themes.json"

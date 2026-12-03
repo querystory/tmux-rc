@@ -10,8 +10,10 @@ never changes, so its session id goes into the folder's meta.json (marked genera
 a description) and is never searched for again; a miss is retried after a while, since
 agent-history indexes a session only some time after it starts."""
 
+import contextlib
 import ctypes
 import errno
+import fcntl
 import json
 import logging
 import os
@@ -218,6 +220,7 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
             "page": page, "pending": pending, "files": len(files),
             "revising": bool(meta.get("updating")),  # its mark, pending a moment or not
             "publish": meta.get("publish"),  # its published copy's URL (scratch_publish)
+            "publish_failed": meta.get("publish_failed"),  # why its last copy failed
             "read": read,  # meta.json read whole, or none: one half-written says nothing yet
             "thumb": inside(thumb, folder) and thumb.is_file() and thumb.stat().st_mtime}
 
@@ -402,7 +405,8 @@ def tag(listed: list[dict], states: list[dict] = ()) -> str:
         return progress(now if now and now.get("birth") == birth else None, named,
                         i["since"]) == "stopped"
     return str(hash((*sorted((i["name"], i["href"], i["updated"], i["pending"], i["thumb"],
-                              i["title"], i["description"], i["updating"]) for i in listed),
+                              i["title"], i["description"], i["updating"], i["publish"],
+                              i["publish_failed"]) for i in listed),
                      json.dumps(load(BINDINGS, {}), sort_keys=True),
                      # and its meta.json rewritten (another agent took it over) or its pane back
                      *sorted((i["name"], i["named"], stopped(i), bool(_open(i, panes)))
@@ -521,13 +525,25 @@ def annotate(meta: Path, root: Path, field: str, value: str, inode: int = 0) -> 
     return rewrite(meta, root, add, inode)
 
 
+@contextlib.contextmanager
+def locked(folder: Path):
+    """One meta.json read-modify-write in `folder` at a time, across processes too (the
+    daemon's Publish and Unpublish, a producer regenerating its page): a lock on the folder."""
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
 def rewrite(meta: Path, root: Path, change, inode: int = 0) -> bool:
     """Replace meta.json with `change` of what it holds ({} for none; None changes
     nothing), keeping the file's time. Never into a meta.json that is unreadable or a
     symlink: those are the agent's to fix. With `inode`, only while its folder is still
     that one."""
     try:
-        with _META:
+        with _META, locked(meta.parent):
             if inode and meta.parent.stat().st_ino != inode:
                 return False
             fresh = not os.path.lexists(meta)
@@ -715,11 +731,12 @@ def made_by(root: Path, pane: str, *who) -> list[dict]:
 
 def page(root: Path, states: list[dict], profiles: list[dict], style: Path,
          pane_of=lambda _entry: None, sidecars=lambda _listed: None, docs: str = DOCS,
-         *, archived: bool = False) -> str:
+         *, archived: bool = False, publishing: bool = False) -> str:
     """The gallery, with `style` the app's stylesheet, `pane_of` the pane a running
     agent-history entry is in (live.running_pane), `sidecars` what queues the missing
     thumbnails and descriptions (scratch_sidecars.queue) and `docs` its documentation;
-    `archived`, the archive's instead (an archived page is still served at its link)."""
+    `archived`, the archive's instead (an archived page is still served at its link);
+    `publishing`, with Publish and Unpublish (scratch_publish.configured)."""
     listed = listing(root, archived=archived)
     sidecars([i for i in listed if not (i["pending"] or archived)])  # nothing to shoot yet
     unresolved = [dict(i) for i in listed]  # as the open gallery's check lists it
@@ -729,11 +746,10 @@ def page(root: Path, states: list[dict], profiles: list[dict], style: Path,
         i["under"] = f"{scratch_markdown.ARCHIVE}/"
         i["href"] = i["under"] + i["href"]
     listed.sort(key=lambda i: not i["pending"] or i["state"] == "stopped")  # in progress: first
+    shown = " ".join(c for c, on in (("archived", archived), ("publishing", publishing)) if on)
     out = _PAGE.read_text().replace("/*tokens*/", scratch_markdown.tokens(style)).replace(
-        "DOCS_URL", docs).replace("LISTING_TAG", seen)
-    if archived:
-        out = out.replace("<html>", '<html class="archived">')
-    elif not listed:  # what scratch is, and how agents come to publish here
+        "DOCS_URL", docs).replace("LISTING_TAG", seen).replace("<html>", f'<html class="{shown}">')
+    if not (listed or archived):  # what scratch is, and how agents come to publish here
         out = out.replace('<section id="empty" hidden>', '<section id="empty">').replace(
             '<input type="search"', '<input hidden type="search"').replace(
             '<span class="seg"', '<span hidden class="seg"')
@@ -789,6 +805,11 @@ def _card(i: dict) -> str:
             + (f' aria-label="{e["title"]}: {label}"' if label else "")  # the thumb's
             + f'>{e["title"]}</a></h2>'
             + (f'<p class="desc">{e["description"]}</p>' if i["description"] else "")
+            + (f'<p class="pub"><a href="{e["publish"]}" target="_blank" data-icon="globe">'
+               f'{e["publish"].split("//", 1)[-1]}</a></p>'
+               if str(i["publish"]).startswith(("https://", "http://")) else "")
+            + (f'<p class="pub failed" data-icon="alert">Publish failed: {e["publish_failed"]}</p>'
+               if i["publish_failed"] else "")
             + f'<p class="by">{_chip(i, e)}'
             f'<span class="where">{_where(i, e)}</span></p>'
             f'<p class="muted"><time data-t="{i["created"]:.0f}"></time>'
