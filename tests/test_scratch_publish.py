@@ -97,7 +97,7 @@ def test_a_copy_failing_after_an_unpublish_marks_nothing(root):
     P.opt(root, "tea notes", on=True)
     inode = (root / "tea notes").stat().st_ino
     P.opt(root, "tea notes", on=False)  # Unpublish lands while the copy is failing
-    P._failed(root, "tea notes", inode, "403 Forbidden")  # noqa: SLF001
+    P._failed(root, "tea notes", inode, "403 Forbidden")
     assert {"publish", "publish_failed"}.isdisjoint(_meta(root))
 
 
