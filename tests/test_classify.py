@@ -78,6 +78,9 @@ def test_a_handed_over_command_keeps_its_bash_prefix():
                 "I can make some tea for you. Shall I?"):
         two_turns = f"● Run it:\n\n  ! make tea\n\n❯ ok\n\n● {now}\n\n❯ "
         assert classify_mod.screen_offers(["make tea"], two_turns) == ["make tea"]
+    # Nor does a command only a notice above the final message names.
+    notice = "  ⎿  1 action blocked · /permissions to review\n\n● Allow it and I'll finish.\n\n❯ "
+    assert classify_mod.screen_offers(["! /permissions"], notice) == []
     # Nor does the user's own message quoting one; an unsent draft below keeps the handoff.
     typed = "❯ run this for me:\n\n  ! make tea\n\n● Done, it is queued.\n\n❯ "
     assert classify_mod.screen_offers(["make tea"], typed) == ["make tea"]
