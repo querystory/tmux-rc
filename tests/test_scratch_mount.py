@@ -149,6 +149,17 @@ if server._scratch_dir:
     print(int(same and v("?archived=1") not in (was, None) and v() == v("?archived=1")
               and c.get("/api/scratch/next/version").status_code
               == c.get("/api/scratch/..%2F/version").status_code == 404))
+# Where the host publishes, beside it the folder's published copy and why its last copy
+# failed, for the viewer's Publish; never an archived folder's, as the gallery's
+pub = lambda q="sub/version": c.get(f"/api/scratch/{q}").json()
+os.environ["TMUXRC_SCRATCH_PUBLISH"] = ""
+bare = "publishing" not in pub()
+os.environ["TMUXRC_SCRATCH_PUBLISH"] = "gs://b/p"
+(rev.parent / "sub" / "meta.json").write_text(
+    '{"title": "S", "publish": "https://pub.example/sub/", "publish_failed": "denied"}')
+print(int(bare and "publishing" not in pub("rev/version?archived=1") and {**pub(), "version": 0}
+          == {"version": 0, "publishing": True, "publish": "https://pub.example/sub/",
+              "publish_failed": "denied"}))
 """
 
 
@@ -188,10 +199,10 @@ def test_scratch_serves_only_inside_the_configured_dir(tmp_path):
     # one in progress, answering 202) counted as a visit.
     # Hidden files and directories (an .env, a .git) are refused, as the gallery skips them.
     # The placeholder marks itself apart from the page, and a plain 404 scans no accounts.
-    assert _probe({"TMUXRC_SCRATCH_DIR": str(scratch)}, tmp_path) == [
+    assert _probe({"TMUXRC_SCRATCH_DIR": str(scratch), "TMUXRC_SCRATCH_PUBLISH": ""}, tmp_path) == [
         200, 404, 404, 200, 307, 200, 404, 404, 404, 202, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
         1, 1, 1, 200, 200, 202, 200, 202, 202, 400, 1, 1, 1, 404, 400, 0, 1, 400, 1, 2, 1, 2,
-        1, 1, 1, 1, 1, 1, 2, 2, 1, 1]
+        1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1]
 
 
 def test_scratch_is_off_unless_configured(tmp_path):

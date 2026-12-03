@@ -2553,11 +2553,17 @@ if _scratch_dir:
 
     @app.get("/api/scratch/{name}/version")
     def scratch_version(name: str, archived: bool = False) -> dict:
-        """The folder's version (scratch.version), for the scratch viewer."""
+        """The folder's version (scratch.version), for the scratch viewer. Where the host
+        publishes, a live folder's published copy and why its last copy failed too, for the
+        viewer's Publish (never an archived one's, as the gallery's)."""
         at = f"{scratch_markdown.ARCHIVE}/{name}" if archived else name
         if (v := scratch.version(Path(_scratch_dir), at)) is None:
             raise HTTPException(404)  # mid-rewrite, gone or in progress: no answer, not a change
-        return {"version": v}
+        if archived or not scratch_publish.configured():
+            return {"version": v}
+        card = scratch.named(Path(_scratch_dir), name) or {}
+        return {"version": v, "publishing": True, "publish": card.get("publish"),
+                "publish_failed": card.get("publish_failed")}
 
     class ScratchPane(BaseModel):
         pane: str
