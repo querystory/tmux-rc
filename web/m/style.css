@@ -1381,7 +1381,7 @@ button.picked:is(:disabled, [aria-disabled="true"]) { opacity: 1; }
 .ug-cells .usage-spark { height: 56px; margin-top: 6px; }
 /* The usage view (usage-view.js): a chart per window type filling the page, the range
    control at its top right; a phone shows one chart at a time, its tabs under the range. */
-#dash-page:has(> .usage-view) { container: dash-page / inline-size; display: flex; flex-direction: column; height: 100%; }
+#dash-page:has(> .usage-view) { container: dash-page / inline-size; display: flex; flex-direction: column; min-height: 100%; } /* grows, to scroll, past charts it cannot fit */
 .usage-view { flex: 1; min-height: 560px; display: flex; flex-direction: column; gap: 14px; padding: 18px 20px; }
 .uv-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px 16px; }
 .uv-bar .fleet-seg button { font-size: 13px; min-width: 40px; }
@@ -1389,8 +1389,8 @@ button.picked:is(:disabled, [aria-disabled="true"]) { opacity: 1; }
 .uv-span b { color: var(--fg); font-weight: 600; }
 .uv-errs { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-right: auto; } /* unreadable accounts, at the bar's left */
 .uv-errs:empty { display: none; }
-.uv-stack { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
-.uv-card { position: relative; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px 4px; }
+.uv-stack { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.uv-card { position: relative; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px 4px; }
 .uv-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 18px; padding: 0 4px; }
 .landing-inner .uv-head h3 { margin: 0; font-size: 16px; text-transform: none; letter-spacing: 0; color: var(--fg); }
 .uv-head h3 small { color: var(--muted); font-weight: 400; font-size: 13px; margin-left: 4px; }
@@ -1401,7 +1401,7 @@ button.picked:is(:disabled, [aria-disabled="true"]) { opacity: 1; }
 .uv-read b.warn { color: var(--amber); }
 .uv-status { white-space: nowrap; }
 .uv-read :is(b.full, .out) { color: var(--red); }
-.uv-chart { flex: 1; min-height: 140px; }
+.uv-chart { flex: 1; min-height: 140px; contain: size; } /* its canvas, sized to it, never holds it open */
 .uv-tip { position: absolute; left: 0; right: 0; display: flex; flex-wrap: wrap; gap: 0 7px; padding: 1px 4px; font-size: 11.5px; line-height: 18px; color: var(--fg); background: var(--surface); border-bottom: 1px solid var(--line); white-space: nowrap; pointer-events: none; }
 .uv-tip[hidden] { display: none; }
 .uv-tip em { display: inline-block; max-width: 4.5em; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; font-style: normal; color: var(--muted); }
@@ -1420,9 +1420,6 @@ button.picked:is(:disabled, [aria-disabled="true"]) { opacity: 1; }
 .uv-filter summary::after { display: none; }
 .uv-filter summary.on { color: var(--accent); border-color: var(--accent); background: var(--accent-bg); }
 .uv-filter .header-picker-menu { min-width: 180px; }
-/* A phone's page grows with its stacked charts. The container below is #dash-page itself, which
-   its own query cannot select, so the viewport decides this one. */
-@media (max-width: 699px) { #dash-page:has(> .usage-view) { height: auto; } }
 @container dash-page (max-width: 699px) {
   /* A phone: the charts stacked to scroll, each landscape, 5-hour and Weekly on the first screen. */
   #landing .usage-view { flex: none; min-height: 0; gap: 8px; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; } /* edge to edge under the head: no card */
