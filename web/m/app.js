@@ -905,7 +905,7 @@ async function scratchAct(action, names) {
   const idle = () => scratchFrame.contentWindow?.postMessage({ idle: true }, "*"); // its bar, usable again
   if (action === "delete" && !confirm(`Delete ${what(names.length)} for good? This cannot be undone.`)) return idle();
   let done;
-  try { ({ done } = await post("/api/scratch", { action, names }, NO_TIMEOUT)); } catch (err) { idle(); return notice(`Could not change Scratch: ${err.message}`, 6000); }
+  try { ({ done } = await post("/api/scratch", { action, names }, NO_TIMEOUT)); } catch (err) { idle(); return notice(`Could not change Scratch: ${err.detail || err.message}`, 6000); }
   scratchFrame.contentWindow?.postMessage({ reload: true }, "*");
   notice(`${{ archive: "Archived", unarchive: "Restored", delete: "Deleted", publish: "Published", unpublish: "Unpublished" }[action]} ${what(done.length)}.`, 8000,
     action === "archive" && done.length ? ["Undo", () => scratchAct("unarchive", done)] : null);
@@ -977,13 +977,13 @@ function paintPublish(pub = viewerPub) {
   link.classList.toggle("failed", !!failed);
   html(link, licon(failed ? "alert" : "copy"));
 }
-async function viewerPublish(action) {
+async function viewerPublish(action, folder = viewedFolder()) {
   publishing = `${action}ing`; paintPublish();
-  try { await scratchAct(action, [viewedFolder()]); } finally { publishing = ""; paintPublish(); checkUpdate(); }
+  try { await scratchAct(action, [folder]); } finally { publishing = ""; paintPublish(); checkUpdate(); }
 }
 $("viewer-publish").onclick = () => viewerPublish(viewerPub.publish ? "unpublish" : "publish");
-$("viewer-link").onclick = () => viewerPub.publish_failed
-  ? notice(`Publish failed: ${viewerPub.publish_failed}`, 0, ["Publish again", () => viewerPublish("publish")])
+$("viewer-link").onclick = () => viewerPub.publish_failed // the folder shown now, not one opened before the tap
+  ? notice(`Publish failed: ${viewerPub.publish_failed}`, 0, ["Publish again", viewerPublish.bind(null, "publish", viewedFolder())])
   : copyHere($("viewer-link"), viewerPub.publish, "copy");
 $("viewer-reload").onclick = reloadViewer;
 $("viewer-auto").onchange = () => {

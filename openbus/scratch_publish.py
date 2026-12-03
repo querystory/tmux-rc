@@ -212,17 +212,21 @@ def _failed(root: Path, name: str, inode: int, why: str | None) -> None:
                                        **({"publish_failed": why} if why else {})}, inode)
 
 
-def kept(meta: Path) -> dict:
-    """What a writer regenerating a folder's meta.json carries over: its opt-in, its failure
-    and any update mark, which it drops only once every file of the folder is written."""
-    return {k: v for k, v in scratch.load(meta, {}).items()
-            if k in ("publish", "publish_failed", "updating")}
+def stamp(meta: Path, fields: dict) -> None:
+    """Write meta.json as `fields` for a writer regenerating a folder's page, carrying over
+    its opt-in, its failure and any update mark (dropped only once every file of the folder
+    is written: finished). Read and written under opt()'s lock, so an Unpublish made
+    meanwhile is never undone by a stale read."""
+    with scratch.locked(meta.parent):
+        meta.write_text(json.dumps({**{k: v for k, v in scratch.load(meta, {}).items() if k in (
+            "publish", "publish_failed", "updating")}, **fields}))
 
 
 def finished(meta: Path) -> None:
-    """Drop the update mark once every file is written, from meta.json as it is now: an
-    Unpublish made meanwhile stays made."""
-    meta.write_text(json.dumps(_without(scratch.load(meta, {}), "updating")))
+    """Drop the update mark once every file is written, from meta.json as it is now, under
+    opt()'s lock: an Unpublish made meanwhile stays made."""
+    with scratch.locked(meta.parent):
+        meta.write_text(json.dumps(_without(scratch.load(meta, {}), "updating")))
 
 
 def _without(meta: dict, *fields: str) -> dict:

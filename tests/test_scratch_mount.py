@@ -157,7 +157,8 @@ bare = "publishing" not in pub()
 os.environ["TMUXRC_SCRATCH_PUBLISH"] = "gs://b/p"
 (rev.parent / "sub" / "meta.json").write_text(
     '{"title": "S", "publish": "https://pub.example/sub/", "publish_failed": "denied"}')
-print(int(bare and "publishing" not in pub("rev/version?archived=1") and {**pub(), "version": 0}
+print(int(bare and all("publishing" not in pub(f"rev/version{q}") for q in ("?archived=1", ""))
+          and {**pub(), "version": 0}
           == {"version": 0, "publishing": True, "publish": "https://pub.example/sub/",
               "publish_failed": "denied"}))
 """

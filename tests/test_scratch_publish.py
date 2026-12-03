@@ -122,11 +122,28 @@ def test_a_copy_started_before_an_unpublish_sends_nothing(root, monkeypatch):
     flock = P.fcntl.flock
 
     def unpublished_meanwhile(*args):  # Unpublish lands while this copy waits for the lock
+        monkeypatch.setattr(P.fcntl, "flock", flock)  # once: its own rewrite locks too
         P.opt(root, "tea notes", on=False)
         flock(*args)
     monkeypatch.setattr(P.fcntl, "flock", unpublished_meanwhile)
     P.publish(root, "tea notes", WEB_DIR)  # not opted in by the time it would copy: nothing
     assert BUCKET == {}
+
+
+def test_a_regenerated_page_keeps_its_opt_in_and_never_undoes_an_unpublish(root):
+    P.opt(root, "tea notes", on=True)
+    meta = root / "tea notes/meta.json"
+    P.stamp(meta, {"title": "Tea 2", "updating": "Rebuilding"})
+    assert _meta(root)["publish"] and (_meta(root)["title"], _meta(root)["updating"]) == (
+        "Tea 2", "Rebuilding")
+    with P.scratch.locked(meta.parent):  # a writer mid-rewrite: Unpublish waits for it
+        off = threading.Thread(target=P.opt, args=(root, "tea notes", False))
+        off.start()
+        off.join(0.2)
+        assert off.is_alive()
+    off.join()
+    P.finished(meta)
+    assert {"publish", "updating"}.isdisjoint(_meta(root))
 
 
 def test_a_ready_page_is_copied_unless_unpublished_revising_or_failed(root, monkeypatch):

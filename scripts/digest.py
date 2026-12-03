@@ -24,7 +24,7 @@ from openbus.config import dotenv_path
 from openbus.pr_titles import run_gh
 from openbus.repository import github_repository
 from openbus.scratch_markdown import tokens
-from openbus.scratch_publish import finished, kept
+from openbus.scratch_publish import finished, stamp
 
 DAY = 86400
 HERE = Path(__file__).parent
@@ -584,9 +584,9 @@ def publish(d: dict, root: Path) -> None:
     for name, (_, title, verdict, _) in views.items():
         folder = root / f"digest-{name}"
         folder.mkdir(parents=True, exist_ok=True)
-        (folder / "meta.json").write_text(json.dumps({
-            "title": title, "description": verdict.split(". ")[0], **kept(folder / "meta.json"),
-            "pane": os.environ.get("TMUX_PANE", ""), "created": when.isoformat("T", "seconds")}))
+        stamp(folder / "meta.json", {
+            "title": title, "description": verdict.split(". ")[0],
+            "pane": os.environ.get("TMUX_PANE", ""), "created": when.isoformat("T", "seconds")})
         picks = "".join(f'<input type="radio" name="view" id="{v}"{" checked" * (v == name)}>'
                         for v in views)
         (folder / "index.html").write_text(
