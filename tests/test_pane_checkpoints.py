@@ -3,6 +3,7 @@
 Each "daemon" is a fresh Watcher over the same SQLite file. tmux, the clock, the
 parser and the bootstrap are stubbed; a parse or bootstrap call stands for an LLM call."""
 
+import copy
 import json
 import os
 import sqlite3
@@ -32,7 +33,7 @@ def daemon(monkeypatch, db, *, screen=SCREEN, pid="101", now=10_000.0, activity=
         calls.append("parse")
         return {"pane_id": pane.id, "activity": "idle", "tool": "codex",
                 "headline": "Fixed the flaky test", "working_prs": [],
-                "parse_ok": "unreadable" not in text, **(read or {}),
+                "parse_ok": "unreadable" not in text, **copy.deepcopy(read or {}),
                 "events": [{"text": "ran the suite"}]}
 
     def boot(*_args, **_kwargs):
