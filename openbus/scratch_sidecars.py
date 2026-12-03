@@ -312,8 +312,12 @@ def whole(url: str, size: tuple[int, int], scale: int, *, dark: bool,
 
                 target = call("Target.createTarget", url="about:blank")["targetId"]
                 tab = call("Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
-                call("Emulation.setDeviceMetricsOverride", tab, width=size[0], height=size[1],
-                     deviceScaleFactor=scale, mobile=False)  # laid out as in a frame: no 980px page
+
+                def window(height):  # laid out as in a frame: no 980px page
+                    call("Emulation.setDeviceMetricsOverride", tab, width=size[0], height=height,
+                         deviceScaleFactor=scale, mobile=False)
+
+                window(size[1])
                 call("Emulation.setEmulatedMedia", tab, features=[
                     {"name": "prefers-color-scheme", "value": "dark" if dark else "light"}])
                 call("Page.navigate", tab, url=url)
@@ -325,9 +329,24 @@ def whole(url: str, size: tuple[int, int], scale: int, *, dark: bool,
                         return None
                     time.sleep(0.1)
                 time.sleep(0.5)  # what the page draws once loaded (a chart, a fetch-free table)
+
+                def layout():  # every element's place, two frames on (a resize drawn)
+                    return call("Runtime.evaluate", tab, awaitPromise=True, returnByValue=True,
+                                expression="new Promise(r => requestAnimationFrame(() => "
+                                "requestAnimationFrame(() => r(JSON.stringify([...document."
+                                "querySelectorAll('*')].map(e => e.getBoundingClientRect()))))))"
+                                )["result"]
+
                 height = math.ceil(call("Page.getLayoutMetrics", tab)["cssContentSize"]["height"])
                 drawn = min(height, MAX_HEIGHT)
-                png = call("Page.captureScreenshot", tab, format="png", captureBeyondViewport=True,
+                # A window as tall as the shot: captureBeyondViewport left what an iframe draws
+                # blank or half-painted in most shots. Unless that moves anything (a 100vh
+                # section): then back to its own window, and beyond it.
+                before = layout()
+                window(drawn)
+                if vh := layout() != before:
+                    window(size[1])
+                png = call("Page.captureScreenshot", tab, format="png", captureBeyondViewport=vh,
                            clip={"x": 0, "y": 0, "width": size[0], "height": drawn,
                                  "scale": min(1, MAX_PIXELS / (drawn * scale))})
                 return base64.b64decode(png["data"]), drawn, height

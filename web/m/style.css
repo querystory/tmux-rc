@@ -277,20 +277,26 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
 .link-pair { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; }
 .link-pair a { min-width: 0; user-select: none; -webkit-user-select: none; }
 .link-copy { color: var(--muted); }
-/* A pane's link rows: a long press opens the system's link menu, not a selection of their words. */
-:is(#links, #pr-links, #ask-link) a, .more-links { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; align-items: center; min-height: 52px; padding: 8px 0; text-decoration: none; user-select: none; -webkit-user-select: none; }
-:is(#links, #pr-links) a, .more-links { border-top: 1px solid var(--line); }
-#links a:first-child { border-top: 0; }
-:is(#links, #pr-links, #ask-link) a :is(span, small) { overflow-wrap: anywhere; }
-:is(#links, #pr-links, #ask-link) a small, .more-links small { color: var(--muted); font-size: 12px; grid-column: 1; }
-:is(#links, #pr-links, #ask-link) a svg, .more-links svg { grid-column: 2; grid-row: 1 / 3; }
-#links small.pending { color: var(--amber); }
-/* The rest of the Links (app.js renderRichContent): this pane's Scratch pages, its other PRs. */
-.more-links { width: 100%; border-width: 1px 0 0; border-radius: 0; background: none; color: var(--fg); font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
-.more-links :is(small, .count) { color: var(--muted); font-weight: 400; }
-#more-prs svg { transform: rotate(90deg); }
-#more-prs[aria-expanded="true"] svg { transform: rotate(-90deg); }
-#pr-links a { padding-left: 14px; }
+/* A pane's Links, by kind (app.js renderRichContent): each kind's icon, name and count, and
+   at its right the rest of that kind. */
+.link-group:not([hidden]) ~ .link-group { margin-top: 16px; }
+.link-group h3 { display: flex; align-items: center; gap: 6px; min-height: 36px; margin: 0; font-size: 13px; }
+.link-group h3 > svg { color: var(--muted); flex: none; }
+.link-group .count { color: var(--muted); font-weight: 400; }
+/* Its hover box hugs the label and chevron evenly (the chevron draws its own inset at the right); the negative margin keeps them flush with the rows' right edge. */
+.link-act { display: inline-flex; align-items: center; gap: 2px; min-height: 0; margin: 0 -3px 0 auto; padding: 3px 3px 3px 6px; border: 0; color: var(--accent); font: inherit; font-size: 12px; line-height: 18px; font-weight: 600; cursor: pointer; }
+#more-prs[aria-expanded="true"] svg { transform: rotate(180deg); }
+/* A link row: a long press opens the system's link menu, not a selection of its words. A
+   page's thumbnail leads it, a PR's or page's state ends it. */
+:is(.link-group, #ask-link) a { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; min-height: 52px; padding: 8px 0; text-decoration: none; user-select: none; -webkit-user-select: none; }
+.link-group a { border-top: 1px solid var(--line); color: var(--fg); }
+:is(.link-group, #ask-link) a :is(span, small) { grid-column: 2; overflow-wrap: anywhere; }
+:is(.link-group, #ask-link) a small { color: var(--muted); font-size: 12px; }
+.link-group a img { grid-column: 1; grid-row: 1 / 3; width: 60px; height: 38px; margin-right: 12px; object-fit: cover; object-position: top; border: 1px solid var(--line); border-radius: 5px; }
+:is(.link-group, #ask-link) a :is(.link-state, svg) { grid-column: 3; grid-row: 1 / 3; margin-left: 12px; }
+.link-state { padding: 0 7px; border-radius: 9px; font-size: 11px; line-height: 18px; white-space: nowrap; color: var(--accent); background: var(--accent-bg); }
+.link-state[data-state="Draft"] { color: var(--muted); background: var(--raised); }
+.link-state.pending { color: var(--amber); background: var(--amber-bg); }
 /* The link a question asks you to open leads its card, framed like its answers. */
 #ask-link a { margin-top: 14px; padding: 8px 14px; border: 1px solid var(--amber); border-radius: 6px; }
 .pane-table + .pane-table { margin-top: 20px; }
@@ -306,7 +312,7 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
 .primary:hover:not(:disabled, [aria-disabled="true"]) { background: var(--accent); filter: brightness(.92); }
 #update-notice { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 16px; background: var(--accent-bg); color: var(--accent); flex: none; font-size: 13px; }
 #reload-update { padding: 0 12px; text-decoration: underline; }
-:is(#notice, #viewer-notice) button { padding: 0 0 0 8px; color: inherit; font-weight: 600; text-decoration: underline; } /* an Undo */
+:is(#notice, #viewer-notice) :is(button, a) { padding: 0 0 0 8px; color: inherit; font-weight: 600; text-decoration: underline; } /* an Undo */
 /* Transient: no row of its own, and :empty collapses it entirely, so "Draft"/"Sent"
    costs height only while it has something to say. */
 #draft-status { font-size: 11px; color: var(--muted); padding-bottom: 4px; }

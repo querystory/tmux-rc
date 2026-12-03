@@ -24,7 +24,7 @@ def test_title_cache_nonblocking_deduplicates_and_reuses():
     assert cache.enrich([pr]) == [pr]
     assert len(pool.calls) == 1
     pool.future.set_result({"title": "Track PRs per session", "state": "OPEN"})
-    assert cache.enrich([pr]) == [{**pr, "title": "Track PRs per session"}]
+    assert cache.enrich([pr]) == [{**pr, "title": "Track PRs per session", "draft": False}]
     assert len(pool.calls) == 1
 
 
@@ -69,6 +69,9 @@ def test_title_change_publishes_idle_pane():
     ]}
     before = Watcher._deck_fp([pane])
     pane["prs"][0]["title"] = "Track PRs per session"
+    assert Watcher._deck_fp([pane]) != before
+    before = Watcher._deck_fp([pane])
+    pane["prs"][0]["draft"] = True  # and a draft marked ready, or back
     assert Watcher._deck_fp([pane]) != before
 
 
@@ -138,7 +141,19 @@ def _gh(monkeypatch, out):
 
 def test_fetch_reads_title_and_state(monkeypatch):
     _gh(monkeypatch, '{"title": " T ", "state": "MERGED"}')
-    assert fetch_pr("o/r", 1) == {"title": "T", "state": "MERGED"}
+    assert fetch_pr("o/r", 1) == {"title": "T", "state": "MERGED", "draft": False}
+    _gh(monkeypatch, '{"title": "T", "state": "OPEN", "isDraft": true}')
+    assert fetch_pr("o/r", 1)["draft"] is True
+
+
+def test_a_draft_says_so_until_it_is_marked_ready():
+    cache = PRTitles()
+    cache.close()
+    cache._cache[("o/r", 1)] = (float("inf"), {"title": "t", "state": "OPEN", "draft": True})
+    [pr] = cache.enrich([{"repo": "o/r", "number": 1}])
+    assert pr["draft"] is True
+    cache._cache[("o/r", 1)] = (float("inf"), {"title": "t", "state": "OPEN", "draft": False})
+    assert cache.enrich([pr])[0]["draft"] is False  # the watcher keeps what enrich returned
 
 
 def test_merged_and_closed_prs_are_dropped_open_kept_failure_keeps_state():

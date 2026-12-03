@@ -2,7 +2,9 @@
 each card saying who made it and linking to that pane while it is still open
 (docs/deploy/previews.md).
 
-Who made a folder comes from its meta.json "pane" while that pane lives. Otherwise the
+Who made a folder comes from its meta.json "pane" while that pane lives, unless Codex may
+have written it: a Codex pane, or the pane a Codex app-server daemon was started from
+(daemon_panes), which every Codex session names as its own. Otherwise the
 agent transcripts are searched for the folder's path, once per folder: a found author
 never changes, so its session id goes into the folder's meta.json (marked generated, like
 a description) and is never searched for again; a miss is retried after a while, since
@@ -45,6 +47,8 @@ _missed: dict[tuple, float] = {}  # when each (name, inode, update mark) was las
 _BASIS: dict[tuple, tuple] = {}  # (name, inode): what its card's state was read from (resolve)
 _found: dict[tuple, str] = {}  # for a refusing meta.json, or a listing older than it
 _reconciled = [0.0]
+DAEMONS = 10  # seconds daemon_panes() keeps what it last read
+_daemons: list = [float("-inf"), set()]  # when, and which panes Codex's daemons claim
 _PAGE = Path(__file__).resolve().parent / "scratch.html"
 _PENDING = Path(__file__).resolve().parent / "scratch_pending.html"
 _ASK = Path(__file__).resolve().parent / "scratch_ask.js"
@@ -546,6 +550,28 @@ def rewrite(meta: Path, root: Path, change, inode: int = 0) -> bool:
     return True
 
 
+def daemon_panes() -> set[str]:
+    """The panes the running Codex app-server daemons were started from: the TMUX_PANE
+    they inherited, which every Codex session's tool calls report as their own. Only a
+    daemon started under this tmux server counts (the server pid in its TMUX), since pane
+    ids repeat across servers. Read afresh at most every DAEMONS seconds: walking /proc
+    takes tens of ms, and every card, overview and viewer bar resolves."""
+    if time.monotonic() - _daemons[0] > DAEMONS:
+        found, server = set(), tmux.server_uid().rpartition(":")[2]
+        with suppress(OSError):  # no /proc: no daemon to know of
+            for pid in (p for p in os.listdir("/proc") if p.isdigit()):
+                # The subcommand, as Codex spawns it: a client's prompt may say app-server too.
+                if (tmux.proc_read(pid, "comm").strip() != "codex"
+                        or tmux.proc_read(pid, "cmdline").split("\0")[1:2] != ["app-server"]):
+                    continue
+                env = dict(kv.partition("=")[::2]
+                           for kv in tmux.proc_read(pid, "environ").split("\0"))
+                if env.get("TMUX_PANE") and env.get("TMUX", "").split(",")[1:2] == [server]:
+                    found.add(env["TMUX_PANE"])
+        _daemons[:] = [time.monotonic(), found]
+    return _daemons[1]
+
+
 def made_in(pane: dict, created: float) -> bool:
     """Whether the pane was already open when the folder appeared (unknown counts as yes)."""
     stat = tmux.proc_stat(pane["birth"]) if pane.get("birth") else []
@@ -630,7 +656,11 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     # Codex runs every session's tool calls through one app-server daemon, forked by the
     # first Codex pane with its TMUX_PANE, so a meta.json Codex wrote names that pane
     # whichever session wrote it: the transcript says which, the named pane failing that.
-    sure = {p for p, s in panes.items() if s.get("tool") != "codex"}
+    # The daemon outlives that first session, so its pane may run anything now (Claude, a
+    # shell): it is the daemon's TMUX_PANE that is distrusted, as well as any Codex pane
+    # (a daemon on another CODEX_HOME may have exited since its sessions wrote).
+    daemons = daemon_panes()
+    sure = {p for p, s in panes.items() if s.get("tool") != "codex" and p not in daemons}
     account = {p: a for a in profiles for p in a.get("panes", [])}
     todo = [i for i in listed if i["pane"] not in sure]
     _writers(todo)
@@ -647,7 +677,9 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
         # process scan failed (`running_unknown`). A pending card follows its writer; one
         # found but gone from every pane has stopped, however recent the folder; one alive
         # that no pane shows (Codex without `session-id` in its status bar) works on by time.
-        at = i["pane"] if s.get("running_unknown") else open_in.get(s.get("session_id"), i["pane"])
+        # A daemon's pane never stands for a writer found: it names whoever started Codex.
+        stand = None if s and i["pane"] in daemons else i["pane"]
+        at = stand if s.get("running_unknown") else open_in.get(s.get("session_id"), stand)
         i["sure"] = i["pane"] in sure or (bool(at) and at == open_in.get(s.get("session_id")))
         if moved := bound.get(i["name"]):
             at, i["sure"] = moved, True
@@ -677,7 +709,10 @@ def made_by(root: Path, pane: str, *who) -> list[dict]:
     one made before a restore still finds the session in its new pane."""
     listed = items(root)
     resolve(listed, *who)
-    return [_link(i, i["updated"]) for i in listed if i["pane"] == pane]
+    # Each with its thumbnail, if one shows this page (a pending folder's is an earlier
+    # page's, as on its card), named by when it was shot so a new shot is fetched anew.
+    return [{**_link(i, i["updated"]), "thumb": f'{quote(i["name"])}/thumb.webp?v={int(i["thumb"])}'
+             if i["thumb"] and not i["pending"] else None} for i in listed if i["pane"] == pane]
 
 
 def page(root: Path, states: list[dict], profiles: list[dict], style: Path,

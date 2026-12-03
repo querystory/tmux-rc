@@ -2194,6 +2194,16 @@ def _stage_file(data: bytes, mime: str, filename: str | None = None) -> str:
     ext = _EXT.get(mime) or (
         suffix if re.fullmatch(r"\.[A-Za-z0-9]{1,8}", suffix) else None
     ) or mimetypes.guess_extension(mime) or ""
+    prefix = "img-" if mime in _EXT else "file-"
+    fd, path = tempfile.mkstemp(prefix=prefix, suffix=ext, dir=_stage_dir())
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(data)
+
+    return path
+
+
+def _stage_dir() -> Path:
+    """The private directory uploads are staged in, pruned of stale ones."""
     # Prune stale stagings (the pane reads the file right after the paste; a day of
     # slack covers "answer later" without growing /tmp forever).
     IMG_DIR.mkdir(parents=True, exist_ok=True)
@@ -2217,12 +2227,35 @@ def _stage_file(data: bytes, mime: str, filename: str | None = None) -> str:
                 old.unlink(missing_ok=True)
         except OSError:
             continue
-    prefix = "img-" if mime in _EXT else "file-"
-    fd, path = tempfile.mkstemp(prefix=prefix, suffix=ext, dir=IMG_DIR)
-    with os.fdopen(fd, "wb") as fh:
-        fh.write(data)
+    return IMG_DIR
 
-    return path
+
+def _part(upload_id: str) -> Path:
+    if len(upload_id) != 32 or not set(upload_id) <= set("0123456789abcdef"):
+        raise HTTPException(400, "an upload id is 32 hex digits")
+    return _stage_dir() / f"part-{int(upload_id, 16):032x}"  # a number: no client text in the path
+
+
+@app.post("/api/panes/{pane_id}/uploads/{upload_id}")
+async def upload_slice(pane_id: str, upload_id: str, request: Request):  # noqa: ARG001 (a hub routes by it)
+    """Append one slice of a large attachment. The tunnel in front of the daemon carries
+    about 7 MB a request, so the composer sends each file ahead in slices and its draft
+    carries only the file's name and type, after the `upload` id these were appended under.
+    The path names the pane, so a hub forwards the slices to the machine its draft goes to."""
+    path, data = _part(upload_id), bytearray()
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > UPLOAD_MAX_BYTES:
+            break  # over on its own: refused below with the rest of the upload
+    # Received whole, then checked and appended with no await between: another request on
+    # this id, or the compose that reads it, never sees half a slice or slips past the cap.
+    # A refusal drops the whole upload, so no compose can take the part as a complete file.
+    with path.open("ab") as fh:
+        if fh.tell() + len(data) > UPLOAD_MAX_BYTES:
+            path.unlink(missing_ok=True)
+            raise HTTPException(413, "file too large")
+        fh.write(data)
+    return {"ok": True}
 
 
 @app.post("/api/panes/{pane_id}/compose")
@@ -2242,7 +2275,7 @@ async def _compose(pane_id: str, request: Request):
     pane = tmux.find_pane(pane_id)
     if pane is None:
         raise HTTPException(404, "pane not found")
-    segments, secret, birth, page, shot, view = [], None, None, None, None, ""
+    segments, secret, birth, page, shot, view, head = [], None, None, None, None, "", b""
     # Multipart parsing finishes before delivery. Limits also bound the time a single
     # draft can occupy the pane lock; no client round trips happen inside that lock.
     async with request.form(max_files=16, max_fields=128, max_part_size=UPLOAD_MAX_BYTES) as form:
@@ -2253,9 +2286,16 @@ async def _compose(pane_id: str, request: Request):
                 if text_bytes > 256 * 1024:
                     raise HTTPException(413, "composer text too large")
                 segments.append(value)
+            elif kind == "upload" and isinstance(value, str):  # the next file's bytes, sent ahead
+                path = _part(value)
+                try:
+                    head = path.read_bytes()
+                except FileNotFoundError:
+                    raise HTTPException(400, "upload not found") from None
+                path.unlink()
             elif kind == "file" and not isinstance(value, str):
                 mime = value.content_type or "application/octet-stream"
-                data = await value.read(UPLOAD_MAX_BYTES + 1)
+                data, head = head + await value.read(UPLOAD_MAX_BYTES + 1 - len(head)), b""
                 if len(data) > UPLOAD_MAX_BYTES:
                     raise HTTPException(413, "file too large")
                 # Only an image's bytes stay in memory, for the clipboard; anything else
