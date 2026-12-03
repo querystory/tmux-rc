@@ -23,6 +23,7 @@ from dotenv import load_dotenv
 from openbus.config import dotenv_path
 from openbus.pr_titles import run_gh
 from openbus.repository import github_repository
+from openbus.scratch import locked
 from openbus.scratch_markdown import tokens
 from openbus.scratch_publish import finished, stamp
 
@@ -625,8 +626,9 @@ def main() -> None:
     root = Path(os.environ.get("TMUXRC_SCRATCH_DIR") or STATE.parent / "scratch")
     for meta in (root / "digest-daily/meta.json", root / "digest-weekly/meta.json"):
         if meta.exists():  # its own two pages: scratch then announces each as it lands
-            marked = json.loads(meta.read_text()) | {"updating": "Today's digest"}
-            meta.write_text(json.dumps(marked))
+            with locked(meta.parent):  # opt()'s lock: an Unpublish meanwhile stays made
+                meta.write_text(json.dumps(json.loads(meta.read_text())
+                                           | {"updating": "Today's digest"}))
     facts = gather(time.time())
     (STATE / "facts.json").write_text(json.dumps(facts))  # what `make digest-eval DIR=` scores
     registry = STATE / "themes.json"
