@@ -10,8 +10,10 @@ never changes, so its session id goes into the folder's meta.json (marked genera
 a description) and is never searched for again; a miss is retried after a while, since
 agent-history indexes a session only some time after it starts."""
 
+import contextlib
 import ctypes
 import errno
+import fcntl
 import json
 import logging
 import os
@@ -530,13 +532,25 @@ def annotate(meta: Path, root: Path, field: str, value: str, inode: int = 0) -> 
     return rewrite(meta, root, add, inode)
 
 
+@contextlib.contextmanager
+def locked(folder: Path):
+    """One meta.json read-modify-write in `folder` at a time, across processes too (the
+    daemon's Publish and Unpublish, a producer regenerating its page): a lock on the folder."""
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
 def rewrite(meta: Path, root: Path, change, inode: int = 0) -> bool:
     """Replace meta.json with `change` of what it holds ({} for none; None changes
     nothing), keeping the file's time. Never into a meta.json that is unreadable or a
     symlink: those are the agent's to fix. With `inode`, only while its folder is still
     that one."""
     try:
-        with _META:
+        with _META, locked(meta.parent):
             if inode and meta.parent.stat().st_ino != inode:
                 return False
             fresh = not os.path.lexists(meta)

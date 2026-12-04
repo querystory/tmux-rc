@@ -71,6 +71,36 @@ def test_publish_sends_what_changed_and_unpublish_removes_it(root, capsys):
         P.publish(root, "tea notes", WEB_DIR)
 
 
+def test_a_failed_index_never_hides_a_folder_published_again(root, monkeypatch):
+    (root / "green").mkdir()
+    (root / "green/index.md").write_text("# Sencha")
+    for name in ("tea notes", "green"):
+        P.opt(root, name, on=True)
+        P.publish(root, name, WEB_DIR)
+    P.opt(root, "tea notes", on=False)
+    put = Fake.put
+
+    def no_index(self, key, path):  # the folder's copy goes, then the index fails
+        if key == "index.html":
+            raise RuntimeError("503")
+        put(self, key, path)
+    monkeypatch.setattr(Fake, "put", no_index)
+    with pytest.raises(RuntimeError):
+        P.unpublish(root, "tea notes")
+    monkeypatch.setattr(Fake, "put", put)
+    P.opt(root, "tea notes", on=True)
+    P.publish(root, "tea notes", WEB_DIR)  # sent whole again, not skipped as unchanged
+    assert "tea notes/index.md" in BUCKET
+
+
+def test_a_copy_failing_after_an_unpublish_marks_nothing(root):
+    P.opt(root, "tea notes", on=True)
+    inode = (root / "tea notes").stat().st_ino
+    P.opt(root, "tea notes", on=False)  # Unpublish lands while the copy is failing
+    P._failed(root, "tea notes", inode, "403 Forbidden")
+    assert {"publish", "publish_failed"}.isdisjoint(_meta(root))
+
+
 def test_only_a_folder_with_an_index_is_published(root):
     (root / "tea notes/index.md").rename(root / "tea notes/page.md")
     (root / "tea notes/index.md").symlink_to("page.md")  # one export leaves out
@@ -122,11 +152,28 @@ def test_a_copy_started_before_an_unpublish_sends_nothing(root, monkeypatch):
     flock = P.fcntl.flock
 
     def unpublished_meanwhile(*args):  # Unpublish lands while this copy waits for the lock
+        monkeypatch.setattr(P.fcntl, "flock", flock)  # once: its own rewrite locks too
         P.opt(root, "tea notes", on=False)
         flock(*args)
     monkeypatch.setattr(P.fcntl, "flock", unpublished_meanwhile)
     P.publish(root, "tea notes", WEB_DIR)  # not opted in by the time it would copy: nothing
     assert BUCKET == {}
+
+
+def test_a_regenerated_page_keeps_its_opt_in_and_never_undoes_an_unpublish(root):
+    P.opt(root, "tea notes", on=True)
+    meta = root / "tea notes/meta.json"
+    P.stamp(meta, {"title": "Tea 2", "updating": "Rebuilding"})
+    assert _meta(root)["publish"] and (_meta(root)["title"], _meta(root)["updating"]) == (
+        "Tea 2", "Rebuilding")
+    with P.scratch.locked(meta.parent):  # a writer mid-rewrite: Unpublish waits for it
+        off = threading.Thread(target=P.opt, args=(root, "tea notes", False))
+        off.start()
+        off.join(0.2)
+        assert off.is_alive()
+    off.join()
+    P.finished(meta)
+    assert {"publish", "updating"}.isdisjoint(_meta(root))
 
 
 def test_a_ready_page_is_copied_unless_unpublished_revising_or_failed(root, monkeypatch):

@@ -138,13 +138,16 @@ def _sync(root: Path, name: str, web: Path | None) -> bool:
     sending only what changed, and the index what is then published; whether it did. The
     caller holds _alone()."""
     target = _target()[0]
+    held = scratch.locked(root / name) if web and (root / name).is_dir() else (
+        contextlib.nullcontext())  # the folder's lock while it is exported: no update starts
     with tempfile.TemporaryDirectory() as tmp:
-        card = scratch.named(root, name)  # a job superseded (opted out, or in again) does nothing
-        if not (_copyable(card) if web else not (card and card["publish"])):
-            return False
-        if web:
-            scratch.export(root / name, out := Path(tmp) / "folder" / name, web)  # a folder
-            # may be named index.html: its export never meets the root's page
+        with held:  # (stamp) between the check and the export; released before any upload
+            card = scratch.named(root, name)  # a job superseded (out, or in again) does nothing
+            if not (_copyable(card) if web else not (card and card["publish"])):
+                return False
+            if web:
+                scratch.export(root / name, out := Path(tmp) / "folder" / name, web)  # a
+                # folder may be named index.html: its export never meets the root's page
         record = _inventory()
         was = record.get(f"{target}/{name}", {})
         now = {f.relative_to(out).as_posix(): hashlib.sha256(f.read_bytes()).hexdigest()
@@ -159,6 +162,7 @@ def _sync(root: Path, name: str, web: Path | None) -> bool:
         for rel in was.keys() - now.keys():
             driver.drop(f"{name}/{rel}")
         record[f"{target}/{name}"] = now
+        scratch.save(store(), {k: v for k, v in record.items() if v})  # before the index's
         if set(record.get(target, ())) == {"index.html"} and f"{target}/" not in record:
             record[f"{target}/"] = record.pop(target)  # the index's, before it had its own key
         # the index is on record at target/, and a folder at target/name: no name holds "/",
@@ -206,23 +210,27 @@ def publish(root: Path, name: str, web: Path) -> str:
 
 def _failed(root: Path, name: str, inode: int, why: str | None) -> None:
     """Keep why the last copy failed in meta.json as "publish_failed", for its card: the
-    folder copied (`inode`), never one archived or replaced meanwhile."""
+    folder copied (`inode`), never one archived or replaced meanwhile, nor unpublished."""
     scratch.rewrite(root / name / "meta.json", root, lambda m: None if m.get(
-        "publish_failed") == why else {**_without(m, "publish_failed"),
-                                       **({"publish_failed": why} if why else {})}, inode)
+        "publish_failed") == why or (why and not m.get("publish")) else {
+            **_without(m, "publish_failed"), **({"publish_failed": why} if why else {})}, inode)
 
 
-def kept(meta: Path) -> dict:
-    """What a writer regenerating a folder's meta.json carries over: its opt-in, its failure
-    and any update mark, which it drops only once every file of the folder is written."""
-    return {k: v for k, v in scratch.load(meta, {}).items()
-            if k in ("publish", "publish_failed", "updating")}
+def stamp(meta: Path, fields: dict) -> None:
+    """Write meta.json as `fields` for a writer regenerating a folder's page, carrying over
+    its opt-in, its failure and any update mark (dropped only once every file of the folder
+    is written: finished). Read and written under opt()'s lock, so an Unpublish made
+    meanwhile is never undone by a stale read."""
+    with scratch.locked(meta.parent):
+        meta.write_text(json.dumps({**{k: v for k, v in scratch.load(meta, {}).items() if k in (
+            "publish", "publish_failed", "updating")}, **fields}))
 
 
 def finished(meta: Path) -> None:
-    """Drop the update mark once every file is written, from meta.json as it is now: an
-    Unpublish made meanwhile stays made."""
-    meta.write_text(json.dumps(_without(scratch.load(meta, {}), "updating")))
+    """Drop the update mark once every file is written, from meta.json as it is now, under
+    opt()'s lock: an Unpublish made meanwhile stays made."""
+    with scratch.locked(meta.parent):
+        meta.write_text(json.dumps(_without(scratch.load(meta, {}), "updating")))
 
 
 def _without(meta: dict, *fields: str) -> dict:
