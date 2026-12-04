@@ -1092,11 +1092,17 @@ def screen_offers(offers: object, text: str) -> list[str]:
     listed = offers if isinstance(offers, list) else ()
     visible = _ask_view(text)
     whole = [_one_line(o) for o in listed if isinstance(o, str)]
+    # The final assistant message (from its bullet, or the top when the view begins inside
+    # it), above any unsent draft; none once the user typed after it.
+    above = _below_turn(visible, 0)
+    reply = above[max(0, ("\n" + above).rfind("\n● ")):]
+    turn = "" if _USER_ROW_RE.search(reply) else reply
     # A reply is the user's own words for the final message's ask ("merge PR #5144" for
     # "Approvals to merge PR #5385 and PR #5144"), read off one paragraph (_invited). A
-    # `! command` the agent wrote without its "!" is on the screen as the command alone.
+    # `! command` the agent wrote without its "!" is in its final message: the same words in
+    # an older turn or a notice of Claude Code's own hand nothing over.
     shown = lambda o: _quoted(o, visible) or (  # noqa: E731
-        o.startswith("! ") and _quoted(o[2:], visible)) or (
+        o.startswith("! ") and _quoted(o[2:], turn)) or (
         not o.startswith("!") and _invited(o, visible))
     kept = [o for o in dict.fromkeys(whole)
             if shown(o) and not (o.startswith("! ") and (o.endswith("\\") or not _parses(o[2:])))]
