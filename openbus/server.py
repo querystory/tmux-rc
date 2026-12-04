@@ -2652,10 +2652,12 @@ if _scratch_dir:
     @app.get("/api/scratch/{name}/pane")
     def scratch_maker(name: str, archived: bool = False) -> dict:
         """The open pane a scratch folder's messages go to (scratch.maker): the viewer's
-        composer. And its title, for the viewer's bar; an archived folder's is all it has."""
+        composer. And its title and icon, for the viewer's bar and the tab; an archived
+        folder's are all it has."""
         root = Path(_scratch_dir)
         if archived:  # a live folder may have its name since
-            return {"title": (scratch.named(scratch.archive(root), name) or {}).get("title")}
+            page = scratch.named(scratch.archive(root), name) or {}
+            return {"title": page.get("title"), "icon": page.get("icon")}
         watcher = app.state.watcher
         pane, session = scratch.maker(root, name, list(watcher.states),
                                       lambda entry: live.running_pane(entry, watcher))
@@ -2665,7 +2667,8 @@ if _scratch_dir:
         return {"pane": (pane or {}).get("pane_id"), "birth": (pane or {}).get("birth"),
                 # the conversation Resume would reopen, where its window could be shown
                 "session": None if pane or os.environ.get("TMUXRC_TARGET") else session,
-                "about": scratch.about(root, name), "title": page.get("title")}
+                "about": scratch.about(root, name), "title": page.get("title"),
+                "icon": page.get("icon")}
 
     @app.get("/api/scratch/{name}/version")
     def scratch_version(name: str, archived: bool = False) -> dict:
