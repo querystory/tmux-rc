@@ -935,17 +935,21 @@ def screen_offers(offers: object, text: str) -> list[str]:
     listed = offers if isinstance(offers, list) else ()
     visible = _ask_view(text)
     whole = [_one_line(o) for o in listed if isinstance(o, str)]
-    # The final assistant message (from its bullet, or the top when the view begins inside
-    # it), above any unsent draft; none once the user typed after it.
+    # The final turn above any unsent draft: from its first bullet after the user's last row
+    # (the top when the view holds no such row); none once the user typed after it. Its last
+    # bullet is the final message, unless Claude Code noted background agents below it.
     above = _below_turn(visible, 0)
-    reply = above[max(0, ("\n" + above).rfind("\n● ")):]
-    turn = "" if _USER_ROW_RE.search(reply) else reply
+    typed = max((m.end() for m in _USER_ROW_RE.finditer(above)), default=0)
+    start = ("\n" + above).find("\n● ", typed) if typed else 0
+    turn = above[start:] if start >= 0 else ""
+    last = turn[max(0, ("\n" + turn).rfind("\n● ")):]
     # A reply is the user's own words for the final message's ask ("merge PR #5144" for
     # "Approvals to merge PR #5385 and PR #5144"), read off one paragraph (_invited). A
-    # `! command` the agent wrote without its "!" is in its final message: the same words in
-    # an older turn or a notice of Claude Code's own hand nothing over.
-    shown = lambda o: _quoted(o, visible) or (  # noqa: E731
-        o.startswith("! ") and _quoted(o[2:], turn)) or (
+    # `! command` the agent wrote without its "!" is in its last message, or fills its own
+    # rows in the final turn: the same words in an older turn, or inside a notice of Claude
+    # Code's, hand nothing over.
+    shown = lambda o: _quoted(o, visible) or (o.startswith("! ") and (  # noqa: E731
+        _quoted(o[2:], last) or _quoted(o[2:], turn, rows=True))) or (
         not o.startswith("!") and _invited(o, visible))
     kept = [o for o in dict.fromkeys(whole)
             if shown(o) and not (o.startswith("! ") and (o.endswith("\\") or not _parses(o[2:])))]
