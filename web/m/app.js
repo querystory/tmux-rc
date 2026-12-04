@@ -50,6 +50,7 @@ const LUCIDE = {
   alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4M12 17h.01"/>',
   chevron: '<path d="m9 18 6-6-6-6"/>',
   pullRequest: '<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><path d="M6 9v12"/>',
+  upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/>',
   external: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
   chevronUp: '<path d="m18 15-6-6-6 6"/>',
   chevronDown: '<path d="m6 9 6 6 6-6"/>',
@@ -895,18 +896,18 @@ addEventListener("message", (e) => {
   if (e.source !== scratchFrame.contentWindow) return;
   if (["grid", "list"].includes(view)) { scratchView = view; try { localStorage.setItem("tmuxrc-scratch-view", view); } catch {} }
   if (href) viewScratch(href, title);
-  if (["archive", "unarchive", "delete"].includes(scratch) && Array.isArray(names)) scratchAct(scratch, names);
+  if (["archive", "unarchive", "delete", "publish", "unpublish"].includes(scratch) && Array.isArray(names)) scratchAct(scratch, names);
 });
-// The gallery's Archive, Restore and Delete, which its sandbox can't: Delete (only ever from
+// The gallery's Archive, Restore, Delete, Publish and Unpublish, which its sandbox can't: Delete (only ever from
 // the archive) asks first, here where no page can click it; Archive offers an Undo.
 async function scratchAct(action, names) {
   const what = (n) => (n === 1 ? "1 page" : `${n} pages`);
   const idle = () => scratchFrame.contentWindow?.postMessage({ idle: true }, "*"); // its bar, usable again
   if (action === "delete" && !confirm(`Delete ${what(names.length)} for good? This cannot be undone.`)) return idle();
   let done;
-  try { ({ done } = await post("/api/scratch", { action, names }, NO_TIMEOUT)); } catch (err) { idle(); return notice(`Could not change Scratch: ${err.message}`, 6000); }
+  try { ({ done } = await post("/api/scratch", { action, names }, NO_TIMEOUT)); } catch (err) { idle(); return notice(`Could not change Scratch: ${err.detail || err.message}`, 6000); }
   scratchFrame.contentWindow?.postMessage({ reload: true }, "*");
-  notice(`${{ archive: "Archived", unarchive: "Restored", delete: "Deleted" }[action]} ${what(done.length)}.`, 8000,
+  notice(`${{ archive: "Archived", unarchive: "Restored", delete: "Deleted", publish: "Published", unpublish: "Unpublished" }[action]} ${what(done.length)}.`, 8000,
     action === "archive" && done.length ? ["Undo", () => scratchAct("unarchive", done)] : null);
 }
 // The pane whose pages it shows (?pane=, scratch.html), opened from that pane's Links.
@@ -953,12 +954,37 @@ function paintUpdate(available) {
 }
 async function checkUpdate() {
   const frame = viewer.querySelector("iframe"), [, , top, name] = new URL($("viewer-out").href || location.href).pathname.split("/");
-  if ((document.hidden && viewerVersion !== null) || !frame || !$("viewer-reload").hidden) return; // hidden: its first version only
-  const archived = top === ".archive", { version } = await request(`/api/scratch/${archived ? name : top}/version${archived ? "?archived=1" : ""}`).catch(() => ({}));
+  if ((document.hidden && viewerVersion !== null) || !frame) return; // hidden: its first version only
+  const archived = top === ".archive", answer = await request(`/api/scratch/${archived ? name : top}/version${archived ? "?archived=1" : ""}`).catch(() => ({})), { version } = answer;
   if (!version || frame !== viewer.querySelector("iframe")) return; // no answer, or another page meanwhile
+  paintPublish(answer);
+  if (!$("viewer-reload").hidden) return; // an update already shown
   if (viewerVersion !== null && version !== viewerVersion) paintUpdate(true); else viewerVersion = version;
 }
 setInterval(checkUpdate, 5000);
+// The viewer's Publish, where the host publishes (the answer's `publishing`): the gallery's own
+// Publish or Unpublish (scratchAct) for the folder open. Once published, Copy link beside it
+// gives its hosted copy, or, where its last copy failed, says why and offers Publish again.
+let viewerPub = {}, publishing = ""; // the folder's answer; the Publish or Unpublish under way
+function paintPublish(pub = viewerPub) {
+  viewerPub = pub;
+  const on = !!pub.publish, label = on ? "Unpublish" : "Publish", failed = pub.publish_failed, link = $("viewer-link");
+  Object.assign($("viewer-publish"), { hidden: !pub.publishing, title: label, ariaLabel: label }).setAttribute("aria-pressed", on); // lit while published, as Pin
+  block($("viewer-publish"), publishing && `Still ${publishing}…`);
+  html($("viewer-publish"), licon("upload") + `<span>${label}</span>`); // the label only where it fits (style.css)
+  const what = failed ? `Publish failed: ${failed}` : "Copy link";
+  Object.assign(link, { hidden: !pub.publishing || !on, title: what, ariaLabel: what });
+  link.classList.toggle("failed", !!failed);
+  html(link, licon(failed ? "alert" : "copy"));
+}
+async function viewerPublish(action, folder = viewedFolder()) {
+  publishing = `${action}ing`; paintPublish();
+  try { await scratchAct(action, [folder]); } finally { publishing = ""; paintPublish(); checkUpdate(); }
+}
+$("viewer-publish").onclick = () => viewerPublish(viewerPub.publish ? "unpublish" : "publish");
+$("viewer-link").onclick = () => viewerPub.publish_failed // the folder shown now, not one opened before the tap
+  ? notice(`Publish failed: ${viewerPub.publish_failed}`, 0, ["Publish again", viewerPublish.bind(null, "publish", viewedFolder())])
+  : copyHere($("viewer-link"), viewerPub.publish, "copy");
 $("viewer-reload").onclick = reloadViewer;
 $("viewer-auto").onchange = () => {
   try { localStorage.setItem("tmuxrc-scratch-auto-reload", $("viewer-auto").checked ? "1" : ""); } catch {}
@@ -966,7 +992,7 @@ $("viewer-auto").onchange = () => {
 };
 function viewScratch(href, title) {
   const out = new URL(href, location.href); out.searchParams.set("bare", ""); // a tab, not the viewer again (server.py)
-  $("viewer-out").href = out; // a "Ready" push's link names no title, a pane's link only its URL: the folder, till findMaker
+  $("viewer-out").href = out; paintPublish({}); // till its folder's answer (checkUpdate); a "Ready" push's link names no title, a pane's link only its URL: the folder, till findMaker
   title = !title || /^\w+:\/\//.test(title) ? viewedFolder() || "Scratch page" : String(title);
   text($("viewer-title"), title);
   viewerFrame(href, title);
