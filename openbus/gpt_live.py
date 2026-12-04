@@ -36,6 +36,12 @@ ENTRY = live_providers.LiveModel(
 BACKEND = "gpt-5.6-luna"
 URL = "wss://api.openai.com/v1/live/sessions"
 logger = logging.getLogger(__name__)
+# A socket can outlive its phone: a relay held one open for minutes after the uplink died,
+# and GPT-Live narrated pane updates to nobody, billed by the second. The phone sends a mic
+# frame every 40 ms for as long as it is there, silence while muted (the frame_ms framing
+# run_session asks for), so a minute without one means it is gone. A minute, because uplink
+# stalls that later recover run to tens of seconds.
+IDLE_SECONDS = 60
 
 VOICE_PROMPT = """You are the voice of the user's tmux terminal session.
 Speak naturally and concisely, usually one or two sentences. Refer to windows by
@@ -480,7 +486,7 @@ async def run_session(browser, watcher, meter):
                 {"type": "status", "status": "listening", "frame_ms": 40}
             )
             tasks = [
-                asyncio.create_task(live._forward_client(browser, session, meter)),  # noqa: SLF001 - shared Live adapter internals
+                asyncio.create_task(live._forward_client(browser, session, meter, IDLE_SECONDS)),  # noqa: SLF001 - shared Live adapter internals
                 asyncio.create_task(session.receive()),
                 asyncio.create_task(session.execute()),
                 asyncio.create_task(live._context_updater(session, watcher)),  # noqa: SLF001 - shared Live adapter internals

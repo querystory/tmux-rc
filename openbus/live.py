@@ -1500,13 +1500,24 @@ def _mic(meter: _Meter, data: dict, dropped: str | None = None) -> bytes:
     return b"" if dropped else audio
 
 
-async def _forward_client(websocket: WebSocket, session, meter: _Meter) -> None:
+async def _forward_client(websocket: WebSocket, session, meter: _Meter,
+                          idle: float | None = None) -> None:
     """Client → model: base64 16kHz PCM frames and typed turns until the client says stop.
-    A typed turn is echoed as the user's transcript, so both clients render it like speech."""
+    A typed turn is echoed as the user's transcript, so both clients render it like speech.
+    With `idle`, a phone that sends no mic frame for that long is gone, as if it had closed:
+    only for a provider whose phone keeps sending frames while muted (gpt_live.IDLE_SECONDS)."""
+    heard = asyncio.get_running_loop().time()
     while True:
-        data = await websocket.receive_json()
+        try:
+            async with asyncio.timeout_at(idle and heard + idle):
+                data = await websocket.receive_json()
+        except TimeoutError:
+            logger.info("[live] no mic frames for %ss; ending the session", idle)
+            meter.rec.event("idle_end", seconds=idle)
+            raise WebSocketDisconnect(1001, "no mic frames") from None
         action = data.get("action")
         if action == "audio":
+            heard = asyncio.get_running_loop().time()
             if audio := _mic(meter, data):
                 await session.send_audio(audio)
         elif action == "text":
