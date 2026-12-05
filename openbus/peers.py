@@ -132,15 +132,20 @@ class Fleet:
     async def _follow(self, peer: Peer) -> None:
         version = None
         while True:
+            # auth: the hub's login or account was refused. Not a blip: no grace for it.
+            why = auth = None
             try:
                 r = await self.client.get(f"{peer.url}/api/state",
                                           params={} if version is None else {"v": version},
                                           headers=await peer_auth.headers_for(peer),
                                           timeout=httpx.Timeout(10.0, read=STATE_READ))
-                if not (why := refusal(peer, r)):
+                why = auth = refusal(peer, r)
+                if not why:
                     r.raise_for_status()
                     state = r.json()
-            except (httpx.HTTPError, ValueError, peer_auth.AuthError) as e:
+            except peer_auth.AuthError as e:
+                why = auth = str(e)
+            except (httpx.HTTPError, ValueError) as e:
                 why = str(e) or type(e).__name__
             if why:
                 if peer.error is None:
@@ -148,9 +153,8 @@ class Fleet:
                     down = time.monotonic()
                 was = peer.state, peer.error
                 peer.error, version = why, None
-                if peer.state is not None and time.monotonic() - down >= GRACE:
-                    logger.warning("Machine %s still unreachable after %.0fs: panes dropped",
-                                   peer.name, GRACE)
+                if peer.state is not None and (auth or time.monotonic() - down >= GRACE):
+                    logger.warning("Machine %s: panes dropped (%s)", peer.name, why)
                     peer.state = None
                 if was != (peer.state, peer.error):
                     self._bump()
