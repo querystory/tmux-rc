@@ -5,6 +5,7 @@ google.genai import happens lazily inside the try, and the gate returns before i
 """
 
 import json
+import logging
 import time
 
 import pytest
@@ -57,10 +58,24 @@ def test_success_message_shape_for_auth_and_timeout():
     assert "timed out" in llm._handle_llm_error(TimeoutError("read timed out"))
 
 
-def test_unknown_error_hides_exception_details():
+def test_unknown_error_passes_through_truncated(caplog):
     _reset()
-    msg = llm._handle_llm_error(ValueError("x" * 500))
-    assert msg == "LLM classifier failed"
+    err = ValueError("x" * 500)
+    with caplog.at_level(logging.WARNING, logger="openbus.llm"):
+        msg = llm._handle_llm_error(err)
+    assert msg == "x" * 200
+    assert llm._backoff["until"] == 0.0
+    assert caplog.records[-1].exc_info[1] is err
+
+
+def test_vertex_permission_error_keeps_its_message_and_traceback(caplog):
+    _reset()
+    err = RuntimeError("403 PERMISSION_DENIED: aiplatform.endpoints.predict")
+    with caplog.at_level(logging.WARNING, logger="openbus.llm"):
+        msg = llm._handle_llm_error(err, backend="vertex")
+    assert msg.startswith("403 PERMISSION_DENIED")
+    assert "LLM classifier failed" not in msg
+    assert caplog.records[-1].exc_info[1] is err
     assert llm._backoff["until"] == 0.0
 
 
@@ -77,7 +92,8 @@ def test_parse_json_raises_on_garbage():
 def test_malformed_json_is_expected_single_line_error():
     _reset()
     msg = llm._handle_llm_error(json.JSONDecodeError("Extra data", "{}", 2))
-    assert msg == "model returned malformed JSON"
+    assert msg.startswith("model returned malformed JSON:")
+    assert "Extra data" in msg
     # Still must NOT arm the SHARED backoff (#210): that pause applies to every pane, and
     # malformed JSON is a property of ONE pane's screen. The retry for that pane is
     # bounded per-pane in the watcher instead — see PARSE_RETRIES.

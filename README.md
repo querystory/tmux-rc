@@ -277,7 +277,7 @@ Loaded from `.env` at startup (real shell env vars still override). See `.env.ex
 | `GOOGLE_APPLICATION_CREDENTIALS` | — | absolute path to the Vertex service-account key ([why](docs/design/durable-vertex-auth.md)) |
 | `VERTEX_AI_REGION_GEMINI` | `global` | Vertex region |
 | `TMUXRC_GEMINI_MODEL` | `gemini-3.1-flash-lite` | the classifier model |
-| `TMUXRC_LLM_API` | unset | `openai` for Chat Completions or `anthropic` for Messages. With all compatible-provider settings unset, the classifier uses Vertex or AI Studio |
+| `TMUXRC_LLM_API` | unset | `openai` for Chat Completions or `anthropic` for Messages. With these settings unset or blank, the classifier uses Vertex or AI Studio |
 | `TMUXRC_LLM_BASE_URL` | unset | API base URL including any path prefix |
 | `TMUXRC_LLM_MODEL` | unset | model ID as advertised by the configured endpoint |
 | `TMUXRC_LLM_API_KEY` | unset | dedicated optional key for the configured endpoint. Keep it in `~/.config/tmux-rc/openai.env` (mode 600) |
@@ -312,9 +312,9 @@ Loaded from `.env` at startup (real shell env vars still override). See `.env.ex
 | `TMUXRC_PREFER_IPV4` | `1` | outbound connections prefer IPv4; `0` if your v6 works and v4 does not |
 | `TMUXRC_RELOAD` | `1` from a checkout, `0` installed | restart on source changes (`make dev`); the unit sets `0` |
 | `TMUXRC_LOG_LEVEL` | `INFO` | daemon log level |
-| `TMUXRC_METRICS_LOG` / `TMUXRC_LLM_LOG` | `/tmp/tmux-rc-metrics.jsonl` / `/tmp/tmux-rc-llm.log` | per-call usage ledger (JSONL) and classifier status, timing, and safe failure reasons |
+| `TMUXRC_METRICS_LOG` / `TMUXRC_LLM_LOG` | `/tmp/tmux-rc-metrics.jsonl` / `/tmp/tmux-rc-llm.log` | per-call cost ledger (JSONL) and the model's inputs and outputs, for debugging |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_EXPORTER_OTLP_HEADERS` | unset | OTLP/gRPC receiver for per-call telemetry, and its `authorization=Bearer <token>`; unset = off |
-| `TMUXRC_QSDEBUG` | unset | `1` enables additional content telemetry for actions, Live Mode and client errors |
+| `TMUXRC_QSDEBUG` | unset | `1` also sends raw pane text and model output to telemetry (privacy: content leaves the host) |
 
 Set these three variables together in `.env` to use a compatible classifier endpoint.
 
@@ -337,8 +337,8 @@ classifier error and uses heuristics. Live Mode uses its own settings.
 
 The scheduled digest uses the same configured endpoint and model, and defaults to a
 600-second HTTP timeout when `TMUXRC_LLM_TIMEOUT_MS` is unset. Its Gemini-only model
-and thinking overrides apply on the legacy route. Classifier logs and OTLP parse records
-contain operational metadata. The model requests themselves carry the content to classify.
+and thinking overrides apply on the legacy route. An empty `TMUXRC_LLM_API=` (or any
+other blank value) leaves the Vertex route in place.
 
 ### What it costs
 

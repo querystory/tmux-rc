@@ -2,21 +2,15 @@ from __future__ import annotations
 
 import json
 import os
-import socket
-import threading
-import time
 from base64 import b64encode
-from concurrent.futures import Future
-from contextlib import closing, suppress
 from dataclasses import dataclass, field
-from http.client import HTTPConnection, HTTPException, HTTPResponse, HTTPSConnection, LineTooLong
 from ipaddress import ip_address
 from urllib.parse import SplitResult, urlsplit
 
+import httpx
+
 _ENV = ("TMUXRC_LLM_API", "TMUXRC_LLM_BASE_URL", "TMUXRC_LLM_MODEL", "TMUXRC_LLM_API_KEY")
 _MAX_RESPONSE_BYTES = 1024 * 1024
-_MAX_CHUNK_LINE = 65536
-_dns_slots = threading.BoundedSemaphore(4)
 
 
 class ClassifierConfigError(ValueError):
@@ -42,7 +36,11 @@ class ClassifierEndpoint:
 
 
 def classifier_configured() -> bool:
-    return any(name in os.environ for name in _ENV)
+    """True when a compatible endpoint is opted into.
+
+    A blank value counts as unset: an empty ``TMUXRC_LLM_API=`` must not turn off the
+    Vertex route."""
+    return any(os.environ.get(n, "").strip() for n in _ENV)
 
 
 def _loopback(host: str) -> bool:
@@ -78,152 +76,31 @@ def classifier_endpoint() -> ClassifierEndpoint | None:
     return ClassifierEndpoint(api, url, model, key)
 
 
-def _addresses(host: str, port: int, timeout: float) -> list:
-    if host == "localhost":
-        return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("127.0.0.1", port)),
-                (socket.AF_INET6, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("::1", port, 0, 0))]
-    try:
-        ip_address(host)
-    except ValueError:
-        pass
-    else:
-        return socket.getaddrinfo(host, port, type=socket.SOCK_STREAM, flags=socket.AI_NUMERICHOST)
-
-    if not _dns_slots.acquire(blocking=False):
-        raise TimeoutError
-    future = Future()
-
-    def resolve():
-        try:
-            future.set_result(socket.getaddrinfo(host, port, type=socket.SOCK_STREAM))
-        except (OSError, ValueError) as exc:
-            future.set_exception(exc)
-        finally:
-            _dns_slots.release()
-
-    try:
-        threading.Thread(target=resolve, daemon=True, name="classifier-dns").start()
-    except RuntimeError:
-        _dns_slots.release()
-        raise
-    return future.result(timeout=timeout)
-
-
-class _RequestDeadline:
-    def __init__(self, deadline: float):
-        self.deadline = deadline
-        self._lock = threading.Lock()
-        self._socket: socket.socket | None = None
-        self._timer = threading.Timer(self.remaining(), self._interrupt)
-        self._timer.daemon = True
-
-    def remaining(self) -> float:
-        remaining = self.deadline - time.monotonic()
-        if remaining <= 0:
-            raise TimeoutError
-        return remaining
-
-    def __enter__(self):
-        self._timer.start()
-        return self
-
-    def __exit__(self, *exc):
-        self._timer.cancel()
-        self._close()
-
-    def _close(self) -> None:
-        with self._lock:
-            if self._socket is not None:
-                self._socket.close()
-                self._socket = None
-
-    def _interrupt(self) -> None:
-        with self._lock, suppress(OSError):
-            if self._socket is not None:
-                self._socket.shutdown(socket.SHUT_RDWR)
-
-    def connect(self, address: tuple[str, int], timeout: float, source_address=None):
-        error = OSError("Classifier endpoint has no usable addresses")
-        for family, kind, proto, _, peer in _addresses(*address, min(timeout, self.remaining())):
-            sock = None
-            try:
-                sock = socket.socket(family, kind, proto)
-                with self._lock:
-                    sock.settimeout(min(timeout, self.remaining()))
-                    self._socket = sock.dup()
-                if source_address is not None:
-                    sock.bind(source_address)
-                sock.connect(peer)
-            except OSError as exc:
-                if sock is not None:
-                    sock.close()
-                self._close()
-                self.remaining()
-                error = exc
-            else:
-                return sock
-        raise error
-
-
-class _ClassifierResponse(HTTPResponse):
-    def _read_next_chunk_size(self) -> int:
-        line = self.fp.readline(_MAX_CHUNK_LINE + 1)
-        if len(line) > _MAX_CHUNK_LINE:
-            raise LineTooLong("chunk size")
-        if not line.endswith(b"\r\n"):
-            raise HTTPException("invalid chunk size")
-        size, separator, _ = line[:-2].partition(b";")
-        if separator:
-            size = size.rstrip(b" \t")
-        if not size or size.strip(b"0123456789abcdefABCDEF"):
-            raise HTTPException("invalid chunk size")
-        return int(size, 16)
-
-
-class _HTTPConnection(HTTPConnection):
-    response_class = _ClassifierResponse
-
-    def __init__(self, host, port, *, timeout, clock):
-        super().__init__(host, port, timeout=timeout)
-        self._create_connection = clock.connect
-
-
-class _HTTPSConnection(HTTPSConnection):
-    response_class = _ClassifierResponse
-
-    def __init__(self, host, port, *, timeout, clock):
-        super().__init__(host, port, timeout=timeout)
-        self._create_connection = clock.connect
-
-
-def _read_response(response, clock: _RequestDeadline) -> bytes:
-    if not 200 <= response.status < 300:
-        raise ClassifierHTTPError(response.status)
-    if response.length is not None and response.length > _MAX_RESPONSE_BYTES:
-        raise InvalidCompletionError
-    body = response.read(_MAX_RESPONSE_BYTES + 1)
-    clock.remaining()
-    if len(body) > _MAX_RESPONSE_BYTES or response.length:
-        raise InvalidCompletionError
-    return body
-
-
 def _post(endpoint: ClassifierEndpoint, route: str, payload: dict,
-          headers: dict, timeout: float, deadline: float) -> dict:
-    url = endpoint.base_url
-    connect = _HTTPSConnection if url.scheme == "https" else _HTTPConnection
-    port = url.port or connect.default_port
-    with _RequestDeadline(deadline) as clock, closing(
-        connect(url.hostname, port, timeout=timeout, clock=clock)
-    ) as conn:
-        try:
-            conn.request("POST", url.path.rstrip("/") + route, json.dumps(payload).encode(),
-                         {"Content-Type": "application/json", **headers})
-            with conn.getresponse() as response:
-                body = _read_response(response, clock)
-        except (OSError, HTTPException):
-            clock.remaining()
-            raise
+          headers: dict, timeout: float) -> dict:
+    # The caller's _with_deadline is the wall-clock bound. httpx owns connect, DNS,
+    # redirects and the read; follow_redirects stays off so a 3xx is a status, not a fetch.
+    try:
+        response = httpx.post(
+            endpoint.base_url.geturl().rstrip("/") + route,
+            json=payload,
+            headers=headers,
+            timeout=timeout,
+            follow_redirects=False,
+        )
+    except httpx.TimeoutException:
+        raise
+    except httpx.RequestError as exc:
+        raise ConnectionError(str(exc)) from exc
+    if not 200 <= response.status_code < 300:
+        raise ClassifierHTTPError(response.status_code)
+    declared = response.headers.get("content-length")
+    body = response.content
+    if (
+        ((declared or "").isdigit() and int(declared) > _MAX_RESPONSE_BYTES)
+        or len(body) > _MAX_RESPONSE_BYTES
+    ):
+        raise InvalidCompletionError
     result = json.loads(body)
     if not isinstance(result, dict):
         raise InvalidCompletionError
@@ -236,8 +113,7 @@ def _count(data, key: str) -> int:
 
 
 def complete(endpoint: ClassifierEndpoint, system: str | None, text: str, *,
-             image_png: bytes | None = None, timeout: float,
-             deadline: float) -> tuple[str, tuple[int, int, int]]:
+             image_png: bytes | None = None, timeout: float) -> tuple[str, tuple[int, int, int]]:
     image = b64encode(image_png).decode("ascii") if image_png is not None else None
     messages = []
     payload = {"model": endpoint.model, "messages": messages, "temperature": 0}
@@ -251,7 +127,7 @@ def complete(endpoint: ClassifierEndpoint, system: str | None, text: str, *,
         ]
         messages.append({"role": "user", "content": content})
         headers = {"Authorization": f"Bearer {endpoint.key}"} if endpoint.key else {}
-        result = _post(endpoint, "/chat/completions", payload, headers, timeout, deadline)
+        result = _post(endpoint, "/chat/completions", payload, headers, timeout)
         try:
             answer = result["choices"][0]["message"]["content"]
         except (KeyError, TypeError, IndexError):
@@ -274,7 +150,7 @@ def complete(endpoint: ClassifierEndpoint, system: str | None, text: str, *,
         headers = {"anthropic-version": "2023-06-01"}
         if endpoint.key:
             headers["x-api-key"] = endpoint.key
-        result = _post(endpoint, "/messages", payload, headers, timeout, deadline)
+        result = _post(endpoint, "/messages", payload, headers, timeout)
         blocks = result.get("content")
         if not isinstance(blocks, list):
             raise InvalidCompletionError

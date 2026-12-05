@@ -1,17 +1,14 @@
 import hashlib
 import json
 import logging
-import socket
-import ssl
 import threading
 import time
-from contextlib import nullcontext
-from http.client import HTTPResponse
-from io import BytesIO
 from queue import Queue
 from socketserver import StreamRequestHandler, TCPServer
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 
+import httpx
 import pytest
 
 from openbus import (
@@ -53,37 +50,23 @@ def _chat(answer, usage=None):
 
 @pytest.fixture
 def http(monkeypatch):
-    calls, responses, reads, raw = [], [], [], []
+    calls, responses, urls, redirects = [], [], [], []
 
-    class Connection:
-        default_port = 80
+    def post(url, *, json=None, headers=None, timeout=None, follow_redirects=None):
+        parsed = urlsplit(url)
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        calls.append((
+            (parsed.hostname, port, timeout), "POST", parsed.path, json, headers or {},
+        ))
+        urls.append(url)
+        redirects.append(follow_redirects)
+        status, data = responses.pop(0)
+        content = data if isinstance(data, bytes) else json_dumps(data).encode()
+        return httpx.Response(status, content=content)
 
-        def __init__(self, host, port, *, timeout, clock):
-            self.address = host, port, timeout
-
-        def request(self, method, target, body, headers):
-            raw.append(body)
-            calls.append((self.address, method, target, json.loads(body), headers))
-
-        def getresponse(self):
-            status, data = responses.pop(0)
-
-            def read(limit):
-                reads.append(data)
-                body = data if isinstance(data, bytes) else json.dumps(data).encode()
-                return body[:limit]
-
-            return nullcontext(SimpleNamespace(status=status, length=None, read=read))
-
-        def close(self):
-            pass
-
-    class SecureConnection(Connection):
-        default_port = 443
-
-    monkeypatch.setattr(llm_compatible, "_HTTPConnection", Connection)
-    monkeypatch.setattr(llm_compatible, "_HTTPSConnection", SecureConnection)
-    return SimpleNamespace(calls=calls, responses=responses, reads=reads, raw=raw)
+    json_dumps = json.dumps
+    monkeypatch.setattr(llm_compatible.httpx, "post", post)
+    return SimpleNamespace(calls=calls, responses=responses, urls=urls, redirects=redirects)
 
 
 def test_chat_completion_shapes_png_json_and_usage(endpoint, http, monkeypatch):
@@ -100,7 +83,8 @@ def test_chat_completion_shapes_png_json_and_usage(endpoint, http, monkeypatch):
     address, method, route, body, headers = http.calls[0]
     assert address == ("127.0.0.1", 8080, llm._TIMEOUT_MS / 1000)
     assert (method, route) == ("POST", "/gateway/v1/chat/completions")
-    assert headers == {"Content-Type": "application/json"}
+    assert headers == {}
+    assert http.redirects == [False]
     expected = {
         "model": "example-model",
         "messages": [
@@ -114,7 +98,6 @@ def test_chat_completion_shapes_png_json_and_usage(endpoint, http, monkeypatch):
         "response_format": {"type": "json_object"},
     }
     assert body == expected
-    assert http.raw == [json.dumps(expected).encode()]
     assert llm.usage_totals()["in_tokens"] == 300
     assert llm.usage_totals()["out_tokens"] == 20
     assert llm.usage_totals()["parser_cost"] == pytest.approx(.00066)
@@ -137,8 +120,8 @@ def test_messages_shape_auth_and_usage(endpoint, http, monkeypatch):
     address, method, route, body, headers = http.calls[0]
     assert address[:2] == ("api.example.test", 443)
     assert (method, route) == ("POST", "/v1/messages")
-    assert headers == {"Content-Type": "application/json", "anthropic-version": "2023-06-01",
-                       "x-api-key": key}
+    assert headers == {"anthropic-version": "2023-06-01", "x-api-key": key}
+    assert http.redirects == [False]
     expected = {
         "model": "example-model",
         "messages": [{"role": "user", "content": [
@@ -152,7 +135,6 @@ def test_messages_shape_auth_and_usage(endpoint, http, monkeypatch):
         "max_tokens": 8192,
     }
     assert body == expected
-    assert http.raw == [json.dumps(expected).encode()]
     assert llm.usage_totals()["in_tokens"] == 20
     assert llm.usage_totals()["out_tokens"] == 10
 
@@ -192,41 +174,18 @@ def test_cleartext_loopback_endpoints_are_allowed(endpoint, monkeypatch, host):
     assert llm_compatible.classifier_endpoint().base_url.hostname == host.lower().strip("[]")
 
 
-@pytest.mark.parametrize(("scheme", "port_suffix", "expected_port", "host_header"), [
-    ("http", "", 80, b"[::1]"),
-    ("https", "", 443, b"[::1]"),
-    ("http", ":8080", 8080, b"[::1]:8080"),
+@pytest.mark.parametrize(("base", "url", "port"), [
+    ("http://[::1]/gateway/v1", "http://[::1]/gateway/v1/chat/completions", 80),
+    ("https://[::1]/gateway/v1", "https://[::1]/gateway/v1/chat/completions", 443),
+    ("http://[::1]:8080/gateway/v1", "http://[::1]:8080/gateway/v1/chat/completions", 8080),
 ])
-def test_ipv6_endpoint_connects_and_sends_the_correct_host(
-    endpoint, monkeypatch, scheme, port_suffix, expected_port, host_header,
-):
-    monkeypatch.setenv("TMUXRC_LLM_BASE_URL", f"{scheme}://[::1]{port_suffix}/gateway/v1")
-    body = json.dumps(_chat('{"activity": "idle"}')).encode()
-    response = (
-        b"HTTP/1.1 200 OK\r\n"
-        + f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode()
-        + body
-    )
-    connections, sent, tls_hosts = [], [], []
-    sock = SimpleNamespace(sendall=sent.append, makefile=lambda *_: BytesIO(response),
-                           setsockopt=lambda *_: None, close=lambda: None)
-
-    def connect(self, peer, timeout, source_address=None):
-        connections.append(peer)
-        return sock
-
-    def wrap_socket(self, sock, *, server_hostname):
-        tls_hosts.append(server_hostname)
-        return sock
-
-    monkeypatch.setattr(llm_compatible._RequestDeadline, "connect", connect)
-    monkeypatch.setattr(ssl.SSLContext, "wrap_socket", wrap_socket)
+def test_ipv6_endpoint_posts_the_bracketed_url(endpoint, http, monkeypatch, base, url, port):
+    monkeypatch.setenv("TMUXRC_LLM_BASE_URL", base)
+    http.responses.append((200, _chat('{"activity": "idle"}')))
     assert llm.classify_text("Return JSON", "Planted mint.") == {"activity": "idle"}
-    assert connections == [("::1", expected_port)]
-    assert tls_hosts == (["::1"] if scheme == "https" else [])
-    request = b"".join(sent)
-    assert request.startswith(b"POST /gateway/v1/chat/completions HTTP/1.1\r\n")
-    assert b"\r\nHost: " + host_header + b"\r\n" in request
+    assert http.urls == [url]
+    assert http.redirects == [False]
+    assert http.calls[0][0][:2] == ("::1", port)
 
 
 @pytest.mark.parametrize("explicit", [True, False])
@@ -252,7 +211,7 @@ def test_disabled_guard_precedes_provider_resolution(endpoint, http, monkeypatch
 def test_malformed_content_does_not_pause_other_calls(endpoint, http, data, error):
     http.responses.extend([(200, data), (200, _chat("{}"))])
     assert llm.classify_text("JSON", "Grow mint.") is None
-    assert llm.last_error["msg"] == error
+    assert llm.last_error["msg"].startswith(error)
     assert not llm.backing_off()
     assert llm.classify_text("JSON", "Grow thyme.") == {}
     assert llm.last_error["msg"] is None
@@ -265,7 +224,6 @@ def test_http_status_backoff_and_recovery(endpoint, http, monkeypatch, status, p
     assert llm.classify_text("JSON", "Grow mint.") is None
     assert str(status) in llm.last_error["msg"]
     assert llm.backing_off() is pause
-    assert not http.reads
     if pause:
         assert llm.summarize_events(["Read the planting guide"]) is None
         assert len(http.calls) == 1
@@ -328,128 +286,95 @@ def synthetic_relay(endpoint, monkeypatch):
             thread.join(timeout=1)
 
 
-@pytest.mark.parametrize("mode", ["stalled", "drip"])
-def test_body_deadline_closes_socket_and_releases_capacity(synthetic_relay, monkeypatch, mode):
+def test_http_timeout_closes_the_socket_and_releases_capacity(synthetic_relay, monkeypatch):
     modes, outcomes, requests = synthetic_relay
     slots = threading.BoundedSemaphore(1)
     monkeypatch.setattr(llm, "_slots", slots)
-    monkeypatch.setattr(llm, "_TIMEOUT_MS", 4000)
-    monkeypatch.setattr(llm, "_DEADLINE_S", .75)
-    modes.put(mode)
+    monkeypatch.setattr(llm, "_TIMEOUT_MS", 300)
+    monkeypatch.setattr(llm, "_DEADLINE_S", 5)
+    modes.put("stalled")
     assert llm.classify_text("JSON", "Grow mint.") is None
     request, headers, body = requests.get_nowait()
     assert request == b"POST /v1/chat/completions HTTP/1.1\r\n"
-    assert headers == {
-        b"host": headers[b"host"],
-        b"accept-encoding": b"identity",
-        b"content-length": str(len(body)).encode(),
-        b"content-type": b"application/json",
-    }
+    assert headers[b"content-type"].startswith(b"application/json")
     assert headers[b"host"].startswith(b"127.0.0.1:")
-    assert body == (
-        b'{"model": "example-model", "messages": [{"role": "system", "content": "JSON"}, '
-        b'{"role": "user", "content": "Grow mint."}], "temperature": 0, '
-        b'"response_format": {"type": "json_object"}}'
-    )
-    assert llm.last_error["msg"] == "openai request timed out"
+    assert json.loads(body) == {
+        "model": "example-model",
+        "messages": [
+            {"role": "system", "content": "JSON"},
+            {"role": "user", "content": "Grow mint."},
+        ],
+        "temperature": 0,
+        "response_format": {"type": "json_object"},
+    }
+    assert "timed out" in llm.last_error["msg"]
     assert llm.backing_off()
-    assert outcomes.get(timeout=1.5) == "closed"
-    assert slots.acquire(timeout=1.5)
+    assert outcomes.get(timeout=2) == "closed"
+    assert slots.acquire(timeout=2)
     slots.release()
 
     monkeypatch.setitem(llm._backoff, "until", 0.)
-    monkeypatch.setattr(llm, "_DEADLINE_S", 3)
     modes.put("delayed")
     assert llm.classify_text("JSON", "Grow thyme.") == {"activity": "idle"}
     assert llm.last_error["msg"] is None
 
 
-@pytest.mark.parametrize("chunk_size", [b"-1\r\n", b"+1\r\n", b"0x1\r\n", b"0_1\r\n",
-                                         b" 1\r\n", b"z\r\n", b"1\n", b"\r\n"])
-def test_malformed_chunk_size_never_reaches_body_read(synthetic_relay, monkeypatch, chunk_size):
-    modes, _, _ = synthetic_relay
-    counts = []
-    safe_read = HTTPResponse._safe_read
-
-    def record_read(response, count):
-        counts.append(count)
-        return safe_read(response, count)
-
-    monkeypatch.setattr(HTTPResponse, "_safe_read", record_read)
-    modes.put(chunk_size + b"x\r\n0\r\n\r\n")
-    assert llm.classify_text("JSON", "Grow mint.") is None
-    assert counts == []
-    assert llm.last_error["msg"] == "openai classifier connection failed"
-    assert llm.backing_off()
-
-
-def test_valid_chunked_response_preserves_result_and_request_bytes(synthetic_relay):
+def test_chunked_response_parses(synthetic_relay):
     modes, _, requests = synthetic_relay
     body = json.dumps(_chat('{"activity": "idle"}')).encode()
-    chunks = (body[:12], body[12:])
-    modes.put("ok")
-    modes.put(
-        b"".join(f'{len(chunk):X}\t; part="garden"\r\n'.encode() + chunk + b"\r\n"
-                 for chunk in chunks)
-        + b"00\r\nX-Example-Trailer: done\r\n\r\n"
-    )
+    modes.put(f"{len(body):X}\r\n".encode() + body + b"\r\n0\r\n\r\n")
     assert llm.classify_text("JSON", "Grow mint.") == {"activity": "idle"}
-    assert llm.classify_text("JSON", "Grow mint.") == {"activity": "idle"}
-    first, second = requests.get_nowait(), requests.get_nowait()
-    assert first == second
-    assert tuple(first[1].items()) == tuple(second[1].items())
+    request, headers, sent = requests.get_nowait()
+    assert request.startswith(b"POST /v1/chat/completions ")
+    assert json.loads(sent)["messages"][-1]["content"] == "Grow mint."
+    assert headers[b"content-type"].startswith(b"application/json")
 
 
-@pytest.mark.parametrize("declared", [None, 65])
-def test_response_size_limit_caps_unframed_reads_and_rejects_large_lengths(monkeypatch, declared):
+def test_oversized_response_is_rejected(endpoint, http, monkeypatch):
     monkeypatch.setattr(llm_compatible, "_MAX_RESPONSE_BYTES", 64)
-    limits = []
-
-    def read(limit):
-        limits.append(limit)
-        return b"x" * limit
-
-    response = SimpleNamespace(status=200, length=declared, read=read)
-    clock = llm_compatible._RequestDeadline(time.monotonic() + 1)
-    with pytest.raises(llm_compatible.InvalidCompletionError):
-        llm_compatible._read_response(response, clock)
-    assert limits == ([65] if declared is None else [])
+    http.responses.append((200, b"x" * 65))
+    assert llm.classify_text("JSON", "Grow mint.") is None
+    assert llm.last_error["msg"] == "model returned an invalid response"
+    assert not llm.backing_off()
 
 
-def test_stalled_dns_releases_request_capacity(synthetic_relay, monkeypatch):
-    modes, _, _ = synthetic_relay
-    started, release, finished = threading.Event(), threading.Event(), threading.Event()
-    getaddrinfo = socket.getaddrinfo
+def test_blank_settings_keep_the_vertex_route(monkeypatch):
+    for name in llm_compatible._ENV:
+        monkeypatch.setenv(name, "  ")
+    assert llm_compatible.classifier_configured() is False
+    assert llm_compatible.classifier_endpoint() is None
+    seen = []
 
-    def resolve(host, *args, **kwargs):
-        if host == "api.example.test":
-            started.set()
-            release.wait(8)
-            finished.set()
-            raise OSError
-        return getaddrinfo(host, *args, **kwargs)
+    def complete(endpoint, *_args, **_kwargs):
+        seen.append(endpoint)
+        return "{}", (0, 0, 0, 0.)
 
-    slots = threading.BoundedSemaphore(1)
-    monkeypatch.setattr(socket, "getaddrinfo", resolve)
-    monkeypatch.setattr(llm, "_slots", slots)
-    monkeypatch.setattr(llm, "_DEADLINE_S", .75)
-    try:
-        with monkeypatch.context() as external:
-            external.setenv("TMUXRC_LLM_BASE_URL", "https://api.example.test/v1")
-            assert llm.classify_text("JSON", "Grow mint.") is None
-        assert started.is_set() and not finished.is_set()
-        assert slots.acquire(timeout=1.5)
-        slots.release()
-        monkeypatch.setitem(llm._backoff, "until", 0.)
-        monkeypatch.setattr(llm, "_DEADLINE_S", 3)
-        modes.put("delayed")
-        assert llm.classify_text("JSON", "Grow thyme.") == {"activity": "idle"}
-    finally:
-        release.set()
-        assert finished.wait(1)
+    monkeypatch.setattr(llm, "_complete", complete)
+    monkeypatch.setattr(llm, "_backoff", {"delay": 0., "until": 0., "armed": 0., "reason": ""})
+    monkeypatch.setattr(llm, "last_error", {"msg": None})
+    monkeypatch.delenv("TMUXRC_NO_LLM", raising=False)
+    assert llm.classify_text("JSON", "Grow mint.") == {}
+    assert seen == [None]
 
 
-def test_debug_records_contain_metadata_only(endpoint, http, monkeypatch, caplog):
+def test_messages_strips_a_surrounding_json_fence(endpoint, http, monkeypatch):
+    monkeypatch.setenv("TMUXRC_LLM_API", "anthropic")
+    fenced = '```json\n{"activity": "idle"}\n```'
+    http.responses.append((200, {
+        "content": [{"type": "text", "text": fenced}],
+        "usage": {"input_tokens": 1, "output_tokens": 1},
+    }))
+    assert llm.classify_text("Return JSON", "Look at the garden") == {"activity": "idle"}
+
+
+def test_chat_completions_leaves_a_json_fence_unparsed(endpoint, http):
+    http.responses.append((200, _chat('```json\n{"activity": "idle"}\n```')))
+    assert llm.classify_text("JSON", "Grow mint.") is None
+    assert llm.last_error["msg"].startswith("model returned malformed JSON")
+    assert not llm.backing_off()
+
+
+def test_traces_and_debug_telemetry_keep_the_parse(endpoint, http, monkeypatch, caplog):
     emitted = []
     monkeypatch.setattr(telemetry, "QSDEBUG", True)
     monkeypatch.setattr(telemetry, "_emit_record", lambda body, attrs: emitted.append(attrs))
@@ -461,18 +386,40 @@ def test_debug_records_contain_metadata_only(endpoint, http, monkeypatch, caplog
         (401, b"error-body-marker"),
     ])
     with caplog.at_level(logging.DEBUG):
-        assert llm.classify_text("system-marker", "pane-marker", pane_label="label-marker") == {
-            "activity": "model-marker",
-        }
-        assert llm.classify_text("system-marker", "pane-marker", pane_label="label-marker") is None
+        assert llm.classify_text(
+            "system-marker", "pane-marker", pane_uid="pane-1", pane_label="label-marker",
+        ) == {"activity": "model-marker"}
+        assert llm.classify_text(
+            "system-marker", "pane-marker", pane_uid="pane-1", pane_label="label-marker",
+        ) is None
     assert http.calls[0][-1]["Authorization"] == "Bearer fake-secret-marker"
-    assert emitted[0]["input_sha256"] == hashlib.sha256(b"pane-marker").hexdigest()
-    assert (emitted[0]["provider"], emitted[0]["model"]) == ("openai", "example-model")
-    assert "HTTP 401" in emitted[1]["error"]
-    logs = caplog.text + repr(emitted) + repr(llm.last_error)
-    for marker in ("fake-secret-marker", "system-marker", "pane-marker", "model-marker",
-                   "trailing-marker", "error-body-marker", "label-marker"):
-        assert marker not in logs
+    ok, failed = emitted
+    assert ok["input_sha256"] == hashlib.sha256(b"pane-marker").hexdigest()
+    assert (ok["provider"], ok["model"], ok["pane_label"], ok["activity"]) == (
+        "openai", "example-model", "label-marker", "model-marker",
+    )
+    assert ok["pane_text"] == "pane-marker"
+    assert "model-marker" in ok["output_json"]
+    assert failed["pane_label"] == "label-marker"
+    assert failed["pane_text"] == "pane-marker"
+    assert "output_json" not in failed and "activity" not in failed
+    assert "HTTP 401" in failed["error"]
+    assert "IN [" in caplog.text and "OUT:" in caplog.text and "ERROR on IN" in caplog.text
+    assert "pane-marker" in caplog.text and "model-marker" in caplog.text
+    assert "trailing-marker" in caplog.text and "label-marker" in caplog.text
+    assert "fake-secret-marker" not in caplog.text + repr(emitted)
+    assert "error-body-marker" not in caplog.text + repr(emitted)
+
+
+def test_parse_record_omits_content_unless_debug(endpoint, http, monkeypatch):
+    emitted = []
+    monkeypatch.setattr(telemetry, "QSDEBUG", False)
+    monkeypatch.setattr(telemetry, "_emit_record", lambda body, attrs: emitted.append(attrs))
+    http.responses.append((200, _chat('{"activity": "idle"}')))
+    assert llm.classify_text("sys", "pane", pane_label="Garden") == {"activity": "idle"}
+    assert emitted[0]["activity"] == "idle"
+    assert emitted[0]["pane_label"] == "Garden"
+    assert "pane_text" not in emitted[0] and "output_json" not in emitted[0]
 
 
 def test_watcher_normalizes_cards_and_reuses_unchanged_frame(endpoint, http, monkeypatch, caplog):
@@ -501,14 +448,14 @@ def test_watcher_normalizes_cards_and_reuses_unchanged_frame(endpoint, http, mon
     assert state["copyables"] == [{"label": "Plant", "text": "plant mint"}]
     assert [event["text"] for event in state["events"]] == [marker]
     assert [event["text"] for event in w.events_log[pane.id]] == [marker]
-    assert f"{pane.id}: dropped 1 re-emitted event(s)" in caplog.messages
-    assert marker not in caplog.text
+    assert f"{pane.id}: dropped 1 re-emitted event(s)" in caplog.text
+    assert marker in caplog.text
     assert w._tick_pane(pane)["headline"] == "Chose a herb"
     assert len(http.calls) == 2
     assert http.calls[1][3]["messages"][-1]["content"] == "Should we plant mint?"
 
 
-def test_pane_removal_telemetry_uses_only_identity(monkeypatch):
+def test_pane_removal_telemetry_keeps_the_last_label(monkeypatch):
     emitted = []
     monkeypatch.setattr(telemetry, "QSDEBUG", True)
     monkeypatch.setattr(telemetry, "_emit_record",
@@ -521,7 +468,8 @@ def test_pane_removal_telemetry_uses_only_identity(monkeypatch):
     assert emitted == [
         ("tmux-rc pane", {"event": "pane_created", "pane_uid": "example-server:%1",
                          "pane_label": "Garden"}),
-        ("tmux-rc pane", {"event": "pane_removed", "pane_uid": "example-server:%1"}),
+        ("tmux-rc pane", {"event": "pane_removed", "pane_uid": "example-server:%1",
+                         "pane_label": "Mint conversation", "tool": "garden-tool"}),
     ]
     assert "%1" not in w._state
 
