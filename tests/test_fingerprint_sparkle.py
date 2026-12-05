@@ -159,6 +159,7 @@ def test_fx_blinking_activity_marker_and_timer_share_one_fingerprint():
     on = "• Thinking (8s) · ↓ 1.4k\n\n❯ \n\nauto · opus 4-7 · herb-garden (main)"
     off = "  Thinking (9s) · ↓ 1.5k\n\n❯ \n\nauto · opus 4-7 · herb-garden (main)"
     assert _fingerprint(on) == _fingerprint(off)
+    assert _fingerprint("• Compacting 0% (0s)") == _fingerprint("  Compacting 0% (1s)")
     idle = "❯ \n\nauto · opus 4-7 · herb-garden (main)"
     assert _fingerprint(on) != _fingerprint(idle)
 

@@ -167,8 +167,8 @@ _VOLATILE_RE = re.compile(
     r"|· \d+ 🛠 · \d+ req · [\d.]+%/[\d.]+[KM]"
     rf"|^ ?\S(?= [\dhms ]+ > {_OMP_ROW})"
     # fx's activity dot, which blinks to a blank cell, found by the elapsed time after its
-    # status word ("• Thinking (8s)"), as omp's spinner cell is above.
-    r"|^[• ](?= \w+ \([\dhms ]+\))"
+    # status word ("• Thinking (8s)", "• Compacting 0% (0s)"), as omp's spinner cell is above.
+    r"|^[• ](?= \w+(?: \d+%)? \([\dhms ]+\))"
     r"|[⏳✳✻✶✷✽❋⣾⣽⣻⢿⡿⣟⣯⣷◐◓◑◒▰▱■⬝]"  # spinner glyphs (OpenCode's blocks too)
     # (Codex's moving "sparkle" animation needs more than deletion — see _SPARKLE_RE.)
     # trailing whitespace, outside the group so one run has one quantifier, and only from
