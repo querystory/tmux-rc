@@ -44,6 +44,7 @@ def _prune(tmp: Path) -> None:
 # one for a fallback.
 _prune(Path(next(filter(None, map(os.environ.get, ("TMPDIR", "TEMP", "TMP"))), "/tmp")))
 RUN = Path(tempfile.mkdtemp(prefix=f"tmux-rc-demo-{os.getpid()}-"))
+_prune(RUN.parent)  # where tempfile put it, if it passed the named root over (unwritable)
 atexit.register(shutil.rmtree, RUN, ignore_errors=True)
 
 # Before openbus.server loads .env: an existing variable wins over the file, so an empty
