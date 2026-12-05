@@ -1335,7 +1335,9 @@ def classify(
         if _host_tool(pane) == "antigravity":
             prompt += ("\nThis pane runs Antigravity CLI (agy). Include antigravity among the "
                        "allowed tool values and report tool=antigravity. The selected model "
-                       "(Gemini, Argon, Claude, etc.) is its backend, not the host agent.\n")
+                       "(Gemini, Argon, Claude, etc.) is its backend, not the host agent. "
+                       "Its pickers ignore digits, so a list whose rows carry digits under a "
+                       '> highlight is still answer_style "cursor", selected on the > row.\n')
         if re.search(
             r"(?im)^\s*(?:Background terminals\s*:|\d+ background terminals? running\b)", text,
         ):
@@ -1386,6 +1388,12 @@ def classify(
         result.update(tool="shell", activity="idle")
         result.pop("question", None)
         result.pop("rewind", None)
+    # The mode is Claude Code's status line, read as it is for the model's context, in the
+    # words the screen shows: the model's own "mode" picks from a list with no auto mode.
+    # Only on a Claude card, since another agent's last rows may quote that line.
+    result.pop("mode", None)
+    if result.get("tool") == "claude" and (mode := claude_mode(visible)):
+        result["mode"] = mode
     _fold_sends(result)
     # Before grounding, since a misquoted ask would otherwise send the re-read a viewport
     # cut above the quota notice (the re-read's own ask is dropped inside it).
@@ -1512,6 +1520,16 @@ def classify(
             # without buttons the user types exactly what the screen asks for.
             style = question["answer_style"] = "text"
             question.pop("options", None)
+        # A key answer sends exactly one key per option, so each must be one key.
+        keys, options = question.get("keys"), question.get("options")
+        if style == "key" and not (isinstance(keys, list) and isinstance(options, list)
+                                   and len(keys) == len(options) > 0 and all(
+                                       isinstance(k, str) and len(k) == 1 and k.isprintable()
+                                       and not k.isspace() for k in keys)):
+            style = question["answer_style"] = "text"
+            question.pop("options", None)
+        if style != "key":
+            question.pop("keys", None)
         # Numbered menus only: a cursor picker is a plain choice, never an approval.
         if context := style == "menu" and asked and _widget_text(asked, visible):
             question["context"] = context
