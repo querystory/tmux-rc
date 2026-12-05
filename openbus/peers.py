@@ -51,7 +51,8 @@ RETRY = 5.0  # after a failed poll: a peer that is down is retried, not hammered
 # connection (an hour, say) drops it for a few seconds as it reconnects, and a fleet whose
 # panes vanish and return on every such blip tells the user a machine is gone when it is not.
 GRACE = 30.0
-ROUTED = ("pane_id", "pane", "session")  # fields, in a body or a reply, that name a peer's object
+# Fields, in a body or a reply, that name a peer's object (`was`: the session a rename showed).
+ROUTED = ("pane_id", "pane", "session", "was")
 BODY_MAX = 1 << 20  # a JSON body larger than this is an upload, not an address: never parsed
 IAP = "iap+"  # a peer URL's prefix: the peer sits behind an identity-aware proxy
 # Not forwarded: the hop's own framing, the browser's origin headers, which the hub has
@@ -102,6 +103,13 @@ def refusal(peer: Peer, r: httpx.Response) -> str | None:
 
 def tag(value, name: str):
     return f"{name}{SEP}{value}" if isinstance(value, str) and value else value
+
+
+def _tag_reply(doc: dict, name: str) -> dict:
+    fix = {k: tag(doc[k], name) for k in ROUTED if k in doc}
+    if isinstance(doc.get("killed"), list):  # close and expunge: [[pane_id, birth], ...]
+        fix["killed"] = [[tag(pane, name), *rest] for pane, *rest in doc["killed"]]
+    return {**doc, **fix}
 
 
 class Fleet:
@@ -160,12 +168,13 @@ class Fleet:
                     self._bump()
                 await asyncio.sleep(RETRY)
                 continue
-            if peer.state is None or state.get("version") != version:
-                if peer.error:
-                    logger.info("Machine %s is back", peer.name)
-                peer.state, peer.error = state, None
+            if peer.error:
+                logger.info("Machine %s is back", peer.name)
+            # Kept even when unchanged: its worktrees refresh apart from its version.
+            changed = peer.state is None or state.get("version") != version
+            peer.state, peer.error, version = state, None, state.get("version")
+            if changed:
                 self._bump()
-            version = state.get("version")
 
     async def hold(self, local: Awaitable) -> None:
         """Wait for the local watcher's change (`local`) or any peer's, whichever is first."""
@@ -181,9 +190,15 @@ class Fleet:
     def panes(self) -> list[dict]:
         out = []
         for peer in self.peers.values():
-            for pane in (peer.state or {}).get("panes", []):
-                out.append({**pane, "machine": peer.name,  # noqa: PERF401 (nested loop)
-                            **{k: tag(pane.get(k), peer.name) for k in ("pane_id", "session")}})
+            state = peer.state or {}
+            for pane in state.get("panes", []):
+                # Its own tmux prefix for the key row; its worktrees keyed apart from a
+                # same-path clone here, the path itself left as shown.
+                tree = pane.get("worktree")
+                out.append({**pane, "machine": peer.name,
+                            "prefix": state.get("prefix"),
+                            **{k: tag(pane.get(k), peer.name) for k in ("pane_id", "session")},
+                            "worktree": tree and {**tree, "key": tag(tree.get("key"), peer.name)}})
         return out
 
     def machines(self, host: str) -> list[dict]:
@@ -222,17 +237,18 @@ class Fleet:
                                      background=BackgroundTask(r.aclose))
         data = await r.aread()
         await r.aclose()
-        with suppress(ValueError):  # a reply naming a pane or session names it as the phone does
+        # A reply naming a pane or session names it as the phone does.
+        with suppress(ValueError, TypeError):
             doc = json.loads(data)
-            if isinstance(doc, dict) and any(isinstance(doc.get(k), str) for k in ROUTED):
-                data = json.dumps({**doc, **{k: tag(doc[k], peer.name)
-                                             for k in ROUTED if k in doc}}).encode()
+            if isinstance(doc, dict) and (tagged := _tag_reply(doc, peer.name)) != doc:
+                data = json.dumps(tagged).encode()
         return Response(data, r.status_code, headers=keep)
 
 
 class PeerProxy:
     """Send a request to the peer it names: by a pane id in its path, `?machine=<peer>`, or
-    a prefixed pane or session in its JSON body. Anything else is the hub's own."""
+    a prefixed pane or session in its JSON body, whose ids are unprefixed whichever named
+    it. Anything else is the hub's own. Two machines named in one request are refused."""
 
     def __init__(self, app):
         self.app = app
@@ -243,13 +259,16 @@ class PeerProxy:
             return await self.app(scope, receive, send)
         request = Request(scope, receive)
         query = [(k, v) for k, v in request.query_params.multi_items() if k != "machine"]
-        path, body, hit = scope["path"], None, None
+        path, body, named = scope["path"], None, {}  # machine name -> its Peer; "" the hub
         pane, slash, rest = path.removeprefix("/api/panes/").partition("/")
         if path.startswith("/api/panes/") and (hit := fleet.route(pane)):
             path = f"/api/panes/{quote(hit[1], safe='')}{slash}{rest}"
-        elif (machine := request.query_params.get("machine")) in fleet.peers:
-            hit = (fleet.peers[machine], "")
-        elif request.method in ("POST", "PUT") and request.headers.get(
+            named[hit[0].name] = hit[0]
+        elif path.startswith("/api/panes/%"):
+            named[""] = None
+        if (machine := request.query_params.get("machine")) in fleet.peers:
+            named[machine] = fleet.peers[machine]
+        if request.method in ("POST", "PUT") and request.headers.get(
                 "content-type", "").startswith("application/json") and int(
                 request.headers.get("content-length") or 0) <= BODY_MAX:
             body = await request.body()
@@ -257,14 +276,14 @@ class PeerProxy:
                 doc = json.loads(body)
                 routes = {k: r for k in ROUTED
                           if isinstance(doc, dict) and (r := fleet.route(doc.get(k)))}
-                if len({r[0].name for r in routes.values()}) > 1:
-                    return await PlainTextResponse("One request, one machine",
-                                                   status_code=400)(scope, receive, send)
+                named |= {r[0].name: r[0] for r in routes.values()}
                 if routes:
-                    hit = next(iter(routes.values()))
                     body = json.dumps({**doc, **{k: r[1] for k, r in routes.items()}}).encode()
-        if hit:
-            resp = await fleet.forward(request, hit[0], path, query, body)
+        if len(named) > 1:
+            return await PlainTextResponse("One request, one machine",
+                                           status_code=400)(scope, receive, send)
+        if peer := next(iter(named.values()), None):
+            resp = await fleet.forward(request, peer, path, query, body)
             return await resp(scope, receive, send)
         if body is not None:  # read to look for an address: the hub's own route reads it again
             receive = _replay(body, receive)
