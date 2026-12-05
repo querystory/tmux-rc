@@ -93,6 +93,18 @@ old, now = c.get(f"/scratch/?seen={before}"), c.get(f"/scratch/?seen={tag()}")
 print(int(old.headers["content-type"] == "image/gif" and now.status_code == 204))
 print(int(act("delete", "viewed").json() == {"done": ["viewed"]}),
       c.get("/scratch/viewed/").status_code)
+# Publish and Unpublish: refused until publishing is set up, which the gallery then offers;
+# only a folder with its page, and its card links the copy (scratch_publish's tests copy it)
+os.environ["TMUXRC_SCRATCH_PUBLISH"] = ""
+print(act("publish", "sub").status_code, int('class="publishing"' in c.get("/scratch/").text))
+os.environ.update(TMUXRC_SCRATCH_PUBLISH="gs://b/p", TMUXRC_SCRATCH_PUBLISH_URL="https://pub.example")
+server.scratch_publish.later = lambda job, name, tell: None
+server.app.state.push = SimpleNamespace(sender=SimpleNamespace(send=None))
+g = act("publish", "sub").json() == {"done": ["sub"]} and c.get("/scratch/").text
+print(int('class="publishing"' in g and 'href="https://pub.example/sub/" target="_blank"' in g),
+      act("publish", "wip").status_code,
+      int(act("unpublish", "sub").json() == {"done": ["sub"]}
+          and "pub.example" not in c.get("/scratch/").text))
 # The placeholder asks by image whether to reload: a 1px-wide answer while it is unchanged,
 # 2px once it changed or its page landed (never a navigation on a failed ask: client side).
 if server._scratch_dir:
@@ -138,6 +150,18 @@ if server._scratch_dir:
     print(int(same and v("?archived=1") not in (was, None) and v() == v("?archived=1")
               and c.get("/api/scratch/next/version").status_code
               == c.get("/api/scratch/..%2F/version").status_code == 404))
+# Where the host publishes, beside it the folder's published copy and why its last copy
+# failed, for the viewer's Publish; never an archived folder's, as the gallery's
+pub = lambda q="sub/version": c.get(f"/api/scratch/{q}").json()
+os.environ["TMUXRC_SCRATCH_PUBLISH"] = ""
+bare = "publishing" not in pub()
+os.environ["TMUXRC_SCRATCH_PUBLISH"] = "gs://b/p"
+(rev.parent / "sub" / "meta.json").write_text(
+    '{"title": "S", "publish": "https://pub.example/sub/", "publish_failed": "denied"}')
+print(int(bare and all("publishing" not in pub(f"rev/version{q}") for q in ("?archived=1", ""))
+          and {**pub(), "version": 0}
+          == {"version": 0, "publishing": True, "publish": "https://pub.example/sub/",
+              "publish_failed": "denied"}))
 """
 
 
@@ -244,10 +268,10 @@ def test_scratch_serves_only_inside_the_configured_dir(tmp_path):
     # one in progress, answering 202) counted as a visit.
     # Hidden files and directories (an .env, a .git) are refused, as the gallery skips them.
     # The placeholder marks itself apart from the page, and a plain 404 scans no accounts.
-    assert _probe({"TMUXRC_SCRATCH_DIR": str(scratch)}, tmp_path) == [
+    assert _probe({"TMUXRC_SCRATCH_DIR": str(scratch), "TMUXRC_SCRATCH_PUBLISH": ""}, tmp_path) == [
         200, 404, 404, 200, 307, 200, 404, 404, 404, 202, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-        1, 1, 1, 200, 200, 202, 200, 202, 202, 400, 1, 1, 1, 404, 2, 1, 2,
-        1, 1, 1, 1, 1, 1, 2, 2, 1, 1]
+        1, 1, 1, 200, 200, 202, 200, 202, 202, 400, 1, 1, 1, 404, 400, 0, 1, 400, 1, 2, 1, 2,
+        1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1]
 
 
 def test_scratch_is_off_unless_configured(tmp_path):

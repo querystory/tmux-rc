@@ -24,18 +24,15 @@ stay in the backend prompt; the voice prompt covers conversation and delegation.
 
 Configure `OPENAI_API_KEY` in `~/.config/tmux-rc/openai.env`, outside every checkout.
 Set `TMUXRC_LIVE_MODE=1` in the daemon environment (or root `.env`) and restart the
-daemon to load both settings. GPT-Live 1.1 and GPT-Live 1 then appear first in the picker,
-1.1 as the default voice model; picking another entry by its label still wins — but it is NOT a `TMUXRC_LIVE_MODELS` entry and cannot be
+daemon to load both settings. GPT-Live 1.1 then appears first in the picker as the default
+voice model; picking another entry by its label still wins — but it is NOT a `TMUXRC_LIVE_MODELS` entry and cannot be
 one: the seam opens a *connection* and hands it to the shared coroutines, whereas this
 adapter owns the whole *session*. So it is routed by label ahead of the table lookup and
 put first in `/api/version`'s menu under the same "only if its key is set" rule the table
 entries follow; the two lists have to agree on what is selectable, or the socket would
 refuse the one pick the menu just offered.
-1.1 is the default because it is a strict improvement on 1 at the same price: OpenAI
-reports more accurate transcription and a steadier accent across languages, over the same
-session protocol, so the two differ only in the model id `session.start` sends. 1 stays in
-the picker rather than being dropped, because each model has its own concurrent-session
-limit and a regression in the newer one should be one tap away from a comparison.
+GPT-Live 1 is not offered: OpenAI shuts it down on 2027-06-01, and 1.1 speaks the same
+session protocol at the same price, with more accurate transcription and a steadier accent.
 `TMUXRC_GPT_LIVE_VOICE` chooses the voice (default `marin`).
 `TMUXRC_GPT_LIVE_BACKEND` chooses the Responses model; changing it requires explicit
 input/cached/output prices (see `.env.example`). This adapter reaches OpenAI directly —
@@ -49,7 +46,11 @@ silent audio flowing, so the Live clock and backend speech continue. There is no
 commit, response trigger for audio, or invented spoken-turn completion. Transcript
 timestamps provide display-only gap grouping; overlapping fragments never run tools.
 
-Full pane updates go into backend conversation context. Changed pane digests also
+Each fleet update replaces the backend's instructions (`session.update`): its prompt is
+rebuilt with the panes as they stand now. Appended to its conversation instead, every
+snapshot stayed there and each later request re-read them all, about 9k tokens apiece on a
+large fleet, which was cost and latency rather than accuracy. Screens after the voice's own
+input still join the conversation, next to the action they follow. Changed pane digests also
 arrive as quiet `session.thinking.append` hints, conservatively bounded below its
 500-token limit. These hints never authorize actions. Function calls are collected
 from completed output items and run only after successful backend completion; every
@@ -98,9 +99,14 @@ same shape (its session wrapper, reconnect loop, tool dispatch, and audio pipeli
 because that work already burned down the non-obvious failure modes — see "Traps
 inherited" below.
 
-- **Client**: `getUserMedia` mic → `AudioContext` at 16 kHz → 4096-sample
-  Float32→Int16 PCM frames → base64 over the WebSocket. A gain-0 node keeps the graph
-  alive without echoing the mic to the speakers. Playback of the model's voice is the
+- **Client**: `getUserMedia` mic → the device-rate `AudioContext` (48 kHz on an iPhone;
+  it cannot be 16 kHz, because the same context plays the model's voice) → a streaming
+  windowed-sinc downsampler to 16 kHz (`web/m/resample.js`) → Float32→Int16 PCM frames.
+  The low-pass matters: plain interpolation folds everything above 8 kHz (sibilants,
+  room noise) back into the speech band, and resampling each frame on its own warps it
+  and clicks at every frame edge, both of which cost the recogniser accuracy. Frames go
+  base64 over the WebSocket. A gain-0 node keeps the graph alive without echoing the mic
+  to the speakers. Playback of the model's voice is the
   reverse: base64 24 kHz PCM chunks → queued `AudioBufferSourceNode`s.
 - **Daemon** (`openbus/live.py`): accepts the WS, builds the system prompt from live
   watcher state, opens the chosen model through the provider seam
@@ -366,8 +372,9 @@ under `~/.local/state/tmux-rc/live-audio/` (beside `history.sqlite3`, honouring
   itself dropped before sending it (its `lost_ms`, counted when the socket backlog
   overflows). Bursts, gaps and losses show up there rather than as mystery static.
 - `model.wav` is the provider's voice at its own rate; `events.jsonl` holds the
-  transcript deltas with any provider timing, errors (the provider's full error event,
-  which the browser never sees) and session start and end.
+  transcript deltas with any provider timing, each tool call (its name, target, full text
+  and result, so what was heard lines up with what was done in one file), errors (the
+  provider's full error event, which the browser never sees) and session start and end.
 
 These files hold the user's voice and everything said, so they stay on this machine:
 never in the repo, scratch, telemetry or an export. The folders are private to the user
@@ -379,6 +386,17 @@ and stops that recording: a debugging aid must never stall the audio it is meant
 diagnose, or be the thing that ends a session. "Forwarded" in `frames.jsonl` means handed
 to the provider adapter; a send that fails ends the connection, which `events.jsonl` records.
 Text sessions are not recorded: there is no audio to debug.
+
+The model's side gets the same treatment as the mic's: `model_frames.jsonl` stamps each
+frame of the model's voice on arrival, because a stall in what the user hears was
+otherwise only visible as transcripts arriving late, with no way to tell a quiet model
+from a stuck stream. GPT-Live's handoffs are in `events.jsonl` too: a `handoff` event
+when the voice model delegates, and a `backend` event with the text the backend handed
+back and how its response ended. The protocol never sends the task wording the voice
+model passes to the backend (the delegation event is metadata), so the user's transcript
+just before a `handoff` is the best record of what was asked. Its turns are backend
+responses that leave no tool call to continue, since Live has no spoken turn boundary to
+count and the audit otherwise said turns=0 for every session.
 
 ## Model providers (side-by-side)
 
@@ -507,7 +525,18 @@ sits in `_handle_tool_call`, the one choke point every Live tool call already pa
 through, so no tool can skip it. find_sessions only reads, so it runs at once. This is the
 control plane's risk-tier idea (agentic-control-plane.md) applied at the smallest scale.
 Voice keeps acting directly, because a tap would end hands-free use and the spoken "Typing
-X into Y" announcement is voice's confirmation.
+X into Y" announcement is voice's confirmation. The exception is a window idle over an hour
+that is not on the user's screen and that the session has not reached yet: a send there is
+refused, and the model is told to confirm it with the user. Every call there stays refused
+until the user speaks, so the rest of the request (an Enter after the refused text) cannot
+act for them, and the send after their yes goes through hands-free. Matching a topic once sent work to a window idle for days, and the
+prompt's own "confirm a long-idle pane" was ignored, so the check moved into code. It
+first waited on the same card as a typed turn, which failed in voice: nothing told the
+voice a card was up, so a spoken "yes" arrived as a new request and cancelled the card it
+answered; GPT-Live runs tool calls one at a time, so a waiting card held every later
+request behind it; and the seam's providers answer tool calls inside their event loop, so
+Gemini went silent until the tap. A refusal has none of these: voice confirms by voice, in
+the conversation it is already having.
 
 **A card outlives its connection.** Cards used to expire the moment the socket dropped,
 because the daemon's half of a proposal lived in the coroutine waiting on the tap. On a
