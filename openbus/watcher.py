@@ -31,7 +31,7 @@ from .classify import (
     screen_offers,
 )
 from .history import AGENT_TOOLS, pane_key
-from .llm import backing_off, classify_text, summarize_events
+from .llm import _DEADLINE_S, backing_off, classify_text, summarize_events
 from .pr_titles import PRTitles
 from .repository import github_repository
 from .restore import Recorder
@@ -40,6 +40,11 @@ from .telemetry import emit_pane_event
 logger = logging.getLogger(__name__)
 
 POLL_SECONDS = 1.5
+# One LLM call can take the whole deadline (_DEADLINE_S is TMUXRC_LLM_TIMEOUT_MS/1000
+# + 10), and one pane read can make a follow-up call (a grounding re-read or reply
+# options) before the heartbeat moves. Stale starts after two deadlines plus the old
+# five-poll margin, so the window follows whatever timeout is configured.
+STALE_AFTER_SECONDS = 2 * _DEADLINE_S + 5 * POLL_SECONDS
 # A user wait no earlier parse read is published only when a second capture this long after
 # the first still shows that screen: Codex flashes its own approval review for a moment, and
 # a ~1.5s tick plus the parse would otherwise hold that flash on the card (and push it).
@@ -475,7 +480,7 @@ class Watcher:
         instead of silently serving stale cards (as happened after a resize/reload)."""
         return (
             self._collection_failed
-            or (self._last_tick > 0 and (time.time() - self._last_tick) > 5 * POLL_SECONDS)
+            or (self._last_tick > 0 and (time.time() - self._last_tick) > STALE_AFTER_SECONDS)
         )
 
     def booted(self) -> bool:
