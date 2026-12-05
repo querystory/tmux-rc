@@ -588,18 +588,23 @@ def _letters(text: str) -> str:
     return "".join(c for c in _LINK_TARGET_RE.sub(r"\1", text).lower() if c.isalnum())
 
 
+def _opening_rows(view: str, said: str) -> list[int]:
+    """Where each ● row of `view` begins whose first row the letters `said` begin with."""
+    return [row for row, words in _bullet_rows(view)
+            if (start := _letters(view[words:].split("\n", 1)[0])) and said.startswith(start)]
+
+
 def _reply_rows(text: str, reply: str) -> str | None:
     """Claude's ask view from the ● row its last message (`reply`, from the transcript)
     begins with, above the input box (a draft's or the agent list's bullets are not the
-    screen's), or None when no ● row (or more than one) reads as its start. Notices and
-    housekeeping printed below that message are rows after it, never its start."""
+    screen's), or None when no ● row, or more than one in the capture, history included,
+    reads as its start. Notices and housekeeping printed below that message are rows
+    after it, never its start."""
     view = _below_turn(_AGENT_LIST_RE.sub("", _ask_view(text)), 0)
     said = _letters(reply)
-    starts = [
-        row for row, words in _bullet_rows(view)
-        if (start := _letters(view[words:].split("\n", 1)[0])) and said.startswith(start)
-    ]
-    return view[starts[0]:] if len(starts) == 1 else None
+    starts = _opening_rows(view, said)
+    above = _opening_rows(_visible(text.rpartition(VISIBLE_SCREEN)[0]), said)
+    return view[starts[0]:] if len(starts) == 1 and not above else None
 
 
 def _superseded_ask(question, text: str, reply: str | None) -> str | None:

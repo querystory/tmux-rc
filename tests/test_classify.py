@@ -1146,6 +1146,12 @@ def test_an_ask_the_agent_wrote_past_is_history():
     shared = f"{notice}\n  {green}"
     calls, result = _rereads(_kiln_screen(ask, shared, notice), ask, shared)
     assert len(calls) == 1 and result["activity"] == "waiting"
+    # Nor when that opening row is above the viewport and only the notice repeats it below:
+    # the re-read still sees the newer ask.
+    mark = "\x1e[visible screen]\x1f\n"
+    split = f"● {ask}\n\n● {notice}\n{mark}  {green}\n\n" + _kiln_screen(notice).removeprefix(mark)
+    calls, _ = _rereads(split, ask, shared)
+    assert green in calls[-1]
 
 
 @pytest.mark.parametrize("shown, said", [
