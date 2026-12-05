@@ -1376,7 +1376,7 @@ def send_keys(
                 _settle_before_return(pane_id)
             if expected_pid is not None:
                 check_pane(pane_id, expected_pid)
-            _run(["send-keys", "-t", pane_id, keys])
+            _run(["send-keys", "-t", pane_id, _literal(keys)])  # M-; is Alt+;, no separator
         if enter and literal:
             # Let the paste burst end before the Return, or it is read as a newline
             # rather than a submit (see _ENTER_SETTLE_S). Inside the lock deliberately:
