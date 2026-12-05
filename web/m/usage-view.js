@@ -202,7 +202,7 @@ export function renderUsageView(root, all, options) {
   const byType = {};
   accounts.forEach((a, i) => (a.windows || []).forEach(w => (byType[w.window] ||= []).push({
     w, as_of: a.as_of, chip: a.chip, id: idOf(a), dirs: (a.dirs || []).join(', '), name: a.acct?.name || who(a) || a.provider,
-    color: css.getPropertyValue(`--acct-${a.acct?.color ?? i}`).trim(), ...teeth(w, now) })));
+    color: css.getPropertyValue(`--acct-${a.acct?.color ?? i % 6}`).trim(), ...teeth(w, now) }))); // six colours (style.css), more rows: a family each
   // Every window type of every account, picked or not, so a chart the pick empties says so.
   const types = [...new Set([...all.flatMap(a => (a.windows || []).map(w => w.window)), ...Object.keys(byType)])].sort((a, b) => order(a) - order(b) || a.localeCompare(b));
   if (types.join() !== view.types.join()) build(types);
