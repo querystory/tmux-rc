@@ -62,7 +62,9 @@ def test_agent_cli_window_names_are_generic():
     assert named.label == "review the PR"
 
 
-@pytest.mark.parametrize(("window", "cmd"), [("opencode", "opencode"), ("bun", "bun")])
+@pytest.mark.parametrize(
+    ("window", "cmd"), [("opencode", "opencode"), ("bun", "bun"), ("fx", "fx")],
+)
 def test_agent_auto_window_name_is_generic(window, cmd):
     agent = Pane("work", "8", window, "0", "%8", cmd, "OpenCode", "/home/x/proj")
     assert agent.label == "work:8"

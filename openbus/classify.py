@@ -265,6 +265,7 @@ _PROCESS_TOOLS = {
     "antigravity": "antigravity",
     "opencode": "opencode",
     "omp": "omp",
+    "fx": "fx",
 }
 # An agent installed through npm or bun runs as `node`/`bun`, so the foreground executable
 # proves nothing; the agent that interpreter runs, found under the pane, does. omp's title
@@ -1217,17 +1218,25 @@ def _empty_composer(text: str, tool: str) -> bool:
     typed = typed.replace(DIM_CLOSE, "").split("\n")
     last = lambda rows, pattern: next(  # noqa: E731
         (i for i in reversed(range(len(rows))) if pattern.match(rows[i])), None)
-    if tool in ("claude", "codex"):
+    if tool in ("claude", "codex", "fx"):
         row = last(shown, _PROMPT_LINE_RE)
         if row is None or typed[row].strip(" \t\xa0│").lstrip(PROMPT_GLYPHS).strip(" \t\xa0│"):
             return False
         # Every row a draft could reach, blank-led ones included: Claude's down to its box's
-        # bottom rule (none found, not proven), Codex's to the screen's end bar its footer.
+        # bottom rule (none found, not proven), Codex's and fx's to the screen's end bar their
+        # footer.
         rows = range(row + 1, len(shown))
         if tool == "claude":
             end = next((i for i in rows if _RULE_LINE_RE.match(shown[i])), None)
             return end is not None and not any(
                 typed[i].strip(" \t\xa0│") for i in range(row + 1, end))
+        if tool == "fx":
+            # fx draws no rule below its idle ❯ row: a blank row, then its single statusline
+            # row ("auto · opus 4-7 · my-repo (main)"). A typed draft puts text on row+1 or
+            # adds more lines; a non-dim footer row separated by a blank line carries " · ".
+            after = [i for i in rows if typed[i].strip(" \t\xa0│")]
+            return not after or (len(after) == 1 and after[0] > row + 1
+                                 and " · " in shown[after[0]])
         # Codex's footer is one row, after a blank one: a draft's words that read like it
         # ("how context used is calculated") have no percentage, and a second row is text.
         text = [i for i in rows if typed[i].strip(" \t\xa0│")]
@@ -1338,6 +1347,21 @@ def classify(
                        "(Gemini, Argon, Claude, etc.) is its backend, not the host agent. "
                        "Its pickers ignore digits, so a list whose rows carry digits under a "
                        '> highlight is still answer_style "cursor", selected on the > row.\n')
+        if process_tool == "fx":
+            prompt += (
+                "\nThis pane runs fx (Vercel Labs' coding agent CLI, fx.sh). Include fx among "
+                "the allowed tool values and report tool=fx. The selected model (Claude, Opus, "
+                "Sonnet, GPT, Codex, Gemini, Grok, etc.) is its backend, not the host agent. "
+                "Its welcome banner reads '𝒇x v… · Run /help for commands' above an empty '❯' "
+                "composer and a ' · '-separated status footer (permission mode 'ask'/'auto'/"
+                "'full access', model, optional effort/title/context 'Nk/Mk P%', workspace). "
+                "Active turns show '• Thinking'/'• Generating'/'• Running'/'• Compacting' with "
+                "elapsed time; queued outgoing user messages are dim rows prefixed with '┋ ' "
+                "and are never agent questions. Approval and question panels with '1–N choose "
+                "now' in their hint row accept digits directly (answer_style \"menu\"); "
+                "interactive pickers (/resume, /model, /settings) are arrow-driven "
+                '(answer_style "cursor").\n'
+            )
         if re.search(
             r"(?im)^\s*(?:Background terminals\s*:|\d+ background terminals? running\b)", text,
         ):

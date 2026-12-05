@@ -20,7 +20,7 @@ def test_default_launchers(monkeypatch):
     monkeypatch.delenv("TMUXRC_LAUNCHERS", raising=False)
     labels = [e["label"] for e in S._launchers()]
     assert labels == [
-        "Claude", "Codex", "OpenCode", "omp", "Gemini", "Antigravity", "Shell",
+        "Claude", "Codex", "OpenCode", "omp", "fx", "Gemini", "Antigravity", "Shell",
     ]
 
 

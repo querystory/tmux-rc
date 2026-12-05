@@ -139,7 +139,7 @@ def test_bootstrap_prompt_explains_opencode_model_identity():
         return {"summary": "OpenCode session"}
 
     bootstrap(_pane(cmd="opencode"), "Claude Opus 5.5\nOpenCode 1.18.32", llm)
-    assert "OpenCode and omp can run Claude, GPT, or Gemini models" in seen["prompt"]
+    assert "OpenCode, omp, and fx can run Claude, GPT, or Gemini models" in seen["prompt"]
 
 
 def test_payload_leads_with_foreground_process():
@@ -2013,6 +2013,27 @@ def test_antigravity_process_wins_over_backend_model(command):
     assert result["tool"] == "antigravity"
 
 
+def test_fx_process_wins_over_backend_model_and_scopes_hint():
+    seen = {}
+
+    def llm(system, text):
+        seen["prompt"] = system
+        return {"tool": "claude", "activity": "idle", "model": "opus 4-7"}
+
+    result = classify(
+        _pane("fx"), "𝒇x v0.0.18 · Run /help for commands\n\n❯ \n\nauto · opus 4-7 · herb-garden",
+        llm,
+    )
+    assert result["tool"] == "fx"
+    assert "report tool=fx" in seen["prompt"]
+    # Other agents' prompts stay untouched.
+    other = {}
+    classify(_pane("claude"), "❯ ", lambda s, _t: other.setdefault("prompt", s) and {
+        "tool": "claude", "activity": "idle",
+    })
+    assert "report tool=fx" not in other["prompt"]
+
+
 def test_a_checked_row_is_still_the_highlighted_row():
     # Claude Code's /mcp list marks each server's state (✔ connected, ✘ failed) before its
     # name: that mark is drawing, like a radio's, not part of the row.
@@ -2138,7 +2159,18 @@ def test_resume_is_offered_only_over_an_empty_composer():
              ("codex", ("  Recent: Sort the seed list\n› \n\n  Explain how context used is "
                         "calculated"), "", False),
              ("codex", ("  Recent: Sort the seed list\n› \n  Explain how context used is "
-                        "calculated\n\n  100% context left · ? for shortcuts"), "", False)]
+                        "calculated\n\n  100% context left · ? for shortcuts"), "", False),
+             # fx: idle ❯ row, blank line, then its statusline footer (dim or plain).
+             ("fx", "𝒇x v0.0.18 · Run /help for commands\n  Recent: Sort the seed list\n\n❯ {}\n\n"
+                    + dim("auto · opus 4-7 · herb-garden (main)"), "", True),
+             ("fx", ("𝒇x v0.0.18 · Run /help for commands\n  Recent: Sort the seed list\n\n❯ {}\n\n"
+                     "auto · opus 4-7 · herb-garden (main)"), "", True),
+             ("fx", ("𝒇x v0.0.18 · Run /help for commands\n  Recent: Sort the seed list\n\n❯ \n"
+                     "  second line\n\n")
+                    + dim("auto · opus 4-7 · herb-garden (main)"), "", False),
+             ("fx", ("𝒇x v0.0.18 · Run /help for commands\n  Recent: Sort the seed list\n\n❯ \n\n"
+                     "  water the beds\n\n")
+                    + dim("auto · opus 4-7 · herb-garden (main)"), "", False)]
     for tool, screen, draft, resumable in cases:
         # The model's own "resumable" is no evidence: only the composer check sets it.
         model = {**read, "tool": tool, "resumable": True}

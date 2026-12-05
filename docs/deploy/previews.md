@@ -99,11 +99,12 @@ at it: tools that read a plain markdown file get a symlink, and Claude Code, whi
 into the shared one first.
 
     mkdir -p ~/.config/agents "${CODEX_HOME:-$HOME/.codex}" ~/.config/opencode ~/.omp/agent \
-      ~/.gemini ~/.claude
+      "${FX_HOME:-$HOME/.fx}" ~/.gemini ~/.claude
     $EDITOR ~/.config/agents/AGENTS.md            # paste the snippet
     ln -s ~/.config/agents/AGENTS.md "${CODEX_HOME:-$HOME/.codex}/AGENTS.md"
     ln -s ~/.config/agents/AGENTS.md ~/.config/opencode/AGENTS.md
     ln -s ~/.config/agents/AGENTS.md ~/.omp/agent/AGENTS.md
+    ln -s ~/.config/agents/AGENTS.md "${FX_HOME:-$HOME/.fx}/AGENTS.md"
     ln -s ~/.config/agents/AGENTS.md ~/.gemini/GEMINI.md
     echo '@~/.config/agents/AGENTS.md' >> ~/.claude/CLAUDE.md
 
@@ -112,6 +113,7 @@ into the shared one first.
 | Codex | `$CODEX_HOME/AGENTS.md` (default `~/.codex`) | `readlink -f ~/.codex/AGENTS.md` |
 | opencode | `~/.config/opencode/AGENTS.md` | `readlink -f ~/.config/opencode/AGENTS.md` |
 | omp | `~/.omp/agent/AGENTS.md` (a named profile: `~/.omp/profiles/<name>/agent/`) | `readlink -f ~/.omp/agent/AGENTS.md` |
+| fx | `$FX_HOME/AGENTS.md` (default `~/.fx`) | `readlink -f ~/.fx/AGENTS.md` |
 | Gemini CLI | `~/.gemini/GEMINI.md` (the name follows the `context.fileName` setting) | `readlink -f ~/.gemini/GEMINI.md` |
 | Claude Code | `~/.claude/CLAUDE.md`, plus what it imports | `/memory` in a session lists the imported file |
 

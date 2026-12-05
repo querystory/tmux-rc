@@ -1,0 +1,10 @@
+{
+  "description": "Invented active fx turn using GPT backend with a queued outgoing steering message prefixed by the dotted rail.",
+  "current_command": "fx",
+  "capture": "❯ Check which frost dates changed in spring_calendar.json\n\n• Thinking (8s) · ↓ 1.4k\n\n⟪dim⟫┋ Also check the greenhouse sensors⟪/dim⟫\n\n❯ \n\nauto · gpt-5.4 · high · frost dates check · 18k/200k 9% · ~/herb-garden (main)\n",
+  "expected": {
+    "tool": "fx",
+    "activity": "running",
+    "headline": "Checking frost date changes in spring_calendar.json"
+  }
+}

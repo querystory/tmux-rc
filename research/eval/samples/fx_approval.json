@@ -1,0 +1,14 @@
+{
+  "description": "Invented fx command approval panel with 1-3 direct digit choices and Claude Sonnet backend.",
+  "current_command": "fx",
+  "capture": "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n  Permission needed \u00b7 Choose one\n\n  Run this command?\n  Shell commands require approval in ask mode.\n  pytest tests/test_frost_dates.py\n\n  \u276f 1. Allow once\n    2. Always allow\n    3. Deny\n\n  1\u20133 choose now    \u2191\u2193 options    tab amend    enter confirm    esc cancel\n\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\nask \u00b7 sonnet 4-6 \u00b7 ~/herb-garden (main)\n",
+  "expected": {
+    "tool": "fx",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "question": {
+      "answer_style": "menu"
+    },
+    "headline": "Run pytest tests/test_frost_dates.py?"
+  }
+}
