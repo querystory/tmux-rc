@@ -181,10 +181,11 @@ def test_a_pane_id_from_an_earlier_tmux_server_is_not_trusted(tmp_path, monkeypa
 def test_a_pane_respawned_under_its_recorded_tmux_server_keeps_its_page(tmp_path, monkeypatch):
     # A server never reuses a %N: once a listing has noted the pane's server in meta.json,
     # the pane keeps its page after its program restarts (respawn-pane, a resume) younger
-    # than the folder. A page imported from another machine names a server not this one.
+    # than the folder; a record from before (another server's) is replaced. A page imported
+    # from another machine or boot names another server, whatever its pid and start.
     monkeypatch.setattr(agent_history, "writers", lambda *_: {})
     _folder(tmp_path, "kept", 1000, {"pane": "%7"})
-    _folder(tmp_path, "imported", 1000, {"pane": "%7", "server": "40:99"})
+    _folder(tmp_path, "revised", 1000, {"pane": "%7", "server": "old-boot:3:3"})
     started = {"41": 500, "40": 10}  # the pane's pid, then its server's
     monkeypatch.setattr(scratch.tmux, "proc_stat",
                         lambda pid: ["S", "40" if pid == "41" else "1", *["0"] * 17, str(pid)])
@@ -193,9 +194,10 @@ def test_a_pane_respawned_under_its_recorded_tmux_server_keeps_its_page(tmp_path
                "birth": "41"}]
     _resolved(tmp_path, states)
     started["41"] = 5000  # respawned since
+    _folder(tmp_path, "imported", 1000, {"pane": "%7", "server": "other-boot:40:40"})
     items, _ = _resolved(tmp_path, states)
-    assert items["kept"]["pane"] == "%7" and items["kept"]["sure"]
-    assert items["imported"]["pane"] is None
+    assert {n: (i["pane"], i["sure"]) for n, i in items.items()} == {
+        "kept": ("%7", True), "revised": ("%7", True), "imported": (None, False)}
 
 
 def test_nothing_outside_scratch_is_listed_or_read(tmp_path, monkeypatch):
@@ -428,7 +430,7 @@ def test_an_updating_page_keeps_its_thumbnail_and_says_so(tmp_path, monkeypatch)
         (tmp_path / name / "thumb.webp").write_bytes(b"")
     os.utime(tmp_path / "idle" / "meta.json", (now - scratch.STALL - 1,) * 2)  # marked long ago
     # a pane opened since the page was published, but before its update began
-    monkeypatch.setattr(scratch, "made_in", lambda _pane, at, _server: at > now - scratch.STALL)
+    monkeypatch.setattr(scratch, "made_in", lambda _pane, at, *_: at > now - scratch.STALL)
     states = [{"pane_id": "%1", "activity": "running"},
               {"pane_id": "%3", "activity": "idle", "state_since": now - scratch.STALL - 1}]
     items, _ = _resolved(tmp_path, states)

@@ -514,11 +514,12 @@ def replace(path: Path, root: Path, write, *, exclusive: bool = False) -> None:
         tmp.unlink()
 
 
-def annotate(meta: Path, root: Path, field: str, value: str, inode: int = 0) -> bool:
+def annotate(meta: Path, root: Path, field: str, value: str, inode: int = 0,
+             was: str | None = None) -> bool:
     """Add a field tmux-rc worked out to meta.json, listed in its "generated". Never over
-    one already there."""
+    one already there, but for `was`: the value it was read with, out of date since."""
     def add(current: dict) -> dict | None:
-        if str(current.get(field) or "").strip():
+        if str(current.get(field) or "").strip() and current.get(field) != was:
             return None
         made = current.get("generated")
         made = [g for g in made if isinstance(g, str)] if isinstance(made, list) else []
@@ -588,11 +589,16 @@ def daemon_panes() -> set[str]:
 
 
 def server_of(pane: dict) -> str | None:
-    """The pane's tmux server as one process, its pid and start (the pane program's parent,
-    as a server always is), or None unreadable: a page from another machine never names it."""
+    """The pane's tmux server as one process, as restore.identity() names one: this boot,
+    its pid and its start (the pane program's parent, as a server always is), since a pid
+    and its start repeat across boots and machines. None unreadable."""
     stat = tmux.proc_stat(pane["birth"]) if pane.get("birth") else []
     server = tmux.proc_stat(stat[1]) if len(stat) >= 20 else []
-    return f"{stat[1]}:{server[19]}" if len(server) >= 20 else None
+    try:
+        with open("/proc/sys/kernel/random/boot_id") as f:
+            return f"{f.read().strip()}:{stat[1]}:{server[19]}" if len(server) >= 20 else None
+    except OSError:
+        return None
 
 
 def made_in(pane: dict, created: float, server: str | None = None) -> bool:
@@ -659,12 +665,14 @@ def _progress(listed: list[dict], states: list[dict]) -> dict:
 def _open(i: dict, panes: dict) -> str | None:
     """The pane i's meta.json names, while it is open and still that pane: an id from
     before a tmux restart names some other pane now."""
-    pane = panes.get(i["pane"])
-    if not (pane and made_in(pane, i["named"], i["server"])):
+    if not (pane := panes.get(i["pane"])):
         return None
-    if not i["server"] and (server := server_of(pane)):  # for after a respawn makes it young
-        annotate(i["folder"] / "meta.json", i["folder"].parent, "server", server, i["inode"])
-    return i["pane"]
+    if made_in(pane, i["named"]):  # its own: its server noted, for after a respawn makes it
+        if (server := server_of(pane)) not in (None, i["server"]):  # young (made_in)
+            annotate(i["folder"] / "meta.json", i["folder"].parent, "server", server,
+                     i["inode"], was=i["server"])
+        return i["pane"]
+    return i["pane"] if made_in(pane, i["named"], i["server"]) else None
 
 
 def _basis(panes: dict, pane: str | None, named: str | None) -> tuple:
