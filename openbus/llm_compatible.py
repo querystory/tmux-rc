@@ -10,7 +10,6 @@ from urllib.parse import SplitResult, urlsplit
 import httpx
 
 _ENV = ("TMUXRC_LLM_API", "TMUXRC_LLM_BASE_URL", "TMUXRC_LLM_MODEL", "TMUXRC_LLM_API_KEY")
-_MAX_RESPONSE_BYTES = 1024 * 1024
 
 
 class ClassifierConfigError(ValueError):
@@ -94,14 +93,10 @@ def _post(endpoint: ClassifierEndpoint, route: str, payload: dict,
         raise ConnectionError(str(exc)) from exc
     if not 200 <= response.status_code < 300:
         raise ClassifierHTTPError(response.status_code)
-    declared = response.headers.get("content-length")
-    body = response.content
-    if (
-        ((declared or "").isdigit() and int(declared) > _MAX_RESPONSE_BYTES)
-        or len(body) > _MAX_RESPONSE_BYTES
-    ):
-        raise InvalidCompletionError
-    result = json.loads(body)
+    try:
+        result = json.loads(response.content)
+    except ValueError:  # a page (wrong base URL, a proxy login), not an API reply
+        raise ClassifierHTTPError(response.status_code) from None
     if not isinstance(result, dict):
         raise InvalidCompletionError
     return result

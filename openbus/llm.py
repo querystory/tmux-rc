@@ -300,7 +300,9 @@ def _handle_llm_error(e: Exception, t0: float | None = None, backend: str = "Goo
         if e.status == 429:
             return _rate_limited(t0)
         short = f"{backend} classifier returned HTTP {e.status}"
-        if e.status in (401, 403, 404, 408) or 300 <= e.status < 400 or e.status >= 500:
+        if e.status < 300:
+            short += " with a body that is not JSON"
+        if e.status in (401, 403, 404, 408) or e.status < 400 or e.status >= 500:
             _arm_backoff(short, t0)
     elif isinstance(e, TimeoutError) or "Timeout" in type(e).__name__:
         short = "Vertex request timed out" if google else f"{backend} request timed out"

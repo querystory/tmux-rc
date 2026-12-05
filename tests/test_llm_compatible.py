@@ -202,7 +202,6 @@ def test_disabled_guard_precedes_provider_resolution(endpoint, http, monkeypatch
 
 
 @pytest.mark.parametrize(("data", "error"), [
-    (b"resource data", "model returned malformed JSON"),
     (_chat("429 RESOURCE_EXHAUSTED"), "model returned malformed JSON"),
     (_chat("[]"), "model returned an invalid response"),
     ({"choices": []}, "model returned an invalid response"),
@@ -330,12 +329,16 @@ def test_chunked_response_parses(synthetic_relay):
     assert headers[b"content-type"].startswith(b"application/json")
 
 
-def test_oversized_response_is_rejected(endpoint, http, monkeypatch):
-    monkeypatch.setattr(llm_compatible, "_MAX_RESPONSE_BYTES", 64)
-    http.responses.append((200, b"x" * 65))
+def test_a_page_instead_of_an_api_reply_pauses_other_calls(synthetic_relay):
+    """A wrong base URL or a proxy login answers 200 with HTML: that is the endpoint, not
+    one pane's screen, so every pane would hit it on every tick."""
+    modes, _, _ = synthetic_relay
+    page = b"<!doctype html><title>Sign in</title>"
+    modes.put(f"{len(page):X}\r\n".encode() + page + b"\r\n0\r\n\r\n")
     assert llm.classify_text("JSON", "Grow mint.") is None
-    assert llm.last_error["msg"] == "model returned an invalid response"
-    assert not llm.backing_off()
+    assert llm.last_error["msg"] == (
+        "openai classifier returned HTTP 200 with a body that is not JSON")
+    assert llm.backing_off()
 
 
 def test_blank_settings_keep_the_vertex_route(monkeypatch):
