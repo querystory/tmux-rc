@@ -5,7 +5,6 @@ import asyncio
 import os
 import shutil
 import time
-from pathlib import Path
 
 import pytest
 
@@ -119,14 +118,14 @@ def test_a_file_still_being_written_waits(watch):
 def test_a_file_saved_while_it_is_read_waits(watch, monkeypatch):
     folder, due = watch
     note(folder, "seeds.md", "@claude compare the two catalogues\n")
-    read = Path.read_text
+    looked = os.fstat
 
-    def saved_meanwhile(self, *args, **kwargs):
-        text = read(self, *args, **kwargs)
-        os.utime(self)  # an editor's save lands between the look and the read
-        return text
+    def saved_meanwhile(fd):
+        at = looked(fd)
+        os.utime(fd, ns=(at.st_atime_ns, at.st_mtime_ns + 1))  # a save lands after each look
+        return at
 
-    monkeypatch.setattr(Path, "read_text", saved_meanwhile)
+    monkeypatch.setattr(mentions.os, "fstat", saved_meanwhile)
     assert due() == []
 
 

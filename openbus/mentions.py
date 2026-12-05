@@ -54,6 +54,10 @@ def windows() -> int:
     return len({w for w in listed.splitlines() if w.startswith("1")})
 
 
+def _identity(at: os.stat_result) -> str:
+    return f"{at.st_dev}.{at.st_ino}.{at.st_mtime_ns}"
+
+
 class Mentions:
     """Owns what each file was last read to hold, and the store of what was started."""
 
@@ -66,22 +70,27 @@ class Mentions:
         Markdown, the file changed longest ago first. The identity is the file's inode and
         its modification time: a rename keeps both, and a new file at an old path, or one
         on an inode an old file freed, has neither. Nothing outside the folder is read:
-        os.walk enters no linked folder, and a linked file is skipped."""
+        fwalk enters no linked folder, even one swapped in mid-walk, and each note is
+        opened beside its folder's descriptor without following a link, then checked on
+        that descriptor, so what is checked is what is read."""
         out = []
-        for folder, dirs, names in os.walk(self.root):
+        for folder, dirs, names, at_dir in os.fwalk(self.root):
             dirs[:] = [d for d in dirs if not d.startswith(".")]  # .git and its like
-            for path in (Path(folder, n) for n in names if n.endswith(".md")):
+            for name in (n for n in names if n.endswith(".md")):
+                path = Path(folder, name)
                 try:
-                    at = path.lstat()
-                    if not stat.S_ISREG(at.st_mode):
-                        continue
-                    ident = f"{at.st_dev}.{at.st_ino}.{at.st_mtime_ns}"
-                    if self.read.get(path, ("",))[0] != ident:
-                        text = path.read_text(encoding="utf-8", errors="replace")
-                        if path.lstat().st_mtime_ns != at.st_mtime_ns:
-                            continue  # saved while read: the text is newer than `at`
-                        self.read[path] = ident, mentions(text)
-                except OSError:  # gone since the walk
+                    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=at_dir)
+                    with open(fd, encoding="utf-8", errors="replace") as f:
+                        at = os.fstat(fd)
+                        if not stat.S_ISREG(at.st_mode):
+                            continue
+                        ident = _identity(at)
+                        if self.read.get(path, ("",))[0] != ident:
+                            text = f.read()
+                            if _identity(os.fstat(fd)) != ident:
+                                continue  # saved while read: the text is newer than `at`
+                            self.read[path] = ident, mentions(text)
+                except OSError:  # gone since the walk, or a link
                     continue
                 out += [(at.st_mtime, path, ident, m) for m in self.read[path][1]]
         return sorted(out, key=lambda m: m[0])
