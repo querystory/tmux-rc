@@ -1154,6 +1154,14 @@ def test_an_ask_the_agent_wrote_past_is_history():
     assert green in calls[-1]
 
 
+def test_a_reread_repeating_the_superseded_ask_is_not_a_question():
+    ask, newest = "Paint it blue?", "Nothing new: the kiln is still firing."
+    asking = {"tool": "claude", "activity": "waiting", "question": {"prompt": ask}}
+    result = classify(_pane("claude"), _kiln_screen(ask, newest), lambda *_: dict(asking),
+                      reply=newest)
+    assert "question" not in result and result["parse_ok"] is False
+
+
 @pytest.mark.parametrize("shown, said", [
     ("Paint it blue? Say if you'd rather have green.",  # notices under the asking message
      "**Paint it blue?** Say if you'd rather have green."),

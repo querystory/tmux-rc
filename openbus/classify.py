@@ -795,9 +795,11 @@ def _ground_visible_fields(
         else:
             result["activity"] = "unknown"
             result["parse_ok"] = False  # Do not retire this screen after a failed re-read.
+        # A superseded ask's re-read is grounded on its own rows: the old ask is not there.
         unsupported_action = (
             result.get("question")
-            and not _supported_question(result["question"], text, result.get("tool"), pane)
+            and (not _supported_question(result["question"], text, result.get("tool"), pane)
+                 or (superseded and _superseded_ask(result["question"], text, reply)))
         ) or (result.get("rewind") and not _supported_rewind(result["rewind"], visible))
         if unsupported_action:
             for key in state_fields:
