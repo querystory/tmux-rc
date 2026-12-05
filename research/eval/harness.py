@@ -418,7 +418,8 @@ def _non_latin_scripts(text: object) -> frozenset[str]:
 
 
 def _headline_language_rejected(sample: Sample, candidate: dict) -> bool:
-    """True when a summary-language headline is in another writing system than expected.
+    """True when a summary-language headline shares no non-Latin writing system with the
+    expected one (Japanese may drop Han, and a kept filename may add another).
 
     The judge call still happens, and its prompt names the language, but a PASS on
     meaning must not carry an English headline past a Chinese (or other non-Latin)
@@ -427,7 +428,7 @@ def _headline_language_rejected(sample: Sample, candidate: dict) -> bool:
     if not sample.summary_language:
         return False
     want = _non_latin_scripts(sample.expected.get("headline"))
-    return bool(want) and _non_latin_scripts(candidate.get("headline")) != want
+    return bool(want) and not _non_latin_scripts(candidate.get("headline")) & want
 
 
 def judge_freetext(sample: Sample, candidate: dict, llm_fn) -> tuple[bool, str]:
