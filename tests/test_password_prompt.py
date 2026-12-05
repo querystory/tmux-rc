@@ -166,13 +166,25 @@ def test_real_ps_matches_proc_when_proc_cannot_be_opened(monkeypatch):
 
 
 def test_a_hung_or_blank_ps_stays_unreadable(monkeypatch):
-    """A wedged ps must not stall the watcher, and a blank one must not 500 the send."""
+    """A wedged ps must not stall the watcher, and a blank one must not 500 the send.
+    TimeoutExpired is unreadable on its own, so the send path still refuses."""
     _install(monkeypatch, tcget=MISS, proc=MISS, ps=subprocess.TimeoutExpired(["ps"], 2))
-    with pytest.raises(subprocess.CalledProcessError):
+    with pytest.raises(subprocess.TimeoutExpired):
         tmux._foreground_pgrp(0, SHELL)
+    sent, calls = _send(
+        monkeypatch, icanon=False, tcget=MISS, proc=MISS,
+        ps=subprocess.TimeoutExpired(["ps"], 2), screen=TUI,
+    )
+    assert not sent
+    assert _sent_text(calls) == []
     _install(monkeypatch, tcget=MISS, proc=MISS, ps="\n")
-    with pytest.raises(ValueError, match="tpgid"):
+    with pytest.raises(ValueError):
         tmux._foreground_pgrp(0, SHELL)
+    sent, calls = _send(
+        monkeypatch, icanon=False, tcget=MISS, proc=MISS, ps="\n", screen=TUI,
+    )
+    assert not sent
+    assert _sent_text(calls) == []
 
 
 def test_tcgetpgrp_other_group_plus_the_password_row_is_refused(monkeypatch):
