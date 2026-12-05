@@ -223,6 +223,12 @@ class Fleet:
             except (ValueError, AttributeError):
                 why = None
             raise ValueError(why or f"Machine {peer.name}: HTTP {r.status_code}")
+        try:
+            took = r.json().get("took", True)
+        except (ValueError, AttributeError):
+            took = True
+        if took is False:  # the peer typed it and its screen did not move: the tap opens the pane
+            raise ValueError(f"Machine {peer.name}: the pane did not take that answer")
 
     async def forward(self, request: Request, peer: Peer, path: str, query: list,
                       body: bytes | None) -> Response:

@@ -1314,12 +1314,15 @@ def test_a_peer_answer_goes_to_the_peer_with_its_own_token(tmp_path):
         service._type({"token": "t"}, 0)
 
 
-def test_a_peer_s_refusal_reaches_the_tap(tmp_path):
-    service, sender, show, settle = hub_with_peer(tmp_path, lambda _r: httpx.Response(
-        409, json={"detail": "the pending question has changed"}))
+@pytest.mark.parametrize(("answer", "error"), [
+    (httpx.Response(409, json={"detail": "the pending question has changed"}),
+     "question has changed"),
+    (httpx.Response(200, json={"ok": True, "took": False}), "did not take")])  # digit ignored
+def test_a_peer_s_refusal_reaches_the_tap(tmp_path, answer, error):
+    service, sender, show, settle = hub_with_peer(tmp_path, lambda _r: answer)
     show(peer_ask())
     settle()
-    with pytest.raises(ValueError, match="question has changed"):
+    with pytest.raises(ValueError, match=error):
         asyncio.run(service.reply(sender.payloads[0]["nonce"], 0))
 
 
