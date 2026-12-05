@@ -71,9 +71,10 @@ install-digest:
 # The suite starts demo servers (tests/*.mjs, scripts/demo_browser.mjs), each with a run dir
 # in the temp root: fail if it left one behind (scripts/demo_runs.py lists the orphans).
 test:
-	@before="$$(uv run python -m scripts.demo_runs)"; \
+	@before="$$(uv run python -m scripts.demo_runs)" || exit 1; \
 	uv run pytest -q tests/ && node --test tests/*.mjs; status=$$?; \
-	left="$$(uv run python -m scripts.demo_runs | grep -vxF "$$before")"; \
+	after="$$(uv run python -m scripts.demo_runs)" || exit 1; \
+	left="$$(echo "$$after" | grep -vxF "$$before")"; \
 	if [ -n "$$left" ]; then echo "make test left demo run dirs behind:"; echo "$$left"; exit 1; fi; \
 	exit $$status
 
