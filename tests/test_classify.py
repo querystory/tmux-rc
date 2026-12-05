@@ -2297,6 +2297,7 @@ KILN_URL = "https://kiln.example.com/login?code=Ab-Cd42"
     ("", f"[Sign in]({KILN_URL}0)", False),  # nor as a hidden target
     ("", f"{KILN_URL}.", True),  # a sentence's full stop ends the URL
     (f"Sign in at {KILN_URL}\n", f"{KILN_URL};v=2", False),  # any URL character goes on
+    (f"Sign in at {KILN_URL}\n", f"https://x.example/?to={KILN_URL}", False),  # a redirect
 ])
 def test_superseded_ask_keeps_its_link_only_on_screen(history, shown, kept):
     """The re-read of an ask the agent wrote past starts at its last message, below the
