@@ -238,3 +238,33 @@ def test_a_panes_project_alias_is_kept_once_the_pane_closes(monkeypatch, tmp_pat
     q.fetch("gemini", idle, NOW, {})
     quota = ("retrieveUserQuota", {"project": "invented-alias"})
     assert [(c[0], c[2]) for c in calls] == [quota, quota]
+
+
+def test_keyring_reads_an_unlocked_item_only(monkeypatch):
+    """A locked item, or no bus at all, reads as nobody signed in: never a desktop prompt."""
+    class Bus:
+        def __init__(self, unlocked):
+            self.unlocked, self.calls = unlocked, []
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def send_and_get_reply(self, msg, timeout):
+            self.calls.append(msg.header.fields[3])  # the member called
+            body = {"OpenSession": (None, "/s"), "SearchItems": (self.unlocked, ["/locked"]),
+                    "GetSecrets": ({"/item": ("/s", b"", b"secret", "text/plain")},)}
+            return type("Reply", (), {"body": body[self.calls[-1]]})()
+
+    for unlocked, secret in (([], None), (["/item"], b"secret")):
+        bus = Bus(unlocked)
+        monkeypatch.setattr(google_quota, "open_dbus_connection", lambda _b=bus, **_: _b)
+        assert google_quota.keyring({"service": "gemini"}) == secret
+        assert ("GetSecrets" in bus.calls) == bool(unlocked)  # a locked item is never unlocked
+
+    def gone(**_):
+        raise ConnectionRefusedError
+    monkeypatch.setattr(google_quota, "open_dbus_connection", gone)
+    assert google_quota.keyring({"service": "gemini"}) is None
