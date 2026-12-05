@@ -39,8 +39,9 @@ def _prune(tmp: Path) -> None:
 
 
 # This run's files (history, scratch), named by its pid so a later run can tell it is gone,
-# made once the gone ones are cleared: a full /tmp may have room for nothing else.
-_prune(Path(tempfile.gettempdir()))
+# made once the gone ones are cleared: a full /tmp may have room for nothing else. The root
+# is named, not asked of gettempdir(), whose write probe would skip a full one for a fallback.
+_prune(Path(os.environ.get("TMPDIR") or "/tmp"))
 RUN = Path(tempfile.mkdtemp(prefix=f"tmux-rc-demo-{os.getpid()}-"))
 atexit.register(shutil.rmtree, RUN, ignore_errors=True)
 
