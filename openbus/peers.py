@@ -221,7 +221,8 @@ class PeerProxy:
         query = [(k, v) for k, v in request.query_params.multi_items() if k != "machine"]
         path, body, named = scope["path"], None, {}  # machine name -> its Peer; "" the hub
         pane, slash, rest = path.removeprefix("/api/panes/").partition("/")
-        if path.startswith("/api/panes/") and (hit := fleet.route(pane)):
+        # Only a pane id: "lab:0.0" is still the hub's own session lab, window 0, pane 0.
+        if path.startswith("/api/panes/") and (hit := fleet.route(pane)) and hit[1].startswith("%"):
             path = f"/api/panes/{quote(hit[1], safe='')}{slash}{rest}"
             named[hit[0].name] = hit[0]
         elif path.startswith(("/api/panes/%", "/api/scratch/")):  # Scratch is per machine too

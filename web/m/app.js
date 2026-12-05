@@ -1923,7 +1923,7 @@ async function pollState(signal) {
       const wasRunning = loaded ? tmuxRunning : null; // null: the first answer always asks
       scratchNews(data.scratch); statePanes = data.panes || []; showPanes(); loaded = true; booted = data.booted !== false; tmuxRunning = data.tmux_running !== false; prefix = data.prefix; host = data.host || ""; machines = data.machines || [];
       const gone = machines.filter((m) => !m.online).map((m) => m.name).join(", ");
-      if (gone && gone !== offline) notice(`Can't reach ${gone}: its panes are back when it answers.`);
+      if (gone && gone !== offline) notice(`Can't reach ${gone}: its panes are back when it answers.`, 10000); // the badge's title keeps saying so
       offline = gone;
       if (wasRunning !== tmuxRunning || restore.due()) restore.refresh(); // a server came or went: the offer changes
       if (!document.hidden) { refreshHistory(); refreshCached(); }

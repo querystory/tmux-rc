@@ -116,6 +116,12 @@ class Dropped(httpx.AsyncByteStream):
         yield b""
 
 
+def test_a_local_tmux_address_is_not_a_peer():
+    client = hub(fleet_with(lambda r: httpx.Response(500)))
+    r = client.post("/api/panes/lab%3A0.0/send", json={"text": "hi"})
+    assert r.status_code == 404  # reached the hub's own routes (none here), not lab
+
+
 def test_unreachable_machine_is_a_502():
     def down(request):
         raise httpx.ConnectError("refused")

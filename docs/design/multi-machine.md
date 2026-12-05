@@ -64,6 +64,8 @@ and Origin checks. A request goes to a peer when it names one:
 
 1. **In its path:** `/api/panes/lab:%3/live` goes to lab as `/api/panes/%3/live`. This
    covers live frames, history, send, compose, images and every other per-pane call.
+   Only a pane id (`%N`) after the prefix counts: `lab:0.0` stays the hub's own tmux
+   address for its session named lab.
 2. **In `?machine=lab`:** calls that name no pane, like `/api/launchers` and
    `/api/sessions/dirs`, and `POST /api/sessions` for a new session there.
 3. **In its JSON body:** a `pane_id`, `pane`, `session` or `was` with a peer's prefix,
