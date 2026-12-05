@@ -434,6 +434,12 @@ CASES += [
      "paneDeliverable", [[], "%1", {"id": "%1", "at": NOW_MS - 600_000}, NOW_MS, True], True),
     ("paneDeliverable: a fresh state expires an absent launch",
      "paneDeliverable", [[], "%1", {"id": "%1", "at": NOW_MS - 600_000}, NOW_MS, False], False),
+    ("loadedAssetVersion: reads the module's versioned URL",
+     "loadedAssetVersion", ["https://tmux-rc.invalid/v/abc123/m/app.js"], "abc123"),
+    ("loadedAssetVersion: an unversioned module has no baseline",
+     "loadedAssetVersion", ["https://tmux-rc.invalid/m/app.js"], None),
+    ("loadedAssetVersion: a malformed URL has no baseline",
+     "loadedAssetVersion", ["http://["], None),
 ]
 
 # paneName heads every card. The regression: the phone rendered `label` alone — a tmux
@@ -872,3 +878,8 @@ def test_mobile_app_pane_delivery(tmp_path):
         timeout=60,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_app_seeds_asset_version_from_its_module_url():
+    app = (WEB / "m" / "app.js").read_text().splitlines()
+    assert "let assetVersion = loadedAssetVersion(import.meta.url);" in app

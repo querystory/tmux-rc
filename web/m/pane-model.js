@@ -144,6 +144,14 @@ export const awaitingLaunch = (launched, id, nowMs = Date.now(), stale = false) 
 export const paneDeliverable = (panes, id, launched, nowMs = Date.now(), stale = false) =>
   panes.some((pane) => pane.pane_id === id) || awaitingLaunch(launched, id, nowMs, stale);
 
+// Version token in this module's own URL (/v/<version>/m/...), so a page loaded
+// during a deploy can tell that its bundle is stale. Null when the URL has none
+// (a dev server, or a module URL that does not parse).
+export const loadedAssetVersion = (url) => {
+  try { return /\/v\/([^/]+)\//.exec(new URL(url, "https://tmux-rc.invalid").pathname)?.[1] || null; }
+  catch { return null; }
+};
+
 // shownAt's fallback without state_since: the parser's timestamp when it has one, else the moment
 // the pane's state last changed, never later than when an idle pane went idle.
 export function lastActivity(pane) {
