@@ -211,3 +211,23 @@ def test_booting_peer_is_not_hammered(monkeypatch):
     fleet = asyncio.run(go())
     assert len(asked) <= 4
     assert fleet.machines("hub")[1]["stale"] is True  # shown as stalled, not Live
+
+
+def test_hold_wakes_on_either_machine_or_times_out():
+    """The hub's long-poll: the local watcher's wait (which times out on its own) or a peer."""
+    async def held(local, poke=None):
+        fleet = fleet_with(lambda r: httpx.Response(500))
+        loop = asyncio.get_running_loop()
+        if poke:
+            loop.call_later(0.02, poke, fleet)
+        start = loop.time()
+        await asyncio.wait_for(fleet.hold(local), 2)
+        return loop.time() - start
+
+    async def local_change():
+        changed = asyncio.Event()
+        asyncio.get_running_loop().call_later(0.02, changed.set)
+        return await held(changed.wait())
+    assert asyncio.run(local_change()) < 1  # a change here
+    assert asyncio.run(held(asyncio.sleep(10), poke=peers.Fleet._bump)) < 1  # a peer's change
+    assert 0.05 <= asyncio.run(held(asyncio.sleep(0.05))) < 1  # neither: the watcher's timeout
