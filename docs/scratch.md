@@ -150,6 +150,19 @@ rendered to its `.html` as the daemon renders it, with the icon and Mermaid copi
 are, so a link to another `.md` shows its source there (link the `.html`), and the host
 must send the sandbox header itself.
 
+`tmux-rc scratch publish <folder>` does that for you: it copies the export to
+`TMUXRC_SCRATCH_PUBLISH` (a `gs://bucket/prefix`, served at `TMUXRC_SCRATCH_PUBLISH_URL`)
+as the service account whose key file `TMUXRC_SCRATCH_PUBLISH_KEY` names, and records the published URL in the folder's `meta.json` as `publish`. From then on the
+daemon copies it again whenever its page is ready, as it sends Ready or Updated (and once more when its new
+thumbnail is made), and never
+while it is marked `updating`; only changed files are sent. A failed copy is logged and
+pushed as **Publish failed**, and its card says so until a copy succeeds.
+`tmux-rc scratch unpublish <folder>`, or deleting the folder from the archive, removes the
+copy. The gallery does the same from the phone: select cards, then **Publish** or
+**Unpublish** (offered only where publishing is set up), and a published card links its
+copy. An `index.html` at the prefix lists what is published, so the prefix's own URL shows
+it; it goes when the last folder does.
+
 ## Scratch and Claude's Artifacts
 
 Claude can also publish a page as an [Artifact](https://claude.ai) on claude.ai. Both show
@@ -262,10 +275,12 @@ tmux-rc fills in the rest in the background, so the gallery never waits for it:
   description already there is never replaced.
 - **Who made it.** While the pane named in `meta.json` is open, the card links to it
   (a Codex pane is checked against the transcript first, since Codex's shared app server
-  stamps every session's `meta.json` with its first pane). The pane's tmux server is noted
-  there too, as a generated `"server"`, so the pane keeps its page after its program
-  restarts (a respawn, a resume); a page from another machine names some other server.
-  For a page being updated, the
+  stamps every session's `meta.json` with its first pane; so is the pane any running
+  app-server daemon inherited as `TMUX_PANE`, whatever that pane runs now, since the
+  daemon outlives the Codex that started it). The pane's tmux server is noted there too,
+  as a generated `"server"`, so the pane keeps its page after its program restarts (a
+  respawn, a resume); a page from another machine names some other server. For a page
+  being updated, the
   session asked for is the reviser's, active when the `updating` mark was written.
   Otherwise tmux-rc asks [agent-history](https://github.com/querystory/tmux-rc/tree/main/agent-history)
   which session was active when the folder appeared and mentioned its path, and writes the

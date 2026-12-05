@@ -4,6 +4,7 @@
   "capture": "\u001e[visible screen]\u001f\n❯ fix the rounding in the totals row\n\n● Fixed: totals now round half-even, matching the per-line amounts, and the\n  two snapshot tests that pinned the old value are updated.\n\n  Should I also bump the patch version for this?\n\n✻ Worked for 19s · done 11:20 AM\n──────────────────────────────────────────────────────────────────────────────────\n❯\n──────────────────────────────────────────────────────────────────────────────────\n  ~/src/brightmoor/ledger on main | Opus 5.5 | dev@example.com\n  session: +18/-4 lines · 14% ctx · 34m · $1.90\n  ⏵⏵ accept edits on (shift+tab to cycle)",
   "expected": {
     "tool": "claude",
+    "mode": "accept edits",
     "activity": "waiting",
     "waiting_on": "user",
     "question": {
