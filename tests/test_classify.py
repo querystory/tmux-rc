@@ -2196,7 +2196,8 @@ def test_resume_is_offered_only_over_an_empty_composer():
              ("fx", ("𝒇x v0.0.18 · Run /help for commands\n  Recent: Sort the seed list\n\n❯ {}\n\n"
                      "auto · opus 4-7 · herb-garden (main)"), "", False),
              ("fx", ("𝒇x v0.0.18 · Run /help for commands\n  Recent: Sort the seed list\n\n❯ \n\n"
-                     "  water · prune\n\n") + dim("auto · opus 4-7 · herb-garden (main)"), "", False),
+                     "  water · prune\n\n")
+                    + dim("auto · opus 4-7 · herb-garden (main)"), "", False),
              ("fx", ("𝒇x v0.0.18 · Run /help for commands\n  Recent: Sort the seed list\n\n❯ \n"
                      "  second line\n\n")
                     + dim("auto · opus 4-7 · herb-garden (main)"), "", False),
