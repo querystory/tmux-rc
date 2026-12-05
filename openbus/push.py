@@ -642,9 +642,9 @@ class PushManager:
         it is skipped (evaluate), so one finish still buzzes once. An "Updated" page names no
         pane: its reviser need not be the pane that made it. The message once sent, or with
         no device to send it to; None for a full queue."""
-        pane = verb == "Ready" and next((s for s in self.watcher.states
-                                         if s.get("pane_id") == item["pane"]
-                                         and scratch.made_in(s, item["created"])), None)
+        pane = verb == "Ready" and next(
+            (s for s in self.watcher.states if s.get("pane_id") == item["pane"]
+             and scratch.made_in(s, item["created"], item["server"])), None)
         body = item["description"] or (pane and f"{pane.get('tool')} finished it in "
                                        f"{scratch.where(pane)}")
         message = {

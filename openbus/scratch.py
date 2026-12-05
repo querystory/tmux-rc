@@ -201,6 +201,7 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
     named = (folder / "meta.json").stat().st_mtime if meta else created
     return {"name": folder.name, "title": title or folder.name,
             "description": meta.get("description", ""), "pane": meta.get("pane"),
+            "server": meta.get("server"),  # the pane's tmux server, as _open noted it
             "icon": meta.get("icon"),  # a Lucide name, drawn only if the app ships it
             # an update's writer is its reviser, searched for from its mark, never the author
             "session_id": None if updating else meta.get("agent_session"), "folder": folder,
@@ -534,18 +535,24 @@ def annotate(meta: Path, root: Path, field: str, value: str, inode: int = 0) -> 
     return True
 
 
-def made_in(pane: dict, created: float) -> bool:
-    """Whether the pane was already open when the folder appeared (unknown counts as yes).
-    Its tmux server being up then is enough: a server never reuses a %N, so a pane whose
-    program was restarted since (respawn-pane, a resume) is still that pane, though its
-    process is younger than the folder. Only across a server restart can the id name some
-    other pane, and then the pane's own process must be the older one. The server is read
-    as the process's parent, which a pane's program always is."""
+def server_of(pane: dict) -> str | None:
+    """The pane's tmux server as one process, its pid and start (the pane program's parent,
+    as a server always is), or None unreadable: a page from another machine never names it."""
     stat = tmux.proc_stat(pane["birth"]) if pane.get("birth") else []
-    if len(stat) < 20:
-        return True
-    return any(len(s) >= 20 and tmux.started_at(s[19]) <= created + 60
-               for s in (tmux.proc_stat(stat[1]), stat))
+    server = tmux.proc_stat(stat[1]) if len(stat) >= 20 else []
+    return f"{stat[1]}:{server[19]}" if len(server) >= 20 else None
+
+
+def made_in(pane: dict, created: float, server: str | None = None) -> bool:
+    """Whether the pane was already open when the folder appeared (unknown counts as yes):
+    its process older than the folder, or its tmux server the one meta.json recorded the
+    pane under (`server`, noted by _open). A server never reuses a %N, so a pane whose
+    program restarted since (respawn-pane, a resume) is still that pane, though younger
+    than the folder. Across a server restart, or on a page imported from another machine,
+    the id may name some other pane, and only the pane's own age can say."""
+    stat = tmux.proc_stat(pane["birth"]) if pane.get("birth") else []
+    return (len(stat) < 20 or tmux.started_at(stat[19]) <= created + 60
+            or (server is not None and server == server_of(pane)))
 
 
 def where(pane: dict) -> str:
@@ -601,7 +608,11 @@ def _open(i: dict, panes: dict) -> str | None:
     """The pane i's meta.json names, while it is open and still that pane: an id from
     before a tmux restart names some other pane now."""
     pane = panes.get(i["pane"])
-    return i["pane"] if pane and made_in(pane, i["named"]) else None
+    if not (pane and made_in(pane, i["named"], i["server"])):
+        return None
+    if not i["server"] and (server := server_of(pane)):  # for after a respawn makes it young
+        annotate(i["folder"] / "meta.json", i["folder"].parent, "server", server, i["inode"])
+    return i["pane"]
 
 
 def _basis(panes: dict, pane: str | None, named: str | None) -> tuple:
