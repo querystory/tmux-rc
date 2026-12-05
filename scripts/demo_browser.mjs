@@ -161,7 +161,7 @@ export async function startDemo(tree = process.cwd(), env = {}, browse = launch)
     try { process.kill(-server.pid, "SIGKILL"); } catch { /* already gone */ }
     rmSync(run, { recursive: true, force: true });
   };
-  process.once("exit", stop);
+  process.on("exit", stop);
   const close = async () => {
     await browser?.close();
     stop();
