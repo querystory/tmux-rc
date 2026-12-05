@@ -149,7 +149,7 @@ export async function startDemo(tree = process.cwd(), env = {}, browse = launch)
   // The server's run dir, named by this pid (scripts/demo_runs.py) and made by the server once
   // it has cleared the gone runs: the server is SIGKILLed, so this process removes it, and
   // the next server does if this one dies first.
-  const run = path.join(tmpdir(), `tmux-rc-demo-${process.pid}-${port}`);
+  const run = path.resolve(tmpdir(), `tmux-rc-demo-${process.pid}-${port}`); // absolute: the server runs in `tree`
   const server = spawn(...python("-m", "scripts.demo_server", String(port)), { stdio: "inherit",
     env: { ...process.env, ...env, TMUXRC_DEMO_RUN: run }, detached: true });
   const base = `http://127.0.0.1:${port}`;
