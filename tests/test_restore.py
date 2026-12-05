@@ -237,7 +237,8 @@ def test_a_fresh_codex_is_bound_by_what_its_screen_names(server, tmp_path, monke
     (codex / "session_index.jsonl").write_text(
         json.dumps({"id": thread, "thread_name": "Fix the parser"}) + "\n"
         + json.dumps({"id": closed, "thread_name": "Old work"}) + "\n")
-    # Its rollout, written since the clients started: what a title names counts only then.
+    # Its rollout, written since the clients started: on a first look at a pane, a title
+    # proves only such a thread.
     (rollout := codex / "sessions" / "2026" / "01" / "02").mkdir(parents=True)
     rollout /= f"rollout-2026-01-02T03-04-05-{thread}.jsonl"
     rollout.touch()
@@ -270,16 +271,15 @@ def test_a_fresh_codex_is_bound_by_what_its_screen_names(server, tmp_path, monke
     # inherits from it.
     live.update(known)
     assert recorder._bindings(pids, {}, title) == {one: bound}
-    time.sleep(1.1)  # a start time is read against /proc's boot time, in whole seconds
     tmux("send-keys", "-t", one, "C-c", "")
     clients(1)
     tmux("send-keys", "-t", one, f"{tmp_path}/bin/codex", "Enter")
     clients(2)
+    rollout.touch()  # another client, elsewhere, writing the thread proves nothing here
     for state in (unknown, known):
         live.update(state)
         assert recorder._bindings(pids, {}, title) == {}
-    rollout.touch()  # its first turn on the thread
-    assert recorder._bindings(pids, {}, title) == {one: bound}
+    assert recorder._bindings(pids, {}, {one: "Fix the parser | web"}) == {one: bound}
     # A closed thread sharing the live one's name: the name says neither.
     index = (codex / "session_index.jsonl").read_text()
     (codex / "session_index.jsonl").write_text(index + json.dumps(

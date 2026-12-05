@@ -73,6 +73,7 @@ class Recorder:
         self._last: tuple[str, str] | None = None  # (server, payload) last written
         self._bound: dict[str, tuple[tuple, dict]] = {}  # pane id -> ((pid, start), binding)
         self._named: set[str] = set()  # panes _bound holds by what their screen named
+        self._titles: dict[str, tuple] = {}  # pane id -> (title, client, own) last seen
 
     def tick(self, states: list[dict], now: float | None = None,
              screens: dict | None = None) -> None:
@@ -163,11 +164,18 @@ class Recorder:
                 found.setdefault(pane, []).append(((run["pid"], stat[19:20]), {
                     "harness": harness, "session_id": sid,
                     **({"account": _account(run)} if harness in ENV else {})}))
-        out, keep, claims = {}, {}, {}
+        out, keep, claims, seen = {}, {}, {}, {}
         unsure = live is None or "codex" in live["unknown"]  # a thread's liveness, unknown
         threads = {sid for sid, run in (live or {}).get("sessions", {}).items()
                    if run.get("harness") == "codex"}
         for pane, group in foreground.items():
+            # Whether the title is this client's own: it changed while the client was in
+            # front, or since another's. One unchanged from another client's was left by it;
+            # on a first look at the pane, its age is unknown (None).
+            title, ours = titles.get(pane) or "", (group, tmux.proc_stat(group)[19:20])
+            was, by, own = self._titles.get(pane, (None, None, None))
+            own = None if was is None else (own is True and by == ours) or was != title
+            seen[pane] = title, ours, own
             if len(found.get(pane, ())) > 1:
                 continue  # several: unbound, and nothing cached carries past them
             # The cached binding holds only while its own client, the same process by pid
@@ -192,7 +200,7 @@ class Recorder:
             screen_bound, claim = pane in self._named and pane not in found, None
             cached = out.pop(pane, None) if screen_bound else None
             if pane not in out and (threads or unsure):
-                claim = _named_thread(group, screens.get(pane), titles.get(pane) or "")
+                claim = _named_thread(group, screens.get(pane), title, own)
             claim = claim or (cached and (client, cached, True))
             if claim or screen_bound:
                 keep.pop(pane, None)
@@ -212,7 +220,7 @@ class Recorder:
                 out[pane] = binding
                 keep[pane] = client, binding
                 named.add(pane)
-        self._bound, self._named = keep, named
+        self._bound, self._named, self._titles = keep, named, seen
         return out
 
 
@@ -232,13 +240,14 @@ def _shown_thread(binding: dict, hist: list[dict] | None, start: list[str]) -> s
     return codex_thread_shown(codex_status_line(Path(account)), screen)
 
 
-def _named_thread(group: str, hist: list[dict] | None,
-                  title: str) -> tuple[tuple, dict, bool] | None:
+def _named_thread(group: str, hist: list[dict] | None, title: str,
+                  own: bool | None) -> tuple[tuple, dict, bool] | None:
     """(client, binding, proven) for a Codex client leading the pane's foreground that no
     live session's pid names: the app-server daemon, not the client, holds the thread's
     rollout. Its status bar or title names the thread (expunge.codex_thread), read on the
     client's own account. A title may be a previous client's, left on the pane: what it
-    alone names is proven only for a thread written since this client started."""
+    alone names is proven only by a title of the client's own, or, on a first look at the
+    pane, a thread written since this client started."""
     if ("codex" not in (tmux.proc_read(group, "comm").strip(), tmux.program(group))
             or codex_args(group) is None):
         return None
@@ -250,8 +259,8 @@ def _named_thread(group: str, hist: list[dict] | None,
     names, shown, screen = codex_names(home), codex_status_line(home), _screen(hist, start)
     if not (sid := codex_thread(names, title, shown, screen)):
         return None
-    proven = sid == codex_thread(names, "", shown, screen) or codex_rollout_since(
-        home, start[0], sid)
+    proven = sid == codex_thread(names, "", shown, screen) or own or (
+        own is None and codex_rollout_since(home, start[0], sid))
     return (int(group), start), {"harness": "codex", "session_id": sid,
                                  "account": account}, proven
 
