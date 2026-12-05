@@ -165,6 +165,14 @@ def _home(env: dict) -> Path:
     return Path(env.get("GEMINI_CLI_HOME") or env.get("HOME") or Path.home())
 
 
+def _signed_in(home: Path) -> float:
+    """When Gemini CLI last signed in under this home (it writes google_accounts.json)."""
+    try:
+        return (home / ".gemini" / "google_accounts.json").stat().st_mtime
+    except OSError:
+        return 0
+
+
 def _adc(tool: str, env: dict) -> bool:
     """An agy pane signed in by gcloud ADC: it neither uses nor refreshes the keyring login."""
     return tool == "antigravity" and env.get("AGY_ADC_AUTH", "").lower() in ("1", "true")
@@ -203,20 +211,26 @@ class GoogleQuota:
         whether or not a pane runs it, so the meters show before one starts. An agy pane
         on gcloud ADC (AGY_ADC_AUTH) is not on that login."""
         envs = [(t, e, p) for t, e, p in envs if not _adc(t, e)]
-        homes = {("gemini", _home(e)) for t, e, _ in envs if t == "gemini"}
+        homes = sorted({Path.home(), *(_home(e) for t, e, _ in envs if t == "gemini")})
+        # Gemini CLI's keyring slot is machine-wide like agy's: every home is on one login,
+        # named by the home that signed in last (its google_accounts.json was written then).
+        # Only file logins are per home.
+        shared = self.read(ITEMS["gemini"])
+        groups = [("antigravity", [Path.home()]),
+                  *([("gemini", homes)] if shared else [("gemini", [h]) for h in homes])]
         out: dict[tuple[str, str], dict] = {}
-        for tool, home in sorted({("antigravity", Path.home()), ("gemini", Path.home()), *homes}):
-            login = self.login(tool, home)
-            running = any(t == tool and (tool == "antigravity" or _home(e) == home)
-                          for t, e, _ in envs)  # an agy login is machine-wide, Gemini's per home
+        for tool, group in groups:
+            login = self.login(tool, max(group, key=_signed_in))
+            running = any(t == tool and (tool == "antigravity" or _home(e) in group)
+                          for t, e, _ in envs)
             if not login or (login["expires"] <= time.time() and not running):
                 continue  # signed out, or a token left to expire by a CLI nobody runs
-            where = AGY_DIR if tool == "antigravity" else home / ".gemini"
-            key = login["email"] or str(where)
+            where = [AGY_DIR] if tool == "antigravity" else [h / ".gemini" for h in group]
+            key = login["email"] or str(where[0])
             account = out.setdefault((tool, key), {"key": key, "homes": [], "panes": [],
                                                    "name": login["email"], "login": login,
                                                    "project": None})
-            account["homes"] += [where] if where not in account["homes"] else []
+            account["homes"] += [w for w in where if w not in account["homes"]]
         for tool, env, pane_id in envs:
             home = _home(env)
             for (t, _), account in out.items():

@@ -1,5 +1,6 @@
 """Antigravity and Gemini CLI quotas: logins, families, window lengths, and PlanUsage's use."""
 import json
+import os
 from datetime import UTC, datetime
 
 import pytest
@@ -203,3 +204,20 @@ def test_a_family_used_under_another_window_length_stays_shown(tmp_path):
     usage = PlanUsage(history, profiles=list)
     assert usage._used("antigravity", "pat@example.com", NOW, "5h Claude")
     assert not usage._used("antigravity", "pat@example.com", NOW, "5h GPT")
+
+
+def test_a_keyring_gemini_login_is_one_account_across_homes(monkeypatch, tmp_path):
+    monkeypatch.setattr(google_quota.time, "time", lambda: NOW)
+    for home, email, at in (("a", "old@example.com", NOW - H), ("b", "new@example.com", NOW)):
+        (tmp_path / home / ".gemini").mkdir(parents=True)
+        accounts_file = tmp_path / home / ".gemini/google_accounts.json"
+        accounts_file.write_text(json.dumps({"active": email}))
+        os.utime(accounts_file, (at, at))
+    monkeypatch.setenv("HOME", str(tmp_path / "a"))
+    raw = json.dumps({"token": {"accessToken": "tok-g", "expiresAt": (NOW + H) * 1000}}).encode()
+    q, _ = _quota({"gemini-cli-oauth": raw}, {})
+    envs = [("gemini", {"HOME": str(tmp_path / "a")}, "%1"),
+            ("gemini", {"GEMINI_CLI_HOME": str(tmp_path / "b")}, "%2")]
+    [(key, account)] = q.accounts(envs).items()  # one slot, so one account, not one per home
+    assert key == ("gemini", "new@example.com")  # named by the home that signed in last
+    assert account["panes"] == ["%1", "%2"]
