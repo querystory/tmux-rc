@@ -11,6 +11,7 @@ from fastapi import WebSocketDisconnect
 
 from openbus import gpt_live as G
 from openbus import live as L
+from openbus import live_record
 
 
 class Watcher:
@@ -186,6 +187,36 @@ def test_usage_duration_snapshots_backend_cache_and_duplicate_completion():
     assert usage.seconds == 25 and usage.final
 
 
+def test_a_handoff_and_the_backends_reply_are_recorded_and_end_the_turn(monkeypatch, tmp_path):
+    """A recording shows when the voice handed off and what the backend answered. Live has
+    no spoken turn boundary, so a response with no tool call to continue ends the turn:
+    the audit's turns count what the session did, never 0."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    monkeypatch.setenv("TMUXRC_LIVE_RECORD", "1")
+    s = session([
+        {"type": "session.delegation.created", "delegation": {"id": "delegation-1"}},
+        response("response.created", response={"id": "r1"}),
+        response("response.output_item.done", item=call()),
+        response("response.completed", response={"id": "r1", "output": []}),
+        response("response.completed", response={"id": "r1", "output": []}),  # repeated
+        response("response.created", response={"id": "r2"}),
+        response("response.output_text.delta", delta="Typed it "),
+        response("response.output_text.delta", delta="in the shell."),
+        response("response.completed", response={"id": "r2", "output": []}),
+    ])
+    s.meter.rec = live_record.start("abcdef01", G.ENTRY)
+    asyncio.run(drain(s))
+    assert s.meter.turns == 1  # the call's continuation is the same turn, a repeat no turn
+    s.meter.rec.close()
+    s.meter.rec.thread.join()
+    [folder] = (tmp_path / "tmux-rc/live-audio").iterdir()
+    events = [json.loads(x) for x in (folder / "events.jsonl").read_text().splitlines()]
+    handoff, first, reply = (e for e in events if e["kind"] in ("handoff", "backend"))
+    assert handoff["provider_event"]["delegation"] == {"id": "delegation-1"}
+    assert (first["text"], reply["text"]) == ("", "Typed it in the shell.")
+    assert reply["outcome"] == "response.completed" and reply["t_ms"] >= handoff["t_ms"]
+
+
 def test_custom_backend_requires_explicit_rates(monkeypatch):
     for name in ("INPUT", "CACHED", "OUTPUT"):
         monkeypatch.delenv(f"TMUXRC_GPT_LIVE_{name}_PER_M", raising=False)
@@ -263,6 +294,41 @@ def test_duplicate_tool_call_stops_without_typing():
     asyncio.run(run())
 
 
+def test_a_fleet_snapshot_replaces_the_backends_pane_state_instead_of_piling_up():
+    """Appended, every snapshot stayed in the backend's conversation and each later request
+    re-read them all. Each one now rebuilds its instructions around the panes as they are."""
+    async def run():
+        s = session()
+        for label in ("orchard", "quarry"):
+            s.watcher.digest = lambda label=label: [{"pane_id": "%1", "label": label}]
+            await s.send_context(f"[tmux update] current pane state: {label}")
+        return s.ws.sent
+
+    sent = asyncio.run(run())
+    assert not any(e["type"] == "response.item.create" for e in sent)
+    prompts = [e["session"]["delegation"]["responses"]["instructions"]
+               for e in sent if e["type"] == "session.update"]
+    assert len(prompts) == 2 and all(p.endswith(G.BACKEND_PROMPT) for p in prompts)
+    assert '"quarry"' in prompts[1] and '"orchard"' not in prompts[1]
+
+
+def test_a_repeated_snapshot_still_updates_state_it_does_not_show(monkeypatch):
+    """A scratch page or an inactive pane's screen is in the backend's prompt but not in
+    the snapshot text, so a repeat of that text must still carry a change to either."""
+    pages = iter(["", "orchard-plan"])
+    monkeypatch.setattr(G.live, "_scratch_index", lambda w: next(pages))
+
+    async def run():
+        s = session()
+        for _ in range(2):
+            await s.send_context("[tmux update] current pane state: same")
+        return [e for e in s.ws.sent if e["type"] == "session.update"]
+
+    updates = asyncio.run(run())
+    assert len(updates) == 2
+    assert "orchard-plan" in updates[1]["session"]["delegation"]["responses"]["instructions"]
+
+
 def test_context_is_quiet_bounded_deduplicated_and_backend_keeps_full_screen():
     async def run():
         s = session()
@@ -283,6 +349,44 @@ def test_context_is_quiet_bounded_deduplicated_and_backend_keeps_full_screen():
     assert "no longer present" in hints[1]["content"]
     assert all(e.get("delegation_id") is None for e in hints)
     assert not any(e["type"] == "response.create" for e in s.ws.sent)
+
+
+def test_panes_as_they_stand_at_the_start_are_never_hinted():
+    # A hint per pane on a big fleet froze GPT-Live's captions and buried its instructions.
+    async def run():
+        s = session()
+        await s.send_context("[tmux update] current pane state: a")
+        quiet = list(s.ws.sent)
+        s.watcher.digest = lambda: [*Watcher().digest(), {"pane_id": "%2", "label": "orchard"}]
+        await s.send_context("[tmux update] current pane state: b")
+        return quiet, s.ws.sent[len(quiet):]
+
+    quiet, later = asyncio.run(run())
+    assert not any(e["type"] == "session.thinking.append" for e in quiet)
+    assert [e["content"] for e in later if e["type"] == "session.thinking.append"] == [
+        '[tmux update] ## "orchard" (id=%2) — unknown']
+
+
+def test_an_idle_panes_age_ticking_sends_no_hint_and_each_hint_is_recorded():
+    """Only news reaches the voice: a pane idle a minute longer is not a change. Each hint
+    sent is in the recording, to match against a transcript the provider attributes to
+    the user."""
+    async def run():
+        s = session()
+        events = []
+        s.meter.rec.event = lambda kind, **fields: events.append((kind, fields))
+        pane = {"pane_id": "%1", "label": "orchard tests", "activity": "idle"}
+        for idle, headline in ((120, "waiting"), (180, "waiting"), (240, "tests pass")):
+            s.watcher.digest = lambda idle=idle, headline=headline: [
+                {**pane, "idle_seconds": idle, "headline": headline}]
+            await s.send_context("[tmux update] something")
+        return s, events
+
+    s, events = asyncio.run(run())
+    hints = [e["content"] for e in s.ws.sent if e["type"] == "session.thinking.append"]
+    assert len(hints) == 2 and "tests pass" in hints[1]
+    assert not any("idle for" in h for h in hints)
+    assert [f["text"] for k, f in events if k == "hint"] == hints
 
 
 def test_continuous_transcripts_keep_roles_and_gaps_without_triggering_tools():
@@ -367,8 +471,8 @@ def test_stop_or_phone_disconnect_collects_final_usage(monkeypatch, disconnected
     assert meter.model.backend == "openai"
 
 
-@pytest.mark.parametrize("entry", G.ENTRIES, ids=lambda e: e.model)
-def test_picker_key_gating_and_route_selection(monkeypatch, entry):
+def test_picker_key_gating_and_route_selection(monkeypatch):
+    entry = G.ENTRY
     from fastapi.testclient import TestClient
 
     from openbus import server
@@ -480,7 +584,7 @@ def test_provider_diagnostic_reaches_browser(monkeypatch):
         raise G.ProviderError({"error": {"code": "invalid_api_key", "message": "private context"}})
 
     monkeypatch.setattr(G, "run_session", fail)
-    with TestClient(server.app).websocket_connect("/api/live-mode?model=GPT-Live%201") as ws:
+    with TestClient(server.app).websocket_connect("/api/live-mode?model=GPT-Live%201.1") as ws:
         assert ws.receive_json() == {"type": "error", "message": "GPT-Live: invalid_api_key"}
 
 
@@ -566,9 +670,9 @@ def test_concurrent_snapshot_dedup_survives_post_action_context():
         await asyncio.gather(s.send_context(snapshot), s.send_context(snapshot))
         await s.send_context(action)
         await s.send_context(snapshot)
-        updates = [e for e in s.ws.sent if e["type"] == "response.item.create"]
+        updates = [e for e in s.ws.sent if e["type"] in ("session.update", "response.item.create")]
         assert len(updates) == 2
-        assert len([e for e in s.ws.sent if e["type"] == "session.thinking.append"]) == 1
+        assert not [e for e in s.ws.sent if e["type"] == "session.thinking.append"]
 
     asyncio.run(run())
 

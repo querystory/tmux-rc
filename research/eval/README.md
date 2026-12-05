@@ -63,8 +63,8 @@ strictness is correct:
 - `tool`, `activity`, `waiting_on` — compared by value.
 - `resets` — opt-in exact check of a quota-blocked pane's reset time ("9:30am"); pinned
   `null`, it asserts a working pane carries none.
-- `parse_ok`, `model`, `cost` — opt-in checks for accepted classifications and status-row
-  readouts (model preservation, cost normalized to dollars).
+- `parse_ok`, `model`, `cost`, `mode` — opt-in checks for accepted classifications and
+  status-row readouts (model preservation, cost normalized to dollars, the permission mode).
   An omitted `parse_ok` means success, matching the watcher.
 - `agents` and `subagent_states` — opt-in worker checks. When supplied, compare the busy
   background count and the sorted multiset of worker states (including duplicates).
@@ -240,6 +240,7 @@ actually hit:
 | `229_claude_say_go_in_a_list_of_open_items` | synthetic: 'Say "go" and I'll start a fresh sign-in' in a list of open items → user-wait offering "go" |
 | `265_claude_ok_to_merge_after_a_review_in_a_waiting_list` | synthetic: a "Still waiting on:" list with another person's approval, then the user's OK to merge and a question, under an unsent draft → user-wait |
 | `326_antigravity_login_method_cursor_picker` | synthetic: Antigravity CLI's sign-in picker, digits on its rows under a `>` highlight; agy drops a typed digit → a cursor question selected on row 0 with the arrow keymap |
+| `329_claude_mode_is_its_status_line` | synthetic: a finished turn whose status line reads "⏵⏵ auto mode on" → mode "auto mode" from the status line, not `plan` |
 | `330_codex_daemon_restart_picker_is_cursor` | synthetic: Codex's background-server restart dialog, digits on its rows under a `›` highlight and no key-hint footer; a digit only moves Codex's highlight → a cursor question selected on row 1 with the arrow keymap |
 
 Sample 16 originally exposed a table-extraction failure: the prompt said to carry a
