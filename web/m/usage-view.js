@@ -25,9 +25,10 @@ const clock = (t, now) => new Date(t).toLocaleString([], { ...(new Date(t).toDat
 let picked = null, zoom = null, view = null;
 // The account each chart's bands follow, by window type: the one picked by its chip, else the fullest.
 const focusBy = {};
-// The accounts this view shows, by id (provider and dirs); none is all. Its own, per browser:
+// The accounts this view shows, by id (provider and dirs, or a Google login's email, whose
+// dirs grow as panes run under new homes); none is all. Its own, per browser:
 // the list's account filter scopes the list, and narrowing the charts should not hide panes.
-const KEY = 'tmuxrc-usage-accounts', idOf = a => `${a.provider} ${a.dirs}${a.family ? ` ${a.family}` : ''}`;
+const KEY = 'tmuxrc-usage-accounts', idOf = a => `${a.provider} ${a.name || a.dirs}${a.family ? ` ${a.family}` : ''}`;
 let chosen = [];
 try { chosen = JSON.parse(localStorage.getItem(KEY)) || []; } catch {}
 const rangeOf = () => picked || '7d';
