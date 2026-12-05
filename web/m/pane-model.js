@@ -135,7 +135,8 @@ export const stillOnPane = (hash, id) => !!id && parseHash(hash).pane === id;
 // longer available" quickly, instead of a loading screen that sits for minutes. A
 // watcher that has stopped is the other case, and the stale hold covers it: while
 // the latest /api/state is stale, awaitingLaunch keeps the launch past this clock.
-// Once #771 is in, stale means the watcher has stopped, which is what that hold is for.
+// Stale also covers a tick whose pane collection failed, so a pane that keeps failing
+// can hold a dead launch on the loading screen until that collection recovers.
 export const LAUNCH_GRACE_MS = 30000;
 export const awaitingLaunch = (launched, id, nowMs = Date.now(), stale = false) =>
   !!id && launched?.id === id && (stale || nowMs - launched.at < LAUNCH_GRACE_MS);
