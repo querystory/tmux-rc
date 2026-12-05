@@ -59,7 +59,8 @@ const title = (provider) => provider === "codex" ? "Codex" : "Claude";
 // the server names them by email, labelled only when a provider has several, as a profile's name is.
 export function bareNames(list) {
   const bare = list.filter((a) => !(a.provider in ENV)), count = (p) => new Set(bare.filter((a) => a.provider === p).map((a) => a.name)).size;
-  return list.map((a) => a.provider in ENV ? a : { ...a, label: count(a.provider) > 1 ? a.name : null });
+  const named = (a) => ({ ...a, chip: a.label ? bareChip(a) : "" }); // chipped as a profile is, when several
+  return list.map((a) => a.provider in ENV ? a : named({ ...a, label: count(a.provider) > 1 ? a.name : null }));
 }
 export function setupAccounts({ request, post, licon, notice, repaint, navigate, sessions, paneAlive, openPane, query, clearQuery, chips, clearChip, clearAll }) {
   const $ = (id) => document.getElementById(id);

@@ -104,4 +104,6 @@ test("two logins of one Google CLI are labelled by email, a lone one and profile
     { provider: "gemini", name: "b@example.com", family: "Pro" },
     { provider: "antigravity", name: "a@example.com" }, { provider: "claude" }]);
   assert.deepEqual(rows.map((a) => a.label), ["a@example.com", "b@example.com", null, undefined]);
+  assert.match(rows[0].chip, /title="a@example.com"/); // the ungrouped meters' only identity
+  assert.equal(rows[2].chip, "");
 });

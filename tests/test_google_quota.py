@@ -221,3 +221,18 @@ def test_a_keyring_gemini_login_is_one_account_across_homes(monkeypatch, tmp_pat
     [(key, account)] = q.accounts(envs).items()  # one slot, so one account, not one per home
     assert key == ("gemini", "new@example.com")  # named by the home that signed in last
     assert account["panes"] == ["%1", "%2"]
+
+
+def test_a_panes_project_alias_is_kept_once_the_pane_closes(monkeypatch, tmp_path):
+    monkeypatch.setattr(google_quota.time, "time", lambda: NOW)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    raw = json.dumps({"token": {"accessToken": "tok-g", "expiresAt": (NOW + H) * 1000}}).encode()
+    q, calls = _quota({"gemini-cli-oauth": raw}, {"retrieveUserQuota": {"buckets": [
+        {"modelId": "gemini-2.5-pro", "remainingFraction": 0.5, "resetTime": _iso(NOW + 9 * H)}]}})
+    pane = ("gemini", {"HOME": str(tmp_path), "GOOGLE_CLOUD_PROJECT_ID": "invented-alias"}, "%1")
+    [account] = q.accounts([pane]).values()
+    q.fetch("gemini", account, NOW, {})
+    [idle] = q.accounts([]).values()  # the pane closed: no loadCodeAssist, the same project
+    q.fetch("gemini", idle, NOW, {})
+    quota = ("retrieveUserQuota", {"project": "invented-alias"})
+    assert [(c[0], c[2]) for c in calls] == [quota, quota]

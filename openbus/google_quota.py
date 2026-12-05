@@ -236,7 +236,8 @@ class GoogleQuota:
             for (t, _), account in out.items():
                 if t == tool and (tool == "antigravity" or home / ".gemini" in account["homes"]):
                     account["panes"] += [pane_id] if pane_id not in account["panes"] else []
-                    account["project"] = account["project"] or env.get("GOOGLE_CLOUD_PROJECT")
+                    account["project"] = account["project"] or env.get(
+                        "GOOGLE_CLOUD_PROJECT") or env.get("GOOGLE_CLOUD_PROJECT_ID")  # as the CLI
         return out
 
     def fetch(self, tool: str, account: dict, now: float, prior: dict) -> list[dict]:
@@ -252,7 +253,7 @@ class GoogleQuota:
                     "pluginType": "GEMINI"}
             project = self.post(GEMINI_URL, "loadCodeAssist", login["token"],
                                 {"metadata": meta})["cloudaicompanionProject"]
-            self._projects[account["key"]] = project
+        self._projects[account["key"]] = project  # outlives the panes that named it
         data = self.post(GEMINI_URL, "retrieveUserQuota", login["token"], {"project": project})
         return _some(samples(gemini_quotas(data), now, prior))
 
