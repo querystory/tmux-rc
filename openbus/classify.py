@@ -718,14 +718,14 @@ def _ground_visible_fields(
         # The cursor rests below everything printed since the answer: nothing there asks.
         retry.pop("question", None)
     if bad_action:
-        # The first read also saw history, so its links stand only on the visible screen
-        # (as a hidden target, or as text the terminal may have wrapped): a superseded
-        # re-read starts at the last message, below a link that message still points to.
+        # The first read also saw history, so its links stand only on the visible screen,
+        # exactly (a login code differs by case or a dash), as a hidden target or as text
+        # the terminal wrapped: a superseded re-read starts at the last message, below a
+        # link that message still points to.
         links = (retry or {}).get("links")
         result["links"] = links if isinstance(links, list) and links else [
             link for link in result.get("links") or []
-            if isinstance(link, dict) and (letters := _letters(str(link.get("href") or "")))
-            and (str(link["href"]).strip() in visible or letters in _letters(visible))]
+            if isinstance(link, dict) and _quoted(link.get("href"), visible)]
         if not result["links"]:
             result.pop("links")
         state_fields = ("activity", "waiting_on", "resets", "headline", "question", "rewind",
