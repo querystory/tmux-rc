@@ -214,7 +214,9 @@ def test_a_fresh_codex_is_bound_by_what_its_screen_names(server, tmp_path, monke
     codex = tmp_path / "codex"
     (tmp_path / "bin").mkdir()
     codex.mkdir()
-    shutil.copy(shutil.which("sleep"), tmp_path / "bin" / "codex")  # comm "codex"
+    # A script, not a copy of sleep: a multicall coreutils (uutils) dispatches on its name.
+    (tmp_path / "bin" / "codex").write_text('#!/bin/sh\nsleep "$1"\n')  # comm "codex"
+    (tmp_path / "bin" / "codex").chmod(0o755)
     monkeypatch.setenv("CODEX_HOME", str(codex))
 
     def clients(n):  # this test's own, not any Codex the machine runs
