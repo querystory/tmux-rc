@@ -110,11 +110,27 @@ def test_ids_in_bodies_and_killed_replies():
     assert len(seen) == 2
 
 
+class Dropped(httpx.AsyncByteStream):
+    async def __aiter__(self):
+        raise httpx.ReadError("dropped")
+        yield b""
+
+
 def test_unreachable_machine_is_a_502():
     def down(request):
         raise httpx.ConnectError("refused")
     r = hub(fleet_with(down)).get("/api/panes/lab%3A%253/live")
     assert r.status_code == 502
+    # ...as is one that drops after its headers.
+    mid = hub(fleet_with(lambda r: httpx.Response(
+        200, headers={"content-type": "application/json"}, stream=Dropped())))
+    assert mid.get("/api/panes/lab%3A%253/state").status_code == 502
+
+
+def test_unknown_machine_is_refused_not_the_hubs():
+    client = hub(fleet_with(lambda r: httpx.Response(500)))
+    assert client.get("/api/launchers?machine=missing").status_code == 404
+    assert client.get("/api/launchers?machine=").json() == {"local": True}
 
 
 def test_follow_tracks_a_peer_coming_and_going(monkeypatch):
@@ -139,7 +155,8 @@ def test_follow_tracks_a_peer_coming_and_going(monkeypatch):
     lab = fleet.peers["lab"]
     assert lab.state is None and lab.error
     assert fleet.seq == 2  # it arrived once (the unchanged second answer is not news), then left
-    assert fleet.machines("hub")[1] == {"name": "lab", "online": False, "error": lab.error}
+    assert fleet.machines("hub")[1] == {"name": "lab", "online": False, "error": lab.error,
+                                        "stale": False}
 
 
 def test_unchanged_version_still_refreshes_state():
@@ -160,3 +177,22 @@ def test_unchanged_version_still_refreshes_state():
     fleet = asyncio.run(go())
     assert fleet.peers["lab"].state == fresh
     assert fleet.seq == 1
+
+
+def test_booting_peer_is_not_hammered(monkeypatch):
+    monkeypatch.setattr(peers, "BOOTING", 0.05)
+    asked = []
+
+    def peer(request):  # its watcher hasn't ticked: it answers at once, version 0
+        asked.append(request)
+        return httpx.Response(200, json={"version": 0, "panes": [], "stale": True})
+
+    async def go():
+        fleet = fleet_with(peer)
+        task = asyncio.create_task(fleet.run())
+        await asyncio.sleep(0.12)
+        task.cancel()
+        return fleet
+    fleet = asyncio.run(go())
+    assert len(asked) <= 4
+    assert fleet.machines("hub")[1]["stale"] is True  # shown as stalled, not Live
