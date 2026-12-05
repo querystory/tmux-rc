@@ -241,6 +241,7 @@ actually hit:
 | `265_claude_ok_to_merge_after_a_review_in_a_waiting_list` | synthetic: a "Still waiting on:" list with another person's approval, then the user's OK to merge and a question, under an unsent draft → user-wait |
 | `255_claude_bang_row_showing_code_is_no_offer` | synthetic: a finished auto-mode turn shows a `! grep` guard line as code → no offer, idle |
 | `256_claude_handoff_sent_with_its_bang` | synthetic: a finished auto-mode turn hands over `! rm -rf …` to run here → the offer keeps its `! ` |
+| `318_antigravity_wrapped_permission_menu` | synthetic: an Antigravity CLI permission picker at phone width whose rows 2 and 3 wrap onto unindented lines → a menu with all four rows whole in `options`, none in `question.items` |
 | `326_antigravity_login_method_cursor_picker` | synthetic: Antigravity CLI's sign-in picker, digits on its rows under a `>` highlight; agy drops a typed digit → a cursor question selected on row 0 with the arrow keymap |
 | `329_claude_mode_is_its_status_line` | synthetic: a finished turn whose status line reads "⏵⏵ auto mode on" → mode "auto mode" from the status line, not `plan` |
 
