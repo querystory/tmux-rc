@@ -197,11 +197,13 @@ class Fleet:
 
     def current(self) -> tuple[list[dict], set[str]]:
         """For push.py: the panes of the peers in sight, and the names of those out of sight
-        (unreachable, or a state their own watcher says is stale or not yet booted). One read
-        of every peer's state, since push.py runs in a thread while the loop replaces them."""
-        states = {p.name: p.state for p in self.peers.values()}
-        unseen = {name for name, st in states.items()
-                  if st is None or st.get("stale") or not st.get("booted", True)}
+        (failing to answer, its panes kept through the grace or not, or a state their own
+        watcher says is stale or not yet booted). One read of every peer, since push.py runs
+        in a thread while the loop replaces them."""
+        seen = {p.name: (p.state, p.error) for p in self.peers.values()}
+        states = {name: st for name, (st, _) in seen.items()}
+        unseen = {name for name, (st, error) in seen.items()
+                  if error or st is None or st.get("stale") or not st.get("booted", True)}
         return self.panes({n: st for n, st in states.items() if n not in unseen}), unseen
 
     def panes(self, states: dict | None = None) -> list[dict]:

@@ -1319,10 +1319,14 @@ def test_a_peer_pane_that_needs_you_pushes_once_from_the_hub(tmp_path):
 
 
 def test_an_unreachable_stale_or_unparsed_peer_pushes_nothing(tmp_path):
-    _, sender, show, settle = hub_with_peer(tmp_path)
+    service, sender, show, settle = hub_with_peer(tmp_path)
     for state in ({"stale": True}, {"booted": False}):
         show(peer_ask(), **state)
         settle()
+    show(peer_ask())
+    service.fleet.peers["lab"].error = "timed out"  # inside the grace: panes kept, not judged
+    settle()
+    service.fleet.peers["lab"].error = None
     show(None)
     settle()
     show({**peer_ask(), "parse_ok": False})  # a question kept over lab's failed reparse
