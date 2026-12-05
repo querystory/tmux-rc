@@ -6,6 +6,7 @@ const KEYCAPS = { Up: "↑", Down: "↓", Left: "←", Right: "→", Escape: "Es
 const keycap = (key) => `<kbd>${esc(KEYCAPS[key] || key)}</kbd>`;
 import { chatStarters } from "/chat-starters.js";
 import { since, paneName, sessionOf } from "/m/pane-model.js";
+import { downsampler } from "/m/resample.js";
 // Audio wire contract: rates, resampling, PCM scaling and base64 chunk bounds must match
 // what the server expects (see docs/design/live-mode.md).
 const CAPTURE_RATE = 16000; // Wire rate the server expects for mic PCM.
@@ -185,12 +186,17 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     if (lastRow()?.dataset.role !== "note") add("note", "Reconnected: the assistant has the conversation above");
   }
   const lastRow = () => typing.isConnected ? typing.previousElementSibling : log.lastElementChild;
+  // The open bubble a voice's next words join: its own latest, past any rows of the other
+  // voice. Speech is full duplex (a backchannel under the user, both captions streaming at
+  // once), so growing only the last row made a new bubble at every switch, a word in each.
+  function voiceRow(role) {
+    for (let row = lastRow(); ["user", "model"].includes(row?.dataset.role) && !row.dataset.done; row = row.previousElementSibling)
+      if (row.dataset.role === role) return row;
+  }
   function add(role, message, newSegment = false, images = []) {
-    const previous = lastRow();
     const follow = following();
-    const grow = !newSegment && (role === "user" || role === "model") && previous?.dataset.role === role && !previous.dataset.done;
-    let row = previous;
-    if (!grow) {
+    let row = !newSegment && voiceRow(role);
+    if (!row) {
       row = document.createElement("div"); row.className = "voice-entry";
       row.dataset.role = role;
       row.classList.add(["user", "model", "typed", "error", "propose", "note"].includes(role) ? role : "model");
@@ -462,8 +468,10 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     const tap = new AudioWorkletNode(current.capture, "lm-tap");
     const mute = current.capture.createGain(); mute.gain.value = 0;
     const rate = current.capture.sampleRate;
-    let pending = new Float32Array(0);
-    current.clearPending = () => { pending = new Float32Array(0); };
+    let pending = new Float32Array(0), resample;
+    // A fresh downsampler too: its filter history would carry ~1 ms of pre-mute audio.
+    current.clearPending = () => { pending = new Float32Array(0); resample = rate !== CAPTURE_RATE && downsampler(rate, CAPTURE_RATE); };
+    current.clearPending();
     tap.port.onmessage = ({ data }) => {
       const live = run === current && current.listening && !(current.muted && !current.frameMs);
       if (!live || current.ws?.readyState !== WebSocket.OPEN || current.ws.bufferedAmount > MAX_SOCKET_BACKLOG) {
@@ -479,14 +487,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       pending = joined;
       if (pending.length < (current.frameMs ? rate * current.frameMs / 1000 : MIN_FRAME_SAMPLES)) return;
       let samples = pending; pending = new Float32Array(0);
-      if (rate !== CAPTURE_RATE) {
-        const resampled = new Float32Array(Math.round(samples.length * CAPTURE_RATE / rate));
-        for (let i = 0; i < resampled.length; i++) {
-          const at = i * (samples.length - 1) / (resampled.length - 1), low = Math.floor(at);
-          resampled[i] = samples[low] + (samples[Math.min(low + 1, samples.length - 1)] - samples[low]) * (at - low);
-        }
-        samples = resampled;
-      }
+      if (resample) samples = resample(samples);
       const pcm = new Int16Array(samples.length);
       for (let i = 0; i < samples.length; i++) pcm[i] = Math.max(-1, Math.min(1, samples[i])) * 0x7fff;
       const bytes = new Uint8Array(pcm.buffer);

@@ -31,7 +31,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from pywebpush import WebPushException, webpush
 
 from . import scratch, tmux
-from .classify import arrow_driven, is_approval
+from .classify import is_approval
 
 logger = logging.getLogger(__name__)
 
@@ -90,6 +90,23 @@ def _valid_subscription(subscription) -> bool:
         and isinstance(keys, dict) and _valid_key(keys.get("p256dh"), 65)
         and _valid_key(keys.get("auth"), 16)
     )
+
+
+def _declarative(payload: dict, subscription: dict) -> dict:
+    """The payload as Declarative Web Push for an Apple relay's device whose app origin is known.
+    An iOS home-screen app often never runs the worker's notificationclick for a tap (WebKit bug
+    268797), so a push that leaves its address to sw.js opens the app on its last screen; a
+    declarative one is opened at `navigate` by iOS itself (18.4+; older iOS hands it to sw.js
+    like any push). WebKit takes only an absolute `navigate`, hence the stored origin. Safari
+    shows no actions, so answering from the notification loses nothing there. A chat tap stays
+    the worker's: a navigation would reload away the chat that lives in the open page."""
+    origin = subscription.get("origin")
+    apple = urlparse(subscription["endpoint"]).hostname == "web.push.apple.com"
+    if not origin or not apple or payload.get("chat"):
+        return payload
+    return {"web_push": 8030, "notification": {
+        "title": payload["title"], "body": payload["body"], "tag": payload["tag"],
+        "navigate": origin + payload["url"]}}
 
 
 def default_path() -> Path:
@@ -176,6 +193,7 @@ class PushStore:
         with self._lock:
             return [
                 {"endpoint": item["endpoint"], "keys": dict(item["keys"])}
+                | ({"origin": item["origin"]} if item.get("origin") else {})
                 for item in self._load()["subscriptions"]
             ]
 
@@ -300,7 +318,7 @@ class PushSender:
             )}
             webpush(
                 subscription_info=subscription,
-                data=json.dumps(payload, separators=(",", ":")),
+                data=json.dumps(_declarative(payload, subscription), separators=(",", ":")),
                 vapid_private_key=private,
                 vapid_claims=claims,
                 timeout=(3, 7),
@@ -356,6 +374,10 @@ def contract(pane: dict, birth: str | None) -> tuple[str, dict | None]:
         # The body is the restatement: one that arrives late (a retried call) re-notifies.
         "ask": question.get("ask") if question else None,
     }
+    # A key notice's keys, like its labels: a remap is a new ask. Only when set, so no
+    # other question's digest moves.
+    if question and question.get("keys"):
+        value["keys"] = question["keys"]
     digest = hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
     return digest, question
 
@@ -405,10 +427,6 @@ def claim_question(watcher, pane_id: str, fingerprint: str, generation: int, fra
         raise ValueError("the pane has changed") from e
     if watcher.frame_fp(text, question) != frame:
         raise ValueError("the pending question has changed")
-    # A card read before its picker counted as arrow-driven (cached across a deploy)
-    # still offers a digit the picker may ignore: refused, and the reread walks it.
-    if question.get("answer_style") == "menu" and arrow_driven(question, text):
-        raise ValueError("This picker is answered with arrows; reread it.")
     watcher.consume_answer(pane_id, watcher.frame_fp(text), frame)
 
 
@@ -442,6 +460,11 @@ def pane_input(watcher, pane_id: str, *, invalidate: bool = True):
             watcher.request_reparse(pane_id)
 
 
+# The styles answered by one keystroke alone: an Enter after it would confirm whatever
+# comes next.
+ONE_KEY = ("menu", "key")
+
+
 def option_keys(question: dict, index: int) -> str:
     options = question.get("options")
     if not isinstance(options, list) or index < 0 or index >= len(options):
@@ -456,6 +479,8 @@ def option_keys(question: dict, index: int) -> str:
         if index >= 9:  # "10" would commit row 1 on its first key
             raise ValueError("use the keyboard for menu rows past 9")
         return str(index + 1)
+    if style == "key":  # mirrors answerBody: the option's own key, as classify checked it
+        return question["keys"][index]
     return option
 
 
@@ -477,7 +502,8 @@ def _push_text(value, limit: int) -> str:
 
 class PushManager:
     def __init__(self, watcher, store: PushStore | None = None, *, clock=time.monotonic,
-                 sender=None, scratch: Path | None = None, shoot=lambda _item: None):
+                 sender=None, scratch: Path | None = None, shoot=lambda _item: None,
+                 settled=lambda _item: None):
         self.watcher = watcher
         self.store = store or PushStore()
         self.sender = sender or PushSender(self.store)
@@ -490,6 +516,7 @@ class PushManager:
         self._task: asyncio.Task | None = None
         self.scratch = scratch  # the scratch dir whose pending pages notify as they land
         self.shoot = shoot  # what queues a landed page's thumbnail (scratch_sidecars.queue)
+        self.settled = settled  # told of every folder seen whole after a change, news or not
         self._mtimes: dict[str, tuple] | None = None
         self._waiting: dict[tuple[str, int], str] = {}
         self._marked: dict[tuple[str, int], float] = {}  # when an update's mark was made
@@ -512,14 +539,16 @@ class PushManager:
                 pass
         self.sender.close()
 
-    def subscribe(self, subscription: dict) -> None:
+    def subscribe(self, subscription: dict, origin: str | None = None) -> None:
+        """`origin`: the app's, as the subscribing page sent it, for a declarative push's
+        absolute address (_declarative); the page re-subscribes on every boot (push.js)."""
         if not _valid_subscription(subscription):
             raise ValueError("invalid push subscription")
         endpoint = subscription["endpoint"]
         keys = subscription["keys"]
         self.store.upsert({"endpoint": endpoint, "keys": {
             "p256dh": keys["p256dh"], "auth": keys["auth"],
-        }})
+        }} | ({"origin": origin} if origin and origin.startswith("https://") else {}))
 
     def chat(self, card: str, text: str) -> bool:
         """The chat assistant's card waits on a user who isn't looking (live._nudge). The tap
@@ -542,9 +571,8 @@ class PushManager:
         question, birth = held_question(self.watcher, issued["pane_id"], issued["fingerprint"])
         keys = option_keys(question, option_index)
         with pane_input(self.watcher, issued["pane_id"], invalidate=False):  # claim bumps
-            # A menu commits on its shortcut; an Enter would confirm the NEXT menu's default.
             tmux.send_keys(
-                issued["pane_id"], keys, enter=question.get("answer_style") != "menu",
+                issued["pane_id"], keys, enter=question.get("answer_style") not in ONE_KEY,
                 literal=True, expected_pid=birth, guard=lambda: claim_question(
                     self.watcher, issued["pane_id"], issued["fingerprint"],
                     issued["input_generation"], issued["frame"]),
@@ -591,6 +619,8 @@ class PushManager:
                      if (seen or {}).get(n) != at or n in waiting]:
             item = scratch.read(self.scratch, self.scratch / name)
             key = item and (name, item["inode"])
+            if item and not (item["pending"] or item["revising"]):
+                self.settled(item)  # its published copy follows (scratch_publish.ready)
             if item:  # a folder replaced under its name: the old one's wait is over
                 self._waiting = {k: v for k, v in self._waiting.items()
                                  if k[0] != name or k == key}
