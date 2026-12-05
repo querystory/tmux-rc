@@ -246,13 +246,21 @@ def test_a_fresh_codex_is_bound_by_what_its_screen_names(server, tmp_path, monke
     # A closed thread isn't bound, though its name is in the index.
     assert recorder._bindings(pids, {}, {one: "Old work | api"}) == {}
     # Two panes naming one thread: neither, nor, while liveness is unknown, a pane that
-    # named it alone before.
-    assert recorder._bindings(pids, {}, {one: "Fix the parser | api"}) == {one: bound}
-    both = {one: "Fix the parser | api", two: "Fix the parser | api"}
-    assert recorder._bindings(pids, {}, both) == {}
-    live.update(sessions={}, unknown=["codex"])
-    assert recorder._bindings(pids, {}, {}) == {}
-    live.update(sessions={thread: {"pid": 0, "harness": "codex"}}, unknown=[])
+    # named it alone before. Unknown liveness binds no pane afresh, yet a second pane
+    # naming the thread still unbinds the one bound.
+    title = {one: "Fix the parser | api"}
+    both = {**title, two: "Fix the parser | api"}
+    unknown, known = {"sessions": {}, "unknown": ["codex"]}, {**live}
+    for ticks in (((known, title, {one: bound}), (known, both, {}), (unknown, {}, {}),
+                   (unknown, title, {})),
+                  ((known, title, {one: bound}), (unknown, both, {})),
+                  # A thread seen closed is let go, and stays gone while liveness is unknown.
+                  ((known, title, {one: bound}), ({"sessions": {}, "unknown": []}, title, {}),
+                   (unknown, {}, {}))):
+        for state, titles, bindings in ticks:
+            live.update(state)
+            assert recorder._bindings(pids, {}, titles) == bindings
+    live.update(known)
     # A closed thread sharing the live one's name: the name says neither.
     index = (codex / "session_index.jsonl").read_text()
     (codex / "session_index.jsonl").write_text(index + json.dumps(

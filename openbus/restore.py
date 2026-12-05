@@ -179,22 +179,25 @@ class Recorder:
             # A Codex footer hidden for a tick mustn't lose the client it would name.
             if pane in out or (binding and binding["harness"] == "codex"):
                 keep[pane] = client, out.get(pane, binding)
-            claim = None
-            if pane in self._named and pane in out and pane not in found:
+            # What the screen binds is claimed afresh each tick, cache and all: a second
+            # pane naming its thread unbinds both, and a thread seen closed is let go.
+            screen_bound, claim = pane in self._named and pane not in found, None
+            if screen_bound and pane in out:
                 claim = client, out.pop(pane)
-            elif pane not in out and threads:
-                claim = _named_thread(group, screens.get(pane), titles.get(pane) or "", threads)
-            if claim:
-                # What the screen binds is claimed afresh each tick, cache and all, so a
-                # second pane naming its thread unbinds both, as it would with nothing cached.
+            elif pane not in out and (threads or unsure):
+                claim = _named_thread(group, screens.get(pane), titles.get(pane) or "",
+                                      threads, unsure)
+            if claim or screen_bound:
                 keep.pop(pane, None)
-                if claim[1]["session_id"] in threads or unsure:
-                    claims.setdefault(claim[1]["session_id"], []).append((pane, *claim))
-        # A thread two panes name, or one a pid already binds, is no pane's.
+            if claim and (claim[1]["session_id"] in threads or unsure):
+                claims.setdefault(claim[1]["session_id"], []).append((pane, *claim))
+        # A thread two panes name, or one a pid already binds, is no pane's. While liveness
+        # is unknown, a pane's title counts against a thread but binds only one it bound.
         taken = {b["session_id"] for b in out.values()}
-        named = {p for p in self._named & keep.keys() if p not in found}
+        named = set()
         for sid, claim in claims.items():
-            if len(claim) == 1 and sid not in taken:
+            if len(claim) == 1 and sid not in taken and (sid in threads
+                                                         or claim[0][0] in self._named):
                 pane, client, out[pane] = claim[0]
                 keep[pane] = client, out[pane]
                 named.add(pane)
@@ -218,13 +221,13 @@ def _shown_thread(binding: dict, hist: list[dict] | None, start: list[str]) -> s
     return codex_thread_shown(codex_status_line(Path(account)), screen)
 
 
-def _named_thread(group: str, hist: list[dict] | None, title: str,
-                  threads: set[str]) -> tuple[tuple, dict] | None:
+def _named_thread(group: str, hist: list[dict] | None, title: str, threads: set[str],
+                  unsure: bool) -> tuple[tuple, dict] | None:
     """(client, binding) for a Codex client leading the pane's foreground that no live
     session's pid names: the app-server daemon, not the client, holds the thread's
     rollout. Its status bar or title names the thread (expunge.codex_thread), read on the
     client's own account; only a thread agent-history lists as live counts, so a closed
-    one is never bound."""
+    one is never bound, unless it can't tell (unsure)."""
     if ("codex" not in (tmux.proc_read(group, "comm").strip(), tmux.program(group))
             or codex_args(group)[:1] == ["login"]):
         return None
@@ -235,7 +238,7 @@ def _named_thread(group: str, hist: list[dict] | None, title: str,
     # The whole index: a closed thread sharing a live one's name makes the name ambiguous.
     sid = codex_thread(codex_names(home), title, codex_status_line(home),
                        _screen(hist, start))
-    if sid not in threads:
+    if not sid or (sid not in threads and not unsure):
         return None
     return (int(group), start), {"harness": "codex", "session_id": sid, "account": account}
 
