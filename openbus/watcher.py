@@ -30,7 +30,7 @@ from .classify import (
     screen_offers,
 )
 from .history import AGENT_TOOLS, pane_key
-from .llm import backing_off, classify_text, summarize_events
+from .llm import _DEADLINE_S, backing_off, classify_text, summarize_events
 from .pr_titles import PRTitles
 from .repository import github_repository
 from .restore import Recorder
@@ -39,7 +39,10 @@ from .telemetry import emit_pane_event
 logger = logging.getLogger(__name__)
 
 POLL_SECONDS = 1.5
-STALE_AFTER_SECONDS = 40 * POLL_SECONDS
+# One parse can take the whole LLM deadline (_DEADLINE_S is TMUXRC_LLM_TIMEOUT_MS/1000
+# + 10). Stale starts after that plus the old five-poll margin, so the window follows
+# whatever timeout is configured and still leaves the original 7.5s of slack.
+STALE_AFTER_SECONDS = _DEADLINE_S + 5 * POLL_SECONDS
 # A user wait no earlier parse read is published only when a second capture this long after
 # the first still shows that screen: Codex flashes its own approval review for a moment, and
 # a ~1.5s tick plus the parse would otherwise hold that flash on the card (and push it).

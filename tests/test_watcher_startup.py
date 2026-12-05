@@ -6,6 +6,7 @@ import time
 
 import pytest
 
+from openbus import llm
 from openbus import watcher as W
 
 
@@ -440,16 +441,19 @@ def test_failed_pane_collection_reports_stale(inventory, monkeypatch):
 
 
 def test_a_slow_classifier_is_not_stale_between_pane_heartbeats(inventory):
+    """A gap inside the LLM deadline plus the five-poll margin is a live tick; past it, stalled."""
     w, _ = inventory
-    w._last_tick = time.time() - 20
+    limit = llm._DEADLINE_S + 5 * W.POLL_SECONDS
+    assert limit == W.STALE_AFTER_SECONDS
+    w._last_tick = time.time() - (limit - 1)  # still inside the deadline-plus-margin
     assert not w.is_stale()
-    w._last_tick = time.time() - W.STALE_AFTER_SECONDS - 1
+    w._last_tick = time.time() - limit - 1
     assert w.is_stale()
 
 
 def test_slow_tick_still_beats_per_pane(inventory, monkeypatch):
     w, _ = inventory
-    w._last_tick = ended = time.time() - 60  # the previous tick ended long ago
+    w._last_tick = ended = time.time() - W.STALE_AFTER_SECONDS - 1  # already past the threshold
     seen = []
 
     def read(pane):  # the second pane checks mid-tick, once the first was read
@@ -521,7 +525,7 @@ def test_a_boot_tick_that_never_finishes_reads_stale(monkeypatch):
         w.start()
         await w._task
         assert not w.is_stale()
-        later = time.time() + 60
+        later = time.time() + W.STALE_AFTER_SECONDS + 1
         monkeypatch.setattr(W.time, "time", lambda: later)
         assert w.is_stale()
 
