@@ -137,6 +137,8 @@ async def headers_for(peer) -> dict:
 
 
 class _Catch(BaseHTTPRequestHandler):
+    timeout = 5.0  # per socket: an idle browser preconnect must not hold the one-thread server
+
     def do_GET(self):
         if "code=" in self.path or "error=" in self.path:
             self.server.answer = self.path
