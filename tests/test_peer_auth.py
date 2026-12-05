@@ -2,7 +2,10 @@
 use in openbus/peers.py). Every token endpoint and proxy here is an httpx.MockTransport."""
 
 import asyncio
+import base64
+import hashlib
 import json
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
@@ -82,6 +85,20 @@ def test_concurrent_peers_share_one_mint(signed_in):
     assert len(mints) == 1
 
 
+def test_a_new_login_drops_the_cached_token(signed_in):
+    signer, _, mints = signed_in
+
+    async def go():
+        a = await signer.headers()
+        peer_auth._write_private(signer.token_path,  # what `make peer-login` does, elsewhere
+                                 {"client_id": "hub-client", "refresh_token": "refresh-2"})
+        return a, await signer.headers()
+    a, b = asyncio.run(go())
+    assert (a, b) == ({"Authorization": "Bearer id-1"}, {"Authorization": "Bearer id-2"})
+    assert mints[-1]["refresh_token"] == "refresh-2"
+    assert signer.token_path.stat().st_mode & 0o777 == 0o600
+
+
 def test_no_login_or_revoked_grant_is_login_needed(signed_in, tmp_path):
     signer, _, _ = signed_in
     signer.token_path = tmp_path / "missing.json"
@@ -132,8 +149,9 @@ def test_plain_peer_gets_no_token_and_no_forwarded_credential(signed_in):
     app = FastAPI()
     app.state.fleet = fleet
     app.add_middleware(peers.PeerProxy)
-    TestClient(app).get("/api/panes/lab%3A%253/live", headers={"authorization": "Bearer x"})
-    assert "authorization" not in seen[0].headers
+    TestClient(app).get("/api/panes/lab%3A%253/live",
+                        headers={"authorization": "Bearer x", "cookie": "hub-session=x"})
+    assert not {"authorization", "cookie"} & set(seen[0].headers)
     assert mints == []
 
 
@@ -188,3 +206,61 @@ def test_probe_verdicts(signed_in):
     assert asyncio.run(verdict(lambda r: httpx.Response(200, json=STATE))) == "reachable"
     assert asyncio.run(verdict(lambda r: httpx.Response(403))) == peer_auth.REFUSED
     assert asyncio.run(verdict(down)) == "no route: no route to host"
+
+
+def test_a_refused_login_drops_the_peers_panes_at_once(signed_in, monkeypatch):
+    """The grace rides out a blip, not a refusal: the phone says so right away."""
+    monkeypatch.setattr(peers, "RETRY", 0.01)
+    answers = [httpx.Response(200, json=STATE)]
+    fleet = iap_fleet(lambda r: answers.pop(0) if answers else httpx.Response(403))
+
+    async def go():
+        task = asyncio.create_task(fleet.run())
+        for _ in range(100):
+            await asyncio.sleep(0.01)
+            if fleet.peers["lab"].error:
+                break
+        task.cancel()
+    asyncio.run(go())
+    lab = fleet.peers["lab"]
+    assert (lab.state, lab.error) == (None, peer_auth.REFUSED)
+    assert fleet.machines("hub")[1]["online"] is False
+
+
+@pytest.mark.parametrize("answer", ["good", "wrong-state", "denied"])
+def test_login_paste_flow(signed_in, tmp_path, monkeypatch, answer):
+    """The pasted redirect must carry this login's state and a code before any token
+    exchange; the exchange proves PKCE on the same redirect URI, and only then is the login
+    replaced, privately."""
+    saved = tmp_path / "peer-iap.json"
+    before = saved.read_text()
+    said, posts, sent = [], [], {}
+    monkeypatch.setattr(peer_auth, "say", said.append)
+
+    def paste(_prompt):
+        url = next(line.split()[-1] for line in said if "accounts.google.com" in line)
+        sent.update(q := {k: v[0] for k, v in parse_qs(urlsplit(url).query).items()})
+        reply = {"good": {"state": q["state"], "code": "c0de"},
+                 "wrong-state": {"state": "forged", "code": "c0de"},
+                 "denied": {"state": q["state"], "error": "access_denied"}}[answer]
+        return q["redirect_uri"] + "?" + "&".join(f"{k}={v}" for k, v in reply.items())
+
+    def token(url, data, timeout):
+        posts.append(data)
+        return httpx.Response(200, json={"refresh_token": "refresh-new",
+                                         "id_token": "h." + base64.urlsafe_b64encode(
+                                             b'{"email":"me@example.com"}').decode() + ".s"})
+    monkeypatch.setattr("builtins.input", paste)
+    monkeypatch.setattr(peer_auth.httpx, "post", token)
+    rc = peer_auth.login(paste=True, token_path=saved)
+    if answer != "good":
+        assert (rc, posts, saved.read_text()) == (1, [], before)
+        return
+    assert rc == 0 and len(posts) == 1
+    assert posts[0]["redirect_uri"] == sent["redirect_uri"]
+    challenge = base64.urlsafe_b64encode(
+        hashlib.sha256(posts[0]["code_verifier"].encode()).digest()).rstrip(b"=").decode()
+    assert (sent["code_challenge"], sent["code_challenge_method"]) == (challenge, "S256")
+    assert json.loads(saved.read_text()) == {"client_id": "hub-client",
+                                             "refresh_token": "refresh-new"}
+    assert saved.stat().st_mode & 0o777 == 0o600

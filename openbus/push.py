@@ -378,6 +378,10 @@ def contract(pane: dict, birth: str | None) -> tuple[str, dict | None]:
         # The body is the restatement: one that arrives late (a retried call) re-notifies.
         "ask": question.get("ask") if question else None,
     }
+    # A key notice's keys, like its labels: a remap is a new ask. Only when set, so no
+    # other question's digest moves.
+    if question and question.get("keys"):
+        value["keys"] = question["keys"]
     digest = hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
     return digest, question
 
@@ -460,6 +464,11 @@ def pane_input(watcher, pane_id: str, *, invalidate: bool = True):
             watcher.request_reparse(pane_id)
 
 
+# The styles answered by one keystroke alone: an Enter after it would confirm whatever
+# comes next.
+ONE_KEY = ("menu", "key")
+
+
 def option_keys(question: dict, index: int) -> str:
     options = question.get("options")
     if not isinstance(options, list) or index < 0 or index >= len(options):
@@ -474,6 +483,8 @@ def option_keys(question: dict, index: int) -> str:
         if index >= 9:  # "10" would commit row 1 on its first key
             raise ValueError("use the keyboard for menu rows past 9")
         return str(index + 1)
+    if style == "key":  # mirrors answerBody: the option's own key, as classify checked it
+        return question["keys"][index]
     return option
 
 
@@ -496,7 +507,7 @@ def _push_text(value, limit: int) -> str:
 class PushManager:
     def __init__(self, watcher, store: PushStore | None = None, *, clock=time.monotonic,
                  sender=None, scratch: Path | None = None, shoot=lambda _item: None,
-                 fleet=None):
+                 settled=lambda _item: None, fleet=None):
         self.watcher = watcher
         # Other machines' daemons (peers.py): a hub raises their panes' pushes too, since
         # the phone subscribes only here (docs/design/multi-machine.md, "Push
@@ -513,6 +524,7 @@ class PushManager:
         self._task: asyncio.Task | None = None
         self.scratch = scratch  # the scratch dir whose pending pages notify as they land
         self.shoot = shoot  # what queues a landed page's thumbnail (scratch_sidecars.queue)
+        self.settled = settled  # told of every folder seen whole after a change, news or not
         self._mtimes: dict[str, tuple] | None = None
         self._waiting: dict[tuple[str, int], str] = {}
         self._marked: dict[tuple[str, int], float] = {}  # when an update's mark was made
@@ -575,7 +587,7 @@ class PushManager:
         question = issued["question"]
         keys = option_keys(question, option_index)
         await self.fleet.send(issued["pane_id"], {
-            "keys": keys, "enter": question.get("answer_style") != "menu", "literal": True,
+            "keys": keys, "enter": question.get("answer_style") not in ONE_KEY, "literal": True,
             "question": issued["token"]}, list(headers))
         return issued["pane_id"], keys
 
@@ -592,9 +604,8 @@ class PushManager:
         question, birth = held_question(self.watcher, issued["pane_id"], issued["fingerprint"])
         keys = option_keys(question, option_index)
         with pane_input(self.watcher, issued["pane_id"], invalidate=False):  # claim bumps
-            # A menu commits on its shortcut; an Enter would confirm the NEXT menu's default.
             tmux.send_keys(
-                issued["pane_id"], keys, enter=question.get("answer_style") != "menu",
+                issued["pane_id"], keys, enter=question.get("answer_style") not in ONE_KEY,
                 literal=True, expected_pid=birth, guard=lambda: claim_question(
                     self.watcher, issued["pane_id"], issued["fingerprint"],
                     issued["input_generation"], issued["frame"]),
@@ -641,6 +652,8 @@ class PushManager:
                      if (seen or {}).get(n) != at or n in waiting]:
             item = scratch.read(self.scratch, self.scratch / name)
             key = item and (name, item["inode"])
+            if item and not (item["pending"] or item["revising"]):
+                self.settled(item)  # its published copy follows (scratch_publish.ready)
             if item:  # a folder replaced under its name: the old one's wait is over
                 self._waiting = {k: v for k, v in self._waiting.items()
                                  if k[0] != name or k == key}
@@ -785,8 +798,8 @@ class PushManager:
                     or (style == "menu" and is_approval(question) and not question.get("ask"))
                     or (items and len(body) > PUSH_BODY_MAX) or not birth
                     # A peer's pane is answered by the peer, which guards only an answer
-                    # that carries its question token, and it issues one for menus alone.
-                    or (peer and not (style == "menu" and isinstance(question.get("fp"), str)))):
+                    # that carries its question token, and it issues one for one-key styles alone.
+                    or (peer and not (style in ONE_KEY and isinstance(question.get("fp"), str)))):
                 offered = []
             if not question and (pane_id, pane.get("birth")) in self._ready:
                 self.store.tell(_pane_key(pane), turn)  # a plain turn ended: "Ready" was the news

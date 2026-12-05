@@ -88,7 +88,7 @@ function boot(M) {
     view: q.get("view") || M.views[0].name,
     width: +q.get("w") || widest(M.widths, innerWidth),
     ab: q.get("ab") === "1",
-    theme: q.get("theme") || store(key("theme")) || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"),
+    theme: q.get("theme") || store(key("theme")) || "light", // dark only when asked (the toggle, #theme=dark)
     // A phone starts on the app alone, controls folded into the pill.
     hidden: (q.get("hide") ?? store(key("hidden")) ?? (phone.matches ? "1" : "0")) === "1",
     state: Object.fromEntries((M.states || []).map((st) => [st.name, q.get(`s.${st.name}`) ?? st.default ?? st.options[0][0]])),
