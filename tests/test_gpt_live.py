@@ -733,3 +733,51 @@ def test_two_composer_turns_are_two_requests(monkeypatch):
 
     asyncio.run(run())
     assert [t[0] for t in typed] == ["%1", "%2", "%1"]
+
+
+def test_a_flushed_backlog_is_paced_within_the_providers_rule(monkeypatch):
+    """An uplink that stalls and then flushes its backlog (10 s of audio in 4 s) must not
+    reach GPT-Live faster than it allows: 1.2x real time with bursts of at most 5 s. After
+    the 3 s allowance input goes at real time, and the frames past it are recorded as late."""
+    frame = bytes(1280)  # 40 ms of 16 kHz PCM16 silence
+    arrivals = [i * 0.04 for i in range(50)]  # 2 s at real time
+    arrivals += [12 + i * 0.016 for i in range(250)]  # 10 s stall, then 10 s in 4 s
+    arrivals += [16 + i * 0.04 for i in range(100)]  # real time again
+    clock, now = iter(arrivals), [0.0]
+    script = [{"action": "audio", "data": base64.b64encode(frame).decode()}] * len(arrivals)
+
+    class Mic(Browser):
+        async def receive_json(self):
+            if not script:
+                return {"action": "stop"}
+            now[0] = next(clock)
+            return script.pop()
+
+    class Rec:
+        def __init__(self):
+            self.frames = []
+
+        def mic(self, pcm, dropped=None, lost_ms=None):
+            self.frames.append((now[0], dropped))
+
+    monkeypatch.setattr(G.time, "monotonic", lambda: now[0])
+    s = session()
+    s.meter.rec = Rec()
+    asyncio.run(L._forward_client(Mic(), s, s.meter))
+    sent = [t for t, dropped in s.meter.rec.frames if not dropped]
+    assert {d for _, d in s.meter.rec.frames} == {None, "late"}
+    assert len(s.ws.sent) == len(sent)
+    for i, start in enumerate(sent):  # every window: 3 s allowance, then under 1.2x
+        for j in range(i, len(sent)):
+            assert (j - i + 1) * 0.04 <= G.BURST_SECONDS + 1.2 * (sent[j] - start)
+
+
+def test_an_audio_rate_limit_does_not_end_the_session():
+    """GPT-Live keeps the session after input_audio_rate_limit_exceeded (it only dropped
+    some audio), so the adapter keeps it too, records it, and tells the phone nothing."""
+    limited = {"type": "error", "error": {"type": "invalid_request_error",
+                                          "code": "input_audio_rate_limit_exceeded"}}
+    voice = {"type": "session.output_audio.delta", "delta": base64.b64encode(bytes(4)).decode()}
+    s = session([limited, voice])
+    asyncio.run(drain(s))
+    assert [m["type"] for m in s.browser.messages] == ["audio"]
