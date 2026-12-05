@@ -16,7 +16,7 @@ import { tmuxKey, inputQueue } from "/m/keys.js";
 import { setupSidebar, SHOW, SORTS } from "/m/sidebar.js";
 import { renderUsage, renderStrip, byUrgency, shownUsage, moreUsage, staleUsage, bareChip } from "/m/usage.js";
 import { renderUsageView, usageDays } from "/m/usage-view.js";
-import { setupAccounts } from "/m/accounts.js";
+import { setupAccounts, bareNames } from "/m/accounts.js";
 import { setupRestore } from "/m/restore.js";
 import { renderGraphView, renderGraphCard, hideIdle } from "/m/graph.js";
 
@@ -856,7 +856,7 @@ const paintUsage = steady(() => {
   if (usagePast !== usageDays()) refreshCached(true); // past windows: only this view asks for them
   // Every account's meters, whatever the list's filters: the view picks its own (usage-view.js).
   // Named and chipped as the list names them.
-  const list = usage.map((a) => {
+  const list = bareNames(usage).map((a) => {
     const p = (a.dirs || []).map(accounts.profile).find((p) => p?.signed_in);
     return { ...a, acct: p, chip: p ? accounts.chip(p) : accounts.profiled(a.provider) ? "" : bareChip(a) };
   }).filter((a) => a.acct || !accounts.profiled(a.provider) || !accounts.list().length); // a removed account drops out, as in accounts.usage()

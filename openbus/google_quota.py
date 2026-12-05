@@ -77,7 +77,7 @@ def agy_login(raw: bytes | None) -> dict | None:
         data = json.loads(raw or b"null")
         return {"token": data["token"]["access_token"], "expires": _epoch(data["token"]["expiry"]),
                 "email": data.get("id_token_email") or ""}
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, AttributeError):  # a null or numeric expiry too
         return None
 
 
@@ -148,6 +148,7 @@ def agy_quotas(data: dict) -> list[tuple]:
     for model in (data["models"] or {}).values():  # a changed shape raises: "unavailable"
         info, provider = model.get("quotaInfo") or {}, (model.get("modelProvider") or "")
         provider = provider.removeprefix("MODEL_PROVIDER_")
+        # Protobuf JSON leaves out a zero, so an exhausted pool has a reset time and no fraction.
         out.append((FAMILY.get(provider, provider.title() or "Other"),
                     info.get("remainingFraction", 0.0), info.get("resetTime")))
     return out

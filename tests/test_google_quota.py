@@ -43,6 +43,9 @@ def test_agy_login_reads_gos_nanosecond_expiry():
     assert login["token"] == "tok-a" and login["email"] == "pat@example.com"
     assert login["expires"] == datetime(2026, 3, 4, 11, 0, 0, 123456, tzinfo=UTC).timestamp()
     assert agy_login(None) is None and agy_login(b'{"token": {}}') is None
+    for expiry in (None, 1772600000):  # a malformed expiry is no login, not a crashed poll
+        item = {"token": {"access_token": "t", "expiry": expiry}}
+        assert agy_login(json.dumps(item).encode()) is None
 
 
 def test_gemini_login_from_keyring_else_file(tmp_path):

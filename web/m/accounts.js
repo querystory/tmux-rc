@@ -55,6 +55,12 @@ const norm = (d) => (d.startsWith("/") ? "/" : "") + d.split("/").reduce((o, s) 
 // Markup's text, for a tooltip that says what the markup does.
 const title = (provider) => provider === "codex" ? "Codex" : "Claude";
 
+// Antigravity and Gemini CLI logins have no profile (one keyring slot each, openbus/google_quota.py):
+// the server names them by email, labelled only when a provider has several, as a profile's name is.
+export function bareNames(list) {
+  const bare = list.filter((a) => !(a.provider in ENV)), count = (p) => new Set(bare.filter((a) => a.provider === p).map((a) => a.name)).size;
+  return list.map((a) => a.provider in ENV ? a : { ...a, label: count(a.provider) > 1 ? a.name : null });
+}
 export function setupAccounts({ request, post, licon, notice, repaint, navigate, sessions, paneAlive, openPane, query, clearQuery, chips, clearChip, clearAll }) {
   const $ = (id) => document.getElementById(id);
   // The filter is the URL's `acct` (url-state.js), a list of keys (none is every account):
@@ -146,11 +152,9 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
   // ---- usage: named by profile, filtered, and with several, one strip (usage.js byUrgency) ----
   // A meter's account is the profile of its first listed dir; one no longer listed (removed)
   // drops out. Before the first answer the meters stand as they come.
-  // Antigravity and Gemini CLI logins have no profile (one keyring slot each, openbus/google_quota.py):
-  // the server names them by email, shown only when a provider has several, as a profile's name is.
   function usage(list) {
-    const bare = list.filter((a) => !(a.provider in ENV)), count = (p) => new Set(bare.filter((a) => a.provider === p).map((a) => a.name)).size;
-    const named = bare.map((a) => ({ ...a, label: count(a.provider) > 1 ? a.name : null }));
+    list = bareNames(list);
+    const named = list.filter((a) => !(a.provider in ENV));
     list = list.filter((a) => a.provider in ENV);
     if (!profiles.length) return [...list, ...named];
     const on = active();

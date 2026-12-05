@@ -97,3 +97,11 @@ test("a Google login's model pool is a series named by its family, on the plain 
     { provider: "antigravity", family: "Claude", windows: [w("5h", 5)] }];
   assert.match(moreUsage(quiet), /title="Quiet: Antigravity · Gemini 5h 30%, Antigravity · Claude 5h 5%">\+2</);
 });
+
+test("two logins of one Google CLI are labelled by email, a lone one and profiles are not", async () => {
+  const { bareNames } = await import("../web/m/accounts.js");
+  const rows = bareNames([{ provider: "gemini", name: "a@example.com", family: "Pro" },
+    { provider: "gemini", name: "b@example.com", family: "Pro" },
+    { provider: "antigravity", name: "a@example.com" }, { provider: "claude" }]);
+  assert.deepEqual(rows.map((a) => a.label), ["a@example.com", "b@example.com", null, undefined]);
+});

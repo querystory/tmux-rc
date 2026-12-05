@@ -58,8 +58,8 @@ function cell(w, a, wide, now) {
 // account's chip (accounts.js), across from the reset. Accounts come sorted by provider,
 // windows by name (5h, 7d, then per-model "7d Fable").
 // A Google login's model pools are series of their own on the plain windows: "Antigravity · Gemini".
-export const series = a => a.family ? `${NAMES[a.provider]} · ${a.family}` : NAMES[a.provider];
-const who = a => a.label ? `${series(a)} ${a.label}` : series(a);
+const series = a => a.family ? `${NAMES[a.provider]} · ${a.family}` : NAMES[a.provider];
+export const who = a => a.label ? `${series(a)} ${a.label}` : series(a);
 const label = (provider, text) => `<span><img src="${LOGOS[provider]}" alt="${NAMES[provider]}" width="14" height="14">${esc(text)}</span>`;
 
 // Wide draws each window's trend instead of its bar. Options are named, not positional: a
