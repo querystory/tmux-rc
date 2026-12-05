@@ -260,6 +260,15 @@ def test_a_fresh_codex_is_bound_by_what_its_screen_names(server, tmp_path, monke
         for state, titles, bindings in ticks:
             live.update(state)
             assert recorder._bindings(pids, {}, titles) == bindings
+    # A new client in the pane, while liveness is unknown, is no proof of the old one's thread.
+    live.update(known)
+    assert recorder._bindings(pids, {}, title) == {one: bound}
+    tmux("send-keys", "-t", one, "C-c", "")
+    clients(1)
+    tmux("send-keys", "-t", one, f"{tmp_path}/bin/codex", "Enter")
+    clients(2)
+    live.update(unknown)
+    assert recorder._bindings(pids, {}, title) == {}
     live.update(known)
     # A closed thread sharing the live one's name: the name says neither.
     index = (codex / "session_index.jsonl").read_text()

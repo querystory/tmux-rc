@@ -192,14 +192,16 @@ class Recorder:
             if claim and (claim[1]["session_id"] in threads or unsure):
                 claims.setdefault(claim[1]["session_id"], []).append((pane, *claim))
         # A thread two panes name, or one a pid already binds, is no pane's. While liveness
-        # is unknown, a pane's title counts against a thread but binds only one it bound.
+        # is unknown, a pane's title counts against a thread but binds only the client, the
+        # same process by pid and start time, that its screen bound to it before.
         taken = {b["session_id"] for b in out.values()}
         named = set()
         for sid, claim in claims.items():
-            if len(claim) == 1 and sid not in taken and (sid in threads
-                                                         or claim[0][0] in self._named):
-                pane, client, out[pane] = claim[0]
-                keep[pane] = client, out[pane]
+            pane, client, binding = claim[0]
+            held = pane in self._named and self._bound[pane][0] == client
+            if len(claim) == 1 and sid not in taken and (sid in threads or held):
+                out[pane] = binding
+                keep[pane] = client, binding
                 named.add(pane)
         self._bound, self._named = keep, named
         return out
