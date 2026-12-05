@@ -2,14 +2,18 @@
 each card saying who made it and linking to that pane while it is still open
 (docs/deploy/previews.md).
 
-Who made a folder comes from its meta.json "pane" while that pane lives. Otherwise the
+Who made a folder comes from its meta.json "pane" while that pane lives, unless Codex may
+have written it: a Codex pane, or the pane a Codex app-server daemon was started from
+(daemon_panes), which every Codex session names as its own. Otherwise the
 agent transcripts are searched for the folder's path, once per folder: a found author
 never changes, so its session id goes into the folder's meta.json (marked generated, like
 a description) and is never searched for again; a miss is retried after a while, since
 agent-history indexes a session only some time after it starts."""
 
+import contextlib
 import ctypes
 import errno
+import fcntl
 import json
 import logging
 import os
@@ -45,6 +49,8 @@ _missed: dict[tuple, float] = {}  # when each (name, inode, update mark) was las
 _BASIS: dict[tuple, tuple] = {}  # (name, inode): what its card's state was read from (resolve)
 _found: dict[tuple, str] = {}  # for a refusing meta.json, or a listing older than it
 _reconciled = [0.0]
+DAEMONS = 10  # seconds daemon_panes() keeps what it last read
+_daemons: list = [float("-inf"), set()]  # when, and which panes Codex's daemons claim
 _PAGE = Path(__file__).resolve().parent / "scratch.html"
 _PENDING = Path(__file__).resolve().parent / "scratch_pending.html"
 _ASK = Path(__file__).resolve().parent / "scratch_ask.js"
@@ -213,6 +219,8 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
             "inode": folder.stat().st_ino,  # the folder until replaced, however rewritten
             "page": page, "pending": pending, "files": len(files),
             "revising": bool(meta.get("updating")),  # its mark, pending a moment or not
+            "publish": meta.get("publish"),  # its published copy's URL (scratch_publish)
+            "publish_failed": meta.get("publish_failed"),  # why its last copy failed
             "read": read,  # meta.json read whole, or none: one half-written says nothing yet
             "thumb": inside(thumb, folder) and thumb.is_file() and thumb.stat().st_mtime}
 
@@ -239,7 +247,7 @@ def folder_name(name: object) -> bool:
 def pinned(root: Path, store: Path) -> list[dict]:
     """The folders pinned to the app's menu, in order, while still in scratch: one deleted
     or archived (moved out) drops out here, and from `store` at the next pin or unpin."""
-    found = (read(root, root / n) for n in _load(store, []) if folder_name(n))
+    found = (read(root, root / n) for n in load(store, []) if folder_name(n))
     return [{k: i[k] for k in ("name", "title", "icon", "href")} for i in found if i]
 
 
@@ -250,11 +258,11 @@ def pin(root: Path, store: Path, names: list[str]) -> list[dict]:
         raise ValueError(f"at most {PINS} pins, each once")
     if not all(folder_name(n) and read(root, root / n) for n in names):
         raise ValueError("a pin is one folder of scratch")
-    _save(store, names)
+    save(store, names)
     return pinned(root, store)
 
 
-def _load(store: Path | None, empty: list | dict) -> list | dict:
+def load(store: Path | None, empty: list | dict) -> list | dict:
     """What a store of tmux-rc's state holds, `empty` for none, or one unreadable or mistyped."""
     try:
         data = json.loads(store.read_text()) if store else empty
@@ -263,7 +271,7 @@ def _load(store: Path | None, empty: list | dict) -> list | dict:
     return data if isinstance(data, type(empty)) else empty
 
 
-def _save(store: Path, data: list | dict) -> None:
+def save(store: Path, data: list | dict) -> None:
     store.parent.mkdir(parents=True, exist_ok=True)
     tmp = store.with_suffix(f".{threading.get_ident()}.tmp")  # each request its own
     tmp.write_text(json.dumps(data))
@@ -279,14 +287,14 @@ def bind(root: Path, name: str, pane: str, birth: str, states: list[dict]) -> No
     if not (birth and any(s.get("pane_id") == pane and s.get("birth") == birth for s in states)):
         raise ValueError("that pane has closed")
     with _BIND:
-        kept = {n: b for n, b in _load(BINDINGS, {}).items() if (root / n).is_dir()}
-        _save(BINDINGS, {**kept, name: {"pane": pane, "birth": birth}})
+        kept = {n: b for n, b in load(BINDINGS, {}).items() if (root / n).is_dir()}
+        save(BINDINGS, {**kept, name: {"pane": pane, "birth": birth}})
 
 
 def _bound(states: list[dict]) -> dict:
     """{folder: pane} of the folders bind() moved to a pane that is still that one."""
     live = {(s.get("pane_id"), s.get("birth")) for s in states if s.get("birth")}
-    return {n: b["pane"] for n, b in _load(BINDINGS, {}).items()
+    return {n: b["pane"] for n, b in load(BINDINGS, {}).items()
             if isinstance(b, dict) and (b.get("pane"), b.get("birth")) in live}
 
 
@@ -397,8 +405,9 @@ def tag(listed: list[dict], states: list[dict] = ()) -> str:
         return progress(now if now and now.get("birth") == birth else None, named,
                         i["since"]) == "stopped"
     return str(hash((*sorted((i["name"], i["href"], i["updated"], i["pending"], i["thumb"],
-                              i["title"], i["description"], i["updating"]) for i in listed),
-                     json.dumps(_load(BINDINGS, {}), sort_keys=True),
+                              i["title"], i["description"], i["updating"], i["publish"],
+                              i["publish_failed"]) for i in listed),
+                     json.dumps(load(BINDINGS, {}), sort_keys=True),
                      # and its meta.json rewritten (another agent took it over) or its pane back
                      *sorted((i["name"], i["named"], stopped(i), bool(_open(i, panes)))
                              for i in listed if i["pending"] or i["updating"]))))
@@ -505,23 +514,44 @@ def replace(path: Path, root: Path, write, *, exclusive: bool = False) -> None:
 
 
 def annotate(meta: Path, root: Path, field: str, value: str, inode: int = 0) -> bool:
-    """Add a field tmux-rc worked out to meta.json, listed in its "generated", keeping the
-    file's time. Never over one already there, nor into a meta.json that is unreadable or
-    a symlink: those are the agent's to fix. With `inode`, only while its folder is still
+    """Add a field tmux-rc worked out to meta.json, listed in its "generated". Never over
+    one already there."""
+    def add(current: dict) -> dict | None:
+        if str(current.get(field) or "").strip():
+            return None
+        made = current.get("generated")
+        made = [g for g in made if isinstance(g, str)] if isinstance(made, list) else []
+        return {**current, field: value, "generated": [*dict.fromkeys([*made, field])]}
+    return rewrite(meta, root, add, inode)
+
+
+@contextlib.contextmanager
+def locked(folder: Path):
+    """One meta.json read-modify-write in `folder` at a time, across processes too (the
+    daemon's Publish and Unpublish, a producer regenerating its page): a lock on the folder."""
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def rewrite(meta: Path, root: Path, change, inode: int = 0) -> bool:
+    """Replace meta.json with `change` of what it holds ({} for none; None changes
+    nothing), keeping the file's time. Never into a meta.json that is unreadable or a
+    symlink: those are the agent's to fix. With `inode`, only while its folder is still
     that one."""
     try:
-        with _META:
+        with _META, locked(meta.parent):
             if inode and meta.parent.stat().st_ino != inode:
                 return False
             fresh = not os.path.lexists(meta)
             was = None if fresh else meta.stat(follow_symlinks=False)
             current = {} if fresh else None if meta.is_symlink() else json.loads(
                 meta.read_text())
-            if not isinstance(current, dict) or str(current.get(field) or "").strip():
+            if not isinstance(current, dict) or (data := change(current)) is None:
                 return False
-            made = current.get("generated")
-            made = [g for g in made if isinstance(g, str)] if isinstance(made, list) else []
-            data = {**current, field: value, "generated": [*dict.fromkeys([*made, field])]}
             text = json.dumps(data, indent=1) + "\n"
 
             def write(tmp: Path) -> None:  # keeping the agent's time: when it named its pane
@@ -532,6 +562,28 @@ def annotate(meta: Path, root: Path, field: str, value: str, inode: int = 0) -> 
     except (OSError, ValueError):
         return False
     return True
+
+
+def daemon_panes() -> set[str]:
+    """The panes the running Codex app-server daemons were started from: the TMUX_PANE
+    they inherited, which every Codex session's tool calls report as their own. Only a
+    daemon started under this tmux server counts (the server pid in its TMUX), since pane
+    ids repeat across servers. Read afresh at most every DAEMONS seconds: walking /proc
+    takes tens of ms, and every card, overview and viewer bar resolves."""
+    if time.monotonic() - _daemons[0] > DAEMONS:
+        found, server = set(), tmux.server_uid().rpartition(":")[2]
+        with suppress(OSError):  # no /proc: no daemon to know of
+            for pid in (p for p in os.listdir("/proc") if p.isdigit()):
+                # The subcommand, as Codex spawns it: a client's prompt may say app-server too.
+                if (tmux.proc_read(pid, "comm").strip() != "codex"
+                        or tmux.proc_read(pid, "cmdline").split("\0")[1:2] != ["app-server"]):
+                    continue
+                env = dict(kv.partition("=")[::2]
+                           for kv in tmux.proc_read(pid, "environ").split("\0"))
+                if env.get("TMUX_PANE") and env.get("TMUX", "").split(",")[1:2] == [server]:
+                    found.add(env["TMUX_PANE"])
+        _daemons[:] = [time.monotonic(), found]
+    return _daemons[1]
 
 
 def made_in(pane: dict, created: float) -> bool:
@@ -618,7 +670,11 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     # Codex runs every session's tool calls through one app-server daemon, forked by the
     # first Codex pane with its TMUX_PANE, so a meta.json Codex wrote names that pane
     # whichever session wrote it: the transcript says which, the named pane failing that.
-    sure = {p for p, s in panes.items() if s.get("tool") != "codex"}
+    # The daemon outlives that first session, so its pane may run anything now (Claude, a
+    # shell): it is the daemon's TMUX_PANE that is distrusted, as well as any Codex pane
+    # (a daemon on another CODEX_HOME may have exited since its sessions wrote).
+    daemons = daemon_panes()
+    sure = {p for p, s in panes.items() if s.get("tool") != "codex" and p not in daemons}
     account = {p: a for a in profiles for p in a.get("panes", [])}
     todo = [i for i in listed if i["pane"] not in sure]
     _writers(todo)
@@ -635,7 +691,9 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
         # process scan failed (`running_unknown`). A pending card follows its writer; one
         # found but gone from every pane has stopped, however recent the folder; one alive
         # that no pane shows (Codex without `session-id` in its status bar) works on by time.
-        at = i["pane"] if s.get("running_unknown") else open_in.get(s.get("session_id"), i["pane"])
+        # A daemon's pane never stands for a writer found: it names whoever started Codex.
+        stand = None if s and i["pane"] in daemons else i["pane"]
+        at = stand if s.get("running_unknown") else open_in.get(s.get("session_id"), stand)
         i["sure"] = i["pane"] in sure or (bool(at) and at == open_in.get(s.get("session_id")))
         if moved := bound.get(i["name"]):
             at, i["sure"] = moved, True
@@ -665,16 +723,20 @@ def made_by(root: Path, pane: str, *who) -> list[dict]:
     one made before a restore still finds the session in its new pane."""
     listed = items(root)
     resolve(listed, *who)
-    return [_link(i, i["updated"]) for i in listed if i["pane"] == pane]
+    # Each with its thumbnail, if one shows this page (a pending folder's is an earlier
+    # page's, as on its card), named by when it was shot so a new shot is fetched anew.
+    return [{**_link(i, i["updated"]), "thumb": f'{quote(i["name"])}/thumb.webp?v={int(i["thumb"])}'
+             if i["thumb"] and not i["pending"] else None} for i in listed if i["pane"] == pane]
 
 
 def page(root: Path, states: list[dict], profiles: list[dict], style: Path,
          pane_of=lambda _entry: None, sidecars=lambda _listed: None, docs: str = DOCS,
-         *, archived: bool = False) -> str:
+         *, archived: bool = False, publishing: bool = False) -> str:
     """The gallery, with `style` the app's stylesheet, `pane_of` the pane a running
     agent-history entry is in (live.running_pane), `sidecars` what queues the missing
     thumbnails and descriptions (scratch_sidecars.queue) and `docs` its documentation;
-    `archived`, the archive's instead (an archived page is still served at its link)."""
+    `archived`, the archive's instead (an archived page is still served at its link);
+    `publishing`, with Publish and Unpublish (scratch_publish.configured)."""
     listed = listing(root, archived=archived)
     sidecars([i for i in listed if not (i["pending"] or archived)])  # nothing to shoot yet
     unresolved = [dict(i) for i in listed]  # as the open gallery's check lists it
@@ -684,11 +746,10 @@ def page(root: Path, states: list[dict], profiles: list[dict], style: Path,
         i["under"] = f"{scratch_markdown.ARCHIVE}/"
         i["href"] = i["under"] + i["href"]
     listed.sort(key=lambda i: not i["pending"] or i["state"] == "stopped")  # in progress: first
+    shown = " ".join(c for c, on in (("archived", archived), ("publishing", publishing)) if on)
     out = _PAGE.read_text().replace("/*tokens*/", scratch_markdown.tokens(style)).replace(
-        "DOCS_URL", docs).replace("LISTING_TAG", seen)
-    if archived:
-        out = out.replace("<html>", '<html class="archived">')
-    elif not listed:  # what scratch is, and how agents come to publish here
+        "DOCS_URL", docs).replace("LISTING_TAG", seen).replace("<html>", f'<html class="{shown}">')
+    if not (listed or archived):  # what scratch is, and how agents come to publish here
         out = out.replace('<section id="empty" hidden>', '<section id="empty">').replace(
             '<input type="search"', '<input hidden type="search"').replace(
             '<span class="seg"', '<span hidden class="seg"')
@@ -744,6 +805,11 @@ def _card(i: dict) -> str:
             + (f' aria-label="{e["title"]}: {label}"' if label else "")  # the thumb's
             + f'>{e["title"]}</a></h2>'
             + (f'<p class="desc">{e["description"]}</p>' if i["description"] else "")
+            + (f'<p class="pub"><a href="{e["publish"]}" target="_blank" data-icon="globe">'
+               f'{e["publish"].split("//", 1)[-1]}</a></p>'
+               if str(i["publish"]).startswith(("https://", "http://")) else "")
+            + (f'<p class="pub failed" data-icon="alert">Publish failed: {e["publish_failed"]}</p>'
+               if i["publish_failed"] else "")
             + f'<p class="by">{_chip(i, e)}'
             f'<span class="where">{_where(i, e)}</span></p>'
             f'<p class="muted"><time data-t="{i["created"]:.0f}"></time>'
