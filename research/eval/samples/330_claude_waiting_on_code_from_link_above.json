@@ -7,6 +7,10 @@
   "tool": "claude",
   "activity": "waiting",
   "waiting_on": "user",
+  "question": {
+   "optional": true,
+   "answer_style": "text"
+  },
   "links": [
    "https://login.larder-cloud.example.com/oauth/authorize?response_type=code&client_id=7c1d9e42-58ab-4f03-9e6d-21b8c4a7f590&redirect_uri=https%3A%2F%2Fcli.larder-cloud.example.com%2Fcallback&scope=recipes.read+recipes.write+pantry.sync&state=pantry-sync-4182&code_challenge=larder-import-challenge-0417&code_challenge_method=S256"
   ]
