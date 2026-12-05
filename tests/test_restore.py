@@ -237,15 +237,15 @@ def test_a_fresh_codex_is_bound_by_what_its_screen_names(server, tmp_path, monke
     (codex / "session_index.jsonl").write_text(
         json.dumps({"id": thread, "thread_name": "Fix the parser"}) + "\n"
         + json.dumps({"id": closed, "thread_name": "Old work"}) + "\n")
+    # Its rollout, written since the clients started: what a title names counts only then.
+    (rollout := codex / "sessions" / "2026" / "01" / "02").mkdir(parents=True)
+    rollout /= f"rollout-2026-01-02T03-04-05-{thread}.jsonl"
+    rollout.touch()
     live = {"sessions": {thread: {"pid": 0, "harness": "codex"}}, "unknown": []}
     monkeypatch.setattr(R.agent_history, "live", lambda: live)
     recorder = R.Recorder(History(tmp_path / "h.db"))
     pids = {p: tmux("display-message", "-p", "-t", p, "#{pane_pid}") for p in (one, two)}
     bound = {"harness": "codex", "session_id": thread, "account": str(codex)}
-    # A title counts once it changes under the client: not the one a pane shows when first
-    # seen, which a previous client may have left.
-    assert recorder._bindings(pids, {}, {one: "Fix the parser | api"}) == {}
-    assert recorder._bindings(pids, {}, {}) == {}
     assert recorder._bindings(pids, {}, {one: "Fix the parser | api"}) == {one: bound}
     # A closed thread isn't bound, though its name is in the index.
     assert recorder._bindings(pids, {}, {one: "Old work | api"}) == {}
@@ -270,6 +270,7 @@ def test_a_fresh_codex_is_bound_by_what_its_screen_names(server, tmp_path, monke
     # inherits from it.
     live.update(known)
     assert recorder._bindings(pids, {}, title) == {one: bound}
+    time.sleep(1.1)  # a start time is read against /proc's boot time, in whole seconds
     tmux("send-keys", "-t", one, "C-c", "")
     clients(1)
     tmux("send-keys", "-t", one, f"{tmp_path}/bin/codex", "Enter")
@@ -277,7 +278,8 @@ def test_a_fresh_codex_is_bound_by_what_its_screen_names(server, tmp_path, monke
     for state in (unknown, known):
         live.update(state)
         assert recorder._bindings(pids, {}, title) == {}
-    assert recorder._bindings(pids, {}, {one: "Fix the parser | web"}) == {one: bound}
+    rollout.touch()  # its first turn on the thread
+    assert recorder._bindings(pids, {}, title) == {one: bound}
     # A closed thread sharing the live one's name: the name says neither.
     index = (codex / "session_index.jsonl").read_text()
     (codex / "session_index.jsonl").write_text(index + json.dumps(

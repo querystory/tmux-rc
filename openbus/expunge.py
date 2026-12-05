@@ -184,13 +184,15 @@ def _registration(path: Path) -> dict:
     return reg
 
 
-def _rollout_since(home: Path, start: str) -> bool:
-    """Whether any Codex rollout under `home` was written since a process with kernel start
-    time `start` (clock ticks after boot) began. Unknown counts as yes."""
+def codex_rollout_since(home: Path, start: str, thread: str = "") -> bool:
+    """Whether any Codex rollout under `home` (of `thread`, if given) was written since a
+    process with kernel start time `start` (clock ticks after boot) began. Unknown counts
+    as yes."""
     if not start:
         return True
     began = tmux.started_at(start)
-    return any(p.stat().st_mtime >= began for p in home.glob("sessions/*/*/*/rollout-*.jsonl"))
+    return any(p.stat().st_mtime >= began
+               for p in home.glob(f"sessions/*/*/*/rollout-*-{thread}*.jsonl"))
 
 
 def _agent(pid: int, screen: str, title: str) -> Session | None:
@@ -215,7 +217,7 @@ def _agent(pid: int, screen: str, title: str) -> Session | None:
     if not (sid := codex_thread(codex_names(home), title, codex_status_line(home), screen)):
         # A fresh Codex (not a resume) that has written no rollout since it started has no
         # thread to name: its first turn creates one.
-        if not {"resume", "fork"} & set(args) and not _rollout_since(home, start):
+        if not {"resume", "fork"} & set(args) and not codex_rollout_since(home, start):
             raise Empty("this agent has not saved a conversation yet")
         raise Refused("can't tell which Codex conversation this pane is running: neither "
                       "its title nor Codex's status line names it. Adding \"session-id\" "
