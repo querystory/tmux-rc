@@ -2584,9 +2584,15 @@ if _scratch_dir:
         birth: str
 
     @app.put("/api/scratch/{name}/pane")
-    def scratch_move(name: str, body: ScratchPane, request: Request) -> dict:
-        """Send a scratch folder's messages to this open pane from now on (scratch.bind)."""
-        return _send_to(request, "scratch_move", name, body.pane, body.birth)
+    async def scratch_move(name: str, body: ScratchPane, request: Request) -> dict:
+        """Send a scratch folder's messages to this open pane from now on (scratch.bind).
+        A pane still being resumed is answered once its agent is ready, as Resume is."""
+        to = await asyncio.to_thread(_send_to, request, "scratch_move", name, body.pane,
+                                     body.birth)
+        if body.pane not in _prompts:
+            return to
+        await _prompt(body.pane)
+        return await asyncio.to_thread(scratch_maker, name)
 
     def _send_to(request: Request, action: str, name: str, pane: str, birth: str,
                  inode: int = 0) -> dict:

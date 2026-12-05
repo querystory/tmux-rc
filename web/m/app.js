@@ -1090,7 +1090,7 @@ async function moveTo(method, path, body, failure, timeout) {
 }
 $("viewer-move").onchange = () => {
   const p = panes.find((q) => viewerKey(q) === $("viewer-move").value);
-  if (p && viewerTo?.folder) moveTo("PUT", "pane", { pane: p.pane_id, birth: p.birth }, "Could not move the page");
+  if (p && viewerTo?.folder) moveTo("PUT", "pane", { pane: p.pane_id, birth: p.birth }, "Could not move the page", NO_TIMEOUT); // a pane being resumed answers once ready
 };
 $("viewer-resume").onclick = () => {
   if (!moving) moveTo("POST", "resume", {}, "Could not resume its conversation", NO_TIMEOUT); // it waits for the agent's prompt

@@ -284,13 +284,19 @@ def bind(root: Path, name: str, pane: str, birth: str, states: list[dict],
     this birth (not another under a recycled id), whoever made it: the user moved it. Kept in
     tmux-rc's state, not meta.json, which the page's agents rewrite. With `inode` (a resume
     landing after its wait), only if the folder is still that one and nobody moved it since:
-    checked under the lock the save is made under."""
+    checked under the lock the save is made under. A second resume landing on the pane the
+    first bound it to is no move."""
     if not (folder_name(name) and read(root, root / name)):
         raise ValueError("a page is one folder of scratch")
     if not (birth and any(s.get("pane_id") == pane and s.get("birth") == birth for s in states)):
         raise ValueError("that pane has closed")
     with _BIND:
-        if inode and (name in _bound(states) or (root / name).stat().st_ino != inode):
+        try:
+            moved = inode and (_bound(states).get(name, pane) != pane
+                               or (root / name).stat().st_ino != inode)
+        except OSError:  # deleted meanwhile
+            moved = True
+        if moved:
             raise ValueError("this page was moved or replaced meanwhile")
         kept = {n: b for n, b in load(BINDINGS, {}).items() if (root / n).is_dir()}
         save(BINDINGS, {**kept, name: {"pane": pane, "birth": birth}})
