@@ -548,7 +548,16 @@ def _omp_asking_view(text: str) -> str:
     return joined.rsplit("\0", 1)[-1]
 
 
-_BULLET_RE = re.compile(r"(?m)^[ \t]*● ")  # a Claude message's, notice's or tool call's first row
+def _bullet_rows(text: str) -> list[tuple[int, int]]:
+    """Where each of Claude's "● " rows (a message's, notice's or tool call's first row)
+    begins in `text`, and where its words begin after the bullet."""
+    rows, at = [], 0
+    for row in text.split("\n"):
+        lead = len(row) - len(row.lstrip(" \t"))
+        if row.startswith("● ", lead):
+            rows.append((at, at + lead + 2))
+        at += len(row) + 1
+    return rows
 
 
 def _ask_view(text: str) -> str:
@@ -562,10 +571,10 @@ def _ask_view(text: str) -> str:
     visible = _visible(text)
     # A message bullet in the viewport means the final message begins there, so history
     # is older; the agent list's "● main" row below the input box is no message.
-    if _BULLET_RE.search(_AGENT_LIST_RE.sub("", visible)):
+    if _bullet_rows(_AGENT_LIST_RE.sub("", visible)):
         return visible
-    *_, start = [None, *_BULLET_RE.finditer(plain := _visible(history) if mark else "")]
-    message = plain[start.end():] if start else ""  # from its first word
+    *_, start = [None, *_bullet_rows(plain := _visible(history) if mark else "")]
+    message = plain[start[1]:] if start else ""  # from its first word
     if not message or _USER_ROW_RE.search(message):
         return visible
     # The boundary sat between two rows: joined without the blank row it would leave, so
@@ -587,10 +596,10 @@ def _reply_rows(text: str, reply: str) -> str | None:
     view = _below_turn(_AGENT_LIST_RE.sub("", _ask_view(text)), 0)
     said = _letters(reply)
     starts = [
-        b for b in _BULLET_RE.finditer(view)
-        if (start := _letters(view[b.end():].split("\n", 1)[0])) and said.startswith(start)
+        row for row, words in _bullet_rows(view)
+        if (start := _letters(view[words:].split("\n", 1)[0])) and said.startswith(start)
     ]
-    return view[starts[0].start():] if len(starts) == 1 else None
+    return view[starts[0]:] if len(starts) == 1 else None
 
 
 def _superseded_ask(question, text: str, reply: str | None) -> str | None:
