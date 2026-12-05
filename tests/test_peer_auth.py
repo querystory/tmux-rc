@@ -206,6 +206,9 @@ def test_probe_verdicts(signed_in):
     assert asyncio.run(verdict(lambda r: httpx.Response(200, json=STATE))) == "reachable"
     assert asyncio.run(verdict(lambda r: httpx.Response(403))) == peer_auth.REFUSED
     assert asyncio.run(verdict(down)) == "no route: no route to host"
+    for not_state in (httpx.Response(200, text="<html>sign in</html>"), httpx.Response(204)):
+        assert asyncio.run(verdict(lambda r, a=not_state: a)) == (
+            "answered, but not with tmux-rc's state")
 
 
 def test_a_refused_login_drops_the_peers_panes_at_once(signed_in, monkeypatch):

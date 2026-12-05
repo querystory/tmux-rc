@@ -358,7 +358,15 @@ async def probe(peer: Peer, client: httpx.AsyncClient) -> str:
         return str(e)
     except httpx.HTTPError as e:
         return f"no route: {e or type(e).__name__}"
-    return refusal(peer, r) or ("reachable" if r.is_success else f"HTTP {r.status_code}")
+    if why := refusal(peer, r):
+        return why
+    if not r.is_success:
+        return f"HTTP {r.status_code}"
+    try:  # as _follow reads it: a 200 sign-in page or an empty answer supplies no panes
+        r.json()["panes"]
+    except (ValueError, KeyError, TypeError):
+        return "answered, but not with tmux-rc's state"
+    return "reachable"
 
 
 async def _doctor(peers: list[Peer]) -> list[str]:
