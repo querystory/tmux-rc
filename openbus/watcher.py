@@ -39,10 +39,11 @@ from .telemetry import emit_pane_event
 logger = logging.getLogger(__name__)
 
 POLL_SECONDS = 1.5
-# One parse can take the whole LLM deadline (_DEADLINE_S is TMUXRC_LLM_TIMEOUT_MS/1000
-# + 10). Stale starts after that plus the old five-poll margin, so the window follows
-# whatever timeout is configured and still leaves the original 7.5s of slack.
-STALE_AFTER_SECONDS = _DEADLINE_S + 5 * POLL_SECONDS
+# One LLM call can take the whole deadline (_DEADLINE_S is TMUXRC_LLM_TIMEOUT_MS/1000
+# + 10), and one pane read can make a follow-up call (a grounding re-read or reply
+# options) before the heartbeat moves. Stale starts after two deadlines plus the old
+# five-poll margin, so the window follows whatever timeout is configured.
+STALE_AFTER_SECONDS = 2 * _DEADLINE_S + 5 * POLL_SECONDS
 # A user wait no earlier parse read is published only when a second capture this long after
 # the first still shows that screen: Codex flashes its own approval review for a moment, and
 # a ~1.5s tick plus the parse would otherwise hold that flash on the card (and push it).
