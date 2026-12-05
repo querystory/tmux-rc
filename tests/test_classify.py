@@ -2157,6 +2157,7 @@ def test_a_startup_banner_with_no_turn_under_it_is_fresh():
             ("codex", codex.replace(composer, "› slice it"), (None, None)),
             ("codex", codex.replace(composer, f"› chart the tides\n\n• Charted.\n\n{composer}"),
              (None, None)),
+            ("codex", codex.replace(composer, f"› chart the tides\n\n{composer}"), (None, None)),
             ("gemini", gemini, (None, None))):
         for said in ({}, {"fresh": True}):
             r = classify(_pane(tool), f"{VISIBLE_SCREEN}\n{shown}",

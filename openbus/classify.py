@@ -1275,11 +1275,12 @@ def _ground_fresh(result: dict, visible: str) -> None:
     fresh, recent = result.pop("fresh", None), result.pop("recent_sessions", None)
     result.pop("resumable", None)
     tool = result.get("tool")
-    # A turn under the banner rules out the model's "fresh" as much as the banner's.
-    turned = tool in _TURN_LEFT_RE and _TURN_LEFT_RE[tool].search(visible)
+    # A turn under the banner, or a sent prompt row, rules out the model's "fresh" as much
+    # as the banner's.
+    turned = (tool in _TURN_LEFT_RE and _TURN_LEFT_RE[tool].search(visible)) \
+        or _USER_ROW_RE.search(visible)
     fresh = not turned and (fresh is True or bool(
-        tool in _BANNER_RE and _BANNER_RE[tool].search(visible)
-        and not _USER_ROW_RE.search(visible)))
+        tool in _BANNER_RE and _BANNER_RE[tool].search(visible)))
     box = _EMPTY_INPUT_RE.search(visible)
     empty = tool not in ("claude", "codex") or bool(
         box and _input_end(visible, box, tool == "claude") == box.end())
