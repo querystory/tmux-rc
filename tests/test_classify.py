@@ -70,6 +70,8 @@ def test_offers_are_the_models_text_held_to_the_screen():
     # What to send is the model's: an offer without "! " is sent as it gave it.
     assert classify_mod.screen_offers(["gh pr merge 7 --squash"], screen) == [
         "gh pr merge 7 --squash"]
+    sep = "! printf %s 'a\u2028b'"  # a Unicode line separator inside a quote is no row break
+    assert classify_mod.screen_offers([sep], f"● Run:\n\n  {sep}\n\n❯ ") == [sep]
     # A command bash cannot read whole, or one ending in a continuation, is no offer.
     for row in ("! for k in a b", "! make deploy \\"):
         assert classify_mod.screen_offers([row], f"● Then:\n\n  {row}\n\n❯ ") == []
