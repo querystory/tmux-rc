@@ -19,6 +19,9 @@ from functools import cache
 
 from .telemetry import emit_parse
 
+# config sorts above telemetry, on lines the compatible-endpoint client also fills in.
+from .config import summary_language_prompt  # isort: skip
+
 logger = logging.getLogger(__name__)
 
 
@@ -419,6 +422,9 @@ def one_sentence(prompt: str) -> str | None:
     """The model's one-line answer to `prompt` as plain text, or None on failure. Cheap: no
     schema, tiny output."""
     wait, t0 = _admit()
+    # The line after the rate-limit return is where a compatible endpoint names its
+    # backend. The suffix stays here, still before that return, so both edits apply.
+    prompt += summary_language_prompt("the sentence")
     if wait > 0:
         return None  # skip while rate-limited — same gate as classify_text
     try:
