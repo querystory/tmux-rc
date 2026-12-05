@@ -394,7 +394,7 @@ for launched, pane_id, now, expected in [
     # a tick already classifying holds the publish up for as long as an LLM call takes.
     ({"id": "%1", "at": NOW_MS - 20000}, "%1", NOW_MS, True),
     # Expired: the pane really is not coming.
-    ({"id": "%1", "at": NOW_MS - 300_000}, "%1", NOW_MS, False),
+    ({"id": "%1", "at": NOW_MS - 31000}, "%1", NOW_MS, False),
     # Nothing has been launched this session.
     (None, "%1", NOW_MS, False),
     ({"id": "%1", "at": LAUNCH_AT}, None, NOW_MS, False),
@@ -425,7 +425,7 @@ CASES += [
     ("paneDeliverable: a fresh launch is deliverable before state lists it",
      "paneDeliverable", [[], "%1", {"id": "%1", "at": LAUNCH_AT}, NOW_MS], True),
     ("paneDeliverable: an absent launch stops being deliverable at the deadline",
-     "paneDeliverable", [[], "%1", {"id": "%1", "at": NOW_MS - 300_000}, NOW_MS], False),
+     "paneDeliverable", [[], "%1", {"id": "%1", "at": NOW_MS - 30000}, NOW_MS], False),
     ("paneDeliverable: a fresh launch does not make a different pane deliverable",
      "paneDeliverable", [[], "%1", {"id": "%2", "at": LAUNCH_AT}, NOW_MS], False),
     ("paneDeliverable: an absent pane without a launch record is unavailable",
