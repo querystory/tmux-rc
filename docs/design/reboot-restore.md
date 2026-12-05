@@ -219,9 +219,12 @@ loaded, and a restore would bring that back and lose the new one. So when the pa
 bar shows a thread id at the place its account's config gives `session-id`
 ([agent-setup](../agent-setup.md)), the recorder binds that one instead, as Expunge reads
 it. The bar also keeps the pane bound once the daemon lets the old thread go and the
-client is no longer listed at all, as long as its foreground process is unchanged. The fresh thread with no
-name stays unbound for now.
-A pane left without a binding (a Codex pane with neither, or any agent pane whose
+client is no longer listed at all, as long as its foreground process is unchanged. A
+pane whose foreground is a plain `codex` client, whose thread is listed with no pid, is
+bound to the live thread its bar or title names (by id, else by thread name in its
+account's index), as Live Mode finds a Codex pane, when no other pane names it too. A fresh
+thread with no name, on a bar without `session-id`, still can't be told apart.
+A pane left without a binding (a Codex pane with none of these, or any agent pane whose
 foreground was ambiguous) stays *unbound*: restore still knows its tool and directory
 and offers a picker of that directory's recent sessions instead of guessing. Neither
 `resolve` (which needs a query) nor `get` (a known id) can fill it, so agent-history
