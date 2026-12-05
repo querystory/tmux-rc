@@ -27,13 +27,14 @@ PROMPT = ("{file} addresses you:\n\n{request}\n\nWrite your answer in that file,
 def mentions(text: str) -> list[str]:
     """Each `agent request` a line addresses: `@agent request` from the line's first column,
     so never quoted or indented, and not inside a code fence: one opened by a run of ` or
-    ~, however indented, until a line that is only as long a run of the same."""
+    ~, however indented, until a line that is only a run of the same, at least as long."""
     out, fence = [], ""
     for line in text.splitlines():
         bare = line.lstrip()
         if fence:
-            if bare.startswith(fence) and not bare.strip(fence[0] + " \t"):
-                fence = ""  # closed by the run alone: with a word after it, it is content
+            run = bare.rstrip()
+            if len(run) >= len(fence) and not run.strip(fence[0]):
+                fence = ""  # closed by the run alone: anything after it makes it content
         elif bare.startswith(("```", "~~~")):
             run = bare[0] * (len(bare) - len(bare.lstrip(bare[0])))
             fence = "" if "`" in run and "`" in bare[len(run):] else run  # ```a code span```
@@ -58,12 +59,14 @@ class Mentions:
 
     def __init__(self, root: str, store: Path, launchers: Callable[[], list[dict]]):
         self.root, self.store, self.launchers = Path(os.path.realpath(root)), store, launchers
-        self.read: dict[Path, tuple[int, list[str]]] = {}
+        self.read: dict[Path, tuple[str, list[str]]] = {}
 
-    def found(self) -> list[tuple[float, Path, str]]:
-        """(changed, file, mention) for every mention in the folder's Markdown, the file
-        changed longest ago first. Nothing outside the folder is read: os.walk enters no
-        linked folder, and a linked file is skipped."""
+    def found(self) -> list[tuple[float, Path, str, str]]:
+        """(changed, file, its identity, mention) for every mention in the folder's
+        Markdown, the file changed longest ago first. The identity is the file's inode and
+        its modification time: a rename keeps both, and a new file at an old path, or one
+        on an inode an old file freed, has neither. Nothing outside the folder is read:
+        os.walk enters no linked folder, and a linked file is skipped."""
         out = []
         for folder, dirs, names in os.walk(self.root):
             dirs[:] = [d for d in dirs if not d.startswith(".")]  # .git and its like
@@ -72,12 +75,13 @@ class Mentions:
                     at = path.lstat()
                     if not stat.S_ISREG(at.st_mode):
                         continue
-                    if self.read.get(path, (0,))[0] != at.st_mtime_ns:
+                    ident = f"{at.st_dev}.{at.st_ino}.{at.st_mtime_ns}"
+                    if self.read.get(path, ("",))[0] != ident:
                         text = path.read_text(encoding="utf-8", errors="replace")
-                        self.read[path] = at.st_mtime_ns, mentions(text)
+                        self.read[path] = ident, mentions(text)
                 except OSError:  # gone since the walk
                     continue
-                out += [(at.st_mtime, path, m) for m in self.read[path][1]]
+                out += [(at.st_mtime, path, ident, m) for m in self.read[path][1]]
         return sorted(out, key=lambda m: m[0])
 
     def due(self, now: float, opened: int) -> list[tuple[str, str]]:
@@ -87,19 +91,26 @@ class Mentions:
         files that gained some, so an old copy's file being edited takes no request from
         a new one's. The total only rises and is saved before anything starts, so a
         mention starts at most once, through restarts, renames and a file that vanishes
-        and returns. A folder's first reading starts nothing: all it holds is counted."""
+        and returns. Each file is stored as "identity:path", and a stored copy is placed
+        in the file that still has its identity, wherever it moved, else at its path: so
+        a new file at a renamed one's path is new. A folder's first reading starts
+        nothing: all it holds is counted."""
         if not self.root.is_dir():
             return []
         state = scratch.load(self.store, {})
         first = str(self.root) not in state
         started = state.setdefault(str(self.root), {})
-        here, changed, due, save = defaultdict(Counter), {}, [], first
-        for when, path, mention in self.found():
+        here, changed, key, due, save = defaultdict(Counter), {}, {}, [], first
+        for when, path, ident, mention in self.found():
             file = str(path.relative_to(self.root))
             here[mention][file] += 1
-            changed[file] = when
+            changed[file], key[file] = when, f"{ident}:{file}"
+        moved = {k.partition(":")[0]: f for f, k in key.items()}
         for mention, at in here.items():
-            was = Counter(started.get(mention))
+            was = Counter()
+            for k, n in started.get(mention, {}).items():
+                ident, _, file = k.partition(":")
+                was[moved.get(ident, file)] += n
             new = at.total() - was.total()
             if first or not new:
                 was = at  # all of it is counted, wherever a renamed file took its copies
@@ -109,7 +120,8 @@ class Mentions:
                 if changed[file] <= now - QUIET and opened + len(due) < OPEN:
                     was[file] += 1
                     due.append((file, mention))
-            save |= started.get(mention, {}) != was  # started, or moved with its file
+            was = {key.get(f, f":{f}"): n for f, n in was.items()}
+            save |= started.get(mention, {}) != was  # started, or moved or edited
             started[mention] = was
         if save:
             scratch.save(self.store, state)

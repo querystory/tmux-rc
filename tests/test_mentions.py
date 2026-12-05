@@ -46,6 +46,8 @@ def test_reads_only_lines_that_address_an_agent():
             "  ````text\n@codex inside an indented fence\n```\n~~~~\n@codex still inside\n"
             "````python\n@codex and after a fence with a word on it\n  ````\n"
             "```a code span``` opens no fence\n```\n@codex inside the fence after it\n```\n"
+            "~~~\n~~~ ~~~\n@codex past a line that only looks like a closing fence\n"
+            "``\n@codex past one shorter than the opener\n~~~~  \n"
             "@codex\n"
             "@rosemary is a plant, not an agent\n"
             "@codex: price the seeds\n")
@@ -94,6 +96,13 @@ def test_a_new_copy_starts_in_its_own_file_after_the_old_one_was_renamed(watch):
     folder, due = watch
     (folder / "garden.md").rename(folder / "archive.md")
     assert due() == []
+    note(folder, "garden.md", "@claude which beds get morning sun\n", changed=OLD - 60)
+    assert due(files=True) == [("garden.md", "claude which beds get morning sun")]
+
+
+def test_a_new_file_at_a_renamed_ones_path_between_looks_is_the_new_copy(watch):
+    folder, due = watch
+    (folder / "garden.md").rename(folder / "archive.md")
     note(folder, "garden.md", "@claude which beds get morning sun\n", changed=OLD - 60)
     assert due(files=True) == [("garden.md", "claude which beds get morning sun")]
 

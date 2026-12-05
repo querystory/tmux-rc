@@ -69,7 +69,10 @@ saved before the window opens. That gives at-most-once through
 everything that was worth worrying about: a restart rereads the same counts, an edit
 elsewhere in the file leaves the line as it was, the agent's answer adds no mention, and a
 file that is renamed, or emptied and rewritten by a sync or a checkout, holds the same
-mentions it did. Asking the same thing again on a new line is one more copy, so it starts.
+mentions it did. A file is known by its inode and modification time first and its path
+second: a rename keeps the first, a sync's rewrite keeps the second, and a new note saved at
+a just-renamed note's path has neither, so its copy is the new one. Asking the same thing
+again on a new line is one more copy, so it starts.
 The first time a folder is read, everything in it is counted and nothing starts, so
 turning the feature on over old notes, or losing the state file, is quiet.
 
