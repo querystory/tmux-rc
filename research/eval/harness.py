@@ -187,7 +187,7 @@ def _shape(field: dict | list | None, extra: tuple[str, ...] = ()) -> object:
         return None
     if isinstance(field, dict):
         vals = tuple(_keymap(field.get(k)) if k == "keymap" else _labels(field.get(k))
-                     if k == "items" else bool(field.get(k)) if k == "subject"
+                     if k == "items" else bool(field.get(k)) if k in {"subject", "picker_layout"}
                      else field.get(k) for k in extra)
         return ("present", field.get("answer_style"), *vals)
     return ("present", None) if field else None
@@ -241,7 +241,7 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
     # question — presence + answer_style, plus whichever cursor/context fields the sample pins
     want_q = expected.get("question")
     extra = tuple(k for k in ("selected", "keymap", "context", "items", "subject",
-                              "options", "ask")  # ask: only its absence
+                              "options", "ask", "picker_layout")  # ask: only its absence
                   if isinstance(want_q, dict) and k in want_q and (k != "ask" or not want_q[k]))
     cq, eq = _shape(candidate.get("question"), extra), _shape(want_q, extra)
     # `optional`: a handoff's Send it is the ask, so the model may quote it as a question or not.
@@ -257,6 +257,15 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
         first = [str(o).lower() for o in opts[:2]] if isinstance(opts, list) else []
         if len(first) < 2 or not re.match(r"yes\b", first[0]) or not re.match(r"no\b", first[1]):
             diffs.append(f"question.options: want accept then decline, got {opts!r}")
+    # A key notice's `keys` ({"retry": "r"}) pins each action to its key: a button the card
+    # draws must send its own action's key. An action left out sends nothing, so it is no
+    # wrong key; a wrong or unknown one is.
+    if isinstance(want_q, dict) and isinstance(want := want_q.get("keys"), dict):
+        keys = got_q.get("keys") if isinstance(got_q, dict) else None
+        lists = [v if isinstance(v, list) else [] for v in (opts, keys)]
+        sent = [(str(o).casefold(), k) for o, k in zip(*lists, strict=False)]
+        if not sent or len(lists[0]) != len(lists[1]) or any(want.get(o) != k for o, k in sent):
+            diffs.append(f"question.keys: got {sent!r} want a subset of {want!r}")
     # Opt-in: how many reply pills the card may draw, so a list of points stays one ask's
     # few replies. Counted as app.js answerOptions does: the question's options bar its
     # free-text row, then each reply offer (not a `! command`) not already among them.
