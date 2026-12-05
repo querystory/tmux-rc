@@ -824,8 +824,8 @@ def test_copyables_non_list_dropped():
 
 
 def test_copyable_duplicating_a_link_is_dropped():
-    # A copy row holding a KILN_URL the card already renders as a tap-to-open link chip is a
-    # duplicate affordance. Text that merely CONTAINS a KILN_URL still copies.
+    # A copy row holding a URL the card already renders as a tap-to-open link chip is a
+    # duplicate affordance. Text that merely CONTAINS a URL still copies.
     r = classify(
         _pane(),
         "https://github.com/o/r/pull/5\ncurl https://github.com/o/r/pull/5 -H accept:json",
@@ -834,8 +834,8 @@ def test_copyable_duplicating_a_link_is_dropped():
                 "activity": "idle",
                 "links": [{"href": "https://github.com/o/r/pull/5", "text": "PR #5"}],
                 "copyables": [
-                    {"label": "PR KILN_URL", "text": "https://github.com/o/r/pull/5"},
-                    {"label": "PR KILN_URL padded", "text": "  https://github.com/o/r/pull/5  "},
+                    {"label": "PR URL", "text": "https://github.com/o/r/pull/5"},
+                    {"label": "PR URL padded", "text": "  https://github.com/o/r/pull/5  "},
                     {
                         "label": "curl using it",
                         "text": "curl https://github.com/o/r/pull/5 -H accept:json",
@@ -1306,7 +1306,7 @@ def test_copyable_keeps_line_continuations_as_shown():
 
 
 def test_copyable_survives_a_url_the_program_hard_wrapped(caplog):
-    # A 50-column pane's program broke the KILN_URL with its own newline, which capture-pane -J
+    # A 50-column pane's program broke the URL with its own newline, which capture-pane -J
     # cannot rejoin; the model offers it whole, as the prompt asks.
     shown = ("● Reply for the thread:\n\n  Shipped. Notes:\n"
              "  https://github.com/example/jev-sentinel\n    /blob/main/docs/NOTES.md\n")
@@ -2292,7 +2292,7 @@ KILN_URL = "https://kiln.example.com/login?code=Ab-Cd42"
     ("", KILN_URL, True),  # wrapped across rows on the screen: still the link the agent means
     ("", "", False),
     (f"Sign in at {KILN_URL}\n", "", False),  # history only
-    (f"Sign in at {KILN_URL}\n", KILN_URL.replace("Ab-Cd", "ab-cd"), False),  # another login code
+    (f"Sign in at {KILN_URL}\n", KILN_URL.replace("Ab-Cd", "ab-cd"), False),  # other code
 ])
 def test_superseded_ask_keeps_its_link_only_on_screen(history, shown, kept):
     """The re-read of an ask the agent wrote past starts at its last message, below the
