@@ -10,6 +10,10 @@ A peer's ids reach the phone prefixed with the peer's name and a colon: pane "la
 session "lab:main". tmux allows a colon in neither, so a prefixed id never collides with
 a local one, and every surface that groups or labels by session shows the machine
 without knowing machines exist.
+
+How the hub reaches a peer is docs/design/peer-reachability.md: a URL written
+`iap+https://host` sits behind an identity-aware proxy, and every request to it carries
+the user's ID token (peer_auth.py).
 """
 
 from __future__ import annotations
@@ -18,15 +22,21 @@ import asyncio
 import json
 import logging
 import os
+import sys
+import time
 from contextlib import suppress
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import httpx
+from dotenv import load_dotenv
 from starlette.background import BackgroundTask
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse, Response, StreamingResponse
+
+from . import peer_auth
+from .config import dotenv_path
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable
@@ -37,14 +47,21 @@ SEP = ":"
 STATE_READ = 40.0  # a peer holds /api/state ~25s before answering unchanged
 FORWARD_READ = 300.0  # a forwarded call may hold as long (live frames) or work longer (compose)
 RETRY = 5.0  # after a failed poll: a peer that is down is retried, not hammered
+# A peer down no longer than this keeps its last panes: a tunnel relay that caps each
+# connection (an hour, say) drops it for a few seconds as it reconnects, and a fleet whose
+# panes vanish and return on every such blip tells the user a machine is gone when it is not.
+GRACE = 30.0
 BOOTING = 1.0  # a peer whose watcher has not ticked answers at once: asked again after this
 # Fields, in a body or a reply, that name a peer's object (`was`: the session a rename showed).
 ROUTED = ("pane_id", "pane", "session", "was")
 BODY_MAX = 1 << 20  # a JSON body larger than this is an upload, not an address: never parsed
-# Not forwarded: the hop's own framing, and the browser's origin headers, which the hub has
-# already checked and which name the hub, not the peer (browser_security.py).
+IAP = "iap+"  # a peer URL's prefix: the peer sits behind an identity-aware proxy
+# Not forwarded: the hop's own framing, the browser's origin headers, which the hub has
+# already checked and which name the hub, not the peer (browser_security.py), and whatever
+# credential reached the hub, which is the hub's to see and never a peer's.
 DROP = {"host", "origin", "referer", "content-length", "connection", "keep-alive",
-        "transfer-encoding", "upgrade", "accept-encoding", "content-encoding"}
+        "transfer-encoding", "upgrade", "accept-encoding", "content-encoding",
+        "authorization", "proxy-authorization", "cookie", "x-tunnel-secret"}
 
 
 @dataclass
@@ -53,20 +70,36 @@ class Peer:
     url: str
     state: dict | None = None  # its last /api/state; None until it answers, or once it stops
     error: str | None = None
+    iap: bool = False  # sign every request as the user (peer_auth.py)
 
 
 def parse(spec: str) -> list[Peer]:
-    """TMUXRC_PEERS: `name=url` pairs, comma- or space-separated."""
+    """TMUXRC_PEERS: `name=url` pairs, comma- or space-separated. `iap+https://` marks a
+    peer behind an identity-aware proxy."""
     peers = []
     for item in spec.replace(",", " ").split():
         name, _, url = item.partition("=")
+        iap = url.startswith(IAP + "https://")
+        url = url.removeprefix(IAP) if iap else url
         if not name.replace("-", "").replace("_", "").isalnum() or not url.startswith(
                 ("http://", "https://")):
             raise ValueError(f"TMUXRC_PEERS entry {item!r}: expected name=http://host:port")
-        peers.append(Peer(name, url.rstrip("/")))
+        peers.append(Peer(name, url.rstrip("/"), iap=iap))
     if len({p.name for p in peers}) < len(peers):
         raise ValueError("TMUXRC_PEERS names a machine twice")
     return peers
+
+
+def refusal(peer: Peer, r: httpx.Response) -> str | None:
+    """The proxy's answer instead of the peer's: a sign-in page or 401 means the hub's
+    login is missing or stale, a 403 that the proxy (or its owner gate) refused the user."""
+    if not peer.iap:
+        return None
+    if r.status_code == 401 or (r.is_redirect and urlsplit(
+            r.headers.get("location", "")).hostname == "accounts.google.com"):
+        peer_auth.SIGNER.forget()
+        return peer_auth.LOGIN
+    return peer_auth.REFUSED if r.status_code == 403 else None
 
 
 def tag(value, name: str):
@@ -108,18 +141,31 @@ class Fleet:
     async def _follow(self, peer: Peer) -> None:
         version = None
         while True:
+            # auth: the hub's login or account was refused. Not a blip: no grace for it.
+            why = auth = None
             try:
                 r = await self.client.get(f"{peer.url}/api/state",
                                           params={} if version is None else {"v": version},
+                                          headers=await peer_auth.headers_for(peer),
                                           timeout=httpx.Timeout(10.0, read=STATE_READ))
-                r.raise_for_status()
-                state = r.json()
+                why = auth = refusal(peer, r)
+                if not why:
+                    r.raise_for_status()
+                    state = r.json()
+            except peer_auth.AuthError as e:
+                why = auth = str(e)
             except (httpx.HTTPError, ValueError) as e:
+                why = str(e) or type(e).__name__
+            if why:
                 if peer.error is None:
-                    logger.warning("Machine %s unreachable at %s: %s", peer.name, peer.url, e)
+                    logger.warning("Machine %s unreachable at %s: %s", peer.name, peer.url, why)
+                    down = time.monotonic()
                 was = peer.state, peer.error
-                peer.state, peer.error, version = None, str(e) or type(e).__name__, None
-                if was != (None, peer.error):
+                peer.error, version = why, None
+                if peer.state is not None and (auth or time.monotonic() - down >= GRACE):
+                    logger.warning("Machine %s: panes dropped (%s)", peer.name, why)
+                    peer.state = None
+                if was != (peer.state, peer.error):
                     self._bump()
                 await asyncio.sleep(RETRY)
                 continue
@@ -175,13 +221,19 @@ class Fleet:
                       body: bytes | None) -> Response:
         headers = [(k, v) for k, v in request.headers.items()
                    if k not in DROP and not k.startswith("sec-fetch-")]
-        req = self.client.build_request(request.method, peer.url + path, params=query,
-                                        headers=headers,
-                                        content=request.stream() if body is None else body)
         try:
+            headers += (await peer_auth.headers_for(peer)).items()
+            req = self.client.build_request(request.method, peer.url + path, params=query,
+                                            headers=headers,
+                                            content=request.stream() if body is None else body)
             r = await self.client.send(req, stream=True)
         except httpx.HTTPError as e:
             return _unreachable(peer, e)
+        except peer_auth.AuthError as e:
+            return PlainTextResponse(f"Machine {peer.name}: {e}", status_code=502)
+        if why := refusal(peer, r):
+            await r.aclose()
+            return PlainTextResponse(f"Machine {peer.name}: {why}", status_code=502)
         keep = {k: v for k, v in r.headers.items() if k not in DROP}
         if not r.headers.get("content-type", "").startswith("application/json"):
             return StreamingResponse(r.aiter_bytes(), r.status_code, headers=keep,
@@ -263,3 +315,52 @@ def _replay(body: bytes, receive):
         sent = True
         return {"type": "http.request", "body": body, "more_body": False}
     return again
+
+
+# ── make doctor ─────────────────────────────────────────────────────────────────
+
+
+async def probe(peer: Peer, client: httpx.AsyncClient) -> str:
+    try:
+        r = await client.get(f"{peer.url}/api/state", headers=await peer_auth.headers_for(peer))
+    except peer_auth.AuthError as e:
+        return str(e)
+    except httpx.HTTPError as e:
+        return f"no route: {e or type(e).__name__}"
+    if why := refusal(peer, r):
+        return why
+    if not r.is_success:
+        return f"HTTP {r.status_code}"
+    try:  # as _follow reads it: a 200 sign-in page or an empty answer supplies no panes
+        r.json()["panes"]
+    except (ValueError, KeyError, TypeError):
+        return "answered, but not with tmux-rc's state"
+    return "reachable"
+
+
+async def _doctor(peers: list[Peer]) -> list[str]:
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        return await asyncio.gather(*(probe(p, client) for p in peers))
+
+
+def doctor() -> int:
+    """Each configured peer: reachable, login needed, refused, or no route."""
+    load_dotenv(dotenv_path())
+    spec = os.environ.get("TMUXRC_PEERS", "").strip()
+    if not spec:
+        peer_auth.say("ok: no peers configured (TMUXRC_PEERS)")
+        return 0
+    peers = parse(spec)
+    verdicts = asyncio.run(_doctor(peers))
+    for peer, verdict in zip(peers, verdicts, strict=True):
+        peer_auth.say(f"{'ok' if verdict == 'reachable' else 'PEER'}  {peer.name} "
+                      f"({IAP if peer.iap else ''}{peer.url}): {verdict}")
+    if any(p.iap for p in peers):
+        peer_auth.say("WARN  this hub signs in to its iap+ peers as you: anyone who reaches "
+                      "the hub reaches them. Keep the hub owner-only (a tunnel only you pass, "
+                      "a tailnet ACL of autogroup:self).")
+    return 0 if all(v == "reachable" for v in verdicts) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(doctor())

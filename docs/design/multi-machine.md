@@ -98,13 +98,25 @@ again.
 ## Reaching a peer
 
 The daemon has no authentication of its own: it trusts the network (docs/PRD.md).
-Never bind a peer to a public address. Use either:
+Never bind a peer to a public address. [Reaching a peer](peer-reachability.md) has the
+reasoning; in short, use one of:
 
-- **An ssh forward** from the hub: `ssh -N -L 18031:localhost:18030 lab`, then
-  `lab=http://localhost:18031`. The peer keeps listening on loopback only. Run it as a
-  `--user` unit with `autossh` (or `Restart=always`) so it comes back.
-- **A private network** (Tailscale, WireGuard): bind the peer to its private address with
-  `TMUXRC_HOST`. Its Host check then accepts that address.
+- **Tailscale serve (recommended).** On the peer, `tailscale serve --bg 18030` publishes
+  `https://lab.<tailnet>.ts.net` to the tailnet while the daemon stays on loopback; add
+  that name to the peer's `TMUXRC_ALLOWED_HOSTS`, and give the tailnet an ACL that lets
+  only your own devices (`autogroup:self`) reach it. On the hub:
+  `lab=https://lab.<tailnet>.ts.net`.
+- **An ssh forward** from the hub, for machines on one LAN:
+  `ssh -N -L 18031:localhost:18030 lab`, then `lab=http://localhost:18031`. The peer
+  keeps listening on loopback only. Run it as a `--user` unit with `autossh` (or
+  `Restart=always`) so it comes back.
+- **An identity-aware proxy** (such as Google IAP in front of a reverse tunnel with an
+  owner-only gate): write the peer `lab=iap+https://lab.example.com`, point
+  `TMUXRC_PEER_OAUTH_CLIENT` at a desktop OAuth client's JSON, and run `make peer-login`
+  once on the hub. The hub then signs every request to that peer as you.
+
+`make doctor` on the hub says, per peer, whether it is reachable, needs a login, was
+refused, or has no route.
 
 ## Not yet
 
