@@ -508,9 +508,13 @@ def _occurrences(prompt: str, visible: str, *, row: bool = False) -> list[re.Mat
     the terminal may also wrap, so the prompt's row runs on past it."""
     # A wrapped prompt's rows may each carry a frame or quote bar (│ …), skipped too. Each
     # alternative needs its own bar, so no two ever match one gap: overlapping ones
-    # backtrack exponentially on a long wrapped near-miss.
+    # backtrack exponentially on a long wrapped near-miss. A program that wraps its own
+    # text may break a word after a hyphen ("--skip-" / "permissions"), which the model
+    # rejoins, so a hyphen inside a word may end a row. Not one ending the word: the gap
+    # after it is already a separator, and two ways to match one gap backtrack as above.
     words = (r"(?:[ \t]*\n[ \t]*[│┃╎][ \t]*|[ \t]*[│┃╎][ \t]*\n[ \t]*(?:[│┃╎][ \t]*)?|\s+)"
-             .join(map(re.escape, prompt.split())))
+             .join(re.escape(w[:-1]).replace(r"\-", r"-(?:[ \t]*\n[ \t]*)?") + re.escape(w[-1])
+                   for w in prompt.split()))
     if row:
         words = (rf"^[ \t│┃╎]*(?:⌕[ \t]*)?{words}(?:[ \t]*{_LIVE_COUNT})?"
                  r"(?=[ \t│┃╎]*$|(?<=[?.!])[ \t]+\S)")
@@ -544,7 +548,16 @@ def _omp_asking_view(text: str) -> str:
     return joined.rsplit("\0", 1)[-1]
 
 
-_BULLET_RE = re.compile(r"(?m)^[ \t]*● ")  # a Claude message's, notice's or tool call's first row
+def _bullet_rows(text: str) -> list[tuple[int, int]]:
+    """Where each of Claude's "● " rows (a message's, notice's or tool call's first row)
+    begins in `text`, and where its words begin after the bullet."""
+    rows, at = [], 0
+    for row in text.split("\n"):
+        lead = len(row) - len(row.lstrip(" \t"))
+        if row.startswith("● ", lead):
+            rows.append((at, at + lead + 2))
+        at += len(row) + 1
+    return rows
 
 
 def _ask_view(text: str) -> str:
@@ -558,10 +571,10 @@ def _ask_view(text: str) -> str:
     visible = _visible(text)
     # A message bullet in the viewport means the final message begins there, so history
     # is older; the agent list's "● main" row below the input box is no message.
-    if _BULLET_RE.search(_AGENT_LIST_RE.sub("", visible)):
+    if _bullet_rows(_AGENT_LIST_RE.sub("", visible)):
         return visible
-    *_, start = [None, *_BULLET_RE.finditer(plain := _visible(history) if mark else "")]
-    message = plain[start.end():] if start else ""  # from its first word
+    *_, start = [None, *_bullet_rows(plain := _visible(history) if mark else "")]
+    message = plain[start[1]:] if start else ""  # from its first word
     if not message or _USER_ROW_RE.search(message):
         return visible
     # The boundary sat between two rows: joined without the blank row it would leave, so
@@ -575,18 +588,23 @@ def _letters(text: str) -> str:
     return "".join(c for c in _LINK_TARGET_RE.sub(r"\1", text).lower() if c.isalnum())
 
 
+def _opening_rows(view: str, said: str) -> list[int]:
+    """Where each ● row of `view` begins whose first row the letters `said` begin with."""
+    return [row for row, words in _bullet_rows(view)
+            if (start := _letters(view[words:].split("\n", 1)[0])) and said.startswith(start)]
+
+
 def _reply_rows(text: str, reply: str) -> str | None:
     """Claude's ask view from the ● row its last message (`reply`, from the transcript)
     begins with, above the input box (a draft's or the agent list's bullets are not the
-    screen's), or None when no ● row (or more than one) reads as its start. Notices and
-    housekeeping printed below that message are rows after it, never its start."""
+    screen's), or None when no ● row, or more than one in the capture, history included,
+    reads as its start. Notices and housekeeping printed below that message are rows
+    after it, never its start."""
     view = _below_turn(_AGENT_LIST_RE.sub("", _ask_view(text)), 0)
     said = _letters(reply)
-    starts = [
-        b for b in _BULLET_RE.finditer(view)
-        if (start := _letters(view[b.end():].split("\n", 1)[0])) and said.startswith(start)
-    ]
-    return view[starts[0].start():] if len(starts) == 1 else None
+    starts = _opening_rows(view, said)
+    above = _opening_rows(_visible(text.rpartition(VISIBLE_SCREEN)[0]), said)
+    return view[starts[0]:] if len(starts) == 1 and not above else None
 
 
 def _superseded_ask(question, text: str, reply: str | None) -> str | None:
@@ -1385,6 +1403,8 @@ def classify(
             prompt += ("\nThis pane runs Antigravity CLI (agy). Include antigravity among the "
                        "allowed tool values and report tool=antigravity. The selected model "
                        "(Gemini, Argon, Claude, etc.) is its backend, not the host agent. "
+                       "A numbered widget's own rows go in \"options\" alone, each row's "
+                       "words after its digit, wrapped lines and all. "
                        "Its pickers ignore digits, so a list whose rows carry digits under a "
                        '> highlight is still answer_style "cursor", selected on the > row.\n')
         if re.search(
@@ -1437,6 +1457,12 @@ def classify(
         result.update(tool="shell", activity="idle")
         result.pop("question", None)
         result.pop("rewind", None)
+    # The mode is Claude Code's status line, read as it is for the model's context, in the
+    # words the screen shows: the model's own "mode" picks from a list with no auto mode.
+    # Only on a Claude card, since another agent's last rows may quote that line.
+    result.pop("mode", None)
+    if result.get("tool") == "claude" and (mode := claude_mode(visible)):
+        result["mode"] = mode
     _fold_sends(result)
     # Before grounding, since a misquoted ask would otherwise send the re-read a viewport
     # cut above the quota notice (the re-read's own ask is dropped inside it).
@@ -1563,6 +1589,16 @@ def classify(
             # without buttons the user types exactly what the screen asks for.
             style = question["answer_style"] = "text"
             question.pop("options", None)
+        # A key answer sends exactly one key per option, so each must be one key.
+        keys, options = question.get("keys"), question.get("options")
+        if style == "key" and not (isinstance(keys, list) and isinstance(options, list)
+                                   and len(keys) == len(options) > 0 and all(
+                                       isinstance(k, str) and len(k) == 1 and k.isprintable()
+                                       and not k.isspace() for k in keys)):
+            style = question["answer_style"] = "text"
+            question.pop("options", None)
+        if style != "key":
+            question.pop("keys", None)
         # Numbered menus only: a cursor picker is a plain choice, never an approval.
         if context := style == "menu" and asked and _widget_text(asked, visible):
             question["context"] = context
