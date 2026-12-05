@@ -1265,7 +1265,9 @@ def _empty_composer(text: str, tool: str) -> bool:
         (i for i in reversed(range(len(rows))) if pattern.match(rows[i])), None)
     if tool in ("claude", "codex", "fx"):
         row = last(shown, _PROMPT_LINE_RE)
-        if row is None or typed[row].strip(" \t\xa0│").lstrip(PROMPT_GLYPHS).strip(" \t\xa0│"):
+        # fx draws its ❯ flush left; an indented one is a draft's continuation row.
+        if row is None or (tool == "fx" and shown[row][:1] != "❯") or typed[row].strip(
+                " \t\xa0│").lstrip(PROMPT_GLYPHS).strip(" \t\xa0│"):
             return False
         # Every row a draft could reach, blank-led ones included: Claude's down to its box's
         # bottom rule (none found, not proven), Codex's and fx's to the screen's end bar their
