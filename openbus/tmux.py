@@ -255,6 +255,7 @@ _GENERIC_NAMES = {
     "antigravity",
     "opencode",
     "omp",
+    "freehand",
     "aider",
 }
 
@@ -1236,10 +1237,32 @@ def started_at(ticks: str) -> float:
 INTERPRETERS = ("bun", "node")  # an agent installed through npm or bun runs as one
 
 
+def is_interpreter(cmd: str) -> bool:
+    """Whether `cmd` is a runtime (bun, node, python/python3/python3.x) that may host an agent."""
+    return cmd in INTERPRETERS or cmd == "python" or cmd.startswith("python3")
+
+
 def program(pid: int | str) -> str:
-    """The program a process runs: its argv[0], or the script bun/node runs."""
-    argv = [os.path.basename(a) for a in proc_read(pid, "cmdline").split("\0")[:2]]
-    return argv[-1] if argv[0] in INTERPRETERS else argv[0]
+    """The program a process runs: its argv[0], or the script or -m module an interpreter
+    runs, past the interpreter's own switches. One-letter switches may share a dash and
+    take their value attached or as the next word (-umfreehand, -W ignore). Inline -c code
+    names no program, so the interpreter stands."""
+    argv = [a for a in proc_read(pid, "cmdline").split("\0") if a] or [""]
+    args = argv[1:] if is_interpreter(os.path.basename(argv[0])) else []
+    while args and args[0].startswith("-"):
+        opt = args.pop(0)
+        if opt in ("-", "--"):  # a script on stdin names none; after -- comes the script
+            return os.path.basename((args if opt == "--" and args else argv)[0])
+        if opt == "--check-hash-based-pycs":  # Python's one long switch with a value
+            args = args[1:]
+        flags = "" if opt.startswith("--") else opt[1:]
+        cut = next((i for i, f in enumerate(flags) if f in "cmWX"), None)
+        if cut is None:
+            continue
+        value = flags[cut + 1:] or (args.pop(0) if args else "")
+        if flags[cut] in "cm":
+            return value if flags[cut] == "m" and value else os.path.basename(argv[0])
+    return os.path.basename((args or argv)[0])
 
 
 def ancestors(pid: int):
