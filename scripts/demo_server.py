@@ -32,7 +32,8 @@ from . import demo_runs
 # a full temp root may have room for nothing else.
 demo_runs.prune()
 if named := os.environ.get("TMUXRC_DEMO_RUN"):  # private and new, as mkdtemp's: never one
-    (RUN := Path(named)).mkdir(mode=0o700)        # someone else planted in a shared root
+    (RUN := Path(named)).mkdir(mode=0o700, parents=True)  # planted in a shared root; its root
+    # made if missing, as Node's tmpdir() names TMPDIR whether or not it exists
 else:
     RUN = Path(tempfile.mkdtemp(prefix=f"tmux-rc-demo-{os.getpid()}-"))
 demo_runs.prune(RUN.parent)  # where tempfile put it, if it passed the named roots over
