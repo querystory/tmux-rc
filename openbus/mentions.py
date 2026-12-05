@@ -12,8 +12,7 @@ from collections import Counter, defaultdict
 from collections.abc import Callable
 from pathlib import Path
 
-from . import live, telemetry, tmux
-from .scratch import _load, _save
+from . import live, scratch, telemetry, tmux
 
 logger = logging.getLogger(__name__)
 AGENTS = ("claude", "codex", "gemini", "omp")  # each takes an opening prompt as its last argument
@@ -91,7 +90,7 @@ class Mentions:
         and returns. A folder's first reading starts nothing: all it holds is counted."""
         if not self.root.is_dir():
             return []
-        state = _load(self.store, {})
+        state = scratch.load(self.store, {})
         first = str(self.root) not in state
         started = state.setdefault(str(self.root), {})
         here, changed, due, save = defaultdict(Counter), {}, [], first
@@ -113,7 +112,7 @@ class Mentions:
             save |= started.get(mention, {}) != was  # started, or moved with its file
             started[mention] = was
         if save:
-            _save(self.store, state)
+            scratch.save(self.store, state)
         return due
 
     def poll(self) -> list[str]:

@@ -90,6 +90,8 @@ def test_a_session_records_what_the_phone_sent_and_each_frame(state):
         assert w.readframes(640) == frame
     with wave.open(str(folder / "model.wav")) as w:
         assert (w.getframerate(), w.getnframes()) == (24000, 2400)
+    [model] = lines(folder / "model_frames.jsonl")  # its arrival, as a mic frame's
+    assert model["bytes"] == 4800 and model["t_ms"] >= 0
     frames = lines(folder / "frames.jsonl")
     assert len(frames) == 26 and frames[0]["bytes"] == 1280 and frames[0]["forwarded"]
     assert frames[24] == {**frames[24], "forwarded": False, "dropped": "undecodable"}
@@ -97,7 +99,7 @@ def test_a_session_records_what_the_phone_sent_and_each_frame(state):
     assert all(a["t_ms"] <= b["t_ms"] for a, b in itertools.pairwise(frames))
     events = lines(folder / "events.jsonl")
     assert [e["kind"] for e in events] == ["start", "transcript", "end"]
-    assert events[0]["model"] == gpt_live.MODEL
+    assert events[0]["model"] == gpt_live.ENTRY.model
     assert events[1] | {"role": "user", "text": "hello there", "end_ms": 400} == events[1]
 
 
@@ -179,3 +181,21 @@ def test_sessions_starting_together_each_get_a_folder_none_prunes(state, monkeyp
     assert all(r.folder.exists() for r in recs)
     for r in recs:
         done(r)
+
+
+def test_a_tool_call_is_recorded_with_its_target_text_and_result(state, monkeypatch):
+    """Heard and done line up in one file: each call's name, pane, full text and answer."""
+    from tests.test_live_mode import _FC, _Watcher
+    from tests.test_live_mode import _Session as _Answers
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: None)
+    monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
+    meter = L._Meter("abcdef0123456789", None, gpt_live.ENTRY)
+    meter.rec = live_record.start(meter.session, gpt_live.ENTRY)
+    fc = _FC(args={"pane_id": "%1", "text": "run the tests"})
+    asyncio.run(L._handle_tool_call(_WS(), _Answers(), fc, _Watcher(), meter))
+    done(meter.rec)
+    [folder] = state.iterdir()
+    [tool] = [e for e in lines(folder / "events.jsonl") if e["kind"] == "tool"]
+    assert tool["tool"] == "type_in_pane"
+    assert tool["rec"] | {"pane_id": "%1", "keys": "run the tests"} == tool["rec"]
+    assert tool["result"]["status"] == "sent"

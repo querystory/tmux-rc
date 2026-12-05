@@ -3,6 +3,7 @@
 Each "daemon" is a fresh Watcher over the same SQLite file. tmux, the clock, the
 parser and the bootstrap are stubbed; a parse or bootstrap call stands for an LLM call."""
 
+import copy
 import json
 import os
 import sqlite3
@@ -16,7 +17,7 @@ SCREEN = f"old scrollback\n{W.tmux.VISIBLE_SCREEN}\n› done, tests pass"
 
 
 def daemon(monkeypatch, db, *, screen=SCREEN, pid="101", now=10_000.0, activity="9000",
-           history=None, listed=True, server=lambda **_kwargs: "boot:1", prs=()):
+           history=None, listed=True, server=lambda **_kwargs: "boot:1", parsed=None):
     pane = W.tmux.Pane("work", "0", "agent", "0", "%1", "node", "Task", pid=pid,
                        window_activity=activity)
     monkeypatch.setattr(W.tmux, "server_running", lambda: True)
@@ -31,8 +32,8 @@ def daemon(monkeypatch, db, *, screen=SCREEN, pid="101", now=10_000.0, activity=
     def parse(pane, text, llm_fn=None, **_kwargs):
         calls.append("parse")
         return {"pane_id": pane.id, "activity": "idle", "tool": "codex",
-                "headline": "Fixed the flaky test", "working_prs": list(prs),
-                "events": [{"text": "ran the suite"}]}
+                "headline": "Fixed the flaky test", **copy.deepcopy(parsed or {}),
+                "events": [{"text": "ran the suite"}], "parse_ok": "unreadable" not in text}
 
     def boot(*_args, **_kwargs):
         calls.append("bootstrap")
@@ -76,12 +77,23 @@ def test_unchanged_screen_restores_clocks_and_card_without_llm(monkeypatch, tmp_
     assert saves == [] and calls == []
 
 
+def test_a_restart_keeps_when_each_screen_link_first_showed(monkeypatch, tmp_path):
+    db, a, b = tmp_path / "h.db", {"href": "https://a.example/"}, {"href": "https://b.example/"}
+    daemon(monkeypatch, db, parsed={"links": [a]})
+    w, calls = daemon(monkeypatch, db, now=20_000.0, activity="19000", parsed={"links": [a, b]})
+    assert calls == [] and [x["seen"] for x in w.states[0]["links"]] == [10_000.0]
+    w._force_parse.add("%1")  # read again at once: a is still the one from before the restart
+    w._tick()
+    assert [x["seen"] for x in w.states[0]["links"]] == [10_000.0, 20_000.0]
+
+
 @pytest.mark.parametrize("change", [{"screen": "› something new"}, {"pid": "202"}])
 def test_changed_screen_or_recycled_pid_falls_back(monkeypatch, tmp_path, change):
     db = tmp_path / "h.db"
     daemon(monkeypatch, db)
     w, calls = daemon(monkeypatch, db, now=20_000.0, activity="19000", **change)
-    assert calls == ["parse", "bootstrap"]
+    # A new screen is the same session: only a new process is deep-read again.
+    assert calls == (["parse", "bootstrap"] if "pid" in change else ["parse"])
     assert card(w)["last_activity_at"] == card(w)["state_since"] == 19000.0
     with w.history.connect() as db_:
         uids = {r[0] for r in db_.execute("SELECT uid FROM pane_checkpoints")}
@@ -90,13 +102,36 @@ def test_changed_screen_or_recycled_pid_falls_back(monkeypatch, tmp_path, change
 
 
 @pytest.mark.parametrize("bump", [0, 1])
-def test_a_card_version_bump_drops_prs_an_older_parser_saved(monkeypatch, tmp_path, bump):
+def test_a_card_version_bump_rereads_the_card_but_keeps_its_prs(monkeypatch, tmp_path, bump):
+    """The PRs a pane worked on are its own record, not the parser's reading: the new
+    parser reads the screen again (which no longer shows them) and they stand."""
     db = tmp_path / "h.db"
-    daemon(monkeypatch, db, prs=[{"repo": "acme/demo", "number": 212}])  # a guessed repo
+    daemon(monkeypatch, db, parsed={"working_prs": [{"repo": "acme/demo", "number": 212}]})
     monkeypatch.setattr(W, "CARD_VERSION", W.CARD_VERSION + bump)
     w, calls = daemon(monkeypatch, db, now=20_000.0, activity="19000")
-    assert calls == (["parse", "bootstrap"] if bump else [])
-    assert w._prs.get("%1", []) == ([] if bump else [{"repo": "acme/demo", "number": 212}])
+    assert calls == (["parse"] if bump else [])
+    assert w._prs["%1"] == [{"repo": "acme/demo", "number": 212}]
+
+
+def test_a_restart_keeps_the_sessions_name_over_a_failed_parse(monkeypatch, tmp_path):
+    """The bootstrap names the session, not the screen: a pane whose last parse failed,
+    or whose screen moved on, keeps its title and log across a restart instead of
+    waiting its turn in the deep-read queue behind every other pane. Its PRs likewise."""
+    db = tmp_path / "h.db"
+    daemon(monkeypatch, db, parsed={"working_prs": [{"repo": "acme/demo", "number": 212}]})
+    seen = card(daemon(monkeypatch, db, screen="› unreadable", now=15_000.0)[0])["events_seq"]
+    published, publish = [], W.Watcher._publish_states
+    monkeypatch.setattr(W.Watcher, "_publish_states", lambda self, states, **kwargs: (
+        published.append([s and s.get("bootstrap_title") for s in states]),
+        publish(self, states, **kwargs)))
+    w, calls = daemon(monkeypatch, db, screen="› readable again", now=20_000.0)
+    assert calls == ["parse"]
+    assert published[1] == ["Flaky test"], "named once read, not at the tick's end"
+    assert w.states[0]["bootstrap_title"] == "Flaky test"
+    assert card(w)["session_summary"] == "Hunting a flaky test"
+    assert w.events_log["%1"][0]["text"] == "found the race"
+    assert w._prs["%1"] == [{"repo": "acme/demo", "number": 212}]
+    assert card(w)["events_seq"] > seen, "a counter the phone already saw hides new events"
 
 
 def test_database_failure_falls_back(monkeypatch, tmp_path):

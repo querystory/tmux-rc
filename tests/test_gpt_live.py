@@ -4,12 +4,14 @@ import asyncio
 import base64
 import json
 from pathlib import Path
+from urllib.parse import urlencode
 
 import pytest
 from fastapi import WebSocketDisconnect
 
 from openbus import gpt_live as G
 from openbus import live as L
+from openbus import live_record
 
 
 class Watcher:
@@ -185,6 +187,36 @@ def test_usage_duration_snapshots_backend_cache_and_duplicate_completion():
     assert usage.seconds == 25 and usage.final
 
 
+def test_a_handoff_and_the_backends_reply_are_recorded_and_end_the_turn(monkeypatch, tmp_path):
+    """A recording shows when the voice handed off and what the backend answered. Live has
+    no spoken turn boundary, so a response with no tool call to continue ends the turn:
+    the audit's turns count what the session did, never 0."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    monkeypatch.setenv("TMUXRC_LIVE_RECORD", "1")
+    s = session([
+        {"type": "session.delegation.created", "delegation": {"id": "delegation-1"}},
+        response("response.created", response={"id": "r1"}),
+        response("response.output_item.done", item=call()),
+        response("response.completed", response={"id": "r1", "output": []}),
+        response("response.completed", response={"id": "r1", "output": []}),  # repeated
+        response("response.created", response={"id": "r2"}),
+        response("response.output_text.delta", delta="Typed it "),
+        response("response.output_text.delta", delta="in the shell."),
+        response("response.completed", response={"id": "r2", "output": []}),
+    ])
+    s.meter.rec = live_record.start("abcdef01", G.ENTRY)
+    asyncio.run(drain(s))
+    assert s.meter.turns == 1  # the call's continuation is the same turn, a repeat no turn
+    s.meter.rec.close()
+    s.meter.rec.thread.join()
+    [folder] = (tmp_path / "tmux-rc/live-audio").iterdir()
+    events = [json.loads(x) for x in (folder / "events.jsonl").read_text().splitlines()]
+    handoff, first, reply = (e for e in events if e["kind"] in ("handoff", "backend"))
+    assert handoff["provider_event"]["delegation"] == {"id": "delegation-1"}
+    assert (first["text"], reply["text"]) == ("", "Typed it in the shell.")
+    assert reply["outcome"] == "response.completed" and reply["t_ms"] >= handoff["t_ms"]
+
+
 def test_custom_backend_requires_explicit_rates(monkeypatch):
     for name in ("INPUT", "CACHED", "OUTPUT"):
         monkeypatch.delenv(f"TMUXRC_GPT_LIVE_{name}_PER_M", raising=False)
@@ -254,7 +286,7 @@ def test_duplicate_tool_call_stops_without_typing():
     async def run():
         s = session()
         s.seen_calls.add("call-1")
-        s.work.put_nowait([call()])
+        s.work.put_nowait(("delegation-1", [call()]))
         with pytest.raises(RuntimeError, match="duplicate input"):
             await s.execute()
         assert not s.ws.sent
@@ -313,6 +345,7 @@ def test_continuous_transcripts_keep_roles_and_gaps_without_triggering_tools():
     assert s.browser.messages[2]["new_segment"]
     assert s.browser.messages[3]["sample_rate"] == 16000
     assert s.work.empty() and not s.ws.sent
+    assert list(s.meter.heard) == ["hello", "again"]  # what a relay's label is checked against
 
 
 @pytest.mark.parametrize("disconnected", [False, True])
@@ -360,36 +393,38 @@ def test_stop_or_phone_disconnect_collects_final_usage(monkeypatch, disconnected
     asyncio.run(run())
     assert meter.usage.final and meter.usage.seconds == 10
     assert wire.sent[0]["type"] == "session.start"
+    assert wire.sent[0]["session"]["model"] == G.ENTRY.model  # the picked entry's id
     assert wire.sent[-1]["type"] == "session.close"
     assert meter.model.backend == "openai"
 
 
 def test_picker_key_gating_and_route_selection(monkeypatch):
+    entry = G.ENTRY
     from fastapi.testclient import TestClient
 
     from openbus import server
 
     monkeypatch.setenv("TMUXRC_LIVE_MODE", "1")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    assert all(m["label"] != G.LABEL for m in server.get_version()["live_models"])
+    assert all(m["label"] != entry.label for m in server.get_version()["live_models"])
     monkeypatch.setenv("OPENAI_API_KEY", "test-not-a-key")
-    assert any(m["label"] == G.LABEL for m in server.get_version()["live_models"])
+    assert any(m["label"] == entry.label for m in server.get_version()["live_models"])
     called = []
 
-    async def run(*args):
-        called.append("gpt")
+    async def run(browser, watcher, meter):
+        called.append(meter.model)
 
     monkeypatch.setattr(G, "run_session", run)
     monkeypatch.setitem(server.app.state._state, "watcher", Watcher())
     monkeypatch.setattr(L._Meter, "finish", lambda s: None)
     with (
         TestClient(server.app).websocket_connect(
-            "/api/live-mode?model=GPT-Live%201"
+            "/api/live-mode?" + urlencode({"model": entry.label})
         ) as ws,
         pytest.raises(WebSocketDisconnect),
     ):
         ws.receive_json()
-    assert called == ["gpt"]
+    assert called == [entry]  # the adapter, carrying the model id the user picked
 
 
 @pytest.mark.parametrize("error,expected", [
@@ -428,13 +463,11 @@ def test_startup_error_preserves_code(monkeypatch):
 # label, only when its key is present. The safety property these cases were written for is
 # unchanged — a pick the server never offered must not open a session.
 @pytest.mark.parametrize("selection,key", [
-    (G.LABEL, False),          # GPT-Live with no key: offered by neither source
+    (G.ENTRY.label, False),          # GPT-Live with no key: offered by neither source
     ("No Such Model", False),  # a label from neither source
     ("No Such Model", True),
 ])
 def test_unavailable_model_never_connects(monkeypatch, selection, key):
-    from urllib.parse import urlencode
-
     from fastapi.testclient import TestClient
 
     from openbus import server
@@ -478,7 +511,7 @@ def test_provider_diagnostic_reaches_browser(monkeypatch):
         raise G.ProviderError({"error": {"code": "invalid_api_key", "message": "private context"}})
 
     monkeypatch.setattr(G, "run_session", fail)
-    with TestClient(server.app).websocket_connect("/api/live-mode?model=GPT-Live%201") as ws:
+    with TestClient(server.app).websocket_connect("/api/live-mode?model=GPT-Live%201.1") as ws:
         assert ws.receive_json() == {"type": "error", "message": "GPT-Live: invalid_api_key"}
 
 
@@ -518,7 +551,7 @@ def test_full_tool_queue_reports_overload_without_running_more_actions():
         response("response.completed", response={"id": "r1", "output": []}),
     ])
     for _ in range(s.work.maxsize):
-        s.work.put_nowait([call()])
+        s.work.put_nowait(("delegation-1", [call()]))
     with pytest.raises(G.ProviderError, match=r"^GPT-Live: terminal_queue_full$"):
         asyncio.run(s.receive())
     assert not s.ws.sent
@@ -545,7 +578,7 @@ def test_invalid_configuration_still_marks_openai_telemetry(monkeypatch):
     }
     meter._emit(final=True)
     assert emitted[0]["provider"] == "openai"
-    assert emitted[0]["model"] == G.MODEL
+    assert emitted[0]["model"] == G.ENTRY.model
     assert emitted[0]["backend_model"] == G.BACKEND
 
 
@@ -615,3 +648,88 @@ def test_a_missing_key_is_an_error_not_a_stop(monkeypatch):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     with pytest.raises(L.live_providers.Unreachable, match="OPENAI_API_KEY"):
         asyncio.run(G.run_session(Browser(), Watcher(), L._Meter("test", "test", G.ENTRY)))
+
+
+def test_one_delegation_types_into_one_pane(monkeypatch):
+    """GPT-Live's request is its delegation, not the transcript, which streams meanwhile."""
+    typed = []
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a))
+    monkeypatch.setattr(L.tmux, "server_uid", lambda: "test")
+    monkeypatch.setattr(L.telemetry, "emit_action", lambda **kw: None)
+    monkeypatch.setattr(L, "_labels", lambda w: {"%1": "shell", "%2": "docs"})
+
+    async def run():
+        s = session()
+        worker = asyncio.create_task(s.execute())
+        for batch in [("delegation-1", [call("c1", {"pane_id": "%1", "text": "w"})]),
+                      ("delegation-2", [call("c2", {"pane_id": "%2", "text": "x"})]),
+                      ("delegation-1", [call("c3", {"pane_id": "%2", "text": "y"})])]:
+            s.work.put_nowait(batch)
+            await asyncio.wait_for(s.ws.continued.wait(), 1)  # the batch's continuation
+            s.ws.continued.clear()
+        for task in [worker, *L._tasks]:
+            task.cancel()
+        await asyncio.gather(worker, *list(L._tasks), return_exceptions=True)
+        return s
+
+    s = asyncio.run(run())
+    assert typed == [("%1", "w", True, True), ("%2", "x", True, True)]  # interleaved: A, B, A
+    assert json.loads(s.ws.sent[-2]["item"]["output"])["status"] == "rejected"
+
+
+def test_two_composer_turns_are_two_requests(monkeypatch):
+    """A composer turn has no delegation id, so its request is the meter's: a turn typed once
+    the last one has finished is a new one and can reach another pane. One typed while an
+    earlier turn is still going (its calls, or the continuation they asked for, even after a
+    later turn's own reply has ended) shares its request: fail closed."""
+    typed = []
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a))
+    monkeypatch.setattr(L.tmux, "server_uid", lambda: "test")
+    monkeypatch.setattr(L.telemetry, "emit_action", lambda **kw: None)
+    monkeypatch.setattr(L, "_labels", lambda w: {"%1": "shell", "%2": "docs"})
+
+    def composer(kind, **fields):
+        return {**response(kind, **fields), "delegation_id": None}
+
+    async def turn(s, n, pane, *, finish=True):
+        await s.send_text("now there")
+        s.ws.continued.clear()  # the turn's own response.create
+        await L._transcript(s.browser, s.meter, "user", "now there")
+        s.ws.events = [composer("response.created", response={"id": f"r{n}"}),
+                       composer("response.output_item.done", item=call(f"c{n}", {
+                           "pane_id": pane, "text": "x"})),
+                       composer("response.completed", response={"id": f"r{n}"}),
+                       {"type": "session.closed"}]
+        await drain(s)
+        await asyncio.wait_for(s.ws.continued.wait(), 1)  # its calls ran; asked to go on
+        s.ws.continued.clear()
+        if finish:  # the continuation ends the turn, calling nothing more
+            s.ws.events = [composer("response.completed", response={"id": f"r{n}+"}),
+                           {"type": "session.closed"}]
+            await drain(s)
+
+    async def run():
+        s = session()
+        worker = asyncio.create_task(s.execute())
+        await turn(s, 1, "%1")
+        await turn(s, 2, "%2")  # the first turn is over: a request of its own
+        await turn(s, 3, "%1", finish=False)
+        await s.send_text("and here")  # before that continuation's response even starts
+        assert not s.meter.answered
+        s.ws.events = [composer("response.completed", response={"id": "r4"}),  # it answers
+                       {"type": "session.closed"}]
+        await drain(s)
+        await s.send_text("and there")  # the third turn's continuation is still to come
+        assert not s.meter.answered
+        for n in ("3+", "5"):  # that continuation, then the last turn's reply, end both
+            s.ws.events = [composer("response.completed", response={"id": f"r{n}"}),
+                           {"type": "session.closed"}]
+            await drain(s)
+        await s.send_text("now somewhere else")
+        assert s.meter.answered
+        for task in [worker, *L._tasks]:
+            task.cancel()
+        await asyncio.gather(worker, *list(L._tasks), return_exceptions=True)
+
+    asyncio.run(run())
+    assert [t[0] for t in typed] == ["%1", "%2", "%1"]

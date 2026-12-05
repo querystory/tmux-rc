@@ -22,18 +22,15 @@ import websockets
 
 from . import live, live_providers
 
-MODEL = "gpt-live-1"
-LABEL = "GPT-Live 1"
-# GPT-Live's stand-in table entry. The adapter owns a whole SESSION, not the connection
-# the seam knows how to open, so it is deliberately not in the configured table — but
-# live.offered() puts it first in the one menu the picker and the socket share, and _Meter is
-# constructed from a table entry, so it needs to BE one. It lives here beside the label and
-# id it is built from rather than repeating those two strings in live.py. The rate card is
-# never consulted — the adapter installs its own Usage, which prices voice by duration —
-# so the entry states its own hint rather than letting a per-1M card be rendered for a
-# model that does not bill that way.
+# GPT-Live's stand-in table entry. The adapter owns a whole SESSION, not the connection the
+# seam knows how to open, so it is deliberately not in the configured table — but
+# live.offered() puts it first (the default) in the one menu the picker and the socket
+# share, and _Meter is constructed from a table entry, so it needs to BE one. The rate card
+# is never consulted — the adapter installs its own Usage, which prices voice by duration —
+# so the entry states its own hint rather than letting a per-1M card be rendered for a model
+# that does not bill that way.
 ENTRY = live_providers.LiveModel(
-    label=LABEL, model=MODEL, backend="openai",
+    label="GPT-Live 1.1", model="gpt-live-1.1", backend="openai",
     flags={"hint": "OpenAI · $0.05/min + backend"},
 )
 BACKEND = "gpt-5.6-luna"
@@ -192,7 +189,13 @@ class Session:
         self.calls = {}
         self.seen_calls = set()
         self.work = asyncio.Queue(maxsize=16)
+        # Composer turns not yet over. Each asks for one response, and each response that
+        # calls a tool is followed by one continuation, so a turn is over at the first of its
+        # responses to end with no call; which turn a response belongs to never matters.
+        self.composing = 0
         self.caption_end = {}
+        self.replies = {}  # delegation id -> the backend's text so far, for the recording
+        self.ended = set()  # response ids already completed: a repeat ends nothing again
         self.pane_hints = {}
         self.last_context = {}
         self.context_lock = asyncio.Lock()
@@ -224,6 +227,13 @@ class Session:
         tools, and the frontend voices the result."""
         if self.closing:
             return
+        # A composer turn has no delegation, so its request is the meter's (live._Meter.asking).
+        # It is a new one only when no earlier composer turn is still going: no id ties a
+        # continuation to its turn, so in an overlap they share one, and a second pane is
+        # refused rather than reached.
+        if not self.composing:
+            self.meter.answered = True
+        self.composing += 1
         await self.send({"type": "response.item.create",
                          "item": live_providers.openai_message("user", text, images)})
         await self.send({"type": "response.create"})
@@ -330,12 +340,19 @@ class Session:
                 await live._transcript(  # noqa: SLF001 - shared Live adapter internals
                     self.browser, self.meter, role, event["delta"], new_segment=new,
                     start_ms=start, end_ms=self.caption_end[role])
+            elif kind == "session.delegation.created":
+                # The handoff: when, and its ids. GPT-Live never sends the task text it
+                # hands the backend, so the transcript before this is what was asked.
+                self.meter.rec.event("handoff", provider_event=event)
             elif kind == "response.event":
                 nested = event.get("event", {})
                 delegation = event.get("delegation_id")
                 nk = nested.get("type")
                 if nk == "response.created":
                     self.calls[delegation] = []
+                elif nk == "response.output_text.delta":
+                    self.replies[delegation] = self.replies.get(delegation, "") + nested.get(
+                        "delta", "")
                 elif nk == "response.output_item.done":
                     item = nested.get("item", {})
                     if item.get("type") == "function_call":
@@ -345,15 +362,23 @@ class Session:
                     "response.failed",
                     "response.incomplete",
                 ):
+                    rid = nested.get("response", {}).get("id")
+                    if rid and rid in self.ended:
+                        continue
+                    self.ended.add(rid)
                     calls = self.calls.pop(delegation, [])
+                    self.meter.rec.event("backend", delegation_id=delegation, outcome=nk,
+                                         text=self.replies.pop(delegation, ""))
                     if nk == "response.completed" and calls:
                         try:
-                            self.work.put_nowait(calls)
+                            self.work.put_nowait((delegation, calls))
                         except asyncio.QueueFull:
                             # Keep receiving voice while tools run; do not block
                             # the audio receiver or leave a long delayed-action queue.
                             raise ProviderError({"code": "terminal_queue_full"}) from None
-                    elif nk != "response.completed":
+                    elif delegation is None:  # a composer turn is over
+                        self.composing = max(0, self.composing - 1)
+                    if nk != "response.completed":
                         await self.browser.send_json(
                             {
                                 "type": "error",
@@ -361,15 +386,20 @@ class Session:
                                             "no pending terminal actions were run."),
                             }
                         )
-                    # These are backend completions, not spoken turn boundaries.
-                    self.meter._emit(final=False)  # noqa: SLF001 - shared Live adapter internals
+                    # Live has no spoken turn boundary, so a backend response that leaves no
+                    # tool call to continue ends the turn (otherwise every session audits
+                    # turns=0); one that does is the same turn, carried on by execute().
+                    if nk == "response.completed" and calls:
+                        self.meter._emit(final=False)  # noqa: SLF001 - shared Live adapter internals
+                    else:
+                        self.meter.end_turn()
 
         # Normal WebSocket EOF is a dropped Live session too. Never silently report a stop.
         raise ProviderError({"code": "connection_closed_without_session_closed"})
 
     async def execute(self):
         while True:
-            calls = await self.work.get()
+            delegation, calls = await self.work.get()
             for item in calls:
                 if self.closing:
                     return
@@ -385,8 +415,9 @@ class Session:
                     args = None
                 fc = SimpleNamespace(id=cid, name=item.get("name"), args=args)
                 self.meter.note(f"[typed] {args}")
+                # One delegation is one user request, whatever the transcript does meanwhile.
                 await live._handle_tool_call(  # noqa: SLF001 - shared Live adapter internals
-                    self.browser, self, fc, self.watcher, self.meter
+                    self.browser, self, fc, self.watcher, self.meter, delegation
                 )
             if not self.closing:
                 # All outputs must precede continuation, even if a backend emits
@@ -421,20 +452,20 @@ async def run_session(browser, watcher, meter):
         raise live_providers.Unreachable(
             "Set OPENAI_API_KEY in ~/.config/tmux-rc/openai.env and restart.")
     backend = os.environ.get("TMUXRC_GPT_LIVE_BACKEND", BACKEND)
-    # meter.model is already ENTRY (live.live_mode built the meter from it), and the
+    # meter.model is already the picked entry (live.live_mode built the meter from it), and the
     # provider it names is what the shared emit path reports — passing "provider" here
     # too would collide with that keyword argument.
     meter.details = {"backend_model": backend, "voice_seconds": 0.0, "usage_final": False}
     meter.usage = Usage(backend)
     await browser.send_json({"type": "status", "status": "connecting"})
-    instructions = await asyncio.to_thread(live._system_prompt, watcher)  # noqa: SLF001 - shared Live adapter internals
+    instructions = await asyncio.to_thread(live._system_prompt, watcher, spoken=False)  # noqa: SLF001 - shared Live adapter internals
     async with _connect(key) as ws:
         session = Session(ws, browser, watcher, meter)
         await session.send(
             {
                 "type": "session.start",
                 "session": {
-                    "model": MODEL,
+                    "model": meter.model.model,
                     "instructions": VOICE_PROMPT,
                     "audio": {
                         "format": {"type": "audio/pcm", "rate": 16000},

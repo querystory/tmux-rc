@@ -229,6 +229,31 @@ def test_sender_vapid_contact_default_and_override(monkeypatch, override):
     assert sent[0]["vapid_claims"]["sub"] == (override or "mailto:tmux-rc@openbus.io")
 
 
+def test_apple_devices_get_a_declarative_push_that_ios_opens_itself(tmp_path, monkeypatch):
+    sent = []
+    monkeypatch.setattr(push, "webpush", lambda **kwargs: sent.append(
+        (kwargs["subscription_info"]["endpoint"], json.loads(kwargs["data"]))))
+    manager = push.PushManager.__new__(push.PushManager)
+    manager.store = push.PushStore(tmp_path / "push.json")
+    manager.subscribe(subscription(), "https://app.example.org")
+    manager.subscribe(subscription("https://fcm.googleapis.com/fcm/send/x"), "https://app.example.org")
+    manager.subscribe(subscription("https://web.push.apple.com/Q2/no-origin"))
+    payload = {"title": "Question", "body": "Ship it?", "tag": "block:%7", "url": "/m#pane=%257",
+               "actions": [{"action": "answer:0", "title": "Yes"}], "nonce": "n"}
+    sender = object.__new__(push.PushSender)
+    for item in manager.store.subscriptions():
+        sender._deliver(item, payload, "test-key")
+        sender._deliver(item, {**payload, "chat": "card"}, "test-key")
+    declarative = {"web_push": 8030, "notification": {
+        "title": "Question", "body": "Ship it?", "tag": "block:%7",
+        "navigate": "https://app.example.org/m#pane=%257"}}
+    assert sent == [(subscription()["endpoint"], declarative),
+                    (subscription()["endpoint"], {**payload, "chat": "card"})] + [
+        (endpoint, body) for endpoint in ("https://fcm.googleapis.com/fcm/send/x",
+                                          "https://web.push.apple.com/Q2/no-origin")
+        for body in (payload, {**payload, "chat": "card"})]
+
+
 def test_option_mapping_matches_card_semantics():
     question = {"answer_style": "menu", "options": ["Yes", "No"]}
     assert push.option_keys(question, 0) == "1"
@@ -976,6 +1001,27 @@ def test_a_page_being_made_notifies_once_as_it_lands(tmp_path, monkeypatch):
         service.evaluate()
         clock[0] += push.SETTLE_SECONDS
     assert sender.payloads[-1]["tag"] == "block:%1" and sender.payloads[-1]["actions"] == []
+
+
+def test_every_folder_seen_whole_after_a_change_is_settled(tmp_path):
+    """Published copies follow every finished change, not only the ones that were news: one
+    there at startup, and a revision whose mark came and went between two scans."""
+    root = tmp_path / "scratch"
+    (root / "page").mkdir(parents=True)
+    (root / "page" / "index.html").write_text("v1")
+    service, _sender = manager(tmp_path, Watcher(), [100.0])
+    service.scratch, settled = root, []
+    service.settled = lambda item: settled.append(item["name"])
+    service.landed()
+    meta = root / "page" / "meta.json"
+    meta.write_text('{"updating": "v2"}')
+    service.landed()  # being revised: not yet
+    (root / "page" / "index.html").write_text("v2")
+    meta.write_text("{}")
+    os.utime(meta, ns=(1, 1))
+    service.landed()
+    service.landed()  # nothing changed since
+    assert settled == ["page", "page"]
 
 
 def test_a_page_being_updated_notifies_once_its_mark_is_gone(tmp_path, monkeypatch):

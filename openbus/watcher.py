@@ -23,7 +23,6 @@ from functools import partial
 from . import fit, tmux, transcript
 from .classify import (
     _OMP_CTX_RE,
-    _OPENCODE_RUNNING_RE,
     bootstrap,
     classify,
     prompt_gone,
@@ -67,7 +66,7 @@ CHECKPOINT_EVENTS = 100
 DEAD_SERVER_RETENTION = 30 * 86400
 # Bump when classification or the fingerprint changes meaning: stored cards then miss
 # their hash once and every pane is re-read, instead of restoring an older parser's card.
-CARD_VERSION = 100
+CARD_VERSION = 121
 # LLM parse cadence. We capture every tick (cheap, for the snapshot buffer) but only
 # PARSE when the content fingerprint CHANGED vs. the last parse (or on a forced reparse).
 # `changed` compares against _prev_fp, which is written only on a SUCCESSFUL parse — so a
@@ -161,7 +160,7 @@ _VOLATILE_RE = re.compile(
     rf"|(?<= > )S[\d.]+(?={_OMP_ROW})|(?<=\d )\(\+\d+\.\d+\)(?={_OMP_ROW})|{_OMP_BAR}[─╎┃\d.KM]*"
     r"|· \d+ 🛠 · \d+ req · [\d.]+%/[\d.]+[KM]"
     rf"|^ ?\S(?= [\dhms ]+ > {_OMP_ROW})"
-    r"|[⏳✳✻✶✷✽❋⣾⣽⣻⢿⡿⣟⣯⣷◐◓◑◒]"  # spinner glyphs
+    r"|[⏳✳✻✶✷✽❋⣾⣽⣻⢿⡿⣟⣯⣷◐◓◑◒▰▱■⬝]"  # spinner glyphs (OpenCode's blocks too)
     # (Codex's moving "sparkle" animation needs more than deletion — see _SPARKLE_RE.)
     # trailing whitespace, outside the group so one run has one quantifier, and only from
     # the run's start: a padded row's every space would otherwise rescan it to the end
@@ -215,9 +214,6 @@ def _fingerprint(text: str) -> str:
     collapsing spacing globally would erase the indentation that distinguishes one
     screen from another (a diff, a tree, nested output)."""
     text = text.rsplit(tmux.VISIBLE_SCREEN, 1)[-1]
-    # Share the exact line matcher with classify(): anything decisive enough to force
-    # running is normalized here, and nothing else can accidentally become invisible.
-    text = _OPENCODE_RUNNING_RE.sub("[opencode-active]", text)
     text = _VOLATILE_RE.sub("", text)
     lines = text.split("\n")
     anchors = [i for i, ln in enumerate(lines) if _CODEX_INPUT_RE.match(ln)]
@@ -397,6 +393,7 @@ class Watcher:
             str, tuple[str, str | None, float]
         ] = {}  # pane_id -> (cwd, GitHub owner/name, monotonic expiry)
         self._prs: dict[str, list[dict]] = {}  # pane_id -> accumulated semantic associations
+        self._link_seen: dict[str, dict[str, float]] = {}  # pane_id -> screen link -> first shown
         self._pr_titles = PRTitles()
         self._birth: dict[str, str] = {}  # pane_id -> pane pid; detects recycled ids
         self._forgotten: set[str] = set()  # checkpoint keys Expunge deleted
@@ -891,7 +888,7 @@ class Watcher:
             states[index] = s
             if prepublish:
                 s["tmux_active"] = p.id == focused
-                s["events_seq"] = self._events_seq.get(p.id, 0)
+                self._finish(s, p)  # a restored name shows from the first publish
                 self._publish_states(states, record_history=False)
         # Mark the pane tmux currently has focused, so the phone can default its
         # selection to the pane the user is actually on (not just the top-sorted one).
@@ -917,6 +914,24 @@ class Watcher:
         self._publish_states(states, record_history=history_complete and history_server is not None,
                              history_server=history_server, unread=unread)
         self._gc(alive)
+
+    def _first_seen(self, s: dict) -> dict:
+        """Stamp each of a read's screen links `seen`, when it first showed on its pane, so
+        the overview can lead with what is new. One that leaves the screen (a read with none
+        counts) and comes back is new again. Called once per read, in order, under the
+        pane's lock (_tick_pane); a restored card seeds the record (_restore)."""
+        links, pid = s.get("links"), s.get("pane_id")
+        at = s.get("updated_at") or time.time()
+        def valid(link):
+            return isinstance(link, dict) and isinstance(link.get("href"), str)
+        listed = links if isinstance(links, list) else []
+        had = self._link_seen.get(pid, {})
+        seen = {link["href"]: had.get(link["href"], at) for link in listed if valid(link)}
+        self._link_seen[pid] = seen
+        if seen:
+            s["links"] = [{**link, "seen": seen[link["href"]]} if valid(link) else link
+                          for link in listed]
+        return s
 
     def _finish(self, s: dict, p) -> dict:
         """Merge the per-pane products kept outside the parse into a card for the deck."""
@@ -1035,8 +1050,9 @@ class Watcher:
                 s.get("session"), s.get("window_index"), s.get("window_name"),
                 s.get("label"), s.get("title"), s.get("name"), s.get("cwd"),
                 s.get("activity"), s.get("tool"), s.get("events_seq"),
+                s.get("model"),  # the transcript's, stamped on an unreparsed screen too
                 s.get("secret"),  # the composer mode: a tty change with an unchanged screen
-                tuple((p.get("repo"), p.get("number"), p.get("title"))
+                tuple((p.get("repo"), p.get("number"), p.get("title"), p.get("draft"))
                       for p in (s.get("prs") or [])),
                 # The card renders it, and a refresh can land with no other deck
                 # change (idle pane, cadence elapsed) — the hold must still return.
@@ -1246,6 +1262,7 @@ class Watcher:
             self._summary,
             self._repositories,
             self._prs,
+            self._link_seen,
             self._birth,
             self._boot,
             self._boot_tries,
@@ -1354,14 +1371,18 @@ class Watcher:
 
     def _restore(self, pane, fp: str, now: float) -> dict | None:
         """Consume this pane's preloaded checkpoint; return it only if the screen is
-        unchanged. Its card, if any, goes back in as if just parsed and bootstrapped,
-        so an unchanged screen costs no LLM call."""
+        unchanged. Its parsed card, if any, then goes back in as if just parsed, so an
+        unchanged screen costs no LLM call. The session's own record (the bootstrap's
+        name and summary, and the activity log) belongs to the process, not the screen,
+        so it comes back whatever the screen shows now or however its last parse went. So
+        do its PRs: they were checked when added and GitHub retires them, so a re-read
+        (a new screen, a CARD_VERSION bump) must not cost the pane the ones scrolled away."""
         uid = pane_key(self._server, pane.id, self._birth.get(pane.id))
         row = (self._checkpoints or {}).pop(uid, None)
-        if not row or row["fp"] != fp:
-            return None
-        if card := row["card"]:
-            pid, state = pane.id, card["state"]
+        same = row is not None and row["fp"] == fp
+        card, pid = (row or {}).get("card") or {}, pane.id
+        state = card.get("state") if same else None
+        if state:
             state.pop("last_activity_at", None)  # the row's column is the source of truth
             state.pop("input_generation", None)  # the last run's counter, not this one's
             self._state[pid], self._prev_fp[pid], self._parse_valid[pid] = state, fp, True
@@ -1371,14 +1392,22 @@ class Watcher:
                                          now)
             if state.get("summary"):
                 self._summary[pid] = state["summary"]
-            self._prs[pid] = list(state.get("prs") or [])
+            self._link_seen[pid] = {link["href"]: link["seen"] for link in state.get("links") or []
+                                    if isinstance(link, dict) and isinstance(link.get("href"), str)
+                                    and isinstance(link.get("seen"), (int, float))}
+        prs = card.get("prs", (card.get("state") or {}).get("prs"))
+        if prs:
+            self._prs[pid] = list(prs)
+        if state or card.get("boot"):
             self.events_log[pid] = card["events"]
-            self._events_seq[pid] = state.get("events_seq", 0)
+            # The counter the phone last saw, never a smaller one it could match again.
+            self._events_seq[pid] = card.get("events_seq",
+                                             (card.get("state") or {}).get("events_seq", 0))
             self._recent_events[pid] = [(e["text"], e["ts"]) for e in card["events"][-30:]]
-            if card["boot"]:
-                self._boot[pid] = {**card["boot"], "events": [], "ts": now,
-                                   "seq": self._events_seq[pid]}
-        return row
+        if card.get("boot"):
+            self._boot[pid] = {**card["boot"], "events": [], "ts": now,
+                               "seq": self._events_seq[pid]}
+        return row if same else None
 
     def _checkpoint(self, states: list[dict], panes) -> None:
         """Write through the panes whose checkpoint would change: a new screen, idle
@@ -1408,13 +1437,15 @@ class Watcher:
                     "uid": pane_key(self._server, p.id, self._birth.get(p.id)),
                     "server": self._server, "fp": fp, "idle_since": idle_since,
                     "last_activity_at": s["last_activity_at"],
-                    # A card from a failed parse describes an older screen: store none, so
-                    # a restart re-parses instead of restoring it against this hash.
+                    # A card from a failed parse describes an older screen: store no state,
+                    # so a restart re-parses instead of restoring it against this hash.
                     "card": {
-                        "state": dict(s),  # a later read updates s in place
+                        "state": dict(s) if valid else None,  # a later read updates s
                         "events": self.events_log.get(p.id, [])[-CHECKPOINT_EVENTS:],
+                        "events_seq": s.get("events_seq", 0),
+                        "prs": s.get("prs"),
                         "boot": boot and {k: boot.get(k) for k in ("summary", "name", "tool")},
-                    } if valid else None,
+                    },
                 })
                 keys[p.id] = key
         if not rows:
@@ -1462,7 +1493,7 @@ class Watcher:
         buffers and so take turns. `since`: parse even an unchanged screen, unless a parse
         of a capture taken after then has landed meanwhile (input changed the pane)."""
         with self._pane_lock(pane.id):
-            return self._read_pane(pane, since)
+            return self._first_seen(self._read_pane(pane, since))
 
     def _pane_lock(self, pane_id: str) -> threading.RLock:
         return self._pane_locks.setdefault(pane_id, threading.RLock())
@@ -1521,8 +1552,12 @@ class Watcher:
             self._parse_fails.pop(pane.id, None)  # the retry budget is per SCREEN
         # The agent's transcript can land after its screen settles; a reply or turn end
         # the last parse didn't have re-reads the card even though the screen is unchanged.
-        told = transcript.last_reply(pane, text), transcript.codex_turn_live(pane, text)
+        told = transcript.last_reply(pane, text), transcript.turn_live(pane, text)
         said = transcript.turn(pane, text)  # before the parse: what it reads, not after
+        # The transcript names the model exactly; the parser's is a reading of the screen
+        # (classify drops one the screen doesn't show), so the transcript's wins. Stamped
+        # on every tick rather than parsed, like the pane's identity below.
+        ran = transcript.model(pane, text)
         changed = not hold and (fp != self._prev_fp.get(pane.id)  # differs from the last parse
                                 # A restored card has no parsed reply: the first seen stands
                                 # in. Its turn state is unknown, so a known one re-reads it once.
@@ -1582,6 +1617,8 @@ class Watcher:
             # _stamp_identity) — refresh even when nothing re-parses, or a titleless
             # pane keeps a stale spoken name and focus reads stale.
             _stamp_identity(cached, pane)
+            if ran:
+                cached["model"] = ran
             # Idle a while with unsummarized activity → summarize the burst once, so the
             # UI can collapse those events under a {from,to,text} span.
             cached["summary"] = self._maybe_summarize(pane.id, idle)
@@ -1817,6 +1854,8 @@ class Watcher:
         # The pane's display name, window number as shown in tmux's status bar, and
         # per-session focus — see _stamp_identity.
         _stamp_identity(state, pane)
+        if ran:
+            state["model"] = ran
         state["snapshot_id"] = self.snapshots[pane.id][-1]["id"]  # recorded on first sight
         state["idle_seconds"] = idle
         # When this pane entered its current activity/question state — the client ticks
