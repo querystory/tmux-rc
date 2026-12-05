@@ -743,7 +743,7 @@ def _ground_visible_fields(
         links = (retry or {}).get("links")
         result["links"] = links if isinstance(links, list) and links else [
             link for link in result.get("links") or []
-            if isinstance(link, dict) and _quoted(link.get("href"), visible)]
+            if isinstance(link, dict) and _quoted(link.get("href"), visible, url=True)]
         if not result["links"]:
             result.pop("links")
         state_fields = ("activity", "waiting_on", "resets", "headline", "question", "rewind",
@@ -941,11 +941,12 @@ def _parses(command: str) -> bool:
         return False
 
 
-def _quoted(text, visible: str, *, rows: bool = False) -> int:
+def _quoted(text, visible: str, *, rows: bool = False, url: bool = False) -> int:
     """How often the model's quote of the screen is on it (0: it is not): its exact text,
     the terminal's wraps allowed for (a wrap may fall at a space or inside a word) and the
     bars framing a transcript row ignored. `rows`: the quote fills its rows, start to end,
-    and a blank row (or the screen's end) follows, so no wrapped remainder was left out."""
+    and a blank row (or the screen's end) follows, so no wrapped remainder was left out.
+    `url`: the quote is a whole URL, never the start of a longer one (another code)."""
     if not isinstance(text, str) or not text.strip():
         return 0
     # One row break at most between two characters, never a blank row: a word may wrap
@@ -958,6 +959,8 @@ def _quoted(text, visible: str, *, rows: bool = False) -> int:
         for part in re.split(r"( +)", text.strip()))
     if rows:
         exact = rf"^[ \t]*{exact}[ \t]*(?:\n[ \t]*$|\Z)"
+    if url:
+        exact = rf"{exact}(?![\w%&=?/#+~-]|\.\w)"
     return len(re.findall(exact, _FRAME_BARS_RE.sub("", visible), re.MULTILINE))
 
 
