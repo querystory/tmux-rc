@@ -254,6 +254,11 @@ def test_omp_status_row_sets_cost_and_context(spend, cost, bar):
     ("python3", "x", "python3\0-mfreehand\0", "freehand"),  # a switch's value attached
     ("python3", "x", "python3\0-umfreehand\0", "freehand"),  # switches sharing one dash
     ("python3", "x", "python3\0-c\0import freehand\0", "opencode"),  # inline code: no program
+    ("python3", "x", "python3\0-\0freehand\0", "opencode"),  # a script on stdin
+    ("python3", "x", "python3\0--\0-m\0freehand\0", "opencode"),  # runs a file named -m
+    ("python3", "x", "python3\0--check-hash-based-pycs\0always\0/opt/venv/bin/freehand\0",
+     "freehand"),
+    ("python3", "x", "python3\0--check-hash-based-pycs\0always\0-m\0freehand\0", "freehand"),
     ("python3", "x", "python3\0server.py\0", "opencode"),  # not an agent: the model decides
     ("python3", "π ⠧ x", "python3\0server.py\0", "opencode"),  # omp title only applies to bun/node
 ])

@@ -1251,6 +1251,10 @@ def program(pid: int | str) -> str:
     args = argv[1:] if is_interpreter(os.path.basename(argv[0])) else []
     while args and args[0].startswith("-"):
         opt = args.pop(0)
+        if opt in ("-", "--"):  # a script on stdin names none; after -- comes the script
+            return os.path.basename((args if opt == "--" and args else argv)[0])
+        if opt == "--check-hash-based-pycs":  # Python's one long switch with a value
+            args = args[1:]
         flags = "" if opt.startswith("--") else opt[1:]
         cut = next((i for i, f in enumerate(flags) if f in "cmWX"), None)
         if cut is None:
