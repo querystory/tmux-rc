@@ -90,7 +90,10 @@ too, and the phone's long-poll ends on a change on any machine. Every answer rep
 the peer's state, even one at an unchanged version: its worktrees refresh on their own
 clock, as the hub's own do, and show on the next state the phone asks for. A peer that stops
 answering drops out of the list, the app says once that it can't be reached, and it is
-polled again every 5s.
+polled again every 5s. One whose own watcher has stalled still answers, so its `stale`
+rides in `machines` and the app's Live badge reads Stalled, naming it. One that has not
+ticked yet answers at once rather than holding, so the hub waits a second before asking
+again.
 
 ## Reaching a peer
 
@@ -122,7 +125,9 @@ refused, or has no route.
   push. Next step: the hub raises pushes from the peer states it already follows.
 - **Accounts** are per machine. The New session sheet's account picker lists the hub's
   accounts, so it is skipped for a peer, and agents there start on that machine's
-  default account.
+  default account. Moving a peer's pane to another account or agent is hidden for the
+  same reason: the choices would be the hub's logins.
 - **Scratch pages, pins, Recent and history** (the heatmap and usage) stay per machine.
-  A peer's scratch links point at the peer, and the hub does not serve them.
+  The hub does not serve a peer's pages, so a peer pane's card lists none rather than
+  links that would resolve against the hub's own Scratch.
 - **Live Mode** (voice) routes only to the hub's panes.
