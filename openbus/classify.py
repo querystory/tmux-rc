@@ -946,7 +946,8 @@ def _quoted(text, visible: str, *, rows: bool = False, url: bool = False) -> int
     the terminal's wraps allowed for (a wrap may fall at a space or inside a word) and the
     bars framing a transcript row ignored. `rows`: the quote fills its rows, start to end,
     and a blank row (or the screen's end) follows, so no wrapped remainder was left out.
-    `url`: the quote is a whole URL, never the start of a longer one (another code)."""
+    `url`: the quote is a whole URL, never the start of a longer one (another code): a
+    space, a closing bracket or quote, or a sentence's last mark ends it."""
     if not isinstance(text, str) or not text.strip():
         return 0
     # One row break at most between two characters, never a blank row: a word may wrap
@@ -960,7 +961,7 @@ def _quoted(text, visible: str, *, rows: bool = False, url: bool = False) -> int
     if rows:
         exact = rf"^[ \t]*{exact}[ \t]*(?:\n[ \t]*$|\Z)"
     if url:
-        exact = rf"{exact}(?![\w%&=?/#+~-]|\.\w)"
+        exact = rf"{exact}(?=[\s)\]>\"'`]|[.,;:!?]?(?:\s|$))"
     return len(re.findall(exact, _FRAME_BARS_RE.sub("", visible), re.MULTILINE))
 
 
