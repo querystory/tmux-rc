@@ -693,26 +693,30 @@ class PushManager:
         return message if sent or not self.store.subscriptions() else None
 
     def evaluate(self) -> None:
-        if self._stopping.is_set() or self.watcher.is_stale():
+        if self._stopping.is_set():
             return
         now = self.clock()
-        booted = self.watcher.booted()  # before the copy: then it lists every pane
+        # A stale local watcher holds back only the local panes (their last states still
+        # count as active, so their settle times and nonces keep): peers are followed apart.
+        stale = self.watcher.is_stale()
+        booted = not stale and self.watcher.booted()  # before the copy: then it lists every pane
         panes = [dict(s) for s in self.watcher.states]
         # A peer's panes as the hub lists them ("lab:%3"), from a state its own watcher
         # says is live. Its parse validity and birth come with the state (server.get_state).
-        remote = self.fleet.panes(current=True) if self.fleet else []
+        remote, unseen = self.fleet.current() if self.fleet else ([], set())
         active: set[tuple[str, str]] = set()
         candidates = []
         for pane in panes + remote:
             pane_id = pane.get("pane_id")
             peer = "machine" in pane  # only fleet.panes() names one
+            fresh = peer or not stale
             if not isinstance(pane_id, str) or not (
                     pane.get("parse_ok", True) if peer
                     else self.watcher.pane_parse_valid(pane_id)):
                 continue
             if (pane.get("activity") != "waiting"
                     or pane.get("waiting_on") == "external"):
-                if pane.get("activity") in ("idle", "waiting"):  # it ended asking nothing
+                if pane.get("activity") in ("idle", "waiting") and fresh:  # it ended asking nothing
                     self.store.tell(_pane_key(pane), pane.get("turn"))
                 continue
             # The snapshot's own birth: held_question checks it against the live one, so
@@ -723,13 +727,12 @@ class PushManager:
             if previous is None or (previous[0], previous[2]) != (fp, pane.get("turn")):
                 self._stable[pane_id] = (fp, now, pane.get("turn"))
                 continue
-            if now - previous[1] >= SETTLE_SECONDS:
+            if now - previous[1] >= SETTLE_SECONDS and fresh:
                 candidates.append((pane, fp, question, peer))
 
         if booted:  # the rest are gone; an unreachable peer's are only out of sight
             self.store.keep({_pane_key(p) for p in panes + remote
-                             if isinstance(p.get("pane_id"), str)},
-                            self.fleet.unseen() if self.fleet else set())
+                             if isinstance(p.get("pane_id"), str)}, unseen)
         self._ready = {k: at for k, at in self._ready.items() if now - at < READY_QUIET_SECONDS}
         self._stable = {pid: value for pid, value in self._stable.items()
                         if (pid, value[0]) in active}

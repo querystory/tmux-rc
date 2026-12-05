@@ -152,10 +152,13 @@ class Fleet:
                     self._bump()
                 await asyncio.sleep(RETRY)
                 continue
-            if peer.state is None or state.get("version") != version:
-                if peer.error:
-                    logger.info("Machine %s is back", peer.name)
-                peer.state, peer.error = state, None
+            if peer.error:
+                logger.info("Machine %s is back", peer.name)
+            # Its watcher can go stale, or finish booting, without a new version: that is
+            # news too, since push.py judges from it (current()).
+            was, peer.state, peer.error = peer.state, state, None
+            if was is None or state.get("version") != version or any(
+                    was.get(k) != state.get(k) for k in ("stale", "booted")):
                 self._bump()
             version = state.get("version")
 
@@ -170,23 +173,22 @@ class Fleet:
                 with suppress(asyncio.CancelledError):
                     await t
 
-    def unseen(self) -> set[str]:
-        """The peers whose panes are out of sight: unreachable, or a state their own watcher
-        says is stale or not yet booted. What a push may not judge from (push.py)."""
-        return {p.name for p in self.peers.values() if p.state is None
-                or p.state.get("stale") or not p.state.get("booted", True)}
+    def current(self) -> tuple[list[dict], set[str]]:
+        """For push.py: the panes of the peers in sight, and the names of those out of sight
+        (unreachable, or a state their own watcher says is stale or not yet booted). One read
+        of every peer's state, since push.py runs in a thread while the loop replaces them."""
+        states = {p.name: p.state for p in self.peers.values()}
+        unseen = {name for name, st in states.items()
+                  if st is None or st.get("stale") or not st.get("booted", True)}
+        return self.panes({n: st for n, st in states.items() if n not in unseen}), unseen
 
-    def panes(self, *, current: bool = False) -> list[dict]:
-        """Every peer's panes, prefixed. `current`: only the peers not unseen()."""
-        out = []
-        skip = self.unseen() if current else set()
-        for peer in self.peers.values():
-            if peer.name in skip:
-                continue
-            for pane in (peer.state or {}).get("panes", []):
-                out.append({**pane, "machine": peer.name,  # noqa: PERF401 (nested loop)
-                            **{k: tag(pane.get(k), peer.name) for k in ("pane_id", "session")}})
-        return out
+    def panes(self, states: dict | None = None) -> list[dict]:
+        """Every peer's panes (or those of `states`, by peer name), prefixed."""
+        if states is None:
+            states = {p.name: p.state for p in self.peers.values()}
+        return [{**pane, "machine": name,
+                 **{k: tag(pane.get(k), name) for k in ("pane_id", "session")}}
+                for name, st in states.items() for pane in (st or {}).get("panes", [])]
 
     def machines(self, host: str) -> list[dict]:
         return [{"name": host, "online": True}] + [

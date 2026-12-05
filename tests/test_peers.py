@@ -127,3 +127,27 @@ def test_follow_tracks_a_peer_coming_and_going(monkeypatch):
     assert lab.state is None and lab.error
     assert fleet.seq == 2  # it arrived once (the unchanged second answer is not news), then left
     assert fleet.machines("hub")[1] == {"name": "lab", "online": False, "error": lab.error}
+
+
+def test_follow_takes_a_same_version_answer_that_went_stale(monkeypatch):
+    monkeypatch.setattr(peers, "RETRY", 0.01)
+    answers = [httpx.Response(200, json=STATE), httpx.Response(200, json={**STATE, "stale": True})]
+    states = []
+
+    def peer(request):
+        states.append(fleet.peers["lab"].state)
+        if answers:
+            return answers.pop(0)
+        raise httpx.ConnectError("refused")
+
+    async def go():
+        task = asyncio.create_task(fleet.run())
+        for _ in range(100):
+            await asyncio.sleep(0.01)
+            if fleet.peers["lab"].error:
+                break
+        task.cancel()
+    fleet = fleet_with(peer)
+    asyncio.run(go())
+    assert states[2]["stale"]  # what the follower held when it polled after the stale answer
+    assert fleet.seq == 3  # arrived, went stale (same version, still news), then left

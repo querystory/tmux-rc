@@ -1282,6 +1282,14 @@ def test_an_unreachable_stale_or_unparsed_peer_pushes_nothing(tmp_path):
     assert sender.payloads == []
 
 
+def test_a_stale_hub_watcher_still_pushes_a_peer_pane(tmp_path):
+    service, sender, show, settle = hub_with_peer(tmp_path)
+    service.watcher.stale = True  # the hub's own tmux read failed; lab is followed apart
+    show(peer_ask())
+    settle()
+    assert [p["tag"] for p in sender.payloads] == ["block:lab:%3"]
+
+
 def test_a_peer_answer_goes_to_the_peer_with_its_own_token(tmp_path):
     """The hub adds no guard of its own: it sends the digit and the token lab published,
     and lab's /send claims it against lab's pane, generation and screen."""

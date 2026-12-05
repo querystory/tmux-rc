@@ -112,7 +112,7 @@ refused, or has no route.
 
 The phone subscribes only at the hub, so a peer has no device to push to. The hub raises
 its peers' pushes itself, from the states it already follows: `PushManager.evaluate`
-reads a peer's panes (`Fleet.panes(current=True)`) beside its own, as the phone sees
+reads a peer's panes (`Fleet.current()`) beside its own, as the phone sees
 them (`lab:%3`), and runs them through the same rules: an ask settles for 5s, a turn is
 told about once (kept across a peer's absence, so it does not buzz again when the peer
 comes back), the rate cap, the "Ready" quiet, `waiting_on: external`. It skips a peer
