@@ -78,6 +78,8 @@ class Mentions:
                     ident = f"{at.st_dev}.{at.st_ino}.{at.st_mtime_ns}"
                     if self.read.get(path, ("",))[0] != ident:
                         text = path.read_text(encoding="utf-8", errors="replace")
+                        if path.lstat().st_mtime_ns != at.st_mtime_ns:
+                            continue  # saved while read: the text is newer than `at`
                         self.read[path] = ident, mentions(text)
                 except OSError:  # gone since the walk
                     continue
