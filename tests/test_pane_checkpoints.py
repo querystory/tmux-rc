@@ -3,6 +3,7 @@
 Each "daemon" is a fresh Watcher over the same SQLite file. tmux, the clock, the
 parser and the bootstrap are stubbed; a parse or bootstrap call stands for an LLM call."""
 
+import copy
 import json
 import os
 import sqlite3
@@ -16,7 +17,7 @@ SCREEN = f"old scrollback\n{W.tmux.VISIBLE_SCREEN}\n› done, tests pass"
 
 
 def daemon(monkeypatch, db, *, screen=SCREEN, pid="101", now=10_000.0, activity="9000",
-           history=None, listed=True, server=lambda **_kwargs: "boot:1", read=None):
+           history=None, listed=True, server=lambda **_kwargs: "boot:1", parsed=None):
     pane = W.tmux.Pane("work", "0", "agent", "0", "%1", "node", "Task", pid=pid,
                        window_activity=activity)
     monkeypatch.setattr(W.tmux, "server_running", lambda: True)
@@ -32,7 +33,7 @@ def daemon(monkeypatch, db, *, screen=SCREEN, pid="101", now=10_000.0, activity=
         calls.append("parse")
         return {"pane_id": pane.id, "activity": "idle", "tool": "codex",
                 "headline": "Fixed the flaky test", "working_prs": [],
-                "parse_ok": "unreadable" not in text, **(read or {}),
+                "parse_ok": "unreadable" not in text, **copy.deepcopy(parsed or {}),
                 "events": [{"text": "ran the suite"}]}
 
     def boot(*_args, **_kwargs):
@@ -77,6 +78,16 @@ def test_unchanged_screen_restores_clocks_and_card_without_llm(monkeypatch, tmp_
     assert saves == [] and calls == []
 
 
+def test_a_restart_keeps_when_each_screen_link_first_showed(monkeypatch, tmp_path):
+    db, a, b = tmp_path / "h.db", {"href": "https://a.example/"}, {"href": "https://b.example/"}
+    daemon(monkeypatch, db, parsed={"links": [a]})
+    w, calls = daemon(monkeypatch, db, now=20_000.0, activity="19000", parsed={"links": [a, b]})
+    assert calls == [] and [x["seen"] for x in w.states[0]["links"]] == [10_000.0]
+    w._force_parse.add("%1")  # read again at once: a is still the one from before the restart
+    w._tick()
+    assert [x["seen"] for x in w.states[0]["links"]] == [10_000.0, 20_000.0]
+
+
 @pytest.mark.parametrize("change", [{"screen": "› something new"}, {"pid": "202"}])
 def test_changed_screen_or_recycled_pid_falls_back(monkeypatch, tmp_path, change):
     db = tmp_path / "h.db"
@@ -93,19 +104,20 @@ def test_changed_screen_or_recycled_pid_falls_back(monkeypatch, tmp_path, change
 
 @pytest.mark.parametrize("state", ["idle", "waiting"])
 @pytest.mark.parametrize("bump", [0, 1])
-def test_a_card_version_bump_drops_the_card_but_keeps_the_clocks(monkeypatch, tmp_path, bump,
+def test_a_card_version_bump_rereads_the_card_but_keeps_its_clocks_and_prs(monkeypatch, tmp_path, bump,
                                                                   state):
     """A new parser reads the card again; the screen is the same, so the pane has not
-    moved since: tmux's activity (a resize or footer redraw at 19000) is not its age."""
+    moved since: tmux's activity (a resize or footer redraw at 19000) is not its age. The
+    PRs a pane worked on are its own record, not the parser's reading, so they stand."""
     db = tmp_path / "h.db"
     pr = {"repo": "acme/demo", "number": 212}  # a guessed repo
-    first, _ = daemon(monkeypatch, db, read={"activity": state, "working_prs": [pr]})
+    first, _ = daemon(monkeypatch, db, parsed={"activity": state, "working_prs": [pr]})
     since = card(first)["state_since"]  # tmux's 9000 when idle, else when first seen
     monkeypatch.setattr(W, "CARD_VERSION", W.CARD_VERSION + bump)
     w, calls = daemon(monkeypatch, db, now=20_000.0, activity="19000",
-                      read={"activity": state})
+                      parsed={"activity": state})
     assert calls == (["parse"] if bump else [])  # the session's name stands too (#739)
-    assert w._prs.get("%1", []) == ([] if bump else [pr])
+    assert w._prs["%1"] == [pr]
     assert (card(w)["last_activity_at"], card(w)["state_since"]) == (9000.0, since)
 
 
@@ -114,11 +126,11 @@ def test_a_failed_first_read_leaves_the_restored_clock(monkeypatch, tmp_path, st
     """The new parser's first reads fail (a timeout): they are no reading, so the retry
     that agrees with the stored card still keeps its clock."""
     db = tmp_path / "h.db"
-    first, _ = daemon(monkeypatch, db, read={"activity": state})
+    first, _ = daemon(monkeypatch, db, parsed={"activity": state})
     since = card(first)["state_since"]
     monkeypatch.setattr(W, "CARD_VERSION", W.CARD_VERSION + 1)
     read = {"activity": "unknown", "parse_ok": False}
-    w, _ = daemon(monkeypatch, db, now=20_000.0, activity="19000", read=read)
+    w, _ = daemon(monkeypatch, db, now=20_000.0, activity="19000", parsed=read)
     for _ in range(W.PARSE_RETRIES):  # fails again over its own unread card, then is
         w._tick()                      # retired, and an unchanged tick reuses that card
         assert card(w)["state_since"] == since
@@ -132,9 +144,9 @@ def test_a_failed_first_read_leaves_the_restored_clock(monkeypatch, tmp_path, st
 def test_a_restart_keeps_the_sessions_name_over_a_failed_parse(monkeypatch, tmp_path):
     """The bootstrap names the session, not the screen: a pane whose last parse failed,
     or whose screen moved on, keeps its title and log across a restart instead of
-    waiting its turn in the deep-read queue behind every other pane."""
+    waiting its turn in the deep-read queue behind every other pane. Its PRs likewise."""
     db = tmp_path / "h.db"
-    daemon(monkeypatch, db)
+    daemon(monkeypatch, db, parsed={"working_prs": [{"repo": "acme/demo", "number": 212}]})
     seen = card(daemon(monkeypatch, db, screen="› unreadable", now=15_000.0)[0])["events_seq"]
     published, publish = [], W.Watcher._publish_states
     monkeypatch.setattr(W.Watcher, "_publish_states", lambda self, states, **kwargs: (
@@ -146,6 +158,7 @@ def test_a_restart_keeps_the_sessions_name_over_a_failed_parse(monkeypatch, tmp_
     assert w.states[0]["bootstrap_title"] == "Flaky test"
     assert card(w)["session_summary"] == "Hunting a flaky test"
     assert w.events_log["%1"][0]["text"] == "found the race"
+    assert w._prs["%1"] == [{"repo": "acme/demo", "number": 212}]
     assert card(w)["events_seq"] > seen, "a counter the phone already saw hides new events"
 
 
