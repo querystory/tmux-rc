@@ -549,9 +549,13 @@ def _occurrences(prompt: str, visible: str, *, row: bool = False) -> list[re.Mat
     the terminal may also wrap, so the prompt's row runs on past it."""
     # A wrapped prompt's rows may each carry a frame or quote bar (│ …), skipped too. Each
     # alternative needs its own bar, so no two ever match one gap: overlapping ones
-    # backtrack exponentially on a long wrapped near-miss.
+    # backtrack exponentially on a long wrapped near-miss. A program that wraps its own
+    # text may break a word after a hyphen ("--skip-" / "permissions"), which the model
+    # rejoins, so a hyphen inside a word may end a row. Not one ending the word: the gap
+    # after it is already a separator, and two ways to match one gap backtrack as above.
     words = (r"(?:[ \t]*\n[ \t]*[│┃╎][ \t]*|[ \t]*[│┃╎][ \t]*\n[ \t]*(?:[│┃╎][ \t]*)?|\s+)"
-             .join(map(re.escape, prompt.split())))
+             .join(re.escape(w[:-1]).replace(r"\-", r"-(?:[ \t]*\n[ \t]*)?") + re.escape(w[-1])
+                   for w in prompt.split()))
     if row:
         words = (rf"^[ \t│┃╎]*(?:⌕[ \t]*)?{words}(?:[ \t]*{_LIVE_COUNT})?"
                  r"(?=[ \t│┃╎]*$|(?<=[?.!])[ \t]+\S)")
@@ -1377,6 +1381,8 @@ def classify(
             prompt += ("\nThis pane runs Antigravity CLI (agy). Include antigravity among the "
                        "allowed tool values and report tool=antigravity. The selected model "
                        "(Gemini, Argon, Claude, etc.) is its backend, not the host agent. "
+                       "A numbered widget's own rows go in \"options\" alone, each row's "
+                       "words after its digit, wrapped lines and all. "
                        "Its pickers ignore digits, so a list whose rows carry digits under a "
                        '> highlight is still answer_style "cursor", selected on the > row.\n')
         if re.search(
