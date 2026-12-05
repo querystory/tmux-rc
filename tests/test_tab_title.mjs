@@ -24,3 +24,8 @@ test("each view: the count, the subject, then the host", () => {
   assert.equal(title("#view=restore"), "Restore · kestrel");
   assert.equal(title("#view=graph", 0, ""), "Graph"); // before the first state answers
 });
+
+test("the scratch viewer: its page's title, keeping the count", () => {
+  const s = { ...parseHash("#view=scratch"), viewing: { title: "Deploy plan", glyph: "rocket" } };
+  assert.equal(tabTitle(s, panes, 3, "kestrel"), "(3) Deploy plan · kestrel");
+});
