@@ -9,6 +9,7 @@
     "waiting_on": "user",
     "question": {
       "answer_style": "text",
+      "prompt": "Should I open the pull request now?",
       "reply_buttons": true
     },
     "headline": "正在询问是否现在为发票逾期筛选创建 PR"

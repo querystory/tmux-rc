@@ -395,10 +395,13 @@ def compose_prompt(read_prompt) -> str:
     return prompt
 
 
+# The eval harness's `--prompt` candidate appends this same suffix when its callable
+# runs. The language is chosen per sample, after the fragments are composed.
+PARSER_SUMMARY_FIELDS = "`headline`, each `events[].text` and `events[].meta`"
+
+
 def parser_prompt() -> str:
-    return compose_prompt(_load_prompt) + summary_language_prompt(
-        "`headline`, each `events[].text` and `events[].meta`"
-    )
+    return compose_prompt(_load_prompt) + summary_language_prompt(PARSER_SUMMARY_FIELDS)
 
 
 def bootstrap_prompt() -> str:

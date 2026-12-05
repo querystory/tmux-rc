@@ -19,9 +19,22 @@ import sys
 from pathlib import Path
 
 from openbus import llm
-from openbus.classify import compose_prompt, parser_prompt
+from openbus.classify import PARSER_SUMMARY_FIELDS, compose_prompt, parser_prompt
+from openbus.config import summary_language_prompt
 
 from .harness import evaluate, format_table, load_corpus
+
+
+def candidate_parser_prompt(composed: str):
+    """A stand-in for `parser_prompt` that appends the summary-language suffix on call.
+
+    `--prompt` composes its fragments once, before any sample runs. The suffix reads
+    `TMUXRC_SUMMARY_LANGUAGE`, which the harness sets inside each sample, so applying
+    it here — not at compose time — is what makes an A/B run use production's prompt.
+    """
+    def prompt() -> str:
+        return composed + summary_language_prompt(PARSER_SUMMARY_FIELDS)
+    return prompt
 
 
 def _vertex_caller(model: str):
@@ -83,7 +96,8 @@ def main() -> int:
         ).read_text(encoding="utf-8"))
         import openbus.classify as C
 
-        C.parser_prompt = lambda: prompt_text  # type: ignore[assignment]
+        # Call-time suffix: a sample's summary_language is not set until it runs.
+        C.parser_prompt = candidate_parser_prompt(prompt_text)  # type: ignore[assignment]
         print(f"prompt:  {args.prompt} (candidate)")
     else:
         print(f"prompt:  openbus/parser_prompt.txt (production, {len(parser_prompt())} chars)")

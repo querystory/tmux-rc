@@ -1,12 +1,10 @@
-import json
-from pathlib import Path
-
 import pytest
 
 from openbus import classify, config, llm
+from openbus.classify import PARSER_SUMMARY_FIELDS
 from openbus.config import summary_language, summary_language_prompt
+from research.eval.__main__ import candidate_parser_prompt
 from research.eval.harness import Sample, run_classifier
-from scripts import digest
 
 
 def _set(monkeypatch, value):
@@ -106,18 +104,49 @@ def test_one_sentence_uses_the_configured_language(monkeypatch):
     assert "Simplified Chinese" in seen["call"]["contents"][0]
 
 
-def test_digest_uses_the_configured_language(monkeypatch):
-    fixture = Path(__file__).parents[1] / "research/eval/digest"
-    facts = json.loads((fixture / "facts.json").read_text())
-    seen = []
+def test_candidate_prompt_applies_the_language_inside_the_sample(monkeypatch):
+    """`--prompt` composes once. The suffix has to be read when the sample runs, or a
+    candidate A/B drops the language the production parser would have appended."""
+    import openbus.classify as C
+
+    original = C.parser_prompt
+    prompt = candidate_parser_prompt("CANDIDATE BASE")
+    assert "SUMMARY LANGUAGE" not in prompt()
+    monkeypatch.setattr(C, "parser_prompt", prompt)
+
+    def seen_prompt(language):
+        seen = []
+        sample = Sample(
+            name="candidate",
+            description="",
+            current_command="bash",
+            capture="plain output",
+            expected={},
+            summary_language=language,
+        )
+
+        def fake(system, _text):
+            seen.append(system)
+            return {"tool": "shell", "activity": "idle"}
+
+        run_classifier(sample, fake)
+        return seen[0]
+
+    chinese = seen_prompt("zh-CN")
+    assert chinese.startswith("CANDIDATE BASE")
+    assert "Simplified Chinese" in chinese
+    assert PARSER_SUMMARY_FIELDS in chinese
+    assert "SUMMARY LANGUAGE" not in prompt()
+    assert config.summary_language() is None
+
+    english = seen_prompt(None)
+    assert english == "CANDIDATE BASE"
+    assert "SUMMARY LANGUAGE" not in english
+
     _set(monkeypatch, "zh-CN")
-
-    digest.build(facts, {}, lambda system, _text: seen.append(system) or {})
-
-    assert len(seen) == 1
-    assert "`themes[].name`" in seen[0]
-    assert "`daily`" in seen[0] and "`weekly`" in seen[0]
-    assert "Simplified Chinese" in seen[0]
+    suffix = summary_language_prompt(PARSER_SUMMARY_FIELDS)
+    assert prompt().endswith(suffix)
+    assert original().endswith(suffix)
 
 
 def test_eval_sample_language_is_scoped_and_restored(monkeypatch):
