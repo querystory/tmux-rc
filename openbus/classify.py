@@ -1106,10 +1106,12 @@ def _auto_mode_trailer(visible: str) -> str:
 
 
 def _parser_context(pane: Pane, repository: str | None, host_tool: str | None,
-                    visible: str = "") -> str:
+                    visible: str = "", known: tuple[str, ...] = ()) -> str:
     context = f"[tmux: this pane's foreground process is '{pane.current_command}'"
     if repository:
         context += f"; GitHub repository is '{repository}'"
+    if others := sorted(set(known) - {repository}):
+        context += f"; other local checkouts' GitHub repositories are {', '.join(others)}"
     if mode := claude_mode(visible):
         context += f"; Claude Code's status line shows its mode: '{mode}'"
     # The title's live state must reach the model before an old Ask card can override it.
@@ -1120,18 +1122,21 @@ def _parser_context(pane: Pane, repository: str | None, host_tool: str | None,
     return context + "]"
 
 
-def _working_prs(value, repository: str | None, text: str) -> list[dict]:
+def _working_prs(value, repository: str | None, text: str,
+                 known: tuple[str, ...] = ()) -> list[dict]:
     """Validate the model's semantic PR associations before they become sticky state.
 
-    A PR's repository must be grounded: the pane's own origin, or that exact repo and
-    number written together on screen. Left to itself the model names a repo after the
-    cwd folder ("qs") or pairs a bare #N with every repo the screen mentions."""
+    A PR's repository must be grounded: the pane's own origin, another local checkout's
+    (`known`, which the model is shown and picks from by what the screen says the work is
+    in), or that exact repo and number written together on screen. Left to itself the
+    model names a repo after the cwd folder ("qs") or pairs a bare #N with every repo the
+    screen mentions."""
     if not isinstance(value, list):
         return []
     out = []
     seen = set()
     cited = {(m[2].lower(), int(m[3])) for m in _QUALIFIED_PR_RE.finditer(strip_dim(text))}
-    own = (repository or "").lower()
+    local = {r.lower() for r in (repository, *known) if r}
     for item in value:
         if not isinstance(item, dict) or not isinstance(item.get("repo"), str):
             continue
@@ -1151,7 +1156,7 @@ def _working_prs(value, repository: str | None, text: str) -> list[dict]:
         ):
             continue
         key = (repo.lower(), number)
-        if key in seen or (key[0] != own and key not in cited):
+        if key in seen or (key[0] not in local and key not in cited):
             continue
         seen.add(key)
         out.append({"repo": repo, "number": number})
@@ -1161,13 +1166,13 @@ def _working_prs(value, repository: str | None, text: str) -> list[dict]:
 
 
 def bootstrap(
-    pane: Pane, text: str, llm_fn, repository: str | None = None
+    pane: Pane, text: str, llm_fn, repository: str | None = None, known: tuple[str, ...] = (),
 ) -> dict | None:
     """One-time deep read of a pane's scrollback → {name, summary, events}, seeding the
     card before live watching has accumulated anything. Events come back flagged
     historical=True (reconstructed, not observed — the UI dims them). Returns None on
     any failure so the caller can retry later."""
-    payload = f"{_parser_context(pane, repository, _host_tool(pane))}\n\n{text}"
+    payload = f"{_parser_context(pane, repository, _host_tool(pane), known=known)}\n\n{text}"
     result = llm_fn(bootstrap_prompt(), payload)
     if not isinstance(result, dict) or not isinstance(result.get("summary"), str):
         return None
@@ -1182,7 +1187,7 @@ def bootstrap(
         "summary": result["summary"].strip(),
         "name": name,
         "events": events,
-        "working_prs": _working_prs(result.get("working_prs"), repository, text),
+        "working_prs": _working_prs(result.get("working_prs"), repository, text, known),
     }
 
 
@@ -1344,7 +1349,8 @@ def _ground_fresh(result: dict, text: str, visible: str) -> None:
         result["recent_sessions"] = titles
 
 
-def classify(
+# PLR0913 is suppressed below: each argument is one separate thing the watcher knows of the pane.
+def classify(  # noqa: PLR0913
     pane: Pane,
     text: str,
     llm_fn=None,
@@ -1355,11 +1361,14 @@ def classify(
     replies_fn=None,
     reply: str | None = None,
     turn_live: bool | None = None,
+    *,
+    known: tuple[str, ...] = (),
 ) -> dict:
     """Parse `pane` into a plain dict for the UI. `llm_fn(system, text) -> dict|None`
     is the Gemini parser. `prior` = recent prior captures (continuity); `recent_events`
     = events already reported (so the model doesn't repeat them). `prev_activity` is the
-    pane's last classified activity, held onto when the parse fails (see below). `reply`
+    pane's last classified activity, held onto when the parse fails (see below). `known`
+    is the GitHub repositories of other local checkouts, which a PR may belong to. `reply`
     is the agent's last message from its transcript, whose code blocks become copyables;
     `turn_live` whether Codex's rollout has its turn open (transcript.turn_live).
     Returns the model's JSON with pane_id/label merged in; on no/failed LLM a minimal
@@ -1370,7 +1379,7 @@ def classify(
     # Ground truth the model can't hallucinate past: tmux's foreground process for the
     # pane. Anchors tool identity when screen CONTENT mentions agents/models (a server
     # log printing gemini-… lines is not the Gemini CLI).
-    payload = (f"{_parser_context(pane, repository, process_tool, visible)}\n\n{payload}"
+    payload = (f"{_parser_context(pane, repository, process_tool, visible, known)}\n\n{payload}"
                f"{_auto_mode_trailer(visible)}")
     result = None
     prompt = ""
@@ -1779,7 +1788,7 @@ def classify(
     if not _quoted(result.get("model"), visible):
         result.pop("model", None)
     working_prs = _working_prs(
-        result.get("working_prs"), repository, "\n".join([*(prior or []), text]))
+        result.get("working_prs"), repository, "\n".join([*(prior or []), text]), known)
     if working_prs:
         result["working_prs"] = working_prs
     else:
