@@ -86,22 +86,67 @@ def test_one_sentence_uses_the_configured_language(monkeypatch):
     class Types:
         GenerateContentConfig = Config
 
+    class Usage:
+        prompt_token_count = 3
+        cached_content_token_count = 0
+        candidates_token_count = 2
+        thoughts_token_count = 0
+
     class Response:
         text = "测试通过，改动已合并。"
+        usage_metadata = Usage()
 
     def generate(**values):
         seen["call"] = values
         return Response()
 
+    # A compatible endpoint, when that client is present, must not steal this call.
+    compat = getattr(llm, "llm_compatible", None)
+    if compat is not None:
+        for name in compat._ENV:
+            monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(llm, "genai_types", lambda: Types)
     monkeypatch.setattr(llm, "_admit", lambda: (0, 0.0))
     monkeypatch.setattr(llm, "_generate", generate)
     monkeypatch.setattr(llm, "_record", lambda *_args: None)
+    if hasattr(llm, "_success"):
+        monkeypatch.setattr(llm, "_success", lambda *_args: None)
     _set(monkeypatch, "zh-CN")
 
     assert llm.one_sentence("Summarize the burst") == "测试通过，改动已合并。"
-    assert "SUMMARY LANGUAGE" in seen["call"]["contents"][0]
-    assert "Simplified Chinese" in seen["call"]["contents"][0]
+    contents = seen["call"]["contents"]
+    prompt = contents[0] if isinstance(contents[0], str) else str(contents[0])
+    assert "SUMMARY LANGUAGE" in prompt
+    assert "Simplified Chinese" in prompt
+
+
+@pytest.mark.skipif(
+    not hasattr(llm, "_complete"),
+    reason="this branch calls _generate; a compatible endpoint uses _complete",
+)
+def test_one_sentence_language_reaches_a_compatible_endpoint(monkeypatch):
+    """The suffix is part of the prompt a configured Chat Completions or Messages call sends."""
+    seen = {}
+
+    class Endpoint:
+        api = "openai"
+        model = "example-model"
+
+    def complete(_endpoint, _system, text, **_kwargs):
+        seen["text"] = text
+        return "测试通过，改动已合并。", (1, 0, 1, 0.0)
+
+    monkeypatch.setattr(llm.llm_compatible, "classifier_endpoint", lambda: Endpoint())
+    monkeypatch.setattr(llm, "_complete", complete)
+    monkeypatch.setattr(llm, "_admit", lambda: (0, 0.0))
+    monkeypatch.setattr(llm, "_record", lambda *_args: None)
+    monkeypatch.setattr(llm, "_success", lambda *_args: None)
+    _set(monkeypatch, "ko")
+
+    assert llm.one_sentence("Summarize the burst") == "测试通过，改动已合并。"
+    assert seen["text"].startswith("Summarize the burst")
+    assert "SUMMARY LANGUAGE" in seen["text"]
+    assert "entirely in `ko`" in seen["text"]
 
 
 def test_candidate_prompt_applies_the_language_inside_the_sample(monkeypatch):
