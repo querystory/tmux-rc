@@ -620,8 +620,12 @@ def test_key_notice_frame_is_its_own_rows():
     # The prompt quoting the hint row: the whole box still, so its command is in the frame.
     hint = {**question, "prompt": "ctrl+k approve · alt+j manage"}
     assert question_rows(hint, screen()) == rows
-    # The prompt on no row of its own: the whole screen stands, as for any other question.
-    assert question_rows({**question, "prompt": "Approve it?"}, screen()) == ""
+    # The prompt on no one row (wrapped): the whole screen, verbatim, so a changed
+    # duration in its command is still a new frame.
+    wrapped = {**question, "prompt": "worker needs approval for Bash git log -5"}
+    assert question_rows(wrapped, screen()) == visible(screen())
+    assert question_rows(wrapped, screen(command="sleep 10s")) != question_rows(
+        wrapped, screen(command="sleep 20s"))
     # Quoted in the command too: which copy starts the box is unknown, so the whole screen.
     def quoted(wait):
         return screen(command=f"sleep {wait}; echo worker needs approval for Bash")
@@ -1068,6 +1072,27 @@ def test_a_page_being_made_notifies_once_as_it_lands(tmp_path, monkeypatch):
         service.evaluate()
         clock[0] += push.SETTLE_SECONDS
     assert sender.payloads[-1]["tag"] == "block:%1" and sender.payloads[-1]["actions"] == []
+
+
+def test_every_folder_seen_whole_after_a_change_is_settled(tmp_path):
+    """Published copies follow every finished change, not only the ones that were news: one
+    there at startup, and a revision whose mark came and went between two scans."""
+    root = tmp_path / "scratch"
+    (root / "page").mkdir(parents=True)
+    (root / "page" / "index.html").write_text("v1")
+    service, _sender = manager(tmp_path, Watcher(), [100.0])
+    service.scratch, settled = root, []
+    service.settled = lambda item: settled.append(item["name"])
+    service.landed()
+    meta = root / "page" / "meta.json"
+    meta.write_text('{"updating": "v2"}')
+    service.landed()  # being revised: not yet
+    (root / "page" / "index.html").write_text("v2")
+    meta.write_text("{}")
+    os.utime(meta, ns=(1, 1))
+    service.landed()
+    service.landed()  # nothing changed since
+    assert settled == ["page", "page"]
 
 
 def test_a_page_being_updated_notifies_once_its_mark_is_gone(tmp_path, monkeypatch):

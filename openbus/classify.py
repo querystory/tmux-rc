@@ -508,9 +508,13 @@ def _occurrences(prompt: str, visible: str, *, row: bool = False) -> list[re.Mat
     the terminal may also wrap, so the prompt's row runs on past it."""
     # A wrapped prompt's rows may each carry a frame or quote bar (│ …), skipped too. Each
     # alternative needs its own bar, so no two ever match one gap: overlapping ones
-    # backtrack exponentially on a long wrapped near-miss.
+    # backtrack exponentially on a long wrapped near-miss. A program that wraps its own
+    # text may break a word after a hyphen ("--skip-" / "permissions"), which the model
+    # rejoins, so a hyphen inside a word may end a row. Not one ending the word: the gap
+    # after it is already a separator, and two ways to match one gap backtrack as above.
     words = (r"(?:[ \t]*\n[ \t]*[│┃╎][ \t]*|[ \t]*[│┃╎][ \t]*\n[ \t]*(?:[│┃╎][ \t]*)?|\s+)"
-             .join(map(re.escape, prompt.split())))
+             .join(re.escape(w[:-1]).replace(r"\-", r"-(?:[ \t]*\n[ \t]*)?") + re.escape(w[-1])
+                   for w in prompt.split()))
     if row:
         words = (rf"^[ \t│┃╎]*(?:⌕[ \t]*)?{words}(?:[ \t]*{_LIVE_COUNT})?"
                  r"(?=[ \t│┃╎]*$|(?<=[?.!])[ \t]+\S)")
@@ -782,14 +786,15 @@ def _key_notice_rows(question: dict, visible: str) -> str:
     drawn from column 0 above it (else the screen's top) to the next one (else the end).
     The notice's command and key hint are in it, whichever row the prompt quotes, so a new
     ask under the same keys is a new frame, while rows outside it that keep moving (agy's
-    swarm workers, their count and timers on the status line) are not. A prompt on no row
-    keeps the normalized screen, as for any question; one on several (also quoted in a
-    command) is ambiguous, so the frame is the whole visible screen, verbatim."""
+    swarm workers, their count and timers on the status line) are not. A prompt on no one
+    row (wrapped across two) or on several (also quoted in a command) has no box to find,
+    so the frame is the whole visible screen, verbatim: the normalized one would erase a
+    changed duration, and a stale key would approve the new command."""
     prompt = question.get("prompt") or None
     lines = visible.split("\n")
     at = [i for i, line in enumerate(lines) if isinstance(prompt, str) and prompt in line]
     if len(at) != 1:
-        return visible if at else ""
+        return visible
     head = lines[at[0]]
     border = head[:len(head) - len(head.lstrip(" │┃"))].rstrip()
     rule = ("───", "━━━", "▔▔▔")
@@ -1579,7 +1584,8 @@ def classify(
         # under its top edge, which question_rows starts on) is that widget's row, not the
         # agent's own checklist. Rows are compared as checklist labels, spacing and case aside.
         # Claude frames each menu, so its nearest edge is the menu's own; Codex's are unframed.
-        widget = question_rows(question, text) if result.get("tool") == "claude" else ""
+        claude_menu = result.get("tool") == "claude" and style == "menu"
+        widget = question_rows(question, text) if claude_menu else ""
         if widget[:1] in ("─", "━", "▔", "╭") and isinstance(tasks := result.get("tasks"), list):
             def seen(task, view):
                 label = task.get("text")
