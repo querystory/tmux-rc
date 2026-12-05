@@ -104,8 +104,7 @@ def test_changed_screen_or_recycled_pid_falls_back(monkeypatch, tmp_path, change
 
 @pytest.mark.parametrize("state", ["idle", "waiting"])
 @pytest.mark.parametrize("bump", [0, 1])
-def test_a_card_version_bump_rereads_the_card_but_keeps_its_clocks_and_prs(monkeypatch, tmp_path, bump,
-                                                                  state):
+def test_a_card_version_bump_keeps_the_clocks_and_prs(monkeypatch, tmp_path, bump, state):
     """A new parser reads the card again; the screen is the same, so the pane has not
     moved since: tmux's activity (a resize or footer redraw at 19000) is not its age. The
     PRs a pane worked on are its own record, not the parser's reading, so they stand."""
