@@ -224,15 +224,17 @@ class PeerProxy:
         if path.startswith("/api/panes/") and (hit := fleet.route(pane)):
             path = f"/api/panes/{quote(hit[1], safe='')}{slash}{rest}"
             named[hit[0].name] = hit[0]
-        elif path.startswith("/api/panes/%"):
+        elif path.startswith(("/api/panes/%", "/api/scratch/")):  # Scratch is per machine too
             named[""] = None
         if machine := request.query_params.get("machine"):  # "" or none: the hub
             if machine not in fleet.peers:
                 return await PlainTextResponse(f"No machine {machine}",
                                                status_code=404)(scope, receive, send)
             named[machine] = fleet.peers[machine]
+        # Only a body of a stated, small size is read to look: a chunked one (no length) or a
+        # large one streams on untouched, under the route's own limits.
         if request.method in ("POST", "PUT") and request.headers.get(
-                "content-type", "").startswith("application/json") and int(
+                "content-type", "").startswith("application/json") and 0 < int(
                 request.headers.get("content-length") or 0) <= BODY_MAX:
             body = await request.body()
             with suppress(ValueError):

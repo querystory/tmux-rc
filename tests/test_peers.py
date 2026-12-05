@@ -127,6 +127,15 @@ def test_unreachable_machine_is_a_502():
     assert mid.get("/api/panes/lab%3A%253/state").status_code == 502
 
 
+def test_chunked_and_scratch_bodies_stay_local():
+    client = hub(fleet_with(lambda r: httpx.Response(500)))
+    chunks = iter([json.dumps({"session": "lab:main"}).encode()])
+    r = client.post("/api/windows", content=chunks, headers={"content-type": "application/json"})
+    assert r.json() == {"local": {"session": "lab:main"}}  # streamed to the hub, unread
+    r = client.put("/api/scratch/page/pane", json={"pane_id": "lab:%3"})
+    assert r.status_code == 400  # a hub page can't be bound to another machine's pane
+
+
 def test_unknown_machine_is_refused_not_the_hubs():
     client = hub(fleet_with(lambda r: httpx.Response(500)))
     assert client.get("/api/launchers?machine=missing").status_code == 404
