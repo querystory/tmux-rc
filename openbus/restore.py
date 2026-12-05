@@ -180,25 +180,27 @@ class Recorder:
             if pane in out or (binding and binding["harness"] == "codex"):
                 keep[pane] = client, out.get(pane, binding)
             # What the screen binds is claimed afresh each tick, cache and all: a second
-            # pane naming its thread unbinds both, and a thread seen closed is let go.
+            # pane naming its thread unbinds both, a thread seen closed is let go, and the
+            # thread the screen names now wins; the cache stands in only while it names none.
             screen_bound, claim = pane in self._named and pane not in found, None
-            if screen_bound and pane in out:
-                claim = client, out.pop(pane)
-            elif pane not in out and (threads or unsure):
+            cached = out.pop(pane, None) if screen_bound else None
+            if pane not in out and (threads or unsure):
                 claim = _named_thread(group, screens.get(pane), titles.get(pane) or "",
                                       threads, unsure)
+            claim = claim or (cached and (client, cached))
             if claim or screen_bound:
                 keep.pop(pane, None)
             if claim and (claim[1]["session_id"] in threads or unsure):
                 claims.setdefault(claim[1]["session_id"], []).append((pane, *claim))
         # A thread two panes name, or one a pid already binds, is no pane's. While liveness
-        # is unknown, a pane's title counts against a thread but binds only the client, the
-        # same process by pid and start time, that its screen bound to it before.
+        # is unknown, a pane's title counts against a thread but binds it only to the
+        # client, the same process by pid and start time, that its screen bound to it before.
         taken = {b["session_id"] for b in out.values()}
         named = set()
         for sid, claim in claims.items():
             pane, client, binding = claim[0]
-            held = pane in self._named and self._bound[pane][0] == client
+            held = pane in self._named and self._bound[pane][0] == client \
+                and self._bound[pane][1]["session_id"] == sid
             if len(claim) == 1 and sid not in taken and (sid in threads or held):
                 out[pane] = binding
                 keep[pane] = client, binding

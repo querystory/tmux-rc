@@ -254,6 +254,8 @@ def test_a_fresh_codex_is_bound_by_what_its_screen_names(server, tmp_path, monke
     for ticks in (((known, title, {one: bound}), (known, both, {}), (unknown, {}, {}),
                    (unknown, title, {})),
                   ((known, title, {one: bound}), (unknown, both, {})),
+                  # Nor does it carry a pane's old thread past a switch to another.
+                  ((known, title, {one: bound}), (unknown, {one: "Old work | api"}, {})),
                   # A thread seen closed is let go, and stays gone while liveness is unknown.
                   ((known, title, {one: bound}), ({"sessions": {}, "unknown": []}, title, {}),
                    (unknown, {}, {}))):
