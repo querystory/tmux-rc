@@ -404,6 +404,15 @@ for launched, pane_id, now, expected in [
         "awaitingLaunch", [launched, pane_id, now], expected,
     ))
 
+CASES += [
+    ("loadedAssetVersion: reads the module's versioned URL",
+     "loadedAssetVersion", ["https://tmux-rc.invalid/v/abc123/m/app.js"], "abc123"),
+    ("loadedAssetVersion: an unversioned module has no baseline",
+     "loadedAssetVersion", ["https://tmux-rc.invalid/m/app.js"], None),
+    ("loadedAssetVersion: a malformed URL has no baseline",
+     "loadedAssetVersion", ["http://["], None),
+]
+
 # paneName heads every card. The regression: the phone rendered `label` alone — a tmux
 # fallback naming a WINDOW ("misc-5:1") and nothing about the work — while the agent's own
 # title sat unused in the same record. A session holding five unrelated projects gave five
@@ -497,3 +506,8 @@ def test_pane_model_behaviour(tmp_path):
         check=False,
     )
     assert res.returncode == 0, res.stderr
+
+
+def test_app_seeds_asset_version_from_its_module_url():
+    app = (WEB / "m" / "app.js").read_text().splitlines()
+    assert "let assetVersion = loadedAssetVersion(import.meta.url);" in app
