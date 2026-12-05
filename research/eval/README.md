@@ -63,8 +63,8 @@ strictness is correct:
 - `tool`, `activity`, `waiting_on` — compared by value.
 - `resets` — opt-in exact check of a quota-blocked pane's reset time ("9:30am"); pinned
   `null`, it asserts a working pane carries none.
-- `parse_ok`, `model`, `cost` — opt-in checks for accepted classifications and status-row
-  readouts (model preservation, cost normalized to dollars).
+- `parse_ok`, `model`, `cost`, `mode` — opt-in checks for accepted classifications and
+  status-row readouts (model preservation, cost normalized to dollars, the permission mode).
   An omitted `parse_ok` means success, matching the watcher.
 - `agents` and `subagent_states` — opt-in worker checks. When supplied, compare the busy
   background count and the sorted multiset of worker states (including duplicates).
@@ -241,7 +241,9 @@ actually hit:
 | `265_claude_ok_to_merge_after_a_review_in_a_waiting_list` | synthetic: a "Still waiting on:" list with another person's approval, then the user's OK to merge and a question, under an unsent draft → user-wait |
 | `255_claude_bang_row_showing_code_is_no_offer` | synthetic: a finished auto-mode turn shows a `! grep` guard line as code → no offer, idle |
 | `256_claude_handoff_sent_with_its_bang` | synthetic: a finished auto-mode turn hands over `! rm -rf …` to run here → the offer keeps its `! ` |
+| `318_antigravity_wrapped_permission_menu` | synthetic: an Antigravity CLI permission picker at phone width whose rows 2 and 3 wrap onto unindented lines → a menu with all four rows whole in `options`, none in `question.items` |
 | `326_antigravity_login_method_cursor_picker` | synthetic: Antigravity CLI's sign-in picker, digits on its rows under a `>` highlight; agy drops a typed digit → a cursor question selected on row 0 with the arrow keymap |
+| `329_claude_mode_is_its_status_line` | synthetic: a finished turn whose status line reads "⏵⏵ auto mode on" → mode "auto mode" from the status line, not `plan` |
 
 Sample 16 originally exposed a table-extraction failure: the prompt said to carry a
 question's supporting list but also to omit tables unless an actual table was shown.

@@ -368,6 +368,12 @@ def _pane_block(d: dict, screen: str | None, digest: list[dict] = ()) -> str:
     if d.get("tmux_active"):
         head += " — ACTIVE (the pane the user is looking at; 'here'/'this' means this one)"
     parts = [f"## {head}"]
+    # The window name the user gave, which the heading's title (or a parse-refined label)
+    # hides: it is the user's own word for the window ("tax-return" under a title that
+    # never says "tax").
+    window = d.get("window_name")
+    if window and window != (d.get("title") or d.get("label")):
+        parts.append(f"window name: {json.dumps(_flat(window), ensure_ascii=False)}")
     if d.get("cwd"):
         # Keep untrusted directory names from introducing fake prompt lines.
         parts.append(f"cwd: {json.dumps(str(d['cwd']), ensure_ascii=True)}")
@@ -1332,16 +1338,12 @@ async def _resume_locked(websocket, sid: str, watcher, rec: dict) -> dict:
     title = entry.get("title") or entry["session_id"][:8]
     name = title[:24]
     try:  # tmux can fail here too; report, don't kill the session
-        # After a reboot no server runs: start one with its own session, as Restore does.
-        up = await asyncio.to_thread(tmux.server_running)
-        target = _session_for(await asyncio.to_thread(tmux.list_panes) if up else [], cwd)
-        pane_id = await asyncio.to_thread(tmux.new_window, target, name, argv, cwd) if target \
-            else await asyncio.to_thread(tmux.new_session, name, cwd, argv, name)
+        pane_id, target = await asyncio.to_thread(open_window, name, argv, cwd)
     except Exception as e:
         logger.warning("[live] resume_session failed for %s", entry["session_id"], exc_info=True)
         rec["detail"] = (getattr(e, "stderr", None) or str(e)).strip()[:120]
         return {"status": "error", "reason": "could not open a window", "detail": rec["detail"]}
-    rec.update(pane_id=pane_id, window=name, tmux_session=target or name)
+    rec.update(pane_id=pane_id, window=name, tmux_session=target)
     pid = await _launched_pid(pane_id)
     if pid is None:  # the window closed at once: the command failed to start
         return {"status": "error", "reason": "the resumed session exited immediately"}
@@ -1364,6 +1366,15 @@ async def _launched_pid(pane_id: str) -> str | None:
             return pid
         await asyncio.sleep(_LAUNCH_PID_RETRY_S)
     return None
+
+
+def open_window(name: str, argv: list[str], cwd: str) -> tuple[str, str]:
+    """Run `argv` in a new window `name` starting in `cwd`: its pane and tmux session. After
+    a reboot no server runs: start one with its own session, as Restore does."""
+    target = _session_for(tmux.list_panes() if tmux.server_running() else [], cwd)
+    if target:
+        return tmux.new_window(target, name, argv, cwd), target
+    return tmux.new_session(name, cwd, argv, name), name
 
 
 def _session_for(panes, cwd: str) -> str | None:
@@ -1788,7 +1799,7 @@ def offered() -> list[live_providers.LiveModel]:
     GPT-Live is added rather than configured: the seam opens a CONNECTION and hands it
     to the shared coroutines, while the adapter owns a whole SESSION, so it cannot be a
     table entry. The TABLE wins a label collision — an operator who names an entry
-    "GPT-Live 1" gets the entry they configured, not a second row shadowing it — and it
+    "GPT-Live 1.1" gets the entry they configured, not a second row shadowing it — and it
     wins even while that entry is KEYLESS and therefore off the menu. A label is owned by
     whoever configured it, not by whoever currently has credentials: otherwise a remembered
     pick would silently change which model answers as keys come and go, which is the one
@@ -1800,9 +1811,8 @@ def offered() -> list[live_providers.LiveModel]:
     # is two chances for the halves to disagree.
     table = live_providers.models()
     menu = [m for m in table if m.available()]
-    if os.environ.get("OPENAI_API_KEY"):
-        taken = {m.label for m in table}
-        menu[:0] = [m for m in gpt_live.ENTRIES if m.label not in taken]
+    if os.environ.get("OPENAI_API_KEY") and all(m.label != gpt_live.ENTRY.label for m in table):
+        menu.insert(0, gpt_live.ENTRY)
     return menu
 
 
@@ -1846,7 +1856,7 @@ async def live_mode(websocket: WebSocket) -> None:
     # Which runner, decided by identity rather than by re-reading the label: `offered()`
     # already settled who owns this pick, including a table entry that claimed the
     # adapter's label.
-    use_gpt = any(model is m for m in gpt_live.ENTRIES)
+    use_gpt = model is gpt_live.ENTRY
     await websocket.accept()
     watcher = websocket.app.state.watcher
     # Per-session UUID — the summable key that ties this voice session's cost (emit_live_turn)
