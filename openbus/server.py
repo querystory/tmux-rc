@@ -10,7 +10,6 @@ Endpoints:
 
 from __future__ import annotations
 
-import argparse
 import asyncio
 import hashlib
 import io
@@ -97,6 +96,7 @@ from . import (  # noqa: E402
     restore,
     scratch,
     scratch_markdown,
+    scratch_publish,
     scratch_sidecars,
     telemetry,
     teleport,
@@ -108,7 +108,7 @@ from .history import History, default_path, pane_key  # noqa: E402
 from .host_security import TrustedHostMiddleware  # noqa: E402
 from .llm import last_error, usage_totals  # noqa: E402
 from .plan_usage import ENV, PlanUsage, canonical  # noqa: E402
-from .push import PushManager, claim_question, contract, pane_input  # noqa: E402
+from .push import ONE_KEY, PushManager, claim_question, contract, pane_input  # noqa: E402
 from .watcher import Watcher, _fingerprint  # noqa: E402
 from .worktrees import Worktrees  # noqa: E402
 
@@ -539,8 +539,8 @@ async def lifespan(app: FastAPI):
     app.state.watcher.start()
     _advertise_scratch()
     app.state.push = PushManager(app.state.watcher, scratch=_scratch_dir and Path(_scratch_dir),
-                                 shoot=lambda item: scratch_sidecars.queue(
-                                     Path(_scratch_dir), WEB_DIR, [item], use_llm))
+                                 shoot=lambda item: _sidecars([item]),
+                                 settled=lambda item: _republish(item))  # defined below
     app.state.push.start()
     app.state.usage = PlanUsage(app.state.history, profiles=accounts.metered)
     app.state.worktrees = Worktrees()
@@ -901,10 +901,10 @@ async def get_state(v: int | None = None):
     # three, and /send refuses it once the pane holds a different ask, has taken input
     # since (a double tap, a second client, a refetch before the reparse lands), or shows
     # a different screen (advanced from the keyboard, its parse not yet published).
-    # Menu questions only: no other answer sends it, and a changed fp would re-enable an
+    # One-key questions only: no other answer sends it, and a changed fp would re-enable an
     # answered text card's buttons (app.js pendingAnswers) before its reply has landed.
     for s in panes:
-        if isinstance(s.get("question"), dict) and s["question"].get("answer_style") == "menu":
+        if isinstance(s.get("question"), dict) and s["question"].get("answer_style") in ONE_KEY:
             fp = ":".join((contract(s, s.get("birth"))[0],
                            str(s.get("input_generation", 0)), s.get("frame", "")))
             s["question"] = {**s["question"], "fp": fp}
@@ -1186,9 +1186,9 @@ def send(pane_id: str, body: SendBody, request: Request):
             outcome="rejected: pane not found",
         )
         raise HTTPException(404, "pane not found")
-    # A menu digit means nothing on its own: the "1" that said Yes to one ask says Yes to
-    # whatever replaced it. So a menu answer names its question, claimed under the send
-    # lock exactly as a push action is.
+    # A menu digit (or a key-style key) means nothing on its own: the "1" that said Yes to
+    # one ask says Yes to whatever replaced it. So a one-key answer names its question,
+    # claimed under the send lock exactly as a push action is.
     w, fp = app.state.watcher, body.question
     birth = w.pane_birth(pane.id) if fp else None  # the incarnation the question names
 
@@ -2197,6 +2197,16 @@ def _stage_file(data: bytes, mime: str, filename: str | None = None) -> str:
     ext = _EXT.get(mime) or (
         suffix if re.fullmatch(r"\.[A-Za-z0-9]{1,8}", suffix) else None
     ) or mimetypes.guess_extension(mime) or ""
+    prefix = "img-" if mime in _EXT else "file-"
+    fd, path = tempfile.mkstemp(prefix=prefix, suffix=ext, dir=_stage_dir())
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(data)
+
+    return path
+
+
+def _stage_dir() -> Path:
+    """The private directory uploads are staged in, pruned of stale ones."""
     # Prune stale stagings (the pane reads the file right after the paste; a day of
     # slack covers "answer later" without growing /tmp forever).
     IMG_DIR.mkdir(parents=True, exist_ok=True)
@@ -2220,12 +2230,35 @@ def _stage_file(data: bytes, mime: str, filename: str | None = None) -> str:
                 old.unlink(missing_ok=True)
         except OSError:
             continue
-    prefix = "img-" if mime in _EXT else "file-"
-    fd, path = tempfile.mkstemp(prefix=prefix, suffix=ext, dir=IMG_DIR)
-    with os.fdopen(fd, "wb") as fh:
-        fh.write(data)
+    return IMG_DIR
 
-    return path
+
+def _part(upload_id: str) -> Path:
+    if len(upload_id) != 32 or not set(upload_id) <= set("0123456789abcdef"):
+        raise HTTPException(400, "an upload id is 32 hex digits")
+    return _stage_dir() / f"part-{int(upload_id, 16):032x}"  # a number: no client text in the path
+
+
+@app.post("/api/panes/{pane_id}/uploads/{upload_id}")
+async def upload_slice(pane_id: str, upload_id: str, request: Request):  # noqa: ARG001 (a hub routes by it)
+    """Append one slice of a large attachment. The tunnel in front of the daemon carries
+    about 7 MB a request, so the composer sends each file ahead in slices and its draft
+    carries only the file's name and type, after the `upload` id these were appended under.
+    The path names the pane, so a hub forwards the slices to the machine its draft goes to."""
+    path, data = _part(upload_id), bytearray()
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > UPLOAD_MAX_BYTES:
+            break  # over on its own: refused below with the rest of the upload
+    # Received whole, then checked and appended with no await between: another request on
+    # this id, or the compose that reads it, never sees half a slice or slips past the cap.
+    # A refusal drops the whole upload, so no compose can take the part as a complete file.
+    with path.open("ab") as fh:
+        if fh.tell() + len(data) > UPLOAD_MAX_BYTES:
+            path.unlink(missing_ok=True)
+            raise HTTPException(413, "file too large")
+        fh.write(data)
+    return {"ok": True}
 
 
 @app.post("/api/panes/{pane_id}/compose")
@@ -2245,7 +2278,7 @@ async def _compose(pane_id: str, request: Request):
     pane = tmux.find_pane(pane_id)
     if pane is None:
         raise HTTPException(404, "pane not found")
-    segments, secret, birth, page, shot, view = [], None, None, None, None, ""
+    segments, secret, birth, page, shot, view, head = [], None, None, None, None, "", b""
     # Multipart parsing finishes before delivery. Limits also bound the time a single
     # draft can occupy the pane lock; no client round trips happen inside that lock.
     async with request.form(max_files=16, max_fields=128, max_part_size=UPLOAD_MAX_BYTES) as form:
@@ -2256,9 +2289,16 @@ async def _compose(pane_id: str, request: Request):
                 if text_bytes > 256 * 1024:
                     raise HTTPException(413, "composer text too large")
                 segments.append(value)
+            elif kind == "upload" and isinstance(value, str):  # the next file's bytes, sent ahead
+                path = _part(value)
+                try:
+                    head = path.read_bytes()
+                except FileNotFoundError:
+                    raise HTTPException(400, "upload not found") from None
+                path.unlink()
             elif kind == "file" and not isinstance(value, str):
                 mime = value.content_type or "application/octet-stream"
-                data = await value.read(UPLOAD_MAX_BYTES + 1)
+                data, head = head + await value.read(UPLOAD_MAX_BYTES + 1 - len(head)), b""
                 if len(data) > UPLOAD_MAX_BYTES:
                     raise HTTPException(413, "file too large")
                 # Only an image's bytes stay in memory, for the clipboard; anything else
@@ -2434,6 +2474,15 @@ if _scratch_dir:
         return (states, accounts.report(states, watcher.pane_birth)["profiles"],
                 WEB_DIR / "m" / "style.css", lambda entry: live.running_pane(entry, watcher))
 
+    def _republish(item: dict) -> None:
+        scratch_publish.ready(Path(_scratch_dir), item["name"], WEB_DIR, app.state.push.sender.send)
+
+    def _sidecars(listed: list[dict]) -> None:
+        """Queue the listed folders' missing thumbnails and descriptions; a published one is
+        copied again once they are made, so its copy has the new thumbnail."""
+        scratch_sidecars.queue(Path(_scratch_dir), WEB_DIR, listed,
+                               getattr(app.state.watcher, "use_llm", False), then=_republish)
+
     @app.get("/api/panes/{pane_id}/scratch")
     def pane_scratch(pane_id: str) -> list[dict]:
         """The scratch pages this pane's session made, for its overview's Links."""
@@ -2453,25 +2502,39 @@ if _scratch_dir:
                 Path(_scratch_dir), archived=archived is not None), list(app.state.watcher.states)))
             return Response(None, 204) if seen == now else Response(
                 _PIXEL, media_type="image/gif")
-        use_llm = getattr(app.state.watcher, "use_llm", False)
         return HTMLResponse(await asyncio.to_thread(lambda: scratch.page(
-            Path(_scratch_dir), *_who(),
-            lambda listed: scratch_sidecars.queue(Path(_scratch_dir), WEB_DIR, listed, use_llm),
+            Path(_scratch_dir), *_who(), _sidecars,
             "/docs/scratch/" if DOCS_MOUNTED else scratch.DOCS,
-            archived=archived is not None)))
+            archived=archived is not None, publishing=scratch_publish.configured())))
 
     _PIXEL = bytes.fromhex("47494638396101000100000000002c00000000010001000002024401003b")
 
     class ScratchBody(BaseModel):
-        action: Literal["archive", "unarchive", "delete"]
+        action: Literal["archive", "unarchive", "delete", "publish", "unpublish"]
         names: list[str]
 
     @app.post("/api/scratch")
     def scratch_act(body: ScratchBody, request: Request) -> dict:
-        """Archive, unarchive or delete (from the archive) the gallery's selected folders."""
+        """Archive, unarchive, delete (from the archive), publish or unpublish the gallery's
+        selected folders."""
+        publishing = body.action.endswith("publish")
+        if publishing and not scratch_publish.configured():
+            raise HTTPException(400, "publishing is not set up: TMUXRC_SCRATCH_PUBLISH")
         try:
-            done = scratch.act(Path(_scratch_dir), body.action, body.names)
+            root = Path(_scratch_dir)
+            if publishing:
+                done = scratch_publish.act(root, body.action, body.names, WEB_DIR,
+                                           app.state.push.sender.send)
+                _audit(request, f"scratch_{body.action}", "-", ",".join(done))
+                return {"done": done}
+            # deleted, a published folder's copy goes too, unless a live one of its name has it
+            gone = {n for n in body.names if body.action == "delete" and scratch_publish.hosted(
+                n) and not (scratch.named(root, n) or {}).get("publish")}
+            done = scratch.act(root, body.action, body.names)
             scratch_sidecars.forget(done)
+            for name in gone.intersection(done):
+                scratch_publish.later(lambda n=name: scratch_publish.unpublish(root, n), name,
+                                      app.state.push.sender.send)
         except (ValueError, PermissionError) as e:
             raise HTTPException(400, str(e)) from e
         _audit(request, f"scratch_{body.action}", "-", ",".join(done))
@@ -2480,24 +2543,34 @@ if _scratch_dir:
     @app.get("/api/scratch/{name}/pane")
     def scratch_maker(name: str, archived: bool = False) -> dict:
         """The open pane a scratch folder's messages go to (scratch.maker): the viewer's
-        composer. And its title, for the viewer's bar; an archived folder's is all it has."""
+        composer. And its title and icon, for the viewer's bar and the tab; an archived
+        folder's are all it has."""
         root = Path(_scratch_dir)
         if archived:  # a live folder may have its name since
-            return {"title": (scratch.named(scratch.archive(root), name) or {}).get("title")}
+            page = scratch.named(scratch.archive(root), name) or {}
+            return {"title": page.get("title"), "icon": page.get("icon")}
         watcher = app.state.watcher
         pane = scratch.maker(root, name, list(watcher.states),
                              lambda entry: live.running_pane(entry, watcher)) or {}
         page = scratch.named(root, name) or scratch.named(scratch.archive(root), name) or {}
         return {"pane": pane.get("pane_id"), "birth": pane.get("birth"),
-                "about": scratch.about(root, name), "title": page.get("title")}
+                "about": scratch.about(root, name), "title": page.get("title"),
+                "icon": page.get("icon")}
 
     @app.get("/api/scratch/{name}/version")
     def scratch_version(name: str, archived: bool = False) -> dict:
-        """The folder's version (scratch.version), for the scratch viewer."""
+        """The folder's version (scratch.version), for the scratch viewer. Where the host
+        publishes, a live folder's published copy and why its last copy failed too, for the
+        viewer's Publish (never an archived one's, as the gallery's)."""
         at = f"{scratch_markdown.ARCHIVE}/{name}" if archived else name
         if (v := scratch.version(Path(_scratch_dir), at)) is None:
             raise HTTPException(404)  # mid-rewrite, gone or in progress: no answer, not a change
-        return {"version": v}
+        # none for an archived page, at its old link too (no live folder of its name)
+        if archived or not scratch_publish.configured() or not (
+                card := scratch.named(Path(_scratch_dir), name)):
+            return {"version": v}
+        return {"version": v, "publishing": True, "publish": card.get("publish"),
+                "publish_failed": card.get("publish_failed")}
 
     class ScratchPane(BaseModel):
         pane: str
@@ -2639,12 +2712,8 @@ def main() -> None:
     if sys.argv[1:2] in (["export"], ["import"]):
         export.cli(sys.argv[1:])
         return
-    if sys.argv[1:3] == ["scratch", "export"]:
-        cli = argparse.ArgumentParser(prog="tmux-rc scratch export", description=(
-            "Write a scratch folder as static HTML any file host can serve."))
-        cli.add_argument("folder", type=Path)
-        cli.add_argument("out", type=Path)
-        scratch.export(**vars(cli.parse_args(sys.argv[3:])), web=WEB_DIR)
+    if sys.argv[1:2] == ["scratch"]:
+        scratch_publish.cli(sys.argv[2:], WEB_DIR)
         return
     import uvicorn  # noqa: PLC0415 - entrypoint-only; keeps `import openbus.server` cheap
 
