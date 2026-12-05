@@ -733,3 +733,39 @@ def test_two_composer_turns_are_two_requests(monkeypatch):
 
     asyncio.run(run())
     assert [t[0] for t in typed] == ["%1", "%2", "%1"]
+
+
+def test_a_phone_that_stops_sending_frames_ends_the_session():
+    """A muted phone still sends a frame every 40 ms (silence), so frames that stop mean the
+    phone is gone, even when a relay holds its socket open: the session ends as if it had
+    closed, rather than narrating to nobody. Muted silence and a stop are not that."""
+    silence = {"action": "audio", "data": base64.b64encode(bytes(1280)).decode()}
+
+    class Mic(Browser):
+        def __init__(self, script):
+            super().__init__()
+            self.script = script
+
+        async def receive_json(self):
+            await asyncio.sleep(0.02)
+            if self.script:
+                return self.script.pop(0)
+            await asyncio.Event().wait()  # a socket that is open but silent
+
+    events = []
+
+    class Rec:
+        def mic(self, *a):
+            pass
+
+        def event(self, kind, **fields):
+            events.append(kind)
+
+    s = session()
+    s.meter.rec = Rec()
+    asyncio.run(L._forward_client(Mic([silence] * 10 + [{"action": "stop"}]), s, s.meter, 0.1))
+    assert len(s.ws.sent) == 10 and not events
+    with pytest.raises(WebSocketDisconnect):
+        asyncio.run(L._forward_client(Mic([silence, {"action": "viewing", "on": False}]),
+                                      s, s.meter, 0.1))
+    assert events == ["idle_end"]
