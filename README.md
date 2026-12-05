@@ -3,7 +3,7 @@
 [Website & documentation](https://querystory.github.io/tmux-rc/)
 
 Watch and control whatever runs in a tmux pane — AI coding agents like Codex, Claude
-Code, Gemini CLI, OpenCode and omp, or any other program that prints text — from your
+Code, Gemini CLI, OpenCode, omp and fx, or any other program that prints text — from your
 phone. A small local service reads a `tmux` pane, figures out what's happening, and
 shows a phone-native dashboard: status at a glance, alerts when an agent is blocked on
 a question, tappable answers, and a snapshot timeline.
@@ -291,7 +291,7 @@ Loaded from `.env` at startup (real shell env vars still override). See `.env.ex
 | `TMUXRC_API_DOCS` | unset | `1` serves `/apidocs` and `/apiredoc` (they load third-party JS); `/openapi.json` is always on |
 | `TMUXRC_DOCS_DIR` | `docs-site/serve` beside the package | the built docs site served at `/docs/` (`make docs`); absent = no Docs button |
 | `TMUXRC_ENTER_SETTLE_S` | `0.3` | pause between typed text and the Return that submits it; agent TUIs read a Return inside a paste burst as a newline. Raise it if a TUI swallows submits, `0` disables |
-| `TMUXRC_LAUNCHERS` | Claude, Codex, OpenCode, omp, Gemini, Antigravity, Shell | New session entries, inline JSON or a path to it: `[{"label":"Codex (high)","command":"codex -c model_reasoning_effort=high","icon":"codex"}]`. `icon`: a built-in logo (claude/codex/gemini/antigravity/opencode/omp/shell) or an image URL; `provider` (`claude`/`codex`) picks whose [accounts](docs/design/agent-accounts.md) it runs on when the icon does not say |
+| `TMUXRC_LAUNCHERS` | Claude, Codex, OpenCode, omp, fx, Gemini, Antigravity, Shell | New session entries, inline JSON or a path to it: `[{"label":"Codex (high)","command":"codex -c model_reasoning_effort=high","icon":"codex"}]`. `icon`: a built-in logo (claude/codex/gemini/antigravity/opencode/omp/fx/shell) or an image URL; `provider` (`claude`/`codex`) picks whose [accounts](docs/design/agent-accounts.md) it runs on when the icon does not say |
 | `TMUXRC_LIVE_MODE` | unset (off) | `1` enables Chat and Voice ([Live Mode](docs/design/live-mode.md)) |
 | `TMUXRC_LIVE_REGION` | `us-central1` | Vertex region for voice models (needs one that serves them; not `global`) |
 | `TMUXRC_LIVE_MODELS` | Gemini 2.5 voice on Vertex, plus the chat defaults | the models Chat and Voice offer, inline JSON or a path (`.env.example` has the shape, backends and rates) |

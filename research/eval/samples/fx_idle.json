@@ -1,0 +1,11 @@
+{
+  "description": "Invented fresh fx welcome screen running Claude Opus backend; host tool must stay fx.",
+  "current_command": "fx",
+  "capture": "\ud835\udc87x v0.0.18 \u00b7 Run /help for commands\n\n\u276f \n\nauto \u00b7 opus 4-7 \u00b7 ~/herb-garden (main)\n",
+  "expected": {
+    "tool": "fx",
+    "activity": "idle",
+    "fresh": true,
+    "headline": "fx ready for a task"
+  }
+}
