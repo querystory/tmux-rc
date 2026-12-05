@@ -30,8 +30,9 @@ from . import demo_runs
 # This run's files (history, scratch): the dir its harness named (scripts/demo_browser.mjs)
 # or one named by this pid, made once the gone runs are cleared (scripts/demo_runs.py), as
 # a full temp root may have room for nothing else.
-demo_runs.prune()
-if named := os.environ.get("TMUXRC_DEMO_RUN"):  # private and new, as mkdtemp's: never one
+named = os.environ.get("TMUXRC_DEMO_RUN")
+demo_runs.prune(*demo_runs.roots() | ({Path(named).parent} if named else set()))
+if named:  # private and new, as mkdtemp's: never one
     (RUN := Path(named)).mkdir(mode=0o700, parents=True)  # planted in a shared root; its root
     # made if missing, as Node's tmpdir() names TMPDIR whether or not it exists
 else:
