@@ -8,12 +8,16 @@
 // repo's own package.json stays browser-free.
 import { spawn, execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
+import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
 const playwright = process.env.PLAYWRIGHT_DIR || path.join(homedir(), ".cache/tmux-rc/playwright");
 export const { chromium, webkit } = createRequire(path.join(playwright, "/"))("playwright");
+// A signal ends node without its "exit" event, which kills each demo's server and clears its run.
+for (const [signal, n] of [["SIGHUP", 1], ["SIGINT", 2], ["SIGTERM", 15]]) process.once(signal, () => process.exit(128 + n));
+
 export const WIDE = { width: 1440, height: 900 }, PHONE = { width: 390, height: 844 };
 
 // Motion off, and the UI font pinned to what Linux already renders for the app's stack:
@@ -142,13 +146,22 @@ export async function startDemo(tree = process.cwd(), env = {}, browse = launch)
   const python = (...args) => ["uv", ["run", "--directory", tree, "python", ...args]];
   const now = Number(execFileSync(...python("-c", "from scripts.demo_fleet import NOW; print(NOW)"), { encoding: "utf8" }));
   const port = await freePort();
-  const server = spawn(...python("-m", "scripts.demo_server", String(port)), { stdio: "inherit", env: { ...process.env, ...env }, detached: true });
+  // The server's run dir, named by this pid (scripts/demo_runs.py): the server is SIGKILLed,
+  // so this process clears it, and the next server clears it if this one dies first.
+  const run = mkdtempSync(path.join(tmpdir(), `tmux-rc-demo-${process.pid}-`));
+  const server = spawn(...python("-m", "scripts.demo_server", String(port)), { stdio: "inherit",
+    env: { ...process.env, ...env, TMUXRC_DEMO_RUN: run }, detached: true });
   const base = `http://127.0.0.1:${port}`;
   let browser;
   // SIGKILL the whole group: uv and uvicorn ignore SIGTERM mid-seed, and an orphan keeps node alive.
+  const stop = () => {
+    try { process.kill(-server.pid, "SIGKILL"); } catch { /* already gone */ }
+    rmSync(run, { recursive: true, force: true });
+  };
+  process.once("exit", stop);
   const close = async () => {
     await browser?.close();
-    try { process.kill(-server.pid, "SIGKILL"); } catch { /* already gone */ }
+    stop();
   };
   try {
     await waitUp(`${base}/api/version`, server);

@@ -25,26 +25,15 @@ from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
+from . import demo_runs
 
-def _prune(tmp: Path) -> None:
-    """Remove the runs whose server is gone: scripts/demo_browser.mjs SIGKILLs it, so no
-    run can clean up after itself, and thousands of them once filled /tmp."""
-    for old in tmp.glob("tmux-rc-demo-*-*"):
-        try:
-            os.kill(int(old.name.split("-")[3]), 0)
-        except ProcessLookupError:
-            shutil.rmtree(old, ignore_errors=True)
-        except (OSError, ValueError, OverflowError):  # alive (as another user), or not a run
-            pass
-
-
-# This run's files (history, scratch), named by its pid so a later run can tell it is gone,
-# made once the gone ones are cleared: a full /tmp may have room for nothing else. The root
-# is named as gettempdir() looks for it, not asked of it: its write probe would skip a full
-# one for a fallback.
-_prune(Path(next(filter(None, map(os.environ.get, ("TMPDIR", "TEMP", "TMP"))), "/tmp")))
-RUN = Path(tempfile.mkdtemp(prefix=f"tmux-rc-demo-{os.getpid()}-"))
-_prune(RUN.parent)  # where tempfile put it, if it passed the named root over (unwritable)
+# This run's files (history, scratch): the dir its harness made (scripts/demo_browser.mjs)
+# or one named by this pid, made once the gone runs are cleared (scripts/demo_runs.py), as
+# a full temp root may have room for nothing else.
+demo_runs.prune(demo_runs.root())
+RUN = Path(os.environ.get("TMUXRC_DEMO_RUN")
+           or tempfile.mkdtemp(prefix=f"tmux-rc-demo-{os.getpid()}-"))
+demo_runs.prune(RUN.parent)  # where tempfile put it, if it passed the named root over
 atexit.register(shutil.rmtree, RUN, ignore_errors=True)
 
 # Before openbus.server loads .env: an existing variable wins over the file, so an empty

@@ -68,9 +68,14 @@ install-digest:
 	systemctl --user daemon-reload
 	systemctl --user enable --now tmux-rc-digest.timer
 
+# The suite starts demo servers (tests/*.mjs, scripts/demo_browser.mjs), each with a run dir
+# in the temp root: fail if it left one behind (scripts/demo_runs.py lists the orphans).
 test:
-	uv run pytest -q tests/
-	node --test tests/*.mjs
+	@before="$$(uv run python -m scripts.demo_runs)"; \
+	uv run pytest -q tests/ && node --test tests/*.mjs; status=$$?; \
+	left="$$(uv run python -m scripts.demo_runs | grep -vxF "$$before")"; \
+	if [ -n "$$left" ]; then echo "make test left demo run dirs behind:"; echo "$$left"; exit 1; fi; \
+	exit $$status
 
 # Lint the whole tree against the ruleset in pyproject.toml. Read-only — this is the
 # gate; `make fmt` is the same rules with the safe fixes applied. Deliberately NOT
