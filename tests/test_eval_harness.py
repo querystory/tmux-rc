@@ -11,7 +11,9 @@ from research.eval.harness import (
 )
 
 _VALID_ACTIVITY = {"running", "waiting", "idle", "compacting", "quota_blocked"}
-_VALID_TOOL = {"claude", "codex", "gemini", "antigravity", "opencode", "omp", "shell", "unknown"}
+_VALID_TOOL = {
+    "claude", "codex", "gemini", "antigravity", "opencode", "omp", "freehand", "shell", "unknown",
+}
 
 
 def _sample(**expected) -> Sample:

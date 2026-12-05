@@ -139,7 +139,7 @@ def test_bootstrap_prompt_explains_opencode_model_identity():
         return {"summary": "OpenCode session"}
 
     bootstrap(_pane(cmd="opencode"), "Claude Opus 5.5\nOpenCode 1.18.32", llm)
-    assert "OpenCode and omp can run Claude, GPT, or Gemini models" in seen["prompt"]
+    assert "OpenCode, omp, and Freehand can run Claude, GPT, or Gemini models" in seen["prompt"]
 
 
 def test_payload_leads_with_foreground_process():
@@ -246,6 +246,11 @@ def test_omp_status_row_sets_cost_and_context(spend, cost, bar):
     ("node", "x", "node\0/opt/nvm/bin/codex\0", "codex"),
     ("node", "x", "node\0/opt/nvm/bin/claude\0--resume\0", "claude"),
     ("node", "x", "node\0server.js\0", "opencode"),  # not an agent: the model decides
+    # a pip/uv-installed Python agent runs as python/python3; the script or -m module names it
+    ("python3", "x", "python3\0/opt/venv/bin/freehand\0", "freehand"),
+    ("python3.13", "x", "python3.13\0-m\0freehand\0", "freehand"),
+    ("python3", "x", "python3\0server.py\0", "opencode"),  # not an agent: the model decides
+    ("python3", "π ⠧ x", "python3\0server.py\0", "opencode"),  # omp title only applies to bun/node
 ])
 def test_host_tool_from_the_process_tree(monkeypatch, command, title, child, tool):
     proc = {("10", "cmdline"): "bash\0", ("10", "task/10/children"): "11 ",
@@ -2013,6 +2018,26 @@ def test_antigravity_process_wins_over_backend_model(command):
     assert result["tool"] == "antigravity"
 
 
+def test_freehand_process_wins_over_backend_model_and_scopes_hint():
+    seen = {}
+
+    def llm(system, text):
+        seen["prompt"] = system
+        return {"tool": "codex", "activity": "idle", "model": "gpt-5.4"}
+
+    screen = ("  Freehand  v0.4.0\n  Give the model a freehand!\n\n"
+              "────────────\n› \n────────────\ngpt-5.4 · high · ? for shortcuts\n")
+    result = classify(_pane("freehand"), screen, llm)
+    assert result["tool"] == "freehand"
+    assert "report tool=freehand" in seen["prompt"]
+    # Other agents' prompts stay untouched.
+    other = {}
+    classify(_pane("claude"), "❯ ", lambda s, _t: other.setdefault("prompt", s) and {
+        "tool": "claude", "activity": "idle",
+    })
+    assert "report tool=freehand" not in other["prompt"]
+
+
 def test_a_checked_row_is_still_the_highlighted_row():
     # Claude Code's /mcp list marks each server's state (✔ connected, ✘ failed) before its
     # name: that mark is drawing, like a radio's, not part of the row.
@@ -2138,7 +2163,18 @@ def test_resume_is_offered_only_over_an_empty_composer():
              ("codex", ("  Recent: Sort the seed list\n› \n\n  Explain how context used is "
                         "calculated"), "", False),
              ("codex", ("  Recent: Sort the seed list\n› \n  Explain how context used is "
-                        "calculated\n\n  100% context left · ? for shortcuts"), "", False)]
+                        "calculated\n\n  100% context left · ? for shortcuts"), "", False),
+             # Freehand: › row between two ─ rules, footer below (vim NORMAL blocks /resume).
+             ("freehand", ("  Recent: Sort the seed list\n────────────\n› {}\n────────────\n"
+                           "gpt-5.4 · high · ? for shortcuts"), "", True),
+             ("freehand", ("  Recent: Sort the seed list\n────────────\n› {}\n────────────\n"
+                           "gpt-5.4 · high · ? for shortcuts"),
+              f"{tmux.PLACEHOLDER_OPEN}Ask anything · / commands · @ files{tmux.PLACEHOLDER_CLOSE}",
+              True),
+             ("freehand", ("  Recent: Sort the seed list\n────────────\n› \n  second line\n"
+                           "────────────\ngpt-5.4 · high · ? for shortcuts"), "", False),
+             ("freehand", ("  Recent: Sort the seed list\n────────────\n› {}\n────────────\n"
+                           "gpt-5.4 · high · -- NORMAL -- · i or a to type"), "", False)]
     for tool, screen, draft, resumable in cases:
         # The model's own "resumable" is no evidence: only the composer check sets it.
         model = {**read, "tool": tool, "resumable": True}

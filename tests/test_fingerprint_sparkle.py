@@ -154,6 +154,13 @@ def test_opencode_spinner_appearance_changes_the_fingerprint():
     assert _fingerprint(idle) != _fingerprint(running)
 
 
+def test_freehand_spinner_and_timer_frames_share_one_fingerprint():
+    """Freehand's pen spinner (◜◠◝◞◡◟) and elapsed counter must not reparse every tick."""
+    base = " {} Connecting to model…  {} · ↓ 1.2k tokens · esc to interrupt"
+    frames = [_fingerprint(base.format(glyph, f"{i}s")) for i, glyph in enumerate("◜◠◝◞◡◟", 1)]
+    assert len(set(frames)) == 1
+
+
 def _omp_frame(timer, spinner, spend, meters, tool):
     """Trimmed rows of two consecutive real 1s frames of an omp subagent run."""
     return (

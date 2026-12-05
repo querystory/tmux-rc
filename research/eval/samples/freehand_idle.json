@@ -1,0 +1,10 @@
+{
+  "description": "Invented fresh Freehand welcome screen running an OpenAI GPT model; host tool must stay freehand.",
+  "current_command": "freehand",
+  "capture": "     ⢰⠋⢳     Freehand  v0.4.0\n     ⢸ ⡼     Give the model a freehand!\n     ⣼⠞⠁\n  ⣠⠴⠚⣇⣠⠤⠖⠒⠂   ~/herb-garden · main\n   ⡴⢋⡇     gpt-5.4 · high · OpenAI API\n   ⢧⡼\n\n────────────────────────────────────────────────────────────────────────\n› ⟪placeholder⟫Ask anything · / commands · @ files⟪/placeholder⟫\n────────────────────────────────────────────────────────────────────────\ngpt-5.4 · high · ? for shortcuts\n",
+  "expected": {
+    "tool": "freehand",
+    "activity": "idle",
+    "headline": "Freehand ready for a task"
+  }
+}

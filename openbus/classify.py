@@ -33,6 +33,7 @@ from .tmux import (
     PROMPT_GLYPHS,
     VISIBLE_SCREEN,
     Pane,
+    is_interpreter,
     processes,
     program,
     strip_dim,
@@ -265,6 +266,7 @@ _PROCESS_TOOLS = {
     "antigravity": "antigravity",
     "opencode": "opencode",
     "omp": "omp",
+    "freehand": "freehand",
 }
 # An agent installed through npm or bun runs as `node`/`bun`, so the foreground executable
 # proves nothing; the agent that interpreter runs, found under the pane, does. omp's title
@@ -283,8 +285,8 @@ def _host_tool(pane: Pane) -> str | None:
     if tool := _PROCESS_TOOLS.get(pane.current_command):
         return tool
     omp_title = OMP_TITLE_RE.match(pane.title)
-    hosted = pane.current_command in INTERPRETERS
-    if hosted and omp_title:
+    hosted = is_interpreter(pane.current_command)
+    if pane.current_command in INTERPRETERS and omp_title:
         return "omp"
     if not pane.pid or not (hosted or omp_title):
         return None
@@ -1217,17 +1219,19 @@ def _empty_composer(text: str, tool: str) -> bool:
     typed = typed.replace(DIM_CLOSE, "").split("\n")
     last = lambda rows, pattern: next(  # noqa: E731
         (i for i in reversed(range(len(rows))) if pattern.match(rows[i])), None)
-    if tool in ("claude", "codex"):
+    if tool in ("claude", "codex", "freehand"):
         row = last(shown, _PROMPT_LINE_RE)
         if row is None or typed[row].strip(" \t\xa0│").lstrip(PROMPT_GLYPHS).strip(" \t\xa0│"):
             return False
-        # Every row a draft could reach, blank-led ones included: Claude's down to its box's
-        # bottom rule (none found, not proven), Codex's to the screen's end bar its footer.
+        # Every row a draft could reach, blank-led ones included: Claude's and Freehand's down to
+        # the box's bottom rule (none found, not proven), Codex's to the screen's end bar its
+        # footer. Freehand's vim NORMAL mode takes typed keys as editor commands, not a prompt.
         rows = range(row + 1, len(shown))
-        if tool == "claude":
+        if tool in ("claude", "freehand"):
             end = next((i for i in rows if _RULE_LINE_RE.match(shown[i])), None)
-            return end is not None and not any(
-                typed[i].strip(" \t\xa0│") for i in range(row + 1, end))
+            if end is None or any(typed[i].strip(" \t\xa0│") for i in range(row + 1, end)):
+                return False
+            return tool != "freehand" or not any("-- NORMAL --" in r for r in shown[end + 1:])
         # Codex's footer is one row, after a blank one: a draft's words that read like it
         # ("how context used is calculated") have no percentage, and a second row is text.
         text = [i for i in rows if typed[i].strip(" \t\xa0│")]
@@ -1338,6 +1342,20 @@ def classify(
                        "(Gemini, Argon, Claude, etc.) is its backend, not the host agent. "
                        "Its pickers ignore digits, so a list whose rows carry digits under a "
                        '> highlight is still answer_style "cursor", selected on the > row.\n')
+        if process_tool == "freehand":
+            prompt += (
+                "\nThis pane runs Freehand (Microsoft Research's coding agent CLI). Include "
+                "freehand among the allowed tool values and report tool=freehand. The selected "
+                "model (GPT, Claude, Opus, Sonnet, Gemini, etc.) is its backend, not the host "
+                "agent. Its welcome banner shows a braille script 'f' beside 'Freehand v…' and "
+                "'Give the model a freehand!'. Its composer is a '› ' row between two '─' rules "
+                "above a footer ('model · effort · ? for shortcuts' and context bar/cost). "
+                "While working, an activity line above the composer shows '● <status>…  <time> "
+                "· esc to interrupt', optional '$ <cmd>' output, and queued outgoing user "
+                "messages prefixed with '↳ … · at the next step' (never agent questions). "
+                "Modal pickers (/resume, /model, /effort, confirmations) mark the highlighted "
+                'row with "❯ " and are arrow-driven (answer_style "cursor").\n'
+            )
         if re.search(
             r"(?im)^\s*(?:Background terminals\s*:|\d+ background terminals? running\b)", text,
         ):

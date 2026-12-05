@@ -231,6 +231,7 @@ _GENERIC_NAMES = {
     "antigravity",
     "opencode",
     "omp",
+    "freehand",
     "aider",
 }
 
@@ -1212,10 +1213,19 @@ def started_at(ticks: str) -> float:
 INTERPRETERS = ("bun", "node")  # an agent installed through npm or bun runs as one
 
 
+def is_interpreter(cmd: str) -> bool:
+    """Whether `cmd` is a runtime (bun, node, python/python3/python3.x) that may host an agent."""
+    return cmd in INTERPRETERS or cmd == "python" or cmd.startswith("python3")
+
+
 def program(pid: int | str) -> str:
-    """The program a process runs: its argv[0], or the script bun/node runs."""
-    argv = [os.path.basename(a) for a in proc_read(pid, "cmdline").split("\0")[:2]]
-    return argv[-1] if argv[0] in INTERPRETERS else argv[0]
+    """The program a process runs: its argv[0], or the script/module an interpreter runs."""
+    argv = [os.path.basename(a) for a in proc_read(pid, "cmdline").split("\0")[:3] if a]
+    if not argv:
+        return ""
+    if is_interpreter(argv[0]) and len(argv) >= 2:
+        return argv[2] if argv[1] == "-m" and len(argv) >= 3 else argv[1]
+    return argv[0]
 
 
 def ancestors(pid: int):
