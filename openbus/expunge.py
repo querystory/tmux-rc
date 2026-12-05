@@ -97,10 +97,12 @@ def codex_names(home: Path) -> dict:
         return {}
 
 
-def codex_args(pid: str) -> list[str]:
-    """A Codex client's arguments, from its subcommand on: under npm, argv starts node and
-    the wrapper script before it. `login` is its sign-in (accounts.LOGIN), no session."""
-    return [a for a in tmux.proc_read(pid, "cmdline").split("\0")[1:] if not a.endswith("/codex")]
+def codex_args(pid: str) -> list[str] | None:
+    """A Codex client's arguments, from its subcommand on (under npm, argv starts node and
+    the wrapper script before it), or None for one that shows no thread: its sign-in
+    (accounts.LOGIN) or the app-server daemon."""
+    args = [a for a in tmux.proc_read(pid, "cmdline").split("\0")[1:] if not a.endswith("/codex")]
+    return None if args[:1] in (["login"], ["app-server"]) else args
 
 
 def codex_thread(names: dict, title: str, shown: list, screen: str) -> str | None:
@@ -204,8 +206,7 @@ def _agent(pid: int, screen: str, title: str) -> Session | None:
     # Codex's sign-in is no session: the search goes on past it.
     if tmux.proc_read(pid, "comm").strip() != "codex":
         return None
-    args = codex_args(pid)
-    if args[:1] == ["login"]:
+    if (args := codex_args(pid)) is None:
         return None
     # Codex keeps no registry, and its shared app-server, not this client, holds the
     # rollout open: the pane names the thread, by its id on the status line, else by its
