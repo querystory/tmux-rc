@@ -1244,13 +1244,20 @@ def is_interpreter(cmd: str) -> bool:
 
 def program(pid: int | str) -> str:
     """The program a process runs: its argv[0], or the script or -m module an interpreter
-    runs, past the interpreter's own switches (-W and -X take a value). Inline -c code
+    runs, past the interpreter's own switches. One-letter switches may share a dash and
+    take their value attached or as the next word (-umfreehand, -W ignore). Inline -c code
     names no program, so the interpreter stands."""
     argv = [a for a in proc_read(pid, "cmdline").split("\0") if a] or [""]
     args = argv[1:] if is_interpreter(os.path.basename(argv[0])) else []
-    while args and args[0].startswith("-") and args[0] not in ("-m", "-c"):
-        args = args[2 if args[0] in ("-W", "-X") else 1:]
-    args = args[1:] if args[:1] == ["-m"] else [] if args[:1] == ["-c"] else args
+    while args and args[0].startswith("-"):
+        opt = args.pop(0)
+        flags = "" if opt.startswith("--") else opt[1:]
+        cut = next((i for i, f in enumerate(flags) if f in "cmWX"), None)
+        if cut is None:
+            continue
+        value = flags[cut + 1:] or (args.pop(0) if args else "")
+        if flags[cut] in "cm":
+            return value if flags[cut] == "m" and value else os.path.basename(argv[0])
     return os.path.basename((args or argv)[0])
 
 
