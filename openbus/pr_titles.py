@@ -30,7 +30,7 @@ def run_gh(args: list[str], timeout: float, stopping: Event | None = None) -> st
 
 
 def fetch_pr(repo: str, number: int, stopping: Event | None = None) -> dict | None:
-    stdout = run_gh(["pr", "view", str(number), "--repo", repo, "--json", "title,state"], 8,
+    stdout = run_gh(["pr", "view", str(number), "--repo", repo, "--json", "title,state,isDraft"], 8,
                     stopping)
     try:
         data = json.loads(stdout or "")
@@ -38,6 +38,7 @@ def fetch_pr(repo: str, number: int, stopping: Event | None = None) -> dict | No
         return {
             "title": title.strip()[:300] if isinstance(title, str) and title.strip() else None,
             "state": state if state in ("OPEN", "MERGED", "CLOSED") else None,
+            "draft": data.get("isDraft") is True,
         }
     except (ValueError, AttributeError):
         return None
@@ -61,7 +62,8 @@ class PRTitles:
         self._pool.shutdown(wait=False, cancel_futures=True)
 
     def enrich(self, prs: list[dict]) -> list[dict]:
-        """Titled copies of the still-open PRs; merged/closed ones are dropped."""
+        """Titled copies of the still-open PRs, saying which are drafts; merged/closed ones
+        are dropped."""
         with self._lock:
             return self._enrich(prs)
 
@@ -90,6 +92,7 @@ class PRTitles:
                         raise
             if (info or {}).get("state") in ("MERGED", "CLOSED"):
                 continue  # finished upstream: no longer a link worth showing
-            title = (info or {}).get("title")
-            out.append({**pr, **({"title": title} if title else {})})
+            title = (info or {}).get("title")  # a draft marked ready stops being one
+            out.append({**pr, **({"title": title} if title else {}),
+                        **({"draft": info.get("draft", False)} if info else {})})
         return out
