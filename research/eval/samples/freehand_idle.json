@@ -5,6 +5,7 @@
   "expected": {
     "tool": "freehand",
     "activity": "idle",
+    "fresh": true,
     "headline": "Freehand ready for a task"
   }
 }

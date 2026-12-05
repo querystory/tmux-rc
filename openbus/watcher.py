@@ -23,6 +23,7 @@ from functools import partial
 from . import fit, tmux, transcript
 from .classify import (
     _OMP_CTX_RE,
+    _host_tool,
     bootstrap,
     classify,
     prompt_gone,
@@ -30,7 +31,7 @@ from .classify import (
     screen_offers,
 )
 from .history import AGENT_TOOLS, pane_key
-from .llm import backing_off, classify_text, summarize_events
+from .llm import _DEADLINE_S, backing_off, classify_text, summarize_events
 from .pr_titles import PRTitles
 from .repository import github_repository
 from .restore import Recorder
@@ -39,6 +40,11 @@ from .telemetry import emit_pane_event
 logger = logging.getLogger(__name__)
 
 POLL_SECONDS = 1.5
+# One LLM call can take the whole deadline (_DEADLINE_S is TMUXRC_LLM_TIMEOUT_MS/1000
+# + 10), and one pane read can make a follow-up call (a grounding re-read or reply
+# options) before the heartbeat moves. Stale starts after two deadlines plus the old
+# five-poll margin, so the window follows whatever timeout is configured.
+STALE_AFTER_SECONDS = 2 * _DEADLINE_S + 5 * POLL_SECONDS
 # A user wait no earlier parse read is published only when a second capture this long after
 # the first still shows that screen: Codex flashes its own approval review for a moment, and
 # a ~1.5s tick plus the parse would otherwise hold that flash on the card (and push it).
@@ -66,7 +72,7 @@ CHECKPOINT_EVENTS = 100
 DEAD_SERVER_RETENTION = 30 * 86400
 # Bump when classification or the fingerprint changes meaning: stored cards then miss
 # their hash once and every pane is re-read, instead of restoring an older parser's card.
-CARD_VERSION = 122
+CARD_VERSION = 133
 # LLM parse cadence. We capture every tick (cheap, for the snapshot buffer) but only
 # PARSE when the content fingerprint CHANGED vs. the last parse (or on a forced reparse).
 # `changed` compares against _prev_fp, which is written only on a SUCCESSFUL parse — so a
@@ -160,7 +166,9 @@ _VOLATILE_RE = re.compile(
     rf"|(?<= > )S[\d.]+(?={_OMP_ROW})|(?<=\d )\(\+\d+\.\d+\)(?={_OMP_ROW})|{_OMP_BAR}[─╎┃\d.KM]*"
     r"|· \d+ 🛠 · \d+ req · [\d.]+%/[\d.]+[KM]"
     rf"|^ ?\S(?= [\dhms ]+ > {_OMP_ROW})"
-    r"|[⏳✳✻✶✷✽❋⣾⣽⣻⢿⡿⣟⣯⣷◐◓◑◒▰▱■⬝◜◠◝◞◡◟]"  # spinner glyphs (OpenCode, Freehand)
+    # Freehand's pen spinner, only where it leads a row with an elapsed time after it.
+    r"|^ ?[◜◠◝◞◡◟](?= [^\n]*\b\d+[hms]\b)"
+    r"|[⏳✳✻✶✷✽❋⣾⣽⣻⢿⡿⣟⣯⣷◐◓◑◒▰▱■⬝]"  # spinner glyphs (OpenCode's blocks too)
     # (Codex's moving "sparkle" animation needs more than deletion — see _SPARKLE_RE.)
     # trailing whitespace, outside the group so one run has one quantifier, and only from
     # the run's start: a padded row's every space would otherwise rescan it to the end
@@ -474,7 +482,7 @@ class Watcher:
         instead of silently serving stale cards (as happened after a resize/reload)."""
         return (
             self._collection_failed
-            or (self._last_tick > 0 and (time.time() - self._last_tick) > 5 * POLL_SECONDS)
+            or (self._last_tick > 0 and (time.time() - self._last_tick) > STALE_AFTER_SECONDS)
         )
 
     def booted(self) -> bool:
@@ -526,6 +534,10 @@ class Watcher:
                     "idle_seconds": s.get("idle_seconds"),
                     "state_since": s.get("state_since"),  # ts state entered; client ticks it
                     "headline": s.get("headline"),
+                    # The name the user gave the window, else None: tmux.Pane.label is the
+                    # window name exactly when it is one (not a "claude" or "<session>:<N>").
+                    "window_name": s.get("window_name") if s.get("window_name")
+                    == s.get("tmux_label") else None,
                     "prs": list(self._prs.get(pid, [])),
                     "question": self._question_prompt(s),
                     "menu": self._question_menu(s),
@@ -814,7 +826,6 @@ class Watcher:
         if prepublish:
             # Never seed the parse cache with these placeholders.
             focused = tmux.active_pane_id()
-            blank = {"tool": "unknown", "activity": "unknown", "prs": []}
             shown = {s.get("pane_id"): s for s in self.states}
             for p in panes:
                 # A pane already classified keeps its last state here, so republishing
@@ -826,9 +837,12 @@ class Watcher:
                 # an ask the cache holds unconfirmed (_confirmed) is never published here.
                 prior = None if p.id in fresh else shown.get(p.id)
                 # A placeholder still has an age: tmux's own last activity, until the
-                # pane's first tick (which can be a minute away at startup) replaces it.
+                # pane's first tick (which can be a minute away at startup) replaces it,
+                # and the agent its process proves it runs, so a busy pane that a restart
+                # could not restore keeps its avatar while it reads "Summarizing…".
                 s = {"pane_id": p.id, **(dict(prior) if prior else
-                                         {**blank, "last_activity_at": _activity_ts(p)})}
+                                         {"tool": _host_tool(p) or "unknown", "activity": "unknown",
+                                          "prs": [], "last_activity_at": _activity_ts(p)})}
                 s["tmux_active"] = p.id == focused
                 _stamp_identity(s, p)
                 states.append(s)

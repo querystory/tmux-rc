@@ -159,6 +159,8 @@ def test_freehand_spinner_and_timer_frames_share_one_fingerprint():
     base = " {} Connecting to model…  {} · ↓ 1.2k tokens · esc to interrupt"
     frames = [_fingerprint(base.format(glyph, f"{i}s")) for i, glyph in enumerate("◜◠◝◞◡◟", 1)]
     assert len(set(frames)) == 1
+    # Outside that row the glyph is content.
+    assert _fingerprint("Selected symbol: ◜") != _fingerprint("Selected symbol: ◠")
 
 
 def _omp_frame(timer, spinner, spend, meters, tool):

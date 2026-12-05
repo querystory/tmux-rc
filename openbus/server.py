@@ -108,7 +108,7 @@ from .history import History, default_path, pane_key  # noqa: E402
 from .host_security import TrustedHostMiddleware  # noqa: E402
 from .llm import last_error, usage_totals  # noqa: E402
 from .plan_usage import ENV, PlanUsage, canonical  # noqa: E402
-from .push import PushManager, claim_question, contract, pane_input  # noqa: E402
+from .push import ONE_KEY, PushManager, claim_question, contract, pane_input  # noqa: E402
 from .watcher import Watcher, _fingerprint  # noqa: E402
 from .worktrees import Worktrees  # noqa: E402
 
@@ -903,10 +903,10 @@ async def get_state(v: int | None = None):
     # three, and /send refuses it once the pane holds a different ask, has taken input
     # since (a double tap, a second client, a refetch before the reparse lands), or shows
     # a different screen (advanced from the keyboard, its parse not yet published).
-    # Menu questions only: no other answer sends it, and a changed fp would re-enable an
+    # One-key questions only: no other answer sends it, and a changed fp would re-enable an
     # answered text card's buttons (app.js pendingAnswers) before its reply has landed.
     for s in panes:
-        if isinstance(s.get("question"), dict) and s["question"].get("answer_style") == "menu":
+        if isinstance(s.get("question"), dict) and s["question"].get("answer_style") in ONE_KEY:
             fp = ":".join((contract(s, s.get("birth"))[0],
                            str(s.get("input_generation", 0)), s.get("frame", "")))
             s["question"] = {**s["question"], "fp": fp}
@@ -1188,9 +1188,9 @@ def send(pane_id: str, body: SendBody, request: Request):
             outcome="rejected: pane not found",
         )
         raise HTTPException(404, "pane not found")
-    # A menu digit means nothing on its own: the "1" that said Yes to one ask says Yes to
-    # whatever replaced it. So a menu answer names its question, claimed under the send
-    # lock exactly as a push action is.
+    # A menu digit (or a key-style key) means nothing on its own: the "1" that said Yes to
+    # one ask says Yes to whatever replaced it. So a one-key answer names its question,
+    # claimed under the send lock exactly as a push action is.
     w, fp = app.state.watcher, body.question
     birth = w.pane_birth(pane.id) if fp else None  # the incarnation the question names
 
@@ -2542,16 +2542,19 @@ if _scratch_dir:
     @app.get("/api/scratch/{name}/pane")
     def scratch_maker(name: str, archived: bool = False) -> dict:
         """The open pane a scratch folder's messages go to (scratch.maker): the viewer's
-        composer. And its title, for the viewer's bar; an archived folder's is all it has."""
+        composer. And its title and icon, for the viewer's bar and the tab; an archived
+        folder's are all it has."""
         root = Path(_scratch_dir)
         if archived:  # a live folder may have its name since
-            return {"title": (scratch.named(scratch.archive(root), name) or {}).get("title")}
+            page = scratch.named(scratch.archive(root), name) or {}
+            return {"title": page.get("title"), "icon": page.get("icon")}
         watcher = app.state.watcher
         pane = scratch.maker(root, name, list(watcher.states),
                              lambda entry: live.running_pane(entry, watcher)) or {}
         page = scratch.named(root, name) or scratch.named(scratch.archive(root), name) or {}
         return {"pane": pane.get("pane_id"), "birth": pane.get("birth"),
-                "about": scratch.about(root, name), "title": page.get("title")}
+                "about": scratch.about(root, name), "title": page.get("title"),
+                "icon": page.get("icon")}
 
     @app.get("/api/scratch/{name}/version")
     def scratch_version(name: str, archived: bool = False) -> dict:
