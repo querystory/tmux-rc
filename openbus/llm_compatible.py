@@ -38,8 +38,9 @@ def classifier_configured() -> bool:
     """True when a compatible endpoint is opted into.
 
     A blank value counts as unset: an empty ``TMUXRC_LLM_API=`` must not turn off the
-    Vertex route."""
-    return any(os.environ.get(n, "").strip() for n in _ENV)
+    Vertex route. The key alone does not opt in: it lives in openai.env, outside .env,
+    so it stays behind when the other three are removed to go back to Vertex."""
+    return any(os.environ.get(n, "").strip() for n in _ENV[:3])
 
 
 def _loopback(host: str) -> bool:

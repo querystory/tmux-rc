@@ -341,9 +341,12 @@ def test_a_page_instead_of_an_api_reply_pauses_other_calls(synthetic_relay):
     assert llm.backing_off()
 
 
-def test_blank_settings_keep_the_vertex_route(monkeypatch):
+@pytest.mark.parametrize("key", ["  ", "example-endpoint-key"])
+def test_blank_settings_keep_the_vertex_route(monkeypatch, key):
+    """Blank settings, or only the key left behind in openai.env, keep Vertex."""
     for name in llm_compatible._ENV:
         monkeypatch.setenv(name, "  ")
+    monkeypatch.setenv("TMUXRC_LLM_API_KEY", key)
     assert llm_compatible.classifier_configured() is False
     assert llm_compatible.classifier_endpoint() is None
     seen = []
