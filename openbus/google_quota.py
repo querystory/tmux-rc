@@ -201,6 +201,7 @@ class GoogleQuota:
     def __init__(self, read=keyring, post=post):
         self.read, self.post = read, post
         self._projects: dict[str, str] = {}  # a Gemini CLI login's Code Assist project
+        self._homes: set[Path] = set()  # every home a Gemini CLI pane has run under
 
     def login(self, tool: str, home: Path) -> dict | None:
         raw = self.read(ITEMS[tool])
@@ -211,13 +212,15 @@ class GoogleQuota:
         whether or not a pane runs it, so the meters show before one starts. An agy pane
         on gcloud ADC (AGY_ADC_AUTH) is not on that login."""
         envs = [(t, e, p) for t, e, p in envs if not _adc(t, e)]
-        homes = sorted({Path.home(), *(_home(e) for t, e, _ in envs if t == "gemini")})
+        homes = {Path.home(), *(_home(e) for t, e, _ in envs if t == "gemini")}
+        self._homes |= homes
         # Gemini CLI's keyring slot is machine-wide like agy's: every home is on one login,
-        # named by the home that signed in last (its google_accounts.json was written then).
+        # named by the home that signed in last (its google_accounts.json was written then),
+        # including a home whose panes have closed, so the name holds when they do.
         # Only file logins are per home.
         shared = self.read(ITEMS["gemini"])
-        groups = [("antigravity", [Path.home()]),
-                  *([("gemini", homes)] if shared else [("gemini", [h]) for h in homes])]
+        groups = [("antigravity", [Path.home()]), *([("gemini", sorted(self._homes))] if shared
+                                                   else [("gemini", [h]) for h in sorted(homes)])]
         out: dict[tuple[str, str], dict] = {}
         for tool, group in groups:
             login = self.login(tool, max(group, key=_signed_in))

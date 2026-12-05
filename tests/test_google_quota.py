@@ -221,6 +221,8 @@ def test_a_keyring_gemini_login_is_one_account_across_homes(monkeypatch, tmp_pat
     [(key, account)] = q.accounts(envs).items()  # one slot, so one account, not one per home
     assert key == ("gemini", "new@example.com")  # named by the home that signed in last
     assert account["panes"] == ["%1", "%2"]
+    [key] = q.accounts(envs[:1])  # the last pane under "b" closed: the same login's name
+    assert key == ("gemini", "new@example.com")
 
 
 def test_a_panes_project_alias_is_kept_once_the_pane_closes(monkeypatch, tmp_path):
