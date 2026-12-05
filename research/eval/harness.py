@@ -290,7 +290,7 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
         if missing := [t for t in want_q.get("shown_includes", []) if t.lower() not in shown]:
             diffs.append(f"question as shown: {shown!r} lacks {missing!r}")
         words = set(re.findall(r"\w+", " ".join([shown, *pills]).lower()))
-        if bare := [t for t in want_q.get("shown_excludes", []) if t in words]:
+        if bare := [t for t in want_q.get("shown_excludes", []) if t.lower() in words]:
             diffs.append(f"question as shown: {shown!r} / {pills!r} keeps {bare!r}")
     # Presence-only fields. `copyables` is here rather than compared by content: the
     # LABEL is free prose and the TEXT is a verbatim payload whose exact whitespace we
