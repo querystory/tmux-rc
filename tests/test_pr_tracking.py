@@ -200,3 +200,21 @@ def test_a_pane_outside_a_checkout_publishes_only_the_pr_its_screen_names(monkey
     pane = _Pane()
     monkeypatch.setattr(pane, "cwd", "/home/dev/src/acme")
     assert w._tick_pane(pane)["prs"] == [{"repo": "acme/shop", "number": 817}]
+
+
+def test_a_screen_link_keeps_when_it_first_showed_until_it_leaves():
+    w = Watcher(None, use_llm=False)
+    a, b = {"href": "https://a.example/", "text": "A"}, {"href": "https://b.example/"}
+
+    def seen(at, links):
+        card = w._first_seen({"pane_id": "%1", "updated_at": at,
+                              **({"links": links} if links else {})})
+        return [x["seen"] for x in card.get("links") or []]
+    assert seen(200, [a]) == [200]
+    assert seen(300, [b, a]) == [300, 200]  # a: still when it first showed
+    assert seen(400, None) == []  # a read with no links: both left the screen
+    assert seen(500, [a]) == [500]  # so a is new again
+    assert seen(600, [{**a, "seen": 1}]) == [500]  # the model's own "seen" is no stamp
+    w._first_seen({"pane_id": "%1", "updated_at": 700, "links": [{"href": []}, a]})  # no TypeError
+    w._gc(alive=set())
+    assert "%1" not in w._link_seen

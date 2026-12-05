@@ -285,7 +285,7 @@ def test_summary_only_rebuilds_the_page_and_changes_nothing_else(monkeypatch, tm
     folder = tmp_path / "scratch" / "pr-loop-example-org-widget-7"
     folder.mkdir(parents=True)
     (folder / "index.md").write_text("old page")
-    (folder / "meta.json").write_text('{"updating": "x"}')
+    (folder / "meta.json").write_text('{"updating": "x", "publish": "https://x.example/p/"}')
     monkeypatch.setattr(P, "observe", lambda *a: obs(branch="b"))
     monkeypatch.setattr(P, "worktrees", lambda cwd: ({}, cwd))
     monkeypatch.setattr(P, "gather", lambda *a: raw_facts())
@@ -299,7 +299,7 @@ def test_summary_only_rebuilds_the_page_and_changes_nothing_else(monkeypatch, tm
     assert not (folder / "index.md").exists()
     assert "Merge <em>#7</em>?" in (folder / "index.html").read_text()
     meta = json.loads((folder / "meta.json").read_text())
-    assert "updating" not in meta
+    assert "updating" not in meta and meta["publish"]  # still opted in (scratch_publish)
     assert meta["description"].startswith("pr-loop recommends merging widget #7")
 
 
