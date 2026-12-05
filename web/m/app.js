@@ -6,7 +6,7 @@ import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, bl
 import { answerBody, pickCursorRow, STALE, UNTAKEN } from "/cursor-pick.js";
 import { setupPush } from "/push.js";
 import { linkGroups, askLink } from "/pr-links.js";
-import { needsYou, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, newestFirst, stillOnPane, paneName, AGENT_TOOLS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, LAUNCH_GRACE_MS, age, since, esc, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, loadedAssetVersion } from "/m/pane-model.js";
+import { needsYou, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, newestFirst, stillOnPane, paneName, AGENT_TOOLS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, loadedAssetVersion } from "/m/pane-model.js";
 import { tabIcon } from "/tab-icon.js";
 import { digestHtml } from "/m/digest.js";
 import { parseHash, formatHash, dropOneShots, historyMode, PAGES, scratchUrl } from "/m/url-state.js";
@@ -178,6 +178,7 @@ let dashboard = false, page = null;
 const CARDS = { heat: "heat-card", usage: "usage-panel", graph: "graph-card" };
 const dashboardVisible = () => !active && (WIDE.matches || dashboard);
 let panes = [], statePanes = [], paneIds = null, accountsAt = 0, active = null, view = "summary", filter = [], loaded = false, booted = false, tmuxRunning = true;
+let stateStale = false;
 let focusPushComposer = false, linked = null; // linked: a link's draft, offered once its pane's state is in (offerDraft)
 // The sort is a per-browser preference, as the sidebar's grouping is: how you like to read the
 // list, not what a link should show. A phone's Settings and the wide filter menu share it.
@@ -378,6 +379,7 @@ function clearFilters() {
 // (see pane-model.js). A pane this page is still closing is endPane's to leave, once its
 // request answers: the live stream 404s on it as soon as the window dies.
 function leaveMissingPane(id) {
+  if (launched?.id === id) launched = null;
   if (!stillOnPane(location.hash, id) || (ending.has(id) && !ending.get(id).done)) return;
   navigate(null, "summary", { mode: "replace" });
   notice("That pane isn't running.");
@@ -1252,7 +1254,7 @@ function render() {
   // Has the daemon's word on this pane settled? Every "it's gone" wording below turns on
   // this rather than on `booted` alone, so the grace reads as "still loading" throughout
   // instead of announcing the pane unavailable on a screen we are deliberately holding.
-  const settled = booted && !awaitingLaunch(launched, active);
+  const settled = booted && !awaitingLaunch(launched, active, Date.now(), stateStale);
   if (settled && loaded && !pane) { leaveMissingPane(active); return; }
   text($("pane-title"), (pane && paneName(pane)) || (settled ? "Pane unavailable" : "Loading pane"));
   // Expunge is offered only where it can work: a Claude Code or Codex pane (the server refuses the rest anyway).
@@ -1914,6 +1916,7 @@ async function pollState(signal) {
       $("ctrl-b").hidden = data.prefix === "C-b"; // absent prefix: can't know it's C-b, so show it
       if (!document.hidden) { refreshHistory(); refreshCached(); }
       pruneDrafts();
+      stateStale = !!data.stale;
       text($("connection"), data.stale ? "Stalled" : "Live");
       $("connection").classList.toggle("online", !data.stale);
       const u = data.usage; // LLM spend this run: parser + voice, the debug readout the old UI kept under its status dot
@@ -1957,7 +1960,7 @@ function pruneDrafts() {
 }
 function updateComposer() {
   if (!active) return;
-  const available = panes.some((p) => p.pane_id === active);
+  const available = paneDeliverable(panes, active, launched, Date.now(), stateStale);
   const value = draft();
   // A pane at a password prompt (its tty stopped echoing) swaps the draft for a password
   // field. Its value lives only in that input: never a draft, never stored, cleared
@@ -1981,7 +1984,7 @@ const online = () => $("connection").classList.contains("online");
 function sendWhy() {
   const pane = panes.find((p) => p.pane_id === active), value = draft();
   const secret = !!pane?.secret, empty = secret ? !$("secret").value : !value.segments().length;
-  return sendBlock({ sending, available: !!pane, online: online(), secret, empty });
+  return sendBlock({ sending, available: paneDeliverable(panes, active, launched, Date.now(), stateStale), online: online(), secret, empty });
 }
 // A greyed button (block()) says why when tapped. A submit is left to its form, which asks
 // afresh (sendWhy), so a stale look can never refuse a send that may go.
@@ -1994,7 +1997,7 @@ document.addEventListener("click", (event) => {
 // (web/cursor-pick.js) cannot — a move it wrongly believes happened leaves every later
 // step one row out and commits the wrong row.
 async function sendKeys(body, id = active) {
-  if (sending || !panes.some((p) => p.pane_id === id)) return false;
+  if (sending || !paneDeliverable(panes, id, launched, Date.now(), stateStale)) return false;
   let delivered = false;
   sending = true;
   try {
@@ -2006,6 +2009,7 @@ async function sendKeys(body, id = active) {
     if (delivered && active === id) text($("draft-status"), "Sent");
     startState();
   } catch (error) {
+    if (error?.status === 404 && launched?.id === id) leaveMissingPane(id);
     // 409 on a cursor walk's step: nothing was sent, and the walk rereads and goes again.
     if ("picker" in body && error.status === 409) delivered = STALE;
     // 409 on a menu answer: the pane holds a different question now, and nothing was sent.
@@ -2186,7 +2190,7 @@ async function compose(id, value, birth, fields = {}) {
     if (active === id && !(secret ? value.value : draft(id).segments().length)) text($("draft-status"), "Sent");
     settle(true); startState();
     return true;
-  } catch {
+  } catch (error) {
     if (secret) { if (active === id && !value.value) value.value = sent; } // the one field is the open pane's
     else {
       // Into whichever composer holds this pane's draft now: opening the pane mid-send moves
@@ -2195,6 +2199,7 @@ async function compose(id, value, birth, fields = {}) {
       const owner = [...viewerDrafts.values(), renderSidebar.drafts.get(id)].includes(value) ? value : draft(id), typed = owner.segments();
       owner.replace([...owner.adopt(sent), ...typed.length ? [{ text: "\n" }] : [], ...typed]);
     }
+    if (error?.status === 404 && launched?.id === id) leaveMissingPane(id);
     notice(KEPT);
     settle(false); return false; // last: it renders, and a render that throws must not lose the draft
   } finally { sending = false; render(); }
@@ -2690,7 +2695,11 @@ $("key-mode").addEventListener("click", () => { if (keysOn()) $("terminal-scroll
 // Not sendKeys: a keystroke must not hold the global `sending` lock (which locks the
 // composer and refuses the next key), nor refresh the whole state on every press.
 const paneInput = inputQueue(({ pane, keys, literal }) => post(paneUrl(pane, "send"), { keys, literal, enter: false })
-  .then(() => true, () => { notice("A keystroke could not be delivered. Check the terminal before typing on."); return false; }));
+  .then(() => true, (error) => {
+    if (error?.status === 404) leaveMissingPane(pane);
+    notice("A keystroke could not be delivered. Check the terminal before typing on.");
+    return false;
+  }));
 const passing = () => keysOn() && WIDE.matches && active && terminalVisible();
 document.addEventListener("keydown", (e) => {
   if (!passing() || e.defaultPrevented) return;

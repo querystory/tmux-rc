@@ -130,9 +130,19 @@ export const stillOnPane = (hash, id) => !!id && parseHash(hash).pane === id;
 // classification, so a hung parse can't hold identity hostage. That is a watcher change
 // (a second publisher racing _publish_states from another thread), not a client one, and
 // it belongs in its own PR — not bolted onto a launcher fix.
+//
+// The clock stays at 30s so a launched command that exits on its own reaches "no
+// longer available" quickly, instead of a loading screen that sits for minutes. A
+// watcher that has stopped is the other case, and the stale hold covers it: while
+// the latest /api/state is stale, awaitingLaunch keeps the launch past this clock.
+// Stale also covers a tick whose pane collection failed, so a pane that keeps failing
+// can hold a dead launch on the loading screen until that collection recovers.
 export const LAUNCH_GRACE_MS = 30000;
-export const awaitingLaunch = (launched, id, nowMs = Date.now()) =>
-  !!id && launched?.id === id && nowMs - launched.at < LAUNCH_GRACE_MS;
+export const awaitingLaunch = (launched, id, nowMs = Date.now(), stale = false) =>
+  !!id && launched?.id === id && (stale || nowMs - launched.at < LAUNCH_GRACE_MS);
+
+export const paneDeliverable = (panes, id, launched, nowMs = Date.now(), stale = false) =>
+  panes.some((pane) => pane.pane_id === id) || awaitingLaunch(launched, id, nowMs, stale);
 
 // Version token in this module's own URL (/v/<version>/m/...), so a page loaded
 // during a deploy can tell that its bundle is stale. Null when the URL has none
