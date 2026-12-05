@@ -135,6 +135,7 @@ const paneUrl = (id, path) => `/api/panes/${encodeURIComponent(id)}/${path}`;
 // the hub sends a call that names one to its machine. A call that names neither, like the
 // launchers, says which with ?machine=; "" is the hub's own.
 const machineOf = (session) => { const [m, rest] = String(session || "").split(":"); return rest !== undefined && machines.some((x, i) => i && x.name === m) ? m : ""; };
+const keyPrefix = () => panes.find((p) => p.pane_id === active)?.prefix ?? prefix; // the active pane's machine's
 const onMachine = (url, machine) => machine ? `${url}?machine=${encodeURIComponent(machine)}` : url;
 const LOGOS = { claude: "/claude.png", codex: "/openai.svg", gemini: "/gemini.svg", antigravity: "/antigravity.svg", opencode: "/opencode.svg", omp: "/omp.svg", shell: "/bash.png" };
 const NO_TMUX = "tmux is not running on this host (it does not survive a reboot).";
@@ -1209,6 +1210,8 @@ function render() {
   paintViewerForm(); // its pane may have closed, or a send started or ended
   const pane = panes.find((p) => p.pane_id === active);
   const inPane = !!active;
+  // Another machine's pane carries its own tmux prefix (peers.py). Absent: can't know it's C-b, so show Ctrl-B.
+  $("ctrl-b").hidden = keyPrefix() === "C-b";
   // Once state has shown us the launched pane the grace record is spent — wherever the
   // user happens to be looking. Keyed on the pane list, not on `active`: a launch the
   // user navigated away from before the first poll would otherwise keep its exemption,
@@ -1915,12 +1918,11 @@ async function pollState(signal) {
       const ids = (data.panes || []).map((p) => `${p.pane_id}:${p.birth}:${p.tool}`).join(); // birth: a recycled id is a new pane
       if (ids !== paneIds || Date.now() - accountsAt > 20000) { paneIds = ids; accountsAt = Date.now(); accounts.refresh(); }
       const wasRunning = loaded ? tmuxRunning : null; // null: the first answer always asks
-      scratchNews(data.scratch); statePanes = data.panes || []; showPanes(); loaded = true; booted = data.booted !== false; tmuxRunning = data.tmux_running !== false; prefix = data.prefix || "C-b"; host = data.host || ""; machines = data.machines || [];
+      scratchNews(data.scratch); statePanes = data.panes || []; showPanes(); loaded = true; booted = data.booted !== false; tmuxRunning = data.tmux_running !== false; prefix = data.prefix; host = data.host || ""; machines = data.machines || [];
       const gone = machines.filter((m) => !m.online).map((m) => m.name).join(", ");
       if (gone && gone !== offline) notice(`Can't reach ${gone}: its panes are back when it answers.`);
       offline = gone;
       if (wasRunning !== tmuxRunning || restore.due()) restore.refresh(); // a server came or went: the offer changes
-      $("ctrl-b").hidden = data.prefix === "C-b"; // absent prefix: can't know it's C-b, so show it
       if (!document.hidden) { refreshHistory(); refreshCached(); }
       pruneDrafts();
       text($("connection"), data.stale ? "Stalled" : "Live");
@@ -2269,7 +2271,7 @@ for (const [label, key, name, aria = label] of [["Esc", "Escape"], ["Tab", "Tab"
   const button = document.createElement("button"); button.title = aria; button.setAttribute("aria-label", aria);
   if (name) html(button, licon(name, 18)); else text(button, label);
   if (key === "C-b") { button.id = "ctrl-b"; button.hidden = true; }
-  button.onclick = () => sendKeys({ keys: key === "prefix" ? prefix : key, enter: false, literal: false });
+  button.onclick = () => sendKeys({ keys: key === "prefix" ? keyPrefix() || "C-b" : key, enter: false, literal: false });
   $("keys").append(button);
 }
 // Fade the right edge only while the key row actually has more to scroll to. A mask
@@ -2796,10 +2798,11 @@ async function openLaunch(fresh, opener, kind) {
 }
 async function loadLaunch(load) {
   launchPick?.remove(); launchPick = null;
-  text($("launch-error"), "Loading agents..."); $("launch-choices").replaceChildren();
+  text($("launch-error"), "Loading agents..."); $("launch-choices").replaceChildren(); $("launch-dirs").replaceChildren();
   const machine = launchOn = launchMachine();
   // Suggestions only (open panes' and past agent sessions' directories); any path works.
-  request(onMachine("/api/sessions/dirs", machine)).then((d) => $("launch-dirs").replaceChildren(...d.dirs.map((dir) => new Option(dir))), () => {});
+  // Only this load's: a slower answer from the machine picked before must not land.
+  request(onMachine("/api/sessions/dirs", machine)).then((d) => { if (load === launchLoad && $("launch-dialog").open) $("launch-dirs").replaceChildren(...d.dirs.map((dir) => new Option(dir))); }, () => {});
   try {
     // The accounts too: the picker below draws from them, and on a first load they may not be in yet.
     const [data, loaded] = await Promise.all([request(onMachine("/api/launchers", machine)), accounts.refresh()]);
@@ -2920,9 +2923,11 @@ async function teleport() {
 }
 // With several Claude accounts the account step comes first, as it does for a launcher.
 // Not before the accounts are in, nor after they failed to load: the session would be asked
-// of the wrong one.
+// of the wrong one. Another machine's session has no picker: its default account answers.
 $("teleport-go").onclick = () => {
-  if (!launchPick || !$("teleport-id").value.trim()) return;
+  if (!$("teleport-id").value.trim()) return;
+  if (launchOn) return teleport();
+  if (!launchPick) return;
   if (!launchAccounts) return text($("launch-error"), "The accounts could not be loaded. Close and try again.");
   launchPick.pick("claude", teleport);
 };

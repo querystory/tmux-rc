@@ -66,12 +66,17 @@ and Origin checks. A request goes to a peer when it names one:
    covers live frames, history, send, compose, images and every other per-pane call.
 2. **In `?machine=lab`:** calls that name no pane, like `/api/launchers` and
    `/api/sessions/dirs`, and `POST /api/sessions` for a new session there.
-3. **In its JSON body:** a `pane_id`, `pane` or `session` with a peer's prefix, such as
-   a new window in `lab:main`. The prefix is stripped before forwarding. A body that
-   names two machines is refused.
+3. **In its JSON body:** a `pane_id`, `pane`, `session` or `was` with a peer's prefix,
+   such as a new window in `lab:main`.
 
-A JSON reply's top-level `pane_id`, `pane` and `session` come back prefixed, so the
-window the hub just opened on lab is `lab:%9` to the phone. Origin, Referer and
+A body's prefixes are stripped whichever of the three chose the peer, so a rename sent to
+`lab:%3` carries the session it showed as `main`, which is what lab compares it with. A
+request that names two machines, in any mix of the three, is refused rather than guessed.
+
+A JSON reply's top-level ids, and the panes in a close's `killed` list, come back
+prefixed, so the window the hub just opened on lab is `lab:%9` to the phone. Each peer
+pane also carries its machine's tmux prefix, for the key row's Prefix button, and its
+worktree key is prefixed, so a clone at the same path on two machines is two checkouts. Origin, Referer and
 `Sec-Fetch-*` are dropped, because the hub has already checked them and they name the
 hub, not the peer. The identity headers pass through, so the peer's audit log still
 says who acted.
@@ -81,7 +86,9 @@ says who acted.
 The hub holds a long-poll on each peer's `/api/state`, exactly as a phone would, and
 bumps `Fleet.seq` whenever a peer's state changes, it goes away, or it comes back. The
 hub's `version` is its watcher's version plus `seq`. Both only grow, so the sum does
-too, and the phone's long-poll ends on a change on any machine. A peer that stops
+too, and the phone's long-poll ends on a change on any machine. Every answer replaces
+the peer's state, even one at an unchanged version: its worktrees refresh on their own
+clock, as the hub's own do, and show on the next state the phone asks for. A peer that stops
 answering drops out of the list, the app says once that it can't be reached, and it is
 polled again every 5s.
 

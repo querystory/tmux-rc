@@ -10,7 +10,9 @@ from fastapi.testclient import TestClient
 
 from openbus import peers
 
-STATE = {"version": 7, "panes": [{"pane_id": "%3", "session": "main", "tool": "claude"}]}
+TREE = {"key": "/src/app/.git", "path": "/src/app"}
+STATE = {"version": 7, "prefix": "C-a",
+         "panes": [{"pane_id": "%3", "session": "main", "tool": "claude", "worktree": TREE}]}
 
 
 def fleet_with(handler):
@@ -45,8 +47,10 @@ def test_parse():
 def test_peer_panes_are_prefixed():
     fleet = fleet_with(lambda r: httpx.Response(500))
     fleet.peers["lab"].state = STATE
+    # Its own prefix for the key row; its checkout keyed apart from a same-path one here.
     assert fleet.panes() == [{"pane_id": "lab:%3", "session": "lab:main", "tool": "claude",
-                              "machine": "lab"}]
+                              "machine": "lab", "prefix": "C-a",
+                              "worktree": {**TREE, "key": "lab:/src/app/.git"}}]
     assert fleet.route("lab:%3")[1] == "%3"
     assert fleet.route("%3") is None
     assert fleet.route("other:%3") is None
@@ -85,6 +89,27 @@ def test_machine_query_and_body_addresses():
     assert len(seen) == 2
 
 
+def test_ids_in_bodies_and_killed_replies():
+    seen = []
+
+    def peer(request):
+        seen.append(request)
+        return httpx.Response(200, json={"ok": True, "killed": [["%3", "41"]]})
+    fleet = fleet_with(peer)
+    fleet.peers["other"] = peers.Peer("other", "http://other.test")
+    client = hub(fleet)
+    # A rename names the pane in its path and the sessions in its body: both lose the prefix.
+    r = client.post("/api/panes/lab%3A%253/rename", json={"was": "lab:main", "session": "lab:work"})
+    assert json.loads(seen[-1].content) == {"was": "main", "session": "work"}
+    assert r.json()["killed"] == [["lab:%3", "41"]]  # endPane finds the peer's pane by it
+    assert client.post("/api/panes/lab%3A%253/rename", json={"was": "main"}).status_code == 200
+    # Two machines in one request: refused, not sent to either.
+    for url, body in (("/api/panes/%253/rename", {"was": "lab:main"}),
+                      ("/api/windows?machine=lab", {"session": "other:main"})):
+        assert client.post(url, json=body).status_code == 400
+    assert len(seen) == 2
+
+
 def test_unreachable_machine_is_a_502():
     def down(request):
         raise httpx.ConnectError("refused")
@@ -115,3 +140,23 @@ def test_follow_tracks_a_peer_coming_and_going(monkeypatch):
     assert lab.state is None and lab.error
     assert fleet.seq == 2  # it arrived once (the unchanged second answer is not news), then left
     assert fleet.machines("hub")[1] == {"name": "lab", "online": False, "error": lab.error}
+
+
+def test_unchanged_version_still_refreshes_state():
+    fresh = {**STATE, "panes": []}  # its worktrees refresh apart from its version
+    answers = [httpx.Response(200, json=STATE), httpx.Response(200, json=fresh)]
+
+    async def peer(request):
+        if answers:
+            return answers.pop(0)
+        await asyncio.sleep(10)
+
+    async def go():
+        fleet = fleet_with(peer)
+        task = asyncio.create_task(fleet.run())
+        await asyncio.sleep(0.1)  # both answers, then a held poll
+        task.cancel()
+        return fleet
+    fleet = asyncio.run(go())
+    assert fleet.peers["lab"].state == fresh
+    assert fleet.seq == 1
