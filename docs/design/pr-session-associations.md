@@ -114,10 +114,15 @@ with a pane, and multiple panes may be associated with the same PR. Closing
 a pane clears its set. If tmux recycles a pane id with a different pid, the old set is
 cleared before the new pane is observed.
 
-The state is memory-only, matching the watcher's other live session state. After a
-daemon restart, the existing semantic bootstrap reads up to 800 lines of scrollback and
-can reconstruct associations whose work evidence remains there. This is useful restart
-recovery, not a durable historical database. Durable cross-session PR history, if ever
+The set is saved in the pane's checkpoint and comes back after a daemon restart whatever
+the pane shows by then, and whichever parser version wrote it. A parser change
+(`CARD_VERSION`) or a new screen invalidates the saved card, which is the model's reading
+of one screen. The set is not such a reading: it accumulates over the session, each
+entry was checked against the screen when it was added, and GitHub retires it. Dropping
+it with the card kept only the PRs still on screen at the restart, though the rest were
+still open. The cost is that a wrong association is no longer purged by a parser bump
+and lasts until GitHub retires it or the pane closes. This is restart recovery for a
+live pane, not a durable historical database. Durable cross-session PR history, if ever
 needed, is a separate design rather than an accidental dependency on agent history.
 
 ## Consumers and routing
