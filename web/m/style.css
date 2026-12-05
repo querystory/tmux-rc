@@ -279,6 +279,7 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
 .link-copy { color: var(--muted); }
 /* A pane's Links, by kind (app.js renderRichContent): each kind's icon, name and count, and
    at its right the rest of that kind. */
+#link-section { padding-top: 14px; } /* its first 36px header row centres its words where a 24px h2 would sit */
 .link-group:not([hidden]) ~ .link-group { margin-top: 16px; }
 .link-group h3 { display: flex; align-items: center; gap: 6px; min-height: 36px; margin: 0; font-size: 13px; }
 .link-group h3 > svg { color: var(--muted); flex: none; }
