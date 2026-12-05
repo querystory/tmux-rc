@@ -2242,3 +2242,27 @@ def test_a_startup_banner_with_no_turn_under_it_is_fresh():
                 r = classify(_pane(tool), f"{VISIBLE_SCREEN}\n{shown}",
                              _llm({"tool": tool, "activity": "idle", **said}))
                 assert (r.get("fresh"), r.get("resumable")) == want, (tool, said, shown)
+
+
+@pytest.mark.parametrize("history, on_screen, kept", [
+    ("", True, True),  # wrapped across rows on the screen: still the link the agent means
+    ("", False, False),
+    ("Sign in at https://kiln.example.com/login?code=42\n", False, False),  # history only
+])
+def test_superseded_ask_keeps_its_link_only_on_screen(history, on_screen, kept):
+    """The re-read of an ask the agent wrote past starts at its last message, below the
+    link that message still points to: the first read's link stands when it is on screen."""
+    url = "https://kiln.example.com/login?code=42"
+    ask = "Open the sign-in link and paste the code here?"
+    newest = "Still waiting on the code from the link above."
+    shown = f"{ask} {url[:20]}\n  {url[20:]}" if on_screen else ask
+    replies = iter([
+        {"tool": "claude", "activity": "waiting", "waiting_on": "user",
+         "question": {"prompt": ask}, "links": [{"text": "Sign in", "href": url}]},
+        {"tool": "claude", "activity": "waiting", "waiting_on": "user",
+         "question": {"prompt": newest}},
+    ])
+    capture = history + _kiln_screen(shown, newest)
+    result = classify(_pane("claude"), capture, lambda *_: next(replies), reply=newest)
+    assert result["question"]["prompt"] == newest
+    assert result.get("links") == ([{"text": "Sign in", "href": url}] if kept else None)
