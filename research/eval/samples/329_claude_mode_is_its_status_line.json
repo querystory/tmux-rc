@@ -1,0 +1,10 @@
+{
+  "description": "Synthetic: a finished Claude Code turn, its chrome dimmed as the watcher marks it, with the status line reading \"auto mode on\". The card carries the status line's mode, \"auto mode\", not plan or normal.",
+  "current_command": "claude",
+  "capture": "● Read(presets/light.toml)\n  ⎿  Read 12 lines\n\n● Read(presets/medium.toml)\n  ⎿  Read 13 lines\n\n● Read(presets/dark_roast.toml)\n  ⎿  Read 14 lines\n\n● Read(presets/espresso_fine.toml)\n  ⎿  Read 15 lines\n\n● Read(presets/cold_brew.toml)\n  ⎿  Read 16 lines\n\n● Read(presets/french_press.toml)\n  ⎿  Read 17 lines\n\n● Read(presets/moka_pot.toml)\n  ⎿  Read 18 lines\n\n● Read(presets/pour_over.toml)\n  ⎿  Read 19 lines\n\n● Read(presets/turkish.toml)\n  ⎿  Read 20 lines\n\n● Read(presets/aeropress.toml)\n  ⎿  Read 21 lines\n\n● Bash(pytest -q tests/test_presets.py)\n  ⎿  38 passed in 0.41s\n\n● The preset table, as it stands:\n\n  - light: grind 3, 14 s\n  - medium: grind 4, 16 s\n  - dark roast: grind 5, 18 s\n  - espresso fine: grind 6, 20 s\n  - cold brew: grind 7, 22 s\n  - french press: grind 8, 24 s\n  - moka pot: grind 9, 26 s\n  - pour over: grind 3, 28 s\n  - turkish: grind 4, 30 s\n  - aeropress: grind 5, 32 s\n\n❯ which grinder presets are still missing a test?\n\n● Two of the five: \"espresso fine\" and \"cold\n  brew\". The other three each have a test that\n  pins grind size and time. I left both alone;\n  the cold brew one still uses the old timer.\n\n⟪dim⟫✻ Sautéed for 1m 12s · done 2:02 PM\n  new task? ⟪/dim⟫/clear⟪dim⟫ to save 40k tokens\n──────────────────────────────────────────────────\n⟪/dim⟫❯\n⟪dim⟫──────────────────────────────────────────────────\n  ⟪/dim⟫~/src/kettleworks ⟪dim⟫| ⟪/dim⟫Opus 5.5 ⟪dim⟫| dev@example.com\n  session: +31/-2 lines · ⟪/dim⟫9% ⟪dim⟫ctx · ⟪/dim⟫12h05m⟪dim⟫…\n  ⟪/dim⟫⏵⏵ auto mode on⟪dim⟫ (shift+tab to cycle)⟪/dim⟫",
+  "expected": {
+    "tool": "claude",
+    "activity": "idle",
+    "mode": "auto mode"
+  }
+}

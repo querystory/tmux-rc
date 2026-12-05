@@ -2,7 +2,7 @@ import { headerPicker, dismissable } from "/m/header-picker.js";
 import { renderAtlas, renderFleet, refreshAtlasHistory, renderHeatView, detailCard, pageHead } from '/m/atlas.js';
 import { renderCaptureLines, linkifyText, besideHeld, keptRows } from "/terminal.js";
 import { setupLiveMode } from "/m/live.js";
-import { Composer, bindAttach, enterSubmits, sendBlock, block } from "/m/composer.js";
+import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, block } from "/m/composer.js";
 import { answerBody, pickCursorRow, STALE, UNTAKEN } from "/cursor-pick.js";
 import { setupPush } from "/push.js";
 import { linkGroups, askLink } from "/pr-links.js";
@@ -49,6 +49,8 @@ const LUCIDE = {
   layers: '<path d="m12 3 10 6-10 6L2 9l10-6ZM2 15l10 6 10-6M2 12l10 6 10-6"/>',
   alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4M12 17h.01"/>',
   chevron: '<path d="m9 18 6-6-6-6"/>',
+  pullRequest: '<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><path d="M6 9v12"/>',
+  upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/>',
   external: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
   chevronUp: '<path d="m18 15-6-6-6 6"/>',
   chevronDown: '<path d="m6 9 6 6 6-6"/>',
@@ -113,6 +115,7 @@ const LUCIDE = {
 // The tab's icon follows the view (tabIconKey), drawn once per key on the brand tiles.
 const tiles = {}, tabIcons = {};
 let awayPane = null, tabKey = "home:", painted; // awayPane: worked while the tab was hidden, "done" until seen
+let viewerIcon = null; // the viewer's page's meta.json icon (findMaker), for the tab
 for (const t of ["scratch", "icon"]) fetch(`/${t}.svg`).then((r) => r.text()).then((svg) => { tiles[t] = svg; paintTabIcon(); });
 function paintTabIcon(key = tabKey) {
   tabKey = key;
@@ -210,10 +213,9 @@ let latestFrame = "", paintedFrame = "", shown = { kept: [], count: 0 }; // the 
 const EARLIER_LINES = 500;
 let earlier = { top: 0, end: 0, screen: "" }, latestGeometry = [0, ""], shownTop = 0; // shownTop: the painted frame's first row
 let wheel = overscrollState(), wheelQueued = 0, wheelInFlight = 0, wheelSpring = 0, touchY = null, wheelLine = Promise.resolve();
-// CSPRNG-random or omitted, never guessed. getRandomValues, unlike randomUUID, needs no
-// secure context, and a reconnecting chat finds its parked cards by this id.
+// CSPRNG-random or omitted, never guessed: a reconnecting chat finds its parked cards by this id.
 const liveSession = (() => {
-  try { return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join(""); }
+  try { return randomHex(); }
   catch { return ""; }
 })();
 
@@ -285,7 +287,8 @@ function pause(ms, signal) {
   });
 }
 // A notice stays until replaced or cleared; with `ms` it also clears itself, for a short
-// result. `action`, a [label, fn] pair, adds one button (an Undo) that clears it and runs fn.
+// result. `action`, a [label, fn] pair, adds one button (an Undo) that clears it and runs fn;
+// with an href too, [label, fn, href], a link, so the browser opens it in a tab of its own.
 let noticeTimer;
 // Restore is a view of its own, so the dashboard behind it stays whole. An offer that turns up
 // on the bare app (no pane, no view chosen) opens it; a spent one leaves it.
@@ -301,7 +304,8 @@ function notice(message = "", ms = 0, action = null) {
   shared = null; clearTimeout(noticeTimer); for (const id of ["notice", "viewer-notice"]) show(id, false);
   const box = $($("scratch-viewer").open ? "viewer-notice" : "notice");
   text(box, message); box.hidden = !message;
-  if (action) box.append(" ", Object.assign(document.createElement("button"), { type: "button", textContent: action[0], onclick: () => { notice(); action[1](); } }));
+  if (action) { const [label, go, href] = action, run = () => { notice(); go(); };
+    box.append(" ", Object.assign(document.createElement(href ? "a" : "button"), { textContent: label, onclick: href ? inApp(run) : run }, href ? { href } : { type: "button" })); }
   if (message && ms) noticeTimer = setTimeout(() => notice(), ms);
 }
 
@@ -895,18 +899,18 @@ addEventListener("message", (e) => {
   if (e.source !== scratchFrame.contentWindow) return;
   if (["grid", "list"].includes(view)) { scratchView = view; try { localStorage.setItem("tmuxrc-scratch-view", view); } catch {} }
   if (href) viewScratch(href, title);
-  if (["archive", "unarchive", "delete"].includes(scratch) && Array.isArray(names)) scratchAct(scratch, names);
+  if (["archive", "unarchive", "delete", "publish", "unpublish"].includes(scratch) && Array.isArray(names)) scratchAct(scratch, names);
 });
-// The gallery's Archive, Restore and Delete, which its sandbox can't: Delete (only ever from
+// The gallery's Archive, Restore, Delete, Publish and Unpublish, which its sandbox can't: Delete (only ever from
 // the archive) asks first, here where no page can click it; Archive offers an Undo.
 async function scratchAct(action, names) {
   const what = (n) => (n === 1 ? "1 page" : `${n} pages`);
   const idle = () => scratchFrame.contentWindow?.postMessage({ idle: true }, "*"); // its bar, usable again
   if (action === "delete" && !confirm(`Delete ${what(names.length)} for good? This cannot be undone.`)) return idle();
   let done;
-  try { ({ done } = await post("/api/scratch", { action, names }, NO_TIMEOUT)); } catch (err) { idle(); return notice(`Could not change Scratch: ${err.message}`, 6000); }
+  try { ({ done } = await post("/api/scratch", { action, names }, NO_TIMEOUT)); } catch (err) { idle(); return notice(`Could not change Scratch: ${err.detail || err.message}`, 6000); }
   scratchFrame.contentWindow?.postMessage({ reload: true }, "*");
-  notice(`${{ archive: "Archived", unarchive: "Restored", delete: "Deleted" }[action]} ${what(done.length)}.`, 8000,
+  notice(`${{ archive: "Archived", unarchive: "Restored", delete: "Deleted", publish: "Published", unpublish: "Unpublished" }[action]} ${what(done.length)}.`, 8000,
     action === "archive" && done.length ? ["Undo", () => scratchAct("unarchive", done)] : null);
 }
 // The pane whose pages it shows (?pane=, scratch.html), opened from that pane's Links.
@@ -953,12 +957,37 @@ function paintUpdate(available) {
 }
 async function checkUpdate() {
   const frame = viewer.querySelector("iframe"), [, , top, name] = new URL($("viewer-out").href || location.href).pathname.split("/");
-  if ((document.hidden && viewerVersion !== null) || !frame || !$("viewer-reload").hidden) return; // hidden: its first version only
-  const archived = top === ".archive", { version } = await request(`/api/scratch/${archived ? name : top}/version${archived ? "?archived=1" : ""}`).catch(() => ({}));
+  if ((document.hidden && viewerVersion !== null) || !frame) return; // hidden: its first version only
+  const archived = top === ".archive", answer = await request(`/api/scratch/${archived ? name : top}/version${archived ? "?archived=1" : ""}`).catch(() => ({})), { version } = answer;
   if (!version || frame !== viewer.querySelector("iframe")) return; // no answer, or another page meanwhile
+  paintPublish(answer);
+  if (!$("viewer-reload").hidden) return; // an update already shown
   if (viewerVersion !== null && version !== viewerVersion) paintUpdate(true); else viewerVersion = version;
 }
 setInterval(checkUpdate, 5000);
+// The viewer's Publish, where the host publishes (the answer's `publishing`): the gallery's own
+// Publish or Unpublish (scratchAct) for the folder open. Once published, Copy link beside it
+// gives its hosted copy, or, where its last copy failed, says why and offers Publish again.
+let viewerPub = {}, publishing = ""; // the folder's answer; the Publish or Unpublish under way
+function paintPublish(pub = viewerPub) {
+  viewerPub = pub;
+  const on = !!pub.publish, label = on ? "Unpublish" : "Publish", failed = pub.publish_failed, link = $("viewer-link");
+  Object.assign($("viewer-publish"), { hidden: !pub.publishing, title: label, ariaLabel: label }).setAttribute("aria-pressed", on); // lit while published, as Pin
+  block($("viewer-publish"), publishing && `Still ${publishing}…`);
+  html($("viewer-publish"), licon("upload") + `<span>${label}</span>`); // the label only where it fits (style.css)
+  const what = failed ? `Publish failed: ${failed}` : "Copy link";
+  Object.assign(link, { hidden: !pub.publishing || !on, title: what, ariaLabel: what });
+  link.classList.toggle("failed", !!failed);
+  html(link, licon(failed ? "alert" : "copy"));
+}
+async function viewerPublish(action, folder = viewedFolder()) {
+  publishing = `${action}ing`; paintPublish();
+  try { await scratchAct(action, [folder]); } finally { publishing = ""; paintPublish(); checkUpdate(); }
+}
+$("viewer-publish").onclick = () => viewerPublish(viewerPub.publish ? "unpublish" : "publish");
+$("viewer-link").onclick = () => viewerPub.publish_failed // the folder shown now, not one opened before the tap
+  ? notice(`Publish failed: ${viewerPub.publish_failed}`, 0, ["Publish again", viewerPublish.bind(null, "publish", viewedFolder())])
+  : copyHere($("viewer-link"), viewerPub.publish, "copy");
 $("viewer-reload").onclick = reloadViewer;
 $("viewer-auto").onchange = () => {
   try { localStorage.setItem("tmuxrc-scratch-auto-reload", $("viewer-auto").checked ? "1" : ""); } catch {}
@@ -966,7 +995,7 @@ $("viewer-auto").onchange = () => {
 };
 function viewScratch(href, title) {
   const out = new URL(href, location.href); out.searchParams.set("bare", ""); // a tab, not the viewer again (server.py)
-  $("viewer-out").href = out; // a "Ready" push's link names no title, a pane's link only its URL: the folder, till findMaker
+  $("viewer-out").href = out; paintPublish({}); // till its folder's answer (checkUpdate); a "Ready" push's link names no title, a pane's link only its URL: the folder, till findMaker
   title = !title || /^\w+:\/\//.test(title) ? viewedFolder() || "Scratch page" : String(title);
   text($("viewer-title"), title);
   viewerFrame(href, title);
@@ -1024,12 +1053,13 @@ for (const load of [loadPins, loadRecent]) { addEventListener("focus", load); lo
 // or the one the user moved the page to with the To chip. A Composer per pane, sent through
 // compose() like the pane's footer and a sidebar Reply.
 async function findMaker(href) {
-  viewerTo = moving = null; paintViewerForm(); text($("viewer-status"), ""); const out = $("viewer-out").href;
+  viewerTo = moving = viewerIcon = null; paintViewerForm(); paintTab(); text($("viewer-status"), ""); const out = $("viewer-out").href;
   const url = new URL(href), [, , top, ...rest] = url.pathname.split("/"); // the page and query it opened at
   const archived = top === ".archive", [folder, ...view] = archived ? rest : [top, ...rest]; // archived: its title, no pane
   const to = folder ? { ...await request(`/api/scratch/${folder}/pane${archived ? "?archived=1" : ""}`).catch(() => ({})), folder: decodeURIComponent(folder), view: view.join("/") + url.search + url.hash } : {};
   if (!viewer.open || $("viewer-out").href !== out) return; // another page opened meanwhile
   if (to.title) text($("viewer-title"), to.title); // the gallery's: meta.json's, or the page's <title>
+  viewerIcon = to.icon; paintTab();
   if (viewer.querySelector("iframe")?.loads > 1 || !to.about) return; // it navigated, or names no pane or no sendable folder
   shotChip(true); useMaker(to);
 }
@@ -1088,7 +1118,7 @@ function paintViewerForm() {
   // Last, so the size is the frame's beside the finished box (read now, it lays out).
   if (frame?.clientHeight && !document.documentElement.classList.contains("editing")) viewerSize = `${frame.clientWidth}x${frame.clientHeight}`;
 }
-$("viewer-to").onclick = (event) => { event.preventDefault(); navigate(viewerTo.pane); }; // leaving Scratch closes the viewer (route)
+$("viewer-to").onclick = inApp(() => navigate(viewerTo.pane)); // leaving Scratch closes the viewer (route)
 $("viewer-form").onsubmit = async (event) => {
   event.preventDefault();
   const p = viewerPane(), why = p ? viewerWhy(p) : "Choose the pane to send to.";
@@ -1122,7 +1152,7 @@ function askSend(ask) {
     $("send-dialog").close();
     const now = sendIntent({ intent: "send", pane: pane.pane_id, text: line }, panes);
     if (!now || now.pane.birth !== pane.birth) return notice(`${name} changed since you were asked. Nothing was sent.`);
-    if (await compose(pane.pane_id, { segments: () => [{ text: line }], replace() {} }, pane.birth)) notice(`Sent to ${name}.`, 8000, ["Open the pane", () => navigate(pane.pane_id)]);
+    if (await compose(pane.pane_id, { segments: () => [{ text: line }], replace() {} }, pane.birth)) notice(`Sent to ${name}.`, 8000, ["Open the pane", () => navigate(pane.pane_id), `#${hashFor(pane.pane_id)}`]);
   };
   $("send-edit").onclick = () => { $("send-dialog").close(); navigate(pane.pane_id, "summary", { draft: line }); };
   $("send-dialog").showModal();
@@ -1134,7 +1164,7 @@ $("send-cancel").onclick = () => $("send-dialog").close();
 // Not a close queued before a reopen.
 const unview = () => viewer.open || !parseHash(location.hash).open || writeHash(formatHash({ ...parseHash(location.hash), open: null }));
 viewer.addEventListener("close", () => {
-  if (viewer.open) return; viewer.querySelector("iframe")?.remove();
+  if (viewer.open) return; viewer.querySelector("iframe")?.remove(); paintTab(); // the view's again, whether or not a route follows
   const back = parseHash(location.hash).open && history.state?.viewer;
   if (!back) return unview();
   if (globalThis.navigation?.entries().some((e) => e.key === back)) navigation.traverseTo(back); else history.back();
@@ -1164,6 +1194,13 @@ async function refreshCached(force) {
   paintUsage(); render();
 }
 
+// The tab's title and icon: the view's, or the scratch viewer's page over it.
+function paintTab() {
+  const viewing = $("scratch-viewer").open && { title: $("viewer-title").textContent, glyph: pinGlyph(viewerIcon) };
+  const tab = { pane: active, page, dashboard: dashboardVisible(), filter, viewing };
+  document.title = tabTitle(tab, panes, panes.filter(asks).length, host);
+  paintTabIcon(tabIconKey(tab, panes, asks, awayPane === active));
+}
 function render() {
   paintViewerForm(); // its pane may have closed, or a send started or ended
   const pane = panes.find((p) => p.pane_id === active);
@@ -1180,10 +1217,8 @@ function render() {
   // has nothing to go back TO — the sidebar it would return you to is already there.
   // The brand keeps its slot for the same reason. Narrow is unchanged.
   const wide = WIDE.matches;
-  const tab = { pane: active, page, dashboard: dashboardVisible(), filter };
-  document.title = tabTitle(tab, panes, panes.filter(asks).length, host);
   if (document.hidden && pane && isRunning(pane)) awayPane = active;
-  paintTabIcon(tabIconKey(tab, panes, asks, awayPane === active));
+  paintTab();
   show("sessions", (!inPane && !dashboard) || wide); show("list-nav", !inPane && !wide);
   const list = !inPane && !dashboard; // a phone's list screen: the only one with search and sort
   show("brand", wide || !list); show("find", wide || list);
@@ -1275,7 +1310,7 @@ function render() {
   const chips = [pane?.model, pane?.context_pct != null ? `${pane.context_pct}% context` : "", pane?.cost,
     elapsed, tokens ? `${tokens} tokens` : "",
     ...(Array.isArray(pane?.status_entries) ? pane.status_entries.slice(0, 4) : []),
-    ({ plan: "Plan mode", "accept-edits": "Accept edits", bypass: "Bypass permissions" })[pane?.mode],
+    ({ "plan mode": "Plan mode", "accept edits": "Accept edits", "bypass permissions": "Bypass permissions" })[pane?.mode],
     pane?.agents ? `${pane.agents} agents` : ""].filter(Boolean);
   reconcile($("session-chips"), chips, (_, i) => i, () => document.createElement("span"), (node, value) => text(node, value));
   // The card holds a question's answers and a finished turn's offers alike.
@@ -1345,20 +1380,25 @@ function copyHere(el, value, icon) {
   copyText(value, () => { swap("check"); text($("copied"), "Copied to clipboard."); setTimeout(() => { swap(icon); text($("copied"), ""); }, 1500); });
 }
 
-// One tappable link row: the Links list's, and the one leading a question's card. A tap opens
-// it; a long press gives the system's own link menu (Copy Link, Open).
-function renderLinks(el, links) {
+// One tappable link row: the Links list's, and the one leading a question's card (with a
+// chevron). A tap opens it; a long press gives the system's own link menu (Copy Link, Open).
+// A page's row leads with its thumbnail; a PR's or a page's ends with its state.
+function renderLinks(el, links, chevron = false) {
   reconcile(el, links, (link) => link.href, () => {
     const anchor = document.createElement("a");
     anchor.target = "_blank"; anchor.rel = "noopener noreferrer";
-    anchor.innerHTML = '<span></span><small></small>' + licon("chevron", 16);
+    // The title stays first: a scratch row opens in the viewer under it (viewLink).
+    anchor.innerHTML = '<span></span><small></small><img alt="" loading="lazy" hidden><b class="link-state" hidden></b>' + (chevron ? licon("chevron", 16) : "");
     return anchor;
   }, (anchor, link) => {
-    const host = new URL(link.href).host;
+    const host = new URL(link.href).host, img = anchor.querySelector("img"), state = anchor.querySelector(".link-state");
     anchor.href = link.href;
-    text(anchor.firstChild, Array.from(String(link.text || host).replace(/[\u202A-\u202E\u2066-\u2069]/g, "")).slice(0, 160).join(""));
+    text(anchor.querySelector("span"), Array.from(String(link.text || host).replace(/[\u202A-\u202E\u2066-\u2069]/g, "")).slice(0, 160).join(""));
     text(anchor.querySelector("small"), link.detail || host);
-    anchor.querySelector("small").classList.toggle("pending", !!link.pending);
+    img.hidden = !link.thumb;
+    if (link.thumb && img.getAttribute("src") !== link.thumb) img.src = link.thumb;
+    text(state, link.state || ""); state.hidden = !link.state; state.dataset.state = link.state || "";
+    state.classList.toggle("pending", !!link.pending);
   });
 }
 
@@ -1371,7 +1411,8 @@ function pageLinks(pane) {
     scratchPages.set(key, { at: Date.now(), links: had?.links || [] });
     request(`/api/panes/${encodeURIComponent(id)}/scratch`).then((pages) => {
       scratchPages.set(key, { at: Date.now(), links: pages.map((p) => ({ href: new URL(`/scratch/${p.href}`, location.href).href, text: p.title, pending: p.pending,
-        detail: p.pending ? "In progress" : `Scratch · ${since({ state_since: p.at })} ago` })) });
+        detail: `${since({ state_since: p.at })} ago`, state: p.pending ? "In progress" : "",
+        thumb: p.thumb && new URL(`/scratch/${p.thumb}`, location.href).href })) });
       if (paneKey(active) === key) renderRichContent(panes.find((p) => p.pane_id === active));
     }, () => {});
   }
@@ -1382,14 +1423,17 @@ function renderRichContent(pane) {
   accounts.paneCard(pane, $("signin-section"));
   // The link the question asks you to open leads its card instead of waiting in Links.
   const ask = pane?.question && needsYou(pane) ? askLink(pane) : null;
-  const { top, pages, prs } = linkGroups(pane, pageLinks(pane)), links = top.filter((link) => link.href !== ask?.href);
-  const more = { "more-pages": pages.some((p) => !top.includes(p)) && pages.length, "more-prs": prs.length }, making = pages.filter((p) => p.pending).length;
-  renderLinks($("ask-link"), ask ? [ask] : []);
-  show("link-section", !!(links.length || more["more-pages"] || prs.length));
+  const all = linkGroups(pane, pageLinks(pane)), [links, prs, pages] = [all.screen, all.prs, all.pages].map((list) => list.filter((link) => link.href !== ask?.href));
+  renderLinks($("ask-link"), ask ? [ask] : [], true);
+  show("link-section", !!(links.length || prs.length || pages.length));
+  for (const [id, list] of [["screen-group", links], ["pr-group", prs], ["page-group", pages]]) { show(id, !!list.length); text($(id).querySelector(".count"), list.length); }
+  // Three of each kind; the header unfolds the rest of the PRs, or opens all the pages.
   renderLinks($("links"), links);
-  for (const [id, n] of Object.entries(more)) { show(id, !!n); text($(id).querySelector(".count"), n); }
-  text($("more-pages").querySelector("small"), making ? `${making} In progress` : "From this pane");
-  renderLinks($("pr-links"), prs);
+  renderLinks($("pr-links"), prs.slice(0, 3));
+  renderLinks($("pr-more"), prs.slice(3));
+  show("more-prs", prs.length > 3); text($("more-prs").firstChild, `${prs.length - 3} more`);
+  renderLinks($("page-links"), pages.slice(0, 3));
+  text($("more-pages").firstChild, `See all ${all.pages.length}`); // the question's page too
   const tables = (Array.isArray(pane?.tables) ? pane.tables : []).filter((table) => table && Array.isArray(table.rows));
   show("table-section", !!tables.length);
   // Reconcile inside stable scroll containers so a poll never resets a table's position.
@@ -1414,8 +1458,9 @@ function renderRichContent(pane) {
 // The rest of the Links: this pane's pages open in Scratch, filtered to it; its PRs unfold here.
 $("more-pages").onclick = () => { scratchFrom = active; openPage("scratch"); };
 $("more-prs").onclick = () => foldPrs($("more-prs").getAttribute("aria-expanded") !== "true");
-function foldPrs(open) { $("more-prs").setAttribute("aria-expanded", String(open)); show("pr-links", open); }
-for (const id of ["more-pages", "more-prs"]) $(id).insertAdjacentHTML("beforeend", licon("chevron", 16));
+function foldPrs(open) { $("more-prs").setAttribute("aria-expanded", String(open)); show("pr-more", open); }
+for (const id of ["more-pages", "more-prs"]) $(id).insertAdjacentHTML("beforeend", licon(id === "more-prs" ? "chevronDown" : "chevron", 14));
+for (const [id, name] of [["screen-group", "external"], ["pr-group", "pullRequest"], ["page-group", "images"]]) $(id).firstChild.insertAdjacentHTML("afterbegin", licon(name, 15));
 
 function renderTasks(pane) {
   // A copyable of an offer's text would repeat the question card's.
@@ -1988,7 +2033,7 @@ function answerOptions(question, pane) {
 const isCommand = (offer) => offer.startsWith("! ");
 // What makes a question the same ask: its prompt, context, items and subject, and its options unless
 // it is a cursor list, whose walk redraws them (a long list scrolls) under one prompt.
-const questionKey = (q) => JSON.stringify([q?.prompt, q?.context, q?.items, q?.subject, q?.answer_style === "cursor" ? null : q?.options]);
+const questionKey = (q) => JSON.stringify([q?.prompt, q?.context, q?.items, q?.subject, q?.answer_style === "cursor" ? null : q?.options, q?.keys]);
 // The tapped answer while its question is still the one on the card, else null. Once the
 // pane shows another question, or none, the answer has landed and is forgotten; a sent
 // offer, once the pane's state has moved on (a question-less turn keeps the same key).
@@ -2127,20 +2172,20 @@ async function compose(id, value, birth, fields = {}) {
   const pane = panes.find((p) => p.pane_id === id);
   const settle = pane && needsYou(pane) && !isAnswered(pane) ? hold(id, { key: questionKey(pane.question), since: pane.state_since }) : () => {};
   const secret = value === $("secret"), sent = secret ? value.value : value.segments();
-  const form = new FormData();
-  if (birth) form.append("birth", birth);
-  for (const [name, field] of Object.entries(fields)) form.append(name, field);
-  if (secret) form.append("secret", sent);
-  else for (const segment of sent) {
-    if (segment.file) form.append("file", segment.file);
-    else form.append("text", segment.text);
-  }
   if (secret) value.value = "";
   else value.replace([]);
   sending = true;
   try {
     notice(); render(); // inside the try, as sendKeys
-    await paneInput.run(id, () => request(paneUrl(id, "compose"), { method: "POST", body: form }, 45000));
+    // In the pane's input queue from Send on, so keys typed during the uploads follow the draft;
+    // bound to the pane as Send saw it, so one recycled meanwhile gets nothing.
+    await paneInput.run(id, async () => {
+      const form = secret ? new FormData() : await draftForm(sent, (upload, slice) => request(paneUrl(id, `uploads/${upload}`), { method: "POST", body: slice }, 45000));
+      if (birth || pane?.birth) form.append("birth", birth || pane.birth);
+      for (const [name, field] of Object.entries(fields)) form.append(name, field);
+      if (secret) form.append("secret", sent);
+      return request(paneUrl(id, "compose"), { method: "POST", body: form }, 45000);
+    });
     // Not over a next draft typed while this one went: that one is unsent.
     if (active === id && !(secret ? value.value : draft(id).segments().length)) text($("draft-status"), "Sent");
     settle(true); startState();
@@ -3146,16 +3191,18 @@ const openLink = (url) => {
   const how = historyMode(location.hash, new URL(url, location.href).hash);
   history[`${how}State`](how === "replace" ? history.state : null, "", url); route();
 };
-// Pages that landed (push.py's news in /api/state), each told once: a notice with Open and the
-// Recent pages read again. A notification is the push's alone, so a device that turned them
-// off gets none, and two tabs never show one twice. A first state's news is old.
+// Pages that landed (push.py's news in /api/state), each told once: a notice with Open (a link
+// to the page itself, or to the gallery for several) and the Recent pages read again. A
+// notification is the push's alone, so a device that turned them off gets none, and two tabs
+// never show one twice. A first state's news is old.
 let newsAt = null;
 function scratchNews(news = []) {
   const fresh = newsAt === null ? [] : news.filter((n) => n.at > newsAt);
   newsAt = Math.max(newsAt ?? 0, ...news.map((n) => n.at));
   const one = fresh.length === 1 && fresh[0]; // several at once: one notice, the gallery to open
   const gallery = () => { viewer.close(); scratchFrom = null; openLink("#view=scratch"); }; // all of it, out of any page
-  if (fresh.length) { notice(one ? one.title : `Ready: ${fresh.length} pages`, 10000, ["Open", one ? () => openLink(one.url) : gallery]); openRecent(); }
+  const open = one ? [() => openLink(one.url), parseHash(new URL(one.url, location.href).hash).open] : [gallery, "#view=scratch"];
+  if (fresh.length) { notice(one ? one.title : `Ready: ${fresh.length} pages`, 10000, ["Open", ...open]); openRecent(); }
 }
 // Only catch up a frame that was held for a selection; composer keystrokes also fire this.
 document.addEventListener("selectionchange", () => { if (terminalVisible() && captureDirty) paintCapture(); });

@@ -1469,6 +1469,23 @@ def test_codex_text_question_without_a_composer_is_not_typed(monkeypatch):
     assert "question" in classify(_pane("node"), menu_screen, _llm(menu))
 
 
+def test_codex_key_notice_is_answered_by_its_key(monkeypatch):
+    monkeypatch.setattr(classify_mod, "_host_tool", lambda _pane: "codex")
+    screen = _sample("317_codex_conversation_open_in_another_app")
+    def notice(**fields):
+        return lambda _system, _text: {"activity": "waiting", "question": {
+            "prompt": "Close it there and press R to continue here.", "answer_style": "key",
+            "options": ["Retry", "Fork"], "keys": ["r", "f"], **fields}}
+    # No › composer, and a ■ error above it: the notice still waits on the user, by its key.
+    result = classify(_pane("codex"), screen, notice())
+    assert result["waiting_on"] == "user"
+    assert result["question"]["keys"] == ["r", "f"]
+    assert result["question"]["answer_style"] == "key"
+    # A key that is not one key is read as text, which Codex has nowhere to type.
+    for bad in ({"keys": ["r"]}, {"keys": ["retry", "f"]}, {"keys": [" ", "f"]}):
+        assert "question" not in classify(_pane("codex"), screen, notice(**bad))
+
+
 def _auto_screen(message):
     return f"\x1e[visible screen]\x1f\n● {message}\n✻ Baked for 16s\n\n❯\n  ⏵⏵ auto mode on"
 
@@ -1705,12 +1722,18 @@ def test_a_draft_with_a_hyperlink_is_copyable_as_shown():
 
 def test_claude_mode_is_read_off_the_status_line_and_given_to_the_model():
     seen = []
-    classify(_pane("claude"), _auto_screen("Done."),  # its last row: "⏵⏵ auto mode on"
-             lambda _s, text: seen.append(text) or {"tool": "claude"})
+    card = classify(_pane("claude"), _auto_screen("Done."),  # its last row: "⏵⏵ auto mode on"
+                    lambda _s, text: seen.append(text) or {"tool": "claude", "mode": "plan"})
     assert "mode: 'auto mode'" in seen[0]
+    assert card["mode"] == "auto mode"  # the screen's words, not the model's guess
     quoted = "\x1e[visible screen]\x1f\n• ⏵⏵ auto mode on\n" + "\n".join(["out"] * 5) + "\n› "
-    classify(_pane("codex"), quoted, lambda _s, text: seen.append(text) or {"tool": "codex"})
+    card = classify(_pane("codex"), quoted,
+                    lambda _s, text: seen.append(text) or {"tool": "codex", "mode": "plan"})
     assert "mode:" not in seen[1]  # quoted above the last rows: not the status line
+    assert "mode" not in card
+    quoted = "\x1e[visible screen]\x1f\n• Claude's footer read:\n  ⏸ plan mode on\n› "
+    card = classify(_pane("codex"), quoted, lambda _s, _t: {"tool": "codex"})
+    assert "mode" not in card  # in the last rows, but another agent's card
 
 
 def test_bare_command_after_a_colon_ending_its_paragraph_is_offered():
