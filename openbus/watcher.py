@@ -66,7 +66,7 @@ CHECKPOINT_EVENTS = 100
 DEAD_SERVER_RETENTION = 30 * 86400
 # Bump when classification or the fingerprint changes meaning: stored cards then miss
 # their hash once and every pane is re-read, instead of restoring an older parser's card.
-CARD_VERSION = 116
+CARD_VERSION = 121
 # LLM parse cadence. We capture every tick (cheap, for the snapshot buffer) but only
 # PARSE when the content fingerprint CHANGED vs. the last parse (or on a forced reparse).
 # `changed` compares against _prev_fp, which is written only on a SUCCESSFUL parse — so a
@@ -393,6 +393,7 @@ class Watcher:
             str, tuple[str, str | None, float]
         ] = {}  # pane_id -> (cwd, GitHub owner/name, monotonic expiry)
         self._prs: dict[str, list[dict]] = {}  # pane_id -> accumulated semantic associations
+        self._link_seen: dict[str, dict[str, float]] = {}  # pane_id -> screen link -> first shown
         self._pr_titles = PRTitles()
         self._birth: dict[str, str] = {}  # pane_id -> pane pid; detects recycled ids
         self._forgotten: set[str] = set()  # checkpoint keys Expunge deleted
@@ -914,6 +915,24 @@ class Watcher:
                              history_server=history_server, unread=unread)
         self._gc(alive)
 
+    def _first_seen(self, s: dict) -> dict:
+        """Stamp each of a read's screen links `seen`, when it first showed on its pane, so
+        the overview can lead with what is new. One that leaves the screen (a read with none
+        counts) and comes back is new again. Called once per read, in order, under the
+        pane's lock (_tick_pane); a restored card seeds the record (_restore)."""
+        links, pid = s.get("links"), s.get("pane_id")
+        at = s.get("updated_at") or time.time()
+        def valid(link):
+            return isinstance(link, dict) and isinstance(link.get("href"), str)
+        listed = links if isinstance(links, list) else []
+        had = self._link_seen.get(pid, {})
+        seen = {link["href"]: had.get(link["href"], at) for link in listed if valid(link)}
+        self._link_seen[pid] = seen
+        if seen:
+            s["links"] = [{**link, "seen": seen[link["href"]]} if valid(link) else link
+                          for link in listed]
+        return s
+
     def _finish(self, s: dict, p) -> dict:
         """Merge the per-pane products kept outside the parse into a card for the deck."""
         with self._pane_lock(p.id):  # against a read accumulating PRs meanwhile
@@ -1033,7 +1052,7 @@ class Watcher:
                 s.get("activity"), s.get("tool"), s.get("events_seq"),
                 s.get("model"),  # the transcript's, stamped on an unreparsed screen too
                 s.get("secret"),  # the composer mode: a tty change with an unchanged screen
-                tuple((p.get("repo"), p.get("number"), p.get("title"))
+                tuple((p.get("repo"), p.get("number"), p.get("title"), p.get("draft"))
                       for p in (s.get("prs") or [])),
                 # The card renders it, and a refresh can land with no other deck
                 # change (idle pane, cadence elapsed) — the hold must still return.
@@ -1243,6 +1262,7 @@ class Watcher:
             self._summary,
             self._repositories,
             self._prs,
+            self._link_seen,
             self._birth,
             self._boot,
             self._boot_tries,
@@ -1347,7 +1367,9 @@ class Watcher:
         unchanged. Its parsed card, if any, then goes back in as if just parsed, so an
         unchanged screen costs no LLM call. The session's own record (the bootstrap's
         name and summary, and the activity log) belongs to the process, not the screen,
-        so it comes back whatever the screen shows now or however its last parse went."""
+        so it comes back whatever the screen shows now or however its last parse went. So
+        do its PRs: they were checked when added and GitHub retires them, so a re-read
+        (a new screen, a CARD_VERSION bump) must not cost the pane the ones scrolled away."""
         uid = pane_key(self._server, pane.id, self._birth.get(pane.id))
         row = (self._checkpoints or {}).pop(uid, None)
         same = row is not None and row["fp"] == fp
@@ -1363,7 +1385,12 @@ class Watcher:
                                          now)
             if state.get("summary"):
                 self._summary[pid] = state["summary"]
-            self._prs[pid] = list(state.get("prs") or [])
+            self._link_seen[pid] = {link["href"]: link["seen"] for link in state.get("links") or []
+                                    if isinstance(link, dict) and isinstance(link.get("href"), str)
+                                    and isinstance(link.get("seen"), (int, float))}
+        prs = card.get("prs", (card.get("state") or {}).get("prs"))
+        if prs:
+            self._prs[pid] = list(prs)
         if state or card.get("boot"):
             self.events_log[pid] = card["events"]
             # The counter the phone last saw, never a smaller one it could match again.
@@ -1409,6 +1436,7 @@ class Watcher:
                         "state": dict(s) if valid else None,  # a later read updates s
                         "events": self.events_log.get(p.id, [])[-CHECKPOINT_EVENTS:],
                         "events_seq": s.get("events_seq", 0),
+                        "prs": s.get("prs"),
                         "boot": boot and {k: boot.get(k) for k in ("summary", "name", "tool")},
                     },
                 })
@@ -1458,7 +1486,7 @@ class Watcher:
         buffers and so take turns. `since`: parse even an unchanged screen, unless a parse
         of a capture taken after then has landed meanwhile (input changed the pane)."""
         with self._pane_lock(pane.id):
-            return self._read_pane(pane, since)
+            return self._first_seen(self._read_pane(pane, since))
 
     def _pane_lock(self, pane_id: str) -> threading.RLock:
         return self._pane_locks.setdefault(pane_id, threading.RLock())

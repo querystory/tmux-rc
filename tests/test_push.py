@@ -1003,6 +1003,27 @@ def test_a_page_being_made_notifies_once_as_it_lands(tmp_path, monkeypatch):
     assert sender.payloads[-1]["tag"] == "block:%1" and sender.payloads[-1]["actions"] == []
 
 
+def test_every_folder_seen_whole_after_a_change_is_settled(tmp_path):
+    """Published copies follow every finished change, not only the ones that were news: one
+    there at startup, and a revision whose mark came and went between two scans."""
+    root = tmp_path / "scratch"
+    (root / "page").mkdir(parents=True)
+    (root / "page" / "index.html").write_text("v1")
+    service, _sender = manager(tmp_path, Watcher(), [100.0])
+    service.scratch, settled = root, []
+    service.settled = lambda item: settled.append(item["name"])
+    service.landed()
+    meta = root / "page" / "meta.json"
+    meta.write_text('{"updating": "v2"}')
+    service.landed()  # being revised: not yet
+    (root / "page" / "index.html").write_text("v2")
+    meta.write_text("{}")
+    os.utime(meta, ns=(1, 1))
+    service.landed()
+    service.landed()  # nothing changed since
+    assert settled == ["page", "page"]
+
+
 def test_a_page_being_updated_notifies_once_its_mark_is_gone(tmp_path, monkeypatch):
     """An agent revising a published page marks meta.json `updating`, then removes the mark:
     that sends "Updated", under the page's own tag, whichever pane did the revising."""

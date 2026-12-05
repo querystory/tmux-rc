@@ -367,8 +367,8 @@ def test_stop_or_phone_disconnect_collects_final_usage(monkeypatch, disconnected
     assert meter.model.backend == "openai"
 
 
-@pytest.mark.parametrize("entry", G.ENTRIES, ids=lambda e: e.model)
-def test_picker_key_gating_and_route_selection(monkeypatch, entry):
+def test_picker_key_gating_and_route_selection(monkeypatch):
+    entry = G.ENTRY
     from fastapi.testclient import TestClient
 
     from openbus import server
@@ -480,7 +480,7 @@ def test_provider_diagnostic_reaches_browser(monkeypatch):
         raise G.ProviderError({"error": {"code": "invalid_api_key", "message": "private context"}})
 
     monkeypatch.setattr(G, "run_session", fail)
-    with TestClient(server.app).websocket_connect("/api/live-mode?model=GPT-Live%201") as ws:
+    with TestClient(server.app).websocket_connect("/api/live-mode?model=GPT-Live%201.1") as ws:
         assert ws.receive_json() == {"type": "error", "message": "GPT-Live: invalid_api_key"}
 
 
