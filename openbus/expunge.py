@@ -97,6 +97,12 @@ def codex_names(home: Path) -> dict:
         return {}
 
 
+def codex_args(pid: str) -> list[str]:
+    """A Codex client's arguments, from its subcommand on: under npm, argv starts node and
+    the wrapper script before it. `login` is its sign-in (accounts.LOGIN), no session."""
+    return [a for a in tmux.proc_read(pid, "cmdline").split("\0")[1:] if not a.endswith("/codex")]
+
+
 def codex_thread(names: dict, title: str, shown: list, screen: str) -> str | None:
     """The one thread a Codex pane shows: its id on the status line (at
     session-id's place), else the thread whose name the pane shows. Codex titles the pane
@@ -195,11 +201,10 @@ def _agent(pid: int, screen: str, title: str) -> Session | None:
     if reg.get("pid") == pid and start and reg.get("procStart") == start:
         return Session("claude", str(reg.get("sessionId")), home, _index(pid, "claude"), pid,
                        start)
-    # Codex's sign-in, `codex login` (accounts.LOGIN), is no session: the search goes on
-    # past it. Under npm, argv starts node and the wrapper script before the subcommand.
+    # Codex's sign-in is no session: the search goes on past it.
     if tmux.proc_read(pid, "comm").strip() != "codex":
         return None
-    args = [a for a in tmux.proc_read(pid, "cmdline").split("\0")[1:] if not a.endswith("/codex")]
+    args = codex_args(pid)
     if args[:1] == ["login"]:
         return None
     # Codex keeps no registry, and its shared app-server, not this client, holds the

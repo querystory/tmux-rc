@@ -22,7 +22,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import accounts, agent_history, plan_usage, tmux
-from .expunge import codex_names, codex_status_line, codex_thread, codex_thread_shown
+from .expunge import codex_args, codex_names, codex_status_line, codex_thread, codex_thread_shown
 from .history import AGENT_TOOLS
 from .plan_usage import ENV
 
@@ -179,15 +179,17 @@ class Recorder:
             # A Codex footer hidden for a tick mustn't lose the client it would name.
             if pane in out or (binding and binding["harness"] == "codex"):
                 keep[pane] = client, out.get(pane, binding)
+            claim = None
             if pane in self._named and pane in out and pane not in found:
-                # What the screen bound is claimed afresh each tick, so a second pane
-                # naming its thread unbinds both, as it would with nothing cached.
+                claim = client, out.pop(pane)
+            elif pane not in out and threads:
+                claim = _named_thread(group, screens.get(pane), titles.get(pane) or "", threads)
+            if claim:
+                # What the screen binds is claimed afresh each tick, cache and all, so a
+                # second pane naming its thread unbinds both, as it would with nothing cached.
                 keep.pop(pane, None)
-                if (claim := out.pop(pane))["session_id"] in threads or unsure:
-                    claims.setdefault(claim["session_id"], []).append((pane, client, claim))
-            elif pane not in out and threads and (claim := _named_thread(
-                    group, screens.get(pane), titles.get(pane) or "", threads)):
-                claims.setdefault(claim[1]["session_id"], []).append((pane, *claim))
+                if claim[1]["session_id"] in threads or unsure:
+                    claims.setdefault(claim[1]["session_id"], []).append((pane, *claim))
         # A thread two panes name, or one a pid already binds, is no pane's.
         taken = {b["session_id"] for b in out.values()}
         named = {p for p in self._named & keep.keys() if p not in found}
@@ -223,7 +225,8 @@ def _named_thread(group: str, hist: list[dict] | None, title: str,
     rollout. Its status bar or title names the thread (expunge.codex_thread), read on the
     client's own account; only a thread agent-history lists as live counts, so a closed
     one is never bound."""
-    if "codex" not in (tmux.proc_read(group, "comm").strip(), tmux.program(group)):
+    if ("codex" not in (tmux.proc_read(group, "comm").strip(), tmux.program(group))
+            or codex_args(group)[:1] == ["login"]):
         return None
     start = tmux.proc_stat(group)[19:20]
     if not (start and (account := _account({"pid": group, "harness": "codex"}))):

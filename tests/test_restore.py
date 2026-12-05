@@ -215,7 +215,7 @@ def test_a_fresh_codex_is_bound_by_what_its_screen_names(server, tmp_path, monke
     (tmp_path / "bin").mkdir()
     codex.mkdir()
     # A script, not a copy of sleep: a multicall coreutils (uutils) dispatches on its name.
-    (tmp_path / "bin" / "codex").write_text('#!/bin/sh\nsleep "$1"\n')  # comm "codex"
+    (tmp_path / "bin" / "codex").write_text("#!/bin/sh\nsleep 300\n")  # comm "codex"
     (tmp_path / "bin" / "codex").chmod(0o755)
     monkeypatch.setenv("CODEX_HOME", str(codex))
 
@@ -245,9 +245,14 @@ def test_a_fresh_codex_is_bound_by_what_its_screen_names(server, tmp_path, monke
     assert recorder._bindings(pids, {}, {one: "Fix the parser | api"}) == {one: bound}
     # A closed thread isn't bound, though its name is in the index.
     assert recorder._bindings(pids, {}, {one: "Old work | api"}) == {}
-    # Two panes naming one thread: neither.
+    # Two panes naming one thread: neither, nor, while liveness is unknown, a pane that
+    # named it alone before.
+    assert recorder._bindings(pids, {}, {one: "Fix the parser | api"}) == {one: bound}
     both = {one: "Fix the parser | api", two: "Fix the parser | api"}
     assert recorder._bindings(pids, {}, both) == {}
+    live.update(sessions={}, unknown=["codex"])
+    assert recorder._bindings(pids, {}, {}) == {}
+    live.update(sessions={thread: {"pid": 0, "harness": "codex"}}, unknown=[])
     # A closed thread sharing the live one's name: the name says neither.
     index = (codex / "session_index.jsonl").read_text()
     (codex / "session_index.jsonl").write_text(index + json.dumps(
@@ -273,6 +278,11 @@ def test_a_fresh_codex_is_bound_by_what_its_screen_names(server, tmp_path, monke
     tmux("send-keys", "-t", two, "C-c", "")
     clients(1)
     assert recorder._bindings(pids, {two: bar}, {two: "Fix the parser | api"}) == {}
+    # Nor is Codex's sign-in, which holds no thread.
+    tmux("send-keys", "-t", two, f"{tmp_path}/bin/codex login", "Enter")
+    clients(2)
+    assert recorder._bindings(pids, {}, {two: "Fix the parser | api"}) == {}
+    tmux("send-keys", "-t", two, "C-c", "")
     tmux("send-keys", "-t", one, "C-c", "")
 
 
