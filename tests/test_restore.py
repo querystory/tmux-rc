@@ -242,6 +242,10 @@ def test_a_fresh_codex_is_bound_by_what_its_screen_names(server, tmp_path, monke
     recorder = R.Recorder(History(tmp_path / "h.db"))
     pids = {p: tmux("display-message", "-p", "-t", p, "#{pane_pid}") for p in (one, two)}
     bound = {"harness": "codex", "session_id": thread, "account": str(codex)}
+    # A title counts once it changes under the client: not the one a pane shows when first
+    # seen, which a previous client may have left.
+    assert recorder._bindings(pids, {}, {one: "Fix the parser | api"}) == {}
+    assert recorder._bindings(pids, {}, {}) == {}
     assert recorder._bindings(pids, {}, {one: "Fix the parser | api"}) == {one: bound}
     # A closed thread isn't bound, though its name is in the index.
     assert recorder._bindings(pids, {}, {one: "Old work | api"}) == {}
@@ -266,7 +270,6 @@ def test_a_fresh_codex_is_bound_by_what_its_screen_names(server, tmp_path, monke
     # inherits from it.
     live.update(known)
     assert recorder._bindings(pids, {}, title) == {one: bound}
-    time.sleep(1.1)  # a start time is read against /proc's boot time, in whole seconds
     tmux("send-keys", "-t", one, "C-c", "")
     clients(1)
     tmux("send-keys", "-t", one, f"{tmp_path}/bin/codex", "Enter")
