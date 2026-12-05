@@ -906,8 +906,9 @@ _LINK_TARGET_RE = re.compile(
 
 
 def _one_line(text: str) -> str:
-    """Rows as one line: each row's own spacing kept ('a  b' is a command's), a break a space."""
-    return " ".join(row.strip() for row in text.splitlines() if row.strip())
+    """Rows as one line: each row's own spacing kept ('a  b' is a command's), a break a space.
+    Only "\n" breaks a row: splitlines() would also break at a U+2028 a command quotes."""
+    return " ".join(row.strip() for row in text.split("\n") if row.strip())
 
 
 @lru_cache(maxsize=256)
