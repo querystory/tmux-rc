@@ -1871,7 +1871,7 @@ async function pollState(signal) {
       scratchNews(data.scratch); statePanes = data.panes || []; showPanes(); loaded = true; booted = data.booted !== false; tmuxRunning = data.tmux_running !== false; prefix = data.prefix || "C-b"; host = data.host || ""; machines = data.machines || [];
       const gone = machines.filter((m) => !m.online).map((m) => m.name).join(", ");
       // The notice says which machines are down now: it changes as they do, and goes once all answer.
-      const said = $("notice").textContent.startsWith("Can't reach ");
+      const said = ["notice", "viewer-notice"].some((id) => !$(id).hidden && $(id).textContent.startsWith("Can't reach ")); // notice() shows it in either
       if (gone !== offline && (gone || said)) notice(gone ? `Can't reach ${gone}: its panes are back when it answers.` : "");
       offline = gone;
       if (wasRunning !== tmuxRunning || restore.due()) restore.refresh(); // a server came or went: the offer changes

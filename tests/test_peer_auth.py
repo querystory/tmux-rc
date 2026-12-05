@@ -82,6 +82,20 @@ def test_concurrent_peers_share_one_mint(signed_in):
     assert len(mints) == 1
 
 
+def test_a_new_login_drops_the_cached_token(signed_in):
+    signer, _, mints = signed_in
+
+    async def go():
+        a = await signer.headers()
+        peer_auth._write_private(signer.token_path,  # what `make peer-login` does, elsewhere
+                                 {"client_id": "hub-client", "refresh_token": "refresh-2"})
+        return a, await signer.headers()
+    a, b = asyncio.run(go())
+    assert (a, b) == ({"Authorization": "Bearer id-1"}, {"Authorization": "Bearer id-2"})
+    assert mints[-1]["refresh_token"] == "refresh-2"
+    assert signer.token_path.stat().st_mode & 0o777 == 0o600
+
+
 def test_no_login_or_revoked_grant_is_login_needed(signed_in, tmp_path):
     signer, _, _ = signed_in
     signer.token_path = tmp_path / "missing.json"

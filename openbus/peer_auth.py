@@ -25,6 +25,7 @@ import json
 import os
 import secrets
 import sys
+import tempfile
 import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -82,13 +83,20 @@ class Signer:
         self.token_path, self.clock, self.transport = token_path, clock, transport
         self._token: str | None = None
         self._expires = 0.0
+        self._login: int | None = None  # the saved login's mtime the cached token came from
         self._lock: asyncio.Lock | None = None
 
     async def headers(self) -> dict:
         self._lock = self._lock or asyncio.Lock()
         async with self._lock:
-            if self._token is None or self.clock() >= self._expires - MARGIN:
+            try:  # `make peer-login` runs in another process: a new login drops the cache
+                login = self.token_path.stat().st_mtime_ns
+            except OSError:
+                login = None
+            if (self._token is None or login != self._login
+                    or self.clock() >= self._expires - MARGIN):
                 self._token, self._expires = await self._mint()
+                self._login = login
             return {"Authorization": f"Bearer {self._token}"}
 
     def forget(self) -> None:
@@ -142,11 +150,17 @@ class _Catch(BaseHTTPRequestHandler):
 
 
 def _write_private(path: Path, doc: dict) -> None:
+    """mkstemp makes the file 0600 before the token is in it, and the rename swaps it in
+    whole: an older, wider file never holds the new token, and the daemon never reads half."""
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(doc, f)
-    path.chmod(0o600)  # O_CREAT's mode does not apply to a file that already existed
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(doc, f)
+        Path(tmp).replace(path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def _email(id_token: str) -> str:
