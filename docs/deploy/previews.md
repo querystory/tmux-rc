@@ -246,7 +246,8 @@ variant scripts on every reload: that is the loop for writing a variant, on this
   mock with one variant shows no option menu, and each variant's description sits in the
   Note panel.
 - `h`, or the Hide button, folds the controls into a small pill, remembered per page, so
-  what is left is the app alone. The light/dark toggle swaps in that theme's snapshot.
+  what is left is the app alone. A mock opens in light whatever the browser prefers; the
+  light/dark toggle swaps in the other theme's snapshot.
 - A prototype can be played rather than only looked at: a frame posts
   `{ mock: { view, theme, state, once } }` to its parent to move to another view, flip the
   theme or change a state, and `once` carries state for the next frame only, such as a
