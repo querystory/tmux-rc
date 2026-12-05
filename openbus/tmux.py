@@ -1243,13 +1243,15 @@ def is_interpreter(cmd: str) -> bool:
 
 
 def program(pid: int | str) -> str:
-    """The program a process runs: its argv[0], or the script/module an interpreter runs."""
-    argv = [os.path.basename(a) for a in proc_read(pid, "cmdline").split("\0")[:3] if a]
-    if not argv:
-        return ""
-    if is_interpreter(argv[0]) and len(argv) >= 2:
-        return argv[2] if argv[1] == "-m" and len(argv) >= 3 else argv[1]
-    return argv[0]
+    """The program a process runs: its argv[0], or the script or -m module an interpreter
+    runs, past the interpreter's own switches (-W and -X take a value). Inline -c code
+    names no program, so the interpreter stands."""
+    argv = [a for a in proc_read(pid, "cmdline").split("\0") if a] or [""]
+    args = argv[1:] if is_interpreter(os.path.basename(argv[0])) else []
+    while args and args[0].startswith("-") and args[0] not in ("-m", "-c"):
+        args = args[2 if args[0] in ("-W", "-X") else 1:]
+    args = args[1:] if args[:1] == ["-m"] else [] if args[:1] == ["-c"] else args
+    return os.path.basename((args or argv)[0])
 
 
 def ancestors(pid: int):

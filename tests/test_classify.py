@@ -249,6 +249,9 @@ def test_omp_status_row_sets_cost_and_context(spend, cost, bar):
     # a pip/uv-installed Python agent runs as python/python3; the script or -m module names it
     ("python3", "x", "python3\0/opt/venv/bin/freehand\0", "freehand"),
     ("python3.13", "x", "python3.13\0-m\0freehand\0", "freehand"),
+    ("python3", "x", "python3\0-u\0/opt/venv/bin/freehand\0", "freehand"),  # switches first
+    ("python3", "x", "python3\0-I\0-W\0ignore\0-m\0freehand\0", "freehand"),
+    ("python3", "x", "python3\0-c\0import freehand\0", "opencode"),  # inline code: no program
     ("python3", "x", "python3\0server.py\0", "opencode"),  # not an agent: the model decides
     ("python3", "π ⠧ x", "python3\0server.py\0", "opencode"),  # omp title only applies to bun/node
 ])

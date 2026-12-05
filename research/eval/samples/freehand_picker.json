@@ -7,7 +7,14 @@
     "activity": "waiting",
     "waiting_on": "user",
     "question": {
-      "answer_style": "cursor"
+      "answer_style": "cursor",
+      "selected": 0,
+      "keymap": {
+        "next": "Down",
+        "prev": "Up",
+        "select": "Enter",
+        "search": true
+      }
     },
     "headline": "Resume a session"
   }
