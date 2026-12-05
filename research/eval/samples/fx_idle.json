@@ -5,6 +5,7 @@
   "expected": {
     "tool": "fx",
     "activity": "idle",
+    "fresh": true,
     "headline": "fx ready for a task"
   }
 }

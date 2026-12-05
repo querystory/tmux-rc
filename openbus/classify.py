@@ -509,9 +509,13 @@ def _occurrences(prompt: str, visible: str, *, row: bool = False) -> list[re.Mat
     the terminal may also wrap, so the prompt's row runs on past it."""
     # A wrapped prompt's rows may each carry a frame or quote bar (│ …), skipped too. Each
     # alternative needs its own bar, so no two ever match one gap: overlapping ones
-    # backtrack exponentially on a long wrapped near-miss.
+    # backtrack exponentially on a long wrapped near-miss. A program that wraps its own
+    # text may break a word after a hyphen ("--skip-" / "permissions"), which the model
+    # rejoins, so a hyphen inside a word may end a row. Not one ending the word: the gap
+    # after it is already a separator, and two ways to match one gap backtrack as above.
     words = (r"(?:[ \t]*\n[ \t]*[│┃╎][ \t]*|[ \t]*[│┃╎][ \t]*\n[ \t]*(?:[│┃╎][ \t]*)?|\s+)"
-             .join(map(re.escape, prompt.split())))
+             .join(re.escape(w[:-1]).replace(r"\-", r"-(?:[ \t]*\n[ \t]*)?") + re.escape(w[-1])
+                   for w in prompt.split()))
     if row:
         words = (rf"^[ \t│┃╎]*(?:⌕[ \t]*)?{words}(?:[ \t]*{_LIVE_COUNT})?"
                  r"(?=[ \t│┃╎]*$|(?<=[?.!])[ \t]+\S)")
@@ -1230,17 +1234,12 @@ def _empty_composer(text: str, tool: str) -> bool:
             end = next((i for i in rows if _RULE_LINE_RE.match(shown[i])), None)
             return end is not None and not any(
                 typed[i].strip(" \t\xa0│") for i in range(row + 1, end))
-        if tool == "fx":
-            # fx draws no rule below its idle ❯ row: a blank row, then its single statusline
-            # row ("auto · opus 4-7 · my-repo (main)"). A typed draft puts text on row+1 or
-            # adds more lines; a non-dim footer row separated by a blank line carries " · ".
-            after = [i for i in rows if typed[i].strip(" \t\xa0│")]
-            return not after or (len(after) == 1 and after[0] > row + 1
-                                 and " · " in shown[after[0]])
         # Codex's footer is one row, after a blank one: a draft's words that read like it
         # ("how context used is calculated") have no percentage, and a second row is text.
+        # fx's plain statusline is free text a blank-led draft can match, so only nothing
+        # undimmed under its ❯ proves it empty.
         text = [i for i in rows if typed[i].strip(" \t\xa0│")]
-        return not text or (len(text) == 1 and text[0] > row + 1
+        return not text or (tool == "codex" and len(text) == 1 and text[0] > row + 1
                             and bool(_CODEX_FOOTER_RE.search(shown[text[0]])))
     if tool in ("gemini", "antigravity"):
         row = last(shown, _GEMINI_INPUT_RE)
@@ -1544,6 +1543,16 @@ def classify(
             # without buttons the user types exactly what the screen asks for.
             style = question["answer_style"] = "text"
             question.pop("options", None)
+        # A key answer sends exactly one key per option, so each must be one key.
+        keys, options = question.get("keys"), question.get("options")
+        if style == "key" and not (isinstance(keys, list) and isinstance(options, list)
+                                   and len(keys) == len(options) > 0 and all(
+                                       isinstance(k, str) and len(k) == 1 and k.isprintable()
+                                       and not k.isspace() for k in keys)):
+            style = question["answer_style"] = "text"
+            question.pop("options", None)
+        if style != "key":
+            question.pop("keys", None)
         # Numbered menus only: a cursor picker is a plain choice, never an approval.
         if context := style == "menu" and asked and _widget_text(asked, visible):
             question["context"] = context

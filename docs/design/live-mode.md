@@ -46,7 +46,11 @@ silent audio flowing, so the Live clock and backend speech continue. There is no
 commit, response trigger for audio, or invented spoken-turn completion. Transcript
 timestamps provide display-only gap grouping; overlapping fragments never run tools.
 
-Full pane updates go into backend conversation context. Changed pane digests also
+Each fleet update replaces the backend's instructions (`session.update`): its prompt is
+rebuilt with the panes as they stand now. Appended to its conversation instead, every
+snapshot stayed there and each later request re-read them all, about 9k tokens apiece on a
+large fleet, which was cost and latency rather than accuracy. Screens after the voice's own
+input still join the conversation, next to the action they follow. Changed pane digests also
 arrive as quiet `session.thinking.append` hints, conservatively bounded below its
 500-token limit. These hints never authorize actions. Function calls are collected
 from completed output items and run only after successful backend completion; every
@@ -382,6 +386,17 @@ and stops that recording: a debugging aid must never stall the audio it is meant
 diagnose, or be the thing that ends a session. "Forwarded" in `frames.jsonl` means handed
 to the provider adapter; a send that fails ends the connection, which `events.jsonl` records.
 Text sessions are not recorded: there is no audio to debug.
+
+The model's side gets the same treatment as the mic's: `model_frames.jsonl` stamps each
+frame of the model's voice on arrival, because a stall in what the user hears was
+otherwise only visible as transcripts arriving late, with no way to tell a quiet model
+from a stuck stream. GPT-Live's handoffs are in `events.jsonl` too: a `handoff` event
+when the voice model delegates, and a `backend` event with the text the backend handed
+back and how its response ended. The protocol never sends the task wording the voice
+model passes to the backend (the delegation event is metadata), so the user's transcript
+just before a `handoff` is the best record of what was asked. Its turns are backend
+responses that leave no tool call to continue, since Live has no spoken turn boundary to
+count and the audit otherwise said turns=0 for every session.
 
 ## Model providers (side-by-side)
 
