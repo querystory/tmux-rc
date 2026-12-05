@@ -149,8 +149,9 @@ def test_plain_peer_gets_no_token_and_no_forwarded_credential(signed_in):
     app = FastAPI()
     app.state.fleet = fleet
     app.add_middleware(peers.PeerProxy)
-    TestClient(app).get("/api/panes/lab%3A%253/live", headers={"authorization": "Bearer x"})
-    assert "authorization" not in seen[0].headers
+    TestClient(app).get("/api/panes/lab%3A%253/live",
+                        headers={"authorization": "Bearer x", "cookie": "hub-session=x"})
+    assert not {"authorization", "cookie"} & set(seen[0].headers)
     assert mints == []
 
 

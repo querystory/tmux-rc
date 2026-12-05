@@ -59,7 +59,7 @@ IAP = "iap+"  # a peer URL's prefix: the peer sits behind an identity-aware prox
 # credential reached the hub, which is the hub's to see and never a peer's.
 DROP = {"host", "origin", "referer", "content-length", "connection", "keep-alive",
         "transfer-encoding", "upgrade", "accept-encoding", "content-encoding",
-        "authorization", "proxy-authorization"}
+        "authorization", "proxy-authorization", "cookie"}
 
 
 @dataclass
