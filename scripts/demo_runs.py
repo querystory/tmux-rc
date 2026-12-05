@@ -9,19 +9,21 @@ from __future__ import annotations
 
 import os
 import shutil
+import tempfile
 from pathlib import Path
 
 
-def root() -> Path:
-    """The temp root as tempfile names it, not as gettempdir() picks it: its write probe
-    passes a full one over for a fallback, the very root that most needs clearing."""
-    return Path(next(filter(None, map(os.environ.get, ("TMPDIR", "TEMP", "TMP"))), "/tmp"))
+def roots() -> set[Path]:
+    """Every temp root a run may be in, by name: TMPDIR, TEMP, TMP (Python and Node each take
+    the first set, in their own orders) and /tmp. Not asked of gettempdir(): its write probe
+    passes a full root over for a fallback, the very root that most needs clearing."""
+    return {Path(p) for p in (*map(os.environ.get, ("TMPDIR", "TEMP", "TMP")), "/tmp") if p}
 
 
-def gone(tmp: Path) -> list[Path]:
-    """The run dirs in `tmp` whose owner has exited."""
+def gone(*tmps: Path) -> list[Path]:
+    """The run dirs in `tmps` (every root, by default) whose owner has exited."""
     found = []
-    for run in tmp.glob("tmux-rc-demo-*-*"):
+    for run in (run for tmp in tmps or roots() for run in tmp.glob("tmux-rc-demo-*-*")):
         try:
             os.kill(int(run.name.split("-")[3]), 0)
         except ProcessLookupError:
@@ -31,10 +33,10 @@ def gone(tmp: Path) -> list[Path]:
     return found
 
 
-def prune(tmp: Path) -> None:
-    for run in gone(tmp):
+def prune(*tmps: Path) -> None:
+    for run in gone(*tmps):
         shutil.rmtree(run, ignore_errors=True)
 
 
-if __name__ == "__main__":
-    print(*sorted(gone(root())), sep="\n")
+if __name__ == "__main__":  # and wherever tempfile fell back to
+    print(*sorted(gone(*roots() | {Path(tempfile.gettempdir())})), sep="\n")

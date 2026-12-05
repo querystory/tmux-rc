@@ -8,7 +8,7 @@
 // repo's own package.json stays browser-free.
 import { spawn, execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { mkdtempSync, rmSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
@@ -146,15 +146,18 @@ export async function startDemo(tree = process.cwd(), env = {}, browse = launch)
   const python = (...args) => ["uv", ["run", "--directory", tree, "python", ...args]];
   const now = Number(execFileSync(...python("-c", "from scripts.demo_fleet import NOW; print(NOW)"), { encoding: "utf8" }));
   const port = await freePort();
-  // The server's run dir, named by this pid (scripts/demo_runs.py): the server is SIGKILLed,
-  // so this process clears it, and the next server clears it if this one dies first.
-  const run = mkdtempSync(path.join(tmpdir(), `tmux-rc-demo-${process.pid}-`));
+  // The server's run dir, named by this pid (scripts/demo_runs.py) and made by the server once
+  // it has cleared the gone runs: the server is SIGKILLed, so this process removes it, and
+  // the next server does if this one dies first.
+  const run = path.join(tmpdir(), `tmux-rc-demo-${process.pid}-${port}`);
   const server = spawn(...python("-m", "scripts.demo_server", String(port)), { stdio: "inherit",
     env: { ...process.env, ...env, TMUXRC_DEMO_RUN: run }, detached: true });
   const base = `http://127.0.0.1:${port}`;
   let browser;
   // SIGKILL the whole group: uv and uvicorn ignore SIGTERM mid-seed, and an orphan keeps node alive.
-  const stop = () => {
+  const stop = () => { // once: a later kill could hit a group that reused the pid
+    if (!process.listeners("exit").includes(stop)) return;
+    process.off("exit", stop);
     try { process.kill(-server.pid, "SIGKILL"); } catch { /* already gone */ }
     rmSync(run, { recursive: true, force: true });
   };

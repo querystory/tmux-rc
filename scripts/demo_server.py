@@ -27,13 +27,14 @@ from types import SimpleNamespace
 
 from . import demo_runs
 
-# This run's files (history, scratch): the dir its harness made (scripts/demo_browser.mjs)
+# This run's files (history, scratch): the dir its harness named (scripts/demo_browser.mjs)
 # or one named by this pid, made once the gone runs are cleared (scripts/demo_runs.py), as
 # a full temp root may have room for nothing else.
-demo_runs.prune(demo_runs.root())
+demo_runs.prune()
 RUN = Path(os.environ.get("TMUXRC_DEMO_RUN")
            or tempfile.mkdtemp(prefix=f"tmux-rc-demo-{os.getpid()}-"))
-demo_runs.prune(RUN.parent)  # where tempfile put it, if it passed the named root over
+RUN.mkdir(exist_ok=True)
+demo_runs.prune(RUN.parent)  # where tempfile put it, if it passed the named roots over
 atexit.register(shutil.rmtree, RUN, ignore_errors=True)
 
 # Before openbus.server loads .env: an existing variable wins over the file, so an empty
