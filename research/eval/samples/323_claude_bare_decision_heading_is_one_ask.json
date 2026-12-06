@@ -11,6 +11,7 @@
     "parse_ok": true,
     "question": {
       "answer_style": "text",
+      "prompt_is": "Decisions for you:",
       "prompt_excludes": [
         "Create the repo?",
         "Who holds the keys"
