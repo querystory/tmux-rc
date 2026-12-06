@@ -283,6 +283,9 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
     prompt = str(got_q.get("prompt")) if isinstance(got_q, dict) else ""
     if quoted := [t for t in (want_q or {}).get("prompt_excludes", []) if t in prompt]:
         diffs.append(f"question.prompt: quotes {quoted!r}")
+    # Opt-in: the exact line the prompt must quote, when one line on screen is the ask.
+    if (want_p := (want_q or {}).get("prompt_is")) is not None and prompt.strip() != want_p:
+        diffs.append(f"question.prompt: got {prompt!r} want {want_p!r}")
     # Presence-only fields. `copyables` is here rather than compared by content: the
     # LABEL is free prose and the TEXT is a verbatim payload whose exact whitespace we
     # don't want to bless brittlely — what must not regress is "the model noticed there
