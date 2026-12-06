@@ -405,6 +405,12 @@ EVENTS = {
 }
 
 _UNITS = {"m": 60, "h": 3600, "d": 86400}
+# Stale sessions (openbus/stale.py): idle Claude panes nobody has used for days, days idle and
+# MB held each; one already stopped; and the memory reading the dashboard warns on.
+STALE = {"paper notes": (9, 412), "k8s upgrade notes": (12, 338), "rss digest": (8, 296)}
+STOPPED = [{"session_id": "5e1f0c2a-7b3d-4c8e-9a6f-2d4b8e1c7a90", "cwd": "/work/notes",
+            "title": "reading list", "stopped_at": NOW - 2 * 3600, "rss": 287_000_000}]
+MEMORY = {"swap_pct": 82, "pressure": 3.4, "high": True}
 
 
 def _age(text: str) -> int:
@@ -434,6 +440,10 @@ def _pane(i: int, line: str, window: int) -> dict:
                  "waiting_on": "user",
                  "question": {"prompt": extra, "options": text.split(",") if text else [],
                               "answer_style": "text"}}
+    if title in STALE:
+        days, mb = STALE[title]
+        pane["stale"] = {"since": NOW - days * 86400, "rss": mb * 1_000_000, "cwd": pane["cwd"],
+                         "session_id": f"00000000-0000-4000-8000-{i:012d}"}
     return pane | DETAIL.get(title, {})
 
 

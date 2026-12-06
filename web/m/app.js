@@ -18,6 +18,7 @@ import { renderUsage, renderStrip, byUrgency, shownUsage, moreUsage, staleUsage 
 import { renderUsageView, usageDays } from "/m/usage-view.js";
 import { setupAccounts } from "/m/accounts.js";
 import { setupRestore } from "/m/restore.js";
+import { setupStale } from "/m/stale.js";
 import { renderGraphView, renderGraphCard, hideIdle } from "/m/graph.js";
 
 const refreshViewPicker = headerPicker(document.getElementById("review-layout"));
@@ -134,7 +135,7 @@ const paneUrl = (id, path) => `/api/panes/${encodeURIComponent(id)}/${path}`;
 const LOGOS = { claude: "/claude.png", codex: "/openai.svg", gemini: "/gemini.svg", antigravity: "/antigravity.svg", opencode: "/opencode.svg", omp: "/omp.svg", shell: "/bash.png" };
 const NO_TMUX = "tmux is not running on this host (it does not survive a reboot).";
 // What an empty list says was filtered: "No Personal panes are working."
-const STATE_VERB = { attention: "need you", working: "are working", blocked: "are quota blocked", finished: "just finished", idle: "are idle" };
+const STATE_VERB = { attention: "need you", working: "are working", blocked: "are quota blocked", finished: "just finished", stale: "are stale", idle: "are idle" };
 // The desktop workspace shows context alongside the live terminal; phones retain tabs.
 // The Layout menu's wireframes, in a 38×24 box: a terminal panel is dark, with a prompt and
 // output lines; an overview panel is tinted, with a title bar and lines of text.
@@ -295,6 +296,7 @@ const restore = setupRestore({ mount: $("restore"), request, slow: NO_TIMEOUT, l
   open: () => openPage("restore"),
   opened: () => { if (!active && !page && !dashboard) navigate(null, "restore", { mode: "replace" }); },
   closed: () => { if (page === "restore") closePage(); } });
+const stale = setupStale({ mount: $("stale"), warning: $("memory-warning"), request, licon, logos: LOGOS, notice: (...a) => notice(...a), open: () => openPage("stale") });
 // shared: a link shared to the app (boot, below), pending while its notice asks for a pane.
 // Any other notice replaces that ask, and so drops the link: nothing pending goes unseen.
 let shared = null;
@@ -535,13 +537,14 @@ function renderList() {
   const tab = String(filter) === "attention" ? "attention" : "all";
   $("list-nav").querySelectorAll("[data-filter]").forEach((button) => button.setAttribute("aria-pressed", !dashboard && tab === button.dataset.filter));
   // Restore rides the dashboard's view machinery but is its own screen: its row is the one pressed.
-  $("dashboard-tab").setAttribute("aria-pressed", String(dashboard && !["restore", "usage", "scratch"].includes(page)));
+  $("dashboard-tab").setAttribute("aria-pressed", String(dashboard && !["restore", "stale", "usage", "scratch"].includes(page)));
   for (const id of PLACES) $(id).setAttribute("aria-pressed", String(page === id.split("-")[0]));
   // The places are links: their hrefs carry the filters, as a click would. The one you are at is
   // pressed (style.css draws it, the drawer reads it) and, as a link, current for assistive tech.
   for (const [id, nav, at] of [["dash-nav", "dashboard", dashboardVisible() && !["restore", "scratch", "graph"].includes(page)], ["scratch-nav", "scratch", page === "scratch"], ["graph-nav", "graph", page === "graph"]])
     Object.assign($(id), { href: `#${hashFor(null, nav)}`, ariaCurrent: at ? "page" : null }).setAttribute("aria-pressed", String(at));
   $("restore").setAttribute("aria-pressed", String(page === "restore"));
+  $("stale").setAttribute("aria-pressed", String(page === "stale"));
   // The filter button counts each filter on, and its tooltip names them.
   const on = [filter.map((f) => SHOW[f]).join(", "), scope.tools.join(", "), accounts.on().join(", "), scope.session, $("search").value.trim() && `"${$("search").value.trim()}"`].filter(Boolean);
   const n = filter.length + scope.tools.length + accounts.on().length + !!scope.session + !!query;
@@ -595,7 +598,8 @@ const steady = (paint) => (...args) => {
   try { return paint(...args); } finally { placePill(); if (landing.scrollTop !== top) landing.scrollTop = top; }
 };
 const renderLanding = steady(() => {
-  if (page === "restore") { if (!$("dash-page").contains(restore.card)) $("dash-page").replaceChildren(restore.card); return restore.card; }
+  const own = { restore: restore.card, stale: stale.card }[page]; // a view that keeps its own body
+  if (own) { if (!$("dash-page").contains(own)) $("dash-page").replaceChildren(own); return own; }
   if (page === "heat") return renderHeatView($("dash-page"), $("session-atlas")._scope || {}, licon, closePage);
   if (page === "usage") return paintUsage();
   if (page === "scratch") return scratchPage();
@@ -1911,6 +1915,7 @@ async function pollState(signal) {
       const wasRunning = loaded ? tmuxRunning : null; // null: the first answer always asks
       scratchNews(data.scratch); statePanes = data.panes || []; showPanes(); loaded = true; booted = data.booted !== false; tmuxRunning = data.tmux_running !== false; prefix = data.prefix || "C-b"; host = data.host || "";
       if (wasRunning !== tmuxRunning || restore.due()) restore.refresh(); // a server came or went: the offer changes
+      stale.update(data);
       $("ctrl-b").hidden = data.prefix === "C-b"; // absent prefix: can't know it's C-b, so show it
       if (!document.hidden) { refreshHistory(); refreshCached(); }
       pruneDrafts();

@@ -14,6 +14,7 @@ import json
 import os
 import re
 import time
+from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 
@@ -73,7 +74,7 @@ def _started(pid: int) -> str | None:
 @lru_cache(maxsize=256)
 def _claude_sessions(home: Path, pane_pid: str | None, _registry: tuple) -> tuple:
     """Claude registers each running process in sessions/<pid>.json; those running under
-    this pane name its sessions. Answers (pid, start, session id) for each."""
+    this pane name its sessions. Answers (pid, start, registration) for each."""
     found = []
     for reg in (home / "sessions").glob("*.json"):
         try:
@@ -86,7 +87,7 @@ def _claude_sessions(home: Path, pane_pid: str | None, _registry: tuple) -> tupl
         started = _started(pid)
         if (started and pane_pid and int(pane_pid) in tmux.ancestors(pid)
                 and _UUID_RE.fullmatch(sid) and str(data.get("procStart")) == started):
-            found.append((pid, started, sid))
+            found.append((pid, started, data))
     return tuple(found)
 
 
@@ -115,16 +116,45 @@ def _text(blocks) -> str | None:
     return "\n\n".join(texts) or None
 
 
-def _claude_file(pane: Pane) -> Path | None:
+def claude_session(pane: Pane) -> dict | None:
+    """The registration of the one Claude running under the pane (sessions/<pid>.json:
+    pid, sessionId, cwd, status, ...) with its config dir as `home` and its transcript's
+    path, None until written, as `transcript`; or None."""
     claude = _home(pane, "claude")
     registry = tuple((p.name, _stamp(p)) for p in sorted((claude / "sessions").glob("*.json")))
     # Checked afresh: a process can exit (and its pid be reused) and the transcript
     # appear after its registration, all with the registry unchanged. With several still
     # running under the pane (one suspended behind another), which is on screen is unknown.
-    live = [sid for pid, started, sid in _claude_sessions(claude, pane.pid, registry)
+    live = [reg for pid, started, reg in _claude_sessions(claude, pane.pid, registry)
             if _started(pid) == started]
-    return (len(live) == 1
-            and next((claude / "projects").glob(f"*/{live[0]}.jsonl"), None)) or None
+    if len(live) != 1:
+        return None
+    path = next((claude / "projects").glob(f"*/{live[0]['sessionId']}.jsonl"), None)
+    return {**live[0], "home": str(claude), "transcript": path}
+
+
+def _claude_file(pane: Pane) -> Path | None:
+    return (reg := claude_session(pane)) and reg["transcript"]
+
+
+def said_at(path: Path) -> float | None:
+    """When the conversation last moved: the newest user or assistant entry in the
+    transcript or its subagents' (a background agent writes only there). Every user entry
+    counts, not only a person's: a coordinator's message or a task notification is the
+    session in use too. Never a file's mtime, which moves without a message."""
+    files = [path, *path.with_suffix("").glob("subagents/*.jsonl")]
+    return max((t for f in files if (t := _said_at(f, _stamp(f)))), default=None)
+
+
+@lru_cache(maxsize=1024)
+def _said_at(path: Path, _stat: tuple) -> float | None:
+    for e in reversed(_entries(path, _stat)):
+        if e.get("type") in ("user", "assistant"):
+            try:
+                return datetime.fromisoformat(e["timestamp"]).timestamp()
+            except (KeyError, TypeError, ValueError):
+                continue
+    return None
 
 
 def _path(pane: Pane, text: str) -> Path | None:
