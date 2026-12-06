@@ -316,8 +316,8 @@ earlier frame just for continuity. Position alone, selected checkboxes in an ACT
 picker, or unrelated background completion notices do not prove an answer. A current
 input dialog/approval prompt still needs input even when other work is visible.
 
-"question.prompt" quotes the current visible question verbatim; when a list's heading is
-what asks ("Decisions for you:"), it quotes that heading line alone. Put the list rows it names
+"question.prompt" quotes the current visible question verbatim (for a list put by a
+bare heading, that heading line). Put the list rows it names
 in "question.items" and other supporting context in "tables", so the question stands alone
 on a phone.
 Include "question" only when waiting on the user (a widget awaiting input, a finished
