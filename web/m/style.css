@@ -1632,14 +1632,8 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 /* Full screen (graph.js): the view over everything, edge to edge inside the safe area. */
 .fg-view.full { position: fixed; inset: 0; z-index: 40; min-height: 0; background: var(--surface); padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 .fg-view.full .fg-box { border: 0; border-radius: 0; }
-/* The dark canvas: the observatory's navy under the graph whatever the app's theme, with the
-   app's dark state colours, so amber still means needs you. */
-.fg-dark :is(.fg-view, .fg-mini) { color-scheme: dark; --surface: #070c18; --raised: #141c30; --line: #1f2a44; --fg: #dfe5f0; --muted: #7d89a6; --amber: #f1c56a; --accent: #83ddb3; --accent-bg: #193c2c; --bg: #03060d;
-  --chart-s0: #f1bd53; --chart-s1: #60c992; --chart-s2: #3f4a55; --chart-s3: #4a5261; --chart-s4: #bea5ee; --chart-s5: #8bbdf5; --chart-s6: #ff9696;
-  --acct-0: #5eead4; --acct-1: #c4b5fd; --acct-2: #a8b3c4; --acct-3: #fcd34d; --acct-4: #7dd3fc; --acct-5: #fda4af; }
 .fg-tools { position: absolute; top: 10px; right: 10px; display: flex; flex-direction: column; gap: 6px; }
 .fg-tools > button { width: 36px; height: 36px; min-height: 36px; padding: 0; display: grid; place-items: center; border-radius: 10px; border: 1px solid var(--line); background: color-mix(in oklab, var(--surface) 85%, transparent); color: var(--fg); }
-.fg-tools > [aria-pressed="true"] { color: var(--accent); }
 .fg-tools #side-filter-picker summary { width: 36px; height: 36px; min-height: 36px; border-radius: 10px; } /* the filter, seated here wide (app.js placePill) */
 .fg-pop { position: absolute; z-index: 3; width: 280px; padding: 12px 14px 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface); box-shadow: 0 12px 32px rgb(0 0 0 / .28); font-size: 13px; line-height: 1.4; box-sizing: border-box; max-height: calc(100% - 16px); overflow: auto; }
 .fg-pop.sheet { left: 8px; right: 8px; bottom: 8px; width: auto; max-height: 75%; }
