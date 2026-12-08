@@ -1428,13 +1428,13 @@ def classify(
                        "(Gemini, Argon, Claude, etc.) is its backend, not the host agent. "
                        "A numbered widget's own rows go in \"options\" alone, each row's "
                        "words after its digit, wrapped lines and all. "
+                       'A key notice whose hint names chords ("ctrl+k approve") gives each '
+                       'key in tmux form: ctrl+k => "C-k", alt+j => "M-j". '
                        'A picker it commits with enter ("enter Select") ignores digits, so '
                        "a list whose rows carry digits under a > highlight there is still "
                        'answer_style "cursor", selected on the > row. Its permission box '
                        "(\"Run this command?\") commits on a row's digit wherever the "
-                       'highlight sits: it is "menu". '
-                       'A key notice whose hint names chords ("ctrl+k approve") gives each '
-                       'key in tmux form: ctrl+k => "C-k", alt+j => "M-j".\n')
+                       'highlight sits: it is "menu".\n')
         if re.search(
             r"(?im)^\s*(?:Background terminals\s*:|\d+ background terminals? running\b)", text,
         ):
