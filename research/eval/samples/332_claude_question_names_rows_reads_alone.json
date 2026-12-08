@@ -1,0 +1,22 @@
+{
+  "description": "synthetic: a finished auto-mode turn lists four possible next steps and closes on 'Shall I go ahead with 1 and rewrite 4 now?'. The phone prints the question on the session list, the Needs-you card and a push notification, where the list is not in view and '1' and '4' say nothing. question.prompt stays the on-screen quote (the evidence gate), and question.ask is the question as the phone prints it, naming the tiles and the release notes; the reply buttons are written for the ask, so they name no row number either.",
+  "current_command": "claude",
+  "capture": "\u001e[visible screen]\u001f\n❯ where are we on the trail map release\n\n  Ran 2 shell commands\n\n● Three of the seven map tiles are regenerated, and the new legend is merged.\n\n  Four things could come next:\n  1. Regenerate the northern tiles. Their contour data arrived this morning, so\n     nothing blocks it any more.\n  2. Ask the parks office whether the ferry crossing stays on the map.\n  3. Pick a design for the elevation widget. That one needs your eye before I touch it.\n  4. Rewrite the release notes. They are a stub: they still describe last year's colour scheme\n     and say nothing about the new legend.\n\n  Shall I go ahead with 1 and rewrite 4 now?\n\n✻ Worked for 4m 12s · done 2:14 PM\n\n────────────────────────────────────────────────────────────────────────────────────────\n❯\n────────────────────────────────────────────────────────────────────────────────────────\n  ~/src/example-org/trail-maps on main | Opus 5.5 | 12% ctx\n  ⏵⏵ auto mode on (shift+tab to cycle)\n",
+  "expected": {
+    "tool": "claude",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "question": {
+      "answer_style": "text",
+      "shown_includes": [
+        "tiles",
+        "release notes"
+      ],
+      "shown_excludes": [
+        "1",
+        "4"
+      ]
+    },
+    "headline": "Asking whether to regenerate the northern map tiles and rewrite the release notes now"
+  }
+}
