@@ -203,6 +203,7 @@ const pendingAnswers = new Map();
 // knows there is something to catch up on.
 let captureLines = [], captureDirty = false;
 let latestFrame = "", paintedFrame = "", shown = { kept: [], count: 0 }; // the painted frame's rows (frameLines)
+let liveFresh = false; // a frame from the current stream has arrived (a chord answers only then)
 // Earlier history (docs/design/live-view.md): tmux rows above the live frame, fetched as you
 // near the top and kept, since a history row never changes. Rows are counted from the
 // oldest one tmux keeps, so new output (which only adds rows below) never renumbers a row
@@ -1529,6 +1530,7 @@ async function loadEvents(pane) {
 
 function restartDetail() {
   detailController?.abort();
+  liveFresh = false;
   detailController = new AbortController();
   // A previously hidden detail may only get its real dimensions after render().
   // The resize observer restarts streams if that changes the resolved layout.
@@ -1816,7 +1818,7 @@ async function streamTerminal(id, signal) {
       // left. Queued, not left to fitDue: a reply already in flight would mark it done.
       // Before the frame: a full-screen app's is drawn squeezed (frameLines).
       if ("alt" in data && data.alt !== fitAlt) { if (fitMode(id) === "auto") refitNow(); fitAlt = data.alt; }
-      if (typeof data.text === "string") { latestCapture = data.text; latestFrame = frame; latestGeometry = [data.top, data.screen]; paintCapture(); }
+      if (typeof data.text === "string") { latestCapture = data.text; latestFrame = frame; latestGeometry = [data.top, data.screen]; paintCapture(); liveFresh = true; }
       fitDue();
       text($("terminal-status"), "Live terminal");
       await pause(100, signal);
@@ -2087,10 +2089,11 @@ async function answer(id, option, index, offer = false) {
   const q = offer ? {} : current.question, cursor = q.answer_style === "cursor", body = !cursor && answerBody(q, option, index);
   // Open the pane first, as the cursor walk does, so the keyboard reaches the right one. A
   // chord ("C-k" approve) answers a command its card never names (a key question keeps no
-  // ask), so unless that pane's terminal is in view with its screen painted (a switch
-  // clears it until /live answers), a tap only opens it there.
-  const blind = body && !body.literal
-    && (active !== id || !terminalVisible() || detailId !== id || !latestCapture);
+  // ask), so unless that pane's terminal is in view showing this stream's latest frame (a
+  // selection can hold one back), a tap only opens it there. /live lands a new screen within
+  // a poll, well before its parse makes the question, so that frame shows the command.
+  const blind = body && !body.literal && (active !== id || !terminalVisible() || detailId !== id
+    || !liveFresh || paintedFrame !== latestFrame || captureDirty);
   if (blind) { navigate(id, "terminal"); return settle(false); }
   if ((cursor || !body) && active !== id) navigate(id);
   // Delivered: a walk says so as its select lands, before it waits on the picker to close.
