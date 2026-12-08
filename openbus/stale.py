@@ -29,6 +29,18 @@ RETRY = 900  # seconds after a judging fails before it is asked for again
 KEPT = 500
 _pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="stale-verdict")
 _asked: dict[str, tuple[list, float]] = {}  # session id -> (key, not before) while queued or failed
+# One Stop or Resume at a time, each reading its record and pane afresh inside: two taps
+# can't start a session twice, nor one Stop turn a pane's input back on (select-pane -e)
+# while another still reads its prompt.
+_TURN = threading.Lock()
+
+
+def _one_at_a_time(fn):
+    @functools.wraps(fn)
+    def run(*args):
+        with _TURN:
+            return fn(*args)
+    return run
 
 
 def check(state: dict, pane: tmux.Pane, now: float | None = None) -> dict | None:
@@ -192,38 +204,103 @@ def forget(session_id: str) -> None:
     _keep(session_id)
 
 
+@_one_at_a_time
 def stop(state: dict, pane: tmux.Pane, session_id: str) -> dict:
     """End the pane's stale Claude with SIGTERM, which it handles as a clean exit, and
-    keep what resumes it. Judged again here, so it ends only the session the user picked,
-    still stale, its process the one registered (check matched its start time)."""
+    keep what resumes it. Judged again once a handle on the process is open (a pidfd), so
+    it ends only the session the user picked, still stale, its process the one registered
+    (check matched its start time), never another that inherits its pid meanwhile."""
     facts = check(state, pane)
     if not facts or facts["session_id"] != session_id:
         raise ValueError("it is no longer stale")
-    record = {"session_id": session_id, "cwd": facts["cwd"], "home": facts["home"],
-              "pane_id": pane.id, "birth": pane.pid, "session": pane.session,
-              "title": state.get("title") or pane.window_name, "rss": facts["rss"],
-              "stopped_at": time.time()}
-    _keep(session_id, record)
-    os.kill(int(facts["pid"]), signal.SIGTERM)
+    pid = int(facts["pid"])
+    try:
+        fd = os.pidfd_open(pid)
+    except (AttributeError, OSError):  # no pidfd here (or it exited: judged again below)
+        fd = None
+    try:
+        if (check(state, pane) or {}).get("pid") != facts["pid"]:
+            raise ValueError("it is no longer stale")
+        record = {"session_id": session_id, "cwd": facts["cwd"], "home": facts["home"],
+                  "pane_id": pane.id, "birth": pane.pid, "session": pane.session,
+                  "title": state.get("title") or pane.window_name, "rss": facts["rss"],
+                  "stopped_at": time.time()}
+        # A pane whose process ends with Claude (Claude itself, as in Resume's new windows,
+        # or a launcher's `sh -c`) would close: it is kept, to come back as a shell
+        # (_prompt), its own setting restored once its shell is back; until then Claude
+        # may still be exiting, so a pane whose prompt never settled stays kept. No keys
+        # reach it until its empty prompt is read, so nothing typed meanwhile can pass
+        # for the prompt itself.
+        kept = tmux.run("show-options", "-p", "-q", "-v", "-t", pane.id, "remain-on-exit")
+        tmux.run("set-option", "-p", "-t", pane.id, "remain-on-exit", "on")
+        tmux.run("select-pane", "-d", "-t", pane.id)
+        try:
+            _keep(session_id, record)
+            if fd is None:
+                os.kill(pid, signal.SIGTERM)
+            else:
+                signal.pidfd_send_signal(fd, signal.SIGTERM)
+            if (prompt := _prompt(pane.id)) is not None:
+                tmux.run("set-option", "-p", *(("-t", pane.id, "remain-on-exit", kept) if kept
+                                               else ("-u", "-t", pane.id, "remain-on-exit")))
+                _keep(session_id, record := {**record, "prompt": prompt,
+                                             "birth": tmux.pane_pid(pane.id)})
+        finally:
+            tmux.run("select-pane", "-e", "-t", pane.id)
+    finally:
+        if fd is not None:
+            os.close(fd)
     return record
 
 
+def _prompt(pane_id: str, tries: int = 30) -> list | None:
+    """The cursor's column and the prompt before it once Claude has exited and its shell's
+    prompt is drawn (the same two reads in a row), or None if that takes over 3s. Resume
+    types into the pane only while both are back with nothing after the cursor: anything
+    typed at the prompt since moves the cursor or sits after it (Ctrl-A), and a line left
+    open (a continuation) shows the continuation prompt instead. A pane kept (remain-on-exit)
+    whose process ended with Claude's starts the user's shell."""
+    last = None
+    for _ in range(tries):
+        if tmux.pane_dead(pane_id):
+            tmux.run("respawn-pane", "-t", pane_id, os.environ.get("SHELL") or "/bin/sh")
+        now = tmux.cursor(pane_id)
+        if now and now[0] in SHELLS and not now[3].strip() and now == last:
+            return list(now[1:3])
+        last = now
+        time.sleep(0.1)
+    return None
+
+
+@_one_at_a_time
 def resume(session_id: str) -> str:
     """Start a stopped session again, `claude --resume` on the account and in the directory
-    it ran in: in its own pane while that is the same pane back at a shell prompt, else in
-    a new window in its tmux session (or the first one there is). Returns the pane id."""
+    it ran in: in its own pane while that is the same pane back at its empty shell prompt,
+    else in a new window in its tmux session (or the first one there is). Returns the pane
+    id."""
     record = next((r for r in stopped() if r.get("session_id") == session_id), None)
     if record is None:
         raise LookupError("no such stopped session")
-    found = agent_history.get(session_id) or {}
-    if found.get("running") or found.get("running_unknown"):
+    alive = agent_history.live()  # every live process, indexed or not; None: couldn't look
+    if alive is None or "claude" in (alive.get("unknown") or ()):
+        raise ValueError("can't tell whether it's already running")
+    if session_id in (alive.get("sessions") or {}):
         raise ValueError("it is already running")
+    if not os.path.isdir(record["cwd"]):
+        raise ValueError("its directory is gone")
     argv = accounts.command("claude", record["home"], [*accounts.RESUME["claude"], session_id])
     panes = tmux.list_panes()
     pane = next((p for p in panes if p.id == record["pane_id"] and p.pid == record["birth"]), None)
-    if pane and pane.current_command in SHELLS:
+    if pane and pane.current_command in SHELLS and "prompt" in record:
+        def empty() -> None:  # under send_keys' pane lock, last before typing
+            now = tmux.cursor(pane.id)
+            if not now or list(now[:3]) != [pane.current_command, *record["prompt"]] \
+                    or now[3].strip():
+                raise ValueError("its shell prompt isn't empty (the cursor moved since Claude "
+                                 "stopped): clear that line, or close the pane to resume in "
+                                 "a new window")
         line = shlex.join(["cd", record["cwd"]]) + " && " + shlex.join(argv)
-        tmux.send_keys(pane.id, line, expected_pid=pane.pid)
+        tmux.send_keys(pane.id, line, expected_pid=pane.pid, guard=empty)
         pane_id = pane.id
     elif panes:
         session = record["session"] if any(p.session == record["session"] for p in panes) \

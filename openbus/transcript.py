@@ -141,9 +141,11 @@ def said_at(path: Path) -> float | None:
     """When the conversation last moved: the newest user or assistant entry in the
     transcript or its subagents' (a background agent writes only there). Every user entry
     counts, not only a person's: a coordinator's message or a task notification is the
-    session in use too. Never a file's mtime, which moves without a message."""
+    session in use too. Never a file's mtime, which moves without a message. None when any
+    file's is unknown (a message longer than the tail read hides it), not the others' time."""
     files = [path, *path.with_suffix("").glob("subagents/*.jsonl")]
-    return max((t for f in files if (t := _said_at(f, _stamp(f)))), default=None)
+    times = [_said_at(f, _stamp(f)) for f in files]
+    return None if None in times else max(times)
 
 
 @lru_cache(maxsize=1024)

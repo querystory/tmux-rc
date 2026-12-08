@@ -279,6 +279,7 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
 .link-copy { color: var(--muted); }
 /* A pane's Links, by kind (app.js renderRichContent): each kind's icon, name and count, and
    at its right the rest of that kind. */
+#overview > #link-section { padding-top: 14px; } /* its first 36px header row centres its words where a 24px h2 would sit */
 .link-group:not([hidden]) ~ .link-group { margin-top: 16px; }
 .link-group h3 { display: flex; align-items: center; gap: 6px; min-height: 36px; margin: 0; font-size: 13px; }
 .link-group h3 > svg { color: var(--muted); flex: none; }
@@ -1507,6 +1508,8 @@ dialog .acct-check.locked { opacity: .6; cursor: default; }
 #memory-warning { width: 100%; margin: 0 0 12px; border-color: var(--amber); background: var(--amber-bg); }
 .restore-pane button { margin-left: auto; min-height: 32px; padding: 0 10px; border-radius: 6px; }
 .restore-pane button + button { margin-left: 0; }
+.stale-go { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 8px; color: inherit; text-decoration: none; }
+.stale-go > span { flex: 1; min-width: 0; }
 #app.rail #restore:not([hidden]), #app.rail #stale:not([hidden]) { order: 4; width: 36px; height: 36px; min-height: 36px; margin: 6px 0 0; padding: 0; justify-content: center; border-radius: 8px; }
 #app.rail #restore > :not(:first-child), #app.rail #stale > :not(:first-child) { display: none; }
 .restore-card { max-width: 760px; }
@@ -1523,7 +1526,7 @@ dialog .acct-check.locked { opacity: .6; cursor: default; }
 .restore-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .restore-actions button { min-height: 40px; padding: 0 14px; border-radius: 6px; }
 /* A stale row (stale.js): where it ended, the verdict chip and its reason; a tap opens the overview. */
-.stale-row { cursor: pointer; padding: 10px 0 10px 4px; border-bottom: 1px solid var(--line); }
+.stale-row { padding: 10px 0 10px 4px; border-bottom: 1px solid var(--line); }
 .stale-row > input { flex: none; width: 18px; height: 18px; margin: 1px 2px 0 0; }
 .stale-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .stale-ended { font-size: 13px; }
