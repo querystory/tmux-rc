@@ -94,7 +94,8 @@ def test_highlighted_row_reads_the_pointer_row_below_the_prompt():
     wrapped = "Plant?\n  1. Yes\n> 2. Yes, and always water\nthe north be\nds\n  3. Yes, and never"
     rows = ["Yes", "Yes, and always water the north beds", "Yes, and never"]
     assert highlighted_row(wrapped, "Plant?", rows) == rows[1]
-    assert highlighted_row(wrapped, "Plant?", [*rows, "Yes, and always water the north be"]) is None
+    cut = ["Yes", "Yes, and always water the north be", "Yes, and never"]  # "ds" goes on
+    assert highlighted_row(wrapped, "Plant?", cut) is None
     south = ["Yes", "Yes, and always water the south beds"]  # not what the screen goes on to say
     assert highlighted_row(wrapped, "Plant?", south) is None
     assert highlighted_row("Plant?\n> 1. Yes, run it", "Plant?", ["Yes", "No"]) is None

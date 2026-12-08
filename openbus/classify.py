@@ -276,20 +276,25 @@ def highlighted_row(visible: str, prompt: str, options: list) -> str | None:
     # A long option wraps, so its highlighted row draws only its start (Antigravity): the
     # one option those lines spell out whole, ending where a line ends.
     lines = [label, *visible[row.end() + 1:live[1]].split("\n")]
-    wrapped = [option for option in options if isinstance(option, str) and _wraps(option, lines)]
+    wrapped = [option for i, option in enumerate(options)
+               if isinstance(option, str) and _wraps(option, lines, options[i + 1:i + 2])]
     return wrapped[0] if len(wrapped) == 1 else None
 
 
-def _wraps(option: str, lines: list) -> bool:
+def _wraps(option: str, lines: list, after: list) -> bool:
     """Whether `option` is these lines run together, over at least two of them: each
-    wrap falls at a space or mid-word, and the option ends where a line does."""
+    wrap falls at a space or mid-word, and the option ends where a line does, with the
+    widget's next row blank or opening the option `after` it, past any digit or radio."""
+    lines = [line.strip() for line in lines]
     rest = option
-    for i, line in enumerate(line.strip() for line in lines):
+    for i, line in enumerate(lines):
         if not line or not rest.startswith(line):
             return False
         rest = rest[len(line):]
         if not rest:
-            return i > 0
+            nxt = lines[i + 1] if i + 1 < len(lines) else ""
+            return i > 0 and (not nxt or any(
+                isinstance(n, str) and n.startswith((nxt, nxt.split(" ", 1)[-1])) for n in after))
         rest = rest.removeprefix(" ")
     return False
 
