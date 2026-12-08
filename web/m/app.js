@@ -203,7 +203,9 @@ const pendingAnswers = new Map();
 // knows there is something to catch up on.
 let captureLines = [], captureDirty = false;
 let latestFrame = "", paintedFrame = "", shown = { kept: [], count: 0 }; // the painted frame's rows (frameLines)
-let liveFresh = false; // a frame from the current stream has arrived (a chord answers only then)
+// The token of the key question this stream's latest frame shows (server _shown_question),
+// "" until it says: a chord answers with it, never with its card's.
+let liveQuestion = "";
 // Earlier history (docs/design/live-view.md): tmux rows above the live frame, fetched as you
 // near the top and kept, since a history row never changes. Rows are counted from the
 // oldest one tmux keeps, so new output (which only adds rows below) never renumbers a row
@@ -1530,7 +1532,7 @@ async function loadEvents(pane) {
 
 function restartDetail() {
   detailController?.abort();
-  liveFresh = false;
+  liveQuestion = "";
   detailController = new AbortController();
   // A previously hidden detail may only get its real dimensions after render().
   // The resize observer restarts streams if that changes the resolved layout.
@@ -1810,6 +1812,7 @@ async function streamTerminal(id, signal) {
       // since only a full answer says how rows are numbered now.
       const query = new URLSearchParams({ frame: latestGeometry[1] ? frame : "" });
       if (liveSession) query.set("session", liveSession);
+      if (liveQuestion) query.set("question", liveQuestion); // so a new one ends the hold
       const data = await request(`${paneUrl(id, "live")}?${query}`, { signal }, LONG_POLL_TIMEOUT_MS);
       if (signal.aborted) return;
       frame = data.frame || "";
@@ -1818,7 +1821,8 @@ async function streamTerminal(id, signal) {
       // left. Queued, not left to fitDue: a reply already in flight would mark it done.
       // Before the frame: a full-screen app's is drawn squeezed (frameLines).
       if ("alt" in data && data.alt !== fitAlt) { if (fitMode(id) === "auto") refitNow(); fitAlt = data.alt; }
-      if (typeof data.text === "string") { latestCapture = data.text; latestFrame = frame; latestGeometry = [data.top, data.screen]; paintCapture(); liveFresh = true; }
+      if (typeof data.text === "string") { latestCapture = data.text; latestFrame = frame; latestGeometry = [data.top, data.screen]; paintCapture(); }
+      liveQuestion = data.question || "";
       fitDue();
       text($("terminal-status"), "Live terminal");
       await pause(100, signal);
@@ -1995,6 +1999,7 @@ document.addEventListener("click", (event) => {
 // Returns whether the keys were DELIVERED. Most callers ignore it; the cursor walk
 // (web/cursor-pick.js) cannot — a move it wrongly believes happened leaves every later
 // step one row out and commits the wrong row.
+const CHANGED = "This question changed. Look at the screen again.";
 async function sendKeys(body, id = active) {
   if (sending || !panes.some((p) => p.pane_id === id)) return false;
   let delivered = false;
@@ -2011,7 +2016,7 @@ async function sendKeys(body, id = active) {
     // 409 on a cursor walk's step: nothing was sent, and the walk rereads and goes again.
     if ("picker" in body && error.status === 409) delivered = STALE;
     // 409 on a menu answer: the pane holds a different question now, and nothing was sent.
-    else if (body.question && error.status === 409) { notice("This question changed — check the pane"); startState(); }
+    else if (body.question && error.status === 409) { notice(CHANGED); startState(); }
     else notice("Delivery could not be confirmed. Check the terminal before retrying.");
   } finally { sending = false; render(); }
   return delivered;
@@ -2092,9 +2097,14 @@ async function answer(id, option, index, offer = false) {
   // ask), so unless that pane's terminal is in view showing this stream's latest frame (a
   // selection can hold one back), a tap only opens it there. /live lands a new screen within
   // a poll, well before its parse makes the question, so that frame shows the command.
-  const blind = body && !body.literal && (active !== id || !terminalVisible() || detailId !== id
-    || !liveFresh || paintedFrame !== latestFrame || captureDirty);
-  if (blind) { navigate(id, "terminal"); return settle(false); }
+  // It goes with the token /live gave beside that frame, so a card whose parse ran ahead of
+  // a stalled stream cannot approve the new command: /send refuses a token gone stale.
+  const chord = body && !body.literal;
+  if (chord && (active !== id || !terminalVisible() || detailId !== id || paintedFrame !== latestFrame || captureDirty)) {
+    navigate(id, "terminal"); notice("Check the command on screen, then tap again."); return settle(false);
+  }
+  if (chord && !liveQuestion) { notice(CHANGED); return settle(false); }
+  if (chord) body.question = liveQuestion;
   if ((cursor || !body) && active !== id) navigate(id);
   // Delivered: a walk says so as its select lands, before it waits on the picker to close.
   settle(!!(cursor ? await pickCursorRow(cursorIO(id, () => settle(true)), option, index)

@@ -817,8 +817,8 @@ def _send_app(monkeypatch, watcher):
     monkeypatch.setattr(server.tmux, "send_keys", send)
     monkeypatch.setitem(server.app.state._state, "watcher", watcher)
     client = TestClient(server.app)
-    def tap(token):
-        body = {"keys": "1", "enter": False, "literal": True, "question": token}
+    def tap(token, keys="1"):
+        body = {"keys": keys, "enter": False, "literal": len(keys) == 1, "question": token}
         return client.post("/api/panes/%1/send", json=body)
     def token():
         return client.get("/api/state").json()["panes"][0]["question"]["fp"]
@@ -855,6 +855,39 @@ def test_send_refuses_a_menu_answer_tapped_on_a_different_question(monkeypatch, 
     # land a second digit on whatever the first one opened.
     assert tap(token()).status_code == 409
     assert sent == ["1"]
+
+
+def test_a_chord_answers_with_the_token_beside_the_painted_frame(monkeypatch, _screen):
+    """A chord approves a command its card never names, so it carries the token /live gave
+    beside the frame the phone painted: a live view stalled on one command while the next
+    ask's parse lands must not approve that next command with its fresh card's token."""
+    from openbus import server
+
+    def notice(command):
+        return (f" ┃ worker needs approval for Bash\n ┃ ● Bash({command})\n"
+                " ┃ ctrl+k approve · alt+j manage\n")
+
+    question = {"prompt": "worker needs approval for Bash", "answer_style": "key",
+                "options": ["Approve", "Manage"], "keys": ["C-k", "M-j"]}
+    watcher = Watcher()
+    watcher.states = [waiting(question, notice("git log -5"))]
+    _screen[0] = notice("git log -5")
+    tap, token, sent = _send_app(monkeypatch, watcher)
+    painted = server._shown_question("%1")
+    assert painted == token()
+    # The next command is up, its parse not yet landed: no token goes beside its frame.
+    _screen[0] = notice("rm -rf build")
+    assert server._shown_question("%1") is None
+    # Parsed now, but the phone still paints git log: its token is refused, nothing sent.
+    watcher.states = [waiting(question, notice("rm -rf build"))]
+    response = tap(painted, "C-k")
+    assert response.status_code == 409
+    assert "changed" in response.json()["detail"]
+    assert sent == []
+    # The frame showing rm -rf build brings its own token, and that one approves.
+    assert server._shown_question("%1") == token() != painted
+    assert tap(token(), "C-k").status_code == 200
+    assert sent == ["C-k"]
 
 
 def test_only_a_menu_question_carries_an_answer_token(monkeypatch, _screen):
