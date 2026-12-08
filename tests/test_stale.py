@@ -50,7 +50,7 @@ def pane(tmp_path, monkeypatch):
     tty = tmp_path / "pts"
     tty.write_text("")
     os.utime(tty, (OLD, NOW))  # input long ago; the status line wrote just now
-    monkeypatch.setattr(tmux, "cursor", lambda pane_id: ("bash", 2, ""))  # an empty "$ " prompt
+    monkeypatch.setattr(tmux, "cursor", lambda pane_id: ("bash", 2, "$", ""))  # empty "$ "
     monkeypatch.setattr(os.path, "isdir", lambda path: path == "/work/docs")
     monkeypatch.setattr(tmux, "pane_pid", lambda pane_id: str(os.getppid()))
     SENT.clear()
@@ -166,7 +166,7 @@ def test_stop_keeps_a_pane_claude_was_launched_in_as_a_shell(pane, monkeypatch):
     assert SENT == [("set-option", "-p", "-t", "%5", "remain-on-exit", "on"), OFF,
                     signal.SIGTERM, ("respawn-pane", "-t", "%5", "/bin/zsh"),
                     ("set-option", "-p", "-u", "-t", "%5", "remain-on-exit"), ON]
-    assert (record["birth"], record["prompt"]) == ("4242", 2)  # Resume types into it
+    assert (record["birth"], record["prompt"]) == ("4242", [2, "$"])  # Resume types into it
 
 
 def test_a_pane_kept_for_its_exit_comes_back_as_a_shell(monkeypatch):
@@ -183,7 +183,7 @@ def test_a_pane_kept_for_its_exit_comes_back_as_a_shell(monkeypatch):
     try:
         tmux.run("set-option", "-p", "-t", pane, "remain-on-exit", "on")
         os.kill(int(pid), signal.SIGTERM)
-        assert stale._prompt(pane, respawn=True) == 2
+        assert stale._prompt(pane, respawn=True) == [2, "$"]
         assert tmux.cursor(pane)[0] == "bash" and tmux.pane_pid(pane) != pid
     finally:
         subprocess.run(["tmux", "-L", socket, "kill-pane", "-t", pane], check=False,
@@ -220,12 +220,13 @@ def test_stop_then_resume_in_the_same_pane(pane, monkeypatch):
 
 def test_resume_refuses_a_shell_prompt_with_text_typed_at_it(pane, monkeypatch):
     stale.stop(IDLE, pane, SID)
-    assert stale.stopped()[0]["prompt"] == 2  # where its prompt ended once Claude exited
+    assert stale.stopped()[0]["prompt"] == [2, "$"]  # its prompt once Claude exited
     typed = []
     monkeypatch.setattr(agent_history, "live", lambda: {"sessions": {}, "unknown": []})
     monkeypatch.setattr(tmux, "list_panes", lambda: [replace(pane, current_command="bash")])
     monkeypatch.setattr(tmux, "send_keys", _typing(typed))
-    for draft in [("bash", 9, ""), ("bash", 2, "git sta")]:  # "$ git sta", then Ctrl-A
+    # "$ git sta", then Ctrl-A; and a line left open ("printf a &&", Enter): a continuation
+    for draft in [("bash", 9, "$ git sta", ""), ("bash", 2, "$", "git sta"), ("bash", 2, ">", "")]:
         monkeypatch.setattr(tmux, "cursor", lambda pane_id, draft=draft: draft)
         with pytest.raises(ValueError, match="prompt isn't empty"):
             stale.resume(SID)
@@ -241,7 +242,7 @@ def test_cursor_counts_cells_not_characters(monkeypatch):
     monkeypatch.setattr(os, "urandom", lambda n: nonce)
     out = f"bash 5 3\nout\n\u754c $ x\n{nonce.hex()}\n{screen}"  # the row above, then the rest
     monkeypatch.setattr(tmux, "_run", lambda args: out)
-    assert tmux.cursor("%5") == ("bash", 5, "x\n\n")
+    assert tmux.cursor("%5") == ("bash", 5, "\u754c $ ", "x\n\n")
 
 
 def test_two_resumes_at_once_start_it_once(pane, monkeypatch):
@@ -272,7 +273,8 @@ def test_two_resumes_at_once_start_it_once(pane, monkeypatch):
 
 def test_cursor_sees_text_typed_at_a_real_shell_prompt(monkeypatch):
     """On a tmux server of its own, never the user's: a draft moves the cursor off the
-    column where the prompt ends, or (Ctrl-A) sits after it, or wraps back to it."""
+    column where the prompt ends, or (Ctrl-A) sits after it, or wraps back to it; a line
+    left open shows the continuation prompt."""
     if not shutil.which("tmux"):
         pytest.skip("tmux is not installed")
     socket = f"tmuxrc-test-{uuid.uuid4().hex[:8]}"
@@ -283,20 +285,24 @@ def test_cursor_sees_text_typed_at_a_real_shell_prompt(monkeypatch):
 
     def until(want):  # the shell runs on its own clock
         for _ in range(100):
-            if (at := tmux.cursor(pane)) and at[:2] == want[:2] and at[2].strip() == want[2]:
+            if (at := tmux.cursor(pane)) and at[:3] == want[:3] and at[3].strip() == want[3]:
                 return
             time.sleep(0.02)
         pytest.fail(f"{tmux.cursor(pane)!r} never became {want!r}")
 
     try:
-        until(("bash", 2, ""))
+        until(("bash", 2, "$", ""))
         tmux._run(["send-keys", "-t", pane, "-l", "git sta"])
-        until(("bash", 9, ""))
+        until(("bash", 9, "$ git sta", ""))
         tmux._run(["send-keys", "-t", pane, "C-a"])
-        until(("bash", 2, "git sta"))
+        until(("bash", 2, "$ ", "git sta"))
         tmux._run(["send-keys", "-t", pane, "C-e"])
         tmux._run(["send-keys", "-t", pane, "-l", "x" * 13])  # 20 cells on: back to column 2
-        until(("bash", 2, "$ git staxxxxxxxxxxxxx"))
+        until(("bash", 2, "xx", "$ git staxxxxxxxxxxxxx"))
+        tmux._run(["send-keys", "-t", pane, "C-u"])
+        tmux._run(["send-keys", "-t", pane, "-l", "true &&"])
+        tmux._run(["send-keys", "-t", pane, "Enter"])  # a line left open: the "> " prompt
+        until(("bash", 2, ">", ""))
     finally:
         subprocess.run(["tmux", "-L", socket, "kill-pane", "-t", pane], check=False,
                        env={k: v for k, v in os.environ.items() if k != "TMUX"},

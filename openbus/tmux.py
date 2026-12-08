@@ -1276,11 +1276,12 @@ def pane_pid(pane_id: str) -> str | None:
         return None  # no such pane (or tmux) any more
 
 
-def cursor(pane_id: str) -> tuple[str, int, str] | None:
-    """The pane's foreground command, its cursor's column and the screen's text from the
-    cursor on, led by the row above when the cursor's row continues it (a wrapped line),
-    or None if the pane is gone. At a shell, the column is where its prompt ends plus what
-    is typed before the cursor on its row, and the text is what else is typed."""
+def cursor(pane_id: str) -> tuple[str, int, str, str] | None:
+    """The pane's foreground command, its cursor's column, its row's text before it, and
+    the screen's text from it on, led by the row above when the cursor's row continues it
+    (a wrapped line); or None if the pane is gone. At a shell, the column and the text
+    before it are the prompt (which one: a continuation's differs) plus what is typed
+    before the cursor on its row, and the text after is what else is typed."""
     nonce = os.urandom(16).hex()
     try:
         head, _, rest = _run([
@@ -1294,10 +1295,12 @@ def cursor(pane_id: str) -> tuple[str, int, str] | None:
     except (OSError, ValueError, subprocess.CalledProcessError):
         return None
     joined, _, rows = rest.partition(f"{nonce}\n")
+    row = rows.partition("\n")[0]
     at = col = 0  # the column counts cells, a wide character two
-    while at < len(rows) and col < int(x):
-        col, at = col + _cell_width(rows[at]), at + 1
-    return command, int(x), (joined if int(above) and joined.count("\n") < 2 else "") + rows[at:]
+    while at < len(row) and col < int(x):
+        col, at = col + _cell_width(row[at]), at + 1
+    wrapped = int(above) and joined.count("\n") < 2
+    return command, int(x), row[:at], (joined if wrapped else "") + rows[at:]
 
 
 def pane_dead(pane_id: str) -> bool:

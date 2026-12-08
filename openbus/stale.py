@@ -143,11 +143,12 @@ def stop(state: dict, pane: tmux.Pane, session_id: str) -> dict:
     return record
 
 
-def _prompt(pane_id: str, respawn: bool = False, tries: int = 30) -> int | None:
-    """The cursor's column once Claude has exited and its shell's prompt is drawn (the same
-    two reads in a row), or None if that takes over 3s. Resume types into the pane only
-    while its cursor is back there with nothing after it: anything typed at the prompt
-    since either moves the cursor or sits after it (Ctrl-A). `respawn`: the pane was kept
+def _prompt(pane_id: str, respawn: bool = False, tries: int = 30) -> list | None:
+    """The cursor's column and the prompt before it once Claude has exited and its shell's
+    prompt is drawn (the same two reads in a row), or None if that takes over 3s. Resume
+    types into the pane only while both are back with nothing after the cursor: anything
+    typed at the prompt since moves the cursor or sits after it (Ctrl-A), and a line left
+    open (a continuation) shows the continuation prompt instead. `respawn`: the pane was kept
     (remain-on-exit) for its Claude's exit, and starts the user's shell once it is dead."""
     last = None
     for _ in range(tries):
@@ -156,8 +157,8 @@ def _prompt(pane_id: str, respawn: bool = False, tries: int = 30) -> int | None:
             tmux.run("set-option", "-p", "-u", "-t", pane_id, "remain-on-exit")
             respawn = False
         now = tmux.cursor(pane_id)
-        if now and now[0] in SHELLS and not now[2].strip() and now == last:
-            return now[1]
+        if now and now[0] in SHELLS and not now[3].strip() and now == last:
+            return list(now[1:3])
         last = now
         time.sleep(0.1)
     return None
@@ -189,7 +190,8 @@ def _resume(session_id: str) -> str:
     if pane and pane.current_command in SHELLS and "prompt" in record:
         def empty() -> None:  # under send_keys' pane lock, last before typing
             now = tmux.cursor(pane.id)
-            if not now or now[:2] != (pane.current_command, record["prompt"]) or now[2].strip():
+            if not now or list(now[:3]) != [pane.current_command, *record["prompt"]] \
+                    or now[3].strip():
                 raise ValueError("its shell prompt isn't empty (the cursor moved since Claude "
                                  "stopped): clear that line, or close the pane to resume in "
                                  "a new window")
