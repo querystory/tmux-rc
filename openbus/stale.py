@@ -51,8 +51,9 @@ def check(state: dict, pane: tmux.Pane, now: float | None = None) -> dict | None
     nothing); no message in or out of the transcript, a coordinator's or a background
     agent's included. Cheapest first, so most panes stop at the first test."""
     if state.get("tool") != "claude" or state.get("activity") != "idle" or state.get("agents") \
+            or not isinstance(roster := state.get("subagents") or [], list) \
             or any(not isinstance(a, dict) or a.get("state") != "done"  # unreadable: not quiet
-                   for a in state.get("subagents") or ()):
+                   for a in roster):
         return None
     cutoff = (now or time.time()) - DAYS * 86400
     try:
@@ -291,12 +292,13 @@ def resume(session_id: str) -> str:
     record = next((r for r in stopped() if r.get("session_id") == session_id), None)
     if record is None:
         raise LookupError("no such stopped session")
-    # Every live process in its config dir, indexed or not; None: couldn't look.
-    alive = agent_history.live(record["home"])
-    if alive is None or "claude" in (alive.get("unknown") or ()):
-        raise ValueError("can't tell whether it's already running")
-    if session_id in (alive.get("sessions") or {}):
-        raise ValueError("it is already running")
+    # Every live process, indexed or not, in every account (a copy may run in another, as
+    # Move makes) and in its own config dir, which may be a custom one no default scan reaches.
+    for alive in (agent_history.live(), agent_history.live(record["home"])):
+        if alive is None or "claude" in (alive.get("unknown") or ()):
+            raise ValueError("can't tell whether it's already running")
+        if session_id in (alive.get("sessions") or {}):
+            raise ValueError("it is already running")
     if not os.path.isdir(record["cwd"]):
         raise ValueError("its directory is gone")
     argv = accounts.command("claude", record["home"], [*accounts.RESUME["claude"], session_id])
