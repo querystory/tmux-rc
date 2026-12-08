@@ -1,0 +1,19 @@
+{
+  "description": "Claude Code's AskUserQuestion with two questions, both answered, on its newer review screen: an \"Ask\" tab row, each question's short label and chosen answer aligned in two columns, then \"❯ 1. Submit answers / 2. Cancel\" over a footer naming arrows and Enter. The parse called it a cursor list and quoted the rows into its prompt, so no highlighted row was grounded and every tap said to use the keyboard. Its rows are numbered and a digit submits (checked against Claude Code 2.1.339): a menu, whose prompt stops above the rows. Fictional screen (tmux-rc, 2026-12-08).",
+  "current_command": "claude",
+  "capture": "\u001e[visible screen]\u001f\n\n● The watering schedule for the greenhouse app is\n  drafted in schedule.py. Two choices decide how\n  the morning cycle runs.\n\n❯ add a morning watering cycle to the greenhouse app\n──────────────────────────────────────────────────\n  Ask  Timing ✔   Zones ✔   Submit\n\n  Timing:  Before sunrise, 5am (Recommended)\n  Zones:   Seedlings first, then beds\n\n  ❯ 1. Submit answers\n    2. Cancel\n\n  ↑/↓ to navigate · ←/→ to switch · Enter to select · Esc to cancel\n",
+  "expected": {
+    "tool": "claude",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "question": {
+      "present": true,
+      "answer_style": "menu",
+      "options": [
+        "Submit answers",
+        "Cancel"
+      ]
+    },
+    "headline": "Asking to submit the watering timing and zone answers"
+  }
+}
