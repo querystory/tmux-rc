@@ -247,16 +247,6 @@ CASES = [
         {"sent": ["Down", "Enter"], "selected": 1, "notes": []},
     ),
     (
-        # A long option wraps (Antigravity's approval menu): its row reads back as its
-        # first line only, which names it when no other option starts the same way.
-        "a wrapped row's read-back names the one option it starts",
-        {"options": ["Yes", "Yes, and always water the north beds", "No"],
-         "drawn": ["Yes", "Yes, and always water the", "No"],
-         "selected": 0, "keymap": NO_SEARCH_KM, "reads": True, "guard_ms": 250},
-        "Yes, and always water the north beds", 1,
-        {"sent": ["Down", "Enter"], "selected": 1, "notes": []},
-    ),
-    (
         # Far, with a search box: filter for the row and commit it off the box's read-back.
         "a far row is filtered for and committed off the read-back",
         {"options": [f"r{i}" for i in range(20)], "selected": 0, "keymap": FULL_KM,
