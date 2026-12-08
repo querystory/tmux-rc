@@ -10,11 +10,13 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
   const picked = new Set(), card = document.createElement("div");
   card.className = "restore-card";
   mount.onclick = warning.onclick = open;
+  // A pick is the pane, process and session the user saw: one replaced under it is unpicked.
+  const ident = (p) => `${p.pane_id} ${p.birth} ${p.stale.session_id}`;
   const total = (list) => bytes(list.reduce((n, p) => n + (p.stale.rss || 0), 0));
 
   function render() {
-    for (const id of picked) if (!panes.some((p) => p.pane_id === id)) picked.delete(id);
-    const chosen = panes.filter((p) => picked.has(p.pane_id));
+    for (const id of picked) if (!panes.some((p) => ident(p) === id)) picked.delete(id);
+    const chosen = panes.filter((p) => picked.has(ident(p)));
     const key = JSON.stringify([panes.map((p) => [p.pane_id, p.stale, paneName(p)]), stopped, memory, [...picked], busy]);
     if (key === drawn) return;
     drawn = key;
@@ -24,18 +26,21 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
     mount.title = `Stale sessions: ${what}`;
     warning.hidden = !memory.high;
     warning.innerHTML = `${licon("alert", 16)}<span><strong>Memory is tight</strong><small>Swap ${esc(memory.swap_pct)}% used${memory.pressure ? `, ${esc(memory.pressure)}% stalled on memory` : ""}${panes.length ? ` · ${esc(what)}` : ""}</small></span>${licon("chevron", 16)}`;
-    const row = (p) => `<label class="restore-pane"><input type="checkbox" data-pane="${esc(p.pane_id)}"${picked.has(p.pane_id) ? " checked" : ""}${busy ? " disabled" : ""}>
+    const row = (p) => `<label class="restore-pane"><input type="checkbox" data-pane="${esc(ident(p))}"${picked.has(ident(p)) ? " checked" : ""}${busy ? " disabled" : ""}>
       <img src="${esc(logos.claude)}" alt="" width="16" height="16"><span><b>${esc(paneName(p))}</b>
       <small>${esc(home(p.stale.cwd))} · idle ${esc(since(p))} · ${esc(bytes(p.stale.rss))}</small></span></label>`;
     const gone = (r) => `<div class="restore-pane"><img src="${esc(logos.claude)}" alt="" width="16" height="16"><span><b>${esc(r.title || "claude")}</b>
       <small>${esc(home(r.cwd))} · stopped ${esc(since({ state_since: r.stopped_at }))} ago</small></span>
       <button type="button" data-resume="${esc(r.session_id)}"${busy ? " disabled" : ""}>Resume</button><button type="button" data-forget="${esc(r.session_id)}" title="Drop its Resume; the conversation stays on disk"${busy ? " disabled" : ""}>Forget</button></div>`;
+    // A redraw keeps the focused control focused, as Restore's does (restore.js).
+    const [was] = card.contains(document.activeElement) ? Object.entries(document.activeElement.dataset) : [];
     card.innerHTML = `<div class="landing-head"><h2>Stale sessions</h2></div>
       <p class="muted">Claude sessions with no work, sub-agents, input or messages for days. Stopping one ends its process; the conversation stays, and Resume brings it back where it was.</p>
       ${panes.length ? `${panes.map(row).join("")}<div class="restore-actions">
         <button type="button" class="primary" data-act="stop"${chosen.length && !busy ? "" : " disabled"}>${chosen.length ? `Stop ${chosen.length} and keep resumable (${total(chosen)})` : "Stop and keep resumable"}</button>
         <button type="button" data-act="all"${busy ? " disabled" : ""}>${chosen.length === panes.length ? "Select none" : "Select all"}</button></div>` : '<p class="muted">Nothing is stale.</p>'}
       ${stopped.length ? `<h3>Stopped</h3>${stopped.map(gone).join("")}` : ""}`;
+    if (was) card.querySelector(`[data-${was[0]}="${CSS.escape(was[1])}"]`)?.focus({ preventScroll: true });
   }
 
   async function act(url, body, done) {
@@ -55,9 +60,9 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
   card.addEventListener("click", (e) => {
     const b = e.target.closest("button");
     if (!b) return;
-    if (b.dataset.act === "all") { const all = picked.size < panes.length; picked.clear(); if (all) panes.forEach((p) => picked.add(p.pane_id)); render(); }
+    if (b.dataset.act === "all") { const all = picked.size < panes.length; picked.clear(); if (all) panes.forEach((p) => picked.add(ident(p))); render(); }
     if (b.dataset.act === "stop") {
-      const chosen = panes.filter((p) => picked.has(p.pane_id));
+      const chosen = panes.filter((p) => picked.has(ident(p)));
       act("/api/stale/stop", { panes: chosen.map((p) => [p.pane_id, p.birth, p.stale.session_id]) },
         (r) => `Stopped ${r.stopped.length}${r.refused.length ? `; ${r.refused.length} had changed and were left running` : ""}.`);
       picked.clear();

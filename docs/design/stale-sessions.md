@@ -18,7 +18,8 @@ message to the session or a background agent still working, which is why it live
 A pane is stale when every signal of use has been quiet for `TMUXRC_STALE_DAYS` (7):
 
 - **Nothing on screen is working.** The parser's reading is idle (not running, waiting,
-  compacting, or unread), it counts no running sub-agents, and lists none that are not
+  compacting, or unread), from a read this tick (a failed parse keeps the pane's last
+  card, which may still say idle, so it judges nothing), it counts no running sub-agents, and lists none that are not
   done. A coordinator idle at its prompt while its background agents run is busy.
 - **Claude does not call itself busy.** Its own registration (`sessions/<pid>.json`)
   carries a status; `busy` rules the pane out whatever the screen shows.
@@ -29,7 +30,9 @@ A pane is stale when every signal of use has been quiet for `TMUXRC_STALE_DAYS` 
   own timestamp. Every user entry counts, not just a person's, so a peer's or
   coordinator's message, or a task notification, keeps the session live. Background
   agents write their own transcripts beside the parent's, and those count too. File
-  mtimes are not used: they move without any message.
+  mtimes are not used: they move without any message. A transcript whose latest message
+  can't be read (one longer than the tail read) makes the time unknown, and unknown is
+  never quiet: the others' older times don't stand in for it.
 
 The tests run cheapest first, so most panes stop at the first one, and only a candidate's
 transcript is read. The watcher stamps the result on each pane as it finishes a tick,
@@ -59,9 +62,16 @@ Alternatives considered:
   the layout and its name, which is what the user navigates by.
 
 The server judges each pane again at the moment of stopping, and refuses one whose pane
-was replaced or whose session changed or stopped being stale since the list was drawn.
-The process signalled is the one whose registration matched its kernel start time, so a
-recycled pid is never hit.
+was replaced, whose latest read failed, or whose session changed or stopped being stale
+since the list was drawn. It opens a pidfd on the process first and judges again holding
+it, then signals through it, so a pid recycled meanwhile is never hit (plain `kill` only
+where pidfd is unavailable). The list itself picks a pane by pane, process and session
+together, so one replaced under a tick is unticked rather than stopped.
+
+When Claude is the pane's own process (launched directly, as Resume's new windows are),
+its exit would close the pane, and the window or session with it. So the pane is kept
+(`remain-on-exit`) for the exit and respawned as the user's shell, leaving a prompt
+for Resume to type into.
 
 Before signalling, it records the session id, working directory, Claude config dir,
 pane, tmux session and title in `stopped.json` beside the accounts store. The record is
