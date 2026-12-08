@@ -1247,7 +1247,7 @@ def program(pid: int | str) -> str:
     runs. bun/node: the word after it. Python: past its own switches, which may share a
     dash and take their value attached or as the next word (-umfreehand, -W ignore); inline
     -c code names no program, so the interpreter stands."""
-    argv = [a for a in proc_read(pid, "cmdline").split("\0") if a] or [""]
+    argv = proc_read(pid, "cmdline").removesuffix("\0").split("\0")  # an empty value counts
     cmd = os.path.basename(argv[0])
     if cmd in INTERPRETERS:
         return os.path.basename(argv[1]) if len(argv) > 1 else cmd
