@@ -293,8 +293,10 @@ def _wraps(option: str, lines: list, after: list) -> bool:
         rest = rest[len(line):]
         if not rest:
             nxt = lines[i + 1] if i + 1 < len(lines) else ""
+            mark, _, label = nxt.partition(" ")  # "3." or "○": a marker has no letters
+            opens = (nxt, label) if label and not any(c.isalpha() for c in mark) else (nxt,)
             return i > 0 and (not nxt or any(
-                isinstance(n, str) and n.startswith((nxt, nxt.split(" ", 1)[-1])) for n in after))
+                isinstance(n, str) and n.startswith(opens) for n in after))
         rest = rest.removeprefix(" ")
     return False
 
