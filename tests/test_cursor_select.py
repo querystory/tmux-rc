@@ -89,6 +89,11 @@ def test_highlighted_row_reads_the_pointer_row_below_the_prompt():
     # Only a row that opens with a frame loses a closing bar; a label's own bar is kept.
     assert highlighted_row("Pick?\n❯ Fix │", "Pick?", ["Fix │"]) == "Fix │"
     assert highlighted_row("│ Pick?   │\n│ ❯ a │   │", "Pick?", ["a │"]) == "a │"
+    # A long option wraps: its highlighted row draws only the start of the one option.
+    wrapped = "Plant?\n  1. Yes\n> 2. Yes, and always water\nthe north beds\n  3. Yes, and never"
+    rows = ["Yes", "Yes, and always water the north beds", "Yes, and never"]
+    assert highlighted_row(wrapped, "Plant?", rows) == rows[1]
+    assert highlighted_row(wrapped, "Plant?", [*rows, "Yes, and always water all"]) is None
 
 
 def test_classify_overrides_a_misread_anchor():

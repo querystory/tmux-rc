@@ -156,7 +156,8 @@ function bindings(q) {
 }
 
 // The one option a highlighted row as drawn names, else null: the option it is exactly,
-// or failing that the one it starts with ahead of a value column, as classify grounds it.
+// or failing that the one it starts with ahead of a value column, or the one option it is
+// the start of (a wrapped row), as classify grounds it.
 // Identical duplicates stay unresolved: a label alone can't say which one it is. A stepper
 // row's value sits between ‹ › arrows its option leaves out, read so only where the row as
 // drawn names no option (classify's highlighted_row).
@@ -168,7 +169,8 @@ function rowIndex(options, label) {
     const named = exact.length ? exact : at((o) => drawn.startsWith(`${o}  `));
     if (named.length) return named.length === 1 ? named[0] : null;
   }
-  return null;
+  const wrapped = at((o) => typeof o === "string" && label && o.startsWith(label));
+  return wrapped.length === 1 ? wrapped[0] : null;
 }
 
 // The next frame a walk plans off: the screen a delivered key made, as /send read it back,

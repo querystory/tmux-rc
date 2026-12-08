@@ -259,7 +259,8 @@ def picker_digest(text: str, prompt: str) -> str | None:
 
 
 def highlighted_row(visible: str, prompt: str, options: list) -> str | None:
-    """The one option the live picker's highlighted row under prompt names, or None."""
+    """The one option the live picker's highlighted row under prompt names, or None: the
+    option it is, the option ahead of a value column, or the one option it starts."""
     live = _live_prompt(visible, prompt)
     row = live and _drawn_row(visible, live)
     if row is None:
@@ -272,7 +273,10 @@ def highlighted_row(visible: str, prompt: str, options: list) -> str | None:
                  and (drawn == option or drawn.startswith(f"{option}  "))]
         if named:
             return named[0] if len(named) == 1 else None
-    return None
+    # A long option wraps, so its highlighted row draws only its start (Antigravity).
+    wrapped = [option for option in options if isinstance(option, str) and label
+               and option.startswith(label)]
+    return wrapped[0] if len(wrapped) == 1 else None
 
 
 _STEPPER_RE = re.compile(r"‹ (.*?) ›")
