@@ -13,29 +13,43 @@ too many is cheaper than a block missed.
 
 A click shows the pane in the terminal already showing its window, never in another: a
 Ghostty client's environment names its surface (GHOSTTY_SURFACE_ID), which Ghostty's
-present-surface action brings forward, switching tab and split. In any other terminal, or
-when no client is on the pane's session, the click only dismisses.
+present-surface action brings forward, switching tab and split, with the activation token
+GNOME hands the click so Wayland lets the window come to the front. In any other terminal,
+or when no client is on the pane's session, the click only dismisses.
+
+Notifications go over D-Bus directly, not through notify-send: libnotify 0.8.8 reports
+"actions are not supported" against GNOME 50, which does support them, and shows the
+notification unclickable. GNOME sends the click only to the connection that posted it.
 """
 
 from __future__ import annotations
 
 import logging
-import shutil
+import os
 import subprocess
 import threading
 from collections.abc import Callable
 from pathlib import Path
+
+from jeepney import DBusAddress, DBusErrorResponse, HeaderFields, MatchRule, new_method_call
+from jeepney.bus_messages import message_bus
+from jeepney.io.blocking import Proxy, open_dbus_connection
+from jeepney.wrappers import unwrap_msg
 
 from . import tmux
 
 logger = logging.getLogger(__name__)
 
 ICON = Path(__file__).resolve().parent.parent / "web" / "icon.svg"
-# notify-send --wait holds a thread until the notification is clicked or dismissed. GNOME
-# keeps unclicked ones in its tray indefinitely, so a wait is cut off after an hour: a
-# click later than that only clears it, which is no loss for a question that old.
+# A notification holds a thread until it is clicked or dismissed. GNOME keeps unclicked
+# ones in its tray indefinitely, so a wait is cut off after an hour: a click later than
+# that only clears it, which is no loss for a question that old.
 WAIT_SECONDS = 3600.0
-GHOSTTY = ("com.mitchellh.ghostty", "/com/mitchellh/ghostty")
+NOTIFICATIONS = DBusAddress("/org/freedesktop/Notifications",
+                            bus_name="org.freedesktop.Notifications",
+                            interface="org.freedesktop.Notifications")
+GHOSTTY = DBusAddress("/com/mitchellh/ghostty", bus_name="com.mitchellh.ghostty",
+                      interface="org.gtk.Actions")
 
 
 def _background(work: Callable[[], None]) -> None:
@@ -51,7 +65,42 @@ def _ghostty_surface(client_pid: str) -> str | None:
                  if e.startswith(b"GHOSTTY_SURFACE_ID=")), None)
 
 
-def show_pane(pane_id: str) -> bool:
+def notify(title: str, body: str) -> str | None:
+    """Show a notification and wait for it: the activation token of a click ("" if GNOME
+    sent none), or None when it was dismissed or timed out."""
+    with open_dbus_connection(bus="SESSION") as bus:
+        signals = MatchRule(type="signal", interface=NOTIFICATIONS.interface,
+                            path=NOTIFICATIONS.object_path)
+        Proxy(message_bus, bus).AddMatch(signals)
+        with bus.filter(signals) as queue:
+            (ours,) = unwrap_msg(bus.send_and_get_reply(new_method_call(
+                NOTIFICATIONS, "Notify", "susssasa{sv}i",
+                ("tmux-rc", 0, str(ICON), title, body, ["default", "Show"], {}, -1))))
+            token = ""
+            while True:
+                signal = bus.recv_until_filtered(queue, timeout=WAIT_SECONDS)
+                if signal.body[0] != ours:
+                    continue
+                member = signal.header.fields[HeaderFields.member]
+                if member == "ActivationToken":
+                    token = signal.body[1]
+                elif member == "ActionInvoked":
+                    return token
+                elif member == "NotificationClosed":
+                    return None
+
+
+def present(surface: str, token: str) -> None:
+    """Ghostty's present-surface: switch to the surface's tab and split, and with a click's
+    activation token, raise its window."""
+    with open_dbus_connection(bus="SESSION") as bus:
+        unwrap_msg(bus.send_and_get_reply(new_method_call(
+            GHOSTTY, "Activate", "sava{sv}",
+            ("present-surface", [("t", int(surface, 16))],
+             {"activation-token": ("s", token)} if token else {})), timeout=5))
+
+
+def show_pane(pane_id: str, token: str = "") -> bool:
     """Bring `pane_id` forward in the Ghostty surface whose tmux client is on its window,
     preferring one already showing that window. False when no Ghostty surface is."""
     window = tmux.run("display-message", "-p", "-t", pane_id, "#{window_id}")
@@ -65,11 +114,7 @@ def show_pane(pane_id: str) -> bool:
         if surface := _ghostty_surface(pid):
             tmux.run("select-window", "-t", f"={session}:{window}")
             tmux.run("select-pane", "-t", pane_id)
-            subprocess.run(
-                ["gdbus", "call", "--session", "--dest", GHOSTTY[0], "--object-path",
-                 GHOSTTY[1], "--method", "org.gtk.Actions.Activate", "present-surface",
-                 f"[<uint64 {int(surface, 16)}>]", "{}"],
-                capture_output=True, timeout=5, check=True)
+            present(surface, token)
             return True
     return False
 
@@ -77,32 +122,27 @@ def show_pane(pane_id: str) -> bool:
 class DesktopSender:
     def __init__(self, start: Callable[[Callable[[], None]], None] = _background):
         self.start = start
-        self.available = shutil.which("notify-send") is not None
+        self.available = bool(os.environ.get("DBUS_SESSION_BUS_ADDRESS"))
         if not self.available:
-            logger.warning("desktop notifications on, but notify-send is not on PATH")
+            logger.warning("desktop notifications on, but there is no D-Bus session bus")
 
     def send(self, payload: dict) -> bool:
         tag = str(payload.get("tag", ""))
         if not self.available or not tag.startswith("block:"):
             return False
-        self.start(lambda: self.notify(tag.removeprefix("block:"), payload))
+        self.start(lambda: self.show(tag.removeprefix("block:"), payload))
         return True
 
     def close(self) -> None:
         pass  # a notification still on screen outlives the daemon; its wait thread does not
 
-    def notify(self, pane_id: str, payload: dict) -> None:
+    def show(self, pane_id: str, payload: dict) -> None:
         try:
-            clicked = subprocess.run(
-                ["notify-send", "--app-name=tmux-rc", f"--icon={ICON}", "--wait",
-                 "--action=default=Show", "--", payload.get("title") or pane_id,
-                 payload.get("body") or ""],
-                capture_output=True, text=True, timeout=WAIT_SECONDS, check=False,
-            ).stdout.strip() == "default"
-            if clicked and not show_pane(pane_id):
+            token = notify(payload.get("title") or pane_id, payload.get("body") or "")
+            if token is not None and not show_pane(pane_id, token):
                 logger.info("desktop notification for %s clicked; no Ghostty tab shows it",
                             pane_id)
-        except subprocess.TimeoutExpired:
+        except TimeoutError:
             pass
-        except (OSError, ValueError, subprocess.SubprocessError):
+        except (OSError, ValueError, subprocess.SubprocessError, DBusErrorResponse):
             logger.warning("desktop notification for %s failed", pane_id, exc_info=True)
