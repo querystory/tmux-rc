@@ -1287,7 +1287,10 @@ def cursor(pane_id: str) -> tuple[str, int, str] | None:
         command, x = head.rsplit(None, 1)
     except (OSError, ValueError, subprocess.CalledProcessError):
         return None
-    return command, int(x), rows[int(x):]
+    at = col = 0  # the column counts cells, a wide character two
+    while at < len(rows) and col < int(x):
+        col, at = col + _cell_width(rows[at]), at + 1
+    return command, int(x), rows[at:]
 
 
 def pane_dead(pane_id: str) -> bool:

@@ -143,6 +143,12 @@ def test_resume_refuses_a_shell_prompt_with_text_typed_at_it(pane, monkeypatch):
     assert not typed and stale.stopped()  # nothing typed, still offered
 
 
+def test_cursor_counts_cells_not_characters(monkeypatch):
+    screen = "\u754c $ x\n\n"  # a wide character in the prompt, "x" typed, then Ctrl-A
+    monkeypatch.setattr(tmux, "_run", lambda args: "bash 5\n" + screen)
+    assert tmux.cursor("%5") == ("bash", 5, "x\n\n")
+
+
 def test_two_resumes_at_once_start_it_once(pane, monkeypatch):
     monkeypatch.setattr(os, "kill", lambda pid, sig: None)
     stale.stop(IDLE, pane, SID)
