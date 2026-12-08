@@ -3,6 +3,7 @@ days, each still holding a few hundred MB, which the user can stop and resume la
 Nothing is stopped unasked: the watcher only marks them, the user picks."""
 from __future__ import annotations
 
+import functools
 import json
 import os
 import shlex
@@ -18,7 +19,18 @@ DAYS = float(os.environ.get("TMUXRC_STALE_DAYS") or 7)
 SWAP_WARN = 75  # % of swap in use: systemd-oomd offers to kill things at 90
 PRESSURE_WARN = 10  # % of the last minute some task stalled waiting on memory
 _LOCK = threading.Lock()  # the stopped list: read-modify-write from API worker threads
-_RESUME = threading.Lock()  # one Resume at a time, so two taps can't start a session twice
+# One Stop or Resume at a time, each reading its record and pane afresh inside: two taps
+# can't start a session twice, nor one Stop turn a pane's input back on (select-pane -e)
+# while another still reads its prompt.
+_TURN = threading.Lock()
+
+
+def _one_at_a_time(fn):
+    @functools.wraps(fn)
+    def run(*args):
+        with _TURN:
+            return fn(*args)
+    return run
 
 
 def check(state: dict, pane: tmux.Pane, now: float | None = None) -> dict | None:
@@ -98,6 +110,7 @@ def forget(session_id: str) -> None:
     _keep(session_id)
 
 
+@_one_at_a_time
 def stop(state: dict, pane: tmux.Pane, session_id: str) -> dict:
     """End the pane's stale Claude with SIGTERM, which it handles as a clean exit, and
     keep what resumes it. Judged again once a handle on the process is open (a pidfd), so
@@ -164,16 +177,12 @@ def _prompt(pane_id: str, respawn: bool = False, tries: int = 30) -> list | None
     return None
 
 
+@_one_at_a_time
 def resume(session_id: str) -> str:
     """Start a stopped session again, `claude --resume` on the account and in the directory
     it ran in: in its own pane while that is the same pane back at its empty shell prompt,
     else in a new window in its tmux session (or the first one there is). Returns the pane
-    id. Serialized (_RESUME), the record read again inside, so a second tap finds it gone."""
-    with _RESUME:
-        return _resume(session_id)
-
-
-def _resume(session_id: str) -> str:
+    id."""
     record = next((r for r in stopped() if r.get("session_id") == session_id), None)
     if record is None:
         raise LookupError("no such stopped session")

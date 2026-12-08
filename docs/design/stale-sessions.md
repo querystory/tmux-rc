@@ -85,7 +85,8 @@ at a shell prompt, the command is typed there, so the pane keeps its name and pl
 Otherwise a new window opens in the session's tmux session, or the first session there
 is. Resume refuses a session agent-history finds a live process for (its
 `live` scan, which an unindexed session can't slip past), or any while it can't answer, so one resumed by hand meanwhile is never started twice, and
-Resumes run one at a time, so two taps can't.
+Stops and Resumes run one at a time, so two taps can't, nor
+can one Stop turn a pane's input back on while another still reads its prompt.
 
 A shell keeps no record of a half-typed line that tmux can read, and typing after one would
 run both as a single command. So Stop remembers where the cursor sits once Claude has
@@ -95,9 +96,13 @@ cursor is back on that column, after the same prompt text, with nothing after it
 cursor or, after Ctrl-A, sits after it, and a line long enough to wrap back to that column
 leaves the row above it joined to the cursor's. A line left open (Enter after `&&`) shows
 the continuation prompt instead of the one recorded. Otherwise it refuses and
-says why, rather than guessing at the prompt's wording. A pane whose prompt never settled
-within a few seconds of Stop gets a new window instead. A session whose directory is gone
-is refused before anything is typed or opened, and stays on the list. **Forget** drops the record; the conversation
+says why, rather than guessing at the prompt's wording: the check is byte-for-byte
+equality with what the shell itself drew, not a reading of it. A prompt that redraws
+differently (a clock in it) is refused too, and its pane must be closed to resume in a
+new window; typing into input that can't be proven empty is the worse failure. A pane
+whose prompt never settled within a few seconds of Stop gets a new window instead. A
+session whose directory is gone is refused before anything is typed or opened, and stays
+on the list. **Forget** drops the record; the conversation
 stays on disk like any other.
 
 ## Memory warning

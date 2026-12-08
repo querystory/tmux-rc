@@ -236,6 +236,26 @@ def test_resume_refuses_a_shell_prompt_with_text_typed_at_it(pane, monkeypatch):
     assert not typed and stale.stopped()  # nothing typed, still offered
 
 
+def test_a_resume_waits_for_a_stop_reading_its_prompt(pane, monkeypatch):
+    stale.stop(IDLE, pane, SID)
+
+    def slow(pane_id):  # the shell's prompt still settling
+        time.sleep(0.05)
+        return ("bash", 2, "$", "")
+
+    monkeypatch.setattr(tmux, "cursor", slow)
+    monkeypatch.setattr(agent_history, "live", lambda: SENT.append("resume") or {"sessions": {}})
+    monkeypatch.setattr(tmux, "list_panes", lambda: [replace(pane, id="%9", pid="77")])
+    monkeypatch.setattr(tmux, "new_window", lambda *a, **k: "%10")
+    SENT.clear()
+    again = threading.Thread(target=stale.stop, args=(IDLE, pane, SID))
+    again.start()
+    time.sleep(0.02)  # the Stop is reading the prompt, its input off
+    stale.resume(SID)
+    again.join()
+    assert SENT == [OFF, signal.SIGTERM, ON, "resume"]  # input back on before Resume looks
+
+
 def test_cursor_counts_cells_not_characters(monkeypatch):
     screen = "\u754c $ x\n\n"  # a wide character in the prompt, "x" typed, then Ctrl-A
     nonce = bytes.fromhex("ab" * 16)
