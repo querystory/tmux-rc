@@ -103,7 +103,8 @@ def _judge(sid: str, key: list, path: str, said: dict, prs: list[dict]) -> None:
                             kind="stale")
     if not isinstance(out, dict):
         with _LOCK:
-            _asked[sid] = (key, time.time() + RETRY)
+            if _asked.get(sid, (None,))[0] == key:  # not a newer judging queued since
+                _asked[sid] = (key, time.time() + RETRY)
         return
     out = {"verdict": out.get("verdict") if out.get("verdict") in VERDICTS else "unclear",
            **{k: str(out.get(k) or "")[:240] for k in ("reason", "about", "ask", "answer")}}
