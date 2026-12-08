@@ -490,6 +490,17 @@ def test_a_verdict_is_judged_once_per_transcript_and_kept_on_disk(judge, tmp_pat
     assert len(calls) == 2
 
 
+def test_copies_in_two_accounts_are_each_judged_once(judge, tmp_path):
+    facts, calls, _ = judge
+    copy = tmp_path / "copy.jsonl"
+    shutil.copy(facts["transcript"], copy)
+    os.utime(copy, (NOW, NOW + 5))  # its own mtime
+    for _ in range(3):
+        stale.verdict(facts, {})
+        stale.verdict({**facts, "transcript": str(copy)}, {})
+    assert len(calls) == 2
+
+
 def test_a_new_prompt_judges_again(judge, monkeypatch):
     facts, calls, _ = judge
     stale.verdict(facts, {})

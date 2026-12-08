@@ -30,7 +30,7 @@ TURNS = 6  # the last turns the model reads: how a session ended is what decides
 RETRY = 900  # seconds after a judging fails before it is asked for again
 KEPT = 500
 _pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="stale-verdict")
-_asked: dict[str, tuple[list, float]] = {}  # session id -> (key, not before) while queued or failed
+_asked: dict[str, tuple[list, float]] = {}  # transcript -> (key, not before) while queued or failed
 # One Stop or Resume at a time, each reading its record and pane afresh inside: two taps
 # can't start a session twice, nor one Stop turn a pane's input back on (select-pane -e)
 # while another still reads its prompt.
@@ -87,7 +87,7 @@ def verdict(facts: dict, said: dict) -> dict | None:
     prompt = hashlib.sha256(_load_prompt("stale_prompt.txt").encode()).hexdigest()[:12]
     key = [prompt, changed, sorted(f"{p['repo']}#{p['number']}:{p['state']}"
                                     f"{':draft' if p.get('draft') else ''}" for p in prs)]
-    sid, now = facts["session_id"], time.time()
+    sid, now = facts["transcript"], time.time()  # a copy in another account: its own file
     with _LOCK:
         judged = _judged()
         found = judged.pop(sid, None)
