@@ -20,7 +20,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import partial
 
-from . import fit, tmux, transcript
+from . import fit, stale, tmux, transcript
 from .classify import (
     _OMP_CTX_RE,
     _host_tool,
@@ -947,6 +947,7 @@ class Watcher:
 
     def _finish(self, s: dict, p) -> dict:
         """Merge the per-pane products kept outside the parse into a card for the deck."""
+        s["stale"] = stale.check(s, p)
         with self._pane_lock(p.id):  # against a read accumulating PRs meanwhile
             s["events_seq"] = self._events_seq.get(s.get("pane_id"), 0)
             s["prs"] = self._pr_titles.enrich(self._prs.get(s.get("pane_id"), []))
@@ -1064,6 +1065,7 @@ class Watcher:
                 s.get("activity"), s.get("tool"), s.get("events_seq"),
                 s.get("model"),  # the transcript's, stamped on an unreparsed screen too
                 s.get("secret"),  # the composer mode: a tty change with an unchanged screen
+                bool(s.get("stale")),  # crossing the line moves the pane to Stale; idle as ever
                 tuple((p.get("repo"), p.get("number"), p.get("title"), p.get("draft"))
                       for p in (s.get("prs") or [])),
                 # The card renders it, and a refresh can land with no other deck

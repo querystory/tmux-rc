@@ -15,7 +15,7 @@
 
 const FILTERS = ["attention", "working", "blocked", "finished", "idle"]; // the list's sections, in its order
 const OLD = { running: "working", recent: "finished", waiting: "attention" }; // earlier links' names
-export const PAGES = ["heat", "usage", "restore", "scratch", "graph"]; // the dashboard's cards that open their own view
+export const PAGES = ["heat", "usage", "restore", "stale", "scratch", "graph"]; // the dashboard's cards that open their own view
 
 // `tab` is the view a pane opens on when the hash names none: the wide Layout picker's choice.
 export function parseHash(hash, tab = "summary") {

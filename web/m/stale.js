@@ -1,0 +1,75 @@
+// Stale sessions (docs/design/stale-sessions.md): Claude panes the daemon marks stale
+// (openbus/stale.py), to stop in bulk while keeping each resumable, and those stopped, each
+// with its Resume. Nothing stops but the panes ticked here, and none is ticked for you.
+// `mount` is the list's row that opens the view, `warning` the dashboard's memory warning;
+// `card` is the view's body, which app.js places, as Restore's (restore.js).
+import { since, home, bytes, esc, paneName, FILTERS } from "/m/pane-model.js";
+
+export function setupStale({ mount, warning, request, licon, logos, notice, open }) {
+  let panes = [], stopped = [], memory = {}, drawn = "", busy = false;
+  const picked = new Set(), card = document.createElement("div");
+  card.className = "restore-card";
+  mount.onclick = warning.onclick = open;
+  const total = (list) => bytes(list.reduce((n, p) => n + (p.stale.rss || 0), 0));
+
+  function render() {
+    for (const id of picked) if (!panes.some((p) => p.pane_id === id)) picked.delete(id);
+    const chosen = panes.filter((p) => picked.has(p.pane_id));
+    const key = JSON.stringify([panes.map((p) => [p.pane_id, p.stale, paneName(p)]), stopped, memory, [...picked], busy]);
+    if (key === drawn) return;
+    drawn = key;
+    mount.hidden = !panes.length && !stopped.length;
+    const what = panes.length ? `${panes.length} idle for days, holding ${total(panes)}` : `${stopped.length} stopped, ready to resume`;
+    mount.innerHTML = `${licon("history", 18)}<span><strong>Stale sessions</strong><small>${esc(what)}</small></span>${licon("chevron", 16)}`;
+    mount.title = `Stale sessions: ${what}`;
+    warning.hidden = !memory.high;
+    warning.innerHTML = `${licon("alert", 16)}<span><strong>Memory is tight</strong><small>Swap ${esc(memory.swap_pct)}% used${memory.pressure ? `, ${esc(memory.pressure)}% stalled on memory` : ""}${panes.length ? ` · ${esc(what)}` : ""}</small></span>${licon("chevron", 16)}`;
+    const row = (p) => `<label class="restore-pane"><input type="checkbox" data-pane="${esc(p.pane_id)}"${picked.has(p.pane_id) ? " checked" : ""}${busy ? " disabled" : ""}>
+      <img src="${esc(logos.claude)}" alt="" width="16" height="16"><span><b>${esc(paneName(p))}</b>
+      <small>${esc(home(p.stale.cwd))} · idle ${esc(since(p))} · ${esc(bytes(p.stale.rss))}</small></span></label>`;
+    const gone = (r) => `<div class="restore-pane"><img src="${esc(logos.claude)}" alt="" width="16" height="16"><span><b>${esc(r.title || "claude")}</b>
+      <small>${esc(home(r.cwd))} · stopped ${esc(since({ state_since: r.stopped_at }))} ago</small></span>
+      <button type="button" data-resume="${esc(r.session_id)}"${busy ? " disabled" : ""}>Resume</button><button type="button" data-forget="${esc(r.session_id)}" title="Drop its Resume; the conversation stays on disk"${busy ? " disabled" : ""}>Forget</button></div>`;
+    card.innerHTML = `<div class="landing-head"><h2>Stale sessions</h2></div>
+      <p class="muted">Claude sessions with no work, sub-agents, input or messages for days. Stopping one ends its process; the conversation stays, and Resume brings it back where it was.</p>
+      ${panes.length ? `${panes.map(row).join("")}<div class="restore-actions">
+        <button type="button" class="primary" data-act="stop"${chosen.length && !busy ? "" : " disabled"}>${chosen.length ? `Stop ${chosen.length} and keep resumable (${total(chosen)})` : "Stop and keep resumable"}</button>
+        <button type="button" data-act="all"${busy ? " disabled" : ""}>${chosen.length === panes.length ? "Select none" : "Select all"}</button></div>` : '<p class="muted">Nothing is stale.</p>'}
+      ${stopped.length ? `<h3>Stopped</h3>${stopped.map(gone).join("")}` : ""}`;
+  }
+
+  async function act(url, body, done) {
+    busy = true; render();
+    try {
+      const r = await request(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      if (done) notice(done(r), 5000);
+    } catch (err) {
+      notice(err.detail || err.message, 6000);
+    }
+    busy = false; render();
+  }
+  card.addEventListener("change", (e) => {
+    const id = e.target.dataset.pane;
+    if (id) { if (e.target.checked) picked.add(id); else picked.delete(id); render(); }
+  });
+  card.addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    if (b.dataset.act === "all") { const all = picked.size < panes.length; picked.clear(); if (all) panes.forEach((p) => picked.add(p.pane_id)); render(); }
+    if (b.dataset.act === "stop") {
+      const chosen = panes.filter((p) => picked.has(p.pane_id));
+      act("/api/stale/stop", { panes: chosen.map((p) => [p.pane_id, p.birth, p.stale.session_id]) },
+        (r) => `Stopped ${r.stopped.length}${r.refused.length ? `; ${r.refused.length} had changed and were left running` : ""}.`);
+      picked.clear();
+    }
+    if (b.dataset.resume) act("/api/stale/resume", { session_id: b.dataset.resume }, () => "Resuming.");
+    if (b.dataset.forget) act("/api/stale/forget", { session_id: b.dataset.forget });
+  });
+  // Each /api/state answer: its panes, memory and stopped sessions.
+  const update = (data) => {
+    panes = (data.panes || []).filter((p) => p.stale && FILTERS.stale(p));
+    stopped = data.stopped || []; memory = data.memory || {};
+    render();
+  };
+  return { card, update };
+}
