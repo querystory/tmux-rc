@@ -360,3 +360,52 @@ def test_a_reflow_ignores_timers_but_not_news():
     assert not watcher._reflowed(f"{screen}\u276f Run the checks", ghost)
     # Scrollback that fell out of the capture costs a parse rather than risk the above.
     assert not watcher._reflowed(f"the release\n{screen}ships on\nthursday\n", wide)
+
+
+def test_fit_reflow_with_a_menu_question_keeps_the_card_and_frame(monkeypatch):
+    """Reflowing a pane holding a menu question does not reparse when its reflow-invariant
+    frame_fp still matches, and still reparses if the menu's command changed under the
+    redraw (even when _fingerprint strips the duration)."""
+    menu = {"prompt": "Run this command?", "answer_style": "menu",
+            "options": ["Yes", "No"]}
+    narrow = f"{'─' * 40}\nRun sleep 10s?\n> 1. Yes\n  2. No\n"
+    wide = f"{'─' * 100}\nRun sleep 10s?\n> 1. Yes\n  2. No\n"
+    changed = f"{'─' * 100}\nRun sleep 20s?\n> 1. Yes\n  2. No\n"
+    screens, parses = [narrow], []
+    pane = T.Pane("s", "0", "agy", "0", "%1", "agy", "t", "/tmp")
+    w = watcher.Watcher(target=None, use_llm=False, history=None)
+    monkeypatch.setattr(watcher.tmux, "list_panes", lambda: [pane])
+    monkeypatch.setattr(watcher.tmux, "capture_pane", lambda *a, **k: screens[0])
+    monkeypatch.setattr(fit, "release_attached", lambda *a, **k: None)
+    monkeypatch.setattr(watcher.transcript, "last_reply", lambda *a: None)
+    monkeypatch.setattr(watcher.transcript, "turn_live", lambda *a: None)
+    monkeypatch.setattr(watcher.transcript, "turn", lambda *a: None)
+    monkeypatch.setattr(watcher.transcript, "model", lambda *a: None)
+    monkeypatch.setattr(watcher, "CONFIRM_SECONDS", 0)
+
+    def fake_classify(*a, **k):
+        parses.append(screens[0])
+        return {"tool": "antigravity", "activity": "waiting", "waiting_on": "user",
+                "headline": "Asking permission", "question": dict(menu)}
+
+    monkeypatch.setattr(watcher, "classify", fake_classify)
+    w._tick()
+    assert len(parses) == 1
+    first_frame = w.states[0]["frame"]
+
+    # Pure width reflow: hold during redraw, skip reparse once settled, keep frame valid.
+    screens[0] = wide
+    monkeypatch.setattr(fit, "just_resized", lambda *a: "redraw")
+    w._tick()
+    assert len(parses) == 1
+    monkeypatch.setattr(fit, "just_resized", lambda *a: "settled")
+    w._tick()
+    assert len(parses) == 1
+    assert w.frame_fp(wide, menu) == first_frame
+
+    # Command changed under the redraw (sleep 10s -> 20s, same _fingerprint): must reparse.
+    screens[0] = changed
+    monkeypatch.setattr(fit, "just_resized", lambda *a: "settled")
+    w._tick()
+    assert len(parses) == 2
+    assert w.states[0]["frame"] != first_frame

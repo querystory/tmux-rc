@@ -72,7 +72,7 @@ CHECKPOINT_EVENTS = 100
 DEAD_SERVER_RETENTION = 30 * 86400
 # Bump when classification or the fingerprint changes meaning: stored cards then miss
 # their hash once and every pane is re-read, instead of restoring an older parser's card.
-CARD_VERSION = 156
+CARD_VERSION = 157
 # LLM parse cadence. We capture every tick (cheap, for the snapshot buffer) but only
 # PARSE when the content fingerprint CHANGED vs. the last parse (or on a forced reparse).
 # `changed` compares against _prev_fp, which is written only on a SUCCESSFUL parse — so a
@@ -1243,12 +1243,14 @@ class Watcher:
     def frame_fp(self, text: str, question: dict | None = None) -> str:
         """A capture's hash, as _tick_pane keys its parses. The parser version and LLM mode
         are mixed in so a stored card from a different classifier misses on restart. With
-        a menu `question`, only its own rows, verbatim (classify.question_rows): the
-        normalized screen can't tell "sleep 10s" from "sleep 20s", and an answer token
-        must, yet output still streaming above the menu must not make it look stale."""
+        a menu `question`, only its own rows (classify.question_rows), laid out at any
+        width (fit.reflow_key with space separators): the normalized screen can't tell
+        "sleep 10s" from "sleep 20s", and an answer token must, while output streaming
+        above the menu or a fit-width resize redrawing its rules and wraps must not make
+        it look stale."""
         rows = question_rows(question, text) if isinstance(question, dict) else ""
-        return hashlib.sha256(
-            f"{CARD_VERSION}:{self.use_llm}\n{rows or _fingerprint(text)}".encode()).hexdigest()
+        key = fit.reflow_key(rows, " ") if rows else _fingerprint(text)
+        return hashlib.sha256(f"{CARD_VERSION}:{self.use_llm}\n{key}".encode()).hexdigest()
 
     def pane_input_generation(self, pane_id: str) -> int:
         """Monotonic token changed immediately after accepted pane input."""
@@ -1545,22 +1547,27 @@ class Watcher:
         # half done the pane holds its last reading (nothing moved, nothing to parse or
         # checkpoint); the look after that checks the settled screen against it, and
         # anything new (a question that arrived meanwhile) is the app's own. Read as usual:
-        # a screen never parsed or still unread, and a pending question, whose answer is
-        # checked against the rows on screen.
+        # a screen never parsed or still unread, and a non-menu/key pending question (whose
+        # picker digest or text prompt still depends on the layout). Menu/key questions
+        # survive a pure reflow only while their reflow-invariant frame_fp still matches.
         phase = fit.just_resized(pane.id, looked)
         parsed = self._prev_fp.get(pane.id)
         hold = False
-        if phase and parsed is not None and parsed == self._seen_fp.get(pane.id) \
-                and not (self._state.get(pane.id) or {}).get("question"):
+        held = self._state.get(pane.id) or {}
+        held_q = held.get("question")
+        if phase and parsed is not None and parsed == self._seen_fp.get(pane.id):
             last = (self.snapshots.get(pane.id) or [{"text": ""}])[-1]["text"]
-            if phase == "redraw":
-                hold, moved = True, False
-            elif _reflowed(text, last):
-                self._prev_fp[pane.id] = fp
-                moved = False
-            else:
-                self._prev_fp.pop(pane.id)  # changed under the redraw: read it
-                moved = True
+            if not held_q or (isinstance(held_q, dict) and question_rows(held_q, last)):
+                if phase == "redraw":
+                    hold, moved = True, False
+                elif _reflowed(text, last) and (
+                    not held_q or self.frame_fp(text, held_q) == held.get("frame")
+                ):
+                    self._prev_fp[pane.id] = fp
+                    moved = False
+                else:
+                    self._prev_fp.pop(pane.id)  # changed under the redraw: read it
+                    moved = True
         if not hold:
             self._seen_fp[pane.id] = fp
         if moved:

@@ -1259,3 +1259,43 @@ def test_a_screen_s_turn_is_the_same_under_any_card_version_or_width(monkeypatch
     assert _turn(None, box("sleep 10s")) != _turn(None, box("sleep 20s"))
     assert _turn(None, box("ls a b")) != _turn(None, box("ls ab"))
     assert _turn("t1", box("ls")) == "t1"  # the transcript, when there is one
+
+
+def test_send_accepts_a_menu_answer_after_a_width_reflow(monkeypatch, _screen):
+    """Opening a pane fits its width (267->265 or 50->265), redrawing a menu's full-width
+    rule and soft wraps. The same menu at another width must still take its answer token,
+    while any changed command, duration, or word boundary is still refused with 409."""
+    narrow = (
+        f"Command\n{'─' * 50}\n\n"
+        "Reason: Syncing files to the shared bucket.\n"
+        "Requesting permission for:\n   sleep 10s\n\n"
+        "Run this command?\n"
+        "> 1. Yes, run command\n"
+        "  2. Yes, and always allow in this\nconversation\n"
+        "  3. No, cancel\n"
+    )
+    wide = (
+        f"Command\n{'─' * 120}\n\n"
+        "Reason: Syncing files to the shared bucket.\n"
+        "Requesting permission for:\n   sleep 10s\n\n"
+        "Run this command?\n"
+        "> 1. Yes, run command\n"
+        "  2. Yes, and always allow in this conversation\n"
+        "  3. No, cancel\n"
+    )
+    question = {"prompt": "Run this command?", "answer_style": "menu",
+                "options": ["Yes, run command", "Yes, and always allow in this conversation",
+                            "No, cancel"]}
+    watcher = Watcher()
+    watcher.states = [waiting(question, narrow)]
+    tap, token, sent = _send_app(monkeypatch, watcher)
+    # A different duration or word boundary is still refused.
+    _screen[0] = wide.replace("sleep 10s", "sleep 20s")
+    assert tap(token()).status_code == 409
+    _screen[0] = wide.replace("sleep 10s", "sleep10s")
+    assert tap(token()).status_code == 409
+    assert sent == []
+    # The same menu reflowed at a new width is accepted without waiting on a reparse.
+    _screen[0] = wide
+    assert tap(token()).status_code == 200
+    assert sent == ["1"]
