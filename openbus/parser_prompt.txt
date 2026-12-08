@@ -150,6 +150,7 @@ Return ONLY compact JSON. Include a field only if you can determine it — do no
   "tables": [{"title": "optional caption", "headers": ["col", ...], "rows": [["cell", ...], ...]}],
   "question": {"prompt": "...", "options": ["..."], "answer_style": "text"|"menu"|"cursor"|"key",
                "selected": <int|null>,   // cursor style: index of the ❯-highlighted option
+               "ask": "...",   // text style: the same question, reworded to read alone on the phone, away from the screen; a row it names by number or letter ("do 1?", "option B") named as the thing itself
                "keys": ["r"],   // key style: each option's one key, in order
                "free_text": <int>,   // index of an option that only opens the agent's own free-text field
                "items": ["1. ..."],   // when it names rows of a list above it ("do 1 and 2?", "A or B?"): exactly the rows it names
