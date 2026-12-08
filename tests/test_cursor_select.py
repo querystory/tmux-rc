@@ -94,10 +94,17 @@ def test_highlighted_row_reads_the_pointer_row_below_the_prompt():
     wrapped = "Plant?\n  1. Yes\n> 2. Yes, and always water\nthe north be\nds\n  3. Yes, and never"
     rows = ["Yes", "Yes, and always water the north beds", "Yes, and never"]
     assert highlighted_row(wrapped, "Plant?", rows) == rows[1]
-    assert highlighted_row(wrapped, "Plant?", [*rows, "Yes, and always water the"]) is None
+    assert highlighted_row(wrapped, "Plant?", [*rows, "Yes, and always water the north be"]) is None
     south = ["Yes", "Yes, and always water the south beds"]  # not what the screen goes on to say
     assert highlighted_row(wrapped, "Plant?", south) is None
     assert highlighted_row("Plant?\n> 1. Yes, run it", "Plant?", ["Yes", "No"]) is None
+    # The option ends where a line does, and a space inside a line is kept.
+    more = "Plant?\n> 1. Water the\nnorth beds, and the seedlings\n  2. No"
+    assert highlighted_row(more, "Plant?", ["Water the north beds", "No"]) is None
+    spaced = "Run?\n> 1. Yes, always allow\n'rsync -a out/'\n  2. No"
+    assert highlighted_row(spaced, "Run?", ["Yes, always allow 'rsync-a out/'", "No"]) is None
+    assert highlighted_row(spaced, "Run?", ["Yes, always allow 'rsync -a out/'", "No"]) == (
+        "Yes, always allow 'rsync -a out/'")
 
 
 def test_classify_overrides_a_misread_anchor():

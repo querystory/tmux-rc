@@ -260,7 +260,7 @@ def picker_digest(text: str, prompt: str) -> str | None:
 
 def highlighted_row(visible: str, prompt: str, options: list) -> str | None:
     """The one option the live picker's highlighted row under prompt names, or None: the
-    option it is, the option ahead of a value column, or the one option drawn from it on."""
+    option it is, the option ahead of a value column, or the one wrapped option it starts."""
     live = _live_prompt(visible, prompt)
     row = live and _drawn_row(visible, live)
     if row is None:
@@ -274,12 +274,24 @@ def highlighted_row(visible: str, prompt: str, options: list) -> str | None:
         if named:
             return named[0] if len(named) == 1 else None
     # A long option wraps, so its highlighted row draws only its start (Antigravity): the
-    # one option longer than the row whose whole text is drawn from there on, wraps aside.
-    flat, drawn = "".join(label.split()), "".join(visible[row.start("label"):].split())
-    wrapped = [option for option in options if isinstance(option, str) and flat
-               and (full := "".join(option.split())).startswith(flat) and len(full) > len(flat)
-               and drawn.startswith(full)]
+    # one option those lines spell out whole, ending where a line ends.
+    lines = [label, *visible[row.end() + 1:live[1]].split("\n")]
+    wrapped = [option for option in options if isinstance(option, str) and _wraps(option, lines)]
     return wrapped[0] if len(wrapped) == 1 else None
+
+
+def _wraps(option: str, lines: list) -> bool:
+    """Whether `option` is these lines run together, over at least two of them: each
+    wrap falls at a space or mid-word, and the option ends where a line does."""
+    rest = option
+    for i, line in enumerate(line.strip() for line in lines):
+        if not line or not rest.startswith(line):
+            return False
+        rest = rest[len(line):]
+        if not rest:
+            return i > 0
+        rest = rest.removeprefix(" ")
+    return False
 
 
 _STEPPER_RE = re.compile(r"‹ (.*?) ›")
