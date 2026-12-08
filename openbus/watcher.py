@@ -957,7 +957,8 @@ class Watcher:
             if s.get("pane_id") in self._prs:  # a finished PR keeps its state, never read again
                 self._prs[s["pane_id"]] = known
             if s["stale"]:  # the Stale view's overview lists them all, and its verdict reads them
-                s["stale"]["prs"] = known
+                sid = s["stale"]["session_id"]  # an untagged PR (an older card's) may be its
+                s["stale"]["prs"] = [q for q in known if q.get("session") in (None, sid)]
                 said = {"headline": s.get("headline"),
                         "summary": (self._boot.get(s.get("pane_id")) or {}).get("summary")}
                 s["stale"]["verdict"] = stale.verdict(s["stale"], said) if self.use_llm else None
@@ -1155,7 +1156,7 @@ class Watcher:
                 result = None
             with self._pane_lock(p.id):  # beside an input-driven read of the pane
                 if result:
-                    self._accumulate_prs(p.id, result.pop("working_prs", []))
+                    self._accumulate_prs(p.id, result.pop("working_prs", []), p)
                 if result and boot is not None:
                     # Refresh takes only the narration; keep the old name if the model
                     # dropped it this round.
@@ -1222,17 +1223,20 @@ class Watcher:
             self._repositories[pane.id] = cached
         return cached[1]
 
-    def _accumulate_prs(self, pane_id: str, candidates: list[dict]) -> None:
-        """Keep a bounded, most-recently-evidenced set of classifier-confirmed PR work."""
+    def _accumulate_prs(self, pane_id: str, candidates: list[dict], pane=None) -> None:
+        """Keep a bounded, most-recently-evidenced set of classifier-confirmed PR work, each
+        tagged with the Claude session last seen on it: a new conversation in the same pane
+        must not inherit the last one's PRs into its stale verdict (_finish)."""
         if not candidates:
             return
+        sid = pane and (transcript.claude_session(pane) or {}).get("sessionId")
         with self._pane_lock(pane_id):  # the bootstrap's and a read's, against _finish
             prs = self._prs.setdefault(pane_id, [])
             indexed = {(p["repo"].lower(), p["number"]): p for p in prs}
             for pr in candidates:
                 key = (pr["repo"].lower(), pr["number"])
                 previous = indexed.pop(key, None)
-                indexed[key] = previous or dict(pr)
+                indexed[key] = {**(previous or pr), **({"session": sid} if sid else {})}
             self._prs[pane_id] = list(indexed.values())[-MAX_PRS_PER_PANE:]
 
     def label_for(self, pane_id: str) -> str:
@@ -1721,7 +1725,7 @@ class Watcher:
         state["agent_title_tool"] = title_tool if state["agent_title"] else None
         self._parse_valid[pane.id] = state.get("parse_ok", True)
         if state.get("parse_ok", True):
-            self._accumulate_prs(pane.id, state.get("working_prs") or [])
+            self._accumulate_prs(pane.id, state.get("working_prs") or [], pane)
         state.pop("working_prs", None)
         # Remember the events this parse produced (bounded) for the next call's context,
         # and add them (timestamped) to the current activity burst. New activity clears

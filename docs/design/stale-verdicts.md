@@ -36,6 +36,11 @@ after its PRs merge, so that is exactly the PR the verdict needs. A merged or cl
 stays on the pane's list with its state. The Links still hide it, and GitHub is not asked
 about it again, because a finished state does not change.
 
+The list belongs to the pane, though, and a pane outlives a conversation: start a new one
+there and the last one's open PR would read as this one's loose end. So each PR carries the
+Claude session last seen working on it, and the verdict reads only the stale session's own
+(and any from before the tag existed, rather than drop them unseen).
+
 ## Cost: one cheap call per stale session, once
 
 Each stale session gets one call to the parser's model (a flash-lite class model): about six
