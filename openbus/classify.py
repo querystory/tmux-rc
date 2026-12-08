@@ -35,6 +35,7 @@ from .tmux import (
     VISIBLE_SCREEN,
     Pane,
     is_interpreter,
+    proc_stat,
     processes,
     program,
     strip_dim,
@@ -315,10 +316,12 @@ _PROCESS_TOOLS = {
 # bash`, a script, `uv run`) the foreground is a shell, and the title alone can't be
 # trusted there because it outlives omp, but the title plus a live omp process under the
 # pane can. Other agents get no such shell walk: without a title to corroborate it, a
-# suspended or backgrounded agent under an idle shell would claim the pane.
-def _programs(pid: str) -> set[str]:
-    """Programs among `pid` and its descendants."""
-    return {program(p) for p in processes(pid)}
+# suspended or backgrounded agent under an idle shell would claim the pane. For the same
+# reason an interpreter's walk counts only the terminal's foreground group, so a stopped
+# agent beside a foreground `python3 server.py` proves nothing.
+def _programs(pid: str, group: str | None = None) -> set[str]:
+    """Programs among `pid` and its descendants, only those in process `group` if given."""
+    return {program(p) for p in processes(pid) if group is None or proc_stat(p)[2:3] == [group]}
 
 
 def _host_tool(pane: Pane) -> str | None:
@@ -331,7 +334,8 @@ def _host_tool(pane: Pane) -> str | None:
         return "omp"
     if not pane.pid or not (hosted or omp_title):
         return None
-    found = _programs(pane.pid) & (_PROCESS_TOOLS.keys() if hosted else {"omp"})
+    group = proc_stat(pane.pid)[5:6] if hosted else []  # the terminal's foreground group
+    found = _programs(pane.pid, *group) & (_PROCESS_TOOLS.keys() if hosted else {"omp"})
     return _PROCESS_TOOLS[found.pop()] if len(found) == 1 else None
 
 

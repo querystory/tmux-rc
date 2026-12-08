@@ -273,6 +273,18 @@ def test_host_tool_from_the_process_tree(monkeypatch, command, title, child, too
     assert r["tool"] == tool
 
 
+def test_host_tool_walks_only_the_foreground_group(monkeypatch):
+    # a Freehand job stopped under the shell (group 11) beside a foreground server (group 12)
+    proc = {("10", "stat"): "10 (bash) S 1 10 10 0 12", ("10", "task/10/children"): "11 12",
+            ("11", "stat"): "11 (freehand) T 10 11 10 0 12", ("11", "cmdline"): "freehand\0",
+            ("12", "stat"): "12 (python3) S 10 12 10 0 12",
+            ("12", "cmdline"): "python3\0server.py\0"}
+    monkeypatch.setattr(tmux, "proc_read", lambda pid, name: proc.get((pid, name), ""))
+    pane = Pane("work", "0", "bash", "0", "%0", "python3", "x", "/x", pid="10")
+    r = classify(pane, "…", _llm({"tool": "opencode", "activity": "running"}))
+    assert r["tool"] == "opencode"
+
+
 @pytest.mark.parametrize("parsed", [
     {"tool": "omp", "activity": "waiting", "waiting_on": "external"},
     {"tool": "omp", "activity": "idle", "subagents": [{"label": "a", "state": "running"}]},
