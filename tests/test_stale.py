@@ -60,6 +60,7 @@ def pane(tmp_path, monkeypatch):
     monkeypatch.setattr(signal, "pidfd_send_signal", lambda fd, sig: SENT.append(sig))
     monkeypatch.setattr(tmux, "run", lambda *a: SENT.append(a))
     monkeypatch.setattr(tmux, "pane_dead", lambda pane_id: False)  # its shell lives on
+    monkeypatch.setattr(stale, "identity", lambda: "boot:100:7")  # the tmux server's
     monkeypatch.setattr(os, "kill", lambda pid, sig: pytest.fail("signalled by pid"))
     return Pane("work", "0", "node", "0", "%5", "node", "t", "/work", pid=str(os.getppid()),
                 tty=str(tty))
@@ -407,6 +408,16 @@ def test_resume_opens_a_new_window_when_the_pane_is_gone(pane, monkeypatch):
     [((session, name, argv), kw)] = opened
     assert (session, name, kw) == ("ops", "Tidy docs", {"cwd": "/work/docs"})
     assert argv[-2:] == ["--resume", SID]
+
+
+def test_resume_on_another_tmux_server_never_types_into_a_pane_reusing_the_id(pane, monkeypatch):
+    stale.stop(IDLE, pane, SID)
+    monkeypatch.setattr(stale, "identity", lambda: "boot2:100:9")  # rebooted: %5 is reused
+    monkeypatch.setattr(agent_history, "live", lambda home=None: {"sessions": {}, "unknown": []})
+    monkeypatch.setattr(tmux, "list_panes", lambda: [replace(pane, current_command="bash")])
+    monkeypatch.setattr(tmux, "send_keys", lambda *a, **k: pytest.fail("typed into it"))
+    monkeypatch.setattr(tmux, "new_window", lambda *a, **k: "%10")
+    assert stale.resume(SID) == "%10"
 
 
 def test_resume_refuses_a_session_already_running(pane, monkeypatch):

@@ -123,8 +123,10 @@ def live(claude_home: str | None = None) -> dict | None:
     logged once: a binary built before this subcommand existed answered "unknown command"
     with exit 0, and for weeks every restore snapshot silently bound nothing. With
     `claude_home`, Claude's are that config dir's: a custom CLAUDE_CONFIG_DIR is in no
-    default scan (~/.claude and ~/.claude-*)."""
-    result = _run("live", env=claude_home and {**os.environ, "CLAUDE_CONFIG_DIR": claude_home})
+    default scan (~/.claude and ~/.claude-*). Without it, every account: an override the
+    daemon inherited would narrow the scan to one."""
+    env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
+    result = _run("live", env={**env, "CLAUDE_CONFIG_DIR": claude_home} if claude_home else env)
     if result is None:
         _warn_unavailable(binary())
     return result

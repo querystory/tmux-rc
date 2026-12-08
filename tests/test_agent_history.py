@@ -22,9 +22,11 @@ def test_live_failure_is_none_and_warns_once(monkeypatch, caplog):
 
 def test_live_in_a_custom_config_dir_scans_that_dir(monkeypatch):
     seen = []
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", "/inherited/.claude-one")  # the daemon's own
     monkeypatch.setattr(agent_history, "binary", lambda: "/bin/agent-history")
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: seen.append(k["env"]) or
                         subprocess.CompletedProcess([], 0, '{"sessions": {}}', ""))
     agent_history.live("/work/claude-config")
     agent_history.live()
-    assert seen[0]["CLAUDE_CONFIG_DIR"] == "/work/claude-config" and seen[1] is None
+    assert seen[0]["CLAUDE_CONFIG_DIR"] == "/work/claude-config"
+    assert "CLAUDE_CONFIG_DIR" not in seen[1]  # every account, not the inherited one
