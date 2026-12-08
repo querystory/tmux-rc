@@ -9,8 +9,9 @@ const source = readFileSync(new URL("../web/m/stale.js", import.meta.url), "utf8
 // Just enough DOM for render(): the card remembers its focused control and finds it again.
 const focused = [];
 const node = () => ({ dataset: {}, listeners: {}, addEventListener(t, fn) { this.listeners[t] = fn; },
-  contains: (el) => !!el && el === document.activeElement, set innerHTML(_) {},
-  querySelector: (sel) => ({ focus: () => focused.push(sel) }) });
+  contains: (el) => !!el && el === document.activeElement, set innerHTML(html) { this.html = html; },
+  querySelector: (sel) => ({ focus: () => focused.push(sel) }),
+  querySelectorAll() { return [...this.html.matchAll(/data-go="([^"]*)"/g)].map(([, go]) => ({ dataset: { go } })); } });
 globalThis.document = { createElement: node, activeElement: null };
 globalThis.CSS = { escape: (s) => s };
 const { setupStale } = await import(`data:text/javascript,${encodeURIComponent(source)}`);
@@ -21,8 +22,9 @@ const pane = (birth) => ({ pane_id: "%4", birth, tool: "claude", activity: "idle
 function view() {
   const sent = [];
   const request = async (url, init) => { sent.push(JSON.parse(init.body)); return { stopped: [], refused: [] }; };
-  const v = setupStale({ mount: node(), warning: node(), request, licon: () => "", logos: {}, notice() {}, open() {} });
-  return { ...v, sent };
+  const linked = [];
+  const v = setupStale({ mount: node(), warning: node(), request, licon: () => "", logos: {}, notice() {}, open() {}, link: (a, id) => linked.push(id) });
+  return { ...v, sent, linked };
 }
 
 const tick = (card, id) => card.listeners.change({ target: { dataset: { pane: id }, checked: true } });
@@ -45,4 +47,12 @@ test("a redraw keeps the ticked checkbox focused", () => {
   tick(card, "%4 100 s-1");
   assert.deepEqual(focused, ['[data-pane="%4 100 s-1"]']);
   document.activeElement = null;
+});
+
+test("a row's title opens its pane; only the checkbox picks it", () => {
+  const { card, update, linked } = view();
+  update({ panes: [pane("100")] });
+  assert.deepEqual(linked, ["%4"]);
+  assert.match(card.html, /<input type="checkbox" data-pane="%4 100 s-1"[^>]*>\s*<a class="stale-go" data-go="%4">.*Tidy docs/s);
+  assert.doesNotMatch(card.html, /<label/); // a label would tick the box from a tap on the title
 });

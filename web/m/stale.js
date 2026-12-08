@@ -2,10 +2,11 @@
 // (openbus/stale.py), to stop in bulk while keeping each resumable, and those stopped, each
 // with its Resume. Nothing stops but the panes ticked here, and none is ticked for you.
 // `mount` is the list's row that opens the view, `warning` the dashboard's memory warning;
-// `card` is the view's body, which app.js places, as Restore's (restore.js).
+// `card` is the view's body, which app.js places, as Restore's (restore.js); `link` makes
+// an anchor open a pane, as the list's rows do.
 import { since, home, bytes, esc, paneName, FILTERS } from "/m/pane-model.js";
 
-export function setupStale({ mount, warning, request, slow, licon, logos, notice, open }) {
+export function setupStale({ mount, warning, request, slow, licon, logos, notice, open, link }) {
   let panes = [], stopped = [], memory = {}, drawn = "", busy = false;
   const picked = new Set(), card = document.createElement("div");
   card.className = "restore-card";
@@ -26,9 +27,10 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
     mount.title = `Stale sessions: ${what}`;
     warning.hidden = !memory.high;
     warning.innerHTML = `${licon("alert", 16)}<span><strong>Memory is tight</strong><small>Swap ${esc(memory.swap_pct)}% used${memory.pressure ? `, ${esc(memory.pressure)}% stalled on memory` : ""}${panes.length ? ` · ${esc(what)}` : ""}</small></span>${licon("chevron", 16)}`;
-    const row = (p) => `<label class="restore-pane"><input type="checkbox" data-pane="${esc(ident(p))}"${picked.has(ident(p)) ? " checked" : ""}${busy ? " disabled" : ""}>
-      <img src="${esc(logos.claude)}" alt="" width="16" height="16"><span><b>${esc(paneName(p))}</b>
-      <small>${esc(home(p.stale.cwd))} · idle ${esc(since(p))} · ${esc(bytes(p.stale.rss))}</small></span></label>`;
+    // The checkbox picks a row for Stop; the rest of it is a link to the pane, to look before deciding.
+    const row = (p) => `<div class="restore-pane"><input type="checkbox" data-pane="${esc(ident(p))}" aria-label="Select ${esc(paneName(p))}"${picked.has(ident(p)) ? " checked" : ""}${busy ? " disabled" : ""}>
+      <a class="stale-go" data-go="${esc(p.pane_id)}"><img src="${esc(logos.claude)}" alt="" width="16" height="16"><span><b>${esc(paneName(p))}</b>
+      <small>${esc(home(p.stale.cwd))} · idle ${esc(since(p))} · ${esc(bytes(p.stale.rss))}</small></span>${licon("chevron", 16)}</a></div>`;
     const gone = (r) => `<div class="restore-pane"><img src="${esc(logos.claude)}" alt="" width="16" height="16"><span><b>${esc(r.title || "claude")}</b>
       <small>${esc(home(r.cwd))} · stopped ${esc(since({ state_since: r.stopped_at }))} ago</small></span>
       <button type="button" data-resume="${esc(r.session_id)}"${busy ? " disabled" : ""}>Resume</button><button type="button" data-forget="${esc(r.session_id)}" title="Drop its Resume; the conversation stays on disk"${busy ? " disabled" : ""}>Forget</button></div>`;
@@ -40,6 +42,7 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
         <button type="button" class="primary" data-act="stop"${chosen.length && !busy ? "" : " disabled"}>${chosen.length ? `Stop ${chosen.length} and keep resumable (${total(chosen)})` : "Stop and keep resumable"}</button>
         <button type="button" data-act="all"${busy ? " disabled" : ""}>${chosen.length === panes.length ? "Select none" : "Select all"}</button></div>` : '<p class="muted">Nothing is stale.</p>'}
       ${stopped.length ? `<h3>Stopped</h3>${stopped.map(gone).join("")}` : ""}`;
+    card.querySelectorAll("[data-go]").forEach((a) => link(a, a.dataset.go));
     if (was) card.querySelector(`[data-${was[0]}="${CSS.escape(was[1])}"]`)?.focus({ preventScroll: true });
   }
 
