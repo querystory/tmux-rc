@@ -34,6 +34,8 @@ from .tmux import (
     PROMPT_GLYPHS,
     VISIBLE_SCREEN,
     Pane,
+    is_interpreter,
+    proc_stat,
     processes,
     program,
     strip_dim,
@@ -306,6 +308,7 @@ _PROCESS_TOOLS = {
     "antigravity": "antigravity",
     "opencode": "opencode",
     "omp": "omp",
+    "freehand": "freehand",
 }
 # An agent installed through npm or bun runs as `node`/`bun`, so the foreground executable
 # proves nothing; the agent that interpreter runs, found under the pane, does. omp's title
@@ -313,10 +316,12 @@ _PROCESS_TOOLS = {
 # bash`, a script, `uv run`) the foreground is a shell, and the title alone can't be
 # trusted there because it outlives omp, but the title plus a live omp process under the
 # pane can. Other agents get no such shell walk: without a title to corroborate it, a
-# suspended or backgrounded agent under an idle shell would claim the pane.
-def _programs(pid: str) -> set[str]:
-    """Programs among `pid` and its descendants."""
-    return {program(p) for p in processes(pid)}
+# suspended or backgrounded agent under an idle shell would claim the pane. For the same
+# reason an interpreter's walk counts only the terminal's foreground group, so a stopped
+# agent beside a foreground `python3 server.py` proves nothing.
+def _programs(pid: str, group: str | None = None) -> set[str]:
+    """Programs among `pid` and its descendants, only those in process `group` if given."""
+    return {program(p) for p in processes(pid) if group is None or proc_stat(p)[2:3] == [group]}
 
 
 def _host_tool(pane: Pane) -> str | None:
@@ -324,12 +329,13 @@ def _host_tool(pane: Pane) -> str | None:
     if tool := _PROCESS_TOOLS.get(pane.current_command):
         return tool
     omp_title = OMP_TITLE_RE.match(pane.title)
-    hosted = pane.current_command in INTERPRETERS
-    if hosted and omp_title:
+    hosted = is_interpreter(pane.current_command)
+    if pane.current_command in INTERPRETERS and omp_title:
         return "omp"
     if not pane.pid or not (hosted or omp_title):
         return None
-    found = _programs(pane.pid) & (_PROCESS_TOOLS.keys() if hosted else {"omp"})
+    group = proc_stat(pane.pid)[5:6] if hosted else []  # the terminal's foreground group
+    found = _programs(pane.pid, *group) & (_PROCESS_TOOLS.keys() if hosted else {"omp"})
     return _PROCESS_TOOLS[found.pop()] if len(found) == 1 else None
 
 
@@ -1395,6 +1401,20 @@ def classify(
                        'answer_style "cursor", selected on the > row. Its permission box '
                        "(\"Run this command?\") commits on a row's digit wherever the "
                        'highlight sits: it is "menu".\n')
+        if process_tool == "freehand":
+            prompt += (
+                "\nThis pane runs Freehand (Microsoft Research's coding agent CLI). Include "
+                "freehand among the allowed tool values and report tool=freehand. The selected "
+                "model (GPT, Claude, Opus, Sonnet, Gemini, etc.) is its backend, not the host "
+                "agent. Its welcome banner shows a braille script 'f' beside 'Freehand v…' and "
+                "'Give the model a freehand!'. Its composer is a '› ' row between two '─' rules "
+                "above a footer ('model · effort · ? for shortcuts' and context bar/cost). "
+                "While working, an activity line above the composer shows '● <status>…  <time> "
+                "· esc to interrupt', optional '$ <cmd>' output, and queued outgoing user "
+                "messages prefixed with '↳ … · at the next step' (never agent questions). "
+                "Modal pickers (/resume, /model, /effort, confirmations) mark the highlighted "
+                'row with "❯ " and are arrow-driven (answer_style "cursor").\n'
+            )
         if re.search(
             r"(?im)^\s*(?:Background terminals\s*:|\d+ background terminals? running\b)", text,
         ):
