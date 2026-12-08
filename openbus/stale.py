@@ -144,8 +144,10 @@ def _resume(session_id: str) -> str:
     record = next((r for r in stopped() if r.get("session_id") == session_id), None)
     if record is None:
         raise LookupError("no such stopped session")
-    found = agent_history.get(session_id) or {}
-    if found.get("running") or found.get("running_unknown"):
+    found = agent_history.get_many([session_id])  # None: agent-history couldn't look
+    if found is None or found.get(session_id, {}).get("running_unknown"):
+        raise ValueError("can't tell whether it's already running")
+    if found.get(session_id, {}).get("running"):
         raise ValueError("it is already running")
     if not os.path.isdir(record["cwd"]):
         raise ValueError("its directory is gone")

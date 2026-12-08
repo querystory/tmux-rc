@@ -73,8 +73,9 @@ what makes Resume possible without agent-history, and survives a daemon restart.
 ran in. If the original pane is still there, is the same pane (same process), and is back
 at a shell prompt, the command is typed there, so the pane keeps its name and place.
 Otherwise a new window opens in the session's tmux session, or the first session there
-is. Resume refuses a session agent-history says is already running, so one resumed by
-hand meanwhile is never started twice, and Resumes run one at a time, so two taps can't.
+is. Resume refuses a session agent-history says is already running, or any while
+agent-history can't answer, so one resumed by hand meanwhile is never started twice, and
+Resumes run one at a time, so two taps can't.
 
 A shell keeps no record of a half-typed line that tmux can read, and typing after one would
 run both as a single command. So Stop remembers where the cursor sits once Claude has
