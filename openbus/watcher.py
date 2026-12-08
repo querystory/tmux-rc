@@ -1453,7 +1453,7 @@ class Watcher:
                 key = (fp, idle_since, valid, s.get("parsed_at"), s.get("events_seq"),
                        (s.get("summary") or {}).get("text"), s.get("session_summary"),
                        s.get("bootstrap_title"),
-                       tuple((q["repo"], q["number"], q.get("state"))
+                       tuple((q["repo"], q["number"], q.get("state"), q.get("draft"))
                              for q in self._prs.get(p.id) or []))
                 held = self._checkpointed.get(p.id, ())
                 if held is None:  # restored this tick: the row already holds this card

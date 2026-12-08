@@ -233,6 +233,20 @@ def test_a_pr_merging_rewrites_the_checkpoint(monkeypatch, tmp_path):
     assert w.states[0]["prs"] == []  # but no longer a link
 
 
+def test_a_draft_marked_ready_rewrites_the_checkpoint(monkeypatch, tmp_path):
+    w, _ = daemon(monkeypatch, tmp_path / "h.db")
+    monkeypatch.setattr(W, "summarize_events", lambda texts: None)
+    w._prs["%1"] = [{"repo": "o/r", "number": 1}]
+    pr = {"title": "t", "state": "OPEN", "draft": True}
+    w._pr_titles._cache[("o/r", 1)] = (float("inf"), pr)
+    w._tick()
+    saves = []
+    monkeypatch.setattr(w.history, "save_checkpoints", lambda rows, now=None: saves.append(rows))
+    w._pr_titles._cache[("o/r", 1)] = (float("inf"), {**pr, "draft": False})
+    w._tick()
+    assert len(saves) == 1  # a restart reads it ready, as the verdict's key does
+
+
 def test_a_card_checkpointed_without_a_frame_is_parsed_again(monkeypatch, tmp_path):
     """The checkpoint key strips durations, so "sleep 10s" can restore over "sleep 20s":
     a frame taken off today's screen would let the old question's digit approve it."""
