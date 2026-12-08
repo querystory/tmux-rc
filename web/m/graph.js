@@ -58,7 +58,7 @@ const PATHS = {
   worktree: ({ worktree: w, ...p }) => w ? [[w.key, w.repo], [w.path, w.branch || w.path.split('/').pop()]] : outside(p),
   tool: p => [TOOLS[p.tool] || p.tool || 'Other', p.model],
 };
-// The app's tokens as the graph sees them: the dark canvas redefines them under it.
+// The app's tokens as the graph sees them.
 function colors(box) {
   const cs = getComputedStyle(box), v = n => cs.getPropertyValue(n).trim();
   return { s: STATES.map((_, i) => v(`--chart-s${i}`)), acct: [0, 1, 2, 3, 4, 5].map(i => v(`--acct-${i}`)), fg: v('--fg'), muted: v('--muted'), line: v('--line'),
