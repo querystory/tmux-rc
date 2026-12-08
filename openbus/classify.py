@@ -284,7 +284,7 @@ def highlighted_row(visible: str, prompt: str, options: list) -> str | None:
 def _wraps(option: str, lines: list, after: list) -> bool:
     """Whether `option` is these lines run together, over at least two of them: each
     wrap falls at a space or mid-word, and the option ends where a line does, with the
-    widget's next row blank or opening the option `after` it, past any digit or radio."""
+    widget's next row blank or opening the option `after` it behind a digit or radio."""
     lines = [line.strip() for line in lines]
     rest = option
     for i, line in enumerate(lines):
@@ -294,9 +294,9 @@ def _wraps(option: str, lines: list, after: list) -> bool:
         if not rest:
             nxt = lines[i + 1] if i + 1 < len(lines) else ""
             mark, _, label = nxt.partition(" ")  # "3." or "○": a marker has no letters
-            opens = (nxt, label) if label and not any(c.isalpha() for c in mark) else (nxt,)
-            return i > 0 and (not nxt or any(
-                isinstance(n, str) and n.startswith(opens) for n in after))
+            marked = label and not any(c.isalpha() for c in mark)
+            return i > 0 and (not nxt or (bool(marked) and any(
+                isinstance(n, str) and n.startswith(label) for n in after)))
         rest = rest.removeprefix(" ")
     return False
 
