@@ -2087,8 +2087,10 @@ async function answer(id, option, index, offer = false) {
   const q = offer ? {} : current.question, cursor = q.answer_style === "cursor", body = !cursor && answerBody(q, option, index);
   // Open the pane first, as the cursor walk does, so the keyboard reaches the right one. A
   // chord ("C-k" approve) answers a command its card never names (a key question keeps no
-  // ask), so unless that pane's terminal is in view, a tap only opens it there.
-  const blind = body && !body.literal && (active !== id || !terminalVisible());
+  // ask), so unless that pane's terminal is in view with its screen painted (a switch
+  // clears it until /live answers), a tap only opens it there.
+  const blind = body && !body.literal
+    && (active !== id || !terminalVisible() || detailId !== id || !latestCapture);
   if (blind) { navigate(id, "terminal"); return settle(false); }
   if ((cursor || !body) && active !== id) navigate(id);
   // Delivered: a walk says so as its select lands, before it waits on the picker to close.
