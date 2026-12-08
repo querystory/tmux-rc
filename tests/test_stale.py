@@ -469,8 +469,11 @@ def test_a_pr_changing_state_is_judged_again_and_one_unread_waits(judge):
     facts["prs"] = [{**facts["prs"][0], "state": "OPEN"}]
     stale.verdict(facts, {})
     assert len(calls) == 2
+    facts["prs"] = [{**facts["prs"][0], "draft": True}]  # a draft is a different ask
+    stale.verdict(facts, {})
+    assert len(calls) == 3
     facts["prs"].append({"repo": "example-org/docs", "number": 8})  # its state not read yet
-    assert stale.verdict(facts, {}) is None and len(calls) == 2
+    assert stale.verdict(facts, {}) is None and len(calls) == 3
 
 
 def test_a_failed_judging_waits_before_it_is_asked_again(judge, monkeypatch):

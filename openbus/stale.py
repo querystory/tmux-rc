@@ -83,7 +83,8 @@ def verdict(facts: dict, said: dict) -> dict | None:
     if any(not p.get("state") for p in prs):
         return None
     prompt = hashlib.sha256(_load_prompt("stale_prompt.txt").encode()).hexdigest()[:12]
-    key = [prompt, changed, sorted(f"{p['repo']}#{p['number']}:{p['state']}" for p in prs)]
+    key = [prompt, changed, sorted(f"{p['repo']}#{p['number']}:{p['state']}"
+                                    f"{':draft' if p.get('draft') else ''}" for p in prs)]
     sid, now = facts["session_id"], time.time()
     with _LOCK:
         judged = _judged()
