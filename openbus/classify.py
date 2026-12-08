@@ -1432,10 +1432,11 @@ def classify(
             prompt += ("\nThis pane runs Antigravity CLI (agy). Include antigravity among the "
                        "allowed tool values and report tool=antigravity. The selected model "
                        "(Gemini, Argon, Claude, etc.) is its backend, not the host agent. "
+                       'A key notice whose hint names chords ("ctrl+k approve") gives each '
+                       'action ("approve") its key in tmux form: ctrl+k => "C-k", '
+                       'alt+j => "M-j". '
                        "A numbered widget's own rows go in \"options\" alone, each row's "
                        "words after its digit, wrapped lines and all. "
-                       'A key notice whose hint names chords ("ctrl+k approve") gives each '
-                       'key in tmux form: ctrl+k => "C-k", alt+j => "M-j". '
                        'A picker it commits with enter ("enter Select") ignores digits, so '
                        "a list whose rows carry digits under a > highlight there is still "
                        'answer_style "cursor", selected on the > row. Its permission box '
