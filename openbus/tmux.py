@@ -1244,11 +1244,14 @@ def is_interpreter(cmd: str) -> bool:
 
 def program(pid: int | str) -> str:
     """The program a process runs: its argv[0], or the script or -m module an interpreter
-    runs, past the interpreter's own switches. One-letter switches may share a dash and
-    take their value attached or as the next word (-umfreehand, -W ignore). Inline -c code
-    names no program, so the interpreter stands."""
+    runs. bun/node: the word after it. Python: past its own switches, which may share a
+    dash and take their value attached or as the next word (-umfreehand, -W ignore); inline
+    -c code names no program, so the interpreter stands."""
     argv = [a for a in proc_read(pid, "cmdline").split("\0") if a] or [""]
-    args = argv[1:] if is_interpreter(os.path.basename(argv[0])) else []
+    cmd = os.path.basename(argv[0])
+    if cmd in INTERPRETERS:
+        return os.path.basename(argv[1]) if len(argv) > 1 else cmd
+    args = argv[1:] if is_interpreter(cmd) else []
     while args and args[0].startswith("-"):
         opt = args.pop(0)
         if opt in ("-", "--"):  # a script on stdin names none; after -- comes the script

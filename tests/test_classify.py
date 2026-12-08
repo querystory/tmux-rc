@@ -246,6 +246,7 @@ def test_omp_status_row_sets_cost_and_context(spend, cost, bar):
     ("node", "x", "node\0/opt/nvm/bin/codex\0", "codex"),
     ("node", "x", "node\0/opt/nvm/bin/claude\0--resume\0", "claude"),
     ("node", "x", "node\0server.js\0", "opencode"),  # not an agent: the model decides
+    ("node", "x", "node\0--eval=setInterval(()=>{},1000)\0freehand\0", "opencode"),  # not walked
     # a pip/uv-installed Python agent runs as python/python3; the script or -m module names it
     ("python3", "x", "python3\0/opt/venv/bin/freehand\0", "freehand"),
     ("python3.13", "x", "python3.13\0-m\0freehand\0", "freehand"),
