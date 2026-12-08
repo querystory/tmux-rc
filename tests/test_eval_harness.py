@@ -430,6 +430,19 @@ def test_a_translated_question_fails_the_pinned_prompt():
     assert score_structured(translated, unpinned)[0]
 
 
+def test_shown_excludes_reads_reply_offers_as_buttons_too():
+    """A reply offer is a button on the card like an option (app.js answerOptions)."""
+    want = {"tool": "claude", "activity": "waiting", "waiting_on": "user",
+            "question": {"answer_style": "text", "shown_includes": ["fence"],
+                         "shown_excludes": ["2"]}}
+    got = {**want, "question": {"prompt": "Do 2?", "ask": "Repaint the fence?",
+                                "answer_style": "text", "options": ["Yes", "No"]}}
+    assert score_structured(got, want)[0]
+    assert not score_structured({**got, "offers": ["do 2"]}, want)[0]
+    assert score_structured({**got, "offers": ["! do 2"]}, want)[0]  # a command is no reply pill
+    assert not score_structured({**got, "question": {**got["question"], "ask": None}}, want)[0]
+
+
 def test_keys_expectation_pins_each_action_to_its_key():
     want = {"question": {"answer_style": "key", "keys": {"retry": "r", "fork": "f"}}}
     got = lambda opts, keys: {"question": {"answer_style": "key", "options": opts, "keys": keys}}  # noqa: E731

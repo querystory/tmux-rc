@@ -105,6 +105,9 @@ strictness is correct:
   options and the offers, together), so a list put to the user stays one ask's few replies.
 - `question.prompt_excludes` — opt-in list of strings the question's prompt must not
   contain (text drawn beside the message, such as a side panel's rows).
+- `question.shown_includes` / `question.shown_excludes` — opt-in: the question as the phone
+  prints it away from the screen (its `ask`, else its prompt) must carry each included
+  string, and neither it nor a reply button may hold an excluded word (a bare row number).
 - `links` — opt-in list of URLs, each of which must be offered whole among the candidate's
   link hrefs (extra links are fine): a URL the terminal wrapped must not arrive as a fragment.
 - `rewind`, `tasks`, `copyables` — compared by *presence* only.
@@ -244,8 +247,10 @@ actually hit:
 | `228_claude_your_call_above_an_idle_compaction` | synthetic: "Merging any of the PRs remains your call" above re-read rows and an idle-compaction note → user-wait (fails today on flash-lite and 3.5-flash) |
 | `229_claude_say_go_in_a_list_of_open_items` | synthetic: 'Say "go" and I'll start a fresh sign-in' in a list of open items → user-wait offering "go" |
 | `265_claude_ok_to_merge_after_a_review_in_a_waiting_list` | synthetic: a "Still waiting on:" list with another person's approval, then the user's OK to merge and a question, under an unsent draft → user-wait |
+| `318_antigravity_wrapped_permission_menu` | synthetic: an Antigravity CLI permission picker at phone width whose rows 2 and 3 wrap onto unindented lines → a menu with all four rows whole in `options`, none in `question.items` |
 | `326_antigravity_login_method_cursor_picker` | synthetic: Antigravity CLI's sign-in picker, digits on its rows under a `>` highlight; agy drops a typed digit → a cursor question selected on row 0 with the arrow keymap |
 | `329_claude_mode_is_its_status_line` | synthetic: a finished turn whose status line reads "⏵⏵ auto mode on" → mode "auto mode" from the status line, not `plan` |
+| `332_claude_question_names_rows_reads_alone` | synthetic: a closing "go ahead with 1 and rewrite 4?" under a numbered list → `question.ask` names the two rows' work, and no reply button keeps a row number |
 | `340_claude_chinese_summary_language` | synthetic: `summary_language` zh-CN → a Chinese headline, and the question prompt left as the English sentence on screen |
 
 Sample 16 originally exposed a table-extraction failure: the prompt said to carry a
