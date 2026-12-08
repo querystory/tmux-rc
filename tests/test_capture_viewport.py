@@ -46,7 +46,10 @@ def test_real_tmux_history_boundary(tmp_path, monkeypatch):
         link = (r"printf '\033]8;;https://example.test/a\033\\a "
                 r"link\033]8;;\033\\ \033[2mfaint\033[0m\n'")
         run(["send-keys", "-t", pane, link, "Enter"])
-        _until(lambda: "faint" in tmux.capture_live(pane)[0].split("printf")[-1])
+        # Rendered, not echoed: only printf's output holds the link as markdown, and the
+        # prompt is back below it.
+        _until(lambda: "[a link](https://example.test/a)" in (
+            text := tmux.capture_pane(pane, mark_dim=True)) and text.rstrip().endswith("$"))
         marked = tmux.capture_live(pane, marked=True)[3]
         assert marked == tmux.capture_pane(pane, mark_dim=True)
         assert "[a link](https://example.test/a)" in marked and "⟪dim⟫" in marked
