@@ -40,7 +40,8 @@ def check(state: dict, pane: tmux.Pane, now: float | None = None) -> dict | None
     nothing); no message in or out of the transcript, a coordinator's or a background
     agent's included. Cheapest first, so most panes stop at the first test."""
     if state.get("tool") != "claude" or state.get("activity") != "idle" or state.get("agents") \
-            or any(a.get("state") != "done" for a in state.get("subagents") or ()):
+            or any(not isinstance(a, dict) or a.get("state") != "done"  # unreadable: not quiet
+                   for a in state.get("subagents") or ()):
         return None
     cutoff = (now or time.time()) - DAYS * 86400
     try:
