@@ -3,21 +3,32 @@ days, each still holding a few hundred MB, which the user can stop and resume la
 Nothing is stopped unasked: the watcher only marks them, the user picks."""
 from __future__ import annotations
 
+import functools
 import json
 import os
 import shlex
 import signal
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import accounts, agent_history, tmux, transcript
+from . import accounts, agent_history, llm, tmux, transcript
+from .classify import _load_prompt
 from .restore import SHELLS
 
 DAYS = float(os.environ.get("TMUXRC_STALE_DAYS") or 7)
 SWAP_WARN = 75  # % of swap in use: systemd-oomd offers to kill things at 90
 PRESSURE_WARN = 10  # % of the last minute some task stalled waiting on memory
-_LOCK = threading.Lock()  # the stopped list: read-modify-write from API worker threads
+_LOCK = threading.Lock()  # the stopped list and the verdicts: read-modify-write from threads
+# The verdict on each stale session (docs/design/stale-verdicts.md): judged by one call, off
+# the watcher's tick, one session at a time; kept on disk for the most recent KEPT sessions.
+VERDICTS = ("done", "unclear", "loose")
+TURNS = 6  # the last turns the model reads: how a session ended is what decides
+RETRY = 900  # seconds before a judging that failed, or is still queued, is asked for again
+KEPT = 500
+_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="stale-verdict")
+_asked: dict[str, tuple[list, float]] = {}  # session id -> (key, when) of its latest judging
 
 
 def check(state: dict, pane: tmux.Pane, now: float | None = None) -> dict | None:
@@ -40,7 +51,71 @@ def check(state: dict, pane: tmux.Pane, now: float | None = None) -> dict | None
     if not said or said > cutoff:
         return None
     return {"since": max(typed, said), "rss": rss(reg["pid"]), "session_id": reg["sessionId"],
-            "cwd": reg.get("cwd") or pane.cwd, "home": reg["home"], "pid": reg["pid"]}
+            "cwd": reg.get("cwd") or pane.cwd, "home": reg["home"], "pid": reg["pid"],
+            "transcript": str(reg["transcript"])}
+
+
+def verdict(facts: dict, said: dict) -> dict | None:
+    """Whether anything is left in a stale session: the model's verdict (one of VERDICTS)
+    with its reason and an overview, judged once per state of its transcript and PRs. None
+    while that judging runs, off this thread, and while a PR's state is still being read:
+    a verdict on half the facts would be judged twice. `facts` is check()'s with the
+    session's PRs added; `said` is the daemon's headline and summary of it."""
+    prs = facts.get("prs") or []
+    try:
+        changed = os.stat(facts["transcript"]).st_mtime
+    except OSError:
+        return None
+    if any(not p.get("state") for p in prs):
+        return None
+    key = [changed, sorted(f"{p['repo']}#{p['number']}:{p['state']}" for p in prs)]
+    sid, now = facts["session_id"], time.time()
+    with _LOCK:
+        found = _judged().get(sid)
+        if found and found["key"] == key:
+            return found["out"]
+        asked = _asked.get(sid)
+        if asked and asked[0] == key and now - asked[1] < RETRY:
+            return None
+        _asked[sid] = (key, now)
+    _pool.submit(_judge, sid, key, facts["transcript"], said, prs)
+    return None
+
+
+def evidence(path: str, said: dict, prs: list[dict]) -> str:
+    """What the model reads: the daemon's headline and summary, the PRs' states and the
+    last turns. Built on the judging thread, since a transcript's tail is a megabyte."""
+    listed = "\n".join(f"- {p['repo']}#{p['number']} {p.get('title') or ''}: {p['state']}"
+                       f"{' (draft)' if p.get('draft') else ''}" for p in prs) or "- none"
+    turns = "\n\n".join(f"{who.upper()}: {t}" for who, t in transcript.turns(Path(path), TURNS))
+    return (f"HEADLINE: {said.get('headline') or ''}\nSUMMARY: {said.get('summary') or ''}"
+            f"\n\nPULL REQUESTS:\n{listed}\n\nLAST TURNS:\n{turns}")
+
+
+def _judge(sid: str, key: list, path: str, said: dict, prs: list[dict]) -> None:
+    out = llm.classify_text(_load_prompt("stale_prompt.txt"), evidence(path, said, prs),
+                            kind="stale")
+    if not isinstance(out, dict):
+        return  # asked again after RETRY
+    out = {"verdict": out.get("verdict") if out.get("verdict") in VERDICTS else "unclear",
+           **{k: str(out.get(k) or "")[:240] for k in ("reason", "about", "ask", "answer")}}
+    with _LOCK:
+        judged = _judged()
+        judged.pop(sid, None)
+        judged[sid] = {"key": key, "out": out}
+        while len(judged) > KEPT:
+            del judged[next(iter(judged))]
+        _save("verdicts.json", judged)
+
+
+@functools.cache
+def _judged() -> dict[str, dict]:
+    """The verdicts kept on disk, read once; _judge adds to this same dict."""
+    try:
+        data = json.loads(_path("verdicts.json").read_text())
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def rss(pid: int | str) -> int:
@@ -69,8 +144,16 @@ def memory() -> dict:
             "high": swap >= SWAP_WARN or pressure >= PRESSURE_WARN}
 
 
-def _path() -> Path:
-    return accounts.store_path().with_name("stopped.json")
+def _path(name: str = "stopped.json") -> Path:
+    return accounts.store_path().with_name(name)
+
+
+def _save(name: str, data) -> None:
+    path = _path(name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data))
+    tmp.replace(path)
 
 
 def stopped() -> list[dict]:
@@ -86,11 +169,7 @@ def _keep(session_id: str, record: dict | None = None) -> None:
     with _LOCK:
         items = [r for r in stopped() if r.get("session_id") != session_id]
         items += [record] if record else []
-        path = _path()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(items))
-        tmp.replace(path)
+        _save("stopped.json", items)
 
 
 def forget(session_id: str) -> None:

@@ -145,3 +145,83 @@ def test_memory_warns_before_oomd(monkeypatch, tmp_path):
     assert stale.memory() == {"swap_pct": 80, "pressure": 2.5, "high": True}
     files["meminfo"] = "SwapTotal: 1000 kB\nSwapFree: 900 kB\n"
     assert stale.memory()["high"] is False
+
+
+class _Now:
+    """Runs a judging on the caller's thread, so a test sees it land."""
+
+    def submit(self, fn, *args):
+        fn(*args)
+
+
+@pytest.fixture
+def judge(pane, monkeypatch):
+    """check()'s facts for the pane with one PR on them, and the model's calls, answered
+    Done; verdicts start empty, as on a fresh install."""
+    stale._judged.cache_clear()
+    stale._asked.clear()
+    monkeypatch.setattr(stale, "_pool", _Now())
+    calls = []
+    answer = {"verdict": "done", "reason": "PR #7 merged", "about": "Tidying the docs.",
+              "ask": "Merge it.", "answer": "Merged it."}
+    answers = [answer]
+    monkeypatch.setattr(stale.llm, "classify_text",
+                        lambda system, text, **k: calls.append(text) or answers[0])
+    facts = {**stale.check(IDLE, pane, NOW),
+             "prs": [{"repo": "example-org/docs", "number": 7, "title": "Tidy", "state": "MERGED"}]}
+    yield facts, calls, answers
+    stale._judged.cache_clear()
+
+
+def test_a_verdict_is_judged_once_per_transcript_and_kept_on_disk(judge, tmp_path):
+    facts, calls, _ = judge
+    said = {"headline": "Merged the docs PR", "summary": None}
+    assert stale.verdict(facts, said) is None  # being judged: the row shows no chip yet
+    first = stale.verdict(facts, said)
+    assert first["verdict"] == "done" and len(calls) == 1
+    assert "example-org/docs#7 Tidy: MERGED" in calls[0]
+    assert stale.verdict(facts, said) == first and len(calls) == 1  # cached: no second call
+    stale._judged.cache_clear()  # a restart reads it back
+    assert stale.verdict(facts, said) == first and len(calls) == 1
+    os.utime(facts["transcript"], (NOW, NOW + 5))  # the conversation moved: judged again
+    stale.verdict(facts, said)
+    assert len(calls) == 2
+
+
+def test_a_pr_changing_state_is_judged_again_and_one_unread_waits(judge):
+    facts, calls, _ = judge
+    stale.verdict(facts, {})
+    facts["prs"] = [{**facts["prs"][0], "state": "OPEN"}]
+    stale.verdict(facts, {})
+    assert len(calls) == 2
+    facts["prs"].append({"repo": "example-org/docs", "number": 8})  # its state not read yet
+    assert stale.verdict(facts, {}) is None and len(calls) == 2
+
+
+def test_a_failed_judging_waits_before_it_is_asked_again(judge, monkeypatch):
+    facts, calls, answer = judge
+    answer[0] = None  # the model failed
+    assert stale.verdict(facts, {}) is None and stale.verdict(facts, {}) is None
+    assert len(calls) == 1
+    later = time.time() + stale.RETRY + 1
+    monkeypatch.setattr(stale.time, "time", lambda: later)
+    answer[0] = {"verdict": "maybe", "reason": "x"}  # anything but the three reads Unclear
+    stale.verdict(facts, {})
+    assert stale.verdict(facts, {})["verdict"] == "unclear" and len(calls) == 2
+
+
+def test_the_model_reads_the_last_turns_by_who_said_them(tmp_path):
+    path = tmp_path / "t.jsonl"
+    _write(path, [
+        {"type": "user", "origin": {"kind": "human"}, "message": {"content": "Fix the link."}},
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": "Fixed."},
+                                                       {"type": "tool_use", "name": "Edit"}]}},
+        {"type": "user", "message": {"content": [{"type": "tool_result", "content": "ok"}]}},
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": "Want a test?"}]}},
+        {"type": "user", "message": {"content": "A peer's note."}},
+        {"type": "assistant", "isSidechain": True, "message": {"content": "sub-agent chatter"}},
+    ])
+    assert transcript.turns(path, 3) == [("user", "Fix the link."),
+                                         ("assistant", "Fixed.\n\nWant a test?"),
+                                         ("message", "A peer's note.")]
+    assert transcript.turns(path, 1, chars=4) == [("message", "ote.")]

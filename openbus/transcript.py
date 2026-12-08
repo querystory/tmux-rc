@@ -282,10 +282,35 @@ def _reply(path: Path, _stat: tuple) -> str | None:
             reply = _text(item.get("content")) or reply
         elif kind == "agent_message" and isinstance(item.get("message"), str):
             reply = item["message"] or reply
-        elif kind in ("UserMessage", "user_message") or (kind == "user" and (
-                # Only a person's (or a headless run's) prompt starts a turn, as in
-                # agent-history; reminders and task notifications are user-role too.
-                (isinstance(e.get("origin"), dict) and e["origin"].get("kind") == "human")
-                or e.get("promptSource") == "sdk")):
+        elif kind in ("UserMessage", "user_message") or (kind == "user" and _typed(e)):
             reply = None
     return reply
+
+
+def _typed(e: dict) -> bool:
+    """Whether a Claude user entry is a person's (or a headless run's) prompt, as in
+    agent-history: reminders, task notifications and peers' messages are user-role too."""
+    return (isinstance(e.get("origin"), dict) and e["origin"].get("kind") == "human") \
+        or e.get("promptSource") == "sdk"
+
+
+def turns(path: Path, n: int, chars: int = 2000) -> list[tuple[str, str]]:
+    """A Claude conversation's last `n` turns, oldest first, each as (who, text): "user"
+    for a prompt a person typed, "message" for other text sent in (a peer's message, a
+    task notification), "assistant" for the agent's words. Tool calls and results carry
+    no text and drop out; one speaker's run of entries is one turn, its last `chars` kept."""
+    out: list[list[str]] = []
+    for e in _entries(path, _stamp(path)):
+        if e.get("type") not in ("user", "assistant") or e.get("isSidechain") or e.get("isMeta"):
+            continue
+        msg = e.get("message")
+        content = msg.get("content") if isinstance(msg, dict) else None
+        text = content if isinstance(content, str) else _text(content)
+        if not text:
+            continue
+        who = "assistant" if e["type"] == "assistant" else "user" if _typed(e) else "message"
+        if out and out[-1][0] == who:
+            out[-1][1] += "\n\n" + text
+        else:
+            out.append([who, text])
+    return [(who, text[-chars:]) for who, text in out[-n:]]

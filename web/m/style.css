@@ -1522,6 +1522,31 @@ dialog .acct-check.locked { opacity: .6; cursor: default; }
 .restore-pane.blocked { opacity: .55; }
 .restore-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .restore-actions button { min-height: 40px; padding: 0 14px; border-radius: 6px; }
+/* A stale row (stale.js): where it ended, the verdict chip and its reason; a tap opens the overview. */
+.stale-row { cursor: pointer; padding: 10px 0 10px 4px; border-bottom: 1px solid var(--line); }
+.stale-row > input { flex: none; width: 18px; height: 18px; margin: 1px 2px 0 0; }
+.stale-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.stale-ended { font-size: 13px; }
+.stale-verdict { font-size: 12px; line-height: 18px; color: var(--muted); }
+.stale-chip { display: inline-flex; align-items: center; gap: 4px; margin-right: 6px; padding: 0 7px 0 5px; border-radius: 9px; font-size: 11px; font-weight: 600; vertical-align: top; }
+.stale-chip.done { color: var(--accent); background: var(--accent-bg); }
+.stale-chip.unclear { color: var(--muted); background: var(--raised); }
+.stale-chip.loose { color: var(--amber); background: var(--amber-bg); }
+.stale-caret { flex: none; color: var(--muted); transition: transform .15s; }
+.stale-row.open .stale-caret { transform: rotate(180deg); }
+.stale-over { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; padding: 8px 10px; border-radius: 8px; background: var(--raised); font-size: 13px; cursor: auto; }
+.stale-over p { margin: 0; }
+.stale-k { display: block; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; }
+.stale-pr { display: flex; align-items: center; gap: 6px; }
+.stale-pr > svg { flex: none; color: var(--muted); }
+.stale-pr > span:first-of-type { flex: 1; min-width: 0; }
+.stale-state { flex: none; padding: 0 7px; border-radius: 9px; background: var(--surface); font-size: 11px; line-height: 18px; color: var(--accent); }
+.stale-state.merged { color: var(--purple); }
+.stale-state.closed { color: var(--muted); }
+.stale-done { display: flex; align-items: center; gap: 8px; margin: 4px 0 6px; padding: 8px 10px; border-radius: 8px; background: var(--accent-bg); color: var(--accent); }
+.stale-done > span { flex: 1; color: var(--fg); font-size: 13.5px; }
+.stale-done small { display: block; color: var(--muted); font-size: 12px; }
+.stale-done button { min-height: 34px; padding: 0 12px; border: 1px solid var(--accent); border-radius: 6px; background: var(--surface); color: var(--accent); font-weight: 600; }
 @media (max-width: 1099.98px) { .app-header > #settings-open { display: none; } }
 /* Scratch's gallery fills its page from under the header to the screen's foot, a phone's tab bar
    floating over it (scratch.html leaves room under the last card): the page keeps the side

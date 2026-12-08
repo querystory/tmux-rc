@@ -36,6 +36,7 @@ const SHOTS = [
   ["mobile-stale-list", PHONE, "light", ""],
   ["wide-stale", WIDE, "light", "#view=stale", tickStale],
   ["mobile-stale", PHONE, "light", "#view=stale", tickStale],
+  ["mobile-stale-open", PHONE, "light", "#view=stale", (page) => page.click(".stale-row .stale-ended")], // a row's overview
   ["wide-pane-dark", WIDE, "dark", "#pane=%259"],
   ["wide-overview-folded", WIDE, "light", "#pane=%259", (page) => page.click("#overview-toggle")],
   ["wide-overview-folded-dark", WIDE, "dark", "#pane=%259", (page) => page.click("#overview-toggle")],

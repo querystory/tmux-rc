@@ -1,6 +1,6 @@
 from concurrent.futures import Future
 
-from openbus.pr_titles import PRTitles, fetch_pr
+from openbus.pr_titles import PRTitles, fetch_pr, shown
 
 
 def test_title_cache_nonblocking_deduplicates_and_reuses():
@@ -24,7 +24,8 @@ def test_title_cache_nonblocking_deduplicates_and_reuses():
     assert cache.enrich([pr]) == [pr]
     assert len(pool.calls) == 1
     pool.future.set_result({"title": "Track PRs per session", "state": "OPEN"})
-    assert cache.enrich([pr]) == [{**pr, "title": "Track PRs per session", "draft": False}]
+    assert cache.enrich([pr]) == [{**pr, "title": "Track PRs per session", "draft": False,
+                                   "state": "OPEN"}]
     assert len(pool.calls) == 1
 
 
@@ -156,16 +157,20 @@ def test_a_draft_says_so_until_it_is_marked_ready():
     assert cache.enrich([pr])[0]["draft"] is False  # the watcher keeps what enrich returned
 
 
-def test_merged_and_closed_prs_are_dropped_open_kept_failure_keeps_state():
+def test_merged_and_closed_prs_keep_their_state_unread_and_are_not_shown():
     cache = PRTitles()
     cache.close()
     prs = [{"repo": "o/r", "number": n} for n in (1, 2, 3, 4)]
     for n, state in ((1, "MERGED"), (2, "CLOSED"), (3, "OPEN")):
         cache._cache[("o/r", n)] = (float("inf"), {"title": f"t{n}", "state": state})
-    assert [p["number"] for p in cache.enrich(prs)] == [3, 4]
+    known = cache.enrich(prs)
+    assert [p.get("state") for p in known] == ["MERGED", "CLOSED", "OPEN", None]
+    assert [p["number"] for p in shown(known)] == [3, 4]
     # a failed refresh falls back to the last known info, so a merged PR stays retired
     future = Future()
     future.set_result(None)
     cache._pending[("o/r", 1)] = future
     cache._cache[("o/r", 1)] = (0, {"title": "t1", "state": "MERGED"})
-    assert [p["number"] for p in cache.enrich(prs)] == [3, 4]
+    assert [p["number"] for p in shown(cache.enrich(prs))] == [3, 4]
+    cache._cache.clear()  # a finished PR is never read again: its state rides on it
+    assert [p.get("state") for p in cache.enrich(known)][:2] == ["MERGED", "CLOSED"]

@@ -32,7 +32,7 @@ from .classify import (
 )
 from .history import AGENT_TOOLS, pane_key
 from .llm import _DEADLINE_S, backing_off, classify_text, summarize_events
-from .pr_titles import PRTitles
+from .pr_titles import PRTitles, shown
 from .repository import github_repository
 from .restore import Recorder
 from .telemetry import emit_pane_event
@@ -536,7 +536,7 @@ class Watcher:
                     # window name exactly when it is one (not a "claude" or "<session>:<N>").
                     "window_name": s.get("window_name") if s.get("window_name")
                     == s.get("tmux_label") else None,
-                    "prs": list(self._prs.get(pid, [])),
+                    "prs": shown(self._prs.get(pid, [])),
                     "question": self._question_prompt(s),
                     "menu": self._question_menu(s),
                     # LLM one-liner for the last activity burst (present once the pane
@@ -950,9 +950,15 @@ class Watcher:
         s["stale"] = stale.check(s, p)
         with self._pane_lock(p.id):  # against a read accumulating PRs meanwhile
             s["events_seq"] = self._events_seq.get(s.get("pane_id"), 0)
-            s["prs"] = self._pr_titles.enrich(self._prs.get(s.get("pane_id"), []))
-            if s.get("pane_id") in self._prs:  # retire merged/closed for every consumer
-                self._prs[s["pane_id"]] = list(s["prs"])
+            known = self._pr_titles.enrich(self._prs.get(s.get("pane_id"), []))
+            s["prs"] = shown(known)
+            if s.get("pane_id") in self._prs:  # a finished PR keeps its state, never read again
+                self._prs[s["pane_id"]] = known
+            if s["stale"]:  # the Stale view's overview lists them all, and its verdict reads them
+                s["stale"]["prs"] = known
+                said = {"headline": s.get("headline"),
+                        "summary": (self._boot.get(s.get("pane_id")) or {}).get("summary")}
+                s["stale"]["verdict"] = stale.verdict(s["stale"], said) if self.use_llm else None
             b = self._boot.get(s.get("pane_id"))
             if not b:
                 return s
@@ -1066,6 +1072,7 @@ class Watcher:
                 s.get("model"),  # the transcript's, stamped on an unreparsed screen too
                 s.get("secret"),  # the composer mode: a tty change with an unchanged screen
                 bool(s.get("stale")),  # crossing the line moves the pane to Stale; idle as ever
+                (s.get("stale") or {}).get("verdict"),  # judged off the tick: lands on a later one
                 tuple((p.get("repo"), p.get("number"), p.get("title"), p.get("draft"))
                       for p in (s.get("prs") or [])),
                 # The card renders it, and a refresh can land with no other deck
