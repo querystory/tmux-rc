@@ -82,6 +82,7 @@ def test_quiet_for_days_is_stale(pane):
 @pytest.mark.parametrize("state", [
     {**IDLE, "agents": 1},  # background agents running
     {**IDLE, "subagents": [{"label": "audit links", "state": "waiting"}]},
+    {**IDLE, "subagents": ["audit links"]},  # a roster entry the model garbled
     {**IDLE, "activity": "waiting"},
     {**IDLE, "activity": "running"},
     {**IDLE, "activity": "unknown"},  # unread: never judged stale
