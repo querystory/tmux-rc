@@ -67,7 +67,7 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
     if (b.dataset.act === "stop") {
       const chosen = panes.filter((p) => picked.has(ident(p)));
       act("/api/stale/stop", { panes: chosen.map((p) => [p.pane_id, p.birth, p.stale.session_id]) },
-        (r) => `Stopped ${r.stopped.length}${r.refused.length ? `; ${r.refused.length} had changed and were left running` : ""}.`);
+        (r) => `Stopped ${r.stopped.length}.${r.refused.map(([id, why]) => ` Not ${paneName(chosen.find((p) => p.pane_id === id))}: ${why}.`).join("")}`);
       picked.clear();
     }
     if (b.dataset.resume) act("/api/stale/resume", { session_id: b.dataset.resume }, () => "Resuming.");

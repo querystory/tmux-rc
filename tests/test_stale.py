@@ -121,7 +121,7 @@ def test_stop_refuses_a_pane_whose_latest_read_failed(pane, monkeypatch):
         states=[{"pane_id": "%5", **IDLE}], pane_parse_valid=lambda pane_id: False,
         wake=lambda: None), raising=False)
     answer = TestClient(server.app).post("/api/stale/stop", json={"panes": [["%5", pane.pid, SID]]})
-    assert answer.json()["refused"] == ["%5"] and not stopped  # its card is an old read
+    assert answer.json()["refused"] == [["%5", "its latest read failed"]] and not stopped
 
 
 def test_a_tmux_failure_on_one_pane_leaves_the_rest_of_the_stop(pane, monkeypatch):
@@ -137,7 +137,17 @@ def test_a_tmux_failure_on_one_pane_leaves_the_rest_of_the_stop(pane, monkeypatc
         pane_parse_valid=lambda pane_id: True, wake=lambda: None), raising=False)
     answer = TestClient(server.app).post("/api/stale/stop", json={
         "panes": [["%5", pane.pid, SID], ["%6", pane.pid, SID]]}).json()
-    assert (answer["refused"], answer["stopped"]) == (["%5"], ["%6"])
+    assert answer["stopped"] == ["%6"]
+    assert answer["refused"] == [["%5", "it failed partway; look at its pane"]]
+
+
+def test_forget_answers_the_waiting_phones(monkeypatch):
+    nudged = []
+    monkeypatch.setattr(stale, "forget", lambda sid: None)
+    monkeypatch.setattr(server.app.state, "watcher", SimpleNamespace(
+        nudge=lambda: nudged.append(1)), raising=False)
+    TestClient(server.app).post("/api/stale/forget", json={"session_id": SID})
+    assert nudged  # its row leaves the page now, not at the next pane change
 
 
 def test_a_newest_message_without_a_time_is_not_stale(pane, tmp_path):
