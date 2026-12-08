@@ -155,7 +155,7 @@ def _said_at(path: Path, _stat: tuple) -> float | None:
             try:
                 return datetime.fromisoformat(e["timestamp"]).timestamp()
             except (KeyError, TypeError, ValueError):
-                continue
+                return None  # the newest message's time unknown: never an older one's
     return None
 
 

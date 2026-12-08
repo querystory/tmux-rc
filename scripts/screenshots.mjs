@@ -305,7 +305,7 @@ async function noTmux(page, ready = ".start-session:not([hidden])") {
   await page.waitForSelector(ready);
 }
 // Just after a reboot: no tmux, and the demo fleet's dead server on offer.
-async function tickStale(page) { for (const box of await page.locator(".restore-card [data-pane]").all()) if ((await box.getAttribute("data-pane")) !== "%17") await box.check(); }
+async function tickStale(page) { for (const box of await page.locator(".restore-card [data-pane]").all()) if (!(await box.getAttribute("data-pane")).startsWith("%17 ")) await box.check(); } // a pick is "pane birth session"
 function afterReboot(page) { return noTmux(page, ".restore-pane"); }
 
 // Bring a dashboard node to the top once it has drawn; a base that predates it shoots the
