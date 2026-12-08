@@ -82,11 +82,11 @@ export function isRecent(pane, nowMs = Date.now(), within = PARKED_IDLE_SECS) {
   return pane.activity !== "idle" || idle < within;
 }
 // The list's sections, each its own pane set, so a filter shows exactly one section's panes:
-// Needs you, then Working, Quota blocked, Just finished, Stale (the daemon's call: stale.py) and
-// Idle among the rest, each the first that fits.
+// Needs you, then Working, Quota blocked, Stale (the daemon's call: stale.py, whatever its
+// state_since says), and Just finished or Idle among the rest.
 const working = (pane) => !needsYou(pane) && isRunning(pane), blocked = (pane) => !needsYou(pane) && pane.activity === "quota_blocked";
-const rest = (pane) => !needsYou(pane) && !isRunning(pane) && !blocked(pane);
-export const FILTERS = { attention: needsYou, working, blocked, finished: (pane, nowMs) => rest(pane) && isRecent(pane, nowMs), stale: (pane) => rest(pane) && !!pane.stale, idle: (pane, nowMs) => rest(pane) && !isRecent(pane, nowMs) && !pane.stale };
+const rest = (pane) => !needsYou(pane) && !isRunning(pane) && !blocked(pane), quiet = (pane) => rest(pane) && !pane.stale;
+export const FILTERS = { attention: needsYou, working, blocked, finished: (pane, nowMs) => quiet(pane) && isRecent(pane, nowMs), stale: (pane) => rest(pane) && !!pane.stale, idle: (pane, nowMs) => quiet(pane) && !isRecent(pane, nowMs) };
 // `filters` is a list of FILTERS' names: a pane shows if it matches any; none (or only
 // unknown names) shows every pane.
 export function matchesFilter(pane, filters, nowMs = Date.now()) {

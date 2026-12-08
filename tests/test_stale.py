@@ -4,9 +4,14 @@ and no tmux is reached."""
 
 import json
 import os
+import shutil
 import signal
+import subprocess
+import threading
 import time
+import uuid
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -41,6 +46,7 @@ def pane(tmp_path, monkeypatch):
     tty = tmp_path / "pts"
     tty.write_text("")
     os.utime(tty, (OLD, NOW))  # input long ago; the status line wrote just now
+    monkeypatch.setattr(tmux, "cursor", lambda pane_id: ("bash", 2))  # its shell's "$ " prompt
     return Pane("work", "0", "node", "0", "%5", "node", "t", "/work", pid=str(os.getppid()),
                 tty=str(tty))
 
@@ -93,6 +99,11 @@ def test_recent_input_or_a_busy_registration_is_not_stale(pane, tmp_path):
     assert stale.check(IDLE, pane, NOW) is None
 
 
+def _typing(typed):
+    """A send_keys that runs its guard, as the real one does under the pane lock."""
+    return lambda pane_id, line, guard, **k: guard() or typed.append((pane_id, line))
+
+
 def test_stop_then_resume_in_the_same_pane(pane, monkeypatch):
     killed, typed = [], []
     monkeypatch.setattr(os, "kill", lambda pid, sig: killed.append((pid, sig)))
@@ -106,11 +117,81 @@ def test_stop_then_resume_in_the_same_pane(pane, monkeypatch):
     # Back at its shell prompt, the same pane resumes it, in its directory and account.
     monkeypatch.setattr(agent_history, "get", lambda sid: {"running": False})
     monkeypatch.setattr(tmux, "list_panes", lambda: [replace(pane, current_command="bash")])
-    monkeypatch.setattr(tmux, "send_keys", lambda pane_id, line, **k: typed.append((pane_id, line)))
+    monkeypatch.setattr(tmux, "send_keys", _typing(typed))
     assert stale.resume(SID) == "%5"
     [(target, line)] = typed
     assert target == "%5" and line.startswith("cd /work/docs && env ")
     assert line.endswith(f"claude --resume {SID}") and stale.stopped() == []
+
+
+def test_resume_refuses_a_shell_prompt_with_text_typed_at_it(pane, monkeypatch):
+    monkeypatch.setattr(os, "kill", lambda pid, sig: None)
+    stale.stop(IDLE, pane, SID)
+    assert stale.stopped()[0]["prompt"] == 2  # where its prompt ended once Claude exited
+    typed = []
+    monkeypatch.setattr(agent_history, "get", lambda sid: None)
+    monkeypatch.setattr(tmux, "list_panes", lambda: [replace(pane, current_command="bash")])
+    monkeypatch.setattr(tmux, "send_keys", _typing(typed))
+    monkeypatch.setattr(tmux, "cursor", lambda pane_id: ("bash", 9))  # "$ git sta"
+    with pytest.raises(ValueError, match="prompt isn't empty"):
+        stale.resume(SID)
+    assert not typed and stale.stopped()  # nothing typed, still offered
+
+
+def test_two_resumes_at_once_start_it_once(pane, monkeypatch):
+    monkeypatch.setattr(os, "kill", lambda pid, sig: None)
+    stale.stop(IDLE, pane, SID)
+    opened, results = [], []
+    monkeypatch.setattr(agent_history, "get", lambda sid: None)
+    monkeypatch.setattr(tmux, "list_panes", lambda: [replace(pane, id="%9", pid="77")])
+
+    def new_window(*a, **k):
+        time.sleep(0.2)  # the window open while the other tap arrives
+        opened.append(a)
+        return "%10"
+
+    def tap():
+        try:
+            results.append(stale.resume(SID))
+        except LookupError:
+            results.append("gone")
+
+    monkeypatch.setattr(tmux, "new_window", new_window)
+    taps = [threading.Thread(target=tap) for _ in range(2)]
+    for t in taps:
+        t.start()
+    for t in taps:
+        t.join()
+    assert len(opened) == 1 and sorted(results) == ["%10", "gone"]
+
+
+def test_cursor_moves_with_text_typed_at_a_real_shell_prompt(monkeypatch):
+    """On a tmux server of its own, never the user's: a draft moves the cursor off the
+    column where the prompt ends."""
+    if not shutil.which("tmux"):
+        pytest.skip("tmux is not installed")
+    socket = f"tmuxrc-test-{uuid.uuid4().hex[:8]}"
+    monkeypatch.delenv("TMUX", raising=False)
+    monkeypatch.setenv("TMUXRC_TMUX_SOCKET", socket)
+    pane, path = tmux._run(["new-session", "-d", "-P", "-F", "#{pane_id} #{socket_path}",
+                            "-x", "80", "-y", "10", "env PS1='$ ' sh"]).split()
+    try:
+        for _ in range(100):  # the shell starts on its own clock
+            if (at := tmux.cursor(pane)) and at[1] == 2:
+                break
+            time.sleep(0.02)
+        assert tmux.cursor(pane) == ("sh", 2)
+        tmux._run(["send-keys", "-t", pane, "-l", "git sta"])
+        for _ in range(100):
+            if tmux.cursor(pane)[1] != 2:
+                break
+            time.sleep(0.02)
+        assert tmux.cursor(pane) == ("sh", 9)
+    finally:
+        subprocess.run(["tmux", "-L", socket, "kill-pane", "-t", pane], check=False,
+                       env={k: v for k, v in os.environ.items() if k != "TMUX"},
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        Path(path).unlink(missing_ok=True)
 
 
 def test_resume_opens_a_new_window_when_the_pane_is_gone(pane, monkeypatch):

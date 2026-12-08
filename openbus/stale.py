@@ -18,6 +18,7 @@ DAYS = float(os.environ.get("TMUXRC_STALE_DAYS") or 7)
 SWAP_WARN = 75  # % of swap in use: systemd-oomd offers to kill things at 90
 PRESSURE_WARN = 10  # % of the last minute some task stalled waiting on memory
 _LOCK = threading.Lock()  # the stopped list: read-modify-write from API worker threads
+_RESUME = threading.Lock()  # one Resume at a time, so two taps can't start a session twice
 
 
 def check(state: dict, pane: tmux.Pane, now: float | None = None) -> dict | None:
@@ -110,13 +111,35 @@ def stop(state: dict, pane: tmux.Pane, session_id: str) -> dict:
               "stopped_at": time.time()}
     _keep(session_id, record)
     os.kill(int(facts["pid"]), signal.SIGTERM)
+    if (prompt := _prompt(pane.id)) is not None:
+        _keep(session_id, record := {**record, "prompt": prompt})
     return record
+
+
+def _prompt(pane_id: str, tries: int = 30) -> int | None:
+    """The cursor's column once Claude has exited and its shell's prompt is drawn (the same
+    two reads in a row), or None if that takes over 3s. Resume types into the pane only
+    while its cursor is back there: anything typed at the prompt since moves it."""
+    last = None
+    for _ in range(tries):
+        now = tmux.cursor(pane_id)
+        if now and now[0] in SHELLS and now == last:
+            return now[1]
+        last = now
+        time.sleep(0.1)
+    return None
 
 
 def resume(session_id: str) -> str:
     """Start a stopped session again, `claude --resume` on the account and in the directory
-    it ran in: in its own pane while that is the same pane back at a shell prompt, else in
-    a new window in its tmux session (or the first one there is). Returns the pane id."""
+    it ran in: in its own pane while that is the same pane back at its empty shell prompt,
+    else in a new window in its tmux session (or the first one there is). Returns the pane
+    id. Serialized (_RESUME), the record read again inside, so a second tap finds it gone."""
+    with _RESUME:
+        return _resume(session_id)
+
+
+def _resume(session_id: str) -> str:
     record = next((r for r in stopped() if r.get("session_id") == session_id), None)
     if record is None:
         raise LookupError("no such stopped session")
@@ -126,9 +149,14 @@ def resume(session_id: str) -> str:
     argv = accounts.command("claude", record["home"], [*accounts.RESUME["claude"], session_id])
     panes = tmux.list_panes()
     pane = next((p for p in panes if p.id == record["pane_id"] and p.pid == record["birth"]), None)
-    if pane and pane.current_command in SHELLS:
+    if pane and pane.current_command in SHELLS and "prompt" in record:
+        def empty() -> None:  # under send_keys' pane lock, last before typing
+            if tmux.cursor(pane.id) != (pane.current_command, record["prompt"]):
+                raise ValueError("its shell prompt isn't empty (the cursor moved since Claude "
+                                 "stopped): clear that line, or close the pane to resume in "
+                                 "a new window")
         line = shlex.join(["cd", record["cwd"]]) + " && " + shlex.join(argv)
-        tmux.send_keys(pane.id, line, expected_pid=pane.pid)
+        tmux.send_keys(pane.id, line, expected_pid=pane.pid, guard=empty)
         pane_id = pane.id
     elif panes:
         session = record["session"] if any(p.session == record["session"] for p in panes) \

@@ -74,7 +74,14 @@ ran in. If the original pane is still there, is the same pane (same process), an
 at a shell prompt, the command is typed there, so the pane keeps its name and place.
 Otherwise a new window opens in the session's tmux session, or the first session there
 is. Resume refuses a session agent-history says is already running, so one resumed by
-hand meanwhile is never started twice. **Forget** drops the record; the conversation
+hand meanwhile is never started twice, and Resumes run one at a time, so two taps can't.
+
+A shell keeps no record of a half-typed line that tmux can read, and typing after one would
+run both as a single command. So Stop remembers where the cursor sits once Claude has
+exited and the shell's prompt is drawn, and Resume types into the pane only while the
+cursor is back on that column; anything typed there moves it. Otherwise it refuses and
+says why, rather than guessing at the prompt's wording. A pane whose prompt never settled
+within a few seconds of Stop gets a new window instead. **Forget** drops the record; the conversation
 stays on disk like any other.
 
 ## Memory warning

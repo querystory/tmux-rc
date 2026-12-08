@@ -1276,6 +1276,17 @@ def pane_pid(pane_id: str) -> str | None:
         return None  # no such pane (or tmux) any more
 
 
+def cursor(pane_id: str) -> tuple[str, int] | None:
+    """The pane's foreground command and its cursor's column, or None if the pane is gone.
+    At a shell, the column is where its prompt ends plus whatever is typed after it."""
+    try:
+        command, x = _run(["display-message", "-p", "-t", pane_id,
+                           "#{pane_current_command} #{cursor_x}"]).rsplit(None, 1)
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        return None
+    return command, int(x)
+
+
 def pane_dead(pane_id: str) -> bool:
     """Whether the pane's process has exited while tmux keeps the pane (remain-on-exit),
     which still reports the old pane_pid."""
