@@ -864,6 +864,8 @@ class Watcher:
         if not prepublish:
             states = [None] * len(panes)
         if self.use_llm:  # every checkout is known, and current, before a pane is read
+            for gone in self._repositories.keys() - {p.id for p in panes}:  # closed since last tick
+                self._repositories.pop(gone, None)  # must not count toward the known-repo cap
             list(self._pool.map(self._repository_for, panes))  # concurrently: each may take 2s
         ticks = {self._pool.submit(self._tick_pane, p): (i, p) for i, p in enumerate(panes)}
         for future in as_completed(ticks):
