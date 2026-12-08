@@ -113,6 +113,14 @@ def test_a_message_too_long_to_read_is_never_counted_as_quiet(pane, tmp_path):
     assert stale.check(IDLE, pane, NOW) is None
 
 
+def test_a_record_it_cannot_read_after_the_last_message_is_never_counted_as_quiet(pane, tmp_path):
+    path = tmp_path / f"claude/projects/-work-docs/{SID}.jsonl"
+    kept = path.read_text()
+    for line in ('{"type": "assistant", "timestamp": ', "[]"):  # a half-written record; a list
+        path.write_text(kept + line + "\n")
+        assert stale.check(IDLE, pane, NOW) is None
+
+
 def test_stop_refuses_a_pane_whose_latest_read_failed(pane, monkeypatch):
     stopped = []
     monkeypatch.setattr(stale, "stop", lambda *a: stopped.append(a))
@@ -240,7 +248,7 @@ def test_stop_then_resume_in_the_same_pane(pane, monkeypatch):
     [record] = stale.stopped()
     assert record["title"] == "Tidy docs" and record["pane_id"] == "%5"
     # Back at its shell prompt, the same pane resumes it, in its directory and account.
-    monkeypatch.setattr(agent_history, "live", lambda: {"sessions": {}, "unknown": []})
+    monkeypatch.setattr(agent_history, "live", lambda home: {"sessions": {}, "unknown": []})
     monkeypatch.setattr(tmux, "list_panes", lambda: [replace(pane, current_command="bash")])
     monkeypatch.setattr(tmux, "send_keys", _typing(typed))
     assert stale.resume(SID) == "%5"
@@ -253,7 +261,7 @@ def test_resume_refuses_a_shell_prompt_with_text_typed_at_it(pane, monkeypatch):
     stale.stop(IDLE, pane, SID)
     assert stale.stopped()[0]["prompt"] == [2, "$"]  # its prompt once Claude exited
     typed = []
-    monkeypatch.setattr(agent_history, "live", lambda: {"sessions": {}, "unknown": []})
+    monkeypatch.setattr(agent_history, "live", lambda home: {"sessions": {}, "unknown": []})
     monkeypatch.setattr(tmux, "list_panes", lambda: [replace(pane, current_command="bash")])
     monkeypatch.setattr(tmux, "send_keys", _typing(typed))
     # "$ git sta", then Ctrl-A; and a line left open ("printf a &&", Enter): a continuation
@@ -275,7 +283,7 @@ def test_a_resume_waits_for_a_stop_reading_its_prompt(pane, monkeypatch):
         return ("bash", 2, "$", "")
 
     monkeypatch.setattr(tmux, "cursor", slow)
-    monkeypatch.setattr(agent_history, "live", lambda: SENT.append("resume") or {"sessions": {}})
+    monkeypatch.setattr(agent_history, "live", lambda _: SENT.append("resume") or {"sessions": {}})
     monkeypatch.setattr(tmux, "list_panes", lambda: [replace(pane, id="%9", pid="77")])
     monkeypatch.setattr(tmux, "new_window", lambda *a, **k: "%10")
     SENT.clear()
@@ -314,7 +322,7 @@ def test_cursor_counts_cells_not_characters(monkeypatch):
 def test_two_resumes_at_once_start_it_once(pane, monkeypatch):
     stale.stop(IDLE, pane, SID)
     opened, results = [], []
-    monkeypatch.setattr(agent_history, "live", lambda: {"sessions": {}, "unknown": []})
+    monkeypatch.setattr(agent_history, "live", lambda home: {"sessions": {}, "unknown": []})
     monkeypatch.setattr(tmux, "list_panes", lambda: [replace(pane, id="%9", pid="77")])
 
     def new_window(*a, **k):
@@ -379,7 +387,7 @@ def test_cursor_sees_text_typed_at_a_real_shell_prompt(monkeypatch):
 def test_resume_opens_a_new_window_when_the_pane_is_gone(pane, monkeypatch):
     stale.stop(IDLE, pane, SID)
     opened = []
-    monkeypatch.setattr(agent_history, "live", lambda: {"sessions": {}, "unknown": []})
+    monkeypatch.setattr(agent_history, "live", lambda home: {"sessions": {}, "unknown": []})
     other = replace(pane, id="%9", session="ops", pid="77")
     monkeypatch.setattr(tmux, "list_panes", lambda: [other])
     monkeypatch.setattr(tmux, "new_window", lambda *a, **k: opened.append((a, k)) or "%10")
@@ -391,12 +399,15 @@ def test_resume_opens_a_new_window_when_the_pane_is_gone(pane, monkeypatch):
 
 def test_resume_refuses_a_session_already_running(pane, monkeypatch):
     stale.stop(IDLE, pane, SID)
-    # Running though never indexed: live() sees the process, not the index.
-    monkeypatch.setattr(agent_history, "live", lambda: {"sessions": {SID: {"pid": 7}}})
+    # Running though never indexed: live() sees the process, not the index; and in the
+    # config dir it ran in, which may be a custom one no default scan reaches.
+    [record] = stale.stopped()
+    monkeypatch.setattr(agent_history, "live", lambda home: {
+        "sessions": {SID: {"pid": 7}} if home == record["home"] else {}, "unknown": []})
     with pytest.raises(ValueError, match="already running"):
         stale.resume(SID)
     for unsure in (None, {"sessions": {}, "unknown": ["claude"]}):  # it couldn't look
-        monkeypatch.setattr(agent_history, "live", lambda unsure=unsure: unsure)
+        monkeypatch.setattr(agent_history, "live", lambda home, unsure=unsure: unsure)
         with pytest.raises(ValueError, match="can't tell"):
             stale.resume(SID)
     assert stale.stopped()  # still offered
