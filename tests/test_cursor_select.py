@@ -89,28 +89,6 @@ def test_highlighted_row_reads_the_pointer_row_below_the_prompt():
     # Only a row that opens with a frame loses a closing bar; a label's own bar is kept.
     assert highlighted_row("Pick?\n❯ Fix │", "Pick?", ["Fix │"]) == "Fix │"
     assert highlighted_row("│ Pick?   │\n│ ❯ a │   │", "Pick?", ["a │"]) == "a │"
-    # A long option wraps: its highlighted row draws only the start of it, and the rest
-    # of its text must follow on screen, wrapped mid-word or not.
-    wrapped = "Plant?\n  1. Yes\n> 2. Yes, and always water\nthe north be\nds\n  3. Yes, and never"
-    rows = ["Yes", "Yes, and always water the north beds", "Yes, and never"]
-    assert highlighted_row(wrapped, "Plant?", rows) == rows[1]
-    cut = ["Yes", "Yes, and always water the north be", "Yes, and never"]  # "ds" goes on
-    assert highlighted_row(wrapped, "Plant?", cut) is None
-    care = "Water?\n> 1. Water the\nnorth beds\nwith care\n  2. care for saplings"
-    assert highlighted_row(care, "Water?", ["Water the north beds", "care for saplings"]) is None
-    care = care.replace("  2. care", "  2. with care")  # an unmarked row proves no boundary
-    with_care = ["Water the north beds", "with care for saplings"]
-    assert highlighted_row(care, "Water?", with_care) is None
-    south = ["Yes", "Yes, and always water the south beds"]  # not what the screen goes on to say
-    assert highlighted_row(wrapped, "Plant?", south) is None
-    assert highlighted_row("Plant?\n> 1. Yes, run it", "Plant?", ["Yes", "No"]) is None
-    # The option ends where a line does, and a space inside a line is kept.
-    more = "Plant?\n> 1. Water the\nnorth beds, and the seedlings\n  2. No"
-    assert highlighted_row(more, "Plant?", ["Water the north beds", "No"]) is None
-    spaced = "Run?\n> 1. Yes, always allow\n'rsync -a out/'\n  2. No"
-    assert highlighted_row(spaced, "Run?", ["Yes, always allow 'rsync-a out/'", "No"]) is None
-    assert highlighted_row(spaced, "Run?", ["Yes, always allow 'rsync -a out/'", "No"]) == (
-        "Yes, always allow 'rsync -a out/'")
 
 
 def test_classify_overrides_a_misread_anchor():

@@ -259,8 +259,7 @@ def picker_digest(text: str, prompt: str) -> str | None:
 
 
 def highlighted_row(visible: str, prompt: str, options: list) -> str | None:
-    """The one option the live picker's highlighted row under prompt names, or None: the
-    option it is, the option ahead of a value column, or the one wrapped option it starts."""
+    """The one option the live picker's highlighted row under prompt names, or None."""
     live = _live_prompt(visible, prompt)
     row = live and _drawn_row(visible, live)
     if row is None:
@@ -273,32 +272,7 @@ def highlighted_row(visible: str, prompt: str, options: list) -> str | None:
                  and (drawn == option or drawn.startswith(f"{option}  "))]
         if named:
             return named[0] if len(named) == 1 else None
-    # A long option wraps, so its highlighted row draws only its start (Antigravity): the
-    # one option those lines spell out whole, ending where a line ends.
-    lines = [label, *visible[row.end() + 1:live[1]].split("\n")]
-    wrapped = [option for i, option in enumerate(options)
-               if isinstance(option, str) and _wraps(option, lines, options[i + 1:i + 2])]
-    return wrapped[0] if len(wrapped) == 1 else None
-
-
-def _wraps(option: str, lines: list, after: list) -> bool:
-    """Whether `option` is these lines run together, over at least two of them: each
-    wrap falls at a space or mid-word, and the option ends where a line does, with the
-    widget's next row blank or opening the option `after` it behind a digit or radio."""
-    lines = [line.strip() for line in lines]
-    rest = option
-    for i, line in enumerate(lines):
-        if not line or not rest.startswith(line):
-            return False
-        rest = rest[len(line):]
-        if not rest:
-            nxt = lines[i + 1] if i + 1 < len(lines) else ""
-            mark, _, label = nxt.partition(" ")  # "3." or "○": a marker has no letters
-            marked = label and not any(c.isalpha() for c in mark)
-            return i > 0 and (not nxt or (bool(marked) and any(
-                isinstance(n, str) and n.startswith(label) for n in after)))
-        rest = rest.removeprefix(" ")
-    return False
+    return None
 
 
 _STEPPER_RE = re.compile(r"‹ (.*?) ›")
