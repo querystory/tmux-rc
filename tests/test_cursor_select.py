@@ -99,7 +99,8 @@ def test_highlighted_row_reads_the_pointer_row_below_the_prompt():
     care = "Water?\n> 1. Water the\nnorth beds\nwith care\n  2. care for saplings"
     assert highlighted_row(care, "Water?", ["Water the north beds", "care for saplings"]) is None
     care = care.replace("  2. care", "  2. with care")  # an unmarked row proves no boundary
-    assert highlighted_row(care, "Water?", ["Water the north beds", "with care for saplings"]) is None
+    with_care = ["Water the north beds", "with care for saplings"]
+    assert highlighted_row(care, "Water?", with_care) is None
     south = ["Yes", "Yes, and always water the south beds"]  # not what the screen goes on to say
     assert highlighted_row(wrapped, "Plant?", south) is None
     assert highlighted_row("Plant?\n> 1. Yes, run it", "Plant?", ["Yes", "No"]) is None
