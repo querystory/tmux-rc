@@ -3041,10 +3041,11 @@ $("rename-form").onsubmit = async (e) => {
 };
 // `birth` is the incarnation the menu or sheet was drawn for: a newer pane under its %N is refused.
 async function killWindow(pane, birth) {
-  if (!pane || !confirm("Kill this tmux window? Whatever is running in it will end.")) return;
+  if (!pane) return;
   try { await endPane(pane, `close?birth=${encodeURIComponent(birth ?? "")}`, "Closing…"); } catch (error) { if (error.status !== 404) notice(`Could not kill this window: ${error.detail || error.message}`, 6000); }
 }
-$("kill-pane").onclick = () => { closePaneMenu(); killWindow(active, panes.find((p) => p.pane_id === active)?.birth); };
+// Confirmed in the app's own sheet, like Expunge, rather than a native confirm().
+$("kill-pane").onclick = () => { closePaneMenu(); const pane = active, birth = panes.find((p) => p.pane_id === pane)?.birth; expungeSheet("Kill this tmux window? Whatever is running in it will end.", () => killWindow(pane, birth), true); };
 // Export all: the parts the server offers (openbus/export.py PARTS), sized once measured.
 let exportParts = [];
 const bytes = (n) => n < 1e6 ? `${Math.ceil(n / 1e3)} kB` : n < 1e9 ? `${Math.round(n / 1e6)} MB` : `${(n / 1e9).toFixed(1)} GB`;
@@ -3075,6 +3076,7 @@ $("close-expunge").onclick = $("expunge-cancel").onclick = () => $("expunge-dial
 // The sheet says what Expunge would delete, why it can't, or (a window with no saved
 // conversation, like a sign-in) offers to close the window instead. `act` is its one action.
 const expungeSheet = (what, act, kill) => {
+  text($("expunge-title"), kill ? "Kill window" : "Expunge session");
   text($("expunge-what"), what);
   $("expunge-caveat").hidden = !act || kill;
   $("expunge-confirm").hidden = !act;
