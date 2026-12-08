@@ -6,7 +6,7 @@ import { test } from "node:test";
 const model = new URL("../web/m/pane-model.js", import.meta.url).href;
 const source = readFileSync(new URL("../web/m/stale.js", import.meta.url), "utf8").replace("/m/pane-model.js", model);
 // Just enough DOM for render(): the card keeps the markup it was last given.
-const node = () => ({ dataset: {}, listeners: {}, addEventListener(t, fn) { this.listeners[t] = fn; }, html: "",
+const node = () => ({ dataset: {}, listeners: {}, addEventListener(t, fn) { this.listeners[t] = fn; }, html: "", contains: () => false,
   set innerHTML(v) { this.html = v; } });
 globalThis.document = { createElement: node };
 const { setupStale, ranked } = await import(`data:text/javascript,${encodeURIComponent(source)}`);

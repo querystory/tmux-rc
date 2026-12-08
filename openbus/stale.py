@@ -25,10 +25,10 @@ _LOCK = threading.Lock()  # the stopped list and the verdicts: read-modify-write
 # the watcher's tick, one session at a time; kept on disk for the most recent KEPT sessions.
 VERDICTS = ("done", "unclear", "loose")
 TURNS = 6  # the last turns the model reads: how a session ended is what decides
-RETRY = 900  # seconds before a judging that failed, or is still queued, is asked for again
+RETRY = 900  # seconds after a judging fails before it is asked for again
 KEPT = 500
 _pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="stale-verdict")
-_asked: dict[str, tuple[list, float]] = {}  # session id -> (key, when) of its latest judging
+_asked: dict[str, tuple[list, float]] = {}  # session id -> (key, not before) while queued or failed
 
 
 def check(state: dict, pane: tmux.Pane, now: float | None = None) -> dict | None:
@@ -75,10 +75,13 @@ def verdict(facts: dict, said: dict) -> dict | None:
         if found and found["key"] == key:
             return found["out"]
         asked = _asked.get(sid)
-        if asked and asked[0] == key and now - asked[1] < RETRY:
+        if asked and asked[0] == key and now < asked[1]:
             return None
-        _asked[sid] = (key, now)
-    _pool.submit(_judge, sid, key, facts["transcript"], said, prs)
+        _asked[sid] = (key, float("inf"))  # queued: never twice, however long the queue
+    try:
+        _pool.submit(_judge, sid, key, facts["transcript"], said, prs)
+    except RuntimeError:  # shut down (close): nothing more is judged
+        pass
     return None
 
 
@@ -96,7 +99,9 @@ def _judge(sid: str, key: list, path: str, said: dict, prs: list[dict]) -> None:
     out = llm.classify_text(_load_prompt("stale_prompt.txt"), evidence(path, said, prs),
                             kind="stale")
     if not isinstance(out, dict):
-        return  # asked again after RETRY
+        with _LOCK:
+            _asked[sid] = (key, time.time() + RETRY)
+        return
     out = {"verdict": out.get("verdict") if out.get("verdict") in VERDICTS else "unclear",
            **{k: str(out.get(k) or "")[:240] for k in ("reason", "about", "ask", "answer")}}
     with _LOCK:
@@ -106,6 +111,11 @@ def _judge(sid: str, key: list, path: str, said: dict, prs: list[dict]) -> None:
         while len(judged) > KEPT:
             del judged[next(iter(judged))]
         _save("verdicts.json", judged)
+
+
+def close() -> None:
+    """At shutdown: drop the judgings still queued; the one running finishes on its own."""
+    _pool.shutdown(wait=False, cancel_futures=True)
 
 
 @functools.cache

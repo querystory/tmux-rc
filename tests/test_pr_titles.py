@@ -172,5 +172,5 @@ def test_merged_and_closed_prs_keep_their_state_unread_and_are_not_shown():
     cache._pending[("o/r", 1)] = future
     cache._cache[("o/r", 1)] = (0, {"title": "t1", "state": "MERGED"})
     assert [p["number"] for p in shown(cache.enrich(prs))] == [3, 4]
-    cache._cache.clear()  # a finished PR is never read again: its state rides on it
-    assert [p.get("state") for p in cache.enrich(known)][:2] == ["MERGED", "CLOSED"]
+    cache._cache.clear()  # a merged PR is never read again: its state rides on it
+    assert [p.get("state") for p in cache.enrich(known)][:1] == ["MERGED"]

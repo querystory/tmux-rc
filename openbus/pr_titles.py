@@ -65,8 +65,8 @@ class PRTitles:
 
     def enrich(self, prs: list[dict]) -> list[dict]:
         """Titled copies of the PRs, each with its state once read and saying which are
-        drafts. A merged or closed one keeps its state and is never looked up again: the
-        Links hide it (shown), the Stale view's verdict reads it (stale.py)."""
+        drafts. A merged or closed one keeps its state, a merged one never looked up again:
+        the Links hide them (shown), the Stale view's verdict reads them (stale.py)."""
         with self._lock:
             return self._enrich(prs)
 
@@ -83,7 +83,7 @@ class PRTitles:
             del self._cache[next(iter(self._cache))]
         out = []
         for pr in prs:
-            if pr.get("state") in FINISHED:
+            if pr.get("state") == "MERGED":  # final; a closed PR can be reopened
                 out.append(pr)
                 continue
             key = (pr["repo"].lower(), pr["number"])

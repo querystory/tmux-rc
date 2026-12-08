@@ -29,6 +29,9 @@ export function setupStale({ mount, warning, request, licon, logos, notice, open
     const key = JSON.stringify([panes.map((p) => [p.pane_id, p.stale, paneName(p), p.headline, p.session_summary]), stopped, memory, [...picked], [...opened], busy]);
     if (key === drawn) return;
     drawn = key;
+    // A redraw keeps the reader's place: the control they were on keeps focus.
+    const was = card.contains(document.activeElement) ? document.activeElement.dataset : {};
+    const at = ["pane", "open", "act", "resume", "forget"].find((k) => was[k]);
     mount.hidden = !panes.length && !stopped.length;
     const what = panes.length ? `${panes.length} idle for days, holding ${total(panes)}` : `${stopped.length} stopped, ready to resume`;
     mount.innerHTML = `${licon("history", 18)}<span><strong>Stale sessions</strong><small>${esc(what)}</small></span>${licon("chevron", 16)}`;
@@ -36,8 +39,8 @@ export function setupStale({ mount, warning, request, licon, logos, notice, open
     warning.hidden = !memory.high;
     warning.innerHTML = `${licon("alert", 16)}<span><strong>Memory is tight</strong><small>Swap ${esc(memory.swap_pct)}% used${memory.pressure ? `, ${esc(memory.pressure)}% stalled on memory` : ""}${panes.length ? ` · ${esc(what)}` : ""}</small></span>${licon("chevron", 16)}`;
     const chip = (v) => `<span class="stale-chip ${esc(v.verdict)}">${licon(VERDICT[v.verdict][1], 12)}${VERDICT[v.verdict][0]}</span>`;
-    const pr = (x) => { const [word, icon] = PR_STATE[x.state] || PR_STATE.OPEN;
-      return `<p class="stale-pr">${licon(icon, 14)}<span>${esc(x.title || `#${x.number}`)}<small>${esc(x.repo)}#${esc(x.number)}</small></span><span class="stale-state ${esc(String(x.state).toLowerCase())}">${x.draft && x.state === "OPEN" ? "Draft" : word}</span></p>`; };
+    const pr = (x) => { const [word, icon] = PR_STATE[x.state] || [null, "pullRequest"]; // no state until GitHub answers
+      return `<p class="stale-pr">${licon(icon, 14)}<span>${esc(x.title || `#${x.number}`)}<small>${esc(x.repo)}#${esc(x.number)}</small></span>${word ? `<span class="stale-state ${esc(x.state.toLowerCase())}">${x.draft && x.state === "OPEN" ? "Draft" : word}</span>` : ""}</p>`; };
     const overview = (p, v) => `<div class="stale-over">
       ${v?.about || p.session_summary ? `<p><span class="stale-k">About</span>${esc(v?.about || p.session_summary)}</p>` : ""}
       ${v?.ask || v?.answer ? `<p><span class="stale-k">Last turn</span>${v.ask ? `<b>You</b> ${esc(v.ask)}<br>` : ""}<b>Claude</b> ${esc(v.answer)}</p>` : ""}
@@ -47,7 +50,7 @@ export function setupStale({ mount, warning, request, licon, logos, notice, open
       <img src="${esc(logos.claude)}" alt="" width="16" height="16"><span class="stale-body"><b>${esc(paneName(p))}</b>
       <small>${esc(home(p.stale.cwd))} · idle ${esc(since(p))} · ${esc(bytes(p.stale.rss))}</small>
       ${ended ? `<span class="stale-ended">${esc(ended)}</span>` : ""}${v ? `<span class="stale-verdict">${chip(v)}${esc(v.reason)}</span>` : ""}
-      ${open ? overview(p, v) : ""}</span><span class="stale-caret">${licon("chevronDown", 16)}</span></div>`; };
+      ${open ? overview(p, v) : ""}</span><button type="button" class="stale-caret" data-open="${esc(p.pane_id)}" aria-expanded="${open}" aria-label="Overview of ${esc(paneName(p))}">${licon("chevronDown", 16)}</button></div>`; };
     const gone = (r) => `<div class="restore-pane"><img src="${esc(logos.claude)}" alt="" width="16" height="16"><span><b>${esc(r.title || "claude")}</b>
       <small>${esc(home(r.cwd))} · stopped ${esc(since({ state_since: r.stopped_at }))} ago</small></span>
       <button type="button" data-resume="${esc(r.session_id)}"${busy ? " disabled" : ""}>Resume</button><button type="button" data-forget="${esc(r.session_id)}" title="Drop its Resume; the conversation stays on disk"${busy ? " disabled" : ""}>Forget</button></div>`;
@@ -59,6 +62,7 @@ export function setupStale({ mount, warning, request, licon, logos, notice, open
         <button type="button" class="primary" data-act="stop"${chosen.length && !busy ? "" : " disabled"}>${chosen.length ? `Stop ${chosen.length} and keep resumable (${total(chosen)})` : "Stop and keep resumable"}</button>
         <button type="button" data-act="all"${busy ? " disabled" : ""}>${chosen.length === panes.length ? "Select none" : "Select all"}</button></div>` : '<p class="muted">Nothing is stale.</p>'}
       ${stopped.length ? `<h3>Stopped</h3>${stopped.map(gone).join("")}` : ""}`;
+    if (at) card.querySelector(`[data-${at}="${CSS.escape(was[at])}"]`)?.focus({ preventScroll: true });
   }
 
   async function act(url, body, done) {
@@ -77,8 +81,10 @@ export function setupStale({ mount, warning, request, licon, logos, notice, open
   });
   card.addEventListener("click", (e) => {
     if (e.target.dataset?.pane) return; // a checkbox: its change event ticks it
-    const b = e.target.closest("button"), at = e.target.closest("[data-row]");
-    if (!b) { if (at) { const id = at.dataset.row; if (!opened.delete(id)) opened.add(id); render(); } return; }
+    const b = e.target.closest("button"), row = e.target.closest("[data-row]");
+    const fold = (id) => { if (!opened.delete(id)) opened.add(id); render(); };
+    if (!b) { if (row) fold(row.dataset.row); return; }
+    if (b.dataset.open) fold(b.dataset.open);
     if (b.dataset.act === "done") { const done = lookDone(panes), all = done.every((p) => picked.has(p.pane_id)); done.forEach((p) => (all ? picked.delete(p.pane_id) : picked.add(p.pane_id))); render(); }
     if (b.dataset.act === "all") { const all = picked.size < panes.length; picked.clear(); if (all) panes.forEach((p) => picked.add(p.pane_id)); render(); }
     if (b.dataset.act === "stop") {

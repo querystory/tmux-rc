@@ -1532,7 +1532,7 @@ dialog .acct-check.locked { opacity: .6; cursor: default; }
 .stale-chip.done { color: var(--accent); background: var(--accent-bg); }
 .stale-chip.unclear { color: var(--muted); background: var(--raised); }
 .stale-chip.loose { color: var(--amber); background: var(--amber-bg); }
-.stale-caret { flex: none; color: var(--muted); transition: transform .15s; }
+.stale-row .stale-caret { flex: none; display: grid; place-items: center; width: 32px; height: 32px; margin: -6px -6px 0 0; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); transition: transform .15s; }
 .stale-row.open .stale-caret { transform: rotate(180deg); }
 .stale-over { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; padding: 8px 10px; border-radius: 8px; background: var(--raised); font-size: 13px; cursor: auto; }
 .stale-over p { margin: 0; }

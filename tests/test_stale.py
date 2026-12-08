@@ -210,6 +210,17 @@ def test_a_failed_judging_waits_before_it_is_asked_again(judge, monkeypatch):
     assert stale.verdict(facts, {})["verdict"] == "unclear" and len(calls) == 2
 
 
+def test_a_queued_judging_is_never_queued_twice(judge, monkeypatch):
+    facts, calls, _ = judge
+    queued = []
+    held = type("Held", (), {"submit": lambda self, *a: queued.append(a)})
+    monkeypatch.setattr(stale, "_pool", held())
+    stale.verdict(facts, {})
+    later = time.time() + 10 * stale.RETRY  # a long queue: still one job for it
+    monkeypatch.setattr(stale.time, "time", lambda: later)
+    assert stale.verdict(facts, {}) is None and len(queued) == 1 and not calls
+
+
 def test_the_model_reads_the_last_turns_by_who_said_them(tmp_path):
     path = tmp_path / "t.jsonl"
     _write(path, [

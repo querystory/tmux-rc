@@ -498,6 +498,7 @@ class Watcher:
 
     async def stop(self) -> None:
         self._pr_titles.close()
+        stale.close()
         self._pool.shutdown(wait=False)  # queued panes drain: the tick waits on each
         self._inputs.shutdown(wait=False)
         if self._task:
@@ -1447,7 +1448,8 @@ class Watcher:
                 key = (fp, idle_since, valid, s.get("parsed_at"), s.get("events_seq"),
                        (s.get("summary") or {}).get("text"), s.get("session_summary"),
                        s.get("bootstrap_title"),
-                       tuple((q["repo"], q["number"]) for q in s.get("prs") or []))
+                       tuple((q["repo"], q["number"], q.get("state"))
+                             for q in self._prs.get(p.id) or []))
                 held = self._checkpointed.get(p.id, ())
                 if held is None:  # restored this tick: the row already holds this card
                     self._checkpointed[p.id] = key
@@ -1464,7 +1466,7 @@ class Watcher:
                         "state": dict(s) if valid else None,  # a later read updates s
                         "events": self.events_log.get(p.id, [])[-CHECKPOINT_EVENTS:],
                         "events_seq": s.get("events_seq", 0),
-                        "prs": s.get("prs"),
+                        "prs": self._prs.get(p.id),  # finished ones too, with their states
                         "boot": boot and {k: boot.get(k) for k in ("summary", "name", "tool")},
                     },
                 })
