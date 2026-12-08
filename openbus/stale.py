@@ -124,6 +124,11 @@ def stop(state: dict, pane: tmux.Pane, session_id: str) -> dict:
     facts = check(state, pane)
     if not facts or facts["session_id"] != session_id:
         raise ValueError("it is no longer stale")
+    # One record per session: a copy in another account (Move makes them) would overwrite
+    # the Resume of one already stopped, its account, directory and pane with it.
+    if any(r.get("session_id") == session_id and r.get("home") != facts["home"]
+           for r in stopped()):
+        raise ValueError("a copy of it in another account is stopped: resume or forget that")
     pid = int(facts["pid"])
     try:
         fd = os.pidfd_open(pid)
