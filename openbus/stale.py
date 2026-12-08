@@ -4,6 +4,7 @@ Nothing is stopped unasked: the watcher only marks them, the user picks."""
 from __future__ import annotations
 
 import functools
+import hashlib
 import json
 import os
 import shlex
@@ -70,9 +71,9 @@ def check(state: dict, pane: tmux.Pane, now: float | None = None) -> dict | None
 
 def verdict(facts: dict, said: dict) -> dict | None:
     """Whether anything is left in a stale session: the model's verdict (one of VERDICTS)
-    with its reason and an overview, judged once per state of its transcript and PRs. None
-    while that judging runs, off this thread, and while a PR's state is still being read:
-    a verdict on half the facts would be judged twice. `facts` is check()'s with the
+    with its reason and an overview, judged once per state of its transcript, PRs and
+    prompt. None while that judging runs, off this thread, and while a PR's state is still
+    being read: a verdict on half the facts would be judged twice. `facts` is check()'s with the
     session's PRs added; `said` is the daemon's headline and summary of it."""
     prs = facts.get("prs") or []
     try:
@@ -81,7 +82,8 @@ def verdict(facts: dict, said: dict) -> dict | None:
         return None
     if any(not p.get("state") for p in prs):
         return None
-    key = [changed, sorted(f"{p['repo']}#{p['number']}:{p['state']}" for p in prs)]
+    prompt = hashlib.sha256(_load_prompt("stale_prompt.txt").encode()).hexdigest()[:12]
+    key = [prompt, changed, sorted(f"{p['repo']}#{p['number']}:{p['state']}" for p in prs)]
     sid, now = facts["session_id"], time.time()
     with _LOCK:
         judged = _judged()

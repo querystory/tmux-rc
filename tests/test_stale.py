@@ -441,6 +441,14 @@ def test_a_verdict_is_judged_once_per_transcript_and_kept_on_disk(judge, tmp_pat
     assert len(calls) == 2
 
 
+def test_a_new_prompt_judges_again(judge, monkeypatch):
+    facts, calls, _ = judge
+    stale.verdict(facts, {})
+    monkeypatch.setattr(stale, "_load_prompt", lambda name: "an edited prompt")
+    stale.verdict(facts, {})
+    assert len(calls) == 2  # a verdict under the old wording is not kept
+
+
 def test_a_pr_changing_state_is_judged_again_and_one_unread_waits(judge):
     facts, calls, _ = judge
     stale.verdict(facts, {})

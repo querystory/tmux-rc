@@ -45,7 +45,7 @@ Claude session last seen working on it, and the verdict reads only the stale ses
 
 Each stale session gets one call to the parser's model (a flash-lite class model): about six
 turns and a few PR states in, five short fields out. The result is cached on the transcript's
-modification time and the PR states, and kept on disk beside the stopped list. A stale
+modification time, the PR states and the prompt's hash (an edited prompt judges again), and kept on disk beside the stopped list. A stale
 session by definition rarely changes, so each one is judged once and survives restarts. A
 PR merging, or the conversation moving, earns it one new call. Judging runs on its own
 thread, one session at a time, so a fleet turning stale at once queues behind itself rather
