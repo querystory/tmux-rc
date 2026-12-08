@@ -104,6 +104,9 @@ strictness is correct:
   options and the offers, together), so a list put to the user stays one ask's few replies.
 - `question.prompt_excludes` — opt-in list of strings the question's prompt must not
   contain (text drawn beside the message, such as a side panel's rows).
+- `question.shown_includes` / `question.shown_excludes` — opt-in: the question as the phone
+  prints it away from the screen (its `ask`, else its prompt) must carry each included
+  string, and neither it nor a reply button may hold an excluded word (a bare row number).
 - `links` — opt-in list of URLs, each of which must be offered whole among the candidate's
   link hrefs (extra links are fine): a URL the terminal wrapped must not arrive as a fragment.
 - `rewind`, `tasks`, `copyables` — compared by *presence* only.
@@ -243,6 +246,7 @@ actually hit:
 | `326_antigravity_login_method_cursor_picker` | synthetic: Antigravity CLI's sign-in picker, digits on its rows under a `>` highlight; agy drops a typed digit → a cursor question selected on row 0 with the arrow keymap |
 | `329_claude_mode_is_its_status_line` | synthetic: a finished turn whose status line reads "⏵⏵ auto mode on" → mode "auto mode" from the status line, not `plan` |
 | `327_antigravity_swarm_approval_chord_keys` | synthetic: an Antigravity CLI swarm worker's approval box, "ctrl+k approve · alt+j manage", above the swarm's status rows → a key question whose keys are the chords in tmux's form (`C-k`, `M-j`), not their letters |
+| `332_claude_question_names_rows_reads_alone` | synthetic: a closing "go ahead with 1 and rewrite 4?" under a numbered list → `question.ask` names the two rows' work, and no reply button keeps a row number |
 
 Sample 16 originally exposed a table-extraction failure: the prompt said to carry a
 question's supporting list but also to omit tables unless an actual table was shown.
