@@ -947,38 +947,42 @@ def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False) -
     stripped. `mark_dim` (LLM-bound captures) labels the history/viewport boundary and
     re-encodes faint/gray runs as ⟪dim⟫ markers before stripping colors; phone-facing
     snapshots skip it. The live view keeps colors instead: see capture_live."""
+    if mark_dim:
+        nonce = os.urandom(16).hex()  # tmux <3.5 vis-escapes C0 in display-message.
+        return _marked(_run(_marked_args(pane_id, lines, nonce)), nonce)
+    out = _materialize_links(_run(["capture-pane", "-p", "-J", "-e", "-t", pane_id,
+                                   "-S", f"-{lines}"]))
+    return _ANSI.sub("", out).rstrip("\n")
+
+
+def _marked_args(pane_id: str, lines: int, nonce: str) -> list[str]:
+    """capture_pane(mark_dim=True)'s tmux command list, for _marked to read."""
     capture = ["capture-pane", "-p", "-J", "-e", "-t", pane_id]
-    nonce = os.urandom(16).hex()  # tmux <3.5 vis-escapes C0 in display-message.
-    args = [*capture, "-S", f"-{lines}"]
-    if mark_dim:
-        # Split in tmux's physical row coordinates BEFORE -J joins wrapped rows.
-        # One command queue captures both regions; no second-process resize race.
-        # -E -1 with no history clamps to row zero, so that capture is dropped below.
-        # (Not if-shell: its parsed command string leaks in tmux <3.8, like run-shell -C.)
-        args = ["display-message", "-p", "-t", pane_id, "#{history_size}",
-                ";", *capture, "-S", f"-{lines}", "-E", "-1",
-                ";", "display-message", "-p", nonce,
-                ";", *capture, "-S", "0",
-                ";", "display-message", "-p", "-t", pane_id,
-                "#{e|-|:#{cursor_y},#{pane_height}} #{pane_width} #{alternate_on}"]
-    out = _run(args)
-    if mark_dim:
-        size, _, out = out.partition("\n")
-        out = out if size != "0" else out[out.find(nonce):]
+    # Split in tmux's physical row coordinates BEFORE -J joins wrapped rows.
+    # One command queue captures both regions; no second-process resize race.
+    # -E -1 with no history clamps to row zero, so that capture is dropped below.
+    # (Not if-shell: its parsed command string leaks in tmux <3.8, like run-shell -C.)
+    return ["display-message", "-p", "-t", pane_id, "#{history_size}",
+            ";", *capture, "-S", f"-{lines}", "-E", "-1",
+            ";", "display-message", "-p", nonce,
+            ";", *capture, "-S", "0",
+            ";", "display-message", "-p", "-t", pane_id,
+            "#{e|-|:#{cursor_y},#{pane_height}} #{pane_width} #{alternate_on}"]
+
+
+def _marked(out: str, nonce: str) -> str:
+    """The text of _marked_args's output `out`, as capture_pane(mark_dim=True) returns it."""
+    size, _, out = out.partition("\n")
+    out = out if size != "0" else out[out.find(nonce):]
     out = out.replace(nonce, VISIBLE_SCREEN, 1)
-    tail, alt = "", []
-    if mark_dim:
-        # The cursor on a blank row below all output ends the text in one empty row, so
-        # the classifier can tell a prompt still awaiting input from one answered above.
-        out, cursor = out.rstrip("\n").rsplit("\n", 1)  # its row minus the height, the width
-        cursor, width, *alt = cursor.split()  # and whether the alternate screen is up
-        # Both add or move rows above the viewport only: the cursor's offset still holds.
-        out = split_side_panel(_bottom_viewport(out, int(width)), int(width))
-        tail = "\n" * (not _ANSI.sub("", "".join(out.split("\n")[int(cursor):])).strip())
-        out = _mark_placeholder(_mark_dim(_materialize_links(out)))
-    else:
-        out = _materialize_links(out)
-    out = _ANSI.sub("", out)
+    # The cursor on a blank row below all output ends the text in one empty row, so
+    # the classifier can tell a prompt still awaiting input from one answered above.
+    out, cursor = out.rstrip("\n").rsplit("\n", 1)  # its row minus the height, the width
+    cursor, width, *alt = cursor.split()  # and whether the alternate screen is up
+    # Both add or move rows above the viewport only: the cursor's offset still holds.
+    out = split_side_panel(_bottom_viewport(out, int(width)), int(width))
+    tail = "\n" * (not _ANSI.sub("", "".join(out.split("\n")[int(cursor):])).strip())
+    out = _ANSI.sub("", _mark_placeholder(_mark_dim(_materialize_links(out))))
     # Squeezed last, past all row math, by the rule of keptRows (web/terminal.js).
     return (re.sub("\n\n\n+", "\n\n", out) if alt == ["1"] else out).rstrip("\n") + tail
 
@@ -1000,14 +1004,14 @@ def _check_pane_id(pane_id: str) -> None:
 
 
 def capture_rows(pane_id: str, start: str, end: str = "", then: Sequence[str] = (),
-                 ) -> tuple[str, int, bool, str]:
+                 ) -> tuple[str, int, bool, str, str]:
     """Colored rows (raw SGR, OSC 8 links materialized) from tmux row `start` to `end`
     (0 is the screen's first row, negative is history; either may be a tmux format
     expression), with the pane's history size, whether the alternate screen is up, and
     `screen`: a key that changes whenever history rows are renumbered. That is a width
     change (reflow), a switch of screen, or trimming at the history limit, which drops the
     oldest rows (and can refill to the same size between two looks, so a size alone can't
-    tell). `then` is more tmux command arguments, whose output follows the rows.
+    tell). `then` is more tmux command arguments, whose raw output comes last.
 
     The commands go to tmux as one `;`-separated command list, run in one queue, so no
     output can land between working out the range, capturing it and reading the size. That
@@ -1024,17 +1028,19 @@ def capture_rows(pane_id: str, start: str, end: str = "", then: Sequence[str] = 
         "capture-pane", "-p", "-J", "-e", "-t", pane_id, "-S", start,
         *(("-E", end) if end else ()),
     ]
+    after = os.urandom(16).hex()
     if then:
-        args.extend((";", *then))
-    out = _materialize_links(_run(args))
-    meta, _, out = out.partition("\n")  # the size first: rows can't end it early
+        args.extend((";", "display-message", "-p", after, ";", *then))
+    out, _, raw = _run(args).partition(f"{after}\n")
+    # The size first: rows can't end it early.
+    meta, _, out = _materialize_links(out).partition("\n")
     oldest, _, text = out.partition(f"{nonce}\n")
     size, width, alt = map(int, meta.split())
     oldest = hashlib.md5(oldest.encode()).hexdigest()[:8]
-    return text, size, bool(alt), f"{width}{'a' * alt}.{oldest}"
+    return text, size, bool(alt), f"{width}{'a' * alt}.{oldest}", raw
 
 
-def capture_live(pane_id: str) -> tuple[str, int, str]:
+def capture_live(pane_id: str, *, marked: bool = False) -> tuple[str, ...]:
     """The live view's frame (docs/design/live-view.md): the screen plus LIVE_ROWS of
     history, raw SGR for the client to colorize, trailing blank rows dropped. Also the
     absolute row its first line is (0 = the oldest history row kept), which is where the
@@ -1043,9 +1049,15 @@ def capture_live(pane_id: str) -> tuple[str, int, str]:
 
     On the alternate screen the history above belongs to whatever ran before the app, and
     scrolling up past the top reaches the app's own history instead (the wheel), so the
-    frame then reports top 0: nothing earlier to load."""
-    text, size, alt, screen = capture_rows(pane_id, f"-{LIVE_ROWS}")
-    return text.rstrip("\n"), 0 if alt else max(0, size - LIVE_ROWS), screen
+    frame then reports top 0: nothing earlier to load.
+
+    `marked` adds capture_pane(mark_dim=True)'s text of the same instant, from the same
+    command queue, so what a parse would read off it is what the frame shows."""
+    nonce = os.urandom(16).hex()
+    then = _marked_args(pane_id, LIVE_ROWS, nonce) if marked else ()
+    text, size, alt, screen, raw = capture_rows(pane_id, f"-{LIVE_ROWS}", then=then)
+    top = 0 if alt else max(0, size - LIVE_ROWS)
+    return (text.rstrip("\n"), top, screen, *([_marked(raw, nonce)] if marked else []))
 
 
 def frame_id(text: str, top: int, screen: str) -> str:
@@ -1072,12 +1084,8 @@ def capture_history(pane_id: str, before: int, lines: int) -> tuple[str, int, bo
     if start >= before:
         _check_pane_id(pane_id)
         return "", start, False, ""  # nothing above the oldest row: tmux isn't asked
-    nonce = os.urandom(16).hex()
-    then = ["display-message", "-p", nonce, ";",
-            "capture-pane", "-p", "-J", "-t", pane_id,
-            "-S", row(before - 1), "-E", row(before)]
-    text, _, _, screen = capture_rows(pane_id, row(start), row(before - 1), then)
-    text, _, edge = text.rpartition(f"{nonce}\n")
+    then = ["capture-pane", "-p", "-J", "-t", pane_id, "-S", row(before - 1), "-E", row(before)]
+    text, _, _, screen, edge = capture_rows(pane_id, row(start), row(before - 1), then)
     return text.removesuffix("\n"), start, edge.count("\n") == 1, screen
 
 

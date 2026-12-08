@@ -86,10 +86,9 @@ def test_a_full_screen_switch_alone_still_reaches_the_view(monkeypatch):
 
 
 def test_a_key_question_s_token_rides_with_its_frame_and_ends_the_hold(monkeypatch):
-    """A chord answers with the token beside the frame the phone painted (_shown_question),
+    """A chord answers with the token beside the frame the phone painted (server._live),
     so a token the client does not hold yet is news even when the screen is unchanged."""
-    monkeypatch.setattr(server.tmux, "capture_live", lambda pid: ("same", 0, "80"))
-    monkeypatch.setattr(server, "_shown_question", lambda pid: "t1")
+    monkeypatch.setattr(server, "_live", lambda pid: ("same", 0, "80", "t1"))
     h = server.tmux.frame_id("same", 0, "80")
     assert _run(server.live_frame("%1", frame=h)) == {"frame": h, "alt": False, "question": "t1"}
     monkeypatch.setattr(server, "LIVE_HOLD_SECONDS", 0.0)

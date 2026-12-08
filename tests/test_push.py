@@ -873,11 +873,16 @@ def test_a_chord_answers_with_the_token_beside_the_painted_frame(monkeypatch, _s
     watcher.states = [waiting(question, notice("git log -5"))]
     _screen[0] = notice("git log -5")
     tap, token, sent = _send_app(monkeypatch, watcher)
-    painted = server._shown_question("%1")
+    # The frame and the screen a parse reads come from one capture (tmux.capture_live).
+    monkeypatch.setattr(server.tmux, "capture_live", lambda _pane, *, marked: (
+        "colored", 0, "80", _screen[0]))
+    def shown():
+        return server._live("%1")[3]
+    painted = shown()
     assert painted == token()
     # The next command is up, its parse not yet landed: no token goes beside its frame.
     _screen[0] = notice("rm -rf build")
-    assert server._shown_question("%1") is None
+    assert shown() is None
     # Parsed now, but the phone still paints git log: its token is refused, nothing sent.
     watcher.states = [waiting(question, notice("rm -rf build"))]
     response = tap(painted, "C-k")
@@ -885,7 +890,7 @@ def test_a_chord_answers_with_the_token_beside_the_painted_frame(monkeypatch, _s
     assert "changed" in response.json()["detail"]
     assert sent == []
     # The frame showing rm -rf build brings its own token, and that one approves.
-    assert server._shown_question("%1") == token() != painted
+    assert shown() == token() != painted
     assert tap(token(), "C-k").status_code == 200
     assert sent == ["C-k"]
 

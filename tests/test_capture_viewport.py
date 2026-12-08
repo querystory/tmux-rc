@@ -42,6 +42,14 @@ def test_real_tmux_history_boundary(tmp_path, monkeypatch):
         history, visible = text.split(tmux.VISIBLE_SCREEN)
         assert "\n1\n" in history
         assert "\n30\n" in visible
+        # The live frame's marked text, read in its own command queue, is the parser's.
+        link = (r"printf '\033]8;;https://example.test/a\033\\a "
+                r"link\033]8;;\033\\ \033[2mfaint\033[0m\n'")
+        run(["send-keys", "-t", pane, link, "Enter"])
+        _until(lambda: "faint" in tmux.capture_live(pane)[0].split("printf")[-1])
+        marked = tmux.capture_live(pane, marked=True)[3]
+        assert marked == tmux.capture_pane(pane, mark_dim=True)
+        assert "[a link](https://example.test/a)" in marked and "⟪dim⟫" in marked
         run(["clear-history", "-t", pane])
         cleared = tmux.capture_pane(pane, mark_dim=True)
         parts = cleared.split(tmux.VISIBLE_SCREEN)

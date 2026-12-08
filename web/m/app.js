@@ -203,7 +203,7 @@ const pendingAnswers = new Map();
 // knows there is something to catch up on.
 let captureLines = [], captureDirty = false;
 let latestFrame = "", paintedFrame = "", shown = { kept: [], count: 0 }; // the painted frame's rows (frameLines)
-// The token of the key question this stream's latest frame shows (server _shown_question),
+// The token of the key question this stream's latest frame shows (server _live),
 // "" until it says: a chord goes only while it is its card's (shownChord).
 let liveQuestion = "";
 // Earlier history (docs/design/live-view.md): tmux rows above the live frame, fetched as you

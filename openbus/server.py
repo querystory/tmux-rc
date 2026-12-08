@@ -884,19 +884,21 @@ def _answer_token(s: dict) -> str:
                      s.get("frame", "")))
 
 
-def _shown_question(pane_id: str) -> str | None:
-    """The token of `pane_id`'s key question while its screen shows the frame that question
-    was parsed from, else None. A chord ("C-k" approve) answers a command its card never
-    names, so the phone sends this token, the one beside the frame it painted, and not the
-    card's: should /live stall while a new ask's parse lands, that card's token would
-    approve a command the user never saw, while this one is refused (409) as stale."""
+def _live(pane_id: str) -> tuple[str, int, str, str | None]:
+    """capture_live's frame, and the token of the pane's key question when that frame shows
+    the rows the question was parsed from, else None. A chord ("C-k" approve) answers a
+    command its card never names, so the phone sends it only while this token, the one
+    beside the frame it painted, is its card's: should /live stall while a new ask's parse
+    lands, that card's token would approve a command the user never saw. Both are read
+    from one tmux capture, so no switch of notices can land between the frame and its token."""
     w = getattr(app.state, "watcher", None)
     s = next((s for s in getattr(w, "states", ()) if s.get("pane_id") == pane_id), None)
     question = (s or {}).get("question")
     if not isinstance(question, dict) or question.get("answer_style") != "key":
-        return None
-    shown = w.frame_fp(tmux.capture_pane(pane_id, mark_dim=True), question) == s.get("frame")
-    return _answer_token(s) if shown else None
+        return (*tmux.capture_live(pane_id), None)
+    text, top, screen, marked = tmux.capture_live(pane_id, marked=True)
+    shown = w.frame_fp(marked, question) == s.get("frame")
+    return text, top, screen, _answer_token(s) if shown else None
 
 
 @app.get("/api/state")
@@ -1084,10 +1086,7 @@ async def live_frame(
     stamped = False
     while True:
         try:
-            # Before the frame: the token then names a question whose rows were on screen
-            # no later than the frame the client paints (_shown_question).
-            token = await asyncio.to_thread(_shown_question, pane_id)
-            text, top, screen = await asyncio.to_thread(tmux.capture_live, pane_id)
+            text, top, screen, token = await asyncio.to_thread(_live, pane_id)
         except subprocess.CalledProcessError as e:
             raise _pane_err(e) from None
         # Presence ONCE per round, on the FIRST successful capture: a viewer of a live
