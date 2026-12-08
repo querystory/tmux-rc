@@ -145,7 +145,10 @@ def test_resume_refuses_a_shell_prompt_with_text_typed_at_it(pane, monkeypatch):
 
 def test_cursor_counts_cells_not_characters(monkeypatch):
     screen = "\u754c $ x\n\n"  # a wide character in the prompt, "x" typed, then Ctrl-A
-    monkeypatch.setattr(tmux, "_run", lambda args: "bash 5\n" + screen)
+    nonce = bytes.fromhex("ab" * 16)
+    monkeypatch.setattr(os, "urandom", lambda n: nonce)
+    out = f"bash 5 3\nout\n\u754c $ x\n{nonce.hex()}\n{screen}"  # the row above, then the rest
+    monkeypatch.setattr(tmux, "_run", lambda args: out)
     assert tmux.cursor("%5") == ("bash", 5, "x\n\n")
 
 
@@ -178,14 +181,14 @@ def test_two_resumes_at_once_start_it_once(pane, monkeypatch):
 
 def test_cursor_sees_text_typed_at_a_real_shell_prompt(monkeypatch):
     """On a tmux server of its own, never the user's: a draft moves the cursor off the
-    column where the prompt ends, or (Ctrl-A) sits after it."""
+    column where the prompt ends, or (Ctrl-A) sits after it, or wraps back to it."""
     if not shutil.which("tmux"):
         pytest.skip("tmux is not installed")
     socket = f"tmuxrc-test-{uuid.uuid4().hex[:8]}"
     monkeypatch.delenv("TMUX", raising=False)
     monkeypatch.setenv("TMUXRC_TMUX_SOCKET", socket)
     pane, path = tmux._run(["new-session", "-d", "-P", "-F", "#{pane_id} #{socket_path}",
-                            "-x", "80", "-y", "10", "env PS1='$ ' bash --norc --noprofile"]).split()
+                            "-x", "20", "-y", "10", "env PS1='$ ' bash --norc --noprofile"]).split()
 
     def until(want):  # the shell runs on its own clock
         for _ in range(100):
@@ -200,6 +203,9 @@ def test_cursor_sees_text_typed_at_a_real_shell_prompt(monkeypatch):
         until(("bash", 9, ""))
         tmux._run(["send-keys", "-t", pane, "C-a"])
         until(("bash", 2, "git sta"))
+        tmux._run(["send-keys", "-t", pane, "C-e"])
+        tmux._run(["send-keys", "-t", pane, "-l", "x" * 13])  # 20 cells on: back to column 2
+        until(("bash", 2, "$ git staxxxxxxxxxxxxx"))
     finally:
         subprocess.run(["tmux", "-L", socket, "kill-pane", "-t", pane], check=False,
                        env={k: v for k, v in os.environ.items() if k != "TMUX"},

@@ -80,7 +80,8 @@ A shell keeps no record of a half-typed line that tmux can read, and typing afte
 run both as a single command. So Stop remembers where the cursor sits once Claude has
 exited and the shell's prompt is drawn, and Resume types into the pane only while the
 cursor is back on that column with nothing after it: text typed there either moves the
-cursor or, after Ctrl-A, sits after it. Otherwise it refuses and
+cursor or, after Ctrl-A, sits after it, and a line long enough to wrap back to that column
+leaves the row above it joined to the cursor's. Otherwise it refuses and
 says why, rather than guessing at the prompt's wording. A pane whose prompt never settled
 within a few seconds of Stop gets a new window instead. A session whose directory is gone
 is refused before anything is typed or opened, and stays on the list. **Forget** drops the record; the conversation

@@ -1278,19 +1278,26 @@ def pane_pid(pane_id: str) -> str | None:
 
 def cursor(pane_id: str) -> tuple[str, int, str] | None:
     """The pane's foreground command, its cursor's column and the screen's text from the
-    cursor on, or None if the pane is gone. At a shell, the column is where its prompt ends
-    plus whatever is typed before the cursor, and the text is what is typed after it."""
+    cursor on, led by the row above when the cursor's row continues it (a wrapped line),
+    or None if the pane is gone. At a shell, the column is where its prompt ends plus what
+    is typed before the cursor on its row, and the text is what else is typed."""
+    nonce = os.urandom(16).hex()
     try:
-        head, _, rows = _run(["display-message", "-p", "-t", pane_id,
-                              "#{pane_current_command} #{cursor_x}", ";", "capture-pane",
-                              "-p", "-t", pane_id, "-S", "#{cursor_y}"]).partition("\n")
-        command, x = head.rsplit(None, 1)
+        head, _, rest = _run([
+            "display-message", "-p", "-t", pane_id,
+            "#{pane_current_command} #{cursor_x} #{e|+:#{cursor_y},#{history_size}}",
+            ";", "capture-pane", "-p", "-J", "-t", pane_id,
+            "-S", "#{e|-|:#{cursor_y},1}", "-E", "#{cursor_y}",
+            ";", "display-message", "-p", nonce,
+            ";", "capture-pane", "-p", "-t", pane_id, "-S", "#{cursor_y}"]).partition("\n")
+        command, x, above = head.rsplit(None, 2)  # above: any row above the cursor's
     except (OSError, ValueError, subprocess.CalledProcessError):
         return None
+    joined, _, rows = rest.partition(f"{nonce}\n")
     at = col = 0  # the column counts cells, a wide character two
     while at < len(rows) and col < int(x):
         col, at = col + _cell_width(rows[at]), at + 1
-    return command, int(x), rows[at:]
+    return command, int(x), (joined if int(above) and joined.count("\n") < 2 else "") + rows[at:]
 
 
 def pane_dead(pane_id: str) -> bool:
