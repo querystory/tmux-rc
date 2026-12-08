@@ -374,6 +374,7 @@ def test_fit_reflow_with_a_menu_question_keeps_the_card_and_frame(monkeypatch):
     screens, parses = [narrow], []
     pane = T.Pane("s", "0", "agy", "0", "%1", "agy", "t", "/tmp")
     w = watcher.Watcher(target=None, use_llm=False, history=None)
+    monkeypatch.setattr(watcher.tmux, "server_running", lambda: True)
     monkeypatch.setattr(watcher.tmux, "list_panes", lambda: [pane])
     monkeypatch.setattr(watcher.tmux, "capture_pane", lambda *a, **k: screens[0])
     monkeypatch.setattr(fit, "release_attached", lambda *a, **k: None)
