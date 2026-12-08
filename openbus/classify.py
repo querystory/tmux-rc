@@ -414,11 +414,15 @@ include actual spawned-agent contexts.
 # The review tab of Claude Code's multi-question picker lists the answers above two
 # numbered rows, which the shared prompt reads as a list to quote (items) rather than
 # the widget's own replies: no buttons. Every shared-prompt wording tried that fixed it
-# flipped unrelated Claude samples, so it rides only on the screen that shows it.
+# flipped unrelated Claude samples, so it rides only on the screen that shows it. Newer
+# Claude Code drops the "Review your answers" heading and names Enter in its footer, so
+# the gate is the Submit row both layouts draw.
 _REVIEW_ANSWERS_HINT = """
-Claude Code's "Review your answers" screen, the last tab of its multi-question picker,
-is a menu: its numbered rows ("1. Submit answers", "2. Cancel") are the question's
-"options", each the row's words after its digit. It has no "items": omit that field.
+Claude Code's review screen, the last tab of its multi-question picker, lists the chosen
+answers above "❯ 1. Submit answers" / "2. Cancel". It is a menu whatever its footer says,
+since the digit submits: those rows are the question's "options", each the row's words
+after its digit, and its "prompt" stops above them (a summary drawing "Size:  Large" over
+"Crust:  Thin" is quoted "Size:  Large\nCrust:  Thin"). It has no "items": omit that field.
 """
 
 # The production parser prompt lives in parser_prompt.txt (a load-bearing ~120-line
@@ -1429,7 +1433,7 @@ def classify(
             r"(?im)^\s*(?:Background terminals\s*:|\d+ background terminals? running\b)", text,
         ):
             prompt += _BACKGROUND_TERMINALS_HINT
-        if "Review your answers" in visible:
+        if "1. Submit answers" in visible:
             prompt += _REVIEW_ANSWERS_HINT
         result = llm_fn(prompt, payload)
     if not isinstance(result, dict):
