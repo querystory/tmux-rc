@@ -830,6 +830,8 @@ dialog.beside .dialog-heading { min-height: var(--bar); }
 /* A card narrower than its heading drops the heading's note rather than wrap under the title. */
 #landing-cards > * { container-type: inline-size; }
 @container (max-width: 420px) { .atlas-detail-card .atlas-panel-heading > .muted { display: none; } }
+/* The graph's idle pick takes Details' place there: the whole card opens the view anyway. */
+@container (max-width: 420px) { #graph-card .atlas-panel-heading > .atlas-reset-zoom { display: none; } }
 @media (prefers-reduced-motion: reduce) { .atlas-pulse .fleet-chart-axis { transition: none; } }
 
 /* The atlas inherits both palettes. State always has a text label as well as colour. */
