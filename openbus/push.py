@@ -339,6 +339,22 @@ class PushSender:
         return False
 
 
+class Fanout:
+    """Several senders as one: every sender is offered every payload, and it counts as
+    sent if any of them took it (a desktop with no phone subscribed still notifies)."""
+
+    def __init__(self, *senders):
+        self.senders = senders
+
+    def send(self, payload: dict) -> bool:
+        taken = [sender.send(payload) for sender in self.senders]  # every one, before any()
+        return any(taken)
+
+    def close(self) -> None:
+        for sender in self.senders:
+            sender.close()
+
+
 def renderable_options(question: dict) -> list[tuple[int, str]]:
     options = question.get("options")
     if not isinstance(options, list):
