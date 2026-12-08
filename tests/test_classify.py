@@ -1810,6 +1810,23 @@ def test_closing_question_gets_model_replies_accept_then_decline_once(replies):
     assert calls == [ASK]  # one call per distinct question, and it sees only the question
 
 
+def test_a_text_questions_ask_is_what_the_phone_prints_and_what_buttons_answer(replies):
+    """The prompt is the on-screen quote; the ask words it for a phone with no screen in
+    view, and the reply buttons are written for the ask."""
+    make, calls = replies
+    asked, ask = "Shall I do 2 now?", "Shall I  repaint the\nfence now?"
+    q = _ask(make({"options": ["Yes, repaint it", "No"]}),
+             {"prompt": asked, "answer_style": "text", "ask": ask}, message=asked)
+    assert (q["prompt"], q["ask"]) == (asked, "Shall I repaint the fence now?")
+    assert calls == [q["ask"]] and q["options"] == ["Yes, repaint it", "No"]
+    # An ask too long for a card, or not a sentence at all, leaves the prompt to stand.
+    for junk in ("x" * (classify_mod.ASK_MAX + 1), ["Shall I?"], "\x1b[2J"):
+        assert "ask" not in _ask(None, {"prompt": asked, "ask": junk}, message=asked)
+    # No ask without its quote on screen: the question is not kept at all.
+    assert not classify(_pane("claude"), "\x1e[visible screen]\x1f\n● Done.\n", _llm({
+        "tool": "claude", "question": {"prompt": asked, "ask": ask}})).get("question")
+
+
 def test_open_ended_or_failed_replies_show_no_buttons(replies):
     make, calls = replies
     for answer in (None, {"options": "junk"}, ["Yes"], {}, {"options": []}):
