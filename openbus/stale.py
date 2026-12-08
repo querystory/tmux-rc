@@ -133,8 +133,10 @@ def stop(state: dict, pane: tmux.Pane, session_id: str) -> dict:
                   "stopped_at": time.time()}
         # A pane whose process ends with Claude (Claude itself, as in Resume's new windows,
         # or a launcher's `sh -c`) would close: it is kept, to come back as a shell
-        # (_prompt), its own setting restored after. No keys reach it until its empty
-        # prompt is read, so nothing typed meanwhile can pass for the prompt itself.
+        # (_prompt), its own setting restored once its shell is back; until then Claude
+        # may still be exiting, so a pane whose prompt never settled stays kept. No keys
+        # reach it until its empty prompt is read, so nothing typed meanwhile can pass
+        # for the prompt itself.
         kept = tmux.run("show-options", "-p", "-q", "-v", "-t", pane.id, "remain-on-exit")
         tmux.run("set-option", "-p", "-t", pane.id, "remain-on-exit", "on")
         tmux.run("select-pane", "-d", "-t", pane.id)
@@ -145,12 +147,12 @@ def stop(state: dict, pane: tmux.Pane, session_id: str) -> dict:
             else:
                 signal.pidfd_send_signal(fd, signal.SIGTERM)
             if (prompt := _prompt(pane.id)) is not None:
+                tmux.run("set-option", "-p", *(("-t", pane.id, "remain-on-exit", kept) if kept
+                                               else ("-u", "-t", pane.id, "remain-on-exit")))
                 _keep(session_id, record := {**record, "prompt": prompt,
                                              "birth": tmux.pane_pid(pane.id)})
         finally:
             tmux.run("select-pane", "-e", "-t", pane.id)
-            tmux.run("set-option", "-p", *(("-t", pane.id, "remain-on-exit", kept) if kept
-                                           else ("-u", "-t", pane.id, "remain-on-exit")))
     finally:
         if fd is not None:
             os.close(fd)

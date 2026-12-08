@@ -170,8 +170,16 @@ def test_stop_keeps_a_pane_whose_process_ends_with_claude(pane, monkeypatch):
     monkeypatch.setenv("SHELL", "/bin/zsh")
     record = stale.stop(IDLE, pane, SID)
     assert SENT == [ASK, KEEP, OFF, signal.SIGTERM, ("respawn-pane", "-t", "%5", "/bin/zsh"),
-                    ON, ("set-option", "-p", "-t", "%5", "remain-on-exit", "off")]  # its own
+                    ("set-option", "-p", "-t", "%5", "remain-on-exit", "off"), ON]  # its own
     assert (record["birth"], record["prompt"]) == ("4242", [2, "$"])  # Resume types into it
+
+
+def test_a_pane_whose_claude_is_slow_to_exit_stays_kept(pane, monkeypatch):
+    monkeypatch.setattr(tmux, "cursor", lambda pane_id: ("node", 0, "", "Saving"))  # still up
+    monkeypatch.setattr(stale.time, "sleep", lambda s: None)
+    record = stale.stop(IDLE, pane, SID)
+    assert SENT == [ASK, KEEP, OFF, signal.SIGTERM, ON]  # input back, the pane still kept
+    assert "prompt" not in record  # Resume opens a new window
 
 
 def test_a_pane_kept_for_its_exit_comes_back_as_a_shell(monkeypatch):
@@ -210,7 +218,7 @@ def test_stop_then_resume_in_the_same_pane(pane, monkeypatch):
     stale.stop(IDLE, pane, SID)
     # Through a pidfd, never a pid reused meanwhile; no keys reach the pane until its empty
     # prompt is read, so nothing typed then can pass for the prompt.
-    assert SENT == [ASK, KEEP, OFF, signal.SIGTERM, ON, UNKEEP]
+    assert SENT == [ASK, KEEP, OFF, signal.SIGTERM, UNKEEP, ON]
     [record] = stale.stopped()
     assert record["title"] == "Tidy docs" and record["pane_id"] == "%5"
     # Back at its shell prompt, the same pane resumes it, in its directory and account.
@@ -259,7 +267,7 @@ def test_a_resume_waits_for_a_stop_reading_its_prompt(pane, monkeypatch):
     stale.resume(SID)
     again.join()
     # Input back on, and the pane's own setting, before Resume looks.
-    assert SENT == [ASK, KEEP, OFF, signal.SIGTERM, ON, UNKEEP, "resume"]
+    assert SENT == [ASK, KEEP, OFF, signal.SIGTERM, UNKEEP, ON, "resume"]
 
 
 def test_cursor_counts_cells_not_characters(monkeypatch):

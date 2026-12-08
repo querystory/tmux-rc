@@ -72,7 +72,8 @@ When the pane's own process ends with Claude (Claude itself, as in Resume's new 
 or an account launcher's `sh -c`), the exit would close the pane, and the window or
 session with it. So every stopped pane is kept (`remain-on-exit`) through the exit, and
 one left dead is respawned as the user's shell, leaving a prompt for Resume to type into;
-the pane's own setting is put back after. A pane whose interactive shell outlives Claude
+the pane's own setting is put back once its shell is. A Claude slower than that to exit
+leaves its pane kept, so it never takes the pane with it. A pane whose interactive shell outlives Claude
 is untouched.
 
 Before signalling, it records the session id, working directory, Claude config dir,
