@@ -291,7 +291,8 @@ def resume(session_id: str) -> str:
     record = next((r for r in stopped() if r.get("session_id") == session_id), None)
     if record is None:
         raise LookupError("no such stopped session")
-    alive = agent_history.live()  # every live process, indexed or not; None: couldn't look
+    # Every live process in its config dir, indexed or not; None: couldn't look.
+    alive = agent_history.live(record["home"])
     if alive is None or "claude" in (alive.get("unknown") or ()):
         raise ValueError("can't tell whether it's already running")
     if session_id in (alive.get("sessions") or {}):

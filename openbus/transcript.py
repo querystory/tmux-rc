@@ -46,6 +46,9 @@ def _stamp(path: Path) -> tuple[int, int]:
     return st.st_mtime_ns, st.st_size
 
 
+UNREADABLE = "unreadable"  # a transcript line that isn't a JSON object
+
+
 # A pane's reply, turn and model each read the same tail as its file stands: one decode.
 @lru_cache(maxsize=8)
 def _entries(path: Path, _stat: tuple) -> tuple[dict, ...]:
@@ -59,10 +62,12 @@ def _entries(path: Path, _stat: tuple) -> tuple[dict, ...]:
     entries = []
     for line in lines:
         try:
-            entries.append(json.loads(line))
+            e = json.loads(line)
         except ValueError:
-            continue
-    return tuple(e for e in entries if isinstance(e, dict))
+            e = None
+        # A line that isn't a record keeps its place: it may be the newest message (_said_at).
+        entries.append(e if isinstance(e, dict) else {"type": UNREADABLE})
+    return tuple(entries)
 
 
 def _started(pid: int) -> str | None:
@@ -151,6 +156,8 @@ def said_at(path: Path) -> float | None:
 @lru_cache(maxsize=1024)
 def _said_at(path: Path, _stat: tuple) -> float | None:
     for e in reversed(_entries(path, _stat)):
+        if e.get("type") == UNREADABLE:
+            return None  # maybe a message, its time unknown: never an older one's
         if e.get("type") in ("user", "assistant"):
             try:
                 return datetime.fromisoformat(e["timestamp"]).timestamp()
