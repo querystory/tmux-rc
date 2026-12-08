@@ -288,6 +288,20 @@ def test_a_resume_waits_for_a_stop_reading_its_prompt(pane, monkeypatch):
     assert SENT == [ASK, KEEP, OFF, signal.SIGTERM, UNKEEP, ON, "resume"]
 
 
+def test_a_forget_during_a_stop_is_never_undone_by_it(pane, monkeypatch):
+    def slow(pane_id):  # the shell's prompt still settling
+        time.sleep(0.05)
+        return ("bash", 2, "$", "")
+
+    monkeypatch.setattr(tmux, "cursor", slow)
+    stop = threading.Thread(target=stale.stop, args=(IDLE, pane, SID))
+    stop.start()
+    time.sleep(0.02)  # its record is kept; it is reading the prompt to add that
+    stale.forget(SID)
+    stop.join()
+    assert stale.stopped() == []
+
+
 def test_cursor_counts_cells_not_characters(monkeypatch):
     screen = "\u754c $ x\n\n"  # a wide character in the prompt, "x" typed, then Ctrl-A
     nonce = bytes.fromhex("ab" * 16)

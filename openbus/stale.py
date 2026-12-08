@@ -203,6 +203,7 @@ def _keep(session_id: str, record: dict | None = None) -> None:
         _save("stopped.json", items)
 
 
+@_one_at_a_time  # a Stop still reading its prompt writes its record again: Forget waits
 def forget(session_id: str) -> None:
     _keep(session_id)
 
@@ -316,5 +317,5 @@ def resume(session_id: str) -> str:
         pane_id = tmux.new_window(session, record["title"] or "claude", argv, cwd=record["cwd"])
     else:
         raise ValueError("no tmux session to open it in")
-    forget(session_id)
+    _keep(session_id)  # forgotten: not forget(), which waits on this same turn
     return pane_id
