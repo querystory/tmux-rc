@@ -119,11 +119,12 @@ def stop(state: dict, pane: tmux.Pane, session_id: str) -> dict:
 def _prompt(pane_id: str, tries: int = 30) -> int | None:
     """The cursor's column once Claude has exited and its shell's prompt is drawn (the same
     two reads in a row), or None if that takes over 3s. Resume types into the pane only
-    while its cursor is back there: anything typed at the prompt since moves it."""
+    while its cursor is back there with nothing after it: anything typed at the prompt
+    since either moves the cursor or sits after it (Ctrl-A)."""
     last = None
     for _ in range(tries):
         now = tmux.cursor(pane_id)
-        if now and now[0] in SHELLS and now == last:
+        if now and now[0] in SHELLS and not now[2].strip() and now == last:
             return now[1]
         last = now
         time.sleep(0.1)
@@ -146,12 +147,15 @@ def _resume(session_id: str) -> str:
     found = agent_history.get(session_id) or {}
     if found.get("running") or found.get("running_unknown"):
         raise ValueError("it is already running")
+    if not os.path.isdir(record["cwd"]):
+        raise ValueError("its directory is gone")
     argv = accounts.command("claude", record["home"], [*accounts.RESUME["claude"], session_id])
     panes = tmux.list_panes()
     pane = next((p for p in panes if p.id == record["pane_id"] and p.pid == record["birth"]), None)
     if pane and pane.current_command in SHELLS and "prompt" in record:
         def empty() -> None:  # under send_keys' pane lock, last before typing
-            if tmux.cursor(pane.id) != (pane.current_command, record["prompt"]):
+            now = tmux.cursor(pane.id)
+            if not now or now[:2] != (pane.current_command, record["prompt"]) or now[2].strip():
                 raise ValueError("its shell prompt isn't empty (the cursor moved since Claude "
                                  "stopped): clear that line, or close the pane to resume in "
                                  "a new window")

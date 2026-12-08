@@ -5,7 +5,7 @@
 // `card` is the view's body, which app.js places, as Restore's (restore.js).
 import { since, home, bytes, esc, paneName, FILTERS } from "/m/pane-model.js";
 
-export function setupStale({ mount, warning, request, licon, logos, notice, open }) {
+export function setupStale({ mount, warning, request, slow, licon, logos, notice, open }) {
   let panes = [], stopped = [], memory = {}, drawn = "", busy = false;
   const picked = new Set(), card = document.createElement("div");
   card.className = "restore-card";
@@ -41,7 +41,7 @@ export function setupStale({ mount, warning, request, licon, logos, notice, open
   async function act(url, body, done) {
     busy = true; render();
     try {
-      const r = await request(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const r = await request(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, slow); // Stop waits on each shell
       if (done) notice(done(r), 5000);
     } catch (err) {
       notice(err.detail || err.message, 6000);

@@ -46,7 +46,8 @@ def pane(tmp_path, monkeypatch):
     tty = tmp_path / "pts"
     tty.write_text("")
     os.utime(tty, (OLD, NOW))  # input long ago; the status line wrote just now
-    monkeypatch.setattr(tmux, "cursor", lambda pane_id: ("bash", 2))  # its shell's "$ " prompt
+    monkeypatch.setattr(tmux, "cursor", lambda pane_id: ("bash", 2, ""))  # an empty "$ " prompt
+    monkeypatch.setattr(os.path, "isdir", lambda path: path == "/work/docs")
     return Pane("work", "0", "node", "0", "%5", "node", "t", "/work", pid=str(os.getppid()),
                 tty=str(tty))
 
@@ -132,8 +133,12 @@ def test_resume_refuses_a_shell_prompt_with_text_typed_at_it(pane, monkeypatch):
     monkeypatch.setattr(agent_history, "get", lambda sid: None)
     monkeypatch.setattr(tmux, "list_panes", lambda: [replace(pane, current_command="bash")])
     monkeypatch.setattr(tmux, "send_keys", _typing(typed))
-    monkeypatch.setattr(tmux, "cursor", lambda pane_id: ("bash", 9))  # "$ git sta"
-    with pytest.raises(ValueError, match="prompt isn't empty"):
+    for draft in [("bash", 9, ""), ("bash", 2, "git sta")]:  # "$ git sta", then Ctrl-A
+        monkeypatch.setattr(tmux, "cursor", lambda pane_id, draft=draft: draft)
+        with pytest.raises(ValueError, match="prompt isn't empty"):
+            stale.resume(SID)
+    monkeypatch.setattr(os.path, "isdir", lambda path: False)
+    with pytest.raises(ValueError, match="directory is gone"):
         stale.resume(SID)
     assert not typed and stale.stopped()  # nothing typed, still offered
 
@@ -165,28 +170,30 @@ def test_two_resumes_at_once_start_it_once(pane, monkeypatch):
     assert len(opened) == 1 and sorted(results) == ["%10", "gone"]
 
 
-def test_cursor_moves_with_text_typed_at_a_real_shell_prompt(monkeypatch):
+def test_cursor_sees_text_typed_at_a_real_shell_prompt(monkeypatch):
     """On a tmux server of its own, never the user's: a draft moves the cursor off the
-    column where the prompt ends."""
+    column where the prompt ends, or (Ctrl-A) sits after it."""
     if not shutil.which("tmux"):
         pytest.skip("tmux is not installed")
     socket = f"tmuxrc-test-{uuid.uuid4().hex[:8]}"
     monkeypatch.delenv("TMUX", raising=False)
     monkeypatch.setenv("TMUXRC_TMUX_SOCKET", socket)
     pane, path = tmux._run(["new-session", "-d", "-P", "-F", "#{pane_id} #{socket_path}",
-                            "-x", "80", "-y", "10", "env PS1='$ ' sh"]).split()
-    try:
-        for _ in range(100):  # the shell starts on its own clock
-            if (at := tmux.cursor(pane)) and at[1] == 2:
-                break
-            time.sleep(0.02)
-        assert tmux.cursor(pane) == ("sh", 2)
-        tmux._run(["send-keys", "-t", pane, "-l", "git sta"])
+                            "-x", "80", "-y", "10", "env PS1='$ ' bash --norc --noprofile"]).split()
+
+    def until(want):  # the shell runs on its own clock
         for _ in range(100):
-            if tmux.cursor(pane)[1] != 2:
-                break
+            if (at := tmux.cursor(pane)) and at[:2] == want[:2] and at[2].strip() == want[2]:
+                return
             time.sleep(0.02)
-        assert tmux.cursor(pane) == ("sh", 9)
+        pytest.fail(f"{tmux.cursor(pane)!r} never became {want!r}")
+
+    try:
+        until(("bash", 2, ""))
+        tmux._run(["send-keys", "-t", pane, "-l", "git sta"])
+        until(("bash", 9, ""))
+        tmux._run(["send-keys", "-t", pane, "C-a"])
+        until(("bash", 2, "git sta"))
     finally:
         subprocess.run(["tmux", "-L", socket, "kill-pane", "-t", pane], check=False,
                        env={k: v for k, v in os.environ.items() if k != "TMUX"},
