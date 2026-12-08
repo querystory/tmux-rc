@@ -200,9 +200,17 @@ fleet plus a stray `top`. Closing the `top` pane is often the better fix.
 ## Freehand: instructions, Scratch and the limits of integration
 
 Freehand works as a watched pane without installing an agent plugin. The default **+**
-menu already includes `freehand`; install and sign into the CLI separately, and ensure
-it is on the daemon's `PATH` (a systemd service need not have your interactive shell's
-path). The pane keeps its Freehand identity whichever model backend it uses. tmux-rc
+menu already includes `freehand`. Install and sign into the CLI separately, for example
+with uv and Freehand's interactive login:
+
+```sh
+uv tool install freehand-ai
+freehand --version
+freehand login
+```
+
+Ensure `freehand` is on the daemon's `PATH` (a systemd service need not have your
+interactive shell's path). The pane keeps its Freehand identity whichever model backend it uses. tmux-rc
 also filters its pen spinner and elapsed timer from change fingerprints, so those alone
 do not trigger a new classifier call.
 
