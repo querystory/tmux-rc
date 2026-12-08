@@ -2111,7 +2111,9 @@ def stop_stale(body: StaleStopBody, request: Request):
             stale.stop(states[pane_id], pane, sid)
         except (ValueError, OSError, subprocess.CalledProcessError) as e:
             _audit(request, "stale_stop", pane_id, detail, outcome=f"rejected: {e}"[:80])
-            refused.append(pane_id)
+            # Why, for the phone to name: a tmux or signal failure may come after the signal.
+            refused.append([pane_id, str(e) if isinstance(e, ValueError)
+                            else "it failed partway; look at its pane"])
             continue
         _audit(request, "stale_stop", pane_id, detail)
         stopped.append(pane_id)
@@ -2137,6 +2139,7 @@ def resume_stale(body: StaleBody, request: Request):
 def forget_stale(body: StaleBody, request: Request):
     """Drop a stopped session's Resume: its conversation stays on disk, as any other."""
     stale.forget(body.session_id)
+    app.state.watcher.nudge()  # the stopped list is no pane's: answer the long-polls now
     _audit(request, "stale_forget", "-", f"session={body.session_id[:64]}")
     return {"ok": True}
 

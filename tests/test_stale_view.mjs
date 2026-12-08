@@ -19,12 +19,11 @@ const { setupStale } = await import(`data:text/javascript,${encodeURIComponent(s
 const pane = (birth) => ({ pane_id: "%4", birth, tool: "claude", activity: "idle", title: "Tidy docs",
   stale: { session_id: "s-1", since: 0, rss: 3e8, cwd: "/work/docs" } });
 
-function view() {
-  const sent = [];
-  const request = async (url, init) => { sent.push(JSON.parse(init.body)); return { stopped: [], refused: [] }; };
-  const linked = [];
-  const v = setupStale({ mount: node(), warning: node(), request, licon: () => "", logos: {}, notice() {}, open() {}, link: (a, id) => linked.push(id) });
-  return { ...v, sent, linked };
+function view(answer = { stopped: [], refused: [] }) {
+  const sent = [], linked = [], notices = [];
+  const request = async (url, init) => { sent.push(JSON.parse(init.body)); return answer; };
+  const v = setupStale({ mount: node(), warning: node(), request, licon: () => "", logos: {}, notice: (m) => notices.push(m), open() {}, link: (a, id) => linked.push(id) });
+  return { ...v, sent, linked, notices };
 }
 
 const tick = (card, id) => card.listeners.change({ target: { dataset: { pane: id }, checked: true } });
@@ -55,4 +54,14 @@ test("a row's title opens its pane; only the checkbox picks it", () => {
   assert.deepEqual(linked, ["%4"]);
   assert.match(card.html, /<input type="checkbox" data-pane="%4 100 s-1"[^>]*>\s*<a class="stale-go" data-go="%4">.*Tidy docs/s);
   assert.doesNotMatch(card.html, /<label/); // a label would tick the box from a tap on the title
+});
+
+test("a Stop that leaves some running names each and says why", async () => {
+  const { card, update, notices } = view({ stopped: ["%7"], refused: [["%4", "the pane changed"]] });
+  update({ panes: [pane("100"), { ...pane("100"), pane_id: "%7" }] });
+  tick(card, "%4 100 s-1");
+  tick(card, "%7 100 s-1");
+  stop(card);
+  await new Promise((r) => setTimeout(r));
+  assert.deepEqual(notices, ["Stopped 1. Not Tidy docs: the pane changed."]);
 });
