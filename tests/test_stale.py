@@ -237,6 +237,16 @@ def _typing(typed):
     return lambda pane_id, line, guard, **k: guard() or typed.append((pane_id, line))
 
 
+def test_a_copy_in_another_account_never_overwrites_a_stopped_ones_record(pane):
+    stale.stop(IDLE, pane, SID)
+    [record] = stale.stopped()
+    stale._keep(SID, {**record, "home": "/elsewhere/.claude-other"})  # the copy Move made
+    SENT.clear()
+    with pytest.raises(ValueError, match="another account"):
+        stale.stop(IDLE, pane, SID)
+    assert not SENT and stale.stopped()[0]["home"] == "/elsewhere/.claude-other"
+
+
 def test_stop_then_resume_in_the_same_pane(pane, monkeypatch):
     typed = []
     with pytest.raises(ValueError, match="no longer stale"):  # not the session the list drew
