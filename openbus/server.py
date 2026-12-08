@@ -2109,7 +2109,7 @@ def stop_stale(body: StaleStopBody, request: Request):
             if not app.state.watcher.pane_parse_valid(pane_id):  # its card is an old one
                 raise ValueError("its latest read failed")  # noqa: TRY301
             stale.stop(states[pane_id], pane, sid)
-        except (ValueError, OSError) as e:
+        except (ValueError, OSError, subprocess.CalledProcessError) as e:
             _audit(request, "stale_stop", pane_id, detail, outcome=f"rejected: {e}"[:80])
             refused.append(pane_id)
             continue

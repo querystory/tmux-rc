@@ -23,7 +23,8 @@ from openbus.tmux import Pane
 SID = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
 NOW = time.time()
 OLD = NOW - 10 * 86400  # past the 7-day line
-SENT = []  # the signals stop() sent, none of them delivered
+SENT = []  # the tmux commands and signals stop() sent, none of them delivered
+OFF, ON = ("select-pane", "-d", "-t", "%5"), ("select-pane", "-e", "-t", "%5")
 IDLE = {"tool": "claude", "activity": "idle", "agents": 0, "subagents": [], "title": "Tidy docs"}
 
 
@@ -54,6 +55,7 @@ def pane(tmp_path, monkeypatch):
     monkeypatch.setattr(tmux, "pane_pid", lambda pane_id: str(os.getppid()))
     SENT.clear()
     monkeypatch.setattr(signal, "pidfd_send_signal", lambda fd, sig: SENT.append(sig))
+    monkeypatch.setattr(tmux, "run", lambda *a: SENT.append(a))
     monkeypatch.setattr(os, "kill", lambda pid, sig: pytest.fail("signalled by pid"))
     return Pane("work", "0", "node", "0", "%5", "node", "t", "/work", pid=str(os.getppid()),
                 tty=str(tty))
@@ -117,6 +119,22 @@ def test_stop_refuses_a_pane_whose_latest_read_failed(pane, monkeypatch):
     assert answer.json()["refused"] == ["%5"] and not stopped  # its card is an old read
 
 
+def test_a_tmux_failure_on_one_pane_leaves_the_rest_of_the_stop(pane, monkeypatch):
+    def stop(state, target, sid):
+        if target.id == "%5":
+            raise subprocess.CalledProcessError(1, ["respawn-pane"])  # its pane went away
+
+    other = replace(pane, id="%6")
+    monkeypatch.setattr(stale, "stop", stop)
+    monkeypatch.setattr(tmux, "find_pane", lambda pane_id: replace(pane, id=pane_id))
+    monkeypatch.setattr(server.app.state, "watcher", SimpleNamespace(
+        states=[{"pane_id": p.id, **IDLE} for p in (pane, other)],
+        pane_parse_valid=lambda pane_id: True, wake=lambda: None), raising=False)
+    answer = TestClient(server.app).post("/api/stale/stop", json={
+        "panes": [["%5", pane.pid, SID], ["%6", pane.pid, SID]]}).json()
+    assert (answer["refused"], answer["stopped"]) == (["%5"], ["%6"])
+
+
 def test_recent_input_or_a_busy_registration_is_not_stale(pane, tmp_path):
     os.utime(pane.tty, (NOW - 60, NOW))
     assert stale.check(IDLE, pane, NOW) is None
@@ -140,15 +158,14 @@ def test_stop_judges_again_once_it_holds_the_process(pane, monkeypatch):
 
 
 def test_stop_keeps_a_pane_claude_was_launched_in_as_a_shell(pane, monkeypatch):
-    direct, ran = replace(pane, pid=str(os.getpid())), []  # Claude is the pane's process
-    monkeypatch.setattr(tmux, "run", lambda *a: ran.append(a))
+    direct = replace(pane, pid=str(os.getpid()))  # Claude is the pane's process
     monkeypatch.setattr(tmux, "pane_dead", lambda pane_id: True)
     monkeypatch.setattr(tmux, "pane_pid", lambda pane_id: "4242")  # its new shell
     monkeypatch.setenv("SHELL", "/bin/zsh")
     record = stale.stop(IDLE, direct, SID)
-    assert ran == [("set-option", "-p", "-t", "%5", "remain-on-exit", "on"),
-                   ("respawn-pane", "-t", "%5", "/bin/zsh"),
-                   ("set-option", "-p", "-u", "-t", "%5", "remain-on-exit")]
+    assert SENT == [("set-option", "-p", "-t", "%5", "remain-on-exit", "on"), OFF,
+                    signal.SIGTERM, ("respawn-pane", "-t", "%5", "/bin/zsh"),
+                    ("set-option", "-p", "-u", "-t", "%5", "remain-on-exit"), ON]
     assert (record["birth"], record["prompt"]) == ("4242", 2)  # Resume types into it
 
 
@@ -186,11 +203,13 @@ def test_stop_then_resume_in_the_same_pane(pane, monkeypatch):
         stale.stop(IDLE, pane, "another")
     assert not SENT and stale.stopped() == []
     stale.stop(IDLE, pane, SID)
-    assert SENT == [signal.SIGTERM]  # through a pidfd: never a pid that is reused meanwhile
+    # Through a pidfd, never a pid reused meanwhile; no keys reach the pane until its empty
+    # prompt is read, so nothing typed then can pass for the prompt.
+    assert SENT == [OFF, signal.SIGTERM, ON]
     [record] = stale.stopped()
     assert record["title"] == "Tidy docs" and record["pane_id"] == "%5"
     # Back at its shell prompt, the same pane resumes it, in its directory and account.
-    monkeypatch.setattr(agent_history, "get_many", lambda ids: {SID: {"running": False}})
+    monkeypatch.setattr(agent_history, "live", lambda: {"sessions": {}, "unknown": []})
     monkeypatch.setattr(tmux, "list_panes", lambda: [replace(pane, current_command="bash")])
     monkeypatch.setattr(tmux, "send_keys", _typing(typed))
     assert stale.resume(SID) == "%5"
@@ -203,7 +222,7 @@ def test_resume_refuses_a_shell_prompt_with_text_typed_at_it(pane, monkeypatch):
     stale.stop(IDLE, pane, SID)
     assert stale.stopped()[0]["prompt"] == 2  # where its prompt ended once Claude exited
     typed = []
-    monkeypatch.setattr(agent_history, "get_many", lambda ids: {})
+    monkeypatch.setattr(agent_history, "live", lambda: {"sessions": {}, "unknown": []})
     monkeypatch.setattr(tmux, "list_panes", lambda: [replace(pane, current_command="bash")])
     monkeypatch.setattr(tmux, "send_keys", _typing(typed))
     for draft in [("bash", 9, ""), ("bash", 2, "git sta")]:  # "$ git sta", then Ctrl-A
@@ -228,7 +247,7 @@ def test_cursor_counts_cells_not_characters(monkeypatch):
 def test_two_resumes_at_once_start_it_once(pane, monkeypatch):
     stale.stop(IDLE, pane, SID)
     opened, results = [], []
-    monkeypatch.setattr(agent_history, "get_many", lambda ids: {})
+    monkeypatch.setattr(agent_history, "live", lambda: {"sessions": {}, "unknown": []})
     monkeypatch.setattr(tmux, "list_panes", lambda: [replace(pane, id="%9", pid="77")])
 
     def new_window(*a, **k):
@@ -288,7 +307,7 @@ def test_cursor_sees_text_typed_at_a_real_shell_prompt(monkeypatch):
 def test_resume_opens_a_new_window_when_the_pane_is_gone(pane, monkeypatch):
     stale.stop(IDLE, pane, SID)
     opened = []
-    monkeypatch.setattr(agent_history, "get_many", lambda ids: {})
+    monkeypatch.setattr(agent_history, "live", lambda: {"sessions": {}, "unknown": []})
     other = replace(pane, id="%9", session="ops", pid="77")
     monkeypatch.setattr(tmux, "list_panes", lambda: [other])
     monkeypatch.setattr(tmux, "new_window", lambda *a, **k: opened.append((a, k)) or "%10")
@@ -300,12 +319,14 @@ def test_resume_opens_a_new_window_when_the_pane_is_gone(pane, monkeypatch):
 
 def test_resume_refuses_a_session_already_running(pane, monkeypatch):
     stale.stop(IDLE, pane, SID)
-    monkeypatch.setattr(agent_history, "get_many", lambda ids: {SID: {"running": True}})
+    # Running though never indexed: live() sees the process, not the index.
+    monkeypatch.setattr(agent_history, "live", lambda: {"sessions": {SID: {"pid": 7}}})
     with pytest.raises(ValueError, match="already running"):
         stale.resume(SID)
-    monkeypatch.setattr(agent_history, "get_many", lambda ids: None)  # it couldn't look
-    with pytest.raises(ValueError, match="can't tell"):
-        stale.resume(SID)
+    for unsure in (None, {"sessions": {}, "unknown": ["claude"]}):  # it couldn't look
+        monkeypatch.setattr(agent_history, "live", lambda unsure=unsure: unsure)
+        with pytest.raises(ValueError, match="can't tell"):
+            stale.resume(SID)
     assert stale.stopped()  # still offered
     with pytest.raises(LookupError):
         stale.resume("never-stopped")

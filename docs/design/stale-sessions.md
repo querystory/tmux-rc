@@ -83,13 +83,14 @@ what makes Resume possible without agent-history, and survives a daemon restart.
 ran in. If the original pane is still there, is the same pane (same process), and is back
 at a shell prompt, the command is typed there, so the pane keeps its name and place.
 Otherwise a new window opens in the session's tmux session, or the first session there
-is. Resume refuses a session agent-history says is already running, or any while
-agent-history can't answer, so one resumed by hand meanwhile is never started twice, and
+is. Resume refuses a session agent-history finds a live process for (its
+`live` scan, which an unindexed session can't slip past), or any while it can't answer, so one resumed by hand meanwhile is never started twice, and
 Resumes run one at a time, so two taps can't.
 
 A shell keeps no record of a half-typed line that tmux can read, and typing after one would
 run both as a single command. So Stop remembers where the cursor sits once Claude has
-exited and the shell's prompt is drawn, and Resume types into the pane only while the
+exited and the shell's prompt is drawn, with the pane's input off meanwhile (tmux's
+`select-pane -d`) so nothing typed in those seconds can be taken for the prompt, and Resume types into the pane only while the
 cursor is back on that column with nothing after it: text typed there either moves the
 cursor or, after Ctrl-A, sits after it, and a line long enough to wrap back to that column
 leaves the row above it joined to the cursor's. Otherwise it refuses and

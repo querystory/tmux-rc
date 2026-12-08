@@ -118,21 +118,28 @@ def stop(state: dict, pane: tmux.Pane, session_id: str) -> dict:
                   "pane_id": pane.id, "birth": pane.pid, "session": pane.session,
                   "title": state.get("title") or pane.window_name, "rss": facts["rss"],
                   "stopped_at": time.time()}
-        _keep(session_id, record)
         # Claude as the pane's own process (launched directly, as Resume's new windows
         # are) would take the pane with it: keep it, to come back as a shell (_prompt).
         direct = str(pid) == str(pane.pid)
         if direct:
             tmux.run("set-option", "-p", "-t", pane.id, "remain-on-exit", "on")
-        if fd is None:
-            os.kill(pid, signal.SIGTERM)
-        else:
-            signal.pidfd_send_signal(fd, signal.SIGTERM)
+        # No keys reach the pane until its empty prompt is read (_prompt), so nothing
+        # typed meanwhile can pass for the prompt itself.
+        tmux.run("select-pane", "-d", "-t", pane.id)
+        try:
+            _keep(session_id, record)
+            if fd is None:
+                os.kill(pid, signal.SIGTERM)
+            else:
+                signal.pidfd_send_signal(fd, signal.SIGTERM)
+            if (prompt := _prompt(pane.id, respawn=direct)) is not None:
+                _keep(session_id, record := {**record, "prompt": prompt,
+                                             "birth": tmux.pane_pid(pane.id)})
+        finally:
+            tmux.run("select-pane", "-e", "-t", pane.id)
     finally:
         if fd is not None:
             os.close(fd)
-    if (prompt := _prompt(pane.id, respawn=direct)) is not None:
-        _keep(session_id, record := {**record, "prompt": prompt, "birth": tmux.pane_pid(pane.id)})
     return record
 
 
@@ -169,10 +176,10 @@ def _resume(session_id: str) -> str:
     record = next((r for r in stopped() if r.get("session_id") == session_id), None)
     if record is None:
         raise LookupError("no such stopped session")
-    found = agent_history.get_many([session_id])  # None: agent-history couldn't look
-    if found is None or found.get(session_id, {}).get("running_unknown"):
+    alive = agent_history.live()  # every live process, indexed or not; None: couldn't look
+    if alive is None or "claude" in (alive.get("unknown") or ()):
         raise ValueError("can't tell whether it's already running")
-    if found.get(session_id, {}).get("running"):
+    if session_id in (alive.get("sessions") or {}):
         raise ValueError("it is already running")
     if not os.path.isdir(record["cwd"]):
         raise ValueError("its directory is gone")
