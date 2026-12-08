@@ -40,10 +40,11 @@ def check(state: dict, pane: tmux.Pane, now: float | None = None) -> dict | None
     input on the pane's tty (its atime: the status line rewrites it, so mtime says
     nothing); no message in or out of the transcript, a coordinator's or a background
     agent's included. Cheapest first, so most panes stop at the first test."""
+    roster = state.get("subagents")  # missing is none; anything else but a list, unreadable
     if state.get("tool") != "claude" or state.get("activity") != "idle" or state.get("agents") \
-            or not isinstance(roster := state.get("subagents") or [], list) \
+            or (roster is not None and not isinstance(roster, list)) \
             or any(not isinstance(a, dict) or a.get("state") != "done"  # unreadable: not quiet
-                   for a in roster):
+                   for a in roster or ()):
         return None
     cutoff = (now or time.time()) - DAYS * 86400
     try:
