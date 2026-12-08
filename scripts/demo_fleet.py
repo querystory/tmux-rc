@@ -47,7 +47,7 @@ ROWS = """\
 2|opencode|idle|dataset dedupe|25m|u|Removed 1,204 near-duplicates. Report written.
 2|shell|idle|notebook scratch|6h||Kernel idle.
 2|claude|idle|paper notes|1d||Summarised sections 3 and 4.
-2|codex|idle|tokenizer bench|2d||Bench done: 1.8x faster on long inputs.
+2|codex|idle|tokenizer bench|8d||Bench done: 1.8x faster on long inputs.
 3|omp|run|release notes drafter|now||Grouping merged PRs since v0.14 by area.
 3|claude|idle|screenshot refresher|8m|u|Regenerated 22 screenshots for the light theme.
 3|omp|idle|changelog bot|1h||Opened a draft entry for 0.15.
@@ -58,23 +58,23 @@ ROWS = """\
 4|opencode|idle|log triage|3h||No new errors since the last check.
 4|claude|idle|pager rota sync|4h||Rota synced through next Friday.
 4|shell|idle|zsh ~/ops|2h||Idle at the prompt.
-4|shell|idle|backup verify|1d||All 6 snapshots restored and checked.
+4|shell|idle|backup verify|9d||All 6 snapshots restored and checked.
 5|claude|run|terraform plan review|now||Reading a 41-resource plan; 2 replacements so far.
 5|codex|idle|node pool resize|34m||Resized pool-b to 6 nodes.
 5|shell|idle|zsh ~/infra|52m||Idle at the prompt.
 5|claude|idle|dns cleanup|6h||Removed 9 stale records.
 5|claude|idle|k8s upgrade notes|1d||Drafted the 1.31 upgrade checklist.
-5|opencode|idle|cert rotation|2d||Certificates valid until March.
+5|opencode|idle|cert rotation|5d||Certificates valid until March.
 6|claude|idle|pricing page copy|7m|u|Draft saved with three headline options.
 6|claude|idle|launch email|3h||Final copy sent for review.
-6|gemini|idle|competitor scan|1d||Compared five pricing pages.
-6|shell|idle|zsh ~/marketing|2d||Idle at the prompt.
+6|gemini|idle|competitor scan|6d||Compared five pricing pages.
+6|shell|idle|zsh ~/marketing|11d||Idle at the prompt.
 7|codex|run|dependency audit|now||Checking 3 major upgrades against the changelogs.
 7|claude|run|sidebar toggle|now||Wiring the group-by toggle into the sidebar.
 7|shell|idle|zsh ~/src|41m||Idle at the prompt.
 7|claude|idle|rss digest|5h||Summarised 12 new posts.
-7|opencode|idle|invoice parser|2d||Parsed 31 invoices, 2 flagged.
-7|shell|idle|dotfiles sync|3d||Synced with origin.
+7|opencode|idle|invoice parser|4d||Parsed 31 invoices, 2 flagged.
+7|shell|idle|dotfiles sync|16d||Synced with origin.
 7|claude|idle|disk cleanup|6m||Pruned images older than 14 days. Freed 38 GB.
 7|claude|run|webhook timeouts|now||Moving stock reservation into a background job.
 0|claude|need|refunds|1m|PRs #413 and #414 are green and reviewed. Merge?|Merge both,Just #413

@@ -73,10 +73,13 @@ round it are the context it has used, hot past 80%; a badge counts sub-agents, e
 finished or idle, each satellite in its state's colour (the sidebar lists only the busy
 ones, but a pane waiting on six background agents should show six); a needs-you
 pane pulses and says how long it has waited; idle panes fade with age, so stale ones
-recede; past fading, **Hide idle panes** in the filter menu drops them, and the hubs left
-empty, per device: a fleet of ninety mostly idle panes otherwise buries the dozen at work,
-and the menu, not a new chip in an already crowded Group by row, is where the view's other
-scoping already lives. Wide, the filter button sits atop the graph's own buttons, not beside the
+recede; past fading, a pane idle longer than a pick (1, 3 or 7 days, or All; 3 days unless
+changed, per device) is left out, card and view alike, with the hubs left empty. A fleet of a
+hundred and fifty mostly idle panes otherwise draws a hairball that buries the few at work, so
+the default hides, rather than waiting for the viewer to find a toggle; a pane running or
+asking always shows, whatever its age, and the card's count says how many are left out. The
+pick sits in the card's heading, where the hairball is seen, and in the view's filter menu,
+not a new chip in an already crowded Group by row, where its other scoping already lives. Wide, the filter button sits atop the graph's own buttons, not beside the
 sidebar's search, so full screen, which covers the sidebar, keeps it; a dashed ring marks the account once there are several; running edges carry the
 current verb and its elapsed time; hubs sum their running, needs-you and cost; the HUD
 counts sessions, running, needs you, sub-agents, tokens in flight, cost and the oldest
