@@ -3,7 +3,7 @@ import { renderAtlas, renderFleet, refreshAtlasHistory, renderHeatView, detailCa
 import { renderCaptureLines, linkifyText, besideHeld, keptRows } from "/terminal.js";
 import { setupLiveMode } from "/m/live.js";
 import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, block } from "/m/composer.js";
-import { answerBody, pickCursorRow, STALE, UNTAKEN } from "/cursor-pick.js";
+import { answerBody, pickCursorRow, shownChord, STALE, UNTAKEN } from "/cursor-pick.js";
 import { setupPush } from "/push.js";
 import { linkGroups, askLink } from "/pr-links.js";
 import { needsYou, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, newestFirst, stillOnPane, paneName, AGENT_TOOLS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, LAUNCH_GRACE_MS, age, since, esc, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, loadedAssetVersion } from "/m/pane-model.js";
@@ -204,7 +204,7 @@ const pendingAnswers = new Map();
 let captureLines = [], captureDirty = false;
 let latestFrame = "", paintedFrame = "", shown = { kept: [], count: 0 }; // the painted frame's rows (frameLines)
 // The token of the key question this stream's latest frame shows (server _shown_question),
-// "" until it says: a chord answers with it, never with its card's.
+// "" until it says: a chord goes only while it is its card's (shownChord).
 let liveQuestion = "";
 // Earlier history (docs/design/live-view.md): tmux rows above the live frame, fetched as you
 // near the top and kept, since a history row never changes. Rows are counted from the
@@ -2097,14 +2097,13 @@ async function answer(id, option, index, offer = false) {
   // ask), so unless that pane's terminal is in view showing this stream's latest frame (a
   // selection can hold one back), a tap only opens it there. /live lands a new screen within
   // a poll, well before its parse makes the question, so that frame shows the command.
-  // It goes with the token /live gave beside that frame, so a card whose parse ran ahead of
-  // a stalled stream cannot approve the new command: /send refuses a token gone stale.
+  // And only while /live's token beside that frame is the card's: a card whose parse ran
+  // ahead of a stalled stream, or one left behind by a stream that ran ahead, waits.
   const chord = body && !body.literal;
   if (chord && (active !== id || !terminalVisible() || detailId !== id || paintedFrame !== latestFrame || captureDirty)) {
     navigate(id, "terminal"); notice("Check the command on screen, then tap again."); return settle(false);
   }
-  if (chord && !liveQuestion) { notice(CHANGED); return settle(false); }
-  if (chord) body.question = liveQuestion;
+  if (chord && !shownChord(q, liveQuestion)) { notice(CHANGED); startState(); return settle(false); }
   if ((cursor || !body) && active !== id) navigate(id);
   // Delivered: a walk says so as its select lands, before it waits on the picker to close.
   settle(!!(cursor ? await pickCursorRow(cursorIO(id, () => settle(true)), option, index)

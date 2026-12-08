@@ -49,6 +49,11 @@ export function answerBody(q, opt, i) {
   if (q.answer_style !== "menu") return { keys: opt, enter: true, literal: true };
   return i < 9 ? { keys: String(i + 1), enter: false, literal: true, question: q.fp } : null;
 }
+// A chord answers a command its card never names, so it goes only while the live frame the
+// phone painted shows that very card's question: /live's token beside it (`live`) is `q.fp`.
+// A stalled stream's token is the old ask's; a stream that ran ahead pairs the old card's
+// keys with the new ask's. Either way the tap waits for the two to agree.
+export const shownChord = (q, live) => !!q.fp && q.fp === live;
 
 // How many moves we will walk before handing over to the widget's own search box; each is
 // read back by /send in well under a second. Further than NEAR, a picker with a search
