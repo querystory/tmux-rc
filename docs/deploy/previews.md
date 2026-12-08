@@ -92,7 +92,7 @@ agent instructions.
 ### One instruction file for every agent
 
 Each agent CLI reads its own global instructions file, so the snippet would otherwise be
-pasted, and kept in sync, in five places. Keep it in one file instead and point every tool
+pasted, and kept in sync, for every tool. Keep it in one file instead and point every tool
 at it: tools that read a plain markdown file get a symlink, and Claude Code, which reads
 `CLAUDE.md` rather than `AGENTS.md` but supports `@path` imports, gets one import line.
 `ln -s` refuses to overwrite, so if a tool already has a global file, move its contents
@@ -121,6 +121,13 @@ These paths come from each tool's source as installed here (Codex 0.162, opencod
 omp 18.4, Gemini CLI 0.63) and Claude Code's memory documentation for `@~/` imports; none
 was exercised end to end. opencode also falls back to `~/.claude/CLAUDE.md` when it has no
 global `AGENTS.md`, which the symlink makes moot.
+
+For Freehand, check that the target exists with
+`test -f "${FREEHAND_HOME:-$HOME/.freehand}/AGENTS.md"` and start a new session after
+linking it. Project instructions depend on the starting directory and trust decision;
+Scratch environment advertising does not supply instructions. See
+[Freehand setup and integration limits](../agent-setup.md#freehand-instructions-scratch-and-the-limits-of-integration),
+including why the Claude-only hook installer does not protect Freehand.
 
 ## What it exposes, and what it won't run
 
