@@ -9,6 +9,7 @@ import json
 import os
 import shlex
 import signal
+import subprocess
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -16,7 +17,7 @@ from pathlib import Path
 
 from . import accounts, agent_history, llm, tmux, transcript
 from .classify import _load_prompt
-from .restore import SHELLS
+from .restore import SHELLS, identity
 
 DAYS = float(os.environ.get("TMUXRC_STALE_DAYS") or 7)
 SWAP_WARN = 75  # % of swap in use: systemd-oomd offers to kill things at 90
@@ -250,6 +251,7 @@ def stop(state: dict, pane: tmux.Pane, session_id: str) -> dict:
                 raise ValueError("it is no longer stale")
             record = {"session_id": session_id, "cwd": facts["cwd"], "home": facts["home"],
                       "pane_id": pane.id, "birth": pane.pid, "session": pane.session,
+                      "server": _server(),
                       "title": state.get("title") or pane.window_name, "rss": facts["rss"],
                       "stopped_at": time.time()}
             _keep(session_id, record)
@@ -267,6 +269,14 @@ def stop(state: dict, pane: tmux.Pane, session_id: str) -> dict:
         if fd is not None:
             os.close(fd)
     return record
+
+
+def _server() -> str | None:
+    """The tmux server's lifetime identity (restore.identity), None when unreadable."""
+    try:
+        return identity()
+    except (OSError, IndexError, subprocess.SubprocessError):
+        return None
 
 
 def _prompt(pane_id: str, tries: int = 30) -> list | None:
@@ -308,7 +318,11 @@ def resume(session_id: str) -> str:
         raise ValueError("its directory is gone")
     argv = accounts.command("claude", record["home"], [*accounts.RESUME["claude"], session_id])
     panes = tmux.list_panes()
-    pane = next((p for p in panes if p.id == record["pane_id"] and p.pid == record["birth"]), None)
+    # Its own pane only on the same tmux server: a new one (a reboot, a restart) reuses ids
+    # and pids, and a record from before this was kept opens a new window.
+    here = record.get("server") and record["server"] == _server()
+    pane = next((p for p in panes if here and p.id == record["pane_id"]
+                 and p.pid == record["birth"]), None)
     if pane and pane.current_command in SHELLS and "prompt" in record:
         def empty() -> None:  # under send_keys' pane lock, last before typing
             now = tmux.cursor(pane.id)
