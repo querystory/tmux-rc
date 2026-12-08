@@ -45,7 +45,7 @@
 // a character typed as itself, a chord ("C-k") sent by its tmux name.
 export function answerBody(q, opt, i) {
   const key = q.answer_style === "key" && q.keys?.[i];
-  if (q.answer_style === "key") return key ? { keys: key, enter: false, literal: key.length === 1, question: q.fp } : null;
+  if (q.answer_style === "key") return key ? { keys: key, enter: false, literal: [...key].length === 1, question: q.fp } : null;
   if (q.answer_style !== "menu") return { keys: opt, enter: true, literal: true };
   return i < 9 ? { keys: String(i + 1), enter: false, literal: true, question: q.fp } : null;
 }

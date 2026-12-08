@@ -41,4 +41,6 @@ test("a chord goes by its tmux name, not typed", () => {
   const box = { answer_style: "key", options: ["Approve", "Manage"], keys: ["C-k", "M-j"], fp: "q1" };
   assert.deepEqual(answerBody(box, "Approve", 0), { ...digit("C-k"), literal: false });
   assert.deepEqual(answerBody(box, "Manage", 1), { ...digit("M-j"), literal: false });
+  // One character outside the BMP is two UTF-16 units, and still typed as itself.
+  assert.deepEqual(answerBody({ ...box, keys: ["𝒜", "M-j"] }, "Approve", 0), digit("𝒜"));
 });
