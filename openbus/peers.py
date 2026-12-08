@@ -159,9 +159,11 @@ class Fleet:
         return out
 
     def machines(self, host: str) -> list[dict]:
+        # `booted`: its inventory is known, so a pane missing from it is gone, not pending.
         return [{"name": host, "online": True}] + [
             {"name": p.name, "online": p.state is not None, "error": p.error,
-             "stale": bool(p.state and p.state.get("stale"))}
+             "stale": bool(p.state and p.state.get("stale")),
+             "booted": bool(p.state) and p.state.get("booted") is not False}
             for p in self.peers.values()]
 
     def route(self, value) -> tuple[Peer, str] | None:

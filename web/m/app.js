@@ -1263,7 +1263,8 @@ function render() {
   // Has the daemon's word on this pane settled? Every "it's gone" wording below turns on
   // this rather than on `booted` alone, so the grace reads as "still loading" throughout
   // instead of announcing the pane unavailable on a screen we are deliberately holding.
-  const settled = booted && !awaitingLaunch(launched, active);
+  // A peer's pane waits on that machine's inventory too (peers.py machines: booted).
+  const settled = booted && machines.find((m) => m.name === machineOf(active))?.booted !== false && !awaitingLaunch(launched, active);
   if (settled && loaded && !pane) { leaveMissingPane(active); return; }
   text($("pane-title"), (pane && paneName(pane)) || (settled ? "Pane unavailable" : "Loading pane"));
   // Expunge is offered only where it can work: a Claude Code or Codex pane (the server refuses the rest anyway).

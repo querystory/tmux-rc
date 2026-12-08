@@ -171,7 +171,7 @@ def test_follow_tracks_a_peer_coming_and_going(monkeypatch):
     assert lab.state is None and lab.error
     assert fleet.seq == 2  # it arrived once (the unchanged second answer is not news), then left
     assert fleet.machines("hub")[1] == {"name": "lab", "online": False, "error": lab.error,
-                                        "stale": False}
+                                        "stale": False, "booted": False}
 
 
 def test_unchanged_version_still_refreshes_state():
@@ -200,7 +200,7 @@ def test_booting_peer_is_not_hammered(monkeypatch):
 
     def peer(request):  # its watcher hasn't ticked: it answers at once, version 0
         asked.append(request)
-        return httpx.Response(200, json={"version": 0, "panes": [], "stale": True})
+        return httpx.Response(200, json={"version": 0, "panes": [], "stale": True, "booted": False})
 
     async def go():
         fleet = fleet_with(peer)
@@ -211,6 +211,7 @@ def test_booting_peer_is_not_hammered(monkeypatch):
     fleet = asyncio.run(go())
     assert len(asked) <= 4
     assert fleet.machines("hub")[1]["stale"] is True  # shown as stalled, not Live
+    assert fleet.machines("hub")[1]["booted"] is False  # its missing panes are pending, not gone
 
 
 def test_hold_wakes_on_either_machine_or_times_out():
