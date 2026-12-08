@@ -105,7 +105,7 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
 .pane-icon > img:first-child { width: 100%; height: 100%; padding: 6px; box-sizing: border-box; border-radius: 50%; background: var(--raised); }
 .needs-you .pane-icon > img:first-child { background: var(--surface); }
 .pane-icon > .working:first-child { background: var(--accent-bg); }
-.pane-icon > img:first-child:is([src="/claude.png"], [src="/opencode.svg"], [src="/omp.svg"], [src$="-working.svg"]) { padding: 0; }
+.pane-icon > img:first-child:is([src="/claude.png"], [src="/opencode.svg"], [src="/omp.svg"], [src="/freehand.svg"], [src$="-working.svg"]) { padding: 0; }
 /* Claude's png carries a ~1px drop shadow on its bottom and right edges, which reads as a dark rim on
    the disc: crop it off. Working, it is swapped for its own SVG, which has none, so the ring is uncut. */
 .pane-icon > img[src="/claude.png"]:first-child { clip-path: circle(48.5% at 48.5% 48.5%); }
@@ -279,6 +279,7 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
 .link-copy { color: var(--muted); }
 /* A pane's Links, by kind (app.js renderRichContent): each kind's icon, name and count, and
    at its right the rest of that kind. */
+#overview > #link-section { padding-top: 14px; } /* its first 36px header row centres its words where a 24px h2 would sit */
 .link-group:not([hidden]) ~ .link-group { margin-top: 16px; }
 .link-group h3 { display: flex; align-items: center; gap: 6px; min-height: 36px; margin: 0; font-size: 13px; }
 .link-group h3 > svg { color: var(--muted); flex: none; }
