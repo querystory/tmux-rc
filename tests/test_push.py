@@ -595,6 +595,21 @@ def test_key_notice_action_sends_its_own_key_without_enter(tmp_path, monkeypatch
     assert sent == [("%1", "f", {"enter": False, "literal": True, "expected_pid": "123"})]
 
 
+def test_key_notice_chord_only_opens_the_app(tmp_path):
+    """A chord approves a command the notification never names, so it offers no action;
+    a one-letter key beside it still does."""
+    clock = [100.0]
+    watcher = Watcher()
+    watcher.states = [waiting({"prompt": "worker needs approval for Bash",
+                               "answer_style": "key", "options": ["Approve", "Retry"],
+                               "keys": ["C-k", "r"]})]
+    service, sender = manager(tmp_path, watcher, clock)
+    service.evaluate()
+    clock[0] += push.SETTLE_SECONDS
+    service.evaluate()
+    assert [a["action"] for a in sender.payloads[0]["actions"]] == ["answer:1"]
+
+
 def test_key_notice_frame_is_its_own_rows():
     """A key notice's frame is its own box: the swarm rows and status line under it tick
     on without staling the answer, while another command in the box is another ask."""

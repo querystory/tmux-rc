@@ -760,6 +760,10 @@ class PushManager:
                     or (items and len(body) > PUSH_BODY_MAX)
                     or not self.watcher.pane_birth(pane_id)):
                 offered = []
+            # A key notice's chord ("C-k" approve) answers a command its body never names
+            # (classify keeps no ask for a key question), so it too only opens the app.
+            keys = (question or {}).get("keys") or []
+            offered = [(i, t) for i, t in offered if style != "key" or len(str(keys[i])) == 1]
             if not question and (pane_id, pane.get("birth")) in self._ready:
                 self.store.tell(_pane_key(pane), turn)  # a plain turn ended: "Ready" was the news
                 continue
