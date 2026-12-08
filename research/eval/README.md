@@ -246,6 +246,7 @@ actually hit:
 | `326_antigravity_login_method_cursor_picker` | synthetic: Antigravity CLI's sign-in picker, digits on its rows under a `>` highlight; agy drops a typed digit → a cursor question selected on row 0 with the arrow keymap |
 | `329_claude_mode_is_its_status_line` | synthetic: a finished turn whose status line reads "⏵⏵ auto mode on" → mode "auto mode" from the status line, not `plan` |
 | `332_claude_question_names_rows_reads_alone` | synthetic: a closing "go ahead with 1 and rewrite 4?" under a numbered list → `question.ask` names the two rows' work, and no reply button keeps a row number |
+| `341_freehand_setup_picker` | synthetic: Freehand's setup cursor picker under its welcome banner, with a heading row above a two-sentence wrapped intro paragraph → `question.prompt` quotes the heading row so `question.picker` is grounded |
 
 Sample 16 originally exposed a table-extraction failure: the prompt said to carry a
 question's supporting list but also to omit tables unless an actual table was shown.

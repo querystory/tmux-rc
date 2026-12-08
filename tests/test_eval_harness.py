@@ -347,3 +347,9 @@ def test_keys_expectation_pins_each_action_to_its_key():
                        (["Retry", "retry"], ["f", "r"]), (["Retry", "Fork"], ["r"])):
         ok, diffs = score_structured(got(opts, keys), want)
         assert not ok and any("keys" in d for d in diffs)
+
+
+def test_picker_expectation_requires_grounded_picker_digest():
+    want = {"question": {"answer_style": "cursor", "picker": True}}
+    assert score_structured({"question": {"answer_style": "cursor", "picker": "abc123"}}, want)[0]
+    assert not score_structured({"question": {"answer_style": "cursor"}}, want)[0]
