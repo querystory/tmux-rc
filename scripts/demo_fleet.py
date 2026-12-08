@@ -407,7 +407,7 @@ EVENTS = {
 _UNITS = {"m": 60, "h": 3600, "d": 86400}
 # Stale sessions (openbus/stale.py): idle Claude panes nobody has used for days, days idle and
 # MB held each; one already stopped; and the memory reading the dashboard warns on.
-STALE = {"paper notes": (9, 412), "k8s upgrade notes": (12, 338), "rss digest": (8, 296)}
+STALE_PANES = {"paper notes": (9, 412), "k8s upgrade notes": (12, 338), "rss digest": (8, 296)}
 # The model's verdict on each (stale.verdict), and the PRs each worked on with their states.
 VERDICTS = {
     "k8s upgrade notes": ({"verdict": "done", "reason": "Checklist merged; you said thanks",
@@ -457,8 +457,8 @@ def _pane(i: int, line: str, window: int) -> dict:
                  "waiting_on": "user",
                  "question": {"prompt": extra, "options": text.split(",") if text else [],
                               "answer_style": "text"}}
-    if title in STALE:
-        days, mb = STALE[title]
+    if title in STALE_PANES:
+        days, mb = STALE_PANES[title]
         pane["stale"] = {"since": NOW - days * 86400, "rss": mb * 1_000_000, "cwd": pane["cwd"],
                          "session_id": f"00000000-0000-4000-8000-{i:012d}"}
         pane["stale"]["verdict"], pane["stale"]["prs"] = VERDICTS[title]

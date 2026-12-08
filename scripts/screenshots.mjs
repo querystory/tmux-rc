@@ -36,7 +36,7 @@ const SHOTS = [
   ["mobile-stale-list", PHONE, "light", ""],
   ["wide-stale", WIDE, "light", "#view=stale", tickStale],
   ["mobile-stale", PHONE, "light", "#view=stale", tickStale],
-  ["mobile-stale-open", PHONE, "light", "#view=stale", (page) => page.click(".stale-row .stale-ended")], // a row's overview
+  ["mobile-stale-open", PHONE, "light", "#view=stale", (page) => page.click(".stale-row .stale-caret")], // a row's overview (its body opens the pane)
   ["wide-pane-dark", WIDE, "dark", "#pane=%259"],
   ["wide-overview-folded", WIDE, "light", "#pane=%259", (page) => page.click("#overview-toggle")],
   ["wide-overview-folded-dark", WIDE, "dark", "#pane=%259", (page) => page.click("#overview-toggle")],
@@ -306,7 +306,7 @@ async function noTmux(page, ready = ".start-session:not([hidden])") {
   await page.waitForSelector(ready);
 }
 // Just after a reboot: no tmux, and the demo fleet's dead server on offer.
-async function tickStale(page) { for (const box of await page.locator(".restore-card [data-pane]").all()) if ((await box.getAttribute("data-pane")) !== "%17") await box.check(); }
+async function tickStale(page) { for (const box of await page.locator(".restore-card [data-pane]").all()) if (!(await box.getAttribute("data-pane")).startsWith("%17 ")) await box.check(); } // a pick is "pane birth session"
 function afterReboot(page) { return noTmux(page, ".restore-pane"); }
 
 // Bring a dashboard node to the top once it has drawn; a base that predates it shoots the

@@ -65,7 +65,7 @@ def check(state: dict, pane: tmux.Pane, now: float | None = None) -> dict | None
         return None
     return {"since": max(typed, said), "rss": rss(reg["pid"]), "session_id": reg["sessionId"],
             "cwd": reg.get("cwd") or pane.cwd, "home": reg["home"], "pid": reg["pid"],
-            "transcript": str(reg["transcript"])}
+            "start": reg.get("procStart"), "transcript": str(reg["transcript"])}
 
 
 def verdict(facts: dict, said: dict) -> dict | None:
@@ -210,7 +210,8 @@ def stop(state: dict, pane: tmux.Pane, session_id: str) -> dict:
     """End the pane's stale Claude with SIGTERM, which it handles as a clean exit, and
     keep what resumes it. Judged again once a handle on the process is open (a pidfd), so
     it ends only the session the user picked, still stale, its process the one registered
-    (check matched its start time), never another that inherits its pid meanwhile."""
+    (check matched its start time), never another that inherits its pid meanwhile; and
+    judged with the pane's input already off, so nothing typed meanwhile goes unseen."""
     facts = check(state, pane)
     if not facts or facts["session_id"] != session_id:
         raise ValueError("it is no longer stale")
@@ -220,12 +221,6 @@ def stop(state: dict, pane: tmux.Pane, session_id: str) -> dict:
     except (AttributeError, OSError):  # no pidfd here (or it exited: judged again below)
         fd = None
     try:
-        if (check(state, pane) or {}).get("pid") != facts["pid"]:
-            raise ValueError("it is no longer stale")
-        record = {"session_id": session_id, "cwd": facts["cwd"], "home": facts["home"],
-                  "pane_id": pane.id, "birth": pane.pid, "session": pane.session,
-                  "title": state.get("title") or pane.window_name, "rss": facts["rss"],
-                  "stopped_at": time.time()}
         # A pane whose process ends with Claude (Claude itself, as in Resume's new windows,
         # or a launcher's `sh -c`) would close: it is kept, to come back as a shell
         # (_prompt), its own setting restored once its shell is back; until then Claude
@@ -235,15 +230,25 @@ def stop(state: dict, pane: tmux.Pane, session_id: str) -> dict:
         kept = tmux.run("show-options", "-p", "-q", "-v", "-t", pane.id, "remain-on-exit")
         tmux.run("set-option", "-p", "-t", pane.id, "remain-on-exit", "on")
         tmux.run("select-pane", "-d", "-t", pane.id)
+        def unkeep() -> None:  # the pane's own setting back
+            tmux.run("set-option", "-p", *(("-t", pane.id, "remain-on-exit", kept) if kept
+                                           else ("-u", "-t", pane.id, "remain-on-exit")))
         try:
+            again = check(state, pane) or {}
+            if any(again.get(k) != facts[k] for k in ("pid", "start", "session_id")):
+                unkeep()
+                raise ValueError("it is no longer stale")
+            record = {"session_id": session_id, "cwd": facts["cwd"], "home": facts["home"],
+                      "pane_id": pane.id, "birth": pane.pid, "session": pane.session,
+                      "title": state.get("title") or pane.window_name, "rss": facts["rss"],
+                      "stopped_at": time.time()}
             _keep(session_id, record)
             if fd is None:
                 os.kill(pid, signal.SIGTERM)
             else:
                 signal.pidfd_send_signal(fd, signal.SIGTERM)
             if (prompt := _prompt(pane.id)) is not None:
-                tmux.run("set-option", "-p", *(("-t", pane.id, "remain-on-exit", kept) if kept
-                                               else ("-u", "-t", pane.id, "remain-on-exit")))
+                unkeep()
                 _keep(session_id, record := {**record, "prompt": prompt,
                                              "birth": tmux.pane_pid(pane.id)})
         finally:

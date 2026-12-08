@@ -140,6 +140,11 @@ def test_a_tmux_failure_on_one_pane_leaves_the_rest_of_the_stop(pane, monkeypatc
     assert (answer["refused"], answer["stopped"]) == (["%5"], ["%6"])
 
 
+def test_a_newest_message_without_a_time_is_not_stale(pane, tmp_path):
+    said(tmp_path, OLD, timestamp="not a time")  # an older message's time never stands in
+    assert stale.check(IDLE, pane, NOW) is None
+
+
 def test_recent_input_or_a_busy_registration_is_not_stale(pane, tmp_path):
     os.utime(pane.tty, (NOW - 60, NOW))
     assert stale.check(IDLE, pane, NOW) is None
@@ -159,7 +164,9 @@ def test_stop_judges_again_once_it_holds_the_process(pane, monkeypatch):
     monkeypatch.setattr(os, "pidfd_open", pidfd_open)
     with pytest.raises(ValueError, match="no longer stale"):
         stale.stop(IDLE, pane, SID)
-    assert not SENT and stale.stopped() == []
+    assert stale.stopped() == []  # judged with input off; refused, the pane is as it was
+    assert SENT[-2:] == [("set-option", "-p", "-u", "-t", "%5", "remain-on-exit"),
+                         ("select-pane", "-e", "-t", "%5")]
 
 
 def test_stop_keeps_a_pane_whose_process_ends_with_claude(pane, monkeypatch):
