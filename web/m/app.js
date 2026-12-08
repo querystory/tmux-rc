@@ -2085,8 +2085,12 @@ async function answer(id, option, index, offer = false) {
   // digit both land in the picker's search box. It needs a verified walk, and the walk
   // stops the moment its pane is off screen, so a sidebar tap opens the pane first.
   const q = offer ? {} : current.question, cursor = q.answer_style === "cursor", body = !cursor && answerBody(q, option, index);
-  // Open the pane first, as the cursor walk does, so the keyboard reaches the right one.
-  if ((cursor || !body) && active !== id) navigate(id);
+  // Open the pane first, as the cursor walk does, so the keyboard reaches the right one. A
+  // chord ("C-k" approve) answers a command its card never names (a key question keeps no
+  // ask), so off screen a tap only opens the pane, where the command is in view.
+  const blind = body && !body.literal && active !== id;
+  if ((cursor || !body || blind) && active !== id) navigate(id);
+  if (blind) return settle(false);
   // Delivered: a walk says so as its select lands, before it waits on the picker to close.
   settle(!!(cursor ? await pickCursorRow(cursorIO(id, () => settle(true)), option, index)
     : body ? await sendKeys(body, id) : notice("Use the keyboard for this option.")));
