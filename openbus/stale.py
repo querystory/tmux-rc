@@ -71,7 +71,10 @@ def verdict(facts: dict, said: dict) -> dict | None:
     key = [changed, sorted(f"{p['repo']}#{p['number']}:{p['state']}" for p in prs)]
     sid, now = facts["session_id"], time.time()
     with _LOCK:
-        found = _judged().get(sid)
+        judged = _judged()
+        found = judged.pop(sid, None)
+        if found:
+            judged[sid] = found  # read last: the sessions still stale are the last evicted
         if found and found["key"] == key:
             return found["out"]
         asked = _asked.get(sid)
@@ -108,6 +111,8 @@ def _judge(sid: str, key: list, path: str, said: dict, prs: list[dict]) -> None:
         judged = _judged()
         judged.pop(sid, None)
         judged[sid] = {"key": key, "out": out}
+        if _asked.get(sid, (None,))[0] == key:
+            del _asked[sid]
         while len(judged) > KEPT:
             del judged[next(iter(judged))]
         _save("verdicts.json", judged)

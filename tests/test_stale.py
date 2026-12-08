@@ -181,6 +181,7 @@ def test_a_verdict_is_judged_once_per_transcript_and_kept_on_disk(judge, tmp_pat
     assert first["verdict"] == "done" and len(calls) == 1
     assert "example-org/docs#7 Tidy: MERGED" in calls[0]
     assert stale.verdict(facts, said) == first and len(calls) == 1  # cached: no second call
+    assert not stale._asked  # nothing left marked queued
     stale._judged.cache_clear()  # a restart reads it back
     assert stale.verdict(facts, said) == first and len(calls) == 1
     os.utime(facts["transcript"], (NOW, NOW + 5))  # the conversation moved: judged again
