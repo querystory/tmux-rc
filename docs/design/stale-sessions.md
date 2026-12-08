@@ -68,10 +68,12 @@ it, then signals through it, so a pid recycled meanwhile is never hit (plain `ki
 where pidfd is unavailable). The list itself picks a pane by pane, process and session
 together, so one replaced under a tick is unticked rather than stopped.
 
-When Claude is the pane's own process (launched directly, as Resume's new windows are),
-its exit would close the pane, and the window or session with it. So the pane is kept
-(`remain-on-exit`) for the exit and respawned as the user's shell, leaving a prompt
-for Resume to type into.
+When the pane's own process ends with Claude (Claude itself, as in Resume's new windows,
+or an account launcher's `sh -c`), the exit would close the pane, and the window or
+session with it. So every stopped pane is kept (`remain-on-exit`) through the exit, and
+one left dead is respawned as the user's shell, leaving a prompt for Resume to type into;
+the pane's own setting is put back after. A pane whose interactive shell outlives Claude
+is untouched.
 
 Before signalling, it records the session id, working directory, Claude config dir,
 pane, tmux session and title in `stopped.json` beside the accounts store. The record is

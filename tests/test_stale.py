@@ -25,6 +25,9 @@ NOW = time.time()
 OLD = NOW - 10 * 86400  # past the 7-day line
 SENT = []  # the tmux commands and signals stop() sent, none of them delivered
 OFF, ON = ("select-pane", "-d", "-t", "%5"), ("select-pane", "-e", "-t", "%5")
+ASK = ("show-options", "-p", "-q", "-v", "-t", "%5", "remain-on-exit")  # the pane's own
+KEEP = ("set-option", "-p", "-t", "%5", "remain-on-exit", "on")
+UNKEEP = ("set-option", "-p", "-u", "-t", "%5", "remain-on-exit")  # it had none of its own
 IDLE = {"tool": "claude", "activity": "idle", "agents": 0, "subagents": [], "title": "Tidy docs"}
 
 
@@ -56,6 +59,7 @@ def pane(tmp_path, monkeypatch):
     SENT.clear()
     monkeypatch.setattr(signal, "pidfd_send_signal", lambda fd, sig: SENT.append(sig))
     monkeypatch.setattr(tmux, "run", lambda *a: SENT.append(a))
+    monkeypatch.setattr(tmux, "pane_dead", lambda pane_id: False)  # its shell lives on
     monkeypatch.setattr(os, "kill", lambda pid, sig: pytest.fail("signalled by pid"))
     return Pane("work", "0", "node", "0", "%5", "node", "t", "/work", pid=str(os.getppid()),
                 tty=str(tty))
@@ -157,15 +161,16 @@ def test_stop_judges_again_once_it_holds_the_process(pane, monkeypatch):
     assert not SENT and stale.stopped() == []
 
 
-def test_stop_keeps_a_pane_claude_was_launched_in_as_a_shell(pane, monkeypatch):
-    direct = replace(pane, pid=str(os.getpid()))  # Claude is the pane's process
-    monkeypatch.setattr(tmux, "pane_dead", lambda pane_id: True)
+def test_stop_keeps_a_pane_whose_process_ends_with_claude(pane, monkeypatch):
+    """Claude itself, or a launcher's `sh -c`, as the pane's process: it would close."""
+    dead = iter([True])
+    monkeypatch.setattr(tmux, "pane_dead", lambda pane_id: next(dead, False))
+    monkeypatch.setattr(tmux, "run", lambda *a: SENT.append(a) or ("off" if a == ASK else ""))
     monkeypatch.setattr(tmux, "pane_pid", lambda pane_id: "4242")  # its new shell
     monkeypatch.setenv("SHELL", "/bin/zsh")
-    record = stale.stop(IDLE, direct, SID)
-    assert SENT == [("set-option", "-p", "-t", "%5", "remain-on-exit", "on"), OFF,
-                    signal.SIGTERM, ("respawn-pane", "-t", "%5", "/bin/zsh"),
-                    ("set-option", "-p", "-u", "-t", "%5", "remain-on-exit"), ON]
+    record = stale.stop(IDLE, pane, SID)
+    assert SENT == [ASK, KEEP, OFF, signal.SIGTERM, ("respawn-pane", "-t", "%5", "/bin/zsh"),
+                    ON, ("set-option", "-p", "-t", "%5", "remain-on-exit", "off")]  # its own
     assert (record["birth"], record["prompt"]) == ("4242", [2, "$"])  # Resume types into it
 
 
@@ -183,7 +188,7 @@ def test_a_pane_kept_for_its_exit_comes_back_as_a_shell(monkeypatch):
     try:
         tmux.run("set-option", "-p", "-t", pane, "remain-on-exit", "on")
         os.kill(int(pid), signal.SIGTERM)
-        assert stale._prompt(pane, respawn=True) == [2, "$"]
+        assert stale._prompt(pane) == [2, "$"]
         assert tmux.cursor(pane)[0] == "bash" and tmux.pane_pid(pane) != pid
     finally:
         subprocess.run(["tmux", "-L", socket, "kill-pane", "-t", pane], check=False,
@@ -205,7 +210,7 @@ def test_stop_then_resume_in_the_same_pane(pane, monkeypatch):
     stale.stop(IDLE, pane, SID)
     # Through a pidfd, never a pid reused meanwhile; no keys reach the pane until its empty
     # prompt is read, so nothing typed then can pass for the prompt.
-    assert SENT == [OFF, signal.SIGTERM, ON]
+    assert SENT == [ASK, KEEP, OFF, signal.SIGTERM, ON, UNKEEP]
     [record] = stale.stopped()
     assert record["title"] == "Tidy docs" and record["pane_id"] == "%5"
     # Back at its shell prompt, the same pane resumes it, in its directory and account.
@@ -253,7 +258,8 @@ def test_a_resume_waits_for_a_stop_reading_its_prompt(pane, monkeypatch):
     time.sleep(0.02)  # the Stop is reading the prompt, its input off
     stale.resume(SID)
     again.join()
-    assert SENT == [OFF, signal.SIGTERM, ON, "resume"]  # input back on before Resume looks
+    # Input back on, and the pane's own setting, before Resume looks.
+    assert SENT == [ASK, KEEP, OFF, signal.SIGTERM, ON, UNKEEP, "resume"]
 
 
 def test_cursor_counts_cells_not_characters(monkeypatch):
