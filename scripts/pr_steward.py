@@ -394,7 +394,9 @@ def owners_of(cfg: dict) -> tuple[dict | None, dict]:
     port = os.environ.get("TMUXRC_PORT", "18030")
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/state", timeout=20) as r:
-            panes = json.load(r)["panes"]
+            state = json.load(r)
+        # Still loading, or frozen: its panes are no proof that none is working on a PR.
+        panes = state["panes"] if state.get("booted") and not state.get("stale") else None
     except (OSError, ValueError, KeyError):
         panes = None  # unknown, not none: run() then holds every fix (fail closed)
     if panes is None:
