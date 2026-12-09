@@ -317,7 +317,8 @@ def turns(path: Path, n: int, chars: int = 2000, reader: bool = False) -> list[t
         out = _turns(_entries(path, stamp) if tail == _TAIL
                      else _entries.__wrapped__(path, stamp, tail), reader)
         if not reader or len(out) >= n or tail >= min(stamp[1], _READ_MAX):
-            return [(who, text[-chars:]) for who, text in out[-n:]]
+            return [(who, text[-chars:] if len(text) <= chars or not reader
+                     else "..." + text[-chars:]) for who, text in out[-n:]]  # the reader says so
         tail *= 8
 
 

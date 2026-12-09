@@ -145,8 +145,9 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
     if (tap === "more") load(reading, said[reading].n + MORE);
     if (tap === "stop1") stop([find()]);
     if (tap === "done") { const done = lookDone(shown), all = done.every((p) => picked.has(ident(p))); done.forEach((p) => (all ? picked.delete(ident(p)) : picked.add(ident(p)))); render(); }
-    if (tap === "all") { const all = shown.some((p) => !picked.has(ident(p))); picked.clear(); if (all) shown.forEach((p) => picked.add(ident(p))); render(); }
-    if (tap === "stop") { stop(shown.filter((p) => picked.has(ident(p)))); picked.clear(); }
+    // Select all and Stop act on the rows the search shows; a pick it hides stays picked.
+    if (tap === "all") { const all = shown.some((p) => !picked.has(ident(p))); shown.forEach((p) => (all ? picked.add(ident(p)) : picked.delete(ident(p)))); render(); }
+    if (tap === "stop") { const chosen = shown.filter((p) => picked.has(ident(p))); stop(chosen); chosen.forEach((p) => picked.delete(ident(p))); }
     if (b.dataset.resume) act("/api/stale/resume", { session_id: b.dataset.resume }, () => "Resuming.");
     if (b.dataset.forget) act("/api/stale/forget", { session_id: b.dataset.forget });
   });

@@ -1555,6 +1555,7 @@ dialog .acct-check.locked { opacity: .6; cursor: default; }
 .stale-tabs span { font-weight: 400; color: var(--muted); }
 .stale-search { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; padding: 0 10px; min-height: 40px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); color: var(--muted); }
 .stale-search[hidden] { display: none; }
+.stale-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .stale-search input { flex: 1; min-width: 0; min-height: 0; padding: 0; border: 0; outline: 0; background: none; box-shadow: none; font: inherit; font-size: 15px; color: var(--fg); }
 .stale-back { display: inline-flex; align-items: center; gap: 4px; margin: 0 0 8px -4px; padding: 4px 6px; border: 0; background: none; box-shadow: none; font: inherit; font-size: 14px; font-weight: 600; color: var(--accent); }
 .stale-head { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 10px; }

@@ -636,3 +636,4 @@ def test_the_reader_reads_back_past_a_large_tool_result_for_earlier_turns(tmp_pa
                   big, {"type": "assistant", "message": {"content": "Second."}}])
     assert transcript.turns(path, 3, reader=True) == [("user", "First."), ("assistant", "Second.")]
     assert transcript.turns(path, 3) == [("assistant", "Second.")]  # the verdict's tail alone
+    assert transcript.turns(path, 1, chars=3, reader=True) == [("assistant", "...nd.")]

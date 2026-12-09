@@ -156,3 +156,16 @@ test("an answer overtaken by a later ask is dropped", async () => {
   await settle();
   assert.match(html(), /Sort these\./);
 });
+
+test("Select all and Stop leave a pick the search hides", () => {
+  const { card, update, sent } = view();
+  update({ panes: [pane("100"), { ...pane("100", "%7"), title: "Queue notes" }] });
+  tick(card, "%7 100 %7");
+  card.listeners.input({ target: { type: "search", value: "tidy" } });
+  tap(card, { act: "all" });
+  tap(card, { act: "stop" });
+  assert.deepEqual(sent.at(-1), ["/api/stale/stop", { panes: [["%4", "100", "s-1"]] }]);
+  card.listeners.input({ target: { type: "search", value: "" } });
+  tap(card, { act: "stop" });
+  assert.deepEqual(sent.at(-1)[1].panes.map(([id]) => id), ["%7"]);
+});
