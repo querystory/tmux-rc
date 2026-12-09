@@ -20,7 +20,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import partial
 
-from . import fit, tmux, transcript
+from . import fit, stale, tmux, transcript
 from .classify import (
     _OMP_CTX_RE,
     _host_tool,
@@ -32,7 +32,7 @@ from .classify import (
 )
 from .history import AGENT_TOOLS, pane_key
 from .llm import _DEADLINE_S, backing_off, classify_text, summarize_events
-from .pr_titles import PRTitles
+from .pr_titles import PRTitles, shown
 from .repository import github_repository
 from .restore import Recorder
 from .telemetry import emit_pane_event
@@ -73,7 +73,7 @@ DEAD_SERVER_RETENTION = 30 * 86400
 # Bump when classification or the fingerprint changes meaning: stored cards then miss
 # their hash once and every pane is re-read, instead of restoring an older parser's card.
 # Its clocks stand while its screen does.
-CARD_VERSION = 164
+CARD_VERSION = 165
 # LLM parse cadence. We capture every tick (cheap, for the snapshot buffer) but only
 # PARSE when the content fingerprint CHANGED vs. the last parse (or on a forced reparse).
 # `changed` compares against _prev_fp, which is written only on a SUCCESSFUL parse — so a
@@ -501,6 +501,7 @@ class Watcher:
 
     async def stop(self) -> None:
         self._pr_titles.close()
+        stale.close()
         self._pool.shutdown(wait=False)  # queued panes drain: the tick waits on each
         self._inputs.shutdown(wait=False)
         if self._task:
@@ -539,7 +540,7 @@ class Watcher:
                     # window name exactly when it is one (not a "claude" or "<session>:<N>").
                     "window_name": s.get("window_name") if s.get("window_name")
                     == s.get("tmux_label") else None,
-                    "prs": list(self._prs.get(pid, [])),
+                    "prs": shown(self._prs.get(pid, [])),
                     "question": self._question_prompt(s),
                     "menu": self._question_menu(s),
                     # LLM one-liner for the last activity burst (present once the pane
@@ -950,11 +951,20 @@ class Watcher:
 
     def _finish(self, s: dict, p) -> dict:
         """Merge the per-pane products kept outside the parse into a card for the deck."""
+        # Only a card this tick read: a failed parse keeps the last one, maybe "idle".
+        s["stale"] = stale.check(s, p) if self.pane_parse_valid(p.id) else None
         with self._pane_lock(p.id):  # against a read accumulating PRs meanwhile
             s["events_seq"] = self._events_seq.get(s.get("pane_id"), 0)
-            s["prs"] = self._pr_titles.enrich(self._prs.get(s.get("pane_id"), []))
-            if s.get("pane_id") in self._prs:  # retire merged/closed for every consumer
-                self._prs[s["pane_id"]] = list(s["prs"])
+            known = self._pr_titles.enrich(self._prs.get(s.get("pane_id"), []))
+            s["prs"] = shown(known)
+            if s.get("pane_id") in self._prs:  # a finished PR keeps its state, never read again
+                self._prs[s["pane_id"]] = known
+            if s["stale"]:  # the Stale view's overview lists them all, and its verdict reads them
+                sid = s["stale"]["session_id"]  # an untagged PR (an older card's) may be its
+                s["stale"]["prs"] = [q for q in known if q.get("session") in (None, sid)]
+                said = {"headline": s.get("headline"),
+                        "summary": (self._boot.get(s.get("pane_id")) or {}).get("summary")}
+                s["stale"]["verdict"] = stale.verdict(s["stale"], said) if self.use_llm else None
             b = self._boot.get(s.get("pane_id"))
             if not b:
                 return s
@@ -1067,6 +1077,8 @@ class Watcher:
                 s.get("activity"), s.get("tool"), s.get("events_seq"),
                 s.get("model"),  # the transcript's, stamped on an unreparsed screen too
                 s.get("secret"),  # the composer mode: a tty change with an unchanged screen
+                bool(s.get("stale")),  # crossing the line moves the pane to Stale; idle as ever
+                (s.get("stale") or {}).get("verdict"),  # judged off the tick: lands on a later one
                 tuple((p.get("repo"), p.get("number"), p.get("title"), p.get("draft"))
                       for p in (s.get("prs") or [])),
                 # The card renders it, and a refresh can land with no other deck
@@ -1147,7 +1159,7 @@ class Watcher:
                 result = None
             with self._pane_lock(p.id):  # beside an input-driven read of the pane
                 if result:
-                    self._accumulate_prs(p.id, result.pop("working_prs", []))
+                    self._accumulate_prs(p.id, result.pop("working_prs", []), p)
                 if result and boot is not None:
                     # Refresh takes only the narration; keep the old name if the model
                     # dropped it this round.
@@ -1215,17 +1227,20 @@ class Watcher:
             self._repositories[pane.id] = cached
         return cached[1]
 
-    def _accumulate_prs(self, pane_id: str, candidates: list[dict]) -> None:
-        """Keep a bounded, most-recently-evidenced set of classifier-confirmed PR work."""
+    def _accumulate_prs(self, pane_id: str, candidates: list[dict], pane=None) -> None:
+        """Keep a bounded, most-recently-evidenced set of classifier-confirmed PR work, each
+        tagged with the Claude session last seen on it: a new conversation in the same pane
+        must not inherit the last one's PRs into its stale verdict (_finish)."""
         if not candidates:
             return
+        sid = pane and (transcript.claude_session(pane) or {}).get("sessionId")
         with self._pane_lock(pane_id):  # the bootstrap's and a read's, against _finish
             prs = self._prs.setdefault(pane_id, [])
             indexed = {(p["repo"].lower(), p["number"]): p for p in prs}
             for pr in candidates:
                 key = (pr["repo"].lower(), pr["number"])
                 previous = indexed.pop(key, None)
-                indexed[key] = previous or dict(pr)
+                indexed[key] = {**(previous or pr), **({"session": sid} if sid else {})}
             self._prs[pane_id] = list(indexed.values())[-MAX_PRS_PER_PANE:]
 
     def label_for(self, pane_id: str) -> str:
@@ -1450,7 +1465,8 @@ class Watcher:
                 key = (fp, idle_since, valid, s.get("parsed_at"), s.get("events_seq"),
                        (s.get("summary") or {}).get("text"), s.get("session_summary"),
                        s.get("bootstrap_title"),
-                       tuple((q["repo"], q["number"]) for q in s.get("prs") or []))
+                       tuple((q["repo"], q["number"], q.get("state"), q.get("draft"))
+                             for q in self._prs.get(p.id) or []))
                 held = self._checkpointed.get(p.id, ())
                 if held is None:  # restored this tick: the row already holds this card
                     self._checkpointed[p.id] = key
@@ -1468,7 +1484,7 @@ class Watcher:
                         "state": dict(s) if valid else None,  # a later read updates s
                         "events": self.events_log.get(p.id, [])[-CHECKPOINT_EVENTS:],
                         "events_seq": s.get("events_seq", 0),
-                        "prs": s.get("prs"),
+                        "prs": self._prs.get(p.id),  # finished ones too, with their states
                         "boot": boot and {k: boot.get(k) for k in ("summary", "name", "tool")},
                     },
                 })
@@ -1728,7 +1744,7 @@ class Watcher:
         state["agent_title_tool"] = title_tool if state["agent_title"] else None
         self._parse_valid[pane.id] = state.get("parse_ok", True)
         if state.get("parse_ok", True):
-            self._accumulate_prs(pane.id, state.get("working_prs") or [])
+            self._accumulate_prs(pane.id, state.get("working_prs") or [], pane)
         state.pop("working_prs", None)
         # Remember the events this parse produced (bounded) for the next call's context,
         # and add them (timestamped) to the current activity burst. New activity clears
