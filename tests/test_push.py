@@ -1299,3 +1299,19 @@ def test_send_accepts_a_menu_answer_after_a_width_reflow(monkeypatch, _screen):
     _screen[0] = wide
     assert tap(token()).status_code == 200
     assert sent == ["1"]
+
+
+def test_send_refuses_a_menu_whose_command_lost_a_literal_edge_glyph(monkeypatch, _screen):
+    """A box's gutters are dropped from the answer key, but a command's own trailing glyph
+    is not one: `rm -- draft│` and `rm -- draft` target different files."""
+    def screen(cmd):
+        return (f"{'─' * 50}\nRequesting permission for:\n   {cmd}\n\n"
+                "Run this command?\n> 1. Yes, run command\n  2. No, cancel\n")
+    question = {"prompt": "Run this command?", "answer_style": "menu",
+                "options": ["Yes, run command", "No, cancel"]}
+    watcher = Watcher()
+    watcher.states = [waiting(question, screen("rm -- draft\u2502"))]
+    tap, token, sent = _send_app(monkeypatch, watcher)
+    _screen[0] = screen("rm -- draft")
+    assert tap(token()).status_code == 409
+    assert sent == []

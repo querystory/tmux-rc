@@ -36,6 +36,7 @@ _FMT = "\t".join(["#{window_panes}", "#{window_zoomed_flag}", "#{pane_active}",
                   f"#{{{MARK}}}", "#{P:#{pane_id} }"])
 
 _REFLOWED = re.compile(r"[\s\u2500-\u259f]+")  # whitespace, box drawing, block elements
+_GUTTERS = ("│", "┃")  # a box's sides, which Claude repeats on every row it wraps
 _lock = threading.Lock()  # one read-decide-resize at a time
 # pane -> when the first and the latest still-unread resizes of its window began
 _resized: dict[str, tuple[float, float]] = {}
@@ -74,14 +75,21 @@ def answer_key(rows: str) -> str:
     Only what a reflow redraws is dropped: line breaks with their padding, a box's side
     gutters (Claude repeats `│` on every wrapped row and pads up to its right edge), blank
     rows, and the length of a rule, which stays as one `─` (one rule or a wrapped one: a
-    command's own rule row still counts). Stricter than reflow_key, so two commands that
-    differ in a row's own spacing or a literal glyph never collide ("rm 'a  b'" is not
-    "rm 'a b'"). A break and its indentation can't be told from a wrap on screen, so a
-    menu that differs only there shares a key, and an app's mid-word wrap ("--dry-" /
-    "run") keeps the key changed, costing a reparse rather than a collision."""
+    command's own rule row still counts). A gutter is only a border it can be told apart
+    from content by: a row's leading `│ `, and then one ` │` closing it, so a command's own
+    edge glyph stays ("rm -- draft│" is not "rm -- draft"). Stricter than reflow_key, so
+    two commands that differ in a row's own spacing or a literal glyph never collide
+    ("rm 'a  b'" is not "rm 'a b'"). A break and its indentation can't be told from a wrap
+    on screen, so a menu that differs only there shares a key, and an app's mid-word wrap
+    ("--dry-" / "run") keeps the key changed, costing a reparse rather than a collision."""
     keyed: list[str] = []
     for row in rows.split("\n"):
-        text = row.strip().strip("│┃").strip()
+        text = row.strip()
+        if text[:1] in _GUTTERS and text[1:2] in ("", " "):  # a box's left gutter
+            text = text[1:]
+            if text[-1:] in _GUTTERS and text[-2:-1] in ("", " "):
+                text = text[:-1]  # and its right edge, past the padding
+            text = text.strip()
         cell = text if reflow_key(text) else "─" if text else ""
         if cell and not (cell == "─" and keyed[-1:] == ["─"]):
             keyed.append(cell)

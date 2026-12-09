@@ -377,6 +377,9 @@ def test_answer_key_ignores_a_box_s_gutters_and_padding_at_any_width():
               "\u276f 1. Yes\n  2. No")
     wide = "\u2500" * 50 + "\n\u2502 The kettle is cold. Boil it again?\n\u276f 1. Yes\n  2. No"
     assert key(narrow) == key(wide)
+    # Only a box's own border goes: a command's literal edge glyph is content.
+    assert key("   rm -- draft\u2502\n> 1. Yes") != key("   rm -- draft\n> 1. Yes")
+    assert key(box(40, ["rm -- draft\u2502"])) != key(box(40, ["rm -- draft"]))
 
 
 def test_a_reflow_ignores_timers_but_not_news():
