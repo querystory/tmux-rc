@@ -87,7 +87,8 @@ ONE = "query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullReq
 DECISIVE = {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}
 DENY = ["Bash(gh pr merge*)", "Bash(git rebase*)", "Bash(git push -f*)", "Bash(git push --force*)",
         "Bash(git push origin +*)", "Bash(git reset --hard*)", "Bash(gh pr close*)",
-        "Bash(gh pr ready*)", "Bash(gh pr edit*--base*)", "Bash(tmux*)"]
+        "Bash(gh pr ready*)", "Bash(gh pr edit*--base*)", "Bash(tmux*)", "Bash(gh auth*)",
+        "Bash(*/merge*)", "Bash(*mergePullRequest*)", "Bash(*AutoMerge*)"]
 OUT = 'target="_blank" rel="noopener"'  # GitHub refuses to load in the app's viewer
 AGENTS = ("claude", "codex", "gemini", "antigravity", "opencode", "omp", "freehand")  # app's
 WAITS = ("checks running", "Copilot has not reviewed the head")  # time fixes these, not agents
@@ -494,6 +495,35 @@ a change you cannot verify), stop and say so. Finish with JSON: status fixed (pu
 nothing left you could do), blocked (could not fix; say why), or needs_user (with question)."""
 
 
+GH_GUARD = r"""#!/bin/sh
+# The fix agent's gh: everything but a merge, or the token one could merge with.
+for a in "$@"; do
+  case "$a" in
+    */merge|*/merge\?*|*mergePullRequest*|*enablePullRequestAutoMerge*|*mergeBranch*)
+      echo "pr-steward: merging is the user's alone" >&2; exit 2;;
+  esac
+done
+case "$1 $2" in
+  "pr merge"|"auth token"|"auth status") echo "pr-steward: not for the fix agent" >&2; exit 2;;
+esac
+exec REAL "$@"
+"""
+
+
+def guard() -> Path:
+    """A directory whose `gh` refuses merges, put first on the agent's PATH. Not a boundary
+    (the agent holds the user's git credentials, and a token-holding process can always
+    call the API another way): it stops the plain mistake, the deny list stops the
+    obvious commands, and run() reports any PR that merged while an agent held it."""
+    d = STATE_DIR / "bin"
+    d.mkdir(parents=True, exist_ok=True)
+    gh = d / "gh"
+    gh.write_text(GH_GUARD.replace("REAL", shutil.which("gh", path=os.environ.get("PATH"))
+                                   or "/usr/bin/gh"))
+    gh.chmod(0o755)
+    return d
+
+
 def agent(cmd: list[str], wt: Path, env: dict, timeout: float) -> subprocess.CompletedProcess:
     """The agent in a process group of its own. Past its time the whole group goes, its
     shells and tools too, before the caller lets go of the PR's lock: a straggler still
@@ -542,6 +572,7 @@ def fix(repo: str, number: int, cfg: dict) -> int:
         sh(["git", "worktree", "add", "--detach", str(wt), f"origin/{f['branch']}"], cwd=clone,
            timeout=900)
         env = {**os.environ, **{k: os.path.expanduser(v) for k, v in cfg["agent_env"].items()}}
+        env["PATH"] = f"{guard()}:{env.get('PATH', '')}"
         cmd = [*cfg["agent"], "-p", "--output-format", "json", "--json-schema", json.dumps(RESULT),
                "--permission-mode", "bypassPermissions", "--disallowedTools", *DENY, "--",
                prompt(f, f["base"])]
@@ -564,6 +595,13 @@ def fix(repo: str, number: int, cfg: dict) -> int:
         if subprocess.run(["git", "merge-base", "--is-ancestor", f["head"], after], cwd=clone,
                           check=False).returncode:
             answer["summary"] += " WARNING: the new head does not descend from the old one."
+        merged = False
+        with contextlib.suppress(RuntimeError):
+            merged = gone(key) == "merged"
+        if merged:  # never by the steward's hand: say so, loudly
+            answer["summary"] += " WARNING: the PR merged while the fix agent held it."
+            push("PR steward: unexpected merge", f"{key} merged during a fix attempt; "
+                 "check its timeline.", cfg["folder"])
         answer |= {"head": after, "before": f["head"], "at": time.time(), "log": str(out)}
         (STATE_DIR / "results").mkdir(exist_ok=True)
         out = STATE_DIR / "results" / f"{slug(key)}.json"

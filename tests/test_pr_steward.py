@@ -157,3 +157,17 @@ def test_an_agent_past_its_time_takes_its_whole_process_group_with_it(tmp_path):
     import time
     time.sleep(2.5)
     assert not marker.exists()  # the background child went with it
+
+
+def test_the_agents_gh_refuses_merges_and_passes_the_rest(tmp_path, monkeypatch):
+    import subprocess
+    monkeypatch.setattr(S, "STATE_DIR", tmp_path)
+    monkeypatch.setattr(S.shutil, "which", lambda *a, **k: "/bin/echo")
+    gh = S.guard() / "gh"
+    def run(*args):
+        return subprocess.run([str(gh), *args], capture_output=True, text=True, check=False)
+    assert run("pr", "merge", "7").returncode == 2
+    assert run("api", "repos/o/r/pulls/7/merge", "-X", "PUT").returncode == 2
+    assert run("api", "graphql", "-f", "query=mutation{mergePullRequest}").returncode == 2
+    assert run("auth", "token").returncode == 2
+    assert run("pr", "checks", "7").stdout.strip() == "pr checks 7"
