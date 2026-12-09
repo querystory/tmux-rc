@@ -501,6 +501,12 @@ def test_copies_in_two_accounts_are_each_judged_once(judge, tmp_path):
     assert len(calls) == 2
 
 
+def test_the_verdicts_on_disk_are_the_owners_alone(judge):
+    facts, _, _ = judge
+    stale.verdict(facts, {})
+    assert stale._path("verdicts.json").stat().st_mode & 0o777 == 0o600
+
+
 def test_a_new_prompt_judges_again(judge, monkeypatch):
     facts, calls, _ = judge
     stale.verdict(facts, {})

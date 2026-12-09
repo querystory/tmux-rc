@@ -186,7 +186,10 @@ def _save(name: str, data) -> None:
     path = _path(name)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data))
+    # Owner-only: the verdicts paraphrase the conversations. fchmod: an older tmp kept its mode.
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        os.fchmod(f.fileno(), 0o600)
+        f.write(json.dumps(data))
     tmp.replace(path)
 
 
