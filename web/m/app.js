@@ -1934,7 +1934,7 @@ async function pollState(signal) {
       if (gone && gone !== offline) notice(`Can't reach ${gone}: its panes are back when it answers.`, 10000); // the badge's title keeps saying so
       offline = gone;
       if (wasRunning !== tmuxRunning || restore.due()) restore.refresh(); // a server came or went: the offer changes
-      stale.update(data);
+      stale.update({ ...data, panes: statePanes.filter((p) => !onPeer(p)) }); // Stop and Resume act on this machine only
       if (!document.hidden) { refreshHistory(); refreshCached(); }
       pruneDrafts();
       const stalled = machines.filter((m) => m.stale).map((m) => m.name).join(", "); // a peer's watcher
