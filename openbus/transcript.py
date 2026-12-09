@@ -14,6 +14,7 @@ import json
 import os
 import re
 import time
+from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 
@@ -45,6 +46,9 @@ def _stamp(path: Path) -> tuple[int, int]:
     return st.st_mtime_ns, st.st_size
 
 
+UNREADABLE = "unreadable"  # a transcript line that isn't a JSON object
+
+
 # A pane's reply, turn and model each read the same tail as its file stands: one decode.
 @lru_cache(maxsize=8)
 def _entries(path: Path, _stat: tuple) -> tuple[dict, ...]:
@@ -58,10 +62,12 @@ def _entries(path: Path, _stat: tuple) -> tuple[dict, ...]:
     entries = []
     for line in lines:
         try:
-            entries.append(json.loads(line))
+            e = json.loads(line)
         except ValueError:
-            continue
-    return tuple(e for e in entries if isinstance(e, dict))
+            e = None
+        # A line that isn't a record keeps its place: it may be the newest message (_said_at).
+        entries.append(e if isinstance(e, dict) else {"type": UNREADABLE})
+    return tuple(entries)
 
 
 def _started(pid: int) -> str | None:
@@ -73,7 +79,7 @@ def _started(pid: int) -> str | None:
 @lru_cache(maxsize=256)
 def _claude_sessions(home: Path, pane_pid: str | None, _registry: tuple) -> tuple:
     """Claude registers each running process in sessions/<pid>.json; those running under
-    this pane name its sessions. Answers (pid, start, session id) for each."""
+    this pane name its sessions. Answers (pid, start, registration) for each."""
     found = []
     for reg in (home / "sessions").glob("*.json"):
         try:
@@ -86,7 +92,7 @@ def _claude_sessions(home: Path, pane_pid: str | None, _registry: tuple) -> tupl
         started = _started(pid)
         if (started and pane_pid and int(pane_pid) in tmux.ancestors(pid)
                 and _UUID_RE.fullmatch(sid) and str(data.get("procStart")) == started):
-            found.append((pid, started, sid))
+            found.append((pid, started, data))
     return tuple(found)
 
 
@@ -115,16 +121,49 @@ def _text(blocks) -> str | None:
     return "\n\n".join(texts) or None
 
 
-def _claude_file(pane: Pane) -> Path | None:
+def claude_session(pane: Pane) -> dict | None:
+    """The registration of the one Claude running under the pane (sessions/<pid>.json:
+    pid, sessionId, cwd, status, ...) with its config dir as `home` and its transcript's
+    path, None until written, as `transcript`; or None."""
     claude = _home(pane, "claude")
     registry = tuple((p.name, _stamp(p)) for p in sorted((claude / "sessions").glob("*.json")))
     # Checked afresh: a process can exit (and its pid be reused) and the transcript
     # appear after its registration, all with the registry unchanged. With several still
     # running under the pane (one suspended behind another), which is on screen is unknown.
-    live = [sid for pid, started, sid in _claude_sessions(claude, pane.pid, registry)
+    live = [reg for pid, started, reg in _claude_sessions(claude, pane.pid, registry)
             if _started(pid) == started]
-    return (len(live) == 1
-            and next((claude / "projects").glob(f"*/{live[0]}.jsonl"), None)) or None
+    if len(live) != 1:
+        return None
+    path = next((claude / "projects").glob(f"*/{live[0]['sessionId']}.jsonl"), None)
+    return {**live[0], "home": str(claude), "transcript": path}
+
+
+def _claude_file(pane: Pane) -> Path | None:
+    return (reg := claude_session(pane)) and reg["transcript"]
+
+
+def said_at(path: Path) -> float | None:
+    """When the conversation last moved: the newest user or assistant entry in the
+    transcript or its subagents' (a background agent writes only there). Every user entry
+    counts, not only a person's: a coordinator's message or a task notification is the
+    session in use too. Never a file's mtime, which moves without a message. None when any
+    file's is unknown (a message longer than the tail read hides it), not the others' time."""
+    files = [path, *path.with_suffix("").glob("subagents/*.jsonl")]
+    times = [_said_at(f, _stamp(f)) for f in files]
+    return None if None in times else max(times)
+
+
+@lru_cache(maxsize=1024)
+def _said_at(path: Path, _stat: tuple) -> float | None:
+    for e in reversed(_entries(path, _stat)):
+        if e.get("type") == UNREADABLE:
+            return None  # maybe a message, its time unknown: never an older one's
+        if e.get("type") in ("user", "assistant"):
+            try:
+                return datetime.fromisoformat(e["timestamp"]).timestamp()
+            except (KeyError, TypeError, ValueError):
+                return None  # the newest message's time unknown: never an older one's
+    return None
 
 
 def _path(pane: Pane, text: str) -> Path | None:
@@ -252,10 +291,35 @@ def _reply(path: Path, _stat: tuple) -> str | None:
             reply = _text(item.get("content")) or reply
         elif kind == "agent_message" and isinstance(item.get("message"), str):
             reply = item["message"] or reply
-        elif kind in ("UserMessage", "user_message") or (kind == "user" and (
-                # Only a person's (or a headless run's) prompt starts a turn, as in
-                # agent-history; reminders and task notifications are user-role too.
-                (isinstance(e.get("origin"), dict) and e["origin"].get("kind") == "human")
-                or e.get("promptSource") == "sdk")):
+        elif kind in ("UserMessage", "user_message") or (kind == "user" and _typed(e)):
             reply = None
     return reply
+
+
+def _typed(e: dict) -> bool:
+    """Whether a Claude user entry is a person's (or a headless run's) prompt, as in
+    agent-history: reminders, task notifications and peers' messages are user-role too."""
+    return (isinstance(e.get("origin"), dict) and e["origin"].get("kind") == "human") \
+        or e.get("promptSource") == "sdk"
+
+
+def turns(path: Path, n: int, chars: int = 2000) -> list[tuple[str, str]]:
+    """A Claude conversation's last `n` turns, oldest first, each as (who, text): "user"
+    for a prompt a person typed, "message" for other text sent in (a peer's message, a
+    task notification), "assistant" for the agent's words. Tool calls and results carry
+    no text and drop out; one speaker's run of entries is one turn, its last `chars` kept."""
+    out: list[list[str]] = []
+    for e in _entries(path, _stamp(path)):
+        if e.get("type") not in ("user", "assistant") or e.get("isSidechain") or e.get("isMeta"):
+            continue
+        msg = e.get("message")
+        content = msg.get("content") if isinstance(msg, dict) else None
+        text = content if isinstance(content, str) else _text(content)
+        if not text:
+            continue
+        who = "assistant" if e["type"] == "assistant" else "user" if _typed(e) else "message"
+        if out and out[-1][0] == who:
+            out[-1][1] += "\n\n" + text
+        else:
+            out.append([who, text])
+    return [(who, text[-chars:]) for who, text in out[-n:]]

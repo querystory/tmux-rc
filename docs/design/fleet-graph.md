@@ -64,9 +64,11 @@ swapped, so pan, pinch and the popover behaved as they would ship:
 **E shipped.** A made the prettier screenshot, but its gold-for-running contradicts the
 rest of tmux-rc, where amber means *needs you*, and a navy slab inside a light app jars on a
 phone in daylight. E keeps the state colours identical on every surface and works in both
-themes; A survives only as the **dark canvas** toggle (the moon), which recolours E's ground
-rather than its states, per device. C's sparks and feed were dropped: the most motion and
-code for the least information, and a pane's events already have a home in its timeline.
+themes. A briefly survived as a **dark canvas** toggle (a moon among the view's buttons), and
+was removed: one stray tap left a navy slab on the Dashboard's card too, remembered per device,
+in an app used light, which read as a theme bug rather than a choice. C's sparks and feed
+were dropped: the most motion and code for the least information, and a pane's events
+already have a home in its timeline.
 
 The detail layer is what answers "show me more" without clutter: a node's size and the arc
 round it are the context it has used, hot past 80%; a badge counts sub-agents, every one not
