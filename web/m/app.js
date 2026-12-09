@@ -2189,7 +2189,8 @@ async function compose(id, value, birth, fields = {}) {
     // In the pane's input queue from Send on, so keys typed during the uploads follow the draft;
     // bound to the pane as Send saw it, so one recycled meanwhile gets nothing.
     await paneInput.run(id, async () => {
-      const form = secret ? new FormData() : await draftForm(sent, (upload, slice) => request(paneUrl(id, `uploads/${upload}`), { method: "POST", body: slice }, 45000));
+      // Each slice gets 1 s per 100 kB on top, so a slow uplink isn't cut off mid-upload.
+      const form = secret ? new FormData() : await draftForm(sent, (upload, slice) => request(paneUrl(id, `uploads/${upload}`), { method: "POST", body: slice }, 45000 + slice.size / 100));
       if (birth || pane?.birth) form.append("birth", birth || pane.birth);
       for (const [name, field] of Object.entries(fields)) form.append(name, field);
       if (secret) form.append("secret", sent);
