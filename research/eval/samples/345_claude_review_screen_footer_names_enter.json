@@ -12,7 +12,8 @@
       "options": [
         "Submit answers",
         "Cancel"
-      ]
+      ],
+      "items": null
     },
     "headline": "Asking to submit the watering timing and zone answers"
   }
