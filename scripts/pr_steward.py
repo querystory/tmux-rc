@@ -86,6 +86,7 @@ DENY = ["Bash(gh pr merge*)", "Bash(git rebase*)", "Bash(git push -f*)", "Bash(g
 AGENTS = ("claude", "codex", "gemini", "antigravity", "opencode", "omp", "freehand")  # app's
 WAITS = ("checks running", "Copilot has not reviewed the head")  # time fixes these, not agents
 RETRY = 3 * 3600
+BUSY = 30 * 60  # a pane active this recently is still working on its PR
 RESULT = {"type": "object", "required": ["status", "summary"], "properties": {
     "status": {"enum": ["fixed", "blocked", "needs_user"]}, "summary": {"type": "string"},
     "question": {"type": "string"}}}
@@ -200,6 +201,8 @@ def classify(f: dict, cfg: dict, memo: dict, now: float, running: bool) -> tuple
                 + ", ".join(fixable), ""
         if f["fork"]:
             return "needs-user", "from a fork, no agent can push to it: " + ", ".join(fixable), ""
+        if f.get("session"):  # a pane working on it now: a second writer would race it
+            return "needs-fix", f"{', '.join(issues)}; left to {f['session']}, active", ""
         # The same problems on the same head are retried only after a while: the last
         # attempt may still be landing (CI, Copilot), or may have found it unfixable.
         tried = memo.get("tried") == [f["head"], fixable] and now - memo.get("tried_at", 0) < RETRY
@@ -367,7 +370,9 @@ def owners_of(cfg: dict) -> tuple[dict, dict]:
         for pr in p.get("prs") or []:
             url = f"https://github.com/{pr.get('repo')}/pull/{pr.get('number')}"
             live.setdefault(url, {"name": p.get("name") or p.get("title") or p["pane_id"],
-                                  "pane": p["pane_id"], "tool": p.get("tool")})
+                                  "pane": p["pane_id"], "tool": p.get("tool"),
+                                  "busy": p.get("activity") == "running"
+                                  or (p.get("idle_seconds") or 0) < BUSY})
     index = Path(cfg.get("history_index") or Path.home() / "agent-history/index").expanduser()
     for md in index.glob("*/*.md"):
         with md.open() as fh:
@@ -716,6 +721,7 @@ def run(cfg: dict, dry: bool) -> None:
     prune()
     active = cfg["active_days"] * 86400
     nodes = search(me, cfg["owners"])
+    live, past = owners_of(cfg)
     prs, rows, launched = [], {}, sum(busy(k) for k in st["memo"])
     seen = set()
     for n in nodes:
@@ -726,6 +732,8 @@ def run(cfg: dict, dry: bool) -> None:
         f = facts(n, me)
         if f["ci"] != "pass" and not f["draft"] and now - f["updated"] <= active:
             f = facts(n, me, required_ci(f["repo"], f["number"]))  # only required checks block
+        owner = live.get(f["url"]) or {}
+        f["session"] = owner.get("name") if owner.get("busy") else None
         memo = st["memo"].setdefault(f["key"], {})
         if memo.get("day") != today:
             memo.update(day=today, attempts=0)
@@ -759,7 +767,6 @@ def run(cfg: dict, dry: bool) -> None:
     counts = {s: sum(r["state"] == s for r in rows.values()) for s in ORDER}
     summary = (f"{counts['needs-user']} need you, {counts['needs-fix']} need a fix, "
                f"{counts['waiting']} waiting, {counts['dormant']} dormant")
-    live, past = owners_of(cfg)
     publish(board(prs, rows, recent, live, past, cfg), summary, cfg, dry, rows)
     if lines and cfg["push"]:
         title = f"PRs: {counts['needs-user']} need you" if counts["needs-user"] else "PR news"

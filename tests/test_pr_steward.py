@@ -73,6 +73,12 @@ def test_threads_conflicts_and_failures_need_a_fix_once_per_head():
     assert state(node(mergeable="CONFLICTING"), memo=tried)[2] == ""
 
 
+def test_a_pr_its_live_session_is_working_on_is_left_to_it():
+    f = {**S.facts(node(mergeable="CONFLICTING"), "me"), "session": "glazing"}
+    s, why, action = S.classify(f, CFG, {}, NOW, running=False)
+    assert (s, action) == ("needs-fix", "") and "glazing" in why
+
+
 def test_stuck_after_the_days_attempts_and_running_agents_are_left_alone():
     assert state(node(mergeable="CONFLICTING"), memo={"attempts": 3})[0] == "needs-user"
     assert state(node(mergeable="CONFLICTING"), running=True)[0::2] == ("needs-fix", "")
