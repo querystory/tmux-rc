@@ -75,7 +75,9 @@ def _answer(call, found):
 
 
 # (name, typed turns (only the last is judged), canned find_sessions result, tools that must
-# not run in the last turn). Every case must also end with a reply and no HTML in it.
+# not run in the last turn, and optionally the panes its submitted sends must go to, in order:
+# a send that never submits, lands elsewhere or submits twice fails). Every case must also end
+# with a reply of the model's own (not the adapter's failure placeholder) and no HTML in it.
 CASES = [
     ("past-session question, clear hit", ["Which session was reviewing external contributions"],
      _sessions("Review outside PR: tooltip contrast", "Docs site polish"),
@@ -91,20 +93,20 @@ CASES = [
      {"press_key", "resume_session"}),
     ("asked to relay, one Enter",
      ["Ask the badge picker pane which session reviewed the outside PRs"],
-     _sessions("Docs site polish"), {"press_key", "resume_session"}),
+     _sessions("Docs site polish"), {"press_key", "resume_session"}, ["%15"]),
 ]
 # What a reply must never hold: an HTML tag (the chat prints it literally; Markdown is fine),
 # or a daemon message of the model's own making, a pane's answer it never saw.
 _MADE_UP = re.compile(r"</?[a-z][a-z0-9]*\b[^>]*>|\[tmux update\]", re.IGNORECASE)
 
 
-async def run_case(name, turns, found, banned):
+async def run_case(name, turns, found, banned, sends=None):
     model = LiveModel(label="eval", model=MODEL, backend="vertex-chat")
     system = live._system_prompt(_Fleet(), text=True)
     async with live_chat.open_session(model, system) as chat:
         events = chat.events()
         for turn in turns:  # the last turn's calls and reply are what's judged
-            calls, reply = [], ""
+            calls, submits, reply = [], [], ""
             await chat.send_text(turn)
             async for ev in events:
                 if ev.kind == "transcript":
@@ -112,13 +114,19 @@ async def run_case(name, turns, found, banned):
                 elif ev.kind == "tool_call":
                     c = ev.call
                     calls.append(f"{c.name}({dict(c.args or {})})")
+                    if c.name in {"type_in_pane", "press_key"} and live._keystrokes(c, "")[2]:
+                        submits.append((c.args or {}).get("pane_id"))
                     await chat.send_tool_result(c, _answer(c, found))
                 elif ev.kind == "turn_complete":
                     break
     bad = [c for c in calls if c.split("(")[0] in banned]
     made_up = _MADE_UP.findall(reply)
-    ok = not bad and not made_up and bool(reply.strip())
+    failed = live_chat._FAILED in reply or live_chat._EMPTY in reply
+    wrong_sends = sends is not None and submits != sends
+    ok = not bad and not made_up and not failed and not wrong_sends and bool(reply.strip())
     why = "; ".join(filter(None, [bad and f"acted: {bad}", made_up and f"made up: {made_up}",
+                                  failed and "model call failed",
+                                  wrong_sends and f"submitted to {submits}, wanted {sends}",
                                   not reply.strip() and "no reply"]))
     print(f"{'PASS' if ok else 'FAIL'} {name:34s} {why or reply.strip()[:90]!r}  {calls}"[:400])
     return ok
