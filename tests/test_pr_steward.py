@@ -4,7 +4,7 @@ from scripts.pr_loop import COPILOT
 
 HEAD = "b" * 40
 NOW = S.ts("2030-05-10T12:00:00Z")
-CFG = {**S.DEFAULTS, "reviewers": {"example-org/kiln": "potter"},
+CFG = {**S.DEFAULTS, "request_humans": True, "reviewers": {"example-org/kiln": "potter"},
        "manual_apply": ["example-org/infra"]}
 
 
@@ -225,3 +225,10 @@ def test_a_reviewer_taken_off_the_pr_is_never_asked_again():
     s, why, action = state(n)
     assert (s, action) == ("needs-user", "") and "taken off" in why
     assert not S.mergeable(s, why)
+
+
+def test_by_default_the_steward_never_requests_a_person():
+    cfg = {**CFG, "request_humans": False}
+    s, why, action = state(node(), cfg=cfg)
+    assert (s, action) == ("needs-user", "") and "@potter" in why
+    assert S.DEFAULTS["request_humans"] is False

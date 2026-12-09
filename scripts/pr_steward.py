@@ -62,7 +62,8 @@ DEFAULTS = {
     "max_concurrent": 2,       # fix agents at once
     "attempts_per_day": 3,     # per PR; past it the PR is stuck and needs you
     "active_days": 14,         # a PR untouched longer is dormant: shown, never acted on
-    "reviewers": {},           # {"owner/repo": "login"}: asked once a PR is clean
+    "reviewers": {},           # {"owner/repo": "login"}: suggested once a PR is clean
+    "request_humans": False,   # actually request them; off: the user picks, the board suggests
     "manual_apply": [],        # repos whose PRs are applied by hand before they merge
     "copilot_only": [],        # repos never sent to a human reviewer (NO_HUMAN always is)
     "applied_label": "applied",
@@ -141,7 +142,7 @@ def copilot_only(f: dict, cfg: dict) -> bool:
 def default_reviewer(f: dict, cfg: dict) -> str | None:
     """The person to ask once a PR is clean, unless the repo is Copilot-only or that person
     was taken off this PR's reviewers."""
-    if copilot_only(f, cfg):
+    if copilot_only(f, cfg) or not cfg.get("request_humans"):
         return None
     who = {r.lower(): v for r, v in cfg["reviewers"].items()}.get(f["repo"].lower())
     return None if not who or who.lower() in f.get("removed", []) else who
@@ -289,6 +290,9 @@ def _classify(f: dict, cfg: dict, memo: dict, now: float, running: bool) -> tupl
     reviewer = default_reviewer(f, cfg)
     if not reviewer:
         named = {r.lower(): v for r, v in cfg["reviewers"].items()}.get(f["repo"].lower())
+        if named and not cfg.get("request_humans"):
+            return "needs-user", (f"clean: request a reviewer (usually @{named}) or merge; "
+                                  "the steward never asks a person for you"), ""
         if named:
             return "needs-user", (f"clean; @{named} was taken off its reviewers, so the "
                                   "steward will not ask again: pick a reviewer or merge"), ""
