@@ -70,11 +70,22 @@ def reflow_key(text: str, sep: str = "") -> str:
 
 
 def answer_key(rows: str) -> str:
-    """A menu's rows regardless of the width they were laid out at, for its answer token:
-    only what a reflow can redraw is dropped: line breaks with their padding, and rows that
-    are only a rule. Stricter than reflow_key, so two commands that differ in a row's own
-    spacing or a literal glyph never collide ("rm 'a  b'" is not "rm 'a b'")."""
-    return " ".join(row for row in (r.strip() for r in rows.split("\n")) if reflow_key(row))
+    """A menu's rows regardless of the width they were laid out at, for its answer token.
+    Only what a reflow redraws is dropped: line breaks with their padding, a box's side
+    gutters (Claude repeats `│` on every wrapped row and pads up to its right edge), blank
+    rows, and the length of a rule, which stays as one `─` (one rule or a wrapped one: a
+    command's own rule row still counts). Stricter than reflow_key, so two commands that
+    differ in a row's own spacing or a literal glyph never collide ("rm 'a  b'" is not
+    "rm 'a b'"). A break and its indentation can't be told from a wrap on screen, so a
+    menu that differs only there shares a key, and an app's mid-word wrap ("--dry-" /
+    "run") keeps the key changed, costing a reparse rather than a collision."""
+    keyed: list[str] = []
+    for row in rows.split("\n"):
+        text = row.strip().strip("│┃").strip()
+        cell = text if reflow_key(text) else "─" if text else ""
+        if cell and not (cell == "─" and keyed[-1:] == ["─"]):
+            keyed.append(cell)
+    return " ".join(keyed)
 
 
 def _in_use(clients: str) -> set[str]:

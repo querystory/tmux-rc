@@ -354,6 +354,29 @@ def test_answer_key_collapses_wraps_and_rules_but_not_a_row_s_own_text():
     assert key(menu("rm -- 'draft  backup'")) != key(menu("rm -- 'draft backup'"))
     assert key(menu("rm -- 'draft\u2500backup'")) != key(menu("rm -- 'draft backup'"))
     assert key(menu("ls a b")) != key(menu("ls ab"))
+    # A command's own rule row is content: dropping it changes the key, its length does not.
+    heredoc = "cat > notes <<EOF\n    \u2500\u2500\u2500\n    EOF"
+    assert key(menu(heredoc)) != key(menu(heredoc.replace("    \u2500\u2500\u2500\n", "")))
+    assert key(menu(heredoc)) == key(menu(heredoc.replace("\u2500" * 3, "\u2500" * 9), 90))
+
+
+def test_answer_key_ignores_a_box_s_gutters_and_padding_at_any_width():
+    """Claude's permission box pads every row to its right edge, and a wrapped prompt
+    repeats its left gutter on each row: neither is the menu's content."""
+    def box(width, lines):
+        inner = width - 4
+        rows = [f"\u2502 {line.ljust(inner)} \u2502" for line in lines]
+        edge = "\u2500" * (width - 2)
+        return "\n".join([f"\u256d{edge}\u256e", *rows, f"\u2570{edge}\u256f"])
+    body = ["Bash command", "", "  make lint", "", "Do you want to proceed?",
+            "\u276f 1. Yes", "  2. No"]
+    key = fit.answer_key
+    assert key(box(40, body)) == key(box(90, body))
+    assert key(box(40, body)) != key(box(90, [r.replace("lint", "test") for r in body]))
+    narrow = ("\u2500" * 20 + "\n\u2502 The kettle is cold.\n\u2502 Boil it again?\n"
+              "\u276f 1. Yes\n  2. No")
+    wide = "\u2500" * 50 + "\n\u2502 The kettle is cold. Boil it again?\n\u276f 1. Yes\n  2. No"
+    assert key(narrow) == key(wide)
 
 
 def test_a_reflow_ignores_timers_but_not_news():
