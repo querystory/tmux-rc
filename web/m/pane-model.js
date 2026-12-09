@@ -62,7 +62,7 @@ export function markWorking(img, pane, logos) {
   if (badge.getAttribute("src") !== provider[1]) Object.assign(badge, { src: provider[1], alt: provider[0] });
 }
 // The time a row's age label counts from.
-export const shownAt = (p) => Number(p.state_since) || lastActivity(p);
+export const shownAt = (p) => Number(p.stale?.since) || Number(p.state_since) || lastActivity(p);
 // List order matches the ages shown: "now" rows first, then the youngest age.
 export const newestFirst = (a, b) => isRunning(b) - isRunning(a) || shownAt(b) - shownAt(a);
 // How long the pane has been in its current state; a row shows "now" while it works.
@@ -73,17 +73,20 @@ export const since = (p, nowMs = Date.now()) => {
   const s = Math.max(0, nowMs / 1000 - t);
   return s < 60 ? `${Math.floor(s)}s` : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`;
 };
-export const age = (p, nowMs) => isRunning(p) ? "now" : since(p, nowMs);
+export const bytes = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.round(n / 1e6)} MB`;
+// A stale pane's age is how long nothing has used it, and beside it what keeping it costs.
+export const age = (p, nowMs) => isRunning(p) ? "now" : [since(p, nowMs), p.stale && bytes(p.stale.rss)].filter(Boolean).join(" · ");
 export function isRecent(pane, nowMs = Date.now(), within = PARKED_IDLE_SECS) {
   const since = pane.state_since == null ? NaN : Number(pane.state_since);
   const idle = Number.isFinite(since) ? Math.max(0, nowMs / 1000 - since) : pane.idle_seconds || 0;
   return pane.activity !== "idle" || idle < within;
 }
 // The list's sections, each its own pane set, so a filter shows exactly one section's panes:
-// Needs you, then Working, Quota blocked, Just finished and Idle among the rest, each the first that fits.
+// Needs you, then Working, Quota blocked, Stale (the daemon's call: stale.py, whatever its
+// state_since says), and Just finished or Idle among the rest.
 const working = (pane) => !needsYou(pane) && isRunning(pane), blocked = (pane) => !needsYou(pane) && pane.activity === "quota_blocked";
-const rest = (pane) => !needsYou(pane) && !isRunning(pane) && !blocked(pane);
-export const FILTERS = { attention: needsYou, working, blocked, finished: (pane, nowMs) => rest(pane) && isRecent(pane, nowMs), idle: (pane, nowMs) => rest(pane) && !isRecent(pane, nowMs) };
+const rest = (pane) => !needsYou(pane) && !isRunning(pane) && !blocked(pane), quiet = (pane) => rest(pane) && !pane.stale;
+export const FILTERS = { attention: needsYou, working, blocked, finished: (pane, nowMs) => quiet(pane) && isRecent(pane, nowMs), stale: (pane) => rest(pane) && !!pane.stale, idle: (pane, nowMs) => quiet(pane) && !isRecent(pane, nowMs) };
 // `filters` is a list of FILTERS' names: a pane shows if it matches any; none (or only
 // unknown names) shows every pane.
 export function matchesFilter(pane, filters, nowMs = Date.now()) {
@@ -169,7 +172,7 @@ export function paneName(pane) {
 // then the host, the order a narrow tab keeps them in as it cuts from the right. Dialogs
 // (Settings, Chat) sit over a view and leave its title alone, but for the scratch viewer
 // (`viewing`): its page is the subject, by its title and its meta.json icon.
-const PAGE_TITLES = { heat: "Running by hour", usage: "Plan usage", restore: "Restore", scratch: "Scratch", graph: "Graph" };
+const PAGE_TITLES = { heat: "Running by hour", usage: "Plan usage", restore: "Restore", stale: "Stale sessions", scratch: "Scratch", graph: "Graph" };
 export function tabTitle({ pane, page, dashboard, filter, viewing }, panes, count, host) {
   const open = pane && panes.find((p) => p.pane_id === pane);
   const subject = viewing?.title || (pane ? (open ? paneName(open) : "Loading pane") : PAGE_TITLES[page] || (dashboard ? "Dashboard" : String(filter) === "attention" ? "Needs you" : "Sessions"));
