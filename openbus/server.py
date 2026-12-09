@@ -2143,13 +2143,13 @@ def stale_turns(session_id: str, n: Annotated[int, Query(ge=1, le=200)] = 6,
                 transcript: str | None = None):
     """The Old sessions reader's last `n` turns of a session in that view: one stale here
     or stopped from it, never any other transcript. `transcript` names the row's own copy."""
-    listed = {(f.get("session_id"), f.get("transcript")) for f in [
-        *stale.stopped(), *((s.get("stale") or {}) for s in app.state.watcher.states)]}
-    if not ((session_id, transcript) in listed if transcript
-            else session_id in {sid for sid, _ in listed}):
+    listed = [*stale.stopped(), *((s.get("stale") or {}) for s in app.state.watcher.states)]
+    rows = [f for f in listed if f.get("session_id") == session_id
+            and (not transcript or f.get("transcript") == transcript)]
+    if not rows:
         raise HTTPException(404, "not an old session")
-    try:
-        return stale.read(session_id, n, transcript)
+    try:  # the path the row holds, never the one asked with
+        return stale.read(session_id, n, rows[0].get("transcript"))
     except LookupError as e:
         raise HTTPException(404, str(e)) from e
 
