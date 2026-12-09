@@ -518,6 +518,7 @@ class PushManager:
         self.shoot = shoot  # what queues a landed page's thumbnail (scratch_sidecars.queue)
         self.settled = settled  # told of every folder seen whole after a change, news or not
         self._mtimes: dict[str, tuple] | None = None
+        self._published: dict[str, float] = {}  # a published folder's newest file, last read
         self._waiting: dict[tuple[str, int], str] = {}
         self._marked: dict[tuple[str, int], float] = {}  # when an update's mark was made
         self._done: set[tuple[str, int]] = set()
@@ -612,15 +613,23 @@ class PushManager:
         self._waiting = {k: v for k, v in self._waiting.items() if k[0] in self._mtimes}
         self._done = {k for k in self._done if k[0] in self._mtimes}
         self._marked = {k: v for k, v in self._marked.items() if k in self._waiting}
+        self._published = {k: v for k, v in self._published.items() if k in self._mtimes}
         # And an updating one each time: a fresh asset reads as pending for a minute, a change
-        # in time alone that no mtime shows.
+        # in time alone that no mtime shows. And a published one: a file rewritten in place
+        # changes neither its folder's mtime nor its meta.json, only its newest file's.
         waiting = {name for (name, _), verb in self._waiting.items() if verb == "Updated"}
         for name in [n for n, at in self._mtimes.items()
-                     if (seen or {}).get(n) != at or n in waiting]:
+                     if (seen or {}).get(n) != at or n in waiting or n in self._published]:
             item = scratch.read(self.scratch, self.scratch / name)
             key = item and (name, item["inode"])
-            if item and not (item["pending"] or item["revising"]):
-                self.settled(item)  # its published copy follows (scratch_publish.ready)
+            was = self._published.pop(name, None)
+            if item and item["publish"]:
+                self._published[name] = item["updated"]
+            if item and not (item["pending"] or item["revising"]) and (
+                    (seen or {}).get(name) != self._mtimes[name] or item["publish_failed"]
+                    or was not in (None, item["updated"])):
+                self.settled(item)  # its published copy follows (scratch_publish.ready), or
+                # a failed one is tried again (when its backoff allows)
             if item:  # a folder replaced under its name: the old one's wait is over
                 self._waiting = {k: v for k, v in self._waiting.items()
                                  if k[0] != name or k == key}

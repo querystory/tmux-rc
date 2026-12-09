@@ -176,17 +176,27 @@ def test_a_regenerated_page_keeps_its_opt_in_and_never_undoes_an_unpublish(root)
     assert {"publish", "updating"}.isdisjoint(_meta(root))
 
 
-def test_a_ready_page_is_copied_unless_unpublished_revising_or_failed(root, monkeypatch):
-    jobs = []
-    monkeypatch.setattr(P, "later", lambda job, name, tell: jobs.append(name))
+def test_a_ready_page_is_copied_unless_unpublished_revising_or_failed_lately(root, monkeypatch):
+    jobs, clock = [], [1000.0]
+    monkeypatch.setattr(P, "later", lambda job, name, tell: jobs.append(tell))
+    monkeypatch.setattr(P, "_retries", {})
+    monkeypatch.setattr(P.time, "monotonic", lambda: clock[0])
     item = {"publish": "https://pages.example/ada/tea%20notes/"}
     meta = root / "tea notes/meta.json"
     for publish, updating, failed in ((item["publish"], "", None), (item["publish"], "v2", None),
                                       (None, "", None), (item["publish"], "", "403 Forbidden")):
         meta.write_text(json.dumps({"publish": publish, "updating": updating,
                                     "publish_failed": failed}))
-        P.ready(root, "tea notes", WEB_DIR, None)  # as it is now, not as it was queued
-    assert jobs == ["tea notes"]
+        P.ready(root, "tea notes", WEB_DIR, "tell")  # as it is now, not as it was queued
+    for wait in (0, 60, 120):  # a failed one retried, each wait twice the last, unpushed
+        clock[0] += wait - 1
+        P.ready(root, "tea notes", WEB_DIR, "tell")
+        clock[0] += 1
+        P.ready(root, "tea notes", WEB_DIR, "tell")
+    assert len(jobs) == 4 and jobs[0] == "tell" and "tell" not in jobs[1:]
+    meta.write_text(json.dumps({"publish": item["publish"]}))  # copied at last: no backoff
+    P.ready(root, "tea notes", WEB_DIR, "tell")
+    assert jobs[-1] == "tell" and not P._retries
 
 
 def test_a_failed_copy_is_pushed_and_never_raises(root, monkeypatch):
