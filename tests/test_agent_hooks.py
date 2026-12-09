@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import sys
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -79,17 +80,18 @@ def test_edit_elsewhere_passes(tmp_path):
     assert guard(event, tmp_path / "root") == 0
 
 
-def test_install_is_idempotent_and_check_sees_it(tmp_path):
+def agent_hooks(cmd, home, path=os.environ["PATH"]):
     env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
-    env["HOME"] = str(tmp_path)
+    return subprocess.run([sys.executable, SCRIPTS / "agent_hooks.py", cmd], capture_output=True,
+                          text=True, env={**env, "HOME": str(home), "PATH": path})
+
+
+def test_install_is_idempotent_and_check_sees_it(tmp_path):
+    run = partial(agent_hooks, home=tmp_path)
     settings = tmp_path / ".claude/settings.json"
     settings.parent.mkdir()
     existing = {"type": "command", "command": "agent-history hook"}  # another host's spelling
     settings.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [existing]}]}}))
-
-    def run(cmd):
-        return subprocess.run([sys.executable, SCRIPTS / "agent_hooks.py", cmd], env=env,
-                              capture_output=True, text=True)
 
     before = run("check")
     assert before.returncode == 1
@@ -106,17 +108,12 @@ def test_install_is_idempotent_and_check_sees_it(tmp_path):
 
 
 def test_bash_only_guard_gets_the_edit_tools(tmp_path):
-    env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
-    env["HOME"] = str(tmp_path)
+    run = partial(agent_hooks, home=tmp_path)
     settings = tmp_path / ".claude/settings.json"
     settings.parent.mkdir()
     guard_hook = {"type": "command", "command": "tmux-rc-agent-guard"}
     settings.write_text(json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash",
                                                               "hooks": [guard_hook]}]}}))
-
-    def run(cmd):
-        return subprocess.run([sys.executable, SCRIPTS / "agent_hooks.py", cmd], env=env,
-                              capture_output=True, text=True)
 
     assert "no PreToolUse hook (tmux-rc-agent-guard) for Edit, Write" in run("check").stdout
     run("install")
@@ -124,3 +121,19 @@ def test_bash_only_guard_gets_the_edit_tools(tmp_path):
     groups = json.loads(settings.read_text())["hooks"]["PreToolUse"]
     assert [g["matcher"] for g in groups] == ["Bash", "Edit|Write|MultiEdit|NotebookEdit"]
     assert "PreToolUse" not in run("check").stdout
+
+
+@pytest.mark.parametrize("timer", [0, 1, 4])  # systemctl is-enabled: enabled, disabled, no unit
+def test_check_reports_the_digest_timer(tmp_path, timer):
+    stub, log = tmp_path / "bin/systemctl", tmp_path / "systemctl.log"
+    stub.parent.mkdir()
+    stub.write_text(f'#!/bin/sh\necho "$@" >> {log}\ncase "$*" in *.timer) exit {timer};; esac\n')
+    stub.chmod(0o755)
+    (tmp_path / ".local/bin").mkdir(parents=True)
+    (tmp_path / ".local/bin/agent-history").touch()
+    path = f"{stub.parent}:{os.environ['PATH']}"
+    agent_hooks("install", tmp_path, path)
+    out = agent_hooks("check", tmp_path, path)
+    assert "--user is-enabled --quiet tmux-rc-digest.timer" in log.read_text()
+    assert ("digest.timer is not enabled (make install-digest)" in out.stdout) == bool(timer)
+    assert out.returncode == (1 if timer else 0)
