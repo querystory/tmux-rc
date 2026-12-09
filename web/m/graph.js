@@ -14,7 +14,7 @@ const LEGEND = {
   worktree: 'Panes in one git worktree share a ring. Amber: two agents busy in one checkout.',
   tool: 'Tool, then model.',
 };
-const TOOLS = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', omp: 'omp', gemini: 'Gemini', antigravity: 'Antigravity', shell: 'Shell' };
+const TOOLS = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', omp: 'omp', freehand: 'Freehand', gemini: 'Gemini', antigravity: 'Antigravity', shell: 'Shell' };
 const K_MIN = 0.05; // the farthest zoom out, Fit's and the user's alike
 const MAX_SUBS = 8; // satellites drawn per pane; the popover still counts them all
 const motion = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -27,9 +27,6 @@ const fade = p => { const a = ageOf(p); return a < 600 ? 1 : a < 3600 ? 0.8 : a 
 const cut = (t, n) => { t = String(t || '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 const tokens = t => { const m = /([\d.]+)\s*([km]?)/i.exec(String(t || '')); return m ? m[1] * ({ k: 1e3, m: 1e6 }[m[2].toLowerCase()] || 1) : 0; };
 const MAX_PARTS = 2400; // particles a frame, at most
-// The dark canvas: the graph on a navy ground whatever the app's theme (style.css), per device.
-const DARK = 'tmuxrc-graph-dark';
-try { document.documentElement.classList.toggle('fg-dark', localStorage.getItem(DARK) === '1'); } catch {}
 // Hide idle, the view's pick in the filter menu (app.js): its idle panes left out, per device too.
 const HIDE = 'tmuxrc-graph-hide-idle';
 let hiding = false;
@@ -61,7 +58,7 @@ const PATHS = {
   worktree: ({ worktree: w, ...p }) => w ? [[w.key, w.repo], [w.path, w.branch || w.path.split('/').pop()]] : outside(p),
   tool: p => [TOOLS[p.tool] || p.tool || 'Other', p.model],
 };
-// The app's tokens as the graph sees them: the dark canvas redefines them under it.
+// The app's tokens as the graph sees them.
 function colors(box) {
   const cs = getComputedStyle(box), v = n => cs.getPropertyValue(n).trim();
   return { s: STATES.map((_, i) => v(`--chart-s${i}`)), acct: [0, 1, 2, 3, 4, 5].map(i => v(`--acct-${i}`)), fg: v('--fg'), muted: v('--muted'), line: v('--line'),
@@ -635,18 +632,17 @@ export function renderGraphView(root, panes, ctx) {
       return { top: Math.max(at(lenses).bottom, at(call).bottom) - b.top + 6, bottom: b.bottom - at(ph ? stats : legend).top + 6, left: ph ? 0 : at(stats).right - b.left + 6, right: 52, tools: at(tools).bottom - b.top + 6 };
     };
     const g = root._g = fleetGraph(box, false, { ...ctx, inset, onChange: () => { try { localStorage.setItem('tmuxrc-graph-lens', g.lens()); } catch {} paint(); } });
-    const dark = () => { const on = document.documentElement.classList.toggle('fg-dark'); try { localStorage.setItem(DARK, on ? '1' : ''); } catch {} paint(); };
     // Full screen heads the column, in and out, so the way back is where the way in was. A phone
     // has none (style.css): the view sits under the page's bar, Back and the filter there, as every view's.
     for (const [name, label, fn] of [['fullscreen', 'Full screen', () => full(!root.classList.contains('full'))], ['plus', 'Zoom in', () => g.zoom(1.35)], ['minus', 'Zoom out', () => g.zoom(1 / 1.35)],
-      ['locate', 'Fit to view', () => g.fit()], ['moon', 'Dark canvas', dark]]) {
+      ['locate', 'Fit to view', () => g.fit()]]) {
       const b = el('button', '', ctx.icon(name, 18)); b.title = b.ariaLabel = label; b.onclick = fn; tools.append(b);
     }
     // Full screen is the view itself pinned over the page (style.css), not the Fullscreen API,
     // which an iPhone grants only to video. The page under it goes inert, so Tab stays in the
     // graph; the view leaving the screen ends it, at once on any navigation (app.js route()), so
     // the focus the app moves lands on a page that is live again.
-    const zoomBtn = tools.firstChild, darkBtn = tools.lastChild, full = root._full = on => {
+    const zoomBtn = tools.firstChild, full = root._full = on => {
       if (on === root.classList.contains('full')) return;
       if (on) { root._inert = []; for (let a = root; a.parentElement && a !== document.body; a = a.parentElement) root._inert.push(...[...a.parentElement.children].filter(s => s !== a && !s.inert)); }
       root.classList.toggle('full', on); root._inert.forEach(s => { s.inert = on; });
@@ -683,7 +679,6 @@ export function renderGraphView(root, panes, ctx) {
         [t, `${p.session} / ${cut(paneName(p), 22)}`, v].forEach((x, j) => { if (b.children[j].textContent !== x) b.children[j].textContent = x; });
       });
       call.hidden = !items.length;
-      darkBtn.setAttribute('aria-pressed', String(document.documentElement.classList.contains('fg-dark')));
       for (const b of lenses.querySelectorAll('button')) { b.hidden = b.dataset.lens === 'account' && !ctx.several(); b.setAttribute('aria-pressed', String(b.dataset.lens === lens)); }
     };
     let saved = 'session';

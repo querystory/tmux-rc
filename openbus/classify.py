@@ -34,6 +34,8 @@ from .tmux import (
     PROMPT_GLYPHS,
     VISIBLE_SCREEN,
     Pane,
+    is_interpreter,
+    proc_stat,
     processes,
     program,
     strip_dim,
@@ -306,6 +308,7 @@ _PROCESS_TOOLS = {
     "antigravity": "antigravity",
     "opencode": "opencode",
     "omp": "omp",
+    "freehand": "freehand",
 }
 # An agent installed through npm or bun runs as `node`/`bun`, so the foreground executable
 # proves nothing; the agent that interpreter runs, found under the pane, does. omp's title
@@ -313,10 +316,12 @@ _PROCESS_TOOLS = {
 # bash`, a script, `uv run`) the foreground is a shell, and the title alone can't be
 # trusted there because it outlives omp, but the title plus a live omp process under the
 # pane can. Other agents get no such shell walk: without a title to corroborate it, a
-# suspended or backgrounded agent under an idle shell would claim the pane.
-def _programs(pid: str) -> set[str]:
-    """Programs among `pid` and its descendants."""
-    return {program(p) for p in processes(pid)}
+# suspended or backgrounded agent under an idle shell would claim the pane. For the same
+# reason an interpreter's walk counts only the terminal's foreground group, so a stopped
+# agent beside a foreground `python3 server.py` proves nothing.
+def _programs(pid: str, group: str | None = None) -> set[str]:
+    """Programs among `pid` and its descendants, only those in process `group` if given."""
+    return {program(p) for p in processes(pid) if group is None or proc_stat(p)[2:3] == [group]}
 
 
 def _host_tool(pane: Pane) -> str | None:
@@ -324,12 +329,13 @@ def _host_tool(pane: Pane) -> str | None:
     if tool := _PROCESS_TOOLS.get(pane.current_command):
         return tool
     omp_title = OMP_TITLE_RE.match(pane.title)
-    hosted = pane.current_command in INTERPRETERS
-    if hosted and omp_title:
+    hosted = is_interpreter(pane.current_command)
+    if pane.current_command in INTERPRETERS and omp_title:
         return "omp"
     if not pane.pid or not (hosted or omp_title):
         return None
-    found = _programs(pane.pid) & (_PROCESS_TOOLS.keys() if hosted else {"omp"})
+    group = proc_stat(pane.pid)[5:6] if hosted else []  # the terminal's foreground group
+    found = _programs(pane.pid, *group) & (_PROCESS_TOOLS.keys() if hosted else {"omp"})
     return _PROCESS_TOOLS[found.pop()] if len(found) == 1 else None
 
 
@@ -403,6 +409,20 @@ must omit subagents (or emit []). They also do not make the HOST agent's activit
 "running": classify the host from its own current chrome and words (idle at an empty
 input, or waiting/external when it says it is waiting for real coding agents). Only
 include actual spawned-agent contexts.
+"""
+
+# The review tab of Claude Code's multi-question picker lists the answers above two
+# numbered rows, which the shared prompt reads as a list to quote (items) rather than
+# the widget's own replies: no buttons. Every shared-prompt wording tried that fixed it
+# flipped unrelated Claude samples, so it rides only on the screen that shows it. Newer
+# Claude Code drops the "Review your answers" heading and names Enter in its footer, so
+# the gate is the Submit row both layouts draw.
+_REVIEW_ANSWERS_HINT = """
+Claude Code's review screen, the last tab of its multi-question picker, lists the chosen
+answers above "❯ 1. Submit answers" / "2. Cancel". It is a menu whatever its footer says,
+since the digit submits: those rows are the question's "options", each the row's words
+after its digit, and its "prompt" stops above them (a summary drawing "Size:  Large" over
+"Crust:  Thin" is quoted "Size:  Large\nCrust:  Thin"). It has no "items": omit that field.
 """
 
 # The production parser prompt lives in parser_prompt.txt (a load-bearing ~120-line
@@ -1395,10 +1415,26 @@ def classify(
                        'answer_style "cursor", selected on the > row. Its permission box '
                        "(\"Run this command?\") commits on a row's digit wherever the "
                        'highlight sits: it is "menu".\n')
+        if process_tool == "freehand":
+            prompt += (
+                "\nThis pane runs Freehand (Microsoft Research's coding agent CLI). Include "
+                "freehand among the allowed tool values and report tool=freehand. The selected "
+                "model (GPT, Claude, Opus, Sonnet, Gemini, etc.) is its backend, not the host "
+                "agent. Its welcome banner shows a braille script 'f' beside 'Freehand v…' and "
+                "'Give the model a freehand!'. Its composer is a '› ' row between two '─' rules "
+                "above a footer ('model · effort · ? for shortcuts' and context bar/cost). "
+                "While working, an activity line above the composer shows '● <status>…  <time> "
+                "· esc to interrupt', optional '$ <cmd>' output, and queued outgoing user "
+                "messages prefixed with '↳ … · at the next step' (never agent questions). "
+                "Modal pickers (/resume, /model, /effort, confirmations) mark the highlighted "
+                'row with "❯ " and are arrow-driven (answer_style "cursor").\n'
+            )
         if re.search(
             r"(?im)^\s*(?:Background terminals\s*:|\d+ background terminals? running\b)", text,
         ):
             prompt += _BACKGROUND_TERMINALS_HINT
+        if "1. Submit answers" in visible:
+            prompt += _REVIEW_ANSWERS_HINT
         result = llm_fn(prompt, payload)
     if not isinstance(result, dict):
         # A failed parse knows nothing about the screen, so it must not INVENT a state.
