@@ -126,6 +126,11 @@ def cut(n: dict, me: str) -> bool:
         not nodes or ts(nodes[0]["createdAt"]) > last)
 
 
+def manual(f: dict, cfg: dict) -> bool:
+    """Whether the PR's repository is applied by hand (GitHub's names ignore case)."""
+    return f["repo"].lower() in {r.lower() for r in cfg["manual_apply"]}
+
+
 def facts(n: dict, me: str, ci: str | None = None) -> dict:
     """What the classifier needs from one search node. `ci` is the required checks' state
     (pass, fail, pending) when they were asked for; else the rollup of every check stands."""
@@ -248,14 +253,14 @@ def _classify(f: dict, cfg: dict, memo: dict, now: float, running: bool) -> tupl
     # clean
     if f["approved"]:
         label = cfg["applied_label"] in f["labels"] and memo.get("labeled", f["head"]) == f["head"]
-        if f["repo"] in cfg["manual_apply"] and not (label or memo.get("applied") == f["head"]):
+        if manual(f, cfg) and not (label or memo.get("applied") == f["head"]):
             return "needs-user", "approved and clean: apply it by hand, then mark it applied", ""
         return "needs-user", READY, ""
     if f["humans"]:
         who = ", ".join("@" + h for h in f["humans"])
         verb = "changes requested by" if f["changes"] else "waiting on review from"
         return "waiting", f"clean, {verb} {who}", ""
-    reviewer = cfg["reviewers"].get(f["repo"])
+    reviewer = {r.lower(): v for r, v in cfg["reviewers"].items()}.get(f["repo"].lower())
     if not reviewer:
         return "needs-user", "clean, and this repo has no default reviewer: pick one", ""
     return "waiting", f"clean, asking @{reviewer} to review", f"review:{reviewer}"
@@ -905,7 +910,7 @@ def run(cfg: dict, dry: bool) -> None:
         memo = st["memo"].setdefault(f["key"], {})
         # The applied label vouches for the head it was first seen on, as `applied` does:
         # after a new push it no longer counts, and comes off for you to add again.
-        if f["repo"] not in cfg["manual_apply"] or cfg["applied_label"] not in f["labels"]:
+        if not manual(f, cfg) or cfg["applied_label"] not in f["labels"]:
             memo.pop("labeled", None)
         elif memo.setdefault("labeled", f["head"]) != f["head"] and not dry:
             with contextlib.suppress(RuntimeError):

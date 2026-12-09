@@ -199,3 +199,11 @@ def test_a_question_buried_under_bot_comments_is_read_back_to():
     n = node(comments=bots, committed="2030-05-10T11:02:00Z")
     n["comments"]["pageInfo"] = {"hasPreviousPage": True, "startCursor": "c0"}
     assert not S.cut(n, "me")  # the window reaches back past the last commit
+
+
+def test_the_config_matches_repositories_whatever_their_case():
+    cfg = {**CFG, "manual_apply": ["Example-Org/Infra"],
+           "reviewers": {"Example-Org/Kiln": "potter"}}
+    assert S.manual({"repo": "example-org/infra"}, cfg)
+    assert not S.manual({"repo": "example-org/kiln"}, cfg)
+    assert "potter" in str(state(node(repo="example-org/kiln"), cfg=cfg))
