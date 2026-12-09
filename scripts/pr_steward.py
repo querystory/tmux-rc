@@ -534,26 +534,32 @@ def guard() -> Path:
 
 def agent(cmd: list[str], wt: Path, env: dict, timeout: float,
           grace: float = 10) -> subprocess.CompletedProcess:
-    """The agent in a process group of its own. Past its time the whole group goes, its
-    shells and tools too, before the caller lets go of the PR's lock: a straggler still
-    pushing would race the next attempt."""
-    with subprocess.Popen(cmd, cwd=wt, env=env, text=True, start_new_session=True,
-                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                          stderr=subprocess.PIPE) as proc:
+    """The agent in a process group of its own, and none of that group left when this
+    returns or raises (a timeout, a Ctrl-C): the caller then lets go of the PR's lock, and a
+    straggler still pushing would race the next attempt."""
+    out, err, late = "", "", False
+    proc = subprocess.Popen(cmd, cwd=wt, env=env, text=True, start_new_session=True,
+                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        late = True
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGTERM)
         try:
-            out, err = proc.communicate(timeout=timeout)
+            more = proc.communicate(timeout=grace)
+            out, err = out or more[0], err or more[1]
         except subprocess.TimeoutExpired:
+            pass
+        finally:  # a member deaf to TERM outlives its leader: never the lock
             with contextlib.suppress(ProcessLookupError):
-                os.killpg(proc.pid, signal.SIGTERM)
-            try:
-                out, err = proc.communicate(timeout=grace)
-            except subprocess.TimeoutExpired:
-                out, err = "", ""
-            with contextlib.suppress(ProcessLookupError):  # a member that ignored TERM
-                os.killpg(proc.pid, signal.SIGKILL)  # outlives its leader: never the lock
+                os.killpg(proc.pid, signal.SIGKILL)
             proc.wait()
-            err = f"timed out after {timeout:.0f}s\n{err or ''}"
-        return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+    if late:
+        err = f"timed out after {timeout:.0f}s\n{err or ''}"
+    return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
 
 
 def fix(repo: str, number: int, cfg: dict) -> int:
