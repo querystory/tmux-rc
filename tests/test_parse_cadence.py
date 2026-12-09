@@ -502,14 +502,20 @@ def test_repeated_failures_dont_restart_the_pane_clocks(monkeypatch):
                 "events": [], "parse_ok": False}
 
     monkeypatch.setattr(W, "classify", always_fails)
+    now = [1000.0]
+    monkeypatch.setattr(W.time, "time", lambda: now[0])
     pane = _Pane()
+    since = []
     for _ in range(6):
         w._forced_this_tick = set()
-        w._tick_pane(pane)
+        since.append(w._tick_pane(pane)["state_since"])
+        now[0] += 10.0
     # Retried, but BOUNDED: a screen that reliably breaks the parse is retired after
     # PARSE_RETRIES rather than re-sent every tick forever (Copilot, round 5).
     assert calls["n"] == W.PARSE_RETRIES, "the retry is bounded per pane"
     assert len(w.snapshots["%1"]) == 1, "a screen that never moved is ONE snapshot"
+    assert since == [1000.0] * 6, "unread retries and cached ticks keep one entry clock"
+    assert "%1" not in w._state_key, "no real reading yet: leave keying to the first one"
 
 
 def test_service_backoff_does_not_spend_the_pane_budget(monkeypatch):
@@ -608,11 +614,15 @@ def test_failed_parse_keeps_the_whole_card_not_just_the_activity(monkeypatch):
                 "events": [], "parse_ok": False}
 
     monkeypatch.setattr(W, "classify", then_fails)
+    now = [1000.0]
+    monkeypatch.setattr(W.time, "time", lambda: now[0])
     pane = _Pane(current_command="node")
     w._forced_this_tick = set()
-    w._tick_pane(pane)
+    first = w._tick_pane(pane)
+    assert first["state_since"] == 1000.0
     # A REAL content change (trailing whitespace is stripped by the fingerprint), so the
     # pane re-parses — and that parse fails.
+    now[0] = 1050.0
     frame[0] = "? Do you want to proceed?  1. Yes  2. No  3. Later"
     w._forced_this_tick = set()
     state = w._tick_pane(pane)
@@ -625,6 +635,7 @@ def test_failed_parse_keeps_the_whole_card_not_just_the_activity(monkeypatch):
     # The next tab of a multi-question dialog: the kept question's words are gone, so its
     # buttons would answer the new ask. Not on one frame, which may be mid-repaint, but
     # once the screen holds through every retry: the card stays, the question does not.
+    now[0] = 1100.0
     frame[0] = "? Use the browser too?  1. Yes  2. No"
     for _ in range(W.PARSE_RETRIES):
         assert state["question"] == good["question"]
@@ -632,6 +643,19 @@ def test_failed_parse_keeps_the_whole_card_not_just_the_activity(monkeypatch):
         state = w._tick_pane(pane)
     assert state["question"] is None and state["waiting_on"] is None
     assert state["activity"] == "unknown" and state["headline"] == good["headline"]
+    assert state["state_since"] == 1100.0
+    # Cached tick after retirement keeps that timestamp; if the same ask later returns,
+    # its new wait starts fresh instead of reusing the retired ask's 1000.0 clock.
+    now[0] = 1150.0
+    w._forced_this_tick = set()
+    assert w._tick_pane(pane)["state_since"] == 1100.0
+    now[0] = 1200.0
+    seq.append(good)
+    frame[0] = "? Do you want to proceed?  1. Yes  2. No"
+    w._forced_this_tick = set()
+    returned = w._tick_pane(pane)
+    assert returned["question"] == good["question"]
+    assert returned["state_since"] == 1200.0
 
 
 def test_failed_parse_keeps_an_open_codex_turn_running(monkeypatch):
@@ -660,6 +684,7 @@ def test_failed_parse_keeps_an_open_codex_turn_running(monkeypatch):
     w._forced_this_tick = set()
     state = w._tick_pane(pane)
     assert state["activity"] == "running" and state["headline"] == "Done"
+    assert w._state_key[pane.id][0] == "running", "the fallback's activity keys the clock"
     assert pane.id not in w._prev_fp, "the unread screen is still retried"
     for text in ("Run it?  1. Yes  2. No", "Run it?  1. Yes  2. No  3. Later"):
         frame[0] = text
@@ -692,7 +717,8 @@ def test_failed_parse_still_publishes_the_links_it_read(monkeypatch):
         w._forced_this_tick = set()
         state = w._tick_pane(pane)
         assert state["headline"] == "Working", "the rest of the card is kept whole"
-        assert state.get("links") == (None if text == "Working" else [link])
+        links = [{k: v for k, v in x.items() if k != "seen"} for x in state.get("links") or []]
+        assert links == ([] if text == "Working" else [link])  # stamped when first shown
 
 
 def test_failed_parse_never_restores_the_last_cards_offers(monkeypatch):
@@ -783,3 +809,13 @@ def test_failed_forced_reparse_still_retries(monkeypatch):
     state = w._tick_pane(pane)
     assert calls["n"] == 3, "a failed forced reparse must leave the screen unread"
     assert state["question"] == {"prompt": "Proceed?"}, "and the card stays answerable"
+
+
+def test_a_links_first_seen_stamp_is_the_watchers_not_the_models(monkeypatch):
+    frame = ["Open this link"]
+    w, _calls = _harness(monkeypatch, frame)
+    link = {"href": "https://example.com/report", "text": "Report", "seen": 1}
+    monkeypatch.setattr(W, "classify", lambda *_a, **_kw: {
+        "activity": "idle", "tool": "claude", "events": [], "links": [dict(link)]})
+    [shown] = w._tick_pane(_Pane(current_command="node"))["links"]
+    assert shown["seen"] > 1

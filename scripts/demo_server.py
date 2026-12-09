@@ -1,3 +1,4 @@
+# ruff: noqa: E402 - the environment below is set, in a /tmp cleared first, before openbus loads
 """Serve the real tmux-rc app against the fictional fleet in scripts/demo_fleet.py.
 
     uv run python -m scripts.demo_server [port]
@@ -12,7 +13,9 @@ at the subprocess seam, so nothing served from here can read or touch a real pan
 from __future__ import annotations
 
 import asyncio
+import atexit
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -22,6 +25,21 @@ from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
+from . import demo_runs
+
+# This run's files (history, scratch): the dir its harness named (scripts/demo_browser.mjs)
+# or one named by this pid, made once the gone runs are cleared (scripts/demo_runs.py), as
+# a full temp root may have room for nothing else.
+named = os.environ.get("TMUXRC_DEMO_RUN")
+demo_runs.prune(*demo_runs.roots() | ({Path(named).parent} if named else set()))
+if named:  # private and new, as mkdtemp's: never one
+    (RUN := Path(named)).mkdir(mode=0o700, parents=True)  # planted in a shared root; its root
+    # made if missing, as Node's tmpdir() names TMPDIR whether or not it exists
+else:
+    RUN = Path(tempfile.mkdtemp(prefix=f"tmux-rc-demo-{os.getpid()}-"))
+demo_runs.prune(RUN.parent)  # where tempfile put it, if it passed the named roots over
+atexit.register(shutil.rmtree, RUN, ignore_errors=True)
+
 # Before openbus.server loads .env: an existing variable wins over the file, so an empty
 # one keeps a checkout's real telemetry endpoint from receiving demo traffic and its own
 # launcher menu (labels, icons) out of the shots — empty means the shipped
@@ -30,7 +48,7 @@ from types import SimpleNamespace
 # mount is decided at import, so its dir must exist now (install() fills it).
 os.environ.update(OTEL_EXPORTER_OTLP_ENDPOINT="", TMUXRC_LAUNCHERS="",
                   TMUXRC_HOST_NAME="kestrel", AGENT_HISTORY_DIR="/nonexistent-demo-agent-history",
-                  TMUXRC_SCRATCH_DIR=tempfile.mkdtemp(prefix="tmux-rc-demo-scratch-"))
+                  TMUXRC_SCRATCH_DIR=tempfile.mkdtemp(prefix="scratch-", dir=RUN))
 
 import uvicorn
 from fastapi.responses import JSONResponse
@@ -132,7 +150,7 @@ def _expunge_demo(root: Path):
 
 @asynccontextmanager
 async def lifespan(app):
-    with tempfile.TemporaryDirectory(prefix="tmux-rc-demo-") as tmp:
+    with tempfile.TemporaryDirectory(dir=RUN) as tmp:
         if hasattr(server, "_pane_session"):
             server._pane_session = _expunge_demo(Path(tmp) / "claude")  # noqa: SLF001
         app.state.history = demo.seed_history(DemoHistory(Path(tmp) / "history.sqlite3"))
@@ -163,6 +181,9 @@ def install() -> None:
     if restore and hasattr(demo, "restore_seams"):
         for name, seam in demo.restore_seams().items():
             setattr(restore, name, seam)
+    if hasattr(server, "stale"):  # the fleet's memory and stopped sessions, never this host's
+        server.stale.memory = lambda: demo.MEMORY
+        server.stale.stopped = lambda: demo.STOPPED
     # A fixed model menu, so the chat button shows on every machine whatever keys it holds;
     # the socket itself is dropped (the screenshot browser stubs it), so no provider is called.
     server.DOCS_MOUNTED = True  # the Docs link shows as on a real deploy, built or not

@@ -47,7 +47,7 @@ ROWS = """\
 2|opencode|idle|dataset dedupe|25m|u|Removed 1,204 near-duplicates. Report written.
 2|shell|idle|notebook scratch|6h||Kernel idle.
 2|claude|idle|paper notes|1d||Summarised sections 3 and 4.
-2|codex|idle|tokenizer bench|2d||Bench done: 1.8x faster on long inputs.
+2|codex|idle|tokenizer bench|8d||Bench done: 1.8x faster on long inputs.
 3|omp|run|release notes drafter|now||Grouping merged PRs since v0.14 by area.
 3|claude|idle|screenshot refresher|8m|u|Regenerated 22 screenshots for the light theme.
 3|omp|idle|changelog bot|1h||Opened a draft entry for 0.15.
@@ -58,23 +58,23 @@ ROWS = """\
 4|opencode|idle|log triage|3h||No new errors since the last check.
 4|claude|idle|pager rota sync|4h||Rota synced through next Friday.
 4|shell|idle|zsh ~/ops|2h||Idle at the prompt.
-4|shell|idle|backup verify|1d||All 6 snapshots restored and checked.
+4|shell|idle|backup verify|9d||All 6 snapshots restored and checked.
 5|claude|run|terraform plan review|now||Reading a 41-resource plan; 2 replacements so far.
 5|codex|idle|node pool resize|34m||Resized pool-b to 6 nodes.
 5|shell|idle|zsh ~/infra|52m||Idle at the prompt.
 5|claude|idle|dns cleanup|6h||Removed 9 stale records.
 5|claude|idle|k8s upgrade notes|1d||Drafted the 1.31 upgrade checklist.
-5|opencode|idle|cert rotation|2d||Certificates valid until March.
+5|opencode|idle|cert rotation|5d||Certificates valid until March.
 6|claude|idle|pricing page copy|7m|u|Draft saved with three headline options.
 6|claude|idle|launch email|3h||Final copy sent for review.
-6|gemini|idle|competitor scan|1d||Compared five pricing pages.
-6|shell|idle|zsh ~/marketing|2d||Idle at the prompt.
+6|gemini|idle|competitor scan|6d||Compared five pricing pages.
+6|shell|idle|zsh ~/marketing|11d||Idle at the prompt.
 7|codex|run|dependency audit|now||Checking 3 major upgrades against the changelogs.
 7|claude|run|sidebar toggle|now||Wiring the group-by toggle into the sidebar.
 7|shell|idle|zsh ~/src|41m||Idle at the prompt.
 7|claude|idle|rss digest|5h||Summarised 12 new posts.
-7|opencode|idle|invoice parser|2d||Parsed 31 invoices, 2 flagged.
-7|shell|idle|dotfiles sync|3d||Synced with origin.
+7|opencode|idle|invoice parser|4d||Parsed 31 invoices, 2 flagged.
+7|shell|idle|dotfiles sync|16d||Synced with origin.
 7|claude|idle|disk cleanup|6m||Pruned images older than 14 days. Freed 38 GB.
 7|claude|run|webhook timeouts|now||Moving stock reservation into a background job.
 0|claude|need|refunds|1m|PRs #413 and #414 are green and reviewed. Merge?|Merge both,Just #413
@@ -297,7 +297,7 @@ DETAIL = {
     "backup verify": {"secret": True, "headline": "sudo is asking for a password.",
                       "status_line": "sudo is asking for a password."},
     "e2e triage": {
-        "model": "Opus 5", "context_pct": 41, "cost": "$3.12", "mode": "accept-edits",
+        "model": "Opus 5", "context_pct": 41, "cost": "$3.12", "mode": "accept edits",
         "session_summary": "The checkout flake reproduces only when the payment iframe loads "
                         "after the coupon request. A traced 20x rerun is in progress; next is "
                         "waiting on the iframe instead of network idle, then a PR.",
@@ -330,7 +330,7 @@ DETAIL = {
         "session_summary": "Moving money fields to a structured type changed two public "
                         "endpoints. Both break existing clients, so they move to a v3 API.",
         "prs": [{"repo": "example-org/shop-api", "number": 409,
-              "title": "Structured money type for order totals"}]},
+              "title": "Structured money type for order totals", "draft": True}]},
     # The tmux-rc session (TMUXRC_DEMO_GRAPH=1): what the zoomed Fleet graph labels.
     "graph zoom controls": {"model": "Opus 5", "context_pct": 52, "cost": "$1.12"},
     "docs screenshot refresh": {
@@ -380,7 +380,7 @@ DETAIL = {
     "terraform plan review": {
         "activity": "waiting", "waiting_on": "external", "model": "Opus 5", "context_pct": 58,
         "cost": "$2.05",
-        "mode": "plan", "agents": 3,
+        "mode": "plan mode", "agents": 3,
         "subagents": [{"label": "Check replacements for data loss", "state": "running",
                     "elapsed": "3m", "tokens": "21.7k"},
                    {"label": "Cross-check IAM changes", "state": "running", "elapsed": "2m",
@@ -405,6 +405,29 @@ EVENTS = {
 }
 
 _UNITS = {"m": 60, "h": 3600, "d": 86400}
+# Stale sessions (openbus/stale.py): idle Claude panes nobody has used for days, days idle and
+# MB held each; one already stopped; and the memory reading the dashboard warns on.
+STALE_PANES = {"paper notes": (9, 412), "k8s upgrade notes": (12, 338), "rss digest": (8, 296)}
+# The model's verdict on each (stale.verdict), and the PRs each worked on with their states.
+VERDICTS = {
+    "k8s upgrade notes": ({"verdict": "done", "reason": "Checklist merged; you said thanks",
+                           "about": "A checklist for moving staging to Kubernetes 1.31.",
+                           "ask": "Put the checklist in the docs and open a PR.",
+                           "answer": "Opened the PR with the checklist; it was merged."},
+                          [{"repo": "example-org/infra", "number": 212, "state": "MERGED",
+                            "title": "Kubernetes 1.31 upgrade checklist"}]),
+    "rss digest": ({"verdict": "unclear", "reason": "Ended on a summary; nothing asked",
+                    "about": "A weekly digest of the feeds the user follows.",
+                    "ask": "What is new this week?",
+                    "answer": "Listed twelve new posts and picked three worth reading."}, []),
+    "paper notes": ({"verdict": "loose", "reason": "Offered to summarise section 5; no reply",
+                     "about": "Notes on a paper about queueing in web services.",
+                     "ask": "Summarise sections 3 and 4.",
+                     "answer": "Summarised both and offered to do section 5 next."}, []),
+}
+STOPPED = [{"session_id": "5e1f0c2a-7b3d-4c8e-9a6f-2d4b8e1c7a90", "cwd": "/work/notes",
+            "title": "reading list", "stopped_at": NOW - 2 * 3600, "rss": 287_000_000}]
+MEMORY = {"swap_pct": 82, "pressure": 3.4, "high": True}
 
 
 def _age(text: str) -> int:
@@ -434,6 +457,11 @@ def _pane(i: int, line: str, window: int) -> dict:
                  "waiting_on": "user",
                  "question": {"prompt": extra, "options": text.split(",") if text else [],
                               "answer_style": "text"}}
+    if title in STALE_PANES:
+        days, mb = STALE_PANES[title]
+        pane["stale"] = {"since": NOW - days * 86400, "rss": mb * 1_000_000, "cwd": pane["cwd"],
+                         "session_id": f"00000000-0000-4000-8000-{i:012d}"}
+        pane["stale"]["verdict"], pane["stale"]["prs"] = VERDICTS[title]
     return pane | DETAIL.get(title, {})
 
 
@@ -645,6 +673,11 @@ release-notes-draft|190,190|%19|-|Merged PRs since v0.14, grouped by area.
 digest-daily|540,540|%19|Daily digest|What moved yesterday, and what needs you.
 cost-breakdown|1500,1380|%77|Monthly cost breakdown|Compute, storage and egress by team.
 latency-heatmap|4400,4300|%18|-|p50 and p99 by endpoint over the long-input bench."""
+# Published copies (scratch_publish): one served, one whose last copy failed.
+SCRATCH_PUBLISHED = {
+    "cost-breakdown": {"publish": "https://example-org.github.io/scratch/cost-breakdown/"},
+    "latency-heatmap": {"publish": "https://example-org.github.io/scratch/latency-heatmap/",
+                        "publish_failed": "403 Forbidden"}}
 SCRATCH_WRITERS = {"cost-breakdown": {"harness": "claude", "session_id": "demo-cost",
                                       "source": "~/.claude/projects/ops/demo-cost.jsonl",
                                       "title": "Billing export analysis"},
@@ -757,8 +790,8 @@ egress doubled with the image CDN move.</p>
 # the daemon leaves it beside its page in scratch (SCRATCH's digest-daily).
 DIGEST = {
     "generated": datetime.fromtimestamp(NOW - 9 * 3600, UTC).isoformat(),
-    "verdict": "Refunds work end to end on your machine and are ready to ship. "
-               "The checkout tests are still stuck on the slow iframe.",
+    "verdict": "Refunds work end to end and are ready to ship. "
+               "Checkout tests are still stuck.",
     "needs_you": [{"text": "Refunds can merge: reviewed and green",
                    "href": f"https://{ORG}/shop-api/pull/413"}],
     "more": 1, "pace": "On pace",
@@ -788,7 +821,8 @@ def seed_scratch(root) -> None:
             (folder / "meta.json").write_text(json.dumps({
                 "title": "" if title == "-" else title, "description": description,
                 "pane": pane, "created": datetime.fromtimestamp(created, UTC).isoformat(),
-                **dict(zip(["updating"], updating, strict=False))}))
+                **dict(zip(["updating"], updating, strict=False)),
+                **SCRATCH_PUBLISHED.get(name, {})}))
             scratch_sidecars.shoot(f"{url}/{name}/", folder / "thumb.webp", root)
             for path in folder.iterdir():
                 os.utime(path, (created, changed if path.suffix != ".json" else created))

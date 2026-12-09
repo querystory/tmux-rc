@@ -22,6 +22,7 @@ NOW_S = NOW_MS / 1000
 IDLE_5_MIN_AGO = {"activity": "idle", "state_since": NOW_S - 300}
 IDLE_11_MIN_AGO = {"activity": "idle", "state_since": NOW_S - 660}
 IDLE_AT_BOUNDARY = {"activity": "idle", "state_since": NOW_S - 600}
+STALE_9D = {**IDLE_11_MIN_AGO, "stale": {"since": NOW_S - 9 * 86400, "rss": 3.1e8}}
 
 # (description, function, args, expected)
 CASES = [
@@ -171,6 +172,12 @@ CASES = [
         [IDLE_11_MIN_AGO, ["finished"], NOW_MS],
         False,
     ),
+    # The daemon's stale mark (openbus/stale.py) moves a parked pane from Idle to Stale.
+    ("matchesFilter: stale keeps a pane the daemon marked", "matchesFilter",
+     [STALE_9D, ["stale"], NOW_MS], True),
+    ("matchesFilter: idle leaves a stale pane to Stale", "matchesFilter",
+     [STALE_9D, ["idle"], NOW_MS], False),
+    ("age: a stale pane's idle time and its memory", "age", [STALE_9D, NOW_MS], "9d · 310 MB"),
     (
         "matchesFilter: none (all) keeps a parked pane",
         "matchesFilter",
@@ -404,6 +411,15 @@ for launched, pane_id, now, expected in [
         "awaitingLaunch", [launched, pane_id, now], expected,
     ))
 
+CASES += [
+    ("loadedAssetVersion: reads the module's versioned URL",
+     "loadedAssetVersion", ["https://tmux-rc.invalid/v/abc123/m/app.js"], "abc123"),
+    ("loadedAssetVersion: an unversioned module has no baseline",
+     "loadedAssetVersion", ["https://tmux-rc.invalid/m/app.js"], None),
+    ("loadedAssetVersion: a malformed URL has no baseline",
+     "loadedAssetVersion", ["http://["], None),
+]
+
 # paneName heads every card. The regression: the phone rendered `label` alone — a tmux
 # fallback naming a WINDOW ("misc-5:1") and nothing about the work — while the agent's own
 # title sat unused in the same record. A session holding five unrelated projects gave five
@@ -428,6 +444,10 @@ for tool, model, expected in [
     ("omp", "Opus 4.8", ["Anthropic", "/claude.png"]),
     ("opencode", "Claude Opus 5.5", ["Anthropic", "/claude.png"]),
     ("opencode", "gemini-3.1-flash", ["Google", "/gemini.svg"]),
+    ("freehand", "claude-opus-4-7", ["Anthropic", "/claude.png"]),
+    ("freehand", "gpt-5.4", ["OpenAI", "/openai.svg"]),
+    ("freehand", "gemini-3.1-pro", ["Google", "/gemini.svg"]),
+    ("freehand", "Kimi K2", None),
     ("omp", "Kimi K2", None),
     ("omp", None, None),
     ("claude", "Opus 5.5", None),
@@ -438,7 +458,7 @@ for tool, model, expected in [
         "modelProvider", [{"tool": tool, "model": model}], expected,
     ))
 
-FILTER_NAMES = ["attention", "working", "blocked", "finished", "idle"]
+FILTER_NAMES = ["attention", "working", "blocked", "finished", "stale", "idle"]
 INVALID_FILTERS = (
     "__proto__", "toString", "constructor", "hasOwnProperty", "valueOf", "", None,
 )
@@ -475,7 +495,7 @@ const check = (description, actual, expected) => {{
 }};
 
 {checks}
-check("FILTERS exposes exactly the five filter names",
+check("FILTERS exposes exactly the six filter names",
       () => Object.keys(m.FILTERS).sort(), {json.dumps(sorted(FILTER_NAMES))});
 
 if (failures.length) {{
@@ -497,3 +517,8 @@ def test_pane_model_behaviour(tmp_path):
         check=False,
     )
     assert res.returncode == 0, res.stderr
+
+
+def test_app_seeds_asset_version_from_its_module_url():
+    app = (WEB / "m" / "app.js").read_text().splitlines()
+    assert "let assetVersion = loadedAssetVersion(import.meta.url);" in app

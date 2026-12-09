@@ -99,11 +99,12 @@ at it: tools that read a plain markdown file get a symlink, and Claude Code, whi
 into the shared one first.
 
     mkdir -p ~/.config/agents "${CODEX_HOME:-$HOME/.codex}" ~/.config/opencode ~/.omp/agent \
-      ~/.gemini ~/.claude
+      "${FREEHAND_HOME:-$HOME/.freehand}" ~/.gemini ~/.claude
     $EDITOR ~/.config/agents/AGENTS.md            # paste the snippet
     ln -s ~/.config/agents/AGENTS.md "${CODEX_HOME:-$HOME/.codex}/AGENTS.md"
     ln -s ~/.config/agents/AGENTS.md ~/.config/opencode/AGENTS.md
     ln -s ~/.config/agents/AGENTS.md ~/.omp/agent/AGENTS.md
+    ln -s ~/.config/agents/AGENTS.md "${FREEHAND_HOME:-$HOME/.freehand}/AGENTS.md"
     ln -s ~/.config/agents/AGENTS.md ~/.gemini/GEMINI.md
     echo '@~/.config/agents/AGENTS.md' >> ~/.claude/CLAUDE.md
 
@@ -112,6 +113,7 @@ into the shared one first.
 | Codex | `$CODEX_HOME/AGENTS.md` (default `~/.codex`) | `readlink -f ~/.codex/AGENTS.md` |
 | opencode | `~/.config/opencode/AGENTS.md` | `readlink -f ~/.config/opencode/AGENTS.md` |
 | omp | `~/.omp/agent/AGENTS.md` (a named profile: `~/.omp/profiles/<name>/agent/`) | `readlink -f ~/.omp/agent/AGENTS.md` |
+| Freehand | `$FREEHAND_HOME/AGENTS.md` (default `~/.freehand`) | `readlink -f ~/.freehand/AGENTS.md` |
 | Gemini CLI | `~/.gemini/GEMINI.md` (the name follows the `context.fileName` setting) | `readlink -f ~/.gemini/GEMINI.md` |
 | Claude Code | `~/.claude/CLAUDE.md`, plus what it imports | `/memory` in a session lists the imported file |
 
@@ -246,7 +248,8 @@ variant scripts on every reload: that is the loop for writing a variant, on this
   mock with one variant shows no option menu, and each variant's description sits in the
   Note panel.
 - `h`, or the Hide button, folds the controls into a small pill, remembered per page, so
-  what is left is the app alone. The light/dark toggle swaps in that theme's snapshot.
+  what is left is the app alone. A mock opens in light whatever the browser prefers; the
+  light/dark toggle swaps in the other theme's snapshot.
 - A prototype can be played rather than only looked at: a frame posts
   `{ mock: { view, theme, state, once } }` to its parent to move to another view, flip the
   theme or change a state, and `once` carries state for the next frame only, such as a

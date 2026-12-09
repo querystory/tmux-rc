@@ -30,6 +30,13 @@ const SHOTS = [
   ["website-dashboard", WIDE, "light", "#view=dashboard"],
   ["website-restore", WIDE, "light", "#view=restore", afterReboot],
   ["website-restore-phone", PHONE, "light", "#view=restore", afterReboot],
+  // Stale sessions (docs/design/stale-sessions.md): the dashboard's memory warning, the list's
+  // row and group, and the view to stop them in, two ticked.
+  ["wide-stale-dashboard", WIDE, "light", "#view=dashboard"],
+  ["mobile-stale-list", PHONE, "light", ""],
+  ["wide-stale", WIDE, "light", "#view=stale", tickStale],
+  ["mobile-stale", PHONE, "light", "#view=stale", tickStale],
+  ["mobile-stale-open", PHONE, "light", "#view=stale", (page) => page.click(".stale-row .stale-caret")], // a row's overview (its body opens the pane)
   ["wide-pane-dark", WIDE, "dark", "#pane=%259"],
   ["wide-overview-folded", WIDE, "light", "#pane=%259", (page) => page.click("#overview-toggle")],
   ["wide-overview-folded-dark", WIDE, "dark", "#pane=%259", (page) => page.click("#overview-toggle")],
@@ -299,6 +306,7 @@ async function noTmux(page, ready = ".start-session:not([hidden])") {
   await page.waitForSelector(ready);
 }
 // Just after a reboot: no tmux, and the demo fleet's dead server on offer.
+async function tickStale(page) { for (const box of await page.locator(".restore-card [data-pane]").all()) if (!(await box.getAttribute("data-pane")).startsWith("%17 ")) await box.check(); } // a pick is "pane birth session"
 function afterReboot(page) { return noTmux(page, ".restore-pane"); }
 
 // Bring a dashboard node to the top once it has drawn; a base that predates it shoots the
@@ -415,10 +423,12 @@ try {
       // The landing page shows a quieter fictional fleet so the compact session and
       // sub-agent rows fit below one actionable card. Other shots keep all states. As in
       // noTmux: no timeout on what may be a long poll, and a page gone under it is dropped.
-      if (name.startsWith("website-")) await page.route("**/api/state*", async (route) => {
+      // Stale sessions and the memory warning likewise show in their own shots only.
+      await page.route("**/api/state*", async (route) => {
         try {
           const response = await route.fetch({ timeout: 0 }), data = await response.json();
-          data.panes = data.panes.filter((p) => p.waiting_on !== "user" || p.title === "refunds" || p.session === "tmux-rc");
+          if (name.startsWith("website-")) data.panes = data.panes.filter((p) => p.waiting_on !== "user" || p.title === "refunds" || p.session === "tmux-rc");
+          if (!name.includes("stale")) Object.assign(data, { memory: {}, stopped: [], panes: data.panes.map(({ stale, ...p }) => p) });
           await route.fulfill({ response, json: data });
         } catch { /* page gone */ }
       });

@@ -73,24 +73,48 @@ _PANE_FMT = "\t".join(  # noqa: FLY002
 # The row the cursor sits on asks for a secret: "[sudo] password for x:", "x@host's
 # password:", git's "Password for 'https://x@host':", "Enter passphrase for key '…':".
 _PASSWORD_PROMPT = re.compile(r"\b(password|passphrase|pin)\b.*:\s*$", re.IGNORECASE)
-_UNREADABLE = (OSError, termios.error, subprocess.CalledProcessError, ValueError)
+# TimeoutExpired: a wedged `ps` in the group lookup. Callers treat this whole set as
+# "can't tell" and pick their own default, so it needs no remap (unlike _run).
+_UNREADABLE = (
+    OSError, termios.error, subprocess.CalledProcessError, subprocess.TimeoutExpired,
+    ValueError,
+)
+
+
+def _foreground_pgrp(tty_fd: int, shell_pid: str) -> int:
+    """Foreground process group of `shell_pid`'s tty. Linux /proc is not on macOS;
+    `ps -o tpgid` is. `tcgetpgrp` is tried first and ignored if it fails: it raises
+    ENOTTY unless `tty_fd` is this process's controlling terminal, and the tty is
+    opened O_NOCTTY so reading a pane never makes it one."""
+    try:
+        return os.tcgetpgrp(tty_fd)
+    except OSError:
+        pass  # ENOTTY on Linux, and on macOS for an O_NOCTTY fd: fall through
+    # proc_stat's [5] is tpgid. Empty when /proc is missing (macOS) or the process is
+    # gone; a stat too short to name the group is the same miss, and ps answers it.
+    stat = proc_stat(shell_pid)
+    return int(stat[5] if len(stat) > 5 else subprocess.check_output(
+        ["ps", "-o", "tpgid=", "-p", shell_pid], text=True, timeout=2,
+    ))
 
 
 def _quiet_reader(tty: str, shell_pid: str) -> bool:
     """Something reads `tty` with ECHO off that is not the pane's idle shell: either
     line editing (ICANON) is on, which readline never leaves on, or the foreground
-    process group (the shell's tpgid, /proc field 8) is not the shell's own."""
+    process group (the shell's tpgid) is not the shell's own."""
     fd = os.open(tty, os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
     try:
         lflag = termios.tcgetattr(fd)[3]
+        if lflag & termios.ECHO:
+            return False
+        if lflag & termios.ICANON:
+            return True
+        # Hold the fd across the group read: tcgetpgrp needs it. Closing it and then
+        # opening /proc made a missing /proc raise here, before the cursor row was
+        # checked, and the send path treated that raise as a password prompt.
+        return _foreground_pgrp(fd, shell_pid) != int(shell_pid)
     finally:
         os.close(fd)
-    if lflag & termios.ECHO:
-        return False
-    if lflag & termios.ICANON:
-        return True
-    with open(f"/proc/{int(shell_pid)}/stat") as stat:
-        return stat.read().rpartition(")")[2].split()[5] != shell_pid
 
 
 def _password_prompt(pane_id: str, tty: str, shell_pid: str) -> bool:
@@ -231,6 +255,7 @@ _GENERIC_NAMES = {
     "antigravity",
     "opencode",
     "omp",
+    "freehand",
     "aider",
 }
 
@@ -1212,10 +1237,35 @@ def started_at(ticks: str) -> float:
 INTERPRETERS = ("bun", "node")  # an agent installed through npm or bun runs as one
 
 
+def is_interpreter(cmd: str) -> bool:
+    """Whether `cmd` is a runtime (bun, node, python/python3/python3.x) that may host an agent."""
+    return cmd in INTERPRETERS or cmd == "python" or cmd.startswith("python3")
+
+
 def program(pid: int | str) -> str:
-    """The program a process runs: its argv[0], or the script bun/node runs."""
-    argv = [os.path.basename(a) for a in proc_read(pid, "cmdline").split("\0")[:2]]
-    return argv[-1] if argv[0] in INTERPRETERS else argv[0]
+    """The program a process runs: its argv[0], or the script or -m module an interpreter
+    runs. bun/node: the word after it. Python: past its own switches, which may share a
+    dash and take their value attached or as the next word (-umfreehand, -W ignore); inline
+    -c code names no program, so the interpreter stands."""
+    argv = proc_read(pid, "cmdline").removesuffix("\0").split("\0")  # an empty value counts
+    cmd = os.path.basename(argv[0])
+    if cmd in INTERPRETERS:
+        return os.path.basename(argv[1]) if len(argv) > 1 else cmd
+    args = argv[1:] if is_interpreter(cmd) else []
+    while args and args[0].startswith("-"):
+        opt = args.pop(0)
+        if opt in ("-", "--"):  # a script on stdin names none; after -- comes the script
+            return os.path.basename((args if opt == "--" and args else argv)[0])
+        if opt == "--check-hash-based-pycs":  # Python's one long switch with a value
+            args = args[1:]
+        flags = "" if opt.startswith("--") else opt[1:]
+        cut = next((i for i, f in enumerate(flags) if f in "cmWX"), None)
+        if cut is None:
+            continue
+        value = flags[cut + 1:] or (args.pop(0) if args else "")
+        if flags[cut] in "cm":
+            return value if flags[cut] == "m" and value else os.path.basename(argv[0])
+    return os.path.basename((args or argv)[0])
 
 
 def ancestors(pid: int):
@@ -1250,6 +1300,33 @@ def pane_pid(pane_id: str) -> str | None:
         return _run(["display-message", "-p", "-t", pane_id, "#{pane_pid}"]).strip() or None
     except (OSError, subprocess.CalledProcessError):
         return None  # no such pane (or tmux) any more
+
+
+def cursor(pane_id: str) -> tuple[str, int, str, str] | None:
+    """The pane's foreground command, its cursor's column, its row's text before it, and
+    the screen's text from it on, led by the row above when the cursor's row continues it
+    (a wrapped line); or None if the pane is gone. At a shell, the column and the text
+    before it are the prompt (which one: a continuation's differs) plus what is typed
+    before the cursor on its row, and the text after is what else is typed."""
+    nonce = os.urandom(16).hex()
+    try:
+        head, _, rest = _run([
+            "display-message", "-p", "-t", pane_id,
+            "#{pane_current_command} #{cursor_x} #{e|+:#{cursor_y},#{history_size}}",
+            ";", "capture-pane", "-p", "-J", "-t", pane_id,
+            "-S", "#{e|-|:#{cursor_y},1}", "-E", "#{cursor_y}",
+            ";", "display-message", "-p", nonce,
+            ";", "capture-pane", "-p", "-t", pane_id, "-S", "#{cursor_y}"]).partition("\n")
+        command, x, above = head.rsplit(None, 2)  # above: any row above the cursor's
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        return None
+    joined, _, rows = rest.partition(f"{nonce}\n")
+    row = rows.partition("\n")[0]
+    at = col = 0  # the column counts cells, a wide character two
+    while at < len(row) and col < int(x):
+        col, at = col + _cell_width(row[at]), at + 1
+    wrapped = int(above) and joined.count("\n") < 2
+    return command, int(x), row[:at], (joined if wrapped else "") + rows[at:]
 
 
 def pane_dead(pane_id: str) -> bool:
@@ -1326,7 +1403,7 @@ def send_keys(
                     j = len(b)
                 else:
                     check_pane(pane_id, identity)
-                    _run(["send-keys", "-t", pane_id, "-l", b[i:j].decode()])
+                    _run(["send-keys", "-t", pane_id, "-l", _literal(b[i:j].decode())])
                 # Per chunk, not once at the end: if a later chunk raises, the bytes
                 # already delivered are in the pane and a paste really did happen, so a
                 # Return arriving after that failure still has a burst to clear. Stamping
