@@ -35,8 +35,8 @@ Steering a fleet is a loop, and every part of tmux-rc is one of its four steps:
   schedule: Needs you, and a push per turn that needs an answer
   ([push notifications](push-notifications.md)). An earlier Open loops card tried to pull
   by workstream from the dashboard and was replaced by the digest.
-- **Correct.** Answer from the phone or the notification, with a tap keyed to the screen
-  it was read from; tell a pane what to change in Chat or [Live Mode](live-mode.md);
+- **Correct.** Answer a menu from the notification, or anything from the phone, with a
+  tap keyed to the screen it was read from; tell a pane what to change in Chat or [Live Mode](live-mode.md);
   message the agent that made a page from the page itself.
 - **Remember.** Missing. Every answer to an agent's "should I…?" is a rule that used to
   live only in someone's head, written down by accident in one transcript and never read
