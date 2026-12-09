@@ -405,6 +405,29 @@ EVENTS = {
 }
 
 _UNITS = {"m": 60, "h": 3600, "d": 86400}
+# Stale sessions (openbus/stale.py): idle Claude panes nobody has used for days, days idle and
+# MB held each; one already stopped; and the memory reading the dashboard warns on.
+STALE_PANES = {"paper notes": (9, 412), "k8s upgrade notes": (12, 338), "rss digest": (8, 296)}
+# The model's verdict on each (stale.verdict), and the PRs each worked on with their states.
+VERDICTS = {
+    "k8s upgrade notes": ({"verdict": "done", "reason": "Checklist merged; you said thanks",
+                           "about": "A checklist for moving staging to Kubernetes 1.31.",
+                           "ask": "Put the checklist in the docs and open a PR.",
+                           "answer": "Opened the PR with the checklist; it was merged."},
+                          [{"repo": "example-org/infra", "number": 212, "state": "MERGED",
+                            "title": "Kubernetes 1.31 upgrade checklist"}]),
+    "rss digest": ({"verdict": "unclear", "reason": "Ended on a summary; nothing asked",
+                    "about": "A weekly digest of the feeds the user follows.",
+                    "ask": "What is new this week?",
+                    "answer": "Listed twelve new posts and picked three worth reading."}, []),
+    "paper notes": ({"verdict": "loose", "reason": "Offered to summarise section 5; no reply",
+                     "about": "Notes on a paper about queueing in web services.",
+                     "ask": "Summarise sections 3 and 4.",
+                     "answer": "Summarised both and offered to do section 5 next."}, []),
+}
+STOPPED = [{"session_id": "5e1f0c2a-7b3d-4c8e-9a6f-2d4b8e1c7a90", "cwd": "/work/notes",
+            "title": "reading list", "stopped_at": NOW - 2 * 3600, "rss": 287_000_000}]
+MEMORY = {"swap_pct": 82, "pressure": 3.4, "high": True}
 
 
 def _age(text: str) -> int:
@@ -434,6 +457,11 @@ def _pane(i: int, line: str, window: int) -> dict:
                  "waiting_on": "user",
                  "question": {"prompt": extra, "options": text.split(",") if text else [],
                               "answer_style": "text"}}
+    if title in STALE_PANES:
+        days, mb = STALE_PANES[title]
+        pane["stale"] = {"since": NOW - days * 86400, "rss": mb * 1_000_000, "cwd": pane["cwd"],
+                         "session_id": f"00000000-0000-4000-8000-{i:012d}"}
+        pane["stale"]["verdict"], pane["stale"]["prs"] = VERDICTS[title]
     return pane | DETAIL.get(title, {})
 
 

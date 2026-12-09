@@ -8,6 +8,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event, Lock
 
+FINISHED = ("MERGED", "CLOSED")
+
 
 def run_gh(args: list[str], timeout: float, stopping: Event | None = None) -> str | None:
     """gh's stdout whatever its exit status (a GraphQL reply with partial errors still
@@ -77,8 +79,10 @@ class PRTitles:
         self._pool.shutdown(wait=False, cancel_futures=True)
 
     def enrich(self, prs: list[dict]) -> list[dict]:
-        """Titled copies of the still-open PRs, saying which are drafts; merged, closed and
-        nonexistent ones are dropped."""
+        """Titled copies of the PRs, each with its state once read and saying which are
+        drafts; nonexistent ones are dropped. A merged or closed one keeps its state, a merged
+        one never looked up again: the Links hide them (shown), the Stale view's verdict reads
+        them (stale.py)."""
         with self._lock:
             return self._enrich(prs)
 
@@ -95,6 +99,9 @@ class PRTitles:
             del self._cache[next(iter(self._cache))]
         out = []
         for pr in prs:
+            if pr.get("state") == "MERGED":  # final; a closed PR can be reopened
+                out.append(pr)
+                continue
             key = (pr["repo"].lower(), pr["number"])
             expires, info = self._cache.get(key, (0, None))
             if (not self._closed and expires <= now and key not in self._pending
@@ -105,9 +112,15 @@ class PRTitles:
                     # stop() runs on the event loop while enrich() runs in a worker.
                     if not self._closed:
                         raise
-            if (info or {}).get("state") in ("MERGED", "CLOSED", "MISSING"):
-                continue  # finished upstream, or never there: no link worth showing
+            if (info or {}).get("state") == "MISSING":
+                continue  # never there: no link worth showing
             title = (info or {}).get("title")  # a draft marked ready stops being one
             out.append({**pr, **({"title": title} if title else {}),
-                        **({"draft": info.get("draft", False)} if info else {})})
+                        **({"draft": info.get("draft", False)} if info else {}),
+                        **({"state": info["state"]} if (info or {}).get("state") else {})})
         return out
+
+
+def shown(prs: list[dict]) -> list[dict]:
+    """The PRs still worth a link: those finished upstream are not."""
+    return [pr for pr in prs if pr.get("state") not in FINISHED]

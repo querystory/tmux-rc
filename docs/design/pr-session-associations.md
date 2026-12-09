@@ -148,7 +148,7 @@ lookup keeps the last known state.
 The lookup is also the last evidence gate on the repository. A bare `#N` the model
 cannot place elsewhere falls to the pane's own origin, so an agent discussing a PR of a
 repository with no pane open yields a link to a PR that was never there. When GitHub answers that the repository has no pull
-request with that number, the PR is retired the same way. Only that answer counts: a
+request with that number, the PR is dropped from the pane's set. Only that answer counts: a
 network, authentication or rate-limit failure, or a repository the login cannot see, proves
 nothing and keeps the link. This is why the lookup is a GraphQL query rather than
 `gh pr view`, whose not-found is told apart from its other failures only by the wording on
