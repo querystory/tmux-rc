@@ -65,3 +65,11 @@ test("an uncapped label stays linear on a long row of unmatched brackets, and ma
   assert.equal(renderCapture("see [a [b](https://e.com/x) [c]"),
     'see <a href="https://e.com/x" target="_blank" rel="noopener noreferrer">a [b</a> [c]');
 });
+
+test("a label may end in \"[\", and a URL it shows links where the label does, colored or not", () => {
+  const a = (shown) => `<a href="https://target.example/x" target="_blank" rel="noopener noreferrer">${shown}</a>`;
+  assert.equal(renderCapture("[array[](https://target.example/x)"), a("array["));
+  assert.equal(renderCapture("[https://shown.example/x [b](https://target.example/x)"), a("https://shown.example/x [b"));
+  // A color change inside the label brings its own "[": the label still opens at the first.
+  assert.equal(renderCapture("[a \x1b[31m[b](https://target.example/x)", { color: true }), a("a [b"));
+});

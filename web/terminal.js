@@ -40,18 +40,30 @@ function color256(n) {
 // capture materializes OSC 8 — and show the label alone, URL hidden.
 // A label is what one row (or a row tmux soft-wrapped, which -J joins) shows of the link,
 // so it is as long as the pane is wide: a program that hard-wraps a long URL into
-// hyperlinked rows fills each one. Uncapped, a label must stop at the next "[" so a
-// failed match can't rescan the rest of the row from every "[" (quadratic on a long
-// row); linkify then widens the label back to the first "[" of its bracket run.
+// hyperlinked rows fills each one. And it may hold "[" (even end in one). No label pattern
+// can say that linearly: a failed match would rescan the row from every "[". So mdLinks
+// finds each link by its "](url)" tail and opens the label at the first "[" since the last
+// "]" or row break, which is what an unrestricted label would take, scanning each stretch
+// of text once. An SGR's own "[" (after ESC) never opens one. Labels are found before bare
+// URLs, so a URL shown inside a label links where the label does.
 // URL char class: exclude whitespace, quotes/brackets, and ALL control + non-ASCII
 // as explicit escapes — writing those ranges as literal bytes embedded raw control
 // chars (incl. NUL) that tools read as binary. Non-ASCII exclusion also stops TUI
 // box-drawing (│) gluing onto an href.
 const _U = "[^\\s<>\"')\\]\\u0000-\\u001F\\u007F-\\uFFFF]";
-const LINK_RE = new RegExp(
-  `\\[([^\\[\\]\\n]+)\\]\\((https?:\\/\\/${_U}+)\\)` +   // markdown [label](url)
-  `|https?:\\/\\/${_U}+(?:\\n[ \\t]*${_U}+)*`,              // bare url (wrap-joined)
-  "gi");
+const MD_TAIL = new RegExp(`\\]\\((https?:\\/\\/${_U}+)\\)`, "gi"); // "](url)" of [label](url)
+const BARE_RE = new RegExp(`https?:\\/\\/${_U}+(?:\\n[ \\t]*${_U}+)*`, "gi"); // wrap-joined
+function* mdLinks(text, tail) { // yields [index of the label's "[", tail match]
+  let pos = 0, m;
+  for (tail.lastIndex = 0; (m = tail.exec(text));) {
+    const gap = text.slice(pos, m.index);
+    let open = Math.max(gap.lastIndexOf("]"), gap.lastIndexOf("\n"));
+    do open = gap.indexOf("[", open + 1); while (open > 0 && gap[open - 1] === "\x1b");
+    if (open < 0 || open === gap.length - 1) { pos = m.index; continue; } // no label: plain text
+    yield [pos + open, m];
+    pos = tail.lastIndex;
+  }
+}
 const anchor = (href, shown) =>
   `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(shown)}</a>`;
 
@@ -74,38 +86,39 @@ function linkify(text, join = true) {
   let off = 0;
   for (const l of lines) { lineEndLen.set(off + l.length, l.length); off += l.length + 1; }
 
-  let out = "", pos = 0, m;
-  LINK_RE.lastIndex = 0;
-  while ((m = LINK_RE.exec(text))) {
-    if (m[1] !== undefined) { // markdown link: label shown, url hidden
-      // A label may itself hold "[": it opens at the run's first "[" since the last "]"
-      // or row break, as an unrestricted label would. Scans only text not yet emitted.
-      const gap = text.slice(pos, m.index);
-      const open = gap.indexOf("[", Math.max(gap.lastIndexOf("]"), gap.lastIndexOf("\n")) + 1);
-      const from = open < 0 ? m.index : pos + open;
-      out += esc(text.slice(pos, from)) + anchor(m[2], text.slice(from + 1, m.index + 1) + m[1]);
-      pos = m.index + m[0].length; LINK_RE.lastIndex = pos; continue;
+  let out = "", pos = 0;
+  const bare = (end) => { // anchor the bare URLs in text[pos, end), then move pos to end
+    let m;
+    for (BARE_RE.lastIndex = pos; (m = BARE_RE.exec(text)) && m.index < end;) {
+      out += esc(text.slice(pos, m.index));
+      const url = m[0].slice(0, end - m.index);
+      // Accept newline-continuations only while the line being left was
+      // full-width; cut at the first newline that isn't (or if joining is off).
+      let cut = url.length, search = 0;
+      for (;;) {
+        const nl = url.indexOf("\n", search);
+        if (nl === -1) break;
+        const endedLine = lineEndLen.get(m.index + nl);
+        if (canJoin && endedLine !== undefined && endedLine >= joinWidth) { search = nl + 1; continue; }
+        cut = nl; break;
+      }
+      // Sentence punctuation trailing a URL is prose, not path: "see …/a.html, then" must
+      // link …/a.html. So is a closing emphasis marker (**url**), but only when the same
+      // marker opens it — a bare "…/resource_" is a valid path. Trimmed text stays as prose.
+      const open = text[m.index - 1], em = open === "*" || open === "_" ? open : "";
+      const shown = url.slice(0, cut).replace(new RegExp(`[\\s.,;:!?${em}]+$`), "");
+      out += anchor(shown.replace(/\n[ \t]*/g, ""), shown);
+      pos = m.index + shown.length; BARE_RE.lastIndex = pos;
     }
-    out += esc(text.slice(pos, m.index));
-    // Bare URL: accept newline-continuations only while the line being left was
-    // full-width; cut at the first newline that isn't (or if joining is off).
-    let cut = m[0].length, search = 0;
-    for (;;) {
-      const nl = m[0].indexOf("\n", search);
-      if (nl === -1) break;
-      const endedLine = lineEndLen.get(m.index + nl);
-      if (canJoin && endedLine !== undefined && endedLine >= joinWidth) { search = nl + 1; continue; }
-      cut = nl; break;
-    }
-    // Sentence punctuation trailing a URL is prose, not path: "see …/a.html, then" must
-    // link …/a.html. So is a closing emphasis marker (**url**), but only when the same
-    // marker opens it — a bare "…/resource_" is a valid path. Trimmed text stays as prose.
-    const open = text[m.index - 1], em = open === "*" || open === "_" ? open : "";
-    const shown = m[0].slice(0, cut).replace(new RegExp(`[\\s.,;:!?${em}]+$`), "");
-    out += anchor(shown.replace(/\n[ \t]*/g, ""), shown);
-    pos = m.index + shown.length; LINK_RE.lastIndex = pos;
+    out += esc(text.slice(pos, end)); pos = end;
+  };
+  for (const [open, m] of mdLinks(text, MD_TAIL)) { // markdown link: label shown, url hidden
+    bare(open);
+    out += anchor(m[1], text.slice(open + 1, m.index));
+    pos = m.index + m[0].length;
   }
-  return out + esc(text.slice(pos));
+  bare(text.length);
+  return out;
 }
 
 // --- the render ---
@@ -250,13 +263,15 @@ export function renderCapture(text, { color = false } = {}) {
   // Match a markdown-link token even when SGR sequences are sprinkled through it
   // (\s* absorbs them between ]/( and anywhere inside), then strip that SGR so the
   // token is atomic for linkify. Anchor color comes from CSS, so dropping it is fine.
-  // Linear on a long row: the token opens only at a "[" no ESC precedes (an SGR's own "["
-  // would start a scan at every color change), and its label reaches ESC only as a whole
-  // SGR, so a failed match stops at the next "[" instead of rescanning the row.
+  // mdLinks finds the token linearly; its tail lets SGR sit around "](" and the URL.
   const S = "(?:\\x1b\\[[0-9;]*m)*"; // any run of SGR
-  const LINK_TOKEN = new RegExp(
-    `(?<!\\x1b)\\[(?:[^\\[\\]\\n\\x1b]|\\x1b\\[[0-9;]*m)+\\]${S}\\(${S}https?:\\/\\/[^)\\s\\x1b]+${S}\\)`, "g");
-  clean = clean.replace(LINK_TOKEN, (tok) => tok.replace(/\x1b\[[0-9;]*m/g, ""));
+  let atomic = "", at = 0;
+  for (const [open, m] of mdLinks(clean, new RegExp(`\\]${S}\\(${S}https?:\\/\\/[^)\\]\\s\\x1b]+${S}\\)`, "g"))) {
+    const end = m.index + m[0].length;
+    atomic += clean.slice(at, open) + clean.slice(open, end).replace(SGR_ALL, "");
+    at = end;
+  }
+  clean = atomic + clean.slice(at);
   const st = { b: 0, d: 0, i: 0, u: 0, fg: "", bg: "" };
   const styleAttr = () => {
     let s = "";
