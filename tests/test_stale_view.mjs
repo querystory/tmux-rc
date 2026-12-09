@@ -121,6 +121,12 @@ test("one search narrows both tabs", () => {
   const { card, update, html } = view();
   update({ panes: [pane("100")], stopped: [gone] });
   card.listeners.input({ target: { type: "search", value: "notes" } });
+  assert.match(html(), /Idle <span>0<\/span>/);
+  card.listeners.input({ target: { type: "search", value: "dusting" } }); // the About of one not yet judged
+  assert.match(html(), /Idle <span>0<\/span>/);
+  update({ panes: [{ ...pane("100"), session_summary: "Dusting the docs." }], stopped: [gone] });
+  assert.match(html(), /Idle <span>1<\/span>/);
+  card.listeners.input({ target: { type: "search", value: "notes" } });
   assert.match(html(), /Idle <span>0<\/span>.*Stopped <span>1<\/span>.*No idle sessions match/s);
 });
 

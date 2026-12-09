@@ -40,7 +40,7 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
   const title = (x) => (x.stale ? paneName(x) : x.title || "claude");
   const ended = (x) => x.headline || x.session_summary;
   const when = (x) => (x.stale ? `idle ${since(x)} · ${bytes(x.stale.rss)}` : `stopped ${since({ state_since: x.stopped_at })} ago`);
-  const hit = (x) => [title(x), facts(x).cwd, ended(x), facts(x).verdict?.about].join(" ").toLowerCase().includes(query.trim().toLowerCase());
+  const hit = (x) => [title(x), facts(x).cwd, x.headline, x.session_summary, facts(x).verdict?.about].join(" ").toLowerCase().includes(query.trim().toLowerCase());
   const find = () => [...panes, ...stopped].find((y) => keyOf(y) === reading);
 
   function render() {

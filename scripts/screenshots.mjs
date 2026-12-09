@@ -308,7 +308,15 @@ async function noTmux(page, ready = ".start-session:not([hidden])") {
 }
 // Just after a reboot: no tmux, and the demo fleet's dead server on offer.
 async function tickStale(page) { for (const box of await page.locator(".restore-card [data-pane]").all()) if (!(await box.getAttribute("data-pane")).startsWith("%17 ")) await box.check(); } // a pick is "pane birth session"
-function readStale(tab) { return async (page) => { await page.click(`[data-tab=${tab}]`); await page.click(".stale-row .stale-go"); await page.waitForSelector(".stale-turns"); }; } // a row's reader, once its turns are in
+// A row's reader, once its turns are in. A base without the tabs shoots as is; with them, a reader
+// that never draws fails the shot rather than passing off the list as it.
+function readStale(tab) {
+  return async (page) => {
+    const pick = page.locator(`[data-tab=${tab}]`);
+    await pick.waitFor({ timeout: 5000 });
+    await loud((async () => { await pick.click(); await page.click(".stale-row .stale-go"); await page.waitForSelector(".stale-turns"); })(), "Old sessions reader");
+  };
+}
 function afterReboot(page) { return noTmux(page, ".restore-pane"); }
 
 // Bring a dashboard node to the top once it has drawn; a base that predates it shoots the
