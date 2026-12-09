@@ -414,7 +414,7 @@ def owners_of(cfg: dict) -> tuple[dict | None, dict]:
         panes = []
     for p in panes:
         for pr in p.get("prs") or []:
-            url = f"https://github.com/{pr.get('repo')}/pull/{pr.get('number')}"
+            url = f"https://github.com/{pr.get('repo')}/pull/{pr.get('number')}".lower()
             busy_ = working(p)
             if busy_ or url not in live:  # a busy pane wins: an idle one must not hide it
                 live[url] = {"name": p.get("name") or p.get("title") or p["pane_id"],
@@ -428,7 +428,7 @@ def owners_of(cfg: dict) -> tuple[dict | None, dict]:
         front = head.removeprefix("---\n").split("\n---", 1)[0]  # its front matter
         meta = dict(re.findall(r"^(\w+): (.*)$", front, re.MULTILINE))
         with contextlib.suppress(ValueError):
-            for url in json.loads(meta.get("prs", "[]")):
+            for url in map(str.lower, json.loads(meta.get("prs", "[]"))):
                 at = meta.get("last_active", "")
                 if at > past.get(url, {}).get("at", ""):
                     past[url] = {"name": json.loads(meta.get("title") or '""') or md.stem[:8],
@@ -743,14 +743,15 @@ def card(f: dict, row: dict, live: dict, past: dict, cfg: dict) -> str:
         fx.append(chip(f["approved"], "approved: ", "review: ", warn=True).replace(
             "</span>", e(", ".join(f["humans"])) + "</span>"))
     who = ""
-    if owner := live.get(f["url"]) or past.get(f["url"]):
+    key = f["url"].lower()  # GitHub's names ignore case; a pane keeps what it was told
+    if owner := live.get(key) or past.get(key):
         pane = owner.get("pane")
         where = (f' &middot; <a href="/m/#pane={urllib.parse.quote(pane)}" data-pane="{e(pane)}">'
                  "open its pane</a>") if pane else ""
         who = f'<p class="who">Session: <b>{e(owner["name"])}</b>{where}</p>'
     acts = [f'<a class="btn" href="{url}" {OUT}>Open PR</a>']
     if mergeable(row["state"], row["reason"]):
-        pane = live.get(f["url"], {})
+        pane = live.get(key, {})
         if pane.get("tool") in AGENTS:  # the app sends only to an agent's pane, after a sheet
             text = (f"Merge {f['url']}: I approve it from the PR steward board. Run "
                     f"gh pr merge {f['number']} -R {f['repo']} --squash --match-head-commit "
@@ -857,7 +858,7 @@ def run(cfg: dict, dry: bool) -> None:
         f = facts(n, me)
         if f["ci"] != "pass" and not f["draft"] and now - f["updated"] <= active:
             f = facts(n, me, required_ci(f["repo"], f["number"]))  # only required checks block
-        owner = (live or {}).get(f["url"]) or {}
+        owner = (live or {}).get(f["url"].lower()) or {}
         f["session"] = owner.get("name") if owner.get("busy") else None
         memo = st["memo"].setdefault(f["key"], {})
         # The applied label vouches for the head it was first seen on, as `applied` does:
