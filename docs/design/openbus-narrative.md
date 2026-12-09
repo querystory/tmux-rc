@@ -86,9 +86,10 @@ and unbuilt; Live Mode types into panes itself. What got built instead:
 
 - **Perception for every harness.** Claude Code, Codex, Gemini CLI, OpenCode, omp,
   Antigravity and Freehand are first-class; anything else is still text on a screen.
-- **Answers that land.** A tapped answer is keyed to the frame it was read from, a
-  command an agent hands over becomes one "Send it", and replies carry text, images and
-  files, from the phone, the desktop, or the notification itself.
+- **Answers that land.** A tapped answer is keyed to the frame it was read from, and a
+  command an agent hands over becomes one "Send it". Where the platform offers
+  notification buttons, a menu answer goes from the notification itself; typed replies
+  with images and files go from the phone or desktop app.
 - **Pushes that don't cry wolf.** One per turn that needs you, kept across restarts;
   tapping it opens the pane ([push notifications](push-notifications.md)).
 - **Agents publishing to the human.** Not in the original narrative, and now among the
@@ -129,8 +130,9 @@ So openbus carries both kinds of traffic and has no opinion about which you use:
 live parse of the screen, confirms at a risk-appropriate tier (auto-advance known-safe
 steps, one-tap for real effects, typed confirm for destructive), and executes. The
 planner is still unbuilt ([control plane](agentic-control-plane.md)). The confirm half
-shipped first: in Chat every pane-changing call waits on a consent card, and every
-answer is checked against the screen it was meant for.
+shipped first: in Chat every pane-changing call waits on a consent card, and a tapped
+answer on a pane card or notification is checked against the screen it was meant for.
+Chat's cards bind to the pane's process, not yet to the question on screen.
 
 **Peer-to-peer (A2A).** Any agent on the bus addresses any other directly, without
 you in the path. The session that changed the auth module asks the session reviewing
@@ -179,8 +181,9 @@ What got built first was identity, not retrieval. agent-history indexes each ses
 place, what the human asked, its PRs and how to resume it, because restore, Expunge,
 moving a conversation and Chat's "search previous sessions" all need to know exactly
 which conversation a pane holds. Ranked, cited search across two dozen formats is
-still `cass`'s job and still not wired in; nothing on the bus is open to agents yet.
-Who may query it, and how an agent opts in, is designed in
+still `cass`'s job and still not wired in. Agents can read the fleet through the
+anonymous digest API, but nothing gives them a scoped, audited identity or the history;
+who may query what, and how an agent opts in, is designed in
 [cross-agent connect](cross-agent-connect.md).
 
 The unclaimed piece is the one only the substrate can build. Every existing tool
@@ -229,8 +232,9 @@ ready", and an
    ([parse cadence](parse-cadence.md)), measured caching ([LLM caching](llm-caching.md)),
    and a backoff that says why it is braking. It stays load-bearing as fleets grow.
 6. **Surviving the box.** Built: [reboot restore](reboot-restore.md) records each tmux
-   server's workspace and brings it back, each agent on its own conversation and account,
-   in one tap. Several machines in one fleet, one list on the phone, is the next form of
+   server's workspace and brings it back in one tap. Claude Code, Codex and omp resume
+   their own conversations on their own accounts; other agents come back as shells in
+   the right place. Several machines in one fleet, one list on the phone, is the next form of
    the same item and is in review.
 
 Items 1–3 meet in [agent history and cross-agent connect](cross-agent-connect.md), which
