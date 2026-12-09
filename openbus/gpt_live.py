@@ -15,6 +15,7 @@ import logging
 import math
 import os
 import re
+import time
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
@@ -22,26 +23,33 @@ import websockets
 
 from . import live, live_providers
 
-# GPT-Live's stand-in table entries, newest first: the first offered is the default. The
-# adapter owns a whole SESSION, not the connection the seam knows how to open, so they are
-# deliberately not in the configured table — but live.offered() puts them first in the one
-# menu the picker and the socket share, and _Meter is constructed from a table entry, so
-# each needs to BE one. The rate card is never consulted — the adapter installs its own
-# Usage, which prices voice by duration — so each entry states its own hint rather than
-# letting a per-1M card be rendered for a model that does not bill that way. 1.1 speaks the
-# same protocol at the same price (better transcription and accent consistency); 1 stays
-# pickable, since the two have separate concurrent-session limits.
-ENTRIES = tuple(
-    live_providers.LiveModel(
-        label=label, model=model, backend="openai",
-        flags={"hint": "OpenAI · $0.05/min + backend"},
-    )
-    for label, model in (("GPT-Live 1.1", "gpt-live-1.1"), ("GPT-Live 1", "gpt-live-1"))
+# GPT-Live's stand-in table entry. The adapter owns a whole SESSION, not the connection the
+# seam knows how to open, so it is deliberately not in the configured table — but
+# live.offered() puts it first (the default) in the one menu the picker and the socket
+# share, and _Meter is constructed from a table entry, so it needs to BE one. The rate card
+# is never consulted — the adapter installs its own Usage, which prices voice by duration —
+# so the entry states its own hint rather than letting a per-1M card be rendered for a model
+# that does not bill that way.
+ENTRY = live_providers.LiveModel(
+    label="GPT-Live 1.1", model="gpt-live-1.1", backend="openai",
+    flags={"hint": "OpenAI · $0.05/min + backend"},
 )
-ENTRY = ENTRIES[0]
 BACKEND = "gpt-5.6-luna"
 URL = "wss://api.openai.com/v1/live/sessions"
 logger = logging.getLogger(__name__)
+# A socket can outlive its phone: a relay held one open for minutes after the uplink died,
+# and GPT-Live narrated pane updates to nobody, billed by the second. The phone sends a mic
+# frame every 40 ms for as long as it is there, silence while muted (the frame_ms framing
+# run_session asks for), so a minute without one means it is gone. A minute, because uplink
+# stalls that later recover run to tens of seconds.
+IDLE_SECONDS = 60
+# GPT-Live drops input faster than "1.2x real-time speed with bursts of at most 5 seconds"
+# (input_audio_rate_limit_exceeded). A phone whose uplink stalls flushes its backlog all at
+# once, so input is paced here: a bucket that refills at real time and holds BURST_SECONDS,
+# comfortably inside that rule. A frame past it is dropped rather than queued: in a live
+# conversation audio seconds late is stale, and a queue drained at real time would keep
+# the whole call that far behind.
+BURST_SECONDS = 3.0
 
 VOICE_PROMPT = """You are the voice of the user's tmux terminal session.
 Speak naturally and concisely, usually one or two sentences. Refer to windows by
@@ -74,6 +82,11 @@ stop speaking alone does not authorize a keypress or cancel terminal work.
 """
 
 
+def backend_instructions(watcher):
+    """The backend's whole prompt, fleet state included. Blocking: run it off the loop."""
+    return live._system_prompt(watcher, spoken=False) + "\n\n" + BACKEND_PROMPT  # noqa: SLF001 - shared Live adapter internals
+
+
 class ProviderError(RuntimeError):
     """A diagnostic safe to display without provider messages or terminal context."""
 
@@ -82,6 +95,7 @@ class ProviderError(RuntimeError):
         code = error.get("code") if isinstance(error, dict) else None
         if not isinstance(code, str) or not re.fullmatch(r"[a-z_]{1,64}", code):
             code = "unknown_error"
+        self.code = code
         super().__init__("GPT-Live: " + code)
 
 
@@ -200,9 +214,26 @@ class Session:
         # responses to end with no call; which turn a response belongs to never matters.
         self.composing = 0
         self.caption_end = {}
-        self.pane_hints = {}
+        self.replies = {}  # delegation id -> the backend's text so far, for the recording
+        self.ended = set()  # response ids already completed: a repeat ends nothing again
+        # The panes as they stand at the start are not news, so they are never hinted: a
+        # hint per pane (125 on a big fleet) froze the voice's captions for 14 s, and with
+        # that pile in its context it chatted instead of delegating a request it misheard.
+        self.pane_hints = self._hints()
         self.last_context = {}
         self.context_lock = asyncio.Lock()
+        self.allowance, self.paced_at = BURST_SECONDS, time.monotonic()
+
+    def pace(self, pcm16k: bytes) -> str | None:
+        """Spend this frame's duration from the bucket; "late" (drop it) if it is empty."""
+        now = time.monotonic()
+        self.allowance = min(BURST_SECONDS, self.allowance + now - self.paced_at)
+        self.paced_at = now
+        seconds = len(pcm16k) / 32000  # 16 kHz PCM16
+        if seconds > self.allowance:
+            return "late"
+        self.allowance -= seconds
+        return None
 
     async def send(self, event):
         await self.ws.send(json.dumps(event))
@@ -252,42 +283,48 @@ class Session:
                 await self._send_context(text)
 
     async def _send_context(self, text):
-        # The shared updater coalesces changes (2.5s) and caps active screen tails
-        # at 4,000 chars; skip repeated snapshots too. Live manages long-session
-        # context automatically. Keep current screens so pane answers aren't stale.
-        # Full state reaches the reasoning backend. Frontend appends are limited to
-        # 500 tokens: a 480-byte UTF-8 prefix is conservatively within that bound even
-        # for terminal noise/non-English text. It is only a hint; pane answers delegate.
+        # The shared updater coalesces changes (2.5s); skip repeats too. A fleet snapshot
+        # replaces the backend's instructions instead of joining its conversation, where
+        # every request re-read every past one: the prompt is rebuilt with the panes (all
+        # screens, scratch pages) as they stand now, and compared whole. Frontend appends
+        # are limited to 500 tokens: a 480-byte UTF-8 prefix is conservatively within that
+        # bound even for terminal noise/non-English text. It is only a hint; pane answers
+        # delegate.
         snapshot = text.startswith("[tmux update] current pane state:")
+        if snapshot:
+            text = await asyncio.to_thread(backend_instructions, self.watcher)
         if text != self.last_context.get(snapshot):
-            await self.send({"type": "response.item.create",
-                             "item": live_providers.openai_message("user", text)})
+            await self.send({"type": "session.update", "session": {"delegation": {
+                "type": "responses", "responses": {"instructions": text}}}} if snapshot
+                else {"type": "response.item.create",
+                      "item": live_providers.openai_message("user", text)})
             self.last_context[snapshot] = text
         # Changed digests keep every pane represented without feeding full screens
         # into the voice model's small context window or repeating unchanged panes.
-        digest = self.watcher.digest()
-        hints = {
-            d["pane_id"]: "[tmux update] " + live._pane_block(d, None, digest)  # noqa: SLF001 - shared Live adapter internals
-            for d in digest
-        }
+        hints = self._hints()
         for pane, hint in hints.items():
             if self.pane_hints.get(pane) != hint:
-                await self.send(
-                    {
-                        "type": "session.thinking.append",
-                        "delegation_id": None,
-                        "content": hint.encode()[:480].decode("utf-8", errors="ignore"),
-                    }
-                )
+                await self._hint(hint.encode()[:480].decode("utf-8", errors="ignore"))
         for pane in self.pane_hints.keys() - hints.keys():
-            await self.send(
-                {
-                    "type": "session.thinking.append",
-                    "delegation_id": None,
-                    "content": f"[tmux update] Pane {pane} is no longer present.",
-                }
-            )
+            await self._hint(f"[tmux update] Pane {pane} is no longer present.")
         self.pane_hints = hints
+
+    def _hints(self):
+        # An idle pane's age is left out: it ticks with nothing new, and re-sent every pane
+        # idle under an hour each minute, a stream of hints carrying no news.
+        digest = self.watcher.digest()
+        block = live._pane_block  # noqa: SLF001 - shared Live adapter internals
+        return {
+            d["pane_id"]: "[tmux update] " + block({**d, "idle_seconds": None}, None, digest)
+            for d in digest
+        }
+
+    async def _hint(self, content):
+        """One quiet hint to the voice, recorded: GPT-Live has surfaced a hint's text as the
+        user's own transcript, and only the recording can show which hint it was."""
+        self.meter.rec.event("hint", text=content)
+        await self.send({"type": "session.thinking.append", "delegation_id": None,
+                         "content": content})
 
     async def send_tool_result(self, call, payload: dict) -> None:
         """The seam's tool-result verb. live._handle_tool_call is shared with the seam's
@@ -323,7 +360,13 @@ class Session:
             if kind == "error":
                 # Error messages may quote context; expose codes, not arbitrary content.
                 self.meter.rec.event("error", provider_event=event)  # local: kept whole
-                raise ProviderError(event)
+                error = ProviderError(event)
+                # Pacing should prevent it, but the provider only dropped some audio and
+                # kept the session: that is no reason to end the call.
+                if error.code != "input_audio_rate_limit_exceeded":
+                    raise error
+                logger.warning("[live] %s; session kept", error)
+                continue
             if kind == "session.output_audio.delta":
                 # Live streams continuous audio; it has no Realtime speech-start /
                 # output-done events. Do not infer interruptions from transcripts:
@@ -344,12 +387,19 @@ class Session:
                 await live._transcript(  # noqa: SLF001 - shared Live adapter internals
                     self.browser, self.meter, role, event["delta"], new_segment=new,
                     start_ms=start, end_ms=self.caption_end[role])
+            elif kind == "session.delegation.created":
+                # The handoff: when, and its ids. GPT-Live never sends the task text it
+                # hands the backend, so the transcript before this is what was asked.
+                self.meter.rec.event("handoff", provider_event=event)
             elif kind == "response.event":
                 nested = event.get("event", {})
                 delegation = event.get("delegation_id")
                 nk = nested.get("type")
                 if nk == "response.created":
                     self.calls[delegation] = []
+                elif nk == "response.output_text.delta":
+                    self.replies[delegation] = self.replies.get(delegation, "") + nested.get(
+                        "delta", "")
                 elif nk == "response.output_item.done":
                     item = nested.get("item", {})
                     if item.get("type") == "function_call":
@@ -359,7 +409,13 @@ class Session:
                     "response.failed",
                     "response.incomplete",
                 ):
+                    rid = nested.get("response", {}).get("id")
+                    if rid and rid in self.ended:
+                        continue
+                    self.ended.add(rid)
                     calls = self.calls.pop(delegation, [])
+                    self.meter.rec.event("backend", delegation_id=delegation, outcome=nk,
+                                         text=self.replies.pop(delegation, ""))
                     if nk == "response.completed" and calls:
                         try:
                             self.work.put_nowait((delegation, calls))
@@ -377,8 +433,13 @@ class Session:
                                             "no pending terminal actions were run."),
                             }
                         )
-                    # These are backend completions, not spoken turn boundaries.
-                    self.meter._emit(final=False)  # noqa: SLF001 - shared Live adapter internals
+                    # Live has no spoken turn boundary, so a backend response that leaves no
+                    # tool call to continue ends the turn (otherwise every session audits
+                    # turns=0); one that does is the same turn, carried on by execute().
+                    if nk == "response.completed" and calls:
+                        self.meter._emit(final=False)  # noqa: SLF001 - shared Live adapter internals
+                    else:
+                        self.meter.end_turn()
 
         # Normal WebSocket EOF is a dropped Live session too. Never silently report a stop.
         raise ProviderError({"code": "connection_closed_without_session_closed"})
@@ -444,7 +505,7 @@ async def run_session(browser, watcher, meter):
     meter.details = {"backend_model": backend, "voice_seconds": 0.0, "usage_final": False}
     meter.usage = Usage(backend)
     await browser.send_json({"type": "status", "status": "connecting"})
-    instructions = await asyncio.to_thread(live._system_prompt, watcher, spoken=False)  # noqa: SLF001 - shared Live adapter internals
+    instructions = await asyncio.to_thread(backend_instructions, watcher)
     async with _connect(key) as ws:
         session = Session(ws, browser, watcher, meter)
         await session.send(
@@ -463,7 +524,7 @@ async def run_session(browser, watcher, meter):
                         "type": "responses",
                         "responses": {
                             "model": backend,
-                            "instructions": instructions + "\n\n" + BACKEND_PROMPT,
+                            "instructions": instructions,
                             "tools": tool_definitions(),
                             "tool_choice": "auto",
                             "parallel_tool_calls": False,
@@ -486,7 +547,7 @@ async def run_session(browser, watcher, meter):
                 {"type": "status", "status": "listening", "frame_ms": 40}
             )
             tasks = [
-                asyncio.create_task(live._forward_client(browser, session, meter)),  # noqa: SLF001 - shared Live adapter internals
+                asyncio.create_task(live._forward_client(browser, session, meter, IDLE_SECONDS)),  # noqa: SLF001 - shared Live adapter internals
                 asyncio.create_task(session.receive()),
                 asyncio.create_task(session.execute()),
                 asyncio.create_task(live._context_updater(session, watcher)),  # noqa: SLF001 - shared Live adapter internals

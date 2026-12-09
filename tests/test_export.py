@@ -49,6 +49,7 @@ def source(home):
         db.execute("INSERT INTO plan_usage VALUES ('codex', ?, '5h', 18000, 0, 1, NULL)",
                    (f"{old}/.codex",))
     write(old / ".local/state/tmux-rc/accounts.json", json.dumps({f"{old}/.claude": {}}))
+    write(old / ".local/state/tmux-rc/published.json", '{"gs://b/tea": {"a.txt": ""}}')
     write(old / ".local/state/tmux-rc/push.json", "{}")
     write(old / ".local/share/tmux-rc/mocks/a/index.html")
     write(old / ".local/share/tmux-rc/docs/index.html")
@@ -72,7 +73,7 @@ def test_round_trip(home, monkeypatch, tmp_path):
     with tarfile.open(fileobj=io.BytesIO(out.getvalue())) as tar:
         names = tar.getnames()
     assert names[:2] == ["manifest.json", "history.sqlite3"]
-    assert {"accounts.json", "data/mocks/a/index.html", "scratch/demo/index.html",
+    assert {"accounts.json", "published.json", "data/mocks/a/index.html", "scratch/demo/index.html",
             "agents/.claude/projects/-demo/s1.jsonl"} <= set(names)
     assert not [n for n in names if n.endswith(("push.json", "credentials.json", "statsig"))
                 or n.startswith(("data/docs", "data/scratch"))]
@@ -94,6 +95,7 @@ def test_round_trip(home, monkeypatch, tmp_path):
         assert db.execute("SELECT account FROM plan_usage").fetchone()[0] == f"{new}/.codex"
     assert json.loads((new / ".local/state/tmux-rc/accounts.json").read_text()) == {
         f"{new}/.claude": {}}
+    assert (new / ".local/state/tmux-rc/published.json").exists()  # unpublish finds the copy
     assert (new / ".claude/projects/-demo/s1.jsonl").exists()
     assert (new / ".claude-work/settings.json").readlink() == new / ".claude/projects"
     assert (new / ".claude/.credentials.json").read_text() == "this host's"  # kept, not imported
@@ -192,7 +194,7 @@ def test_two_parts_landing_at_one_place_are_refused(home):
 def test_nested_places_stay_their_parts(home, monkeypatch):
     """State and scratch inside the data dir: credentials and the account store go only as
     themselves, a backup not at all, and an import without scratch leaves this host's pages
-    (and its DB with its WAL) where they are."""
+    (and its DB with its WAL, and its recordings) where they are."""
     old = home("old")
     monkeypatch.setenv("XDG_STATE_HOME", str(old / "share"))
     monkeypatch.setenv("XDG_DATA_HOME", str(old / "share"))
@@ -216,13 +218,15 @@ def test_nested_places_stay_their_parts(home, monkeypatch):
                 or "profiles/" in n or "live-audio" in n]
 
     new = home("new")
-    for var, path in (("XDG_STATE_HOME", "share"), ("XDG_DATA_HOME", "share"),
+    for var, path in (("XDG_STATE_HOME", "share/tmux-rc/previews"), ("XDG_DATA_HOME", "share"),
                       ("TMUXRC_SCRATCH_DIR", "share/tmux-rc/previews/pages"),
                       ("TMUXRC_HISTORY_DB", "share/tmux-rc/previews/pages/h.sqlite3")):
         monkeypatch.setenv(var, str(new / path))
     write(new / "share/tmux-rc/previews/pages/mine/index.html")
     write(new / "share/tmux-rc/previews/pages/h.sqlite3-wal")
+    write(new / "share/tmux-rc/previews/tmux-rc/live-audio/s-2/mic.wav")  # in a data part here
     export.restore(io.BytesIO(out.getvalue()))
+    assert (new / "share/tmux-rc/previews/tmux-rc/live-audio/s-2/mic.wav").exists()
     assert (new / "share/tmux-rc/previews/other.txt").exists()
     assert (new / "share/tmux-rc/previews/pages/mine/index.html").exists()
     assert (new / "share/tmux-rc/previews/pages/h.sqlite3-wal").exists()

@@ -3,7 +3,7 @@
 [Website & documentation](https://querystory.github.io/tmux-rc/)
 
 Watch and control whatever runs in a tmux pane — AI coding agents like Codex, Claude
-Code, Gemini CLI, OpenCode and omp, or any other program that prints text — from your
+Code, Gemini CLI, OpenCode, omp and Freehand, or any other program that prints text — from your
 phone. A small local service reads a `tmux` pane, figures out what's happening, and
 shows a phone-native dashboard: status at a glance, alerts when an agent is blocked on
 a question, tappable answers, and a snapshot timeline.
@@ -152,7 +152,7 @@ key** rather than developer ADC (which expires and needs a browser reauth — se
 does not expand `~` (`.env.example` has the mint command).
 
 **Live Mode (voice) with GPT-Live:** set `OPENAI_API_KEY` and `TMUXRC_LIVE_MODE=1`, and
-voice uses `gpt-live-1.1` by default (`gpt-live-1` stays in the picker). Without the key it
+voice uses `gpt-live-1.1` by default. Without the key it
 falls back to Gemini on Vertex ([details](docs/design/live-mode.md#gpt-live)).
 
 ```bash
@@ -188,8 +188,9 @@ the tunnel client ship in [`deploy/systemd/`](deploy/systemd/):
 
 ```bash
 make install-units                        # copy units, enable + start them, enable-linger
+make install-digest                       # daily + weekly digest pages and the dashboard's Digest card
 make install-agent-hooks                  # Claude Code hooks: agent-history index + safety guard
-make doctor                               # what this host is missing (hooks, guard, service)
+make doctor                               # what this host is missing (hooks, guard, units)
 journalctl --user -fu tmux-rc             # daemon logs (replaces watching a pane)
 systemctl --user restart tmux-rc          # after a git pull or a .env change
 systemctl --user restart tmux-rc.target   # both halves (daemon + tunnel)
@@ -288,11 +289,11 @@ Loaded from `.env` at startup (real shell env vars still override). See `.env.ex
 | `TMUXRC_ALLOWED_ORIGINS` | the local origins on `TMUXRC_PORT` | extra browser origins allowed to write and open Live sockets: your tunnel's `https://host`. Not auth |
 | `TMUXRC_TUNNEL_SECRET_FILE` | unset | opt-in: the tunnel client must echo this file's secret before its `X-Tunnel-User` is trusted ([SECURITY.md](SECURITY.md)) |
 | `TMUXRC_AUDIT_KEYS` | `1` | `0` logs actions without the keys typed (no-echo passwords would otherwise reach the journal) |
-| `TMUXRC_UPLOAD_MAX_MB` | `50` | the most file bytes one send carries; the app refuses a bigger draft before sending it. Set it under your front door's request cap (a tunnel through Cloud Run takes 32 MiB, so `30`) |
+| `TMUXRC_UPLOAD_MAX_MB` | `50` | the most file bytes one send carries; the app refuses a bigger draft before sending it (files go in slices, so a proxy's request cap does not bound it) |
 | `TMUXRC_API_DOCS` | unset | `1` serves `/apidocs` and `/apiredoc` (they load third-party JS); `/openapi.json` is always on |
 | `TMUXRC_DOCS_DIR` | `docs-site/serve` beside the package | the built docs site served at `/docs/` (`make docs`); absent = no Docs button |
 | `TMUXRC_ENTER_SETTLE_S` | `0.3` | pause between typed text and the Return that submits it; agent TUIs read a Return inside a paste burst as a newline. Raise it if a TUI swallows submits, `0` disables |
-| `TMUXRC_LAUNCHERS` | Claude, Codex, OpenCode, omp, Gemini, Antigravity, Shell | New session entries, inline JSON or a path to it: `[{"label":"Codex (high)","command":"codex -c model_reasoning_effort=high","icon":"codex"}]`. `icon`: a built-in logo (claude/codex/gemini/antigravity/opencode/omp/shell) or an image URL; `provider` (`claude`/`codex`) picks whose [accounts](docs/design/agent-accounts.md) it runs on when the icon does not say |
+| `TMUXRC_LAUNCHERS` | Claude, Codex, OpenCode, omp, Freehand, Gemini, Antigravity, Shell | New session entries, inline JSON or a path to it: `[{"label":"Codex (high)","command":"codex -c model_reasoning_effort=high","icon":"codex"}]`. `icon`: a built-in logo (claude/codex/gemini/antigravity/opencode/omp/freehand/shell) or an image URL; `provider` (`claude`/`codex`) picks whose [accounts](docs/design/agent-accounts.md) it runs on when the icon does not say |
 | `TMUXRC_LIVE_MODE` | unset (off) | `1` enables Chat and Voice ([Live Mode](docs/design/live-mode.md)) |
 | `TMUXRC_LIVE_REGION` | `us-central1` | Vertex region for voice models (needs one that serves them; not `global`) |
 | `TMUXRC_LIVE_MODELS` | Gemini 2.5 voice on Vertex, plus the chat defaults | the models Chat and Voice offer, inline JSON or a path (`.env.example` has the shape, backends and rates) |
@@ -304,6 +305,7 @@ Loaded from `.env` at startup (real shell env vars still override). See `.env.ex
 | `TMUXRC_SCRATCH_ADVERTISE` | unset (off) | `1` exports the scratch dir and URLs to tmux's global environment, so agents in new panes find it |
 | `TMUXRC_SCRATCH_URL` | unset | the URL you open tmux-rc at, plus `/scratch`, advertised with the dir |
 | `TMUXRC_THUMB_BROWSER` | Playwright's bundled headless Chromium | the browser that renders scratch thumbnails; never your own profile |
+| `TMUXRC_MENTIONS_DIR` | unset (off) | a folder of Markdown notes: a line starting `@claude <request>` (or `@codex`, `@gemini`, `@omp`) in one of its `.md` files opens a window with that agent started on the request, once — [docs/design/mention-trigger.md](docs/design/mention-trigger.md) |
 | `TMUXRC_HISTORY_DB` | `~/.local/state/tmux-rc/history.sqlite3` | the history database (pane history, usage, layouts for restore) |
 | `TMUXRC_AGENT_HISTORY` / `AGENT_HISTORY_DIR` | on `PATH` or `~/.local/bin` / `~/agent-history` | the `agent-history` binary Chat uses to find past conversations, and its index |
 | `TMUXRC_PREFER_IPV4` | `1` | outbound connections prefer IPv4; `0` if your v6 works and v4 does not |

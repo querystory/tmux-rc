@@ -103,6 +103,17 @@ def test_digest_exposes_accumulated_prs():
     assert w.digest()[0]["cwd"] == "/repo/worktree"
 
 
+def test_digest_window_name_is_only_one_the_user_gave():
+    # tmux_label is tmux.Pane.label, which is the window name only when the user named it.
+    # A parse may refine `label` to the agent's session name; the window name survives it.
+    w = Watcher(None)
+    w.states = [
+        {"pane_id": "%1", "label": "refined", "tmux_label": "taxes:3", "window_name": "taxes:3"},
+        {"pane_id": "%2", "label": "dev:4", "tmux_label": "dev:4", "window_name": "claude"},
+    ]
+    assert [d["window_name"] for d in w.digest()] == ["taxes:3", None]
+
+
 def test_associations_keep_recent_evidence_with_a_fixed_budget():
     w = Watcher(None)
     for number in range(1, W.MAX_PRS_PER_PANE + 1):
@@ -200,3 +211,36 @@ def test_a_pane_outside_a_checkout_publishes_only_the_pr_its_screen_names(monkey
     pane = _Pane()
     monkeypatch.setattr(pane, "cwd", "/home/dev/src/acme")
     assert w._tick_pane(pane)["prs"] == [{"repo": "acme/shop", "number": 817}]
+
+
+def test_a_screen_link_keeps_when_it_first_showed_until_it_leaves():
+    w = Watcher(None, use_llm=False)
+    a, b = {"href": "https://a.example/", "text": "A"}, {"href": "https://b.example/"}
+
+    def seen(at, links):
+        card = w._first_seen({"pane_id": "%1", "updated_at": at,
+                              **({"links": links} if links else {})})
+        return [x["seen"] for x in card.get("links") or []]
+    assert seen(200, [a]) == [200]
+    assert seen(300, [b, a]) == [300, 200]  # a: still when it first showed
+    assert seen(400, None) == []  # a read with no links: both left the screen
+    assert seen(500, [a]) == [500]  # so a is new again
+    assert seen(600, [{**a, "seen": 1}]) == [500]  # the model's own "seen" is no stamp
+    w._first_seen({"pane_id": "%1", "updated_at": 700, "links": [{"href": []}, a]})  # no TypeError
+    w._gc(alive=set())
+    assert "%1" not in w._link_seen
+
+
+def test_a_new_conversation_in_the_pane_does_not_inherit_the_last_ones_prs(monkeypatch):
+    w, on = Watcher(None), {"sessionId": "old"}
+    monkeypatch.setattr(W.transcript, "claude_session", lambda pane: on)
+    w._accumulate_prs("%1", [{"repo": "example-org/example-app", "number": 1}], _Pane())
+    on = {"sessionId": "new"}
+    w._accumulate_prs("%1", [{"repo": "example-org/example-app", "number": 2}], _Pane())
+    w._prs["%1"].append({"repo": "example-org/example-app", "number": 3})  # an older card's
+    monkeypatch.setattr(W.stale, "check", lambda s, p: {"session_id": "new"})
+    monkeypatch.setattr(w._pr_titles, "enrich", list)
+    w._parse_valid["%1"], w.use_llm = True, False
+    s = w._finish({"pane_id": "%1"}, _Pane())
+    assert [p["number"] for p in s["stale"]["prs"]] == [2, 3]  # the verdict never reads #1
+    assert [p["number"] for p in s["prs"]] == [1, 2, 3]  # the links are the pane's, as ever

@@ -92,11 +92,39 @@ def test_attachments_over_the_limit_in_all_type_nothing(client, monkeypatch):
     assert "limit" in response.json()["detail"]
     assert events == []
     assert send(6, 4).status_code == 200
+    monkeypatch.setattr(server, "UPLOAD_MAX_BYTES", 40)  # room for the upload id's field
+    upload = "cd" * 16  # bytes sent ahead in slices count toward the same total
+    assert client.post(f"/api/panes/%1/uploads/{upload}", content=b"x" * 30).is_success
+    response = client.post("/api/panes/%1/compose", files=[
+        ("file", ("a.bin", b"x" * 8, "application/octet-stream")),
+        ("upload", (None, upload)), ("file", ("b.bin", b"xxx", "application/octet-stream")),
+    ])
+    assert response.status_code == 413 and "limit" in response.json()["detail"]
 
 
 def test_version_reports_the_upload_limit(client, monkeypatch):
     monkeypatch.setattr(server, "UPLOAD_MAX_BYTES", 30 * 2**20)
     assert client.get("/api/version").json()["upload_max_bytes"] == 30 * 2**20
+
+
+def test_a_file_sent_ahead_in_slices_arrives_whole(client, monkeypatch, tmp_path):
+    """A file sent ahead in slices arrives whole, joined to the draft's part that names it."""
+    events = []
+    monkeypatch.setattr(tmux, "_run", typed(events.append))
+    monkeypatch.setattr(server, "_deliver_image", lambda pane, data, path, pid: events.append(path))
+    upload = "ab" * 16
+    for part in (b"one-", b"two-"):
+        assert client.post(f"/api/panes/%1/uploads/{upload}", content=part).is_success
+    assert client.post("/api/panes/%1/compose", files=[
+        ("upload", (None, upload)), ("file", ("bundle.zip", b"end", "application/zip")),
+    ]).is_success
+    staged, = tmp_path.iterdir()  # the slices are gone, joined into the one staged file
+    assert staged.read_bytes() == b"one-two-end" and events == [str(staged), "Enter"]
+    assert client.post("/api/panes/%1/uploads/x", content=b"").status_code == 400
+    monkeypatch.setattr(server, "UPLOAD_MAX_BYTES", 3)
+    assert client.post(f"/api/panes/%1/uploads/{upload}", content=b"ok").is_success
+    assert client.post(f"/api/panes/%1/uploads/{upload}", content=b"four").status_code == 413
+    assert not list(tmp_path.glob("part-*"))  # the accepted slice went with it
 
 
 def test_a_send_from_the_scratch_viewer_names_its_page(client, monkeypatch, tmp_path):

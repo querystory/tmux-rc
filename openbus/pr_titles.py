@@ -8,6 +8,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event, Lock
 
+FINISHED = ("MERGED", "CLOSED")
+
 
 def run_gh(args: list[str], timeout: float, stopping: Event | None = None) -> str | None:
     """gh's stdout whatever its exit status (a GraphQL reply with partial errors still
@@ -30,7 +32,7 @@ def run_gh(args: list[str], timeout: float, stopping: Event | None = None) -> st
 
 
 def fetch_pr(repo: str, number: int, stopping: Event | None = None) -> dict | None:
-    stdout = run_gh(["pr", "view", str(number), "--repo", repo, "--json", "title,state"], 8,
+    stdout = run_gh(["pr", "view", str(number), "--repo", repo, "--json", "title,state,isDraft"], 8,
                     stopping)
     try:
         data = json.loads(stdout or "")
@@ -38,6 +40,7 @@ def fetch_pr(repo: str, number: int, stopping: Event | None = None) -> dict | No
         return {
             "title": title.strip()[:300] if isinstance(title, str) and title.strip() else None,
             "state": state if state in ("OPEN", "MERGED", "CLOSED") else None,
+            "draft": data.get("isDraft") is True,
         }
     except (ValueError, AttributeError):
         return None
@@ -61,7 +64,9 @@ class PRTitles:
         self._pool.shutdown(wait=False, cancel_futures=True)
 
     def enrich(self, prs: list[dict]) -> list[dict]:
-        """Titled copies of the still-open PRs; merged/closed ones are dropped."""
+        """Titled copies of the PRs, each with its state once read and saying which are
+        drafts. A merged or closed one keeps its state, a merged one never looked up again:
+        the Links hide them (shown), the Stale view's verdict reads them (stale.py)."""
         with self._lock:
             return self._enrich(prs)
 
@@ -78,6 +83,9 @@ class PRTitles:
             del self._cache[next(iter(self._cache))]
         out = []
         for pr in prs:
+            if pr.get("state") == "MERGED":  # final; a closed PR can be reopened
+                out.append(pr)
+                continue
             key = (pr["repo"].lower(), pr["number"])
             expires, info = self._cache.get(key, (0, None))
             if (not self._closed and expires <= now and key not in self._pending
@@ -88,8 +96,13 @@ class PRTitles:
                     # stop() runs on the event loop while enrich() runs in a worker.
                     if not self._closed:
                         raise
-            if (info or {}).get("state") in ("MERGED", "CLOSED"):
-                continue  # finished upstream: no longer a link worth showing
-            title = (info or {}).get("title")
-            out.append({**pr, **({"title": title} if title else {})})
+            title = (info or {}).get("title")  # a draft marked ready stops being one
+            out.append({**pr, **({"title": title} if title else {}),
+                        **({"draft": info.get("draft", False)} if info else {}),
+                        **({"state": info["state"]} if (info or {}).get("state") else {})})
         return out
+
+
+def shown(prs: list[dict]) -> list[dict]:
+    """The PRs still worth a link: those finished upstream are not."""
+    return [pr for pr in prs if pr.get("state") not in FINISHED]
