@@ -80,7 +80,8 @@ reviewRequests(first:10){nodes{requestedReviewer{__typename ... on User{login}
 reviews(last:40){nodes{author{__typename login} state submittedAt body commit{oid}}}
 reviewThreads(first:60){totalCount nodes{isResolved
 comments(first:1){nodes{author{__typename login}}}}}
-comments(last:5){nodes{author{__typename login} createdAt body}}
+comments(last:5){pageInfo{hasPreviousPage startCursor}
+nodes{author{__typename login} createdAt body}}
 commits(last:1){nodes{commit{committedDate statusCheckRollup{state}}}}}}}}"""
 ONE = "query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){" \
     + QUERY.split("PullRequest{", 1)[1].removesuffix("}}}}") + "}}}"
@@ -109,6 +110,20 @@ def ts(stamp_: str | None) -> float:
 
 def human(author: dict | None, me: str) -> bool:
     return bool(author) and author.get("__typename") != "Bot" and author.get("login") != me
+
+
+def cut(n: dict, me: str) -> bool:
+    """Whether the comments read stop short of the author's last word, so one before them
+    may still await a reply (a question, then a run of bot status comments)."""
+    page = n["comments"]
+    if not page.get("pageInfo", {}).get("hasPreviousPage"):
+        return False
+    commit = (n["commits"]["nodes"] or [{}])[0].get("commit") or {}
+    last = max([ts(commit.get("committedDate"))] + [ts(r["submittedAt"])
+               for r in n["reviews"]["nodes"] if (r["author"] or {}).get("login") == me])
+    nodes = page["nodes"]
+    return not any((c["author"] or {}).get("login") == me for c in nodes) and (
+        not nodes or ts(nodes[0]["createdAt"]) > last)
 
 
 def facts(n: dict, me: str, ci: str | None = None) -> dict:
@@ -296,6 +311,23 @@ def gql(query: str, **vars_) -> dict:
     return json.loads(out)["data"]
 
 
+OLDER = """query($o:String!,$r:String!,$n:Int!,$before:String){repository(owner:$o,name:$r){
+pullRequest(number:$n){comments(last:50,before:$before){pageInfo{hasPreviousPage startCursor}
+nodes{author{__typename login} createdAt body}}}}}"""
+
+
+def backfill(n: dict, me: str) -> dict:
+    """Read a PR's comments back as far as the author's last word (see cut)."""
+    owner, name = n["repository"]["nameWithOwner"].split("/")
+    while cut(n, me):
+        older = gql(OLDER, o=owner, r=name, n=n["number"],
+                    before=n["comments"]["pageInfo"]["startCursor"])
+        older = older["repository"]["pullRequest"]["comments"]
+        n["comments"] = {"pageInfo": older["pageInfo"],
+                         "nodes": older["nodes"] + n["comments"]["nodes"]}
+    return n
+
+
 def load_config() -> dict:
     cfg = dict(DEFAULTS)
     if CONFIG.exists():
@@ -391,9 +423,10 @@ def gone(key: str) -> str:
 
 
 def working(p: dict) -> bool:
-    """Whether a pane may still be at work on its PRs: running or compacting, waiting on
+    """Whether a pane may still be at work on its PRs: running, compacting or paused for
+    quota (it resumes at the reset), waiting on
     something it started (a subagent, CI), with subagents out, or active lately."""
-    return (p.get("activity") in ("running", "compacting")
+    return (p.get("activity") in ("running", "compacting", "quota_blocked")  # resumes itself
             or (p.get("activity") == "waiting" and p.get("waiting_on") == "external")
             or bool(p.get("agents")) or (p.get("idle_seconds") or 0) < BUSY)
 
@@ -575,7 +608,7 @@ def fix(repo: str, number: int, cfg: dict) -> int:
         owner, name = repo.split("/")
         n = gql(ONE, o=owner, r=name, n=number)["repository"]["pullRequest"]
         me = whoami()
-        f = facts(n, me, required_ci(repo, number))
+        f = facts(backfill(n, me), me, required_ci(repo, number))
         if f["fork"]:  # its branch lives in the fork; one of that name here is another's
             log(f"{key}: from a fork; no agent can push to it")
             return 1
@@ -864,8 +897,9 @@ def run(cfg: dict, dry: bool) -> None:
             continue
         seen.add(key)
         f = facts(n, me)
-        if f["ci"] != "pass" and not f["draft"] and now - f["updated"] <= active:
-            f = facts(n, me, required_ci(f["repo"], f["number"]))  # only required checks block
+        if not f["draft"] and now - f["updated"] <= active:  # dormant ones are never acted on
+            f = facts(backfill(n, me), me, required_ci(f["repo"], f["number"])
+                      if f["ci"] != "pass" else None)  # only required checks block
         owner = (live or {}).get(f["url"].lower()) or {}
         f["session"] = owner.get("name") if owner.get("busy") else None
         memo = st["memo"].setdefault(f["key"], {})
@@ -941,7 +975,8 @@ def run(cfg: dict, dry: bool) -> None:
 def clean(repo: str, number: int) -> int:
     owner, name = repo.split("/")
     n = gql(ONE, o=owner, r=name, n=number)["repository"]["pullRequest"]
-    issues = problems(facts(n, whoami(), required_ci(repo, number)))
+    me = whoami()
+    issues = problems(facts(backfill(n, me), me, required_ci(repo, number)))
     if n["mergeable"] == "UNKNOWN":
         issues.append("mergeability not computed yet")
     print(f"{repo}#{number}: " + ("clean" if not issues else "not clean: " + "; ".join(issues)))

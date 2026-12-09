@@ -179,8 +179,23 @@ def test_a_pane_waiting_on_its_own_subagents_or_ci_is_still_working():
     assert S.working({**idle, "activity": "waiting", "waiting_on": "external"})
     assert S.working({**idle, "agents": 2})
     assert S.working({**idle, "activity": "compacting"})
+    assert S.working({**idle, "activity": "quota_blocked"})
     assert not S.working({**idle, "activity": "waiting", "waiting_on": "user"})
 
 
 def test_one_pr_takes_one_lock_however_its_repository_is_spelled():
     assert S.slug("Example-Org/Kiln#7") == S.slug("example-org/kiln#7")
+
+
+def test_a_question_buried_under_bot_comments_is_read_back_to():
+    bots = [{"author": user("ci-bot", bot=True), "createdAt": f"2030-05-10T11:0{i}:00Z",
+             "body": "status"} for i in range(5)]
+    n = node(comments=bots)
+    n["comments"]["pageInfo"] = {"hasPreviousPage": True, "startCursor": "c0"}
+    assert S.cut(n, "me")  # the window starts after the last commit: something may be hidden
+    n["comments"]["nodes"].insert(0, {"author": user("me"), "createdAt": "2030-05-10T10:30:00Z",
+                                      "body": "pushed"})
+    assert not S.cut(n, "me")  # the author's own word is in view: nothing before it matters
+    n = node(comments=bots, committed="2030-05-10T11:02:00Z")
+    n["comments"]["pageInfo"] = {"hasPreviousPage": True, "startCursor": "c0"}
+    assert not S.cut(n, "me")  # the window reaches back past the last commit
