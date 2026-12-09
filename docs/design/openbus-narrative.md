@@ -63,12 +63,14 @@ is actually new. Three choices make it safe enough to try:
 - **It cites, and the person can see every answer it gave.** A precedent applied
   silently and wrongly is worse than a buzz. The reason a judge can be trusted is that
   "decided on the record" points at the record.
-- **Irreversible actions stay the person's.** Spawn hard-codes gates only for what cannot
-  be undone, such as payments. That is the tiered confirmation this design already uses
-  for humans (below), applied to the judge.
-- **Its rules are harvested, not written.** The [operator](operator.md) proposes answering
-  routine prompts under rules the user writes in advance. That is the upfront-spec fix
-  again; the person's rules exist already, as the answers they gave.
+- **It judges the work, never permissions.** Precedent can settle a question of taste
+  or direction ("same layout as last time?"); it never grants a tool or command
+  permission, which stays an explicit delegation per action class and pane, as the
+  [operator](operator.md) requires. Spawn likewise hard-codes gates for what cannot be
+  undone, such as payments, which is this design's tiered confirmation (below).
+- **Its rules are harvested, not written.** The operator proposes answering routine
+  prompts under rules the user writes in advance. That is the upfront-spec fix again; the
+  person's answers about the work exist already, as the answers they gave.
 
 Only the substrate can feed it. Every existing tool indexes *messages*; none can answer
 "what did we decide about this" by reconciling a Claude session with the Codex review of
