@@ -36,6 +36,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -493,6 +494,28 @@ a change you cannot verify), stop and say so. Finish with JSON: status fixed (pu
 nothing left you could do), blocked (could not fix; say why), or needs_user (with question)."""
 
 
+def agent(cmd: list[str], wt: Path, env: dict, timeout: float) -> subprocess.CompletedProcess:
+    """The agent in a process group of its own. Past its time the whole group goes, its
+    shells and tools too, before the caller lets go of the PR's lock: a straggler still
+    pushing would race the next attempt."""
+    with subprocess.Popen(cmd, cwd=wt, env=env, text=True, start_new_session=True,
+                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE) as proc:
+        try:
+            out, err = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            for sig, grace in ((signal.SIGTERM, 10), (signal.SIGKILL, None)):
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(proc.pid, sig)
+                try:
+                    out, err = proc.communicate(timeout=grace)
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
+            err = f"timed out after {timeout:.0f}s\n{err or ''}"
+        return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+
+
 def fix(repo: str, number: int, cfg: dict) -> int:
     """One agent attempt on one PR, in a worktree of the steward's own clone of the repo.
     The result goes to results/<pr>.json, which the next `run` reads."""
@@ -526,8 +549,7 @@ def fix(repo: str, number: int, cfg: dict) -> int:
         runs.mkdir(parents=True, exist_ok=True)
         out = runs / f"{slug(key)}-{int(time.time())}.json"
         log(f"{key}: agent starts in {wt} (log {out})")
-        p = subprocess.run(cmd, cwd=wt, capture_output=True, text=True, env=env, check=False,
-                           timeout=cfg["agent_timeout_min"] * 60, input="")
+        p = agent(cmd, wt, env, cfg["agent_timeout_min"] * 60)
         out.write_text(p.stdout or p.stderr)
         try:
             res = json.loads(p.stdout)
