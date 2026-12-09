@@ -141,7 +141,7 @@
            Voice are toggles, icons in the head. Under them, the scratch pages opened last (app.js). -->
       <div id="sb-nav" class="sb-only"><a id="dash-nav" class="icon-button" href="#view=dashboard" aria-label="Dashboard" title="Dashboard"></a><a id="graph-nav" class="icon-button" href="#view=graph" aria-label="Graph" title="Graph" hidden></a><a id="scratch-nav" class="icon-button" href="#view=scratch" aria-label="Scratch" title="Scratch" hidden></a><div id="sb-pins"></div></div><div id="sb-recent" class="sb-only"></div>
       <div id="sb-sticky"><div id="sb-sess" class="sb-only"><b>Sessions</b></div></div>
-      <button type="button" id="restore" hidden></button>
+      <button type="button" id="restore" hidden></button><button type="button" id="stale" hidden></button>
       <div id="pane-list"></div>
       <div id="side-list" class="sb-only"></div>
       <p id="empty" class="empty" role="status">Loading sessions...</p><button type="button" id="empty-needs" class="empty-needs" hidden></button><button type="button" id="empty-history" class="empty-needs" hidden>Search previous sessions</button><button id="list-start" class="primary start-session" hidden>Start a tmux session</button>
@@ -155,6 +155,7 @@
       <div id="landing-main" class="landing-inner">
         <h2 id="landing-title"></h2>
         <p id="landing-sub" class="muted"></p><button id="landing-start" class="primary start-session" hidden>Start a tmux session</button>
+        <button type="button" id="memory-warning" hidden></button><!-- stale.js: while memory is tight -->
         <div id="session-atlas" role="region" aria-label="Session atlas"></div>
         <!-- The grid of cards under the filters, placed by atlas.js: the Fleet graph, the Digest (digest.js: a
              job outside the daemon writes it to scratch, and the card shows once it has), the
