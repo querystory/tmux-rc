@@ -422,7 +422,9 @@ Claude Code's review screen, the last tab of its multi-question picker, lists th
 answers above "❯ 1. Submit answers" / "2. Cancel". It is a menu whatever its footer says,
 since the digit submits: those rows are the question's "options", each the row's words
 after its digit, and its "prompt" stops above them (a summary drawing "Size:  Large" over
-"Crust:  Thin" is quoted "Size:  Large\nCrust:  Thin"). It has no "items": omit that field.
+"Crust:  Thin" is quoted "Size:  Large\nCrust:  Thin"). "items" belongs to a typed question
+naming rows of the agent's message; this is a menu, so its question has prompt, options and
+answer_style alone.
 """
 
 # The production parser prompt lives in parser_prompt.txt (a load-bearing ~120-line
