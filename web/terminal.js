@@ -38,13 +38,16 @@ function color256(n) {
 // rejoined into one href (wrapping heuristics computed inline per call) while the
 // anchor keeps the visible line breaks. Markdown links match first — that's how the
 // capture materializes OSC 8 — and show the label alone, URL hidden.
+// A label is what one row (or a row tmux soft-wrapped, which -J joins) shows of the link,
+// so it is as long as the pane is wide: a program that hard-wraps a long URL into
+// hyperlinked rows fills each one.
 // URL char class: exclude whitespace, quotes/brackets, and ALL control + non-ASCII
 // as explicit escapes — writing those ranges as literal bytes embedded raw control
 // chars (incl. NUL) that tools read as binary. Non-ASCII exclusion also stops TUI
 // box-drawing (│) gluing onto an href.
 const _U = "[^\\s<>\"')\\]\\u0000-\\u001F\\u007F-\\uFFFF]";
 const LINK_RE = new RegExp(
-  `\\[([^\\]\\n]{1,120})\\]\\((https?:\\/\\/${_U}+)\\)` +   // markdown [label](url)
+  `\\[([^\\]\\n]+)\\]\\((https?:\\/\\/${_U}+)\\)` +   // markdown [label](url)
   `|https?:\\/\\/${_U}+(?:\\n[ \\t]*${_U}+)*`,              // bare url (wrap-joined)
   "gi");
 const anchor = (href, shown) =>
@@ -242,7 +245,7 @@ export function renderCapture(text, { color = false } = {}) {
   // token is atomic for linkify. Anchor color comes from CSS, so dropping it is fine.
   const S = "(?:\\x1b\\[[0-9;]*m)*"; // any run of SGR
   const LINK_TOKEN = new RegExp(
-    `\\[${S}[^\\]\\n]{1,120}${S}\\]${S}\\(${S}https?:\\/\\/[^)\\s\\x1b]+${S}\\)`, "g");
+    `\\[${S}[^\\]\\n]+${S}\\]${S}\\(${S}https?:\\/\\/[^)\\s\\x1b]+${S}\\)`, "g");
   clean = clean.replace(LINK_TOKEN, (tok) => tok.replace(/\x1b\[[0-9;]*m/g, ""));
   const st = { b: 0, d: 0, i: 0, u: 0, fg: "", bg: "" };
   const styleAttr = () => {

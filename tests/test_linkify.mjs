@@ -29,3 +29,27 @@ test("a wrap-joined URL ending in a comma links without it", () => {
   assert.deepEqual(hrefs(lines.join("\n")), ["https://ex.com/very/long/path/end", "https://ex.com/very/long/path/end"]);
   assert.ok(lines[1].startsWith('<a href="https://ex.com/very/long/path/end"') && lines[1].includes("</a>, "), lines[1]);
 });
+
+test("a long hyperlink the program hard-wrapped links every row to its whole URL", () => {
+  // Claude Code prints a long sign-in URL as an OSC 8 hyperlink and breaks it into rows
+  // itself, indented two cells, each row its own hyperlink to the whole URL. Captured,
+  // each row is "[fragment](url)" (tmux._materialize_links), and in a 123-column pane a
+  // fragment is 121 cells: more than a label used to be allowed, so the rows showed raw.
+  const url = "https://auth.example.com/o/oauth2/auth?response_type=code&client_id=1234.apps.example.com" +
+    "&redirect_uri=https%3A%2F%2Fsdk.example.com%2Fcallback.html&scope=" +
+    ["openid", ...["profile", "email", "storage.read", "storage.write", "compute", "reauth"]
+      .map((s) => `https%3A%2F%2Fwww.example.com%2Fauth%2F${s}`)].join("%20") +
+    "&state=Q7fJx2mR9pLw4TzN8vKc1A&access_type=offline&prompt=consent" +
+    "&code_challenge=Zk3pQ9wXv7LmN2rT5yB8cF1gH4jK6sD0aE3uI9oP2qW&code_challenge_method=S256";
+  const rows = url.match(/.{1,121}/g);
+  assert.ok(rows.length >= 5 && rows[0].length === 121, "the shape under test");
+  const plain = rows.map((row) => `  [${row}](${url})`).join("\n");
+  // In color the row's own color opens before it, and the last row's reset lands inside it.
+  const colored = rows.map((row, i) => `\x1b[39m  \x1b[94m[${row}${i === rows.length - 1 ? "\x1b[39m" : ""}](${url})`).join("\n");
+  for (const [capture, color] of [[plain, false], [colored, true]]) {
+    const lines = renderCaptureLines(capture, { color });
+    assert.deepEqual(hrefs(lines.join("\n")), rows.map(() => url.replaceAll("&", "&amp;")), `color ${color}`);
+    lines.forEach((line, i) => assert.ok(line.includes(`>${rows[i].replaceAll("&", "&amp;")}</a>`) &&
+      !line.includes("[") && !line.includes("]("), line));
+  }
+});
