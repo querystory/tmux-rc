@@ -2102,8 +2102,9 @@ def stop_stale(body: StaleStopBody, request: Request):
     states = {s.get("pane_id"): s for s in app.state.watcher.states}
     stopped, refused = [], []
     for pane_id, birth, sid in body.panes:
-        pane, detail = tmux.find_pane(pane_id), f"session={sid[:64]}"
+        detail = f"session={sid[:64]}"
         try:
+            pane = tmux.find_pane(pane_id)  # a failed lookup refuses this one, not the batch
             if not pane or pane.pid != birth or pane_id not in states:
                 raise ValueError("the pane changed")  # noqa: TRY301
             if not app.state.watcher.pane_parse_valid(pane_id):  # its card is an old one

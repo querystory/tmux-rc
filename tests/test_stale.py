@@ -85,6 +85,7 @@ def test_quiet_for_days_is_stale(pane):
     {**IDLE, "subagents": [{"label": "audit links", "state": "waiting"}]},
     {**IDLE, "subagents": ["audit links"]},  # a roster entry the model garbled
     {**IDLE, "subagents": 1},  # a roster that is no list at all
+    {**IDLE, "subagents": {}},  # nor an empty one
     {**IDLE, "activity": "waiting"},
     {**IDLE, "activity": "running"},
     {**IDLE, "activity": "unknown"},  # unread: never judged stale
@@ -139,16 +140,22 @@ def test_a_tmux_failure_on_one_pane_leaves_the_rest_of_the_stop(pane, monkeypatc
         if target.id == "%5":
             raise subprocess.CalledProcessError(1, ["respawn-pane"])  # its pane went away
 
+    def find(pane_id):
+        if pane_id == "%7":
+            raise subprocess.CalledProcessError(1, ["list-panes"])  # tmux busy a moment
+        return replace(pane, id=pane_id)
+
     other = replace(pane, id="%6")
     monkeypatch.setattr(stale, "stop", stop)
-    monkeypatch.setattr(tmux, "find_pane", lambda pane_id: replace(pane, id=pane_id))
+    monkeypatch.setattr(tmux, "find_pane", find)
     monkeypatch.setattr(server.app.state, "watcher", SimpleNamespace(
         states=[{"pane_id": p.id, **IDLE} for p in (pane, other)],
         pane_parse_valid=lambda pane_id: True, wake=lambda: None), raising=False)
     answer = TestClient(server.app).post("/api/stale/stop", json={
-        "panes": [["%5", pane.pid, SID], ["%6", pane.pid, SID]]}).json()
+        "panes": [["%7", pane.pid, SID], ["%5", pane.pid, SID], ["%6", pane.pid, SID]]}).json()
     assert answer["stopped"] == ["%6"]
-    assert answer["refused"] == [["%5", "it failed partway; look at its pane"]]
+    assert answer["refused"] == [["%7", "it failed partway; look at its pane"],
+                                 ["%5", "it failed partway; look at its pane"]]
 
 
 def test_forget_answers_the_waiting_phones(monkeypatch):
