@@ -300,6 +300,7 @@ def later(job, name: str, tell) -> None:
 
 RETRY = (60.0, 3600.0)  # a failed copy's first wait for a retry, doubled to at most this
 _retries: dict[str, tuple[float, float]] = {}  # name -> (when to retry, the last wait)
+_admit = threading.Lock()
 
 
 def ready(root: Path, name: str, web: Path, tell) -> None:
@@ -313,10 +314,11 @@ def ready(root: Path, name: str, web: Path, tell) -> None:
         _retries.pop(name, None)
         later(lambda: publish(root, name, web), name, tell)
         return
-    due, wait = _retries.setdefault(name, (time.monotonic() + RETRY[0], RETRY[0]))
-    if time.monotonic() < due:  # waiting, or a retry still running (due never)
-        return
-    _retries[name] = (math.inf, wait)
+    with _admit:  # the scan and the thumbnail worker alike: one retry admitted
+        due, wait = _retries.setdefault(name, (time.monotonic() + RETRY[0], RETRY[0]))
+        if time.monotonic() < due:  # waiting, or a retry still running (due never)
+            return
+        _retries[name] = (math.inf, wait)
 
     def retry() -> None:
         try:
