@@ -26,8 +26,8 @@ def node(*, repo="example-org/kiln", rollup="SUCCESS", mergeable="MERGEABLE", de
             "labels": {"nodes": [{"name": x} for x in labels]},
             "reviewRequests": {"nodes": [{"requestedReviewer": r} for r in requests]},
             "reviews": {"nodes": reviews},
-            "reviewThreads": {"nodes": [{"isResolved": False, "comments": {"nodes": [
-                {"author": a}]}} for a in threads]},
+            "reviewThreads": {"totalCount": len(threads), "nodes": [
+                {"isResolved": False, "comments": {"nodes": [{"author": a}]}} for a in threads]},
             "comments": {"nodes": list(comments)},
             "commits": {"nodes": [{"commit": {"committedDate": committed,
                                               "statusCheckRollup": {"state": rollup}}}]}}
@@ -62,6 +62,12 @@ def test_clean_without_reviewer_asks_the_routed_one_or_the_user():
     s, why, _ = state(node(repo="example-org/other"))
     assert s == "needs-user" and "no default reviewer" in why
     assert state(node(requests=[user("potter")]))[0] == "waiting"
+
+
+def test_threads_past_one_read_count_as_unresolved():
+    n = node()
+    n["reviewThreads"]["totalCount"] = 61
+    assert S.facts(n, "me")["threads"] == 61
 
 
 def test_threads_conflicts_and_failures_need_a_fix_once_per_head():
@@ -111,6 +117,8 @@ def test_changes_requested_with_no_thread_needs_you():
 def test_dormant_and_draft_prs_are_never_acted_on():
     old = node(mergeable="CONFLICTING", updated="2030-03-01T00:00:00Z")
     assert state(old) == ("dormant", "conflicts with its base", "")
+    ready = node(reviews=[review("potter", "APPROVED")], updated="2030-03-01T00:00:00Z")
+    assert state(ready)[0] == "dormant" and S.mergeable(*state(ready)[:2])
     assert state(node(draft=True)) == ("draft", "draft", "")
 
 
@@ -125,3 +133,12 @@ def test_news_pushes_transitions_into_needs_you_reviews_and_merges_once():
     gone = {**row, "gone": "merged"}
     assert S.news({"o/kiln#7": gone}, {}) == ["kiln#7: Glaze the cups - merged"]
     assert S.news({"o/kiln#7": {**gone, "told": True}}, {}) == []
+    draft = {**waiting, "state": "draft"}
+    assert S.news({"o/kiln#7": draft}, {"o/kiln#7": {**draft, "heard": 2.0}}) == []
+
+
+def test_send_now_from_outside_the_daemon_never_writes_its_store(tmp_path):
+    from openbus.push import ReadOnlyStore, send_now
+    store = ReadOnlyStore(tmp_path / "push.json")
+    assert send_now("Ready", "One PR", "/m", "pr-steward", store) == 0
+    assert not store.path.exists()

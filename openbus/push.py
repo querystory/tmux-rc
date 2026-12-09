@@ -502,11 +502,21 @@ def _post(subscription: dict, payload: dict, private: str, ttl: int = 600) -> No
     )
 
 
+class ReadOnlyStore(PushStore):
+    """The daemon's store as another process sees it: never written, so it cannot undo the
+    daemon's writes (a new subscription, a dropped one) or mint keys of its own."""
+
+    def _save(self) -> None:
+        pass
+
+
 def send_now(title: str, body: str, url: str, tag: str, store: PushStore | None = None) -> int:
     """One notification to every subscribed device, from a script outside the daemon (a
-    timer's), synchronously; how many devices took it. It only reads the store: dropping a
-    dead subscription is the daemon's job, and a second writer could undo its writes."""
-    store = store or PushStore()
+    timer's), synchronously; how many devices took it. Dropping a dead subscription stays
+    the daemon's job."""
+    store = store or ReadOnlyStore()
+    if not store.path.exists():  # no daemon has made keys yet, so no device subscribed
+        return 0
     private, _ = store.keys()
     payload = {"title": _push_text(title, 100), "body": _push_text(body, PUSH_BODY_MAX),
                "tag": tag, "url": url, "actions": []}

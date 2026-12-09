@@ -44,6 +44,9 @@ import urllib.request
 from datetime import datetime
 from pathlib import Path
 
+from dotenv import load_dotenv
+
+from openbus.config import dotenv_path
 from openbus.push import send_now
 from openbus.scratch_publish import stamp
 from scripts.pr_loop import COPILOT, brand_kit
@@ -74,7 +77,8 @@ isCrossRepository repository{nameWithOwner} labels(first:10){nodes{name}}
 reviewRequests(first:10){nodes{requestedReviewer{__typename ... on User{login}
 ... on Bot{login} ... on Team{slug}}}}
 reviews(last:40){nodes{author{__typename login} state submittedAt body commit{oid}}}
-reviewThreads(first:60){nodes{isResolved comments(first:1){nodes{author{__typename login}}}}}
+reviewThreads(first:60){totalCount nodes{isResolved
+comments(first:1){nodes{author{__typename login}}}}}
 comments(last:5){nodes{author{__typename login} createdAt body}}
 commits(last:1){nodes{commit{committedDate statusCheckRollup{state}}}}}}}}"""
 ONE = "query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){" \
@@ -142,7 +146,9 @@ def facts(n: dict, me: str, ci: str | None = None) -> dict:
         "copilot": any((r["author"] or {}).get("login") == COPILOT
                        and (r["commit"] or {}).get("oid") == head for r in reviews),
         "copilot_asked": any("copilot" in (r.get("login") or "").lower() for r in requested),
-        "threads": len(threads),
+        # Past the threads one read covers, the rest count as unresolved: never clean unseen.
+        "threads": len(threads) + n["reviewThreads"]["totalCount"]
+        - len(n["reviewThreads"]["nodes"]),
         "human_threads": sum(human(((t["comments"]["nodes"] or [{}])[0]).get("author"), me)
                              for t in threads),
         "humans": sorted({r.get("login") or r.get("slug") for r in requested
@@ -179,12 +185,18 @@ def classify(f: dict, cfg: dict, memo: dict, now: float, running: bool) -> tuple
     or "" (nothing to do but wait or ask the user)."""
     if f["draft"]:
         return "draft", "draft", ""
-    dormant = now - f["updated"] > cfg["active_days"] * 86400
+    state, why, action = _classify(f, cfg, memo, now, running)
+    if now - f["updated"] > cfg["active_days"] * 86400 and not running:
+        return "dormant", why, ""  # untouched too long: listed, never acted on or pushed
+    return state, why, action
+
+
+def _classify(f: dict, cfg: dict, memo: dict, now: float, running: bool) -> tuple[str, str, str]:
     asks = f["unanswered"] or (f["asked"] if not f["threads"] else [])
     if asks:
         u = asks[-1]
         verb = "commented" if f["unanswered"] else "requested changes"
-        return "dormant" if dormant else "needs-user", f"@{u['who']} {verb}: {u['text']}", ""
+        return "needs-user", f"@{u['who']} {verb}: {u['text']}", ""
     result = memo.get("result") or {}
     if result.get("status") == "needs_user" and result.get("head") == f["head"]:
         ask = result.get("question") or result["summary"]
@@ -194,8 +206,6 @@ def classify(f: dict, cfg: dict, memo: dict, now: float, running: bool) -> tuple
     if running:
         return "needs-fix", "an agent is fixing it: " + ", ".join(fixable or issues), ""
     if fixable:
-        if dormant:
-            return "dormant", ", ".join(issues), ""
         if memo.get("attempts", 0) >= cfg["attempts_per_day"]:
             return "needs-user", f"stuck after {memo['attempts']} fix attempts today: " \
                 + ", ".join(fixable), ""
@@ -212,8 +222,6 @@ def classify(f: dict, cfg: dict, memo: dict, now: float, running: bool) -> tuple
     if f["unknown"]:  # GitHub computes it lazily; the next run knows
         return "waiting", "GitHub is still checking it against its base", ""
     if not f["copilot"]:
-        if dormant:
-            return "dormant", "Copilot has not reviewed the head", ""
         asked = f["copilot_asked"] or memo.get("copilot_for") == f["head"]
         return "waiting", "Copilot is reviewing the head" if asked else \
             "asking Copilot to review the head", "" if asked else "copilot"
@@ -227,8 +235,6 @@ def classify(f: dict, cfg: dict, memo: dict, now: float, running: bool) -> tuple
         who = ", ".join("@" + h for h in f["humans"])
         verb = "changes requested by" if f["changes"] else "waiting on review from"
         return "waiting", f"clean, {verb} {who}", ""
-    if dormant:
-        return "dormant", "clean, no reviewer", ""
     reviewer = cfg["reviewers"].get(f["repo"])
     if not reviewer:
         return "needs-user", "clean, and this repo has no default reviewer: pick one", ""
@@ -236,7 +242,8 @@ def classify(f: dict, cfg: dict, memo: dict, now: float, running: bool) -> tuple
 
 
 def mergeable(state: str, reason: str) -> bool:
-    return state == "needs-user" and reason.endswith("ready to merge")
+    """Offer Merge: ready, even on a PR gone dormant while it waited for you."""
+    return state in ("needs-user", "dormant") and reason.endswith("ready to merge")
 
 
 def news(old: dict, new: dict) -> list[str]:
@@ -245,6 +252,8 @@ def news(old: dict, new: dict) -> list[str]:
     lines = []
     for key, n in new.items():
         o = old.get(key, {})
+        if n["state"] in ("draft", "dormant"):  # silent by promise
+            continue
         short = f"{key.split('/')[1]}: {n['title'][:48]}"
         if n["state"] == "needs-user" and (o.get("state"), o.get("reason")) != (
                 "needs-user", n["reason"]):
@@ -296,13 +305,15 @@ def load_state() -> dict:
 def save_state(st: dict) -> None:
     path = STATE_DIR / "state.json"
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
+    tmp = path.with_suffix(f".{os.getpid()}.tmp")
     tmp.write_text(json.dumps(st, indent=1))
     tmp.replace(path)
 
 
 def slug(key: str) -> str:
-    return re.sub(r"[^A-Za-z0-9]+", "-", key).strip("-")
+    """A file and unit name for `key`: readable, and unique by its hash suffix."""
+    tag = hashlib.sha256(key.encode()).hexdigest()[:8]
+    return re.sub(r"[^A-Za-z0-9]+", "-", key).strip("-") + "-" + tag
 
 
 @contextlib.contextmanager
@@ -379,7 +390,8 @@ def owners_of(cfg: dict) -> tuple[dict, dict]:
             head = fh.read(6000)
         if "\nprs:" not in head:
             continue
-        meta = dict(re.findall(r"^(\w+): (.*)$", head.split("\n---", 2)[1], re.MULTILINE))
+        front = head.removeprefix("---\n").split("\n---", 1)[0]  # its front matter
+        meta = dict(re.findall(r"^(\w+): (.*)$", front, re.MULTILINE))
         with contextlib.suppress(ValueError):
             for url in json.loads(meta.get("prs", "[]")):
                 at = meta.get("last_active", "")
@@ -396,7 +408,7 @@ def act(f: dict, action: str, memo: dict, cfg: dict, dry: bool, now: float) -> N
         log(f"{f['key']}: request Copilot on {f['head'][:8]}" + " (dry run)" * dry)
         if not dry:
             sh(["gh", "api", f"repos/{f['repo']}/pulls/{f['number']}/requested_reviewers",
-                "-X", "POST", "-f", f"reviewers[]={COPILOT}[bot]"], check=False)
+                "-X", "POST", "-f", f"reviewers[]={COPILOT}[bot]"])
             memo["copilot_for"] = f["head"]
     elif action.startswith("review:"):
         who = action.split(":", 1)[1]
@@ -469,9 +481,13 @@ def fix(repo: str, number: int, cfg: dict) -> int:
         me = whoami()
         f = facts(n, me, required_ci(repo, number))
         clone = STATE_DIR / "repos" / slug(repo)
-        if not clone.exists():
-            sh(["git", "clone", "--filter=blob:none", "--no-checkout",
-                f"https://github.com/{repo}.git", str(clone)], timeout=1800)
+        with held(f"clone {repo}", wait=True):  # two PRs of a new repo: one clone
+            if not clone.exists():
+                part = clone.with_name(clone.name + ".part")
+                shutil.rmtree(part, ignore_errors=True)
+                sh(["git", "clone", "--filter=blob:none", "--no-checkout",
+                    f"https://github.com/{repo}.git", str(part)], timeout=1800)
+                part.rename(clone)
         refs = [f"+refs/heads/{b}:refs/remotes/origin/{b}" for b in (f["branch"], f["base"])]
         sh(["git", "fetch", "origin", *refs], cwd=clone, timeout=900)
         wt = STATE_DIR / "wt" / f"{slug(key)}-{int(time.time())}"
@@ -630,7 +646,8 @@ def card(f: dict, row: dict, live: dict, past: dict, cfg: dict) -> str:
         pane = live.get(f["url"], {})
         if pane.get("tool") in AGENTS:  # the app sends only to an agent's pane, after a sheet
             text = (f"Merge {f['url']}: I approve it from the PR steward board. Run "
-                    f"gh pr merge {f['number']} -R {f['repo']} --squash and tell me the result.")
+                    f"gh pr merge {f['number']} -R {f['repo']} --squash --match-head-commit "
+                    f"{f['head']} and tell me the result.")
             acts.insert(0, f'<button class="btn merge" data-pane="{e(pane["pane"])}" '
                            f'data-who="{e(pane["name"])}" data-text="{e(text)}">'
                            f'Merge (ask {e(pane["name"])})</button>')
@@ -803,6 +820,7 @@ def main(argv=None) -> int:
         p.add_argument("number", type=int)
     sub.add_parser("test-push")
     a = ap.parse_args(argv)
+    load_dotenv(dotenv_path())  # the daemon's settings: TMUXRC_SCRATCH_DIR, TMUXRC_PORT
     cfg = load_config()
     if a.cmd == "run":
         with held("run") as mine:
@@ -816,11 +834,12 @@ def main(argv=None) -> int:
     if a.cmd == "fix":
         return fix(a.repo, a.number, cfg)
     if a.cmd == "applied":
-        st = load_state()
         owner, name = a.repo.split("/")
         head = gql(ONE, o=owner, r=name, n=a.number)["repository"]["pullRequest"]["headRefOid"]
-        st["memo"].setdefault(f"{a.repo}#{a.number}", {})["applied"] = head
-        save_state(st)
+        with held("run", wait=True):  # the timer's read-modify-write of the same file
+            st = load_state()
+            st["memo"].setdefault(f"{a.repo}#{a.number}", {})["applied"] = head
+            save_state(st)
         log(f"{a.repo}#{a.number}: marked applied at {head[:8]}")
         return 0
     return 0 if push("PR steward: test", "If you see this, PR steward pushes reach you.",
