@@ -151,8 +151,8 @@ def test_send_now_from_outside_the_daemon_never_writes_its_store(tmp_path):
 
 def test_an_agent_past_its_time_takes_its_whole_process_group_with_it(tmp_path):
     marker = tmp_path / "late"
-    script = f"(sleep 2; touch {marker}) & sleep 30"
-    p = S.agent(["sh", "-c", script], tmp_path, {"PATH": "/usr/bin:/bin"}, 0.5)
+    script = f"(trap '' TERM; sleep 2; touch {marker}) & sleep 30"  # deaf to TERM
+    p = S.agent(["sh", "-c", script], tmp_path, {"PATH": "/usr/bin:/bin"}, 0.5, grace=0.5)
     assert p.returncode != 0 and "timed out" in p.stderr
     import time
     time.sleep(2.5)

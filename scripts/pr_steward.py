@@ -532,7 +532,8 @@ def guard() -> Path:
     return d
 
 
-def agent(cmd: list[str], wt: Path, env: dict, timeout: float) -> subprocess.CompletedProcess:
+def agent(cmd: list[str], wt: Path, env: dict, timeout: float,
+          grace: float = 10) -> subprocess.CompletedProcess:
     """The agent in a process group of its own. Past its time the whole group goes, its
     shells and tools too, before the caller lets go of the PR's lock: a straggler still
     pushing would race the next attempt."""
@@ -542,14 +543,15 @@ def agent(cmd: list[str], wt: Path, env: dict, timeout: float) -> subprocess.Com
         try:
             out, err = proc.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
-            for sig, grace in ((signal.SIGTERM, 10), (signal.SIGKILL, None)):
-                with contextlib.suppress(ProcessLookupError):
-                    os.killpg(proc.pid, sig)
-                try:
-                    out, err = proc.communicate(timeout=grace)
-                    break
-                except subprocess.TimeoutExpired:
-                    continue
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGTERM)
+            try:
+                out, err = proc.communicate(timeout=grace)
+            except subprocess.TimeoutExpired:
+                out, err = "", ""
+            with contextlib.suppress(ProcessLookupError):  # a member that ignored TERM
+                os.killpg(proc.pid, signal.SIGKILL)  # outlives its leader: never the lock
+            proc.wait()
             err = f"timed out after {timeout:.0f}s\n{err or ''}"
         return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
 
@@ -840,7 +842,8 @@ def run(cfg: dict, dry: bool) -> None:
     now, me = time.time(), whoami()
     st = load_state()
     today = datetime.now().astimezone().strftime("%Y-%m-%d")
-    prune()
+    if not dry:  # a dry run deletes nothing, kept attempts included
+        prune()
     active = cfg["active_days"] * 86400
     nodes = listed(me, cfg, now)
     live, past = owners_of(cfg)
