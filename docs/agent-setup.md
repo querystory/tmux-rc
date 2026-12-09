@@ -209,8 +209,11 @@ freehand --version
 freehand login
 ```
 
-Ensure `freehand` is on the daemon's `PATH` (a systemd service need not have your
-interactive shell's path). The pane keeps its Freehand identity whichever model backend it uses. tmux-rc
+New windows run with the **tmux server's** environment, not the daemon's, so `freehand`
+must be on the PATH of the tmux server (set it in your login shell before tmux starts, or
+`tmux set-environment -g PATH ...`). Adding it only to the daemon's unit silences the
+availability check while the window still fails with "command not found". Alternatively,
+give an absolute command in `TMUXRC_LAUNCHERS`. The pane keeps its Freehand identity whichever model backend it uses. tmux-rc
 also filters its pen spinner and elapsed timer from change fingerprints, so those alone
 do not trigger a new classifier call.
 
@@ -262,8 +265,8 @@ step needs another server or tunnel.
 ### Hooks are a different integration
 
 `make install-agent-hooks` installs **Claude Code** hooks into Claude's settings, not
-Freehand's. `make doctor` checks those hooks, the helper and units (and configured peers);
-it does **not** verify Freehand's instructions, hook settings or transcript support.
+Freehand's. `make doctor` checks those hooks, the helper and units on **this host only**
+(it never contacts peers, so check each peer separately); it does **not** verify Freehand's instructions, hook settings or transcript support.
 A clean doctor result is not evidence that Freehand has the safety guard.
 
 Freehand's native hooks, as implemented in Freehand 0.1.3, live under `hooks` in
