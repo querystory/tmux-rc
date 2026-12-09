@@ -55,6 +55,10 @@ def test_manual_apply_repo_waits_for_the_apply_before_offering_merge():
     assert S.mergeable(*state(n, memo={"applied": HEAD})[:2])
     assert S.mergeable(*state(node(repo="example-org/infra", labels=["applied"],
                                    reviews=[review("potter", "APPROVED")]))[:2])
+    labeled = node(repo="example-org/infra", labels=["applied"],
+                   reviews=[review("potter", "APPROVED")])
+    assert not S.mergeable(*state(labeled, memo={"labeled": "0" * 40})[:2])  # applied before a push
+    assert not S.mergeable("needs-user", "@potter commented: not ready to merge")
 
 
 def test_clean_without_reviewer_asks_the_routed_one_or_the_user():

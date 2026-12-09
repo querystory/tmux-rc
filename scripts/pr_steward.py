@@ -89,6 +89,7 @@ DENY = ["Bash(gh pr merge*)", "Bash(git rebase*)", "Bash(git push -f*)", "Bash(g
         "Bash(gh pr ready*)", "Bash(gh pr edit*--base*)", "Bash(tmux*)"]
 AGENTS = ("claude", "codex", "gemini", "antigravity", "opencode", "omp", "freehand")  # app's
 WAITS = ("checks running", "Copilot has not reviewed the head")  # time fixes these, not agents
+READY = "approved and clean: ready to merge"
 RETRY = 3 * 3600
 DORMANT_REFRESH = 6 * 3600
 BUSY = 30 * 60  # a pane active this recently is still working on its PR
@@ -228,10 +229,10 @@ def _classify(f: dict, cfg: dict, memo: dict, now: float, running: bool) -> tupl
             "asking Copilot to review the head", "" if asked else "copilot"
     # clean
     if f["approved"]:
-        if f["repo"] in cfg["manual_apply"] and not (
-                cfg["applied_label"] in f["labels"] or memo.get("applied") == f["head"]):
+        label = cfg["applied_label"] in f["labels"] and memo.get("labeled", f["head"]) == f["head"]
+        if f["repo"] in cfg["manual_apply"] and not (label or memo.get("applied") == f["head"]):
             return "needs-user", "approved and clean: apply it by hand, then mark it applied", ""
-        return "needs-user", "approved and clean: ready to merge", ""
+        return "needs-user", READY, ""
     if f["humans"]:
         who = ", ".join("@" + h for h in f["humans"])
         verb = "changes requested by" if f["changes"] else "waiting on review from"
@@ -244,7 +245,7 @@ def _classify(f: dict, cfg: dict, memo: dict, now: float, running: bool) -> tupl
 
 def mergeable(state: str, reason: str) -> bool:
     """Offer Merge: ready, even on a PR gone dormant while it waited for you."""
-    return state in ("needs-user", "dormant") and reason.endswith("ready to merge")
+    return state in ("needs-user", "dormant") and reason == READY
 
 
 def news(old: dict, new: dict) -> list[str]:
@@ -396,10 +397,10 @@ def owners_of(cfg: dict) -> tuple[dict, dict]:
     for p in panes:
         for pr in p.get("prs") or []:
             url = f"https://github.com/{pr.get('repo')}/pull/{pr.get('number')}"
-            live.setdefault(url, {"name": p.get("name") or p.get("title") or p["pane_id"],
-                                  "pane": p["pane_id"], "tool": p.get("tool"),
-                                  "busy": p.get("activity") == "running"
-                                  or (p.get("idle_seconds") or 0) < BUSY})
+            busy_ = p.get("activity") == "running" or (p.get("idle_seconds") or 0) < BUSY
+            if busy_ or url not in live:  # a busy pane wins: an idle one must not hide it
+                live[url] = {"name": p.get("name") or p.get("title") or p["pane_id"],
+                             "pane": p["pane_id"], "tool": p.get("tool"), "busy": busy_}
     index = Path(cfg.get("history_index") or Path.home() / "agent-history/index").expanduser()
     for md in index.glob("*/*.md"):
         with md.open() as fh:
@@ -537,7 +538,7 @@ def fix(repo: str, number: int, cfg: dict) -> int:
         (STATE_DIR / "results").mkdir(exist_ok=True)
         (STATE_DIR / "results" / f"{slug(key)}.json").write_text(json.dumps(answer, indent=1))
         log(f"{key}: agent {answer['status']}: {answer['summary'][:300]}")
-        if answer["status"] != "blocked":
+        if answer["status"] == "fixed":  # else kept, unpushed work and all, for inspection
             sh(["git", "worktree", "remove", "--force", str(wt)], cwd=clone, check=False)
         return 0
 
@@ -626,6 +627,8 @@ footer{color:var(--muted);font-size:12px;text-align:center;padding:20px}
 SCRIPT = """<script>
 const inViewer = window.parent !== window;
 document.addEventListener("click", (e) => {
+  const a = e.target.closest("a[data-pane]");
+  if (a && inViewer) { e.preventDefault(); window.parent.postMessage({pane: a.dataset.pane}, "*"); }
   const b = e.target.closest("button[data-pane]"); if (!b) return;
   if (inViewer) {
     window.parent.postMessage({intent: "send", pane: b.dataset.pane, text: b.dataset.text}, "*");
@@ -654,8 +657,8 @@ def card(f: dict, row: dict, live: dict, past: dict, cfg: dict) -> str:
     who = ""
     if owner := live.get(f["url"]) or past.get(f["url"]):
         pane = owner.get("pane")
-        where = f' &middot; <a href="/m/#pane={urllib.parse.quote(pane)}">open its pane</a>' \
-            if pane else ""
+        where = (f' &middot; <a href="/m/#pane={urllib.parse.quote(pane)}" data-pane="{e(pane)}">'
+                 "open its pane</a>") if pane else ""
         who = f'<p class="who">Session: <b>{e(owner["name"])}</b>{where}</p>'
     acts = [f'<a class="btn" href="{url}">Open PR</a>']
     if mergeable(row["state"], row["reason"]):
@@ -673,7 +676,7 @@ def card(f: dict, row: dict, live: dict, past: dict, cfg: dict) -> str:
     if row["state"] == "needs-user" and "apply it" in row["reason"]:
         who += (f'<p class="who">Merge is offered once you apply it and run '
                 f'<code>pr_steward applied {e(f["repo"])} {f["number"]}</code> or add the '
-                f'<code>{e(cfg["applied_label"])}</code> label.</p>')
+                f'<code>{e(cfg["applied_label"])}</code> label (a new push takes it off).</p>')
     when = datetime.fromtimestamp(f["updated"]).astimezone()
     return (f'<div class="card {row["state"]}"><div class="ref">'
             f'<span>{e(f["repo"])}#{f["number"]}</span><span>{when:%b %-d}</span></div>'
@@ -768,6 +771,16 @@ def run(cfg: dict, dry: bool) -> None:
         owner = live.get(f["url"]) or {}
         f["session"] = owner.get("name") if owner.get("busy") else None
         memo = st["memo"].setdefault(f["key"], {})
+        # The applied label vouches for the head it was first seen on, as `applied` does:
+        # after a new push it no longer counts, and comes off for you to add again.
+        if f["repo"] not in cfg["manual_apply"] or cfg["applied_label"] not in f["labels"]:
+            memo.pop("labeled", None)
+        elif memo.setdefault("labeled", f["head"]) != f["head"] and not dry:
+            with contextlib.suppress(RuntimeError):
+                sh(["gh", "pr", "edit", str(f["number"]), "-R", f["repo"],
+                    "--remove-label", cfg["applied_label"]])
+                log(f"{f['key']}: new head since it was applied; removed the label")
+                memo.pop("labeled")
         if memo.get("day") != today:
             memo.update(day=today, attempts=0)
         result = STATE_DIR / "results" / f"{slug(f['key'])}.json"
@@ -792,8 +805,9 @@ def run(cfg: dict, dry: bool) -> None:
         if key not in rows and not o.get("gone"):
             try:
                 o["gone"], o["gone_at"] = gone(key), now
-            except RuntimeError:
-                o["gone"], o["gone_at"] = "closed", now
+            except RuntimeError as exc:  # unknown is not closed: kept and asked again next run
+                log(f"{key}: left the list, state unknown: {exc}")
+                o.setdefault("lost_at", now)
     lines = news(old, rows)
     recent = [{"key": k, **o} for k, o in old.items() if k not in rows and o.get("gone")
               and now - o.get("gone_at", now) < 86400]
@@ -810,7 +824,9 @@ def run(cfg: dict, dry: bool) -> None:
             push(title, body, cfg["folder"])
     if not dry:
         st["prs"] = rows | {k: {**o, "told": True} for k, o in old.items()
-                            if k not in rows and o.get("gone") and now - o["gone_at"] < 86400}
+                            if k not in rows and o.get("gone") and now - o["gone_at"] < 86400} \
+            | {k: o for k, o in old.items()  # still unknown: retried for a day, then dropped
+               if k not in rows and not o.get("gone") and now - o["lost_at"] < 86400}
         st["memo"] = {k: v for k, v in st["memo"].items() if k in rows}
         save_state(st)
     log(f"run: {len(prs)} PRs; {summary}" + " (dry run)" * dry)
