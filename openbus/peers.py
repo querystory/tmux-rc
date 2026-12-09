@@ -23,6 +23,7 @@ import json
 import logging
 import os
 import sys
+import time
 from contextlib import suppress
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -48,7 +49,13 @@ STATE_READ = 40.0  # a peer holds /api/state ~25s before answering unchanged
 FORWARD_READ = 300.0  # a forwarded call may hold as long (live frames) or work longer (compose)
 RETRY = 5.0  # after a failed poll: a peer that is down is retried, not hammered
 FETCH = 8.0  # a peer's accounts or usage, asked on the phone's behalf: a slow one is left out
-ROUTED = ("pane_id", "pane", "session")  # fields, in a body or a reply, that name a peer's object
+# A peer down no longer than this keeps its last panes: a tunnel relay that caps each
+# connection (an hour, say) drops it for a few seconds as it reconnects, and a fleet whose
+# panes vanish and return on every such blip tells the user a machine is gone when it is not.
+GRACE = 30.0
+BOOTING = 1.0  # a peer whose watcher has not ticked answers at once: asked again after this
+# Fields, in a body or a reply, that name a peer's object (`was`: the session a rename showed).
+ROUTED = ("pane_id", "pane", "session", "was")
 BODY_MAX = 1 << 20  # a JSON body larger than this is an upload, not an address: never parsed
 IAP = "iap+"  # a peer URL's prefix: the peer sits behind an identity-aware proxy
 # Not forwarded: the hop's own framing, the browser's origin headers, which the hub has
@@ -56,7 +63,7 @@ IAP = "iap+"  # a peer URL's prefix: the peer sits behind an identity-aware prox
 # credential reached the hub, which is the hub's to see and never a peer's.
 DROP = {"host", "origin", "referer", "content-length", "connection", "keep-alive",
         "transfer-encoding", "upgrade", "accept-encoding", "content-encoding",
-        "authorization", "proxy-authorization"}
+        "authorization", "proxy-authorization", "cookie", "x-tunnel-secret"}
 
 
 @dataclass
@@ -101,6 +108,13 @@ def tag(value, name: str):
     return f"{name}{SEP}{value}" if isinstance(value, str) and value else value
 
 
+def _tag_reply(doc: dict, name: str) -> dict:
+    fix = {k: tag(doc[k], name) for k in ROUTED if k in doc}
+    if isinstance(doc.get("killed"), list):  # close and expunge: [[pane_id, birth], ...]
+        fix["killed"] = [[tag(pane, name), *rest] for pane, *rest in doc["killed"]]
+    return {**doc, **fix}
+
+
 class Fleet:
     def __init__(self, peers: list[Peer]):
         self.peers = {p.name: p for p in peers}
@@ -129,31 +143,43 @@ class Fleet:
     async def _follow(self, peer: Peer) -> None:
         version = None
         while True:
+            # auth: the hub's login or account was refused. Not a blip: no grace for it.
+            why = auth = None
             try:
                 r = await self.client.get(f"{peer.url}/api/state",
                                           params={} if version is None else {"v": version},
                                           headers=await peer_auth.headers_for(peer),
                                           timeout=httpx.Timeout(10.0, read=STATE_READ))
-                if not (why := refusal(peer, r)):
+                why = auth = refusal(peer, r)
+                if not why:
                     r.raise_for_status()
                     state = r.json()
-            except (httpx.HTTPError, ValueError, peer_auth.AuthError) as e:
+            except peer_auth.AuthError as e:
+                why = auth = str(e)
+            except (httpx.HTTPError, ValueError) as e:
                 why = str(e) or type(e).__name__
             if why:
                 if peer.error is None:
                     logger.warning("Machine %s unreachable at %s: %s", peer.name, peer.url, why)
+                    down = time.monotonic()
                 was = peer.state, peer.error
-                peer.state, peer.error, version = None, why, None
-                if was != (None, peer.error):
+                peer.error, version = why, None
+                if peer.state is not None and (auth or time.monotonic() - down >= GRACE):
+                    logger.warning("Machine %s: panes dropped (%s)", peer.name, why)
+                    peer.state = None
+                if was != (peer.state, peer.error):
                     self._bump()
                 await asyncio.sleep(RETRY)
                 continue
-            if peer.state is None or state.get("version") != version:
-                if peer.error:
-                    logger.info("Machine %s is back", peer.name)
-                peer.state, peer.error = state, None
+            if peer.error:
+                logger.info("Machine %s is back", peer.name)
+            # Kept even when unchanged: its worktrees refresh apart from its version.
+            changed = peer.state is None or state.get("version") != version
+            peer.state, peer.error, version = state, None, state.get("version")
+            if changed:
                 self._bump()
-            version = state.get("version")
+            if not version:  # its watcher hasn't ticked, so it doesn't hold the poll
+                await asyncio.sleep(BOOTING)
 
     async def hold(self, local: Awaitable) -> None:
         """Wait for the local watcher's change (`local`) or any peer's, whichever is first."""
@@ -169,9 +195,15 @@ class Fleet:
     def panes(self) -> list[dict]:
         out = []
         for peer in self.peers.values():
-            for pane in (peer.state or {}).get("panes", []):
-                out.append({**pane, "machine": peer.name,  # noqa: PERF401 (nested loop)
-                            **{k: tag(pane.get(k), peer.name) for k in ("pane_id", "session")}})
+            state = peer.state or {}
+            for pane in state.get("panes", []):
+                # Its own tmux prefix for the key row; its worktrees keyed apart from a
+                # same-path clone here, the path itself left as shown.
+                tree = pane.get("worktree")
+                out.append({**pane, "machine": peer.name,
+                            "prefix": state.get("prefix"),
+                            **{k: tag(pane.get(k), peer.name) for k in ("pane_id", "session")},
+                            "worktree": tree and {**tree, "key": tag(tree.get("key"), peer.name)}})
         return out
 
     async def fetch(self, path: str, **params) -> dict[str, dict]:
@@ -195,7 +227,8 @@ class Fleet:
 
     def machines(self, host: str) -> list[dict]:
         return [{"name": host, "online": True}] + [
-            {"name": p.name, "online": p.state is not None, "error": p.error}
+            {"name": p.name, "online": p.state is not None, "error": p.error,
+             "stale": bool(p.state and p.state.get("stale"))}
             for p in self.peers.values()]
 
     def route(self, value) -> tuple[Peer, str] | None:
@@ -216,8 +249,7 @@ class Fleet:
                                             content=request.stream() if body is None else body)
             r = await self.client.send(req, stream=True)
         except httpx.HTTPError as e:
-            logger.warning("Forward to %s failed: %s", peer.name, e)
-            return PlainTextResponse(f"Machine {peer.name} is unreachable", status_code=502)
+            return _unreachable(peer, e)
         except peer_auth.AuthError as e:
             return PlainTextResponse(f"Machine {peer.name}: {e}", status_code=502)
         if why := refusal(peer, r):
@@ -227,13 +259,17 @@ class Fleet:
         if not r.headers.get("content-type", "").startswith("application/json"):
             return StreamingResponse(r.aiter_bytes(), r.status_code, headers=keep,
                                      background=BackgroundTask(r.aclose))
-        data = await r.aread()
-        await r.aclose()
-        with suppress(ValueError):  # a reply naming a pane or session names it as the phone does
+        try:
+            data = await r.aread()  # a peer can drop mid-body too
+        except httpx.HTTPError as e:
+            return _unreachable(peer, e)
+        finally:
+            await r.aclose()
+        # A reply naming a pane or session names it as the phone does.
+        with suppress(ValueError, TypeError):
             doc = json.loads(data)
-            if isinstance(doc, dict) and any(isinstance(doc.get(k), str) for k in ROUTED):
-                data = json.dumps({**doc, **{k: tag(doc[k], peer.name)
-                                             for k in ROUTED if k in doc}}).encode()
+            if isinstance(doc, dict) and (tagged := _tag_reply(doc, peer.name)) != doc:
+                data = json.dumps(tagged).encode()
         return Response(data, r.status_code, headers=keep)
 
 
@@ -305,9 +341,15 @@ def merge_usage(accounts: dict, local: list[dict], remote: dict[str, list[dict]]
     return out
 
 
+def _unreachable(peer: Peer, e: Exception) -> Response:
+    logger.warning("Forward to %s failed: %s", peer.name, e)
+    return PlainTextResponse(f"Machine {peer.name} is unreachable", status_code=502)
+
+
 class PeerProxy:
     """Send a request to the peer it names: by a pane id in its path, `?machine=<peer>`, or
-    a prefixed pane or session in its JSON body. Anything else is the hub's own."""
+    a prefixed pane or session in its JSON body, whose ids are unprefixed whichever named
+    it. Anything else is the hub's own. Two machines named in one request are refused."""
 
     def __init__(self, app):
         self.app = app
@@ -318,13 +360,19 @@ class PeerProxy:
             return await self.app(scope, receive, send)
         request = Request(scope, receive)
         query = [(k, v) for k, v in request.query_params.multi_items() if k != "machine"]
-        path, body, hit = scope["path"], None, None
+        path, body, named = scope["path"], None, {}  # machine name -> its Peer; "" the hub
         pane, slash, rest = path.removeprefix("/api/panes/").partition("/")
         if path.startswith("/api/panes/") and (hit := fleet.route(pane)):
             path = f"/api/panes/{quote(hit[1], safe='')}{slash}{rest}"
-        elif (machine := request.query_params.get("machine")) in fleet.peers:
-            hit = (fleet.peers[machine], "")
-        elif request.method in ("POST", "PUT") and request.headers.get(
+            named[hit[0].name] = hit[0]
+        elif path.startswith("/api/panes/%"):
+            named[""] = None
+        if machine := request.query_params.get("machine"):  # "" or none: the hub
+            if machine not in fleet.peers:
+                return await PlainTextResponse(f"No machine {machine}",
+                                               status_code=404)(scope, receive, send)
+            named[machine] = fleet.peers[machine]
+        if request.method in ("POST", "PUT") and request.headers.get(
                 "content-type", "").startswith("application/json") and int(
                 request.headers.get("content-length") or 0) <= BODY_MAX:
             body = await request.body()
@@ -332,14 +380,14 @@ class PeerProxy:
                 doc = json.loads(body)
                 routes = {k: r for k in ROUTED
                           if isinstance(doc, dict) and (r := fleet.route(doc.get(k)))}
-                if len({r[0].name for r in routes.values()}) > 1:
-                    return await PlainTextResponse("One request, one machine",
-                                                   status_code=400)(scope, receive, send)
+                named |= {r[0].name: r[0] for r in routes.values()}
                 if routes:
-                    hit = next(iter(routes.values()))
                     body = json.dumps({**doc, **{k: r[1] for k, r in routes.items()}}).encode()
-        if hit:
-            resp = await fleet.forward(request, hit[0], path, query, body)
+        if len(named) > 1:
+            return await PlainTextResponse("One request, one machine",
+                                           status_code=400)(scope, receive, send)
+        if peer := next(iter(named.values()), None):
+            resp = await fleet.forward(request, peer, path, query, body)
             return await resp(scope, receive, send)
         if body is not None:  # read to look for an address: the hub's own route reads it again
             receive = _replay(body, receive)
@@ -368,7 +416,15 @@ async def probe(peer: Peer, client: httpx.AsyncClient) -> str:
         return str(e)
     except httpx.HTTPError as e:
         return f"no route: {e or type(e).__name__}"
-    return refusal(peer, r) or ("reachable" if r.is_success else f"HTTP {r.status_code}")
+    if why := refusal(peer, r):
+        return why
+    if not r.is_success:
+        return f"HTTP {r.status_code}"
+    try:  # as _follow reads it: a 200 sign-in page or an empty answer supplies no panes
+        r.json()["panes"]
+    except (ValueError, KeyError, TypeError):
+        return "answered, but not with tmux-rc's state"
+    return "reachable"
 
 
 async def _doctor(peers: list[Peer]) -> list[str]:
