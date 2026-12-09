@@ -380,8 +380,11 @@ def test_unread_screen_records_unknown_without_stopping_history(inventory, monke
         "pane_id": pane.id, "activity": "idle", "tool": "claude", "parse_ok": pane.id != "%0",
         "subagents": [{"name": "w", "state": "running"}], "agents": 2,
     })  # only %0 goes unread
+    monkeypatch.setattr(W.stale, "check", lambda s, p: {"session_id": "quiet for days"})
     for _ in range(W.PARSE_RETRIES + 2):
         w._tick()
+    # Its last card says idle, but only a pane read this tick can be judged stale.
+    assert [s["pane_id"] for s in w.states if not s["stale"]] == ["%0"]
     # The heartbeat keeps going, with the unread pane as unknown rather than its last card.
     assert w.history.record.call_count == W.PARSE_RETRIES + 2
     recorded, healthy = w.history.record.call_args.args[0]

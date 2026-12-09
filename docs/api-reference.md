@@ -59,6 +59,7 @@ shaped for the phone and carries only the events new since the last parse.
 | `POST /api/teleport` | Continue a claude.ai/code session in a new window: `{cloud, session, account?}`, where `cloud` is the session's link or id ([design](design/teleport.md)) |
 | `GET`/`POST`/`PUT /api/accounts`, `/accounts/login`, `/accounts/default` | Agent accounts and their sign-in windows |
 | `GET`/`POST /api/restore`, `POST /api/restore/dismiss` | Offer and restore the workspace of a dead tmux server ([design](design/reboot-restore.md)) |
+| `POST /api/stale/stop`, `/stale/resume`, `/stale/forget` | Stop ticked stale sessions keeping each resumable, resume one, or drop its Resume ([design](design/stale-sessions.md)) |
 | `GET /api/export?part=…` | The parts named (repeat `part`; none means only what every archive carries), as a `.tgz`, like `tmux-rc export`'s flags |
 | `GET /api/export/parts` | JSON: each part's name, label, default and size on disk, what Settings › Export all… shows |
 | `PUT /api/history/goal` | The goal line shown on the dashboard |
