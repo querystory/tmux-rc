@@ -171,3 +171,12 @@ def test_the_agents_gh_refuses_merges_and_passes_the_rest(tmp_path, monkeypatch)
     assert run("api", "graphql", "-f", "query=mutation{mergePullRequest}").returncode == 2
     assert run("auth", "token").returncode == 2
     assert run("pr", "checks", "7").stdout.strip() == "pr checks 7"
+
+
+def test_a_pane_waiting_on_its_own_subagents_or_ci_is_still_working():
+    idle = {"activity": "idle", "idle_seconds": 7200}
+    assert not S.working(idle)
+    assert S.working({**idle, "activity": "waiting", "waiting_on": "external"})
+    assert S.working({**idle, "agents": 2})
+    assert S.working({**idle, "activity": "compacting"})
+    assert not S.working({**idle, "activity": "waiting", "waiting_on": "user"})

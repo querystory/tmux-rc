@@ -388,6 +388,14 @@ def gone(key: str) -> str:
     return d["state"].lower()
 
 
+def working(p: dict) -> bool:
+    """Whether a pane may still be at work on its PRs: running or compacting, waiting on
+    something it started (a subagent, CI), with subagents out, or active lately."""
+    return (p.get("activity") in ("running", "compacting")
+            or (p.get("activity") == "waiting" and p.get("waiting_on") == "external")
+            or bool(p.get("agents")) or (p.get("idle_seconds") or 0) < BUSY)
+
+
 def owners_of(cfg: dict) -> tuple[dict | None, dict]:
     """PR url -> owning session ({name, pane?, tool?}): a live pane first (from the daemon),
     else the newest agent-history session that mentions the PR. None for the live map when
@@ -407,7 +415,7 @@ def owners_of(cfg: dict) -> tuple[dict | None, dict]:
     for p in panes:
         for pr in p.get("prs") or []:
             url = f"https://github.com/{pr.get('repo')}/pull/{pr.get('number')}"
-            busy_ = p.get("activity") == "running" or (p.get("idle_seconds") or 0) < BUSY
+            busy_ = working(p)
             if busy_ or url not in live:  # a busy pane wins: an idle one must not hide it
                 live[url] = {"name": p.get("name") or p.get("title") or p["pane_id"],
                              "pane": p["pane_id"], "tool": p.get("tool"), "busy": busy_}
@@ -558,6 +566,9 @@ def fix(repo: str, number: int, cfg: dict) -> int:
         n = gql(ONE, o=owner, r=name, n=number)["repository"]["pullRequest"]
         me = whoami()
         f = facts(n, me, required_ci(repo, number))
+        if f["fork"]:  # its branch lives in the fork; one of that name here is another's
+            log(f"{key}: from a fork; no agent can push to it")
+            return 1
         clone = STATE_DIR / "repos" / slug(repo)
         with held(f"clone {repo}", wait=True):  # two PRs of a new repo: one clone
             if not clone.exists():
@@ -589,9 +600,10 @@ def fix(repo: str, number: int, cfg: dict) -> int:
         except (ValueError, IndexError, TypeError, AttributeError):
             answer = {"status": "blocked",
                       "summary": f"agent exited {p.returncode} without a result"}
-        sh(["git", "fetch", "origin", f"+refs/heads/{f['branch']}:refs/remotes/origin/{f['branch']}"
-            ], cwd=clone, timeout=900)
-        after = sh(["git", "rev-parse", f"origin/{f['branch']}"], cwd=clone).strip()
+        # The PR's own ref outlives its branch, which a merge may delete.
+        sh(["git", "fetch", "origin", f"+refs/pull/{number}/head:refs/remotes/origin/pr-{number}"],
+           cwd=clone, timeout=900)
+        after = sh(["git", "rev-parse", f"origin/pr-{number}"], cwd=clone).strip()
         if subprocess.run(["git", "merge-base", "--is-ancestor", f["head"], after], cwd=clone,
                           check=False).returncode:
             answer["summary"] += " WARNING: the new head does not descend from the old one."
