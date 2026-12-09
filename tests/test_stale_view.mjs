@@ -6,36 +6,44 @@ import { test } from "node:test";
 const model = new URL("../web/m/pane-model.js", import.meta.url).href;
 const source = readFileSync(new URL("../web/m/stale.js", import.meta.url), "utf8").replace("/m/pane-model.js", model);
 
-// Just enough DOM for render(): the card remembers its focused control and finds it again.
+// Just enough DOM for render(): each node keeps its markup, the card its parts, and the card
+// remembers its focused control and finds it again.
 const focused = [];
-const node = () => ({ dataset: {}, listeners: {}, addEventListener(t, fn) { this.listeners[t] = fn; },
+const node = () => ({ dataset: {}, listeners: {}, kids: [], html: "", addEventListener(t, fn) { this.listeners[t] = fn; }, append(...k) { this.kids = k; },
   contains: (el) => !!el && el === document.activeElement, set innerHTML(html) { this.html = html; },
   querySelector: (sel) => ({ focus: () => focused.push(sel) }),
   querySelectorAll() { return [...this.html.matchAll(/data-go="([^"]*)"/g)].map(([, go]) => ({ dataset: { go } })); } });
 globalThis.document = { createElement: node, activeElement: null };
 globalThis.CSS = { escape: (s) => s };
-const { setupStale } = await import(`data:text/javascript,${encodeURIComponent(source)}`);
+const { setupStale, ranked } = await import(`data:text/javascript,${encodeURIComponent(source)}`);
 
-const pane = (birth) => ({ pane_id: "%4", birth, tool: "claude", activity: "idle", title: "Tidy docs",
-  stale: { session_id: "s-1", since: 0, rss: 3e8, cwd: "/work/docs" } });
+const pane = (birth, id = "%4", verdict) => ({ pane_id: id, birth, tool: "claude", activity: "idle", title: "Tidy docs", headline: `ended ${id}`,
+  stale: { session_id: id === "%4" ? "s-1" : id, since: 0, rss: 3e8, cwd: "/work/docs", ...(verdict && { verdict: { verdict, reason: `why ${id}` } }) } });
+const gone = { session_id: "s-9", cwd: "/work/notes", title: "Reading list", stopped_at: 0, headline: "Saved the list.",
+  verdict: { verdict: "done", reason: "List saved", about: "Sorting saved articles." }, prs: [] };
 
 function view(answer = { stopped: [], refused: [] }) {
-  const sent = [], linked = [], notices = [];
-  const request = async (url, init) => { sent.push(JSON.parse(init.body)); return answer; };
+  const sent = [], asked = [], linked = [], notices = [];
+  const request = async (url, init) => {
+    if (!init) { asked.push(url); return { turns: [["user", "Sort these."], ["assistant", "> Write list.md\nSorted."]], more: true }; }
+    sent.push([url, JSON.parse(init.body)]); return answer;
+  };
   const v = setupStale({ mount: node(), warning: node(), request, licon: () => "", logos: {}, notice: (m) => notices.push(m), open() {}, link: (a, id) => linked.push(id) });
-  return { ...v, sent, linked, notices };
+  const html = () => v.card.kids.map((k) => k.html).join("");
+  return { ...v, html, sent, asked, linked, notices };
 }
 
 const tick = (card, id) => card.listeners.change({ target: { dataset: { pane: id }, checked: true } });
-const stop = (card) => card.listeners.click({ target: { closest: () => ({ dataset: { act: "stop" } }) } });
+const tap = (card, dataset) => card.listeners.click({ target: { closest: (s) => (s === "button" ? { dataset } : null) } });
+const settle = () => new Promise((r) => setTimeout(r));
 
 test("a pick is dropped when its pane is replaced under it", () => {
   const { card, update, sent } = view();
   update({ panes: [pane("100")] });
   tick(card, "%4 100 s-1");
   update({ panes: [pane("200")] }); // the same %4, another process
-  stop(card);
-  assert.deepEqual(sent, [{ panes: [] }]);
+  tap(card, { act: "stop" });
+  assert.deepEqual(sent, [["/api/stale/stop", { panes: [] }]]);
 });
 
 test("a redraw keeps the ticked checkbox focused", () => {
@@ -48,20 +56,68 @@ test("a redraw keeps the ticked checkbox focused", () => {
   document.activeElement = null;
 });
 
-test("a row's title opens its pane; only the checkbox picks it", () => {
-  const { card, update, linked } = view();
-  update({ panes: [pane("100")] });
-  assert.deepEqual(linked, ["%4"]);
-  assert.match(card.html, /<input type="checkbox" data-pane="%4 100 s-1"[^>]*>\s*<a class="stale-go" data-go="%4">.*Tidy docs/s);
-  assert.doesNotMatch(card.html, /<label/); // a label would tick the box from a tap on the title
-});
-
 test("a Stop that leaves some running names each and says why", async () => {
   const { card, update, notices } = view({ stopped: ["%7"], refused: [["%4", "the pane changed"]] });
-  update({ panes: [pane("100"), { ...pane("100"), pane_id: "%7" }] });
+  update({ panes: [pane("100"), pane("100", "%7")] });
   tick(card, "%4 100 s-1");
-  tick(card, "%7 100 s-1");
-  stop(card);
-  await new Promise((r) => setTimeout(r));
+  tick(card, "%7 100 %7");
+  tap(card, { act: "stop" });
+  await settle();
   assert.deepEqual(notices, ["Stopped 1. Not Tidy docs: the pane changed."]);
+});
+
+const fleet = [pane("1", "%1", "loose"), pane("1", "%2"), pane("1", "%3", "done"), pane("1", "%5", "unclear"), pane("1", "%6", "done")];
+
+test("rows run Done, then Unclear with those still being judged, then Loose end", () => {
+  assert.deepEqual(ranked(fleet).map((p) => p.pane_id), ["%3", "%6", "%2", "%5", "%1"]);
+});
+
+test("Select them ticks only the Done rows, and Clear unticks just those", () => {
+  const { card, update, html } = view();
+  update({ panes: fleet });
+  const ticked = () => [...html().matchAll(/data-pane="([^"]+)"[^>]*checked/g)].map((m) => m[1].split(" ")[0]).sort(); // a pick is "pane birth session"
+  assert.match(html(), /2 look done/);
+  tick(card, "%1 1 %1"); // one ticked by hand
+  tap(card, { act: "done" });
+  assert.deepEqual(ticked(), ["%1", "%3", "%6"]);
+  assert.match(html(), />Clear</);
+  tap(card, { act: "done" });
+  assert.deepEqual(ticked(), ["%1"]);
+  assert.doesNotMatch(html(), /data-act="stop" disabled/); // Stop waits for its own tap
+});
+
+test("an idle row opens the reader, which links its pane and stops just it", async () => {
+  const { card, update, html, asked, linked, sent } = view();
+  update({ panes: [pane("100")] });
+  assert.doesNotMatch(html(), /<label/); // a label would tick the box from a tap on the row
+  tap(card, { read: "s-1" });
+  await settle();
+  assert.deepEqual(asked, ["/api/stale/turns?session_id=s-1&n=6"]);
+  assert.equal(linked.at(-1), "%4");
+  assert.match(html(), /Open pane.*Stop and keep resumable/s);
+  assert.match(html(), /<b>Claude<\/b>&#62; Write list.md\nSorted./);
+  tap(card, { act: "stop1" });
+  assert.deepEqual(sent, [["/api/stale/stop", { panes: [["%4", "100", "s-1"]] }]]);
+});
+
+test("a stopped one reads with Resume and Forget, and shows earlier turns on a tap", async () => {
+  const { card, update, html, asked } = view();
+  update({ panes: [pane("100")], stopped: [gone] });
+  tap(card, { tab: "stopped" });
+  assert.match(html(), /Stopped <span>1<\/span>.*Reading list.*List saved/s);
+  tap(card, { read: "s-9" });
+  await settle();
+  assert.match(html(), /data-resume="s-9".*data-forget="s-9"/s);
+  assert.match(html(), /Sorting saved articles.*Saved the list/s);
+  tap(card, { act: "more" });
+  assert.equal(asked.at(-1), "/api/stale/turns?session_id=s-9&n=26");
+  update({ panes: [pane("100")], stopped: [] }); // forgotten: back to the list
+  assert.match(html(), /No stopped sessions/);
+});
+
+test("one search narrows both tabs", () => {
+  const { card, update, html } = view();
+  update({ panes: [pane("100")], stopped: [gone] });
+  card.listeners.input({ target: { type: "search", value: "notes" } });
+  assert.match(html(), /Idle <span>0<\/span>.*Stopped <span>1<\/span>.*No idle sessions match/s);
 });

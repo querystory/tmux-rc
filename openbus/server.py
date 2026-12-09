@@ -2136,6 +2136,20 @@ def resume_stale(body: StaleBody, request: Request):
     return _opened(pane_id)
 
 
+@app.get("/api/stale/turns")
+def stale_turns(session_id: str, n: Annotated[int, Query(ge=1, le=200)] = 6):
+    """The Old sessions reader's last `n` turns of a session in that view: one stale here
+    or stopped from it, never any other transcript."""
+    listed = {r.get("session_id") for r in stale.stopped()} | {
+        (s.get("stale") or {}).get("session_id") for s in app.state.watcher.states}
+    if session_id not in listed - {None}:
+        raise HTTPException(404, "not an old session")
+    try:
+        return stale.read(session_id, n)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from e
+
+
 @app.post("/api/stale/forget")
 def forget_stale(body: StaleBody, request: Request):
     """Drop a stopped session's Resume: its conversation stays on disk, as any other."""

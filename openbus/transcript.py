@@ -303,11 +303,13 @@ def _typed(e: dict) -> bool:
         or e.get("promptSource") == "sdk"
 
 
-def turns(path: Path, n: int, chars: int = 2000) -> list[tuple[str, str]]:
+def turns(path: Path, n: int, chars: int = 2000, reader: bool = False) -> list[tuple[str, str]]:
     """A Claude conversation's last `n` turns, oldest first, each as (who, text): "user"
     for a prompt a person typed, "message" for other text sent in (a peer's message, a
     task notification), "assistant" for the agent's words. Tool calls and results carry
-    no text and drop out; one speaker's run of entries is one turn, its last `chars` kept."""
+    no text and drop out; one speaker's run of entries is one turn, its last `chars` kept.
+    `reader` is the Old sessions reader's form: only the person and the agent, each tool
+    call folded to one line of its name and first argument."""
     out: list[list[str]] = []
     for e in _entries(path, _stamp(path)):
         if e.get("type") not in ("user", "assistant") or e.get("isSidechain") or e.get("isMeta"):
@@ -315,11 +317,23 @@ def turns(path: Path, n: int, chars: int = 2000) -> list[tuple[str, str]]:
         msg = e.get("message")
         content = msg.get("content") if isinstance(msg, dict) else None
         text = content if isinstance(content, str) else _text(content)
-        if not text:
-            continue
+        if reader and isinstance(content, list):
+            text = "\n".join(filter(None, [text, *map(_tool_line, content)]))
         who = "assistant" if e["type"] == "assistant" else "user" if _typed(e) else "message"
+        if not text or (reader and who == "message"):
+            continue
         if out and out[-1][0] == who:
             out[-1][1] += "\n\n" + text
         else:
             out.append([who, text])
     return [(who, text[-chars:]) for who, text in out[-n:]]
+
+
+def _tool_line(block) -> str | None:
+    """A tool call as one line: its name and the first line of its first text argument."""
+    if not isinstance(block, dict) or block.get("type") != "tool_use":
+        return None
+    args = block.get("input") if isinstance(block.get("input"), dict) else {}
+    first = next((v.strip().splitlines()[0] for v in args.values()
+                  if isinstance(v, str) and v.strip()), "")
+    return f"> {block.get('name') or 'tool'} {first[:120]}".rstrip()

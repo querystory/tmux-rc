@@ -1508,8 +1508,9 @@ dialog .acct-check.locked { opacity: .6; cursor: default; }
 #memory-warning { width: 100%; margin: 0 0 12px; border-color: var(--amber); background: var(--amber-bg); }
 .restore-pane button { margin-left: auto; min-height: 32px; padding: 0 10px; border-radius: 6px; }
 .restore-pane button + button { margin-left: 0; }
-.stale-go { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 8px; color: inherit; text-decoration: none; }
+.restore-pane .stale-go { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .stale-go > span { flex: 1; min-width: 0; }
+.stale-go > svg { flex: none; margin-top: 2px; color: var(--muted); }
 #app.rail #restore:not([hidden]), #app.rail #stale:not([hidden]) { order: 4; width: 36px; height: 36px; min-height: 36px; margin: 6px 0 0; padding: 0; justify-content: center; border-radius: 8px; }
 #app.rail #restore > :not(:first-child), #app.rail #stale > :not(:first-child) { display: none; }
 .restore-card { max-width: 760px; }
@@ -1535,9 +1536,7 @@ dialog .acct-check.locked { opacity: .6; cursor: default; }
 .stale-chip.done { color: var(--accent); background: var(--accent-bg); }
 .stale-chip.unclear { color: var(--muted); background: var(--raised); }
 .stale-chip.loose { color: var(--amber); background: var(--amber-bg); }
-.stale-row .stale-caret { flex: none; display: grid; place-items: center; width: 32px; height: 32px; margin: -6px -6px 0 0; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); transition: transform .15s; }
-.stale-row.open .stale-caret { transform: rotate(180deg); }
-.stale-over { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; padding: 8px 10px; border-radius: 8px; background: var(--raised); font-size: 13px; cursor: auto; }
+.stale-over { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 9px; background: var(--raised); font-size: 13.5px; }
 .stale-over p { margin: 0; }
 .stale-k { display: block; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; }
 .stale-pr { display: flex; align-items: center; gap: 6px; }
@@ -1549,6 +1548,27 @@ dialog .acct-check.locked { opacity: .6; cursor: default; }
 .stale-done { display: flex; align-items: center; gap: 8px; margin: 4px 0 6px; padding: 8px 10px; border-radius: 8px; background: var(--accent-bg); color: var(--accent); }
 .stale-done > span { flex: 1; color: var(--fg); font-size: 13.5px; }
 .stale-done small { display: block; color: var(--muted); font-size: 12px; }
+/* Old sessions' tabs and search, and the reader (stale.js): its actions, overview and turns. */
+.stale-tabs { display: flex; margin: 0 0 10px; padding: 3px; border-radius: 9px; background: var(--raised); }
+.stale-tabs button { flex: 1; min-height: 34px; border: 0; border-radius: 7px; background: none; box-shadow: none; font: inherit; font-size: 14px; font-weight: 600; color: var(--muted); }
+.stale-tabs button[aria-pressed="true"] { background: var(--surface); color: var(--fg); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+.stale-tabs span { font-weight: 400; color: var(--muted); }
+.stale-search { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; padding: 0 10px; min-height: 40px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); color: var(--muted); }
+.stale-search[hidden] { display: none; }
+.stale-search input { flex: 1; min-width: 0; min-height: 0; padding: 0; border: 0; outline: 0; background: none; box-shadow: none; font: inherit; font-size: 15px; color: var(--fg); }
+.stale-back { display: inline-flex; align-items: center; gap: 4px; margin: 0 0 8px -4px; padding: 4px 6px; border: 0; background: none; box-shadow: none; font: inherit; font-size: 14px; font-weight: 600; color: var(--accent); }
+.stale-head { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 10px; }
+.stale-head h2 { margin: 0; font-size: 19px; }
+.stale-head small { color: var(--muted); font-size: 12.5px; }
+.stale-acts { display: flex; gap: 8px; margin: 0 0 12px; }
+.stale-acts > * { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 42px; border-radius: 6px; font-weight: 600; }
+.stale-acts a { text-decoration: none; }
+.stale-more { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: 34px; border: 1px dashed var(--line); border-radius: 8px; background: none; box-shadow: none; font: inherit; font-size: 13px; color: var(--muted); }
+.stale-turns { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 84px; }
+.stale-turn { margin: 0; padding: 8px 10px; border-radius: 9px; font-size: 14px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.stale-turn.user { margin-left: 28px; background: var(--accent-bg); }
+.stale-turn.assistant { margin-right: 12px; border: 1px solid var(--line); background: var(--surface); }
+.stale-turn b { display: block; color: var(--muted); font-size: 11px; }
 .stale-done button { min-height: 34px; padding: 0 12px; border: 1px solid var(--accent); border-radius: 6px; background: var(--surface); color: var(--accent); font-weight: 600; }
 @media (max-width: 1099.98px) { .app-header > #settings-open { display: none; } }
 /* Scratch's gallery fills its page from under the header to the screen's foot, a phone's tab bar

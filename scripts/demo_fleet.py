@@ -426,7 +426,29 @@ VERDICTS = {
                      "answer": "Summarised both and offered to do section 5 next."}, []),
 }
 STOPPED = [{"session_id": "5e1f0c2a-7b3d-4c8e-9a6f-2d4b8e1c7a90", "cwd": "/work/notes",
-            "title": "reading list", "stopped_at": NOW - 2 * 3600, "rss": 287_000_000}]
+            "title": "reading list", "stopped_at": NOW - 2 * 3600, "rss": 287_000_000,
+            "headline": "Saved reading-list.md with 14 articles in 4 groups.", "prs": [],
+            "verdict": {"verdict": "done", "reason": "List saved; nothing open",
+                        "about": "Sorting a backlog of saved articles into a reading list."}}]
+# The Old sessions reader's turns (stale.read): the stopped one's, a stale pane's its verdict's.
+STOPPED_TURNS = [
+    ("user", "Group these by topic and drop the duplicates."),
+    ("assistant", ("> Read saved/articles.md\nFound 3 duplicates. Grouped the other 14 "
+                   "into databases, queues, testing and writing.")),
+    ("user", "Put it in a file I can keep."),
+    ("assistant", "> Write reading-list.md\nSaved reading-list.md, one heading per group."),
+    ("user", "Good, that's all for now."),
+    ("assistant", "Done. The list is in reading-list.md whenever you want it."),
+    ("user", "Thanks."),
+]
+
+
+def stale_read(session_id: str, n: int, panes) -> dict:
+    """stale.read over the fleet: no transcript is read."""
+    pane = next((p for p in panes if (p.get("stale") or {}).get("session_id") == session_id), None)
+    v = pane["stale"]["verdict"] if pane else None
+    said = [("user", v["ask"]), ("assistant", v["answer"])] if v else STOPPED_TURNS
+    return {"turns": said[-n:], "more": len(said) > n}
 MEMORY = {"swap_pct": 82, "pressure": 3.4, "high": True}
 
 

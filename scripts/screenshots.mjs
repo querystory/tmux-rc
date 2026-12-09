@@ -30,13 +30,14 @@ const SHOTS = [
   ["website-dashboard", WIDE, "light", "#view=dashboard"],
   ["website-restore", WIDE, "light", "#view=restore", afterReboot],
   ["website-restore-phone", PHONE, "light", "#view=restore", afterReboot],
-  // Stale sessions (docs/design/stale-sessions.md): the dashboard's memory warning, the list's
-  // row and group, and the view to stop them in, two ticked.
+  // Old sessions (docs/design/stale-sessions.md): the dashboard's memory warning, the list's
+  // row and group, the view to stop them in, two ticked, and its reader.
   ["wide-stale-dashboard", WIDE, "light", "#view=dashboard"],
   ["mobile-stale-list", PHONE, "light", ""],
   ["wide-stale", WIDE, "light", "#view=stale", tickStale],
   ["mobile-stale", PHONE, "light", "#view=stale", tickStale],
-  ["mobile-stale-open", PHONE, "light", "#view=stale", (page) => page.click(".stale-row .stale-caret")], // a row's overview (its body opens the pane)
+  ["mobile-stale-open", PHONE, "light", "#view=stale", readStale("idle")], // the reader on an idle one
+  ["mobile-stale-stopped", PHONE, "light", "#view=stale", readStale("stopped")], // and on a stopped one
   ["wide-pane-dark", WIDE, "dark", "#pane=%259"],
   ["wide-overview-folded", WIDE, "light", "#pane=%259", (page) => page.click("#overview-toggle")],
   ["wide-overview-folded-dark", WIDE, "dark", "#pane=%259", (page) => page.click("#overview-toggle")],
@@ -307,6 +308,7 @@ async function noTmux(page, ready = ".start-session:not([hidden])") {
 }
 // Just after a reboot: no tmux, and the demo fleet's dead server on offer.
 async function tickStale(page) { for (const box of await page.locator(".restore-card [data-pane]").all()) if (!(await box.getAttribute("data-pane")).startsWith("%17 ")) await box.check(); } // a pick is "pane birth session"
+function readStale(tab) { return async (page) => { await page.click(`[data-tab=${tab}]`); await page.click(".stale-row .stale-go"); await page.waitForSelector(".stale-turns"); }; } // a row's reader, once its turns are in
 function afterReboot(page) { return noTmux(page, ".restore-pane"); }
 
 // Bring a dashboard node to the top once it has drawn; a base that predates it shoots the

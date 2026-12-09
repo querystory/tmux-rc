@@ -260,12 +260,14 @@ def test_stop_then_resume_in_the_same_pane(pane, monkeypatch):
     with pytest.raises(ValueError, match="no longer stale"):  # not the session the list drew
         stale.stop(IDLE, pane, "another")
     assert not SENT and stale.stopped() == []
-    stale.stop(IDLE, pane, SID)
+    stale.stop({**IDLE, "headline": "Tidied", "stale": {"verdict": {"verdict": "done"}}}, pane, SID)
     # Through a pidfd, never a pid reused meanwhile; no keys reach the pane until its empty
     # prompt is read, so nothing typed then can pass for the prompt.
     assert SENT == [ASK, KEEP, OFF, signal.SIGTERM, UNKEEP, ON]
     [record] = stale.stopped()
     assert record["title"] == "Tidy docs" and record["pane_id"] == "%5"
+    assert record["verdict"] == {"verdict": "done"}  # what the reader shows once it is stopped
+    assert record["headline"] == "Tidied"
     # Back at its shell prompt, the same pane resumes it, in its directory and account.
     monkeypatch.setattr(agent_history, "live", lambda home=None: {"sessions": {}, "unknown": []})
     monkeypatch.setattr(tmux, "list_panes", lambda: [replace(pane, current_command="bash")])
@@ -573,3 +575,46 @@ def test_the_model_reads_the_last_turns_by_who_said_them(tmp_path):
                                          ("assistant", "Fixed.\n\nWant a test?"),
                                          ("message", "A peer's note.")]
     assert transcript.turns(path, 1, chars=4) == [("message", "ote.")]
+
+
+def test_the_reader_folds_each_tool_call_to_a_line_and_shows_only_the_two_speakers(tmp_path):
+    path = tmp_path / "t.jsonl"
+    _write(path, [
+        {"type": "user", "origin": {"kind": "human"}, "message": {"content": "Rename the page."}},
+        {"type": "assistant", "message": {"content": [
+            {"type": "text", "text": "Renaming it."},
+            {"type": "tool_use", "name": "Bash",
+             "input": {"command": "git mv a.md b.md\necho"}}]}},
+        {"type": "user", "message": {"content": [{"type": "tool_result", "content": "ok"}]}},
+        {"type": "user", "message": {"content": "A peer's note."}},
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": "Done."}]}},
+    ])
+    assert transcript.turns(path, 5, reader=True) == [
+        ("user", "Rename the page."),
+        ("assistant", "Renaming it.\n> Bash git mv a.md b.md\n\nDone.")]
+
+
+def test_the_reader_finds_a_transcript_by_id_and_says_when_more_is_left(tmp_path, monkeypatch):
+    path = tmp_path / "t.jsonl"
+    _write(path, [{"type": "user", "origin": {"kind": "human"},
+                   "message": {"content": f"Step {i}."}} if i % 2 == 0
+                  else {"type": "assistant", "message": {"content": f"Did {i}."}}
+                  for i in range(4)])
+    monkeypatch.setattr(agent_history, "get",
+                        lambda sid: {"source": str(path)} if sid == SID else None)
+    monkeypatch.setattr(agent_history, "indexed", lambda ids: {})
+    assert stale.read(SID, 2) == {"turns": [("user", "Step 2."), ("assistant", "Did 3.")],
+                                  "more": True}
+    assert stale.read(SID, 4)["more"] is False
+    with pytest.raises(LookupError):
+        stale.read("unknown", 2)
+
+
+def test_the_reader_answers_only_for_sessions_in_the_view(monkeypatch):
+    monkeypatch.setattr(stale, "stopped", lambda: [{"session_id": "gone-1"}])
+    monkeypatch.setattr(stale, "read", lambda sid, n: {"turns": [], "more": False})
+    monkeypatch.setattr(server.app.state, "watcher", SimpleNamespace(
+        states=[{"pane_id": "%5", "stale": {"session_id": SID}}, {"pane_id": "%6"}]), raising=False)
+    client = TestClient(server.app)
+    assert [client.get("/api/stale/turns", params={"session_id": s}).status_code
+            for s in (SID, "gone-1", "another")] == [200, 200, 404]
