@@ -13,7 +13,8 @@ Activity = Literal["running", "idle", "waiting", "compacting", "quota_blocked", 
 # just busy). Absent ⇒ treat as "user" (the safe default; never hide a real user-wait).
 WaitingOn = Literal["user", "external"]
 Tool = Literal[
-    "claude", "codex", "gemini", "antigravity", "opencode", "omp", "fx", "shell", "unknown",
+    "claude", "codex", "gemini", "antigravity", "opencode", "omp", "fx", "freehand", "shell",
+    "unknown",
 ]
 # Permission/interaction mode, mirroring Claude Code's shift-tab cycle.
 Mode = Literal["auto mode", "accept edits", "plan mode", "bypass permissions", "unknown"]

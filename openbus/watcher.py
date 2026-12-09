@@ -20,7 +20,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import partial
 
-from . import fit, tmux, transcript
+from . import fit, stale, tmux, transcript
 from .classify import (
     _OMP_CTX_RE,
     _host_tool,
@@ -32,7 +32,7 @@ from .classify import (
 )
 from .history import AGENT_TOOLS, pane_key
 from .llm import _DEADLINE_S, backing_off, classify_text, summarize_events
-from .pr_titles import PRTitles
+from .pr_titles import PRTitles, shown
 from .repository import github_repository
 from .restore import Recorder
 from .telemetry import emit_pane_event
@@ -72,7 +72,8 @@ CHECKPOINT_EVENTS = 100
 DEAD_SERVER_RETENTION = 30 * 86400
 # Bump when classification or the fingerprint changes meaning: stored cards then miss
 # their hash once and every pane is re-read, instead of restoring an older parser's card.
-CARD_VERSION = 155
+# Its clocks stand while its screen does.
+CARD_VERSION = 166
 # LLM parse cadence. We capture every tick (cheap, for the snapshot buffer) but only
 # PARSE when the content fingerprint CHANGED vs. the last parse (or on a forced reparse).
 # `changed` compares against _prev_fp, which is written only on a SUCCESSFUL parse — so a
@@ -169,6 +170,8 @@ _VOLATILE_RE = re.compile(
     # fx's activity dot, which blinks to a blank cell, found by the elapsed time after its
     # status word ("• Thinking (8s)", "• Compacting 0% (0s)"), as omp's spinner cell is above.
     r"|^[• ](?= \w+(?: \d+%)? \([\dhms ]+\))"
+    # Freehand's pen spinner, only where it leads a row with an elapsed time after it.
+    r"|^ ?[◜◠◝◞◡◟](?= [^\n]*\b\d+[hms]\b)"
     r"|[⏳✳✻✶✷✽❋⣾⣽⣻⢿⡿⣟⣯⣷◐◓◑◒▰▱■⬝]"  # spinner glyphs (OpenCode's blocks too)
     # (Codex's moving "sparkle" animation needs more than deletion — see _SPARKLE_RE.)
     # trailing whitespace, outside the group so one run has one quantifier, and only from
@@ -501,6 +504,7 @@ class Watcher:
 
     async def stop(self) -> None:
         self._pr_titles.close()
+        stale.close()
         self._pool.shutdown(wait=False)  # queued panes drain: the tick waits on each
         self._inputs.shutdown(wait=False)
         if self._task:
@@ -539,7 +543,7 @@ class Watcher:
                     # window name exactly when it is one (not a "claude" or "<session>:<N>").
                     "window_name": s.get("window_name") if s.get("window_name")
                     == s.get("tmux_label") else None,
-                    "prs": list(self._prs.get(pid, [])),
+                    "prs": shown(self._prs.get(pid, [])),
                     "question": self._question_prompt(s),
                     "menu": self._question_menu(s),
                     # LLM one-liner for the last activity burst (present once the pane
@@ -950,11 +954,20 @@ class Watcher:
 
     def _finish(self, s: dict, p) -> dict:
         """Merge the per-pane products kept outside the parse into a card for the deck."""
+        # Only a card this tick read: a failed parse keeps the last one, maybe "idle".
+        s["stale"] = stale.check(s, p) if self.pane_parse_valid(p.id) else None
         with self._pane_lock(p.id):  # against a read accumulating PRs meanwhile
             s["events_seq"] = self._events_seq.get(s.get("pane_id"), 0)
-            s["prs"] = self._pr_titles.enrich(self._prs.get(s.get("pane_id"), []))
-            if s.get("pane_id") in self._prs:  # retire merged/closed for every consumer
-                self._prs[s["pane_id"]] = list(s["prs"])
+            known = self._pr_titles.enrich(self._prs.get(s.get("pane_id"), []))
+            s["prs"] = shown(known)
+            if s.get("pane_id") in self._prs:  # a finished PR keeps its state, never read again
+                self._prs[s["pane_id"]] = known
+            if s["stale"]:  # the Stale view's overview lists them all, and its verdict reads them
+                sid = s["stale"]["session_id"]  # an untagged PR (an older card's) may be its
+                s["stale"]["prs"] = [q for q in known if q.get("session") in (None, sid)]
+                said = {"headline": s.get("headline"),
+                        "summary": (self._boot.get(s.get("pane_id")) or {}).get("summary")}
+                s["stale"]["verdict"] = stale.verdict(s["stale"], said) if self.use_llm else None
             b = self._boot.get(s.get("pane_id"))
             if not b:
                 return s
@@ -1067,6 +1080,8 @@ class Watcher:
                 s.get("activity"), s.get("tool"), s.get("events_seq"),
                 s.get("model"),  # the transcript's, stamped on an unreparsed screen too
                 s.get("secret"),  # the composer mode: a tty change with an unchanged screen
+                bool(s.get("stale")),  # crossing the line moves the pane to Stale; idle as ever
+                (s.get("stale") or {}).get("verdict"),  # judged off the tick: lands on a later one
                 tuple((p.get("repo"), p.get("number"), p.get("title"), p.get("draft"))
                       for p in (s.get("prs") or [])),
                 # The card renders it, and a refresh can land with no other deck
@@ -1147,7 +1162,7 @@ class Watcher:
                 result = None
             with self._pane_lock(p.id):  # beside an input-driven read of the pane
                 if result:
-                    self._accumulate_prs(p.id, result.pop("working_prs", []))
+                    self._accumulate_prs(p.id, result.pop("working_prs", []), p)
                 if result and boot is not None:
                     # Refresh takes only the narration; keep the old name if the model
                     # dropped it this round.
@@ -1200,8 +1215,9 @@ class Watcher:
         return seen is not None and (time.monotonic() - seen) < self.LIVE_PRESENCE_WINDOW
 
     def tool_for(self, pane_id: str) -> str | None:
-        """Last-known agent tool for a pane (claude/codex/gemini/antigravity/opencode/omp/fx/shell),
-        for callers outside the tick — e.g. live telemetry attribution. None if unseen."""
+        """Last-known agent tool for a pane
+        (claude/codex/gemini/antigravity/opencode/omp/fx/freehand/shell), for callers outside the
+        tick — e.g. live telemetry attribution. None if unseen."""
         t = self._tool.get(pane_id)
         return t[0] if t else None
 
@@ -1214,17 +1230,20 @@ class Watcher:
             self._repositories[pane.id] = cached
         return cached[1]
 
-    def _accumulate_prs(self, pane_id: str, candidates: list[dict]) -> None:
-        """Keep a bounded, most-recently-evidenced set of classifier-confirmed PR work."""
+    def _accumulate_prs(self, pane_id: str, candidates: list[dict], pane=None) -> None:
+        """Keep a bounded, most-recently-evidenced set of classifier-confirmed PR work, each
+        tagged with the Claude session last seen on it: a new conversation in the same pane
+        must not inherit the last one's PRs into its stale verdict (_finish)."""
         if not candidates:
             return
+        sid = pane and (transcript.claude_session(pane) or {}).get("sessionId")
         with self._pane_lock(pane_id):  # the bootstrap's and a read's, against _finish
             prs = self._prs.setdefault(pane_id, [])
             indexed = {(p["repo"].lower(), p["number"]): p for p in prs}
             for pr in candidates:
                 key = (pr["repo"].lower(), pr["number"])
                 previous = indexed.pop(key, None)
-                indexed[key] = previous or dict(pr)
+                indexed[key] = {**(previous or pr), **({"session": sid} if sid else {})}
             self._prs[pane_id] = list(indexed.values())[-MAX_PRS_PER_PANE:]
 
     def label_for(self, pane_id: str) -> str:
@@ -1241,14 +1260,20 @@ class Watcher:
         return self._parse_valid.get(pane_id, False)
 
     def frame_fp(self, text: str, question: dict | None = None) -> str:
-        """A capture's hash, as _tick_pane keys its parses. The parser version and LLM mode
-        are mixed in so a stored card from a different classifier misses on restart. With
-        a menu `question`, only its own rows, verbatim (classify.question_rows): the
-        normalized screen can't tell "sleep 10s" from "sleep 20s", and an answer token
-        must, yet output still streaming above the menu must not make it look stale."""
+        """A capture's hash, as _tick_pane keys its parses. The screen alone: a checkpoint
+        keeps its clocks across a parser change, and only its card is versioned
+        (_card_version). With a menu `question`, only its own rows, verbatim
+        (classify.question_rows): the normalized screen can't tell "sleep 10s" from
+        "sleep 20s", and an answer token must, yet output still streaming above the menu
+        must not make it look stale."""
         rows = question_rows(question, text) if isinstance(question, dict) else ""
-        return hashlib.sha256(
-            f"{CARD_VERSION}:{self.use_llm}\n{rows or _fingerprint(text)}".encode()).hexdigest()
+        return hashlib.sha256((rows or _fingerprint(text)).encode()).hexdigest()
+
+    @property
+    def _card_version(self) -> str:
+        """What a stored card was read by: a card from another classifier or LLM mode is
+        read again on restart, though its screen and clocks still stand."""
+        return f"{CARD_VERSION}:{self.use_llm}"
 
     def pane_input_generation(self, pane_id: str) -> int:
         """Monotonic token changed immediately after accepted pane input."""
@@ -1386,25 +1411,27 @@ class Watcher:
 
     def _restore(self, pane, fp: str, now: float) -> dict | None:
         """Consume this pane's preloaded checkpoint; return it only if the screen is
-        unchanged. Its parsed card, if any, then goes back in as if just parsed, so an
-        unchanged screen costs no LLM call. The session's own record (the bootstrap's
-        name and summary, and the activity log) belongs to the process, not the screen,
-        so it comes back whatever the screen shows now or however its last parse went. So
-        do its PRs: they were checked when added and GitHub retires them, so a re-read
-        (a new screen, a CARD_VERSION bump) must not cost the pane the ones scrolled away."""
+        unchanged, so its clocks stand. Its parsed card, if this parser wrote it, then goes
+        back in as if just parsed, so an unchanged screen costs no LLM call. The session's
+        own record (the bootstrap's name and summary, and the activity log) belongs to the
+        process, not the screen, so it comes back whatever the screen shows now, however
+        its last parse went and whichever parser wrote it. So do its PRs: they were checked
+        when added and GitHub retires them, so a re-read (a new screen, a CARD_VERSION bump)
+        must not cost the pane the ones scrolled away."""
         uid = pane_key(self._server, pane.id, self._birth.get(pane.id))
         row = (self._checkpoints or {}).pop(uid, None)
         same = row is not None and row["fp"] == fp
         card, pid = (row or {}).get("card") or {}, pane.id
         state = card.get("state") if same else None
-        if state:
+        if state:  # an older parser's reading too: a new one that agrees keeps its clock
+            self._state_key[pid] = self._pending_key(state)
+            self._state_since[pid] = min(row["idle_since"] or state.get("state_since") or now,
+                                         now)
+        if state and card.get("version") == self._card_version:
             state.pop("last_activity_at", None)  # the row's column is the source of truth
             state.pop("input_generation", None)  # the last run's counter, not this one's
             self._state[pid], self._prev_fp[pid], self._parse_valid[pid] = state, fp, True
             self._checkpointed[pid] = None  # see _checkpoint
-            self._state_key[pid] = self._pending_key(state)
-            self._state_since[pid] = min(row["idle_since"] or state.get("state_since") or now,
-                                         now)
             if state.get("summary"):
                 self._summary[pid] = state["summary"]
             self._link_seen[pid] = {link["href"]: link["seen"] for link in state.get("links") or []
@@ -1413,7 +1440,7 @@ class Watcher:
         prs = card.get("prs", (card.get("state") or {}).get("prs"))
         if prs:
             self._prs[pid] = list(prs)
-        if state or card.get("boot"):
+        if card:  # its log and counter, whatever the screen or parser
             self.events_log[pid] = card["events"]
             # The counter the phone last saw, never a smaller one it could match again.
             self._events_seq[pid] = card.get("events_seq",
@@ -1441,7 +1468,8 @@ class Watcher:
                 key = (fp, idle_since, valid, s.get("parsed_at"), s.get("events_seq"),
                        (s.get("summary") or {}).get("text"), s.get("session_summary"),
                        s.get("bootstrap_title"),
-                       tuple((q["repo"], q["number"]) for q in s.get("prs") or []))
+                       tuple((q["repo"], q["number"], q.get("state"), q.get("draft"))
+                             for q in self._prs.get(p.id) or []))
                 held = self._checkpointed.get(p.id, ())
                 if held is None:  # restored this tick: the row already holds this card
                     self._checkpointed[p.id] = key
@@ -1455,10 +1483,11 @@ class Watcher:
                     # A card from a failed parse describes an older screen: store no state,
                     # so a restart re-parses instead of restoring it against this hash.
                     "card": {
+                        "version": self._card_version,
                         "state": dict(s) if valid else None,  # a later read updates s
                         "events": self.events_log.get(p.id, [])[-CHECKPOINT_EVENTS:],
                         "events_seq": s.get("events_seq", 0),
-                        "prs": s.get("prs"),
+                        "prs": self._prs.get(p.id),  # finished ones too, with their states
                         "boot": boot and {k: boot.get(k) for k in ("summary", "name", "tool")},
                     },
                 })
@@ -1485,7 +1514,13 @@ class Watcher:
         waiting clock, the SAME question persisting keeps it counting. Cosmetic screen
         churn (a spinner/clock that trips the fingerprint) does NOT reset it, so
         time-in-state stays honest even across re-parses. Persisted per pane so an
-        unchanged re-parse leaves it put and the clock keeps climbing."""
+        unchanged re-parse leaves it put and the clock keeps climbing. A failed read with
+        nothing to show ("unknown"), fresh or cached, is no reading: it keeps any
+        timestamp already on the pane (or stamps the first sighting) without keying the
+        state, leaving the clock to the next read that succeeds. One that keeps a card —
+        or retires a vanished question — keys it as usual (a fallback can move it)."""
+        if not self._parse_valid.get(pane_id) and state.get("activity") == "unknown":
+            return self._state_since.setdefault(pane_id, now)
         key = self._pending_key(state)
         if self._state_key.get(pane_id) != key:
             # Restart amnesia (#129): these clocks live in daemon memory, so a restart
@@ -1712,7 +1747,7 @@ class Watcher:
         state["agent_title_tool"] = title_tool if state["agent_title"] else None
         self._parse_valid[pane.id] = state.get("parse_ok", True)
         if state.get("parse_ok", True):
-            self._accumulate_prs(pane.id, state.get("working_prs") or [])
+            self._accumulate_prs(pane.id, state.get("working_prs") or [], pane)
         state.pop("working_prs", None)
         # Remember the events this parse produced (bounded) for the next call's context,
         # and add them (timestamped) to the current activity burst. New activity clears
@@ -1843,6 +1878,8 @@ class Watcher:
             # multi-question dialog's next tab), so its buttons would answer the new ask.
             if retired and prompt_gone(text, self._question_prompt(state) or ""):
                 state.update(question=None, activity="unknown", waiting_on=None)
+                self._state_key[pane.id] = self._pending_key(state)
+                self._state_since[pane.id] = now
             # Codex's rollout is a read even when the screen was not: an open turn is
             # running on the kept card too, unless it still holds a question (one just
             # retired above no longer counts).

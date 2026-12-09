@@ -85,7 +85,7 @@ def test_chrome_agent_count_tops_up_a_short_roster():
     assert agent_counts(pane)["background"] == [0, 2, 0, 0, 0, 0, 0]
 
 
-@pytest.mark.parametrize("tool", ["opencode", "omp", "fx"])
+@pytest.mark.parametrize("tool", ["opencode", "omp", "fx", "freehand"])
 def test_newer_agents_count_as_foreground(tool):
     assert agent_counts({"tool": tool, "activity": "idle"}) == {
         "foreground": [0, 0, 1, 0, 0, 0, 0],
