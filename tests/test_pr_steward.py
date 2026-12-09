@@ -61,6 +61,14 @@ def test_manual_apply_repo_waits_for_the_apply_before_offering_merge():
     assert not S.mergeable("needs-user", "@potter commented: not ready to merge")
 
 
+def test_copilot_only_manual_apply_repo_waits_for_the_apply_too():
+    cfg = {**CFG, "copilot_only": ["example-org/infra"]}
+    s, why, _ = state(node(repo="example-org/infra"), cfg=cfg)
+    assert s == "needs-user" and not S.mergeable(s, why) and "apply it" in why
+    assert S.mergeable(*state(node(repo="example-org/infra"), memo={"applied": HEAD},
+                              cfg=cfg)[:2])
+
+
 def test_clean_without_reviewer_asks_the_routed_one_or_the_user():
     assert state(node()) == ("waiting", "clean, asking @potter to review", "review:potter")
     s, why, _ = state(node(repo="example-org/other"))

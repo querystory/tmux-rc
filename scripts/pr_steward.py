@@ -275,10 +275,12 @@ def _classify(f: dict, cfg: dict, memo: dict, now: float, running: bool) -> tupl
         asked = f["copilot_asked"] or memo.get("copilot_for") == f["head"]
         return "waiting", "Copilot is reviewing the head" if asked else \
             "asking Copilot to review the head", "" if asked else "copilot"
-    # clean
+    # clean. A hand-applied repo offers Merge only once this head is marked applied, on
+    # either ready path (human approval or Copilot alone).
+    label = cfg["applied_label"] in f["labels"] and memo.get("labeled", f["head"]) == f["head"]
+    unapplied = manual(f, cfg) and not (label or memo.get("applied") == f["head"])
     if f["approved"]:
-        label = cfg["applied_label"] in f["labels"] and memo.get("labeled", f["head"]) == f["head"]
-        if manual(f, cfg) and not (label or memo.get("applied") == f["head"]):
+        if unapplied:
             return "needs-user", "approved and clean: apply it by hand, then mark it applied", ""
         return "needs-user", READY, ""
     if f["humans"]:
@@ -286,6 +288,8 @@ def _classify(f: dict, cfg: dict, memo: dict, now: float, running: bool) -> tupl
         verb = "changes requested by" if f["changes"] else "waiting on review from"
         return "waiting", f"clean, {verb} {who}", ""
     if copilot_only(f, cfg):
+        if unapplied:
+            return "needs-user", "clean: apply it by hand, then mark it applied", ""
         return "needs-user", COPILOT_READY, ""
     reviewer = default_reviewer(f, cfg)
     if not reviewer:
