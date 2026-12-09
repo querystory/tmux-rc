@@ -86,7 +86,6 @@ const LUCIDE = {
   paperclip: '<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
   keyboard: '<rect width="20" height="12" x="2" y="6" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 14h.01M18 14h.01M9 14h6"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
-  moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
   book: '<path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/>',
   pointer: '<path d="M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z"/>',
   cursor: '<path d="M17 22h-1a4 4 0 0 1-4-4V6a4 4 0 0 1 4-4h1M7 22h1a4 4 0 0 0 4-4v-1M7 2h1a4 4 0 0 1 4 4v1"/>',
@@ -137,7 +136,7 @@ const html = (node, value) => { if (node._html !== value) { node.innerHTML = val
 const show = (id, visible) => { $(id).hidden = !visible; };
 const icon = (id, name) => html($(id), licon(name));
 const paneUrl = (id, path) => `/api/panes/${encodeURIComponent(id)}/${path}`;
-const LOGOS = { claude: "/claude.png", codex: "/openai.svg", gemini: "/gemini.svg", antigravity: "/antigravity.svg", opencode: "/opencode.svg", omp: "/omp.svg", shell: "/bash.png" };
+const LOGOS = { claude: "/claude.png", codex: "/openai.svg", gemini: "/gemini.svg", antigravity: "/antigravity.svg", opencode: "/opencode.svg", omp: "/omp.svg", freehand: "/freehand.svg", shell: "/bash.png" };
 const NO_TMUX = "tmux is not running on this host (it does not survive a reboot).";
 // What an empty list says was filtered: "No Personal panes are working."
 const STATE_VERB = { attention: "need you", working: "are working", blocked: "are quota blocked", finished: "just finished", stale: "are stale", idle: "are idle" };
@@ -2592,7 +2591,7 @@ $("tail").onclick = () => { $("terminal-scroll").scrollTop = $("terminal-scroll"
 // not asked for mouse reports (an inline Claude Code), after which this pane stops asking.
 // Touch takes the same path, since a fullscreen agent's phone view is one screen and nothing
 // else reaches older output.
-const WHEEL_TOOLS = new Set(["claude", "opencode", "gemini", "antigravity"]);
+const WHEEL_TOOLS = new Set(["claude", "opencode", "gemini", "antigravity", "freehand"]);
 function paintWheelCue() {
   const pull = wheel.net ? 0 : wheel.pull / RESIST_PX;
   $("capture").style.transform = pull ? `translateY(${Math.round(pull * 24)}px)` : "";
@@ -2767,7 +2766,7 @@ $("sessions").addEventListener("scroll", () => {
 const LAST_DIR = "tmuxrc-last-dir";
 let launchPick = null, launchLoad = 0; // the account picker (accounts.js), with several accounts; the newest load
 let launchAccounts = false; // the accounts loaded for this open: a teleport must know which one to ask
-const LAUNCH_DESC = { claude: "Claude Code", codex: "OpenAI Codex CLI", gemini: "Google Gemini CLI", antigravity: "Google Antigravity CLI", opencode: "OpenCode CLI", omp: "omp agent", shell: "A plain shell in the session's folder" };
+const LAUNCH_DESC = { claude: "Claude Code", codex: "OpenAI Codex CLI", gemini: "Google Gemini CLI", antigravity: "Google Antigravity CLI", opencode: "OpenCode CLI", omp: "omp agent", freehand: "Microsoft Freehand CLI", shell: "A plain shell in the session's folder" };
 async function openLaunch(fresh, opener, kind) {
   launchPick?.remove(); launchPick = null;
   const load = ++launchLoad; // a second open, or a close, while this one loads makes it stale
@@ -3051,10 +3050,11 @@ $("rename-form").onsubmit = async (e) => {
 };
 // `birth` is the incarnation the menu or sheet was drawn for: a newer pane under its %N is refused.
 async function killWindow(pane, birth) {
-  if (!pane || !confirm("Kill this tmux window? Whatever is running in it will end.")) return;
+  if (!pane) return;
   try { await endPane(pane, `close?birth=${encodeURIComponent(birth ?? "")}`, "Closing…"); } catch (error) { if (error.status !== 404) notice(`Could not kill this window: ${error.detail || error.message}`, 6000); }
 }
-$("kill-pane").onclick = () => { closePaneMenu(); killWindow(active, panes.find((p) => p.pane_id === active)?.birth); };
+// Confirmed in the app's own sheet, like Expunge, rather than a native confirm().
+$("kill-pane").onclick = () => { closePaneMenu(); const pane = active, birth = panes.find((p) => p.pane_id === pane)?.birth; expungeSheet("Kill this tmux window? Whatever is running in it will end.", () => killWindow(pane, birth), true); };
 // Export all: the parts the server offers (openbus/export.py PARTS), sized once measured.
 let exportParts = [];
 const bytes = (n) => n < 1e6 ? `${Math.ceil(n / 1e3)} kB` : n < 1e9 ? `${Math.round(n / 1e6)} MB` : `${(n / 1e9).toFixed(1)} GB`;
@@ -3085,6 +3085,7 @@ $("close-expunge").onclick = $("expunge-cancel").onclick = () => $("expunge-dial
 // The sheet says what Expunge would delete, why it can't, or (a window with no saved
 // conversation, like a sign-in) offers to close the window instead. `act` is its one action.
 const expungeSheet = (what, act, kill) => {
+  text($("expunge-title"), kill ? "Kill window" : "Expunge session");
   text($("expunge-what"), what);
   $("expunge-caveat").hidden = !act || kill;
   $("expunge-confirm").hidden = !act;
