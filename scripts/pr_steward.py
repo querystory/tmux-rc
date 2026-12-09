@@ -64,6 +64,7 @@ DEFAULTS = {
     "active_days": 14,         # a PR untouched longer is dormant: shown, never acted on
     "reviewers": {},           # {"owner/repo": "login"}: asked once a PR is clean
     "manual_apply": [],        # repos whose PRs are applied by hand before they merge
+    "copilot_only": [],        # repos never sent to a human reviewer (NO_HUMAN always is)
     "applied_label": "applied",
     "agent": ["claude"],       # the fix agent's command; prompt and flags are appended
     "agent_env": {},           # e.g. {"CLAUDE_CONFIG_DIR": "~/.claude-work"}
@@ -78,6 +79,8 @@ isCrossRepository repository{nameWithOwner} labels(first:10){nodes{name}}
 reviewRequests(first:10){nodes{requestedReviewer{__typename ... on User{login}
 ... on Bot{login} ... on Team{slug}}}}
 reviews(last:40){nodes{author{__typename login} state submittedAt body commit{oid}}}
+timelineItems(itemTypes:[REVIEW_REQUEST_REMOVED_EVENT],last:20){nodes{
+... on ReviewRequestRemovedEvent{requestedReviewer{__typename ... on User{login}}}}}
 reviewThreads(first:60){totalCount nodes{isResolved
 comments(first:1){nodes{author{__typename login}}}}}
 comments(last:5){pageInfo{hasPreviousPage startCursor}
@@ -94,6 +97,10 @@ OUT = 'target="_blank" rel="noopener"'  # GitHub refuses to load in the app's vi
 AGENTS = ("claude", "codex", "gemini", "antigravity", "opencode", "omp", "freehand")  # app's
 WAITS = ("checks running", "Copilot has not reviewed the head")  # time fixes these, not agents
 READY = "approved and clean: ready to merge"
+COPILOT_READY = "clean, Copilot reviewed the head: ready to merge (no human reviewer here)"
+# Repositories whose PRs are reviewed by Copilot alone: the steward never asks a person, even
+# if the config names one. The user's rule; not configurable away.
+NO_HUMAN = {"querystory/tmux-rc"}
 RETRY = 3 * 3600
 DORMANT_REFRESH = 6 * 3600
 BUSY = 30 * 60  # a pane active this recently is still working on its PR
@@ -124,6 +131,20 @@ def cut(n: dict, me: str) -> bool:
     nodes = page["nodes"]
     return not any((c["author"] or {}).get("login") == me for c in nodes) and (
         not nodes or ts(nodes[0]["createdAt"]) > last)
+
+
+def copilot_only(f: dict, cfg: dict) -> bool:
+    """Whether the PR's repository takes Copilot's review alone, never a person's."""
+    return f["repo"].lower() in NO_HUMAN | {r.lower() for r in cfg.get("copilot_only", [])}
+
+
+def default_reviewer(f: dict, cfg: dict) -> str | None:
+    """The person to ask once a PR is clean, unless the repo is Copilot-only or that person
+    was taken off this PR's reviewers."""
+    if copilot_only(f, cfg):
+        return None
+    who = {r.lower(): v for r, v in cfg["reviewers"].items()}.get(f["repo"].lower())
+    return None if not who or who.lower() in f.get("removed", []) else who
 
 
 def manual(f: dict, cfg: dict) -> bool:
@@ -185,6 +206,9 @@ def facts(n: dict, me: str, ci: str | None = None) -> dict:
         "heard": max([s[0] for s in said] + [ts(r["submittedAt"]) for r in reviews
                                              if human(r["author"], me)], default=0.0),
         "labels": [x["name"] for x in n["labels"]["nodes"]],
+        # People someone took off the PR's reviewers: never asked again.
+        "removed": sorted({(e.get("requestedReviewer") or {}).get("login", "").lower()
+                           for e in (n.get("timelineItems") or {}).get("nodes", [])} - {""}),
     }
 
 
@@ -260,15 +284,21 @@ def _classify(f: dict, cfg: dict, memo: dict, now: float, running: bool) -> tupl
         who = ", ".join("@" + h for h in f["humans"])
         verb = "changes requested by" if f["changes"] else "waiting on review from"
         return "waiting", f"clean, {verb} {who}", ""
-    reviewer = {r.lower(): v for r, v in cfg["reviewers"].items()}.get(f["repo"].lower())
+    if copilot_only(f, cfg):
+        return "needs-user", COPILOT_READY, ""
+    reviewer = default_reviewer(f, cfg)
     if not reviewer:
+        named = {r.lower(): v for r, v in cfg["reviewers"].items()}.get(f["repo"].lower())
+        if named:
+            return "needs-user", (f"clean; @{named} was taken off its reviewers, so the "
+                                  "steward will not ask again: pick a reviewer or merge"), ""
         return "needs-user", "clean, and this repo has no default reviewer: pick one", ""
     return "waiting", f"clean, asking @{reviewer} to review", f"review:{reviewer}"
 
 
 def mergeable(state: str, reason: str) -> bool:
     """Offer Merge: ready, even on a PR gone dormant while it waited for you."""
-    return state in ("needs-user", "dormant") and reason == READY
+    return state in ("needs-user", "dormant") and reason in (READY, COPILOT_READY)
 
 
 def news(old: dict, new: dict) -> list[str]:
@@ -487,8 +517,8 @@ def act(f: dict, action: str, memo: dict, cfg: dict, dry: bool, now: float) -> N
             memo["copilot_for"] = f["head"]
     elif action.startswith("review:"):
         who = action.split(":", 1)[1]
-        if memo.get("asked") == who:
-            return
+        if memo.get("asked") == who or default_reviewer(f, cfg) != who:
+            return  # asked already, or the repo or the PR rules a person out
         log(f"{f['key']}: request review from @{who}" + " (dry run)" * dry)
         if not dry:
             sh(["gh", "pr", "edit", str(f["number"]), "-R", f["repo"], "--add-reviewer", who])

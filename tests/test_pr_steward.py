@@ -207,3 +207,21 @@ def test_the_config_matches_repositories_whatever_their_case():
     assert S.manual({"repo": "example-org/infra"}, cfg)
     assert not S.manual({"repo": "example-org/kiln"}, cfg)
     assert "potter" in str(state(node(repo="example-org/kiln"), cfg=cfg))
+
+
+def test_tmux_rc_is_copilot_only_even_when_the_config_names_a_person():
+    cfg = {**CFG, "reviewers": {**CFG["reviewers"], "querystory/tmux-rc": "potter"}}
+    s, why, action = state(node(repo="querystory/tmux-rc"), cfg=cfg)
+    assert (s, action) == ("needs-user", "") and S.mergeable(s, why)
+    assert S.default_reviewer({"repo": "QueryStory/TMUX-RC"}, cfg) is None
+    other = {**cfg, "copilot_only": ["example-org/kiln"]}
+    assert state(node(), cfg=other)[2] == ""
+
+
+def test_a_reviewer_taken_off_the_pr_is_never_asked_again():
+    n = node()
+    n["timelineItems"] = {"nodes": [{"requestedReviewer": {"__typename": "User",
+                                                           "login": "Potter"}}]}
+    s, why, action = state(n)
+    assert (s, action) == ("needs-user", "") and "taken off" in why
+    assert not S.mergeable(s, why)
