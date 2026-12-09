@@ -180,3 +180,7 @@ def test_a_pane_waiting_on_its_own_subagents_or_ci_is_still_working():
     assert S.working({**idle, "agents": 2})
     assert S.working({**idle, "activity": "compacting"})
     assert not S.working({**idle, "activity": "waiting", "waiting_on": "user"})
+
+
+def test_one_pr_takes_one_lock_however_its_repository_is_spelled():
+    assert S.slug("Example-Org/Kiln#7") == S.slug("example-org/kiln#7")

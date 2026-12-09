@@ -317,7 +317,9 @@ def save_state(st: dict) -> None:
 
 
 def slug(key: str) -> str:
-    """A file and unit name for `key`: readable, and unique by its hash suffix."""
+    """A file and unit name for `key`: readable, and unique by its hash suffix. GitHub's
+    names ignore case, so the slug does too: one PR, one lock, however it is spelled."""
+    key = key.lower()
     tag = hashlib.sha256(key.encode()).hexdigest()[:8]
     return re.sub(r"[^A-Za-z0-9]+", "-", key).strip("-") + "-" + tag
 
