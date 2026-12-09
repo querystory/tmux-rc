@@ -64,7 +64,7 @@ def test_newest_first_and_titles_fall_back(tmp_path, monkeypatch):
 
 
 def test_a_live_pane_names_its_window_and_account(tmp_path, monkeypatch):
-    monkeypatch.setattr(agent_history, "writers", lambda *_: pytest.fail("pane was enough"))
+    monkeypatch.setattr(agent_history, "writers", lambda *_: {})  # no writer found: the pane stands
     _folder(tmp_path, "mock", 1000, {"pane": "%7", "created": "2026-01-02T03:04:05+00:00"})
     states = [{"pane_id": "%7", "tool": "claude", "session": "web", "window_name": "ui"}]
     profiles = [{"name": "Work", "dir": "/c", "panes": ["%7"], "color": 2}]
@@ -535,7 +535,7 @@ def test_a_codex_page_goes_to_its_writer_never_to_the_pane_codex_stamped(tmp_pat
 def test_the_codex_daemons_pane_is_distrusted_whatever_it_runs_now(tmp_path, monkeypatch):
     # The daemon was forked from %3 by a Codex long since quit there; %3 runs Claude now. A
     # page a Codex session wrote names %3 all the same: the transcript's writer wins, while
-    # a page %5's Claude wrote stays its own, never searched for.
+    # a page %5's Claude wrote stays its own while no writer is found.
     monkeypatch.setattr(scratch, "daemon_panes", lambda: {"%3"})
     searched = []
     monkeypatch.setattr(agent_history, "writers", lambda _p, due: searched.append(set(due))
@@ -553,7 +553,7 @@ def test_the_codex_daemons_pane_is_distrusted_whatever_it_runs_now(tmp_path, mon
     assert (items["atlas"]["pane"], items["atlas"]["who"]) == ("%44", "codex")
     assert items["atlas"]["where"] == "s:Tide tables" and items["atlas"]["sure"]
     assert (items["notes"]["pane"], items["notes"]["sure"]) == ("%5", True)
-    assert searched == [{"atlas"}]
+    assert searched == [{"atlas", "notes"}]
     assert scratch.maker(tmp_path, "atlas", states, lambda _e: "%44")["pane_id"] == "%44"
     assert scratch.maker(tmp_path, "atlas", states, lambda _e: None) is None  # in no pane
     # A subagent only the index knows has no pane to follow, and the daemon's is not one.
@@ -563,6 +563,33 @@ def test_the_codex_daemons_pane_is_distrusted_whatever_it_runs_now(tmp_path, mon
     items, _ = _resolved(tmp_path, states, pane_of=lambda _e: "%44")
     found = {"pane": None, "who": "codex", "where": "Survey tides"}
     assert items["atlas"] | found == items["atlas"]
+
+
+def test_a_page_follows_its_writer_session_not_a_pane_id_dealt_out_again(tmp_path, monkeypatch):
+    # tmux restarted: the pane id meta.json names (%20) now runs another session, and the
+    # writer was restored into %15. A subagent resumed after the restart wrote the old id
+    # afresh, so the pane's age cannot tell. The writer's session wins: in its pane, in none
+    # once it has exited, and the id stands only while
+    # nobody can say where the writer runs.
+    monkeypatch.setattr(agent_history, "writers", lambda *_: {})
+    monkeypatch.setattr(scratch, "made_in", lambda *_: True)
+    running = {"w1": {"session_id": "w1", "harness": "claude", "running": {"pid": 1},
+                      "title": "Tide tables"}}
+    monkeypatch.setattr(agent_history, "get_many", lambda _ids: running)
+    _folder(tmp_path, "mock", 1000, {"pane": "%20", "agent_session": "w1"})
+    states = [{"pane_id": "%20", "tool": "claude", "session": "s", "window_name": "other"},
+              {"pane_id": "%15", "tool": "claude", "session": "s", "window_name": "tides"}]
+    items, _ = _resolved(tmp_path, states, pane_of=lambda _e: "%15")
+    assert (items["mock"]["pane"], items["mock"]["where"], items["mock"]["sure"]) == (
+        "%15", "s:tides", True)
+    assert scratch.maker(tmp_path, "mock", states, lambda _e: "%15") == states[1]
+    running["w1"] = {**running["w1"], "running": None}  # exited
+    assert scratch.maker(tmp_path, "mock", states, lambda _e: None) is None
+    items, _ = _resolved(tmp_path, states, pane_of=lambda _e: None)
+    assert (items["mock"]["pane"], items["mock"]["where"]) == (None, "Tide tables")
+    monkeypatch.setattr(agent_history, "get_many", lambda _ids: None)  # no binary
+    monkeypatch.setattr(agent_history, "indexed", lambda _ids: {})
+    assert scratch.maker(tmp_path, "mock", states) == states[0]
 
 
 def test_daemon_panes_are_what_codex_app_servers_inherited(monkeypatch):

@@ -2,10 +2,11 @@
 each card saying who made it and linking to that pane while it is still open
 (docs/deploy/previews.md).
 
-Who made a folder comes from its meta.json "pane" while that pane lives, unless Codex may
-have written it: a Codex pane, or the pane a Codex app-server daemon was started from
-(daemon_panes), which every Codex session names as its own. Otherwise the
-agent transcripts are searched for the folder's path, once per folder: a found author
+Who made a folder is the agent session whose transcript wrote its path, found where that
+session runs now; its meta.json "pane" stands only until that session is found, or while
+nobody can say where it runs. Never at all once Codex may have written it: a Codex pane, or
+the pane a Codex app-server daemon was started from (daemon_panes), which every Codex
+session names as its own. The transcripts are searched once per folder: a found author
 never changes, so its session id goes into the folder's meta.json (marked generated, like
 a description) and is never searched for again; a miss is retried after a while, since
 agent-history indexes a session only some time after it starts."""
@@ -675,17 +676,20 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     # (a daemon on another CODEX_HOME may have exited since its sessions wrote).
     daemons = daemon_panes()
     sure = {p for p, s in panes.items() if s.get("tool") != "codex" and p not in daemons}
+    # Every page is its writer session's, wherever that session runs now: a pane id is only
+    # a hint, as a tmux restart deals the old ids out to other panes, and an agent can write
+    # one it noted before the restart (a subagent resumed days later). The named pane stands
+    # only while nobody can say where the writer is.
     account = {p: a for a in profiles for p in a.get("panes", [])}
-    todo = [i for i in listed if i["pane"] not in sure]
-    _writers(todo)
-    ids = sorted({i["session_id"] for i in todo if i["session_id"]})
+    _writers(listed)
+    ids = sorted({i["session_id"] for i in listed if i["session_id"]})
     running = agent_history.get_many(ids) or {} if ids else {}
     open_in = {sid: pane_of(e) for sid, e in running.items()}  # asks tmux: once a session
     if missing := [sid for sid in ids if sid not in running]:  # no binary, or a subagent
         running = {**agent_history.indexed(missing), **running}  # the index still says who
     bound = _bound(states)
     for i in listed:
-        s = running.get(i["session_id"]) or {} if i["pane"] not in sure else {}
+        s = running.get(i["session_id"]) or {}
         # The writer's pane, if open; else the pane named, which stands when nobody can say
         # where the writer is: only the index knows it (no binary, a subagent), or the
         # process scan failed (`running_unknown`). A pending card follows its writer; one
@@ -693,8 +697,9 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
         # that no pane shows (Codex without `session-id` in its status bar) works on by time.
         # A daemon's pane never stands for a writer found: it names whoever started Codex.
         stand = None if s and i["pane"] in daemons else i["pane"]
-        at = stand if s.get("running_unknown") else open_in.get(s.get("session_id"), stand)
-        i["sure"] = i["pane"] in sure or (bool(at) and at == open_in.get(s.get("session_id")))
+        located = s.get("session_id") in open_in and not s.get("running_unknown")
+        at = open_in[s["session_id"]] if located else stand
+        i["sure"] = bool(at) if located else i["pane"] in sure
         if moved := bound.get(i["name"]):
             at, i["sure"] = moved, True
         if at != i["pane"]:
