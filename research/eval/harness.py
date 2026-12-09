@@ -187,7 +187,7 @@ def _shape(field: dict | list | None, extra: tuple[str, ...] = ()) -> object:
         return None
     if isinstance(field, dict):
         vals = tuple(_keymap(field.get(k)) if k == "keymap" else _labels(field.get(k))
-                     if k == "items" else bool(field.get(k)) if k == "subject"
+                     if k == "items" else bool(field.get(k)) if k in {"subject", "picker_layout"}
                      else field.get(k) for k in extra)
         return ("present", field.get("answer_style"), *vals)
     return ("present", None) if field else None
@@ -241,7 +241,7 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
     # question — presence + answer_style, plus whichever cursor/context fields the sample pins
     want_q = expected.get("question")
     extra = tuple(k for k in ("selected", "keymap", "context", "items", "subject",
-                              "options", "ask")  # ask: only its absence
+                              "options", "ask", "picker_layout")  # ask: only its absence
                   if isinstance(want_q, dict) and k in want_q and (k != "ask" or not want_q[k]))
     cq, eq = _shape(candidate.get("question"), extra), _shape(want_q, extra)
     # `optional`: a handoff's Send it is the ask, so the model may quote it as a question or not.
@@ -257,23 +257,41 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
         first = [str(o).lower() for o in opts[:2]] if isinstance(opts, list) else []
         if len(first) < 2 or not re.match(r"yes\b", first[0]) or not re.match(r"no\b", first[1]):
             diffs.append(f"question.options: want accept then decline, got {opts!r}")
+    # A key notice's `keys` ({"retry": "r"}) pins each action to its key: a button the card
+    # draws must send its own action's key. An action left out sends nothing, so it is no
+    # wrong key; a wrong or unknown one is.
+    if isinstance(want_q, dict) and isinstance(want := want_q.get("keys"), dict):
+        keys = got_q.get("keys") if isinstance(got_q, dict) else None
+        lists = [v if isinstance(v, list) else [] for v in (opts, keys)]
+        sent = [(str(o).casefold(), k) for o, k in zip(*lists, strict=False)]
+        if not sent or len(lists[0]) != len(lists[1]) or any(want.get(o) != k for o, k in sent):
+            diffs.append(f"question.keys: got {sent!r} want a subset of {want!r}")
     # Opt-in: how many reply pills the card may draw, so a list of points stays one ask's
     # few replies. Counted as app.js answerOptions does: the question's options bar its
     # free-text row, then each reply offer (not a `! command`) not already among them.
-    if "buttons_at_most" in expected:
-        listed = lambda v: v if isinstance(v, list) else []  # noqa: E731  untrusted model JSON
-        free = got_q.get("free_text") if isinstance(got_q, dict) else None
-        pills = [o for i, o in enumerate(listed(opts))  # JS's !== never equates a bool
-                 if isinstance(o, str) and o.strip() and (i != free or isinstance(free, bool))]
-        said = {o.strip().lower() for o in pills}
-        pills += [o for o in listed(candidate.get("offers")) if isinstance(o, str)
-                  and not o.startswith("! ") and o.strip().lower() not in said]
-        if len(pills) > expected["buttons_at_most"]:
-            diffs.append(f"buttons: {len(pills)} over {expected['buttons_at_most']}: {pills!r}")
+    listed = lambda v: v if isinstance(v, list) else []  # noqa: E731  untrusted model JSON
+    free = got_q.get("free_text") if isinstance(got_q, dict) else None
+    pills = [o for i, o in enumerate(listed(opts))  # JS's !== never equates a bool
+             if isinstance(o, str) and o.strip() and (i != free or isinstance(free, bool))]
+    said = {o.strip().lower() for o in pills}
+    pills += [o for o in listed(candidate.get("offers")) if isinstance(o, str)
+              and not o.startswith("! ") and o.strip().lower() not in said]
+    if len(pills) > expected.get("buttons_at_most", len(pills)):
+        diffs.append(f"buttons: {len(pills)} over {expected['buttons_at_most']}: {pills!r}")
     # Opt-in: text the question's prompt must not quote (a panel drawn beside the message).
     prompt = str(got_q.get("prompt")) if isinstance(got_q, dict) else ""
     if quoted := [t for t in (want_q or {}).get("prompt_excludes", []) if t in prompt]:
         diffs.append(f"question.prompt: quotes {quoted!r}")
+    # Opt-in: the question as the phone prints it (its ask, else its prompt), away from the
+    # screen: words it must carry, and words neither it nor a reply pill (above) may (a bare row
+    # number says nothing there).
+    if isinstance(want_q, dict) and isinstance(got_q, dict):
+        shown = str(got_q.get("ask") or got_q.get("prompt")).lower()
+        if missing := [t for t in want_q.get("shown_includes", []) if t.lower() not in shown]:
+            diffs.append(f"question as shown: {shown!r} lacks {missing!r}")
+        words = set(re.findall(r"\w+", " ".join([shown, *pills]).lower()))
+        if bare := [t for t in want_q.get("shown_excludes", []) if t.lower() in words]:
+            diffs.append(f"question as shown: {shown!r} / {pills!r} keeps {bare!r}")
     # Presence-only fields. `copyables` is here rather than compared by content: the
     # LABEL is free prose and the TEXT is a verbatim payload whose exact whitespace we
     # don't want to bless brittlely — what must not regress is "the model noticed there

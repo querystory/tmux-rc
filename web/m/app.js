@@ -6,7 +6,7 @@ import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, bl
 import { answerBody, pickCursorRow, STALE, UNTAKEN } from "/cursor-pick.js";
 import { setupPush } from "/push.js";
 import { linkGroups, askLink } from "/pr-links.js";
-import { needsYou, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, newestFirst, stillOnPane, paneName, AGENT_TOOLS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, LAUNCH_GRACE_MS, age, since, esc, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent } from "/m/pane-model.js";
+import { needsYou, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, newestFirst, stillOnPane, paneName, AGENT_TOOLS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, LAUNCH_GRACE_MS, age, since, esc, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, loadedAssetVersion } from "/m/pane-model.js";
 import { tabIcon } from "/tab-icon.js";
 import { digestHtml } from "/m/digest.js";
 import { parseHash, formatHash, dropOneShots, historyMode, PAGES, scratchUrl } from "/m/url-state.js";
@@ -115,6 +115,7 @@ const LUCIDE = {
 // The tab's icon follows the view (tabIconKey), drawn once per key on the brand tiles.
 const tiles = {}, tabIcons = {};
 let awayPane = null, tabKey = "home:", painted; // awayPane: worked while the tab was hidden, "done" until seen
+let viewerIcon = null; // the viewer's page's meta.json icon (findMaker), for the tab
 for (const t of ["scratch", "icon"]) fetch(`/${t}.svg`).then((r) => r.text()).then((svg) => { tiles[t] = svg; paintTabIcon(); });
 function paintTabIcon(key = tabKey) {
   tabKey = key;
@@ -130,7 +131,7 @@ const html = (node, value) => { if (node._html !== value) { node.innerHTML = val
 const show = (id, visible) => { $(id).hidden = !visible; };
 const icon = (id, name) => html($(id), licon(name));
 const paneUrl = (id, path) => `/api/panes/${encodeURIComponent(id)}/${path}`;
-const LOGOS = { claude: "/claude.png", codex: "/openai.svg", gemini: "/gemini.svg", antigravity: "/antigravity.svg", opencode: "/opencode.svg", omp: "/omp.svg", shell: "/bash.png" };
+const LOGOS = { claude: "/claude.png", codex: "/openai.svg", gemini: "/gemini.svg", antigravity: "/antigravity.svg", opencode: "/opencode.svg", omp: "/omp.svg", freehand: "/freehand.svg", shell: "/bash.png" };
 const NO_TMUX = "tmux is not running on this host (it does not survive a reboot).";
 // What an empty list says was filtered: "No Personal panes are working."
 const STATE_VERB = { attention: "need you", working: "are working", blocked: "are quota blocked", finished: "just finished", idle: "are idle" };
@@ -1050,12 +1051,13 @@ for (const load of [loadPins, loadRecent]) { addEventListener("focus", load); lo
 // or the one the user moved the page to with the To chip. A Composer per pane, sent through
 // compose() like the pane's footer and a sidebar Reply.
 async function findMaker(href) {
-  viewerTo = moving = null; paintViewerForm(); text($("viewer-status"), ""); const out = $("viewer-out").href;
+  viewerTo = moving = viewerIcon = null; paintViewerForm(); paintTab(); text($("viewer-status"), ""); const out = $("viewer-out").href;
   const url = new URL(href), [, , top, ...rest] = url.pathname.split("/"); // the page and query it opened at
   const archived = top === ".archive", [folder, ...view] = archived ? rest : [top, ...rest]; // archived: its title, no pane
   const to = folder ? { ...await request(`/api/scratch/${folder}/pane${archived ? "?archived=1" : ""}`).catch(() => ({})), folder: decodeURIComponent(folder), view: view.join("/") + url.search + url.hash } : {};
   if (!viewer.open || $("viewer-out").href !== out) return; // another page opened meanwhile
   if (to.title) text($("viewer-title"), to.title); // the gallery's: meta.json's, or the page's <title>
+  viewerIcon = to.icon; paintTab();
   if (viewer.querySelector("iframe")?.loads > 1 || !to.about) return; // it navigated, or names no pane or no sendable folder
   shotChip(true); useMaker(to);
 }
@@ -1160,7 +1162,7 @@ $("send-cancel").onclick = () => $("send-dialog").close();
 // Not a close queued before a reopen.
 const unview = () => viewer.open || !parseHash(location.hash).open || writeHash(formatHash({ ...parseHash(location.hash), open: null }));
 viewer.addEventListener("close", () => {
-  if (viewer.open) return; viewer.querySelector("iframe")?.remove();
+  if (viewer.open) return; viewer.querySelector("iframe")?.remove(); paintTab(); // the view's again, whether or not a route follows
   const back = parseHash(location.hash).open && history.state?.viewer;
   if (!back) return unview();
   if (globalThis.navigation?.entries().some((e) => e.key === back)) navigation.traverseTo(back); else history.back();
@@ -1190,6 +1192,13 @@ async function refreshCached(force) {
   paintUsage(); render();
 }
 
+// The tab's title and icon: the view's, or the scratch viewer's page over it.
+function paintTab() {
+  const viewing = $("scratch-viewer").open && { title: $("viewer-title").textContent, glyph: pinGlyph(viewerIcon) };
+  const tab = { pane: active, page, dashboard: dashboardVisible(), filter, viewing };
+  document.title = tabTitle(tab, panes, panes.filter(asks).length, host);
+  paintTabIcon(tabIconKey(tab, panes, asks, awayPane === active));
+}
 function render() {
   paintViewerForm(); // its pane may have closed, or a send started or ended
   const pane = panes.find((p) => p.pane_id === active);
@@ -1206,10 +1215,8 @@ function render() {
   // has nothing to go back TO — the sidebar it would return you to is already there.
   // The brand keeps its slot for the same reason. Narrow is unchanged.
   const wide = WIDE.matches;
-  const tab = { pane: active, page, dashboard: dashboardVisible(), filter };
-  document.title = tabTitle(tab, panes, panes.filter(asks).length, host);
   if (document.hidden && pane && isRunning(pane)) awayPane = active;
-  paintTabIcon(tabIconKey(tab, panes, asks, awayPane === active));
+  paintTab();
   show("sessions", (!inPane && !dashboard) || wide); show("list-nav", !inPane && !wide);
   const list = !inPane && !dashboard; // a phone's list screen: the only one with search and sort
   show("brand", wide || !list); show("find", wide || list);
@@ -1309,7 +1316,7 @@ function render() {
   const question = asking ? pane.question : null, options = answerOptions(question, pane);
   show("question", asking || offers.length > 0 || options.length > 0);
   text($("prompt"), question?.ask || question?.prompt || "");
-  text($("question-items"), questionItems(question));
+  text($("question-items"), questionItems(question, options.map((o) => o.option)));
   // The widget's own rows, once and folded away: the restatement above is what to read.
   // Folded again for each new pane or command: an expanded one must not carry over.
   const command = $("question-command"), commandKey = `${active}\n${question?.context || ""}`;
@@ -2022,7 +2029,7 @@ function answerOptions(question, pane) {
 const isCommand = (offer) => offer.startsWith("! ");
 // What makes a question the same ask: its prompt, context, items and subject, and its options unless
 // it is a cursor list, whose walk redraws them (a long list scrolls) under one prompt.
-const questionKey = (q) => JSON.stringify([q?.prompt, q?.context, q?.items, q?.subject, q?.answer_style === "cursor" ? null : q?.options]);
+const questionKey = (q) => JSON.stringify([q?.prompt, q?.context, q?.items, q?.subject, q?.answer_style === "cursor" ? null : q?.options, q?.keys]);
 // The tapped answer while its question is still the one on the card, else null. Once the
 // pane shows another question, or none, the answer has landed and is forgotten; a sent
 // offer, once the pane's state has moved on (a question-less turn keeps the same key).
@@ -2575,7 +2582,7 @@ $("tail").onclick = () => { $("terminal-scroll").scrollTop = $("terminal-scroll"
 // not asked for mouse reports (an inline Claude Code), after which this pane stops asking.
 // Touch takes the same path, since a fullscreen agent's phone view is one screen and nothing
 // else reaches older output.
-const WHEEL_TOOLS = new Set(["claude", "opencode", "gemini", "antigravity"]);
+const WHEEL_TOOLS = new Set(["claude", "opencode", "gemini", "antigravity", "freehand"]);
 function paintWheelCue() {
   const pull = wheel.net ? 0 : wheel.pull / RESIST_PX;
   $("capture").style.transform = pull ? `translateY(${Math.round(pull * 24)}px)` : "";
@@ -2750,7 +2757,7 @@ $("sessions").addEventListener("scroll", () => {
 const LAST_DIR = "tmuxrc-last-dir";
 let launchPick = null, launchLoad = 0; // the account picker (accounts.js), with several accounts; the newest load
 let launchAccounts = false; // the accounts loaded for this open: a teleport must know which one to ask
-const LAUNCH_DESC = { claude: "Claude Code", codex: "OpenAI Codex CLI", gemini: "Google Gemini CLI", antigravity: "Google Antigravity CLI", opencode: "OpenCode CLI", omp: "omp agent", shell: "A plain shell in the session's folder" };
+const LAUNCH_DESC = { claude: "Claude Code", codex: "OpenAI Codex CLI", gemini: "Google Gemini CLI", antigravity: "Google Antigravity CLI", opencode: "OpenCode CLI", omp: "omp agent", freehand: "Microsoft Freehand CLI", shell: "A plain shell in the session's folder" };
 async function openLaunch(fresh, opener, kind) {
   launchPick?.remove(); launchPick = null;
   const load = ++launchLoad; // a second open, or a close, while this one loads makes it stale
@@ -3034,10 +3041,11 @@ $("rename-form").onsubmit = async (e) => {
 };
 // `birth` is the incarnation the menu or sheet was drawn for: a newer pane under its %N is refused.
 async function killWindow(pane, birth) {
-  if (!pane || !confirm("Kill this tmux window? Whatever is running in it will end.")) return;
+  if (!pane) return;
   try { await endPane(pane, `close?birth=${encodeURIComponent(birth ?? "")}`, "Closing…"); } catch (error) { if (error.status !== 404) notice(`Could not kill this window: ${error.detail || error.message}`, 6000); }
 }
-$("kill-pane").onclick = () => { closePaneMenu(); killWindow(active, panes.find((p) => p.pane_id === active)?.birth); };
+// Confirmed in the app's own sheet, like Expunge, rather than a native confirm().
+$("kill-pane").onclick = () => { closePaneMenu(); const pane = active, birth = panes.find((p) => p.pane_id === pane)?.birth; expungeSheet("Kill this tmux window? Whatever is running in it will end.", () => killWindow(pane, birth), true); };
 // Export all: the parts the server offers (openbus/export.py PARTS), sized once measured.
 let exportParts = [];
 const bytes = (n) => n < 1e6 ? `${Math.ceil(n / 1e3)} kB` : n < 1e9 ? `${Math.round(n / 1e6)} MB` : `${(n / 1e9).toFixed(1)} GB`;
@@ -3068,6 +3076,7 @@ $("close-expunge").onclick = $("expunge-cancel").onclick = () => $("expunge-dial
 // The sheet says what Expunge would delete, why it can't, or (a window with no saved
 // conversation, like a sign-in) offers to close the window instead. `act` is its one action.
 const expungeSheet = (what, act, kill) => {
+  text($("expunge-title"), kill ? "Kill window" : "Expunge session");
   text($("expunge-what"), what);
   $("expunge-caveat").hidden = !act || kill;
   $("expunge-confirm").hidden = !act;
@@ -3218,7 +3227,7 @@ for (const [id, kind] of [["chat", "chat"], ["live-mode", "voice"]]) {
   $(id).onclick = (e) => WIDE.matches && !live.kind() ? openLaunch(false, $("new-window"), kind) : own(e);
 }
 document.documentElement.classList.add("booted"); // icons in, chrome placed: unveil (style.css)
-let assetVersion = null;
+let assetVersion = loadedAssetVersion(import.meta.url);
 function hasDrafts() {
   return !!shared || [...drafts.values(), ...renderSidebar.drafts.values(), ...viewerDrafts.values()].some((value) => value.files.size || value.editor.textContent.length);
 }

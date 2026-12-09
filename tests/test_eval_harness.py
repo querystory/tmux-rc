@@ -11,7 +11,9 @@ from research.eval.harness import (
 )
 
 _VALID_ACTIVITY = {"running", "waiting", "idle", "compacting", "quota_blocked"}
-_VALID_TOOL = {"claude", "codex", "gemini", "antigravity", "opencode", "omp", "shell", "unknown"}
+_VALID_TOOL = {
+    "claude", "codex", "gemini", "antigravity", "opencode", "omp", "freehand", "shell", "unknown",
+}
 
 
 def _sample(**expected) -> Sample:
@@ -321,3 +323,27 @@ def test_reply_buttons_expectation_wants_accept_then_decline():
     chips = {"status_entries_exclude": ["16% ctx"]}
     assert score_structured({"status_entries": ["4h49m"]}, chips)[0]
     assert not score_structured({"status_entries": ["16% ctx", "4h49m"]}, chips)[0]
+
+
+def test_shown_excludes_reads_reply_offers_as_buttons_too():
+    """A reply offer is a button on the card like an option (app.js answerOptions)."""
+    want = {"tool": "claude", "activity": "waiting", "waiting_on": "user",
+            "question": {"answer_style": "text", "shown_includes": ["fence"],
+                         "shown_excludes": ["2"]}}
+    got = {**want, "question": {"prompt": "Do 2?", "ask": "Repaint the fence?",
+                                "answer_style": "text", "options": ["Yes", "No"]}}
+    assert score_structured(got, want)[0]
+    assert not score_structured({**got, "offers": ["do 2"]}, want)[0]
+    assert score_structured({**got, "offers": ["! do 2"]}, want)[0]  # a command is no reply pill
+    assert not score_structured({**got, "question": {**got["question"], "ask": None}}, want)[0]
+
+
+def test_keys_expectation_pins_each_action_to_its_key():
+    want = {"question": {"answer_style": "key", "keys": {"retry": "r", "fork": "f"}}}
+    got = lambda opts, keys: {"question": {"answer_style": "key", "options": opts, "keys": keys}}  # noqa: E731
+    assert score_structured(got(["Retry", "Fork"], ["r", "f"]), want)[0]
+    assert score_structured(got(["retry"], ["r"]), want)[0]  # an action left out sends nothing
+    for opts, keys in ((["Retry", "Fork"], ["f", "r"]), (["Exit"], ["q"]), (None, None),
+                       (["Retry", "retry"], ["f", "r"]), (["Retry", "Fork"], ["r"])):
+        ok, diffs = score_structured(got(opts, keys), want)
+        assert not ok and any("keys" in d for d in diffs)

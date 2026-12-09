@@ -368,6 +368,12 @@ def _pane_block(d: dict, screen: str | None, digest: list[dict] = ()) -> str:
     if d.get("tmux_active"):
         head += " — ACTIVE (the pane the user is looking at; 'here'/'this' means this one)"
     parts = [f"## {head}"]
+    # The window name the user gave, which the heading's title (or a parse-refined label)
+    # hides: it is the user's own word for the window ("tax-return" under a title that
+    # never says "tax").
+    window = d.get("window_name")
+    if window and window != (d.get("title") or d.get("label")):
+        parts.append(f"window name: {json.dumps(_flat(window), ensure_ascii=False)}")
     if d.get("cwd"):
         # Keep untrusted directory names from introducing fake prompt lines.
         parts.append(f"cwd: {json.dumps(str(d['cwd']), ensure_ascii=True)}")
@@ -1332,16 +1338,12 @@ async def _resume_locked(websocket, sid: str, watcher, rec: dict) -> dict:
     title = entry.get("title") or entry["session_id"][:8]
     name = title[:24]
     try:  # tmux can fail here too; report, don't kill the session
-        # After a reboot no server runs: start one with its own session, as Restore does.
-        up = await asyncio.to_thread(tmux.server_running)
-        target = _session_for(await asyncio.to_thread(tmux.list_panes) if up else [], cwd)
-        pane_id = await asyncio.to_thread(tmux.new_window, target, name, argv, cwd) if target \
-            else await asyncio.to_thread(tmux.new_session, name, cwd, argv, name)
+        pane_id, target = await asyncio.to_thread(open_window, name, argv, cwd)
     except Exception as e:
         logger.warning("[live] resume_session failed for %s", entry["session_id"], exc_info=True)
         rec["detail"] = (getattr(e, "stderr", None) or str(e)).strip()[:120]
         return {"status": "error", "reason": "could not open a window", "detail": rec["detail"]}
-    rec.update(pane_id=pane_id, window=name, tmux_session=target or name)
+    rec.update(pane_id=pane_id, window=name, tmux_session=target)
     pid = await _launched_pid(pane_id)
     if pid is None:  # the window closed at once: the command failed to start
         return {"status": "error", "reason": "the resumed session exited immediately"}
@@ -1364,6 +1366,15 @@ async def _launched_pid(pane_id: str) -> str | None:
             return pid
         await asyncio.sleep(_LAUNCH_PID_RETRY_S)
     return None
+
+
+def open_window(name: str, argv: list[str], cwd: str) -> tuple[str, str]:
+    """Run `argv` in a new window `name` starting in `cwd`: its pane and tmux session. After
+    a reboot no server runs: start one with its own session, as Restore does."""
+    target = _session_for(tmux.list_panes() if tmux.server_running() else [], cwd)
+    if target:
+        return tmux.new_window(target, name, argv, cwd), target
+    return tmux.new_session(name, cwd, argv, name), name
 
 
 def _session_for(panes, cwd: str) -> str | None:
@@ -1488,14 +1499,15 @@ async def _transcript(websocket: WebSocket, meter: _Meter, role: str, text: str,
     await websocket.send_json({"type": "transcript", "role": role, "text": text, **extra})
 
 
-def _mic(meter: _Meter, data: dict, dropped: str | None = None) -> bytes:
+def _mic(meter: _Meter, data: dict, dropped: str | None = None, pace=None) -> bytes:
     """Decode one browser audio frame and record it; the PCM to forward, b"" if none.
-    lost_ms is mic audio the phone itself dropped (socket backlog) since its last frame."""
+    lost_ms is mic audio the phone itself dropped (socket backlog) since its last frame.
+    pace, a provider's own rate limit, names why a frame must not go ("late"), if it must not."""
     try:
         audio = base64.b64decode(data.get("data") or "")
     except Exception:  # noqa: BLE001 - skip one bad frame, keep streaming
         audio, dropped = b"", "undecodable"
-    dropped = dropped or ("empty" if not audio else None)
+    dropped = dropped or ("empty" if not audio else None) or (pace and pace(audio))
     meter.rec.mic(audio, dropped, data.get("lost_ms"))
     return b"" if dropped else audio
 
@@ -1518,7 +1530,7 @@ async def _forward_client(websocket: WebSocket, session, meter: _Meter,
         action = data.get("action")
         if action == "audio":
             heard = asyncio.get_running_loop().time()
-            if audio := _mic(meter, data):
+            if audio := _mic(meter, data, pace=getattr(session, "pace", None)):
                 await session.send_audio(audio)
         elif action == "text":
             text = data.get("text")

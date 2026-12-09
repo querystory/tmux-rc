@@ -2,7 +2,7 @@ import { parseHash } from "./url-state.js";
 // Pure pane predicates for the mobile UI: no DOM, no clock of their own (time is injected),
 // so tests/test_mobile_pane_model.py can run them under node against fixture panes.
 
-export const AGENT_TOOLS = new Set(["claude", "codex", "gemini", "antigravity", "opencode", "omp"]); // history.py's AGENT_TOOLS
+export const AGENT_TOOLS = new Set(["claude", "codex", "gemini", "antigravity", "opencode", "omp", "freehand"]); // history.py's AGENT_TOOLS
 // A scratch page's ask to send a line (app.js askSend), checked before the app shows its sheet.
 // The page is agent-written, so: one line of at most 500 characters with nothing hidden in it
 // (no control or format character: no Enter, escape or bidi override), to a pane in the feed
@@ -44,7 +44,7 @@ const has = (map, key) => Object.prototype.hasOwnProperty.call(map, key);
 // omp and OpenCode drive any vendor's model, so their own logo can't say whose is running.
 // The families match how the parsers emit pane.model ("GPT-6.1-Sol", "Claude Opus 5.5",
 // "Opus 4.8"); anything else gets no badge rather than a guess.
-const MULTI_VENDOR = ["omp", "opencode", "antigravity"];
+const MULTI_VENDOR = ["omp", "opencode", "antigravity", "freehand"];
 const PROVIDERS = [[/\b(claude|opus|sonnet|haiku|fable)\b/i, "Anthropic", "/claude.png"], [/\b(gpt|o\d|codex)/i, "OpenAI", "/openai.svg"], [/\bgemini\b/i, "Google", "/gemini.svg"]];
 export const modelProvider = (pane) => (MULTI_VENDOR.includes(pane.tool) && PROVIDERS.find(([re]) => re.test(pane.model || ""))?.slice(1)) || null;
 // Set a pane's logo and animate it while it works; CSS keys the motion off .working and data-tool.
@@ -134,6 +134,14 @@ export const LAUNCH_GRACE_MS = 30000;
 export const awaitingLaunch = (launched, id, nowMs = Date.now()) =>
   !!id && launched?.id === id && nowMs - launched.at < LAUNCH_GRACE_MS;
 
+// Version token in this module's own URL (/v/<version>/m/...), so a page loaded
+// during a deploy can tell that its bundle is stale. Null when the URL has none
+// (a dev server, or a module URL that does not parse).
+export const loadedAssetVersion = (url) => {
+  try { return /\/v\/([^/]+)\//.exec(new URL(url, "https://tmux-rc.invalid").pathname)?.[1] || null; }
+  catch { return null; }
+};
+
 // shownAt's fallback without state_since: the parser's timestamp when it has one, else the moment
 // the pane's state last changed, never later than when an idle pane went idle.
 export function lastActivity(pane) {
@@ -159,11 +167,12 @@ export function paneName(pane) {
 }
 // The tab's title (docs/design/tab-icons.md): the Needs-you count, the most specific subject,
 // then the host, the order a narrow tab keeps them in as it cuts from the right. Dialogs
-// (Settings, Chat) sit over a view and leave its title alone.
+// (Settings, Chat) sit over a view and leave its title alone, but for the scratch viewer
+// (`viewing`): its page is the subject, by its title and its meta.json icon.
 const PAGE_TITLES = { heat: "Running by hour", usage: "Plan usage", restore: "Restore", scratch: "Scratch", graph: "Graph" };
-export function tabTitle({ pane, page, dashboard, filter }, panes, count, host) {
+export function tabTitle({ pane, page, dashboard, filter, viewing }, panes, count, host) {
   const open = pane && panes.find((p) => p.pane_id === pane);
-  const subject = pane ? (open ? paneName(open) : "Loading pane") : PAGE_TITLES[page] || (dashboard ? "Dashboard" : String(filter) === "attention" ? "Needs you" : "Sessions");
+  const subject = viewing?.title || (pane ? (open ? paneName(open) : "Loading pane") : PAGE_TITLES[page] || (dashboard ? "Dashboard" : String(filter) === "attention" ? "Needs you" : "Sessions"));
   return [count ? `(${count}) ${subject}` : subject, host].filter(Boolean).join(" · ");
 }
 // The tab's icon, as "glyph:state" (docs/design/tab-icons.md): the surface's Lucide glyph (the
@@ -171,8 +180,9 @@ export function tabTitle({ pane, page, dashboard, filter }, panes, count, host) 
 // its own, "done" while it finished with the tab hidden (`away`); the home a dot while anything
 // needs you; a view of the fleet none, the title's count covers it.
 const PAGE_GLYPHS = { heat: "activity", usage: "gauge", restore: "history", scratch: "files", graph: "network" };
-export function tabIconKey({ pane, page, dashboard }, panes, asks, away) {
+export function tabIconKey({ pane, page, dashboard, viewing }, panes, asks, away) {
   const open = pane && panes.find((p) => p.pane_id === pane);
+  if (viewing) return `${viewing.glyph}:`;
   if (pane) return `terminal:${!open ? "" : asks(open) ? "needs" : isRunning(open) ? "working" : away ? "done" : ""}`;
   return page || dashboard ? `${PAGE_GLYPHS[page] || "dashboard"}:` : `home:${panes.some(asks) ? "needs" : ""}`;
 }

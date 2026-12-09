@@ -92,6 +92,7 @@ from . import (  # noqa: E402
     export,
     expunge,
     fit,
+    mentions,
     plan_usage,
     restore,
     scratch,
@@ -108,7 +109,7 @@ from .history import History, default_path, pane_key  # noqa: E402
 from .host_security import TrustedHostMiddleware  # noqa: E402
 from .llm import last_error, usage_totals  # noqa: E402
 from .plan_usage import ENV, PlanUsage, canonical  # noqa: E402
-from .push import PushManager, claim_question, contract, pane_input  # noqa: E402
+from .push import ONE_KEY, PushManager, claim_question, contract, pane_input  # noqa: E402
 from .watcher import Watcher, _fingerprint  # noqa: E402
 from .worktrees import Worktrees  # noqa: E402
 
@@ -332,13 +333,15 @@ class SignInWindowBody(BaseModel):
 # model/provider variants ("Claude (Fable)" → `claude --model fable`); the phone sends
 # back only the LABEL and the daemon looks the command up here, so the HTTP surface
 # can't be asked to run arbitrary strings. `icon` names one of the web app's built-in
-# tool logos (claude/codex/gemini/opencode/omp/shell) or any image URL it serves.
+# tool logos (claude/codex/gemini/antigravity/opencode/omp/freehand/shell) or any image URL
+# it serves.
 # TMUXRC_LAUNCHERS: inline JSON list, or a path to a JSON file containing one.
 _DEFAULT_LAUNCHERS = [
     {"label": "Claude", "command": "claude", "icon": "claude"},
     {"label": "Codex", "command": "codex", "icon": "codex"},
     {"label": "OpenCode", "command": "opencode", "icon": "opencode"},
     {"label": "omp", "command": "omp", "icon": "omp"},
+    {"label": "Freehand", "command": "freehand", "icon": "freehand"},
     {"label": "Gemini", "command": "gemini", "icon": "gemini"},
     {"label": "Antigravity", "command": "agy", "icon": "antigravity"},
     {"label": "Shell", "command": "bash", "icon": "shell"},
@@ -546,6 +549,11 @@ async def lifespan(app: FastAPI):
     app.state.worktrees = Worktrees()
     tasks = [asyncio.create_task(app.state.usage.run(app.state.watcher)),
              asyncio.create_task(app.state.worktrees.run(app.state.watcher))]
+    # Opt-in, and not in single-pane mode, which could not show the windows it opens.
+    if (folder := os.environ.get("TMUXRC_MENTIONS_DIR")) and not target:
+        store = accounts.store_path().with_name("mentions.json")
+        tasks.append(asyncio.create_task(
+            mentions.Mentions(folder, store, _launchers).run(app.state.watcher)))
     try:
         yield
     finally:
@@ -901,10 +909,10 @@ async def get_state(v: int | None = None):
     # three, and /send refuses it once the pane holds a different ask, has taken input
     # since (a double tap, a second client, a refetch before the reparse lands), or shows
     # a different screen (advanced from the keyboard, its parse not yet published).
-    # Menu questions only: no other answer sends it, and a changed fp would re-enable an
+    # One-key questions only: no other answer sends it, and a changed fp would re-enable an
     # answered text card's buttons (app.js pendingAnswers) before its reply has landed.
     for s in panes:
-        if isinstance(s.get("question"), dict) and s["question"].get("answer_style") == "menu":
+        if isinstance(s.get("question"), dict) and s["question"].get("answer_style") in ONE_KEY:
             fp = ":".join((contract(s, s.get("birth"))[0],
                            str(s.get("input_generation", 0)), s.get("frame", "")))
             s["question"] = {**s["question"], "fp": fp}
@@ -1186,9 +1194,9 @@ def send(pane_id: str, body: SendBody, request: Request):
             outcome="rejected: pane not found",
         )
         raise HTTPException(404, "pane not found")
-    # A menu digit means nothing on its own: the "1" that said Yes to one ask says Yes to
-    # whatever replaced it. So a menu answer names its question, claimed under the send
-    # lock exactly as a push action is.
+    # A menu digit (or a key-style key) means nothing on its own: the "1" that said Yes to
+    # one ask says Yes to whatever replaced it. So a one-key answer names its question,
+    # claimed under the send lock exactly as a push action is.
     w, fp = app.state.watcher, body.question
     birth = w.pane_birth(pane.id) if fp else None  # the incarnation the question names
 
@@ -1277,7 +1285,7 @@ def _picker_after(pane_id: str, body: SendBody) -> dict:
         except subprocess.CalledProcessError:  # the pane closed: nothing to read
             return {"picker": None, "row": None}
         read = picker_read(screen, body.prompt)
-        if not read or read[0] != body.picker:  # redrawn, or the picker is gone
+        if not read or read.digest != body.picker:  # redrawn, or the picker is gone
             break
     # Answered and erased: the card leaves Needs you now, not a model parse later. Gone
     # from two frames apart, so a repaint caught blank in between does not count.
@@ -1290,7 +1298,10 @@ def _picker_after(pane_id: str, body: SendBody) -> dict:
         read = picker_read(screen, body.prompt)  # repainted: the walk goes on from this
         if not read and prompt_gone(screen, body.prompt):
             app.state.watcher.drop_question(pane_id, body.prompt)
-    return {"picker": read and read[0], "row": read and read[1]}
+    result = {"picker": read and read.digest, "row": read and read.row}
+    if read and read.position:
+        result.update(layout=read.position.layout, line=read.position.line)
+    return result
 
 
 @app.post("/api/panes/{pane_id}/click")
@@ -2540,16 +2551,19 @@ if _scratch_dir:
     @app.get("/api/scratch/{name}/pane")
     def scratch_maker(name: str, archived: bool = False) -> dict:
         """The open pane a scratch folder's messages go to (scratch.maker): the viewer's
-        composer. And its title, for the viewer's bar; an archived folder's is all it has."""
+        composer. And its title and icon, for the viewer's bar and the tab; an archived
+        folder's are all it has."""
         root = Path(_scratch_dir)
         if archived:  # a live folder may have its name since
-            return {"title": (scratch.named(scratch.archive(root), name) or {}).get("title")}
+            page = scratch.named(scratch.archive(root), name) or {}
+            return {"title": page.get("title"), "icon": page.get("icon")}
         watcher = app.state.watcher
         pane = scratch.maker(root, name, list(watcher.states),
                              lambda entry: live.running_pane(entry, watcher)) or {}
         page = scratch.named(root, name) or scratch.named(scratch.archive(root), name) or {}
         return {"pane": pane.get("pane_id"), "birth": pane.get("birth"),
-                "about": scratch.about(root, name), "title": page.get("title")}
+                "about": scratch.about(root, name), "title": page.get("title"),
+                "icon": page.get("icon")}
 
     @app.get("/api/scratch/{name}/version")
     def scratch_version(name: str, archived: bool = False) -> dict:
