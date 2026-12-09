@@ -2,6 +2,7 @@
 reaches the network."""
 
 import json
+import math
 import threading
 
 import google.auth
@@ -177,8 +178,9 @@ def test_a_regenerated_page_keeps_its_opt_in_and_never_undoes_an_unpublish(root)
 
 
 def test_a_ready_page_is_copied_unless_unpublished_revising_or_failed_lately(root, monkeypatch):
-    jobs, clock = [], [1000.0]
-    monkeypatch.setattr(P, "later", lambda job, name, tell: jobs.append(tell))
+    jobs, clock, running = [], [1000.0], []
+    monkeypatch.setattr(P, "later", lambda job, name, tell: jobs.append(tell) or job())
+    monkeypatch.setattr(P, "publish", lambda *a: running.append(P._retries.get("tea notes")))
     monkeypatch.setattr(P, "_retries", {})
     monkeypatch.setattr(P.time, "monotonic", lambda: clock[0])
     item = {"publish": "https://pages.example/ada/tea%20notes/"}
@@ -188,12 +190,14 @@ def test_a_ready_page_is_copied_unless_unpublished_revising_or_failed_lately(roo
         meta.write_text(json.dumps({"publish": publish, "updating": updating,
                                     "publish_failed": failed}))
         P.ready(root, "tea notes", WEB_DIR, "tell")  # as it is now, not as it was queued
-    for wait in (0, 60, 120):  # a failed one retried, each wait twice the last, unpushed
+    assert jobs == ["tell"]  # failed: not at once
+    for wait in (60, 120, 240):  # retried, each wait twice the last, unpushed
         clock[0] += wait - 1
         P.ready(root, "tea notes", WEB_DIR, "tell")
         clock[0] += 1
         P.ready(root, "tea notes", WEB_DIR, "tell")
-    assert len(jobs) == 4 and jobs[0] == "tell" and "tell" not in jobs[1:]
+    assert len(jobs) == 4 and "tell" not in jobs[1:]
+    assert [r[0] for r in running[1:]] == [math.inf] * 3  # never two at once
     meta.write_text(json.dumps({"publish": item["publish"]}))  # copied at last: no backoff
     P.ready(root, "tea notes", WEB_DIR, "tell")
     assert jobs[-1] == "tell" and not P._retries

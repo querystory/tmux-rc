@@ -12,6 +12,7 @@ import fcntl
 import hashlib
 import json
 import logging
+import math
 import mimetypes
 import os
 import sys
@@ -298,23 +299,31 @@ def later(job, name: str, tell) -> None:
 
 
 RETRY = (60.0, 3600.0)  # a failed copy's first wait for a retry, doubled to at most this
-_retries: dict[str, tuple[float, float]] = {}  # name -> (when to retry, the next wait)
+_retries: dict[str, tuple[float, float]] = {}  # name -> (when to retry, the last wait)
 
 
 def ready(root: Path, name: str, web: Path, tell) -> None:
     """A folder changed and is whole (push.landed), or its thumbnail landed, or its last copy
     failed: copy it again if it is published and not being revised. A failed one is tried
-    again with a backoff, its failure not pushed again: the user was told once."""
+    again a wait after it failed, or after its last retry finished, the wait doubling each
+    time; its failure is not pushed again: the user was told once."""
     if not _copyable(card := scratch.named(root, name)):
         return
-    if card["publish_failed"]:
-        due, wait = _retries.get(name, (0.0, RETRY[0]))
-        if time.monotonic() < due:
-            return
-        _retries[name], tell = (time.monotonic() + wait, min(2 * wait, RETRY[1])), lambda _m: None
-    else:
+    if not card["publish_failed"]:
         _retries.pop(name, None)
-    later(lambda: publish(root, name, web), name, tell)
+        later(lambda: publish(root, name, web), name, tell)
+        return
+    due, wait = _retries.setdefault(name, (time.monotonic() + RETRY[0], RETRY[0]))
+    if time.monotonic() < due:  # waiting, or a retry still running (due never)
+        return
+    _retries[name] = (math.inf, wait)
+
+    def retry() -> None:
+        try:
+            publish(root, name, web)
+        finally:
+            _retries[name] = (time.monotonic() + (w := min(2 * wait, RETRY[1])), w)
+    later(retry, name, lambda _m: None)
 
 
 def cli(argv: list[str], web: Path) -> object:
