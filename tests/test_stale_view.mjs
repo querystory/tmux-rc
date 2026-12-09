@@ -169,3 +169,12 @@ test("Select all and Stop leave a pick the search hides", () => {
   tap(card, { act: "stop" });
   assert.deepEqual(sent.at(-1)[1].panes.map(([id]) => id), ["%7"]);
 });
+
+test("focus goes into the reader and back to the row it was opened from", () => {
+  const { card, update } = view();
+  update({ panes: [pane("100")] });
+  focused.length = 0;
+  tap(card, { read: "s-1" });
+  tap(card, { act: "back" });
+  assert.deepEqual(focused, ['[data-act="back"]', '[data-read="s-1"]']);
+});

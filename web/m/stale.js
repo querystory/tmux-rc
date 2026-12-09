@@ -25,7 +25,7 @@ const WHO = { user: "You", assistant: "Claude" };
 const TURNS = 6, MORE = 20, MOST = 200; // the turns the reader opens on, how many more each tap shows, and the server's limit
 
 export function setupStale({ mount, warning, request, slow, licon, logos, notice, open, link }) {
-  let panes = [], stopped = [], memory = {}, drawn = "", busy = false, tab = "idle", query = "", reading = null;
+  let panes = [], stopped = [], memory = {}, drawn = "", busy = false, tab = "idle", query = "", reading = null, aim = null;
   const picked = new Set(), said = {}, asking = {}, card = document.createElement("div");
   // The search keeps its own node, so typing in it never redraws it under the keyboard.
   const [top, search, list] = ["div", "label", "div"].map((t) => document.createElement(t));
@@ -100,7 +100,10 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
         <button type="button" data-act="all"${busy ? " disabled" : ""}>${chosen.length === shown.length ? "Select none" : "Select all"}</button></div>` : none("idle")}`;
     }
     list.querySelectorAll("[data-go]").forEach((a) => link(a, a.dataset.go));
-    if (at) card.querySelector(`[data-${at}="${CSS.escape(was[at])}"]`)?.focus({ preventScroll: true });
+    // Into the reader, focus is on its way back; out of it, on the row it was opened from.
+    const to = aim || (at && `[data-${at}="${CSS.escape(was[at])}"]`);
+    aim = null;
+    if (to) card.querySelector(to)?.focus({ preventScroll: true });
   }
 
   async function act(url, body, done) {
@@ -140,8 +143,8 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
     if (!b) return;
     const shown = panes.filter(hit), tap = b.dataset.act;
     if (b.dataset.tab) { tab = b.dataset.tab; render(); }
-    if (b.dataset.read) { reading = b.dataset.read; load(reading, said[reading]?.n || TURNS); render(); card.scrollIntoView?.(); }
-    if (tap === "back") { tab = find()?.stale ? "idle" : "stopped"; reading = null; render(); }
+    if (b.dataset.read) { reading = b.dataset.read; aim = '[data-act="back"]'; load(reading, said[reading]?.n || TURNS); render(); card.scrollIntoView?.(); }
+    if (tap === "back") { tab = find()?.stale ? "idle" : "stopped"; aim = `[data-read="${CSS.escape(reading)}"]`; reading = null; render(); }
     if (tap === "more") load(reading, said[reading].n + MORE);
     if (tap === "stop1") stop([find()]);
     if (tap === "done") { const done = lookDone(shown), all = done.every((p) => picked.has(ident(p))); done.forEach((p) => (all ? picked.delete(ident(p)) : picked.add(ident(p)))); render(); }
