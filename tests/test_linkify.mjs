@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { linkifyText, renderCaptureLines } from "../web/terminal.js";
+import { linkifyText, renderCapture, renderCaptureLines } from "../web/terminal.js";
 
 const hrefs = (html) => [...html.matchAll(/href="([^"]*)"/g)].map((m) => m[1]);
 
@@ -52,4 +52,16 @@ test("a long hyperlink the program hard-wrapped links every row to its whole URL
     lines.forEach((line, i) => assert.ok(line.includes(`>${rows[i].replaceAll("&", "&amp;")}</a>`) &&
       !line.includes("[") && !line.includes("]("), line));
   }
+});
+
+test("an uncapped label stays linear on a long row of unmatched brackets, and may hold \"[\"", () => {
+  // Labels take no length cap, so a failed match must not rescan the row from every "[",
+  // in either path (SGR brings a "[" of its own at every color change).
+  const t0 = Date.now();
+  renderCapture("[".repeat(40000));
+  renderCapture("\x1b[31m[x".repeat(20000), { color: true });
+  renderCapture("[x\x1b[31mab".repeat(20000), { color: true });
+  assert.ok(Date.now() - t0 < 1000, `${Date.now() - t0}ms`);
+  assert.equal(renderCapture("see [a [b](https://e.com/x) [c]"),
+    'see <a href="https://e.com/x" target="_blank" rel="noopener noreferrer">a [b</a> [c]');
 });

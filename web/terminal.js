@@ -40,14 +40,16 @@ function color256(n) {
 // capture materializes OSC 8 — and show the label alone, URL hidden.
 // A label is what one row (or a row tmux soft-wrapped, which -J joins) shows of the link,
 // so it is as long as the pane is wide: a program that hard-wraps a long URL into
-// hyperlinked rows fills each one.
+// hyperlinked rows fills each one. Uncapped, a label must stop at the next "[" so a
+// failed match can't rescan the rest of the row from every "[" (quadratic on a long
+// row); linkify then widens the label back to the first "[" of its bracket run.
 // URL char class: exclude whitespace, quotes/brackets, and ALL control + non-ASCII
 // as explicit escapes — writing those ranges as literal bytes embedded raw control
 // chars (incl. NUL) that tools read as binary. Non-ASCII exclusion also stops TUI
 // box-drawing (│) gluing onto an href.
 const _U = "[^\\s<>\"')\\]\\u0000-\\u001F\\u007F-\\uFFFF]";
 const LINK_RE = new RegExp(
-  `\\[([^\\]\\n]+)\\]\\((https?:\\/\\/${_U}+)\\)` +   // markdown [label](url)
+  `\\[([^\\[\\]\\n]+)\\]\\((https?:\\/\\/${_U}+)\\)` +   // markdown [label](url)
   `|https?:\\/\\/${_U}+(?:\\n[ \\t]*${_U}+)*`,              // bare url (wrap-joined)
   "gi");
 const anchor = (href, shown) =>
@@ -75,11 +77,16 @@ function linkify(text, join = true) {
   let out = "", pos = 0, m;
   LINK_RE.lastIndex = 0;
   while ((m = LINK_RE.exec(text))) {
-    out += esc(text.slice(pos, m.index));
     if (m[1] !== undefined) { // markdown link: label shown, url hidden
-      out += anchor(m[2], m[1]);
+      // A label may itself hold "[": it opens at the run's first "[" since the last "]"
+      // or row break, as an unrestricted label would. Scans only text not yet emitted.
+      const gap = text.slice(pos, m.index);
+      const open = gap.indexOf("[", Math.max(gap.lastIndexOf("]"), gap.lastIndexOf("\n")) + 1);
+      const from = open < 0 ? m.index : pos + open;
+      out += esc(text.slice(pos, from)) + anchor(m[2], text.slice(from + 1, m.index + 1) + m[1]);
       pos = m.index + m[0].length; LINK_RE.lastIndex = pos; continue;
     }
+    out += esc(text.slice(pos, m.index));
     // Bare URL: accept newline-continuations only while the line being left was
     // full-width; cut at the first newline that isn't (or if joining is off).
     let cut = m[0].length, search = 0;
@@ -243,9 +250,12 @@ export function renderCapture(text, { color = false } = {}) {
   // Match a markdown-link token even when SGR sequences are sprinkled through it
   // (\s* absorbs them between ]/( and anywhere inside), then strip that SGR so the
   // token is atomic for linkify. Anchor color comes from CSS, so dropping it is fine.
+  // Linear on a long row: the token opens only at a "[" no ESC precedes (an SGR's own "["
+  // would start a scan at every color change), and its label reaches ESC only as a whole
+  // SGR, so a failed match stops at the next "[" instead of rescanning the row.
   const S = "(?:\\x1b\\[[0-9;]*m)*"; // any run of SGR
   const LINK_TOKEN = new RegExp(
-    `\\[${S}[^\\]\\n]+${S}\\]${S}\\(${S}https?:\\/\\/[^)\\s\\x1b]+${S}\\)`, "g");
+    `(?<!\\x1b)\\[(?:[^\\[\\]\\n\\x1b]|\\x1b\\[[0-9;]*m)+\\]${S}\\(${S}https?:\\/\\/[^)\\s\\x1b]+${S}\\)`, "g");
   clean = clean.replace(LINK_TOKEN, (tok) => tok.replace(/\x1b\[[0-9;]*m/g, ""));
   const st = { b: 0, d: 0, i: 0, u: 0, fg: "", bg: "" };
   const styleAttr = () => {
