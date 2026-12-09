@@ -311,20 +311,7 @@ class PushSender:
 
     def _deliver(self, subscription: dict, payload: dict, private: str) -> bool:
         try:
-            # pywebpush mutates this dict with endpoint-specific aud/exp claims,
-            # so every endpoint receives the independent copy returned by the store.
-            claims = {"sub": os.environ.get(
-                "TMUXRC_PUSH_SUBJECT", "mailto:tmux-rc@openbus.io"
-            )}
-            webpush(
-                subscription_info=subscription,
-                data=json.dumps(_declarative(payload, subscription), separators=(",", ":")),
-                vapid_private_key=private,
-                vapid_claims=claims,
-                timeout=(3, 7),
-                ttl=600,
-                headers={"Urgency": "high"},
-            )
+            _post(subscription, payload, private)
             return True
         except WebPushException as exc:
             status = getattr(getattr(exc, "response", None), "status_code", None)
@@ -498,6 +485,39 @@ def _push_text(value, limit: int) -> str:
     """Bound encrypted payload size while keeping the full question in the deep link."""
     text = str(value or "").strip()
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def _post(subscription: dict, payload: dict, private: str, ttl: int = 600) -> None:
+    # pywebpush mutates the claims dict with endpoint-specific aud/exp claims,
+    # so every endpoint gets a fresh one.
+    claims = {"sub": os.environ.get("TMUXRC_PUSH_SUBJECT", "mailto:tmux-rc@openbus.io")}
+    webpush(
+        subscription_info=subscription,
+        data=json.dumps(_declarative(payload, subscription), separators=(",", ":")),
+        vapid_private_key=private,
+        vapid_claims=claims,
+        timeout=(3, 7),
+        ttl=ttl,
+        headers={"Urgency": "high"},
+    )
+
+
+def send_now(title: str, body: str, url: str, tag: str, store: PushStore | None = None) -> int:
+    """One notification to every subscribed device, from a script outside the daemon (a
+    timer's), synchronously; how many devices took it. It only reads the store: dropping a
+    dead subscription is the daemon's job, and a second writer could undo its writes."""
+    store = store or PushStore()
+    private, _ = store.keys()
+    payload = {"title": _push_text(title, 100), "body": _push_text(body, PUSH_BODY_MAX),
+               "tag": tag, "url": url, "actions": []}
+    sent = 0
+    for subscription in store.subscriptions():
+        try:
+            _post(subscription, payload, private, ttl=3600)
+            sent += 1
+        except Exception:  # one dead device must not stop the rest; never log its endpoint
+            logger.warning("push delivery failed", exc_info=True)
+    return sent
 
 
 class PushManager:

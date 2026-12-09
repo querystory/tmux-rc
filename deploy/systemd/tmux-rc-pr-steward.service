@@ -1,0 +1,13 @@
+[Unit]
+Description=tmux-rc PR steward: sort your open PRs, fix what agents can, push what needs you
+After=network-online.target
+
+[Service]
+Type=oneshot
+# `make install-pr-steward` rewrites this line to the checkout it runs from.
+WorkingDirectory=%h/src/tmux-rc
+ExecStart=%h/.local/bin/uv run python -m scripts.pr_steward run
+# Fix agents run as transient units of their own (pr-steward-fix-*), so a run never waits
+# on one and the timer's next tick is never skipped.
+TimeoutStartSec=15min
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin

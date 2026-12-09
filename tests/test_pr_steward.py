@@ -1,0 +1,121 @@
+"""pr_steward's facts, states and push lines, from invented search nodes; no gh, no git."""
+from scripts import pr_steward as S
+from scripts.pr_loop import COPILOT
+
+HEAD = "b" * 40
+NOW = S.ts("2030-05-10T12:00:00Z")
+CFG = {**S.DEFAULTS, "reviewers": {"example-org/kiln": "potter"},
+       "manual_apply": ["example-org/infra"]}
+
+
+def user(login, bot=False):
+    return {"__typename": "Bot" if bot else "User", "login": login}
+
+
+def node(*, repo="example-org/kiln", rollup="SUCCESS", mergeable="MERGEABLE", decision=None,  # noqa: PLR0913 -- one knob per fact a test varies
+         reviews=(), threads=(), comments=(), requests=(), draft=False,
+         updated="2030-05-10T11:00:00Z", committed="2030-05-10T10:00:00Z", copilot=True,
+         labels=()):
+    reviews = list(reviews) + ([{"author": user(COPILOT, bot=True), "state": "COMMENTED",
+                                 "submittedAt": committed, "body": "", "commit": {"oid": HEAD}}]
+                               if copilot else [])
+    return {"number": 7, "title": "Glaze the cups", "url": f"https://github.com/{repo}/pull/7",
+            "isDraft": draft, "updatedAt": updated, "headRefName": "glaze", "headRefOid": HEAD,
+            "baseRefName": "main", "mergeable": mergeable, "reviewDecision": decision,
+            "isCrossRepository": False, "repository": {"nameWithOwner": repo},
+            "labels": {"nodes": [{"name": x} for x in labels]},
+            "reviewRequests": {"nodes": [{"requestedReviewer": r} for r in requests]},
+            "reviews": {"nodes": reviews},
+            "reviewThreads": {"nodes": [{"isResolved": False, "comments": {"nodes": [
+                {"author": a}]}} for a in threads]},
+            "comments": {"nodes": list(comments)},
+            "commits": {"nodes": [{"commit": {"committedDate": committed,
+                                              "statusCheckRollup": {"state": rollup}}}]}}
+
+
+def state(n, memo=None, running=False, cfg=CFG):
+    return S.classify(S.facts(n, "me"), cfg, memo or {}, NOW, running)
+
+
+def review(login, verdict, at="2030-05-10T11:00:00Z", body=""):
+    return {"author": user(login), "state": verdict, "submittedAt": at, "body": body,
+            "commit": {"oid": HEAD}}
+
+
+def test_clean_and_approved_is_ready_to_merge():
+    s, why, action = state(node(reviews=[review("potter", "APPROVED")]))
+    assert (s, action) == ("needs-user", "")
+    assert S.mergeable(s, why)
+
+
+def test_manual_apply_repo_waits_for_the_apply_before_offering_merge():
+    n = node(repo="example-org/infra", reviews=[review("potter", "APPROVED")])
+    s, why, _ = state(n)
+    assert s == "needs-user" and not S.mergeable(s, why) and "apply it" in why
+    assert S.mergeable(*state(n, memo={"applied": HEAD})[:2])
+    assert S.mergeable(*state(node(repo="example-org/infra", labels=["applied"],
+                                   reviews=[review("potter", "APPROVED")]))[:2])
+
+
+def test_clean_without_reviewer_asks_the_routed_one_or_the_user():
+    assert state(node()) == ("waiting", "clean, asking @potter to review", "review:potter")
+    s, why, _ = state(node(repo="example-org/other"))
+    assert s == "needs-user" and "no default reviewer" in why
+    assert state(node(requests=[user("potter")]))[0] == "waiting"
+
+
+def test_threads_conflicts_and_failures_need_a_fix_once_per_head():
+    for n in (node(threads=[user(COPILOT, bot=True)]), node(mergeable="CONFLICTING"),
+              node(rollup="FAILURE")):
+        assert state(n)[0::2] == ("needs-fix", "fix")
+    fixable = S.problems(S.facts(node(mergeable="CONFLICTING"), "me"))
+    tried = {"tried": [HEAD, fixable], "tried_at": NOW - 60}
+    assert state(node(mergeable="CONFLICTING"), memo=tried)[2] == ""
+
+
+def test_stuck_after_the_days_attempts_and_running_agents_are_left_alone():
+    assert state(node(mergeable="CONFLICTING"), memo={"attempts": 3})[0] == "needs-user"
+    assert state(node(mergeable="CONFLICTING"), running=True)[0::2] == ("needs-fix", "")
+
+
+def test_waits_on_ci_mergeability_and_copilot_without_spawning_an_agent():
+    assert state(node(rollup="PENDING"))[0::2] == ("waiting", "")
+    assert state(node(mergeable="UNKNOWN"))[0::2] == ("waiting", "")
+    assert state(node(copilot=False))[0::2] == ("waiting", "copilot")
+    assert state(node(copilot=False), memo={"copilot_for": HEAD})[0::2] == ("waiting", "")
+
+
+def test_a_human_comment_after_your_last_word_needs_you_but_bots_do_not():
+    said = {"author": user("potter"), "createdAt": "2030-05-10T11:30:00Z", "body": "Why blue?"}
+    s, why, _ = state(node(comments=[said]))
+    assert s == "needs-user" and "Why blue?" in why
+    mine = {"author": user("me"), "createdAt": "2030-05-10T11:40:00Z", "body": "Brand."}
+    assert state(node(comments=[said, mine]))[0] == "waiting"
+    bot = {**said, "author": user("ci-bot", bot=True)}
+    assert state(node(comments=[bot]))[0] == "waiting"
+
+
+def test_changes_requested_with_no_thread_needs_you():
+    n = node(decision="CHANGES_REQUESTED", reviews=[review("potter", "CHANGES_REQUESTED",
+                                                           body="Split this PR.")])
+    s, why, _ = state(n)
+    assert s == "needs-user" and "Split this PR." in why
+
+
+def test_dormant_and_draft_prs_are_never_acted_on():
+    old = node(mergeable="CONFLICTING", updated="2030-03-01T00:00:00Z")
+    assert state(old) == ("dormant", "conflicts with its base", "")
+    assert state(node(draft=True)) == ("draft", "draft", "")
+
+
+def test_news_pushes_transitions_into_needs_you_reviews_and_merges_once():
+    row = {"state": "needs-user", "reason": "approved and clean: ready to merge", "heard": 1.0,
+           "title": "Glaze the cups"}
+    assert len(S.news({}, {"o/kiln#7": row})) == 1
+    assert S.news({"o/kiln#7": row}, {"o/kiln#7": row}) == []
+    waiting = {**row, "state": "waiting", "reason": "checks running"}
+    assert S.news({"o/kiln#7": waiting}, {"o/kiln#7": {**waiting, "heard": 2.0}}) == [
+        "kiln#7: Glaze the cups - new review activity"]
+    gone = {**row, "gone": "merged"}
+    assert S.news({"o/kiln#7": gone}, {}) == ["kiln#7: Glaze the cups - merged"]
+    assert S.news({"o/kiln#7": {**gone, "told": True}}, {}) == []

@@ -1,0 +1,13 @@
+{
+  "owners": ["example-org"],
+  "fix": false,
+  "max_concurrent": 2,
+  "attempts_per_day": 3,
+  "active_days": 14,
+  "reviewers": {"example-org/app": "a-reviewer", "example-org/infra": "another-reviewer"},
+  "manual_apply": ["example-org/infra"],
+  "applied_label": "applied",
+  "agent": ["claude"],
+  "agent_env": {"CLAUDE_CONFIG_DIR": "~/.claude"},
+  "agent_timeout_min": 45
+}
