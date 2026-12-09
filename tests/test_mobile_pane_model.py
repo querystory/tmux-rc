@@ -22,6 +22,7 @@ NOW_S = NOW_MS / 1000
 IDLE_5_MIN_AGO = {"activity": "idle", "state_since": NOW_S - 300}
 IDLE_11_MIN_AGO = {"activity": "idle", "state_since": NOW_S - 660}
 IDLE_AT_BOUNDARY = {"activity": "idle", "state_since": NOW_S - 600}
+STALE_9D = {**IDLE_11_MIN_AGO, "stale": {"since": NOW_S - 9 * 86400, "rss": 3.1e8}}
 
 # (description, function, args, expected)
 CASES = [
@@ -171,6 +172,12 @@ CASES = [
         [IDLE_11_MIN_AGO, ["finished"], NOW_MS],
         False,
     ),
+    # The daemon's stale mark (openbus/stale.py) moves a parked pane from Idle to Stale.
+    ("matchesFilter: stale keeps a pane the daemon marked", "matchesFilter",
+     [STALE_9D, ["stale"], NOW_MS], True),
+    ("matchesFilter: idle leaves a stale pane to Stale", "matchesFilter",
+     [STALE_9D, ["idle"], NOW_MS], False),
+    ("age: a stale pane's idle time and its memory", "age", [STALE_9D, NOW_MS], "9d · 310 MB"),
     (
         "matchesFilter: none (all) keeps a parked pane",
         "matchesFilter",
@@ -451,7 +458,7 @@ for tool, model, expected in [
         "modelProvider", [{"tool": tool, "model": model}], expected,
     ))
 
-FILTER_NAMES = ["attention", "working", "blocked", "finished", "idle"]
+FILTER_NAMES = ["attention", "working", "blocked", "finished", "stale", "idle"]
 INVALID_FILTERS = (
     "__proto__", "toString", "constructor", "hasOwnProperty", "valueOf", "", None,
 )
@@ -488,7 +495,7 @@ const check = (description, actual, expected) => {{
 }};
 
 {checks}
-check("FILTERS exposes exactly the five filter names",
+check("FILTERS exposes exactly the six filter names",
       () => Object.keys(m.FILTERS).sort(), {json.dumps(sorted(FILTER_NAMES))});
 
 if (failures.length) {{

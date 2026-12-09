@@ -343,6 +343,19 @@ def test_reflow_key_ignores_layout_not_content():
     assert fit.reflow_key(narrow) != fit.reflow_key(narrow + "Ship it now?")
 
 
+def test_answer_key_collapses_wraps_and_rules_but_not_a_row_s_own_text():
+    """A menu's answer token survives a reflow, but never confuses two commands that differ
+    only in their own spacing or a literal box-drawing glyph."""
+    def menu(cmd, rule=40, wrap=False):
+        tail = "allow in this\n    conversation" if wrap else "allow in this conversation"
+        return f"{'\u2500' * rule}\n   {cmd}\n> 1. Yes\n  2. Yes, and always {tail}\n"
+    key = fit.answer_key
+    assert key(menu("rm -- 'draft backup'")) == key(menu("rm -- 'draft backup'", 120, wrap=True))
+    assert key(menu("rm -- 'draft  backup'")) != key(menu("rm -- 'draft backup'"))
+    assert key(menu("rm -- 'draft\u2500backup'")) != key(menu("rm -- 'draft backup'"))
+    assert key(menu("ls a b")) != key(menu("ls ab"))
+
+
 def test_a_reflow_ignores_timers_but_not_news():
     screen = T.VISIBLE_SCREEN
     wide = f"older output\n{screen}\u256d\u2500\u2500\u2500\u256e\nthe release ships on thursday\n"

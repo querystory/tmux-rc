@@ -69,6 +69,14 @@ def reflow_key(text: str, sep: str = "") -> str:
     return _REFLOWED.sub(sep, text).strip()
 
 
+def answer_key(rows: str) -> str:
+    """A menu's rows regardless of the width they were laid out at, for its answer token:
+    only what a reflow can redraw is dropped: line breaks with their padding, and rows that
+    are only a rule. Stricter than reflow_key, so two commands that differ in a row's own
+    spacing or a literal glyph never collide ("rm 'a  b'" is not "rm 'a b'")."""
+    return " ".join(row for row in (r.strip() for r in rows.split("\n")) if reflow_key(row))
+
+
 def _in_use(clients: str) -> set[str]:
     """The sessions a recently active client is attached to, from the client loop in _FMT."""
     since = time.time() - ACTIVE_CLIENT_SECONDS
