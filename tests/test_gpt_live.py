@@ -843,6 +843,15 @@ def test_a_phone_that_stops_sending_frames_ends_the_session():
                                       s, s.meter, 0.1))
     assert events == ["idle_end"]
 
+    class Stuck(Mic):  # a typed turn whose echo never gets through
+        async def send_json(self, message):
+            await asyncio.Event().wait()
+
+    with pytest.raises(WebSocketDisconnect):
+        asyncio.run(L._forward_client(Stuck([silence, {"action": "text", "text": "hi"}]),
+                                      s, s.meter, 0.1))
+    assert events == ["idle_end", "transcript", "idle_end"]
+
 
 def test_a_flushed_backlog_is_paced_within_the_providers_rule(monkeypatch):
     """An uplink that stalls and then flushes its backlog (10 s of audio in 4 s) must not
