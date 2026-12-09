@@ -1499,14 +1499,15 @@ async def _transcript(websocket: WebSocket, meter: _Meter, role: str, text: str,
     await websocket.send_json({"type": "transcript", "role": role, "text": text, **extra})
 
 
-def _mic(meter: _Meter, data: dict, dropped: str | None = None) -> bytes:
+def _mic(meter: _Meter, data: dict, dropped: str | None = None, pace=None) -> bytes:
     """Decode one browser audio frame and record it; the PCM to forward, b"" if none.
-    lost_ms is mic audio the phone itself dropped (socket backlog) since its last frame."""
+    lost_ms is mic audio the phone itself dropped (socket backlog) since its last frame.
+    pace, a provider's own rate limit, names why a frame must not go ("late"), if it must not."""
     try:
         audio = base64.b64decode(data.get("data") or "")
     except Exception:  # noqa: BLE001 - skip one bad frame, keep streaming
         audio, dropped = b"", "undecodable"
-    dropped = dropped or ("empty" if not audio else None)
+    dropped = dropped or ("empty" if not audio else None) or (pace and pace(audio))
     meter.rec.mic(audio, dropped, data.get("lost_ms"))
     return b"" if dropped else audio
 
@@ -1518,7 +1519,7 @@ async def _forward_client(websocket: WebSocket, session, meter: _Meter) -> None:
         data = await websocket.receive_json()
         action = data.get("action")
         if action == "audio":
-            if audio := _mic(meter, data):
+            if audio := _mic(meter, data, pace=getattr(session, "pace", None)):
                 await session.send_audio(audio)
         elif action == "text":
             text = data.get("text")
