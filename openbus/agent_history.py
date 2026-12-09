@@ -46,13 +46,13 @@ def offered() -> bool:
     return bool(binary()) and not os.environ.get("TMUXRC_TARGET")
 
 
-def _run(*args: str) -> dict | None:
+def _run(*args: str, env: dict | None = None) -> dict | None:
     exe = binary()
     if not exe:
         return None
     try:
         out = subprocess.run(
-            [exe, *args], capture_output=True, text=True, timeout=_TIMEOUT, check=True
+            [exe, *args], capture_output=True, text=True, timeout=_TIMEOUT, check=True, env=env
         )
         return json.loads(out.stdout)
     except (subprocess.SubprocessError, OSError, ValueError):
@@ -117,12 +117,16 @@ def _warn_unavailable(exe: str | None) -> None:
                    exe or "not installed")
 
 
-def live() -> dict | None:
+def live(claude_home: str | None = None) -> dict | None:
     """{"sessions": {id: {pid, harness, ...}}, "unknown": [harness]}: every live session,
     and the harnesses that couldn't tell. None if agent-history is unavailable, which is
     logged once: a binary built before this subcommand existed answered "unknown command"
-    with exit 0, and for weeks every restore snapshot silently bound nothing."""
-    result = _run("live")
+    with exit 0, and for weeks every restore snapshot silently bound nothing. With
+    `claude_home`, Claude's are that config dir's: a custom CLAUDE_CONFIG_DIR is in no
+    default scan (~/.claude and ~/.claude-*). Without it, every account: an override the
+    daemon inherited would narrow the scan to one."""
+    env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
+    result = _run("live", env={**env, "CLAUDE_CONFIG_DIR": claude_home} if claude_home else env)
     if result is None:
         _warn_unavailable(binary())
     return result

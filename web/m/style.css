@@ -105,7 +105,7 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
 .pane-icon > img:first-child { width: 100%; height: 100%; padding: 6px; box-sizing: border-box; border-radius: 50%; background: var(--raised); }
 .needs-you .pane-icon > img:first-child { background: var(--surface); }
 .pane-icon > .working:first-child { background: var(--accent-bg); }
-.pane-icon > img:first-child:is([src="/claude.png"], [src="/opencode.svg"], [src="/omp.svg"], [src$="-working.svg"]) { padding: 0; }
+.pane-icon > img:first-child:is([src="/claude.png"], [src="/opencode.svg"], [src="/omp.svg"], [src="/freehand.svg"], [src$="-working.svg"]) { padding: 0; }
 /* Claude's png carries a ~1px drop shadow on its bottom and right edges, which reads as a dark rim on
    the disc: crop it off. Working, it is swapped for its own SVG, which has none, so the ring is uncut. */
 .pane-icon > img[src="/claude.png"]:first-child { clip-path: circle(48.5% at 48.5% 48.5%); }
@@ -279,6 +279,7 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
 .link-copy { color: var(--muted); }
 /* A pane's Links, by kind (app.js renderRichContent): each kind's icon, name and count, and
    at its right the rest of that kind. */
+#overview > #link-section { padding-top: 14px; } /* its first 36px header row centres its words where a 24px h2 would sit */
 .link-group:not([hidden]) ~ .link-group { margin-top: 16px; }
 .link-group h3 { display: flex; align-items: center; gap: 6px; min-height: 36px; margin: 0; font-size: 13px; }
 .link-group h3 > svg { color: var(--muted); flex: none; }
@@ -1498,13 +1499,19 @@ dialog .acct-check.locked { opacity: .6; cursor: default; }
 @media (prefers-reduced-motion: no-preference) { .acct-spin { animation: acct-spin 1s linear infinite; } }
 @keyframes acct-spin { to { transform: rotate(360deg); } }
 /* Restore (restore.js): a row heading the list while there is an offer, and its own view. */
-#restore { display: flex; align-items: center; gap: 8px; width: calc(100% - 24px); margin: 8px 12px; padding: 10px 14px; border: 1px solid var(--accent); border-radius: 10px; background: var(--bg); color: inherit; font: inherit; text-align: left; cursor: pointer; }
-#restore[hidden] { display: none; }
-#restore[aria-pressed="true"] { background: var(--accent-bg); }
-#restore > span { flex: 1; }
-#restore small { display: block; color: var(--muted); font-size: 12px; }
-#app.rail #restore:not([hidden]) { order: 4; width: 36px; height: 36px; min-height: 36px; margin: 6px 0 0; padding: 0; justify-content: center; border-radius: 8px; }
-#app.rail #restore > :not(:first-child) { display: none; }
+#restore, #stale, #memory-warning { display: flex; align-items: center; gap: 8px; width: calc(100% - 24px); margin: 8px 12px; padding: 10px 14px; border: 1px solid var(--accent); border-radius: 10px; background: var(--bg); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+#restore[hidden], #stale[hidden], #memory-warning[hidden] { display: none; }
+#restore[aria-pressed="true"], #stale[aria-pressed="true"] { background: var(--accent-bg); }
+#restore > span, #stale > span, #memory-warning > span { flex: 1; }
+#restore small, #stale small, #memory-warning small { display: block; color: var(--muted); font-size: 12px; }
+/* Stale sessions (stale.js) borrow Restore's row and view; the memory warning heads the dashboard. */
+#memory-warning { width: 100%; margin: 0 0 12px; border-color: var(--amber); background: var(--amber-bg); }
+.restore-pane button { margin-left: auto; min-height: 32px; padding: 0 10px; border-radius: 6px; }
+.restore-pane button + button { margin-left: 0; }
+.stale-go { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 8px; color: inherit; text-decoration: none; }
+.stale-go > span { flex: 1; min-width: 0; }
+#app.rail #restore:not([hidden]), #app.rail #stale:not([hidden]) { order: 4; width: 36px; height: 36px; min-height: 36px; margin: 6px 0 0; padding: 0; justify-content: center; border-radius: 8px; }
+#app.rail #restore > :not(:first-child), #app.rail #stale > :not(:first-child) { display: none; }
 .restore-card { max-width: 760px; }
 .restore-card > p { margin: 0 0 10px; }
 .restore-session summary { display: flex; align-items: center; gap: 8px; min-height: 36px; cursor: pointer; }
@@ -1518,6 +1525,31 @@ dialog .acct-check.locked { opacity: .6; cursor: default; }
 .restore-pane.blocked { opacity: .55; }
 .restore-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .restore-actions button { min-height: 40px; padding: 0 14px; border-radius: 6px; }
+/* A stale row (stale.js): where it ended, the verdict chip and its reason; a tap opens the overview. */
+.stale-row { padding: 10px 0 10px 4px; border-bottom: 1px solid var(--line); }
+.stale-row > input { flex: none; width: 18px; height: 18px; margin: 1px 2px 0 0; }
+.stale-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.stale-ended { font-size: 13px; }
+.stale-verdict { font-size: 12px; line-height: 18px; color: var(--muted); }
+.stale-chip { display: inline-flex; align-items: center; gap: 4px; margin-right: 6px; padding: 0 7px 0 5px; border-radius: 9px; font-size: 11px; font-weight: 600; vertical-align: top; }
+.stale-chip.done { color: var(--accent); background: var(--accent-bg); }
+.stale-chip.unclear { color: var(--muted); background: var(--raised); }
+.stale-chip.loose { color: var(--amber); background: var(--amber-bg); }
+.stale-row .stale-caret { flex: none; display: grid; place-items: center; width: 32px; height: 32px; margin: -6px -6px 0 0; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); transition: transform .15s; }
+.stale-row.open .stale-caret { transform: rotate(180deg); }
+.stale-over { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; padding: 8px 10px; border-radius: 8px; background: var(--raised); font-size: 13px; cursor: auto; }
+.stale-over p { margin: 0; }
+.stale-k { display: block; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; }
+.stale-pr { display: flex; align-items: center; gap: 6px; }
+.stale-pr > svg { flex: none; color: var(--muted); }
+.stale-pr > span:first-of-type { flex: 1; min-width: 0; }
+.stale-state { flex: none; padding: 0 7px; border-radius: 9px; background: var(--surface); font-size: 11px; line-height: 18px; color: var(--accent); }
+.stale-state.merged { color: var(--purple); }
+.stale-state.closed { color: var(--muted); }
+.stale-done { display: flex; align-items: center; gap: 8px; margin: 4px 0 6px; padding: 8px 10px; border-radius: 8px; background: var(--accent-bg); color: var(--accent); }
+.stale-done > span { flex: 1; color: var(--fg); font-size: 13.5px; }
+.stale-done small { display: block; color: var(--muted); font-size: 12px; }
+.stale-done button { min-height: 34px; padding: 0 12px; border: 1px solid var(--accent); border-radius: 6px; background: var(--surface); color: var(--accent); font-weight: 600; }
 @media (max-width: 1099.98px) { .app-header > #settings-open { display: none; } }
 /* Scratch's gallery fills its page from under the header to the screen's foot, a phone's tab bar
    floating over it (scratch.html leaves room under the last card): the page keeps the side
@@ -1632,14 +1664,8 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 /* Full screen (graph.js): the view over everything, edge to edge inside the safe area. */
 .fg-view.full { position: fixed; inset: 0; z-index: 40; min-height: 0; background: var(--surface); padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 .fg-view.full .fg-box { border: 0; border-radius: 0; }
-/* The dark canvas: the observatory's navy under the graph whatever the app's theme, with the
-   app's dark state colours, so amber still means needs you. */
-.fg-dark :is(.fg-view, .fg-mini) { color-scheme: dark; --surface: #070c18; --raised: #141c30; --line: #1f2a44; --fg: #dfe5f0; --muted: #7d89a6; --amber: #f1c56a; --accent: #83ddb3; --accent-bg: #193c2c; --bg: #03060d;
-  --chart-s0: #f1bd53; --chart-s1: #60c992; --chart-s2: #3f4a55; --chart-s3: #4a5261; --chart-s4: #bea5ee; --chart-s5: #8bbdf5; --chart-s6: #ff9696;
-  --acct-0: #5eead4; --acct-1: #c4b5fd; --acct-2: #a8b3c4; --acct-3: #fcd34d; --acct-4: #7dd3fc; --acct-5: #fda4af; }
 .fg-tools { position: absolute; top: 10px; right: 10px; display: flex; flex-direction: column; gap: 6px; }
 .fg-tools > button { width: 36px; height: 36px; min-height: 36px; padding: 0; display: grid; place-items: center; border-radius: 10px; border: 1px solid var(--line); background: color-mix(in oklab, var(--surface) 85%, transparent); color: var(--fg); }
-.fg-tools > [aria-pressed="true"] { color: var(--accent); }
 .fg-tools #side-filter-picker summary { width: 36px; height: 36px; min-height: 36px; border-radius: 10px; } /* the filter, seated here wide (app.js placePill) */
 .fg-pop { position: absolute; z-index: 3; width: 280px; padding: 12px 14px 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface); box-shadow: 0 12px 32px rgb(0 0 0 / .28); font-size: 13px; line-height: 1.4; box-sizing: border-box; max-height: calc(100% - 16px); overflow: auto; }
 .fg-pop.sheet { left: 8px; right: 8px; bottom: 8px; width: auto; max-height: 75%; }
