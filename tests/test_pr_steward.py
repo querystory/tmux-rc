@@ -137,6 +137,7 @@ def test_news_pushes_transitions_into_needs_you_reviews_and_merges_once():
     gone = {**row, "gone": "merged"}
     assert S.news({"o/kiln#7": gone}, {}) == ["kiln#7: Glaze the cups - merged"]
     assert S.news({"o/kiln#7": {**gone, "told": True}}, {}) == []
+    assert S.news({"o/kiln#7": {**gone, "state": "dormant"}}, {}) == []
     draft = {**waiting, "state": "draft"}
     assert S.news({"o/kiln#7": draft}, {"o/kiln#7": {**draft, "heard": 2.0}}) == []
 

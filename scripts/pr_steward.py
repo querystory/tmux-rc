@@ -87,6 +87,7 @@ DECISIVE = {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}
 DENY = ["Bash(gh pr merge*)", "Bash(git rebase*)", "Bash(git push -f*)", "Bash(git push --force*)",
         "Bash(git push origin +*)", "Bash(git reset --hard*)", "Bash(gh pr close*)",
         "Bash(gh pr ready*)", "Bash(gh pr edit*--base*)", "Bash(tmux*)"]
+OUT = 'target="_blank" rel="noopener"'  # GitHub refuses to load in the app's viewer
 AGENTS = ("claude", "codex", "gemini", "antigravity", "opencode", "omp", "freehand")  # app's
 WAITS = ("checks running", "Copilot has not reviewed the head")  # time fixes these, not agents
 READY = "approved and clean: ready to merge"
@@ -263,7 +264,8 @@ def news(old: dict, new: dict) -> list[str]:
         elif o and n.get("heard", 0) > o.get("heard", 0) and n["state"] != "needs-user":
             lines.append(f"{short} - new review activity")
     lines += [f"{key.split('/')[1]}: {o['title'][:48]} - {o['gone']}" for key, o in old.items()
-              if key not in new and o.get("gone") and not o.get("told")]
+              if key not in new and o.get("gone") and not o.get("told")
+              and o.get("state") not in ("draft", "dormant")]
     return lines
 
 
@@ -384,15 +386,19 @@ def gone(key: str) -> str:
     return d["state"].lower()
 
 
-def owners_of(cfg: dict) -> tuple[dict, dict]:
+def owners_of(cfg: dict) -> tuple[dict | None, dict]:
     """PR url -> owning session ({name, pane?, tool?}): a live pane first (from the daemon),
-    else the newest agent-history session that mentions the PR."""
+    else the newest agent-history session that mentions the PR. None for the live map when
+    the daemon could not be asked."""
     live, past = {}, {}
     port = os.environ.get("TMUXRC_PORT", "18030")
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/state", timeout=20) as r:
             panes = json.load(r)["panes"]
     except (OSError, ValueError, KeyError):
+        panes = None  # unknown, not none: run() then holds every fix (fail closed)
+    if panes is None:
+        live = None
         panes = []
     for p in panes:
         for pr in p.get("prs") or []:
@@ -536,7 +542,10 @@ def fix(repo: str, number: int, cfg: dict) -> int:
             answer["summary"] += " WARNING: the new head does not descend from the old one."
         answer |= {"head": after, "before": f["head"], "at": time.time(), "log": str(out)}
         (STATE_DIR / "results").mkdir(exist_ok=True)
-        (STATE_DIR / "results" / f"{slug(key)}.json").write_text(json.dumps(answer, indent=1))
+        out = STATE_DIR / "results" / f"{slug(key)}.json"
+        tmp = out.with_suffix(f".{os.getpid()}.tmp")  # the timer may read it meanwhile
+        tmp.write_text(json.dumps(answer, indent=1))
+        tmp.replace(out)
         log(f"{key}: agent {answer['status']}: {answer['summary'][:300]}")
         if answer["status"] == "fixed":  # else kept, unpushed work and all, for inspection
             sh(["git", "worktree", "remove", "--force", str(wt)], cwd=clone, check=False)
@@ -660,7 +669,7 @@ def card(f: dict, row: dict, live: dict, past: dict, cfg: dict) -> str:
         where = (f' &middot; <a href="/m/#pane={urllib.parse.quote(pane)}" data-pane="{e(pane)}">'
                  "open its pane</a>") if pane else ""
         who = f'<p class="who">Session: <b>{e(owner["name"])}</b>{where}</p>'
-    acts = [f'<a class="btn" href="{url}">Open PR</a>']
+    acts = [f'<a class="btn" href="{url}" {OUT}>Open PR</a>']
     if mergeable(row["state"], row["reason"]):
         pane = live.get(f["url"], {})
         if pane.get("tool") in AGENTS:  # the app sends only to an agent's pane, after a sheet
@@ -671,17 +680,17 @@ def card(f: dict, row: dict, live: dict, past: dict, cfg: dict) -> str:
                            f'data-who="{e(pane["name"])}" data-text="{e(text)}">'
                            f'Merge (ask {e(pane["name"])})</button>')
         else:
-            acts.insert(0, f'<a class="btn merge" href="{url}#partial-pull-merging">'
+            acts.insert(0, f'<a class="btn merge" href="{url}#partial-pull-merging" {OUT}>'
                            "Merge on GitHub</a>")
     if row["state"] == "needs-user" and "apply it" in row["reason"]:
         who += (f'<p class="who">Merge is offered once you apply it and run '
-                f'<code>pr_steward applied {e(f["repo"])} {f["number"]}</code> or add the '
+                f'<code>pr-steward applied {e(f["repo"])} {f["number"]}</code> or add the '
                 f'<code>{e(cfg["applied_label"])}</code> label (a new push takes it off).</p>')
     when = datetime.fromtimestamp(f["updated"]).astimezone()
     return (f'<div class="card {row["state"]}"><div class="ref">'
             f'<span>{e(f["repo"])}#{f["number"]}</span><span>{when:%b %-d}</span></div>'
-            f'<div class="t"><a href="{url}">{e(f["title"])}</a></div>'
-            f'<a class="url" href="{url}">{url}</a><p class="why">{e(row["reason"])}</p>'
+            f'<div class="t"><a href="{url}" {OUT}>{e(f["title"])}</a></div>'
+            f'<a class="url" href="{url}" {OUT}>{url}</a><p class="why">{e(row["reason"])}</p>'
             f'<div class="facts">{"".join(fx)}</div>{who}<div class="acts">{"".join(acts)}</div>'
             "</div>")
 
@@ -766,9 +775,9 @@ def run(cfg: dict, dry: bool) -> None:
             continue
         seen.add(key)
         f = facts(n, me)
-        if f["ci"] == "fail" and not f["draft"] and now - f["updated"] <= active:
+        if f["ci"] != "pass" and not f["draft"] and now - f["updated"] <= active:
             f = facts(n, me, required_ci(f["repo"], f["number"]))  # only required checks block
-        owner = live.get(f["url"]) or {}
+        owner = (live or {}).get(f["url"]) or {}
         f["session"] = owner.get("name") if owner.get("busy") else None
         memo = st["memo"].setdefault(f["key"], {})
         # The applied label vouches for the head it was first seen on, as `applied` does:
@@ -781,6 +790,7 @@ def run(cfg: dict, dry: bool) -> None:
                     "--remove-label", cfg["applied_label"]])
                 log(f"{f['key']}: new head since it was applied; removed the label")
                 memo.pop("labeled")
+                f["labels"].remove(cfg["applied_label"])
         if memo.get("day") != today:
             memo.update(day=today, attempts=0)
         result = STATE_DIR / "results" / f"{slug(f['key'])}.json"
@@ -788,6 +798,9 @@ def run(cfg: dict, dry: bool) -> None:
             memo["result"] = json.loads(result.read_text())
         running = busy(f["key"])
         state, reason, action = classify(f, cfg, memo, now, running)
+        if action == "fix" and live is None:
+            reason += " (held: tmux-rc can't say which panes are working on it)"
+            action = ""
         if action == "fix" and (launched >= cfg["max_concurrent"]):
             reason += " (queued: agents busy)"
             action = ""
@@ -804,9 +817,13 @@ def run(cfg: dict, dry: bool) -> None:
     for key, o in old.items():  # merged or closed since the last run
         if key not in rows and not o.get("gone"):
             try:
-                o["gone"], o["gone_at"] = gone(key), now
-            except RuntimeError as exc:  # unknown is not closed: kept and asked again next run
-                log(f"{key}: left the list, state unknown: {exc}")
+                state = gone(key)
+            except RuntimeError as exc:
+                state = f"unknown ({exc})"
+            if state in ("merged", "closed"):
+                o["gone"], o["gone_at"] = state, now
+            else:  # unknown, or open but out of the search: kept and asked again next run
+                log(f"{key}: left the list, state {state[:200]}")
                 o.setdefault("lost_at", now)
     lines = news(old, rows)
     recent = [{"key": k, **o} for k, o in old.items() if k not in rows and o.get("gone")
@@ -814,7 +831,7 @@ def run(cfg: dict, dry: bool) -> None:
     counts = {s: sum(r["state"] == s for r in rows.values()) for s in ORDER}
     summary = (f"{counts['needs-user']} need you, {counts['needs-fix']} need a fix, "
                f"{counts['waiting']} waiting, {counts['dormant']} dormant")
-    publish(board(prs, rows, recent, live, past, cfg), summary, cfg, dry, rows)
+    publish(board(prs, rows, recent, live or {}, past, cfg), summary, cfg, dry, rows)
     if lines and cfg["push"]:
         title = f"PRs: {counts['needs-user']} need you" if counts["needs-user"] else "PR news"
         more = f"\n+{len(lines) - 5} more on the board" if len(lines) > 5 else ""

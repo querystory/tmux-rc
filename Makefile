@@ -68,13 +68,16 @@ install-digest:
 	systemctl --user daemon-reload
 	systemctl --user enable --now tmux-rc-digest.timer
 
-# The PR steward (scripts/pr_steward.py) on a ten-minute timer, plus `pr-clean <repo> <N>`
-# on PATH. Its config is ~/.config/tmux-rc/pr-steward.json (deploy/pr-steward.example.json).
+# The PR steward (scripts/pr_steward.py) on a ten-minute timer, plus `pr-steward` and
+# `pr-clean <repo> <N>` on PATH. Its config is ~/.config/tmux-rc/pr-steward.json
+# (deploy/pr-steward.example.json).
 install-pr-steward:
 	install -Dm644 -t $(UNITS) deploy/systemd/tmux-rc-pr-steward.timer
 	$(STAMP) deploy/systemd/tmux-rc-pr-steward.service > $(UNITS)/tmux-rc-pr-steward.service
-	printf '#!/bin/sh\ncd %s && exec uv run python -m scripts.pr_steward clean "$$@"\n' \
-		'$(CURDIR)' > $(HOME)/.local/bin/pr-clean && chmod +x $(HOME)/.local/bin/pr-clean
+	printf '#!/bin/sh\ncd %s && exec uv run python -m scripts.pr_steward "$$@"\n' \
+		'$(CURDIR)' > $(HOME)/.local/bin/pr-steward && chmod +x $(HOME)/.local/bin/pr-steward
+	printf '#!/bin/sh\nexec pr-steward clean "$$@"\n' > $(HOME)/.local/bin/pr-clean
+	chmod +x $(HOME)/.local/bin/pr-clean
 	systemctl --user daemon-reload
 	systemctl --user enable --now tmux-rc-pr-steward.timer
 
