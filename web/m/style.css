@@ -1046,16 +1046,16 @@ label:has([value="auto"]) > .thumb { border-style: dashed; }
   /* The list and the dashboard end clear of the tab bar. */
   #sessions { display: flex; flex-direction: column; }
   #sessions, #landing { padding-bottom: var(--bar-room); }
-  /* New session: Gmail's Compose, floating bottom right just over the tab bar; the list's
-     scroll folds it to its + (app.js). The list's alone: the dashboard's sticky chart sits
-     where it would, and the keyboard (.editing) hides it. */
-  .app-header #new-window { position: absolute; z-index: 5; right: calc(16px + env(safe-area-inset-right)); bottom: var(--bar-room); width: auto; height: 56px; padding: 0 16px; gap: 12px; border-radius: 16px; font-size: 15px; font-weight: 600; transition: gap .2s; box-shadow: 0 4px 12px rgb(0 0 0 / .25), 0 1px 3px rgb(0 0 0 / .15); }
-  .app-header #new-window svg { width: 24px; height: 24px; }
-  .app-header #new-window::after { content: attr(aria-label); max-width: 9em; overflow: hidden; white-space: nowrap; transition: max-width .2s, margin .2s; }
-  .app-header #new-window.folded { gap: 0; }
-  .app-header #new-window.folded::after { max-width: 0; }
-  :is(.editing, .app-header:has(> #find[hidden])) #new-window { display: none; }
-  #sessions { padding-bottom: calc(var(--bar-room) + 68px); } /* the last row scrolls clear of it */
+  /* A list's main action floats bottom right over the tab bar, like Gmail's Compose: New
+     session (folded to its + by the list's scroll, app.js foldOnScroll; never over the dashboard
+     or the keyboard), and Stop and Restore once something is ticked, their long tail dropped. */
+  #app .fab { position: absolute; z-index: 5; right: calc(16px + env(safe-area-inset-right)); bottom: var(--bar-room); width: auto; height: 56px; padding: 0 16px; gap: 12px; border-radius: 16px; font-size: 15px; font-weight: 600; transition: gap .2s; box-shadow: 0 4px 12px rgb(0 0 0 / .25), 0 1px 3px rgb(0 0 0 / .15); }
+  #app .fab svg { width: 24px; height: 24px; }
+  #app .fab[aria-label]::after { content: attr(aria-label); max-width: 9em; overflow: hidden; white-space: nowrap; transition: max-width .2s, margin .2s; }
+  #app .fab.folded { gap: 0; }
+  #app .fab.folded::after { max-width: 0; }
+  #app .fab > span, #app .fab[data-act]:disabled:not(.picked), :is(.editing, .app-header:has(> #find[hidden])) #new-window { display: none; }
+  :is(#sessions, #landing:has(.fab)) { padding-bottom: calc(var(--bar-room) + 68px); } /* the last row scrolls clear of it */
 }
 
 
