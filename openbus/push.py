@@ -622,9 +622,11 @@ class PushManager:
                      if (seen or {}).get(n) != at or n in waiting or n in self._published]:
             item = scratch.read(self.scratch, self.scratch / name)
             key = item and (name, item["inode"])
-            was = self._published.pop(name, None)
+            was = self._published.get(name)  # kept through a read that failed
             if item and item["publish"]:
                 self._published[name] = item["listing"]
+            elif item:
+                self._published.pop(name, None)
             if item and not (item["pending"] or item["revising"]) and (
                     (seen or {}).get(name) != self._mtimes[name] or item["publish_failed"]
                     or was not in (None, item["listing"])):
