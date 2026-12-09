@@ -41,7 +41,7 @@ import sys
 import time
 import urllib.parse
 import urllib.request
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -90,6 +90,7 @@ DENY = ["Bash(gh pr merge*)", "Bash(git rebase*)", "Bash(git push -f*)", "Bash(g
 AGENTS = ("claude", "codex", "gemini", "antigravity", "opencode", "omp", "freehand")  # app's
 WAITS = ("checks running", "Copilot has not reviewed the head")  # time fixes these, not agents
 RETRY = 3 * 3600
+DORMANT_REFRESH = 6 * 3600
 BUSY = 30 * 60  # a pane active this recently is still working on its PR
 RESULT = {"type": "object", "required": ["status", "summary"], "properties": {
     "status": {"enum": ["fixed", "blocked", "needs_user"]}, "summary": {"type": "string"},
@@ -336,8 +337,8 @@ def busy(key: str) -> bool:
         return not mine
 
 
-def search(me: str, owners: list[str]) -> list[dict]:
-    q = f"is:pr is:open author:{me} archived:false sort:created-desc " + " ".join(
+def search(me: str, owners: list[str], when: str) -> list[dict]:
+    q = f"is:pr is:open author:{me} archived:false sort:created-desc updated:{when} " + " ".join(
         f"user:{o}" for o in owners)
     nodes, after = [], None
     while True:
@@ -346,6 +347,21 @@ def search(me: str, owners: list[str]) -> list[dict]:
         if not page["pageInfo"]["hasNextPage"]:
             return nodes
         after = page["pageInfo"]["endCursor"]
+
+
+def listed(me: str, cfg: dict, now: float) -> list[dict]:
+    """Every open PR: the active ones fresh each run, the dormant ones from a copy refreshed
+    every few hours. A full read each run cost a sixth of the hour's GraphQL budget, shared
+    with every agent the user runs; the dormant majority changes rarely, and is never acted
+    on. A dormant PR touched since moves into the fresh read (which wins on duplicates)."""
+    since = datetime.fromtimestamp(now - cfg["active_days"] * 86400, UTC).strftime("%Y-%m-%d")
+    fresh = search(me, cfg["owners"], f">={since}")
+    cache = STATE_DIR / "dormant.json"
+    old = json.loads(cache.read_text()) if cache.exists() else {}
+    if now - old.get("at", 0) > DORMANT_REFRESH or old.get("since") != since:
+        old = {"at": now, "since": since, "nodes": search(me, cfg["owners"], f"<{since}")}
+        cache.write_text(json.dumps(old))
+    return fresh + old["nodes"]
 
 
 def required_ci(repo: str, number: int) -> str:
@@ -737,7 +753,7 @@ def run(cfg: dict, dry: bool) -> None:
     today = datetime.now().astimezone().strftime("%Y-%m-%d")
     prune()
     active = cfg["active_days"] * 86400
-    nodes = search(me, cfg["owners"])
+    nodes = listed(me, cfg, now)
     live, past = owners_of(cfg)
     prs, rows, launched = [], {}, sum(busy(k) for k in st["memo"])
     seen = set()
@@ -747,7 +763,7 @@ def run(cfg: dict, dry: bool) -> None:
             continue
         seen.add(key)
         f = facts(n, me)
-        if f["ci"] != "pass" and not f["draft"] and now - f["updated"] <= active:
+        if f["ci"] == "fail" and not f["draft"] and now - f["updated"] <= active:
             f = facts(n, me, required_ci(f["repo"], f["number"]))  # only required checks block
         owner = live.get(f["url"]) or {}
         f["session"] = owner.get("name") if owner.get("busy") else None
@@ -827,7 +843,12 @@ def main(argv=None) -> int:
             if not mine:
                 log("another run is in progress")
                 return 0
-            run(cfg, a.dry_run)
+            try:
+                run(cfg, a.dry_run)
+            except RuntimeError as exc:
+                if "rate limit" not in str(exc):
+                    raise
+                log("GitHub's rate limit is spent; the next run tries again")  # not a failure
         return 0
     if a.cmd == "clean":
         return clean(a.repo, a.number)
