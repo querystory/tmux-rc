@@ -323,21 +323,28 @@ def merge_accounts(local: dict, remote: dict[str, dict]) -> dict:
 def merge_usage(accounts: dict, local: list[dict], remote: dict[str, list[dict]]) -> list[dict]:
     """GET /api/usage across the fleet: one row per account. A peer's row for a login
     already metered (the hub's, or an earlier peer's) is the same plan, so it is dropped
-    rather than counted twice; one on a login of its own comes in, its ids prefixed."""
+    rather than counted twice; one on a login of its own comes in, its ids prefixed.
+    A Google login (named by its email, no profile) is one row per model pool (`family`),
+    each a meter of its own, and the same email on two machines is one login."""
     owner = {}
     for p in accounts.get("profiles", []):
         for d in [p["dir"], *p.get("also", [])]:
             owner[d] = p["dir"]
-    out, metered = [], {}  # each account's row, by the account's dir
+    out, metered = [], {}  # each meter's row, by its account (dir or email) and pool
+
+    def keys(row, dirs):
+        if row.get("name"):
+            return [(row["provider"], row["name"], row.get("family"))]
+        return [(owner.get(d, d), row.get("family")) for d in dirs]
     for name, rows in [("", local), *remote.items()]:
         for row in rows:
             dirs = [tag(d, name) if name else d for d in row.get("dirs", [])]
             panes = [tag(x, name) if name else x for x in row.get("panes", [])]
-            if kept := next((metered[o] for d in dirs if (o := owner.get(d, d)) in metered), None):
+            if kept := next((metered[k] for k in keys(row, dirs) if k in metered), None):
                 kept["panes"] = kept["panes"] + panes  # its panes on this machine, on one meter
                 continue
             out.append(kept := {**row, "dirs": dirs, "panes": panes})
-            metered.update({owner.get(d, d): kept for d in dirs})
+            metered.update(dict.fromkeys(keys(row, dirs), kept))
     return out
 
 

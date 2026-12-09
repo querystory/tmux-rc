@@ -320,3 +320,18 @@ def test_booting_peer_is_not_hammered(monkeypatch):
     fleet = asyncio.run(go())
     assert len(asked) <= 4
     assert fleet.machines("hub")[1]["stale"] is True  # shown as stalled, not Live
+
+
+def test_a_google_login_keeps_a_meter_per_pool_and_is_one_login_across_machines():
+    def row(d, family, panes):
+        return {"provider": "antigravity", "dirs": [d], "name": "someone@example.com",
+                "family": family, "panes": panes, "windows": [{"pct": 10}]}
+    agy = "/home/u/.gemini/antigravity-cli"
+    lab = [row(agy, "Claude", ["%3"]), row(agy, "Gemini", ["%3"])]
+    out = peers.merge_usage({"profiles": []}, [], {"lab": lab})
+    assert [(r["family"], r["dirs"]) for r in out] == [
+        ("Claude", [f"lab:{agy}"]), ("Gemini", [f"lab:{agy}"])]
+    # Signed in on the hub too: the same plan, so lab's panes join the hub's meters.
+    out = peers.merge_usage({"profiles": []}, [row(agy, "Gemini", ["%1"])], {"lab": lab})
+    assert [(r["family"], r["panes"]) for r in out] == [
+        ("Gemini", ["%1", "lab:%3"]), ("Claude", ["lab:%3"])]
