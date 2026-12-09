@@ -329,8 +329,8 @@ def _turns(entries: tuple[dict, ...], reader: bool) -> list[list[str]]:
         msg = e.get("message")
         content = msg.get("content") if isinstance(msg, dict) else None
         text = content if isinstance(content, str) else _text(content)
-        if reader and isinstance(content, list):
-            text = "\n".join(filter(None, [text, *map(_tool_line, content)]))
+        if reader and isinstance(content, list):  # in order: a call between two texts stays there
+            text = "\n".join(filter(None, (_text([x]) or _tool_line(x) for x in content)))
         who = "assistant" if e["type"] == "assistant" else "user" if _typed(e) else "message"
         if not text or (reader and who == "message"):
             continue

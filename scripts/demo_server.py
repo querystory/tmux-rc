@@ -166,7 +166,7 @@ def install() -> None:
     if hasattr(server, "stale"):  # the fleet's memory and stopped sessions, never this host's
         server.stale.memory = lambda: demo.MEMORY
         server.stale.stopped = lambda: demo.STOPPED
-        server.stale.read = lambda sid, n: demo.stale_read(sid, n, FLEET.values())
+        server.stale.read = lambda sid, n, _path=None: demo.stale_read(sid, n, FLEET.values())
     # A fixed model menu, so the chat button shows on every machine whatever keys it holds;
     # the socket itself is dropped (the screenshot browser stubs it), so no provider is called.
     server.DOCS_MOUNTED = True  # the Docs link shows as on a real deploy, built or not

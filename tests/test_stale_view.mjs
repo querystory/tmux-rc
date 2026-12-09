@@ -134,3 +134,25 @@ test("a failed read of earlier turns keeps the ones shown and says why", async (
   await settle();
   assert.match(html(), /its transcript isn't indexed.*Sort these\./s);
 });
+
+test("a copy of one session in two accounts reads and stops as its own row", async () => {
+  const { card, update, html, asked, sent } = view();
+  const copy = (id, path) => ({ ...pane("100", id), stale: { ...pane("100", id).stale, session_id: "s-1", transcript: path } });
+  update({ panes: [copy("%4", "/a/s-1.jsonl"), copy("%7", "/b/s-1.jsonl")] });
+  tap(card, { read: "/b/s-1.jsonl" });
+  await settle();
+  assert.equal(asked.at(-1), "/api/stale/turns?session_id=s-1&n=6&transcript=%2Fb%2Fs-1.jsonl");
+  assert.match(html(), /data-go="%7"/);
+  tap(card, { act: "stop1" });
+  assert.deepEqual(sent.at(-1), ["/api/stale/stop", { panes: [["%7", "100", "s-1"]] }]);
+});
+
+test("an answer overtaken by a later ask is dropped", async () => {
+  const { card, update, html } = view();
+  update({ panes: [pane("100")] });
+  tap(card, { read: "s-1" }); // its first answer is still on the way
+  tap(card, { act: "back" });
+  tap(card, { read: "s-1" });
+  await settle();
+  assert.match(html(), /Sort these\./);
+});

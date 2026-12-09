@@ -2137,15 +2137,17 @@ def resume_stale(body: StaleBody, request: Request):
 
 
 @app.get("/api/stale/turns")
-def stale_turns(session_id: str, n: Annotated[int, Query(ge=1, le=200)] = 6):
+def stale_turns(session_id: str, n: Annotated[int, Query(ge=1, le=200)] = 6,
+                transcript: str | None = None):
     """The Old sessions reader's last `n` turns of a session in that view: one stale here
-    or stopped from it, never any other transcript."""
-    listed = {r.get("session_id") for r in stale.stopped()} | {
-        (s.get("stale") or {}).get("session_id") for s in app.state.watcher.states}
-    if session_id not in listed - {None}:
+    or stopped from it, never any other transcript. `transcript` names the row's own copy."""
+    listed = {(f.get("session_id"), f.get("transcript")) for f in [
+        *stale.stopped(), *((s.get("stale") or {}) for s in app.state.watcher.states)]}
+    if not ((session_id, transcript) in listed if transcript
+            else session_id in {sid for sid, _ in listed}):
         raise HTTPException(404, "not an old session")
     try:
-        return stale.read(session_id, n)
+        return stale.read(session_id, n, transcript)
     except LookupError as e:
         raise HTTPException(404, str(e)) from e
 

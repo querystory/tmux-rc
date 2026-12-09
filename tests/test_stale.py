@@ -267,7 +267,7 @@ def test_stop_then_resume_in_the_same_pane(pane, monkeypatch):
     [record] = stale.stopped()
     assert record["title"] == "Tidy docs" and record["pane_id"] == "%5"
     assert record["verdict"] == {"verdict": "done"}  # what the reader shows once it is stopped
-    assert record["headline"] == "Tidied"
+    assert record["headline"] == "Tidied" and record["transcript"].endswith(f"{SID}.jsonl")
     # Back at its shell prompt, the same pane resumes it, in its directory and account.
     monkeypatch.setattr(agent_history, "live", lambda home=None: {"sessions": {}, "unknown": []})
     monkeypatch.setattr(tmux, "list_panes", lambda: [replace(pane, current_command="bash")])
@@ -587,11 +587,13 @@ def test_the_reader_folds_each_tool_call_to_a_line_and_shows_only_the_two_speake
              "input": {"command": "git mv a.md b.md\necho"}}]}},
         {"type": "user", "message": {"content": [{"type": "tool_result", "content": "ok"}]}},
         {"type": "user", "message": {"content": "A peer's note."}},
-        {"type": "assistant", "message": {"content": [{"type": "text", "text": "Done."}]}},
+        {"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "name": "Read", "input": {"path": "b.md"}},
+            {"type": "text", "text": "Done."}]}},
     ])
-    assert transcript.turns(path, 5, reader=True) == [
+    assert transcript.turns(path, 5, reader=True) == [  # each call where it was made
         ("user", "Rename the page."),
-        ("assistant", "Renaming it.\n> Bash git mv a.md b.md\n\nDone.")]
+        ("assistant", "Renaming it.\n> Bash git mv a.md b.md\n\n> Read b.md\nDone.")]
 
 
 def test_the_reader_finds_a_transcript_by_id_and_says_when_more_is_left(tmp_path, monkeypatch):
@@ -611,13 +613,19 @@ def test_the_reader_finds_a_transcript_by_id_and_says_when_more_is_left(tmp_path
 
 
 def test_the_reader_answers_only_for_sessions_in_the_view(monkeypatch):
+    read = []
     monkeypatch.setattr(stale, "stopped", lambda: [{"session_id": "gone-1"}])
-    monkeypatch.setattr(stale, "read", lambda sid, n: {"turns": [], "more": False})
-    monkeypatch.setattr(server.app.state, "watcher", SimpleNamespace(
-        states=[{"pane_id": "%5", "stale": {"session_id": SID}}, {"pane_id": "%6"}]), raising=False)
+    monkeypatch.setattr(stale, "read", lambda *a: read.append(a) or {"turns": [], "more": False})
+    monkeypatch.setattr(server.app.state, "watcher", SimpleNamespace(states=[
+        {"pane_id": "%5", "stale": {"session_id": SID, "transcript": "/a/t.jsonl"}},
+        {"pane_id": "%6"}]), raising=False)
     client = TestClient(server.app)
-    assert [client.get("/api/stale/turns", params={"session_id": s}).status_code
-            for s in (SID, "gone-1", "another")] == [200, 200, 404]
+    asks = [{"session_id": SID, "transcript": "/a/t.jsonl"}, {"session_id": "gone-1"},
+            {"session_id": SID}, {"session_id": "another"},
+            {"session_id": SID, "transcript": "/b/t.jsonl"}]  # only a row's own copy
+    assert [client.get("/api/stale/turns", params=q).status_code for q in asks] == \
+        [200, 200, 200, 404, 404]
+    assert read[0] == (SID, 6, "/a/t.jsonl")
 
 
 def test_the_reader_reads_back_past_a_large_tool_result_for_earlier_turns(tmp_path):

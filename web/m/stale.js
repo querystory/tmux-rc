@@ -12,6 +12,9 @@ import { since, home, bytes, esc, paneName, FILTERS } from "/m/pane-model.js";
 
 const VERDICT = { done: ["Done", "circleCheck"], unclear: ["Unclear", "circleHelp"], loose: ["Loose end", "circleAlert"] };
 const facts = (x) => x.stale || x; // a pane's stale facts, or a stopped session's record, which keeps them
+// A row's reader: its own transcript, as a copy Move made in another account keeps the session
+// id; Stop keeps the path, so a reader stays on a session as it stops. Older records: the id.
+const keyOf = (x) => facts(x).transcript || facts(x).session_id;
 const verdictOf = (p) => facts(p).verdict?.verdict;
 // Safe stops first: Done, then Unclear (a row still being judged with them), then Loose end.
 const rank = (p) => Object.keys(VERDICT).indexOf(verdictOf(p) || "unclear");
@@ -23,7 +26,7 @@ const TURNS = 6, MORE = 20, MOST = 200; // the turns the reader opens on, how ma
 
 export function setupStale({ mount, warning, request, slow, licon, logos, notice, open, link }) {
   let panes = [], stopped = [], memory = {}, drawn = "", busy = false, tab = "idle", query = "", reading = null;
-  const picked = new Set(), said = {}, card = document.createElement("div");
+  const picked = new Set(), said = {}, asking = {}, card = document.createElement("div");
   // The search keeps its own node, so typing in it never redraws it under the keyboard.
   const [top, search, list] = ["div", "label", "div"].map((t) => document.createElement(t));
   card.className = "restore-card";
@@ -38,7 +41,7 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
   const ended = (x) => x.headline || x.session_summary;
   const when = (x) => (x.stale ? `idle ${since(x)} · ${bytes(x.stale.rss)}` : `stopped ${since({ state_since: x.stopped_at })} ago`);
   const hit = (x) => [title(x), facts(x).cwd, ended(x), facts(x).verdict?.about].join(" ").toLowerCase().includes(query.trim().toLowerCase());
-  const find = () => [...panes, ...stopped].find((y) => facts(y).session_id === reading);
+  const find = () => [...panes, ...stopped].find((y) => keyOf(y) === reading);
 
   function render() {
     for (const id of picked) if (!panes.some((p) => ident(p) === id)) picked.delete(id);
@@ -65,7 +68,7 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
     const logo = (size) => `<img src="${esc(logos.claude)}" alt="" width="${size}" height="${size}">`;
     // The checkbox picks an idle row for Stop; the rest of a row opens it in the reader.
     const row = (y) => `<div class="restore-pane stale-row">${y.stale ? `<input type="checkbox" data-pane="${esc(ident(y))}" aria-label="Select ${esc(title(y))}"${picked.has(ident(y)) ? " checked" : ""}${busy ? " disabled" : ""}>` : ""}
-      <button type="button" class="stale-go" data-read="${esc(facts(y).session_id)}">${logo(16)}<span class="stale-body"><b>${esc(title(y))}</b>
+      <button type="button" class="stale-go" data-read="${esc(keyOf(y))}">${logo(16)}<span class="stale-body"><b>${esc(title(y))}</b>
       <small>${esc(home(facts(y).cwd))} · ${esc(when(y))}</small>
       ${ended(y) ? `<span class="stale-ended">${esc(ended(y))}</span>` : ""}${verdict(facts(y).verdict)}</span>${licon("chevron", 16)}</button></div>`;
     search.hidden = !!x;
@@ -75,7 +78,7 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
         <div class="stale-head">${logo(20)}<div><h2>${esc(title(x))}</h2><small>${esc(home(f.cwd))} · ${esc(when(x))}</small></div></div>`;
       list.innerHTML = `<div class="stale-acts">${x.stale
         ? `<a class="primary" data-go="${esc(x.pane_id)}">${licon("terminal", 16)}Open pane</a><button type="button" data-act="stop1"${dis}>${licon("power", 16)}Stop and keep resumable</button>`
-        : `<button type="button" class="primary" data-resume="${esc(reading)}"${dis}>${licon("play", 16)}Resume</button><button type="button" data-forget="${esc(reading)}" title="Drop its Resume; the conversation stays on disk"${dis}>${licon("trash", 16)}Forget</button>`}</div>
+        : `<button type="button" class="primary" data-resume="${esc(f.session_id)}"${dis}>${licon("play", 16)}Resume</button><button type="button" data-forget="${esc(f.session_id)}" title="Drop its Resume; the conversation stays on disk"${dis}>${licon("trash", 16)}Forget</button>`}</div>
         <div class="stale-over">${f.verdict?.about || x.session_summary ? `<p><span class="stale-k">About</span>${esc(f.verdict?.about || x.session_summary)}</p>` : ""}
           ${ended(x) ? `<p><span class="stale-k">Where it ended</span>${esc(ended(x))}</p>` : ""}${verdict(f.verdict)}${(f.prs || []).map(pr).join("")}</div>
         <h3>Last turns</h3>
@@ -113,15 +116,19 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
   const stop = (chosen) => act("/api/stale/stop", { panes: chosen.map((p) => [p.pane_id, p.birth, p.stale.session_id]) },
     (r) => `Stopped ${r.stopped.length}.${r.refused.map(([id, why]) => ` Not ${paneName(chosen.find((p) => p.pane_id === id))}: ${why}.`).join("")}`);
   // The reader's turns: the last few, then more on each tap; what it showed stays meanwhile,
-  // and through a failed read, which says why under it.
-  async function load(sid, n) {
-    n = Math.min(n, MOST);
+  // and through a failed read, which says why under it. Only the latest ask's answer lands.
+  async function load(key, n) {
+    const x = find();
+    if (!x) return;
+    const f = facts(x), ask = asking[key] = {}, q = new URLSearchParams({ session_id: f.session_id, n: Math.min(n, MOST) });
+    if (f.transcript) q.set("transcript", f.transcript);
+    let got;
     try {
-      said[sid] = { n, ...(await request(`/api/stale/turns?session_id=${encodeURIComponent(sid)}&n=${n}`)) };
+      got = { n: +q.get("n"), ...(await request(`/api/stale/turns?${q}`)) };
     } catch (err) {
-      said[sid] = { n: TURNS, turns: [], ...said[sid], error: err.detail || err.message };
+      got = { n: TURNS, turns: [], ...said[key], error: err.detail || err.message };
     }
-    render();
+    if (asking[key] === ask) { said[key] = got; render(); }
   }
   card.addEventListener("input", (e) => { if (e.target.type === "search") { query = e.target.value; render(); } });
   card.addEventListener("change", (e) => {
