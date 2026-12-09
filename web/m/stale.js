@@ -19,7 +19,7 @@ export const ranked = (panes) => [...panes].sort((a, b) => rank(a) - rank(b)); /
 export const lookDone = (panes) => panes.filter((p) => verdictOf(p) === "done");
 const PR_STATE = { MERGED: ["Merged", "gitMerge"], CLOSED: ["Closed", "pullRequest"], OPEN: ["Open", "pullRequest"] };
 const WHO = { user: "You", assistant: "Claude" };
-const TURNS = 6, MORE = 20; // the turns the reader opens on, and how many more each tap shows
+const TURNS = 6, MORE = 20, MOST = 200; // the turns the reader opens on, how many more each tap shows, and the server's limit
 
 export function setupStale({ mount, warning, request, slow, licon, logos, notice, open, link }) {
   let panes = [], stopped = [], memory = {}, drawn = "", busy = false, tab = "idle", query = "", reading = null;
@@ -79,8 +79,8 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
         <div class="stale-over">${f.verdict?.about || x.session_summary ? `<p><span class="stale-k">About</span>${esc(f.verdict?.about || x.session_summary)}</p>` : ""}
           ${ended(x) ? `<p><span class="stale-k">Where it ended</span>${esc(ended(x))}</p>` : ""}${verdict(f.verdict)}${(f.prs || []).map(pr).join("")}</div>
         <h3>Last turns</h3>
-        ${t?.more ? `<button type="button" class="stale-more" data-act="more">${licon("chevronUp", 14)}Show earlier turns</button>` : ""}
-        ${!t ? '<p class="muted">Reading its transcript...</p>' : t.error ? `<p class="muted">${esc(t.error)}</p>`
+        ${t?.more && t.n < MOST ? `<button type="button" class="stale-more" data-act="more">${licon("chevronUp", 14)}Show earlier turns</button>` : ""}
+        ${t?.error ? `<p class="muted">${esc(t.error)}</p>` : ""}${!t ? '<p class="muted">Reading its transcript...</p>'
           : `<div class="stale-turns">${t.turns.map(([who, text]) => `<p class="stale-turn ${esc(who)}"><b>${WHO[who] || esc(who)}</b>${esc(text)}</p>`).join("")}</div>`}`;
     } else {
       const seg = (k, label, n) => `<button type="button" data-tab="${k}" aria-pressed="${tab === k}">${label} <span>${n}</span></button>`;
@@ -112,12 +112,14 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
   }
   const stop = (chosen) => act("/api/stale/stop", { panes: chosen.map((p) => [p.pane_id, p.birth, p.stale.session_id]) },
     (r) => `Stopped ${r.stopped.length}.${r.refused.map(([id, why]) => ` Not ${paneName(chosen.find((p) => p.pane_id === id))}: ${why}.`).join("")}`);
-  // The reader's turns: the last few, then more on each tap; what it showed stays meanwhile.
+  // The reader's turns: the last few, then more on each tap; what it showed stays meanwhile,
+  // and through a failed read, which says why under it.
   async function load(sid, n) {
+    n = Math.min(n, MOST);
     try {
       said[sid] = { n, ...(await request(`/api/stale/turns?session_id=${encodeURIComponent(sid)}&n=${n}`)) };
     } catch (err) {
-      said[sid] = { n, turns: [], error: err.detail || err.message };
+      said[sid] = { n: TURNS, turns: [], ...said[sid], error: err.detail || err.message };
     }
     render();
   }

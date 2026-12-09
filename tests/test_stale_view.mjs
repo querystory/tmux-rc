@@ -24,13 +24,15 @@ const gone = { session_id: "s-9", cwd: "/work/notes", title: "Reading list", sto
 
 function view(answer = { stopped: [], refused: [] }) {
   const sent = [], asked = [], linked = [], notices = [];
+  let failing = false;
   const request = async (url, init) => {
+    if (!init && failing) throw Object.assign(new Error("Request failed"), { detail: "its transcript isn't indexed" });
     if (!init) { asked.push(url); return { turns: [["user", "Sort these."], ["assistant", "> Write list.md\nSorted."]], more: true }; }
     sent.push([url, JSON.parse(init.body)]); return answer;
   };
   const v = setupStale({ mount: node(), warning: node(), request, licon: () => "", logos: {}, notice: (m) => notices.push(m), open() {}, link: (a, id) => linked.push(id) });
   const html = () => v.card.kids.map((k) => k.html).join("");
-  return { ...v, html, sent, asked, linked, notices };
+  return { ...v, html, sent, asked, linked, notices, fail: () => { failing = true; } };
 }
 
 const tick = (card, id) => card.listeners.change({ target: { dataset: { pane: id }, checked: true } });
@@ -120,4 +122,15 @@ test("one search narrows both tabs", () => {
   update({ panes: [pane("100")], stopped: [gone] });
   card.listeners.input({ target: { type: "search", value: "notes" } });
   assert.match(html(), /Idle <span>0<\/span>.*Stopped <span>1<\/span>.*No idle sessions match/s);
+});
+
+test("a failed read of earlier turns keeps the ones shown and says why", async () => {
+  const { card, update, html, fail } = view();
+  update({ panes: [pane("100")] });
+  tap(card, { read: "s-1" });
+  await settle();
+  fail();
+  tap(card, { act: "more" });
+  await settle();
+  assert.match(html(), /its transcript isn't indexed.*Sort these\./s);
 });

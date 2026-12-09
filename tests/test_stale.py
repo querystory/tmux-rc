@@ -618,3 +618,13 @@ def test_the_reader_answers_only_for_sessions_in_the_view(monkeypatch):
     client = TestClient(server.app)
     assert [client.get("/api/stale/turns", params={"session_id": s}).status_code
             for s in (SID, "gone-1", "another")] == [200, 200, 404]
+
+
+def test_the_reader_reads_back_past_a_large_tool_result_for_earlier_turns(tmp_path):
+    path = tmp_path / "t.jsonl"
+    big = {"type": "user",
+           "message": {"content": [{"type": "tool_result", "content": "x" * (2 << 20)}]}}
+    _write(path, [{"type": "user", "origin": {"kind": "human"}, "message": {"content": "First."}},
+                  big, {"type": "assistant", "message": {"content": "Second."}}])
+    assert transcript.turns(path, 3, reader=True) == [("user", "First."), ("assistant", "Second.")]
+    assert transcript.turns(path, 3) == [("assistant", "Second.")]  # the verdict's tail alone
