@@ -1944,7 +1944,9 @@ def session_report(pane_id: str, birth: str) -> dict:
     files = sorted(p for p in own if p.suffix == ".jsonl")
     if not files:  # only agent-history's entry outlived the transcript's retention
         raise HTTPException(409, "its transcript is gone")
-    return report.build(s, files, app.state.watcher.session_prs(pane.id, s.session_id))
+    # Only PRs known to be this conversation's: an untagged one may be the pane's last one's.
+    worked = [q for q in app.state.watcher.session_prs(pane.id, s.session_id) if q.get("session")]
+    return report.build(s, files, worked)
 
 
 @app.post("/api/panes/{pane_id}/expunge")

@@ -47,8 +47,9 @@ Claude Code records the ones it links. Codex records none, so the index reads th
 `gh pr create` commands that opened them (`agent-history/codex.go`), and ignores any the
 session only viewed. Subagents' count as the session's: a delegating session opens few itself.
 The watcher's own associations ([PR/session associations](pr-session-associations.md)) add those
-the session worked on without opening. Codex panes' associations carry no session, so one from
-an earlier conversation in the same pane can appear.
+the session worked on without opening, when they carry its id. One without an id may belong to
+an earlier conversation in the same pane, so it is left out. Codex's never carry one, so a Codex
+session that only worked on someone else's pull request reads "Can't tell".
 
 ## Stepping in is a count, not a score
 

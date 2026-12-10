@@ -114,7 +114,7 @@ class DemoWatcher:
     def pane_birth(self, _pane_id): return None
     def is_stale(self): return False
     def booted(self): return True
-    def session_prs(self, pane_id, _sid): return pane_id  # which report to answer (install)
+    def session_prs(self, pane_id, sid): return [{"session": sid, "pane_id": pane_id}]
     def snapshot_text(self, *_): return None
     def note_live_poll(self, *_): pass
     def label_for(self, pane_id): return pane_id
@@ -187,8 +187,8 @@ def install() -> None:
         server.stale.stopped = lambda: demo.STOPPED
         server.stale.read = lambda sid, n, _path=None: demo.stale_read(sid, n, FLEET.values())
     if hasattr(server, "report"):  # no transcript, index or GitHub is read
-        server.report.build = lambda _s, _files, pane_id: (
-            demo.REPORT if pane_id == "%8" else demo.NO_PR_REPORT)
+        server.report.build = lambda _s, _files, worked: (
+            demo.REPORT if worked[0]["pane_id"] == "%8" else demo.NO_PR_REPORT)
     # A fixed model menu, so the chat button shows on every machine whatever keys it holds;
     # the socket itself is dropped (the screenshot browser stubs it), so no provider is called.
     server.DOCS_MOUNTED = True  # the Docs link shows as on a real deploy, built or not

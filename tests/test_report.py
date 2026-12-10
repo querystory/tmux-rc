@@ -97,6 +97,11 @@ def test_a_failed_or_partial_answer_is_no_reading(world):
     assert [world.build()["left"] for _ in range(3)] == [None, None, LEFT]  # neither is kept
 
 
+def test_an_answer_wrapped_in_a_list_is_still_the_answer(world):
+    world.answers = [[LEFT]]
+    assert world.build()["left"] == LEFT
+
+
 def test_other_agents_messages_never_stand_in_for_the_ending(world):
     with world.path.open("a") as f:
         f.writelines(json.dumps(e) + "\n" for e in [
@@ -180,9 +185,11 @@ def test_the_route_reports_on_the_panes_own_session(world, monkeypatch):
     own = [world.path]
     monkeypatch.setattr(server, "_pane_session", lambda *_: (pane, world.session, (own, [])))
     monkeypatch.setattr(server.app.state, "watcher", SimpleNamespace(
-        session_prs=lambda pane_id, sid: [(pane_id, sid)]), raising=False)
+        session_prs=lambda pane_id, sid: [{"number": 1, "session": sid}, {"number": 2}]),
+        raising=False)
     monkeypatch.setattr(report, "build", lambda s, files, prs: {"files": files, "prs": prs})
-    assert server.session_report("%5", "1") == {"files": own, "prs": [("%5", SID)]}
+    assert server.session_report("%5", "1") == {
+        "files": own, "prs": [{"number": 1, "session": SID}]}  # 2 may be an earlier session's
     own.clear()
     with pytest.raises(HTTPException, match="transcript is gone"):
         server.session_report("%5", "1")

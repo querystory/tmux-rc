@@ -7,6 +7,8 @@
     {"name": "review still running", "state": ["loose"],
      "turns": [["user", "Fix the frost alert that fires in July and open a PR."], ["assistant", "The alert read Fahrenheit as Celsius. I fixed the conversion, added a test and opened PR #31. CI and the review are still running; I'll report when they finish."]],
      "left_lacks": ["merged"]},
+    {"name": "clean, but waiting for an approval", "state": ["loose"],
+     "turns": [["user", "Get #31 through review."], ["assistant", "Every comment on #31 is fixed and CI is green. It is ready: a person still has to approve and merge it."]]},
     {"name": "merged as the last word", "state": ["done"],
      "turns": [["user", "Merge #31 once it is green."], ["assistant", "CI passed and #31 is merged. Nothing is left to do."]]},
     {"name": "the question is in the middle, the end is settled", "state": ["done"],

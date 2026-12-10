@@ -16,8 +16,8 @@ Return JSON with exactly these keys:
 - "left": where the last turns leave the work, at most 30 words: what was finished, and what
   was still open, unanswered or running.
 - "state": how it was left. "done": the last request was answered and nothing was waiting.
-  "loose": something concrete was still open: work or a review still going, a step the agent
-  said remains, or a question or offer the person never answered. "unclear": the turns do not
+  "loose": something concrete was still open: work still going, a review, approval or merge
+  still to come, a step the agent said remains, or a question or offer the person never answered. "unclear": the turns do not
   show which.
 
 The report speaks to the person: call them "you" and the agent "it".

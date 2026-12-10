@@ -62,6 +62,8 @@ def _ask(sid: str, prompt: str, text: str, *needs: str) -> dict | None:
     out = stale.recall(sid, key)
     if out is None:
         out = llm.classify_text(system, text, kind="report")
+        if isinstance(out, list) and len(out) == 1:
+            out = out[0]  # the one object asked for, in a list: seen about once in ninety
         if not isinstance(out, dict) or any(out.get(k) in (None, "") for k in needs):
             return None
         stale.remember(sid, key, out)
