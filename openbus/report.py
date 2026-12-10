@@ -7,6 +7,7 @@ no evidence is None, which the page prints as "Can't tell"."""
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import threading
 from pathlib import Path
@@ -38,10 +39,8 @@ def build(session: expunge.Session, files: list[Path], worked: list[dict]) -> di
         own = next((e for e in family if e["session_id"] == sid), None)
         typed = agent_history.typed(own) if own else None
         refs = [_ref(url) for e in family for url in e.get("prs") or []]
-        refs += [(p["repo"], p["number"]) for p in worked]
-        # GitHub's names ignore case, and an index link and the watcher's may differ in it.
-        refs = list({(r[0].lower(), r[1]): r for r in reversed(refs) if r}.values())[::-1]
-        prs = became(refs, sid)
+        refs += [(p["repo"].lower(), p["number"]) for p in worked]
+        prs = became(list(dict.fromkeys(r for r in refs if r)), sid)
         return {"session_id": sid, "left": _left(files, typed or [], sid),
                 "prs": prs,
                 # The first message is the request itself, so it is not stepping in.
@@ -49,11 +48,21 @@ def build(session: expunge.Session, files: list[Path], worked: list[dict]) -> di
                 "started": own and own.get("started")}
 
 
-def _ref(url: str) -> tuple[str, int] | None:
-    """owner/name and number of a GitHub PR link."""
-    parts = str(url).removeprefix("https://github.com/").split("/")
-    return (f"{parts[0]}/{parts[1]}", int(parts[3])) if len(parts) == 4 \
-        and parts[2] == "pull" and parts[3].isdecimal() else None
+def _ref(word: str, home: str = "") -> tuple[str, int] | None:
+    """The PR a word names: a GitHub PR link, "owner/name#8", or "#8" in the repository
+    `home`. Lowercased, as GitHub's names ignore case."""
+    repo, _, rest = word.partition("#")
+    link = word.partition("https://github.com/")[2].split("/")
+    if len(link) >= 4 and link[2] == "pull":
+        repo, rest = f"{link[0]}/{link[1]}", link[3]
+    digits = "".join(itertools.takewhile(str.isdecimal, rest))
+    repo = repo or home
+    return (repo.lower(), int(digits)) if digits and repo.count("/") == 1 else None
+
+
+def _refs(text: str, home: str) -> list[tuple[str, int]]:
+    """Every PR `text`, written in the repository `home`, names."""
+    return [r for w in text.split() if (r := _ref(w.strip("()[]<>.,:;*`\"'"), home))]
 
 
 def _ask(sid: str, prompt: str, text: str, *needs: str) -> dict | None:
@@ -113,38 +122,30 @@ def _shown(ref: tuple[str, int], pr: dict) -> dict:
             "state": pr.get("state"), "draft": pr.get("isDraft") is True}
 
 
-def _names(text: str, number: int) -> bool:
-    """Whether `text` says "#8", which "#80" does not."""
-    return any(not after[:1].isdigit() for after in text.split(f"#{number}")[1:])
-
-
-def _named(pr: dict) -> list[tuple[str, int]]:
-    """The PRs of its own repository a PR's last comments name as "#12"."""
-    words = [w.strip("().,:;*`") for c in pr["comments"]["nodes"] for w in c["bodyText"].split()]
-    return [(pr["repository"]["nameWithOwner"], int(w[1:])) for w in words
-            if w.startswith("#") and w[1:].isascii() and w[1:].isdecimal()]
-
-
 def replaced(closed: list[tuple[str, int]], sid: str) -> dict[tuple[str, int], dict]:
     """The PR that took over each closed one's work, where the model finds one among the live
     or merged PRs that mention it or that its last comments name. A mention alone says
     nothing: lists and follow-ups mention PRs too."""
     read = read_prs(closed, MENTIONS)
-    named = read_prs(list(dict.fromkeys(n for pr in read.values() for n in _named(pr))), CANDIDATE)
+    said = {ref: [c["bodyText"][-600:] for c in pr["comments"]["nodes"]]
+            for ref, pr in read.items()}
+    names = {ref: [n for c in said[ref] for n in _refs(c, ref[0])] for ref in read}
+    named = read_prs(list(dict.fromkeys(n for ns in names.values() for n in ns)), CANDIDATE)
     asked, candidates = [], {}
     for at, (ref, pr) in enumerate(read.items(), 1):
         sources = [n.get("source") or {} for n in pr["timelineItems"]["nodes"]]
-        sources += [named.get(n, {}) for n in _named(pr)]
+        sources += [named.get(n, {}) for n in names[ref]]
         given = {f"{s['repository']['nameWithOwner']}#{s['number']}": s for s in sources
                  if s.get("state") in ("OPEN", "MERGED")}
         if not given:
             continue
-        comments = [c["bodyText"][-600:] for c in pr["comments"]["nodes"]]
-        says = {k: [x[:400] for x in s["bodyText"].splitlines() if _names(x, ref[1])][:3]
+        says = {k: [x[:400] for x in s["bodyText"].splitlines()
+                    if ref in _refs(x, s["repository"]["nameWithOwner"])][:3]
                 for k, s in given.items()}
-        candidates[at] = ref, given, comments, says
+        candidates[at] = ref, given, says
         asked.append(json.dumps({
-            "id": at, "closed": f"#{ref[1]}", "title": pr["title"], "comments": comments,
+            "id": at, "closed": f"{ref[0]}#{ref[1]}", "title": pr["title"],
+            "comments": said[ref],
             "candidates": [{"ref": k, "state": s["state"], "title": s["title"], "says": says[k]}
                            for k, s in given.items()]}, ensure_ascii=False))
     if not asked:
@@ -156,12 +157,14 @@ def replaced(closed: list[tuple[str, int]], sid: str) -> dict[tuple[str, int], d
         if not isinstance(row, dict) or not isinstance(row.get("id"), int) \
                 or row["id"] not in candidates:
             continue
-        ref, given, comments, says = candidates[row["id"]]
+        ref, given, says = candidates[row["id"]]
         quote, by = str(row.get("quote") or ""), str(row.get("by"))
+        if not (s := given.get(by)):
+            continue
         # Held to the text: a comment on the closed PR that names the new one, or the new
-        # one's own words naming the closed.
-        if (s := given.get(by)) and (
-                (_names(quote, s["number"]) and any(quote in c for c in comments))
-                or (_names(quote, ref[1]) and any(quote in x for x in says[by]))):
+        # one's own words naming the closed, each read in its own repository.
+        if (_ref(by) in _refs(quote, ref[0]) and any(quote in c for c in said[ref])) or (
+                ref in _refs(quote, s["repository"]["nameWithOwner"])
+                and any(quote in x for x in says[by])):
             found[ref] = _shown((s["repository"]["nameWithOwner"], s["number"]), s)
     return found

@@ -30,9 +30,11 @@ def left(case: dict) -> str:
 
 
 def replaced(case: dict) -> str:
-    given = {("example-org/garden", n): {"number": n, "state": state, "title": title,
-                                         "isDraft": False, "bodyText": body, "repository": REPO}
-             for n, state, title, body in case["candidates"]}
+    given = {}
+    for number, state, title, body, *other in case["candidates"]:  # another repository's last
+        repo = other[0] if other else REPO["nameWithOwner"]
+        given[repo, number] = {"number": number, "state": state, "title": title, "isDraft": False,
+                               "bodyText": body, "repository": {"nameWithOwner": repo}}
     closed = {"title": "Planting dates", "repository": REPO,
               "comments": {"nodes": [{"bodyText": c} for c in case["comments"]]},
               "timelineItems": {"nodes": [{"source": s} for s in given.values()]}}

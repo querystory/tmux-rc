@@ -28,6 +28,10 @@
     {"name": "only in a list of what it documents", "by": null, "comments": ["Closing for now."],
      "candidates": [[16, "MERGED", "Docs for the autumn release", "Documents #5, #7 and #9."]]},
     {"name": "one of two", "by": 18, "comments": ["Closing as a duplicate of #18."],
-     "candidates": [[17, "MERGED", "Follow-up to the rename", "Builds on the idea in #7."], [18, "MERGED", "Rename a bed", "Beds can be renamed."]]}
+     "candidates": [[17, "MERGED", "Follow-up to the rename", "Builds on the idea in #7."], [18, "MERGED", "Rename a bed", "Beds can be renamed."]]},
+    {"name": "its comment is only a link", "by": 19, "comments": ["Superseded by https://github.com/example-org/garden/pull/19"],
+     "candidates": [[19, "MERGED", "Planting dates in one table", "One table for every date."]]},
+    {"name": "another repository's own #7", "by": null, "comments": [],
+     "candidates": [[20, "MERGED", "Sharper spade", "Replaces #7, which bent. Made for example-org/garden#7.", "example-org/tools"]]}
   ]
 }

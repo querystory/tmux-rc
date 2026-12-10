@@ -133,6 +133,10 @@ def test_prs_come_from_the_session_its_subagents_and_the_pane_once_each(world):
     ([], "Seen in #5.", {"by": f"{REPO}#8", "quote": "Seen in"}, None),  # names neither PR
     (["Superseded by #8."], "", {"by": f"{REPO}#7", "quote": "Superseded by #8"}, None),
     (["Superseded by #8."], "", {"by": None, "quote": None}, None),
+    ([f"Superseded by {REPO}#8."], "", {"by": f"{REPO}#8", "quote": f"by {REPO}#8"}, 8),
+    ([f"See {url(8)}#issuecomment-1."], "", {"by": f"{REPO}#8", "quote": f"See {url(8)}"}, 8),
+    (["Superseded by example-org/tools#8."], "",
+     {"by": f"{REPO}#8", "quote": "Superseded by example-org/tools#8"}, None),
     (["Superseded by #80."], "", {"by": f"{REPO}#8", "quote": "Superseded by #80"}, None),
     (["Beside #5."], "", {"by": f"{REPO}#8", "quote": "Beside #5"}, None),  # not the new one's
 ])
@@ -142,6 +146,21 @@ def test_a_closed_prs_replacement_is_held_to_the_text(world, comments, body, ans
     world.answers = [{"replaced": [{"id": 1, **answer}, {"id": []}, "junk"]}]
     [old] = report.became([(REPO, 5)], SID)
     assert old["state"] == "CLOSED" and old.get("by", {}).get("number") == number
+
+
+def test_another_repositorys_own_number_is_not_this_pr(world):
+    tools = {**pr(8, "MERGED", "Replaces #5."),
+             "repository": {"nameWithOwner": "example-org/tools"}}
+    world.github = {5: pr(5, "CLOSED", mentions=[tools])}
+    world.answers = [{"replaced": [{"id": 1, "by": "example-org/tools#8",
+                                    "quote": "Replaces #5."}]}]
+    assert "by" not in report.became([(REPO, 5)], SID)[0]
+
+
+def test_a_comment_that_only_links_the_new_pr_still_offers_it(world):
+    world.github = {5: pr(5, "CLOSED", comments=[f"Superseded by {url(8)}"]), 8: pr(8, "MERGED")}
+    world.answers = [{"replaced": [{"id": 1, "by": f"{REPO}#8", "quote": url(8)}]}]
+    assert report.became([(REPO, 5)], SID)[0]["by"]["number"] == 8
 
 
 def test_a_closed_pr_nothing_mentions_costs_no_model_call(world):
