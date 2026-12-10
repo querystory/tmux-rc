@@ -74,6 +74,9 @@ def test_title_change_publishes_idle_pane():
     before = Watcher._deck_fp([pane])
     pane["prs"][0]["draft"] = True  # and a draft marked ready, or back
     assert Watcher._deck_fp([pane]) != before
+    before = Watcher._deck_fp([pane])
+    pane["prs"][0]["state"] = "MERGED"  # and one merged while its pane still works on it
+    assert Watcher._deck_fp([pane]) != before
 
 
 def test_shutdown_between_closed_check_and_submit_is_safe():
