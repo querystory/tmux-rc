@@ -20,7 +20,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import partial
 
-from . import fit, stale, tmux, transcript
+from . import fit, jev_gate, stale, tmux, transcript
 from .classify import (
     _OMP_CTX_RE,
     _host_tool,
@@ -1605,10 +1605,11 @@ class Watcher:
         # (classify drops one the screen doesn't show), so the transcript's wins. Stamped
         # on every tick rather than parsed, like the pane's identity below.
         ran = transcript.model(pane, text)
+        transcript_changed = told != self._parsed_reply.setdefault(pane.id, (told[0], None))
         changed = not hold and (fp != self._prev_fp.get(pane.id)  # differs from the last parse
                                 # A restored card has no parsed reply: the first seen stands
                                 # in. Its turn state is unknown, so a known one re-reads it once.
-                                or told != self._parsed_reply.setdefault(pane.id, (told[0], None)))
+                                or transcript_changed)
         previous = self._state.get(pane.id)
         # Seed from tmux on restart; only observed content changes advance this clock.
         last_activity = (previous or {}).get("last_activity_at")
@@ -1642,34 +1643,44 @@ class Watcher:
         # like a screen (a failing parse retires it), a restored card's own turn standing in.
         moved_on = said and cached and cached.get("activity") == "waiting" \
             and said != self._parsed_turn.setdefault(pane.id, cached.get("turn"))
-        if cached is not None and not changed and not forced and "frame" in cached \
-                and not moved_on:
-            cached["idle_seconds"] = idle  # just tick the timer, reuse everything else
-            # Offers send what they say: held to this very screen, which the fingerprint
-            # may call unchanged while a command's "10s" became "20s". Not off a screen held
-            # mid-redraw (see `hold`): it may be half drawn, offers and all.
-            if not hold and (offers := screen_offers(cached.pop("offers", None), text)):
-                cached["offers"] = offers
-            cached.setdefault("input_generation", generation)  # a restored card has none
-            if "turn" not in cached:  # nor one checkpointed before turns were kept
-                cached["turn"] = _turn(said, text)
-            # Same activity/question as the last parse (nothing re-classified), so this
-            # returns the persisted entry time unchanged — the client's clock keeps
-            # climbing while the pane sits still.
-            cached["state_since"] = self._state_since_for(pane.id, cached, now, idle_seed)
-            cached["updated_at"] = now
-            cached["last_activity_at"] = last_activity
-            cached["snapshot_id"] = self.snapshots[pane.id][-1]["id"]  # a restore's is stale
-            # Names/numbers/focus change while the screen sits still (see
-            # _stamp_identity) — refresh even when nothing re-parses, or a titleless
-            # pane keeps a stale spoken name and focus reads stale.
-            _stamp_identity(cached, pane)
-            if ran:
-                cached["model"] = ran
-            # Idle a while with unsummarized activity → summarize the burst once, so the
-            # UI can collapse those events under a {from,to,text} span.
-            cached["summary"] = self._maybe_summarize(pane.id, idle)
-            return cached
+        if cached is not None and not forced and "frame" in cached and not moved_on:
+            if (
+                changed
+                and not transcript_changed
+                and self.use_llm
+                and cached.get("activity") == "running"
+                and not cached.get("question")
+                and jev_gate.should_skip_running_parse(pane, text)
+            ):
+                self._prev_fp[pane.id] = fp
+                changed = False
+            if not changed:
+                cached["idle_seconds"] = idle  # just tick the timer, reuse everything else
+                # Offers send what they say: held to this very screen, which the fingerprint
+                # may call unchanged while a command's "10s" became "20s". Not off a screen held
+                # mid-redraw (see `hold`): it may be half drawn, offers and all.
+                if not hold and (offers := screen_offers(cached.pop("offers", None), text)):
+                    cached["offers"] = offers
+                cached.setdefault("input_generation", generation)  # a restored card has none
+                if "turn" not in cached:  # nor one checkpointed before turns were kept
+                    cached["turn"] = _turn(said, text)
+                # Same activity/question as the last parse (nothing re-classified), so this
+                # returns the persisted entry time unchanged — the client's clock keeps
+                # climbing while the pane sits still.
+                cached["state_since"] = self._state_since_for(pane.id, cached, now, idle_seed)
+                cached["updated_at"] = now
+                cached["last_activity_at"] = last_activity
+                cached["snapshot_id"] = self.snapshots[pane.id][-1]["id"]  # a restore's is stale
+                # Names/numbers/focus change while the screen sits still (see
+                # _stamp_identity) — refresh even when nothing re-parses, or a titleless
+                # pane keeps a stale spoken name and focus reads stale.
+                _stamp_identity(cached, pane)
+                if ran:
+                    cached["model"] = ran
+                # Idle a while with unsummarized activity → summarize the burst once, so the
+                # UI can collapse those events under a {from,to,text} span.
+                cached["summary"] = self._maybe_summarize(pane.id, idle)
+                return cached
 
         # Recent prior captures (before the current one) give the model continuity, so
         # slow line-by-line output doesn't make it re-decide each frame (anti-flicker)
