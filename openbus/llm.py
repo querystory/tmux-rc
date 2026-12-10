@@ -331,6 +331,23 @@ def _parse_json(text: str) -> dict:
         return obj
 
 
+_THINKING_OFF = frozenset({"off", "disabled", "none", "false", "0"})
+_THINKING_LEVELS = frozenset({"minimal", "low", "medium", "high"})
+
+
+def _thinking_config(thinking: str | None, types):
+    raw = os.environ.get("TMUXRC_LLM_THINKING") if thinking is None else thinking
+    val = (raw or "").strip().lower()
+    if not val:
+        return None
+    if val in _THINKING_OFF:
+        return types.ThinkingConfig(thinking_budget=0)
+    if val in _THINKING_LEVELS:
+        return types.ThinkingConfig(thinking_level=val)
+    logger.warning("Ignoring unknown thinking setting %r", raw)
+    return None
+
+
 def classify_text(
     system: str,
     text: str,
@@ -370,7 +387,7 @@ def classify_text(
                 system_instruction=system,
                 response_mime_type="application/json",
                 temperature=0.0,
-                thinking_config=thinking and types.ThinkingConfig(thinking_level=thinking),
+                thinking_config=_thinking_config(thinking, types),
             ),
         )
         result = _parse_json(resp.text)
