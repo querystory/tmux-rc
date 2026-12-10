@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 import openbus.server as S
 import openbus.tmux as T
 from openbus import side_by_side as sbs
-from tests.test_new_session import audits, sock  # noqa: F401  (fixtures)
+from tests.test_new_session import audits, pytestmark, sock  # noqa: F401  (fixtures, no-tmux skip)
 
 WHO = ["-c", "user.name=Ada", "-c", "user.email=ada@example.org"]
 
@@ -122,8 +122,10 @@ def test_discard_closes_only_its_own_window_and_keeps_the_work_on_the_branch(cli
     assert client.post(f"{url}/discard", json={"entry": 1}).status_code == 409  # nothing picked yet
     assert client.post(f"{url}/pick", json={"entry": 0}).json()["pick"] == 0
     assert client.post(f"{url}/discard", json={"entry": 0}).status_code == 409  # the pick
+    split = T._run(["split-window", "-d", "-P", "-F", "#{pane_id}", "-c", "/", "-t", gone["pane"],
+                    "sleep 60"]).strip()  # the user's own, beside the agent
     assert client.post(f"{url}/discard", json={"entry": 1}).status_code == 200
-    assert [p.id for p in T.list_panes()] == [kept["pane"]]
+    assert {p.id for p in T.list_panes()} == {kept["pane"], split}
     assert not Path(gone["worktree"]).exists()
     assert git(repo, "show", f"{gone['branch']}:rye.txt") == "rye"
     assert (Path(kept["worktree"]) / "args.txt").exists()
@@ -165,11 +167,52 @@ def test_discard_refuses_rather_than_lose_work_it_cannot_keep(client, repo):
     assert (tree / "rye.txt").exists()
 
 
-def test_a_reused_pane_id_is_never_closed(client, repo):
+def test_discard_waits_for_what_the_agent_left_running(client, repo, monkeypatch):
+    run = started(client, repo, ("Codex", None), ("Claude", None))
+    tree = run["entries"][1]["worktree"]
+    sbs.pick(run["id"], 0)
+    monkeypatch.setattr(sbs._quiet, "__defaults__", (0.3,))
+    with subprocess.Popen(["sleep", "60"], cwd=tree) as left:
+        answer = client.post(f"/api/side-by-side/{run['id']}/discard", json={"entry": 1})
+        left.kill()
+    assert (answer.status_code, "sleep is still running" in answer.json()["detail"]) == (409, True)
+    assert Path(tree).exists()
+    sbs.discard(run["id"], 1)
+    assert not Path(tree).exists()
+
+
+def test_hooks_never_see_the_daemons_keys(client, repo, tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "invented")
+    hook = repo / ".git/hooks/post-checkout"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text(f"#!/bin/sh\nenv > {tmp_path}/seen\n")
+    hook.chmod(0o755)
+    start(client, repo, ("Codex", None), ("Claude", None))
+    assert "OPENAI_API_KEY" not in (tmp_path / "seen").read_text()
+
+
+def test_an_entry_that_did_not_start_can_be_discarded(client, repo, monkeypatch):
+    real = sbs.live.open_window
+
+    def second_fails(name, *args, **kw):
+        if name == "Claude":
+            raise OSError("no window")
+        return real(name, *args, **kw)
+    monkeypatch.setattr(sbs.live, "open_window", second_fails)
+    run = start(client, repo, ("Codex", None), ("Claude", None)).json()
+    assert "did not open" in run["entries"][1]["error"]
+    sbs.pick(run["id"], 0)
+    sbs.discard(run["id"], 1)
+    assert not Path(run["entries"][1]["worktree"]).exists()
+
+
+def test_a_reused_pane_id_is_never_closed(client, repo, monkeypatch):
     run = started(client, repo, ("Codex", None), ("Claude", None))
     sbs.pick(run["id"], 0)
     sbs.change(run["id"], lambda r: r["entries"][1].update(birth="1"))
-    sbs.discard(run["id"], 1)
+    monkeypatch.setattr(sbs._quiet, "__defaults__", (0.3,))
+    with pytest.raises(ValueError, match="still running in its folder"):
+        sbs.discard(run["id"], 1)
     assert len(T.list_panes()) == 2
 
 
@@ -215,6 +258,7 @@ def test_first_turn_end_model_and_cost_are_noted_once(client, repo):
     sbs.observe([pane | {"activity": "waiting"}])  # a trust prompt, before the turn
     sbs.observe([pane | {"activity": "running", "state_since": 60.0, "model": "Large 2",
                          "cost": "$0.12"}])
+    sbs.observe([pane | {"activity": "waiting", "waiting_on": "external"}])  # CI, not the user
     sbs.observe([pane | {"state_since": 90.0}])
     sbs.observe([pane | {"activity": "running"}])
     sbs.observe([pane | {"state_since": 400.0}])

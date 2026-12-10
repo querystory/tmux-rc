@@ -8,8 +8,7 @@ import { block } from "/m/composer.js";
 
 const JSON_POST = (body) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 const REFRESH_MS = 15000;
-const gone = (e) => e.discarded || e.error;
-export const settled = (run) => run.pick != null && run.entries.every((e, n) => n === run.pick || gone(e));
+export const settled = (run) => run.pick != null && run.entries.every((e, n) => n === run.pick || e.discarded);
 export const named = (e) => [e.label, e.model].filter(Boolean).join(" · ");
 export const took = (secs) => { const s = Math.max(0, Math.round(secs)); return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${Math.floor(s / 3600)}h ${Math.floor(s / 60) % 60}m`; };
 // The diff's text by file, in the order its list of files has (git sorts both by path), from
@@ -48,10 +47,10 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     const files = e.error ? "" : (f?.files || []).map((x, i) => { const key = `${run.id}/${n}/${x.path}`;
       return `<details data-file="${esc(key)}"${opened.has(key) ? " open" : ""}><summary><span>${esc(x.path)}</span>${x.added == null ? "binary" : `${plus(x.added, "+")} ${plus(x.removed, "-")}`}</summary><pre>${parts[i] ? parts[i].trimEnd().split("\n").map(line).join("") : "Past the end of the diff shown here."}</pre></details>`; }).join("");
     const acts = e.discarded ? `<p class="muted">Its work is on its branch. <code>git worktree add</code> brings it back.</p>`
-      : asking === n ? `<div class="sbs-ask" role="alert"><p>Discard ${esc(named(e))}? ${p ? `Its window closes${isRunning(p) ? ", stopping it mid-task," : ""} and its` : "Its"} folder is removed. Its changes are committed to its branch, which stays. Files git ignores, such as build output, are not kept.</p>
+      : asking === n ? `<div class="sbs-ask" role="alert"><p>Discard ${esc(named(e))}? ${p ? `Its pane closes${isRunning(p) ? ", stopping it mid-task," : ""} and its` : "Its"} folder is removed. Its changes are committed to its branch, which stays. Files git ignores, such as build output, are not kept.</p>
           <button type="button" class="sbs-danger" data-discard="${n}"${dis}>${licon("trash", 16)}Discard</button><button type="button" data-act="cancel">Cancel</button></div>`
       : `<div class="stale-acts">${p ? `<a data-go="${esc(p.pane_id)}">${licon("terminal", 16)}Open pane</a>` : ""}${picked ? `<button type="button" data-pick="null"${dis}>${licon("x", 16)}Undo pick</button>`
-        : run.pick != null && !e.error ? `<button type="button" data-ask="${n}"${dis}>${licon("trash", 16)}Discard</button>` : ""}${!picked && !e.error ? `<button type="button" class="${run.pick == null ? "primary" : ""}" data-pick="${n}"${dis}>${licon("check", 16)}Pick</button>` : ""}</div>`;
+        : run.pick != null ? `<button type="button" data-ask="${n}"${dis}>${licon("trash", 16)}Discard</button>` : ""}${!picked && !e.error ? `<button type="button" class="${run.pick == null ? "primary" : ""}" data-pick="${n}"${dis}>${licon("check", 16)}Pick</button>` : ""}</div>`;
     return `<section class="sbs-entry${picked ? " picked" : ""}" aria-label="${esc(named(e))}"><div class="stale-head">${logo(e.icon, 20)}<div><h3>${esc(named(e))}</h3><small>${esc(state(e))}</small></div>${picked ? `<span class="stale-chip done">${licon("circleCheck", 12)}Picked</span>` : ""}</div>
       ${e.error ? `<p>${esc(e.error)}</p>` : `<dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>`}${acts}${files}${f?.cut ? '<p class="muted">The diff is cut at 200 KB. Open the pane for the rest.</p>' : ""}</section>`;
   }
@@ -123,7 +122,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   choices.before(top); choices.after(foot);
   const q = (sel) => dialog.querySelector(sel);
   const comparing = () => dialog.classList.contains("comparing");
-  const why = () => (picks.length < 2 ? "Add at least two agents." : !q("#compare-prompt").value.trim() ? "Write the prompt to send." : !src?.base ? src?.error || "Choose a git repository." : "");
+  const why = () => (picks.length < 2 ? "Add at least two agents." : !q("#compare-prompt").value.trim() ? "Write the prompt to send." : !src?.base ? src?.error || (q("#compare-dir").value.trim() ? "Checking the repository..." : "Choose a git repository.") : "");
   function paint() {
     q("#compare-picks").innerHTML = picks.map((p, i) => { const models = catalogs[p.label];
       return `<div class="sbs-pick">${logo(p.icon, 20)}<b>${esc(p.label)}</b>${models?.length ? `<select data-model="${i}" aria-label="Model for ${esc(p.label)}"><option value="">Default model</option>${models.map((m) => `<option${m === p.model ? " selected" : ""}>${esc(m)}</option>`).join("")}</select>` : `<small>${models ? "Default model" : "Reading its models..."}</small>`}<button type="button" class="icon-button" data-drop="${i}" aria-label="Remove ${esc(p.label)}">${licon("x", 16)}</button></div>`; }).join("");
@@ -135,7 +134,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   const say = (line) => { q("#compare-why").textContent = line; };
   async function look() {
     const mine = ++asked, cwd = q("#compare-dir").value.trim();
-    src = null;
+    src = null; paint(); // Start waits for this folder's answer, never runs on the last one's
     if (cwd) {
       const got = await request(`/api/side-by-side/source?${new URLSearchParams({ cwd })}`).catch((e) => ({ error: e.detail || "That folder could not be read." }));
       if (mine !== asked) return;

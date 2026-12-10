@@ -58,7 +58,7 @@ shaped for the phone and carries only the events new since the last parse.
 | `POST /api/windows`, `POST /api/sessions`, `GET /api/sessions/dirs` | Open a window or session running a configured launcher; directory suggestions |
 | `GET /api/launchers/models?launcher=` | The models a side-by-side entry may name |
 | `GET`/`POST /api/side-by-side`, `GET /api/side-by-side/source?cwd=` | The runs; start one, `{cwd, prompt, entries: [{launcher, model?}]}`; the commit one would start from and what is uncommitted ([design](design/side-by-side.md)) |
-| `GET /api/side-by-side/{run}/{entry}`, `POST .../{run}/pick`, `.../{run}/discard` | What an entry changed, measured with git; record the pick; remove an entry's window and worktree, its branch kept |
+| `GET /api/side-by-side/{run}/{entry}`, `POST .../{run}/pick`, `.../{run}/discard` | What an entry changed, measured with git; record the pick; close an entry's pane and remove its worktree, its branch kept |
 | `POST /api/teleport` | Continue a claude.ai/code session in a new window: `{cloud, session, account?}`, where `cloud` is the session's link or id ([design](design/teleport.md)) |
 | `GET`/`POST`/`PUT /api/accounts`, `/accounts/login`, `/accounts/default` | Agent accounts and their sign-in windows |
 | `GET`/`POST /api/restore`, `POST /api/restore/dismiss` | Offer and restore the workspace of a dead tmux server ([design](design/reboot-restore.md)) |

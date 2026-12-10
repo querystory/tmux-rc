@@ -38,8 +38,6 @@ PROMPT = ("{prompt}\n\n---\nYou are in a new git worktree of this repository, on
           "its own made for this task. Work only inside this folder and leave your changes "
           "here, committed or not. Do not push, open a pull request, send messages, deploy, "
           "or change anything outside this folder.")
-# Never a GIT_DIR or the like the daemon was started under: -C alone picks the repository.
-_ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 _LOCK = threading.RLock()  # the store's read-modify-write, and one discard at a time
 
 
@@ -63,11 +61,13 @@ def get(run_id: str) -> dict:
 
 
 def _git(cwd: str | Path, *args: str, env: dict | None = None) -> str:
-    """git's output; a failure is a ValueError carrying its last line, for the phone."""
+    """git's output; a failure is a ValueError carrying its last line, for the phone. Run in
+    what a tmux session may see: a repository's hooks and filters run under it, so they get
+    none of the daemon's keys, and no GIT_DIR of its own points it at another repository."""
     try:
         return subprocess.run(
             ["git", "-C", str(cwd), *args], capture_output=True, text=True, errors="replace",
-            timeout=120, check=True, env={**_ENV, **(env or {})}).stdout
+            timeout=120, check=True, env={**tmux.safe_env(), **(env or {})}).stdout
     except subprocess.CalledProcessError as e:
         said = (e.stderr or "").strip().splitlines()
         raise ValueError(said[-1] if said else f"git {args[0]} failed") from e
@@ -268,38 +268,48 @@ def _keep(entry: dict, repo: str) -> None:
         _git(repo, "update-ref", ref, new, branch)
 
 
-def discard(run_id: str, n: int) -> list[tuple[str, str]]:
-    """Close the one window and remove the one worktree this entry was given, after its work
-    is on its branch, which stays. Returns the panes closed. The user's pick is refused."""
+def discard(run_id: str, n: int) -> str | None:
+    """Close the one pane and remove the one worktree this entry was given, after its work is
+    on its branch, which stays. Returns the pane closed. The user's pick is refused."""
     with _LOCK:
         run = get(run_id)
         e = _entry(run, n)
         if e.get("discarded"):
-            return []
+            return None
         if run["pick"] is None or run["pick"] == n:
             raise ValueError("pick the one to keep first" if run["pick"] is None
                              else "that is the one you picked")
         if Path(e["worktree"]).parent != store().parent / "side-by-side" / run_id:
             raise ValueError("its folder is not one this run made")
-        closed = []
-        if pane := _ours(e):
-            closed = tmux.kill_window(pane.id, pane.pid)
-            _gone(pane.pid)
+        pane = _ours(e)
+        closed = pane.id if pane and tmux.kill_pane(pane.id, pane.pid) else None
         if os.path.isdir(e["worktree"]):
+            _quiet(e["worktree"])
             _keep(e, run["repo"])
             _git(run["repo"], "worktree", "remove", "--force", e["worktree"])
         change(run_id, lambda r: r["entries"][n].update(discarded=time.time()))
         return closed
 
 
-def _gone(pid: str, wait: float = 3) -> None:
-    """Wait for a killed agent to end, so it writes nothing after its files are kept."""
-    until = time.monotonic() + wait
-    while time.monotonic() < until:
+def _working_in(folder: str) -> list[str]:
+    """The processes whose directory is in `folder`, by name."""
+    found = []
+    for proc in Path("/proc").glob("[0-9]*"):
         try:
-            os.kill(int(pid), 0)
-        except OSError:
-            return
+            if Path(os.readlink(proc / "cwd")).is_relative_to(folder):
+                found.append((proc / "comm").read_text().strip())
+        except OSError:  # ended since the listing, or another user's
+            continue
+    return found
+
+
+def _quiet(folder: str, wait: float = 5) -> None:
+    """Wait until nothing runs in the worktree, the closed agent and whatever it started: a
+    process still there could write after its files are kept, and lose that."""
+    until = time.monotonic() + wait
+    while names := _working_in(os.path.realpath(folder)):
+        if time.monotonic() > until:
+            raise ValueError(f"{names[0]} is still running in its folder; stop it, then discard")
         time.sleep(0.05)
 
 
@@ -319,7 +329,7 @@ def observe(states: list[dict]) -> bool:
             if not e.get("finished"):
                 if doing == "running" and not e.get("began"):
                     new["began"] = at
-                elif doing == "waiting" and e.get("began"):
+                elif doing == "waiting" and s.get("waiting_on") != "external" and e.get("began"):
                     new["asked"] = True
                 elif doing == "idle" and e.get("began"):
                     new["finished"] = at

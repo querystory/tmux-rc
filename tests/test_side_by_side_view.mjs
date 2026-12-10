@@ -45,6 +45,28 @@ test("compare mode adds the tapped agents to one run", { skip }, async () => {
   } finally { await api.close(); }
 });
 
+test("compare mode leaves a pending account step, and Start waits for a new folder's answer", { skip }, async () => {
+  const api = await demo.startDemo(undefined, { TMUXRC_DEMO_ACCOUNTS: "2" });
+  try {
+    const page = await api.open(demo.PHONE, "light");
+    await page.click("#new-window"); await page.waitForSelector("#launch-dialog .acct-picker", { state: "attached" });
+    await page.click('#launch-choices button:has-text("Claude")');
+    await page.waitForSelector("#launch-dialog .acct-picker:not([hidden])");
+    await page.click("#launch-several");
+    await page.waitForSelector("#launch-dialog .acct-picker", { state: "hidden" });
+    await page.fill("#compare-dir", "/work/shop-api"); await page.fill("#compare-prompt", "Sort the rows");
+    for (let i = 0; i < 2; i++) await page.click('#launch-choices button:has-text("OpenCode")');
+    await page.waitForSelector('#compare-go[aria-disabled="false"]');
+    let answer;
+    await page.route("**/api/side-by-side/source?*", (r) => { answer = () => r.fallback(); });
+    await page.fill("#compare-dir", "/work/shop-web"); await page.locator("#compare-dir").blur();
+    await page.waitForSelector('#compare-go[aria-disabled="true"]');
+    assert.equal(await page.getAttribute("#compare-go", "data-why"), "Checking the repository...");
+    answer();
+    await page.waitForSelector('#compare-go[aria-disabled="false"]');
+  } finally { await api.close(); }
+});
+
 test("a run just started is the one shown, not an older one", { skip }, async () => {
   const api = await demo.startDemo();
   try {

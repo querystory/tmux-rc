@@ -2828,7 +2828,7 @@ async function openLaunch(fresh, opener, kind) {
   } catch { if (load === launchLoad) text($("launch-error"), "Could not load launchers. Close and try again."); }
 }
 // Compare mode (side-by-side.js): the repository starts as the open pane's folder.
-$("launch-several").onclick = () => { sideBySide.compare(!sideBySide.comparing(), home(panes.find((p) => p.pane_id === active)?.cwd || $("launch-dir").value)); };
+$("launch-several").onclick = () => { launchPick?.back(); sideBySide.compare(!sideBySide.comparing(), home(panes.find((p) => p.pane_id === active)?.cwd || $("launch-dir").value)); };
 $("close-launch").onclick = () => $("launch-dialog").close();
 // The Start row goes with the choice: Chat or Voice carries it to the top of their sheet,
 // pressed on the pick, so Session is one tap back (it reopens the sheet as its opener did).

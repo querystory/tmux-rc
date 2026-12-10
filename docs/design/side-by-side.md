@@ -69,8 +69,9 @@ repository takes changes.
 **Discarding loses no tracked work.** It is offered only after a pick, asked for twice, and
 never for the pick itself. Before the folder goes, everything in it that git does not ignore
 is committed to its branch, including commits the agent made elsewhere, and the branch stays.
-If that fails the folder stays too. The window is closed only if it still holds the process
-this run started, because tmux reuses pane ids.
+If that fails, or anything is still running in the folder and could write to it, the folder
+stays too. Only the agent's own pane is closed, never others the user put in its window, and
+only while it holds the process this run started, because tmux reuses pane ids.
 
 **The record is local and is kept.** Prompt, commit, entries, times and pick are in one file in the
 state directory. A run settled months ago is still a fair comparison, and enough of them are
