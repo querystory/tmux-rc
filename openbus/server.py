@@ -99,6 +99,7 @@ from . import (  # noqa: E402
     scratch_markdown,
     scratch_publish,
     scratch_sidecars,
+    side_by_side,
     stale,
     telemetry,
     teleport,
@@ -291,6 +292,25 @@ class NewWindowBody(BaseModel):
     account: str | None = None  # a listed profile's config dir (accounts.py); None = inherit
 
 
+class SideBySideEntry(BaseModel):
+    launcher: str = Field(max_length=200)  # a configured label, as in NewWindowBody
+    model: str | None = Field(None, max_length=200)  # one its listing holds; None = its default
+
+
+class SideBySideBody(BaseModel):
+    cwd: str = Field(max_length=4096)
+    prompt: str = Field(min_length=1, max_length=side_by_side.PROMPT_BYTES)
+    entries: list[SideBySideEntry] = Field(min_length=2, max_length=side_by_side.MOST)
+
+
+class SideBySidePick(BaseModel):
+    entry: int | None = Field(ge=side_by_side.NONE)  # None takes a pick back
+
+
+class SideBySideDiscard(BaseModel):
+    entry: int = Field(ge=0)
+
+
 class TeleportBody(BaseModel):
     cloud: str = Field(max_length=400)  # a claude.ai/code session's link, or its id
     session: str
@@ -479,8 +499,10 @@ def _launcher(e: dict) -> dict:
     provider = str(e.get("provider") or (icon if icon in accounts.ENV else ""))
     if provider and provider not in accounts.ENV:
         raise ValueError(f"launcher provider must be one of {', '.join(accounts.ENV)}")
-    return {"label": str(e["label"]), "command": str(e["command"]), "icon": icon,
-            "provider": provider}
+    out = {"label": str(e["label"]), "command": str(e["command"]), "icon": icon,
+           "provider": provider}
+    # Models to offer in a side-by-side run, in place of the ones the agent itself lists.
+    return out | ({"models": [str(m) for m in e["models"]]} if e.get("models") else {})
 
 
 def _launchers() -> list[dict]:
@@ -559,7 +581,8 @@ async def lifespan(app: FastAPI):
     app.state.usage = PlanUsage(app.state.history, profiles=accounts.metered)
     app.state.worktrees = Worktrees()
     tasks = [asyncio.create_task(app.state.usage.run(app.state.watcher)),
-             asyncio.create_task(app.state.worktrees.run(app.state.watcher))]
+             asyncio.create_task(app.state.worktrees.run(app.state.watcher)),
+             asyncio.create_task(side_by_side.run(app.state.watcher))]
     # Opt-in, and not in single-pane mode, which could not show the windows it opens.
     if (folder := os.environ.get("TMUXRC_MENTIONS_DIR")) and not target:
         store = accounts.store_path().with_name("mentions.json")
@@ -1398,6 +1421,8 @@ def launchers():
         why = _unavailable(e["command"], path)
         if why:
             item["unavailable"] = why
+        if why := side_by_side.solo(e):
+            item["solo"] = why  # why it cannot join a side-by-side run
         out.append(item)
     return {"launchers": out}
 
@@ -1446,6 +1471,97 @@ def _on_account(entry: dict, account: str | None) -> str | list[str] | None:
     provider = entry.get("provider")
     profile = accounts.find(account, provider) if provider in accounts.ENV else None
     return profile and accounts.command(profile["provider"], profile["dir"], entry["command"])
+
+
+@app.get("/api/launchers/models")
+def launcher_models(launcher: str):
+    """The models a side-by-side entry may name: the launcher's own, or what its agent lists."""
+    entry = next((e for e in _launchers() if e["label"] == launcher), None)
+    if entry is None:
+        raise HTTPException(404, "unknown launcher")
+    try:
+        return {"models": side_by_side.models(entry)}
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError) as e:
+        raise HTTPException(502, f"{launcher} did not list its models") from e
+
+
+@app.get("/api/side-by-side")
+def side_by_side_runs():
+    return {"runs": side_by_side.runs()[::-1], "most": side_by_side.MOST}
+
+
+@app.get("/api/side-by-side/source")
+def side_by_side_source(cwd: str):
+    """The commit a run from `cwd` would start at, and what is uncommitted there."""
+    try:
+        return side_by_side.source(os.path.expanduser(cwd))
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+
+
+@app.post("/api/side-by-side")
+def side_by_side_start(body: SideBySideBody, request: Request):
+    """Send one prompt to several configured launchers, each in a worktree of its own."""
+    detail = f"cwd={body.cwd[:120]!r} entries={[e.launcher[:40] for e in body.entries]!r}"
+    refuse = partial(_refuse, request, "side_by_side", detail)
+    _single_pane(refuse, "a side-by-side run")
+    if not body.prompt.strip():
+        refuse(422, "Write the prompt to send.")
+    path, picks = tmux.server_path(), []
+    for e in body.entries:
+        entry = next((x for x in _launchers() if x["label"] == e.launcher), None)
+        if entry is None:
+            refuse(404, "unknown launcher")
+        if why := side_by_side.solo(entry) or _unavailable(entry["command"], path):
+            refuse(400, f"{e.launcher}: {why}")
+        if e.model is not None and e.model not in launcher_models(e.launcher)["models"]:
+            refuse(422, f"{e.launcher} does not list that model")
+        picks.append((entry, e.model))
+    try:
+        run = side_by_side.create(os.path.expanduser(body.cwd), body.prompt.strip(), picks)
+    except (ValueError, OSError) as e:
+        refuse(409, str(e))
+    for e in run["entries"]:
+        _audit(request, "side_by_side", e.get("pane", "-"), f"run={run['id']}",
+               outcome=e.get("error", "ok"))
+        if e.get("pane"):
+            _opened(e["pane"])
+    return run
+
+
+def _side_by_side(request: Request | None, act: Callable, *args):
+    """One call on a run, its refusals as statuses, audited when it changes something."""
+    try:
+        return act(*args)
+    except (LookupError, ValueError, subprocess.CalledProcessError) as e:
+        status = 404 if isinstance(e, LookupError) else 409
+        why = str(e) if not isinstance(e, subprocess.CalledProcessError) else "tmux refused"
+        if request:
+            _refuse(request, f"side_by_side_{act.__name__}", f"{args}"[:80], status, why)
+        raise HTTPException(status, why) from e
+
+
+@app.get("/api/side-by-side/{run_id}/{entry}")
+def side_by_side_facts(run_id: str, entry: int):
+    return _side_by_side(None, lambda: side_by_side.facts(side_by_side.get(run_id), entry))
+
+
+@app.post("/api/side-by-side/{run_id}/pick")
+def side_by_side_pick(run_id: str, body: SideBySidePick, request: Request):
+    run = _side_by_side(request, side_by_side.pick, run_id, body.entry)
+    _audit(request, "side_by_side_pick", "-", f"run={run['id']} entry={body.entry}")
+    return run
+
+
+@app.post("/api/side-by-side/{run_id}/discard")
+def side_by_side_discard(run_id: str, body: SideBySideDiscard, request: Request):
+    """Close one entry's window and remove its worktree, its work kept on its branch. Only
+    ever the user's confirmed tap."""
+    closed = _side_by_side(request, side_by_side.discard, run_id, body.entry)
+    app.state.watcher.drop_panes({pane for pane, _ in closed})
+    _audit(request, "side_by_side_discard", closed[0][0] if closed else "-",
+           f"run={run_id[:20]} entry={body.entry}")
+    return side_by_side.get(run_id)
 
 
 @app.post("/api/teleport")

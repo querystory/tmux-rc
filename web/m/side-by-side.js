@@ -1,0 +1,189 @@
+// Side-by-side runs (docs/design/side-by-side.md): New session's "Compare several agents",
+// which sends one prompt to 2 to 4 agents, each in a git worktree of its own, and the view
+// that sets their results beside each other to pick from. What git measured is the daemon's
+// (openbus/side_by_side.py); an agent's state is its pane's, in the list's own words.
+// `row` is the list's way in, shown while a run still waits on a pick or a discard.
+import { esc, home, isRunning, since, FILTERS } from "/m/pane-model.js";
+import { block } from "/m/composer.js";
+
+const JSON_POST = (body) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+const REFRESH_MS = 15000;
+const gone = (e) => e.discarded || e.error;
+export const settled = (run) => run.pick != null && run.entries.every((e, n) => n === run.pick || gone(e));
+export const named = (e) => [e.label, e.model].filter(Boolean).join(" · ");
+export const took = (secs) => { const s = Math.max(0, Math.round(secs)); return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${Math.floor(s / 3600)}h ${Math.floor(s / 60) % 60}m`; };
+// The diff's text by file, in the order its list of files has (git sorts both by path), from
+// its first hunk: the header only repeats the name. One without hunks (a mode) keeps it.
+export const byFile = (diff) => diff.split(/^(?=diff --git )/m).filter(Boolean).map((d) => d.slice(Math.max(0, d.search(/^@@ /m))));
+export function warning(n, src) {
+  const times = { 2: "twice", 3: "three times", 4: "four times" }[n];
+  return [`Runs ${times}, so it uses about ${n} times the usage of one. Each agent gets its own copy of the files, but nothing else is separate: anything the prompt pushes, sends or deploys happens ${times}. Each is told not to, which is an instruction, not a guarantee.`,
+    src?.uncommitted ? `${src.uncommitted} uncommitted change${src.uncommitted > 1 ? "s" : ""} in ${home(src.repo)} will not be in the copies, which start from the last commit.` : ""].filter(Boolean);
+}
+
+export function setupSideBySide({ row, dialog, choices, toggle, request, slow, licon, logos, states, notice, open, link }) {
+  let runs = [], most = 4, panes = [], at = null, facts = {}, loaded = 0, readFor = null, drawn = "", busy = false, asking = null;
+  const opened = new Set(), card = document.createElement("div");
+  card.className = "restore-card sbs-card";
+  const logo = (icon, size) => `<img src="${esc(logos[icon] || "/tmux-logomark.svg")}" alt="" width="${size}" height="${size}">`;
+  const plus = (n, sign) => (n ? `<span class="sbs-${sign === "+" ? "add" : "del"}">${sign}${n}</span>` : "");
+
+  // --- The view ---
+  const paneOf = (e) => e.pane && panes.find((p) => p.pane_id === e.pane && String(p.birth) === String(e.birth));
+  function state(e) {
+    if (e.error) return "Did not start";
+    if (e.discarded) return "Discarded";
+    const p = paneOf(e);
+    return p ? states[Object.keys(FILTERS).find((f) => FILTERS[f](p))] || "Idle" : "Window closed";
+  }
+  function entry(run, e, n) {
+    const f = facts[`${run.id}/${n}`], p = paneOf(e), picked = run.pick === n, dis = busy ? " disabled" : "";
+    const changed = !f ? "Reading its changes..." : f.error ? esc(f.error) : !f.files.length ? `<b class="sbs-none">No changes</b>`
+      : `${f.files.length} file${f.files.length > 1 ? "s" : ""} ${plus(f.files.reduce((a, x) => a + (x.added || 0), 0), "+")} ${plus(f.files.reduce((a, x) => a + (x.removed || 0), 0), "-")}`;
+    const time = e.finished ? `First turn took ${took(e.finished - e.began)}${e.asked ? ", waiting on you included" : ""}` : !p ? "First turn not timed" : e.began ? `Started ${since({ state_since: e.began })} ago` : "Not started yet";
+    const rows = [["Changed", changed], ["Time", esc(time)], ["Model", esc(e.ran || (e.model ? `${e.model} (asked for)` : "Not reported"))], ["Cost", esc(e.cost || "Not reported")],
+      ["Branch", `<code>${esc(e.branch)}</code>${f?.uncommitted ? `<small>${f.uncommitted} change${f.uncommitted > 1 ? "s" : ""} not committed</small>` : ""}`]];
+    const parts = f?.diff ? byFile(f.diff) : [];
+    const line = (l) => `<span class="${l[0] === "+" ? "sbs-add" : l[0] === "-" ? "sbs-del" : l[0] === "@" ? "sbs-at" : ""}">${esc(l) || " "}</span>`;
+    const files = e.error ? "" : (f?.files || []).map((x, i) => { const key = `${run.id}/${n}/${x.path}`;
+      return `<details data-file="${esc(key)}"${opened.has(key) ? " open" : ""}><summary><span>${esc(x.path)}</span>${x.added == null ? "binary" : `${plus(x.added, "+")} ${plus(x.removed, "-")}`}</summary><pre>${parts[i] ? parts[i].trimEnd().split("\n").map(line).join("") : "Past the end of the diff shown here."}</pre></details>`; }).join("");
+    const acts = e.discarded ? `<p class="muted">Its work is on its branch. <code>git worktree add</code> brings it back.</p>`
+      : asking === n ? `<div class="sbs-ask" role="alert"><p>Discard ${esc(named(e))}? ${p ? `Its window closes${isRunning(p) ? ", stopping it mid-task," : ""} and its` : "Its"} folder is removed. Its changes are committed to its branch, which stays. Files git ignores, such as build output, are not kept.</p>
+          <button type="button" class="sbs-danger" data-discard="${n}"${dis}>${licon("trash", 16)}Discard</button><button type="button" data-act="cancel">Cancel</button></div>`
+      : `<div class="stale-acts">${p ? `<a data-go="${esc(p.pane_id)}">${licon("terminal", 16)}Open pane</a>` : ""}${picked ? `<button type="button" data-pick="null"${dis}>${licon("x", 16)}Undo pick</button>`
+        : run.pick != null && !e.error ? `<button type="button" data-ask="${n}"${dis}>${licon("trash", 16)}Discard</button>` : ""}${!picked && !e.error ? `<button type="button" class="${run.pick == null ? "primary" : ""}" data-pick="${n}"${dis}>${licon("check", 16)}Pick</button>` : ""}</div>`;
+    return `<section class="sbs-entry${picked ? " picked" : ""}" aria-label="${esc(named(e))}"><div class="stale-head">${logo(e.icon, 20)}<div><h3>${esc(named(e))}</h3><small>${esc(state(e))}</small></div>${picked ? `<span class="stale-chip done">${licon("circleCheck", 12)}Picked</span>` : ""}</div>
+      ${e.error ? `<p>${esc(e.error)}</p>` : `<dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>`}${acts}${files}${f?.cut ? '<p class="muted">The diff is cut at 200 KB. Open the pane for the rest.</p>' : ""}</section>`;
+  }
+  function render() {
+    const waiting = runs.filter((r) => !settled(r));
+    row.hidden = !waiting.length;
+    row.innerHTML = `${licon("columns", 18)}<span><strong>Side by side</strong><small>${waiting.length} to compare</small></span>${licon("chevron", 16)}`;
+    const run = runs.find((r) => r.id === at) || waiting[0] || runs[0];
+    if (run) at = run.id;
+    if (run && card.isConnected && readFor !== at) read(); // a link or reload opens the view too
+    const key = JSON.stringify([runs, at, facts, busy, asking, run?.entries.map((e) => [state(e), paneOf(e) && since({ state_since: e.started })])]);
+    if (key === drawn) return;
+    drawn = key;
+    if (!run) { card.innerHTML = `<div class="landing-head"><h2>Side by side</h2></div><p class="muted">No comparisons yet. Start one from New session.</p>`; return; }
+    const merge = run.pick >= 0 && run.pick != null ? `<p class="sbs-next">Merging is yours: ${esc(named(run.entries[run.pick]))}'s work is on <code>${esc(run.entries[run.pick].branch)}</code> in <code>${esc(home(run.entries[run.pick].worktree))}</code>.</p>` : "";
+    card.innerHTML = `<div class="landing-head"><h2 tabindex="-1">Side by side</h2></div>
+      ${runs.length > 1 ? `<select aria-label="Comparison">${runs.map((r) => `<option value="${esc(r.id)}"${r === run ? " selected" : ""}>${esc(r.prompt.slice(0, 60))} (${esc(since({ state_since: r.created }))} ago)</option>`).join("")}</select>` : ""}
+      <p class="sbs-prompt">${esc(run.prompt)}</p><p class="muted">${esc(home(run.repo))}, from ${esc(run.from)} at <code>${esc(run.base.slice(0, 8))}</code>, ${esc(since({ state_since: run.created }))} ago</p>${merge}
+      <div class="sbs-grid">${run.entries.map((e, n) => entry(run, e, n)).join("")}</div>
+      <div class="restore-actions">${run.pick == null ? `<button type="button" data-pick="-1"${busy ? " disabled" : ""}>Pick none of them</button>` : run.pick < 0 ? `<button type="button" data-pick="null"${busy ? " disabled" : ""}>Undo: none picked</button>` : ""}<button type="button" data-act="refresh">Refresh</button></div>
+      <p class="muted">Changes are measured with git. No tests are run here: open a pane to see what its agent ran. Model and cost are what the agent's own screen says.</p>`;
+    card.querySelectorAll("[data-go]").forEach((a) => link(a, a.dataset.go));
+  }
+  async function read() {
+    const run = runs.find((r) => r.id === at);
+    if (!run) return;
+    loaded = Date.now(); readFor = at;
+    await Promise.all(run.entries.map(async (e, n) => {
+      if (e.error) return;
+      try { facts[`${run.id}/${n}`] = await request(`/api/side-by-side/${run.id}/${n}`, {}, slow); } catch (err) { facts[`${run.id}/${n}`] = { files: [], error: err.detail || err.message }; }
+    }));
+    render();
+  }
+  async function load() {
+    try { ({ runs, most } = await request("/api/side-by-side")); } catch { return; }
+    render();
+  }
+  async function act(path, body) {
+    busy = true; render();
+    try {
+      const run = await request(`/api/side-by-side/${at}/${path}`, JSON_POST(body), slow);
+      runs = runs.map((r) => (r.id === run.id ? run : r));
+      asking = null;
+    } catch (err) { notice(err.detail || err.message, 6000); }
+    busy = false; render(); read();
+  }
+  card.addEventListener("toggle", (e) => { const k = e.target.dataset?.file; if (k) { if (e.target.open) opened.add(k); else opened.delete(k); } }, true);
+  card.addEventListener("change", (e) => { if (e.target.tagName === "SELECT") { at = e.target.value; asking = null; render(); read(); } });
+  card.addEventListener("click", (e) => {
+    const b = e.target.closest("button")?.dataset;
+    if (!b) return;
+    if (b.pick) act("pick", { entry: JSON.parse(b.pick) });
+    if (b.ask) { asking = +b.ask; render(); card.querySelector(".sbs-ask button")?.focus(); }
+    if (b.act === "cancel") { asking = null; render(); }
+    if (b.discard) act("discard", { entry: +b.discard });
+    if (b.act === "refresh") load().then(read);
+  });
+  const show = () => { open(); load().then(read); };
+  row.onclick = show;
+
+  // --- New session's compare mode: the agents below are then added to a list, not started. ---
+  const top = document.createElement("div"), foot = document.createElement("div");
+  let picks = [], src = null, asked = 0, starting = false;
+  const catalogs = {}; // launcher label -> its models, once asked
+  top.id = "compare-top"; foot.id = "compare-foot";
+  top.innerHTML = `<label for="compare-dir">Repository</label><input id="compare-dir" list="launch-dirs" autocomplete="off" autocapitalize="off" spellcheck="false"><p id="compare-src" class="muted" role="status"></p>
+    <label for="compare-prompt">Prompt for all of them</label><textarea id="compare-prompt" rows="4" placeholder="A self-contained task"></textarea><div id="compare-picks"></div><p class="sbs-hint">Tap an agent to add it. Add one twice to compare two of its models.</p>`;
+  foot.innerHTML = `<div id="compare-warn"></div><button type="button" id="compare-go" class="primary"></button><p id="compare-why" role="status" data-why-line></p>`;
+  choices.before(top); choices.after(foot);
+  const q = (sel) => dialog.querySelector(sel);
+  const comparing = () => dialog.classList.contains("comparing");
+  const why = () => (picks.length < 2 ? "Add at least two agents." : !q("#compare-prompt").value.trim() ? "Write the prompt to send." : !src?.base ? src?.error || "Choose a git repository." : "");
+  function paint() {
+    q("#compare-picks").innerHTML = picks.map((p, i) => { const models = catalogs[p.label];
+      return `<div class="sbs-pick">${logo(p.icon, 20)}<b>${esc(p.label)}</b>${models?.length ? `<select data-model="${i}" aria-label="Model for ${esc(p.label)}"><option value="">Default model</option>${models.map((m) => `<option${m === p.model ? " selected" : ""}>${esc(m)}</option>`).join("")}</select>` : `<small>${models ? "Default model" : "Reading its models..."}</small>`}<button type="button" class="icon-button" data-drop="${i}" aria-label="Remove ${esc(p.label)}">${licon("x", 16)}</button></div>`; }).join("");
+    q("#compare-warn").innerHTML = picks.length > 1 ? warning(picks.length, src).map((w) => `<p>${licon("alert", 16)}<span>${esc(w)}</span></p>`).join("") : "";
+    q("#compare-src").textContent = src?.error || (src?.base ? `Starts from ${src.from} at ${src.base.slice(0, 8)}.` : "");
+    q("#compare-go").textContent = starting ? "Starting..." : picks.length > 1 ? `Start ${picks.length} agents` : "Start";
+    block(q("#compare-go"), starting ? "Still starting." : why());
+  }
+  const say = (line) => { q("#compare-why").textContent = line; };
+  async function look() {
+    const mine = ++asked, cwd = q("#compare-dir").value.trim();
+    src = null;
+    if (cwd) {
+      const got = await request(`/api/side-by-side/source?${new URLSearchParams({ cwd })}`).catch((e) => ({ error: e.detail || "That folder could not be read." }));
+      if (mine !== asked) return;
+      src = got;
+    }
+    paint();
+  }
+  function compare(on, dir) {
+    dialog.classList.toggle("comparing", on);
+    toggle.innerHTML = on ? `${licon("back", 16)}Start one agent instead` : `${licon("columns", 16)}Compare several agents`;
+    q("#launch-title").textContent = on ? "Compare agents" : "New session";
+    picks = []; say("");
+    if (!on) return;
+    load();
+    q("#compare-dir").value = dir || "";
+    paint(); look();
+  }
+  // A launcher tapped in this mode: true when it was taken here, so it starts nothing.
+  function add(launcher) {
+    if (!comparing()) return false;
+    const no = launcher.solo ? `${launcher.label}: ${launcher.solo}.` : picks.length >= most ? `${most} agents at most.` : "";
+    say(no);
+    if (no) return true;
+    picks.push({ label: launcher.label, icon: launcher.icon, model: null });
+    if (!catalogs[launcher.label]) request(`/api/launchers/models?${new URLSearchParams({ launcher: launcher.label })}`, {}, slow)
+      .then((d) => { catalogs[launcher.label] = d.models; }, () => { catalogs[launcher.label] = []; }).then(paint);
+    paint();
+    return true;
+  }
+  q("#compare-dir").onchange = look;
+  q("#compare-prompt").oninput = () => { say(""); paint(); };
+  q("#compare-picks").addEventListener("change", (e) => { const i = e.target.dataset.model; if (i) picks[i].model = e.target.value || null; });
+  q("#compare-picks").addEventListener("click", (e) => { const i = e.target.closest("button")?.dataset.drop; if (i) { picks.splice(i, 1); say(""); paint(); } });
+  q("#compare-go").onclick = async () => {
+    starting = true; say(""); paint();
+    try {
+      const run = await request("/api/side-by-side", JSON_POST({ cwd: q("#compare-dir").value.trim(), prompt: q("#compare-prompt").value.trim(), entries: picks.map((p) => ({ launcher: p.label, model: p.model })) }), slow);
+      runs = [run, ...runs]; at = run.id; q("#compare-prompt").value = ""; // known before the view draws, or it opens an older one
+      dialog.close(); show();
+    } catch (err) { say(err.detail || "Starting could not be confirmed. Check the list before trying again."); }
+    starting = false; paint();
+  };
+
+  // Each /api/state answer. Open on screen with an agent working, its changes are read again.
+  const update = (data) => {
+    panes = data.panes || [];
+    render();
+    if (card.isConnected && card.offsetParent && Date.now() - loaded > REFRESH_MS && runs.find((r) => r.id === at)?.entries.some((e) => isRunning(paneOf(e) || {}) || (paneOf(e) && !e.finished))) load().then(read);
+  };
+  return { card, update, load, show, compare, comparing, add };
+}

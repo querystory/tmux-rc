@@ -185,6 +185,14 @@ def install() -> None:
         server.stale.memory = lambda: demo.MEMORY
         server.stale.stopped = lambda: demo.STOPPED
         server.stale.read = lambda sid, n, _path=None: demo.stale_read(sid, n, FLEET.values())
+    if hasattr(server, "side_by_side"):  # the fleet's one run; its repositories are invented
+        server.side_by_side.runs = demo.side_by_side_runs
+        server.side_by_side.facts = lambda _run, n: demo.side_by_side_facts(n)
+        server.side_by_side.source = lambda _cwd: {"repo": "/work/shop-api", "base": "7be41c09d2",
+                                                   "from": "main", "uncommitted": 2}
+        server.side_by_side.models = lambda e: (["example/large-2", "example/small-2"]
+                                                if e["icon"] == "opencode" else [])
+        server.side_by_side.observe = lambda _states: False
     # A fixed model menu, so the chat button shows on every machine whatever keys it holds;
     # the socket itself is dropped (the screenshot browser stubs it), so no provider is called.
     server.DOCS_MOUNTED = True  # the Docs link shows as on a real deploy, built or not

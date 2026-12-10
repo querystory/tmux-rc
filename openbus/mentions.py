@@ -54,6 +54,11 @@ def windows() -> int:
     return len({w for w in listed.splitlines() if w.startswith("1")})
 
 
+def argv(command: str, *args: str) -> list[str]:
+    """A launcher's command line (configuration, which sh reads) given `args` no shell parses."""
+    return ["sh", "-c", f'{command} "$@"', "sh", *args]
+
+
 def _identity(at: os.stat_result) -> str:
     return f"{at.st_dev}.{at.st_ino}.{at.st_mtime_ns}"
 
@@ -140,15 +145,16 @@ class Mentions:
 
     def poll(self) -> list[str]:
         """Start what is due: the panes opened. The request reaches the agent as one
-        argument (sh's "$1"), which no shell parses, inside a prompt, so it is no option
+        argument (sh's "$@"), which no shell parses, inside a prompt, so it is no option
         either; the launcher's own command is configuration, and sh reads that."""
         panes = []
         for file, mention in self.due(time.time(), windows()):
             agent, _, request = mention.partition(" ")
             command = next((e["command"] for e in self.launchers() if e["icon"] == agent), agent)
-            argv = ["sh", "-c", f'{command} "$1"', "sh", PROMPT.format(file=file, request=request)]
+            opening = argv(command, PROMPT.format(file=file, request=request))
+            name = f"@{agent} {Path(file).stem}"[:40]
             try:
-                pane, _ = live.open_window(f"@{agent} {Path(file).stem}"[:40], argv, str(self.root))
+                pane, _ = live.open_window(name, opening, str(self.root))
                 tmux.run("set-option", "-w", "-t", pane, MARK, "1")
             except Exception as e:  # noqa: BLE001 - the rest of what is due still starts
                 telemetry.audit("mention", "-", "mentions", file, outcome=f"error: {e}"[:80])
