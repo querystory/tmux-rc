@@ -155,7 +155,7 @@ def test_bootstrap_prompt_explains_opencode_model_identity():
         return {"summary": "OpenCode session"}
 
     bootstrap(_pane(cmd="opencode"), "Claude Opus 5.5\nOpenCode 1.18.32", llm)
-    assert "OpenCode and omp can run Claude, GPT, or Gemini models" in seen["prompt"]
+    assert "OpenCode, omp, and Freehand can run Claude, GPT, or Gemini models" in seen["prompt"]
 
 
 def test_payload_leads_with_foreground_process():
@@ -262,6 +262,23 @@ def test_omp_status_row_sets_cost_and_context(spend, cost, bar):
     ("node", "x", "node\0/opt/nvm/bin/codex\0", "codex"),
     ("node", "x", "node\0/opt/nvm/bin/claude\0--resume\0", "claude"),
     ("node", "x", "node\0server.js\0", "opencode"),  # not an agent: the model decides
+    ("node", "x", "node\0--eval=setInterval(()=>{},1000)\0freehand\0", "opencode"),  # not walked
+    # a pip/uv-installed Python agent runs as python/python3; the script or -m module names it
+    ("python3", "x", "python3\0/opt/venv/bin/freehand\0", "freehand"),
+    ("python3.13", "x", "python3.13\0-m\0freehand\0", "freehand"),
+    ("python3", "x", "python3\0-u\0/opt/venv/bin/freehand\0", "freehand"),  # switches first
+    ("python3", "x", "python3\0-I\0-W\0ignore\0-m\0freehand\0", "freehand"),
+    ("python3", "x", "python3\0-mfreehand\0", "freehand"),  # a switch's value attached
+    ("python3", "x", "python3\0-W\0\0freehand\0", "freehand"),  # an empty value is one
+    ("python3", "x", "python3\0-umfreehand\0", "freehand"),  # switches sharing one dash
+    ("python3", "x", "python3\0-c\0import freehand\0", "opencode"),  # inline code: no program
+    ("python3", "x", "python3\0-\0freehand\0", "opencode"),  # a script on stdin
+    ("python3", "x", "python3\0--\0-m\0freehand\0", "opencode"),  # runs a file named -m
+    ("python3", "x", "python3\0--check-hash-based-pycs\0always\0/opt/venv/bin/freehand\0",
+     "freehand"),
+    ("python3", "x", "python3\0--check-hash-based-pycs\0always\0-m\0freehand\0", "freehand"),
+    ("python3", "x", "python3\0server.py\0", "opencode"),  # not an agent: the model decides
+    ("python3", "π ⠧ x", "python3\0server.py\0", "opencode"),  # omp title only applies to bun/node
 ])
 def test_host_tool_from_the_process_tree(monkeypatch, command, title, child, tool):
     proc = {("10", "cmdline"): "bash\0", ("10", "task/10/children"): "11 ",
@@ -270,6 +287,18 @@ def test_host_tool_from_the_process_tree(monkeypatch, command, title, child, too
     pane = Pane("work", "0", "bash", "0", "%0", command, title, "/x", pid="10")
     r = classify(pane, "…", _llm({"tool": "opencode", "activity": "running"}))
     assert r["tool"] == tool
+
+
+def test_host_tool_walks_only_the_foreground_group(monkeypatch):
+    # a Freehand job stopped under the shell (group 11) beside a foreground server (group 12)
+    proc = {("10", "stat"): "10 (bash) S 1 10 10 0 12", ("10", "task/10/children"): "11 12",
+            ("11", "stat"): "11 (freehand) T 10 11 10 0 12", ("11", "cmdline"): "freehand\0",
+            ("12", "stat"): "12 (python3) S 10 12 10 0 12",
+            ("12", "cmdline"): "python3\0server.py\0"}
+    monkeypatch.setattr(tmux, "proc_read", lambda pid, name: proc.get((pid, name), ""))
+    pane = Pane("work", "0", "bash", "0", "%0", "python3", "x", "/x", pid="10")
+    r = classify(pane, "…", _llm({"tool": "opencode", "activity": "running"}))
+    assert r["tool"] == "opencode"
 
 
 @pytest.mark.parametrize("parsed", [
@@ -1826,6 +1855,23 @@ def test_closing_question_gets_model_replies_accept_then_decline_once(replies):
     assert calls == [ASK]  # one call per distinct question, and it sees only the question
 
 
+def test_a_text_questions_ask_is_what_the_phone_prints_and_what_buttons_answer(replies):
+    """The prompt is the on-screen quote; the ask words it for a phone with no screen in
+    view, and the reply buttons are written for the ask."""
+    make, calls = replies
+    asked, ask = "Shall I do 2 now?", "Shall I  repaint the\nfence now?"
+    q = _ask(make({"options": ["Yes, repaint it", "No"]}),
+             {"prompt": asked, "answer_style": "text", "ask": ask}, message=asked)
+    assert (q["prompt"], q["ask"]) == (asked, "Shall I repaint the fence now?")
+    assert calls == [q["ask"]] and q["options"] == ["Yes, repaint it", "No"]
+    # An ask too long for a card, or not a sentence at all, leaves the prompt to stand.
+    for junk in ("x" * (classify_mod.ASK_MAX + 1), ["Shall I?"], "\x1b[2J"):
+        assert "ask" not in _ask(None, {"prompt": asked, "ask": junk}, message=asked)
+    # No ask without its quote on screen: the question is not kept at all.
+    assert not classify(_pane("claude"), "\x1e[visible screen]\x1f\n● Done.\n", _llm({
+        "tool": "claude", "question": {"prompt": asked, "ask": ask}})).get("question")
+
+
 def test_open_ended_or_failed_replies_show_no_buttons(replies):
     make, calls = replies
     for answer in (None, {"options": "junk"}, ["Yes"], {}, {"options": []}):
@@ -2058,6 +2104,26 @@ def test_antigravity_process_wins_over_backend_model(command):
     assert result["tool"] == "antigravity"
 
 
+def test_freehand_process_wins_over_backend_model_and_scopes_hint():
+    seen = {}
+
+    def llm(system, text):
+        seen["prompt"] = system
+        return {"tool": "codex", "activity": "idle", "model": "gpt-5.4"}
+
+    screen = ("  Freehand  v0.4.0\n  Give the model a freehand!\n\n"
+              "────────────\n› \n────────────\ngpt-5.4 · high · ? for shortcuts\n")
+    result = classify(_pane("freehand"), screen, llm)
+    assert result["tool"] == "freehand"
+    assert "report tool=freehand" in seen["prompt"]
+    # Other agents' prompts stay untouched.
+    other = {}
+    classify(_pane("claude"), "❯ ", lambda s, _t: other.setdefault("prompt", s) and {
+        "tool": "claude", "activity": "idle",
+    })
+    assert "report tool=freehand" not in other["prompt"]
+
+
 def test_a_checked_row_is_still_the_highlighted_row():
     # Claude Code's /mcp list marks each server's state (✔ connected, ✘ failed) before its
     # name: that mark is drawing, like a radio's, not part of the row.
@@ -2183,7 +2249,11 @@ def test_resume_is_offered_only_over_an_empty_composer():
              ("codex", ("  Recent: Sort the seed list\n› \n\n  Explain how context used is "
                         "calculated"), "", False),
              ("codex", ("  Recent: Sort the seed list\n› \n  Explain how context used is "
-                        "calculated\n\n  100% context left · ? for shortcuts"), "", False)]
+                        "calculated\n\n  100% context left · ? for shortcuts"), "", False),
+             # Freehand: its vim NORMAL mode would take /resume as editor keys, and nothing
+             # on screen proves which mode it is in, so it is never offered Resume.
+             ("freehand", ("  Recent: Sort the seed list\n────────────\n› {}\n────────────\n"
+                           "gpt-5.4 · high · ? for shortcuts"), "", False)]
     for tool, screen, draft, resumable in cases:
         # The model's own "resumable" is no evidence: only the composer check sets it.
         model = {**read, "tool": tool, "resumable": True}
