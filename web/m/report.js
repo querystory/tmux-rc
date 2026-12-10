@@ -1,0 +1,76 @@
+// The session report (docs/design/session-report.md), in a pane's overview: what its session
+// was asked, where its last turns left the work, what became of that work on GitHub since, and
+// how often you stepped in. Folded until opened, since the daemon writes it then
+// (openbus/report.py), and written again once the pane goes quiet while it is open.
+import { esc, isRunning } from "/m/pane-model.js";
+import { chip, prRow, prWord } from "/m/stale.js";
+
+const SHOWN = 4; // the PRs listed before "Show all": what still needs someone comes first
+const AGENTS = { claude: "Claude", codex: "Codex" };
+const unknown = (why) => `<span class="muted">Can't tell: ${esc(why)}</span>`;
+const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
+const cell = (label, body) => `<div><span class="stale-k">${label}</span>${body}</div>`;
+
+function became(prs, licon, all) {
+  if (!prs.length) return unknown("no pull request is linked to this session.");
+  const count = (word) => prs.filter((p) => prWord(p) === word).length, unread = count(undefined);
+  const states = ["Merged", "Closed", "Open", "Draft"].filter(count).map((w) => `${count(w).toLocaleString()} ${w.toLowerCase()}`);
+  const line = prs.length > 1 && states.length ? `<p>${states.join(", ")}</p>` : "";
+  const took = (p) => (p.by ? `<div class="report-by"><small>Its work moved to</small>${prRow(p.by, licon)}</div>` : "");
+  return `${line}${unread ? `<p>${unknown(`GitHub gave no state for ${plural(unread, "pull request")}.`)}</p>` : ""}
+    ${(all ? prs : prs.slice(0, SHOWN)).map((p) => prRow(p, licon) + took(p)).join("")}
+    ${prs.length > SHOWN ? `<button type="button" class="stale-more" data-all>${all ? "Show fewer" : `Show all ${prs.length.toLocaleString()}`}</button>` : ""}`;
+}
+
+export function reportHtml(r, { licon, working = false, all = false }) {
+  const { left } = r, why = "the model didn't answer. Open this again to retry.";
+  const since = r.started ? ` since ${new Date(r.started).toLocaleDateString([], { month: "short", day: "numeric" })}` : "";
+  return `<div class="stale-over">
+    ${cell("Asked", left ? esc(left.asked) : unknown(why))}
+    ${working ? cell("Where it is", "Still working.") : cell("Where it ended", left ? `${chip(left.state, licon)}${esc(left.left)}` : unknown(why))}
+    ${cell("What became of it", became(r.prs, licon, all))}
+    ${cell("You stepped in", r.stepped_in == null ? unknown("your messages to this session aren't indexed.") : r.stepped_in ? `${plural(r.stepped_in, "message")} after your first${since && `,${since}`}` : "Not once after your first message")}</div>`;
+}
+
+export function setupReport({ mount, request, slow, licon }) {
+  let pane = null, key = "", open = false, all = false, got = null, error = "", asked = "", drawn = "";
+  const [button, body] = ["button", "div"].map((t) => document.createElement(t));
+  Object.assign(button, { type: "button", className: "report-open" });
+  body.id = "report-body";
+  button.setAttribute("aria-controls", body.id);
+  mount.append(button, body);
+
+  function render() {
+    const working = !!pane && isRunning(pane);
+    const html = !open ? "" : got ? reportHtml(got, { licon, working, all }) + (error ? `<p class="muted">${esc(error)}</p>` : "")
+      : `<p class="muted">${error ? esc(`Can't tell: ${error}`) : `Reading this ${AGENTS[pane.tool]} session...`}</p>`;
+    const now = `${open}${html}`;
+    if (now === drawn) return;
+    drawn = now;
+    button.setAttribute("aria-expanded", String(open));
+    button.innerHTML = `${licon("fileText", 16)}<span>Session report</span>${licon(open ? "chevronUp" : "chevronDown", 16)}`;
+    body.innerHTML = html;
+  }
+  // Asked for on opening, and again when the session goes quiet after more work. The daemon
+  // keeps the model's part until the transcript changes, so a reopening costs a GitHub read.
+  async function load() {
+    const ask = asked = `${key} ${pane.state_since} ${isRunning(pane)}`;
+    let next = got, why = "";
+    try { next = await request(`/api/panes/${encodeURIComponent(pane.pane_id)}/report?birth=${encodeURIComponent(pane.birth)}`, {}, slow); }
+    catch (err) { why = err.detail || err.message; }
+    if (asked === ask) { got = next; error = why; render(); }
+  }
+  button.onclick = () => { open = !open; if (open) { error = ""; load(); } else asked = ""; render(); };
+  body.addEventListener("click", (e) => { if (e.target.closest("[data-all]")) { all = !all; render(); } });
+
+  // Each render of the pane on screen; `fresh`, one with no conversation to report on yet.
+  return (next, fresh) => {
+    const was = key;
+    pane = next; key = pane ? `${pane.pane_id} ${pane.birth}` : "";
+    mount.hidden = !pane || fresh || !AGENTS[pane.tool];
+    if (key !== was) { open = all = false; got = null; error = asked = ""; }
+    if (mount.hidden) return;
+    if (open && !isRunning(pane) && asked !== `${key} ${pane.state_since} false`) load();
+    render();
+  };
+}

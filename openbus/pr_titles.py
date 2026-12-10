@@ -46,6 +46,27 @@ def fetch_pr(repo: str, number: int, stopping: Event | None = None) -> dict | No
         return None
 
 
+def read_prs(refs: list[tuple[str, int]], fields: str) -> dict[tuple[str, int], dict]:
+    """`fields` of many PRs, fifty a request; one GitHub can't answer for is left out."""
+    found = {}
+    for at in range(0, len(refs), 50):
+        asked = refs[at:at + 50]
+        body = " ".join(
+            f"p{i}: repository(owner: {json.dumps(repo.partition('/')[0])}, "
+            f"name: {json.dumps(repo.partition('/')[2])}) "
+            f"{{ pullRequest(number: {number}) {{ {fields} }} }}"
+            for i, (repo, number) in enumerate(asked))
+        try:
+            data = json.loads(run_gh(["api", "graphql", "-f", f"query={{ {body} }}"], 20) or "")
+            data = data.get("data") or {}
+        except (ValueError, AttributeError):
+            continue
+        for i, ref in enumerate(asked):
+            if pr := (data.get(f"p{i}") or {}).get("pullRequest"):
+                found[ref] = pr
+    return found
+
+
 class PRTitles:
     """Shared by the watcher's full pass and its input-driven reads, which take turns on
     _lock; workers only return results, never mutate state."""

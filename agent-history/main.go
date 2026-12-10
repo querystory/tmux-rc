@@ -26,7 +26,11 @@ const reconcileEvery = 6 * time.Hour
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: agent-history hook | index <transcript.jsonl>... | reconcile | resolve [flags] <query> | get <session-id>... | live")
+		fmt.Fprintln(os.Stderr, "usage: agent-history hook | index <transcript.jsonl>... | codex <rollout.jsonl>... | reconcile | resolve [flags] <query> | get <session-id>... | live")
+		os.Exit(2)
+	}
+	if os.Args[1] == "codex" && len(os.Args) < 3 {
+		fmt.Fprintln(os.Stderr, "usage: agent-history codex <rollout.jsonl>...")
 		os.Exit(2)
 	}
 	switch os.Args[1] {
@@ -41,6 +45,10 @@ func main() {
 		if reconcileDue() {
 			Reconcile()
 		}
+	case "codex":
+		// One thread's rollouts, oldest first, in whichever account's dir they are: a
+		// reconcile reads CODEX_HOME's alone. Forced, as an entry of an older format is fresh.
+		withLock("index", true, func() { report(indexFile(codex, os.Args[2:], true)) })
 	case "reconcile":
 		Reconcile()
 	case "resolve":

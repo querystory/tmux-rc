@@ -1,0 +1,15 @@
+Some pull requests were closed without merging. Often the same work landed through another pull
+request. Each line you get is one closed pull request: its title, its last comments, and the
+candidates, the pull requests that mention it or that its comments name, each with its state,
+title and the lines of its description that mention the closed one ("says").
+
+Find the candidate whose text, or the closed one's comments, states that it took the closed
+one's work over: that it supersedes, replaces, carries, includes or duplicates it. Any other
+mention (related work, a follow-up, a place the problem was seen, a list) is not that.
+
+Return JSON with exactly one key, "replaced": a list with one object per closed pull request:
+- "id": its id, as given.
+- "by": the reference of the candidate that took its work over, as given, or null when no text
+  states one.
+- "quote": the words that state it, copied exactly from a comment or a "says" line, from one
+  line and including the "#number" they name; null only when "by" is.

@@ -22,7 +22,7 @@ from .restore import SHELLS, identity
 DAYS = float(os.environ.get("TMUXRC_STALE_DAYS") or 7)
 SWAP_WARN = 75  # % of swap in use: systemd-oomd offers to kill things at 90
 PRESSURE_WARN = 10  # % of the last minute some task stalled waiting on memory
-_LOCK = threading.Lock()  # the stopped list and the verdicts: read-modify-write from threads
+_LOCK = threading.RLock()  # the stopped list and the verdicts: read-modify-write from threads
 # The verdict on each stale session (docs/design/stale-verdicts.md): judged by one call, off
 # the watcher's tick, one session at a time; kept on disk for the most recent KEPT sessions.
 VERDICTS = ("done", "unclear", "loose")
@@ -90,12 +90,8 @@ def verdict(facts: dict, said: dict) -> dict | None:
                                     f"{':draft' if p.get('draft') else ''}" for p in prs)]
     sid, now = facts["transcript"], time.time()  # a copy in another account: its own file
     with _LOCK:
-        judged = _judged()
-        found = judged.pop(sid, None)
-        if found:
-            judged[sid] = found  # read last: the sessions still stale are the last evicted
-        if found and found["key"] == key:
-            return found["out"]
+        if found := recall(sid, key):
+            return found
         asked = _asked.get(sid)
         if asked and asked[0] == key and now < asked[1]:
             return None
@@ -125,8 +121,22 @@ def _judge(sid: str, key: list, path: str, said: dict, prs: list[dict]) -> None:
             if _asked.get(sid, (None,))[0] == key:  # not a newer judging queued since
                 _asked[sid] = (key, time.time() + RETRY)
         return
-    out = {"verdict": out.get("verdict") if out.get("verdict") in VERDICTS else "unclear",
-           **{k: str(out.get(k) or "")[:240] for k in ("reason", "about", "ask", "answer")}}
+    remember(sid, key, {
+        "verdict": out.get("verdict") if out.get("verdict") in VERDICTS else "unclear",
+        **{k: str(out.get(k) or "")[:240] for k in ("reason", "about", "ask", "answer")}})
+
+
+def recall(sid: str, key) -> object | None:
+    """What the model said of `sid`, if it was asked this same `key` (report.py's too)."""
+    with _LOCK:
+        judged = _judged()
+        found = judged.pop(sid, None)
+        if found:
+            judged[sid] = found  # read last: the sessions still asked about are the last evicted
+        return found["out"] if found and found["key"] == key else None
+
+
+def remember(sid: str, key, out) -> None:
     with _LOCK:
         judged = _judged()
         judged.pop(sid, None)
@@ -136,6 +146,16 @@ def _judge(sid: str, key: list, path: str, said: dict, prs: list[dict]) -> None:
         while len(judged) > KEPT:
             del judged[next(iter(judged))]
         _save("verdicts.json", judged)
+
+
+def expunged(session_id: str) -> None:
+    """Drop what was kept of an expunged session: a verdict paraphrases its conversation."""
+    with _LOCK:
+        judged = _judged()
+        if kept := [k for k in judged if session_id in k]:
+            for sid in kept:
+                del judged[sid]
+            _save("verdicts.json", judged)
 
 
 def close() -> None:

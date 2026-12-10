@@ -94,6 +94,7 @@ from . import (  # noqa: E402
     fit,
     mentions,
     plan_usage,
+    report,
     restore,
     scratch,
     scratch_markdown,
@@ -1935,6 +1936,17 @@ def expunge_preview(pane_id: str, birth: str):
             "size": sum(p.stat().st_size for p in own if p.suffix == ".jsonl" and p.is_file())}
 
 
+@app.get("/api/panes/{pane_id}/report")
+def session_report(pane_id: str, birth: str) -> dict:
+    """The report on the pane's Claude or Codex session (openbus/report.py), written when the
+    phone opens it; 409 says why the pane's session can't be told."""
+    pane, s, (own, _) = _pane_session(pane_id, birth)
+    files = sorted(p for p in own if p.suffix == ".jsonl")
+    if not files:  # only agent-history's entry outlived the transcript's retention
+        raise HTTPException(409, "its transcript is gone")
+    return report.build(s, files, app.state.watcher.session_prs(pane.id, s.session_id))
+
+
 @app.post("/api/panes/{pane_id}/expunge")
 def expunge_session(pane_id: str, body: ExpungeBody, request: Request):
     """Kill the window, then delete its agent session's local files. The window goes first
@@ -1968,6 +1980,7 @@ def expunge_session(pane_id: str, body: ExpungeBody, request: Request):
                                  "nothing was deleted")
     try:
         result = expunge.expunge(s)
+        stale.expunged(s.session_id)
     except (OSError, expunge.Refused) as e:
         # Only the error's type: its message can carry a path (a project's name).
         _audit(request, "expunge", pane_id, detail, outcome=f"error: {type(e).__name__}")

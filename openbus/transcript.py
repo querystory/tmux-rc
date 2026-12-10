@@ -278,23 +278,35 @@ def _claude_model(path: Path, _stat: tuple) -> str | None:
 def _reply(path: Path, _stat: tuple) -> str | None:
     reply = None
     for e in _entries(path, _stat):
-        msg = e.get("message") if not e.get("isSidechain") else None
-        content = msg.get("content") if isinstance(msg, dict) else None
-        # Codex has written both {item_completed, item: {type: AgentMessage, ...}} and
-        # the older flat {type: agent_message, message: "..."} event shapes.
-        event = e.get("payload") if e.get("type") == "event_msg" else None
-        event = event if isinstance(event, dict) else {}
-        item = event.get("item") if isinstance(event.get("item"), dict) else event
-        kind = item.get("type") or e.get("type")
-        if kind == "assistant":
-            reply = _text(content) or reply
-        elif kind == "AgentMessage":
-            reply = _text(item.get("content")) or reply
-        elif kind == "agent_message" and isinstance(item.get("message"), str):
-            reply = item["message"] or reply
-        elif kind in ("UserMessage", "user_message") or (kind == "user" and _typed(e)):
+        who, content = _spoken(e)
+        if who == "assistant":
+            reply = _words(content) or reply
+        elif who == "user":
             reply = None
     return reply
+
+
+# Codex has written both {item_completed, item: {type: AgentMessage, content}} and the older
+# flat {type: agent_message, message} event shapes.
+_CODEX_WHO = {"AgentMessage": "assistant", "agent_message": "assistant",
+              "UserMessage": "user", "user_message": "user"}
+
+
+def _spoken(e: dict) -> tuple[str | None, object]:
+    """Who said a Claude or Codex entry, and its content: "user" for a person, "assistant"
+    for the agent, "message" for other text sent in. (None, None) for anything else."""
+    if e.get("type") == "event_msg" and isinstance(event := e.get("payload"), dict):
+        item = event["item"] if isinstance(event.get("item"), dict) else event
+        return _CODEX_WHO.get(item.get("type")), item.get("content") or item.get("message")
+    if e.get("type") not in ("user", "assistant") or e.get("isSidechain"):
+        return None, None
+    msg = e.get("message")
+    return ("assistant" if e["type"] == "assistant" else "user" if _typed(e) else "message",
+            msg.get("content") if isinstance(msg, dict) else None)
+
+
+def _words(content) -> str | None:
+    return content if isinstance(content, str) else _text(content)
 
 
 def _typed(e: dict) -> bool:
@@ -305,7 +317,7 @@ def _typed(e: dict) -> bool:
 
 
 def turns(path: Path, n: int, chars: int = 2000, reader: bool = False) -> list[tuple[str, str]]:
-    """A Claude conversation's last `n` turns, oldest first, each as (who, text): "user"
+    """A Claude or Codex conversation's last `n` turns, oldest first, each as (who, text): "user"
     for a prompt a person typed, "message" for other text sent in (a peer's message, a
     task notification), "assistant" for the agent's words. Tool calls and results carry
     no text and drop out; one speaker's run of entries is one turn, its last `chars` kept.
@@ -325,14 +337,12 @@ def turns(path: Path, n: int, chars: int = 2000, reader: bool = False) -> list[t
 def _turns(entries: tuple[dict, ...], reader: bool) -> list[list[str]]:
     out: list[list[str]] = []
     for e in entries:
-        if e.get("type") not in ("user", "assistant") or e.get("isSidechain") or e.get("isMeta"):
+        who, content = _spoken(e)
+        if not who or e.get("isMeta"):
             continue
-        msg = e.get("message")
-        content = msg.get("content") if isinstance(msg, dict) else None
-        text = content if isinstance(content, str) else _text(content)
+        text = _words(content)
         if reader and isinstance(content, list):  # in order: a call between two texts stays there
             text = "\n".join(filter(None, (_text([x]) or _tool_line(x) for x in content)))
-        who = "assistant" if e["type"] == "assistant" else "user" if _typed(e) else "message"
         if not text or (reader and who == "message"):
             continue
         if out and out[-1][0] == who:

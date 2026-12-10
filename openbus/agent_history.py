@@ -14,6 +14,7 @@ import logging
 import os
 import shutil
 import subprocess
+from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import unquote
@@ -109,6 +110,16 @@ def reconcile() -> None:
             pass
 
 
+def refresh(harness: str, files: list[Path], home: Path) -> None:
+    """Bring one Claude or Codex session's entry up to date, from the account dir it is in."""
+    args = ["index", files[-1]] if harness == "claude" else ["codex", *files]
+    if exe := binary():
+        with suppress(subprocess.SubprocessError, OSError):  # the entry as it was
+            subprocess.run([exe, *args], capture_output=True, timeout=60, check=False,
+                           env={**os.environ, **({"CODEX_HOME": str(home)}
+                                                 if harness == "codex" else {})})
+
+
 @functools.cache  # once per path, not every snapshot: the fix is a rebuild, not a retry
 def _warn_unavailable(exe: str | None) -> None:
     logger.warning("agent-history (%s) can't report live sessions, so restore snapshots "
@@ -149,7 +160,31 @@ def _entries():
                         meta[key] = json.loads(value)
         except (OSError, ValueError, UnicodeDecodeError):
             continue
-        yield meta
+        yield {**meta, "entry": str(path)}
+
+
+def family(session_id: str) -> list[dict]:
+    """A session's own entry first, then its subagents', theirs included."""
+    by_id = {e.get("session_id"): e for e in _entries()}
+    return sorted((e for e in by_id.values() if _root(e, by_id).get("session_id") == session_id),
+                  key=lambda e: e["session_id"] != session_id)
+
+
+def typed(entry: dict) -> list[str]:
+    """What the person typed into the session of this entry, oldest first: its body's
+    sections (agent-history/README.md), less a headless run's prompts and bare slash
+    commands (/model, /compact), which ask the agent for nothing."""
+    said, kind = [], ""
+    body = Path(entry["entry"]).read_text(encoding="utf-8").partition("\n---\n")[2]
+    for line in body.split("\n"):
+        stamp, sep, how = line.removeprefix("## ").partition(" · ")
+        if line.startswith("## ") and sep and _when(stamp):  # not a heading someone pasted
+            said.append("")
+            kind = how
+        elif said and kind != "sdk":
+            said[-1] += line + "\n"
+    said = [t.strip() for t in said]
+    return [t for t in said if t and (not t.startswith("/") or len(t.split()) > 1)]
 
 
 def _when(stamp) -> float:

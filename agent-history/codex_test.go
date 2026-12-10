@@ -39,6 +39,9 @@ var codexRollouts = map[string]string{
 `,
 	"2026/09/02/rollout-2026-09-02T09-00-00-" + codexID + "_0000bbbb-0000-7000-8000-000000000002.jsonl": `{"timestamp":"2026-09-02T09:00:00Z","type":"session_meta","payload":{"id":"` + codexID + `","parent_thread_id":null,"cwd":"/src/my repo","source":"cli","git":{"branch":"feat/x"}}}
 {"timestamp":"2026-09-02T09:00:05Z","type":"event_msg","payload":{"type":"user_message","message":"also the tests"}}
+{"timestamp":"2026-09-02T09:00:06Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","command":["/bin/bash","-lc","git push && gh pr create --fill"],"exit_code":0,"aggregated_output":"remote: https://github.com/o/r/pull/new/feat/x\nhttps://github.com/o/r/pull/7\n"}}}
+{"timestamp":"2026-09-02T09:00:07Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","command":["/bin/bash","-lc","gh pr create --fill"],"exit_code":1,"aggregated_output":"a pull request already exists:\nhttps://github.com/o/r/pull/8\n"}}}
+{"timestamp":"2026-09-02T09:00:08Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","command":["/bin/bash","-lc","gh pr view 9"],"exit_code":0,"aggregated_output":"https://github.com/o/r/pull/9\n"}}}
 {"timestamp":"2026-09-02T09:00:09Z","type":"event_msg","payload":{"type":"task_complete"}}
 
 {"timestamp":"2026-09-02T09:00:11Z","type":"event_msg","payl`, // cut short by a crash
@@ -83,6 +86,7 @@ func TestReadCodex(t *testing.T) {
 	check(t, "id", s.ID, codexID)
 	check(t, "title (last rename wins)", s.Title, "live mode fix")
 	check(t, "branches", strings.Join(s.Branches, ","), "main,feat/x")
+	check(t, "prs (opened, not failed or only viewed)", strings.Join(s.PRs, ","), "https://github.com/o/r/pull/7")
 	check(t, "entrypoint", s.Entrypoint, "cli")
 	check(t, "started", s.Started, "2026-09-01T10:00:00Z")
 	check(t, "last_active", s.LastActive, "2026-09-02T09:00:11Z")

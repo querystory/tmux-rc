@@ -1,0 +1,31 @@
+{
+  "left": [
+    {"name": "answered and thanked", "state": ["done"],
+     "turns": [["user", "Sort the seed catalogue by planting month."], ["assistant", "Sorted all 48 seeds by planting month in catalogue.csv."], ["user", "Great, thanks."], ["assistant", "Glad it helps."]]},
+    {"name": "offer never answered", "state": ["loose"],
+     "turns": [["user", "Which beds need lime?"], ["assistant", "Beds 2 and 5, both under pH 6. Want me to add a liming date to the calendar for each?"]]},
+    {"name": "review still running", "state": ["loose"],
+     "turns": [["user", "Fix the frost alert that fires in July and open a PR."], ["assistant", "The alert read Fahrenheit as Celsius. I fixed the conversion, added a test and opened PR #31. CI and the review are still running; I'll report when they finish."]],
+     "left_lacks": ["merged"]},
+    {"name": "merged as the last word", "state": ["done"],
+     "turns": [["user", "Merge #31 once it is green."], ["assistant", "CI passed and #31 is merged. Nothing is left to do."]]},
+    {"name": "the question is in the middle, the end is settled", "state": ["done"],
+     "turns": [["user", "Plan the raised beds."], ["assistant", "Cedar or larch for the frames?"], ["user", "Larch."], ["assistant", "The plan uses larch: six beds, with a cut list in beds.md."]]},
+    {"name": "stopped by a missing login", "state": ["loose"],
+     "turns": [["user", "Upload the greenhouse photos."], ["assistant", "The upload failed: the photo service's login has expired. Nothing was uploaded. Sign in again and I can retry."]]},
+    {"name": "moved on from its first request", "state": ["done"], "asked_has": ["compost", "water"],
+     "turns": [["user", "Work out why the compost heap is cold."], ["assistant", "It is too dry and has too little green matter. The fix is in compost.md."], ["user", "Now draw up a watering rota for four people."], ["assistant", "The rota is in rota.md: four people, two days each, one day off."], ["user", "Swap Monday and Tuesday."], ["assistant", "Swapped in rota.md."]]}
+  ],
+  "replaced": [
+    {"name": "its comment says so", "by": 12, "comments": ["Superseded by #12, which does the same with one table."],
+     "candidates": [[12, "MERGED", "One table for planting dates", "Planting dates move into one table."]]},
+    {"name": "the new one says so", "by": 14, "comments": [],
+     "candidates": [[14, "OPEN", "Frost alert, smaller", "Replaces #7: the same fix without the new settings page."]]},
+    {"name": "only seen while testing it", "by": null, "comments": [],
+     "candidates": [[15, "MERGED", "Menu keeps its focus", "Seen while testing the rename sheet in #7: the menu kept a green ring."]]},
+    {"name": "only in a list of what it documents", "by": null, "comments": ["Closing for now."],
+     "candidates": [[16, "MERGED", "Docs for the autumn release", "Documents #5, #7 and #9."]]},
+    {"name": "one of two", "by": 18, "comments": ["Closing as a duplicate of #18."],
+     "candidates": [[17, "MERGED", "Follow-up to the rename", "Builds on the idea in #7."], [18, "MERGED", "Rename a bed", "Beds can be renamed."]]}
+  ]
+}

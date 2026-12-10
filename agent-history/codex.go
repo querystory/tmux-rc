@@ -30,15 +30,26 @@ type codexRecord struct {
 		} `json:"git"`
 		Message json.RawMessage `json:"message"` // user_message, in older rollouts
 		Item    struct {
-			Type    string          `json:"type"`
-			Content json.RawMessage `json:"content"`
+			Type     string          `json:"type"`
+			Content  json.RawMessage `json:"content"`
+			Command  []string        `json:"command"` // CommandExecution's argv and what it printed
+			ExitCode int             `json:"exit_code"`
+			Output   string          `json:"aggregated_output"`
 		} `json:"item"`
 	} `json:"payload"`
 }
 
 // Rollouts are mostly model and tool traffic. Only lines carrying one of these are
 // decoded; quotes inside a JSON string are escaped, so message text can't match.
-var codexKept = [][]byte{[]byte(`"type":"session_meta"`), []byte(`"type":"user_message"`), []byte(`"type":"UserMessage"`)}
+var codexKept = [][]byte{[]byte(`"type":"session_meta"`), []byte(`"type":"user_message"`), []byte(`"type":"UserMessage"`), prCreate}
+
+// Codex writes no record of the PRs it opens, as Claude's pr-link is, so one is read off
+// the command that opened it: `gh pr create` prints the new PR's URL on a line of its own.
+// Any other command's URLs are PRs it looked at, not its work.
+var (
+	prCreate = []byte("gh pr create")
+	prURL    = regexp.MustCompile(`(?m)^https://github\.com/[\w.-]+/[\w.-]+/pull/\d+\s*$`)
+)
 
 // errNotIndexed marks a transcript that is deliberately left out of the index.
 var errNotIndexed = errors.New("not indexed")
@@ -94,6 +105,11 @@ func ReadCodex(files []string) (Session, error) {
 				s.said(rec.Timestamp, "user", p.Message)
 			case p.Item.Type == "UserMessage":
 				s.said(rec.Timestamp, "user", p.Item.Content)
+			case p.Item.Type == "CommandExecution" && p.Item.ExitCode == 0 &&
+				strings.Contains(strings.Join(p.Item.Command, " "), string(prCreate)):
+				for _, url := range prURL.FindAllString(p.Item.Output, -1) {
+					s.opened(strings.TrimSpace(url))
+				}
 			}
 			return nil
 		})
