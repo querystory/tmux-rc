@@ -37,14 +37,16 @@ type harness struct {
 	sessions func() ([][]string, error)            // each session's transcript files, oldest first
 	identity func(path string) (id, parent string) // from the path alone, so freshness needs no parsing
 	read     func(files []string) (Session, error)
-	renamed  func(id string) (time.Time, error) // when a name kept outside the transcripts changed
-	running  func() (map[string]Running, error) // live sessions by ID; an error means unknown
+	changed  func(id string) (time.Time, error) // a change outside the files: a Codex rename, an opencode row
+	running  func() (map[string]Running, error) // live sessions by ID; an error, or none to call, means unknown
 }
 
 var (
 	claude    = harness{"claude", claudeSessions, claudeIdentity, func(f []string) (Session, error) { return ReadClaude(f[0]) }, nil, RunningClaude}
 	harnesses = []harness{claude, {"codex", codexSessions, codexIdentity, ReadCodex, codexRenamed, RunningCodex},
-		{"omp", ompSessions, ompIdentity, func(f []string) (Session, error) { return ReadOmp(f[0]) }, nil, RunningOmp}}
+		{"omp", ompSessions, ompIdentity, func(f []string) (Session, error) { return ReadOmp(f[0]) }, nil, RunningOmp},
+		{"opencode", opencodeSessions, opencodeIdentity, ReadOpencode, opencodeChanged, nil},
+		{"freehand", freehandSessions, freehandIdentity, ReadFreehand, nil, nil}}
 )
 
 // IndexTranscript indexes a Claude session and its subagents, skipping any whose
@@ -134,28 +136,28 @@ func claudeSessions() ([][]string, error) {
 
 func indexFile(h harness, files []string, force bool) error {
 	// An entry carries the mtime of the newest file it was built from (or of a later
-	// rename), so it is fresh exactly when the two match (and a transcript rewritten to
+	// change), so it is fresh exactly when the two match (and a transcript rewritten to
 	// an older mtime still gets rebuilt).
 	mtime, err := newestMtime(files)
 	if err != nil {
 		return err
-	}
-	if mtime.IsZero() {
-		return nil
 	}
 	id, parent := h.identity(files[0])
 	// Both come from transcript data and name index paths, so they must be plain names.
 	if !validID.MatchString(id) || (parent != "" && !validID.MatchString(parent)) {
 		return fmt.Errorf("%s: not a plain session ID: %q/%q", files[0], parent, id)
 	}
-	if h.renamed != nil {
-		renamed, err := h.renamed(id)
+	if h.changed != nil {
+		changed, err := h.changed(id)
 		if err != nil {
 			return err
 		}
-		if renamed.After(mtime) {
-			mtime = renamed
+		if changed.After(mtime) {
+			mtime = changed
 		}
+	}
+	if mtime.IsZero() {
+		return nil
 	}
 	dst := indexPath(h.name, parent, id)
 	if idx, err := os.Stat(dst); !force && err == nil && idx.ModTime().Equal(mtime) {
