@@ -45,7 +45,8 @@ var codexKept = [][]byte{[]byte(`"type":"session_meta"`), []byte(`"type":"user_m
 
 // Codex writes no record of the PRs it opens, as Claude's pr-link is, so one is read off
 // the command that opened it: `gh pr create` prints the new PR's URL on a line of its own.
-// Any other command's URLs are PRs it looked at, not its work.
+// Any other command's URLs are PRs it looked at, not its work, and output with more URLs
+// than creates can't say which is which, so it links none.
 var (
 	prCreate = []byte("gh pr create")
 	prURL    = regexp.MustCompile(`(?m)^https://github\.com/[\w.-]+/[\w.-]+/pull/\d+\s*$`)
@@ -107,8 +108,16 @@ func ReadCodex(files []string) (Session, error) {
 				s.said(rec.Timestamp, "user", p.Item.Content)
 			case p.Item.Type == "CommandExecution" && p.Item.ExitCode == 0 &&
 				strings.Contains(strings.Join(p.Item.Command, " "), string(prCreate)):
+				var urls []string
 				for _, url := range prURL.FindAllString(p.Item.Output, -1) {
-					s.opened(strings.TrimSpace(url))
+					if url = strings.TrimSpace(url); !slices.Contains(urls, url) {
+						urls = append(urls, url)
+					}
+				}
+				if len(urls) <= strings.Count(strings.Join(p.Item.Command, " "), string(prCreate)) {
+					for _, url := range urls {
+						s.opened(url)
+					}
 				}
 			}
 			return nil
@@ -214,6 +223,27 @@ func codexSessions() ([][]string, error) {
 		out = append(out, []string{f})
 	}
 	return out, err
+}
+
+// IndexCodex indexes one thread under CODEX_HOME now, and the work it delegated.
+func IndexCodex(id string) error {
+	sessions, err := codexSessions()
+	errs := []error{err}
+	family := map[string]bool{id: true}
+	for grew := true; grew; { // a subagent's own subagents follow it
+		grew = false
+		for _, files := range sessions {
+			if sid, parent := codexIdentity(files[0]); family[parent] && !family[sid] {
+				family[sid], grew = true, true
+			}
+		}
+	}
+	for _, files := range sessions {
+		if family[codexThreadID(files[0])] {
+			errs = append(errs, indexFile(codex, files, recordedFormat() != Format))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // RunningCodex lists live Codex threads by ID. Codex keeps no registry, but a thread

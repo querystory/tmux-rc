@@ -57,8 +57,8 @@ themselves when the last is more than six hours old, so no timer is needed.
 
 Codex and omp have no such hook here, so their sessions (`~/.codex/sessions` or
 `$CODEX_HOME`; `~/.omp/agent/sessions` or `$PI_CODING_AGENT_DIR/sessions`) arrive with reconcile, which `resolve` also starts in the background when one is due.
-`agent-history codex <rollout>...` indexes one thread now, its files oldest first, from any
-account's dir; tmux-rc's session report uses it. No search waits for a reconcile, so a search after a long idle period answers from the index as
+`agent-history codex <thread-id>` indexes one thread of `$CODEX_HOME` and its subagents now,
+which is how tmux-rc's session report covers an account reconcile doesn't read. No search waits for a reconcile, so a search after a long idle period answers from the index as
 it was and starts the refresh; a later search sees the result.
 
 An entry is one Codex thread, not one file: resuming a thread continues it in a new

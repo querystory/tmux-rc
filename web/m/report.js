@@ -68,8 +68,8 @@ export function setupReport({ mount, request, slow, licon }) {
     const was = key;
     pane = next; key = pane ? `${pane.pane_id} ${pane.birth}` : "";
     mount.hidden = !pane || fresh || !AGENTS[pane.tool];
-    if (key !== was) { open = all = false; got = null; error = asked = ""; }
-    if (mount.hidden) return;
+    if (key !== was || mount.hidden) { open = all = false; got = null; error = asked = ""; }
+    if (mount.hidden) return; // a new conversation in the same pane starts from here, folded
     if (open && !isRunning(pane) && asked !== `${key} ${pane.state_since} false`) load();
     render();
   };

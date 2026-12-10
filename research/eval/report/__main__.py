@@ -21,7 +21,8 @@ def left(case: dict) -> str:
             f.write(json.dumps({"type": who, "origin": {"kind": "human"},
                                 "message": {"content": text}}) + "\n")
         f.flush()
-        out = report._left(Path(f.name), [t for who, t in case["turns"] if who == "user"]) or {}
+        out = report._left([Path(f.name)], [t for who, t in case["turns"] if who == "user"],
+                           "eval") or {}
     ok = out.get("state") in case["state"] \
         and all(w in out["asked"].lower() for w in case.get("asked_has", [])) \
         and not any(w in out["left"].lower() for w in case.get("left_lacks", []))
@@ -38,7 +39,7 @@ def replaced(case: dict) -> str:
     ref = ("example-org/garden", 7)
     with patch.object(report, "read_prs", lambda refs, _fields: {
             r: closed if r == ref else given[r] for r in refs if r == ref or r in given}):
-        got = report.replaced([ref]).get(ref, {}).get("number")
+        got = report.replaced([ref], "eval").get(ref, {}).get("number")
     return "" if got == case["by"] else f"picked {got}, not {case['by']}"
 
 

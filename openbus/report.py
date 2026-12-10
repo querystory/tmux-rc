@@ -11,9 +11,8 @@ import json
 import threading
 from pathlib import Path
 
-from . import agent_history, llm, stale, transcript
+from . import agent_history, expunge, llm, stale, transcript
 from .classify import _load_prompt
-from .expunge import Session
 from .pr_titles import read_prs
 
 TURNS = 6  # the last turns the model reads, as stale.py's verdict does
@@ -28,18 +27,22 @@ _ONE = threading.Lock()  # one report at a time: two taps on one session share i
 _merged: dict[tuple[str, int], dict] = {}  # merged is final: never asked about again
 
 
-def build(session: Session, files: list[Path], worked: list[dict]) -> dict:
+def build(session: expunge.Session, files: list[Path], worked: list[dict]) -> dict:
     """The report on a pane's session. `files` are its transcript's, oldest first; `worked`
     the PRs the watcher saw it work on, beside those the index says it opened."""
     with _ONE:
-        agent_history.refresh(session.harness, files, session.root)
-        family = agent_history.family(session.session_id)
-        own = next((e for e in family if e["session_id"] == session.session_id), None)
+        sid = session.session_id
+        with expunge.lock:  # an entry written while its session is deleted would outlive it
+            agent_history.refresh(session.harness, sid, files[-1], session.root)
+        family = agent_history.family(sid)
+        own = next((e for e in family if e["session_id"] == sid), None)
         typed = agent_history.typed(own) if own else None
         refs = [_ref(url) for e in family for url in e.get("prs") or []]
         refs += [(p["repo"], p["number"]) for p in worked]
-        prs = became(list(dict.fromkeys(r for r in refs if r)))
-        return {"session_id": session.session_id, "left": _left(files[-1], typed or []),
+        # GitHub's names ignore case, and an index link and the watcher's may differ in it.
+        refs = list({(r[0].lower(), r[1]): r for r in reversed(refs) if r}.values())[::-1]
+        prs = became(refs, sid)
+        return {"session_id": sid, "left": _left(files, typed or [], sid),
                 "prs": prs,
                 # The first message is the request itself, so it is not stepping in.
                 "stepped_in": max(0, len(typed) - 1) if typed is not None else None,
@@ -70,34 +73,37 @@ def _ask(sid: str, prompt: str, text: str, *needs: str) -> dict | None:
     return out
 
 
-def evidence(path: Path, typed: list[str]) -> str:
+def evidence(files: list[Path], typed: list[str]) -> str:
     """What the model reads: the person's messages, spread evenly over the session and always
     the first, and its last turns. Other agents' messages are in neither: a run of them
     buried the ending in a trial."""
     step = max(1, (len(typed) - 1) / (SAMPLE - 1))
     sample = [typed[round(i * step)] for i in range(min(SAMPLE, len(typed)))]
     asked = "\n".join(f"- {' '.join(t.split())[:CHARS]}" for t in sample) or "- none on record"
-    turns = "\n\n".join(f"{who.upper()}: {text}" for who, text in
-                        transcript.turns(path, TURNS, reader=True))
+    said: list[tuple[str, str]] = []
+    for path in reversed(files):  # a resumed Codex thread's newest file may hold no turn yet
+        if len(said) < TURNS:
+            said = transcript.turns(path, TURNS - len(said), reader=True) + said
+    turns = "\n\n".join(f"{who.upper()}: {text}" for who, text in said)
     return f"WHAT THE PERSON TYPED ({len(typed)} messages):\n{asked}\n\nLAST TURNS:\n{turns}"
 
 
-def _left(path: Path, typed: list[str]) -> dict | None:
-    out = _ask(f"report:{path}", "report_prompt.txt", evidence(path, typed), "asked", "left")
+def _left(files: list[Path], typed: list[str], sid: str) -> dict | None:
+    out = _ask(f"report:{sid}", "report_prompt.txt", evidence(files, typed), "asked", "left")
     if not out:
         return None
     state = out.get("state") if out.get("state") in stale.VERDICTS else "unclear"
     return {"asked": str(out["asked"])[:240], "left": str(out["left"])[:280], "state": state}
 
 
-def became(refs: list[tuple[str, int]]) -> list[dict]:
+def became(refs: list[tuple[str, int]], sid: str) -> list[dict]:
     """Each PR with its state on GitHub now (None when GitHub didn't say), and the one that
     took over a closed one's work as its `by`. What still needs someone comes first."""
     read = read_prs([r for r in refs if r not in _merged], FIELDS)
     _merged.update({r: pr for r, pr in read.items() if pr["state"] == "MERGED"})
     found = {**_merged, **read}
     closed = [r for r in refs if found.get(r, {}).get("state") == "CLOSED"][-CLOSED:]
-    by = replaced(closed) if closed else {}
+    by = replaced(closed, sid) if closed else {}
     prs = [{**_shown(r, found.get(r, {})), **({"by": by[r]} if r in by else {})} for r in refs]
     return sorted(prs, key=lambda p: ("OPEN", None, "CLOSED", "MERGED").index(p["state"]))
 
@@ -107,6 +113,11 @@ def _shown(ref: tuple[str, int], pr: dict) -> dict:
             "state": pr.get("state"), "draft": pr.get("isDraft") is True}
 
 
+def _names(text: str, number: int) -> bool:
+    """Whether `text` says "#8", which "#80" does not."""
+    return any(not after[:1].isdigit() for after in text.split(f"#{number}")[1:])
+
+
 def _named(pr: dict) -> list[tuple[str, int]]:
     """The PRs of its own repository a PR's last comments name as "#12"."""
     words = [w.strip("().,:;*`") for c in pr["comments"]["nodes"] for w in c["bodyText"].split()]
@@ -114,7 +125,7 @@ def _named(pr: dict) -> list[tuple[str, int]]:
             if w.startswith("#") and w[1:].isascii() and w[1:].isdecimal()]
 
 
-def replaced(closed: list[tuple[str, int]]) -> dict[tuple[str, int], dict]:
+def replaced(closed: list[tuple[str, int]], sid: str) -> dict[tuple[str, int], dict]:
     """The PR that took over each closed one's work, where the model finds one among the live
     or merged PRs that mention it or that its last comments name. A mention alone says
     nothing: lists and follow-ups mention PRs too."""
@@ -129,26 +140,28 @@ def replaced(closed: list[tuple[str, int]]) -> dict[tuple[str, int], dict]:
         if not given:
             continue
         comments = [c["bodyText"][-600:] for c in pr["comments"]["nodes"]]
-        says = {k: [x[:400] for x in s["bodyText"].splitlines() if f"#{ref[1]}" in x][:3]
+        says = {k: [x[:400] for x in s["bodyText"].splitlines() if _names(x, ref[1])][:3]
                 for k, s in given.items()}
-        candidates[at] = ref, given, [*comments, *(x for lines in says.values() for x in lines)]
+        candidates[at] = ref, given, comments, says
         asked.append(json.dumps({
             "id": at, "closed": f"#{ref[1]}", "title": pr["title"], "comments": comments,
             "candidates": [{"ref": k, "state": s["state"], "title": s["title"], "says": says[k]}
                            for k, s in given.items()]}, ensure_ascii=False))
     if not asked:
         return {}
-    out = _ask(f"replaced:{closed}", "replaced_prompt.txt", "\n".join(asked),
+    out = _ask(f"replaced:{sid}", "replaced_prompt.txt", "\n".join(asked),
                "replaced") or {}
     found = {}
     for row in out.get("replaced") or []:
         if not isinstance(row, dict) or not isinstance(row.get("id"), int) \
                 or row["id"] not in candidates:
             continue
-        ref, given, said = candidates[row["id"]]
-        quote, s = str(row.get("quote") or ""), given.get(str(row.get("by")))
-        # Held to the text: the words it goes by are there, and name one of the two PRs.
-        if s and any(f"#{n}" in quote for n in (ref[1], s["number"])) \
-                and any(quote in text for text in said):
+        ref, given, comments, says = candidates[row["id"]]
+        quote, by = str(row.get("quote") or ""), str(row.get("by"))
+        # Held to the text: a comment on the closed PR that names the new one, or the new
+        # one's own words naming the closed.
+        if (s := given.get(by)) and (
+                (_names(quote, s["number"]) and any(quote in c for c in comments))
+                or (_names(quote, ref[1]) and any(quote in x for x in says[by]))):
             found[ref] = _shown((s["repository"]["nameWithOwner"], s["number"]), s)
     return found

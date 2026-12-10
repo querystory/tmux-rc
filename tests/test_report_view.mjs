@@ -74,6 +74,14 @@ test("a refusal is shown, and not asked again on every poll", async () => {
   assert.equal(v.asked.length, 1);
 });
 
+test("a new conversation in the same pane starts folded, without the last one's report", async () => {
+  const v = view([report()]);
+  v.update(pane()); v.open(); await settle();
+  v.update(pane(), true); // /clear: fresh, the pane and its shell the same
+  v.update(pane({ state_since: 9 }));
+  assert.equal(v.body(), "");
+});
+
 test("another pane starts folded, and one with no report shows none", async () => {
   const v = view([report()]);
   v.update(pane()); v.open(); await settle();

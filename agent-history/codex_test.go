@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -42,6 +43,7 @@ var codexRollouts = map[string]string{
 {"timestamp":"2026-09-02T09:00:06Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","command":["/bin/bash","-lc","git push && gh pr create --fill"],"exit_code":0,"aggregated_output":"remote: https://github.com/o/r/pull/new/feat/x\nhttps://github.com/o/r/pull/7\n"}}}
 {"timestamp":"2026-09-02T09:00:07Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","command":["/bin/bash","-lc","gh pr create --fill"],"exit_code":1,"aggregated_output":"a pull request already exists:\nhttps://github.com/o/r/pull/8\n"}}}
 {"timestamp":"2026-09-02T09:00:08Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","command":["/bin/bash","-lc","gh pr view 9"],"exit_code":0,"aggregated_output":"https://github.com/o/r/pull/9\n"}}}
+{"timestamp":"2026-09-02T09:00:08Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","command":["/bin/bash","-lc","gh pr create --fill && gh pr view 11"],"exit_code":0,"aggregated_output":"https://github.com/o/r/pull/10\nhttps://github.com/o/r/pull/11\n"}}}
 {"timestamp":"2026-09-02T09:00:09Z","type":"event_msg","payload":{"type":"task_complete"}}
 
 {"timestamp":"2026-09-02T09:00:11Z","type":"event_msg","payl`, // cut short by a crash
@@ -110,6 +112,21 @@ func TestReadCodex(t *testing.T) {
 	s, err = ReadCodex(sessions[0])
 	must(t, err)
 	check(t, "unnamed title", s.Title, "")
+}
+
+func TestIndexCodexTakesOneThreadAndItsSubagents(t *testing.T) {
+	t.Setenv("AGENT_HISTORY_DIR", t.TempDir())
+	writeCodex(t)
+	other := "0000eeee-0000-7000-8000-000000000005"
+	must(t, os.WriteFile(filepath.Join(codexSessionsDir(), "2026/09/01/rollout-2026-09-01T11-00-00-"+other+".jsonl"),
+		[]byte(`{"timestamp":"2026-09-01T11:00:00Z","type":"session_meta","payload":{"id":"`+other+`","cwd":"/r","source":"cli"}}`+"\n"), 0o600))
+	must(t, IndexCodex(codexID))
+	entries, err := indexEntries()
+	must(t, err)
+	want := []string{indexPath("codex", codexID, "0000dddd-0000-7000-8000-000000000004"), indexPath("codex", "", codexID)}
+	if len(entries) != 2 || !slices.Contains(entries, want[0]) || !slices.Contains(entries, want[1]) {
+		t.Errorf("entries = %v, want %v", entries, want)
+	}
 }
 
 func TestReconcileIndexesCodex(t *testing.T) {

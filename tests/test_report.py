@@ -34,6 +34,7 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(agent_history, "binary", lambda: None)
     stale._judged.cache_clear()
     monkeypatch.setattr(report, "_merged", {})
+    monkeypatch.setattr(stale, "_expunged", set())
     path = tmp_path / f"{SID}.jsonl"
     path.write_text(json.dumps({"type": "user", "origin": {"kind": "human"},
                                 "message": {"content": "Plan the beds."}}) + "\n")
@@ -132,18 +133,20 @@ def test_prs_come_from_the_session_its_subagents_and_the_pane_once_each(world):
     ([], "Seen in #5.", {"by": f"{REPO}#8", "quote": "Seen in"}, None),  # names neither PR
     (["Superseded by #8."], "", {"by": f"{REPO}#7", "quote": "Superseded by #8"}, None),
     (["Superseded by #8."], "", {"by": None, "quote": None}, None),
+    (["Superseded by #80."], "", {"by": f"{REPO}#8", "quote": "Superseded by #80"}, None),
+    (["Beside #5."], "", {"by": f"{REPO}#8", "quote": "Beside #5"}, None),  # not the new one's
 ])
 def test_a_closed_prs_replacement_is_held_to_the_text(world, comments, body, answer, number):
     new = pr(8, "MERGED", body)
     world.github = {5: pr(5, "CLOSED", comments=comments, mentions=[new]), 8: new}
     world.answers = [{"replaced": [{"id": 1, **answer}, {"id": []}, "junk"]}]
-    [old] = report.became([(REPO, 5)])
+    [old] = report.became([(REPO, 5)], SID)
     assert old["state"] == "CLOSED" and old.get("by", {}).get("number") == number
 
 
 def test_a_closed_pr_nothing_mentions_costs_no_model_call(world):
     world.github = {5: pr(5, "CLOSED", comments=["Not needed after all."])}
-    assert "by" not in report.became([(REPO, 5)])[0] and not world.asked
+    assert "by" not in report.became([(REPO, 5)], SID)[0] and not world.asked
 
 
 def test_codex_turns_are_read_as_claudes_are(tmp_path):
@@ -174,10 +177,29 @@ def test_many_prs_are_read_fifty_a_request_and_a_gap_is_left_out(monkeypatch):
 
 
 def test_an_expunged_session_leaves_no_reading_behind(world):
+    new = pr(8, "MERGED")
+    entry(world.root, f"claude/{SID}.md", session_id=SID, prs=[url(5)])
+    world.github = {5: pr(5, "CLOSED", comments=["Superseded by #8."]), 8: new}
+    world.answers = [{"replaced": []}, LEFT]
     world.build()
-    stale.remember("report:/x/other.jsonl", "k", {"asked": "kept"})
+    stale.remember("report:other", "k", {"asked": "kept"})
+    kept = stale._path("verdicts.json")
+    assert len(json.loads(kept.read_text())) == 3
     stale.expunged(SID)
-    assert list(json.loads(stale._path("verdicts.json").read_text())) == ["report:/x/other.jsonl"]
+    stale.remember(f"report:{SID}", "k", LEFT)  # a report still running as it was deleted
+    assert list(json.loads(kept.read_text())) == ["report:other"]
+
+
+def test_a_resumed_codex_thread_keeps_the_ending_of_its_earlier_file(world, tmp_path):
+    later = tmp_path / "later.jsonl"
+    later.write_text(json.dumps({"type": "session_meta", "payload": {}}) + "\n")
+    assert "USER: Plan the beds." in report.evidence([world.path, later], [])
+
+
+def test_one_pr_spelled_two_ways_is_one(world):
+    entry(world.root, f"claude/{SID}.md", session_id=SID, prs=[url(1).replace("garden", "Garden")])
+    world.github = {1: pr(1, "OPEN")}
+    assert len(world.build([{"repo": REPO, "number": 1}])["prs"]) == 1
 
 
 def test_the_route_reports_on_the_panes_own_session(world, monkeypatch):

@@ -31,6 +31,7 @@ RETRY = 900  # seconds after a judging fails before it is asked for again
 KEPT = 500
 _pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="stale-verdict")
 _asked: dict[str, tuple[list, float]] = {}  # transcript -> (key, not before) while queued or failed
+_expunged: set[str] = set()  # sessions deleted since the daemon started: nothing late is kept
 # One Stop or Resume at a time, each reading its record and pane afresh inside: two taps
 # can't start a session twice, nor one Stop turn a pane's input back on (select-pane -e)
 # while another still reads its prompt.
@@ -138,6 +139,8 @@ def recall(sid: str, key) -> object | None:
 
 def remember(sid: str, key, out) -> None:
     with _LOCK:
+        if any(gone in sid for gone in _expunged):  # asked before its session was deleted
+            return
         judged = _judged()
         judged.pop(sid, None)
         judged[sid] = {"key": key, "out": out}
@@ -151,6 +154,7 @@ def remember(sid: str, key, out) -> None:
 def expunged(session_id: str) -> None:
     """Drop what was kept of an expunged session: a verdict paraphrases its conversation."""
     with _LOCK:
+        _expunged.add(session_id)
         judged = _judged()
         if kept := [k for k in judged if session_id in k]:
             for sid in kept:

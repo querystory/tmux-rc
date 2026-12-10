@@ -110,9 +110,10 @@ def reconcile() -> None:
             pass
 
 
-def refresh(harness: str, files: list[Path], home: Path) -> None:
-    """Bring one Claude or Codex session's entry up to date, from the account dir it is in."""
-    args = ["index", files[-1]] if harness == "claude" else ["codex", *files]
+def refresh(harness: str, session_id: str, transcript: Path, home: Path) -> None:
+    """Bring one Claude or Codex session's entry, and its subagents', up to date from the
+    account dir it is in."""
+    args = ["index", transcript] if harness == "claude" else ["codex", session_id]
     if exe := binary():
         with suppress(subprocess.SubprocessError, OSError):  # the entry as it was
             subprocess.run([exe, *args], capture_output=True, timeout=60, check=False,
