@@ -14,9 +14,11 @@ logger = logging.getLogger(__name__)
 DEFAULT_URL = "https://api.typesafe.ai/v1/systemone"
 DEFAULT_MODEL = "jev-latest"
 DEFAULT_TIMEOUT_S = 3.0
+DEFAULT_INTERVAL_VIEWED_S = 30.0
+DEFAULT_INTERVAL_IDLE_S = 300.0
 MIN_WORK_PROB = 0.90
 MAX_NEED_PROB = 0.10
-TAIL_LINES = 40
+TAIL_LINES = 20
 
 _ENABLED_VALUES = frozenset({"1", "true", "yes", "on"})
 
@@ -77,6 +79,23 @@ def _float_env(name: str, default: float) -> float:
     return val if math.isfinite(val) else default
 
 
+def _int_env(name: str, default: int, minimum: int = 1) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        val = int(raw)
+    except ValueError:
+        return default
+    return max(minimum, val)
+
+
+def cooldown_seconds(viewed: bool) -> float:
+    if viewed:
+        return max(0.0, _float_env("TMUXRC_JEV_INTERVAL_VIEWED_S", DEFAULT_INTERVAL_VIEWED_S))
+    return max(0.0, _float_env("TMUXRC_JEV_INTERVAL_IDLE_S", DEFAULT_INTERVAL_IDLE_S))
+
+
 def is_enabled() -> bool:
     flag = os.environ.get("TMUXRC_JEV_GATE", "").strip().lower()
     key = os.environ.get("TYPESAFE_API_KEY", "").strip()
@@ -85,10 +104,11 @@ def is_enabled() -> bool:
 
 
 def _screen_tail(text: str) -> str:
+    tail_lines = _int_env("TMUXRC_JEV_TAIL_LINES", TAIL_LINES)
     lines = _visible(text).splitlines()
     while lines and not lines[-1].strip():
         lines.pop()
-    return "\n".join(lines[-TAIL_LINES:])
+    return "\n".join(lines[-tail_lines:])
 
 
 def should_skip_running_parse(pane, text: str) -> bool:

@@ -350,6 +350,7 @@ class Watcher:
         ] = {}  # pane_id -> monotonic count of events ever appended (refetch signal)
         self.snapshots: dict[str, list[dict]] = {}  # pane_id -> [{id, text, ts}]
         self._prev_fp: dict[str, str] = {}  # pane_id -> fingerprint at last parse
+        self._last_jev_at: dict[str, float] = {}
         # pane_id -> (agent reply, Codex turn open) at last parse
         self._parsed_reply: dict[str, tuple] = {}
         self._parsed_turn: dict[str, str | None] = {}  # pane_id -> transcript turn at last parse
@@ -1205,7 +1206,14 @@ class Watcher:
     LIVE_PRESENCE_WINDOW = 60.0
 
     def note_live_poll(self, pane_id: str) -> None:
-        self._live_seen[pane_id] = time.monotonic()
+        now = time.monotonic()
+        prev = self._live_seen.get(pane_id)
+        self._live_seen[pane_id] = now
+        if (
+            (prev is None or (now - prev) >= self.LIVE_PRESENCE_WINDOW)
+            and self._last_jev_at.pop(pane_id, None) is not None
+        ):
+            self.wake()
 
     def has_live_viewer(self, pane_id: str) -> bool:
         seen = self._live_seen.get(pane_id)
@@ -1281,6 +1289,7 @@ class Watcher:
         return (
             self._dropped,
             self._prev_fp,
+            self._last_jev_at,
             self._parsed_reply,
             self._parsed_turn,
             self._seen_fp,
@@ -1650,10 +1659,23 @@ class Watcher:
                 and self.use_llm
                 and cached.get("activity") == "running"
                 and not cached.get("question")
-                and jev_gate.should_skip_running_parse(pane, text)
+                and jev_gate.is_enabled()
             ):
-                self._prev_fp[pane.id] = fp
-                changed = False
+                jev_interval = jev_gate.cooldown_seconds(self.has_live_viewer(pane.id))
+                last_jev = self._last_jev_at.get(pane.id)
+                if (
+                    jev_interval > 0
+                    and last_jev is not None
+                    and (captured - last_jev) < jev_interval
+                ):
+                    changed = False
+                else:
+                    self._last_jev_at[pane.id] = captured
+                    if jev_gate.should_skip_running_parse(pane, text):
+                        self._prev_fp[pane.id] = fp
+                        changed = False
+                    else:
+                        self._last_jev_at.pop(pane.id, None)
             if not changed:
                 cached["idle_seconds"] = idle  # just tick the timer, reuse everything else
                 # Offers send what they say: held to this very screen, which the fingerprint
@@ -1730,6 +1752,7 @@ class Watcher:
             prev_activity=(previous or {}).get("activity"),
             repository=self._repository_for(pane) if self.use_llm else None,
         )
+        self._last_jev_at.pop(pane.id, None)
         state["turn"] = _turn(said, text)
         # Preserve the parsed conversation name before session is stamped with the
         # tmux session. It must survive cached ticks and tmux renames independently.

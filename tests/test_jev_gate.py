@@ -160,8 +160,8 @@ def test_request_payload_tail_trimming_and_env_overrides(monkeypatch):
     assert captured["body"]["model"] == "jev-custom"
     assert captured["body"]["state"]["command"] == "node"
     tail_lines = captured["body"]["state"]["screen_tail"].splitlines()
-    assert len(tail_lines) == 40
-    assert tail_lines[0] == "line-20"
+    assert len(tail_lines) == 20
+    assert tail_lines[0] == "line-40"
     assert tail_lines[-1] == "dim real "
     assert set(captured["body"]["questions"].keys()) == {"activity", "needs_user"}
     assert captured["body"]["questions"]["activity"]["type"] == "choice"
@@ -468,4 +468,149 @@ def test_watcher_disabled_by_default_makes_zero_network_calls(monkeypatch):
     w._forced_this_tick = set()
     w._tick_pane(pane)
 
+    assert calls["classify"] == 2
+
+
+def test_tail_lines_default_and_env_override(monkeypatch):
+    monkeypatch.delenv("TMUXRC_JEV_TAIL_LINES", raising=False)
+    assert J.TAIL_LINES == 20
+
+    text = "\n".join(f"line-{i}" for i in range(60))
+    default_tail = J._screen_tail(text).splitlines()
+    assert len(default_tail) == 20
+    assert default_tail[0] == "line-40"
+    assert default_tail[-1] == "line-59"
+
+    monkeypatch.setenv("TMUXRC_JEV_TAIL_LINES", "12")
+    custom_tail = J._screen_tail(text).splitlines()
+    assert len(custom_tail) == 12
+    assert custom_tail[0] == "line-48"
+
+    monkeypatch.setenv("TMUXRC_JEV_TAIL_LINES", "0")
+    clamped_tail = J._screen_tail(text).splitlines()
+    assert clamped_tail == ["line-59"]
+
+    monkeypatch.setenv("TMUXRC_JEV_TAIL_LINES", "-5")
+    assert J._screen_tail(text).splitlines() == ["line-59"]
+
+    monkeypatch.setenv("TMUXRC_JEV_TAIL_LINES", "not-an-int")
+    assert len(J._screen_tail(text).splitlines()) == 20
+
+
+def test_cooldown_seconds_defaults_and_env_overrides(monkeypatch):
+    monkeypatch.delenv("TMUXRC_JEV_INTERVAL_VIEWED_S", raising=False)
+    monkeypatch.delenv("TMUXRC_JEV_INTERVAL_IDLE_S", raising=False)
+    assert J.cooldown_seconds(viewed=True) == 30.0
+    assert J.cooldown_seconds(viewed=False) == 300.0
+
+    monkeypatch.setenv("TMUXRC_JEV_INTERVAL_VIEWED_S", "15")
+    monkeypatch.setenv("TMUXRC_JEV_INTERVAL_IDLE_S", "120")
+    assert J.cooldown_seconds(viewed=True) == 15.0
+    assert J.cooldown_seconds(viewed=False) == 120.0
+
+    monkeypatch.setenv("TMUXRC_JEV_INTERVAL_VIEWED_S", "-10")
+    monkeypatch.setenv("TMUXRC_JEV_INTERVAL_IDLE_S", "bad")
+    assert J.cooldown_seconds(viewed=True) == 0.0
+    assert J.cooldown_seconds(viewed=False) == 300.0
+
+
+def test_watcher_viewed_cooldown_preserves_prev_fp_and_rechecks_after_30s(monkeypatch):
+    _enable_jev(monkeypatch)
+    monkeypatch.delenv("TMUXRC_JEV_INTERVAL_VIEWED_S", raising=False)
+    monkeypatch.delenv("TMUXRC_JEV_INTERVAL_IDLE_S", raising=False)
+
+    mono = [1000.0]
+    monkeypatch.setattr(W.time, "monotonic", lambda: mono[0])
+
+    decisions = iter([True, False])
+    jev_calls = {"n": 0}
+
+    def fake_gate(pane, text):
+        jev_calls["n"] += 1
+        return next(decisions)
+
+    monkeypatch.setattr(W.jev_gate, "should_skip_running_parse", fake_gate)
+
+    frame = ["step 1\nWorking..."]
+    w, calls = _watcher_harness(monkeypatch, frame, activity="running", use_llm=True)
+    pane = _Pane()
+    w.note_live_poll(pane.id)
+
+    w._forced_this_tick = set()
+    w._tick_pane(pane)
+    assert calls["classify"] == 1
+    assert jev_calls["n"] == 0
+
+    mono[0] += 5.0
+    frame[0] = "step 2\nStill working..."
+    w._forced_this_tick = set()
+    w._tick_pane(pane)
+    assert jev_calls["n"] == 1
+    assert calls["classify"] == 1
+    fp_after_jev = w._prev_fp[pane.id]
+
+    mono[0] += 10.0
+    frame[0] = "step 3\nApprove command? [y/n]"
+    w._forced_this_tick = set()
+    w._tick_pane(pane)
+    assert jev_calls["n"] == 1
+    assert calls["classify"] == 1
+    assert w._prev_fp[pane.id] == fp_after_jev
+
+    mono[0] += 20.0
+    w._forced_this_tick = set()
+    w._tick_pane(pane)
+    assert jev_calls["n"] == 2
+    assert calls["classify"] == 2
+    assert pane.id not in w._last_jev_at
+
+
+def test_watcher_idle_cooldown_and_live_viewer_return_clears_it(monkeypatch):
+    _enable_jev(monkeypatch)
+    monkeypatch.delenv("TMUXRC_JEV_INTERVAL_VIEWED_S", raising=False)
+    monkeypatch.delenv("TMUXRC_JEV_INTERVAL_IDLE_S", raising=False)
+
+    mono = [1000.0]
+    monkeypatch.setattr(W.time, "monotonic", lambda: mono[0])
+
+    decisions = iter([True, False])
+    jev_calls = {"n": 0}
+
+    def fake_gate(pane, text):
+        jev_calls["n"] += 1
+        return next(decisions)
+
+    monkeypatch.setattr(W.jev_gate, "should_skip_running_parse", fake_gate)
+
+    frame = ["step 1\nWorking..."]
+    w, calls = _watcher_harness(monkeypatch, frame, activity="running", use_llm=True)
+    woke = {"n": 0}
+    monkeypatch.setattr(w, "wake", lambda: woke.__setitem__("n", woke["n"] + 1))
+    pane = _Pane()
+
+    w._forced_this_tick = set()
+    w._tick_pane(pane)
+    assert calls["classify"] == 1
+
+    mono[0] += 5.0
+    frame[0] = "step 2\nStill working..."
+    w._forced_this_tick = set()
+    w._tick_pane(pane)
+    assert jev_calls["n"] == 1
+    assert calls["classify"] == 1
+
+    mono[0] += 299.0
+    frame[0] = "step 3\nDone, proceed? [y/n]"
+    w._forced_this_tick = set()
+    w._tick_pane(pane)
+    assert jev_calls["n"] == 1
+    assert calls["classify"] == 1
+
+    w.note_live_poll(pane.id)
+    assert woke["n"] == 1
+    assert pane.id not in w._last_jev_at
+
+    w._forced_this_tick = set()
+    w._tick_pane(pane)
+    assert jev_calls["n"] == 2
     assert calls["classify"] == 2
