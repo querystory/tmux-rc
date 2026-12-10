@@ -27,7 +27,7 @@ changes across versions and tools):
   on itself. It ends by returning to normal working/idle; classify by the CURRENT frame.
 - Is the agent QUOTA-BLOCKED — halted at its plan's usage limit until a reset time
   ("usage limit reached · resets 2:10pm", "quota reached … resets in 3h58m" at the live
-  bottom)? Report "quota_blocked". The newest notice decides: one below the user's latest
+  bottom)? Report "quota_blocked". The newest limit notice decides: one below the user's latest
   prompt means that prompt hit the limit, so the pane is quota_blocked even when an older
   message says the quota recovered or asks a question, and while the user types a draft
   into the input box below it.
