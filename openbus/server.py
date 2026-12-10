@@ -892,7 +892,7 @@ def get_usage(past: float = 0):
 
 
 @app.get("/api/state")
-async def get_state(v: int | None = None):
+async def get_state(v: int | None = None, bg: int | None = None):
     """Deck state for the phone. With `?v=<version>` this LONG-POLLS: it holds until the
     watcher's state_version passes `v` (a pane switch, add/remove, label/activity change,
     or new events on any pane) or ~25s elapses, then returns the fresh state plus the new
@@ -900,9 +900,10 @@ async def get_state(v: int | None = None):
     up within the fast-poll cadence instead of a fixed 2s interval. Omitting `v` returns
     immediately (unchanged legacy behavior)."""
     w = app.state.watcher
-    note_deck_poll = getattr(w, "note_deck_poll", None)
-    if note_deck_poll is not None:
-        note_deck_poll()
+    if not bg:
+        note_deck_poll = getattr(w, "note_deck_poll", None)
+        if note_deck_poll is not None:
+            note_deck_poll()
     push = getattr(app.state, "push", None)
     version = w.state_version()
     # Only long-poll once the watcher has produced an initial state (version > 0).

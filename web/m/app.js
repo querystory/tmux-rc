@@ -1907,7 +1907,11 @@ async function pollState(signal) {
   let version = null;
   while (!signal.aborted) {
     try {
-      const data = await request(version ? `/api/state?v=${version}` : "/api/state", { signal }, LONG_POLL_TIMEOUT_MS);
+      const params = [];
+      if (version) params.push(`v=${version}`);
+      if (document.hidden) params.push("bg=1");
+      const url = params.length ? `/api/state?${params.join("&")}` : "/api/state";
+      const data = await request(url, { signal }, LONG_POLL_TIMEOUT_MS);
       if (signal.aborted) return;
       version = Number.isFinite(data.version) && data.version > 0 ? data.version : null;
       // A pane opened, closed or started an agent: which account each runs on may have changed

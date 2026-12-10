@@ -388,3 +388,22 @@ def test_api_state_notes_deck_poll(monkeypatch):
     resp = client.get("/api/state")
     assert resp.status_code == 200
     assert noted["n"] == 1
+
+
+def test_api_state_bg_poll_does_not_mark_deck_viewer(monkeypatch):
+    w = Watcher(target=None, use_llm=False)
+    monkeypatch.setattr(S.app.state, "watcher", w, raising=False)
+    monkeypatch.setattr(S.app.state, "push", None, raising=False)
+    monkeypatch.setattr(S.app.state, "worktrees", None, raising=False)
+    monkeypatch.setattr(S.tmux, "prefix_key", lambda: "C-b")
+    monkeypatch.setattr(S.stale, "memory", lambda: None)
+    monkeypatch.setattr(S.stale, "stopped", list)
+
+    client = TestClient(S.app)
+    resp = client.get("/api/state?bg=1")
+    assert resp.status_code == 200
+    assert w.has_deck_viewer() is False
+
+    resp = client.get("/api/state")
+    assert resp.status_code == 200
+    assert w.has_deck_viewer() is True
