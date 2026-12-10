@@ -373,13 +373,28 @@ def test_answer_key_ignores_a_box_s_gutters_and_padding_at_any_width():
     key = fit.answer_key
     assert key(box(40, body)) == key(box(90, body))
     assert key(box(40, body)) != key(box(90, [r.replace("lint", "test") for r in body]))
-    narrow = ("\u2500" * 20 + "\n\u2502 The kettle is cold.\n\u2502 Boil it again?\n"
-              "\u276f 1. Yes\n  2. No")
-    wide = "\u2500" * 50 + "\n\u2502 The kettle is cold. Boil it again?\n\u276f 1. Yes\n  2. No"
-    assert key(narrow) == key(wide)
-    # Only a box's own border goes: a command's literal edge glyph is content.
+    # Only a box's own padding goes: a command's literal edge glyph is content.
     assert key("   rm -- draft\u2502\n> 1. Yes") != key("   rm -- draft\n> 1. Yes")
     assert key(box(40, ["rm -- draft\u2502"])) != key(box(40, ["rm -- draft"]))
+    assert key(box(40, ["\u2502 branch"])) != key(box(40, ["branch"]))
+
+
+def test_answer_key_keeps_a_leading_bar_outside_a_box():
+    """With no box framed on its own rows, a row's leading or trailing `│` may be a
+    command's payload (a heredoc writing a diagram), so it is never taken for a gutter."""
+    def menu(*payload):
+        rows = "\n".join(f"   {line}" for line in payload)
+        return (f"{'\u2500' * 50}\n   cat > diagram.txt <<'EOF'\n{rows}\n   EOF\n"
+                "Do you want to proceed?\n\u276f 1. Yes\n  2. No")
+    key = fit.answer_key
+    assert key(menu("\u2502 branch")) != key(menu("branch"))
+    assert key(menu("\u2502 branch \u2502")) != key(menu("branch"))
+    # Unindented too: only a frame that opens with `╭` and closes with `╰` marks a box.
+    bare = "\u2500" * 50 + "\n{}\n\u276f 1. Yes\n  2. No"
+    assert key(bare.format("\u2502 branch")) != key(bare.format("branch"))
+    assert key(bare.format("\u2502 branch \u2502")) != key(bare.format("branch"))
+    assert key(bare.format("\u256d\u2500\u256e\n\u2502 branch \u2502\n\u2570\u2500\u256f")) != \
+        key(bare.format("\u256d\u2500\u256e\nbranch\n\u2570\u2500\u256f"))
 
 
 def test_a_reflow_ignores_timers_but_not_news():

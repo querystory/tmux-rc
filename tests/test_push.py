@@ -1315,3 +1315,21 @@ def test_send_refuses_a_menu_whose_command_lost_a_literal_edge_glyph(monkeypatch
     _screen[0] = screen("rm -- draft")
     assert tap(token()).status_code == 409
     assert sent == []
+
+
+def test_send_refuses_a_menu_whose_file_write_lost_a_leading_bar(monkeypatch, _screen):
+    """An unboxed menu's leading `│` can be the payload of the file it writes, not a
+    gutter: approving `│ branch` must not write `branch`."""
+    def screen(line):
+        return (f"{'─' * 50}\nRequesting permission for:\n   cat > diagram.txt <<'EOF'\n"
+                f"   {line}\n   EOF\n\nRun this command?\n> 1. Yes, run command\n"
+                "  2. No, cancel\n")
+    question = {"prompt": "Run this command?", "answer_style": "menu",
+                "options": ["Yes, run command", "No, cancel"]}
+    for old in ("\u2502 branch", "\u2502 branch \u2502"):
+        watcher = Watcher()
+        watcher.states = [waiting(question, screen(old))]
+        tap, token, sent = _send_app(monkeypatch, watcher)
+        _screen[0] = screen("branch")
+        assert tap(token()).status_code == 409
+        assert sent == []

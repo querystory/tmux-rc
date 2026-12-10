@@ -36,7 +36,7 @@ _FMT = "\t".join(["#{window_panes}", "#{window_zoomed_flag}", "#{pane_active}",
                   f"#{{{MARK}}}", "#{P:#{pane_id} }"])
 
 _REFLOWED = re.compile(r"[\s\u2500-\u259f]+")  # whitespace, box drawing, block elements
-_GUTTERS = ("│", "┃")  # a box's sides, which Claude repeats on every row it wraps
+_GUTTERS = ("│", "┃")  # a box's sides, which Claude draws on every row inside it
 _lock = threading.Lock()  # one read-decide-resize at a time
 # pane -> when the first and the latest still-unread resizes of its window began
 _resized: dict[str, tuple[float, float]] = {}
@@ -72,24 +72,35 @@ def reflow_key(text: str, sep: str = "") -> str:
 
 def answer_key(rows: str) -> str:
     """A menu's rows regardless of the width they were laid out at, for its answer token.
-    Only what a reflow redraws is dropped: line breaks with their padding, a box's side
-    gutters (Claude repeats `│` on every wrapped row and pads up to its right edge), blank
-    rows, and the length of a rule, which stays as one `─` (one rule or a wrapped one: a
-    command's own rule row still counts). A gutter is only a border it can be told apart
-    from content by: a row's leading `│ `, and then one ` │` closing it, so a command's own
-    edge glyph stays ("rm -- draft│" is not "rm -- draft"). Stricter than reflow_key, so
-    two commands that differ in a row's own spacing or a literal glyph never collide
-    ("rm 'a  b'" is not "rm 'a b'"). A break and its indentation can't be told from a wrap
-    on screen, so a menu that differs only there shares a key, and an app's mid-word wrap
-    ("--dry-" / "run") keeps the key changed, costing a reparse rather than a collision."""
+    Only what a reflow redraws is dropped: line breaks with their padding, blank rows, the
+    length of a rule, which stays as one `─` (one rule or a wrapped one: a command's own rule
+    row still counts), and the padding a box puts before its right edge. That padding is
+    only trimmed inside a box framed on its own rows from column 0 (a `╭` top, then only
+    `│…│` rows, to a `╰` bottom), and its gutters stay in the key: in an unboxed menu a
+    leading `│` may be a command's payload (a heredoc writing a diagram), so `│ branch` and
+    `branch` never share a key, at the cost of a reparse when such a row rewraps. Stricter
+    than reflow_key, so two commands that differ in a row's own spacing or a literal glyph
+    never collide ("rm 'a  b'" is not "rm 'a b'"). A break and its indentation can't be
+    told from a wrap on screen, so a menu that differs only there shares a key, and an
+    app's mid-word wrap ("--dry-" / "run") keeps the key changed, costing a reparse rather
+    than a collision."""
+    lines = rows.split("\n")
+    inside: set[int] = set()  # rows between a box's own top and bottom
+    top = None
+    for i, row in enumerate(lines):
+        edge = row.rstrip()
+        if edge[:1] == "╭":
+            top = i
+        elif edge[:1] == "╰" and top is not None:
+            inside.update(range(top + 1, i))
+            top = None
+        elif not (len(edge) > 1 and edge[0] in _GUTTERS and edge[-1] in _GUTTERS):
+            top = None  # not a box row: whatever opened above was no frame
     keyed: list[str] = []
-    for row in rows.split("\n"):
+    for i, row in enumerate(lines):
         text = row.strip()
-        if text[:1] in _GUTTERS and text[1:2] in ("", " "):  # a box's left gutter
-            text = text[1:]
-            if text[-1:] in _GUTTERS and text[-2:-1] in ("", " "):
-                text = text[:-1]  # and its right edge, past the padding
-            text = text.strip()
+        if i in inside:  # the box's own gutters, kept, with its padding trimmed
+            text = f"{text[0]} {text[1:-1].strip()} {text[-1]}"
         cell = text if reflow_key(text) else "─" if text else ""
         if cell and not (cell == "─" and keyed[-1:] == ["─"]):
             keyed.append(cell)
