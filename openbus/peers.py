@@ -293,7 +293,10 @@ def merge_accounts(local: dict, remote: dict[str, dict]) -> dict:
     for name, doc in remote.items():
         for p in doc.get("profiles", []):
             dir_ = tag(p["dir"], name)
-            if (same := by_identity.get(p.get("identity"))) and p["signed_in"]:
+            # One dir per machine: a second dir on the same login there (~/.claude and
+            # ~/.claude-work, say) stays its own account, so picking it launches on it.
+            if ((same := by_identity.get(p.get("identity"))) and p["signed_in"]
+                    and name not in same["on"]):
                 same["panes"] = same["panes"] + [tag(x, name) for x in p["panes"]]
                 same["on"] = {**same["on"], name: p["dir"]}
                 same["also"] = [*same["also"], dir_]
@@ -310,13 +313,12 @@ def merge_accounts(local: dict, remote: dict[str, dict]) -> dict:
                     "same_as": [tag(d, name) for d in p.get("same_as", [])]}
             out.append(mine)
             if mine.get("identity") and mine["signed_in"]:
-                by_identity[mine["identity"]] = mine
-        # A session's default only where it differs from the machine's own (under ""),
-        # which the hub's "" cannot speak for.
-        base = doc.get("sessions", {}).get("", {})
+                by_identity.setdefault(mine["identity"], mine)
+        # Every session's default, as that machine resolves it (its global environment
+        # included); its global one, for a new session there, under "<machine>:".
         for session, dirs in doc.get("sessions", {}).items():
-            if session and (own := {t: tag(d, name) for t, d in dirs.items() if d != base.get(t)}):
-                sessions[tag(session, name)] = own
+            key = tag(session, name) or f"{name}{SEP}"
+            sessions[key] = {t: tag(d, name) for t, d in dirs.items()}
     return {**local, "profiles": out, "sessions": sessions}
 
 
@@ -341,7 +343,12 @@ def merge_usage(accounts: dict, local: list[dict], remote: dict[str, list[dict]]
             dirs = [tag(d, name) if name else d for d in row.get("dirs", [])]
             panes = [tag(x, name) if name else x for x in row.get("panes", [])]
             if kept := next((metered[k] for k in keys(row, dirs) if k in metered), None):
-                kept["panes"] = kept["panes"] + panes  # its panes on this machine, on one meter
+                both = kept["panes"] + panes  # its panes on this machine, on one meter
+                if row.get("windows") and not kept.get("windows"):  # a reading beats none
+                    fresh = {**row, "dirs": kept["dirs"]}
+                    kept.clear()
+                    kept.update(fresh)
+                kept["panes"] = both
                 continue
             out.append(kept := {**row, "dirs": dirs, "panes": panes})
             metered.update(dict.fromkeys(keys(row, dirs), kept))

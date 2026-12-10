@@ -221,8 +221,10 @@ def test_same_login_on_two_machines_is_one_account():
     assert lab_only["on"] == {"lab": "/home/u/.claude"}
     # Each machine's standard dir, for a new window there that names no account.
     assert (work["default_on"], home["default_on"], lab_only["default_on"]) == ([""], [], ["lab"])
-    # Sessions: lab's own defaults, prefixed; one equal to lab's global default says nothing.
-    assert merged["sessions"] == {"lab:exp": {"claude": "lab:/home/u/.claude-w"}}
+    # Sessions: lab's defaults as lab resolves them, prefixed; its global one under "lab:".
+    assert merged["sessions"] == {"lab:": {"claude": "lab:/home/u/.claude"},
+                                  "lab:main": {"claude": "lab:/home/u/.claude"},
+                                  "lab:exp": {"claude": "lab:/home/u/.claude-w"}}
     assert merged["shared"] == HUB["shared"]
 
 
@@ -246,6 +248,14 @@ def test_identity_not_name_or_dir_matches():
     assert lab_only["panes"] == ["lab:%4", "gpu:%5"]
     assert lab_only["also"] == ["gpu:/home/u/.claude-x"]
     assert len(merged["profiles"]) == 3
+
+
+def test_two_dirs_on_one_login_on_a_peer_stay_two_choices():
+    lab = {"profiles": [profile("/home/u/.claude", "Work", "aaa", 0, ["%3"]),
+                        profile("/home/u/.claude-work", "Work", "aaa", 0, ["%4"])]}
+    work, _, second = peers.merge_accounts(HUB, {"lab": lab})["profiles"]
+    assert work["on"] == {"": "/home/u/.claude", "lab": "/home/u/.claude"}
+    assert second["on"] == {"lab": "/home/u/.claude-work"} and second["panes"] == ["lab:%4"]
 
 
 def test_an_offline_peer_leaves_the_hubs_accounts_as_they_are():
@@ -281,6 +291,12 @@ def test_usage_is_one_meter_per_login():
         (["/home/u/.claude"], ["%1", "lab:%3"]), (["/home/u/.claude-home"], ["%2"]),
         (["lab:/home/u/.claude"], ["lab:%4"])]
     assert peers.merge_usage(merged, local, {}) == local
+    # The hub's meter has no reading yet: lab's is used, still on one row with both panes.
+    blank = [{"provider": "claude", "dirs": ["/home/u/.claude"], "panes": ["%1"], "windows": [],
+              "error": "no data yet"}]
+    (work,) = peers.merge_usage(merged, blank, {"lab": lab[:1]})
+    assert (work["windows"], work["panes"]) == ([{"pct": 10}], ["%1", "lab:%3"])
+    assert "error" not in work
 
 
 def test_unchanged_version_still_refreshes_state():

@@ -86,9 +86,10 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
   const badge = (p, after = "") => `<span class="acct-badge" style="--a:var(--acct-${p.color})" title="${esc(`${p.name}: ${p.tilde}`)}">${dot(p)}<span>${esc(p.name)}</span>${after}</span>`;
   // The account a new window in this session starts on: the dir its tmux environment sets,
   // else (nothing sets it) the provider's standard dir; null if that is no signed-in account.
-  // On another machine, that machine's standard dir (default_on: openbus/peers.py).
+  // On another machine, that machine's own: its global default for a new session (under
+  // "<machine>:"), else its standard dir (default_on: openbus/peers.py).
   const defaultOf = (session, provider, m = machineOfPane(session)) => {
-    const dir = defaults[session]?.[provider], p = dir ? byDir(dir) : profiles.find((a) => a.provider === provider && (a.default_on ? a.default_on.includes(m) : a.default));
+    const dir = defaults[session || (m && `${m}:`)]?.[provider], p = dir ? byDir(dir) : profiles.find((a) => a.provider === provider && (a.default_on ? a.default_on.includes(m) : a.default));
     return p?.signed_in ? p : null;
   };
 
@@ -206,7 +207,8 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
         if (provider !== step?.provider) return "";
         return `<label>${title(provider)} account <small class="acct-why">${title(provider)} starts signed in as this account</small></label><div class="acct-pick">`
           + mine.map((p) => `<button type="button" data-provider="${provider}" data-dir="${esc(p.dir)}" aria-pressed="${p === pick}" style="--a:var(--acct-${p.color})" title="${esc(sub(p))}">${dot(p)}<strong>${esc(p.name)}</strong></button>`).join("")
-          + `<button type="button" class="add" data-add>+ Add account</button></div>`
+          // Adding signs in on the hub: offered only when the window opens there.
+          + (machine() ? "" : `<button type="button" class="add" data-add>+ Add account</button>`) + "</div>"
           // The session's default, as a sentence: make the picked account every new window's
           // here (tmux set-environment on change), and what happens otherwise.
           + (!session ? `<p class="acct-default">${startsOn(def)}</p>`
@@ -464,7 +466,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     badge: (paneId) => { const p = ofPane(paneId); return p ? badge(p) : ""; },
     // A session's own default, per provider with several: where its dir differs from the
     // global environment's (under "", which the server folds into every session).
-    sessionBadge: (session) => Object.keys(ENV).filter((pr) => several(pr) && set(session, pr) && defaults[session][pr] !== defaults[""]?.[pr]).map((pr) => defaultOf(session, pr)).filter(Boolean).map((p) => badge(p)).join(""),
+    sessionBadge: (session) => Object.keys(ENV).filter((pr) => several(pr) && set(session, pr) && defaults[session][pr] !== defaults[machineOfPane(session) && `${machineOfPane(session)}:`]?.[pr]).map((pr) => defaultOf(session, pr)).filter(Boolean).map((p) => badge(p)).join(""),
     // The consent card: which account a chat action lands on.
     consent: (paneId) => { const p = ofPane(paneId); return p ? `<small class="voice-meta acct-on">on ${badge(p)}</small>` : ""; },
     profile: byDir, list: () => profiles, chip: (p) => badge(p), owner: owning, // the Fleet graph's Account lens
