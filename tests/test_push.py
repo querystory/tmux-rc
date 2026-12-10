@@ -646,6 +646,10 @@ def test_key_notice_frame_is_its_own_rows():
         return screen(command=f"sleep {wait}; echo worker needs approval for Bash")
     assert question_rows(question, quoted("10s")) == visible(quoted("10s"))
     assert question_rows(question, quoted("10s")) != question_rows(question, quoted("20s"))
+    # Quoted on one row above while the notice wraps it: still two copies, the whole screen.
+    above = "$ echo worker needs approval for Bash\n" + screen().replace(
+        "approval for Bash\n", "approval\n ┃ for Bash\n", 1)
+    assert question_rows(question, above) == visible(above)
 
 
 def test_action_refuses_a_screen_advanced_from_the_keyboard(tmp_path, monkeypatch, _screen):

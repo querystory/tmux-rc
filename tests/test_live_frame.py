@@ -94,3 +94,18 @@ def test_a_key_question_s_token_rides_with_its_frame_and_ends_the_hold(monkeypat
     monkeypatch.setattr(server, "LIVE_HOLD_SECONDS", 0.0)
     monkeypatch.setattr(server, "LIVE_CHECK_SECONDS", 0.0)
     assert _run(server.live_frame("%1", frame=h, question="t1"))["question"] == "t1"
+
+
+def test_reread_reparses_a_pane_on_the_deck_only(monkeypatch):
+    """A chord tap held back for a token /live no longer shows asks for a fresh parse."""
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from fastapi.testclient import TestClient
+
+    watcher = SimpleNamespace(states=[{"pane_id": "%1"}], request_reparse=Mock())
+    monkeypatch.setitem(server.app.state._state, "watcher", watcher)
+    client = TestClient(server.app)
+    assert client.post("/api/panes/%251/reread").json() == {"ok": True}
+    client.post("/api/panes/%259/reread")
+    watcher.request_reparse.assert_called_once_with("%1")

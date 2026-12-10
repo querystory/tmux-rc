@@ -850,13 +850,13 @@ def _key_notice_rows(question: dict, visible: str) -> str:
     The notice's command and key hint are in it, whichever row the prompt quotes, so a new
     ask under the same keys is a new frame, while rows outside it that keep moving (agy's
     swarm workers, their count and timers on the status line) are not. A prompt on no one
-    row (wrapped across two) or on several (also quoted in a command) has no box to find,
-    so the frame is the whole visible screen, verbatim: the normalized one would erase a
-    changed duration, and a stale key would approve the new command."""
+    row (wrapped across two) or on several (also quoted in a command, wrapped or not) has
+    no box to find, so the frame is the whole visible screen, verbatim: the normalized one
+    would erase a changed duration, and a stale key would approve the new command."""
     prompt = question.get("prompt") or None
     lines = visible.split("\n")
     at = [i for i, line in enumerate(lines) if isinstance(prompt, str) and prompt in line]
-    if len(at) != 1:
+    if len(at) != 1 or _quoted(prompt, visible) != 1:
         return visible
     head = lines[at[0]]
     border = head[:len(head) - len(head.lstrip(" │┃"))].rstrip()

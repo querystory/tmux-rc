@@ -2112,7 +2112,9 @@ async function answer(id, option, index, offer = false) {
   if (chord && (active !== id || !terminalVisible() || detailId !== id || paintedFrame !== latestFrame || captureDirty)) {
     navigate(id, "terminal"); notice("Check the command on screen, then tap again."); return settle(false);
   }
-  if (chord && !shownChord(q, liveQuestion)) { notice(CHANGED); startState(); return settle(false); }
+  if (chord && !shownChord(q, liveQuestion)) { // a fresh parse brings the token that matches
+    notice(CHANGED); post(paneUrl(id, "reread")).catch(() => {}); startState(); return settle(false);
+  }
   if ((cursor || !body) && active !== id) navigate(id);
   // Delivered: a walk says so as its select lands, before it waits on the picker to close.
   settle(!!(cursor ? await pickCursorRow(cursorIO(id, () => settle(true)), option, index)

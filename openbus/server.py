@@ -1339,6 +1339,17 @@ def _picker_after(pane_id: str, body: SendBody) -> dict:
     return result
 
 
+@app.post("/api/panes/{pane_id}/reread")
+def reread(pane_id: str):
+    """Parse a pane again now: a chord tap the phone held back, its card's token not the
+    one /live shows, asks for it. A repaint the parse's fingerprint ignores (a timer) can
+    move a key notice's frame, and only a fresh parse issues the token for the new one."""
+    w = app.state.watcher
+    if any(s.get("pane_id") == pane_id for s in w.states):
+        w.request_reparse(pane_id)
+    return {"ok": True}
+
+
 @app.post("/api/panes/{pane_id}/click")
 def click(pane_id: str, body: ClickBody, request: Request):
     """A tap on the live terminal, forwarded as a mouse click when the pane's app takes
