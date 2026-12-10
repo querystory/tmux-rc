@@ -900,6 +900,9 @@ async def get_state(v: int | None = None):
     up within the fast-poll cadence instead of a fixed 2s interval. Omitting `v` returns
     immediately (unchanged legacy behavior)."""
     w = app.state.watcher
+    note_deck_poll = getattr(w, "note_deck_poll", None)
+    if note_deck_poll is not None:
+        note_deck_poll()
     push = getattr(app.state, "push", None)
     version = w.state_version()
     # Only long-poll once the watcher has produced an initial state (version > 0).
