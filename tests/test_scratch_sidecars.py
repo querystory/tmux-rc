@@ -209,12 +209,13 @@ def test_each_folder_version_is_worked_once(tmp_path, monkeypatch):
     _page(tmp_path)
     shots = []
     for _ in range(2):
-        S.queue(tmp_path, WEB_DIR, listed := scratch.items(tmp_path))
+        S.queue(tmp_path, WEB_DIR, listed := scratch.items(tmp_path),
+                then=lambda i: done.append(("then", i["name"])))  # after: a copy's re-sync
         shots.append(listed[0]["shot"])
         while (worker := S._worker) is not None:
             worker.join()
     assert shots == ["pending", "failed"]  # what the card says meanwhile; the shot made none
-    assert [what for what, _ in done] == ["shot", "said"] and done[0][1].endswith("/p/")
+    assert [what for what, _ in done] == ["shot", "said", "then"] and done[0][1].endswith("/p/")
     folder = tmp_path / "p"  # replaced by a copy with the same mtimes: a new folder all the same
     folder.rename(tmp_path / "old")
     _page(tmp_path)
@@ -223,7 +224,7 @@ def test_each_folder_version_is_worked_once(tmp_path, monkeypatch):
     S.queue(tmp_path, WEB_DIR, scratch.items(tmp_path))
     while (worker := S._worker) is not None:
         worker.join()
-    assert len(done) == 4
+    assert len(done) == 5
     S.queue(tmp_path, WEB_DIR, scratch.items(tmp_path), describe=False)
     assert S._worker is None  # nothing new to do
 
@@ -295,6 +296,26 @@ def test_a_whole_page_is_drawn_at_its_width_and_ratio_and_cut_when_tall(tmp_path
     assert drawn == S.MAX_HEIGHT < height
     with Image.open(io.BytesIO(png)) as im:
         assert im.size[1] == S.MAX_PIXELS and im.size[0] == round(780 * S.MAX_PIXELS / 12000)
+
+
+GREEN = "<body style='margin:0;background:#0a0'>"
+
+
+@pytest.mark.skipif(not S.browser(), reason="no bundled headless shell here")
+@pytest.mark.parametrize("page", [  # what a sandboxed frame draws below the fold; a footer
+    # under a section as tall as the window, which a taller window would push out of the shot
+    (f"<div style='height:2000px'></div><iframe sandbox srcdoc=\"{GREEN}\" "
+     "style='border:0;display:block;height:300px'>"),
+    "<div style='height:100vh'></div><div style='height:300px;background:#0a0'></div>",
+    ("<div style='height:2300px;overflow:hidden'><div style='height:100vh'></div>"  # same height
+     "<div style='height:300px;background:#0a0'></div></div>"),
+    ("<div style='height:2300px;overflow:hidden'><div style='height:300px;background:#0a0;"
+     "transform:translateY(100vh)'></div></div>")])
+def test_the_foot_of_a_page_is_in_its_shot(tmp_path, page):
+    _page(tmp_path, "foot", page=f"<body style='margin:0'>{page}")
+    png, *_ = S.capture(tmp_path, WEB_DIR, "foot", "", (390, 844), 1, dark=False)
+    with Image.open(io.BytesIO(png)) as im:
+        assert (0, 170, 0) in {px for _, px in im.convert("RGB").getcolors()}
 
 
 def test_a_folder_archived_before_its_shot_is_shot_once_restored(tmp_path, monkeypatch):

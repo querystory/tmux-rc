@@ -62,3 +62,20 @@ test("the phone row, the sidebar row and card, and the rail icon are anchors to 
   assert.equal(made[0].tagName, "a");
   assert.equal(made[0].href, "#pane=%257");
 });
+
+test("a notice's Open with an href is a link: a plain click runs it, a modified one opens a tab", () => {
+  const box = new Element("p"), ran = [];
+  const sandbox = { $: (id) => (id === "scratch-viewer" ? {} : box), show() {}, text() {}, clearTimeout() {}, setTimeout() {}, shared: null, noticeTimer: 0, document: { createElement: (tag) => new Element(tag) } };
+  vm.createContext(sandbox);
+  vm.runInContext(`${from(app, "const plainClick = ", "// A pane's row")}${from(app, "function notice(", "const accounts = ")}; this.notice = notice;`, sandbox);
+  sandbox.notice("Updated: a page", 0, ["Open", () => ran.push("open"), "/scratch/a-page/"]);
+  const a = box.lastChild;
+  assert.equal(a.tagName, "a");
+  assert.equal(a.href, "/scratch/a-page/");
+  for (const options of [{ ctrlKey: true }, { metaKey: true }, { button: 1 }]) assert.equal(click(a, options), false);
+  assert.deepEqual(ran, []);
+  assert.equal(click(a), true);
+  assert.deepEqual(ran, ["open"]);
+  sandbox.notice("Archived 1 page.", 0, ["Undo", () => ran.push("undo")]);
+  assert.equal(box.lastChild.tagName, "button");
+});
