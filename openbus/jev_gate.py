@@ -80,7 +80,8 @@ def _float_env(name: str, default: float) -> float:
 def is_enabled() -> bool:
     flag = os.environ.get("TMUXRC_JEV_GATE", "").strip().lower()
     key = os.environ.get("TYPESAFE_API_KEY", "").strip()
-    return flag in _ENABLED_VALUES and bool(key)
+    custom_url = os.environ.get("TMUXRC_JEV_URL", "").strip()
+    return flag in _ENABLED_VALUES and (bool(key) or bool(custom_url))
 
 
 def _screen_tail(text: str) -> str:
@@ -112,13 +113,14 @@ def should_skip_running_parse(pane, text: str) -> bool:
         }
     ).encode("utf-8")
 
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+
     req = urllib.request.Request(
         url,
         data=body,
-        headers={
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-        },
+        headers=headers,
         method="POST",
     )
 

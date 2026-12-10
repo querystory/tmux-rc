@@ -88,6 +88,7 @@ def _watcher_harness(monkeypatch, frame_holder, *, activity="running", question=
 def test_disabled_by_default_and_missing_key(monkeypatch):
     monkeypatch.delenv("TMUXRC_JEV_GATE", raising=False)
     monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
+    monkeypatch.delenv("TMUXRC_JEV_URL", raising=False)
 
     called = {"n": 0}
 
@@ -165,6 +166,33 @@ def test_request_payload_tail_trimming_and_env_overrides(monkeypatch):
     assert set(captured["body"]["questions"].keys()) == {"activity", "needs_user"}
     assert captured["body"]["questions"]["activity"]["type"] == "choice"
     assert captured["body"]["questions"]["needs_user"]["type"] == "noul"
+
+
+def test_keyless_custom_url_enabled_and_omits_auth_header(monkeypatch):
+    monkeypatch.setenv("TMUXRC_JEV_GATE", "1")
+    monkeypatch.setenv("TMUXRC_JEV_URL", "http://127.0.0.1:3425/v1/systemone")
+    monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
+
+    assert J.is_enabled() is True
+
+    captured = {}
+
+    def fake_urlopen(req, timeout):
+        captured["url"] = req.full_url
+        captured["method"] = req.get_method()
+        captured["auth"] = req.get_header("Authorization")
+        captured["headers"] = dict(req.header_items())
+        captured["content_type"] = req.get_header("Content-type")
+        return _FakeResponse(_jev_payload("working", 0.96, 0.02))
+
+    monkeypatch.setattr(J.urllib.request, "urlopen", fake_urlopen)
+
+    assert J.should_skip_running_parse(_Pane(), "Working...") is True
+    assert captured["url"] == "http://127.0.0.1:3425/v1/systemone"
+    assert captured["method"] == "POST"
+    assert captured["auth"] is None
+    assert "Authorization" not in captured["headers"]
+    assert captured["content_type"] == "application/json"
 
 
 @pytest.mark.parametrize(
