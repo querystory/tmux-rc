@@ -110,15 +110,15 @@ def reconcile() -> None:
             pass
 
 
-def refresh(harness: str, session_id: str, transcript: Path, home: Path) -> None:
+def refresh(harness: str, session_id: str, transcript: Path, home: Path, root: Path) -> None:
     """Bring one Claude or Codex session's entry, and its subagents', up to date from the
-    account dir it is in."""
+    account dir it is in, in the index under `root`."""
     args = ["index", transcript] if harness == "claude" else ["codex", session_id]
     if exe := binary():
         with suppress(subprocess.SubprocessError, OSError):  # the entry as it was
             subprocess.run([exe, *args], capture_output=True, timeout=60, check=False,
-                           env={**os.environ, **({"CODEX_HOME": str(home)}
-                                                 if harness == "codex" else {})})
+                           env={**os.environ, "AGENT_HISTORY_DIR": str(root),
+                                **({"CODEX_HOME": str(home)} if harness == "codex" else {})})
 
 
 @functools.cache  # once per path, not every snapshot: the fix is a rebuild, not a retry
@@ -144,11 +144,11 @@ def live(claude_home: str | None = None) -> dict | None:
     return result
 
 
-def _entries():
+def _entries(root: Path | None = None):
     """Every index entry's front matter, read straight from the index (its documented
     contract, see agent-history/README.md) rather than via the binary: no `resolve` call
     can list without a query, and reading a few header lines per entry takes milliseconds."""
-    root = Path(os.environ.get("AGENT_HISTORY_DIR") or Path.home() / "agent-history")
+    root = root or Path(os.environ.get("AGENT_HISTORY_DIR") or Path.home() / "agent-history")
     for path in (root / "index").glob("*/**/*.md"):
         meta = {}
         try:
@@ -164,9 +164,10 @@ def _entries():
         yield {**meta, "entry": str(path)}
 
 
-def family(session_id: str) -> list[dict]:
-    """A session's own entry first, then its subagents', theirs included."""
-    by_id = {e.get("session_id"): e for e in _entries()}
+def family(session_id: str, root: Path) -> list[dict]:
+    """A session's own entry first, then its subagents', theirs included, from the index
+    under `root`."""
+    by_id = {e.get("session_id"): e for e in _entries(root)}
     return sorted((e for e in by_id.values() if _root(e, by_id).get("session_id") == session_id),
                   key=lambda e: e["session_id"] != session_id)
 

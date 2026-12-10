@@ -32,10 +32,10 @@ def build(session: expunge.Session, files: list[Path], worked: list[dict]) -> di
     """The report on a pane's session. `files` are its transcript's, oldest first; `worked`
     the PRs the watcher saw it work on, beside those the index says it opened."""
     with _ONE:
-        sid = session.session_id
+        sid, index = session.session_id, session.index.parents[1]  # the one Expunge clears
         with expunge.lock:  # an entry written while its session is deleted would outlive it
-            agent_history.refresh(session.harness, sid, files[-1], session.root)
-        family = agent_history.family(sid)
+            agent_history.refresh(session.harness, sid, files[-1], session.root, index)
+        family = agent_history.family(sid, index)
         own = next((e for e in family if e["session_id"] == sid), None)
         typed = agent_history.typed(own) if own else None
         refs = [_ref(url) for e in family for url in e.get("prs") or []]

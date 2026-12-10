@@ -30,7 +30,7 @@ def entry(root, name, messages=(), **meta):
 def world(tmp_path, monkeypatch):
     """A Claude transcript, its index, GitHub's PRs by number and the model's answers."""
     monkeypatch.setattr(accounts, "store_path", lambda: tmp_path / "state/accounts.json")
-    monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path / "ah"))
+    monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path / "the-daemons-own"))
     monkeypatch.setattr(agent_history, "binary", lambda: None)
     stale._judged.cache_clear()
     monkeypatch.setattr(report, "_merged", {})
@@ -39,7 +39,8 @@ def world(tmp_path, monkeypatch):
     path.write_text(json.dumps({"type": "user", "origin": {"kind": "human"},
                                 "message": {"content": "Plan the beds."}}) + "\n")
     w = SimpleNamespace(root=tmp_path / "ah", path=path, github={}, answers=[LEFT], asked=[],
-                        read=[], session=Session("claude", SID, tmp_path, tmp_path, 1, "1"))
+                        read=[], session=Session("claude", SID, tmp_path,
+                                                tmp_path / "ah/index/claude", 1, "1"))
 
     def read_prs(refs, fields):
         w.read.append((list(refs), fields))
@@ -73,6 +74,15 @@ def test_stepping_in_counts_the_persons_messages_after_the_first(world):
         ("typed", "/model opus"), ("typed", "/compact"),  # the second asks for nothing
         ("queued", "Use larch."), ("sdk", "a headless prompt")])
     assert world.build()["stepped_in"] == 2
+
+
+def test_the_index_refreshed_is_the_panes_own_the_one_expunge_clears(world, monkeypatch):
+    ran = []
+    monkeypatch.setattr(agent_history, "binary", lambda: "/bin/agent-history")
+    monkeypatch.setattr(agent_history.subprocess, "run", lambda args, env, **_: ran.append(
+        (args[1:], env["AGENT_HISTORY_DIR"])))
+    world.build()
+    assert ran == [(["index", world.path], str(world.root))]
 
 
 def test_a_session_the_index_lacks_is_not_counted_as_zero(world):
