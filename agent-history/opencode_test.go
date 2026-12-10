@@ -70,3 +70,9 @@ func TestReconcileIndexesOpencode(t *testing.T) {
 	e, _ = ReadEntry(indexPath("opencode", "", "ses_main"))
 	check(t, "last_active after a change", e.LastActive, "2026-09-21T14:14:59.000Z")
 }
+
+func TestOpencodeIdentityPathWithHash(t *testing.T) {
+	if id, _ := opencodeIdentity("/data/archive#1/opencode.db#ses_main"); id != "ses_main" {
+		t.Fatalf("id = %q, want ses_main", id)
+	}
+}

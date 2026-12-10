@@ -77,7 +77,8 @@ func opencodeSessions() ([][]string, error) {
 }
 
 func opencodeIdentity(ref string) (id, parent string) {
-	_, id, _ = strings.Cut(ref, "#")
+	// The last "#": a database path may contain one, a session ID cannot.
+	id = ref[strings.LastIndex(ref, "#")+1:]
 	return id, opencodeRows[id].Parent
 }
 
