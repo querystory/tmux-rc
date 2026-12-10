@@ -1079,7 +1079,7 @@ class Watcher:
                 s.get("secret"),  # the composer mode: a tty change with an unchanged screen
                 bool(s.get("stale")),  # crossing the line moves the pane to Stale; idle as ever
                 (s.get("stale") or {}).get("verdict"),  # judged off the tick: lands on a later one
-                tuple((p.get("repo"), p.get("number"), p.get("title"), p.get("draft"), p.get("state"))
+                tuple(tuple(map(p.get, ("repo", "number", "title", "draft", "state")))
                       for p in (s.get("prs") or [])),
                 # The card renders it, and a refresh can land with no other deck
                 # change (idle pane, cadence elapsed) — the hold must still return.
