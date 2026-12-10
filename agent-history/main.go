@@ -170,11 +170,13 @@ var validID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 // the transcript to a detached child and returns at once, so a hook never slows or
 // breaks the session, and it never writes to stdout, so it never injects context.
 // Named, a harness whose hook payload has no transcript path (opencode, Freehand) has
-// its sessions refreshed instead: all of them cost about what one does.
+// its sessions refreshed instead: all of them cost about what one does. A due full
+// reconcile starts beside that refresh, not instead of it: it skips when another is
+// running, which may have read this harness before the turn that called the hook.
 func hook(harness []string) {
 	if len(harness) > 0 {
 		if reconcileDue() {
-			harness = nil
+			detach("reconcile")
 		}
 		detach(append([]string{"reconcile"}, harness...)...)
 		return

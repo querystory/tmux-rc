@@ -38,7 +38,14 @@ HOOKS = {
 # opencode and Freehand take their hooks in their own config (agent-history/README.md):
 # without one, their sessions still arrive, only up to hours late with a reconcile.
 OTHER_HOOKS = {"opencode": (".config/opencode/plugin/*.[jt]s", ".config/opencode/plugins/*.[jt]s"),
-               "freehand": (".freehand/config.json",)}
+               "freehand": ("config.json",)}
+
+
+def hook_dir(harness: str) -> Path:
+    """Where a harness's hook patterns are rooted: Freehand's home may be moved."""
+    if harness == "freehand":
+        return Path(os.environ.get("FREEHAND_HOME") or Path.home() / ".freehand")
+    return Path.home()
 
 
 def settings_files() -> list[Path]:
@@ -102,7 +109,7 @@ def check() -> int:
                 problems.append(f"{path}: no {event} hook ({marker}){tail}")
     for harness, patterns in OTHER_HOOKS.items():
         hook = f"agent-history hook {harness}"
-        files = [f for p in patterns for f in Path.home().glob(p)]
+        files = [f for p in patterns for f in hook_dir(harness).glob(p)]
         if shutil.which(harness) and not any(hook in f.read_text() for f in files):
             problems.append(f"{harness} never runs `{hook}` (agent-history/README.md)")
     # The digest timer is its own install: without it the dashboard's Digest card just

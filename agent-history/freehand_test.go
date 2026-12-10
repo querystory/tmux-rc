@@ -51,3 +51,12 @@ func TestReadFreehand(t *testing.T) {
 		t.Errorf("entries = %v, want both sessions", entries)
 	}
 }
+
+// A messages.json that doesn't parse fails the read, rather than indexing an empty session.
+func TestReadFreehandMalformed(t *testing.T) {
+	t.Setenv("FREEHAND_HOME", t.TempDir())
+	files := writeFreehand(t, "20261201-110000-ghi789", `{"cwd":"/src","created":"2026-12-01T11:00:00-0800"}`, `[{"text":"half`)
+	if _, err := ReadFreehand(files); err == nil {
+		t.Error("read a truncated messages.json without error")
+	}
+}

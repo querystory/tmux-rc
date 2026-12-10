@@ -30,8 +30,12 @@ func ReadFreehand(files []string) (Session, error) {
 	if err != nil {
 		return Session{}, err
 	}
-	if data, err := os.ReadFile(files[1]); err == nil { // none until the first message
-		json.Unmarshal(data, &said)
+	// None until the first message. One that doesn't parse is an error, not an empty
+	// session, so the entry it would replace stays until a later read succeeds.
+	if data, err := os.ReadFile(files[1]); err == nil {
+		if err := json.Unmarshal(data, &said); err != nil {
+			return Session{}, err
+		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return Session{}, err
 	}
