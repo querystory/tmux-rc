@@ -648,6 +648,8 @@ def test_the_reader_cuts_a_long_turn_where_its_markdown_still_reads(tmp_path):
     closed = "```\nsay `hi\n```\n" + "y" * 30 + "\nSee `a.md`."  # a closed fence, whatever it holds
     assert transcript._clip(closed, 20) == "...\nSee `a.md`."
     assert transcript._clip("Result." + " " * 30, 20) == "...\n"
+    assert transcript._clip(r"Type \` then \\`a b` and " + "y" * 20 + " see `c.md`.", 14) == \
+        "...\nsee `c.md`."  # an escaped backtick opens nothing; an escaped backslash does
     path = tmp_path / "t.jsonl"  # the person's turn shows as typed, so it is cut as before
     _write(path, [{"type": "user", "origin": {"kind": "human"}, "message": {"content": "`a ``x`"}}])
     assert transcript.turns(path, 1, chars=4, reader=True) == [("user", "...``x`")]

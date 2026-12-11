@@ -335,9 +335,13 @@ def _clip(text: str, chars: int) -> str:
 
 def _unclosed(text: str) -> str:
     """The backtick run that opened the code span or fence `text` ends inside (a fence's with
-    its line break), else "": only a run as long closes a span, a fence's at a line start."""
+    its line break), else "": only a run as long closes a span, a fence's at a line start, and
+    a backslash keeps a backtick outside them literal."""
     run, i = "", 0
     while (i := text.find("`", i)) >= 0:
+        if not run and (i - len(text[:i].rstrip("\\"))) % 2:  # an escaped backtick is literal
+            i += 1
+            continue
         j = i
         while j < len(text) and text[j] == "`":
             j += 1
