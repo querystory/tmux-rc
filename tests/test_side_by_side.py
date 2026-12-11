@@ -295,7 +295,7 @@ def test_models_are_those_of_the_session_the_run_opens_in(repo, tmp_path):
     whose.write_text('#!/bin/sh\necho "model-of-$CODEX_HOME"\n')
     os.chmod(whose, 0o755)
     (repo / "src").mkdir()
-    for session, folder in (("other", "/"), ("bakery", str(repo))):
+    for session, folder in (("attic", "/"), ("bakery", str(repo))):  # attic is listed first
         T.new_session(session, folder, "sleep 60")
         T.set_env("CODEX_HOME", session, session)
     for asked in (repo, repo / "src"):  # a folder inside it opens in the same one
