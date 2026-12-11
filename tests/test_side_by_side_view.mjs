@@ -236,11 +236,34 @@ test("a run started or picked on another client shows up here", { skip }, async 
   } finally { await api.close(); }
 });
 
+test("an older list never replaces a newer one, and a failed one is asked for again", { skip }, async () => {
+  const api = await demo.startDemo();
+  try {
+    let asked = 0, pick = null, version = 1, free;
+    const slow = new Promise((go) => { free = go; });
+    const page = await api.open(demo.PHONE, "light", "", undefined, async (page) => {
+      await page.route("**/api/side-by-side", async (r) => { const n = ++asked; if (n === 1) return r.abort(); // the first fails
+        const res = await r.fetch(), d = await res.json(); d.runs[0].pick = pick; if (n === 3) await slow; return r.fulfill({ json: d }); });
+      await page.route("**/api/state*", async (r) => { try { const res = await r.fetch({ url: r.request().url().replace(/\?.*/, ""), timeout: 0 }), d = await res.json();
+        await new Promise((go) => { setTimeout(go, 300); }); d.version = ++version; await r.fulfill({ json: d }); } catch (e) { if (!/closed|disposed/.test(e.message)) throw e; } });
+    });
+    await page.click("#side-by-side:not([hidden])"); // there at all: asked again after the failure
+    await page.waitForFunction(() => document.querySelector(".sbs-entry"));
+    while (asked < 3) await page.waitForTimeout(50); // opening the view asked: that one is slow, and knows no pick
+    pick = 0;
+    await page.click('[data-act="refresh"]');
+    await page.waitForSelector(".sbs-entry.picked");
+    free(); await page.waitForTimeout(500);
+    assert.equal(await page.locator(".sbs-entry.picked").count(), 1);
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+  } finally { await api.close(); }
+});
+
 test("the sheet offers a repository, and says what is wrong in words", { skip }, async () => {
   const api = await demo.startDemo();
   try {
     const page = await api.open(demo.PHONE, "light"), sent = [];
-    await page.route("**/api/side-by-side/source?*", (r) => (/nowhere/.test(r.request().url()) ? r.fulfill({ status: 422, json: { detail: "That folder is not in a git repository." } }) : r.fallback()));
+    await page.route("**/api/side-by-side/source?*", (r) => (/nowhere/.test(r.request().url()) ? r.fulfill({ status: 422, json: { detail: "That is not a folder in a git repository." } }) : r.fallback()));
     await page.route("**/api/side-by-side", (r) => { if (r.request().method() === "GET") return r.fallback(); sent.push(r.request().postDataJSON()); return r.fulfill({ status: 409, json: { detail: "The repository changed" } }); });
     await page.click("#new-window"); await page.waitForSelector("#launch-choices button"); await page.click("#launch-several");
     await page.waitForFunction(() => /7be41c09/.test(document.getElementById("compare-src").textContent)); // not home: the last repository worked in

@@ -125,33 +125,33 @@ def repos(folders: list[str]) -> list[str]:
 def source(cwd: str) -> dict:
     """The checkout a run would start from, and what of it the copies will not have: what the
     phone shows before launch."""
-    if not os.path.isdir(cwd):
-        raise ValueError("There is no such folder.")
     try:
         top = _git(cwd, "rev-parse", "--show-toplevel").strip()
+        inside = _git(cwd, "rev-parse", "--show-prefix").strip().rstrip("/")
     except ValueError as e:
-        raise ValueError("That folder is not in a git repository.") from e
+        raise ValueError("That is not a folder in a git repository.") from e
     try:
         base = _git(top, "rev-parse", "--verify", "HEAD^{commit}").strip()
     except ValueError as e:
         raise ValueError("That repository has no commit to start from.") from e
     ignored = _git(top, "ls-files", "-z", "--others", "--ignored", "--exclude-standard",
                    "--directory").split("\0")[:-1]
-    inside = os.path.relpath(os.path.realpath(cwd), top)
     return {"repo": top, "base": base,
             # What later git calls use: `top` may be a linked worktree, removed before the run is.
             "git": _git(top, "rev-parse", "--path-format=absolute", "--git-common-dir").strip(),
             "from": _git(top, "rev-parse", "--abbrev-ref", "HEAD").strip(),
             "uncommitted": len(_changed(top)),
-            "inside": "" if inside == "." else inside,
+            "inside": inside,
             "submodules": os.path.exists(f"{top}/.gitmodules"),
             # A missing .env is what stops a project from running, so it is named first.
             "ignored": sorted(ignored, key=lambda p: not Path(p).name.startswith(".env"))[:3]}
 
 
 def _changed(top: str | Path) -> list[str]:
-    """Each changed or untracked file. No optional locks: an agent may be using git there."""
-    return _git(top, "--no-optional-locks", "status", "--porcelain").splitlines()
+    """Each changed or untracked file, also where the user's settings hide the untracked. No
+    optional locks: an agent may be using git there."""
+    return _git(top, "--no-optional-locks", "status", "--porcelain",
+                "--untracked-files=normal").splitlines()
 
 
 def models(entry: dict, cwd: str) -> list[str]:
@@ -237,8 +237,9 @@ def create(cwd: str, prompt: str, picks: list[tuple[dict, str | None]],
 
 def _open(launcher: dict, model: str | None, entry: dict, n: int, prompt: str, repo: str) -> dict:
     # A window closes with its agent, taking the reason along: so as the agent exits, how it
-    # went and what the window last showed are written to $0.
-    script = (launcher["command"] + ' "$@"; code=$?; { echo "$code"; '
+    # went and what the window last showed are written to $0. In a subshell, as a launcher may
+    # `exec` its agent.
+    script = ("( " + launcher["command"] + ' "$@" ); code=$?; { echo "$code"; '
               'tmux capture-pane -p -S -200 -t "$TMUX_PANE"; } > "$0"')
     command = ["sh", "-c", script, str(_exit_file(entry, n)),
                *(["--model", model] if model else []), *AGENTS[launcher["icon"]][0],
@@ -247,7 +248,12 @@ def _open(launcher: dict, model: str | None, entry: dict, n: int, prompt: str, r
     short = model.split("/")[-1] if model else ""
     name = f"{n + 1} {launcher['label']} {short}".strip()[:40]
     try:
-        pane, _ = live.open_window(name, command, entry["worktree"], near=repo)
+        try:
+            pane, _ = live.open_window(name, command, entry["worktree"], near=repo)
+        except subprocess.CalledProcessError:
+            # An agent before it quit at once, and tmux, with no other window, went with it:
+            # asked again, this starts the server.
+            pane, _ = live.open_window(name, command, entry["worktree"], near=repo)
         return {"pane": pane, "birth": tmux.pane_pid(pane), "server": tmux.server_uid(),
                 "started": time.time()}
     except Exception as e:  # the others still start, and this one's card says why

@@ -21,7 +21,7 @@ export function warning(n, src) {
 }
 
 export function setupSideBySide({ row, dialog, choices, toggle, request, slow, licon, logos, states, notice, open, link }) {
-  let runs = [], most = 4, longest = Infinity, stamp = null, server = null, seen = "", panes = null, reads = 0, loading = false, at = null, facts = {}, loaded = 0, readFor = null, drawn = "", busy = false, asking = null;
+  let runs = [], most = 4, longest = Infinity, stamp = null, server = null, seen = "", panes = null, reads = 0, lists = 0, loading = false, at = null, facts = {}, loaded = 0, readFor = null, drawn = "", busy = false, asking = null;
   const opened = new Set(), card = document.createElement("div");
   card.className = "restore-card sbs-card";
   const logo = (icon, size) => `<img src="${esc(logos[icon] || "/tmux-logomark.svg")}" alt="" width="${size}" height="${size}">`;
@@ -111,8 +111,14 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     render();
   }
   async function load() {
+    const mine = ++lists;
+    let got;
     loading = true;
-    try { ({ runs, most, longest = Infinity, server } = await request("/api/side-by-side")); } catch { return; } finally { loading = false; }
+    try { got = await request("/api/side-by-side"); } catch { /* asked again below */ }
+    if (mine !== lists) return; // a later list, or a tap's answer, is newer than this one
+    loading = false;
+    if (!got) { stamp = null; return; } // so the next state asks again
+    ({ runs, most, longest = Infinity, server } = got);
     render();
   }
   // Opened by a link or a reload, the view has its first reading once the runs and panes are in.
@@ -121,6 +127,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     busy = path; render();
     try {
       const run = await request(`/api/side-by-side/${at}/${path}`, JSON_POST(body), slow);
+      lists++; loading = false; // a list asked for before this tap knows nothing of it
       runs = runs.map((r) => (r.id === run.id ? run : r));
       asking = null;
     } catch (err) { notice(err.detail || err.message, path === "commit" ? 20000 : 6000); } // a hook's reason takes reading
@@ -222,6 +229,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     starting = true; say(""); paint();
     try {
       const run = await request("/api/side-by-side", JSON_POST({ cwd: q("#compare-dir").value.trim(), prompt: q("#compare-prompt").value.trim(), entries: picks.map((p) => ({ launcher: p.label, model: p.model })), seen: [src.base, src.uncommitted] }), slow);
+      lists++; loading = false;
       runs = [run, ...runs]; at = run.id; q("#compare-prompt").value = ""; // known before the view draws, or it opens an older one
       dialog.close(); show();
     } catch (err) { say(err.detail || "Starting could not be confirmed. Check the list before trying again."); load().then(past); look(true); } // the repository may be what changed

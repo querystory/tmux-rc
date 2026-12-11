@@ -409,10 +409,10 @@ def test_source_says_what_the_worktrees_will_not_have(client, repo, tmp_path):
     assert (got["repo"], got["inside"]) == (str(repo), "src")
     assert (got["ignored"], got["submodules"]) == ([".env", "a.log"], False)
     (tmp_path / "plain").mkdir()
-    for folder, why in (("plain", "That folder is not in a git repository."),
-                        ("nowhere", "There is no such folder.")):
+    for folder in ("plain", "nowhere"):
         answer = client.get("/api/side-by-side/source", params={"cwd": str(tmp_path / folder)})
-        assert (answer.status_code, answer.json()["detail"]) == (422, why)
+        assert answer.status_code == 422
+        assert answer.json()["detail"] == "That is not a folder in a git repository."
 
 
 def test_models_are_those_of_the_session_the_run_opens_in(repo, tmp_path):
@@ -461,9 +461,11 @@ def test_a_prompt_that_starts_with_a_dash_is_not_an_option(client, repo):
     assert until(args.read_text).startswith("Task:\n\n- salt\n- yeast\n")
 
 
-def test_an_agent_that_exits_at_once_says_what_it_showed(client, repo, monkeypatch):
+@pytest.mark.parametrize("prefix", ["", "exec "])
+def test_an_agent_that_exits_at_once_says_what_it_showed(client, repo, monkeypatch, prefix):
     monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps([
-        {"label": "Codex", "icon": "codex", "command": "sh -c 'echo no such model; exit 3' x"},
+        {"label": "Codex", "icon": "codex",
+         "command": prefix + "sh -c 'echo no such model; exit 3' x"},
         agent("claude", "true")]))
     run = start(client, repo, ("Codex", None), ("Claude", None)).json()
 
@@ -472,7 +474,27 @@ def test_an_agent_that_exits_at_once_says_what_it_showed(client, repo, monkeypat
     assert until(lambda: "exit" in entries()[0])
     assert entries()[0]["exit"] == {"code": 3, "output": "no such model"}
     assert "exit" not in entries()[1]
-    assert run["entries"][0]["pane"] not in [p.id for p in T.list_panes()]
+    assert sbs._ours(run["entries"][0]) is None  # its pane is gone, if not its id
+    assert sbs._ours(run["entries"][1])
+
+
+def test_a_server_gone_with_the_first_agent_is_started_for_the_second(client, repo, monkeypatch):
+    real, opened = sbs.live.open_window, []
+
+    def gone_meanwhile(*args, **kw):
+        opened.append(args)
+        if len(opened) == 2:
+            raise subprocess.CalledProcessError(1, "tmux")
+        return real(*args, **kw)
+    monkeypatch.setattr(sbs.live, "open_window", gone_meanwhile)
+    run = start(client, repo, ("Codex", None), ("Claude", None)).json()
+    assert all("pane" in e for e in run["entries"])
+
+
+def test_new_files_count_where_the_users_settings_hide_them(client, repo):
+    run = started(client, repo, ("Codex", None), ("Claude", None))
+    git(repo, "config", "status.showUntrackedFiles", "no")
+    assert sbs.facts(run, 1)["uncommitted"] == 1
 
 
 def test_windows_are_told_apart(client, repo, monkeypatch):
