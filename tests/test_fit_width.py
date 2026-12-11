@@ -358,6 +358,10 @@ def test_answer_key_collapses_wraps_and_rules_but_not_a_row_s_own_text():
     heredoc = "cat > notes <<EOF\n    \u2500\u2500\u2500\n    EOF"
     assert key(menu(heredoc)) != key(menu(heredoc.replace("    \u2500\u2500\u2500\n", "")))
     assert key(menu(heredoc)) == key(menu(heredoc.replace("\u2500" * 3, "\u2500" * 9), 90))
+    # Block glyphs are payload, never a rule: a heredoc writing `███` is not one writing `░░░`.
+    bar = "cat > bar <<EOF\n    {}\n    EOF"
+    assert key(menu(bar.format("\u2588" * 3))) != key(menu(bar.format("\u2591" * 3)))
+    assert key(menu(bar.format("\u2500" * 3))) != key(menu(bar.format("\u2550" * 3)))
 
 
 def test_answer_key_ignores_a_box_s_gutters_and_padding_at_any_width():
@@ -393,6 +397,12 @@ def test_frame_fp_of_a_boxed_menu_is_the_same_at_any_width():
     fp = watcher.Watcher(target=None, use_llm=False, history=None).frame_fp
     assert fp(box(40, "make lint"), menu) == fp(box(90, "make lint"), menu)
     assert fp(box(40, "make lint"), menu) != fp(box(90, "make test"), menu)
+    # Narrow enough to wrap the prompt, the box's rows still key as one cell.
+    wrapped = box(90, "make lint").replace(
+        "\u2502 Do you want to proceed?".ljust(89) + "\u2502",
+        "\u2502 Do you want to".ljust(25) + "\u2502\n\u2502 proceed?".ljust(27) + "\u2502")
+    assert "\u2502 proceed?" in wrapped
+    assert fp(wrapped, menu) == fp(box(40, "make lint"), menu)
 
 
 def test_answer_key_keeps_a_leading_bar_outside_a_box():

@@ -1333,3 +1333,20 @@ def test_send_refuses_a_menu_whose_file_write_lost_a_leading_bar(monkeypatch, _s
         _screen[0] = screen("branch")
         assert tap(token()).status_code == 409
         assert sent == []
+
+
+def test_send_refuses_a_menu_whose_file_write_swapped_a_block_glyph(monkeypatch, _screen):
+    """A glyph-only payload row is content, not a rule: approving a write of `███` must not
+    write `░░░`."""
+    def screen(glyph):
+        return (f"{'─' * 50}\nRequesting permission for:\n   cat > bar.txt <<'EOF'\n"
+                f"   {glyph * 8}\n   EOF\n\nRun this command?\n> 1. Yes, run command\n"
+                "  2. No, cancel\n")
+    question = {"prompt": "Run this command?", "answer_style": "menu",
+                "options": ["Yes, run command", "No, cancel"]}
+    watcher = Watcher()
+    watcher.states = [waiting(question, screen("\u2588"))]
+    tap, token, sent = _send_app(monkeypatch, watcher)
+    _screen[0] = screen("\u2591")
+    assert tap(token()).status_code == 409
+    assert sent == []
