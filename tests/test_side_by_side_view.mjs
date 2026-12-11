@@ -179,7 +179,7 @@ test("a discard waits for a pick and a second tap", { skip }, async () => {
     await page.route("**/api/side-by-side/*/{pick,discard}", (r) => {
       const { entry } = r.request().postDataJSON(), act = r.request().url().split("/").pop();
       sent.push([act, entry]);
-      if (act === "pick") run.pick = entry; else run.entries[entry].discarded = 1;
+      if (act === "pick") run.pick = entry; else Object.assign(run.entries[entry], { discarded: 1, kept: sent.length > 2 ? null : "it has uncommitted changes" });
       return r.fulfill({ json: run });
     });
     await page.waitForSelector(".sbs-entry details");
@@ -190,9 +190,12 @@ test("a discard waits for a pick and a second tap", { skip }, async () => {
     await page.waitForSelector(".sbs-entry.picked");
     await card(1).locator("[data-ask]").click();
     assert.deepEqual(sent, [["pick", 0]]);
-    assert.match(await card(1).locator(".sbs-ask").textContent(), /committed to its branch, which stays/);
+    assert.match(await card(1).locator(".sbs-ask").textContent(), /removed only if everything in it is committed/);
     await card(1).locator("[data-discard]").click();
     await page.waitForFunction(() => document.querySelectorAll(".sbs-entry")[1].textContent.includes("Discarded"));
     assert.deepEqual(sent, [["pick", 0], ["discard", 1]]);
+    assert.match(await card(1).textContent(), /Its folder stays, as it has uncommitted changes/);
+    await card(1).locator("[data-discard]").click(); // looks again
+    await page.waitForFunction(() => /Everything it did is committed/.test(document.querySelectorAll(".sbs-entry")[1].textContent));
   } finally { await api.close(); }
 });

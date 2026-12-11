@@ -68,13 +68,18 @@ when the agent stopped to ask during it. The daemon notes the moment itself, so 
 window stay, and merging is the user's: a one-tap merge would be deciding how their
 repository takes changes.
 
-**Discarding loses no tracked work.** It is offered only after a pick, asked for twice, and
-never for the pick itself. Before the folder goes, everything in it that git does not ignore
-is committed to its branch, including commits the agent made elsewhere, and the branch stays.
-If that fails, or anything is still running in the folder and could write to it, the folder
-stays too; so it does for a submodule or a clone inside it, whose files no branch here holds.
-Only the agent's own pane is closed, never others the user put in its window, and
-only while it holds the process this run started, because tmux reuses pane ids.
+**Discarding never deletes what is only there.** It is offered only after a pick, asked for
+twice, and never for the pick itself. It closes the agent's pane, never others the user put in
+its window, and only while it holds the process this run started, because tmux reuses pane ids.
+The folder is then removed only if nothing exists there alone; otherwise it stays, and the card
+says where and why. Uncommitted or ignored files, commits on no branch, an unfinished merge or
+rebase, a repository inside it or a process still running each keep it. Branches and stashes
+belong to the repository, so what is on them is safe. The removal is never forced.
+
+An earlier version saved whatever it found onto the branch and then forced the removal. Each
+review found another state it missed: submodules, then content staged and edited again. Asking
+whether anything is there is one question; saving every kind of it is an open list. The cost is
+that a folder with build output in it stays until the user deletes it.
 
 **The record is local and is kept.** Prompt, commit, entries, times and pick are in one file in the
 state directory. A run settled months ago is still a fair comparison, and enough of them are

@@ -36,9 +36,9 @@ AGENTS = {
     "antigravity": (["--prompt-interactive"], ["models"]),
 }
 PROMPT = ("{prompt}\n\n---\nYou are in a new git worktree of this repository, on a branch of "
-          "its own made for this task. Work only inside this folder and leave your changes "
-          "here, committed or not. Do not push, open a pull request, send messages, deploy, "
-          "or change anything outside this folder.")
+          "its own made for this task. Work only inside this folder, and commit your changes "
+          "to that branch when you finish, if you are able to. Do not push, open a pull request, "
+          "send messages, deploy, or change anything outside this folder.")
 _LOCK = threading.RLock()  # the store's read-modify-write, and one discard at a time
 
 
@@ -158,8 +158,8 @@ def create(cwd: str, prompt: str, picks: list[tuple[dict, str | None]]) -> dict:
     run = {"id": run_id, "prompt": prompt, **src, "created": time.time(), "entries": entries,
            "pick": None}
     made = []
+    folder.mkdir()  # outside the undo: if it exists it is another run's
     try:
-        folder.mkdir()
         for e in entries:
             _git(src["repo"], "worktree", "add", "-b", e["branch"], e["worktree"], src["base"])
             made.append(e)
@@ -222,18 +222,17 @@ def pick(run_id: str, n: int | None) -> dict:
     return change(run_id, edit)
 
 
-def _tree(wt: str, objects: str | None = None) -> str:
+def _tree(wt: str, objects: str) -> str:
     """The worktree's files as a git tree, uncommitted and untracked ones included, by way
-    of a copy of its index, so the agent's is never touched. `objects` takes the new blobs
-    in place of the repository's store, for a look that should leave nothing behind."""
+    of a copy of its index and with new blobs going to `objects`, so a look changes neither
+    the agent's index nor the repository."""
     top, index, shared = _git(wt, "rev-parse", "--path-format=absolute", "--show-toplevel",
                               "--git-path", "index", "--git-path", "objects").splitlines()
     if not os.path.samefile(top, wt):  # its .git is gone, and git found a repository above it
         raise ValueError("its folder is no longer a worktree")
     with tempfile.TemporaryDirectory() as tmp:
-        env = {"GIT_INDEX_FILE": shutil.copy(index, tmp)}
-        if objects:
-            env |= {"GIT_OBJECT_DIRECTORY": objects, "GIT_ALTERNATE_OBJECT_DIRECTORIES": shared}
+        env = {"GIT_INDEX_FILE": shutil.copy(index, tmp), "GIT_OBJECT_DIRECTORY": objects,
+               "GIT_ALTERNATE_OBJECT_DIRECTORIES": shared}
         _git(wt, "add", "-A", env=env)
         return _git(wt, "write-tree", env=env).strip()
 
@@ -242,7 +241,7 @@ def facts(run: dict, n: int) -> dict:
     """What an entry changed since the run's commit, measured with git, never taken from
     what the agent says it did."""
     e = _entry(run, n)
-    here = not e.get("discarded") and os.path.isdir(e["worktree"])
+    here = os.path.isdir(e["worktree"])
     at = e["worktree"] if here else run["git"]
     with tempfile.TemporaryDirectory() as objects:
         now = _tree(at, objects) if here else f"refs/heads/{e['branch']}"
@@ -269,53 +268,56 @@ def _ours(entry: dict) -> tmux.Pane | None:
     return pane if pane and pane.pid == entry["birth"] else None
 
 
-def _keep(entry: dict, repo: str) -> None:
-    """Put everything in the worktree on its branch: a commit of what is uncommitted, and of
-    whatever HEAD the agent left, so removing the folder loses no file git would track. A
-    repository inside it (a submodule, or a clone) is one commit id to git, its files on no
-    branch here, so that is refused."""
-    wt, ref = entry["worktree"], f"refs/heads/{entry['branch']}"
-    tree = _tree(wt)
-    for row in filter(None, _git(wt, "ls-tree", "-r", "-z", tree).split("\0")):
-        kind, _, path = row.partition("\t")
-        if kind.startswith("160000") and os.path.lexists(f"{wt}/{path}/.git"):
-            raise ValueError(f"{path} is a repository of its own, which the branch can't keep; "
-                             "save its work and remove it, then discard")
-    head, branch = (_git(wt, "rev-parse", "--verify", r).strip() for r in ("HEAD", ref))
-    parents = [head]
-    if int(_git(wt, "rev-list", "--count", f"{head}..{branch}")):
-        parents.append(branch)  # the agent left its branch; that side's commits stay reachable too
-    if parents == [head] and tree == _git(wt, "rev-parse", "HEAD^{tree}").strip():
-        new = head
-    else:
-        who = {f"GIT_{r}_{k}": v for r in ("AUTHOR", "COMMITTER")
-               for k, v in (("NAME", "tmux-rc"), ("EMAIL", "tmux-rc@localhost"))}
-        new = _git(wt, "commit-tree", tree, *(a for p in parents for a in ("-p", p)),
-                   "-m", "Side by side: the work as it was when discarded", env=who).strip()
-    if new != branch:
-        _git(repo, "update-ref", ref, new, branch)
+# What git leaves in a worktree's own git dir while an operation is unfinished.
+UNFINISHED = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "sequencer",
+              "rebase-merge", "rebase-apply")
+
+
+def _only_here(wt: str) -> str | None:
+    """Why removing the worktree would lose something, or None. It asks whether anything at
+    all exists only there, and saves nothing itself: each kind of state saved is one more to
+    get wrong. Branches, tags and stashes are the repository's, so what is on them is safe."""
+    top, own = _git(wt, "rev-parse", "--path-format=absolute", "--show-toplevel",
+                    "--git-dir").splitlines()
+    if not os.path.samefile(top, wt):  # its .git is gone, and git found a repository above it
+        return "it is no longer a worktree"
+    if any(os.path.lexists(f"{own}/{name}") for name in UNFINISHED):
+        return "a merge, rebase or the like is unfinished"
+    # Every option spelled out: the user's own settings may hide untracked files or submodules.
+    if left := _git(wt, "--no-optional-locks", "status", "--porcelain", "--ignored",
+                    "--untracked-files=normal", "--ignore-submodules=none").splitlines():
+        return ("it holds files git ignores" if all(x.startswith("!!") for x in left)
+                else "it has uncommitted changes")
+    if any(not x.startswith("H ") for x in _git(wt, "ls-files", "-v").splitlines()):
+        return "some files are marked for git to overlook"  # assume-unchanged: status hides edits
+    # Every commit HEAD has been at here: that log goes with the folder.
+    been = {"HEAD", *_git(wt, "log", "-g", "--format=%H", "HEAD").split()}
+    if int(_git(wt, "rev-list", "--count", *been, "--not", "--branches", "--tags")):
+        return "it has commits that are on no branch"
+    return None
 
 
 def discard(run_id: str, n: int) -> str | None:
-    """Close the one pane and remove the one worktree this entry was given, after its work is
-    on its branch, which stays. Returns the pane closed. The user's pick is refused."""
+    """Close the one pane this entry was given, and remove its worktree if nothing is only
+    there; otherwise the folder stays, with why in `kept`, and discarding again looks again.
+    Its branch stays either way. Returns the pane closed. The user's pick is refused."""
     with _LOCK:
         run = get(run_id)
         e = _entry(run, n)
-        if e.get("discarded"):
-            return None
         if run["pick"] is None or run["pick"] == n:
             raise ValueError("pick the one to keep first" if run["pick"] is None
                              else "that is the one you picked")
-        if Path(e["worktree"]).parent != root() / run_id:
-            raise ValueError("its folder is not one this run made")
         pane = _ours(e)
         closed = pane.id if pane and tmux.kill_pane(pane.id, pane.pid) else None
+        kept = None
         if os.path.isdir(e["worktree"]):
-            _quiet(e["worktree"])
-            _keep(e, run["git"])
-            _git(run["git"], "worktree", "remove", "--force", e["worktree"])
-        change(run_id, lambda r: r["entries"][n].update(discarded=time.time()))
+            try:
+                if not (kept := _running(e["worktree"]) or _only_here(e["worktree"])):
+                    # Never --force: git looks once more itself, and refuses submodules.
+                    _git(run["git"], "worktree", "remove", e["worktree"])
+            except ValueError as why:
+                kept = f"git would not remove it ({why})"
+        change(run_id, lambda r: r["entries"][n].update(discarded=time.time(), kept=kept))
         return closed
 
 
@@ -331,14 +333,13 @@ def _working_in(folder: str) -> list[str]:
     return found
 
 
-def _quiet(folder: str, wait: float = 5) -> None:
-    """Wait until nothing runs in the worktree, the closed agent and whatever it started: a
-    process still there could write after its files are kept, and lose that."""
+def _running(folder: str, wait: float = 5) -> str | None:
+    """What still runs in the worktree once the closed agent has had time to end: it could
+    write there after the look at what it holds."""
     until = time.monotonic() + wait
-    while names := _working_in(os.path.realpath(folder)):
-        if time.monotonic() > until:
-            raise ValueError(f"{names[0]} is still running in its folder; stop it, then discard")
+    while (names := _working_in(os.path.realpath(folder))) and time.monotonic() < until:
         time.sleep(0.05)
+    return f"{names[0]} is still running in it" if names else None
 
 
 def observe(states: list[dict]) -> bool:

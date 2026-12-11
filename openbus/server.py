@@ -1558,8 +1558,8 @@ def side_by_side_pick(run_id: str, body: SideBySidePick, request: Request):
 
 @app.post("/api/side-by-side/{run_id}/discard")
 def side_by_side_discard(run_id: str, body: SideBySideDiscard, request: Request):
-    """Close one entry's pane and remove its worktree, its work kept on its branch. Only
-    ever the user's confirmed tap."""
+    """Close one entry's pane, and remove its worktree if nothing is only there. Only ever
+    the user's confirmed tap."""
     closed = _side_by_side(request, side_by_side.discard, run_id, body.entry)
     if closed:
         app.state.watcher.drop_panes({closed})
