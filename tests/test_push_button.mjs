@@ -117,12 +117,13 @@ test("a browser that fails to unsubscribe after the daemon dropped it reads Reco
 });
 
 // The same bell inside the native shell: the push plugin as the shell's bridge exposes it,
-// answering register() with a token as its AppDelegate words it. No service worker exists.
-async function shellBell({ on = false, receive = "granted", taps = 1, tapped, apns = true, status = 200, returns = 0, token = true, leave = false }) {
+// answering register() with a token as its AppDelegate words it, or with nothing when `token`
+// is null, as Apple does while unreachable; only then does the wait for one run out. No service worker exists.
+async function shellBell({ on = false, receive = "granted", taps = 1, tapped, apns = true, status = 200, returns = 0, token = true, leave = false, unreachable = false }) {
   const sent = [], opened = [], said = [], seen = {}, listeners = {}, kept = new Map(on ? [["tmuxrc-native-push", "1"]] : []);
   const plugin = {
     addListener: (name, fn) => { listeners[name] = fn; },
-    register: async () => { queueMicrotask(() => token ? listeners.registration({ value: "development:ab12" }) : listeners.registrationError({ error: "no APNs" })); },
+    register: async () => { queueMicrotask(() => token ? listeners.registration({ value: "development:ab12" }) : token === false && listeners.registrationError({ error: "no APNs" })); },
     checkPermissions: async () => ({ receive }), requestPermissions: async () => ({ receive: receive = "granted" }),
   };
   const store = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v), removeItem: (k) => kept.delete(k) };
@@ -130,8 +131,10 @@ async function shellBell({ on = false, receive = "granted", taps = 1, tapped, ap
   const ctx = {
     window: {}, navigator: { userAgent: "iPhone" }, matchMedia: () => ({ matches: false }), URL,
     location: { origin: "https://tmux.example.com" }, document: { hidden: false, addEventListener: (type, fn) => { seen[type] = fn; } },
-    fetch: async (url, { body } = {}) => {
+    setTimeout: (fn, _ms, value) => { if (token === null) fn(value); }, AbortSignal: { timeout: (ms) => ms },
+    fetch: async (url, { body, signal } = {}) => {
       if (url.endsWith("config")) return { ok: true, json: async () => ({ public_key: "AAAA", native: apns ? ["apns"] : [] }) };
+      if (unreachable && url.endsWith("unsubscribe")) return new Promise((_, fail) => signal && fail(new Error("timed out"))); // hangs unless bounded
       sent.push([url.replace("/api/push/", ""), JSON.parse(body)]); return { ok: status === 200, status };
     },
   };
@@ -188,6 +191,16 @@ test("native shell: a device whose token cannot be had reads Off with a working 
   const { labels, said } = await shellBell({ on: true, token: false });
   assert.deepEqual(labels, [OFF, OFF]); // the boot did not hang, and the tap ran
   assert.deepEqual(said, ["no APNs"]);
+});
+
+test("native shell: a registration Apple never answers reads Off with a working switch too", async () => {
+  const { labels, said } = await shellBell({ on: true, token: null });
+  assert.deepEqual([labels, said], [[OFF, OFF], ["Apple sent no device token; try again"]]);
+});
+
+test("native shell: changing server does not wait on a daemon that cannot be reached", async () => {
+  const { labels } = await shellBell({ on: true, taps: 0, leave: true, unreachable: true });
+  assert.deepEqual(labels.at(-1), OFF); // the unsubscribe was bounded, and the device is off here regardless
 });
 
 test("native shell: changing server takes the device off the daemon being left", async () => {

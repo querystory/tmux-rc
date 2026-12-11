@@ -17,7 +17,8 @@ const PUSH_LABELS = {
 // Inside the native shell (docs/design/native-app.md) the page has no service worker: the
 // shell's push plugin stands in for the browser's Notification and PushManager, and a tap
 // on a notification comes here to be opened, with its chat card if it names one. The shell's token reads "<APNs environment>:<hex>".
-// The device's token outlives the switch, so `store` holds whether it is on.
+// The device's token outlives the switch, so `store` holds whether it is on. Apple answers
+// a registration with nothing at all while it cannot be reached, so the wait for one ends.
 export function nativePush(plugin, store, open) {
   const waiting = [];
   const settle = (side) => (value) => waiting.splice(0).forEach((pair) => pair[side](value));
@@ -28,7 +29,7 @@ export function nativePush(plugin, store, open) {
     if (actionId === "tap" && to.origin === location.origin) open(to.href, notification.data?.chat);
   });
   const device = async () => {
-    const value = await new Promise((ok, fail) => { waiting.push([ok, fail]); plugin.register(); });
+    const value = await new Promise((ok, fail) => { waiting.push([ok, fail]); plugin.register(); setTimeout(fail, 5000, new Error("Apple sent no device token; try again")); });
     const [env, token] = value.split(":"), id = { kind: "apns", token };
     return { endpoint: token, toJSON: () => ({ ...id, env }), off: id, unsubscribe: async () => store.removeItem("tmuxrc-native-push") };
   };
@@ -47,15 +48,16 @@ export function nativePush(plugin, store, open) {
   return native;
 }
 
-const pushOff = (held) => fetch("/api/push/unsubscribe", {
-  method: "POST", headers: { "Content-Type": "application/json" },
+const pushOff = (held, signal) => fetch("/api/push/unsubscribe", {
+  method: "POST", headers: { "Content-Type": "application/json" }, signal,
   body: JSON.stringify(held.off || { endpoint: held.endpoint }),
 });
 
-// The shell's "Change server": the daemon being left would keep notifying this device.
+// The shell's "Change server": the daemon being left would keep notifying this device. It
+// is often being left because it cannot be reached, so it is told briefly and not waited for.
 export async function leavePush(native) {
   const held = await native.getSubscription();
-  if (held) { await pushOff(held).catch(() => {}); await held.unsubscribe(); }
+  if (held) { await pushOff(held, AbortSignal.timeout(5000)).catch(() => {}); await held.unsubscribe(); }
 }
 
 export async function setupPush(button, announce = () => {}, bell = "", native = null) {
