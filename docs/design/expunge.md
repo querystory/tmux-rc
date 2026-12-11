@@ -102,7 +102,8 @@ retried every tick, and the response reports the failure instead of claiming suc
 The structural pane history (counts and states per minute) holds no session content and
 is left alone.
 
-The model trace log, when `TMUXRC_LLM_LOG` turns one on, is emptied whole. Each entry is the
+The model trace log, when `TMUXRC_LLM_LOG` turns one on, is emptied whole, along with
+the full log kept beside it (`<file>.1`). Each entry is the
 tail of a screen and the model's answer, and neither names its session, so removing only
 this session's would be a guess. Losing the rest costs little in a debugging log. That cost
 is also why tracing is off by default: it used to run for everyone, in a world-readable
@@ -146,7 +147,8 @@ The audit line records the pane and the session id, and nothing else.
   `codex-native-context.md` already rules out a second writable owner of that state.
   Removing those rows is Codex's job, through its own interface.
 - `/tmp/tmux-rc-llm.log` from a version that traced by default. Nothing writes it now, and
-  tmux-rc doesn't delete a file it no longer owns: remove it by hand.
+  tmux-rc doesn't touch a file it no longer owns, so an expunged session's text stays in it
+  until it is removed by hand.
 - With tracing on, a screen captured before the window closed but sent to the model only
   after the log was emptied is still traced.
 - The harnesses append to their shared logs without a lock. Expunges are serialized

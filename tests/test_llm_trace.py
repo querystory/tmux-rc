@@ -32,7 +32,7 @@ def _call(monkeypatch, during=lambda: None):
 def test_nothing_is_traced_unless_a_file_is_named(log, monkeypatch):
     monkeypatch.setattr(llm, "_TRACE_LOG", "")
     assert _call(monkeypatch) and llm.clear_trace()
-    assert not log.exists()
+    assert not list(log.parent.iterdir())
 
 
 def test_trace_is_owner_only_even_over_an_existing_file(log, monkeypatch):
@@ -71,12 +71,22 @@ def test_only_a_missing_log_counts_as_cleared(log):
         log.parent.chmod(0o700)
 
 
-def test_trace_starts_over_at_its_cap(log, monkeypatch):
+def test_an_existing_log_past_the_cap_is_kept_aside(log, monkeypatch):
+    """Pointing TMUXRC_LLM_LOG at a log from an older version must not lose it."""
     monkeypatch.setattr(llm, "_TRACE_MAX", 1000)
-    log.write_text("x" * 1001)
-    _call(monkeypatch)
-    assert "x" * 10 not in log.read_text()
+    kept, old = log.with_name("trace.log.1"), "x" * 5000
+    log.write_text(old)
+    log.chmod(0o644)
+    for _ in range(40):  # well past the cap again: only the newer log starts over
+        _call(monkeypatch)
+    assert kept.read_text() == old
+    assert stat.S_IMODE(kept.stat().st_mode) == 0o600
     assert "shed colours" in log.read_text()
+    assert log.stat().st_size < 1500
+    assert sorted(p.name for p in log.parent.iterdir()) == ["trace.log", "trace.log.1"]
+    assert llm.clear_trace()  # Expunge empties both
+    assert not kept.read_text()
+    assert not log.read_text()
 
 
 def test_clearing_takes_a_call_in_flight_with_it(log, monkeypatch):

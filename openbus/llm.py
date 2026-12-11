@@ -15,6 +15,7 @@ import os
 import threading
 import time
 from concurrent.futures import Future
+from contextlib import suppress
 from functools import cache
 
 from .telemetry import emit_parse
@@ -98,8 +99,10 @@ def usage_totals() -> dict:
 
 # Trace of what the model saw and returned, to grep while debugging. Off unless
 # TMUXRC_LLM_LOG names a file: it holds pane text. Opened per write, owner-only and never
-# through a symlink (the path may be in /tmp), and started over at the size cap.
+# through a symlink (the path may be in /tmp). At the size cap the log starts over; the first
+# full one is kept aside, since it may be a log that was there before, which is not ours to drop.
 _TRACE_LOG = os.environ.get("TMUXRC_LLM_LOG", "")
+_TRACE_ASIDE = ".1"
 _TRACE_MAX = 20_000_000
 _trace_lock = threading.Lock()
 _trace_epoch = 0  # bumped by clear_trace, so a call already in flight then writes nothing
@@ -116,6 +119,13 @@ def _owner_only(path: str, flags: int) -> int:
     return fd
 
 
+def _start_over(path: str) -> None:
+    os.close(_owner_only(path, os.O_WRONLY))  # the name it is kept under shares its mode
+    with suppress(FileExistsError):  # one was kept already
+        os.link(path, path + _TRACE_ASIDE)
+    os.unlink(path)
+
+
 def _trace(epoch: int, *lines: str) -> None:
     if not _TRACE_LOG:
         return
@@ -124,30 +134,32 @@ def _trace(epoch: int, *lines: str) -> None:
         with _trace_lock:
             if epoch != _trace_epoch:
                 return
+            if os.path.lexists(_TRACE_LOG) and os.lstat(_TRACE_LOG).st_size > _TRACE_MAX:
+                _start_over(_TRACE_LOG)
             with open(_TRACE_LOG, "a", errors="backslashreplace", opener=_owner_only) as f:
-                if f.tell() > _TRACE_MAX:
-                    f.truncate(0)
                 f.writelines(f"{stamp} {line}\n" for line in lines)
     except OSError as e:
         logger.warning("LLM trace log not written: %s", e)
 
 
 def clear_trace() -> bool:
-    """Empty the trace log, for Expunge. It is cleared whole: an entry is a tail of a screen,
-    which doesn't say which session it came from. False if the text may still be there."""
+    """Empty the trace log, and the one kept aside, for Expunge. Both go whole: an entry is
+    a tail of a screen, which doesn't say which session it came from. False if the text may
+    still be there."""
     global _trace_epoch  # noqa: PLW0603 - one counter for the one log, under its lock
+    cleared = True
     with _trace_lock:
         _trace_epoch += 1
-        try:
-            if _TRACE_LOG:
-                with open(_TRACE_LOG, "r+", opener=_owner_only) as f:  # never creates it
+        for path in (_TRACE_LOG, _TRACE_LOG + _TRACE_ASIDE) if _TRACE_LOG else ():
+            try:
+                with open(path, "r+", opener=_owner_only) as f:  # never creates it
                     f.truncate(0)
-        except FileNotFoundError:
-            pass  # nothing was traced
-        except OSError as e:
-            logger.warning("LLM trace log not cleared: %s", e)
-            return False
-    return True
+            except FileNotFoundError:
+                pass  # nothing was traced
+            except OSError as e:
+                logger.warning("LLM trace log not cleared: %s", e)
+                cleared = False
+    return cleared
 
 
 _TIMEOUT_MS = int(os.environ.get("TMUXRC_LLM_TIMEOUT_MS", "20000"))
