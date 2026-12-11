@@ -73,17 +73,17 @@ def reflow_key(text: str, sep: str = "") -> str:
 def answer_key(rows: str) -> str:
     """A menu's rows regardless of the width they were laid out at, for its answer token.
     Only what a reflow redraws is dropped: line breaks with their padding, blank rows, the
-    length of a rule, which stays as one `─` (one rule or a wrapped one: a command's own rule
-    row still counts), and the padding a box puts before its right edge. That padding is
-    only trimmed inside a box framed on its own rows from column 0 (a `╭` top, then only
+    length of a rule, which stays as one `─` (one rule or a wrapped one: a command's own
+    rule row still counts), and the padding a box puts before its right edge. That padding
+    is only trimmed inside a box framed on its own rows from column 0 (a `╭` top, then only
     `│…│` rows, to a `╰` bottom or the last row, since question_rows ends inside the box),
-    and its gutters stay in the key: in an unboxed menu a leading `│` may be a command's payload (a heredoc writing a diagram), so `│ branch` and
-    `branch` never share a key, at the cost of a reparse when such a row rewraps. Stricter
-    than reflow_key, so two commands that differ in a row's own spacing or a literal glyph
-    never collide ("rm 'a  b'" is not "rm 'a b'"). A break and its indentation can't be
-    told from a wrap on screen, so a menu that differs only there shares a key, and an
-    app's mid-word wrap ("--dry-" / "run") keeps the key changed, costing a reparse rather
-    than a collision."""
+    and its gutters stay in the key: in an unboxed menu a leading `│` may be a command's
+    payload (a heredoc writing a diagram), so `│ branch` and `branch` never share a key, at
+    the cost of a reparse when such a row rewraps. Stricter than reflow_key, so two commands
+    that differ in a row's own spacing or a literal glyph never collide ("rm 'a  b'" is not
+    "rm 'a b'"). A break and its indentation can't be told from a wrap on screen, so a menu
+    that differs only there shares a key, and an app's mid-word wrap ("--dry-" / "run")
+    keeps the key changed, costing a reparse rather than a collision."""
     lines = rows.split("\n")
     inside: set[int] = set()  # rows between a box's own top and bottom
     top = None
