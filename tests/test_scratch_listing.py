@@ -153,6 +153,13 @@ def test_the_session_in_the_named_pane_is_recorded_not_guessed(tmp_path, monkeyp
     assert recorded({"pane": "%8"}, "wip") == "s-worker"
     assert recorded({"pane": "%9"}, "wip") == "s-worker"
     assert recorded({"pane": "%10"}, "wip") == "s-worker"
+    # Rewritten while its pane was read: nothing saved, tried again on the next scan.
+    (tmp_path / "wip2").mkdir()
+    (tmp_path / "wip2" / "meta.json").write_text(json.dumps({"pane": "%8"}))
+    item = scratch.named(tmp_path, "wip2")
+    (tmp_path / "wip2" / "meta.json").write_text(json.dumps({"pane": "%7"}))
+    assert not scratch.record(item, states)
+    assert scratch.named(tmp_path, "wip2")["session_id"] is None
 
 
 def test_a_codex_panes_meta_json_is_checked_against_the_transcript(tmp_path, monkeypatch):

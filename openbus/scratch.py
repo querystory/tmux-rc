@@ -519,14 +519,16 @@ def replace(path: Path, root: Path, write, *, exclusive: bool = False) -> None:
 
 
 def annotate(meta: Path, root: Path, field: str, value: str, inode: int = 0,
-             was: str | None = None, also: dict | None = None) -> bool:
+             was: str | None = None, also: dict | None = None,
+             expect: dict | None = None) -> bool:
     """Add a field tmux-rc worked out to meta.json, listed in its "generated", with any
     fields `also` written beside it. Never over one already there, but for `was`: the value
-    it was read with, out of date since."""
+    it was read with, out of date since; nor once a field in `expect` has changed since."""
     fields = {field: value, **(also or {})}
 
     def add(current: dict) -> dict | None:
-        if str(current.get(field) or "").strip() and current.get(field) != was:
+        if (str(current.get(field) or "").strip() and current.get(field) != was) or any(
+                (current.get(k) or None) != (v or None) for k, v in (expect or {}).items()):
             return None
         made = current.get("generated")
         made = [g for g in made if isinstance(g, str)] if isinstance(made, list) else []
@@ -542,7 +544,8 @@ def record(item: dict, states: list[dict] | None) -> bool:
     pane, and the page stays its author's. Only a session already running when meta.json
     was written, and never in a Codex pane or a Codex daemon's, which name whoever started
     Codex: those are left to the transcript search (resolve). False to try again later:
-    `states` not known yet (None), or an agent there that cannot be told apart for now."""
+    `states` not known yet (None), an agent there that cannot be told apart for now, or
+    meta.json rewritten meanwhile."""
     if states is None:
         return False
     session, pane_id = item["recorded"]
@@ -559,9 +562,10 @@ def record(item: dict, states: list[dict] | None) -> bool:
         return False
     if tmux.started_at(found.start) > item["named"] + 60:  # it started after meta.json named
         return True
-    annotate(item["folder"] / "meta.json", item["folder"].parent, "agent_session",
-             found.session_id, item["inode"], was=session, also={"agent_pane": item["pane"]})
-    return True
+    return annotate(item["folder"] / "meta.json", item["folder"].parent, "agent_session",
+                    found.session_id, item["inode"], was=session,
+                    also={"agent_pane": item["pane"]},  # as read: a rewrite since, retried
+                    expect={"pane": item["pane"], "agent_pane": pane_id, "updating": None})
 
 
 @contextlib.contextmanager
