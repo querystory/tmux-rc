@@ -290,6 +290,19 @@ def test_source_says_what_the_worktrees_will_not_have(client, repo, tmp_path):
                       params={"cwd": str(tmp_path / "plain")}).status_code == 422
 
 
+def test_models_are_those_of_the_session_the_run_opens_in(repo, tmp_path):
+    whose = tmp_path / "whose"
+    whose.write_text('#!/bin/sh\necho "model-of-$CODEX_HOME"\n')
+    os.chmod(whose, 0o755)
+    (repo / "src").mkdir()
+    for session, folder in (("other", "/"), ("bakery", str(repo))):
+        T.new_session(session, folder, "sleep 60")
+        T.set_env("CODEX_HOME", session, session)
+    for asked in (repo, repo / "src"):  # a folder inside it opens in the same one
+        assert sbs.models({"icon": "codex", "command": str(whose)}, str(asked)) == [
+            "model-of-bakery"]
+
+
 def test_first_turn_end_model_and_cost_are_noted_once(client, repo):
     run = started(client, repo, ("Codex", None), ("Claude", None))
     e = run["entries"][0]

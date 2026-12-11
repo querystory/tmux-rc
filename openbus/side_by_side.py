@@ -4,6 +4,7 @@ Nothing here judges, merges or discards by itself: the user picks, and confirms 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import functools
 import json
 import logging
@@ -117,6 +118,8 @@ def models(entry: dict, cwd: str) -> list[str]:
     if not listing:
         return []
     if tmux.server_running():
+        with contextlib.suppress(ValueError):  # no repository: create refuses it anyway
+            cwd = _git(cwd, "rev-parse", "--show-toplevel").strip()  # what create opens near
         env = {**tmux.show_env(), **tmux.show_env(live.session_for(tmux.list_panes(), cwd))}
     else:
         env = tmux.server_env()
