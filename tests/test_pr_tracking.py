@@ -49,7 +49,7 @@ def test_working_prs_accumulate_but_a_visible_pr_list_adds_nothing(monkeypatch):
 
     first = w._tick_pane(pane)
     assert first["prs"] == [{"repo": "example-org/example-app", "number": 4955}]
-    assert "working_prs" not in first
+    assert first["working_prs"] == first["prs"]  # what this read works on (pr_titles.shown)
 
     listed = w._tick_pane(pane)
     assert listed["prs"] == first["prs"]

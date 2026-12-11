@@ -121,6 +121,9 @@ class PRTitles:
         return out
 
 
-def shown(prs: list[dict]) -> list[dict]:
-    """The PRs still worth a link: those finished upstream are not."""
-    return [pr for pr in prs if pr.get("state") not in FINISHED]
+def shown(prs: list[dict], current: list[dict] | None = None) -> list[dict]:
+    """The PRs still worth a link: those finished upstream are not, unless the latest read
+    still works on one (`current`, its working PRs): an ask about a PR merged meanwhile."""
+    now = {(pr["repo"].lower(), pr["number"]) for pr in current or ()}
+    return [pr for pr in prs
+            if pr.get("state") not in FINISHED or (pr["repo"].lower(), pr["number"]) in now]
