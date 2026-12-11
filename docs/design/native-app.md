@@ -235,8 +235,11 @@ generated project is files nobody reads and a diff on every Capacitor upgrade; c
 regeneration would overwrite. The price is that a customization must be a whole file or a
 scripted change to the project. The notification extension is the costly case: a second
 target is added to the generated project by a script, using the project editor Capacitor's
-own tooling ships. If that script starts to grow, committing the iOS project becomes the
-better trade.
+own tooling ships. The app icon is the cheap case: it is drawn at build time from the PWA's
+`web/icon.svg`, so there is one piece of artwork, and flattened onto its background colour
+because the App Store accepts no transparency. That costs an image library in the build;
+a committed 1024px PNG would cost a second copy of the icon to keep in step. If that script
+starts to grow, committing the iOS project becomes the better trade.
 
 The bundle id is one setting, read at generation time, with a placeholder default. The
 release lane supplies the real one, with the team id and the App Store Connect key, from

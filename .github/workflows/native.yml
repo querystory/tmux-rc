@@ -4,7 +4,7 @@ name: Native shell
 # build and run in a simulator; a manual run also signs the iOS one and uploads it to TestFlight.
 on:
   pull_request:
-    paths: ["native/**", ".github/workflows/native.yml"]
+    paths: ["native/**", "web/icon.svg", ".github/workflows/native.yml"]
   workflow_dispatch:
 
 permissions:
@@ -31,6 +31,7 @@ jobs:
           path: |
             native/build/ios/Build/Products/Debug-iphonesimulator/App.app
             native/build/shots
+            native/ios/App/App/Assets.xcassets/AppIcon.appiconset
           if-no-files-found: error
 
   # Does nothing useful until the five secrets exist: `make archive` names the first one missing.

@@ -10,6 +10,8 @@ node_modules: package-lock.json
 # extension.js adds the notification extension and the push entitlement to the project, the
 # scene shows AppDelegate.swift's own view controller in place of Capacitor's, and the
 # Info.plist key answers App Store Connect's export question (HTTPS only) for every build.
+# The icon is the PWA's, drawn at 1024px (384dpi) and flattened onto its own background,
+# since the App Store takes no transparency and the SVG's rounded corners are transparent.
 ios: node_modules
 	rm -rf ios && npx cap add ios
 	cp -R overlay/ios/. ios/
@@ -18,6 +20,7 @@ ios: node_modules
 	grep -q 'ShellViewController()' ios/App/App/SceneDelegate.swift
 	perl -0pi -e 's|<dict>|<dict>\n\t<key>ITSAppUsesNonExemptEncryption</key>\n\t<false/>|' ios/App/App/Info.plist
 	grep -q ITSAppUsesNonExemptEncryption ios/App/App/Info.plist
+	node -e 'require("sharp")("../web/icon.svg", {density: 384}).flatten({background: "#0b0f14"}).toFile("ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png")'
 
 XCODEBUILD = xcodebuild -project ios/App/App.xcodeproj -scheme App
 
