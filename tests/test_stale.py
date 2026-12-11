@@ -593,7 +593,7 @@ def test_the_reader_folds_each_tool_call_to_a_line_and_shows_only_the_two_speake
     ])
     assert transcript.turns(path, 5, reader=True) == [  # each call where it was made
         ("user", "Rename the page."),
-        ("assistant", "Renaming it.\n> Bash git mv a.md b.md\n\n> Read b.md\nDone.")]
+        ("assistant", "Renaming it.\n\n> Bash git mv a.md b.md\n\n> Read b.md\n\nDone.")]
 
 
 def test_the_reader_finds_a_transcript_by_id_and_says_when_more_is_left(tmp_path, monkeypatch):
@@ -636,4 +636,10 @@ def test_the_reader_reads_back_past_a_large_tool_result_for_earlier_turns(tmp_pa
                   big, {"type": "assistant", "message": {"content": "Second."}}])
     assert transcript.turns(path, 3, reader=True) == [("user", "First."), ("assistant", "Second.")]
     assert transcript.turns(path, 3) == [("assistant", "Second.")]  # the verdict's tail alone
-    assert transcript.turns(path, 1, chars=3, reader=True) == [("assistant", "...nd.")]
+    assert transcript.turns(path, 1, chars=3, reader=True) == [("assistant", "...\nnd.")]
+
+
+def test_the_reader_cuts_a_long_turn_where_its_markdown_still_reads():
+    long = "x" * 50 + " `a.md` and **b** \n- **c** `d"
+    assert transcript._clip(long, 12) == "...\n- **c** d"  # at the line, without the orphan
+    assert transcript._clip("one `two three four` five", 17) == "...\nfour five"  # at a word

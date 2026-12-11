@@ -9,6 +9,7 @@
 // first, and "Select them" ticks just those. A tap on a row opens the reader: its overview
 // and last turns, with the actions its state allows.
 import { since, home, bytes, esc, paneName, FILTERS } from "/m/pane-model.js";
+import { renderChatMarkdown } from "/chat-markdown.js";
 
 const VERDICT = { done: ["Done", "circleCheck"], unclear: ["Unclear", "circleHelp"], loose: ["Loose end", "circleAlert"] };
 const facts = (x) => x.stale || x; // a pane's stale facts, or a stopped session's record, which keeps them
@@ -84,7 +85,7 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
         <h3>Last turns</h3>
         ${t?.more && t.n < MOST ? `<button type="button" class="stale-more" data-act="more">${licon("chevronUp", 14)}Show earlier turns</button>` : ""}
         ${t?.error ? `<p class="muted">${esc(t.error)}</p>` : ""}${!t ? '<p class="muted">Reading its transcript...</p>'
-          : `<div class="stale-turns">${t.turns.map(([who, text]) => `<p class="stale-turn ${esc(who)}"><b>${WHO[who] || esc(who)}</b>${esc(text)}</p>`).join("")}</div>`}`;
+          : `<div class="stale-turns">${t.turns.map(([who, text]) => `<div class="stale-turn ${esc(who)}"><b>${WHO[who] || esc(who)}</b>${who === "assistant" ? `<div class="chat-markdown">${renderChatMarkdown(text)}</div>` : esc(text)}</div>`).join("")}</div>`}`;
     } else {
       const seg = (k, label, n) => `<button type="button" data-tab="${k}" aria-pressed="${tab === k}">${label} <span>${n}</span></button>`;
       top.innerHTML = `<div class="landing-head"><h2>Old sessions</h2></div>
