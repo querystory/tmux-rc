@@ -275,6 +275,15 @@ CASES = [
         {"sent": ["Up", "Enter"], "selected": 0, "notes": []},
     ),
     (
+        # Without a separator drawn on the row, a longer label is never inferred from it:
+        # a read-back "Yes" is not "Yes please", so the walk stops instead of pressing Enter.
+        "a read-back is never taken for a longer label it starts",
+        {"options": ["Start", "Yes please", "Other"], "drawn": ["Start", "Yes please", "Yes"],
+         "selected": 0, "keymap": NO_SEARCH_KM, "reads": True, "stride": 2},
+        "Yes please", 1,
+        {"sent": ["Down"], "selected": 2, "notes": 1},
+    ),
+    (
         # Each key jumps two rows, so a Down lands on a row reading back "Yes 𐐀𐐁": more
         # words of a longer label (astral letters included), never the "Yes" it starts with,
         # so the walk stops there rather than press Enter on it.

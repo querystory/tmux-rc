@@ -156,10 +156,10 @@ function bindings(q) {
 }
 
 // A row as drawn that is option o beside a value column or a " · description", or o with
-// its description cut where the row wraps ("Pro plan ·"), never more words of a longer
-// label (classify's _beside).
+// its description cut where the row wraps ("Pro plan ·"), which only a separator drawn on
+// the row evidences; never more words of a longer label (classify's _beside).
 const beside = (drawn, o) => (drawn.startsWith(`${o} `) && !/^[\p{L}\p{N}]/u.test(drawn.slice(o.length + 1)))
-  || o.startsWith(`${drawn.replace(/[^\p{L}\p{N}]+$/u, "")} `);
+  || (o.startsWith(`${drawn} `) && drawn.split(/\s+/).some((w) => w && !/[\p{L}\p{N}]/u.test(w)));
 
 // The one option a highlighted row as drawn names, else null, as classify's highlighted_row
 // grounds it: the option it is exactly, or failing that the one it is beside. Identical
