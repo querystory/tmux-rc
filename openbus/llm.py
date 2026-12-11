@@ -99,9 +99,11 @@ def usage_totals() -> dict:
 
 
 # Trace of what the model saw and returned, to grep while debugging. Off unless
-# TMUXRC_LLM_LOG names a file: it holds pane text. Opened per write, owner-only and never
-# through a symlink (the path may be in /tmp). At the size cap the log starts over; the first
-# full one is kept aside, since it may be a log that was there before, which is not ours to drop.
+# TMUXRC_LLM_LOG names a file: it holds pane text. Opened per write, owner-only, and only as
+# a regular file that isn't itself a symlink, since the path may be in /tmp. Its directories
+# may be symlinks: the user chose them, and /tmp is one on macOS. At the size cap the log
+# starts over; the first full one is kept aside, since it may be a log that was there before,
+# which is not ours to drop.
 _TRACE_LOG = os.environ.get("TMUXRC_LLM_LOG", "")
 _TRACE_ASIDE = ".1"
 _TRACE_MAX = 20_000_000
