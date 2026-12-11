@@ -2111,10 +2111,11 @@ async function answer(id, option, index, offer = false) {
   // selection can hold one back), a tap only opens it there. /live lands a new screen within
   // a poll, well before its parse makes the question, so that frame shows the command.
   // And only while /live's token beside that frame is the card's: a card whose parse ran
-  // ahead of a stalled stream, or one left behind by a stream that ran ahead, waits.
+  // ahead of a stalled stream, or one left behind by a stream that ran ahead, waits. "In
+  // view" is rendered, not just selected: a full-screen chat hides the pane behind it.
   const chord = body && !body.literal;
-  if (chord && (active !== id || !terminalVisible() || detailId !== id || paintedFrame !== latestFrame || captureDirty)) {
-    navigate(id, "terminal"); notice("Check the command on screen, then tap again."); return settle(false);
+  if (chord && (active !== id || !terminalVisible() || !$("detail").getClientRects().length || detailId !== id || paintedFrame !== latestFrame || captureDirty)) {
+    leaveChatFull(); navigate(id, "terminal"); notice("Check the command on screen, then tap again."); return settle(false);
   }
   if (chord && !shownChord(q, liveQuestion)) { // a fresh parse brings the token that matches
     notice(CHANGED); post(paneUrl(id, "reread")).catch(() => {}); startState(); return settle(false);
