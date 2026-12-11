@@ -23,6 +23,9 @@ from http.client import HTTPException
 from . import llm_compatible
 from .telemetry import emit_parse
 
+# config sorts above telemetry, on lines the compatible-endpoint client also fills in.
+from .config import summary_language_prompt  # isort: skip
+
 logger = logging.getLogger(__name__)
 
 
@@ -490,6 +493,9 @@ def one_sentence(prompt: str) -> str | None:
     if os.environ.get("TMUXRC_NO_LLM") == "1":
         return None
     wait, t0 = _admit()
+    # The line after the rate-limit return is where a compatible endpoint names its
+    # backend. The suffix stays here, still before that return, so both edits apply.
+    prompt += summary_language_prompt("the sentence")
     if wait > 0:
         return None  # skip while rate-limited — same gate as classify_text
     backend = "configuration"

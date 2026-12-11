@@ -271,6 +271,11 @@ uvx --from "git+https://github.com/querystory/tmux-rc.git" tmux-rc
 
 Loaded from `.env` at startup (real shell env vars still override). See `.env.example`.
 
+`TMUXRC_SUMMARY_LANGUAGE` accepts any BCP-47 tag or language name. The eight built-in
+names — English, German, French, Spanish, Japanese, Simplified Chinese, Traditional
+Chinese and Portuguese — are conveniences, not a closed list. Any other value is sent
+to the model unchanged (for example `ko`, `Korean`, `한국어`).
+
 | var | default | meaning |
 | --- | --- | --- |
 | `GEMINI_API_KEY` | — | AI Studio key for the LLM pass: the simplest setup, no GCP project needed. Used only when `GOOGLE_CLOUD_PROJECT` is unset. Keep it in `~/.config/tmux-rc/openai.env` (mode 600), not `.env` |
@@ -285,6 +290,7 @@ Loaded from `.env` at startup (real shell env vars still override). See `.env.ex
 | `TMUXRC_IN_PER_M` / `TMUXRC_OUT_PER_M` | Gemini `0.25` / `1.50`, compatible endpoints `0` / `0` | estimated USD per 1M input/output tokens. Compatible endpoints use a flat input rate including cached tokens |
 | `TMUXRC_LLM_TIMEOUT_MS` | `20000` | HTTP timeout in milliseconds. The overall call deadline adds 10 seconds |
 | `TMUXRC_NO_LLM` | unset | `1` runs heuristics-only (no model calls) |
+| `TMUXRC_SUMMARY_LANGUAGE` | unset (English) | language for model-written summaries: any BCP-47 tag or language name. Built in: English, German, French, Spanish, Japanese, Simplified Chinese, Traditional Chinese and Portuguese; other values pass through unchanged |
 | `TMUXRC_TARGET` | unset (all panes) | watch one pane: a pane id (`%3`) or `session:window[.pane]` by index. The derived labels `.env.example` describes also work; a card's title does not |
 | `TMUXRC_TMUX_SOCKET` | unset (default server) | a `tmux -L` socket name, for a dev daemon that must not touch your real server |
 | `TMUXRC_HOST` / `TMUXRC_PORT` | `127.0.0.1` / `18030` | HTTP bind |
