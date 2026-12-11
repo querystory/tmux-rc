@@ -75,7 +75,7 @@ def test_highlighted_row_reads_the_pointer_row_below_the_prompt():
     # A label's own double space is kept: only the whole label, or the label then a gap.
     title, pick = "Fix  login bug", "Pick?\n❯ Fix  login bug"
     assert highlighted_row(pick, "Pick?", [title]) == title
-    assert highlighted_row(pick, "Pick?", ["Fix", title]) is None
+    assert highlighted_row(pick, "Pick?", ["Fix", title]) == title  # the row exactly first
     # The prompt's words again inside its own widget (an option, a footer) are not its anchor.
     assert highlighted_row("Pick?\n❯ No\n  Pick?", "Pick?", no_yes) == "No"
     old = "Pick?\n❯ Yes\n────────\nPick?\n  No\n  Yes"  # an earlier widget's match is history
@@ -90,6 +90,10 @@ def test_highlighted_row_reads_the_pointer_row_below_the_prompt():
     # in a narrow pane, is not part of the option; more words of a longer label are.
     plans = "Choose a plan:\n\n❯ 1. Pro plan ·\n     Billed monthly\n  2. Team plan · Shared"
     assert highlighted_row(plans, "Choose a plan:", ["Pro plan", "Team plan"]) == "Pro plan"
+    # The model may also join each description into its option: the wrapped row is its start.
+    joined = ["Pro plan · Billed monthly", "Team plan · Shared"]
+    assert highlighted_row(plans, "Choose a plan:", joined) == joined[0]
+    assert highlighted_row("Go?\n❯ Yes", "Go?", ["Yes please", "Yes"]) == "Yes"
     assert highlighted_row("Go?\n❯ Yes please", "Go?", ["Yes", "No"]) is None
     # Only a row that opens with a frame loses a closing bar; a label's own bar is kept.
     assert highlighted_row("Pick?\n❯ Fix │", "Pick?", ["Fix │"]) == "Fix │"
