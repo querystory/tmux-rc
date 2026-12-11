@@ -53,10 +53,16 @@ def test_a_symlink_is_never_followed(log, tmp_path, monkeypatch):
     assert target.read_text() == "keep"
 
 
-def test_a_fifo_fails_instead_of_blocking(log, monkeypatch):
+def test_a_fifo_neither_blocks_nor_gets_the_text(log, monkeypatch):
     os.mkfifo(log)
-    assert _call(monkeypatch)
-    assert not llm.clear_trace()
+    assert _call(monkeypatch)  # no reader: the open would wait for one
+    reader = os.open(log, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        assert _call(monkeypatch)
+        assert not llm.clear_trace()
+        assert not os.read(reader, 1000)
+    finally:
+        os.close(reader)
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")

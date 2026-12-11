@@ -12,6 +12,7 @@ import hashlib
 import json
 import logging
 import os
+import stat
 import threading
 import time
 from concurrent.futures import Future
@@ -112,6 +113,8 @@ def _owner_only(path: str, flags: int) -> int:
     # Nonblocking: opening a FIFO planted at the path would wait for a reader, lock held.
     fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):  # a FIFO would hand the text to its reader
+            raise OSError(f"{path} is not a regular file")
         os.fchmod(fd, 0o600)  # a file that already existed kept its own mode
     except OSError:
         os.close(fd)
