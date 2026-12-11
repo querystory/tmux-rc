@@ -275,6 +275,14 @@ CASES = [
         {"sent": ["Down", "Enter"], "selected": 1, "notes": []},
     ),
     (
+        # A malformed (null) option the model sent beside the rows is skipped, not read.
+        "a null option is passed over when naming a read-back",
+        {"options": ["Start", "Team plan", None], "selected": 0, "keymap": NO_SEARCH_KM,
+         "reads": True},
+        "Team plan", 1,
+        {"sent": ["Down", "Enter"], "selected": 1, "notes": []},
+    ),
+    (
         # The same rows with each description joined into its option: a row cut where it
         # wraps still names the option it starts.
         "a wrapped row's read-back names the described option it starts",

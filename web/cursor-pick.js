@@ -169,7 +169,7 @@ const beside = (drawn, o) => (drawn.startsWith(`${o} `) && !/^[\p{L}\p{N}]/u.tes
 // a looser match reads both forms at once, and two options it could be name nothing.
 function rowIndex(options, label) {
   if (typeof label !== "string") return null;
-  const at = (named) => options.flatMap((o, i) => (named(o) ? [i] : []));
+  const at = (named) => options.flatMap((o, i) => (typeof o === "string" && named(o) ? [i] : []));
   const forms = [label, label.replace(/‹ (.*?) ›/g, "$1")];
   const named = [at((o) => o === forms[0]), at((o) => o === forms[1]),
     at((o) => forms.some((drawn) => beside(drawn, o)))].find((found) => found.length);
