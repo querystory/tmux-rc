@@ -120,33 +120,39 @@ def test_a_closed_pane_falls_back_to_the_transcript_once(tmp_path, monkeypatch):
 def test_the_session_in_the_named_pane_is_recorded_not_guessed(tmp_path, monkeypatch):
     # A session that only read the folder mentions its path as its writer does, and may
     # have started later: the writer is the session running in the pane meta.json names,
-    # recorded as the folder appears (or names another pane), over a guess made before.
-    sessions = {"999999901": "s-writer", "999999902": "s-reviser"}  # no such pids
-    monkeypatch.setattr(scratch.expunge, "identify",
-                        lambda birth, _screen: SimpleNamespace(session_id=sessions[birth]))
-    states = [{"pane_id": "%7", "tool": "claude", "birth": "999999901"},
-              {"pane_id": "%8", "tool": "claude", "birth": "999999902"},
-              {"pane_id": "%9", "tool": "codex", "birth": "999999903"}]
-    folder = _folder(tmp_path, "tide-chart", 1000, {
+    # recorded over a guess made before, and kept through a revision from another pane.
+    sessions = {"999999901": ("s-writer", "0"), "999999902": ("s-worker", "0"),
+                "999999904": ("s-newer", "999999999999")}  # no such pids; s-newer started later
+    monkeypatch.setattr(scratch.expunge, "identify", lambda birth, _screen: SimpleNamespace(
+        session_id=sessions[birth][0], start=sessions[birth][1]))
+    states = [{"pane_id": f"%{n}", "tool": "codex" if n == 9 else "claude",
+               "birth": f"99999990{n - 6}"} for n in (7, 8, 9, 10)]
+    folder = _folder(tmp_path, "tide-chart", time.time(), {
         "pane": "%7", "agent_session": "s-reader", "generated": ["agent_session"]})
 
-    def recorded(pane=None):
-        if pane:
-            meta = json.loads((folder / "meta.json").read_text())
-            (folder / "meta.json").write_text(json.dumps({**meta, "pane": pane}))
-        before = scratch.named(tmp_path, "tide-chart")["session_id"]
-        scratch.record(scratch.named(tmp_path, "tide-chart"), states)
-        return before, scratch.named(tmp_path, "tide-chart")["session_id"]
+    def recorded(meta=None, name="tide-chart"):
+        if meta:
+            old = json.loads((tmp_path / name / "meta.json").read_text())
+            (tmp_path / name / "meta.json").write_text(json.dumps({**old, **meta}))
+        assert scratch.record(scratch.named(tmp_path, name), states)
+        return scratch.named(tmp_path, name)["session_id"]
 
-    assert recorded() == ("s-reader", "s-writer")
+    assert not scratch.record(scratch.named(tmp_path, "tide-chart"), None)  # panes not read yet
+    assert recorded() == "s-writer"
     assert json.loads((folder / "meta.json").read_text())["agent_pane"] == "%7"
-    assert recorded() == ("s-writer", "s-writer")  # once
-    assert recorded("%8") == (None, "s-reviser")  # another pane: its session, never the old
-    assert recorded("%9") == (None, None)  # a Codex pane names whoever started Codex
+    assert recorded({"pane": "%8", "updating": "new chart"}) is None  # a reviser's update
+    assert recorded({"updating": ""}) == "s-writer"  # and after: still the author's
     monkeypatch.setattr(agent_history, "writers", lambda *_: pytest.fail("recorded"))
-    recorded("%7")
     items, _ = _resolved(tmp_path)  # its pane gone: the recorded session, never a search
     assert items["tide-chart"]["session_id"] == "s-writer"
+    # In progress, a worker names its own pane over its orchestrator's; never a Codex pane,
+    # nor a session started after meta.json named its pane.
+    (tmp_path / "wip").mkdir()
+    (tmp_path / "wip" / "meta.json").write_text(json.dumps({"pane": "%7"}))
+    assert recorded(name="wip") == "s-writer"
+    assert recorded({"pane": "%8"}, "wip") == "s-worker"
+    assert recorded({"pane": "%9"}, "wip") == "s-worker"
+    assert recorded({"pane": "%10"}, "wip") == "s-worker"
 
 
 def test_a_codex_panes_meta_json_is_checked_against_the_transcript(tmp_path, monkeypatch):

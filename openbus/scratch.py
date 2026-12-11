@@ -212,11 +212,9 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
             "description": meta.get("description", ""), "pane": meta.get("pane"),
             "server": meta.get("server"),  # the pane's tmux server, as _open noted it
             "icon": meta.get("icon"),  # a Lucide name, drawn only if the app ships it
-            # an update's writer is its reviser, searched for from its mark, never the author;
-            # nor is a session recorded in a pane meta.json no longer names (record)
-            "session_id": None if updating or meta.get("agent_pane") not in (
-                None, meta.get("pane")) else meta.get("agent_session"), "folder": folder,
-            "recorded": (meta.get("agent_session"), meta.get("agent_pane")),
+            # an update's writer is its reviser, searched for from its mark, never the author
+            "session_id": None if updating else meta.get("agent_session"), "folder": folder,
+            "recorded": (meta.get("agent_session"), meta.get("agent_pane")),  # record's
             "href": quote(page.relative_to(root).as_posix() if page != index and not pending
                           else folder.name + "/"),
             "created": created, "updated": max(files)[0], "updating": updating,
@@ -536,22 +534,34 @@ def annotate(meta: Path, root: Path, field: str, value: str, inode: int = 0,
     return rewrite(meta, root, add, inode)
 
 
-def record(item: dict, states: list[dict]) -> None:
-    """Note in meta.json which agent session runs in the pane it names, as the folder first
-    appears or names another pane: its writer, recorded rather than guessed later from who
-    mentioned its path. Only a pane still the one that was open when meta.json was written
-    (its program older), and never a Codex pane or a Codex daemon's, which name whoever
-    started Codex: those are left to the transcript search (resolve)."""
+def record(item: dict, states: list[dict] | None) -> bool:
+    """Note in meta.json which agent session runs in the pane it names: the folder's writer,
+    recorded rather than guessed later from who mentioned its path. Once, replacing only a
+    guess, or while its page is still in progress, the pane a worker named over its
+    orchestrator's. Never during or after a revision: a reviser in another pane names that
+    pane, and the page stays its author's. Only a session already running when meta.json
+    was written, and never in a Codex pane or a Codex daemon's, which name whoever started
+    Codex: those are left to the transcript search (resolve). False to try again later:
+    `states` not known yet (None), or an agent there that cannot be told apart for now."""
+    if states is None:
+        return False
+    session, pane_id = item["recorded"]
     pane = next((s for s in states if s.get("pane_id") == item["pane"]), None)
-    if (not pane or item["recorded"][1] == item["pane"] or pane.get("tool") == "codex"
-            or item["pane"] in daemon_panes() or not made_in(pane, item["named"])):
-        return
+    if (not pane or item["revising"] or pane_id == item["pane"]
+            or (pane_id and not item["pending"]) or pane.get("tool") == "codex"
+            or item["pane"] in daemon_panes()):
+        return True
     try:
-        sid = expunge.identify(pane["birth"], "").session_id
-    except (expunge.Refused, KeyError, OSError, ValueError):  # no agent, or not one it knows
-        return
-    annotate(item["folder"] / "meta.json", item["folder"].parent, "agent_session", sid,
-             item["inode"], was=item["recorded"][0], also={"agent_pane": item["pane"]})
+        found = expunge.identify(pane["birth"], "")
+    except expunge.Empty:  # no agent there: nobody to record
+        return True
+    except (expunge.Refused, KeyError, OSError, ValueError):
+        return False
+    if tmux.started_at(found.start) > item["named"] + 60:  # it started after meta.json named
+        return True
+    annotate(item["folder"] / "meta.json", item["folder"].parent, "agent_session",
+             found.session_id, item["inode"], was=session, also={"agent_pane": item["pane"]})
+    return True
 
 
 @contextlib.contextmanager

@@ -284,8 +284,9 @@ tmux-rc fills in the rest in the background, so the gallery never waits for it:
   session asked for is the reviser's, active when the `updating` mark was written.
   As the folder first appears, or its `meta.json` names another pane, tmux-rc records the
   agent session running in that pane into `meta.json` as `"agent_session"` (with the
-  `"agent_pane"` it was read from), marked generated, so the page stays that session's
-  wherever it runs later. Only where nothing could be recorded (a Codex pane, a pane gone
+  `"agent_pane"` it was read from), marked generated, so a page whose pane has closed
+  still knows its session. A worker that names its own pane while the page is in progress
+  is recorded over its orchestrator; a reviser's pane never replaces the author. Only where nothing could be recorded (a Codex pane, a pane gone
   before tmux-rc saw the folder) does it ask [agent-history](https://github.com/querystory/tmux-rc/tree/main/agent-history)
   which session was active when the folder appeared and mentioned its path, and writes that
   answer the same way, so each folder is searched once. Mentioning is weaker evidence than
