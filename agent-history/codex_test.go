@@ -127,6 +127,18 @@ func TestIndexCodexTakesOneThreadAndItsSubagents(t *testing.T) {
 	if len(entries) != 2 || !slices.Contains(entries, want[0]) || !slices.Contains(entries, want[1]) {
 		t.Errorf("entries = %v, want %v", entries, want)
 	}
+
+	// The thread expunged, its subagent's rollout left behind: nothing is indexed again.
+	must(t, os.RemoveAll(filepath.Join(Root(), "index")))
+	rollouts, err := filepath.Glob(filepath.Join(codexSessionsDir(), "*/*/*/rollout-*-"+codexID+"*.jsonl"))
+	must(t, err)
+	for _, f := range rollouts {
+		must(t, os.Remove(f))
+	}
+	must(t, IndexCodex(codexID))
+	if entries, _ := indexEntries(); len(rollouts) != 2 || len(entries) != 0 {
+		t.Errorf("after expunge, entries = %v (removed %d rollouts)", entries, len(rollouts))
+	}
 }
 
 func TestReconcileIndexesCodex(t *testing.T) {

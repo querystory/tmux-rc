@@ -225,9 +225,14 @@ func codexSessions() ([][]string, error) {
 	return out, err
 }
 
-// IndexCodex indexes one thread under CODEX_HOME now, and the work it delegated.
+// IndexCodex indexes one thread under CODEX_HOME now, and the work it delegated. A thread
+// with no rollout left was deleted (tmux-rc's Expunge): its subagents' rollouts stay on
+// disk, but their entries went with it and must not come back.
 func IndexCodex(id string) error {
 	sessions, err := codexSessions()
+	if !slices.ContainsFunc(sessions, func(files []string) bool { return codexThreadID(files[0]) == id }) {
+		return err
+	}
 	errs := []error{err}
 	family := map[string]bool{id: true}
 	for grew := true; grew; { // a subagent's own subagents follow it
