@@ -89,6 +89,17 @@ def test_an_existing_log_past_the_cap_is_kept_aside(log, monkeypatch):
     assert not log.read_text()
 
 
+def test_a_log_already_kept_aside_is_made_private_too(log, monkeypatch):
+    monkeypatch.setattr(llm, "_TRACE_MAX", 1000)
+    kept = log.with_name("trace.log.1")
+    kept.write_text("older")
+    kept.chmod(0o644)
+    log.write_text("x" * 5000)
+    _call(monkeypatch)
+    assert kept.read_text() == "older"
+    assert stat.S_IMODE(kept.stat().st_mode) == 0o600
+
+
 def test_clearing_takes_a_call_in_flight_with_it(log, monkeypatch):
     _call(monkeypatch)
     assert _call(monkeypatch, during=llm.clear_trace)
