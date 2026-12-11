@@ -299,16 +299,21 @@ class SideBySideEntry(BaseModel):
 
 class SideBySideBody(BaseModel):
     cwd: str = Field(max_length=4096)
-    prompt: str = Field(min_length=1, max_length=side_by_side.PROMPT_BYTES)
+    prompt: str = Field(min_length=1, max_length=1_000_000)  # create says by how much it is over
     entries: list[SideBySideEntry] = Field(min_length=2, max_length=side_by_side.MOST)
+    seen: tuple[str, int] | None = None  # the commit and uncommitted count the sheet showed
 
 
 class SideBySidePick(BaseModel):
     entry: int | None = Field(ge=side_by_side.NONE)  # None takes a pick back
 
 
-class SideBySideDiscard(BaseModel):
+class SideBySideEntryBody(BaseModel):
     entry: int = Field(ge=0)
+
+
+class SideBySideDiscard(SideBySideEntryBody):
+    delete: str | None = None  # the id of the leftover files the user was shown, to delete them
 
 
 class TeleportBody(BaseModel):
@@ -967,6 +972,7 @@ async def get_state(v: int | None = None):
         "scratch": list(push.news) if push else [],  # the pages that landed last (push.py)
         "memory": stale.memory(),  # the dashboard warns while it is tight
         "stopped": stale.stopped(),  # stale sessions stopped here, each with a Resume
+        "side_by_side": side_by_side.stamp(),  # changes with the runs: read them again
         "panes": panes,
     }
 
@@ -1487,9 +1493,8 @@ def launcher_models(launcher: str, cwd: str = "~"):
 
 @app.get("/api/side-by-side")
 def side_by_side_runs():
-    # Noted here too, not only by the watch: the phone asks the moment it sees a turn end.
-    side_by_side.observe(list(app.state.watcher.states))
-    return {"runs": side_by_side.runs()[::-1], "most": side_by_side.MOST,
+    return {"runs": side_by_side.listing(), "most": side_by_side.MOST,
+            "longest": side_by_side.LONGEST,
             "server": tmux.server_uid()}  # an entry opened on another is on none of these panes
 
 
@@ -1500,6 +1505,14 @@ def side_by_side_source(cwd: str):
         return side_by_side.source(os.path.expanduser(cwd))
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
+
+
+@app.get("/api/side-by-side/repos")
+def side_by_side_repos():
+    """Repositories to offer: main checkouts past sessions ran in, then those panes sit in."""
+    held = getattr(app.state, "worktrees", None)
+    seen = [*agent_history.recent_dirs(), *(w["path"] for w in (held.rows if held else []))]
+    return {"repos": side_by_side.repos(seen)}
 
 
 @app.post("/api/side-by-side")
@@ -1521,7 +1534,8 @@ def side_by_side_start(body: SideBySideBody, request: Request):
             refuse(422, f"{e.launcher} does not list that model")
         picks.append((entry, e.model))
     try:
-        run = side_by_side.create(os.path.expanduser(body.cwd), body.prompt.strip(), picks)
+        run = side_by_side.create(os.path.expanduser(body.cwd), body.prompt.strip(), picks,
+                                  body.seen)
     except (ValueError, OSError) as e:
         refuse(409, str(e))
     for e in run["entries"]:
@@ -1529,6 +1543,7 @@ def side_by_side_start(body: SideBySideBody, request: Request):
                outcome=e.get("error", "ok"))
         if e.get("pane"):
             _opened(e["pane"])
+    app.state.watcher.nudge()  # the runs are no pane's: the other clients read them now
     return run
 
 
@@ -1553,18 +1568,29 @@ def side_by_side_facts(run_id: str, entry: int):
 def side_by_side_pick(run_id: str, body: SideBySidePick, request: Request):
     run = _side_by_side(request, side_by_side.pick, run_id, body.entry)
     _audit(request, "side_by_side_pick", "-", f"run={run['id']} entry={body.entry}")
+    app.state.watcher.nudge()
+    return run
+
+
+@app.post("/api/side-by-side/{run_id}/commit")
+def side_by_side_commit(run_id: str, body: SideBySideEntryBody, request: Request):
+    """Commit an entry's uncommitted work to its branch, as the user, on their tap."""
+    run = _side_by_side(request, side_by_side.commit, run_id, body.entry)
+    _audit(request, "side_by_side_commit", "-", f"run={run['id']} entry={body.entry}")
+    app.state.watcher.nudge()
     return run
 
 
 @app.post("/api/side-by-side/{run_id}/discard")
 def side_by_side_discard(run_id: str, body: SideBySideDiscard, request: Request):
-    """Close one entry's pane, and remove its worktree if nothing is only there. Only ever
-    the user's confirmed tap."""
-    closed = _side_by_side(request, side_by_side.discard, run_id, body.entry)
+    """Close one entry's pane, and remove its worktree if nothing is only there, or with the
+    files the user was shown and chose to delete. Only ever the user's confirmed tap."""
+    closed = _side_by_side(request, side_by_side.discard, run_id, body.entry, body.delete)
     if closed:
         app.state.watcher.drop_panes({closed})
     _audit(request, "side_by_side_discard", closed or "-",
-           f"run={run_id[:20]} entry={body.entry}")
+           f"run={run_id[:20]} entry={body.entry}" + (" delete" if body.delete else ""))
+    app.state.watcher.nudge()
     return side_by_side.get(run_id)
 
 

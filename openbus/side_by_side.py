@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import functools
+import hashlib
 import json
 import logging
 import os
@@ -35,10 +36,13 @@ AGENTS = {
     "opencode": (["--prompt"], ["models"]),
     "antigravity": (["--prompt-interactive"], ["models"]),
 }
-PROMPT = ("{prompt}\n\n---\nYou are in a new git worktree of this repository, on a branch of "
-          "its own made for this task. Work only inside this folder, and commit your changes "
+# It opens on a word of ours: an agent reads an argument starting with "-", as a bullet list
+# does, as an option, and exits.
+PROMPT = ("Task:\n\n{prompt}\n\n---\nYou are in a new git worktree of this repository, on a branch "
+          "of its own made for this task. Work only inside this folder, and commit your changes "
           "to that branch when you finish, if you are able to. Do not push, open a pull request, "
           "send messages, deploy, or change anything outside this folder.")
+LONGEST = PROMPT_BYTES - len(PROMPT.encode())  # of a prompt, in bytes
 _LOCK = threading.RLock()  # the store's read-modify-write, and one discard at a time
 
 
@@ -58,6 +62,29 @@ def runs() -> list[dict]:
     return scratch.load(store(), [])
 
 
+def stamp() -> str:
+    """Changes with the record, so a client elsewhere knows to read it again."""
+    with contextlib.suppress(OSError):
+        return str(store().stat().st_mtime_ns)
+    return ""
+
+
+def listing() -> list[dict]:
+    """Every run, newest first, each entry whose agent has exited with how that went."""
+    listed = runs()[::-1]
+    for r in listed:
+        for n, e in enumerate(r["entries"]):
+            with contextlib.suppress(OSError, ValueError):
+                code, _, said = _exit_file(e, n).read_text(errors="replace").partition("\n")
+                lines = [x for x in said.splitlines() if x.strip()]
+                e["exit"] = {"code": int(code), "output": "\n".join(lines[-20:])[-2000:]}
+    return listed
+
+
+def _exit_file(entry: dict, n: int) -> Path:
+    return Path(entry["worktree"]).parent / f"{n + 1}.exit"
+
+
 def _find(listed: list[dict], run_id: str) -> dict:
     run = next((r for r in listed if r["id"] == run_id), None)
     if run is None:
@@ -69,17 +96,18 @@ def get(run_id: str) -> dict:
     return _find(runs(), run_id)
 
 
-def _git(cwd: str | Path, *args: str, env: dict | None = None) -> str:
-    """git's output; a failure is a ValueError carrying its last line, for the phone. Run in
+def _git(cwd: str | Path, *args: str, env: dict | None = None, wait: float = 120,
+         lines: int = 1) -> str:
+    """git's output; a failure is a ValueError carrying its last `lines`, for the phone. Run in
     what a tmux session may see: a repository's hooks and filters run under it, so they get
     none of the daemon's keys, and no GIT_DIR of its own points it at another repository."""
     try:
         return subprocess.run(
             ["git", "-C", str(cwd), *args], capture_output=True, text=True, errors="replace",
-            timeout=120, check=True, env={**tmux.safe_env(), **(env or {})}).stdout
+            timeout=wait, check=True, env={**tmux.safe_env(), **(env or {})}).stdout
     except subprocess.CalledProcessError as e:
-        said = (e.stderr or "").strip().splitlines()
-        raise ValueError(said[-1] if said else f"git {args[0]} failed") from e
+        said = (e.stderr or e.stdout or "").strip().splitlines()
+        raise ValueError("\n".join(said[-lines:]) or f"git {args[0]} failed") from e
     except (OSError, subprocess.TimeoutExpired) as e:
         raise ValueError(f"git {args[0]}: {type(e).__name__}") from e
 
@@ -89,18 +117,36 @@ def solo(entry: dict) -> str | None:
     return None if entry["icon"] in AGENTS else "takes no opening prompt, so it can't be compared"
 
 
+def repos(folders: list[str]) -> list[str]:
+    """The main checkouts among them, in order: what the sheet offers to start from."""
+    return [d for d in dict.fromkeys(folders) if os.path.isdir(f"{d}/.git")][:8]
+
+
 def source(cwd: str) -> dict:
-    """The checkout a run would start from: what the phone shows before launch."""
-    top = _git(cwd, "rev-parse", "--show-toplevel").strip()
+    """The checkout a run would start from, and what of it the copies will not have: what the
+    phone shows before launch."""
+    if not os.path.isdir(cwd):
+        raise ValueError("There is no such folder.")
+    try:
+        top = _git(cwd, "rev-parse", "--show-toplevel").strip()
+    except ValueError as e:
+        raise ValueError("That folder is not in a git repository.") from e
     try:
         base = _git(top, "rev-parse", "--verify", "HEAD^{commit}").strip()
     except ValueError as e:
-        raise ValueError("this repository has no commit to start from") from e
+        raise ValueError("That repository has no commit to start from.") from e
+    ignored = _git(top, "ls-files", "-z", "--others", "--ignored", "--exclude-standard",
+                   "--directory").split("\0")[:-1]
+    inside = os.path.relpath(os.path.realpath(cwd), top)
     return {"repo": top, "base": base,
             # What later git calls use: `top` may be a linked worktree, removed before the run is.
             "git": _git(top, "rev-parse", "--path-format=absolute", "--git-common-dir").strip(),
             "from": _git(top, "rev-parse", "--abbrev-ref", "HEAD").strip(),
-            "uncommitted": len(_changed(top))}
+            "uncommitted": len(_changed(top)),
+            "inside": "" if inside == "." else inside,
+            "submodules": os.path.exists(f"{top}/.gitmodules"),
+            # A missing .env is what stops a project from running, so it is named first.
+            "ignored": sorted(ignored, key=lambda p: not Path(p).name.startswith(".env"))[:3]}
 
 
 def _changed(top: str | Path) -> list[str]:
@@ -141,13 +187,19 @@ def _listed(command: str, args: tuple[str, ...], cwd: str, env: tuple,
             if m.get("visibility", "list") == "list" and m.get("kind", "chat") == "chat"]
 
 
-def create(cwd: str, prompt: str, picks: list[tuple[dict, str | None]]) -> dict:
+def create(cwd: str, prompt: str, picks: list[tuple[dict, str | None]],
+           seen: tuple[str, int] | None = None) -> dict:
     """Start a run: one worktree and window per (launcher, model). Every worktree exists
     before any agent starts, so a failure there undoes them all with nothing lost; the
-    record is saved before the windows open, so none is ever unaccounted for."""
-    if len(PROMPT.format(prompt=prompt).encode()) > PROMPT_BYTES:
-        raise ValueError(f"the prompt is too long (over {PROMPT_BYTES // 1000} KB)")
+    record is saved before the windows open, so none is ever unaccounted for. `seen` is the
+    commit and count of uncommitted changes the user was shown: refused if either moved."""
+    if (over := len(prompt.encode()) - LONGEST) > 0:
+        raise ValueError(f"The prompt is too long, by about {over} characters.")
     src, run_id = source(cwd), secrets.token_hex(4)
+    if seen and seen != (src["base"], src["uncommitted"]):
+        raise ValueError(f"The repository changed while this was open: {src['from']} is now at "
+                         f"{src['base'][:8]}, with {src['uncommitted']} uncommitted. Check the "
+                         "notes above, then start again.")
     folder = root() / run_id
     entries = []
     for n, (launcher, model) in enumerate(picks, 1):
@@ -155,8 +207,8 @@ def create(cwd: str, prompt: str, picks: list[tuple[dict, str | None]]) -> dict:
         entries.append({"label": launcher["label"], "icon": launcher["icon"], "model": model,
                         "branch": f"side-by-side/{run_id}/{name}",
                         "worktree": str(folder / f"{Path(src['repo']).name}-{name}")})
-    run = {"id": run_id, "prompt": prompt, **src, "created": time.time(), "entries": entries,
-           "pick": None}
+    run = {"id": run_id, "prompt": prompt, **{k: src[k] for k in ("repo", "base", "git", "from")},
+           "created": time.time(), "entries": entries, "pick": None}
     # Held until each window is on record: a discard in between could not find its pane.
     with _LOCK:
         made = []
@@ -173,7 +225,7 @@ def create(cwd: str, prompt: str, picks: list[tuple[dict, str | None]]) -> dict:
             shutil.rmtree(folder, ignore_errors=True)
             raise
         for n, (launcher, model) in enumerate(picks):
-            started = _open(launcher, model, entries[n], prompt, src["repo"])
+            started = _open(launcher, model, entries[n], n, prompt, src["repo"])
             try:
                 run = change(run_id, lambda r, n=n, s=started: r["entries"][n].update(s))
             except OSError:  # an agent the record can't name could never be found or closed from it
@@ -183,11 +235,17 @@ def create(cwd: str, prompt: str, picks: list[tuple[dict, str | None]]) -> dict:
     return run
 
 
-def _open(launcher: dict, model: str | None, entry: dict, prompt: str, repo: str) -> dict:
-    flags = AGENTS[launcher["icon"]][0]
-    command = mentions.argv(launcher["command"], *(["--model", model] if model else []), *flags,
-                            PROMPT.format(prompt=prompt))
-    name = " ".join(filter(None, [launcher["label"], model]))[:40]
+def _open(launcher: dict, model: str | None, entry: dict, n: int, prompt: str, repo: str) -> dict:
+    # A window closes with its agent, taking the reason along: so as the agent exits, how it
+    # went and what the window last showed are written to $0.
+    script = (launcher["command"] + ' "$@"; code=$?; { echo "$code"; '
+              'tmux capture-pane -p -S -200 -t "$TMUX_PANE"; } > "$0"')
+    command = ["sh", "-c", script, str(_exit_file(entry, n)),
+               *(["--model", model] if model else []), *AGENTS[launcher["icon"]][0],
+               PROMPT.format(prompt=prompt)]
+    # Numbered, and the model without its provider: a long one is cut where they differ.
+    short = model.split("/")[-1] if model else ""
+    name = f"{n + 1} {launcher['label']} {short}".strip()[:40]
     try:
         pane, _ = live.open_window(name, command, entry["worktree"], near=repo)
         return {"pane": pane, "birth": tmux.pane_pid(pane), "server": tmux.server_uid(),
@@ -248,10 +306,16 @@ def facts(run: dict, n: int) -> dict:
     """What an entry changed since the run's commit, measured with git, never taken from
     what the agent says it did."""
     e = _entry(run, n)
-    here = os.path.isdir(e["worktree"])
+    here, branch = os.path.isdir(e["worktree"]), f"refs/heads/{e['branch']}"
+    try:
+        _git(run["git"], "rev-parse", "--verify", "--quiet", branch)
+    except ValueError:
+        if not here:
+            raise ValueError("Its branch was deleted, so there is nothing left to show.") from None
+        branch = run["base"]
     at = e["worktree"] if here else run["git"]
     with tempfile.TemporaryDirectory() as objects:
-        now = _tree(at, objects) if here else f"refs/heads/{e['branch']}"
+        now = _tree(at, objects) if here else branch
         diff = functools.partial(_git, at, "diff", "--no-color", "--no-ext-diff", "--no-textconv",
                                  "--no-renames", env={"GIT_ALTERNATE_OBJECT_DIRECTORIES": objects})
         files = []
@@ -260,9 +324,12 @@ def facts(run: dict, n: int) -> dict:
             files.append({"path": path, "added": None if added == "-" else int(added),
                           "removed": None if removed == "-" else int(removed)})
         text = diff(run["base"], now)
-    head = "HEAD" if here else now
+    def since(ref: str) -> int:
+        return int(_git(at, "rev-list", "--count", *ref.split(), f"^{run['base']}"))
     return {"files": files, "diff": text[:DIFF_CHARS], "cut": len(text) > DIFF_CHARS,
-            "commits": int(_git(at, "rev-list", "--count", f"{run['base']}..{head}")),
+            # Its branch is what a merge takes: work not committed, or committed elsewhere, is
+            # not on it.
+            "commits": since(branch), "elsewhere": since(f"HEAD ^{branch}") if here else 0,
             "uncommitted": len(_changed(at)) if here else 0}
 
 
@@ -280,34 +347,71 @@ UNFINISHED = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "se
               "rebase-merge", "rebase-apply")
 
 
-def _only_here(wt: str) -> str | None:
+def _only_here(wt: str) -> tuple[str | None, list[str]]:
     """Why removing the worktree would lose something, or None. It asks whether anything at
     all exists only there, and saves nothing itself: each kind of state saved is one more to
-    get wrong. Branches, tags and stashes are the repository's, so what is on them is safe."""
+    get wrong. Branches, tags and stashes are the repository's, so what is on them is safe.
+    When files are all it would lose, those too, for the user to decide on."""
     top, own = _git(wt, "rev-parse", "--path-format=absolute", "--show-toplevel",
                     "--git-dir").splitlines()
     if not os.path.samefile(top, wt):  # its .git is gone, and git found a repository above it
-        return "it is no longer a worktree"
-    if any(os.path.lexists(f"{own}/{name}") for name in UNFINISHED):
-        return "a merge, rebase or the like is unfinished"
-    # Every option spelled out: the user's own settings may hide untracked files or submodules.
-    if left := _git(wt, "--no-optional-locks", "status", "--porcelain", "--ignored",
-                    "--untracked-files=normal", "--ignore-submodules=none").splitlines():
-        return ("it holds files git ignores" if all(x.startswith("!!") for x in left)
-                else "it has uncommitted changes")
+        return "it is no longer a worktree", []
+    if _unfinished(own):
+        return "a merge, rebase or the like is unfinished", []
     if any(not x.startswith("H ") for x in _git(wt, "ls-files", "-v").splitlines()):
-        return "some files are marked for git to overlook"  # assume-unchanged: status hides edits
+        return "some files are marked for git to overlook", []  # assume-unchanged hides edits
     # Every commit HEAD has been at here: that log goes with the folder.
     been = {"HEAD", *_git(wt, "log", "-g", "--format=%H", "HEAD").split()}
     if int(_git(wt, "rev-list", "--count", *been, "--not", "--branches", "--tags")):
-        return "it has commits that are on no branch"
-    return None
+        return "it has commits that are on no branch", []
+    if any(x.startswith("160000") for x in _git(wt, "ls-files", "-s").splitlines()):
+        return "it has a submodule", []
+    # Every option spelled out: the user's own settings may hide untracked files or submodules.
+    left = _git(wt, "--no-optional-locks", "status", "--porcelain", "-z",
+                "--ignored", "--no-renames", "--untracked-files=normal",
+                "--ignore-submodules=none").split("\0")[:-1]
+    for path in (x[3:] for x in left if x.endswith("/")):
+        if any(".git" in [*dirs, *names] for _, dirs, names in os.walk(f"{wt}/{path}")):
+            return f"{path} holds a repository of its own", []
+    if not left:
+        return None, []
+    return ("it holds files git ignores" if all(x.startswith("!!") for x in left)
+            else "it has uncommitted changes"), [x[3:] for x in left]
 
 
-def discard(run_id: str, n: int) -> str | None:
+def _unfinished(own: str) -> bool:
+    return any(os.path.lexists(f"{own}/{name}") for name in UNFINISHED)
+
+
+def commit(run_id: str, n: int) -> dict:
+    """Commit what an entry left uncommitted to its branch, as the user would: their identity,
+    their hooks, on the PATH their shells have. Some agents' sandboxes cannot write to a
+    worktree's git dir, so their branch is still where it started. Only ever the user's tap."""
+    run = get(run_id)
+    e = _entry(run, n)
+    wt = e["worktree"]
+    if not os.path.isdir(wt):
+        raise ValueError("Its folder is gone.")
+    on = _git(wt, "rev-parse", "--abbrev-ref", "HEAD").strip()
+    if on != e["branch"]:
+        raise ValueError("Its folder is on " + ("no branch" if on == "HEAD" else on)
+                         + ", not its own branch. Open the pane to sort that out.")
+    if _unfinished(_git(wt, "rev-parse", "--path-format=absolute", "--git-dir").strip()):
+        raise ValueError("A merge, rebase or the like is unfinished there. Open the pane.")
+    env = {"PATH": path} if (path := tmux.server_path()) else None
+    _git(wt, "add", "-A", env=env)
+    title = run["prompt"].splitlines()[0].lstrip("-*# ")[:72] or "Side by side"
+    _git(wt, "commit", "-q", "-m", f"{title}\n\nWork by {e['label']} in a side-by-side run.",
+         env=env, wait=600, lines=8)  # a hook may run a whole test suite, and says why it refused
+    return change(run_id, lambda r: r["entries"][n].update(committed=time.time()))
+
+
+def discard(run_id: str, n: int, delete: str | None = None) -> str | None:
     """Close the one pane this entry was given, and remove its worktree if nothing is only
     there; otherwise the folder stays, with why in `kept`, and discarding again looks again.
-    Its branch stays either way. Returns the pane closed. The user's pick is refused."""
+    When files are all that keeps it, `kept` names them, and `delete` naming that very list
+    deletes them with the folder. Its branch stays whatever happens. Returns the pane closed.
+    The user's pick is refused."""
     with _LOCK:
         run = get(run_id)
         e = _entry(run, n)
@@ -316,15 +420,24 @@ def discard(run_id: str, n: int) -> str | None:
                              else "that is the one you picked")
         pane = _ours(e)
         closed = pane.id if pane and tmux.kill_pane(pane.id, pane.pid) else None
-        kept = None
+        kept, deleted = None, 0
         if os.path.isdir(e["worktree"]):
             try:
-                if not (kept := _running(e["worktree"]) or _only_here(e["worktree"])):
-                    # Never --force: git looks once more itself, and refuses submodules.
+                why, left = _running(e["worktree"]), []
+                if not why:
+                    why, left = _only_here(e["worktree"])
+                which = hashlib.sha256("\0".join(left).encode()).hexdigest()[:16]
+                if left and delete == which:
+                    _git(run["git"], "worktree", "remove", "--force", e["worktree"])
+                    deleted = len(left)
+                elif why:
+                    kept = {"why": why, "left": left[:20], "count": len(left), "id": which}
+                else:  # never --force unasked: git looks once more itself
                     _git(run["git"], "worktree", "remove", e["worktree"])
-            except ValueError as why:
-                kept = f"git would not remove it ({why})"
-        change(run_id, lambda r: r["entries"][n].update(discarded=time.time(), kept=kept))
+            except ValueError as no:
+                kept = {"why": f"git would not remove it ({no})"}
+        change(run_id, lambda r: r["entries"][n].update(
+            discarded=time.time(), kept=kept, deleted=deleted or e.get("deleted", 0)))
         return closed
 
 
@@ -349,10 +462,10 @@ def _running(folder: str, wait: float = 5) -> str | None:
     return f"{names[0]} is still running in it" if names else None
 
 
-def observe(states: list[dict]) -> bool:
-    """Note, for each entry, when its first turn began and ended, whether it stopped to ask
-    in between, and what model and cost its own status line gives. The first turn is what a
-    one-shot comparison is about: a trust prompt before it and the turns after it are not."""
+def observe(states: list[dict]) -> None:
+    """Note, for each entry, the model and cost its own status line gives: they go with the
+    pane. Not how long it took: a pane's state is read a few seconds late, by more or less,
+    which is a large part of a short turn, and a wrong time is worse than none."""
     by_pane = {(s.get("pane_id"), s.get("birth")): s for s in states}
     noted, server = [], tmux.server_uid()
     for run in runs():
@@ -361,19 +474,10 @@ def observe(states: list[dict]) -> bool:
             if not s or e.get("discarded") or e["server"] != server:
                 continue
             new = {k: v for k, v in (("ran", s.get("model")), ("cost", s.get("cost"))) if v}
-            at, doing = s.get("state_since") or time.time(), s.get("activity")
-            if not e.get("finished"):
-                if doing == "running" and not e.get("began"):
-                    new["began"] = at
-                elif doing == "waiting" and s.get("waiting_on") != "external" and e.get("began"):
-                    new["asked"] = True
-                elif doing == "idle" and e.get("began"):
-                    new["finished"] = at
             if any(e.get(k) != v for k, v in new.items()):
                 noted.append((run["id"], n, new))
     for run_id, n, new in noted:
         change(run_id, lambda r, n=n, new=new: r["entries"][n].update(new))
-    return bool(noted)
 
 
 async def run(watcher) -> None:

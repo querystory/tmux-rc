@@ -466,13 +466,12 @@ RUN_DIFFS = {
 _RUN = "3c9e51d0"
 
 
-def _run_entry(n: int, icon: str, label: str, model: str | None, ran: str, secs: int, pane: int,
+def _run_entry(n: int, icon: str, label: str, model: str | None, ran: str, pane: int,
                cost: str | None = None) -> dict:
     return {"label": label, "icon": icon, "model": model, "ran": ran, "cost": cost,
             "branch": f"side-by-side/{_RUN}/{n}-{icon}",
             "worktree": f"/work/side-by-side/{_RUN}/shop-api-{n}-{icon}",
-            "pane": f"%{pane}", "birth": None, "started": NOW - 1500,
-            "began": NOW - 1490, "finished": NOW - 1490 + secs}
+            "pane": f"%{pane}", "birth": None, "started": NOW - 1500}
 
 
 def side_by_side_runs() -> list[dict]:
@@ -481,11 +480,11 @@ def side_by_side_runs() -> list[dict]:
                                     "and add a test."),
              "repo": "/work/shop-api", "base": "7be41c09d2", "from": "main", "uncommitted": 0,
              "created": NOW - 1500, "pick": None, "entries": [
-                 _run_entry(1, "opencode", "OpenCode", "example/large-2", "Large 2", 252,
+                 _run_entry(1, "opencode", "OpenCode", "example/large-2", "Large 2",
                             titles.index("log triage") + 1, "$0.31"),
-                 _run_entry(2, "opencode", "OpenCode", "example/small-2", "Small 2", 96,
+                 _run_entry(2, "opencode", "OpenCode", "example/small-2", "Small 2",
                             titles.index("invoice parser") + 1, "$0.04"),
-                 _run_entry(3, "codex", "Codex", None, "GPT Example", 187,
+                 _run_entry(3, "codex", "Codex", None, "GPT Example",
                             titles.index("node pool resize") + 1)]}]
 
 
@@ -498,7 +497,8 @@ def side_by_side_facts(n: int) -> dict:
               "removed": sum(x[0] == "-" for x in d)} for p, d in chosen.items()]
     text = "".join(f"diff --git a/{p} b/{p}\n--- a/{p}\n+++ b/{p}\n" + "\n".join(d) + "\n"
                    for p, d in chosen.items())
-    return {"files": files, "diff": text, "cut": False, "commits": 0, "uncommitted": len(files)}
+    return {"files": files, "diff": text, "cut": False, "commits": 0, "elsewhere": 0,
+            "uncommitted": len(files)}
 
 
 MEMORY = {"swap_pct": 82, "pressure": 3.4, "high": True}

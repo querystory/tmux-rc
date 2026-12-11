@@ -36,7 +36,7 @@ test("compare mode adds the tapped agents to one run", { skip }, async () => {
     assert.match(warned, /happens twice/); assert.match(warned, /2 uncommitted changes/);
     await page.dispatchEvent("#compare-go", "click");
     await page.waitForFunction(() => document.getElementById("compare-why").textContent === "disk full");
-    assert.deepEqual(sent.slice(1), [["many", { cwd: "/work/shop-api", prompt: "Sort the rows", entries: [{ launcher: "OpenCode", model: null }, { launcher: "OpenCode", model: "example/small-2" }] }]]);
+    assert.deepEqual(sent.slice(1), [["many", { cwd: "/work/shop-api", prompt: "Sort the rows", entries: [{ launcher: "OpenCode", model: null }, { launcher: "OpenCode", model: "example/small-2" }], seen: ["7be41c09d2", 2] }]]);
 
     await page.click("#compare-past"); // the way to a run the list no longer shows
     await page.waitForSelector(".sbs-entry");
@@ -128,13 +128,13 @@ test("opening the view reads each entry once, and shows no state it does not kno
     await page.waitForTimeout(500);
     assert.deepEqual(asked.sort(), ["0", "1", "2"]);
 
-    const link = await page.context().newPage(); // a link: the runs can arrive before the panes
+    const link = await page.context().newPage(); // a link, before anything has been read
     await link.route("**/api/state*", async (r) => { await go; await r.fallback(); });
     await link.goto(page.url().replace(/#.*/, "#view=compare"));
-    await link.waitForSelector(".sbs-entry", { state: "attached" });
-    assert.doesNotMatch(await link.textContent(".sbs-grid"), /Window closed/);
+    await link.waitForTimeout(1500);
+    assert.doesNotMatch(await link.textContent("body"), /Window closed|No comparisons yet/);
     answer();
-    await link.waitForFunction(() => /Open pane/.test(document.querySelector(".sbs-grid").textContent));
+    await link.waitForFunction(() => /Open pane/.test(document.querySelector(".sbs-grid")?.textContent));
   } finally { await api.close(); }
 });
 
@@ -145,12 +145,14 @@ test("a pane just opened is starting, not closed", { skip }, async () => {
       await page.route("**/api/side-by-side", async (r) => { const res = await r.fetch(), d = await res.json();
         const now = await page.evaluate(() => Date.now() / 1000);
         Object.assign(d.runs[0].entries[0], { pane: "%900", started: now, began: null, finished: null });
-        Object.assign(d.runs[0].entries[1], { pane: "%901", started: now - 3600 }); await r.fulfill({ json: d }); });
+        Object.assign(d.runs[0].entries[1], { pane: "%901", started: now - 3600 });
+        d.runs[0].entries[2].started = now; await r.fulfill({ json: d }); });
     });
     await page.waitForFunction(() => /Open pane/.test(document.querySelector(".sbs-grid")?.textContent));
     const state = (n) => page.locator(".sbs-entry .stale-head small").nth(n).textContent();
     assert.equal(await state(0), "Starting");
     assert.equal(await state(1), "Window closed");
+    assert.equal(await state(2), "Starting"); // idle as it loads, with nothing changed yet: not Just finished
   } finally { await api.close(); }
 });
 
@@ -174,15 +176,101 @@ test("a repaint keeps the keyboard's place, and a slow reading never replaces a 
   } finally { await api.close(); }
 });
 
+// The demo's run, changed by `edit`, and what `facts` says of each entry.
+const withRun = (edit, facts) => async (page) => {
+  await page.route("**/api/side-by-side", async (r) => { const res = await r.fetch(), d = await res.json(); edit(d.runs[0], d); await r.fulfill({ json: d }); });
+  if (facts) await page.route(/side-by-side\/\w+\/\d$/, (r) => r.fulfill({ json: { files: [{ path: "a.ts", added: 1, removed: 0 }], diff: "", cut: false, commits: 0, elsewhere: 0, uncommitted: 0, ...facts[+r.request().url().slice(-1)] } }));
+};
+
+test("a pick says where the work is, and a tap commits it", { skip }, async () => {
+  const api = await demo.startDemo();
+  try {
+    let pick = 0, uncommitted = 2;
+    const facts = [{ get uncommitted() { return uncommitted; }, get commits() { return uncommitted ? 0 : 1; } }, { commits: 1 }, { elsewhere: 1 }], sent = [];
+    const page = await api.open(demo.PHONE, "light", "#view=compare", undefined, async (page) => {
+      await withRun((run) => { run.pick = pick; }, facts)(page);
+      await page.route("**/api/side-by-side/*/commit", async (r) => { sent.push(r.request().postDataJSON()); uncommitted = 0;
+        const d = await page.evaluate(() => fetch("/api/side-by-side").then((x) => x.json())); d.runs[0].entries[0].committed = 1; await r.fulfill({ json: d.runs[0] }); });
+    });
+    const says = (re) => page.waitForFunction((s) => new RegExp(s).test(document.querySelector(".sbs-entry.picked")?.textContent), re);
+    const again = async (n) => { pick = n; await page.click('[data-act="refresh"]'); };
+    await says("Not on its branch yet. 2 changes are only in .* would bring nothing");
+    await page.click("[data-commit]");
+    await says("Its work is committed on");
+    assert.deepEqual(sent, [{ entry: 0 }]);
+    await again(1); await says("Its work is committed on");
+    await again(2); await says("Not on its branch. 1 commit is on another branch");
+    assert.equal(await page.locator("[data-commit]").count(), 0);
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+  } finally { await api.close(); }
+});
+
+test("a card says when its agent needs you, or has exited", { skip }, async () => {
+  const api = await demo.startDemo();
+  try {
+    const page = await api.open(demo.PHONE, "light", "#view=compare", undefined, withRun((run) => {
+      run.entries[0].pane = "%48"; // the demo's pane that asks
+      Object.assign(run.entries[1], { pane: "%901", started: 1, exit: { code: 1, output: "error: no such model <x>" } });
+    }));
+    const card = (n) => page.locator(".sbs-entry").nth(n);
+    await page.waitForFunction(() => document.querySelector(".sbs-entry .sbs-need"));
+    assert.match(await card(0).locator(".sbs-need").textContent(), /^Needs you$/);
+    assert.match(await card(1).textContent(), /Exited.*Exited with code 1\. The last it showed:error: no such model <x>/s);
+  } finally { await api.close(); }
+});
+
+test("a run started or picked on another client shows up here", { skip }, async () => {
+  const api = await demo.startDemo();
+  try {
+    let mine = false, stamp = "1", poll;
+    const other = new Promise((go) => { poll = go; });
+    const page = await api.open(demo.PHONE, "light", "", undefined, async (page) => {
+      await withRun((run, d) => { if (!mine) d.runs = []; })(page);
+      await page.route("**/api/state*", async (r) => { try { if (r.request().url().includes("?v=")) await (stamp === "2" ? new Promise(() => {}) : other);
+        const res = await r.fetch({ url: r.request().url().replace(/\?.*/, ""), timeout: 0 }), d = await res.json();
+        if (mine) stamp = "2"; d.version = mine ? 2 : 1; d.side_by_side = stamp; await r.fulfill({ json: d }); } catch (e) { if (!/closed/.test(e.message)) throw e; } });
+    });
+    assert.equal(await page.locator("#side-by-side").isHidden(), true);
+    mine = true; poll();
+    await page.waitForSelector("#side-by-side:not([hidden])");
+  } finally { await api.close(); }
+});
+
+test("the sheet offers a repository, and says what is wrong in words", { skip }, async () => {
+  const api = await demo.startDemo();
+  try {
+    const page = await api.open(demo.PHONE, "light"), sent = [];
+    await page.route("**/api/side-by-side/source?*", (r) => (/nowhere/.test(r.request().url()) ? r.fulfill({ status: 422, json: { detail: "That folder is not in a git repository." } }) : r.fallback()));
+    await page.route("**/api/side-by-side", (r) => { if (r.request().method() === "GET") return r.fallback(); sent.push(r.request().postDataJSON()); return r.fulfill({ status: 409, json: { detail: "The repository changed" } }); });
+    await page.click("#new-window"); await page.waitForSelector("#launch-choices button"); await page.click("#launch-several");
+    await page.waitForFunction(() => /7be41c09/.test(document.getElementById("compare-src").textContent)); // not home: the last repository worked in
+    assert.equal(await page.inputValue("#compare-dir"), "/work/shop-api");
+    await page.fill("#compare-dir", "/nowhere"); await page.locator("#compare-dir").blur();
+    await page.click('#compare-repos [data-repo="/work/docs-site"]');
+    await page.waitForFunction(() => /7be41c09/.test(document.getElementById("compare-src").textContent));
+    assert.equal(await page.inputValue("#compare-dir"), "/work/docs-site");
+    for (let i = 0; i < 2; i++) await page.click('#launch-choices button:has-text("OpenCode")');
+    assert.match(await page.textContent("#compare-warn"), /without your 2 uncommitted changes and files git ignores \(\.env, dist\/\)\./);
+    await page.fill("#compare-prompt", "x".repeat(12000));
+    assert.match(await page.getAttribute("#compare-go", "data-why"), /^The prompt is too long, by about \d+ characters\.$/);
+    await page.fill("#compare-prompt", "Sort the rows");
+    await page.selectOption('[data-model="0"]', "example/large-2");
+    await page.click("#compare-go");
+    await page.waitForFunction(() => document.getElementById("compare-why").textContent === "The repository changed");
+    assert.deepEqual(sent[0].seen, ["7be41c09d2", 2]);
+    assert.equal(await page.inputValue('[data-model="0"]'), "example/large-2"); // read again, the choices kept
+  } finally { await api.close(); }
+});
+
 test("a discard waits for a pick and a second tap", { skip }, async () => {
   const api = await demo.startDemo();
   try {
     const page = await api.open(demo.PHONE, "light", "#view=compare"), sent = [];
     const run = (await page.evaluate(() => fetch("/api/side-by-side").then((r) => r.json()))).runs[0];
     await page.route("**/api/side-by-side/*/{pick,discard}", (r) => {
-      const { entry } = r.request().postDataJSON(), act = r.request().url().split("/").pop();
-      sent.push([act, entry]);
-      if (act === "pick") run.pick = entry; else Object.assign(run.entries[entry], { discarded: 1, kept: sent.length > 2 ? null : "it has uncommitted changes" });
+      const body = r.request().postDataJSON(), { entry } = body, act = r.request().url().split("/").pop();
+      sent.push([act, entry, ...(body.delete ? [body.delete] : [])]);
+      if (act === "pick") run.pick = entry; else Object.assign(run.entries[entry], sent.length > 2 ? { deleted: 22, kept: null } : { discarded: 1, kept: { why: "it has uncommitted changes", left: ["__pycache__/", "notes.txt"], count: 22, id: "abc" } });
       return r.fulfill({ json: run });
     });
     await page.waitForSelector(".sbs-entry details");
@@ -193,12 +281,14 @@ test("a discard waits for a pick and a second tap", { skip }, async () => {
     await page.waitForSelector(".sbs-entry.picked");
     await card(1).locator("[data-ask]").click();
     assert.deepEqual(sent, [["pick", 0]]);
-    assert.match(await card(1).locator(".sbs-ask").textContent(), /removed only if everything in it is committed/);
+    assert.match(await card(1).locator(".sbs-ask").textContent(), /not committed, the folder stays and you are shown what/);
     await card(1).locator("[data-discard]").click();
     await page.waitForFunction(() => document.querySelectorAll(".sbs-entry")[1].textContent.includes("Discarded"));
     assert.deepEqual(sent, [["pick", 0], ["discard", 1]]);
     assert.match(await card(1).textContent(), /Its folder stays, as it has uncommitted changes/);
-    await card(1).locator("[data-discard]").click(); // looks again
-    await page.waitForFunction(() => /Everything it did is committed/.test(document.querySelectorAll(".sbs-entry")[1].textContent));
+    assert.match(await card(1).textContent(), /Only there: __pycache__\/, notes\.txt and 20 more/);
+    await card(1).locator("[data-delete]").click(); // the files just named, and only those
+    await page.waitForFunction(() => /deleted with 22 items/.test(document.querySelectorAll(".sbs-entry")[1].textContent));
+    assert.deepEqual(sent.at(-1), ["discard", 1, "abc"]);
   } finally { await api.close(); }
 });

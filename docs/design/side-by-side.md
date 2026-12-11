@@ -21,8 +21,7 @@ New session, the sheet that starts one agent, gains one line: Compare several ag
 it is tapped nothing else in the sheet is different, so starting a single agent is what it
 always was. Tapped, the same list of agents adds to a run instead of starting one, and an
 agent added twice can be given two models. The view then shows one card for each: its state,
-what it changed, how long its first turn took, its model and cost if it shows them, and the
-diff. The user picks one, or none.
+what it changed, its model and cost if it shows them, and the diff. The user picks one, or none.
 
 ## Decisions
 
@@ -44,9 +43,9 @@ so when tapped. Typing its prompt in after it loads would mean guessing when it 
 directory, which only the user can read, rather than inside the repository, where it would
 show up as untracked files.
 Uncommitted changes are not copied: that would mean writing a commit on the user's behalf, or
-starting the agents from something no commit names. The sheet says how many there are.
-What git ignores is missing too, so a project that needs its dependencies installed needs
-that done again in each.
+starting the agents from something no commit names. The sheet says how many there are, names what git ignores that will be missing (a `.env`, the
+installed dependencies), and says when a folder inside a repository means its agents start at the
+top. If the repository moves while the sheet is open, starting is refused once, with what changed.
 
 **Nothing but the files is separate.** Two agents told to push, send or deploy do it twice.
 The sheet says so before the start, with the number, and each agent is told in its prompt
@@ -60,13 +59,21 @@ changes". The comparison reads each worktree through a copy of its index and a t
 object store, so looking disturbs neither the agent nor the repository. Model and cost are what
 the agent's own screen shows, and "Not reported" otherwise. tmux-rc runs no tests and says so.
 
-**First turn, not total time.** A card times the first turn, from when the agent starts
-working: a trust prompt before it and the turns after it are the user's time, and a card says
-when the agent stopped to ask during it. The daemon notes the moment itself, so it is right when nobody is looking.
+**No times.** A first version timed each agent's first turn from its pane's state. That state is
+read seconds late, by more or less, and in a real run a 9-second turn read as 4. A wrong time in a
+comparison is worse than none.
 
-**Picking changes nothing.** It records the choice. The branch, the folder and the
-window stay, and merging is the user's: a one-tap merge would be deciding how their
-repository takes changes.
+**An agent that exits leaves its reason.** A window closes with its agent and takes the
+error along, so each is started by a small shell line that records the exit code and the last
+screen. The prompt is sent after a word of ours for the same reason: a bullet list begins with a
+dash, which every agent tried read as an option, and quit.
+
+**Picking changes nothing, and says where the work is.** It records the choice. The branch, the
+folder and the window stay, and merging is the user's: a one-tap merge would be deciding how their
+repository takes changes. But only what is on the branch can be merged, and some agents cannot put
+it there: Codex's sandbox may not write to a worktree's git directory, so its branch stays where it
+began. The card says so, and offers to commit the work to the branch. That runs only on the tap, as
+the user: their identity, their hooks and the PATH their shells have.
 
 **Discarding never deletes what is only there.** It is offered only after a pick, asked for
 twice, and never for the pick itself. It closes the agent's pane, never others the user put in
@@ -78,8 +85,9 @@ belong to the repository, so what is on them is safe. The removal is never force
 
 An earlier version saved whatever it found onto the branch and then forced the removal. Each
 review found another state it missed: submodules, then content staged and edited again. Asking
-whether anything is there is one question; saving every kind of it is an open list. The cost is
-that a folder with build output in it stays until the user deletes it.
+whether anything is there is one question; saving every kind of it is an open list. When files are all that keeps a
+folder, the card names them and offers to delete them with it, and does so only while that list
+is still what is there. Nothing else can be deleted from here.
 
 **The record is local and is kept.** Prompt, commit, entries, times and pick are in one file in the
 state directory. A run settled months ago is still a fair comparison, and enough of them are

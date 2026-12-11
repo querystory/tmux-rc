@@ -1714,8 +1714,10 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 #launch-dialog.comparing #launch-choices button:not([data-unavailable]) small { display: none; } #launch-dialog.comparing [data-solo] { opacity: .45; }
 #compare-src { min-height: 1.5em; margin: 4px 0 0; } /* its line kept, so an answer landing moves nothing under a tap */
 .sbs-hint { margin: 10px 0 0; color: var(--muted); font-size: 13px; }
-.sbs-pick { display: flex; align-items: center; gap: 8px; min-height: 48px; margin-top: 8px; padding: 2px 2px 2px 10px; border-radius: 9px; background: var(--raised); }
+.sbs-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 48px; margin-top: 8px; padding: 2px 2px 2px 10px; border-radius: 9px; background: var(--raised); }
 .sbs-pick b { flex: none; } .sbs-pick small { flex: 1; color: var(--muted); } .sbs-pick select { flex: 1; min-width: 0; min-height: 36px; }
+.sbs-pick .sbs-full { order: 1; flex: 0 0 100%; padding-bottom: 8px; overflow-wrap: anywhere; } /* the closed picker cuts a long name where two differ */
+#compare-repos { display: flex; flex-wrap: wrap; gap: 8px; } #compare-repos button { min-height: 40px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); font-size: 13.5px; }
 #compare-warn p { display: flex; gap: 8px; margin: 10px 0 0; padding: 10px; border-radius: 9px; background: var(--amber-bg); font-size: 13.5px; } #compare-warn svg { flex: none; color: var(--amber); }
 #compare-go { width: 100%; min-height: 44px; margin-top: 12px; border-radius: 8px; } #compare-go[aria-disabled="true"] { opacity: .45; }
 #compare-why { min-height: 1.4em; margin: 6px 0; color: var(--red); font-size: 13.5px; }
@@ -1726,6 +1728,12 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 .sbs-card { max-width: none; } .sbs-card select { width: 100%; min-height: 40px; }
 .sbs-entry h3 { margin: 0; font-size: 15px; color: var(--fg); text-transform: none; letter-spacing: 0; overflow-wrap: anywhere; } .sbs-entry .stale-head > div { flex: 1; min-width: 0; } .sbs-entry code { overflow-wrap: anywhere; font-size: 12px; }
 .sbs-entry dl { display: grid; grid-template-columns: 70px minmax(0, 1fr); gap: 5px 8px; margin: 0 0 12px; font-size: 13.5px; } .sbs-entry dt { color: var(--muted); } .sbs-entry dd { margin: 0; } .sbs-entry dd small { display: block; color: var(--amber); }
+.sbs-need { display: inline-flex; align-items: center; gap: 4px; color: var(--amber) !important; font-weight: 600; }
+.sbs-next p { margin: 0 0 6px; } .sbs-next { margin: 0 0 12px; }
+.sbs-where { margin-bottom: 12px; padding: 10px 12px; border-radius: 9px; background: var(--amber-bg); font-size: 14px; } .sbs-where p { display: flex; gap: 8px; margin: 0; } .sbs-where svg { flex: none; } .sbs-where p svg { color: var(--amber); }
+.sbs-where button { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: 42px; margin-top: 10px; border-radius: 6px; } .sbs-where button[aria-disabled="true"] { opacity: .45; }
+.sbs-exit p { margin: 0 0 6px; color: var(--red); } .sbs-entry .sbs-exit pre { padding: 8px; border-radius: 6px; background: var(--raised); white-space: pre-wrap; overflow-wrap: anywhere; }
+.stale-acts .sbs-danger { color: var(--red); }
 .sbs-none { color: var(--amber); } .sbs-add { color: var(--accent); } .sbs-del { color: var(--red); } .sbs-at { color: var(--muted); }
 .sbs-entry details { border-top: 1px solid var(--line); } .sbs-entry summary { display: flex; gap: 8px; align-items: center; min-height: 40px; font-size: 13px; } .sbs-entry summary > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .sbs-entry pre { max-height: 60vh; margin: 0 0 10px; overflow: auto; font: 12px/1.5 var(--mono); } .sbs-entry pre span { display: block; width: max-content; min-width: 100%; white-space: pre; }
