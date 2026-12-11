@@ -282,10 +282,14 @@ tmux-rc fills in the rest in the background, so the gallery never waits for it:
   respawn, a resume); a page from another machine names some other server. For a page
   being updated, the
   session asked for is the reviser's, active when the `updating` mark was written.
-  Otherwise tmux-rc asks [agent-history](https://github.com/querystory/tmux-rc/tree/main/agent-history)
-  which session was active when the folder appeared and mentioned its path, and writes the
-  answer into `meta.json` as `"agent_session"`, marked generated, so each folder is
-  searched once. An orchestrator that hands out a subagent's link writes `meta.json` with
+  As the folder first appears, or its `meta.json` names another pane, tmux-rc records the
+  agent session running in that pane into `meta.json` as `"agent_session"` (with the
+  `"agent_pane"` it was read from), marked generated, so the page stays that session's
+  wherever it runs later. Only where nothing could be recorded (a Codex pane, a pane gone
+  before tmux-rc saw the folder) does it ask [agent-history](https://github.com/querystory/tmux-rc/tree/main/agent-history)
+  which session was active when the folder appeared and mentioned its path, and writes that
+  answer the same way, so each folder is searched once. Mentioning is weaker evidence than
+  the pane: a session that only read the folder mentions it too. An orchestrator that hands out a subagent's link writes `meta.json` with
   its own `$TMUX_PANE`, since the subagent runs in that pane; a worker in another pane
   rewrites it with its own when it starts.
 

@@ -618,6 +618,8 @@ class PushManager:
         for name in [n for n, at in self._mtimes.items()
                      if (seen or {}).get(n) != at or n in waiting]:
             item = scratch.read(self.scratch, self.scratch / name)
+            if item:  # its writer, while the pane it names still runs it
+                scratch.record(item, self.watcher.states)
             key = item and (name, item["inode"])
             if item and not (item["pending"] or item["revising"]):
                 self.settled(item)  # its published copy follows (scratch_publish.ready)

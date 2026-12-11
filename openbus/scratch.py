@@ -4,10 +4,13 @@ each card saying who made it and linking to that pane while it is still open
 
 Who made a folder comes from its meta.json "pane" while that pane lives, unless Codex may
 have written it: a Codex pane, or the pane a Codex app-server daemon was started from
-(daemon_panes), which every Codex session names as its own. Otherwise the
-agent transcripts are searched for the folder's path, once per folder: a found author
-never changes, so its session id goes into the folder's meta.json (marked generated, like
-a description) and is never searched for again; a miss is retried after a while, since
+(daemon_panes), which every Codex session names as its own. The agent session running in
+that pane is recorded into meta.json as the folder first appears, or names another pane
+(record), so the page stays its session's wherever that runs later. Only where nothing
+was recorded (Codex, a pane gone before it was seen, a page from elsewhere) are the agent
+transcripts searched for the folder's path, once per folder: a found author never
+changes, so its session id goes into the folder's meta.json (marked generated, like a
+description) and is never searched for again; a miss is retried after a while, since
 agent-history indexes a session only some time after it starts."""
 
 import contextlib
@@ -31,7 +34,7 @@ from itertools import islice
 from pathlib import Path
 from urllib.parse import quote
 
-from . import agent_history, scratch_markdown, tmux
+from . import agent_history, expunge, scratch_markdown, tmux
 
 logger = logging.getLogger(__name__)
 _TITLE = re.compile(r"<title[^>]*>([^<]*)", re.IGNORECASE)
@@ -209,8 +212,11 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
             "description": meta.get("description", ""), "pane": meta.get("pane"),
             "server": meta.get("server"),  # the pane's tmux server, as _open noted it
             "icon": meta.get("icon"),  # a Lucide name, drawn only if the app ships it
-            # an update's writer is its reviser, searched for from its mark, never the author
-            "session_id": None if updating else meta.get("agent_session"), "folder": folder,
+            # an update's writer is its reviser, searched for from its mark, never the author;
+            # nor is a session recorded in a pane meta.json no longer names (record)
+            "session_id": None if updating or meta.get("agent_pane") not in (
+                None, meta.get("pane")) else meta.get("agent_session"), "folder": folder,
+            "recorded": (meta.get("agent_session"), meta.get("agent_pane")),
             "href": quote(page.relative_to(root).as_posix() if page != index and not pending
                           else folder.name + "/"),
             "created": created, "updated": max(files)[0], "updating": updating,
@@ -515,16 +521,37 @@ def replace(path: Path, root: Path, write, *, exclusive: bool = False) -> None:
 
 
 def annotate(meta: Path, root: Path, field: str, value: str, inode: int = 0,
-             was: str | None = None) -> bool:
-    """Add a field tmux-rc worked out to meta.json, listed in its "generated". Never over
-    one already there, but for `was`: the value it was read with, out of date since."""
+             was: str | None = None, also: dict | None = None) -> bool:
+    """Add a field tmux-rc worked out to meta.json, listed in its "generated", with any
+    fields `also` written beside it. Never over one already there, but for `was`: the value
+    it was read with, out of date since."""
+    fields = {field: value, **(also or {})}
+
     def add(current: dict) -> dict | None:
         if str(current.get(field) or "").strip() and current.get(field) != was:
             return None
         made = current.get("generated")
         made = [g for g in made if isinstance(g, str)] if isinstance(made, list) else []
-        return {**current, field: value, "generated": [*dict.fromkeys([*made, field])]}
+        return {**current, **fields, "generated": [*dict.fromkeys([*made, *fields])]}
     return rewrite(meta, root, add, inode)
+
+
+def record(item: dict, states: list[dict]) -> None:
+    """Note in meta.json which agent session runs in the pane it names, as the folder first
+    appears or names another pane: its writer, recorded rather than guessed later from who
+    mentioned its path. Only a pane still the one that was open when meta.json was written
+    (its program older), and never a Codex pane or a Codex daemon's, which name whoever
+    started Codex: those are left to the transcript search (resolve)."""
+    pane = next((s for s in states if s.get("pane_id") == item["pane"]), None)
+    if (not pane or item["recorded"][1] == item["pane"] or pane.get("tool") == "codex"
+            or item["pane"] in daemon_panes() or not made_in(pane, item["named"])):
+        return
+    try:
+        sid = expunge.identify(pane["birth"], "").session_id
+    except (expunge.Refused, KeyError, OSError, ValueError):  # no agent, or not one it knows
+        return
+    annotate(item["folder"] / "meta.json", item["folder"].parent, "agent_session", sid,
+             item["inode"], was=item["recorded"][0], also={"agent_pane": item["pane"]})
 
 
 @contextlib.contextmanager
