@@ -105,6 +105,7 @@ def test_ids_in_bodies_and_killed_replies():
     assert client.post("/api/panes/lab%3A%253/rename", json={"was": "main"}).status_code == 200
     # Two machines in one request: refused, not sent to either.
     for url, body in (("/api/panes/%253/rename", {"was": "lab:main"}),
+                      ("/api/panes/lab%3A0.0/rename", {"session": "lab:work"}),
                       ("/api/windows?machine=lab", {"session": "other:main"})):
         assert client.post(url, json=body).status_code == 400
     assert len(seen) == 2

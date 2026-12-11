@@ -227,7 +227,9 @@ class PeerProxy:
         if path.startswith("/api/panes/") and (hit := fleet.route(pane)) and hit[1].startswith("%"):
             path = f"/api/panes/{quote(hit[1], safe='')}{slash}{rest}"
             named[hit[0].name] = hit[0]
-        elif path.startswith(("/api/panes/%", "/api/scratch/")):  # Scratch is per machine too
+        # Any other pane path is a local tmux address (%id or session:window.pane, as
+        # tmux.find_pane takes); Scratch is per machine too.
+        elif path.startswith("/api/scratch/") or (pane and path.startswith("/api/panes/")):
             named[""] = None
         if machine := request.query_params.get("machine"):  # "" or none: the hub
             if machine not in fleet.peers:
