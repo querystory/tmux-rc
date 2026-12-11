@@ -1474,20 +1474,21 @@ def _on_account(entry: dict, account: str | None) -> str | list[str] | None:
 
 
 @app.get("/api/launchers/models")
-def launcher_models(launcher: str):
+def launcher_models(launcher: str, cwd: str = "~"):
     """The models a side-by-side entry may name: the launcher's own, or what its agent lists."""
     entry = next((e for e in _launchers() if e["label"] == launcher), None)
     if entry is None:
         raise HTTPException(404, "unknown launcher")
     try:
-        return {"models": side_by_side.models(entry)}
+        return {"models": side_by_side.models(entry, os.path.expanduser(cwd))}
     except (OSError, subprocess.SubprocessError, ValueError, KeyError) as e:
         raise HTTPException(502, f"{launcher} did not list its models") from e
 
 
 @app.get("/api/side-by-side")
 def side_by_side_runs():
-    return {"runs": side_by_side.runs()[::-1], "most": side_by_side.MOST}
+    return {"runs": side_by_side.runs()[::-1], "most": side_by_side.MOST,
+            "server": tmux.server_uid()}  # an entry opened on another is on none of these panes
 
 
 @app.get("/api/side-by-side/source")
@@ -1514,7 +1515,7 @@ def side_by_side_start(body: SideBySideBody, request: Request):
             refuse(404, "unknown launcher")
         if why := side_by_side.solo(entry) or _unavailable(entry["command"], path):
             refuse(400, f"{e.launcher}: {why}")
-        if e.model is not None and e.model not in launcher_models(e.launcher)["models"]:
+        if e.model is not None and e.model not in launcher_models(e.launcher, body.cwd)["models"]:
             refuse(422, f"{e.launcher} does not list that model")
         picks.append((entry, e.model))
     try:

@@ -40,7 +40,8 @@ Claude Code prints no list, so it runs on its default unless the launcher names 
 so when tapped. Typing its prompt in after it loads would mean guessing when it is ready.
 
 **Each gets a git worktree of one pinned commit,** on a new branch, under tmux-rc's state
-directory rather than inside the repository, where it would show up as untracked files.
+directory, which only the user can read, rather than inside the repository, where it would
+show up as untracked files.
 Uncommitted changes are not copied: that would mean writing a commit on the user's behalf, or
 starting the agents from something no commit names. The sheet says how many there are.
 What git ignores is missing too, so a project that needs its dependencies installed needs
@@ -70,7 +71,8 @@ repository takes changes.
 never for the pick itself. Before the folder goes, everything in it that git does not ignore
 is committed to its branch, including commits the agent made elsewhere, and the branch stays.
 If that fails, or anything is still running in the folder and could write to it, the folder
-stays too. Only the agent's own pane is closed, never others the user put in its window, and
+stays too; so it does for a submodule or a clone inside it, whose files no branch here holds.
+Only the agent's own pane is closed, never others the user put in its window, and
 only while it holds the process this run started, because tmux reuses pane ids.
 
 **The record is local and is kept.** Prompt, commit, entries, times and pick are in one file in the

@@ -206,6 +206,36 @@ def test_an_entry_that_did_not_start_can_be_discarded(client, repo, monkeypatch)
     assert not Path(run["entries"][1]["worktree"]).exists()
 
 
+def test_discard_refuses_a_repository_inside_the_worktree(client, repo):
+    run = started(client, repo, ("Codex", None), ("Claude", None))
+    inner = Path(run["entries"][1]["worktree"]) / "vendor"
+    inner.mkdir()
+    git(inner, "init", "-q")
+    (inner / "oven.txt").write_text("hot\n")
+    git(inner, "add", "-A")
+    git(inner, "commit", "-qm", "Oven")
+    sbs.pick(run["id"], 0)
+    with pytest.raises(ValueError, match="vendor is a repository of its own"):
+        sbs.discard(run["id"], 1)
+    assert (inner / "oven.txt").exists()
+
+
+def test_a_run_outlives_the_worktree_it_started_from(client, repo, tmp_path):
+    linked = tmp_path / "linked"
+    git(repo, "worktree", "add", "-q", str(linked))
+    run = started(client, linked, ("Codex", None), ("Claude", None))
+    git(repo, "worktree", "remove", str(linked))
+    sbs.pick(run["id"], 0)
+    sbs.discard(run["id"], 1)
+    assert [f["path"] for f in sbs.facts(sbs.get(run["id"]), 1)["files"]] == ["rye.txt"]
+
+
+def test_only_the_user_can_read_the_record_and_the_copies(client, repo):
+    start(client, repo, ("Codex", None), ("Claude", None))
+    assert sbs.root().stat().st_mode & 0o077 == 0
+    assert sbs.store().parent == sbs.root()
+
+
 def test_a_reused_pane_id_is_never_closed(client, repo, monkeypatch):
     run = started(client, repo, ("Codex", None), ("Claude", None))
     sbs.pick(run["id"], 0)
@@ -224,8 +254,19 @@ def test_a_failed_worktree_undoes_the_run(client, repo, monkeypatch):
             raise ValueError("disk full")
         return real(cwd, *args, env=env)
     monkeypatch.setattr(sbs, "_git", fails_second)
+    undone(client, repo, "disk full")
+
+
+def test_a_failed_record_undoes_the_run(client, repo, monkeypatch):
+    def full(*_args):
+        raise OSError("disk full")
+    monkeypatch.setattr(sbs.scratch, "save", full)
+    undone(client, repo, "disk full")
+
+
+def undone(client, repo, why):
     answer = start(client, repo, ("Codex", None), ("Claude", None))
-    assert (answer.status_code, answer.json()["detail"]) == (409, "disk full")
+    assert (answer.status_code, answer.json()["detail"]) == (409, why)
     assert sbs.runs() == []
     assert git(repo, "branch", "--format=%(refname:short)") == "main"
     assert not T.server_running()
@@ -253,6 +294,10 @@ def test_first_turn_end_model_and_cost_are_noted_once(client, repo):
     run = started(client, repo, ("Codex", None), ("Claude", None))
     e = run["entries"][0]
     pane = {"pane_id": e["pane"], "birth": e["birth"], "activity": "idle", "state_since": 50.0}
+    sbs.change(run["id"], lambda r: r["entries"][1].update(server="an earlier one"))
+    other = pane | {k: run["entries"][1][v] for k, v in (("pane_id", "pane"), ("birth", "birth"))}
+    sbs.observe([other | {"activity": "running", "model": "Someone else's"}])
+    assert "ran" not in sbs.get(run["id"])["entries"][1]
     sbs.observe([pane])  # idle before it ever worked: not a finish
     assert "finished" not in sbs.get(run["id"])["entries"][0]
     sbs.observe([pane | {"activity": "waiting"}])  # a trust prompt, before the turn
@@ -277,8 +322,16 @@ def test_models_come_from_the_agent_or_the_configuration(sock, tmp_path, monkeyp
 echo '{"models":[{"slug":"a","visibility":"list"},{"slug":"b","visibility":"hide"}]}'\n""")
     for f in (lines, catalog):
         os.chmod(f, 0o755)
-    listed = lambda icon, cmd, **more: sbs.models({"icon": icon, "command": str(cmd), **more})  # noqa: E731
+    listed = lambda icon, cmd, **more: sbs.models(  # noqa: E731
+        {"icon": icon, "command": str(cmd), **more}, "/")
     assert listed("opencode", lines) == ["bread-1", "cake-2"]
     assert listed("codex", catalog) == ["a"]
     assert listed("codex", catalog, models=["mine"]) == ["mine"]
     assert listed("claude", lines) == []
+    whose = tmp_path / "whose"
+    whose.write_text('#!/bin/sh\necho "model-of-$CODEX_HOME"\n')
+    os.chmod(whose, 0o755)
+    T.new_session("bakery", "/", "sleep 60")
+    for home in ("one", "two"):  # the session's account, and its own cached list
+        T.set_env("CODEX_HOME", home, "bakery")
+        assert listed("codex", whose) == [f"model-of-{home}"]

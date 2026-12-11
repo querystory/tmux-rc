@@ -86,6 +86,30 @@ test("a run just started is the one shown, not an older one", { skip }, async ()
   } finally { await api.close(); }
 });
 
+test("a later turn's changes show, however quick, and only on the server that opened the pane", { skip }, async () => {
+  const api = await demo.startDemo();
+  try {
+    let version = 1, server = "demo", changed = false, told = false, poll;
+    const turn = new Promise((go) => { poll = go; }); // called before the long poll is out, it still answers it
+    const page = await api.open(demo.PHONE, "light", "#view=compare", undefined, async (page) => {
+      await page.route("**/api/side-by-side", async (r) => { const res = await r.fetch(), d = await res.json();
+        d.runs[0].entries.forEach((e) => { e.server = "demo"; }); d.server = server; await r.fulfill({ json: d }); });
+      await page.route("**/api/side-by-side/*/2", (r) => r.fulfill({ json: { files: changed ? [{ path: "late.ts", added: 1, removed: 0 }] : [], diff: "", cut: false, commits: 0, uncommitted: 0 } }));
+      // A first poll as it is; a long one only once told to, its idle panes having had a turn.
+      await page.route("**/api/state*", async (r) => { try { if (r.request().url().includes("?v=")) await (told ? new Promise(() => {}) : turn);
+        const res = await r.fetch({ url: r.request().url().replace(/\?.*/, ""), timeout: 0 }), d = await res.json();
+        d.version = version++; if (changed) { told = true; d.panes.forEach((p) => { p.state_since += 5; }); } await r.fulfill({ json: d }); } catch (e) { if (!/closed/.test(e.message)) throw e; } });
+    });
+    const codex = page.locator(".sbs-entry").nth(2);
+    await page.waitForFunction(() => /No changes/.test(document.querySelectorAll(".sbs-entry")[2]?.textContent));
+    assert.match(await codex.textContent(), /Open pane/);
+    changed = true; server = "rebooted"; poll();
+    await page.waitForFunction(() => /late\.ts/.test(document.querySelectorAll(".sbs-entry")[2].textContent));
+    assert.match(await codex.textContent(), /Window closed/);
+    assert.doesNotMatch(await codex.textContent(), /Open pane/);
+  } finally { await api.close(); }
+});
+
 test("a discard waits for a pick and a second tap", { skip }, async () => {
   const api = await demo.startDemo();
   try {

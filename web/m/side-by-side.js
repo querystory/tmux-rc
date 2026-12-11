@@ -21,14 +21,14 @@ export function warning(n, src) {
 }
 
 export function setupSideBySide({ row, dialog, choices, toggle, request, slow, licon, logos, states, notice, open, link }) {
-  let runs = [], most = 4, panes = [], at = null, facts = {}, loaded = 0, readFor = null, drawn = "", busy = false, asking = null;
+  let runs = [], most = 4, server = null, seen = "", panes = [], at = null, facts = {}, loaded = 0, readFor = null, drawn = "", busy = false, asking = null;
   const opened = new Set(), card = document.createElement("div");
   card.className = "restore-card sbs-card";
   const logo = (icon, size) => `<img src="${esc(logos[icon] || "/tmux-logomark.svg")}" alt="" width="${size}" height="${size}">`;
   const plus = (n, sign) => (n ? `<span class="sbs-${sign === "+" ? "add" : "del"}">${sign}${n}</span>` : "");
 
   // --- The view ---
-  const paneOf = (e) => e.pane && panes.find((p) => p.pane_id === e.pane && String(p.birth) === String(e.birth));
+  const paneOf = (e) => e.pane && e.server === server && panes.find((p) => p.pane_id === e.pane && String(p.birth) === String(e.birth));
   function state(e) {
     if (e.error) return "Did not start";
     if (e.discarded) return "Discarded";
@@ -74,10 +74,13 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
       <p class="muted">Changes are measured with git. No tests are run here: open a pane to see what its agent ran. Model and cost are what the agent's own screen says.</p>`;
     card.querySelectorAll("[data-go]").forEach((a) => link(a, a.dataset.go));
   }
+  // Where each entry's agent stands: any change since the last reading means new files to read,
+  // a later turn too quick to be seen running included.
+  const turns = (run) => run.entries.map(paneOf).map((p) => p && `${p.activity} ${p.state_since}`).join();
   async function read() {
     const run = runs.find((r) => r.id === at);
     if (!run) return;
-    loaded = Date.now(); readFor = at;
+    loaded = Date.now(); readFor = at; seen = turns(run);
     await Promise.all(run.entries.map(async (e, n) => {
       if (e.error) return;
       try { facts[`${run.id}/${n}`] = await request(`/api/side-by-side/${run.id}/${n}`, {}, slow); } catch (err) { facts[`${run.id}/${n}`] = { files: [], error: err.detail || err.message }; }
@@ -85,7 +88,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     render();
   }
   async function load() {
-    try { ({ runs, most } = await request("/api/side-by-side")); } catch { return; }
+    try { ({ runs, most, server } = await request("/api/side-by-side")); } catch { return; }
     render();
   }
   async function act(path, body) {
@@ -114,7 +117,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   // --- New session's compare mode: the agents below are then added to a list, not started. ---
   const top = document.createElement("div"), foot = document.createElement("div");
   let picks = [], src = null, asked = 0, starting = false;
-  const catalogs = {}; // launcher label -> its models, once asked
+  let catalogs = {}; // launcher label -> its models for this folder, once asked
   top.id = "compare-top"; foot.id = "compare-foot";
   top.innerHTML = `<label for="compare-dir">Repository</label><input id="compare-dir" list="launch-dirs" autocomplete="off" autocapitalize="off" spellcheck="false"><p id="compare-src" class="muted" role="status"></p>
     <label for="compare-prompt">Prompt for all of them</label><textarea id="compare-prompt" rows="4" placeholder="A self-contained task"></textarea><div id="compare-picks"></div><p class="sbs-hint">Tap an agent to add it. Add one twice to compare two of its models.</p>`;
@@ -132,9 +135,17 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     block(q("#compare-go"), starting ? "Still starting." : why());
   }
   const say = (line) => { q("#compare-why").textContent = line; };
+  // Asked for the folder: its tmux session decides the account, and so the models.
+  function catalog(label) {
+    const mine = catalogs;
+    if (mine[label] !== undefined) return;
+    mine[label] = null;
+    request(`/api/launchers/models?${new URLSearchParams({ launcher: label, cwd: q("#compare-dir").value.trim() || "~" })}`, {}, slow)
+      .then((d) => { mine[label] = d.models; }, () => { mine[label] = []; }).then(paint);
+  }
   async function look() {
     const mine = ++asked, cwd = q("#compare-dir").value.trim();
-    src = null; paint(); // Start waits for this folder's answer, never runs on the last one's
+    src = null; catalogs = {}; picks.forEach((p) => { p.model = null; catalog(p.label); }); paint(); // Start waits for this folder's answer, never runs on the last one's
     if (cwd) {
       const got = await request(`/api/side-by-side/source?${new URLSearchParams({ cwd })}`).catch((e) => ({ error: e.detail || "That folder could not be read." }));
       if (mine !== asked) return;
@@ -159,8 +170,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     say(no);
     if (no) return true;
     picks.push({ label: launcher.label, icon: launcher.icon, model: null });
-    if (!catalogs[launcher.label]) request(`/api/launchers/models?${new URLSearchParams({ launcher: launcher.label })}`, {}, slow)
-      .then((d) => { catalogs[launcher.label] = d.models; }, () => { catalogs[launcher.label] = []; }).then(paint);
+    catalog(launcher.label);
     paint();
     return true;
   }
@@ -178,11 +188,15 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     starting = false; paint();
   };
 
-  // Each /api/state answer. Open on screen with an agent working, its changes are read again.
+  // Each /api/state answer. Open on screen, changes are read again while an agent works, at
+  // most every REFRESH_MS, and at once when its turn ends.
   const update = (data) => {
     panes = data.panes || [];
     render();
-    if (card.isConnected && card.offsetParent && Date.now() - loaded > REFRESH_MS && runs.find((r) => r.id === at)?.entries.some((e) => isRunning(paneOf(e) || {}) || (paneOf(e) && !e.finished))) load().then(read);
+    const run = runs.find((r) => r.id === at);
+    if (!run || !card.isConnected || !card.offsetParent) return;
+    const working = run.entries.some((e) => isRunning(paneOf(e) || {}));
+    if (working ? Date.now() - loaded > REFRESH_MS : turns(run) !== seen) load().then(read);
   };
   return { card, update, load, show, compare, comparing, add };
 }

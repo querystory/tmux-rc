@@ -1372,13 +1372,13 @@ def open_window(name: str, argv: list[str], cwd: str, near: str = "") -> tuple[s
     """Run `argv` in a new window `name` starting in `cwd`: its pane and tmux session, the one
     already working in `near` (else in `cwd`) if any. After a reboot no server runs: start one
     with its own session, as Restore does."""
-    target = _session_for(tmux.list_panes() if tmux.server_running() else [], near or cwd)
+    target = session_for(tmux.list_panes() if tmux.server_running() else [], near or cwd)
     if target:
         return tmux.new_window(target, name, argv, cwd), target
     return tmux.new_session(name, cwd, argv, name), name
 
 
-def _session_for(panes, cwd: str) -> str | None:
+def session_for(panes, cwd: str) -> str | None:
     """The tmux session to open a resumed agent in: one already working in or under its
     directory, else the session of the active window, else any."""
     if not panes:

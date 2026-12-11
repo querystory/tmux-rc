@@ -41,8 +41,16 @@ PROMPT = ("{prompt}\n\n---\nYou are in a new git worktree of this repository, on
 _LOCK = threading.RLock()  # the store's read-modify-write, and one discard at a time
 
 
+def root() -> Path:
+    """The folder holding the record and every worktree: the user's alone, since both carry
+    what a private repository and its prompts say."""
+    folder = accounts.store_path().with_name("side-by-side")
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return folder
+
+
 def store() -> Path:
-    return accounts.store_path().with_name("side-by-side.json")
+    return root() / "runs.json"
 
 
 def runs() -> list[dict]:
@@ -88,6 +96,8 @@ def source(cwd: str) -> dict:
     except ValueError as e:
         raise ValueError("this repository has no commit to start from") from e
     return {"repo": top, "base": base,
+            # What later git calls use: `top` may be a linked worktree, removed before the run is.
+            "git": _git(top, "rev-parse", "--path-format=absolute", "--git-common-dir").strip(),
             "from": _git(top, "rev-parse", "--abbrev-ref", "HEAD").strip(),
             "uncommitted": len(_changed(top))}
 
@@ -97,22 +107,27 @@ def _changed(top: str | Path) -> list[str]:
     return _git(top, "--no-optional-locks", "status", "--porcelain").splitlines()
 
 
-def models(entry: dict) -> list[str]:
+def models(entry: dict, cwd: str) -> list[str]:
     """The models a launcher may be given: those its configuration names, else those the
-    agent itself lists. Empty when it lists none (Claude Code), which leaves its default."""
+    agent itself lists, in the environment of the tmux session a run from `cwd` opens in, so
+    signed in to the same account. Empty when it lists none (Claude Code): its default."""
     if entry.get("models"):
         return entry["models"]
     _, listing = AGENTS.get(entry["icon"], ([], None))
     if not listing:
         return []
-    return _listed(entry["command"], tuple(listing), int(time.time() // MODELS_TTL))
+    if tmux.server_running():
+        env = {**tmux.show_env(), **tmux.show_env(live.session_for(tmux.list_panes(), cwd))}
+    else:
+        env = tmux.server_env()
+    return _listed(entry["command"], tuple(listing), tuple(sorted(env.items())),
+                   int(time.time() // MODELS_TTL))
 
 
 @functools.lru_cache(maxsize=32)
-def _listed(command: str, args: tuple[str, ...], _when: int) -> list[str]:
-    env = {**tmux.safe_env(), **({"PATH": path} if (path := tmux.server_path()) else {})}
+def _listed(command: str, args: tuple[str, ...], env: tuple, _when: int) -> list[str]:
     out = subprocess.run(mentions.argv(command, *args), capture_output=True, text=True,
-                         timeout=30, check=True, env=env, stdin=subprocess.DEVNULL).stdout
+                         timeout=30, check=True, env=dict(env), stdin=subprocess.DEVNULL).stdout
     if not out.lstrip().startswith("{"):  # one a line, a display name after a tab
         names = (line.split("\t")[0].strip() for line in out.splitlines())
         return [m for m in names if m and " " not in m]
@@ -127,7 +142,7 @@ def create(cwd: str, prompt: str, picks: list[tuple[dict, str | None]]) -> dict:
     if len(PROMPT.format(prompt=prompt).encode()) > PROMPT_BYTES:
         raise ValueError(f"the prompt is too long (over {PROMPT_BYTES // 1000} KB)")
     src, run_id = source(cwd), secrets.token_hex(4)
-    folder = store().parent / "side-by-side" / run_id
+    folder = root() / run_id
     entries = []
     for n, (launcher, model) in enumerate(picks, 1):
         name = f"{n}-{launcher['icon']}"
@@ -138,17 +153,17 @@ def create(cwd: str, prompt: str, picks: list[tuple[dict, str | None]]) -> dict:
            "pick": None}
     made = []
     try:
-        folder.mkdir(parents=True)
+        folder.mkdir()
         for e in entries:
             _git(src["repo"], "worktree", "add", "-b", e["branch"], e["worktree"], src["base"])
             made.append(e)
+        _update(lambda listed: listed.append(run))
     except (ValueError, OSError):
         for e in made:  # minutes old at most and no agent has seen them
-            _git(src["repo"], "worktree", "remove", "--force", e["worktree"])
-            _git(src["repo"], "branch", "-D", e["branch"])
+            _git(src["git"], "worktree", "remove", "--force", e["worktree"])
+            _git(src["git"], "branch", "-D", e["branch"])
         shutil.rmtree(folder, ignore_errors=True)
         raise
-    _update(lambda listed: listed.append(run))
     for n, (launcher, model) in enumerate(picks):
         started = _open(launcher, model, entries[n], prompt, src["repo"])
         run = change(run_id, lambda r, n=n, s=started: r["entries"][n].update(s))
@@ -222,7 +237,7 @@ def facts(run: dict, n: int) -> dict:
     what the agent says it did."""
     e = _entry(run, n)
     here = not e.get("discarded") and os.path.isdir(e["worktree"])
-    at = e["worktree"] if here else run["repo"]
+    at = e["worktree"] if here else run["git"]
     with tempfile.TemporaryDirectory() as objects:
         now = _tree(at, objects) if here else f"refs/heads/{e['branch']}"
         diff = functools.partial(_git, at, "diff", "--no-color", "--no-ext-diff", "--no-textconv",
@@ -250,9 +265,16 @@ def _ours(entry: dict) -> tmux.Pane | None:
 
 def _keep(entry: dict, repo: str) -> None:
     """Put everything in the worktree on its branch: a commit of what is uncommitted, and of
-    whatever HEAD the agent left, so removing the folder loses no file git would track."""
+    whatever HEAD the agent left, so removing the folder loses no file git would track. A
+    repository inside it (a submodule, or a clone) is one commit id to git, its files on no
+    branch here, so that is refused."""
     wt, ref = entry["worktree"], f"refs/heads/{entry['branch']}"
     tree = _tree(wt)
+    for row in filter(None, _git(wt, "ls-tree", "-r", "-z", tree).split("\0")):
+        kind, _, path = row.partition("\t")
+        if kind.startswith("160000") and os.path.lexists(f"{wt}/{path}/.git"):
+            raise ValueError(f"{path} is a repository of its own, which the branch can't keep; "
+                             "save its work and remove it, then discard")
     head, branch = (_git(wt, "rev-parse", "--verify", r).strip() for r in ("HEAD", ref))
     parents = [head]
     if int(_git(wt, "rev-list", "--count", f"{head}..{branch}")):
@@ -279,14 +301,14 @@ def discard(run_id: str, n: int) -> str | None:
         if run["pick"] is None or run["pick"] == n:
             raise ValueError("pick the one to keep first" if run["pick"] is None
                              else "that is the one you picked")
-        if Path(e["worktree"]).parent != store().parent / "side-by-side" / run_id:
+        if Path(e["worktree"]).parent != root() / run_id:
             raise ValueError("its folder is not one this run made")
         pane = _ours(e)
         closed = pane.id if pane and tmux.kill_pane(pane.id, pane.pid) else None
         if os.path.isdir(e["worktree"]):
             _quiet(e["worktree"])
-            _keep(e, run["repo"])
-            _git(run["repo"], "worktree", "remove", "--force", e["worktree"])
+            _keep(e, run["git"])
+            _git(run["git"], "worktree", "remove", "--force", e["worktree"])
         change(run_id, lambda r: r["entries"][n].update(discarded=time.time()))
         return closed
 
@@ -318,11 +340,11 @@ def observe(states: list[dict]) -> bool:
     in between, and what model and cost its own status line gives. The first turn is what a
     one-shot comparison is about: a trust prompt before it and the turns after it are not."""
     by_pane = {(s.get("pane_id"), s.get("birth")): s for s in states}
-    noted = []
+    noted, server = [], tmux.server_uid()
     for run in runs():
         for n, e in enumerate(run["entries"]):
             s = by_pane.get((e.get("pane"), e.get("birth")))
-            if not s or e.get("discarded"):
+            if not s or e.get("discarded") or e["server"] != server:
                 continue
             new = {k: v for k, v in (("ran", s.get("model")), ("cost", s.get("cost"))) if v}
             at, doing = s.get("state_since") or time.time(), s.get("activity")
