@@ -157,27 +157,29 @@ def create(cwd: str, prompt: str, picks: list[tuple[dict, str | None]]) -> dict:
                         "worktree": str(folder / f"{Path(src['repo']).name}-{name}")})
     run = {"id": run_id, "prompt": prompt, **src, "created": time.time(), "entries": entries,
            "pick": None}
-    made = []
-    folder.mkdir()  # outside the undo: if it exists it is another run's
-    try:
-        for e in entries:
-            _git(src["repo"], "worktree", "add", "-b", e["branch"], e["worktree"], src["base"])
-            made.append(e)
-        _update(lambda listed: listed.append(run))
-    except (ValueError, OSError):
-        for e in made:  # minutes old at most and no agent has seen them
-            _git(src["git"], "worktree", "remove", "--force", e["worktree"])
-            _git(src["git"], "branch", "-D", e["branch"])
-        shutil.rmtree(folder, ignore_errors=True)
-        raise
-    for n, (launcher, model) in enumerate(picks):
-        started = _open(launcher, model, entries[n], prompt, src["repo"])
+    # Held until each window is on record: a discard in between could not find its pane.
+    with _LOCK:
+        made = []
+        folder.mkdir()  # outside the undo: if it exists it is another run's
         try:
-            run = change(run_id, lambda r, n=n, s=started: r["entries"][n].update(s))
-        except OSError:  # an agent the record can't name could never be found or closed from it
-            if started.get("birth"):
-                tmux.kill_pane(started["pane"], started["birth"])
+            for e in entries:
+                _git(src["repo"], "worktree", "add", "-b", e["branch"], e["worktree"], src["base"])
+                made.append(e)
+            _update(lambda listed: listed.append(run))
+        except (ValueError, OSError):
+            for e in made:  # minutes old at most and no agent has seen them
+                _git(src["git"], "worktree", "remove", "--force", e["worktree"])
+                _git(src["git"], "branch", "-D", e["branch"])
+            shutil.rmtree(folder, ignore_errors=True)
             raise
+        for n, (launcher, model) in enumerate(picks):
+            started = _open(launcher, model, entries[n], prompt, src["repo"])
+            try:
+                run = change(run_id, lambda r, n=n, s=started: r["entries"][n].update(s))
+            except OSError:  # an agent the record can't name could never be found or closed from it
+                if started.get("birth"):
+                    tmux.kill_pane(started["pane"], started["birth"])
+                raise
     return run
 
 

@@ -5,6 +5,7 @@ import functools
 import json
 import os
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -359,6 +360,24 @@ def test_an_agent_the_record_could_not_name_is_closed(client, repo, monkeypatch)
     run, = sbs.runs()  # still there to look at and discard
     assert [p.id for p in T.list_panes()] == [run["entries"][0]["pane"]]
     assert "pane" not in run["entries"][1]
+
+
+def test_a_discard_waits_for_the_windows_to_be_on_record(client, repo, monkeypatch):
+    real, others = sbs.live.open_window, []
+
+    def meanwhile(*args, **kw):
+        if not others:  # another phone, as the first window opens
+            run_id = sbs.runs()[0]["id"]
+            others.append(threading.Thread(
+                target=lambda: (sbs.pick(run_id, 0), sbs.discard(run_id, 1))))
+            others[0].start()
+            others[0].join(0.5)
+        return real(*args, **kw)
+    monkeypatch.setattr(sbs.live, "open_window", meanwhile)
+    run = start(client, repo, ("Codex", None), ("Claude", None)).json()
+    others[0].join(10)
+    assert sbs.get(run["id"])["entries"][1]["discarded"]
+    assert [p.id for p in T.list_panes()] == [run["entries"][0]["pane"]]
 
 
 def undone(client, repo, why):
