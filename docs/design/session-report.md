@@ -71,8 +71,10 @@ An open card is read again when the session next goes quiet, never while it work
 runs only when a closed pull request has candidates. Merged is final and never asked about
 again, so a session with hundreds of pull requests is slow once.
 
-The readings sit beside the stale verdicts, readable by the owner alone, and Expunge deletes a
-session's with its other files.
+The readings sit beside the stale verdicts, in a file only its owner can read, and Expunge
+removes a session's from it even when another step of it fails. The daemon's log of its model
+calls is separate: it keeps the end of what was sent and the whole answer, for every call the
+daemon makes, and Expunge does not clear it.
 
 ## Alternatives rejected
 

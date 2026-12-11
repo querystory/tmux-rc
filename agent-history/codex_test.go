@@ -141,6 +141,55 @@ func TestIndexCodexTakesOneThreadAndItsSubagents(t *testing.T) {
 	}
 }
 
+// Every shape a create can take links its PR; text that only reads like one links none.
+func TestCodexPRsByCommandShape(t *testing.T) {
+	for _, c := range []struct {
+		command, want string
+	}{
+		{`["gh","pr","create","--fill"]`, "https://github.com/o/r/pull/7"},
+		{`["/bin/bash","-lc","gh -R o/r pr create --fill"]`, "https://github.com/o/r/pull/7"},
+		{`["/bin/bash","-lc","gh --repo=o/r pr create"]`, "https://github.com/o/r/pull/7"},
+		{`["/bin/bash","-lc","gh pr -R o/r create"]`, "https://github.com/o/r/pull/7"},
+		{`["/bin/bash","-lc","gh pr view 7 # then create"]`, ""},
+		{`["/bin/bash","-lc","high pr create"]`, ""},
+	} {
+		path := filepath.Join(t.TempDir(), "rollout-2026-09-01T10-00-00-"+codexID+".jsonl")
+		must(t, os.WriteFile(path, []byte(`{"timestamp":"2026-09-01T10:00:00Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","command":`+c.command+`,"exit_code":0,"aggregated_output":"https://github.com/o/r/pull/7\n"}}}`+"\n"), 0o600))
+		s, err := ReadCodex([]string{path})
+		must(t, err)
+		check(t, c.command, strings.Join(s.PRs, ","), c.want)
+	}
+}
+
+// Expunge removes a thread's rollouts and its entries but not its subagents' rollouts, so a
+// reconcile must not index those again, nor what they delegated in turn. Codex's own
+// retention leaves the thread's entry, and its subagents stay indexed.
+func TestReconcileLeavesAnExpungedThreadsSubagentsOut(t *testing.T) {
+	for _, expunged := range []bool{true, false} {
+		t.Setenv("AGENT_HISTORY_DIR", t.TempDir())
+		t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+		writeCodex(t)
+		child, grandchild := "0000dddd-0000-7000-8000-000000000004", "0000ffff-0000-7000-8000-000000000006"
+		must(t, os.WriteFile(filepath.Join(codexSessionsDir(), "2026/09/01/rollout-2026-09-01T10-00-07-"+grandchild+".jsonl"),
+			[]byte(`{"timestamp":"2026-09-01T10:00:07Z","type":"session_meta","payload":{"id":"`+grandchild+`","parent_thread_id":"`+child+`","cwd":"/r"}}`+"\n"), 0o600))
+		reconcileAll(false)
+		rollouts, err := filepath.Glob(filepath.Join(codexSessionsDir(), "*/*/*/rollout-*-"+codexID+"*.jsonl"))
+		must(t, err)
+		for _, f := range rollouts {
+			must(t, os.Remove(f))
+		}
+		if expunged {
+			must(t, os.RemoveAll(filepath.Join(Root(), "index")))
+		}
+		reconcileAll(true)
+		entries, err := indexEntries()
+		must(t, err)
+		if want := map[bool]int{true: 0, false: 3}[expunged]; len(entries) != want {
+			t.Errorf("expunged %v: entries = %v, want %d", expunged, entries, want)
+		}
+	}
+}
+
 func TestReconcileIndexesCodex(t *testing.T) {
 	t.Setenv("AGENT_HISTORY_DIR", t.TempDir())
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())

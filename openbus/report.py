@@ -36,7 +36,7 @@ def build(session: expunge.Session, files: list[Path], worked: list[dict]) -> di
         with expunge.lock:  # an entry written while its session is deleted would outlive it
             agent_history.refresh(session.harness, sid, files[-1], session.root, index)
         family = agent_history.family(sid, index)
-        own = next((e for e in family if e["session_id"] == sid), None)
+        own = family[0] if family and family[0]["session_id"] == sid else None
         typed = agent_history.typed(own) if own else None
         refs = [_ref(url) for e in family for url in e.get("prs") or []]
         refs += [(p["repo"].lower(), p["number"]) for p in worked]

@@ -2,6 +2,7 @@
 neither GitHub nor a model is reached."""
 
 import json
+import os
 from types import SimpleNamespace
 
 import pytest
@@ -225,6 +226,17 @@ def test_a_resumed_codex_thread_keeps_the_ending_of_its_earlier_file(world, tmp_
     assert "USER: Plan the beds." in report.evidence([world.path, later], [])
 
 
+def test_two_sessions_subagents_of_one_id_each_keep_their_own_prs(world):
+    for sid, number in ((SID, 1), ("zz-other", 2)):  # a copied session keeps its agents' ids
+        entry(world.root, f"claude/{sid}.md", session_id=sid)
+        entry(world.root, f"claude/{sid}/agent-1.md", session_id="agent-1", parent_session=sid,
+              prs=[url(number)])
+    world.github = {1: pr(1, "OPEN"), 2: pr(2, "OPEN")}
+    assert [p["number"] for p in world.build()["prs"]] == [1]
+    other = agent_history.family("zz-other", world.root)
+    assert [e.get("prs") for e in other] == [None, [url(2)]]
+
+
 def test_one_pr_spelled_two_ways_is_one(world):
     entry(world.root, f"claude/{SID}.md", session_id=SID, prs=[url(1).replace("garden", "Garden")])
     world.github = {1: pr(1, "OPEN")}
@@ -241,6 +253,12 @@ def test_the_route_reports_on_the_panes_own_session(world, monkeypatch):
     monkeypatch.setattr(report, "build", lambda s, files, prs: {"files": files, "prs": prs})
     assert server.session_report("%5", "1") == {
         "files": own, "prs": [{"number": 1, "session": SID}]}  # 2 may be an earlier session's
+    old, new = world.path.with_name("z.jsonl"), world.path.with_name("a.jsonl")
+    for at, path in ((100, old), (200, new)):  # one id in two project dirs: the newer is read
+        path.write_text("{}")
+        os.utime(path, (at, at))
+    own[:] = [new, old]
+    assert server.session_report("%5", "1")["files"] == [new]
     own.clear()
     with pytest.raises(HTTPException, match="transcript is gone"):
         server.session_report("%5", "1")

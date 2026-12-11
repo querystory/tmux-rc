@@ -1944,6 +1944,8 @@ def session_report(pane_id: str, birth: str) -> dict:
     files = sorted(p for p in own if p.suffix == ".jsonl")
     if not files:  # only agent-history's entry outlived the transcript's retention
         raise HTTPException(409, "its transcript is gone")
+    if s.harness == "claude":  # one file; a second is a copy in another project dir
+        files = [max(files, key=lambda p: p.stat().st_mtime)]
     # Only PRs known to be this conversation's: an untagged one may be the pane's last one's.
     worked = [q for q in app.state.watcher.session_prs(pane.id, s.session_id) if q.get("session")]
     return report.build(s, files, worked)
@@ -1981,8 +1983,10 @@ def expunge_session(pane_id: str, body: ExpungeBody, request: Request):
         raise HTTPException(500, "the window closed, but the agent is still running: "
                                  "nothing was deleted")
     try:
-        result = expunge.expunge(s)
-        stale.expunged(s.session_id)
+        try:
+            result = expunge.expunge(s)
+        finally:  # the window is closed, so a failed step gets no second try to reach this
+            stale.expunged(s.session_id)
     except (OSError, expunge.Refused) as e:
         # Only the error's type: its message can carry a path (a project's name).
         _audit(request, "expunge", pane_id, detail, outcome=f"error: {type(e).__name__}")

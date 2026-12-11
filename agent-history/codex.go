@@ -41,14 +41,20 @@ type codexRecord struct {
 
 // Rollouts are mostly model and tool traffic. Only lines carrying one of these are
 // decoded; quotes inside a JSON string are escaped, so message text can't match.
-var codexKept = [][]byte{[]byte(`"type":"session_meta"`), []byte(`"type":"user_message"`), []byte(`"type":"UserMessage"`), prCreate}
+var codexKept = [][]byte{[]byte(`"type":"session_meta"`), []byte(`"type":"user_message"`), []byte(`"type":"UserMessage"`)}
+
+// creates is a command line that could open a PR: its commands can be huge, so the rest
+// are skipped undecoded too. However it is quoted or split, it holds the word.
+func creates(line []byte) bool {
+	return bytes.Contains(line, []byte(`"type":"CommandExecution"`)) && bytes.Contains(line, []byte("create"))
+}
 
 // Codex writes no record of the PRs it opens, as Claude's pr-link is, so one is read off
-// the command that opened it: `gh pr create` prints the new PR's URL on a line of its own.
+// the command that opened it (its argv joined, with any flags such as -R): it prints the new PR's URL on a line of its own.
 // Any other command's URLs are PRs it looked at, not its work, and output with more URLs
 // than creates can't say which is which, so it links none.
 var (
-	prCreate = []byte("gh pr create")
+	prCreate = regexp.MustCompile(`\bgh(?:\s+-\S+(?:\s+[^\s-]\S*)?)*\s+pr(?:\s+-\S+(?:\s+[^\s-]\S*)?)*\s+create\b`)
 	prURL    = regexp.MustCompile(`(?m)^https://github\.com/[\w.-]+/[\w.-]+/pull/\d+\s*$`)
 )
 
@@ -85,7 +91,7 @@ func ReadCodex(files []string) (Session, error) {
 				}
 			}
 			var rec codexRecord
-			if !slices.ContainsFunc(codexKept, func(k []byte) bool { return bytes.Contains(line, k) }) ||
+			if !creates(line) && !slices.ContainsFunc(codexKept, func(k []byte) bool { return bytes.Contains(line, k) }) ||
 				json.Unmarshal(line, &rec) != nil {
 				return nil
 			}
@@ -106,15 +112,15 @@ func ReadCodex(files []string) (Session, error) {
 				s.said(rec.Timestamp, "user", p.Message)
 			case p.Item.Type == "UserMessage":
 				s.said(rec.Timestamp, "user", p.Item.Content)
-			case p.Item.Type == "CommandExecution" && p.Item.ExitCode == 0 &&
-				strings.Contains(strings.Join(p.Item.Command, " "), string(prCreate)):
+			case p.Item.Type == "CommandExecution" && p.Item.ExitCode == 0:
+				made := prCreate.FindAllString(strings.Join(p.Item.Command, " "), -1)
 				var urls []string
 				for _, url := range prURL.FindAllString(p.Item.Output, -1) {
 					if url = strings.TrimSpace(url); !slices.Contains(urls, url) {
 						urls = append(urls, url)
 					}
 				}
-				if len(urls) <= strings.Count(strings.Join(p.Item.Command, " "), string(prCreate)) {
+				if len(urls) <= len(made) {
 					for _, url := range urls {
 						s.opened(url)
 					}
@@ -208,7 +214,10 @@ func codexRenamed(id string) (time.Time, error) {
 
 // codexSessions groups the rollout files by thread, oldest first. find lists
 // directories in name order and rollouts are named by start time, so a thread's
-// continuations always follow its first file.
+// continuations always follow its first file. A subagent of a deleted thread is left out:
+// tmux-rc's Expunge removes the thread and every entry under it, but not its subagents'
+// rollouts, and indexing those again would undo it. Codex's own retention keeps the
+// thread's entry, so its subagents stay.
 func codexSessions() ([][]string, error) {
 	files, err := find(codexSessionsDir(), ".jsonl", 4)
 	var out [][]string
@@ -222,17 +231,30 @@ func codexSessions() ([][]string, error) {
 		at[id] = len(out)
 		out = append(out, []string{f})
 	}
-	return out, err
+	parents := make(map[string]string, len(out))
+	for _, files := range out {
+		id, parent := codexIdentity(files[0])
+		parents[id] = parent
+	}
+	return slices.DeleteFunc(out, func(files []string) bool {
+		id := codexThreadID(files[0])
+		for range out { // at most one step up per thread, however the parents loop
+			if parents[id] == "" {
+				break
+			}
+			id = parents[id]
+		}
+		if _, there := parents[id]; there {
+			return false
+		}
+		entry, _ := find(filepath.Join(Root(), "index", "codex"), id+".md", 1, 2)
+		return len(entry) == 0
+	}), err
 }
 
-// IndexCodex indexes one thread under CODEX_HOME now, and the work it delegated. A thread
-// with no rollout left was deleted (tmux-rc's Expunge): its subagents' rollouts stay on
-// disk, but their entries went with it and must not come back.
+// IndexCodex indexes one thread under CODEX_HOME now, and the work it delegated.
 func IndexCodex(id string) error {
 	sessions, err := codexSessions()
-	if !slices.ContainsFunc(sessions, func(files []string) bool { return codexThreadID(files[0]) == id }) {
-		return err
-	}
 	errs := []error{err}
 	family := map[string]bool{id: true}
 	for grew := true; grew; { // a subagent's own subagents follow it

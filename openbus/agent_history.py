@@ -167,9 +167,16 @@ def _entries(root: Path | None = None):
 def family(session_id: str, root: Path) -> list[dict]:
     """A session's own entry first, then its subagents', theirs included, from the index
     under `root`."""
-    by_id = {e.get("session_id"): e for e in _entries(root)}
-    return sorted((e for e in by_id.values() if _root(e, by_id).get("session_id") == session_id),
-                  key=lambda e: e["session_id"] != session_id)
+    under: dict[str | None, list[dict]] = {}  # by parent, as a copied session's subagents
+    for e in _entries(root):  # keep their ids, so an id alone can name two of them
+        under.setdefault(e.get("parent_session"), []).append(e)
+    found = [e for e in under.get(None, []) if e.get("session_id") == session_id]
+    todo = [session_id]
+    while todo:
+        children = under.pop(todo.pop(), [])  # popped: a loop of parents ends
+        found += children
+        todo += [e["session_id"] for e in children]
+    return found
 
 
 def typed(entry: dict) -> list[str]:
