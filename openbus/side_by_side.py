@@ -110,27 +110,30 @@ def _changed(top: str | Path) -> list[str]:
 
 def models(entry: dict, cwd: str) -> list[str]:
     """The models a launcher may be given: those its configuration names, else those the
-    agent itself lists, in the environment of the tmux session a run from `cwd` opens in, so
-    signed in to the same account. Empty when it lists none (Claude Code): its default."""
+    agent itself lists, run in that repository, whose own configuration may add some, and in
+    the environment of the tmux session a run from `cwd` opens in, so signed in to the same
+    account. Empty when it lists none (Claude Code): its default."""
     if entry.get("models"):
         return entry["models"]
     _, listing = AGENTS.get(entry["icon"], ([], None))
     if not listing:
         return []
+    with contextlib.suppress(ValueError):  # no repository: create refuses it anyway
+        cwd = _git(cwd, "rev-parse", "--show-toplevel").strip()  # what create opens near
     if tmux.server_running():
-        with contextlib.suppress(ValueError):  # no repository: create refuses it anyway
-            cwd = _git(cwd, "rev-parse", "--show-toplevel").strip()  # what create opens near
         env = {**tmux.show_env(), **tmux.show_env(live.session_for(tmux.list_panes(), cwd))}
     else:
         env = tmux.server_env()
-    return _listed(entry["command"], tuple(listing), tuple(sorted(env.items())),
+    return _listed(entry["command"], tuple(listing), cwd, tuple(sorted(env.items())),
                    int(time.time() // MODELS_TTL))
 
 
 @functools.lru_cache(maxsize=32)
-def _listed(command: str, args: tuple[str, ...], env: tuple, _when: int) -> list[str]:
+def _listed(command: str, args: tuple[str, ...], cwd: str, env: tuple,
+            _when: int) -> list[str]:
     out = subprocess.run(mentions.argv(command, *args), capture_output=True, text=True,
-                         timeout=30, check=True, env=dict(env), stdin=subprocess.DEVNULL).stdout
+                         timeout=30, check=True, env=dict(env), cwd=cwd,
+                         stdin=subprocess.DEVNULL).stdout
     if not out.lstrip().startswith("{"):  # one a line, a display name after a tab
         names = (line.split("\t")[0].strip() for line in out.splitlines())
         return [m for m in names if m and " " not in m]

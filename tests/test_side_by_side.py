@@ -303,6 +303,29 @@ def test_models_are_those_of_the_session_the_run_opens_in(repo, tmp_path):
             "model-of-bakery"]
 
 
+def test_models_include_those_the_repository_configures(repo, tmp_path):
+    local = tmp_path / "local"
+    local.write_text("#!/bin/sh\necho shared\ncat project-models 2>/dev/null\nexit 0\n")
+    os.chmod(local, 0o755)
+    (repo / "project-models").write_text("only-here\n")
+    (repo / "src").mkdir()
+    entry = {"icon": "opencode", "command": str(local)}
+    T.new_session("bakery", "/", "sleep 60")
+    for folder, listed in ((repo, ["shared", "only-here"]), (repo / "src", ["shared", "only-here"]),
+                           (tmp_path, ["shared"])):  # each its own list, never another's cached
+        assert sbs.models(entry, str(folder)) == listed
+
+
+def test_a_finished_turn_is_in_the_very_next_listing(client, repo):
+    """The phone asks as soon as it sees the turn end, and may not ask again."""
+    e = started(client, repo, ("Codex", None), ("Claude", None))["entries"][0]
+    pane = {"pane_id": e["pane"], "birth": e["birth"]}
+    S.app.state.watcher.states = [pane | {"activity": "running", "state_since": 60.0}]
+    client.get("/api/side-by-side")
+    S.app.state.watcher.states = [pane | {"activity": "idle", "state_since": 90.0}]
+    assert client.get("/api/side-by-side").json()["runs"][0]["entries"][0]["finished"] == 90.0
+
+
 def test_first_turn_end_model_and_cost_are_noted_once(client, repo):
     run = started(client, repo, ("Codex", None), ("Claude", None))
     e = run["entries"][0]

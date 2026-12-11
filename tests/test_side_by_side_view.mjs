@@ -73,14 +73,15 @@ test("a run just started is the one shown, not an older one", { skip }, async ()
     const page = await api.open(demo.PHONE, "light");
     const old = (await page.evaluate(() => fetch("/api/side-by-side").then((r) => r.json()))).runs[0];
     const fresh = { ...old, id: "f00dcafe", prompt: "Sort the rows" };
-    let made = false;
-    await page.route("**/api/side-by-side", (r) => { const get = r.request().method() === "GET"; made ||= !get; return r.fulfill({ json: get ? { runs: made ? [fresh, old] : [old], most: 4 } : fresh }); });
+    let made = 0;
+    await page.route("**/api/side-by-side", (r) => { const get = r.request().method() === "GET"; made += !get; return r.fulfill({ json: get ? { runs: made ? [fresh, old] : [old], most: 4 } : fresh }); });
     await page.click("#new-window"); await page.waitForSelector("#launch-choices button"); await page.click("#launch-several");
     await page.fill("#compare-dir", "/work/shop-api"); await page.fill("#compare-prompt", "Sort the rows");
     for (let i = 0; i < 2; i++) await page.click('#launch-choices button:has-text("OpenCode")');
     await page.waitForSelector('#compare-go[aria-disabled="false"]');
-    await page.click("#compare-go");
+    await page.evaluate(() => { const b = document.getElementById("compare-go"); b.click(); b.click(); });
     await page.waitForSelector(".sbs-entry");
+    assert.equal(made, 1); // a double tap starts one run
     assert.equal(await page.textContent(".sbs-prompt"), "Sort the rows");
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector(".sbs-card").scrollWidth <= innerWidth));
   } finally { await api.close(); }
@@ -107,6 +108,66 @@ test("a later turn's changes show, however quick, and only on the server that op
     await page.waitForFunction(() => /late\.ts/.test(document.querySelectorAll(".sbs-entry")[2].textContent));
     assert.match(await codex.textContent(), /Window closed/);
     assert.doesNotMatch(await codex.textContent(), /Open pane/);
+  } finally { await api.close(); }
+});
+
+test("opening the view reads each entry once, and shows no state it does not know", { skip }, async () => {
+  const api = await demo.startDemo();
+  try {
+    const asked = [];
+    let answer;
+    const go = new Promise((r) => { answer = r; });
+    const page = await api.open(demo.PHONE, "light", "", undefined, async (page) => {
+      await page.route("**/api/side-by-side/*/*", (r) => { asked.push(r.request().url().slice(-1)); return r.fallback(); });
+    });
+    await page.click("#side-by-side");
+    await page.waitForSelector(".sbs-entry details");
+    await page.waitForTimeout(500);
+    assert.deepEqual(asked.sort(), ["0", "1", "2"]);
+
+    const link = await page.context().newPage(); // a link: the runs can arrive before the panes
+    await link.route("**/api/state*", async (r) => { await go; await r.fallback(); });
+    await link.goto(page.url().replace(/#.*/, "#view=compare"));
+    await link.waitForSelector(".sbs-entry", { state: "attached" });
+    assert.doesNotMatch(await link.textContent(".sbs-grid"), /Window closed/);
+    answer();
+    await link.waitForFunction(() => /Open pane/.test(document.querySelector(".sbs-grid").textContent));
+  } finally { await api.close(); }
+});
+
+test("a pane just opened is starting, not closed", { skip }, async () => {
+  const api = await demo.startDemo();
+  try {
+    const page = await api.open(demo.PHONE, "light", "#view=compare", undefined, async (page) => {
+      await page.route("**/api/side-by-side", async (r) => { const res = await r.fetch(), d = await res.json();
+        const now = await page.evaluate(() => Date.now() / 1000);
+        Object.assign(d.runs[0].entries[0], { pane: "%900", started: now, began: null, finished: null });
+        Object.assign(d.runs[0].entries[1], { pane: "%901", started: now - 3600 }); await r.fulfill({ json: d }); });
+    });
+    await page.waitForFunction(() => /Open pane/.test(document.querySelector(".sbs-grid")?.textContent));
+    const state = (n) => page.locator(".sbs-entry .stale-head small").nth(n).textContent();
+    assert.equal(await state(0), "Starting");
+    assert.equal(await state(1), "Window closed");
+  } finally { await api.close(); }
+});
+
+test("a repaint keeps the keyboard's place, and a slow reading never replaces a newer one", { skip }, async () => {
+  const api = await demo.startDemo();
+  try {
+    let reads = 0;
+    const page = await api.open(demo.PHONE, "light", "#view=compare");
+    await page.waitForSelector(".sbs-entry details");
+    const held = [];
+    await page.route("**/api/side-by-side/*/2", async (r) => { const n = ++reads; if (n === 1) await new Promise((go) => held.push(go));
+      await r.fulfill({ json: { files: [{ path: `read-${n}.ts`, added: 1, removed: 0 }], diff: "", cut: false, commits: 0, uncommitted: 0 } }); });
+    const refresh = () => page.evaluate(() => document.querySelector('.sbs-card [data-act="refresh"]').click());
+    await page.focus('.sbs-entry [data-pick="1"]');
+    await refresh(); await page.waitForFunction(() => true); while (!held.length) await page.waitForTimeout(50);
+    await refresh();
+    await page.waitForFunction(() => /read-2\.ts/.test(document.querySelector(".sbs-grid").textContent));
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.pick), "1");
+    held[0](); await page.waitForTimeout(500);
+    assert.match(await page.textContent(".sbs-grid"), /read-2\.ts/);
   } finally { await api.close(); }
 });
 

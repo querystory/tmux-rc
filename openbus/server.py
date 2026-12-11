@@ -1487,6 +1487,8 @@ def launcher_models(launcher: str, cwd: str = "~"):
 
 @app.get("/api/side-by-side")
 def side_by_side_runs():
+    # Noted here too, not only by the watch: the phone asks the moment it sees a turn end.
+    side_by_side.observe(list(app.state.watcher.states))
     return {"runs": side_by_side.runs()[::-1], "most": side_by_side.MOST,
             "server": tmux.server_uid()}  # an entry opened on another is on none of these panes
 

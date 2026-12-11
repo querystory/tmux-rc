@@ -31,7 +31,8 @@ is as common a question as two harnesses. Four is the most: each entry is a whol
 spending the user's own plan, and on a phone each is a card to scroll past.
 
 **Models are the agent's own list.** Codex, OpenCode, omp and Antigravity can print the models
-they accept, and the one chosen goes in by the agent's own `--model` flag, for that launch only.
+they accept, and the one chosen goes in by the agent's own `--model` flag, for that launch only. The list is asked for in the
+chosen repository, whose own configuration may add models.
 Claude Code prints no list, so it runs on its default unless the launcher names `models` in
 `TMUXRC_LAUNCHERS`. A list kept here would be wrong within weeks.
 

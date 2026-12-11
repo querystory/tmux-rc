@@ -7,7 +7,7 @@ import { esc, home, isRunning, since, FILTERS } from "/m/pane-model.js";
 import { block } from "/m/composer.js";
 
 const JSON_POST = (body) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-const REFRESH_MS = 15000;
+const REFRESH_MS = 15000, OPENING_S = 30; // how long a pane just opened may take to reach /api/state
 export const settled = (run) => run.pick != null && run.entries.every((e, n) => n === run.pick || e.discarded);
 export const named = (e) => [e.label, e.model].filter(Boolean).join(" · ");
 export const took = (secs) => { const s = Math.max(0, Math.round(secs)); return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${Math.floor(s / 3600)}h ${Math.floor(s / 60) % 60}m`; };
@@ -21,19 +21,20 @@ export function warning(n, src) {
 }
 
 export function setupSideBySide({ row, dialog, choices, toggle, request, slow, licon, logos, states, notice, open, link }) {
-  let runs = [], most = 4, server = null, seen = "", panes = [], at = null, facts = {}, loaded = 0, readFor = null, drawn = "", busy = false, asking = null;
+  let runs = [], most = 4, server = null, seen = "", panes = null, reads = 0, loading = false, at = null, facts = {}, loaded = 0, readFor = null, drawn = "", busy = false, asking = null;
   const opened = new Set(), card = document.createElement("div");
   card.className = "restore-card sbs-card";
   const logo = (icon, size) => `<img src="${esc(logos[icon] || "/tmux-logomark.svg")}" alt="" width="${size}" height="${size}">`;
   const plus = (n, sign) => (n ? `<span class="sbs-${sign === "+" ? "add" : "del"}">${sign}${n}</span>` : "");
 
   // --- The view ---
-  const paneOf = (e) => e.pane && e.server === server && panes.find((p) => p.pane_id === e.pane && String(p.birth) === String(e.birth));
+  const paneOf = (e) => e.pane && e.server === server && panes?.find((p) => p.pane_id === e.pane && String(p.birth) === String(e.birth));
   function state(e) {
     if (e.error) return "Did not start";
     if (e.discarded) return "Discarded";
     const p = paneOf(e);
-    return p ? states[Object.keys(FILTERS).find((f) => FILTERS[f](p))] || "Idle" : "Window closed";
+    if (p) return states[Object.keys(FILTERS).find((f) => FILTERS[f](p))] || "Idle";
+    return !panes ? "Loading" : e.server === server && Math.abs(Date.now() / 1000 - e.started) < OPENING_S ? "Starting" : "Window closed";
   }
   function entry(run, e, n) {
     const f = facts[`${run.id}/${n}`], p = paneOf(e), picked = run.pick === n, dis = busy ? " disabled" : "";
@@ -60,12 +61,13 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     row.innerHTML = `${licon("columns", 18)}<span><strong>Side by side</strong><small>${waiting.length} to compare</small></span>${licon("chevron", 16)}`;
     const run = runs.find((r) => r.id === at) || waiting[0] || runs[0];
     if (run) at = run.id;
-    if (run && card.isConnected && readFor !== at) read(); // a link or reload opens the view too
     const key = JSON.stringify([runs, at, facts, busy, asking, run?.entries.map((e) => [state(e), paneOf(e) && since({ state_since: e.started })])]);
     if (key === drawn) return;
     drawn = key;
     if (!run) { card.innerHTML = `<div class="landing-head"><h2>Side by side</h2></div><p class="muted">No comparisons yet. Start one from New session.</p>`; return; }
     const merge = run.pick >= 0 && run.pick != null ? `<p class="sbs-next">Merging is yours: ${esc(named(run.entries[run.pick]))}'s work is on <code>${esc(run.entries[run.pick].branch)}</code> in <code>${esc(home(run.entries[run.pick].worktree))}</code>.</p>` : "";
+    // A repaint keeps the keyboard's place, or the heading when its control is gone.
+    const on = card.contains(document.activeElement) ? document.activeElement : null, data = on && Object.entries(on.closest("[data-file]")?.dataset || on.dataset)[0];
     card.innerHTML = `<div class="landing-head"><h2 tabindex="-1">Side by side</h2></div>
       ${runs.length > 1 ? `<select aria-label="Comparison">${runs.map((r) => `<option value="${esc(r.id)}"${r === run ? " selected" : ""}>${esc(r.prompt.slice(0, 60))} (${esc(since({ state_since: r.created }))} ago)</option>`).join("")}</select>` : ""}
       <p class="sbs-prompt">${esc(run.prompt)}</p><p class="muted">${esc(home(run.repo))}, from ${esc(run.from)} at <code>${esc(run.base.slice(0, 8))}</code>, ${esc(since({ state_since: run.created }))} ago</p>${merge}
@@ -73,6 +75,8 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
       <div class="restore-actions">${run.pick == null ? `<button type="button" data-pick="-1"${busy ? " disabled" : ""}>Pick none of them</button>` : run.pick < 0 ? `<button type="button" data-pick="null"${busy ? " disabled" : ""}>Undo: none picked</button>` : ""}<button type="button" data-act="refresh">Refresh</button></div>
       <p class="muted">Changes are measured with git. No tests are run here: open a pane to see what its agent ran. Model and cost are what the agent's own screen says.</p>`;
     card.querySelectorAll("[data-go]").forEach((a) => link(a, a.dataset.go));
+    const same = data ? card.querySelector(`[data-${data[0]}="${CSS.escape(data[1])}"]`) : on && card.querySelector(on.tagName);
+    if (on) (same?.querySelector("summary") || same || card.querySelector("h2")).focus({ preventScroll: true });
   }
   // Where each entry's agent stands: any change since the last reading means new files to read,
   // a later turn too quick to be seen running included.
@@ -80,17 +84,23 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   async function read() {
     const run = runs.find((r) => r.id === at);
     if (!run) return;
+    const mine = ++reads, got = {};
     loaded = Date.now(); readFor = at; seen = turns(run);
     await Promise.all(run.entries.map(async (e, n) => {
       if (e.error) return;
-      try { facts[`${run.id}/${n}`] = await request(`/api/side-by-side/${run.id}/${n}`, {}, slow); } catch (err) { facts[`${run.id}/${n}`] = { files: [], error: err.detail || err.message }; }
+      try { got[`${run.id}/${n}`] = await request(`/api/side-by-side/${run.id}/${n}`, {}, slow); } catch (err) { got[`${run.id}/${n}`] = { files: [], error: err.detail || err.message }; }
     }));
+    if (mine !== reads) return; // a later reading is out, or in: this one is older
+    facts = { ...facts, ...got };
     render();
   }
   async function load() {
-    try { ({ runs, most, server } = await request("/api/side-by-side")); } catch { return; }
+    loading = true;
+    try { ({ runs, most, server } = await request("/api/side-by-side")); } catch { return; } finally { loading = false; }
     render();
   }
+  // Opened by a link or a reload, the view has its first reading once the runs and panes are in.
+  const first = () => { if (panes && !loading && card.isConnected && runs.length && readFor !== at) read(); };
   async function act(path, body) {
     busy = true; render();
     try {
@@ -111,7 +121,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     if (b.discard) act("discard", { entry: +b.discard });
     if (b.act === "refresh") load().then(read);
   });
-  const show = () => { open(); load().then(read); };
+  const show = () => { const ready = load(); open(); ready.then(read); };
   row.onclick = show;
 
   // --- New session's compare mode: the agents below are then added to a list, not started. ---
@@ -192,11 +202,11 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   // most every REFRESH_MS, and at once when its turn ends.
   const update = (data) => {
     panes = data.panes || [];
-    render();
+    render(); first();
     const run = runs.find((r) => r.id === at);
-    if (!run || !card.isConnected || !card.offsetParent) return;
+    if (!run || loading || !card.isConnected || !card.offsetParent) return;
     const working = run.entries.some((e) => isRunning(paneOf(e) || {}));
     if (working ? Date.now() - loaded > REFRESH_MS : turns(run) !== seen) load().then(read);
   };
-  return { card, update, load, show, compare, comparing, add };
+  return { card, update, load: () => load().then(first), show, compare, comparing, add };
 }
