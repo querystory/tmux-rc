@@ -97,8 +97,8 @@ one machine is the failure this section is for.
 ## Review before merge
 
 No PR merges with unaddressed review comments. Drive the PR to review-clean before merging,
-but run the repeat rounds on `azure-review` (~/.claude/skills/azure-review/SKILL.md; it runs
-on Azure models paid by our credits) instead of re-requesting Copilot, which costs about $1.20
+but run the repeat rounds on `azure-review` (on PATH on our team workstations; `azure-review
+--help` and its README explain the loop) instead of re-requesting Copilot, which costs about $1.20
 cash a round: open the PR as a draft, run azure-review every fix round until it reports clean,
 then mark the PR ready, which gets one automatic Copilot review. Resolve every Copilot thread;
 re-request Copilot only if that round found real bugs. Without azure-review on your machine,
