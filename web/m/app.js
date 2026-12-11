@@ -140,6 +140,9 @@ const paneUrl = (id, path) => `/api/panes/${encodeURIComponent(id)}/${path}`;
 // the hub sends a call that names one to its machine. A call that names neither, like the
 // launchers, says which with ?machine=; "" is the hub's own.
 const machineOf = (session) => { const [m, rest] = String(session || "").split(":"); return rest !== undefined && machines.some((x, i) => i && x.name === m) ? m : ""; };
+const peerOf = (id) => machines.find((m, i) => i && m.name === machineOf(id)); // the peer a pane id is on
+// A launch's grace waits out a stalled watcher: the hub's, or for a peer's pane, that peer's (awaitingLaunch).
+const staleFor = (id) => stateStale || !!peerOf(id)?.stale;
 const keyPrefix = () => panes.find((p) => p.pane_id === active)?.prefix ?? prefix; // the active pane's machine's
 // Accounts (accounts.js) and Scratch are each machine's own: a peer's pane gets neither from the hub.
 const onPeer = (p) => String(p?.pane_id || "").includes(":");
@@ -1274,7 +1277,7 @@ function render() {
   // this rather than on `booted` alone, so the grace reads as "still loading" throughout
   // instead of announcing the pane unavailable on a screen we are deliberately holding.
   // A peer's pane waits on that machine's inventory too (peers.py machines: booted).
-  const settled = booted && machines.find((m, i) => i && m.name === machineOf(active))?.booted !== false && !awaitingLaunch(launched, active, Date.now(), stateStale);
+  const settled = booted && peerOf(active)?.booted !== false && !awaitingLaunch(launched, active, Date.now(), staleFor(active));
   if (settled && loaded && !pane) { leaveMissingPane(active); return; }
   text($("pane-title"), (pane && paneName(pane)) || (settled ? "Pane unavailable" : "Loading pane"));
   // Expunge is offered only where it can work: a Claude Code or Codex pane (the server refuses the rest anyway).
@@ -1985,7 +1988,7 @@ function pruneDrafts() {
 }
 function updateComposer() {
   if (!active) return;
-  const available = paneDeliverable(panes, active, launched, Date.now(), stateStale);
+  const available = paneDeliverable(panes, active, launched, Date.now(), staleFor(active));
   const value = draft();
   // A pane at a password prompt (its tty stopped echoing) swaps the draft for a password
   // field. Its value lives only in that input: never a draft, never stored, cleared
@@ -2009,7 +2012,7 @@ const online = () => $("connection").classList.contains("online");
 function sendWhy() {
   const pane = panes.find((p) => p.pane_id === active), value = draft();
   const secret = !!pane?.secret, empty = secret ? !$("secret").value : !value.segments().length;
-  return sendBlock({ sending, available: paneDeliverable(panes, active, launched, Date.now(), stateStale), online: online(), secret, empty });
+  return sendBlock({ sending, available: paneDeliverable(panes, active, launched, Date.now(), staleFor(active)), online: online(), secret, empty });
 }
 // A greyed button (block()) says why when tapped. A submit is left to its form, which asks
 // afresh (sendWhy), so a stale look can never refuse a send that may go.
@@ -2022,7 +2025,7 @@ document.addEventListener("click", (event) => {
 // (web/cursor-pick.js) cannot — a move it wrongly believes happened leaves every later
 // step one row out and commits the wrong row.
 async function sendKeys(body, id = active) {
-  if (sending || !paneDeliverable(panes, id, launched, Date.now(), stateStale)) return false;
+  if (sending || !paneDeliverable(panes, id, launched, Date.now(), staleFor(id))) return false;
   let delivered = false;
   sending = true;
   try {
