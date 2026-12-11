@@ -2,6 +2,7 @@
 whole by Expunge, even under a call still in flight."""
 
 import json
+import os
 import stat
 from types import SimpleNamespace
 
@@ -50,6 +51,18 @@ def test_a_symlink_is_never_followed(log, tmp_path, monkeypatch):
     assert _call(monkeypatch)  # a trace that can't be written never fails the call
     assert not llm.clear_trace()
     assert target.read_text() == "keep"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+def test_only_a_missing_log_counts_as_cleared(log):
+    assert llm.clear_trace()
+    assert not log.exists()
+    log.write_text("shed colours")
+    log.parent.chmod(0o600)  # no search permission: the log is there but out of reach
+    try:
+        assert not llm.clear_trace()
+    finally:
+        log.parent.chmod(0o700)
 
 
 def test_trace_starts_over_at_its_cap(log, monkeypatch):

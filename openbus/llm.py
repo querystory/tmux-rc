@@ -138,9 +138,11 @@ def clear_trace() -> bool:
     with _trace_lock:
         _trace_epoch += 1
         try:
-            if _TRACE_LOG and os.path.lexists(_TRACE_LOG):
-                with open(_TRACE_LOG, "a", opener=_owner_only) as f:
+            if _TRACE_LOG:
+                with open(_TRACE_LOG, "r+", opener=_owner_only) as f:  # never creates it
                     f.truncate(0)
+        except FileNotFoundError:
+            pass  # nothing was traced
         except OSError as e:
             logger.warning("LLM trace log not cleared: %s", e)
             return False
