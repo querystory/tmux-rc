@@ -122,3 +122,24 @@ finished and Idle, each row's age reading as idle time plus memory. A row headin
 list, like Restore's, opens the view with the checkboxes and the stopped sessions; the
 view reuses Restore's layout rather than adding selection to the main list, whose rows are
 links into panes and would need a second interaction mode for one occasional action.
+
+## Old sessions: read before deciding
+
+The view is titled **Old sessions**, with two tabs under one search: **Idle** (the stale
+panes and their bulk Stop) and **Stopped** (the records). Before this, a stopped session
+was a title and two buttons: nothing said what it had been doing, so Resume and Forget
+were guesses. A tap on any row now opens a read-only reader: the overview from the
+verdict (about, where it ended, the verdict, its PRs) and the session's last few turns,
+with "Show earlier turns". Its buttons follow the state: an idle one gets Open pane and
+Stop, a stopped one Resume and Forget. Stop keeps the verdict, PRs and headline in the
+record, so a stopped session reads as it did idle.
+
+The turns are one new read: the last N of a session's transcript by id, found through the
+agent-history index, which already maps an id to its file. Text only, the person's and the
+agent's, each tool call folded to one line: the reader is for recognising a session, not
+auditing it, and tool output would bury the few turns that say where it ended. It answers
+only for a session in this view, never an arbitrary transcript.
+
+Rejected: a History list of every session agent-history has indexed, with a Closed filter.
+It would cover sessions closed outside tmux-rc, but it is a new list over the whole index,
+and the job here is deciding about the sessions this view already holds.
