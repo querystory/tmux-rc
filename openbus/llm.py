@@ -96,16 +96,55 @@ def usage_totals() -> dict:
     }
 
 
-# Dedicated LLM trace log so we can grep exactly what the model saw and returned.
-# Path override via TMUXRC_LLM_LOG; default alongside the repo. tail -f to watch.
-_trace = logging.getLogger("openbus.llm.trace")
-if not _trace.handlers:
-    _path = os.environ.get("TMUXRC_LLM_LOG", "/tmp/tmux-rc-llm.log")
-    _h = logging.FileHandler(_path)
-    _h.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
-    _trace.addHandler(_h)
-    _trace.setLevel(logging.INFO)
-    _trace.propagate = False
+# Trace of what the model saw and returned, to grep while debugging. Off unless
+# TMUXRC_LLM_LOG names a file: it holds pane text. Opened per write, owner-only and never
+# through a symlink (the path may be in /tmp), and started over at the size cap.
+_TRACE_LOG = os.environ.get("TMUXRC_LLM_LOG", "")
+_TRACE_MAX = 20_000_000
+_trace_lock = threading.Lock()
+_trace_epoch = 0  # bumped by clear_trace, so a call already in flight then writes nothing
+
+
+def _owner_only(path: str, flags: int) -> int:
+    fd = os.open(path, flags | os.O_NOFOLLOW, 0o600)
+    try:
+        os.fchmod(fd, 0o600)  # a file that already existed kept its own mode
+    except OSError:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _trace(epoch: int, *lines: str) -> None:
+    if not _TRACE_LOG:
+        return
+    stamp = logging.Formatter().formatTime(logging.makeLogRecord({}))
+    try:
+        with _trace_lock:
+            if epoch != _trace_epoch:
+                return
+            with open(_TRACE_LOG, "a", errors="backslashreplace", opener=_owner_only) as f:
+                if f.tell() > _TRACE_MAX:
+                    f.truncate(0)
+                f.writelines(f"{stamp} {line}\n" for line in lines)
+    except OSError as e:
+        logger.warning("LLM trace log not written: %s", e)
+
+
+def clear_trace() -> bool:
+    """Empty the trace log, for Expunge. It is cleared whole: an entry is a tail of a screen,
+    which doesn't say which session it came from. False if the text may still be there."""
+    global _trace_epoch  # noqa: PLW0603 - one counter for the one log, under its lock
+    with _trace_lock:
+        _trace_epoch += 1
+        try:
+            if _TRACE_LOG and os.path.lexists(_TRACE_LOG):
+                with open(_TRACE_LOG, "a", opener=_owner_only) as f:
+                    f.truncate(0)
+        except OSError as e:
+            logger.warning("LLM trace log not cleared: %s", e)
+            return False
+    return True
 
 
 _TIMEOUT_MS = int(os.environ.get("TMUXRC_LLM_TIMEOUT_MS", "20000"))
@@ -323,11 +362,10 @@ def _parse_json(text: str) -> dict:
         return json.loads(text)
     except json.JSONDecodeError:
         stripped = text.strip()  # raw_decode chokes on leading whitespace
-        obj, end = json.JSONDecoder().raw_decode(stripped)
+        obj, _ = json.JSONDecoder().raw_decode(stripped)
         logger.warning(
             "LLM model returned trailing data after JSON; salvaged first object"
         )
-        _trace.info("TRAILING after salvaged JSON: %r", stripped[end:][:500])
         return obj
 
 
@@ -356,6 +394,7 @@ def classify_text(
     # Which pane, and which exact payload: the tail alone is the same auto-mode trailer on
     # every call, so it can't tell one call from another or spot a resend.
     # The uid too: split panes share a window label.
+    epoch = _trace_epoch
     who = f"{pane_label} {pane_uid} {hashlib.sha256(text.encode()).hexdigest()[:12]}"
     try:
         types = genai_types()
@@ -374,9 +413,8 @@ def classify_text(
             ),
         )
         result = _parse_json(resp.text)
-        # Trace the tail we sent and what came back — grep /tmp/tmux-rc-llm.log.
-        _trace.info("IN%s [%s]: %r", "+img" if image_png else "", who, text[-500:])
-        _trace.info("OUT: %s", json.dumps(result))
+        _trace(epoch, f"IN{'+img' if image_png else ''} [{who}]: {text[-500:]!r}",
+               f"OUT: {json.dumps(result)}")
         _record(resp)  # tokens/cost/latency → metrics jsonl + running totals
         _emit(
             text, result, time.time() - t0, resp, changed, pane_uid, pane_label, None,
@@ -391,7 +429,7 @@ def classify_text(
                 last_error["msg"] = None
         return result
     except Exception as e:  # noqa: BLE001 - parse pass must never break the watcher
-        _trace.info("ERROR on IN [%s]: %r", who, text[-500:])
+        _trace(epoch, f"ERROR on IN [{who}]: {text[-500:]!r}")
         # Remember WHY (last_error → UI shows "LLM unavailable: <reason>" instead of
         # silently degrading to a blank heuristic card). _handle_llm_error picks the log
         # fidelity and arms the shared backoff.

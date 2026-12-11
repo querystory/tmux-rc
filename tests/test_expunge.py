@@ -6,6 +6,7 @@ import shutil
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -343,6 +344,7 @@ def test_route_kills_first_then_deletes(monkeypatch, claude):
     monkeypatch.setattr(expunge, "identify", lambda *_a: session("claude", claude))
     monkeypatch.setattr(expunge, "wait_gone", lambda s: order.append("gone") or True)
     monkeypatch.setattr(expunge, "alive", lambda s: True)
+    monkeypatch.setattr(server, "clear_trace", lambda: order.append("trace") or True)
     server.app.state.watcher = SimpleNamespace(
         checkpoint_key=lambda pane_id, pid: f"boot:1:{pane_id}:{pid}", history=object(),
         forget_checkpoint=lambda uid: order.append(uid) or True, drop_panes=order.append)
@@ -354,8 +356,17 @@ def test_route_kills_first_then_deletes(monkeypatch, claude):
     r = client.post("/api/panes/work:0.0/expunge", json=CONFIRM)
     assert r.status_code == 200 and r.json()["lines"] == 1
     assert r.json()["killed"] == [["%1", "1234"]]
-    assert order == ["kill", {"%1"}, "gone", "boot:1:%1:1234"]  # unpublished at the kill
+    assert order == ["kill", {"%1"}, "gone", "trace", "boot:1:%1:1234"]  # unpublished at the kill
     assert not (claude / f"projects/-src-api/{A}.jsonl").exists()
+    # The trace goes even when the files fail, and one that can't be cleared isn't a success.
+    for fails, cleared, why in ((OSError("busy"), True, "partway"),
+                                (None, False, "TMUXRC_LLM_LOG")):
+        panes["%1"] = "1234"
+        order.clear()
+        monkeypatch.setattr(expunge, "expunge", Mock(side_effect=fails, return_value={}))
+        monkeypatch.setattr(server, "clear_trace", lambda ok=cleared: order.append("trace") or ok)
+        r = client.post("/api/panes/work:0.0/expunge", json=CONFIRM)
+        assert r.status_code == 500 and why in r.json()["detail"] and "trace" in order
 
 
 def test_a_killed_window_leaves_the_next_state_at_once(monkeypatch):
