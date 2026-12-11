@@ -96,13 +96,11 @@ one machine is the failure this section is for.
 
 ## Review before merge
 
-No PR merges with unaddressed review comments. Drive the PR to review-clean before merging,
-but run the repeat rounds on `azure-review` (on PATH on our team workstations; `azure-review
---help` and its README explain the loop) instead of re-requesting Copilot, which costs about $1.20
-cash a round: open the PR as a draft, run azure-review every fix round until it reports clean,
-then mark the PR ready, which gets one automatic Copilot review. Resolve every Copilot thread;
-re-request Copilot only if that round found real bugs. Without azure-review on your machine,
-cap Copilot at two rounds. Merge only on the user's explicit word.
+No PR merges with unaddressed review comments. Each Copilot review round is billed to the
+maintainers, so do the fix rounds locally: open the PR as a draft, self-review the diff with
+whatever reviewer your setup has until it comes back clean, then mark it ready, which gets
+one automatic Copilot review. Resolve every Copilot thread; re-request Copilot only if that
+round found real bugs, and at most twice. Merge only on the user's explicit word.
 
 ## Contributors' PRs land as theirs
 
