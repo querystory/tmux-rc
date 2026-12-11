@@ -113,10 +113,10 @@ def reconcile() -> None:
 def refresh(harness: str, session_id: str, transcript: Path, home: Path, root: Path) -> None:
     """Bring one Claude or Codex session's entry, and its subagents', up to date from the
     account dir it is in, in the index under `root`."""
-    args = ["index", transcript] if harness == "claude" else ["codex", session_id]
+    which = transcript if harness == "claude" else session_id
     if exe := binary():
         with suppress(subprocess.SubprocessError, OSError):  # the entry as it was
-            subprocess.run([exe, *args], capture_output=True, timeout=60, check=False,
+            subprocess.run([exe, "session", which], capture_output=True, timeout=60, check=False,
                            env={**os.environ, "AGENT_HISTORY_DIR": str(root),
                                 **({"CODEX_HOME": str(home)} if harness == "codex" else {})})
 

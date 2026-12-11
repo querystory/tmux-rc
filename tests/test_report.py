@@ -82,7 +82,7 @@ def test_the_index_refreshed_is_the_panes_own_the_one_expunge_clears(world, monk
     monkeypatch.setattr(agent_history.subprocess, "run", lambda args, env, **_: ran.append(
         (args[1:], env["AGENT_HISTORY_DIR"])))
     world.build()
-    assert ran == [(["index", world.path], str(world.root))]
+    assert ran == [(["session", world.path], str(world.root))]
 
 
 def test_a_session_the_index_lacks_is_not_counted_as_zero(world):
