@@ -203,6 +203,18 @@ def stopped() -> list[dict]:
     return data if isinstance(data, list) else []
 
 
+def read(session_id: str, n: int, path: str | None = None) -> dict:
+    """The reader's last `n` turns of a session (transcript.turns), and whether earlier ones
+    are left to show. From `path`, the copy the row is (a session Move copied to another
+    account has one per account), else found by id through the agent-history index."""
+    entry = {"source": path} if path else \
+        agent_history.get(session_id) or agent_history.indexed([session_id]).get(session_id)
+    if not entry or not entry.get("source"):
+        raise LookupError("its transcript isn't indexed")
+    said = transcript.turns(Path(entry["source"]), n + 1, reader=True)
+    return {"turns": said[-n:], "more": len(said) > n}
+
+
 def _keep(session_id: str, record: dict | None = None) -> None:
     with _LOCK:
         items = [r for r in stopped() if r.get("session_id") != session_id]
@@ -255,9 +267,13 @@ def stop(state: dict, pane: tmux.Pane, session_id: str) -> dict:
                 raise ValueError("it is no longer stale")
             record = {"session_id": session_id, "cwd": facts["cwd"], "home": facts["home"],
                       "pane_id": pane.id, "birth": pane.pid, "session": pane.session,
+                      "transcript": facts["transcript"],  # this account's copy, for the reader
                       "server": _server(),
                       "title": state.get("title") or pane.window_name, "rss": facts["rss"],
-                      "stopped_at": time.time()}
+                      "stopped_at": time.time(),
+                      # What its row and reader showed, kept: the verdict, PRs and headline.
+                      **{k: (state.get("stale") or {}).get(k) for k in ("verdict", "prs")},
+                      **{k: state.get(k) for k in ("headline", "session_summary")}}
             _keep(session_id, record)
             if fd is None:
                 os.kill(pid, signal.SIGTERM)

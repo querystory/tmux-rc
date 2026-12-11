@@ -283,7 +283,10 @@ tmux-rc fills in the rest in the background, so the gallery never waits for it:
   named in `meta.json` stands only until the session is found, or when nobody can say
   where it runs (no agent-history), and never for Codex: its shared app server stamps
   every session's `meta.json` with its first pane, and a running app-server daemon's
-  `TMUX_PANE` names whatever that pane runs now. An orchestrator that hands out a subagent's link writes `meta.json` with
+  `TMUX_PANE` names whatever that pane runs now. While that named pane stands, its tmux
+  server is noted there too, as a generated `"server"`, so the pane keeps its page after
+  its program restarts (a respawn, a resume); a page from another machine names some other
+  server. An orchestrator that hands out a subagent's link writes `meta.json` with
   its own `$TMUX_PANE`, since the subagent runs in that pane; a worker in another pane
   rewrites it with its own when it starts.
 

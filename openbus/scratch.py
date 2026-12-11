@@ -208,6 +208,7 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
     named = (folder / "meta.json").stat().st_mtime if meta else created
     return {"name": folder.name, "title": title or folder.name,
             "description": meta.get("description", ""), "pane": meta.get("pane"),
+            "server": meta.get("server"),  # the pane's tmux server, as _open noted it
             "icon": meta.get("icon"),  # a Lucide name, drawn only if the app ships it
             # an update's writer is its reviser, searched for from its mark, never the author
             "session_id": None if updating else meta.get("agent_session"), "folder": folder,
@@ -514,11 +515,12 @@ def replace(path: Path, root: Path, write, *, exclusive: bool = False) -> None:
         tmp.unlink()
 
 
-def annotate(meta: Path, root: Path, field: str, value: str, inode: int = 0) -> bool:
+def annotate(meta: Path, root: Path, field: str, value: str, inode: int = 0,
+             was: str | None = None) -> bool:
     """Add a field tmux-rc worked out to meta.json, listed in its "generated". Never over
-    one already there."""
+    one already there, but for `was`: the value it was read with, out of date since."""
     def add(current: dict) -> dict | None:
-        if str(current.get(field) or "").strip():
+        if str(current.get(field) or "").strip() and current.get(field) != was:
             return None
         made = current.get("generated")
         made = [g for g in made if isinstance(g, str)] if isinstance(made, list) else []
@@ -587,10 +589,29 @@ def daemon_panes() -> set[str]:
     return _daemons[1]
 
 
-def made_in(pane: dict, created: float) -> bool:
-    """Whether the pane was already open when the folder appeared (unknown counts as yes)."""
+def server_of(pane: dict) -> str | None:
+    """The pane's tmux server as one process, as restore.identity() names one: this boot,
+    its pid and its start (the pane program's parent, as a server always is), since a pid
+    and its start repeat across boots and machines. None unreadable."""
     stat = tmux.proc_stat(pane["birth"]) if pane.get("birth") else []
-    return len(stat) < 20 or tmux.started_at(stat[19]) <= created + 60
+    server = tmux.proc_stat(stat[1]) if len(stat) >= 20 else []
+    try:
+        with open("/proc/sys/kernel/random/boot_id") as f:
+            return f"{f.read().strip()}:{stat[1]}:{server[19]}" if len(server) >= 20 else None
+    except OSError:
+        return None
+
+
+def made_in(pane: dict, created: float, server: str | None = None) -> bool:
+    """Whether the pane was already open when the folder appeared (unknown counts as yes):
+    its process older than the folder, or its tmux server the one meta.json recorded the
+    pane under (`server`, noted by _open). A server never reuses a %N, so a pane whose
+    program restarted since (respawn-pane, a resume) is still that pane, though younger
+    than the folder. Across a server restart, or on a page imported from another machine,
+    the id may name some other pane, and only the pane's own age can say."""
+    stat = tmux.proc_stat(pane["birth"]) if pane.get("birth") else []
+    return (len(stat) < 20 or tmux.started_at(stat[19]) <= created + 60
+            or (server is not None and server == server_of(pane)))
 
 
 def where(pane: dict) -> str:
@@ -645,8 +666,14 @@ def _progress(listed: list[dict], states: list[dict]) -> dict:
 def _open(i: dict, panes: dict) -> str | None:
     """The pane i's meta.json names, while it is open and still that pane: an id from
     before a tmux restart names some other pane now."""
-    pane = panes.get(i["pane"])
-    return i["pane"] if pane and made_in(pane, i["named"]) else None
+    if not (pane := panes.get(i["pane"])):
+        return None
+    if made_in(pane, i["named"]):  # its own: its server noted, for after a respawn makes it
+        if (server := server_of(pane)) not in (None, i["server"]):  # young (made_in)
+            annotate(i["folder"] / "meta.json", i["folder"].parent, "server", server,
+                     i["inode"], was=i["server"])
+        return i["pane"]
+    return i["pane"] if made_in(pane, i["named"], i["server"]) else None
 
 
 def _basis(panes: dict, pane: str | None, named: str | None) -> tuple:
