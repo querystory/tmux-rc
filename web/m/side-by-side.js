@@ -51,8 +51,9 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
       return `<details data-file="${esc(key)}"${opened.has(key) ? " open" : ""}><summary><span>${esc(x.path)}</span>${x.added == null ? "binary" : `${plus(x.added, "+")} ${plus(x.removed, "-")}`}</summary><pre>${parts[i] ? parts[i].trimEnd().split("\n").map(line).join("") : "Past the end of the diff shown here."}</pre></details>`; }).join("");
     // An agent that went at once leaves nothing else to say why.
     const exit = e.exit && !p ? `<div class="sbs-exit"><p>Exited with code ${e.exit.code}.${e.exit.output ? " The last it showed:" : ""}</p>${e.exit.output ? `<pre>${esc(e.exit.output)}</pre>` : ""}</div>` : "";
-    const left = e.kept?.left || [];
-    const acts = e.discarded ? (e.kept ? `<div class="sbs-next"><p>Its folder stays, as ${esc(e.kept.why)}: <code>${esc(home(e.worktree))}</code></p>${left.length ? `<p>Only there: ${left.map((x) => `<code>${esc(x)}</code>`).join(", ")}${e.kept.count > left.length ? ` and ${e.kept.count - left.length} more` : ""}</p>` : ""}</div>
+    // The delete button removes every one of them, so every name is there to read.
+    const left = e.kept?.left || [], names = (xs) => xs.map((x) => `<code>${esc(x)}</code>`).join(", ");
+    const acts = e.discarded ? (e.kept ? `<div class="sbs-next"><p>Its folder stays, as ${esc(e.kept.why)}: <code>${esc(home(e.worktree))}</code></p>${left.length ? `<p>Only there: ${names(left.slice(0, 20))}</p>${left.length > 20 ? `<details><summary>And ${left.length - 20} more</summary><p>${names(left.slice(20))}</p></details>` : ""}` : ""}</div>
         <div class="stale-acts"><button type="button" data-discard="${n}"${dis}>Check again</button>${left.length ? `<button type="button" class="sbs-danger" data-discard="${n}" data-delete="${esc(e.kept.id)}"${dis}>${licon("trash", 16)}Delete ${e.kept.count === 1 ? "it" : `all ${e.kept.count}`} and the folder</button>` : ""}</div>`
         : `<p class="muted">${e.deleted ? `Its folder was deleted with ${some(e.deleted, "item")} that had not been committed. Its branch stays.` : "Everything it did is committed, on its branch."}</p>`)
       : asking === n ? `<div class="sbs-ask" role="alert"><p>Discard ${esc(named(e))}? ${p ? `Its pane closes${isRunning(p) ? ", stopping it mid-task," : ""}. ` : ""}If anything in its folder is not committed, the folder stays and you are shown what. Its branch stays either way.</p>
@@ -76,6 +77,9 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     const waiting = runs.filter((r) => !settled(r));
     row.hidden = !waiting.length;
     row.innerHTML = `${licon("columns", 18)}<span><strong>Side by side</strong><small>${waiting.length} to compare</small></span>${licon("chevron", 16)}`;
+    // The folded rail hides the text, so the name rides on the button itself.
+    row.title = `Side by side: ${waiting.length} to compare`;
+    row.setAttribute("aria-label", row.title);
     const run = runs.find((r) => r.id === at) || waiting[0] || runs[0];
     if (run) at = run.id;
     const key = JSON.stringify([runs, at, facts, busy, asking, !panes || loading, run?.entries.map((e, n) => [state(e, facts[`${run.id}/${n}`]), isRunning(paneOf(e) || {})])]);

@@ -293,7 +293,7 @@ test("a discard waits for a pick and a second tap", { skip }, async () => {
     await page.route("**/api/side-by-side/*/{pick,discard}", (r) => {
       const body = r.request().postDataJSON(), { entry } = body, act = r.request().url().split("/").pop();
       sent.push([act, entry, ...(body.delete ? [body.delete] : [])]);
-      if (act === "pick") run.pick = entry; else Object.assign(run.entries[entry], sent.length > 2 ? { deleted: 22, kept: null } : { discarded: 1, kept: { why: "it has uncommitted changes", left: ["__pycache__/", "notes.txt"], count: 22, id: "abc" } });
+      if (act === "pick") run.pick = entry; else Object.assign(run.entries[entry], sent.length > 2 ? { deleted: 22, kept: null } : { discarded: 1, kept: { why: "it has uncommitted changes", left: ["__pycache__/", "notes.txt", ...Array.from({ length: 20 }, (_, i) => `f${i}.txt`)], count: 22, id: "abc" } });
       return r.fulfill({ json: run });
     });
     await page.waitForSelector(".sbs-entry details");
@@ -309,7 +309,8 @@ test("a discard waits for a pick and a second tap", { skip }, async () => {
     await page.waitForFunction(() => document.querySelectorAll(".sbs-entry")[1].textContent.includes("Discarded"));
     assert.deepEqual(sent, [["pick", 0], ["discard", 1]]);
     assert.match(await card(1).textContent(), /Its folder stays, as it has uncommitted changes/);
-    assert.match(await card(1).textContent(), /Only there: __pycache__\/, notes\.txt and 20 more/);
+    assert.match(await card(1).textContent(), /Only there: __pycache__\/, notes\.txt, f0\.txt.*f17\.txtAnd 2 more/);
+    assert.match(await card(1).locator(".sbs-next details").textContent(), /f18\.txt, f19\.txt/); // every name the delete removes
     await card(1).locator("[data-delete]").click(); // the files just named, and only those
     await page.waitForFunction(() => /deleted with 22 items/.test(document.querySelectorAll(".sbs-entry")[1].textContent));
     assert.deepEqual(sent.at(-1), ["discard", 1, "abc"]);

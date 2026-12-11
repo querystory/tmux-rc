@@ -436,8 +436,8 @@ def discard(run_id: str, n: int, delete: str | None = None) -> str | None:
                 if left and delete == which:
                     _git(run["git"], "worktree", "remove", "--force", e["worktree"])
                     deleted = len(left)
-                elif why:
-                    kept = {"why": why, "left": left[:20], "count": len(left), "id": which}
+                elif why:  # every name: `delete` removes all of them, so the user sees all
+                    kept = {"why": why, "left": left, "count": len(left), "id": which}
                 else:  # never --force unasked: git looks once more itself
                     _git(run["git"], "worktree", "remove", e["worktree"])
             except ValueError as no:
