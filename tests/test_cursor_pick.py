@@ -271,7 +271,8 @@ CASES = [
         # so the walk stops there rather than press Enter on it.
         "a read-back with more words after an option is not that option",
         {"options": ["Start", "Yes", "Other"],
-         "drawn": ["Start", "Yes", "Yes \U00010400\U00010401"], "selected": 0, "keymap": NO_SEARCH_KM, "reads": True, "stride": 2},
+         "drawn": ["Start", "Yes", "Yes \U00010400\U00010401"], "selected": 0,
+         "keymap": NO_SEARCH_KM, "reads": True, "stride": 2},
         "Yes", 1,
         {"sent": ["Down"], "selected": 2, "notes": 1},
     ),
