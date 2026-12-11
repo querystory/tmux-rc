@@ -326,13 +326,28 @@ def turns(path: Path, n: int, chars: int = 2000, reader: bool = False) -> list[t
 def _clip(text: str, chars: int) -> str:
     """The reader's cut of a long agent turn, which it renders as Markdown: the last `chars`,
     from a line break near the start (else a word's), so no bold or list item begins mid-way,
-    and without the closing backtick of a code span the cut opened (the part cut off leaves
-    one unpaired). It says so."""
+    with the code span or fence the cut lands in opened again. It says so."""
     tail = text[-chars:]
     line = tail.find("\n")
-    tail = tail[line + 1:] if 0 <= line < chars // 4 else tail.split(None, 1)[-1]
-    open_ = text[:len(text) - len(tail)].count("`") % 2
-    return "...\n" + (tail.replace("`", "", 1) if open_ else tail)
+    tail = tail[line + 1:] if 0 <= line < chars // 4 else (tail.split(None, 1) or [""])[-1]
+    return "...\n" + _unclosed(text[:len(text) - len(tail)]) + tail
+
+
+def _unclosed(text: str) -> str:
+    """The backtick run that opened the code span or fence `text` ends inside (a fence's with
+    its line break), else "": only a run as long closes a span, a fence's at a line start."""
+    run, i = "", 0
+    while (i := text.find("`", i)) >= 0:
+        j = i
+        while j < len(text) and text[j] == "`":
+            j += 1
+        fence = j - i >= 3 and not text[text.rfind("\n", 0, i) + 1:i].strip()
+        if not run:
+            run = text[i:j] + "\n" * fence
+        elif (run.endswith("\n") and fence and j - i >= len(run) - 1) or run == text[i:j]:
+            run = ""
+        i = j
+    return run
 
 
 def _turns(entries: tuple[dict, ...], reader: bool) -> list[list[str]]:
