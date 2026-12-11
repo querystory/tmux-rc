@@ -163,7 +163,7 @@ function bindings(q) {
 // A row as drawn that is option o ahead of a value column or a " · description" (wrapped
 // to a bare "Pro plan ·" in a narrow pane), never more words of a longer label (classify's
 // _ahead_of).
-const aheadOf = (drawn, o) => drawn.startsWith(`${o} `) && !/[\p{L}\p{N}]/u.test(drawn.charAt(o.length + 1));
+const aheadOf = (drawn, o) => drawn.startsWith(`${o} `) && !/^[\p{L}\p{N}]/u.test(drawn.slice(o.length + 1));
 
 function rowIndex(options, label) {
   if (typeof label !== "string") return null;

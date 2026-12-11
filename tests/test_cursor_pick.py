@@ -256,6 +256,16 @@ CASES = [
         {"sent": ["Down", "Enter"], "selected": 1, "notes": []},
     ),
     (
+        # Each key jumps two rows, so a Down lands on a row reading back "Yes 𐐀𐐁": more
+        # words of a longer label (astral letters included), never the "Yes" it starts with,
+        # so the walk stops there rather than press Enter on it.
+        "a read-back with more words after an option is not that option",
+        {"options": ["Start", "Yes", "Other"], "drawn": ["Start", "Yes", "Yes \U00010400\U00010401"],
+         "selected": 0, "keymap": NO_SEARCH_KM, "reads": True, "stride": 2},
+        "Yes", 1,
+        {"sent": ["Down"], "selected": 2, "notes": 1},
+    ),
+    (
         # Far, with a search box: filter for the row and commit it off the box's read-back.
         "a far row is filtered for and committed off the read-back",
         {"options": [f"r{i}" for i in range(20)], "selected": 0, "keymap": FULL_KM,
