@@ -24,6 +24,7 @@ from itertools import islice, product
 from pathlib import Path
 from typing import NamedTuple
 
+from .config import summary_language_prompt
 from .tmux import (
     DIM_CLOSE,
     DIM_OPEN,
@@ -458,12 +459,19 @@ def compose_prompt(read_prompt) -> str:
     return prompt
 
 
+# The eval harness's `--prompt` candidate appends this same suffix when its callable
+# runs. The language is chosen per sample, after the fragments are composed.
+PARSER_SUMMARY_FIELDS = "`headline`, each `events[].text` and `events[].meta`"
+
+
 def parser_prompt() -> str:
-    return compose_prompt(_load_prompt)
+    return compose_prompt(_load_prompt) + summary_language_prompt(PARSER_SUMMARY_FIELDS)
 
 
 def bootstrap_prompt() -> str:
-    return _load_prompt("bootstrap_prompt.txt")
+    return _load_prompt("bootstrap_prompt.txt") + summary_language_prompt(
+        "`name`, `summary`, and each `events[].text`"
+    )
 
 
 def _codex_model_segments(line: str) -> list[int]:

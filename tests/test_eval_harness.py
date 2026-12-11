@@ -4,6 +4,7 @@ harness itself without needing credentials or network. The live model runs are t
 harness's job; these tests keep its plumbing honest."""
 
 from research.eval.harness import (
+    _JUDGE_SYSTEM,
     Sample,
     evaluate,
     load_corpus,
@@ -324,6 +325,112 @@ def test_reply_buttons_expectation_wants_accept_then_decline():
     chips = {"status_entries_exclude": ["16% ctx"]}
     assert score_structured({"status_entries": ["4h49m"]}, chips)[0]
     assert not score_structured({"status_entries": ["16% ctx", "4h49m"]}, chips)[0]
+
+
+_ASK = "Should I open the pull request now?"
+
+
+def _sample_340() -> Sample:
+    return next(s for s in load_corpus() if s.name == "340_claude_chinese_summary_language")
+
+
+def _parsed(headline, prompt=_ASK):
+    """A classifier stub whose question is the sentence on sample 340's screen."""
+    def classify(system, text):
+        return {
+            "tool": "claude",
+            "activity": "waiting",
+            "waiting_on": "user",
+            "headline": headline,
+            "question": {
+                "answer_style": "text",
+                "prompt": prompt,
+                "options": ["Yes", "No"],
+            },
+        }
+    return classify
+
+
+def _pass_judge(system, text):
+    return {"verdict": "PASS", "reason": "same situation"}
+
+
+def test_english_prose_does_not_pass_sample_340():
+    """The judge may agree the meaning matches. An English headline still fails a
+    sample whose expected headline is Chinese."""
+    sample = _sample_340()
+    seen = []
+
+    def judge(system, text):
+        seen.append(system)
+        return _pass_judge(system, text)
+
+    result = evaluate(
+        sample,
+        _parsed("Asking whether to open the pull request for the overdue invoice filter"),
+        judge,
+    )
+    assert result.struct_ok, result.struct_diffs
+    assert not result.judge_ok
+    assert not result.passed
+    assert "language" in result.judge_reason
+    assert seen and "and in the same language as the expected headline" in seen[0]
+
+
+def test_matching_language_headline_can_pass_sample_340():
+    sample = _sample_340()
+    seen = []
+
+    def judge(system, text):
+        seen.append(system)
+        return _pass_judge(system, text)
+
+    result = evaluate(sample, _parsed(sample.expected["headline"]), judge)
+    assert result.passed, (result.struct_diffs, result.judge_reason)
+    assert "and in the same language as the expected headline" in seen[0]
+    assert "not in the same language as the expected headline" in seen[0]
+
+
+def test_a_sample_without_summary_language_keeps_the_judge_prompt():
+    seen = []
+
+    def judge(system, text):
+        seen.append(system)
+        return _pass_judge(system, text)
+
+    evaluate(
+        _sample(tool="claude", activity="idle", headline="idle at the prompt"),
+        lambda system, text: {"tool": "claude", "activity": "idle", "headline": "at the box"},
+        judge,
+    )
+    assert seen == [_JUDGE_SYSTEM]
+
+
+def test_a_translated_question_fails_the_pinned_prompt():
+    sample = _sample_340()
+    assert sample.expected["question"]["prompt"] == _ASK
+    translated = {
+        "tool": "claude",
+        "activity": "waiting",
+        "waiting_on": "user",
+        "headline": sample.expected["headline"],
+        "question": {
+            "answer_style": "text",
+            "prompt": "我现在应该打开拉取请求吗？",
+            "options": ["Yes", "No"],
+        },
+    }
+    ok, diffs = score_structured(translated, sample.expected)
+    assert not ok
+    assert any(d.startswith("question.prompt:") for d in diffs)
+
+    exact = {**translated, "question": {**translated["question"], "prompt": _ASK}}
+    ok, diffs = score_structured(exact, sample.expected)
+    assert ok, diffs
+
+    # Opt-in: the same translation is prose until the sample names `prompt`.
+    unpinned = {**sample.expected, "question": {"answer_style": "text", "reply_buttons": True}}
+    assert score_structured(translated, unpinned)[0]
 
 
 def test_shown_excludes_reads_reply_offers_as_buttons_too():
