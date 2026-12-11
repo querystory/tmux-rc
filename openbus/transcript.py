@@ -26,6 +26,7 @@ from .tmux import Pane
 # The final message sits at the end, but a session's file grows to megabytes (pasted
 # images, tool output); reading only its tail keeps this cheap on every parse.
 _TAIL = 1 << 20
+_READ_MAX = 64 << 20  # the Old sessions reader looks back this far for earlier turns
 # Conversation entries: Claude's messages and tool calls, Codex's response items and events
 # (all but its token counts).
 _SAID = frozenset({"user", "assistant", "response_item", "event_msg"})
@@ -51,12 +52,12 @@ UNREADABLE = "unreadable"  # a transcript line that isn't a JSON object
 
 # A pane's reply, turn and model each read the same tail as its file stands: one decode.
 @lru_cache(maxsize=8)
-def _entries(path: Path, _stat: tuple) -> tuple[dict, ...]:
+def _entries(path: Path, _stat: tuple, tail: int = _TAIL) -> tuple[dict, ...]:
     try:
         with path.open("rb") as f:
             size = f.seek(0, os.SEEK_END)
-            f.seek(max(0, size - _TAIL))
-            lines = f.read().splitlines()[size > _TAIL:]  # a cut-short first line goes
+            f.seek(max(0, size - tail))
+            lines = f.read().splitlines()[size > tail:]  # a cut-short first line goes
     except OSError:
         return ()
     entries = []
@@ -303,23 +304,49 @@ def _typed(e: dict) -> bool:
         or e.get("promptSource") == "sdk"
 
 
-def turns(path: Path, n: int, chars: int = 2000) -> list[tuple[str, str]]:
+def turns(path: Path, n: int, chars: int = 2000, reader: bool = False) -> list[tuple[str, str]]:
     """A Claude conversation's last `n` turns, oldest first, each as (who, text): "user"
     for a prompt a person typed, "message" for other text sent in (a peer's message, a
     task notification), "assistant" for the agent's words. Tool calls and results carry
-    no text and drop out; one speaker's run of entries is one turn, its last `chars` kept."""
+    no text and drop out; one speaker's run of entries is one turn, its last `chars` kept.
+    `reader` is the Old sessions reader's form: only the person and the agent, each tool
+    call folded to one line of its name and first argument, read back past the usual tail
+    (up to _READ_MAX, uncached) until `n` turns are found or the file begins."""
+    stamp, tail = _stamp(path), _TAIL
+    while True:
+        out = _turns(_entries(path, stamp) if tail == _TAIL
+                     else _entries.__wrapped__(path, stamp, tail), reader)
+        if not reader or len(out) >= n or tail >= min(stamp[1], _READ_MAX):
+            return [(who, text[-chars:] if len(text) <= chars or not reader
+                     else "..." + text[-chars:]) for who, text in out[-n:]]  # the reader says so
+        tail *= 8
+
+
+def _turns(entries: tuple[dict, ...], reader: bool) -> list[list[str]]:
     out: list[list[str]] = []
-    for e in _entries(path, _stamp(path)):
+    for e in entries:
         if e.get("type") not in ("user", "assistant") or e.get("isSidechain") or e.get("isMeta"):
             continue
         msg = e.get("message")
         content = msg.get("content") if isinstance(msg, dict) else None
         text = content if isinstance(content, str) else _text(content)
-        if not text:
-            continue
+        if reader and isinstance(content, list):  # in order: a call between two texts stays there
+            text = "\n".join(filter(None, (_text([x]) or _tool_line(x) for x in content)))
         who = "assistant" if e["type"] == "assistant" else "user" if _typed(e) else "message"
+        if not text or (reader and who == "message"):
+            continue
         if out and out[-1][0] == who:
             out[-1][1] += "\n\n" + text
         else:
             out.append([who, text])
-    return [(who, text[-chars:]) for who, text in out[-n:]]
+    return out
+
+
+def _tool_line(block) -> str | None:
+    """A tool call as one line: its name and the first line of its first text argument."""
+    if not isinstance(block, dict) or block.get("type") != "tool_use":
+        return None
+    args = block.get("input") if isinstance(block.get("input"), dict) else {}
+    first = next((v.strip().splitlines()[0] for v in args.values()
+                  if isinstance(v, str) and v.strip()), "")
+    return f"> {block.get('name') or 'tool'} {first[:120]}".rstrip()
