@@ -131,7 +131,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   top.id = "compare-top"; foot.id = "compare-foot";
   top.innerHTML = `<label for="compare-dir">Repository</label><input id="compare-dir" list="launch-dirs" autocomplete="off" autocapitalize="off" spellcheck="false"><p id="compare-src" class="muted" role="status"></p>
     <label for="compare-prompt">Prompt for all of them</label><textarea id="compare-prompt" rows="4" placeholder="A self-contained task"></textarea><div id="compare-picks"></div><p class="sbs-hint">Tap an agent to add it. Add one twice to compare two of its models.</p>`;
-  foot.innerHTML = `<div id="compare-warn"></div><button type="button" id="compare-go" class="primary"></button><p id="compare-why" role="status" data-why-line></p>`;
+  foot.innerHTML = `<div id="compare-warn"></div><button type="button" id="compare-go" class="primary"></button><p id="compare-why" role="status" data-why-line></p><button type="button" id="compare-past" hidden></button>`;
   choices.before(top); choices.after(foot);
   const q = (sel) => dialog.querySelector(sel);
   const comparing = () => dialog.classList.contains("comparing");
@@ -144,6 +144,9 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     q("#compare-go").textContent = starting ? "Starting..." : picks.length > 1 ? `Start ${picks.length} agents` : "Start";
     block(q("#compare-go"), starting ? "Still starting." : why());
   }
+  // The list's row goes once a run is settled; this stays, for a folder a discard kept too.
+  const past = () => { const b = q("#compare-past"); b.hidden = !runs.length; b.innerHTML = `${licon("history", 16)}Past comparisons (${runs.length})`; };
+  q("#compare-past").onclick = () => { dialog.close(); show(); };
   const say = (line) => { q("#compare-why").textContent = line; };
   // Asked for the folder: its tmux session decides the account, and so the models.
   function catalog(label) {
@@ -169,7 +172,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     q("#launch-title").textContent = on ? "Compare agents" : "New session";
     picks = []; say("");
     if (!on) return;
-    load();
+    load().then(past);
     q("#compare-dir").value = dir || "";
     paint(); look();
   }
@@ -194,7 +197,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
       const run = await request("/api/side-by-side", JSON_POST({ cwd: q("#compare-dir").value.trim(), prompt: q("#compare-prompt").value.trim(), entries: picks.map((p) => ({ launcher: p.label, model: p.model })) }), slow);
       runs = [run, ...runs]; at = run.id; q("#compare-prompt").value = ""; // known before the view draws, or it opens an older one
       dialog.close(); show();
-    } catch (err) { say(err.detail || "Starting could not be confirmed. Check the list before trying again."); }
+    } catch (err) { say(err.detail || "Starting could not be confirmed. Check the list before trying again."); load().then(past); }
     starting = false; paint();
   };
 

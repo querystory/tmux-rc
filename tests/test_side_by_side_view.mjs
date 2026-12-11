@@ -38,7 +38,10 @@ test("compare mode adds the tapped agents to one run", { skip }, async () => {
     await page.waitForFunction(() => document.getElementById("compare-why").textContent === "disk full");
     assert.deepEqual(sent.slice(1), [["many", { cwd: "/work/shop-api", prompt: "Sort the rows", entries: [{ launcher: "OpenCode", model: null }, { launcher: "OpenCode", model: "example/small-2" }] }]]);
 
-    await page.click("#launch-several"); // back: a tap starts one agent again
+    await page.click("#compare-past"); // the way to a run the list no longer shows
+    await page.waitForSelector(".sbs-entry");
+    await page.evaluate(() => { location.hash = ""; });
+    await page.click("#new-window"); await page.waitForSelector("#launch-choices button");
     await agent("Codex");
     await page.waitForFunction(() => document.getElementById("launch-error").textContent === "stop here");
     assert.deepEqual(sent.at(-1).map((x) => x.launcher || x), ["one", "Codex"]);

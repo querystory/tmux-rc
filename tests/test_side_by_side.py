@@ -346,6 +346,21 @@ def test_a_failed_record_undoes_the_run(client, repo, monkeypatch):
     undone(client, repo, "disk full")
 
 
+def test_an_agent_the_record_could_not_name_is_closed(client, repo, monkeypatch):
+    real, saves = sbs.scratch.save, []
+
+    def third_fails(*args):  # the run, the first window, then the second's
+        saves.append(args)
+        if len(saves) == 3:
+            raise OSError("disk full")
+        real(*args)
+    monkeypatch.setattr(sbs.scratch, "save", third_fails)
+    assert start(client, repo, ("Codex", None), ("Claude", None)).status_code == 409
+    run, = sbs.runs()  # still there to look at and discard
+    assert [p.id for p in T.list_panes()] == [run["entries"][0]["pane"]]
+    assert "pane" not in run["entries"][1]
+
+
 def undone(client, repo, why):
     answer = start(client, repo, ("Codex", None), ("Claude", None))
     assert (answer.status_code, answer.json()["detail"]) == (409, why)

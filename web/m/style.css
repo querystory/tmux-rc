@@ -1707,7 +1707,7 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 .fg-logo { width: 22px; height: 22px; border-radius: 50%; flex: none; }
 .fg-nodes { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } /* the canvas's nodes, for the keyboard and screen readers */
 /* Side by side (side-by-side.js): New session's compare mode, then one card per agent. */
-#launch-several { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; margin-top: 4px; padding: 0 4px; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; box-shadow: none; color: var(--accent); font-weight: 600; }
+#launch-several, #compare-past:not([hidden]) { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; margin-top: 4px; padding: 0 4px; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; box-shadow: none; color: var(--accent); font-weight: 600; }
 #launch-dialog:not(.comparing) :is(#compare-top, #compare-foot), #launch-dialog.comparing :is(#launch-kind, #launch-sub, #launch-new, #launch-teleport, .panel-body > .launch-row) { display: none; }
 #compare-prompt { width: 100%; padding: 10px; resize: vertical; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; }
 #launch-dialog.comparing #launch-choices { display: grid; grid-template-columns: 1fr 1fr; column-gap: 14px; }

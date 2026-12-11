@@ -172,7 +172,12 @@ def create(cwd: str, prompt: str, picks: list[tuple[dict, str | None]]) -> dict:
         raise
     for n, (launcher, model) in enumerate(picks):
         started = _open(launcher, model, entries[n], prompt, src["repo"])
-        run = change(run_id, lambda r, n=n, s=started: r["entries"][n].update(s))
+        try:
+            run = change(run_id, lambda r, n=n, s=started: r["entries"][n].update(s))
+        except OSError:  # an agent the record can't name could never be found or closed from it
+            if started.get("birth"):
+                tmux.kill_pane(started["pane"], started["birth"])
+            raise
     return run
 
 
