@@ -146,7 +146,7 @@ async function shellBell({ on = false, receive = "granted", taps = 1, tapped, ap
   for (let i = 0; i < returns; i++) { await seen.visibilitychange(); labels.push(button.title); }
   if (tapped) listeners.pushNotificationActionPerformed(tapped);
   if (leave) { await ctx.leavePush(shell); await seen.visibilitychange(); labels.push(button.title); }
-  return { labels, sent, opened, said };
+  return { labels, sent, opened, said, kept };
 }
 
 test("native shell: turning on posts the device token, and turning off names the same device", async () => {
@@ -201,6 +201,11 @@ test("native shell: a registration Apple never answers reads Off with a working 
 test("native shell: changing server does not wait on a daemon that cannot be reached", async () => {
   const { labels } = await shellBell({ on: true, taps: 0, leave: true, unreachable: true });
   assert.deepEqual(labels.at(-1), OFF); // the unsubscribe was bounded, and the device is off here regardless
+});
+
+test("native shell: changing server turns the device off here even with no token to name", async () => {
+  const { sent, kept } = await shellBell({ on: true, taps: 0, token: null, leave: true });
+  assert.deepEqual([sent, kept.size], [[], 0]); // or coming back to this daemon would re-post it unasked
 });
 
 test("native shell: changing server takes the device off the daemon being left", async () => {

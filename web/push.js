@@ -28,13 +28,14 @@ export function nativePush(plugin, store, open) {
     const to = new URL(notification.data?.url || "/m", location.origin);
     if (actionId === "tap" && to.origin === location.origin) open(to.href, notification.data?.chat);
   });
+  const forget = async () => store.removeItem("tmuxrc-native-push");
   const device = async () => {
     const value = await new Promise((ok, fail) => { waiting.push([ok, fail]); plugin.register(); setTimeout(fail, 5000, new Error("Apple sent no device token; try again")); });
     const [env, token] = value.split(":"), id = { kind: "apns", token };
-    return { endpoint: token, toJSON: () => ({ ...id, env }), off: id, unsubscribe: async () => store.removeItem("tmuxrc-native-push") };
+    return { endpoint: token, toJSON: () => ({ ...id, env }), off: id, unsubscribe: forget };
   };
   const native = {
-    permission: "default",
+    permission: "default", forget,
     requestPermission: async () => (native.permission = (await plugin.requestPermissions()).receive),
     getSubscription: async () => {
       native.permission = (await plugin.checkPermissions()).receive;
@@ -54,10 +55,12 @@ const pushOff = (held, signal) => fetch("/api/push/unsubscribe", {
 });
 
 // The shell's "Change server": the daemon being left would keep notifying this device. It
-// is often being left because it cannot be reached, so it is told briefly and not waited for.
+// is often being left because it cannot be reached, so it is told briefly and not waited for,
+// and the device is off here whether or not it had a token to name.
 export async function leavePush(native) {
   const held = await native.getSubscription();
-  if (held) { await pushOff(held, AbortSignal.timeout(5000)).catch(() => {}); await held.unsubscribe(); }
+  if (held) await pushOff(held, AbortSignal.timeout(5000)).catch(() => {});
+  await native.forget();
 }
 
 export async function setupPush(button, announce = () => {}, bell = "", native = null) {

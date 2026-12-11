@@ -47,11 +47,14 @@ shot 14 3-elsewhere # the stand-in has moved itself to another origin, where the
 brew install wix/brew/applesimutils
 applesimutils --booted --bundle "$id" --setPermissions notifications=YES
 sleep 15 # it restarts the home screen, which takes the app down with it
-xcrun simctl push booted "$id" - <<'JSON'
+xcrun simctl push booted "$id" - <<'JSON' &
 {"aps": {"alert": {"title": "deploy-notes", "body": "Run the migration now?"}, "sound": "default", "category": "answer", "mutable-content": 1},
  "url": "/m#pane=%251&from=push", "tag": "block:%1", "nonce": "0123456789abcdef0123",
  "actions": [{"action": "answer:0", "title": "Yes"}, {"action": "answer:1", "title": "No"}]}
 JSON
+# The banner comes when it comes, and can be gone before the push command returns: the
+# push is left running, and one of the three has it.
 shot 2 4-push
-shot 3 5-push-later # the banner comes when it comes: one of the two has it
+shot 3 5-push-later
+shot 3 6-push-last
 xcrun simctl spawn booted log show --last 2m --predicate 'process == "Notify"' > "$out/extension.log"
