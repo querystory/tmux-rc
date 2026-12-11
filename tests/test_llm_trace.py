@@ -112,3 +112,17 @@ def test_clearing_takes_a_call_in_flight_with_it(log, monkeypatch):
     assert not log.read_text()
     _call(monkeypatch)  # later calls trace again
     assert "shed colours" in log.read_text()
+
+
+@pytest.mark.parametrize("call", [
+    lambda: llm.classify_text("system", "shed colours"),
+    lambda: llm.one_sentence("shed colours"),
+])
+def test_a_call_failing_after_clearing_writes_nothing(log, monkeypatch, call):
+    def fail(**_):
+        llm.clear_trace()
+        raise RuntimeError("shed colours")  # an error message can echo the pane text
+    monkeypatch.setattr(llm, "_generate", fail)
+    monkeypatch.setattr(llm, "last_error", {"msg": None})
+    assert call() is None
+    assert not log.exists() or not log.read_text()

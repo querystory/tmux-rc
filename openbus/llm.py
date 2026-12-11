@@ -460,12 +460,12 @@ def _success(t0: float) -> None:
             last_error["msg"] = None
 
 
-def _failure(exc: Exception, t0: float, backend: str, kind: str) -> str:
+def _failure(exc: Exception, t0: float, backend: str, kind: str, epoch: int) -> str:
     msg = _handle_llm_error(exc, t0, backend)
     last_error["msg"] = msg
     _totals["errors"] += 1
     _metrics.info(json.dumps({"ts": time.time(), "provider": backend, "error": msg}))
-    _trace(_trace_epoch, f"{kind} provider={backend} latency={time.time() - t0:.3f}s error={msg}")
+    _trace(epoch, f"{kind} provider={backend} latency={time.time() - t0:.3f}s error={msg}")
     return msg
 
 
@@ -522,7 +522,7 @@ def classify_text(
                f"OUT: {json.dumps(result)}")
     except Exception as e:  # noqa: BLE001 - parse pass must never break the watcher
         _trace(epoch, f"ERROR on IN [{who}]: {text[-500:]!r}")
-        msg = _failure(e, t0, backend, kind)
+        msg = _failure(e, t0, backend, kind, epoch)
         if model is not None:
             _emit(
                 text, None, time.time() - t0, None, changed, pane_uid, pane_label, msg,
@@ -559,16 +559,17 @@ def one_sentence(prompt: str) -> str | None:
     prompt += summary_language_prompt("the sentence")
     if wait > 0:
         return None  # skip while rate-limited — same gate as classify_text
+    epoch = _trace_epoch
     backend = "configuration"
     try:
         endpoint = llm_compatible.classifier_endpoint()
         backend, model = (endpoint.api, endpoint.model) if endpoint else (provider(), _MODEL)
         answer, usage = _complete(endpoint, None, prompt)
     except Exception as e:  # noqa: BLE001
-        _failure(e, t0, backend, "summary")
+        _failure(e, t0, backend, "summary", epoch)
         return None
     _record(usage, backend, model)
-    _trace(_trace_epoch, f"summary provider={backend} latency={time.time() - t0:.3f}s ok")
+    _trace(epoch, f"summary provider={backend} latency={time.time() - t0:.3f}s ok")
     _success(t0)
     return answer.strip()[:200]
 
