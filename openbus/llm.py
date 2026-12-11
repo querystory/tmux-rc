@@ -106,7 +106,8 @@ _trace_epoch = 0  # bumped by clear_trace, so a call already in flight then writ
 
 
 def _owner_only(path: str, flags: int) -> int:
-    fd = os.open(path, flags | os.O_NOFOLLOW, 0o600)
+    # Nonblocking: opening a FIFO planted at the path would wait for a reader, lock held.
+    fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     try:
         os.fchmod(fd, 0o600)  # a file that already existed kept its own mode
     except OSError:

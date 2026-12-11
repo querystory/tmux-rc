@@ -53,6 +53,12 @@ def test_a_symlink_is_never_followed(log, tmp_path, monkeypatch):
     assert target.read_text() == "keep"
 
 
+def test_a_fifo_fails_instead_of_blocking(log, monkeypatch):
+    os.mkfifo(log)
+    assert _call(monkeypatch)
+    assert not llm.clear_trace()
+
+
 @pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
 def test_only_a_missing_log_counts_as_cleared(log):
     assert llm.clear_trace()
