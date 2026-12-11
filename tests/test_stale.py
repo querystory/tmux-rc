@@ -639,7 +639,12 @@ def test_the_reader_reads_back_past_a_large_tool_result_for_earlier_turns(tmp_pa
     assert transcript.turns(path, 1, chars=3, reader=True) == [("assistant", "...\nnd.")]
 
 
-def test_the_reader_cuts_a_long_turn_where_its_markdown_still_reads():
-    long = "x" * 50 + " `a.md` and **b** \n- **c** `d"
+def test_the_reader_cuts_a_long_turn_where_its_markdown_still_reads(tmp_path):
+    long = "x" * 50 + " `a.md and **b** \n- **c**` d"
     assert transcript._clip(long, 12) == "...\n- **c** d"  # at the line, without the orphan
     assert transcript._clip("one `two three four` five", 17) == "...\nfour five"  # at a word
+    fence = "x" * 30 + "\n```\nsay `hi\n```\nok"  # a whole block keeps its fence
+    assert transcript._clip(fence, 22) == "...\n```\nsay `hi\n```\nok"
+    path = tmp_path / "t.jsonl"  # the person's turn shows as typed, so it is cut as before
+    _write(path, [{"type": "user", "origin": {"kind": "human"}, "message": {"content": "`a ``x`"}}])
+    assert transcript.turns(path, 1, chars=4, reader=True) == [("user", "...``x`")]

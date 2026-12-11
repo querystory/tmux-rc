@@ -317,19 +317,22 @@ def turns(path: Path, n: int, chars: int = 2000, reader: bool = False) -> list[t
         out = _turns(_entries(path, stamp) if tail == _TAIL
                      else _entries.__wrapped__(path, stamp, tail), reader)
         if not reader or len(out) >= n or tail >= min(stamp[1], _READ_MAX):
-            return [(who, _clip(text, chars) if reader and len(text) > chars else text[-chars:])
+            return [(who, text[-chars:] if len(text) <= chars or not reader  # the reader says so
+                     else _clip(text, chars) if who == "assistant" else "..." + text[-chars:])
                     for who, text in out[-n:]]
         tail *= 8
 
 
 def _clip(text: str, chars: int) -> str:
-    """The reader's cut of a long turn, which it renders as Markdown: the last `chars`, from a
-    line break near the start (else a word's), so no bold or list item begins mid-way, and
-    without the closing backtick of a code span whose opening was cut off. It says so."""
+    """The reader's cut of a long agent turn, which it renders as Markdown: the last `chars`,
+    from a line break near the start (else a word's), so no bold or list item begins mid-way,
+    and without the closing backtick of a code span the cut opened (the part cut off leaves
+    one unpaired). It says so."""
     tail = text[-chars:]
     line = tail.find("\n")
     tail = tail[line + 1:] if 0 <= line < chars // 4 else tail.split(None, 1)[-1]
-    return "...\n" + (tail.replace("`", "", 1) if tail.count("`") % 2 else tail)
+    open_ = text[:len(text) - len(tail)].count("`") % 2
+    return "...\n" + (tail.replace("`", "", 1) if open_ else tail)
 
 
 def _turns(entries: tuple[dict, ...], reader: bool) -> list[list[str]]:
