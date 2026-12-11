@@ -94,6 +94,9 @@ def test_highlighted_row_reads_the_pointer_row_below_the_prompt():
     joined = ["Pro plan · Billed monthly", "Team plan · Shared"]
     assert highlighted_row(plans, "Choose a plan:", joined) == joined[0]
     assert highlighted_row("Go?\n❯ Yes", "Go?", ["Yes please", "Yes"]) == "Yes"
+    # A stepper row's arrow-less option is an exact match, so it wins over a prefix of it.
+    stepper = "Go?\n❯ Wait ‹ 30s ›"
+    assert highlighted_row(stepper, "Go?", ["Start", "Wait", "Wait 30s"]) == "Wait 30s"
     assert highlighted_row("Go?\n❯ Yes please", "Go?", ["Yes", "No"]) is None
     # Only a row that opens with a frame loses a closing bar; a label's own bar is kept.
     assert highlighted_row("Pick?\n❯ Fix │", "Pick?", ["Fix │"]) == "Fix │"

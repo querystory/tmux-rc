@@ -155,24 +155,25 @@ function bindings(q) {
   };
 }
 
-// The one option a highlighted row as drawn names, else null: the option it is exactly,
-// or failing that the one it starts with ahead of a value column, as classify grounds it.
-// Identical duplicates stay unresolved: a label alone can't say which one it is. A stepper
-// row's value sits between ‹ › arrows its option leaves out, read so only where the row as
-// drawn names no option (classify's highlighted_row).
 // A row as drawn that is option o beside a value column or a " · description", or o with
 // its description cut where the row wraps ("Pro plan ·"), never more words of a longer
 // label (classify's _beside).
 const beside = (drawn, o) => (drawn.startsWith(`${o} `) && !/^[\p{L}\p{N}]/u.test(drawn.slice(o.length + 1)))
   || o.startsWith(`${drawn.replace(/[^\p{L}\p{N}]+$/u, "")} `);
 
+// The one option a highlighted row as drawn names, else null, as classify's highlighted_row
+// grounds it: the option it is exactly, or failing that the one it is beside. Identical
+// duplicates stay unresolved: a label alone can't say which one it is. A stepper row's
+// value sits between ‹ › arrows its option leaves out, read so only where the row as drawn
+// names no option. Any exact match wins first, so "Wait ‹ 30s ›" is "Wait 30s", not "Wait".
 function rowIndex(options, label) {
   if (typeof label !== "string") return null;
   const at = (named) => options.flatMap((o, i) => (named(o) ? [i] : []));
-  for (const drawn of [label, label.replace(/‹ (.*?) ›/g, "$1")]) {
-    const exact = at((o) => o === drawn);
-    const named = exact.length ? exact : at((o) => beside(drawn, o));
-    if (named.length) return named.length === 1 ? named[0] : null;
+  for (const names of [(drawn, o) => o === drawn, beside]) {
+    for (const drawn of [label, label.replace(/‹ (.*?) ›/g, "$1")]) {
+      const named = at((o) => names(drawn, o));
+      if (named.length) return named.length === 1 ? named[0] : null;
+    }
   }
   return null;
 }

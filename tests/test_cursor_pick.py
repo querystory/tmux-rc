@@ -247,6 +247,15 @@ CASES = [
         {"sent": ["Down", "Enter"], "selected": 1, "notes": []},
     ),
     (
+        # The stepper row's arrow-less option is an exact match, so the "Wait" it starts
+        # with is never taken for it: the walk commits the stepper row, not "Wait".
+        "a stepper row's read-back is its exact option, not a shorter one it starts with",
+        {"options": ["Start", "Wait", "Wait 30s"], "drawn": ["Start", "Wait", "Wait ‹ 30s ›"],
+         "selected": 0, "keymap": NO_SEARCH_KM, "reads": True, "stride": 2},
+        "Wait 30s", 2,
+        {"sent": ["Down", "Enter"], "selected": 2, "notes": []},
+    ),
+    (
         # A row drawn with its description after a " · " (cut to a bare "·" where a narrow
         # pane wraps the rest) still names its option, so the walk commits off /send.
         "a row's read-back names its option ahead of a description",

@@ -269,14 +269,15 @@ def highlighted_row(visible: str, prompt: str, options: list) -> str | None:
         return None
     label = row["label"]
     # A stepper row draws its value between ←/→ arrows ("Autocompact at ‹ 400k › tokens")
-    # that its option leaves out; read so only where the row as drawn names no option.
+    # that its option leaves out; read so only where the row as drawn names no option. Any
+    # exact match wins before a looser one: "Yes" is not also the start of "Yes please", nor
+    # "Wait ‹ 30s ›" the "Wait" it starts with when "Wait 30s" is an option.
     labels = [option for option in options if isinstance(option, str)]
-    for drawn in (label, _STEPPER_RE.sub(r"\1", label)):
-        # The row exactly first: "Yes" is not also the start of "Yes please".
-        named = ([option for option in labels if drawn == option]
-                 or [option for option in labels if _beside(drawn, option)])
-        if named:
-            return named[0] if len(named) == 1 else None
+    for names in (str.__eq__, _beside):
+        for drawn in (label, _STEPPER_RE.sub(r"\1", label)):
+            named = [option for option in labels if names(drawn, option)]
+            if named:
+                return named[0] if len(named) == 1 else None
     return None
 
 
