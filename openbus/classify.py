@@ -272,13 +272,21 @@ def highlighted_row(visible: str, prompt: str, options: list) -> str | None:
     # that its option leaves out; read so only where the row as drawn names no option.
     for drawn in (label, _STEPPER_RE.sub(r"\1", label)):
         named = [option for option in options if isinstance(option, str)
-                 and (drawn == option or drawn.startswith(f"{option}  "))]
+                 and (drawn == option or _ahead_of(drawn, option))]
         if named:
             return named[0] if len(named) == 1 else None
     return None
 
 
 _STEPPER_RE = re.compile(r"‹ (.*?) ›")
+
+
+def _ahead_of(drawn: str, option: str) -> bool:
+    """Whether a row as drawn is `option` ahead of what the widget prints beside it: a value
+    column ("Auto-compact      true") or a separated description ("Pro plan · Billed
+    monthly", wrapped to a bare "Pro plan ·" in a narrow pane), never more words of a longer
+    label ("Yes please")."""
+    return drawn.startswith(f"{option} ") and not drawn[len(option) + 1:][:1].isalnum()
 
 
 # The last prompt row, when empty (its greyed suggestion already stripped): an agent idle

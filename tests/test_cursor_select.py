@@ -86,6 +86,11 @@ def test_highlighted_row_reads_the_pointer_row_below_the_prompt():
     stacked = "│ Old?   │\n│ ❯ No   │\n╰───────╯\n│ New?   │\n│ ❯ Keep │\n╰───────╯"
     assert highlighted_row(stacked, "Old?", no_yes) is None
     assert highlighted_row(stacked, "New?", ["Keep"]) == "Keep"
+    # A description after a separator ("Pro plan · Billed monthly"), wrapped to a bare "·"
+    # in a narrow pane, is not part of the option; more words of a longer label are.
+    plans = "Choose a plan:\n\n❯ 1. Pro plan ·\n     Billed monthly\n  2. Team plan · Shared"
+    assert highlighted_row(plans, "Choose a plan:", ["Pro plan", "Team plan"]) == "Pro plan"
+    assert highlighted_row("Go?\n❯ Yes please", "Go?", ["Yes", "No"]) is None
     # Only a row that opens with a frame loses a closing bar; a label's own bar is kept.
     assert highlighted_row("Pick?\n❯ Fix │", "Pick?", ["Fix │"]) == "Fix │"
     assert highlighted_row("│ Pick?   │\n│ ❯ a │   │", "Pick?", ["a │"]) == "a │"

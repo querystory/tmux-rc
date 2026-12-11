@@ -247,6 +247,15 @@ CASES = [
         {"sent": ["Down", "Enter"], "selected": 1, "notes": []},
     ),
     (
+        # A row drawn with its description after a " · " (cut to a bare "·" where a narrow
+        # pane wraps the rest) still names its option, so the walk commits off /send.
+        "a row's read-back names its option ahead of a description",
+        {"options": ["Pro plan", "Team plan"], "drawn": ["Pro plan ·", "Team plan · Shared"],
+         "selected": 0, "keymap": NO_SEARCH_KM, "reads": True},
+        "Team plan", 1,
+        {"sent": ["Down", "Enter"], "selected": 1, "notes": []},
+    ),
+    (
         # Far, with a search box: filter for the row and commit it off the box's read-back.
         "a far row is filtered for and committed off the read-back",
         {"options": [f"r{i}" for i in range(20)], "selected": 0, "keymap": FULL_KM,

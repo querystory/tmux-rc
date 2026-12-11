@@ -160,12 +160,17 @@ function bindings(q) {
 // Identical duplicates stay unresolved: a label alone can't say which one it is. A stepper
 // row's value sits between ‹ › arrows its option leaves out, read so only where the row as
 // drawn names no option (classify's highlighted_row).
+// A row as drawn that is option o ahead of a value column or a " · description" (wrapped
+// to a bare "Pro plan ·" in a narrow pane), never more words of a longer label (classify's
+// _ahead_of).
+const aheadOf = (drawn, o) => drawn.startsWith(`${o} `) && !/[\p{L}\p{N}]/u.test(drawn.charAt(o.length + 1));
+
 function rowIndex(options, label) {
   if (typeof label !== "string") return null;
   const at = (named) => options.flatMap((o, i) => (named(o) ? [i] : []));
   for (const drawn of [label, label.replace(/‹ (.*?) ›/g, "$1")]) {
     const exact = at((o) => o === drawn);
-    const named = exact.length ? exact : at((o) => drawn.startsWith(`${o}  `));
+    const named = exact.length ? exact : at((o) => aheadOf(drawn, o));
     if (named.length) return named.length === 1 ? named[0] : null;
   }
   return null;
