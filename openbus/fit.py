@@ -76,8 +76,8 @@ def answer_key(rows: str) -> str:
     length of a rule, which stays as one `─` (one rule or a wrapped one: a command's own rule
     row still counts), and the padding a box puts before its right edge. That padding is
     only trimmed inside a box framed on its own rows from column 0 (a `╭` top, then only
-    `│…│` rows, to a `╰` bottom), and its gutters stay in the key: in an unboxed menu a
-    leading `│` may be a command's payload (a heredoc writing a diagram), so `│ branch` and
+    `│…│` rows, to a `╰` bottom or the last row, since question_rows ends inside the box),
+    and its gutters stay in the key: in an unboxed menu a leading `│` may be a command's payload (a heredoc writing a diagram), so `│ branch` and
     `branch` never share a key, at the cost of a reparse when such a row rewraps. Stricter
     than reflow_key, so two commands that differ in a row's own spacing or a literal glyph
     never collide ("rm 'a  b'" is not "rm 'a b'"). A break and its indentation can't be
@@ -96,6 +96,8 @@ def answer_key(rows: str) -> str:
             top = None
         elif not (len(edge) > 1 and edge[0] in _GUTTERS and edge[-1] in _GUTTERS):
             top = None  # not a box row: whatever opened above was no frame
+    if top is not None:  # question_rows ends at the last option, still inside its box
+        inside.update(range(top + 1, len(lines)))
     keyed: list[str] = []
     for i, row in enumerate(lines):
         text = row.strip()

@@ -379,6 +379,22 @@ def test_answer_key_ignores_a_box_s_gutters_and_padding_at_any_width():
     assert key(box(40, ["\u2502 branch"])) != key(box(40, ["branch"]))
 
 
+def test_frame_fp_of_a_boxed_menu_is_the_same_at_any_width():
+    """frame_fp keys a menu by question_rows, which stop at its last option inside the box,
+    before the `╰` bottom: the box's padding still goes, and its command still counts."""
+    def box(width, cmd):
+        lines = ["Bash command", "", f"  {cmd}", "", "Do you want to proceed?",
+                 "\u276f 1. Yes", "  2. No"]
+        rows = [f"\u2502 {line.ljust(width - 4)} \u2502" for line in lines]
+        edge = "\u2500" * (width - 2)
+        return "\n".join([f"\u256d{edge}\u256e", *rows, f"\u2570{edge}\u256f"])
+    menu = {"prompt": "Do you want to proceed?", "answer_style": "menu",
+            "options": ["Yes", "No"]}
+    fp = watcher.Watcher(target=None, use_llm=False, history=None).frame_fp
+    assert fp(box(40, "make lint"), menu) == fp(box(90, "make lint"), menu)
+    assert fp(box(40, "make lint"), menu) != fp(box(90, "make test"), menu)
+
+
 def test_answer_key_keeps_a_leading_bar_outside_a_box():
     """With no box framed on its own rows, a row's leading or trailing `│` may be a
     command's payload (a heredoc writing a diagram), so it is never taken for a gutter."""
