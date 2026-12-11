@@ -25,8 +25,21 @@ def _agy_item(expires=NOW + H, email="pat@example.com") -> bytes:
                        "auth_method": "consumer", "id_token_email": email}).encode()
 
 
-# Invented, in fetchAvailableModels' shape: a Gemini pool partly used, a Claude pool untouched
-# (its reset a full window away), and an autocomplete model with no reset at all.
+# Invented, in retrieveUserQuotaSummary's shape: Gemini used in both windows; the shared
+# Claude and GPT pool spent for now (its zero left out, as protobuf may), its week untouched.
+SUMMARY = {"groups": [
+    {"displayName": "Gemini Models", "buckets": [
+        {"bucketId": "gemini-weekly", "window": "weekly", "remainingFraction": 0.9,
+         "resetTime": _iso(NOW + 3 * H)},
+        {"bucketId": "gemini-5h", "window": "5h", "remainingFraction": 0.4,
+         "resetTime": _iso(NOW + 2 * H)}]},
+    {"displayName": "Claude and GPT models", "buckets": [
+        {"bucketId": "3p-weekly", "window": "weekly", "remainingFraction": 1,
+         "resetTime": _iso(NOW + 168 * H)},
+        {"bucketId": "3p-5h", "window": "5h", "resetTime": _iso(NOW + H)},
+        {"bucketId": "3p-moon", "window": "lunar", "remainingFraction": 1}]}]}
+# In fetchAvailableModels' shape: a Gemini pool partly used, a Claude one it calls untouched,
+# and an autocomplete model with no reset at all.
 MODELS = {"models": {
     "gemini-fast": {"displayName": "Gemini Fast", "modelProvider": "MODEL_PROVIDER_GOOGLE",
                     "quotaInfo": {"remainingFraction": 0.75, "resetTime": _iso(NOW + 2 * H)}},
@@ -76,14 +89,30 @@ def test_family_names_gemini_cli_models():
     assert family("models/gemini-2.5-pro") == "Pro"
 
 
-def test_agy_samples_one_meter_per_family_at_its_tightest_model():
-    got = samples(google_quota.agy_quotas(MODELS), NOW, {})
-    assert got == [
+def test_agy_reads_each_pools_five_hour_and_weekly_limits():
+    got = google_quota.agy_samples(SUMMARY, NOW)
+    assert [(s["window"], s["seconds"], s["pct"], s["resets_at"]) for s in got] == [
+        # Three hours from its reset, a week is still a week: Google names it.
+        ("7d Gemini", 7 * 86400, 10.0, NOW + 3 * H), ("5h Gemini", 5 * H, 60.0, NOW + 2 * H),
         # Untouched: its reset only rolls with the clock, so it is a window not yet opened.
-        {"window": "5h Claude", "seconds": 5 * H, "t": NOW, "pct": 0.0, "resets_at": None},
-        {"window": "5h Gemini", "seconds": 5 * H, "t": NOW, "pct": 60.0, "resets_at": NOW + 2 * H}]
+        ("7d Claude & GPT", 7 * 86400, 0.0, None), ("5h Claude & GPT", 5 * H, 100.0, NOW + H)]
     with pytest.raises(KeyError):  # a changed shape reads unavailable, never as 0%
-        google_quota.agy_quotas({})
+        google_quota.agy_samples({}, NOW)
+
+
+def test_gemini_alone_falls_back_to_the_per_model_quota(monkeypatch, tmp_path):
+    """The summary leaves Gemini out for a client it finds too old. The per-model call has it,
+    and reports Claude untouched while its pool is spent, so that reading is not used."""
+    monkeypatch.setattr(google_quota.time, "time", lambda: NOW)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    q, calls = _quota({"gemini": _agy_item()}, {
+        "retrieveUserQuotaSummary": {"groups": SUMMARY["groups"][1:]},
+        "fetchAvailableModels": MODELS})
+    [account] = q.accounts([]).values()
+    got = q.fetch("antigravity", account, NOW, {})
+    assert [(s["window"], s["pct"]) for s in got] == [
+        ("7d Claude & GPT", 0.0), ("5h Claude & GPT", 100.0), ("5h Gemini", 60.0)]
+    assert [c[0] for c in calls] == ["retrieveUserQuotaSummary", "fetchAvailableModels"]
 
 
 def test_gemini_cli_buckets_by_family():
@@ -123,20 +152,22 @@ def test_accounts_skip_adc_panes_and_expired_idle_logins(monkeypatch, tmp_path):
 def test_plan_usage_polls_google_at_ttl_and_names_the_login(monkeypatch, tmp_path):
     monkeypatch.setattr(google_quota.time, "time", lambda: NOW)
     monkeypatch.setenv("HOME", str(tmp_path))
-    q, calls = _quota({"gemini": _agy_item()}, {"fetchAvailableModels": MODELS})
+    q, calls = _quota({"gemini": _agy_item()}, {"retrieveUserQuotaSummary": SUMMARY})
     usage = PlanUsage(History(tmp_path / "h.sqlite3"), profiles=list, google=q)
     usage.poll([], lambda _: None, NOW)
     usage.poll([], lambda _: None, NOW + 60)  # inside the TTL: no second request
     assert [(c[0], c[1], c[3]) for c in calls] == [
-        ("fetchAvailableModels", "tok-a", "tmux-rc antigravity")]
-    # Stored per pool ("5h Gemini"), reported as one series per family on the plain window,
-    # so they chart beside Claude's and Codex's 5h, the past windows too. The Claude pool,
-    # never used, is not shown at all.
+        ("retrieveUserQuotaSummary", "tok-a", google_quota.AGY_AGENT)]
+    # Stored per pool ("5h Gemini"), reported as one series per pool on the plain windows,
+    # so they chart beside Claude's and Codex's, the past windows too. A used pool shows
+    # the window it has not started as well.
     rows = usage.report(NOW, past=30)
     assert [(a["provider"], a["family"], a["name"], a["error"]) for a in rows] == [
+        ("antigravity", "Claude & GPT", "pat@example.com", None),
         ("antigravity", "Gemini", "pat@example.com", None)]
-    assert [(w["window"], w["pct"], w["resets_at"]) for w in rows[0]["windows"]] == [
-        ("5h", 60.0, (NOW + 2 * H) * 1000)]
+    assert [[(w["window"], w["pct"], w["resets_at"]) for w in r["windows"]] for r in rows] == [
+        [("5h", 100.0, (NOW + H) * 1000), ("7d", 0.0, None)],
+        [("5h", 60.0, (NOW + 2 * H) * 1000), ("7d", 10.0, (NOW + 3 * H) * 1000)]]
 
 
 def test_a_family_used_once_stays_shown_after_its_window_ends(tmp_path):
@@ -177,8 +208,9 @@ def test_gemini_cli_finds_its_project_once(monkeypatch, tmp_path):
 def test_an_answer_with_no_metered_model_is_unavailable(monkeypatch, tmp_path):
     monkeypatch.setattr(google_quota.time, "time", lambda: NOW)
     monkeypatch.setenv("HOME", str(tmp_path))
-    q, _ = _quota({"gemini": _agy_item()}, {"fetchAvailableModels": {"models": {
-        "tab_complete": MODELS["models"]["tab_complete"]}}})
+    q, _ = _quota({"gemini": _agy_item()}, {
+        "retrieveUserQuotaSummary": {"groups": []},
+        "fetchAvailableModels": {"models": {"tab_complete": MODELS["models"]["tab_complete"]}}})
     [account] = q.accounts([]).values()
     with pytest.raises(ValueError, match="no quota"):
         q.fetch("antigravity", account, NOW, {})

@@ -283,33 +283,40 @@ refreshes it. macOS keeps these credentials in the Keychain, not a file, so ther
 reads unavailable; the daemon is deployed on Linux.
 
 **Antigravity and Gemini CLI: Cloud Code's quota.** Both CLIs talk to Google's Cloud Code
-service (`cloudcode-pa.googleapis.com/v1internal`), and both ask it per model how much is
-left. `agy` calls `fetchAvailableModels` on the `daily-` host (its own logs name it), whose
-`models.<id>.quotaInfo` holds `remainingFraction` and `resetTime`; it answers an Antigravity
-plan only to a client whose User-Agent names Antigravity, so the daemon sends
-`tmux-rc antigravity`. Gemini CLI calls `retrieveUserQuota` with its Code Assist project
-(`GOOGLE_CLOUD_PROJECT`, else the one `loadCodeAssist` assigns the login) and gets a bucket per
-model with the same two fields. Both are undocumented, in the same risk class as Claude's
-endpoint: a changed shape reads "unavailable", never 0%.
+service (`cloudcode-pa.googleapis.com/v1internal`), and both ask it how much is
+left. Both calls are undocumented, in the same risk class as Claude's endpoint: a changed
+shape reads "unavailable", never 0%. Used is `1 − remainingFraction`.
 
-Used is `1 − remainingFraction`. Google sends no window length, but an untouched quota resets
-one full window from now (an unused Antigravity pool reads 100% left, resetting in exactly
-five hours), so a window is named by the shortest of 5h, 1d and 7d that fits the time to its
-reset, and no shorter than the open window was already read as, since a weekly quota's last
-hours also fit in 5h. A Gemini CLI quota first read late in its day can be named 5h until it
-resets; after that it reads 1d.
+`agy` calls `retrieveUserQuotaSummary` on the `daily-` host, the source of its own `/usage`
+screen. It answers with a group per pool of models (Gemini, and Claude with GPT), each with
+a `5h` and a `weekly` bucket holding `remainingFraction` and `resetTime`. What it answers
+depends on the client's name. A User-Agent without "antigravity" is refused, and the Gemini
+group is left out, with no error, unless the name is `antigravity/cli/<version>` with a
+recent version. So the daemon sends `tmux-rc antigravity/cli/<version>`, its own name beside
+the version whose answer it was written against. When Google raises that floor the Gemini
+group goes missing again; then Gemini falls back to `fetchAvailableModels` and the log says so.
 
-Google reports one quota per model and has no weekly field. Antigravity Pro and Ultra refresh
-every 5h until a weekly cap binds, and that cap shows only then, as a `resetTime` days out;
-`span()` reads it as the 7d window.
+We read only `fetchAvailableModels` at first, and it misled twice. It gives each model one
+fraction, the tighter of its limits, so the weekly limit was invisible until it was the one
+that bound, and we wrongly took that to mean Google had no weekly figure. And it reports the
+Claude models untouched while their pool is spent, so the meter read 0% with agents blocked.
+That is why only Gemini falls back to it: no Claude reading is better than a false one.
 
-**One meter per model family, at its most used model.** Antigravity reports about twenty
-models, but they draw on a few shared pools: every Gemini model showed one fraction and one
-reset, and the Claude models another. A meter per model would be twenty identical cards; the
-single most constrained bucket would hide the decision the meters exist for ("Gemini is
-spent, switch this pane to Claude"). So each family, from the model's `modelProvider`
-(Gemini, Claude, GPT), is one meter at the lowest fraction among its models, which keeps a
-series stable when a model is added or renamed.
+Gemini CLI calls `retrieveUserQuota` with its Code Assist project (`GOOGLE_CLOUD_PROJECT`,
+else the one `loadCodeAssist` assigns the login) and gets a bucket per model, with the same
+two fields and no window length. An untouched quota resets one full window from now, so its
+window is named by the shortest of 5h, 1d and 7d that fits the time to its reset, and no
+shorter than the open window was already read as, since a weekly quota's last hours also fit
+in 5h. A quota first read late in its day can be named 5h until it resets; after that it
+reads 1d. The agy fallback is named the same way.
+
+**One series per pool, not per model.** Antigravity offers about twenty models that draw on
+two pools. A meter per model would be twenty identical cards; the single most constrained
+bucket would hide the decision the meters exist for ("Gemini is spent, switch this pane to
+Claude"). Claude and GPT models share a pool, so they are one series, "Claude & GPT": two
+would show the same numbers twice. Gemini CLI's buckets are per model, so each family is one
+meter at the lowest fraction among its models, which keeps a series stable when a model is
+added or renamed.
 
 **A family is a series, not a window.** The first cut named each pool's window "5h Gemini",
 as Claude's per-model weekly limit is "7d Fable", and the usage view then drew a chart per
@@ -331,9 +338,7 @@ started". And agy reports every family it serves, so a Gemini-only user saw Clau
 pools at 0% beside the one in use, as noise. A family is reported only while its window has
 started, or it read above 0% in the last 30 days (the usage view's range), so the Claude
 pool appears the first time agy draws on it and stays while its history is worth charting.
-The strip, dashboard and usage view all read `/api/usage`, so the rule holds in each. Two families on one pool
-would show the same numbers twice; we prefer that to guessing pools from equal numbers, since
-two untouched pools are equal too. Gemini CLI's buckets are per model, so its families come
+The strip, dashboard and usage view all read `/api/usage`, so the rule holds in each. Gemini CLI's buckets are per model, so its families come
 from the model id ("gemini-2.5-flash-lite" is "Flash Lite") and every Pro version shares
 one meter. A model with no reset time (Antigravity's autocomplete) has no plan limit and is
 left out.

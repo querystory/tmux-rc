@@ -1,10 +1,10 @@
 """Antigravity CLI (agy) and Gemini CLI plan quotas, from Google's Cloud Code service.
 
 Both CLIs sign in with a personal Google login kept in the OS keyring (one slot per CLI,
-machine-wide), and both ask the same undocumented Cloud Code API how much of each model's
-quota is left: agy `fetchAvailableModels` (each model's `quotaInfo`), Gemini CLI
-`retrieveUserQuota` (a bucket per model). Each answers a remaining fraction and a reset
-time per model; this module turns those into PlanUsage samples, one meter per model family,
+machine-wide), and both ask the same undocumented Cloud Code API how much quota is left:
+agy `retrieveUserQuotaSummary` (a 5h and a weekly bucket per pool of models), Gemini CLI
+`retrieveUserQuota` (a bucket per model). Each bucket has a remaining fraction and a reset
+time; this module turns those into PlanUsage samples, one series per pool or model family,
 at its most-constrained model. The token is read in-process from the CLI's own store and
 never refreshed here: the CLI owns it. Sign-ins by gcloud ADC are not metered (no plan
 window to read). See docs/design/plan-usage.md.
@@ -25,19 +25,22 @@ from jeepney.io.blocking import open_dbus_connection
 logger = logging.getLogger(__name__)
 TOOLS = ("antigravity", "gemini")
 # agy's own endpoint (its logs show it calls the daily host). It answers an Antigravity
-# plan only to a client that names itself one, so the User-Agent says both.
+# plan only to a client that names itself one, and includes the Gemini pool only for a
+# recent agy version (1.0.0 gets the Claude and GPT pool alone), so the User-Agent says both.
 AGY_URL = "https://daily-cloudcode-pa.googleapis.com/v1internal"
-AGY_AGENT = "tmux-rc antigravity"
+AGY_AGENT = "tmux-rc antigravity/cli/1.5.28"
 GEMINI_URL = "https://cloudcode-pa.googleapis.com/v1internal"
 # The keyring items each CLI signs in to (agy through go-keyring, Gemini CLI through keytar).
 ITEMS = {"antigravity": {"service": "gemini", "username": "antigravity"},
          "gemini": {"service": "gemini-cli-oauth", "account": "main-account"}}
 AGY_DIR = Path.home() / ".gemini" / "antigravity-cli"  # names the account to the UI
-# The windows a quota may have. Google sends a reset time but no length: an untouched quota
-# resets one full window from now, so the window is the shortest that fits the time left.
+# The windows a quota may have. A per-model quota has a reset time but no length: untouched,
+# it resets one full window from now, so the window is the shortest that fits the time left.
 SPANS = (5 * 3600, 86400, 7 * 86400)
 SLACK = 120  # seconds the reset may run past a window's length (the answer's own latency)
-FAMILY = {"GOOGLE": "Gemini", "ANTHROPIC": "Claude", "OPENAI": "GPT"}
+# agy's summary: its windows' lengths, and its pools by their bucket ids ("3p-weekly").
+AGY_WINDOWS = {"5h": 5 * 3600, "weekly": 7 * 86400}
+AGY_POOLS = {"gemini": "Gemini", "3p": "Claude & GPT"}
 SECRETS = DBusAddress("/org/freedesktop/secrets", bus_name="org.freedesktop.secrets",
                       interface="org.freedesktop.Secret.Service")
 
@@ -119,11 +122,19 @@ def family(model: str) -> str:
     return " ".join(w.title() for w in words) or model
 
 
+def sample(fam: str, seconds: int, left: float, at: float, now: float) -> dict:
+    """One PlanUsage sample, named "<window> <family>". An untouched pool's reset is just now
+    + its window, rolling forward on every read: nothing has started it, so it reads as a
+    window not yet opened, as Claude's null one."""
+    return {"window": f"{window_name(seconds)} {fam}", "seconds": seconds, "t": now,
+            "pct": round(max(0.0, 1 - left) * 100, 1), "resets_at": at if left < 1 else None}
+
+
 def samples(quotas: list[tuple[str, float, str | None]], now: float, prior: dict) -> list[dict]:
     """(family, remaining fraction, reset time) per model, as one sample per family at its
-    most-constrained model, named "<window> <family>". A model with no reset time is one
-    no plan limits (agy's autocomplete) and is left out. `prior` is each window name's
-    length as already read for its current window."""
+    most-constrained model. A model with no reset time is one no plan limits (agy's
+    autocomplete) and is left out. `prior` is each window name's length as already read for
+    its current window."""
     worst: dict[str, tuple[float, float]] = {}
     for fam, left, reset in quotas:
         if reset is not None and left is not None:
@@ -133,24 +144,32 @@ def samples(quotas: list[tuple[str, float, str | None]], now: float, prior: dict
     out = []
     for fam, (left, at) in sorted(worst.items()):
         known = next((s for name, s in prior.items() if name.split(" ", 1)[-1] == fam), 0)
-        seconds = span(at - now, known)
-        # An untouched pool's reset is just now + its window, rolling forward on every read:
-        # nothing has started it, so it reads as a window not yet opened, as Claude's null one.
-        out.append({"window": f"{window_name(seconds)} {fam}", "seconds": seconds, "t": now,
-                    "pct": round(max(0.0, 1 - left) * 100, 1),
-                    "resets_at": at if left < 1 else None})
+        out.append(sample(fam, span(at - now, known), left, at, now))
+    return out
+
+
+def agy_samples(data: dict, now: float) -> list[dict]:
+    """retrieveUserQuotaSummary's buckets: every pool's 5h and weekly limits. A window it
+    adds later is skipped, not guessed at."""
+    out = []
+    for bucket in (b for group in data["groups"] for b in group["buckets"]):
+        pool = bucket["bucketId"].partition("-")[0]
+        if seconds := AGY_WINDOWS.get(bucket.get("window")):
+            # Protobuf JSON can leave out a zero, so an exhausted bucket may have no fraction.
+            out.append(sample(AGY_POOLS.get(pool, pool), seconds,
+                              float(bucket.get("remainingFraction", 0.0)),
+                              _epoch(bucket["resetTime"]), now))
     return out
 
 
 def agy_quotas(data: dict) -> list[tuple]:
-    """fetchAvailableModels' models: every one of a provider shares that provider's pool."""
+    """fetchAvailableModels' Gemini models, which share one pool. Its other models are left
+    out: it reports the Claude ones untouched while their pool is spent."""
     out = []
     for model in (data["models"] or {}).values():  # a changed shape raises: "unavailable"
-        info, provider = model.get("quotaInfo") or {}, (model.get("modelProvider") or "")
-        provider = provider.removeprefix("MODEL_PROVIDER_")
-        # Protobuf JSON leaves out a zero, so an exhausted pool has a reset time and no fraction.
-        out.append((FAMILY.get(provider, provider.title() or "Other"),
-                    info.get("remainingFraction", 0.0), info.get("resetTime")))
+        info = model.get("quotaInfo") or {}
+        if model.get("modelProvider") == "MODEL_PROVIDER_GOOGLE":
+            out.append(("Gemini", info.get("remainingFraction", 0.0), info.get("resetTime")))
     return out
 
 
@@ -248,8 +267,15 @@ class GoogleQuota:
         if login["expires"] <= now:
             raise PermissionError("token expired")
         if tool == "antigravity":
-            data = self.post(AGY_URL, "fetchAvailableModels", login["token"], {}, AGY_AGENT)
-            return _some(samples(agy_quotas(data), now, prior))
+            def ask(method: str) -> dict:
+                return self.post(AGY_URL, method, login["token"], {}, AGY_AGENT)
+            found = agy_samples(ask("retrieveUserQuotaSummary"), now)
+            if not any(s["window"].endswith(" Gemini") for s in found):
+                # Left out for a client it finds too old. Each model still has the tighter
+                # of its limits, so Gemini keeps a meter, but maybe not its weekly one.
+                logger.info("agy's quota summary has no Gemini pool: is AGY_AGENT too old?")
+                found += samples(agy_quotas(ask("fetchAvailableModels")), now, prior)
+            return _some(found)
         project = account.get("project") or self._projects.get(account["key"])
         if not project:  # as Gemini CLI finds it: the project Code Assist assigns the login
             meta = {"ideType": "IDE_UNSPECIFIED", "platform": "PLATFORM_UNSPECIFIED",

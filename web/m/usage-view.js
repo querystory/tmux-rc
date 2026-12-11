@@ -220,7 +220,7 @@ export function renderUsageView(root, all, options) {
     if (card.meters.length && !card.meters.some(m => m.id === focusBy[card.type])) // the fullest shown, until a chip is picked
       focusBy[card.type] = card.meters.reduce((a, b) => b.w.pct > a.w.pct ? b : a).id; // by its dirs: names need not be unique
     const head = `<h3>${esc(title(card.type))} <small>${esc(card.type)}</small></h3>${card.meters.map(m => readout(m, now, card.type, m.id === focusBy[card.type])).join('')
-      || '<span class="uv-none">No selected account has this window</span>'}`;
+      || '<span class="uv-none">Not reported for the accounts selected</span>'}`;
     if (card.headEl.innerHTML !== head) card.headEl.innerHTML = head;
     // The chart in words: what the canvas shows past the heading's numbers.
     card.chartEl.setAttribute('aria-label', `${title(card.type)} usage over time. ${card.meters.map(m => `${m.name}: ${(m.w.past || []).length} earlier windows loaded, `

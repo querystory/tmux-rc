@@ -244,9 +244,9 @@ as Claude and Codex ones. Nothing needs setting up, but a few things decide what
   then.
 - **gcloud ADC sessions are not metered.** An `AGY_ADC_AUTH=true agy` pane (or Gemini CLI on
   ADC) bills a Google Cloud project, which has no plan window to show.
-- **One meter per model family**, at its most used model: Antigravity's pools show as
-  "Antigravity · Gemini", "Antigravity · Claude" and so on, on the same 5-hour chart as
-  Claude's and Codex's; Gemini CLI's daily quotas as "Gemini CLI · Pro" on a Daily one. A
+- **A 5-hour and a weekly meter per pool for Antigravity**, as its `/usage` screen shows:
+  "Antigravity · Gemini" and "Antigravity · Claude & GPT" (one pool), on the same charts as
+  Claude's and Codex's. Gemini CLI has a daily meter per model family ("Gemini CLI · Pro"). A
   family shows once it has been used (in the last 30 days); a pool nothing has started reads
   "not started".
 
