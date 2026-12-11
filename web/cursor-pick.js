@@ -165,17 +165,15 @@ const beside = (drawn, o) => (drawn.startsWith(`${o} `) && !/^[\p{L}\p{N}]/u.tes
 // grounds it: the option it is exactly, or failing that the one it is beside. Identical
 // duplicates stay unresolved: a label alone can't say which one it is. A stepper row's
 // value sits between ‹ › arrows its option leaves out, read so only where the row as drawn
-// names no option. Any exact match wins first, so "Wait ‹ 30s ›" is "Wait 30s", not "Wait".
+// names no option. Any exact match wins first, so "Wait ‹ 30s ›" is "Wait 30s", not "Wait";
+// a looser match reads both forms at once, and two options it could be name nothing.
 function rowIndex(options, label) {
   if (typeof label !== "string") return null;
   const at = (named) => options.flatMap((o, i) => (named(o) ? [i] : []));
-  for (const names of [(drawn, o) => o === drawn, beside]) {
-    for (const drawn of [label, label.replace(/‹ (.*?) ›/g, "$1")]) {
-      const named = at((o) => names(drawn, o));
-      if (named.length) return named.length === 1 ? named[0] : null;
-    }
-  }
-  return null;
+  const forms = [label, label.replace(/‹ (.*?) ›/g, "$1")];
+  const named = [at((o) => o === forms[0]), at((o) => o === forms[1]),
+    at((o) => forms.some((drawn) => beside(drawn, o)))].find((found) => found.length);
+  return named?.length === 1 ? named[0] : null;
 }
 
 // The next frame a walk plans off: the screen a delivered key made, as /send read it back,

@@ -256,6 +256,16 @@ CASES = [
         {"sent": ["Down", "Enter"], "selected": 2, "notes": []},
     ),
     (
+        # Beside a value column the stepper row reads as "Wait" and as "Wait 30s" alike, so
+        # it names neither: a walk from "End" toward "Wait" stops there, never pressing Enter.
+        "a read-back two options could be names neither",
+        {"options": ["Wait", "Wait 30s", "End"],
+         "drawn": ["Wait", "Wait ‹ 30s ›  timeout", "End"],
+         "selected": 2, "keymap": NO_SEARCH_KM, "reads": True},
+        "Wait", 0,
+        {"sent": ["Up"], "selected": 1, "notes": 1},
+    ),
+    (
         # A row drawn with its description after a " · " (cut to a bare "·" where a narrow
         # pane wraps the rest) still names its option, so the walk commits off /send.
         "a row's read-back names its option ahead of a description",
