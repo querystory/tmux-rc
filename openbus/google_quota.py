@@ -155,10 +155,12 @@ def agy_samples(data: dict, now: float) -> list[dict]:
     for bucket in (b for group in data["groups"] for b in group["buckets"]):
         pool = bucket["bucketId"].partition("-")[0]
         if seconds := AGY_WINDOWS.get(bucket.get("window")):
-            # Protobuf JSON can leave out a zero, so an exhausted bucket may have no fraction.
+            # Protobuf JSON can leave out a zero, so an exhausted bucket may have no fraction,
+            # and an idle window, one nothing has started, no reset time.
+            reset = bucket.get("resetTime")
             out.append(sample(AGY_POOLS.get(pool, pool), seconds,
                               float(bucket.get("remainingFraction", 0.0)),
-                              _epoch(bucket["resetTime"]), now))
+                              _epoch(reset) if reset else now + seconds, now))
     return out
 
 

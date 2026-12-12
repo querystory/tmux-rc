@@ -26,7 +26,8 @@ def _agy_item(expires=NOW + H, email="pat@example.com") -> bytes:
 
 
 # Invented, in retrieveUserQuotaSummary's shape: Gemini used in both windows; the shared
-# Claude and GPT pool spent for now (its zero left out, as protobuf may), its week untouched.
+# Claude and GPT pool spent for now (its zero left out, as protobuf may), its week idle
+# (so with no reset time at all).
 SUMMARY = {"groups": [
     {"displayName": "Gemini Models", "buckets": [
         {"bucketId": "gemini-weekly", "window": "weekly", "remainingFraction": 0.9,
@@ -34,8 +35,7 @@ SUMMARY = {"groups": [
         {"bucketId": "gemini-5h", "window": "5h", "remainingFraction": 0.4,
          "resetTime": _iso(NOW + 2 * H)}]},
     {"displayName": "Claude and GPT models", "buckets": [
-        {"bucketId": "3p-weekly", "window": "weekly", "remainingFraction": 1,
-         "resetTime": _iso(NOW + 168 * H)},
+        {"bucketId": "3p-weekly", "window": "weekly", "remainingFraction": 1},
         {"bucketId": "3p-5h", "window": "5h", "resetTime": _iso(NOW + H)},
         {"bucketId": "3p-moon", "window": "lunar", "remainingFraction": 1}]}]}
 # In fetchAvailableModels' shape: a Gemini pool partly used, a Claude one it calls untouched,
