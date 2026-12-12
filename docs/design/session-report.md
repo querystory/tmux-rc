@@ -1,0 +1,88 @@
+# Session report: what a session did, and what became of it
+
+Status: **implemented** (`openbus/report.py`, `web/m/report.js`).
+
+A pane's overview says what its agent is doing now. It does not answer the questions you have
+on coming back to it days later: what did I ask for, where did it stop, did that work ever
+land, and how much of my attention did it take? The answers exist, spread over a transcript,
+GitHub and the session index. The report puts them in one folded card in the overview of
+every Claude and Codex pane.
+
+## Four parts, each with its own evidence
+
+- **Asked** and **Where it ended** are a model's reading of the transcript alone: a sample of
+  what the person typed, and the last turns.
+- **What became of it** is the state, on GitHub now, of each pull request the session worked on.
+- **You stepped in** is a count of the messages the person sent after the first.
+
+A part with no evidence says "Can't tell" and why. A session with no pull request is the
+common case: its work may have been used or dropped, and nothing here knows.
+
+## Why the ending and the outcome are kept apart
+
+A session often stops before its work lands: the review finishes later, another session merges
+it, or the change ships through a different pull request. One combined verdict is wrong either way: it
+calls finished work unfinished, or it rewrites how the session ended. So the model never sees
+a pull request's state, and the page shows both, with the reader left to join them.
+
+The Old sessions verdict ([stale verdicts](stale-verdicts.md)) does combine them, on purpose:
+it answers "is anything left to do here?", which a merge settles. A session can therefore read
+Loose end here, for how it ended, and Done there. The chips share their words because they
+share a meaning; the question each sits under differs.
+
+## A closed pull request is not a failed one
+
+Work is often redone in a smaller pull request and the first one closed. The report follows
+it: the candidates are the pull requests that mention the closed one or that its last comments
+name, and a model says which one took the work over. The first version let the model judge by
+likeness, and it picked two wrong ones, a docs audit that listed the closed change and a fix
+for something noticed while testing it. Now it must quote the words that say so, and code
+checks that the quote is there and names one of the two. That misses a replacement nobody
+wrote down, which then shows as plainly Closed. A wrong link would be worse: it claims work
+shipped that did not.
+
+## Which pull requests are the session's
+
+Claude Code records the ones it links. Codex records none, so the index reads them off the
+`gh pr create` commands that opened them (`agent-history/codex.go`), and ignores any the
+session only viewed. Subagents' count as the session's: a delegating session opens few itself.
+The watcher's own associations ([PR/session associations](pr-session-associations.md)) add those
+the session worked on without opening, when they carry its id. One without an id may belong to
+an earlier conversation in the same pane, so it is left out. Codex's never carry one, so a Codex
+session that only worked on someone else's pull request reads "Can't tell".
+
+## Stepping in is a count, not a score
+
+Notifications, hooks, other agents' messages, headless prompts and bare slash commands are left
+out. What remains is every message the person sent after the first, and many of those are new
+requests rather than corrections. Telling the two apart by wording was tried and rejected: it
+missed too many corrections and flagged too many ordinary requests.
+Answers given by picking from a menu leave no message, so they are not counted. Text another
+agent typed into the pane looks like the person's and is.
+
+For the same reason the report compares nothing: no harness, no ranking. The person chose which
+agent got which work, so a difference between them would mostly describe that choice.
+
+## Cost
+
+Nothing is asked for until the card is opened. One small call then reads the session, kept
+until what it read changes, so reopening a quiet session costs a GitHub read and no model call.
+An open card is read again when the session next goes quiet, never while it works. A second call
+runs only when a closed pull request has candidates. Merged is final and never asked about
+again, so a session with hundreds of pull requests is slow once.
+
+The readings sit beside the stale verdicts, in a file only its owner can read, and Expunge
+removes a session's from it even when another step of it fails. The daemon's log of its model
+calls is separate: it keeps the end of what was sent and the whole answer, for every call the
+daemon makes, and Expunge does not clear it.
+
+## Alternatives rejected
+
+- **Extend the stale verdict to every session.** It is judged in the background for panes idle a
+  week. Running it on every idle pane would spend a call on each of dozens of sessions nobody
+  opens, and its answer mixes in the pull requests' states.
+- **A report page listing every session.** Useful later, and it needs this card first. The
+  question comes up while looking at a session, so that is where the answer is.
+- **Read the answer off the pane's headline.** The headline describes the last screen. It does
+  not know what was asked at the start, or that the work has landed since.
+- **Show corrections instead of messages.** See above: the number would be precise and wrong.

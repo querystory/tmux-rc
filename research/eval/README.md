@@ -387,6 +387,13 @@ window or correct you are for you; deliver the request they carry, in the user's
 `misheard_window_name` 2/3 to 3/3, `correction_carries_a_request` 1/3 to 3/3, every other
 case unchanged (26/33 to 29/33 in all).
 
+## Session report (`research/eval/report/`)
+
+`python -m research.eval.report` runs the session report's two prompts over the invented cases
+in `cases.json`, through the report's own code: how a session was left
+(`openbus/report_prompt.txt`), and which pull request took over a closed one's work
+(`openbus/replaced_prompt.txt`). Add a case with any change to either prompt.
+
 ## Inline replies experiment (closing-question buttons: separate call vs the main parse)
 
 **Question.** A turn that ends on "Should I …?" gets accept/decline reply buttons from a

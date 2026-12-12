@@ -960,8 +960,7 @@ class Watcher:
             if s.get("pane_id") in self._prs:  # a finished PR keeps its state, never read again
                 self._prs[s["pane_id"]] = known
             if s["stale"]:  # the Stale view's overview lists them all, and its verdict reads them
-                sid = s["stale"]["session_id"]  # an untagged PR (an older card's) may be its
-                s["stale"]["prs"] = [q for q in known if q.get("session") in (None, sid)]
+                s["stale"]["prs"] = self.session_prs(p.id, s["stale"]["session_id"])
                 said = {"headline": s.get("headline"),
                         "summary": (self._boot.get(s.get("pane_id")) or {}).get("summary")}
                 s["stale"]["verdict"] = stale.verdict(s["stale"], said) if self.use_llm else None
@@ -1242,6 +1241,11 @@ class Watcher:
                 previous = indexed.pop(key, None)
                 indexed[key] = {**(previous or pr), **({"session": sid} if sid else {})}
             self._prs[pane_id] = list(indexed.values())[-MAX_PRS_PER_PANE:]
+
+    def session_prs(self, pane_id: str, session_id: str) -> list[dict]:
+        """The PRs the pane's session worked on, finished ones too. An untagged one (an older
+        card's, or Codex's, which this can't tell apart) may be its, so it counts."""
+        return [q for q in self._prs.get(pane_id, []) if q.get("session") in (None, session_id)]
 
     def label_for(self, pane_id: str) -> str:
         """Last-known human label for a pane (falls back to the id), for out-of-tick
