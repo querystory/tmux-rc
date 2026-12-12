@@ -49,8 +49,10 @@ such a target listed but says the copy would stay on the same login and its limi
 the user wondering where the account went. Neither the email nor the shown name is the key:
 one email in two organisations is two plans, and names are display values, so without an
 organisation id no match is claimed.
-The credentials file is never opened by this code: Codex keeps no non-secret identity
-file, so only the presence of its login file is checked. The old meter labels (the email's
+Codex keeps no non-secret identity file, so its login is signed in when `auth.json`
+exists, and that file is read for one thing only: the user and workspace ids in its
+id_token, digested into the `identity` a hub merges accounts on
+([multi-machine.md](multi-machine.md)). No token, id or email is kept, logged or returned. The old meter labels (the email's
 local part, or the full email on a clash) are gone: for one person with two plans they put
 the same full email on every meter.
 

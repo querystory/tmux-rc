@@ -112,7 +112,7 @@ from .desktop import DesktopSender  # noqa: E402
 from .history import History, default_path, pane_key  # noqa: E402
 from .host_security import TrustedHostMiddleware  # noqa: E402
 from .llm import clear_trace, last_error, usage_totals  # noqa: E402
-from .peers import Fleet, PeerProxy  # noqa: E402
+from .peers import Fleet, PeerProxy, merge_accounts, merge_usage  # noqa: E402
 from .plan_usage import ENV, PlanUsage, canonical  # noqa: E402
 from .push import (  # noqa: E402
     ONE_KEY,
@@ -913,12 +913,21 @@ def put_goal(body: GoalBody, request: Request):
 
 
 @app.get("/api/usage")
-def get_usage(past: float = 0):
+async def get_usage(past: float = 0):
     """Each Claude, Codex, Antigravity and Gemini CLI account's plan windows, trend and
     projection; with ?past=<days>, the windows that ended in those days too (the usage
-    view's sawtooth)."""
+    view's sawtooth). With peers, theirs too: one meter per login, however many machines
+    it runs on (peers.merge_usage)."""
     usage = getattr(app.state, "usage", None)
-    return {"accounts": usage.report(past=past) if usage else []}
+    local = await asyncio.to_thread(usage.report, past=past) if usage else []
+    if not (fleet := getattr(app.state, "fleet", None)):
+        return {"accounts": local}
+    mine, theirs, used = await asyncio.gather(asyncio.to_thread(_local_accounts),
+                                              fleet.fetch("/api/accounts"),
+                                              fleet.fetch("/api/usage", past=past))
+    merged = merge_accounts(mine, theirs)
+    return {"accounts": merge_usage(merged, local, {
+        name: doc.get("accounts", []) for name, doc in used.items()})}
 
 
 def _answer_token(s: dict) -> str:
@@ -984,6 +993,8 @@ async def get_state(v: int | None = None):
             s["question"] = {**s["question"], "fp": _answer_token(s)}
     # The machine's name for the app's tab titles (docs/design/tab-icons.md): zero setup.
     host = os.environ.get("TMUXRC_HOST_NAME") or socket.gethostname().split(".")[0]
+    while fleet and host in fleet.peers:  # a peer named as this host: the hub's panes stay apart
+        host += "-hub"
     if fleet:  # every pane says whose it is; a peer's arrive prefixed, fp and all
         panes = [{**s, "machine": host} for s in panes] + fleet.panes()
     return {
@@ -1590,11 +1601,21 @@ def _single_pane(refuse, what: str):
         refuse(409, f"single-pane mode (TMUXRC_TARGET) cannot show {what}")
 
 
-@app.get("/api/accounts")
-def get_accounts():
-    """The agent accounts (accounts.py), the panes on each, and sessions' defaults."""
+def _local_accounts() -> dict:
     watcher = app.state.watcher
     return accounts.report(list(watcher.states), watcher.pane_birth)
+
+
+@app.get("/api/accounts")
+async def get_accounts():
+    """The agent accounts (accounts.py), the panes on each, and sessions' defaults. With
+    peers, theirs merged in: one login on two machines is one account (peers.merge_accounts)."""
+    fleet = getattr(app.state, "fleet", None)
+    if not fleet:
+        return await asyncio.to_thread(_local_accounts)
+    mine, theirs = await asyncio.gather(asyncio.to_thread(_local_accounts),
+                                        fleet.fetch("/api/accounts"))
+    return merge_accounts(mine, theirs)
 
 
 @app.post("/api/accounts")

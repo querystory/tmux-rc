@@ -36,6 +36,7 @@ from starlette.requests import Request
 from starlette.responses import PlainTextResponse, Response, StreamingResponse
 
 from . import peer_auth
+from .accounts import COLORS
 from .config import dotenv_path
 
 if TYPE_CHECKING:
@@ -47,6 +48,9 @@ SEP = ":"
 STATE_READ = 40.0  # a peer holds /api/state ~25s before answering unchanged
 FORWARD_READ = 300.0  # a forwarded call may hold as long (live frames) or work longer (compose)
 RETRY = 5.0  # after a failed poll: a peer that is down is retried, not hammered
+# A peer's accounts or usage, asked on the phone's behalf, sign-in included: a slow one is
+# left out, well inside the phone's own 8s (app.js REQUEST_TIMEOUT_MS), so the rest still land.
+FETCH = 5.0
 # A peer down no longer than this keeps its last panes: a tunnel relay that caps each
 # connection (an hour, say) drops it for a few seconds as it reconnects, and a fleet whose
 # panes vanish and return on every such blip tells the user a machine is gone when it is not.
@@ -204,6 +208,25 @@ class Fleet:
                             "worktree": tree and {**tree, "key": tag(tree.get("key"), peer.name)}})
         return out
 
+    async def fetch(self, path: str, **params) -> dict[str, dict]:
+        """Each answering peer's JSON at `path`, by name. One that is down, slow or refuses
+        is left out, as its panes are: the hub answers with what it has."""
+        async def one(peer: Peer):
+            try:
+                async with asyncio.timeout(FETCH):  # end to end: httpx's is per phase
+                    r = await self.client.get(f"{peer.url}{path}", params=params,
+                                              headers=await peer_auth.headers_for(peer))
+                if refusal(peer, r):
+                    return None
+                r.raise_for_status()
+                return r.json()
+            except (TimeoutError, httpx.HTTPError, ValueError, peer_auth.AuthError) as e:
+                logger.info("Machine %s: %s failed: %s", peer.name, path, e or type(e).__name__)
+                return None
+        online = [p for p in self.peers.values() if p.state is not None]
+        docs = await asyncio.gather(*(one(p) for p in online))
+        return {p.name: d for p, d in zip(online, docs, strict=True) if isinstance(d, dict)}
+
     def machines(self, host: str) -> list[dict]:
         # `booted`: its inventory is known, so a pane missing from it is gone, not pending.
         return [{"name": host, "online": True}] + [
@@ -252,6 +275,100 @@ class Fleet:
             if isinstance(doc, dict) and (tagged := _tag_reply(doc, peer.name)) != doc:
                 data = json.dumps(tagged).encode()
         return Response(data, r.status_code, headers=keep)
+
+
+# ── accounts and usage across machines ───────────────────────────────────────────
+# Each daemon lists its own accounts (accounts.py) and meters their plans (plan_usage.py).
+# The hub merges its peers' into its own, so the same login on two machines is one account:
+# one chip, one graph hub, one meter. A login is matched by `identity` (a digest of its
+# account and organisation ids), never by dir or name, which are each machine's own. A
+# profile carries `on`, its dir on each machine ("" is the hub), so a call that names an
+# account to a machine names that machine's dir; `also`, its other machines' dirs as the
+# phone knows them, so a usage row or session default naming one finds it.
+
+
+def merge_accounts(local: dict, remote: dict[str, dict]) -> dict:
+    """GET /api/accounts across the fleet: `local` is the hub's report, `remote` each
+    answering peer's, by name. A peer's ids come back prefixed, as its panes do."""
+    out = [{**p, "on": {"": p["dir"]}, "also": [], "default_on": [""] if p["default"] else []}
+           for p in local.get("profiles", [])]
+    by_identity = {p["identity"]: p for p in out if p.get("identity") and p["signed_in"]}
+    sessions = dict(local.get("sessions", {}))
+    for name, doc in remote.items():
+        for p in doc.get("profiles", []):
+            dir_ = tag(p["dir"], name)
+            # One dir per machine: a second dir on the same login there (~/.claude and
+            # ~/.claude-work, say) stays its own account, so picking it launches on it.
+            if ((same := by_identity.get(p.get("identity"))) and p["signed_in"]
+                    and name not in same["on"]):
+                same["panes"] = same["panes"] + [tag(x, name) for x in p["panes"]]
+                same["on"] = {**same["on"], name: p["dir"]}
+                same["also"] = [*same["also"], dir_]
+                same["default_on"] = same["default_on"] + [name] * bool(p["default"])
+                same["same_as"] = [*same.get("same_as", []),
+                                   *(tag(d, name) for d in p.get("same_as", []))]
+                continue
+            # The login is this machine's alone: its own account, named for the machine,
+            # in the first colour no account before it has.
+            used = {q["color"] for q in out}
+            free = sorted(set(range(COLORS)) - used) or [len(out) % COLORS]
+            mine = {**p, "dir": dir_, "tilde": tag(p["tilde"], name), "machine": name,
+                    "name": f"{p['name']} · {name}", "color": free[0], "default": False,
+                    "panes": [tag(x, name) for x in p["panes"]], "on": {name: p["dir"]},
+                    "also": [], "default_on": [name] * bool(p["default"]),
+                    "same_as": [tag(d, name) for d in p.get("same_as", [])]}
+            out.append(mine)
+            if mine.get("identity") and mine["signed_in"]:
+                by_identity.setdefault(mine["identity"], mine)
+        # Every session's default, as that machine resolves it (its global environment
+        # included); its global one, for a new session there, under "<machine>:".
+        for session, dirs in doc.get("sessions", {}).items():
+            key = tag(session, name) or f"{name}{SEP}"
+            sessions[key] = {t: tag(d, name) for t, d in dirs.items()}
+    # A peer's `same_as` names its dirs there: each as the account it now belongs to.
+    owner = {d: p["dir"] for p in out for d in p["also"]}
+    for p in out:
+        p["same_as"] = list(dict.fromkeys(owner.get(d, d) for d in p.get("same_as", [])
+                                          if owner.get(d, d) != p["dir"]))
+    return {**local, "profiles": out, "sessions": sessions}
+
+
+def merge_usage(accounts: dict, local: list[dict], remote: dict[str, list[dict]]) -> list[dict]:
+    """GET /api/usage across the fleet: one row per account. A peer's row for a login
+    already metered (the hub's, or an earlier peer's) is the same plan, so it is dropped
+    rather than counted twice; one on a login of its own comes in, its ids prefixed.
+    A Google login (named by its email, no profile) is one row per model pool (`family`),
+    each a meter of its own, and the same email on two machines is one login."""
+    owner = {}
+    for p in accounts.get("profiles", []):
+        for d in [p["dir"], *p.get("also", [])]:
+            owner[d] = p["dir"]
+    out, metered = [], {}  # each meter's row, by its account (dir or email) and pool
+
+    def keys(row, dirs):
+        if row.get("name"):
+            return [(row["provider"], row["name"], row.get("family"))]
+        return [(owner.get(d, d), row.get("family")) for d in dirs]
+    for name, rows in [("", local), *remote.items()]:
+        for row in rows:
+            dirs = [tag(d, name) if name else d for d in row.get("dirs", [])]
+            panes = [tag(x, name) if name else x for x in row.get("panes", [])]
+            if kept := next((metered[k] for k in keys(row, dirs) if k in metered), None):
+                both = kept["panes"] + panes  # its panes on this machine, on one meter
+                # Every account it stands for (a second dir on that login there is its own),
+                # so picking any of them finds this meter.
+                have = {owner.get(d, d) for d in kept["dirs"]}
+                every = kept["dirs"] + [d for d in dirs if owner.get(d, d) not in have]
+                if row.get("windows") and not kept.get("windows"):  # a reading beats none
+                    kept.clear()
+                    kept.update(row)
+                kept["panes"], kept["dirs"] = both, every
+                for k in keys(row, dirs):
+                    metered.setdefault(k, kept)
+                continue
+            out.append(kept := {**row, "dirs": dirs, "panes": panes})
+            metered.update(dict.fromkeys(keys(row, dirs), kept))
+    return out
 
 
 def _unreachable(peer: Peer, e: Exception) -> Response:
