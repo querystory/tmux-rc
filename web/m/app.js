@@ -928,7 +928,7 @@ detailCard($("usage-panel"), "Plan usage", "", () => openPage("usage"));
 $("digest-card").onclick = (e) => { if (!e.target.closest("a")) $("digest-card").querySelector("a").click(); }; // anywhere else opens the daily page
 // The Fleet graph (graph.js): the card's at a glance, the view's to pan, zoom and regroup.
 const graphView = Object.assign(document.createElement("section"), { className: "fg-view", ariaLabel: "Fleet graph" });
-const graphCtx = { icon: licon, logos: LOGOS, open: (id) => navigate(id), owner: accounts.owner, several: accounts.any, peers: hasPeers, machine: peerOf, hub: hubName };
+const graphCtx = { icon: licon, logos: LOGOS, open: (id) => navigate(id), owner: accounts.owner, several: accounts.any, peers: hasPeers, machine: (p) => machineOf(p.pane_id), hub: hubName };
 detailCard($("graph-card"), "Fleet graph", "", () => openPage("graph"));
 // The scratch gallery, in the content area so the app stays put (the page is sandboxed, so a frame).
 const scratchFrame = Object.assign(document.createElement("iframe"), { src: "/scratch/", title: "Scratch", className: "scratch-frame" });
@@ -964,10 +964,12 @@ async function scratchAct(action, names) {
   const what = (n) => (n === 1 ? "1 page" : `${n} pages`);
   const idle = () => scratchFrame.contentWindow?.postMessage({ idle: true }, "*"); // its bar, usable again
   if (action === "delete" && !confirm(`Delete ${what(names.length)} for good? This cannot be undone.`)) return idle();
-  let done;
-  try { ({ done } = await post("/api/scratch", { action, names }, NO_TIMEOUT)); } catch (err) { idle(); return notice(`Could not change Scratch: ${err.detail || err.message}`, 6000); }
+  let done, failed;
+  try { ({ done, failed = {} } = await post("/api/scratch", { action, names }, NO_TIMEOUT)); } catch (err) { idle(); return notice(`Could not change Scratch: ${err.detail || err.message}`, 6000); }
   scratchFrame.contentWindow?.postMessage({ reload: true }, "*");
-  notice(`${{ archive: "Archived", unarchive: "Restored", delete: "Deleted", publish: "Published", unpublish: "Unpublished" }[action]} ${what(done.length)}.`, 8000,
+  // A machine that failed is named; what the others did stands, Undo included.
+  const missed = Object.entries(failed).map(([m, why]) => `${m} (${why})`).join(", ");
+  notice(`${{ archive: "Archived", unarchive: "Restored", delete: "Deleted", publish: "Published", unpublish: "Unpublished" }[action]} ${what(done.length)}.${missed ? ` Not on ${missed}.` : ""}`, 8000,
     action === "archive" && done.length ? ["Undo", () => scratchAct("unarchive", done)] : null);
 }
 // The pane whose pages it shows (?pane=, scratch.html), opened from that pane's Links.

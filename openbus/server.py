@@ -2705,14 +2705,21 @@ if _scratch_dir:
         try:
             done = await asyncio.to_thread(  # none here: no archive made for a peer's pages
                 _act_here, body.action, mine) if mine or not theirs else []
-            for machine, names in theirs.items():
-                done += await fleet.scratch_act(fleet.peers[machine], body.action, names)
         except (ValueError, PermissionError) as e:
             raise HTTPException(400, str(e)) from e
-        except (httpx.HTTPError, peer_auth.AuthError) as e:
-            raise HTTPException(502, f"Could not change a machine's scratch: {e}") from e
+        # A machine that fails leaves what the others did done: the reply says both, so the
+        # gallery reloads and Undo covers what was archived.
+        failed = {}
+        for machine, names in theirs.items():
+            try:
+                done += await fleet.scratch_act(fleet.peers[machine], body.action, names)
+            except (httpx.HTTPError, peer_auth.AuthError, ValueError) as e:
+                failed[machine] = str(e)
+        if failed and not done:
+            raise HTTPException(502, "Could not change a machine's scratch: " + "; ".join(
+                f"{m}: {why}" for m, why in failed.items()))
         _audit(request, f"scratch_{body.action}", "-", ",".join(done))
-        return {"done": done}
+        return {"done": done, **({"failed": failed} if failed else {})}
 
     @app.get("/api/scratch/{name}/pane")
     def scratch_maker(name: str, archived: bool = False) -> dict:

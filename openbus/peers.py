@@ -423,7 +423,10 @@ def merge_accounts(local: dict, remote: dict[str, dict]) -> dict:
     for name, doc in remote.items():
         for p in doc.get("profiles", []):
             dir_ = tag(p["dir"], name)
-            if (same := by_identity.get(p.get("identity"))) and p["signed_in"]:
+            # A second dir on the same login there stays its own account, as the hub keeps
+            # its own two apart, so a call naming either names that dir and not the other.
+            if ((same := by_identity.get(p.get("identity"))) and p["signed_in"]
+                    and name not in same["on"]):
                 same["panes"] = same["panes"] + [tag(x, name) for x in p["panes"]]
                 same["on"] = {**same["on"], name: p["dir"]}
                 same["also"] = [*same["also"], dir_]
@@ -440,7 +443,7 @@ def merge_accounts(local: dict, remote: dict[str, dict]) -> dict:
                     "same_as": [tag(d, name) for d in p.get("same_as", [])]}
             out.append(mine)
             if mine.get("identity") and mine["signed_in"]:
-                by_identity[mine["identity"]] = mine
+                by_identity.setdefault(mine["identity"], mine)
         # Every session's default as the peer reports it, its global one (a new session
         # there) under "lab:", since the hub's "" cannot speak for another machine.
         for session, dirs in doc.get("sessions", {}).items():

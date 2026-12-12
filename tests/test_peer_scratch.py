@@ -33,7 +33,8 @@ def peer(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={"tag": "t1", **({"pages": [CARD, {"name": "../x"}]}
                                                           if pages else {})})
     if path == "/api/scratch" and request.method == "POST":
-        return httpx.Response(200, json={"done": json.loads(request.content)["names"]})
+        names = json.loads(request.content)["names"]
+        return httpx.Response(500) if "boom" in names else httpx.Response(200, json={"done": names})
     if path == "/scratch/wip":
         return httpx.Response(307, headers={"location": "/scratch/wip/"})
     if path == "/scratch/wip/":
@@ -188,6 +189,11 @@ c.get("/scratch/lab:wip/", headers={"Sec-Fetch-Dest": "iframe"})
 c.get("/scratch/mine/", headers={"Sec-Fetch-Dest": "iframe"})
 out["recent"] = [p["href"] for p in c.get("/api/recent").json()["scratch"]]
 out["act"] = c.post("/api/scratch", json={"action": "archive", "names": ["lab:wip"]}).json()
+# A peer that fails leaves the hub's half done, and says so (the client still offers Undo).
+mixed = c.post("/api/scratch", json={"action": "archive", "names": ["mine", "lab:boom"]}).json()
+out["mixed"] = [mixed["done"], list(mixed["failed"])]
+out["all_failed"] = c.post("/api/scratch",
+                           json={"action": "archive", "names": ["lab:boom"]}).status_code
 print(json.dumps(out))
 """
 
@@ -214,6 +220,8 @@ def test_the_hub_serves_its_peers_scratch(tmp_path):
     assert out["listing"] == ["mine"]  # what the hub lists for a hub: its own, never a peer's
     assert out["recent"] == ["mine/", "lab%3Awip/"]
     assert out["act"] == {"done": ["lab:wip"]}
+    assert out["mixed"] == [["mine"], ["lab"]]
+    assert out["all_failed"] == 502
 
 
 def test_a_scratch_move_names_one_machine():

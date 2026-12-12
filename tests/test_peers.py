@@ -319,6 +319,20 @@ def test_identity_not_name_or_dir_matches():
     assert len(merged["profiles"]) == 3
 
 
+def test_two_dirs_on_one_login_on_a_peer_stay_apart():
+    # As the hub keeps its own two apart (accounts.same_as): each dir is named as it is.
+    lab = {"profiles": [profile("/home/u/.claude", "Work", "aaa", 0, ["%3"]),
+                        profile("/home/u/.claude-demo", "Demo", "aaa", 0, ["%4"])]}
+    work, _, demo = peers.merge_accounts(HUB, {"lab": lab})["profiles"]
+    assert work["on"] == {"": "/home/u/.claude", "lab": "/home/u/.claude"}
+    assert demo["dir"] == "lab:/home/u/.claude-demo"
+    assert demo["on"] == {"lab": "/home/u/.claude-demo"}
+    # A third machine on that login still joins the hub's account.
+    gpu = {"profiles": [profile("/home/u/.claude", "Work", "aaa", 0, ["%5"])]}
+    work = peers.merge_accounts(HUB, {"lab": lab, "gpu": gpu})["profiles"][0]
+    assert work["on"]["gpu"] == "/home/u/.claude"
+
+
 def test_an_offline_peer_leaves_the_hubs_accounts_as_they_are():
     merged = peers.merge_accounts(HUB, {})
     assert [p["panes"] for p in merged["profiles"]] == [["%1"], ["%2"]]
