@@ -91,3 +91,19 @@ test("a kept reading's age is said once for the strip, by the oldest", () => {
   assert.equal(staleUsage([{ as_of: now - 6 * 60e3 }, {}, { as_of: now - 20 * 60e3 }], now), '<small class="usage-stale">as of 20m ago</small>');
   assert.equal(staleUsage([{}], now), "");
 });
+
+test("a Google login's model pool is a series named by its family, on the plain window", () => {
+  const quiet = [{ provider: "antigravity", family: "Gemini", windows: [w("5h", 30)] },
+    { provider: "antigravity", family: "Claude", windows: [w("5h", 5)] }];
+  assert.match(moreUsage(quiet), /title="Quiet: Antigravity · Gemini 5h 30%, Antigravity · Claude 5h 5%">\+2</);
+});
+
+test("two logins of one Google CLI are labelled by email, a lone one and profiles are not", async () => {
+  const { bareNames } = await import("../web/m/accounts.js");
+  const rows = bareNames([{ provider: "gemini", name: "a@example.com", family: "Pro" },
+    { provider: "gemini", name: "b@example.com", family: "Pro" },
+    { provider: "antigravity", name: "a@example.com" }, { provider: "claude" }]);
+  assert.deepEqual(rows.map((a) => a.label), ["a@example.com", "b@example.com", null, undefined]);
+  assert.match(rows[0].chip, /title="a@example.com"/); // the ungrouped meters' only identity
+  assert.equal(rows[2].chip, "");
+});
