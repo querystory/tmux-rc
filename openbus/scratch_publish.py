@@ -12,11 +12,13 @@ import fcntl
 import hashlib
 import json
 import logging
+import math
 import mimetypes
 import os
 import sys
 import tempfile
 import threading
+import time
 from html import escape
 from pathlib import Path
 from urllib.parse import quote
@@ -140,7 +142,8 @@ def _sync(root: Path, name: str, web: Path | None) -> bool:
     target = _target()[0]
     held = scratch.locked(root / name) if web and (root / name).is_dir() else (
         contextlib.nullcontext())  # the folder's lock while it is exported: no update starts
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(dir=store().parent) as tmp:  # beside the record: never
+        # a /tmp tmpfs, which fills apart from the disk
         with held:  # (stamp) between the check and the export; released before any upload
             card = scratch.named(root, name)  # a job superseded (out, or in again) does nothing
             if not (_copyable(card) if web else not (card and card["publish"])):
@@ -295,12 +298,34 @@ def later(job, name: str, tell) -> None:
     threading.Thread(target=run, daemon=True, name="scratch-publish").start()
 
 
+RETRY = (60.0, 3600.0)  # a failed copy's first wait for a retry, doubled to at most this
+_retries: dict[str, tuple[float, float]] = {}  # name -> (when to retry, the last wait)
+_admit = threading.Lock()
+
+
 def ready(root: Path, name: str, web: Path, tell) -> None:
-    """A folder changed and is whole (push.landed), or its thumbnail landed: copy it again if
-    it is published and not being revised. Not after a failed copy: that waits for the user's
-    retry (Publish), so a refusal is not pushed again at every change."""
-    if _copyable(card := scratch.named(root, name)) and not card["publish_failed"]:
+    """A folder changed and is whole (push.landed), or its thumbnail landed, or its last copy
+    failed: copy it again if it is published and not being revised. A failed one is tried
+    again a wait after it failed, or after its last retry finished, the wait doubling each
+    time; its failure is not pushed again: the user was told once."""
+    if not _copyable(card := scratch.named(root, name)):
+        return
+    if not card["publish_failed"]:
+        _retries.pop(name, None)
         later(lambda: publish(root, name, web), name, tell)
+        return
+    with _admit:  # the scan and the thumbnail worker alike: one retry admitted
+        due, wait = _retries.setdefault(name, (time.monotonic() + RETRY[0], RETRY[0]))
+        if time.monotonic() < due:  # waiting, or a retry still running (due never)
+            return
+        _retries[name] = (math.inf, wait)
+
+    def retry() -> None:
+        try:
+            publish(root, name, web)
+        finally:
+            _retries[name] = (time.monotonic() + (w := min(2 * wait, RETRY[1])), w)
+    later(retry, name, lambda _m: None)
 
 
 def cli(argv: list[str], web: Path) -> object:

@@ -1049,6 +1049,21 @@ def test_every_folder_seen_whole_after_a_change_is_settled(tmp_path):
     service.landed()
     service.landed()  # nothing changed since
     assert settled == ["page", "page"]
+    meta.write_text('{"publish": "https://pages.example/page/"}')
+    service.landed()
+    (root / "page" / "index.html").write_text("v3")  # rewritten in place: only its mtime says
+    os.utime(root / "page" / "index.html", (5e9, 5e9))
+    service.landed()
+    (root / "page" / "old").mkdir()  # and a file deleted below its top
+    (root / "page" / "old" / "a.js").write_text("")
+    service.landed()
+    (root / "page" / "old" / "a.js").unlink()
+    service.landed()
+    meta.write_text('{"publish": "https://pages.example/page/", "publish_failed": "full"}')
+    os.utime(meta, ns=(1, 1))
+    service.landed()
+    service.landed()  # failed: offered again each scan, scratch_publish.ready backs off
+    assert settled == ["page"] * 8
 
 
 def test_a_page_being_updated_notifies_once_its_mark_is_gone(tmp_path, monkeypatch):
