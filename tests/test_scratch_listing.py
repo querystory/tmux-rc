@@ -652,14 +652,14 @@ def test_a_page_follows_its_writer_session_not_a_pane_id_dealt_out_again(tmp_pat
     items, _ = _resolved(tmp_path, states, pane_of=lambda _e: "%15")
     assert (items["mock"]["pane"], items["mock"]["where"], items["mock"]["sure"]) == (
         "%15", "s:tides", True)
-    assert scratch.maker(tmp_path, "mock", states, lambda _e: "%15") == states[1]
+    assert scratch.maker(tmp_path, "mock", states, lambda _e: "%15")[0] == states[1]
     running["w1"] = {**running["w1"], "running": None}  # exited
-    assert scratch.maker(tmp_path, "mock", states, lambda _e: None) is None
+    assert scratch.maker(tmp_path, "mock", states, lambda _e: None)[0] is None
     items, _ = _resolved(tmp_path, states, pane_of=lambda _e: None)
     assert (items["mock"]["pane"], items["mock"]["where"]) == (None, "Tide tables")
     monkeypatch.setattr(agent_history, "get_many", lambda _ids: None)  # no binary
     monkeypatch.setattr(agent_history, "indexed", lambda _ids: {})
-    assert scratch.maker(tmp_path, "mock", states) == states[0]
+    assert scratch.maker(tmp_path, "mock", states)[0] == states[0]
 
 
 def test_daemon_panes_are_what_codex_app_servers_inherited(monkeypatch):

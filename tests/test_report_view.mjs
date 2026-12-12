@@ -5,7 +5,8 @@ import { test } from "node:test";
 // The modules import each other by served path: load each as a data URL pointing at files.
 const at = (name) => new URL(`../web/m/${name}`, import.meta.url);
 const asUrl = (source) => `data:text/javascript,${encodeURIComponent(source)}`;
-const load = (name) => readFileSync(at(name), "utf8").replaceAll("/m/pane-model.js", at("pane-model.js").href);
+const load = (name) => readFileSync(at(name), "utf8").replaceAll("/m/pane-model.js", at("pane-model.js").href)
+  .replaceAll('"/chat-markdown.js"', `"${new URL("../web/chat-markdown.js", import.meta.url).href}"`);
 const { reportHtml, setupReport } = await import(asUrl(load("report.js").replace("/m/stale.js", asUrl(load("stale.js")))));
 
 const licon = () => "";

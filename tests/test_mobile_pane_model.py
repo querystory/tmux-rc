@@ -580,7 +580,8 @@ const functions = functionNames.map((name) => {
   assert.ok(match, `Could not extract ${name} from app.js`);
   return match[0];
 });
-const consts = ["KEPT", "files", "online", "paneUrl", "post", "text", "machineOf", "peerAt", "staleFor"];
+const consts = ["KEPT", "files", "online", "paneUrl", "post", "text",
+  "machineOf", "peerAt", "staleFor"];
 for (const name of consts) {
   const match = source.match(new RegExp(`^const ${name} = .+$`, "m"));
   assert.ok(match, `Could not extract ${name} from app.js`);
