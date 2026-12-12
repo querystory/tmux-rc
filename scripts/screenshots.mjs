@@ -112,7 +112,7 @@ const SHOTS = [
   // Feedback on a page (docs/design/scratch-feedback.md): a sentence selected, offered as a quote, then quoted; a maker whose pane has closed.
   ["mobile-scratch-quote", PHONE, "light", "#view=scratch", openScratch("ab-sweep-interim", "article p")],
   ["mobile-scratch-quoted", PHONE, "light", "#view=scratch", quoted],
-  ["mobile-scratch-stopped", PHONE, "light", "#view=scratch", openScratch("cost-breakdown")],
+  ["mobile-scratch-no-pane", PHONE, "light", "#view=scratch", openScratch("cost-breakdown")], // its pane closed: Choose a pane and Resume, the box still there
   ["mobile-scratch-dark", PHONE, "dark", "", scratch],
   ["wide-scratch", WIDE, "light", "#view=scratch", stillFrame],
   // New session's sheet, a file on the pane's composer, and a reply's code blocks with Copy.

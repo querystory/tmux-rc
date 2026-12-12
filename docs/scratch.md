@@ -108,7 +108,9 @@ alike; a page that navigated away from the one you opened has no chip.
 Its **To** chip names that pane. The maker is the one the gallery's card names: the pane
 the session that wrote the page runs in now, whatever pane id its meta.json names. When no open pane can be confirmed
 the chip reads **Choose a pane**; picking any agent pane there moves the page to it, for
-every device, until that pane closes.
+every device, until that pane closes. The message box stays meanwhile, so you can write
+first and pick after: the text goes with the page to the pane you choose. Send stays
+greyed until then, and a tap on it says why.
 
 A page outlives its pane. When the maker's pane has closed and tmux-rc knows which
 conversation wrote the page, the box is replaced by **Resume its conversation**: one tap
