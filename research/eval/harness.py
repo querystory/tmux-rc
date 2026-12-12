@@ -74,6 +74,7 @@ class Sample:
     capture: str
     expected: dict
     repository: str | None = None
+    known_repositories: tuple[str, ...] = ()  # other local checkouts' GitHub repositories
     title: str | None = None  # tmux pane title, for agents identified by it (omp)
     prior: tuple[str, ...] = ()  # earlier frames, sent with the capture as in production
     reply: str | None = None  # the agent's last transcript message, as the watcher reads it
@@ -89,6 +90,7 @@ class Sample:
             description=d.get("description", ""),
             current_command=d.get("current_command", "bash"),
             repository=d.get("repository"),
+            known_repositories=tuple(d.get("known_repositories", ())),
             title=d.get("title"),
             prior=tuple(d.get("prior", ())),
             reply=d.get("reply"),
@@ -134,8 +136,8 @@ def run_classifier(sample: Sample, llm_fn) -> dict:
          patch.object(tmux, "proc_read", lambda p, _name: procs[p]):  # program() reads it
         return classify(
             pane, sample.capture, llm_fn=llm_fn, prior=list(sample.prior),
-            repository=sample.repository, replies_fn=llm_fn, reply=sample.reply,
-            turn_live=sample.turn_live,
+            repository=sample.repository, known=sample.known_repositories,
+            replies_fn=llm_fn, reply=sample.reply, turn_live=sample.turn_live,
         )
 
 

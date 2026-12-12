@@ -143,10 +143,16 @@ def _gh(monkeypatch, out):
     monkeypatch.setattr(subprocess, "Popen", Done)
 
 
+def _reply(pull_request, *errors):
+    import json
+    return json.dumps({"data": {"repository": {"pullRequest": pull_request}},
+                       **({"errors": list(errors)} if errors else {})})
+
+
 def test_fetch_reads_title_and_state(monkeypatch):
-    _gh(monkeypatch, '{"title": " T ", "state": "MERGED"}')
+    _gh(monkeypatch, _reply({"title": " T ", "state": "MERGED"}))
     assert fetch_pr("o/r", 1) == {"title": "T", "state": "MERGED", "draft": False}
-    _gh(monkeypatch, '{"title": "T", "state": "OPEN", "isDraft": true}')
+    _gh(monkeypatch, _reply({"title": "T", "state": "OPEN", "isDraft": True}))
     assert fetch_pr("o/r", 1)["draft"] is True
 
 
@@ -158,6 +164,34 @@ def test_a_draft_says_so_until_it_is_marked_ready():
     assert pr["draft"] is True
     cache._cache[("o/r", 1)] = (float("inf"), {"title": "t", "state": "OPEN", "draft": False})
     assert cache.enrich([pr])[0]["draft"] is False  # the watcher keeps what enrich returned
+
+
+def test_only_githubs_not_found_marks_a_pr_missing(monkeypatch):
+    path = ["repository", "pullRequest"]
+    _gh(monkeypatch, _reply(None, {"type": "NOT_FOUND", "path": path}))
+    assert fetch_pr("example-org/widgets", 9041) == {"title": None, "state": "MISSING"}
+    for transient in (
+        "",  # gh printed nothing: no network, not logged in
+        '{"message": "Bad credentials"}',
+        '{"data": null, "errors": [{"type": "RATE_LIMITED"}]}',
+        '{"data": {"repository": null}, "errors": [{"type": "NOT_FOUND", "path": ["repository"]}]}',
+        _reply(None),
+        _reply(None, {"type": "SERVICE_UNAVAILABLE", "path": path}),
+    ):
+        _gh(monkeypatch, transient)
+        assert fetch_pr("example-org/widgets", 9041) is None
+
+
+def test_a_missing_pr_is_dropped_and_a_failed_lookup_keeps_the_link():
+    cache = PRTitles()
+    cache.close()
+    prs = [{"repo": "example-org/widgets", "number": n} for n in (9041, 9042)]
+    for pr, result in zip(prs, ({"title": None, "state": "MISSING"}, None), strict=True):
+        future = Future()
+        future.set_result(result)
+        cache._pending[(pr["repo"], pr["number"])] = future
+    assert cache.enrich(prs) == prs[1:]
+    assert cache.enrich(prs) == prs[1:]  # the model naming it again does not bring it back
 
 
 def test_merged_and_closed_prs_keep_their_state_unread_and_are_not_shown():
