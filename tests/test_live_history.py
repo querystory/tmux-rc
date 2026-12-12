@@ -388,6 +388,13 @@ def test_client_runs_the_binary_with_a_literal_query(monkeypatch, tmp_path):
                     '"${CLAUDE_CONFIG_DIR-unset}"\n')
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", "/home/dev/.claude-work")
     assert agent_history.get_many(["x"]) == {"x": {"session_id": "x", "cfg": "unset"}}
+    # ...but one outside the default scan (~/.claude, ~/.claude-*) is scanned too, and a
+    # writer running there is running.
+    fake.write_text('#!/bin/sh\n'
+                    'if [ -n "$CLAUDE_CONFIG_DIR" ]; then r=\',"running":{"pid":7}\'; fi\n'
+                    'printf \'{"session_id":"x"%s}\\n\' "$r"\n')
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "work"))
+    assert agent_history.get_many(["x"]) == {"x": {"session_id": "x", "running": {"pid": 7}}}
     monkeypatch.setenv("TMUXRC_AGENT_HISTORY", str(tmp_path / "missing"))
     assert agent_history.binary() is None and agent_history.resolve("q") is None
 

@@ -74,15 +74,28 @@ def get(session_id: str) -> dict | None:
 def get_many(session_ids: list[str]) -> dict[str, dict] | None:
     """get for several sessions, sharing one liveness scan: {session_id: entry}, an
     unknown id left out; None if agent-history is unavailable or failed. Liveness is
-    scanned across every account, as for live()."""
+    scanned across every default account, as for live(), and also in an inherited
+    CLAUDE_CONFIG_DIR outside them, which no default scan sees: a writer is running if
+    either scan finds it so."""
     exe = binary()
     if not exe:
         return None
     if not session_ids:
         return {}
+    env = _every_account()
+    found = _get(exe, session_ids, env)
+    extra = os.environ.get("CLAUDE_CONFIG_DIR")
+    if found is not None and extra and not _default_account(extra):
+        for sid, e in (_get(exe, session_ids, {**env, "CLAUDE_CONFIG_DIR": extra}) or {}).items():
+            if e.get("running") or sid not in found:
+                found[sid] = e
+    return found
+
+
+def _get(exe: str, session_ids: list[str], env: dict[str, str]) -> dict[str, dict] | None:
     try:  # exit 1 only means some id was unknown; the rest are still printed
         out = subprocess.run([exe, "get", *session_ids], capture_output=True, text=True,
-                             timeout=_TIMEOUT, check=False, env=_every_account())
+                             timeout=_TIMEOUT, check=False, env=env)
         found = [json.loads(line) for line in out.stdout.splitlines() if line]
     except (subprocess.SubprocessError, OSError, ValueError):
         return None
@@ -90,6 +103,12 @@ def get_many(session_ids: list[str]) -> dict[str, dict] | None:
         logger.warning("agent-history get exited %d: %s", out.returncode, out.stderr.strip())
         return None
     return {e["session_id"]: e for e in found if isinstance(e, dict) and "session_id" in e}
+
+
+def _default_account(path: str) -> bool:
+    """Whether the binary's default scan (~/.claude and each ~/.claude-<name>) covers path."""
+    p, home = Path(path).expanduser().resolve(), Path.home().resolve()
+    return p.parent == home and (p.name == ".claude" or p.name.startswith(".claude-"))
 
 
 def indexed(session_ids: list[str]) -> dict[str, dict]:
