@@ -78,7 +78,8 @@ strictness is correct:
   be reported or left out, for a PR whose association the model can fairly miss.
 - `question` — compared by *shape*: present-or-absent, and if present its
   `answer_style` (`menu` vs `text` — the phone sends a keystroke vs typed text, so this
-  is behavior). The prompt body is prose, left to the judge.
+  is behavior). The prompt body is prose, left to the judge, unless the sample pins
+  `question.prompt`, which is then that exact string — a translation of the question fails.
 - `question.items` — opt-in: the numbered or lettered rows above a typed question that
   its prompt names ("do 1 now?", "A or B?"), which the model quotes and classify() keeps
   only where the screen shows them. Scored by the labels the rows lead with ("1", "B").
@@ -129,6 +130,9 @@ sentence; two different phrasings of the same situation are both correct. A seco
 Vertex call (temperature 0) is given the screen + expected headline + candidate headline
 and rules `PASS`/`FAIL` on whether the candidate describes the **same situation**. It's
 lenient on wording, strict on "is this about a materially different thing / misleading?".
+When the sample sets `summary_language`, the headline must also be in the same language
+as the expected one: the same situation in another language fails, and a different
+writing system is rejected even if the judge would pass it on meaning.
 
 **A sample PASSES only if structured matches AND the judge agrees.** Both columns show
 in the table, so a failure tells you which half broke — a structured drift (a badge
@@ -156,6 +160,7 @@ loosen the score.
   "prior": ["…an earlier frame…"],    // optional: earlier captures, sent as production does
   "reply": "…agent message…",         // optional: the agent's last message, from its transcript
   "processes": ["node …/bin/codex"],  // optional: argv under the pane, for node/bun-hosted agents
+  "summary_language": "zh-CN",        // optional: run this sample with that summary language
   "expected": { "tool": "claude", "activity": "idle", "headline": "…" }
 }
 ```
@@ -249,6 +254,7 @@ actually hit:
 | `326_antigravity_login_method_cursor_picker` | synthetic: Antigravity CLI's sign-in picker, digits on its rows under a `>` highlight; agy drops a typed digit → a cursor question selected on row 0 with the arrow keymap |
 | `329_claude_mode_is_its_status_line` | synthetic: a finished turn whose status line reads "⏵⏵ auto mode on" → mode "auto mode" from the status line, not `plan` |
 | `332_claude_question_names_rows_reads_alone` | synthetic: a closing "go ahead with 1 and rewrite 4?" under a numbered list → `question.ask` names the two rows' work, and no reply button keeps a row number |
+| `340_claude_chinese_summary_language` | synthetic: `summary_language` zh-CN → a Chinese headline, and the question prompt left as the English sentence on screen |
 
 Sample 16 originally exposed a table-extraction failure: the prompt said to carry a
 question's supporting list but also to omit tables unless an actual table was shown.
