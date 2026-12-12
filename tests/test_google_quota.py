@@ -225,6 +225,7 @@ def test_a_gemini_pane_keeps_only_its_own_homes_expired_login(monkeypatch, tmp_p
     q, _ = _quota({}, {})
     accounts = q.accounts([("gemini", {"HOME": str(tmp_path / "b")}, "%1")])
     assert [a["login"]["token"] for a in accounts.values()] == ["tok-b"]
+    assert [a["login"]["token"] for a in q.accounts([]).values()] == ["tok-b"]  # pane closed
 
 
 def test_a_family_used_under_another_window_length_stays_shown(tmp_path):

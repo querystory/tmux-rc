@@ -241,8 +241,9 @@ class GoogleQuota:
         # including a home whose panes have closed, so the name holds when they do.
         # Only file logins are per home.
         shared = self.read(ITEMS["gemini"])
-        groups = [("antigravity", [Path.home()]), *([("gemini", sorted(self._homes))] if shared
-                                                   else [("gemini", [h]) for h in sorted(homes)])]
+        gemini = sorted(self._homes)  # a closed pane's home keeps its login till it expires
+        groups = [("antigravity", [Path.home()]),
+                  *([("gemini", gemini)] if shared else [("gemini", [h]) for h in gemini])]
         out: dict[tuple[str, str], dict] = {}
         for tool, group in groups:
             login = self.login(tool, max(group, key=_signed_in))
