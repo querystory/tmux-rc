@@ -39,6 +39,19 @@ to `gpt-realtime-2.1` and its backend to `openai` (`OPENAI_API_KEY`); `azure` ne
     uv run python research/live-eval/harness_gemini.py <model> [vertex|apikey]
     uv run python research/live-eval/harness_openai.py [model] [openai|azure]
 
+## harness_text.py — does a text-session model answer and act cleanly?
+
+Text sessions run on ordinary chat models (`live_chat`), which the Live harnesses above
+never reach. This builds the real system prompt (`live._system_prompt(..., text=True)`) over
+an invented three-pane fleet, offers every tool, and answers each call with the daemon's own
+result shapes (`live._sent` for a send) and canned `find_sessions` hits. Each case types one
+or more turns and judges the last: which tools ran, that a reply came back, and that it holds
+no HTML tag (the chat prints those literally). It never lists this host's scratch pages.
+Run it after changing `openbus/live_prompt.txt`, the text note, or a tool's result. The model
+defaults to `gemini-3-flash-preview`, runs to 3; Vertex credentials from `.env`.
+
+    uv run python research/live-eval/harness_text.py [model] [runs]
+
 ## smoke_live_ws.py — does the daemon's Live loop work end to end?
 
 The harnesses skip audio and the daemon; this does not. It synthesizes one spoken

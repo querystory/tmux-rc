@@ -92,12 +92,14 @@ from . import (  # noqa: E402
     export,
     expunge,
     fit,
+    mentions,
     plan_usage,
     restore,
     scratch,
     scratch_markdown,
     scratch_publish,
     scratch_sidecars,
+    stale,
     telemetry,
     teleport,
     tmux,
@@ -266,6 +268,16 @@ class ExpungeBody(BaseModel):
     birth: str  # the pane incarnation the menu was drawn for (its `birth` in /api/state)
 
 
+class StaleStopBody(BaseModel):
+    # (pane id, birth, session id) each, as the list drew them: a pane that has changed since,
+    # or whose session is no longer stale, is refused rather than stopped.
+    panes: list[tuple[str, str, str]]
+
+
+class StaleBody(BaseModel):
+    session_id: str
+
+
 class MoveBody(ExpungeBody):  # bound to the pane incarnation and session, likewise
     dir: str  # the target profile's config dir
     replace: bool = False  # the account has an older copy of the session: copy over it
@@ -332,13 +344,15 @@ class SignInWindowBody(BaseModel):
 # model/provider variants ("Claude (Fable)" → `claude --model fable`); the phone sends
 # back only the LABEL and the daemon looks the command up here, so the HTTP surface
 # can't be asked to run arbitrary strings. `icon` names one of the web app's built-in
-# tool logos (claude/codex/gemini/opencode/omp/shell) or any image URL it serves.
+# tool logos (claude/codex/gemini/antigravity/opencode/omp/freehand/shell) or any image URL
+# it serves.
 # TMUXRC_LAUNCHERS: inline JSON list, or a path to a JSON file containing one.
 _DEFAULT_LAUNCHERS = [
     {"label": "Claude", "command": "claude", "icon": "claude"},
     {"label": "Codex", "command": "codex", "icon": "codex"},
     {"label": "OpenCode", "command": "opencode", "icon": "opencode"},
     {"label": "omp", "command": "omp", "icon": "omp"},
+    {"label": "Freehand", "command": "freehand", "icon": "freehand"},
     {"label": "Gemini", "command": "gemini", "icon": "gemini"},
     {"label": "Antigravity", "command": "agy", "icon": "antigravity"},
     {"label": "Shell", "command": "bash", "icon": "shell"},
@@ -546,6 +560,11 @@ async def lifespan(app: FastAPI):
     app.state.worktrees = Worktrees()
     tasks = [asyncio.create_task(app.state.usage.run(app.state.watcher)),
              asyncio.create_task(app.state.worktrees.run(app.state.watcher))]
+    # Opt-in, and not in single-pane mode, which could not show the windows it opens.
+    if (folder := os.environ.get("TMUXRC_MENTIONS_DIR")) and not target:
+        store = accounts.store_path().with_name("mentions.json")
+        tasks.append(asyncio.create_task(
+            mentions.Mentions(folder, store, _launchers).run(app.state.watcher)))
     try:
         yield
     finally:
@@ -923,6 +942,8 @@ async def get_state(v: int | None = None):
         # The machine's name for the app's tab titles (docs/design/tab-icons.md): zero setup.
         "host": os.environ.get("TMUXRC_HOST_NAME") or socket.gethostname().split(".")[0],
         "scratch": list(push.news) if push else [],  # the pages that landed last (push.py)
+        "memory": stale.memory(),  # the dashboard warns while it is tight
+        "stopped": stale.stopped(),  # stale sessions stopped here, each with a Resume
         "panes": panes,
     }
 
@@ -1277,7 +1298,7 @@ def _picker_after(pane_id: str, body: SendBody) -> dict:
         except subprocess.CalledProcessError:  # the pane closed: nothing to read
             return {"picker": None, "row": None}
         read = picker_read(screen, body.prompt)
-        if not read or read[0] != body.picker:  # redrawn, or the picker is gone
+        if not read or read.digest != body.picker:  # redrawn, or the picker is gone
             break
     # Answered and erased: the card leaves Needs you now, not a model parse later. Gone
     # from two frames apart, so a repaint caught blank in between does not count.
@@ -1290,7 +1311,10 @@ def _picker_after(pane_id: str, body: SendBody) -> dict:
         read = picker_read(screen, body.prompt)  # repainted: the walk goes on from this
         if not read and prompt_gone(screen, body.prompt):
             app.state.watcher.drop_question(pane_id, body.prompt)
-    return {"picker": read and read[0], "row": read and read[1]}
+    result = {"picker": read and read.digest, "row": read and read.row}
+    if read and read.position:
+        result.update(layout=read.position.layout, line=read.position.line)
+    return result
 
 
 @app.post("/api/panes/{pane_id}/click")
@@ -2070,6 +2094,72 @@ def exit_agent(pane_id: str, body: ExpungeBody, request: Request):
         _audit(request, "exit_agent", pane_id, detail, outcome=f"error: {type(e).__name__}")
         raise HTTPException(500, "tmux could not type /exit into the pane") from e
     _audit(request, "exit_agent", pane.id, detail)
+    return {"ok": True}
+
+
+@app.post("/api/stale/stop")
+def stop_stale(body: StaleStopBody, request: Request):
+    """Stop the stale sessions the user ticked, keeping each resumable (stale.stop). Never
+    called but by that tap: the daemon itself stops nothing."""
+    states = {s.get("pane_id"): s for s in app.state.watcher.states}
+    stopped, refused = [], []
+    for pane_id, birth, sid in body.panes:
+        detail = f"session={sid[:64]}"
+        try:
+            pane = tmux.find_pane(pane_id)  # a failed lookup refuses this one, not the batch
+            if not pane or pane.pid != birth or pane_id not in states:
+                raise ValueError("the pane changed")  # noqa: TRY301
+            if not app.state.watcher.pane_parse_valid(pane_id):  # its card is an old one
+                raise ValueError("its latest read failed")  # noqa: TRY301
+            stale.stop(states[pane_id], pane, sid)
+        except (ValueError, OSError, subprocess.CalledProcessError) as e:
+            _audit(request, "stale_stop", pane_id, detail, outcome=f"rejected: {e}"[:80])
+            # Why, for the phone to name: a tmux or signal failure may come after the signal.
+            refused.append([pane_id, str(e) if isinstance(e, ValueError)
+                            else "it failed partway; look at its pane"])
+            continue
+        _audit(request, "stale_stop", pane_id, detail)
+        stopped.append(pane_id)
+    app.state.watcher.wake()
+    return {"ok": True, "stopped": stopped, "refused": refused}
+
+
+@app.post("/api/stale/resume")
+def resume_stale(body: StaleBody, request: Request):
+    """`claude --resume` a session stopped from the Stale list (stale.resume)."""
+    detail = f"session={body.session_id[:64]}"
+    try:
+        pane_id = stale.resume(body.session_id)
+    except LookupError as e:
+        _refuse(request, "stale_resume", detail, 404, str(e))
+    except (ValueError, tmux.PaneChangedError, subprocess.CalledProcessError) as e:
+        _refuse(request, "stale_resume", detail, 409, str(e) or type(e).__name__)
+    _audit(request, "stale_resume", pane_id, detail)
+    return _opened(pane_id)
+
+
+@app.get("/api/stale/turns")
+def stale_turns(session_id: str, n: Annotated[int, Query(ge=1, le=200)] = 6,
+                transcript: str | None = None):
+    """The Old sessions reader's last `n` turns of a session in that view: one stale here
+    or stopped from it, never any other transcript. `transcript` names the row's own copy."""
+    listed = [*stale.stopped(), *((s.get("stale") or {}) for s in app.state.watcher.states)]
+    rows = [f for f in listed if f.get("session_id") == session_id
+            and (not transcript or f.get("transcript") == transcript)]
+    if not rows:
+        raise HTTPException(404, "not an old session")
+    try:  # the path the row holds, never the one asked with
+        return stale.read(session_id, n, rows[0].get("transcript"))
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from e
+
+
+@app.post("/api/stale/forget")
+def forget_stale(body: StaleBody, request: Request):
+    """Drop a stopped session's Resume: its conversation stays on disk, as any other."""
+    stale.forget(body.session_id)
+    app.state.watcher.nudge()  # the stopped list is no pane's: answer the long-polls now
+    _audit(request, "stale_forget", "-", f"session={body.session_id[:64]}")
     return {"ok": True}
 
 
