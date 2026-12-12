@@ -334,6 +334,7 @@ def test_a_failed_worktree_undoes_the_run(client, repo, monkeypatch):
 
     def fails_second(cwd, *args, env=None):
         if args[:2] == ("worktree", "add") and args[3].endswith("2-claude"):
+            real(cwd, "branch", args[3], args[5])  # as git does, then fails to check out
             raise ValueError("disk full")
         return real(cwd, *args, env=env)
     monkeypatch.setattr(sbs, "_git", fails_second)
@@ -549,6 +550,17 @@ def test_leftover_files_go_only_when_the_user_saw_that_list(client, repo):
     e = client.post(url, json={"entry": 1, "delete": kept["id"]}).json()["entries"][1]
     assert (e["kept"], e["deleted"], tree.exists()) == (None, 2, False)
     assert git(repo, "show", f"{e['branch']}:rye.txt") == "rye"
+
+
+def test_a_file_new_in_a_listed_folder_needs_a_fresh_look(client, repo):
+    run, tree = saved(client, repo)
+    (tree / "crumbs").mkdir()
+    (tree / "crumbs/rye.txt").write_text("rye\n")
+    kept = discarded(run)["kept"]
+    assert kept["left"] == ["crumbs/"]
+    (tree / "crumbs/oats.txt").write_text("oats\n")  # since it was shown: still "crumbs/"
+    sbs.discard(run["id"], 1, kept["id"])
+    assert (tree / "crumbs/oats.txt").exists()
 
 
 def test_delete_never_takes_what_is_not_a_file(client, repo):
