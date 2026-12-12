@@ -209,6 +209,20 @@ def install() -> None:
     if hasattr(server, "report"):  # no transcript, index or GitHub is read
         server.report.build = lambda _s, _files, worked: (
             demo.REPORT if worked[0]["pane_id"] == "%8" else demo.NO_PR_REPORT)
+    if hasattr(server, "side_by_side"):  # the fleet's one run; its repositories are invented
+        server.side_by_side.runs = lambda: [
+            r | {"entries": [e | {"server": tmux.server_uid()} for e in r["entries"]]}
+            for r in demo.side_by_side_runs()]
+        server.side_by_side.facts = lambda _run, n: demo.side_by_side_facts(n)
+        server.side_by_side.source = lambda _cwd: {"repo": "/work/shop-api", "base": "7be41c09d2",
+                                                   "from": "main", "uncommitted": 2, "inside": "",
+                                                   "submodules": False,
+                                                   "ignored": [".env", "dist/"]}
+        server.side_by_side.stamp = lambda: "demo"
+        server.side_by_side.models = lambda e, _cwd: (["example/large-2", "example/small-2"]
+                                                if e["icon"] == "opencode" else [])
+        server.side_by_side.observe = lambda _states: None
+        server.side_by_side.repos = lambda _dirs: ["/work/shop-api", "/work/docs-site"]
     # A fixed model menu, so the chat button shows on every machine whatever keys it holds;
     # the socket itself is dropped (the screenshot browser stubs it), so no provider is called.
     server.DOCS_MOUNTED = True  # the Docs link shows as on a real deploy, built or not

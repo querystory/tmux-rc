@@ -508,6 +508,56 @@ NO_PR_REPORT = {
                       "inputs.",
              "left": "The benchmark finished: the new one is 1.8 times faster. Nothing was "
                      "waiting.", "state": "done"}}
+# A side-by-side run (openbus/side_by_side.py): one harness on two models, and another one.
+RUN_DIFFS = {
+    "src/import/csv.ts": [("@@ -12,4 +12,6 @@ export function parse(text) {",
+                           "   const lines = text.split('\\n');",
+                           "-  return lines.map(row);", "+  const rows = lines.filter(Boolean);",
+                           "+  if (!rows.length) return [];", "+  return rows.map(row);"),
+                          ("@@ -14,1 +14,1 @@ export function parse(text) {",
+                           "-  return lines.map(row);",
+                           "+  return lines.map(row).filter(Boolean);")],
+    "test/csv.test.ts": [("@@ -20,0 +21,3 @@", "+test('an empty file has no rows', () => {",
+                          "+  expect(parse('')).toEqual([]);", "+});")],
+}
+_RUN = "3c9e51d0"
+
+
+def _run_entry(n: int, icon: str, label: str, model: str | None, ran: str, pane: int,
+               cost: str | None = None) -> dict:
+    return {"label": label, "icon": icon, "model": model, "ran": ran, "cost": cost,
+            "branch": f"side-by-side/{_RUN}/{n}-{icon}",
+            "worktree": f"/work/side-by-side/{_RUN}/shop-api-{n}-{icon}",
+            "pane": f"%{pane}", "birth": None, "started": NOW - 1500}
+
+
+def side_by_side_runs() -> list[dict]:
+    titles = [line.split("|")[3] for line in ROWS.splitlines()]
+    return [{"id": _RUN, "prompt": ("Importing an empty CSV throws. Make it import zero rows, "
+                                    "and add a test."),
+             "repo": "/work/shop-api", "base": "7be41c09d2", "from": "main", "uncommitted": 0,
+             "created": NOW - 1500, "pick": None, "entries": [
+                 _run_entry(1, "opencode", "OpenCode", "example/large-2", "Large 2",
+                            titles.index("log triage") + 1, "$0.31"),
+                 _run_entry(2, "opencode", "OpenCode", "example/small-2", "Small 2",
+                            titles.index("invoice parser") + 1, "$0.04"),
+                 _run_entry(3, "codex", "Codex", None, "GPT Example",
+                            titles.index("node pool resize") + 1)]}]
+
+
+def side_by_side_facts(n: int) -> dict:
+    """What each entry changed: the first fixes and tests it, the second only fixes it, the
+    third changed nothing."""
+    chosen = [{p: d[0] for p, d in RUN_DIFFS.items()},
+              {"src/import/csv.ts": RUN_DIFFS["src/import/csv.ts"][1]}, {}][n]
+    files = [{"path": p, "added": sum(x[0] == "+" for x in d),
+              "removed": sum(x[0] == "-" for x in d)} for p, d in chosen.items()]
+    text = "".join(f"diff --git a/{p} b/{p}\n--- a/{p}\n+++ b/{p}\n" + "\n".join(d) + "\n"
+                   for p, d in chosen.items())
+    return {"files": files, "diff": text, "cut": False, "commits": 0, "elsewhere": 0,
+            "uncommitted": len(files)}
+
+
 MEMORY = {"swap_pct": 82, "pressure": 3.4, "high": True}
 
 
