@@ -251,6 +251,7 @@ actually hit:
 | `325_claude_review_your_answers_menu` | synthetic: Claude Code's multi-question "Review your answers" screen under its tab row → a menu with "Submit answers" and "Cancel" in `options`, none in `question.items` |
 | `326_antigravity_login_method_cursor_picker` | synthetic: Antigravity CLI's sign-in picker, digits on its rows under a `>` highlight; agy drops a typed digit → a cursor question selected on row 0 with the arrow keymap |
 | `329_claude_mode_is_its_status_line` | synthetic: a finished turn whose status line reads "⏵⏵ auto mode on" → mode "auto mode" from the status line, not `plan` |
+| `330_codex_daemon_restart_picker_is_cursor` | synthetic: Codex's background-server restart dialog, digits on its rows under a `›` highlight and no key-hint footer; a digit only moves Codex's highlight → a cursor question selected on row 1 with the arrow keymap |
 | `332_claude_question_names_rows_reads_alone` | synthetic: a closing "go ahead with 1 and rewrite 4?" under a numbered list → `question.ask` names the two rows' work, and no reply button keeps a row number |
 | `340_claude_chinese_summary_language` | synthetic: `summary_language` zh-CN → a Chinese headline, and the question prompt left as the English sentence on screen |
 
