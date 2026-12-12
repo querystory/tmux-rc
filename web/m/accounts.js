@@ -87,8 +87,10 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
   // The account a new window in this session starts on: the dir its tmux environment sets,
   // else (nothing sets it) the provider's standard dir; null if that is no signed-in account.
   // On another machine, that machine's standard dir (default_on: openbus/peers.py).
+  // A session's tmux defaults; a new session's ("") are its machine's global ones ("lab:").
+  const envOf = (session, m = machineOfPane(session)) => defaults[session || (m && `${m}:`)];
   const defaultOf = (session, provider, m = machineOfPane(session)) => {
-    const dir = defaults[session]?.[provider], p = dir ? byDir(dir) : profiles.find((a) => a.provider === provider && (a.default_on ? a.default_on.includes(m) : a.default));
+    const dir = envOf(session, m)?.[provider], p = dir ? byDir(dir) : profiles.find((a) => a.provider === provider && (a.default_on ? a.default_on.includes(m) : a.default));
     return p?.signed_in ? p : null;
   };
 
@@ -185,7 +187,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
 
   // ---- New window: after an agent with several accounts is picked, its account step, preset
   // to the session's default (what would start today), then Start; Back returns to the agents ----
-  const set = (session, provider) => !!defaults[session]?.[provider]; // its tmux env names a dir
+  const set = (session, provider, m) => !!envOf(session, m)?.[provider]; // its tmux env names a dir
   // New session mode: what it starts on (its default is set once it exists).
   const startsOn = (def) => def ? `A new session starts on <b style="color:var(--acct-${def.color})">${esc(def.name)}</b>.` : "A new session starts on none of these accounts.";
   // `machine()`: the machine the window opens on ("" the hub), whose accounts it offers.
@@ -464,7 +466,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     badge: (paneId) => { const p = ofPane(paneId); return p ? badge(p) : ""; },
     // A session's own default, per provider with several: where its dir differs from the
     // global environment's (under "", which the server folds into every session).
-    sessionBadge: (session) => Object.keys(ENV).filter((pr) => several(pr) && set(session, pr) && defaults[session][pr] !== defaults[""]?.[pr]).map((pr) => defaultOf(session, pr)).filter(Boolean).map((p) => badge(p)).join(""),
+    sessionBadge: (session) => Object.keys(ENV).filter((pr) => several(pr) && set(session, pr) && defaults[session][pr] !== envOf("", machineOfPane(session))?.[pr]).map((pr) => defaultOf(session, pr)).filter(Boolean).map((p) => badge(p)).join(""),
     // The consent card: which account a chat action lands on.
     consent: (paneId) => { const p = ofPane(paneId); return p ? `<small class="voice-meta acct-on">on ${badge(p)}</small>` : ""; },
     profile: byDir, list: () => profiles, chip: (p) => badge(p), owner: owning, // the Fleet graph's Account lens

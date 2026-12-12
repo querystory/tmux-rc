@@ -84,8 +84,8 @@ def test_peer_news_opens_through_the_hub_and_is_pushed_once():
     fleet = fleet_with(peer)
     assert fleet.news() == [{**NEWS, "tag": "scratch:lab:wip",
                              "url": "/m#view=scratch&open=%2Fscratch%2Flab%253Awip%2F"}]
-    pushed = []
-    fleet.announce = pushed.append
+    pushed, full = [], False
+    fleet.announce = lambda m: not full and not pushed.append(m)
     lab = fleet.peers["lab"]
     lab.news_at = None
     fleet._landed(lab, {"scratch": [NEWS]})  # coming online: old news
@@ -94,6 +94,12 @@ def test_peer_news_opens_through_the_hub_and_is_pushed_once():
     fleet._landed(lab, {"scratch": [NEWS, {**NEWS, "at": 6, "title": "Ready: B"}]})
     assert [m["title"] for m in pushed] == ["Ready: B"]
     assert "at" not in pushed[0] and pushed[0]["tag"] == "scratch:lab:wip"
+    # A full queue refuses one: it is not marked seen, so the next poll sends it.
+    full, later = True, [NEWS, {**NEWS, "at": 7, "title": "Ready: C"}]
+    fleet._landed(lab, {"scratch": later})
+    full = False
+    fleet._landed(lab, {"scratch": later})
+    assert [m["title"] for m in pushed] == ["Ready: B", "Ready: C"]
 
 
 def proxy(fleet):
@@ -208,3 +214,11 @@ def test_the_hub_serves_its_peers_scratch(tmp_path):
     assert out["listing"] == ["mine"]  # what the hub lists for a hub: its own, never a peer's
     assert out["recent"] == ["mine/", "lab%3Awip/"]
     assert out["act"] == {"done": ["lab:wip"]}
+
+
+def test_a_scratch_move_names_one_machine():
+    # A bare folder or pane is the hub's: one beside a peer's is refused, never forwarded.
+    client = proxy(fleet_with(peer))
+    for path, pane in [("/api/scratch/wip/pane", "lab:%9"), ("/api/scratch/lab:wip/pane", "%9")]:
+        r = client.put(path, json={"pane": pane, "birth": "9"})
+        assert (r.status_code, r.text) == (400, "One request, one machine")

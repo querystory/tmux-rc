@@ -202,7 +202,7 @@ const scope = $("session-atlas")._scope = { tools: [], session: "", pick: (tools
 const ofAgent = (p) => !scope.tools.length || scope.tools.includes(p.tool || "other");
 // The machine filter (the URL's mach=, machines.js): with peers only, beside the accounts'.
 // A link's mach= on a hub without peers narrows nothing, so it neither counts nor shows.
-let machFilter = [];
+let machFilter = [], usageMach = [];
 const machOn = () => hasPeers() ? machFilter : [];
 const inScope = (p) => accounts.matches(p) && onMachines(p, machFilter); // the account and machine filters
 // A peer pane's chip, by its id ("lab:%3"); the hub's panes have none.
@@ -449,7 +449,9 @@ function route() {
   linked = state.draft || (changed ? null : linked); // a reroute on the same pane (a resize) keeps it
   ({ dashboard, view, filter, page } = state);
   scope.tools = state.agent;
-  if (String(machFilter) !== String(state.mach)) { machFilter = state.mach; paintUsage(); } // the meters follow it too
+  // The meters follow it too: compared with what they last drew, since a control sets machFilter before routing here.
+  machFilter = state.mach;
+  if (String(usageMach) !== String(machFilter)) { usageMach = machFilter; paintUsage(); }
   if (state.q !== $("search").value.trim()) $("search").value = state.q; // a reload, a link or Back: typing writes the URL, not this
   if (accounts.follow(state.acct)) paintUsage(); // the strip and meters are filtered too
   if (page !== wasPage) { $("dash-page").replaceChildren(); $("dash-page")._signature = null; } // each view builds afresh
@@ -1455,7 +1457,6 @@ function renderLinks(el, links, chevron = false) {
 // most once a minute while its overview shows: they stay in Links as long as they exist.
 const scratchPages = new Map();
 function pageLinks(pane) {
-  if (onPeer(pane)) return [];
   const id = pane?.pane_id, key = paneKey(id), had = scratchPages.get(key); // a reused id is another pane
   if (id && overviewVisible() && !(had?.at > Date.now() - 60000)) {
     scratchPages.set(key, { at: Date.now(), links: had?.links || [] });

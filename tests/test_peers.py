@@ -261,8 +261,10 @@ def test_same_login_on_two_machines_is_one_account():
     assert lab_only["on"] == {"lab": "/home/u/.claude"}
     # Each machine's standard dir, for a new window there that names no account.
     assert (work["default_on"], home["default_on"], lab_only["default_on"]) == ([""], [], ["lab"])
-    # Sessions: lab's own defaults, prefixed; one equal to lab's global default says nothing.
-    assert merged["sessions"] == {"lab:exp": {"claude": "lab:/home/u/.claude-w"}}
+    # Sessions: lab's own defaults, prefixed; its global one (a new session there) as "lab:".
+    assert merged["sessions"] == {"lab:": {"claude": "lab:/home/u/.claude"},
+                                  "lab:main": {"claude": "lab:/home/u/.claude"},
+                                  "lab:exp": {"claude": "lab:/home/u/.claude-w"}}
     assert merged["shared"] == HUB["shared"]
 
 

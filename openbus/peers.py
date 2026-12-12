@@ -53,7 +53,10 @@ STATE_READ = 40.0  # a peer holds /api/state ~25s before answering unchanged
 FORWARD_READ = 300.0  # a forwarded call may hold as long (live frames) or work longer (compose)
 RETRY = 5.0  # after a failed poll: a peer that is down is retried, not hammered
 MACHINE_COLORS = 6  # style.css's --mach-0 .. --mach-5, as machines.js counts them
-FETCH = 8.0  # a peer's accounts or usage, asked on the phone's behalf: a slow one is left out
+# A peer's accounts or usage, asked on the phone's behalf: a slow one is left out, in all
+# (sign-in included) well inside the phone's own 8s (app.js REQUEST_TIMEOUT_MS), so the hub
+# still answers with its own.
+FETCH = 4.0
 # A peer down no longer than this keeps its last panes: a tunnel relay that caps each
 # connection (an hour, say) drops it for a few seconds as it reconnects, and a fleet whose
 # panes vanish and return on every such blip tells the user a machine is gone when it is not.
@@ -179,7 +182,8 @@ class Fleet:
         self.seq = 0  # bumps on every change to any peer's state; part of the hub's version
         self._changed = asyncio.Event()
         self.client = httpx.AsyncClient(timeout=httpx.Timeout(10.0, read=FORWARD_READ))
-        self.announce = lambda _message: None  # a push to every device (server.py: PushSender)
+        # A push to every device (server.py): falsy when it must be sent again later.
+        self.announce = lambda _message: True
 
     @classmethod
     def from_env(cls) -> Fleet | None:
@@ -255,14 +259,19 @@ class Fleet:
     def _landed(self, peer: Peer, state: dict) -> None:
         """Push each page that landed on the peer since the hub last looked (its push.py
         news, newer than the newest seen): the phone subscribes only here. Whatever a peer
-        lists as it comes online is old news, as push.py's own startup scan is."""
-        fresh = [n for n in state.get("scratch") or []
-                 if isinstance(n, dict) and isinstance(n.get("at"), int)]
-        newest = max((n["at"] for n in fresh), default=peer.news_at or 0)
+        lists as it comes online is old news, as push.py's own startup scan is. One the
+        sender refuses (a full queue) stops the walk there: the next poll sends it again."""
+        fresh = sorted((n for n in state.get("scratch") or []
+                        if isinstance(n, dict) and isinstance(n.get("at"), int)),
+                       key=lambda n: n["at"])
         for n in fresh if peer.news_at is not None else ():
-            if n["at"] > peer.news_at and (message := news(n, peer.name)):
-                self.announce({k: v for k, v in message.items() if k != "at"})
-        peer.news_at = max(peer.news_at or 0, newest)
+            if n["at"] <= peer.news_at:
+                continue
+            if (message := news(n, peer.name)) and not self.announce(
+                    {k: v for k, v in message.items() if k != "at"}):
+                return
+            peer.news_at = n["at"]
+        peer.news_at = max([peer.news_at or 0, *(n["at"] for n in fresh)])
 
     def news(self) -> list[dict]:
         """Every peer's scratch news, as the hub tells it (news), for /api/state."""
@@ -326,14 +335,14 @@ class Fleet:
         is left out, as its panes are: the hub answers with what it has."""
         async def one(peer: Peer):
             try:
-                r = await self.client.get(f"{peer.url}{path}", params=params,
-                                          headers=await peer_auth.headers_for(peer),
-                                          timeout=httpx.Timeout(FETCH))
+                async with asyncio.timeout(FETCH):
+                    r = await self.client.get(f"{peer.url}{path}", params=params,
+                                              headers=await peer_auth.headers_for(peer))
                 if refusal(peer, r):
                     return None
                 r.raise_for_status()
                 return r.json()
-            except (httpx.HTTPError, ValueError, peer_auth.AuthError) as e:
+            except (TimeoutError, httpx.HTTPError, ValueError, peer_auth.AuthError) as e:
                 logger.info("Machine %s: %s failed: %s", peer.name, path, e or type(e).__name__)
                 return None
         online = [p for p in self.peers.values() if p.state is not None]
@@ -428,12 +437,10 @@ def merge_accounts(local: dict, remote: dict[str, dict]) -> dict:
             out.append(mine)
             if mine.get("identity") and mine["signed_in"]:
                 by_identity[mine["identity"]] = mine
-        # A session's default only where it differs from the machine's own (under ""),
-        # which the hub's "" cannot speak for.
-        base = doc.get("sessions", {}).get("", {})
+        # Every session's default as the peer reports it, its global one (a new session
+        # there) under "lab:", since the hub's "" cannot speak for another machine.
         for session, dirs in doc.get("sessions", {}).items():
-            if session and (own := {t: tag(d, name) for t, d in dirs.items() if d != base.get(t)}):
-                sessions[tag(session, name)] = own
+            sessions[f"{name}{SEP}{session}"] = {t: tag(d, name) for t, d in dirs.items()}
     return {**local, "profiles": out, "sessions": sessions}
 
 
@@ -496,9 +503,12 @@ class PeerProxy:
             path, hit = _by_path(fleet, scope["path"])
         except ValueError as e:
             return await PlainTextResponse(str(e), status_code=404)(scope, receive, send)
+        # A scratch folder or pane named bare is the hub's, so a request that names a peer's
+        # alongside it is refused below rather than acting on the wrong machine's.
+        folder = path.startswith(PATHS[1:])
         if hit:
             named[hit[0].name] = hit[0]
-        elif path.startswith("/api/panes/%"):
+        elif path.startswith("/api/panes/%") or folder:
             named[""] = None
         if machine := request.query_params.get("machine"):  # "" or none: the hub
             if machine not in fleet.peers:
@@ -514,6 +524,9 @@ class PeerProxy:
                 routes = {k: r for k in ROUTED
                           if isinstance(doc, dict) and (r := fleet.route(doc.get(k)))}
                 named |= {r[0].name: r[0] for r in routes.values()}
+                if folder and isinstance(doc, dict) and any(
+                        str(doc.get(k)).startswith("%") for k in ("pane", "pane_id")):
+                    named[""] = None
                 if routes:
                     body = json.dumps({**doc, **{k: r[1] for k, r in routes.items()}}).encode()
         if len(named) > 1:

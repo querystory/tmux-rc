@@ -188,7 +188,7 @@ const PEERS = [
   ["machines-wide-list", WIDE, "light", "#pane=%2509"],
   ["machines-wide-filter", WIDE, "dark", "", (page) => page.click("#side-filter-picker summary")],
   ["machines-wide-filtered", WIDE, "light", "#mach=lab"],
-  ["machines-wide-graph", WIDE, "light", "#view=graph", (page) => page.click('.fg-lenses [data-lens="machine"]')],
+  ["machines-wide-graph", WIDE, "light", "#view=graph", async (page) => { const lens = page.locator('.fg-lenses [data-lens="machine"]'); if (await lens.count()) await lens.click(); }], // a base without the lens shoots the graph as is
   ["machines-mobile-list", PHONE, "light", ""],
   ["machines-mobile-list-dark", PHONE, "dark", ""],
 ];

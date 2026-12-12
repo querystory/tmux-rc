@@ -549,7 +549,9 @@ async def lifespan(app: FastAPI):
     app.state.worktrees = Worktrees()
     app.state.fleet = Fleet.from_env()  # other machines' daemons, shown beside this one's panes
     if app.state.fleet:  # a page that lands on a peer notifies here, where the phone subscribed
-        app.state.fleet.announce = app.state.push.sender.send
+        # Refused only by a full queue: with no device subscribed there is no one to retry for.
+        app.state.fleet.announce = lambda message, sender=app.state.push.sender: (
+            sender.send(message) or not sender.store.subscriptions())
     tasks = [asyncio.create_task(app.state.usage.run(app.state.watcher)),
              asyncio.create_task(app.state.worktrees.run(app.state.watcher))]
     if app.state.fleet:

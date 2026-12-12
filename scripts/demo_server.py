@@ -77,7 +77,10 @@ PEERS = os.environ.get("TMUXRC_DEMO_PEERS") == "1"
 def _peer_fleet():
     """A hub's Fleet that never dials out: lab's state as its long-poll would hold it, gpu
     unreachable, and lab's accounts and usage as fetch() would bring them."""
-    from openbus import peers  # here: a base tree that predates peers has none
+    try:
+        from openbus import peers  # here: a base tree that predates peers has none
+    except ImportError:
+        return None  # its baseline: one machine, as that tree draws it
 
     fleet = peers.Fleet(peers.parse("lab=http://lab.invalid:18030 gpu=http://gpu.invalid:18030"))
     fleet.peers["lab"].state = {"version": 1, "panes": demo.peer_panes()}
