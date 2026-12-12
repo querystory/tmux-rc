@@ -162,20 +162,25 @@ function bindings(q) {
   };
 }
 
-// The one option a highlighted row as drawn names, else null: the option it is exactly,
-// or failing that the one it starts with ahead of a value column, as classify grounds it.
-// Identical duplicates stay unresolved: a label alone can't say which one it is. A stepper
-// row's value sits between ‹ › arrows its option leaves out, read so only where the row as
-// drawn names no option (classify's highlighted_row).
+// A row as drawn that is option o beside a value column or a " · description", or o with
+// its description cut where the row wraps ("Pro plan ·"), which only a separator drawn on
+// the row evidences; never more words of a longer label (classify's _beside).
+const beside = (drawn, o) => (drawn.startsWith(`${o} `) && !/^[\p{L}\p{N}]/u.test(drawn.slice(o.length + 1)))
+  || (o.startsWith(`${drawn} `) && drawn.split(/\s+/).some((w) => w && !/[\p{L}\p{N}]/u.test(w)));
+
+// The one option a highlighted row as drawn names, else null, as classify's highlighted_row
+// grounds it: the option it is exactly, or failing that the one it is beside. Identical
+// duplicates stay unresolved: a label alone can't say which one it is. A stepper row's
+// value sits between ‹ › arrows its option leaves out, read so only where the row as drawn
+// names no option. Any exact match wins first, so "Wait ‹ 30s ›" is "Wait 30s", not "Wait";
+// a looser match reads both forms at once, and two options it could be name nothing.
 function rowIndex(options, label) {
   if (typeof label !== "string") return null;
-  const at = (named) => options.flatMap((o, i) => (named(o) ? [i] : []));
-  for (const drawn of [label, label.replace(/‹ (.*?) ›/g, "$1")]) {
-    const exact = at((o) => o === drawn);
-    const named = exact.length ? exact : at((o) => drawn.startsWith(`${o}  `));
-    if (named.length) return named.length === 1 ? named[0] : null;
-  }
-  return null;
+  const at = (named) => options.flatMap((o, i) => (typeof o === "string" && named(o) ? [i] : []));
+  const forms = [label, label.replace(/‹ (.*?) ›/g, "$1")];
+  const named = [at((o) => o === forms[0]), at((o) => o === forms[1]),
+    at((o) => forms.some((drawn) => beside(drawn, o)))].find((found) => found.length);
+  return named?.length === 1 ? named[0] : null;
 }
 
 // The next frame a walk plans off: the screen a delivered key made, as /send read it back,
