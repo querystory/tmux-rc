@@ -446,7 +446,7 @@ def _complete(
     config = {"temperature": 0.0}
     if system is not None:
         config.update(system_instruction=system, response_mime_type="application/json",
-                      thinking_config=thinking and types.ThinkingConfig(thinking_level=thinking))
+                      thinking_config=_thinking_config(thinking, types))
     resp = _generate(model=_MODEL, contents=parts, config=types.GenerateContentConfig(**config))
     answer = resp.text
     if not isinstance(answer, str) or not answer.strip():
@@ -481,6 +481,23 @@ def _unwrap_json_fence(text: str) -> str:
     if not body.endswith("```"):
         return text
     return body[:-3].strip()
+
+
+_THINKING_OFF = frozenset({"off", "disabled", "none", "false", "0"})
+_THINKING_LEVELS = frozenset({"minimal", "low", "medium", "high"})
+
+
+def _thinking_config(thinking: str | None, types):
+    raw = os.environ.get("TMUXRC_LLM_THINKING") if thinking is None else thinking
+    val = (raw or "").strip().lower()
+    if not val:
+        return None
+    if val in _THINKING_OFF:
+        return types.ThinkingConfig(thinking_budget=0)
+    if val in _THINKING_LEVELS:
+        return types.ThinkingConfig(thinking_level=val)
+    logger.warning("Ignoring unknown thinking setting %r", raw)
+    return None
 
 
 def classify_text(
