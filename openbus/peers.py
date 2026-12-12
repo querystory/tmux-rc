@@ -350,9 +350,11 @@ class Fleet:
         return {p.name: d for p, d in zip(online, docs, strict=True) if isinstance(d, dict)}
 
     def machines(self, host: str) -> list[dict]:
+        # `booted`: its inventory is known, so a pane missing from it is gone, not pending.
         return [{"name": host, "online": True}] + [
             {"name": p.name, "online": p.state is not None, "error": p.error,
-             "stale": bool(p.state and p.state.get("stale"))}
+             "stale": bool(p.state and p.state.get("stale")),
+             "booted": bool(p.state) and p.state.get("booted") is not False}
             for p in self.peers.values()]
 
     def route(self, value) -> tuple[Peer, str] | None:
@@ -515,15 +517,20 @@ class PeerProxy:
         folder = path.startswith(PATHS[1:])
         if hit:
             named[hit[0].name] = hit[0]
-        elif path.startswith("/api/panes/%") or folder:
+        # Any other pane path is a local tmux address (%id or session:window.pane, as
+        # tmux.find_pane takes): "lab:0.0" is still the hub's own session lab.
+        elif folder or (path.startswith("/api/panes/")
+                        and path.removeprefix("/api/panes/").partition("/")[0]):
             named[""] = None
         if machine := request.query_params.get("machine"):  # "" or none: the hub
             if machine not in fleet.peers:
                 return await PlainTextResponse(f"No machine {machine}",
                                                status_code=404)(scope, receive, send)
             named[machine] = fleet.peers[machine]
+        # Only a body of a stated, small size is read to look: a chunked one (no length) or a
+        # large one streams on untouched, under the route's own limits.
         if request.method in ("POST", "PUT") and request.headers.get(
-                "content-type", "").startswith("application/json") and int(
+                "content-type", "").startswith("application/json") and 0 < int(
                 request.headers.get("content-length") or 0) <= BODY_MAX:
             body = await request.body()
             with suppress(ValueError):
@@ -555,7 +562,8 @@ def _by_path(fleet: Fleet, path: str) -> tuple[str, tuple[Peer, str] | None]:
     for base in PATHS:
         first, slash, rest = path.removeprefix(base).partition("/")
         if not path.startswith(base) or not (hit := fleet.route(first)) or (
-                (base, rest) in HUB_ANSWERS):
+                (base, rest) in HUB_ANSWERS) or (
+                base == "/api/panes/" and not hit[1].startswith("%")):  # lab:0.0: the hub's
             continue
         if any(s in (".", "..") or "\\" in s or "\0" in s for s in rest.split("/")) or (
                 base != "/api/panes/" and not scratch.folder_name(hit[1])):

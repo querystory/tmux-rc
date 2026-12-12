@@ -105,6 +105,7 @@ def test_ids_in_bodies_and_killed_replies():
     assert client.post("/api/panes/lab%3A%253/rename", json={"was": "main"}).status_code == 200
     # Two machines in one request: refused, not sent to either.
     for url, body in (("/api/panes/%253/rename", {"was": "lab:main"}),
+                      ("/api/panes/lab%3A0.0/rename", {"session": "lab:work"}),
                       ("/api/windows?machine=lab", {"session": "other:main"})):
         assert client.post(url, json=body).status_code == 400
     assert len(seen) == 2
@@ -116,6 +117,12 @@ class Dropped(httpx.AsyncByteStream):
         yield b""
 
 
+def test_a_local_tmux_address_is_not_a_peer():
+    client = hub(fleet_with(lambda r: httpx.Response(500)))
+    r = client.post("/api/panes/lab%3A0.0/send", json={"text": "hi"})
+    assert r.status_code == 404  # reached the hub's own routes (none here), not lab
+
+
 def test_unreachable_machine_is_a_502():
     def down(request):
         raise httpx.ConnectError("refused")
@@ -125,6 +132,15 @@ def test_unreachable_machine_is_a_502():
     mid = hub(fleet_with(lambda r: httpx.Response(
         200, headers={"content-type": "application/json"}, stream=Dropped())))
     assert mid.get("/api/panes/lab%3A%253/state").status_code == 502
+
+
+def test_chunked_and_scratch_bodies_stay_local():
+    client = hub(fleet_with(lambda r: httpx.Response(500)))
+    chunks = iter([json.dumps({"session": "lab:main"}).encode()])
+    r = client.post("/api/windows", content=chunks, headers={"content-type": "application/json"})
+    assert r.json() == {"local": {"session": "lab:main"}}  # streamed to the hub, unread
+    r = client.put("/api/scratch/page/pane", json={"pane_id": "lab:%3"})
+    assert r.status_code == 400  # a hub page can't be bound to another machine's pane
 
 
 def test_unknown_machine_is_refused_not_the_hubs():
@@ -185,7 +201,7 @@ def test_follow_tracks_a_peer_coming_and_going(monkeypatch):
     assert lab.state is None and lab.error
     assert fleet.seq == 2  # it arrived once (the unchanged second answer is not news), then left
     assert fleet.machines("hub")[1] == {"name": "lab", "online": False, "error": lab.error,
-                                        "stale": False}
+                                        "stale": False, "booted": False}
 
 
 def test_unchanged_version_still_refreshes_state():
@@ -214,7 +230,7 @@ def test_booting_peer_is_not_hammered(monkeypatch):
 
     def peer(request):  # its watcher hasn't ticked: it answers at once, version 0
         asked.append(request)
-        return httpx.Response(200, json={"version": 0, "panes": [], "stale": True})
+        return httpx.Response(200, json={"version": 0, "panes": [], "stale": True, "booted": False})
 
     async def go():
         fleet = fleet_with(peer)
@@ -225,7 +241,27 @@ def test_booting_peer_is_not_hammered(monkeypatch):
     fleet = asyncio.run(go())
     assert len(asked) <= 4
     assert fleet.machines("hub")[1]["stale"] is True  # shown as stalled, not Live
+    assert fleet.machines("hub")[1]["booted"] is False  # its missing panes are pending, not gone
 
+
+def test_hold_wakes_on_either_machine_or_times_out():
+    """The hub's long-poll: the local watcher's wait (which times out on its own) or a peer."""
+    async def held(local, poke=None):
+        fleet = fleet_with(lambda r: httpx.Response(500))
+        loop = asyncio.get_running_loop()
+        if poke:
+            loop.call_later(0.02, poke, fleet)
+        start = loop.time()
+        await asyncio.wait_for(fleet.hold(local), 2)
+        return loop.time() - start
+
+    async def local_change():
+        changed = asyncio.Event()
+        asyncio.get_running_loop().call_later(0.02, changed.set)
+        return await held(changed.wait())
+    assert asyncio.run(local_change()) < 1  # a change here
+    assert asyncio.run(held(asyncio.sleep(10), poke=peers.Fleet._bump)) < 1  # a peer's change
+    assert 0.05 <= asyncio.run(held(asyncio.sleep(0.05))) < 1  # neither: the watcher's timeout
 
 
 # ── accounts and usage across machines ──────────────────────────────────────────

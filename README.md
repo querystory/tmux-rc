@@ -3,7 +3,7 @@
 [Website & documentation](https://querystory.github.io/tmux-rc/)
 
 Watch and control whatever runs in a tmux pane — AI coding agents like Codex, Claude
-Code, Gemini CLI, OpenCode and omp, or any other program that prints text — from your
+Code, Gemini CLI, OpenCode, omp and Freehand, or any other program that prints text — from your
 phone. A small local service reads a `tmux` pane, figures out what's happening, and
 shows a phone-native dashboard: status at a glance, alerts when an agent is blocked on
 a question, tappable answers, and a snapshot timeline.
@@ -188,8 +188,9 @@ the tunnel client ship in [`deploy/systemd/`](deploy/systemd/):
 
 ```bash
 make install-units                        # copy units, enable + start them, enable-linger
+make install-digest                       # daily + weekly digest pages and the dashboard's Digest card
 make install-agent-hooks                  # Claude Code hooks: agent-history index + safety guard
-make doctor                               # what this host is missing (hooks, guard, service)
+make doctor                               # what this host is missing (hooks, guard, units)
 journalctl --user -fu tmux-rc             # daemon logs (replaces watching a pane)
 systemctl --user restart tmux-rc          # after a git pull or a .env change
 systemctl --user restart tmux-rc.target   # both halves (daemon + tunnel)
@@ -270,6 +271,11 @@ uvx --from "git+https://github.com/querystory/tmux-rc.git" tmux-rc
 
 Loaded from `.env` at startup (real shell env vars still override). See `.env.example`.
 
+`TMUXRC_SUMMARY_LANGUAGE` accepts any BCP-47 tag or language name. The eight built-in
+names — English, German, French, Spanish, Japanese, Simplified Chinese, Traditional
+Chinese and Portuguese — are conveniences, not a closed list. Any other value is sent
+to the model unchanged (for example `ko`, `Korean`, `한국어`).
+
 | var | default | meaning |
 | --- | --- | --- |
 | `GEMINI_API_KEY` | — | AI Studio key for the LLM pass: the simplest setup, no GCP project needed. Used only when `GOOGLE_CLOUD_PROJECT` is unset. Keep it in `~/.config/tmux-rc/openai.env` (mode 600), not `.env` |
@@ -277,9 +283,14 @@ Loaded from `.env` at startup (real shell env vars still override). See `.env.ex
 | `GOOGLE_APPLICATION_CREDENTIALS` | — | absolute path to the Vertex service-account key ([why](docs/design/durable-vertex-auth.md)) |
 | `VERTEX_AI_REGION_GEMINI` | `global` | Vertex region |
 | `TMUXRC_GEMINI_MODEL` | `gemini-3.1-flash-lite` | the classifier model |
-| `TMUXRC_IN_PER_M` / `TMUXRC_OUT_PER_M` | `0.25` / `1.50` | its USD prices per 1M tokens, for the cost figures |
-| `TMUXRC_LLM_TIMEOUT_MS` | `20000` | per-call timeout |
+| `TMUXRC_LLM_API` | unset | `openai` for Chat Completions or `anthropic` for Messages. With these settings unset or blank, the classifier uses Vertex or AI Studio |
+| `TMUXRC_LLM_BASE_URL` | unset | API base URL including any path prefix |
+| `TMUXRC_LLM_MODEL` | unset | model ID as advertised by the configured endpoint |
+| `TMUXRC_LLM_API_KEY` | unset | dedicated optional key for the configured endpoint. Keep it in `~/.config/tmux-rc/openai.env` (mode 600) |
+| `TMUXRC_IN_PER_M` / `TMUXRC_OUT_PER_M` | Gemini `0.25` / `1.50`, compatible endpoints `0` / `0` | estimated USD per 1M input/output tokens. Compatible endpoints use a flat input rate including cached tokens |
+| `TMUXRC_LLM_TIMEOUT_MS` | `20000` | HTTP timeout in milliseconds. The overall call deadline adds 10 seconds |
 | `TMUXRC_NO_LLM` | unset | `1` runs heuristics-only (no model calls) |
+| `TMUXRC_SUMMARY_LANGUAGE` | unset (English) | language for model-written summaries: any BCP-47 tag or language name. Built in: English, German, French, Spanish, Japanese, Simplified Chinese, Traditional Chinese and Portuguese; other values pass through unchanged |
 | `TMUXRC_TARGET` | unset (all panes) | watch one pane: a pane id (`%3`) or `session:window[.pane]` by index. The derived labels `.env.example` describes also work; a card's title does not |
 | `TMUXRC_TMUX_SOCKET` | unset (default server) | a `tmux -L` socket name, for a dev daemon that must not touch your real server |
 | `TMUXRC_HOST` / `TMUXRC_PORT` | `127.0.0.1` / `18030` | HTTP bind |
@@ -291,7 +302,7 @@ Loaded from `.env` at startup (real shell env vars still override). See `.env.ex
 | `TMUXRC_API_DOCS` | unset | `1` serves `/apidocs` and `/apiredoc` (they load third-party JS); `/openapi.json` is always on |
 | `TMUXRC_DOCS_DIR` | `docs-site/serve` beside the package | the built docs site served at `/docs/` (`make docs`); absent = no Docs button |
 | `TMUXRC_ENTER_SETTLE_S` | `0.3` | pause between typed text and the Return that submits it; agent TUIs read a Return inside a paste burst as a newline. Raise it if a TUI swallows submits, `0` disables |
-| `TMUXRC_LAUNCHERS` | Claude, Codex, OpenCode, omp, Gemini, Antigravity, Shell | New session entries, inline JSON or a path to it: `[{"label":"Codex (high)","command":"codex -c model_reasoning_effort=high","icon":"codex"}]`. `icon`: a built-in logo (claude/codex/gemini/antigravity/opencode/omp/shell) or an image URL; `provider` (`claude`/`codex`) picks whose [accounts](docs/design/agent-accounts.md) it runs on when the icon does not say |
+| `TMUXRC_LAUNCHERS` | Claude, Codex, OpenCode, omp, Freehand, Gemini, Antigravity, Shell | New session entries, inline JSON or a path to it: `[{"label":"Codex (high)","command":"codex -c model_reasoning_effort=high","icon":"codex"}]`. `icon`: a built-in logo (claude/codex/gemini/antigravity/opencode/omp/freehand/shell) or an image URL; `provider` (`claude`/`codex`) picks whose [accounts](docs/design/agent-accounts.md) it runs on when the icon does not say |
 | `TMUXRC_LIVE_MODE` | unset (off) | `1` enables Chat and Voice ([Live Mode](docs/design/live-mode.md)) |
 | `TMUXRC_LIVE_REGION` | `us-central1` | Vertex region for voice models (needs one that serves them; not `global`) |
 | `TMUXRC_LIVE_MODELS` | Gemini 2.5 voice on Vertex, plus the chat defaults | the models Chat and Voice offer, inline JSON or a path (`.env.example` has the shape, backends and rates) |
@@ -303,6 +314,7 @@ Loaded from `.env` at startup (real shell env vars still override). See `.env.ex
 | `TMUXRC_SCRATCH_ADVERTISE` | unset (off) | `1` exports the scratch dir and URLs to tmux's global environment, so agents in new panes find it |
 | `TMUXRC_SCRATCH_URL` | unset | the URL you open tmux-rc at, plus `/scratch`, advertised with the dir |
 | `TMUXRC_THUMB_BROWSER` | Playwright's bundled headless Chromium | the browser that renders scratch thumbnails; never your own profile |
+| `TMUXRC_MENTIONS_DIR` | unset (off) | a folder of Markdown notes: a line starting `@claude <request>` (or `@codex`, `@gemini`, `@omp`) in one of its `.md` files opens a window with that agent started on the request, once — [docs/design/mention-trigger.md](docs/design/mention-trigger.md) |
 | `TMUXRC_HISTORY_DB` | `~/.local/state/tmux-rc/history.sqlite3` | the history database (pane history, usage, layouts for restore) |
 | `TMUXRC_AGENT_HISTORY` / `AGENT_HISTORY_DIR` | on `PATH` or `~/.local/bin` / `~/agent-history` | the `agent-history` binary Chat uses to find past conversations, and its index |
 | `TMUXRC_PREFER_IPV4` | `1` | outbound connections prefer IPv4; `0` if your v6 works and v4 does not |
@@ -311,6 +323,30 @@ Loaded from `.env` at startup (real shell env vars still override). See `.env.ex
 | `TMUXRC_METRICS_LOG` / `TMUXRC_LLM_LOG` | `/tmp/tmux-rc-metrics.jsonl` / `/tmp/tmux-rc-llm.log` | per-call cost ledger (JSONL) and the model's inputs and outputs, for debugging |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_EXPORTER_OTLP_HEADERS` | unset | OTLP/gRPC receiver for per-call telemetry, and its `authorization=Bearer <token>`; unset = off |
 | `TMUXRC_QSDEBUG` | unset | `1` also sends raw pane text and model output to telemetry (privacy: content leaves the host) |
+
+Set these three variables together in `.env` to use a compatible classifier endpoint.
+
+```dotenv
+TMUXRC_LLM_API=openai
+TMUXRC_LLM_BASE_URL=https://api.example.com/gateway/v1
+TMUXRC_LLM_MODEL=example-model
+```
+
+Replace the example URL and model ID with values supported by your endpoint. tmux-rc
+appends `/chat/completions` for `openai` or `/messages` for `anthropic`. HTTPS is
+required outside loopback. If the endpoint requires authentication, set
+`TMUXRC_LLM_API_KEY` in `~/.config/tmux-rc/openai.env`.
+
+These settings cover pane cards, idle summaries, and the scheduled digest. Chat
+Completions requires JSON-object mode for structured calls. Messages requests JSON in
+the prompt and allows up to 8,192 output tokens for structured calls. Image input
+requires a model that accepts PNGs. An invalid explicit configuration surfaces a
+classifier error and uses heuristics. Live Mode uses its own settings.
+
+The scheduled digest uses the same configured endpoint and model, and defaults to a
+600-second HTTP timeout when `TMUXRC_LLM_TIMEOUT_MS` is unset. Its Gemini-only model
+and thinking overrides apply on the legacy route. An empty `TMUXRC_LLM_API=` (or any
+other blank value) leaves the Vertex route in place.
 
 ### What it costs
 

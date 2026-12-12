@@ -175,7 +175,7 @@ def test_proxy_answers_become_peer_errors(signed_in, monkeypatch, answer, error)
         task.cancel()
     asyncio.run(go())
     assert fleet.machines("hub")[1] == {"name": "lab", "online": False, "error": error,
-                                        "stale": False}
+                                        "stale": False, "booted": False}
     app = FastAPI()
     app.state.fleet = fleet
     app.add_middleware(peers.PeerProxy)
