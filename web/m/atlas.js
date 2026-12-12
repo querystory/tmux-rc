@@ -695,7 +695,8 @@ export function renderAtlas(root, panes, navigate, logos, searchTopic = () => {}
   // scale, and its panes by state underneath. Sessions with live panes come first.
   // Their keys are the live panes plus the week's sessions (in the tool filter).
   const week = weekGroups.filter(g => inTools(scope, g.tool)).map(g => g.session);
-  const live = new Set(panes.map(p => p.session)), keys = scope.session ? [scope.session]
+  // A picked session keeps its card unless the history is left out and none of its panes show.
+  const live = new Set(panes.map(p => p.session)), keys = scope.session ? (own || live.has(scope.session) ? [scope.session] : [])
     : [...new Set([...live, ...week].filter(Boolean))].sort().sort((a, b) => live.has(b) - live.has(a));
   const multiples = el('section', 'atlas-panel atlas-multiples');
   const cards = root._cards ||= new Map();
