@@ -136,6 +136,24 @@ def test_scratch_paths_go_to_their_machine():
     assert client.get("/api/scratch/lab:wip/pane").json()["pane"] == "lab:%9"
 
 
+def test_the_hubs_own_folder_named_like_a_peers_stays_the_hubs(tmp_path):
+    seen = []
+    fleet = fleet_with(lambda q: seen.append(q) or peer(q))
+    fleet.scratch_root = str(tmp_path)
+    (tmp_path / "lab:wip").mkdir()  # a colon is legal in a folder's name
+    client = proxy(fleet)
+    assert client.get("/scratch/lab:wip/").json() == {"local": "lab:wip/"}
+    assert fleet.folder("lab:wip") is None
+    assert asyncio.run(fleet.scratch())[1] == []  # lab's wip can't be told from it: left out
+    assert [q.url.path for q in seen] == ["/api/scratch"]
+    # Archived, the name is still the hub's (its old link, Restore and Delete).
+    (tmp_path / "lab:wip").rename(tmp_path / ".archive")
+    (tmp_path / ".archive" / "lab:wip").mkdir()
+    assert fleet.folder("lab:wip") is None
+    assert fleet.folder("lab:other")[1] == "other"
+    assert fleet.route("lab:wip")[1] == "wip"  # a pane or session id is never a folder
+
+
 @pytest.mark.parametrize("path", [
     "/scratch/lab:wip/../../api/state", "/scratch/lab:..%2fapi/", "/scratch/lab:%2e%2e/x",
     "/scratch/lab:/", "/scratch/lab:.archive/x", "/scratch/lab:wip/%2e%2e/x",
@@ -172,6 +190,7 @@ server.scratch_sidecars.browser = lambda: None
 server.agent_history.reconcile = lambda: None
 server.app.state.history = server.History(server.Path(sys.argv[1]))
 fleet = server.app.state.fleet = fleet_with(peer)
+fleet.scratch_root = server.scratch.configured()
 c = TestClient(server.app, follow_redirects=False)
 out = {}
 gallery = c.get("/scratch/").text
@@ -194,6 +213,8 @@ mixed = c.post("/api/scratch", json={"action": "archive", "names": ["mine", "lab
 out["mixed"] = [mixed["done"], list(mixed["failed"])]
 out["all_failed"] = c.post("/api/scratch",
                            json={"action": "archive", "names": ["lab:boom"]}).status_code
+# The hub's own folder lab:own is archived here, never sent to lab as its "own".
+out["own"] = c.post("/api/scratch", json={"action": "archive", "names": ["lab:own"]}).json()
 print(json.dumps(out))
 """
 
@@ -203,6 +224,8 @@ def test_the_hub_serves_its_peers_scratch(tmp_path):
     (root / "mine").mkdir(parents=True)
     (root / "mine" / "index.html").write_text("<title>Mine</title>")
     (root / "mine" / "meta.json").write_text(json.dumps({"pane": "%9"}))
+    (root / "lab:own").mkdir()
+    (root / "lab:own" / "index.html").write_text("<title>Own</title>")
     env = {**os.environ, "AGENT_HISTORY_DIR": "/nonexistent", "TMUXRC_SCRATCH_DIR": str(root),
            "TMUXRC_PEERS": ""}
     out = json.loads(subprocess.run(
@@ -217,11 +240,14 @@ def test_the_hub_serves_its_peers_scratch(tmp_path):
     assert out["links"] == [{"title": "A chart", "href": "lab%3Awip/", "at": 2000.0,
                              "pending": True}]
     assert "A chart" not in out["mine"]
-    assert out["listing"] == ["mine"]  # what the hub lists for a hub: its own, never a peer's
+    # what the hub lists for a hub: its own, never a peer's
+    assert sorted(out["listing"]) == ["lab:own", "mine"]
     assert out["recent"] == ["mine/", "lab%3Awip/"]
     assert out["act"] == {"done": ["lab:wip"]}
     assert out["mixed"] == [["mine"], ["lab"]]
     assert out["all_failed"] == 502
+    assert out["own"] == {"done": ["lab:own"]}
+    assert (root / ".archive" / "lab:own" / "index.html").exists()
 
 
 def test_a_scratch_move_names_one_machine():

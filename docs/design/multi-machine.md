@@ -116,6 +116,10 @@ The hub only lists and forwards:
   `.` or `..`, so nothing climbs out. The hub's own `no_cache` middleware runs outside
   the proxy, so a forwarded page gets the hub's sandbox and `no-store`, never the peer's
   headers. A peer's redirect into its `/scratch/` is renamed under `lab:`.
+  A colon is legal in a folder's name, so a folder of the hub's own already called
+  `lab:wip` (live or archived) wins the name: its link and its Archive, Restore and Delete
+  stay on the hub, and lab's `wip` is left out of the hub's lists until the name is free
+  (`Fleet.folder`). Local first, so adding a peer never takes over a page that was there.
 - **Ready and Updated.** The hub already follows each peer's `/api/state`, which carries
   that peer's news (push.py). The hub adds it to its own, renamed, so every open app shows
   the notice, and pushes each one that is new since it last looked: the phone subscribes

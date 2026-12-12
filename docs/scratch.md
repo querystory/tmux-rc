@@ -297,8 +297,9 @@ machine's pages beside its own, a peer's folder `wip` named `lab:wip`, and open 
 through the hub at `/scratch/lab:wip/`, under the same sandbox. Nothing is copied: a page
 stays where its agent wrote it, and a peer that is offline simply drops out of the list.
 Its Ready notice and push, and messages from the viewer, reach the peer's pane. Pins and
-the Archived shelf stay per machine. The hub needs `TMUXRC_SCRATCH_DIR` set too, for the
-gallery to exist there.
+the Archived shelf stay per machine. A folder of the hub's own whose name already reads
+`lab:wip` stays the hub's, and lab's `wip` is left out of the hub's lists while it exists.
+The hub needs `TMUXRC_SCRATCH_DIR` set too, for the gallery to exist there.
 
 The reasoning behind the gallery, the sandbox, the sidecars and the archive is in the
 [design note](design/scratch-previews.md).

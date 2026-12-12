@@ -39,7 +39,7 @@ from starlette.background import BackgroundTask
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse, Response, StreamingResponse
 
-from . import peer_auth, scratch
+from . import peer_auth, scratch, scratch_markdown
 from .accounts import COLORS
 from .config import dotenv_path
 
@@ -184,6 +184,7 @@ class Fleet:
         self.client = httpx.AsyncClient(timeout=httpx.Timeout(10.0, read=FORWARD_READ))
         # A push to every device (server.py): falsy when it must be sent again later.
         self.announce = lambda _message: True
+        self.scratch_root: str | None = None  # the hub's own scratch (server.py), for folder()
 
     @classmethod
     def from_env(cls) -> Fleet | None:
@@ -291,7 +292,8 @@ class Fleet:
                 tags.append(f"{peer.name}={doc['tag']}")
                 listed = doc.get("pages") if isinstance(doc.get("pages"), list) else []
                 slot = slots[peer.name] % MACHINE_COLORS
-                cards += [c for raw in listed if (c := card(raw, peer.name, slot))]
+                cards += [c for raw in listed if (c := card(raw, peer.name, slot))
+                          and self.folder(c["name"])]  # not one the hub's own folder names
         return tags, cards
 
     async def _listing(self, peer: Peer, pages: bool):
@@ -363,6 +365,18 @@ class Fleet:
             return None
         name, sep, rest = value.partition(SEP)
         return (self.peers[name], rest) if sep and name in self.peers else None
+
+    def folder(self, name) -> tuple[Peer, str] | None:
+        """route() for a scratch folder. A colon is legal in a folder's name, so the hub's
+        own folder `lab:wip`, live or archived, stays the hub's: its card, link and Archive
+        never reach lab's unrelated `wip`, which the hub leaves out (scratch) while the
+        name is taken here."""
+        if not (hit := self.route(name)):
+            return None
+        root = self.scratch_root
+        own = root and scratch.folder_name(name) and any(os.path.lexists(os.path.join(
+            root, *under, name)) for under in ((), (scratch_markdown.ARCHIVE,)))
+        return None if own else hit
 
     async def forward(self, request: Request, peer: Peer, path: str, query: list,
                       body: bytes | None) -> Response:
@@ -569,7 +583,8 @@ def _by_path(fleet: Fleet, path: str) -> tuple[str, tuple[Peer, str] | None]:
     segment climbs (ValueError): the peer serves what the hub asks, wherever it points."""
     for base in PATHS:
         first, slash, rest = path.removeprefix(base).partition("/")
-        if not path.startswith(base) or not (hit := fleet.route(first)) or (
+        route = fleet.route if base == "/api/panes/" else fleet.folder
+        if not path.startswith(base) or not (hit := route(first)) or (
                 (base, rest) in HUB_ANSWERS) or (
                 base == "/api/panes/" and not hit[1].startswith("%")):  # lab:0.0: the hub's
             continue

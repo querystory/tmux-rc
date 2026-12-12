@@ -563,6 +563,7 @@ async def lifespan(app: FastAPI):
     app.state.worktrees = Worktrees()
     app.state.fleet = Fleet.from_env()  # other machines' daemons, shown beside this one's panes
     if app.state.fleet:  # a page that lands on a peer notifies here, where the phone subscribed
+        app.state.fleet.scratch_root = scratch.configured()  # its own folders stay its own
         # Refused only by a full queue: with no device subscribed there is no one to retry for.
         app.state.fleet.announce = lambda message, sender=app.state.push.sender: (
             sender.send(message) or not sender.store.subscriptions())
@@ -2698,7 +2699,7 @@ if _scratch_dir:
         that peer."""
         fleet, mine, theirs = _fleet(), [], {}
         for name in body.names:
-            if fleet and (hit := fleet.route(name)):
+            if fleet and (hit := fleet.folder(name)):
                 theirs.setdefault(hit[0].name, []).append(hit[1])
             else:
                 mine.append(name)
@@ -2817,7 +2818,7 @@ async def recent(n: Annotated[int, Query(ge=1, le=50)] = 5) -> dict:
         alive = {pane_key(server, s["pane_id"], watcher.pane_birth(s["pane_id"])): s["pane_id"]
                  for s in watcher.states}
         visits = seen("scratch")
-        theirs = [(k, at) for k, at in visits if fleet and fleet.route(k)]
+        theirs = [(k, at) for k, at in visits if fleet and fleet.folder(k)]
         pages = scratch.opened(Path(_scratch_dir), [v for v in visits if v not in theirs], n,
                                watcher.states) if _scratch_dir else []
         panes = [{"pane_id": alive[k], "at": at} for k, at in seen("pane") if k in alive]

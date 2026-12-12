@@ -893,7 +893,7 @@ function usageEnd(el, list, more = "") {
 const paintUsage = steady(() => {
   // Every meter, most urgent first; Auto folds the quiet ones into a "+N", the
   // strip's last card (usage.js).
-  const all = accounts.usage(usage).filter((a) => !a.acct || accountOnMachines(a.acct, machFilter)), several = accounts.any();
+  const all = accounts.usage(usage, (p) => accountOnMachines(p, machFilter)), several = accounts.any();
   const focused = document.activeElement?.id === "usage-more"; // a redrawn strip takes it along
   const { shown, quiet } = shownUsage(byUrgency(all), WIDE.matches && usageMode !== "off" ? "on" : usageMode);
   renderStrip($("usage"), shown);

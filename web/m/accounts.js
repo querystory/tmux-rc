@@ -37,6 +37,10 @@ export const shellWords = (s, spans = []) => {
   if (word !== null) { out.push(word); spans.push([start, s.length]); }
   return out;
 };
+// A meter's account: its row's dirs can be several profiles of one login, so the filtered
+// one if it is among them, else the first, of those that fit (on a filtered machine: a
+// login's first dir may be the hub's alone while a peer shares its second).
+export const meterAccount = (mine, on, fits = () => true) => { const ok = mine.filter(fits); return ok.find((p) => on.includes(p)) || ok[0]; };
 const CALLBACK_MS = 40000; // past the server's two 15 s local GETs: a slow exchange still lands
 // The command with or without Codex's device flag: the way in is picked each time, never
 // remembered, while the rest of an edited command is.
@@ -153,11 +157,11 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
   // ---- usage: named by profile, filtered, and with several, one strip (usage.js byUrgency) ----
   // A meter's account is the profile of its first listed dir; one no longer listed (removed)
   // drops out. Before the first answer the meters stand as they come.
-  function usage(list) {
+  // `fits` narrows the accounts a meter may take (the machine filter, app.js).
+  function usage(list, fits) {
     if (!profiles.length) return list;
     const on = active();
-    // A row's dirs can be several profiles of one login: the filtered one, if it is among them.
-    return list.map((a) => { const mine = (a.dirs || []).map(byDir).filter((p) => p?.signed_in); return { ...a, acct: mine.find((p) => on.includes(p)) || mine[0] }; })
+    return list.map((a) => ({ ...a, acct: meterAccount((a.dirs || []).map(byDir).filter((p) => p?.signed_in), on, fits) }))
       .filter((a) => a.acct && (!on.length || on.includes(a.acct)))
       .map((a) => several(a.provider) ? { ...a, label: a.acct.name, chip: badge(a.acct) } : { ...a, label: null });
   }
