@@ -556,7 +556,7 @@ import { setImmediate } from "node:timers/promises";
 import { runInNewContext } from "node:vm";
 
 const mobile = process.argv[2];
-const { block, sendBlock, draftForm } = await import(new URL("composer.js", mobile));
+const { block, sendBlock, draftForm, tooBig } = await import(new URL("composer.js", mobile));
 const paneModel = await import(new URL("pane-model.js", mobile));
 const { STALE, UNTAKEN } = await import(new URL("../cursor-pick.js", mobile));
 const { inputQueue } = await import(new URL("keys.js", mobile));
@@ -576,7 +576,7 @@ const functions = functionNames.map((name) => {
   assert.ok(match, `Could not extract ${name} from app.js`);
   return match[0];
 });
-for (const name of ["KEPT", "online", "paneUrl", "post", "text"]) {
+for (const name of ["KEPT", "files", "online", "paneUrl", "post", "text"]) {
   const match = source.match(new RegExp(`^const ${name} = .+$`, "m"));
   assert.ok(match, `Could not extract ${name} from app.js`);
   functions.push(match[0]);
@@ -614,7 +614,7 @@ const message = [{ text: "Sort the seed packets." }];
 const leavePane = [null, "summary", { mode: "replace" }];
 
 function app({
-  panes = [], launched = { id: active, at: Date.now() }, status = 200, stateStale = false,
+  panes = [], launched = { id: active, at: Date.now() }, status = 200, stateStale = false, detail,
 } = {}) {
   let segments = message;
   const draft = {
@@ -636,12 +636,14 @@ function app({
   const requests = [], notices = [], navigations = [], holds = [], settlements = [];
   const request = async (url, { method = "GET", body } = {}) => {
     requests.push({ url, method, body });
-    if (status !== 200) throw Object.assign(new Error(`Request failed (${status})`), { status });
+    if (status !== 200) {
+      throw Object.assign(new Error(`Request failed (${status})`), { status, detail });
+    }
     return { ok: true };
   };
   const context = {
     ...paneBindings, active, panes, launched, stateStale, STALE, UNTAKEN, inputQueue,
-    sending: false, block, sendBlock, draftForm,
+    sending: false, block, sendBlock, draftForm, tooBig,
     $: (id) => nodes[id], draft: () => draft, FormData,
     paneInput: { run: (_id, send) => send() },
     viewerDrafts: new Map(), renderSidebar: { drafts: new Map() },
@@ -789,6 +791,22 @@ test("compose sends to its explicit target while another pane is active", async 
   assert.equal(await context.compose(other, draft), true);
   assertComposeRequest(requests, "/api/panes/%258/compose");
 });
+
+// A 413 is a refusal before anything was typed, so it says so rather than KEPT's
+// "could not be confirmed"; the daemon names the limit, a proxy says nothing.
+for (const [name, detail, why] of [
+  ["the daemon's", "over the 512 MB upload limit",
+    "Not sent: over the 512 MB upload limit. Draft kept."],
+  ["a proxy's", undefined, "Not sent: too large to upload. Draft kept."],
+]) {
+  test(`compose reports ${name} 413 as not sent and keeps the draft`, async () => {
+    const { context, draft, notices } = app({ panes: [{ pane_id: active }], status: 413, detail });
+    assert.equal(await context.compose(active, draft), false);
+    assert.equal(notices.at(-1), why);
+    assert.equal(context.compose.why, why);
+    assert.equal(JSON.stringify(draft.segments()), JSON.stringify(message)); // from the vm's realm
+  });
+}
 
 test("sendKeys sends to its explicit target while another pane is active", async () => {
   const { context, requests } = app({ panes: [{ pane_id: other }] });

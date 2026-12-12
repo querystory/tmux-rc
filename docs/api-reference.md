@@ -32,14 +32,14 @@ shaped for the phone and carries only the events new since the last parse.
 | `GET /api/history` | Fleet activity over time; `?before=<epoch ms>` pages back |
 | `GET /api/usage` | Each Claude and Codex account's plan windows, trend and projection ([design](design/plan-usage.md)) |
 | `GET /api/recent` | Panes and scratch pages last opened |
-| `GET /api/version` | Web-asset hash plus feature flags the client gates on (`live_enabled`, `docs`, `scratch`) |
+| `GET /api/version` | Web-asset hash plus feature flags the client gates on (`live_enabled`, `docs`, `scratch`) and `upload_max_bytes` |
 
 ### Act on a pane
 
 | Endpoint | Purpose |
 | --- | --- |
 | `POST /api/panes/{id}/send` | Type text or keys, including an answer to the pending question |
-| `POST /api/panes/{id}/compose` | Send a draft of text and files (any type, 50MB each); a file goes in as a path the agent opens |
+| `POST /api/panes/{id}/compose` | Send a draft of text and files (any type, 50 MB in all, or `TMUXRC_UPLOAD_MAX_MB`); a file goes in as a path the agent opens |
 | `POST /api/panes/{id}/uploads/{upload}` | Append a slice of a draft's file, sent ahead because a tunnel caps each request at ~7 MB; the draft's `upload` field names it before the (empty) file part it fills |
 | `POST /api/panes/{id}/image` | Attach one image (clipboard paste, falling back to a path) |
 | `POST /api/panes/{id}/click`, `/wheel` | Mouse click and scroll for apps that take them |
