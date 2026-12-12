@@ -1024,6 +1024,21 @@ def test_failed_question_retry_does_not_retire_the_screen():
         assert result["parse_ok"] is False
 
 
+def test_a_list_quoted_whole_is_reread_and_its_heading_kept():
+    # A list quoted whole with a row abridged is on no row of the screen: the gate sends
+    # it back, and the heading the re-read quotes is on screen, so it stands.
+    screen = ("\x1e[visible screen]\x1f\n● Decisions for you:\n  1. Plant the beans?\n"
+              "  2. Water twice a day? Dry soil cracks.\n  3. Net the berries?\n")
+    whole = "Decisions for you: 1. Plant the beans? 2. Water twice a day? 3. Net the berries?"
+    calls = []
+    def read(_prompt, text):
+        calls.append(text)
+        return {"tool": "claude",
+                "question": {"prompt": "Decisions for you:" if len(calls) > 1 else whole}}
+    result = classify(_pane("claude"), screen, read)
+    assert len(calls) == 2 and result["question"]["prompt"] == "Decisions for you:"
+
+
 def test_failed_question_retry_keeps_only_the_viewport_links():
     now, old = {"href": "https://auth.example.com/now"}, {"href": "https://example.com/old"}
     for retry_links, want in (([now], [now]), (None, None), (3, None)):

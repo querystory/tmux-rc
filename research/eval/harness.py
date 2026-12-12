@@ -298,6 +298,9 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
     prompt = str(got_q.get("prompt")) if isinstance(got_q, dict) else ""
     if quoted := [t for t in (want_q or {}).get("prompt_excludes", []) if t in prompt]:
         diffs.append(f"question.prompt: quotes {quoted!r}")
+    # Opt-in: the exact line the prompt must quote, when one line on screen is the ask.
+    if (want_p := (want_q or {}).get("prompt_is")) is not None and prompt.strip() != want_p:
+        diffs.append(f"question.prompt: got {prompt!r} want {want_p!r}")
     # Opt-in: the question as the phone prints it (its ask, else its prompt), away from the
     # screen: words it must carry, and words neither it nor a reply pill (above) may (a bare row
     # number says nothing there).
