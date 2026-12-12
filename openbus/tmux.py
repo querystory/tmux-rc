@@ -255,6 +255,7 @@ _GENERIC_NAMES = {
     "antigravity",
     "opencode",
     "omp",
+    "fx",
     "freehand",
     "aider",
 }

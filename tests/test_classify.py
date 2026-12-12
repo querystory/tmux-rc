@@ -139,7 +139,7 @@ def test_bootstrap_prompt_explains_opencode_model_identity():
         return {"summary": "OpenCode session"}
 
     bootstrap(_pane(cmd="opencode"), "Claude Opus 5.5\nOpenCode 1.18.32", llm)
-    assert "OpenCode, omp, and Freehand can run Claude, GPT, or Gemini models" in seen["prompt"]
+    assert "OpenCode, omp, fx, and Freehand can run Claude, GPT, or Gemini models" in seen["prompt"]
 
 
 def test_payload_leads_with_foreground_process():
@@ -2088,6 +2088,27 @@ def test_antigravity_process_wins_over_backend_model(command):
     assert result["tool"] == "antigravity"
 
 
+def test_fx_process_wins_over_backend_model_and_scopes_hint():
+    seen = {}
+
+    def llm(system, text):
+        seen["prompt"] = system
+        return {"tool": "claude", "activity": "idle", "model": "opus 4-7"}
+
+    result = classify(
+        _pane("fx"), "𝒇x v0.0.18 · Run /help for commands\n\n❯ \n\nauto · opus 4-7 · herb-garden",
+        llm,
+    )
+    assert result["tool"] == "fx"
+    assert "report tool=fx" in seen["prompt"]
+    # Other agents' prompts stay untouched.
+    other = {}
+    classify(_pane("claude"), "❯ ", lambda s, _t: other.setdefault("prompt", s) and {
+        "tool": "claude", "activity": "idle",
+    })
+    assert "report tool=fx" not in other["prompt"]
+
+
 def test_freehand_process_wins_over_backend_model_and_scopes_hint():
     seen = {}
 
@@ -2234,6 +2255,24 @@ def test_resume_is_offered_only_over_an_empty_composer():
                         "calculated"), "", False),
              ("codex", ("  Recent: Sort the seed list\n› \n  Explain how context used is "
                         "calculated\n\n  100% context left · ? for shortcuts"), "", False),
+             # fx: idle ❯ row, blank line, then its statusline footer.
+             ("fx", "𝒇x v0.0.18 · Run /help for commands\n  Recent: Sort the seed list\n\n❯ {}\n\n"
+                    + dim("auto · opus 4-7 · herb-garden (main)"), "", True),
+             # A plain footer cannot be told from a blank-led draft ("water · prune").
+             ("fx", ("𝒇x v0.0.18 · Run /help for commands\n  Recent: Sort the seed list\n\n❯ {}\n\n"
+                     "auto · opus 4-7 · herb-garden (main)"), "", False),
+             ("fx", ("𝒇x v0.0.18 · Run /help for commands\n  Recent: Sort the seed list\n\n❯ \n\n"
+                     "  water · prune\n\n")
+                    + dim("auto · opus 4-7 · herb-garden (main)"), "", False),
+             ("fx", ("𝒇x v0.0.18 · Run /help for commands\n  Recent: Sort the seed list\n\n❯ \n"
+                     "  water the beds\n  ❯\n\n")
+                    + dim("auto · opus 4-7 · herb-garden (main)"), "", False),
+             ("fx", ("𝒇x v0.0.18 · Run /help for commands\n  Recent: Sort the seed list\n\n❯ \n"
+                     "  second line\n\n")
+                    + dim("auto · opus 4-7 · herb-garden (main)"), "", False),
+             ("fx", ("𝒇x v0.0.18 · Run /help for commands\n  Recent: Sort the seed list\n\n❯ \n\n"
+                     "  water the beds\n\n")
+                    + dim("auto · opus 4-7 · herb-garden (main)"), "", False),
              # Freehand: its vim NORMAL mode would take /resume as editor keys, and nothing
              # on screen proves which mode it is in, so it is never offered Resume.
              ("freehand", ("  Recent: Sort the seed list\n────────────\n› {}\n────────────\n"
