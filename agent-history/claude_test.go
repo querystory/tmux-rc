@@ -238,13 +238,13 @@ func TestMarkMissing(t *testing.T) {
 	must(t, err)
 	must(t, os.WriteFile(entry, append(body, "\nsource_missing: true\n"...), 0o600))
 
-	must(t, MarkMissing(entry))
+	must(t, MarkMissing(entry, false))
 	if data, _ := os.ReadFile(entry); strings.Count(string(data), "source_missing") != 1 {
 		t.Fatalf("marked missing while the transcript exists")
 	}
 	must(t, os.Remove(path))
-	must(t, MarkMissing(entry))
-	must(t, MarkMissing(entry)) // idempotent
+	must(t, MarkMissing(entry, false))
+	must(t, MarkMissing(entry, false)) // idempotent
 	data, _ := os.ReadFile(entry)
 	header, _, _ := strings.Cut(string(data)[4:], "\n---\n")
 	if strings.Count(header, "\nsource_missing: true") != 1 || !strings.Contains(string(data), "fix live mode") {

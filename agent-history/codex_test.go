@@ -11,15 +11,21 @@ import (
 	"time"
 )
 
-// No test may read the real ~/.codex; each one that needs Codex data writes its own.
+// No test may read the real ~/.codex (or any harness's data); each one that needs it
+// writes its own. opencode is a stand-in printing $OPENCODE_ROWS, else no rows.
 func TestMain(m *testing.M) {
 	dir, err := os.MkdirTemp("", "codex-home")
+	if err == nil {
+		err = os.WriteFile(filepath.Join(dir, "opencode"), []byte("#!/bin/sh\necho \"${OPENCODE_ROWS:-[]}\"\n"), 0o700)
+	}
 	if err != nil {
 		panic(err)
 	}
 	os.Setenv("CODEX_HOME", dir)
 	os.Setenv("CLAUDE_CONFIG_DIR", dir)
 	os.Setenv("PI_CODING_AGENT_DIR", dir)
+	os.Setenv("FREEHAND_HOME", dir)
+	os.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	noDetach = true
 	code := m.Run()
 	os.RemoveAll(dir)

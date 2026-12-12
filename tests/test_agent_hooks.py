@@ -80,8 +80,11 @@ def test_edit_elsewhere_passes(tmp_path):
     assert guard(event, tmp_path / "root") == 0
 
 
-def agent_hooks(cmd, home, path=os.environ["PATH"]):
-    env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
+def agent_hooks(cmd, home, path=None, freehand_home=None):
+    env = {k: v for k, v in os.environ.items() if k not in {"CLAUDE_CONFIG_DIR", "FREEHAND_HOME"}}
+    if freehand_home is not None:
+        env["FREEHAND_HOME"] = str(freehand_home)
+    path = str(home / "bin") if path is None else path
     return subprocess.run([sys.executable, SCRIPTS / "agent_hooks.py", cmd], capture_output=True,
                           text=True, env={**env, "HOME": str(home), "PATH": path})
 
@@ -131,9 +134,36 @@ def test_check_reports_the_digest_timer(tmp_path, timer):
     stub.chmod(0o755)
     (tmp_path / ".local/bin").mkdir(parents=True)
     (tmp_path / ".local/bin/agent-history").touch()
-    path = f"{stub.parent}:{os.environ['PATH']}"
+    path = str(stub.parent)
     agent_hooks("install", tmp_path, path)
     out = agent_hooks("check", tmp_path, path)
     assert "--user is-enabled --quiet tmux-rc-digest.timer" in log.read_text()
     assert ("digest.timer is not enabled (make install-digest)" in out.stdout) == bool(timer)
     assert out.returncode == (1 if timer else 0)
+
+
+@pytest.mark.parametrize("harness", ["opencode", "freehand"])
+@pytest.mark.parametrize(("installed", "configured"), [(False, False), (True, False), (True, True)])
+def test_other_history_hooks(tmp_path, harness, installed, configured):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    if installed:
+        cli = bin_dir / harness
+        cli.write_text("#!/bin/sh\nexit 0\n")
+        cli.chmod(0o755)
+    custom = tmp_path / "custom-freehand"
+    if harness == "freehand":
+        # A stale default-home hook must not satisfy a custom home's check.
+        default = tmp_path / ".freehand/config.json"
+        default.parent.mkdir()
+        default.write_text('{"hooks":{"post_turn":["agent-history hook freehand"]}}')
+        target = custom / "config.json"
+    else:
+        target = tmp_path / ".config/opencode/plugins/history.js"
+    if configured:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        hook = f"agent-history hook {harness}"
+        target.write_text(json.dumps({"hooks": {"post_turn": [hook]}}) if harness == "freehand"
+                          else f"// synthetic plugin\nconst command = '{hook}';\n")
+    out = agent_hooks("check", tmp_path, freehand_home=custom)
+    assert (f"{harness} never runs" in out.stdout) == (installed and not configured)
