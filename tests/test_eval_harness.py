@@ -100,6 +100,13 @@ def test_an_optional_question_may_be_missed_but_not_misshapen():
     assert not score_structured({}, {"question": {"answer_style": "text"}})[0]
 
 
+def test_prompt_is_pins_the_quoted_line():
+    want = {"question": {"prompt_is": "Decisions for you:"}}
+    assert score_structured({"question": {"prompt": " Decisions for you:\n"}}, want)[0]
+    assert not score_structured({"question": {"prompt": "Run the trial?"}}, want)[0]
+    assert not score_structured({}, want)[0]
+
+
 def test_empty_question_dict_counts_as_present():
     # A bare {} question is truthy to the web UI (renders a broken question view), so it
     # must NOT score as absent: candidate {} vs expected-absent is a mismatch.
