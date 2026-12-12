@@ -174,6 +174,7 @@ def test_codex_turn_open_from_its_rollout(homes, monkeypatch):
     # A bar without the id (cut to a phone's width, or not configured to show it): the
     # thread the pane's title names, by Codex's index, and only that one.
     path.write_text(event("task_started"))
+    monkeypatch.setattr(transcript, "_host_tool", lambda pane: "codex")  # Codex in front
     bare = "› Ask Codex to do anything\n  gpt-6-sol medium · ~/src/app · Plan a garden…"
     titled = replace(_pane("7"), title="Plan a garden | app")
     assert transcript.turn_live(titled, bare) is None  # no index yet

@@ -19,7 +19,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from . import plan_usage, tmux
-from .classify import _programs
+from .classify import _host_tool, _programs
 from .expunge import codex_names, codex_status_line, codex_status_segments, codex_thread
 from .tmux import Pane
 
@@ -104,21 +104,26 @@ def _codex_rollout(home: Path, thread: str, _today: tuple) -> Path | None:
     return max((home / "sessions").glob(f"*/*/*/rollout-*-{thread}*.jsonl"), default=None)
 
 
+@lru_cache(maxsize=16)
+def _codex_index(home: Path, _names: tuple, _config: tuple) -> tuple[dict, list]:
+    """Codex's thread names and status line items under `home`, read again only when
+    session_index.jsonl or config.toml changes."""
+    return codex_names(home), codex_status_line(home)
+
+
 def _codex_file(pane: Pane, text: str) -> Path | None:
     """Codex's app-server, not the pane's process, holds the rollout, so the thread is the
     id on the status bar, else the thread the pane's title names, as live._codex_pane finds
     it: a bar cut to a phone's width, or configured without `session-id`, shows no id.
-    A shell can print a captured footer, so Codex must also be running in the pane. Without
-    an id, only a pane running Codex in front (itself, or under npm's node) walks its
-    processes, so every other pane costs nothing more."""
+    A shell can print a captured footer, so Codex must also be running in the pane; for a
+    title, which outlives Codex, in front of it (_host_tool), as no other pane is walked."""
     ids = {s for s in codex_status_segments(text) if _UUID_RE.fullmatch(s)}
-    if not (pane.pid and (ids or pane.current_command == "codex"
-                          or tmux.is_interpreter(pane.current_command))
-            and "codex" in _programs(pane.pid)):
+    if not (pane.pid and ("codex" in _programs(pane.pid) if ids else _host_tool(pane) == "codex")):
         return None
     home = _home(pane, "codex")
-    sid = ids.pop() if len(ids) == 1 else codex_thread(
-        codex_names(home), pane.title, codex_status_line(home), text)
+    names, shown = _codex_index(home, _stamp(home / "session_index.jsonl"),
+                                _stamp(home / "config.toml"))
+    sid = ids.pop() if len(ids) == 1 else codex_thread(names, pane.title, shown, text)
     return sid and _codex_rollout(home, sid, _stamp(home / "sessions" / time.strftime("%Y/%m/%d")))
 
 
