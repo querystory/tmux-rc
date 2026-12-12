@@ -735,7 +735,7 @@ class PushManager:
             rate = self._rates[(pane_id, self.watcher.pane_birth(pane_id))]
             if len(rate) >= RATE_MAX:
                 continue
-            offered = renderable_options(question)[:2] if question else []
+            offered = renderable_options(question) if question else []
             # A widget's plain restatement ("Do you want to proceed?" alone says
             # nothing; classify._restate), else the prompt itself, then the list rows
             # it names ("Do 1 now?" alone says nothing either), led by what is being decided
@@ -761,9 +761,10 @@ class PushManager:
                     or not self.watcher.pane_birth(pane_id)):
                 offered = []
             # A key notice's chord ("C-k" approve) answers a command its body never names
-            # (classify keeps no ask for a key question), so it too only opens the app.
+            # (classify keeps no ask for a key question), so it too only opens the app. The
+            # two-action cap comes after, so chords ahead of a "Retry" key can't crowd it out.
             keys = (question or {}).get("keys") or []
-            offered = [(i, t) for i, t in offered if style != "key" or len(str(keys[i])) == 1]
+            offered = [(i, t) for i, t in offered if style != "key" or len(str(keys[i])) == 1][:2]
             if not question and (pane_id, pane.get("birth")) in self._ready:
                 self.store.tell(_pane_key(pane), turn)  # a plain turn ended: "Ready" was the news
                 continue
