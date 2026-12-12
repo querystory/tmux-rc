@@ -341,6 +341,17 @@ def test_a_failed_worktree_undoes_the_run(client, repo, monkeypatch):
     undone(client, repo, "disk full")
 
 
+def test_an_undo_keeps_a_same_named_branch_with_work(client, repo, monkeypatch):
+    monkeypatch.setattr(sbs.secrets, "token_hex", lambda _n: "cafe0001")
+    git(repo, "branch", "side-by-side/cafe0001/2-claude")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "Older work")
+    git(repo, "branch", "-f", "side-by-side/cafe0001/2-claude")
+    git(repo, "reset", "-q", "--hard", "HEAD~")
+    assert start(client, repo, ("Codex", None), ("Claude", None)).status_code == 409
+    assert git(repo, "branch", "--format=%(refname:short)").split() == [
+        "main", "side-by-side/cafe0001/2-claude"]
+
+
 def test_a_failed_record_undoes_the_run(client, repo, monkeypatch):
     def full(*_args):
         raise OSError("disk full")

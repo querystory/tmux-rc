@@ -222,8 +222,8 @@ def create(cwd: str, prompt: str, picks: list[tuple[dict, str | None]],
             for e in made:  # minutes old at most and no agent has seen them
                 with contextlib.suppress(ValueError):  # the last may have neither
                     _git(src["git"], "worktree", "remove", "--force", e["worktree"])
-                with contextlib.suppress(ValueError):
-                    _git(src["git"], "branch", "-D", e["branch"])
+                with contextlib.suppress(ValueError):  # at base only: one with work isn't ours
+                    _git(src["git"], "update-ref", "-d", f"refs/heads/{e['branch']}", src["base"])
             shutil.rmtree(folder, ignore_errors=True)
             raise
         for n, (launcher, model) in enumerate(picks):
