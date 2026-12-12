@@ -894,6 +894,29 @@ def get_usage(past: float = 0):
     return {"accounts": usage.report(past=past) if usage else []}
 
 
+def _answer_token(s: dict) -> str:
+    """A one-key question's answer token (its `fp`): what /send's claim_question checks."""
+    return ":".join((contract(s, s.get("birth"))[0], str(s.get("input_generation", 0)),
+                     s.get("frame", "")))
+
+
+def _live(pane_id: str) -> tuple[str, int, str, str | None]:
+    """capture_live's frame, and the token of the pane's key question when that frame shows
+    the rows the question was parsed from, else None. A chord ("C-k" approve) answers a
+    command its card never names, so the phone sends it only while this token, the one
+    beside the frame it painted, is its card's: should /live stall while a new ask's parse
+    lands, that card's token would approve a command the user never saw. Both are read
+    from one tmux capture, so no switch of notices can land between the frame and its token."""
+    w = getattr(app.state, "watcher", None)
+    s = next((s for s in getattr(w, "states", ()) if s.get("pane_id") == pane_id), None)
+    question = (s or {}).get("question")
+    if not isinstance(question, dict) or question.get("answer_style") != "key":
+        return (*tmux.capture_live(pane_id), None)
+    text, top, screen, marked = tmux.capture_live(pane_id, marked=True)
+    shown = w.frame_fp(marked, question) == s.get("frame")
+    return text, top, screen, _answer_token(s) if shown else None
+
+
 @app.get("/api/state")
 async def get_state(v: int | None = None):
     """Deck state for the phone. With `?v=<version>` this LONG-POLLS: it holds until the
@@ -927,9 +950,7 @@ async def get_state(v: int | None = None):
     # answered text card's buttons (app.js pendingAnswers) before its reply has landed.
     for s in panes:
         if isinstance(s.get("question"), dict) and s["question"].get("answer_style") in ONE_KEY:
-            fp = ":".join((contract(s, s.get("birth"))[0],
-                           str(s.get("input_generation", 0)), s.get("frame", "")))
-            s["question"] = {**s["question"], "fp": fp}
+            s["question"] = {**s["question"], "fp": _answer_token(s)}
     return {
         "version": version,  # echo so the client re-holds on the next value
         "stale": w.is_stale(),
@@ -1062,6 +1083,7 @@ async def live_frame(
     request: Request = None,
     frame: str = "",
     session: str = "",
+    question: str = "",
 ):
     """One long-poll round: the client sends the hash of the frame it's showing and
     we answer with a newer colored frame, or {frame: same} after ~25s of no change
@@ -1082,7 +1104,7 @@ async def live_frame(
     stamped = False
     while True:
         try:
-            text, top, screen = await asyncio.to_thread(tmux.capture_live, pane_id)
+            text, top, screen, token = await asyncio.to_thread(_live, pane_id)
         except subprocess.CalledProcessError as e:
             raise _pane_err(e) from None
         # Presence ONCE per round, on the FIRST successful capture: a viewer of a live
@@ -1096,7 +1118,7 @@ async def live_frame(
         h = tmux.frame_id(text, top, screen)  # full digest: a truncated hash could collide
         # a changed frame onto the client's hash and stall the stream
         changed = h != frame
-        if changed or time.monotonic() >= deadline:
+        if changed or token != (question or None) or time.monotonic() >= deadline:
             _emit_live_round(
                 request,
                 pane_id,
@@ -1110,7 +1132,7 @@ async def live_frame(
             # coming and going (openbus/fit.py), even when that leaves the text unchanged.
             alt = await asyncio.to_thread(fit.alternate, pane_id)
             new = {"text": text, "top": top, "screen": screen} if changed else {}
-            return {"frame": h, "alt": alt, **new}
+            return {"frame": h, "alt": alt, **new, **({"question": token} if token else {})}
         await asyncio.sleep(LIVE_CHECK_SECONDS)
 
 
@@ -1318,6 +1340,17 @@ def _picker_after(pane_id: str, body: SendBody) -> dict:
     if read and read.position:
         result.update(layout=read.position.layout, line=read.position.line)
     return result
+
+
+@app.post("/api/panes/{pane_id}/reread")
+def reread(pane_id: str):
+    """Parse a pane again now: a chord tap the phone held back, its card's token not the
+    one /live shows, asks for it. A repaint the parse's fingerprint ignores (a timer) can
+    move a key notice's frame, and only a fresh parse issues the token for the new one."""
+    w = app.state.watcher
+    if any(s.get("pane_id") == pane_id for s in w.states):
+        w.request_reparse(pane_id)
+    return {"ok": True}
 
 
 @app.post("/api/panes/{pane_id}/click")

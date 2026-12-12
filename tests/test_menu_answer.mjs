@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { answerBody } from "../web/cursor-pick.js";
+import { answerBody, shownChord } from "../web/cursor-pick.js";
 
 const menu = (...options) => ({ answer_style: "menu", options, fp: "q1" });
 // A menu answer names the question it was tapped on, so the server can refuse a stale one.
@@ -35,4 +35,21 @@ test("a key notice sends the option's own key, never Enter", () => {
   assert.deepEqual(answerBody(notice, "Retry", 0), digit("r"));
   assert.deepEqual(answerBody(notice, "Fork", 1), digit("f"));
   assert.equal(answerBody({ ...notice, keys: [] }, "Retry", 0), null);
+});
+
+test("a chord goes by its tmux name, not typed", () => {
+  const box = { answer_style: "key", options: ["Approve", "Manage"], keys: ["C-k", "M-j"], fp: "q1" };
+  assert.deepEqual(answerBody(box, "Approve", 0), { ...digit("C-k"), literal: false });
+  assert.deepEqual(answerBody(box, "Manage", 1), { ...digit("M-j"), literal: false });
+  // One character outside the BMP is two UTF-16 units, and still typed as itself.
+  assert.deepEqual(answerBody({ ...box, keys: ["𝒜", "M-j"] }, "Approve", 0), digit("𝒜"));
+});
+
+test("a chord goes only while the painted frame shows its card's question", () => {
+  const box = { answer_style: "key", options: ["Approve"], keys: ["C-k"], fp: "q1" };
+  assert.equal(shownChord(box, "q1"), true);
+  assert.equal(shownChord(box, "q0"), false); // live stalled on the ask before
+  assert.equal(shownChord(box, "q2"), false); // live ran ahead of a card still drawn
+  assert.equal(shownChord(box, ""), false); // the new ask's frame, not parsed yet
+  assert.equal(shownChord({ ...box, fp: undefined }, undefined), false);
 });
