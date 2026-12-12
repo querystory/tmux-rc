@@ -509,6 +509,8 @@ NO_PR_REPORT = {
                       "inputs.",
              "left": "The benchmark finished: the new one is 1.8 times faster. Nothing was "
                      "waiting.", "state": "done"}}
+
+
 # A side-by-side run (openbus/side_by_side.py): one harness on two models, and another one.
 RUN_DIFFS = {
     "src/import/csv.ts": [("@@ -12,4 +12,6 @@ export function parse(text) {",

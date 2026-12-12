@@ -1244,6 +1244,7 @@ class Watcher:
         self._live_seen[pane_id] = now
         if (
             (prev is None or (now - prev) >= self.LIVE_PRESENCE_WINDOW)
+            # Both cleared, so a pane someone opens is read afresh by either throttle.
             and any([self._last_jev_at.pop(pane_id, None) is not None,
                      self._last_parse_at.pop(pane_id, None) is not None])
         ):
@@ -1332,11 +1333,11 @@ class Watcher:
     def frame_fp(self, text: str, question: dict | None = None) -> str:
         """A capture's hash, as _tick_pane keys its parses. The screen alone: a checkpoint
         keeps its clocks across a parser change, and only its card is versioned
-        (_card_version). With a menu or key `question`, only its own rows
+        (_card_version). With a menu or key `question`, only its own rows, verbatim
         (classify.question_rows), laid out at any width (fit.answer_key): the normalized
-        screen can't tell "sleep 10s" from "sleep 20s", and an answer token must, while
-        output streaming above the menu or a fit-width resize redrawing its rules and wraps
-        must not make it look stale."""
+        screen can't tell "sleep 10s" from "sleep 20s", and an answer token must, while output
+        streaming above the menu or a fit-width resize redrawing its rules and wraps must not
+        make it look stale."""
         rows = question_rows(question, text) if isinstance(question, dict) else ""
         key = fit.answer_key(rows) if rows else _fingerprint(text)
         return hashlib.sha256(key.encode()).hexdigest()
