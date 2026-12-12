@@ -176,7 +176,7 @@ const reviewing = () => effectiveLayout() !== "focus";
 const terminalVisible = () => reviewing() || view === "terminal";
 const overviewVisible = () => reviewing() || view === "summary";
 const drafts = new Map();
-let viewerTo = null, viewerShown = null, viewerSent = null; const viewerDrafts = new Map(); // the scratch viewer's maker and composers: see findMaker
+let viewerTo = null, viewerSent = null; const viewerDrafts = new Map(), viewerShown = new Map(); // the scratch viewer's maker and composers: see findMaker
 // page: a dashboard card's own view (url-state.js PAGES), which replaces the page; leaving
 // it lands on its card (CARDS).
 let dashboard = false, page = null;
@@ -1061,7 +1061,7 @@ for (const load of [loadPins, loadRecent]) { addEventListener("focus", load); lo
 // or the one the user moved the page to with the To chip. A Composer per pane, sent through
 // compose() like the pane's footer and a sidebar Reply.
 async function findMaker(href) {
-  viewerTo = moving = viewerIcon = viewerShown = null; paintViewerForm(); paintTab(); text($("viewer-status"), ""); const out = $("viewer-out").href;
+  viewerTo = moving = viewerIcon = null; paintViewerForm(); paintTab(); text($("viewer-status"), ""); const out = $("viewer-out").href;
   const url = new URL(href), [, , top, ...rest] = url.pathname.split("/"); // the page and query it opened at
   const archived = top === ".archive", [folder, ...view] = archived ? rest : [top, ...rest]; // archived: its title, no pane
   const to = folder ? { ...await request(`/api/scratch/${folder}/pane${archived ? "?archived=1" : ""}`).catch(() => ({})), folder: decodeURIComponent(folder), view: view.join("/") + url.search + url.hash } : {};
@@ -1075,10 +1075,12 @@ async function findMaker(href) {
 // picking). What this visit's box shows follows where its messages go (a pane picked, or
 // closed), unless a draft there has text of its own. A composer mid-send (viewerSent) is empty
 // but counts as typed: a failed send puts its message back there (compose), so it is carried
-// and never replaced, and the message comes back in the box on screen.
+// and never replaced, and the message comes back in the box on screen. Which draft a folder's
+// box last showed (viewerShown) outlives the visit: a pane that closes while the viewer is shut
+// hands its draft over when the page is next opened.
 const viewerDraft = (key) => viewerDrafts.get(key) || viewerDrafts.set(key, new Composer(() => { text($("viewer-status"), ""); paintViewerForm(); }, (m) => text($("viewer-status"), m), { id: "viewer-reply" })).get(key);
 function viewerCarry(key) {
-  const from = viewerShown, typed = viewerDrafts.get(from); viewerShown = key;
+  const from = viewerShown.get(viewerTo.folder), typed = viewerDrafts.get(from); viewerShown.set(viewerTo.folder, key);
   const holds = (value) => value && (value === viewerSent || value.segments().length);
   if (from !== key && holds(typed) && !holds(viewerDrafts.get(key))) { viewerDrafts.set(key, typed); viewerDrafts.delete(from); }
   return viewerDraft(key);

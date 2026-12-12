@@ -29,7 +29,7 @@ function harness(panes) {
   const $ = (id) => id === "viewer-form" ? form : els[id] ||= new Element(id);
   const sandbox = { $, panes, Composer, document: { documentElement: { classList: { contains: () => false } } },
     html() {}, text() {}, esc: (s) => s, paintMove() {}, formatHash: () => "", paneWhere: (p) => p.title, AGENT_TOOLS: new Set(["claude"]),
-    viewerDrafts: new Map(), viewerTo: null, viewerShown: null, viewerSent: null, moving: null, sending: false };
+    viewerDrafts: new Map(), viewerTo: null, viewerShown: new Map(), viewerSent: null, moving: null, sending: false };
   vm.runInNewContext(`${block}; this.useMaker = useMaker; this.reply = () => $("viewer-form").querySelector("#viewer-reply"); this.drafts = viewerDrafts; this.pending = (value) => { viewerSent = value; };`, sandbox);
   return { ...sandbox, send: $("viewer-send") };
 }
@@ -64,6 +64,14 @@ test("the pane closing keeps what was typed for it", () => {
   h.panes.length = 0; h.useMaker(to); // the feed no longer has it
   assert.equal(h.reply(), typed.editor);
   assert.equal(h.drafts.get("scratch:orchard-map"), typed);
+});
+
+test("a pane closing while the viewer is shut hands its draft over on the next visit", () => {
+  const h = harness([agent]), to = { pane: "%4", birth: "100", folder: "orchard-map", about: "Re scratch orchard-map: " };
+  h.useMaker(to); h.drafts.get("%4@100").typed = "and the cherry rows";
+  const typed = h.drafts.get("%4@100");
+  h.panes.length = 0; h.useMaker({ ...to, pane: null, birth: null }); // reopened: the server finds no pane
+  assert.equal(h.reply(), typed.editor);
 });
 
 // compose() empties a composer while its message is on the way and puts it back there on failure.
