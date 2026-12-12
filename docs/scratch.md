@@ -291,19 +291,24 @@ tmux-rc fills in the rest in the background, so the gallery never waits for it:
   description already there is never replaced.
 - **Who made it.** A page belongs to the agent session that wrote it, and the card links
   to the pane that session runs in now: after a tmux restart the old pane ids name other
-  panes, and a restored session is in a new one. tmux-rc asks
+  panes, and a restored session is in a new one. As the folder first appears, or its
+  `meta.json` names another pane while the page is in progress (a worker over its
+  orchestrator), tmux-rc records the agent session running in that pane into `meta.json`
+  as `"agent_session"` (with the `"agent_pane"` it was read from), marked generated; a
+  reviser's pane never replaces the author. Only where nothing could be recorded (a Codex
+  pane, a pane gone before tmux-rc saw the folder) does it ask
   [agent-history](https://github.com/querystory/tmux-rc/tree/main/agent-history) which
-  session was active when the folder appeared and mentioned its path, and writes the
-  answer into `meta.json` as `"agent_session"`, marked generated, so each folder is
-  searched once. For a page being updated, the session asked for is the reviser's, active
-  when the `updating` mark was written; the author stays the page's owner after. The pane
-  named in `meta.json` stands only until the session is found, or when nobody can say
-  where it runs (no agent-history), and never for Codex: its shared app server stamps
-  every session's `meta.json` with its first pane, and a running app-server daemon's
-  `TMUX_PANE` names whatever that pane runs now. While that named pane stands, its tmux
-  server is noted there too, as a generated `"server"`, so the pane keeps its page after
-  its program restarts (a respawn, a resume); a page from another machine names some other
-  server. An orchestrator that hands out a subagent's link writes `meta.json` with
+  session was active when the folder appeared and mentioned its path, and writes that
+  answer the same way, so each folder is searched once. Mentioning is weaker evidence than
+  the pane: a session that only read the folder mentions it too. For a page being updated,
+  the session asked for is the reviser's, active when the `updating` mark was written; the
+  author stays the page's owner after. The pane named in `meta.json` stands only until the
+  session is known, or when nobody can say where it runs (no agent-history), and never for
+  Codex: its shared app server stamps every session's `meta.json` with its first pane, and
+  a running app-server daemon's `TMUX_PANE` names whatever that pane runs now. While that
+  named pane stands, its tmux server is noted there too, as a generated `"server"`, so the
+  pane keeps its page after its program restarts (a respawn, a resume); a page from another
+  machine names some other server. An orchestrator that hands out a subagent's link writes `meta.json` with
   its own `$TMUX_PANE`, since the subagent runs in that pane; a worker in another pane
   rewrites it with its own when it starts.
 

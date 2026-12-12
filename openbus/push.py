@@ -584,6 +584,7 @@ class PushManager:
         self._waiting: dict[tuple[str, int], str] = {}
         self._marked: dict[tuple[str, int], float] = {}  # when an update's mark was made
         self._done: set[tuple[str, int]] = set()
+        self._unrecorded: set[str] = set()  # folders whose writer is to be recorded (_record)
         self._ready: dict[tuple, float] = {}  # (pane, birth) -> when its "Ready" went out
         # The last pages that landed, as their push said it, for every open app (/api/state):
         # its notice and its Recent.
@@ -705,9 +706,12 @@ class PushManager:
         # in time alone that no mtime shows. And a published one: a file changed in place, or
         # below its top, changes neither its folder's mtime nor its meta.json.
         waiting = {name for (name, _), verb in self._waiting.items() if verb == "Updated"}
-        for name in [n for n, at in self._mtimes.items()
-                     if (seen or {}).get(n) != at or n in waiting or n in self._published]:
+        changed = [n for n, at in self._mtimes.items()
+                   if (seen or {}).get(n) != at or n in waiting or n in self._published]
+        for name in changed:
             item = scratch.read(self.scratch, self.scratch / name)
+            if item:
+                self._record(name, item)
             key = item and (name, item["inode"])
             was = self._published.get(name)  # kept through a read that failed
             if item and item["publish"]:
@@ -747,6 +751,18 @@ class PushManager:
                 else:  # a full queue: the next scan tries again, however old it is by then
                     self._waiting[key] = verb
                     self._mtimes.pop(name)
+        for name in self._unrecorded - set(changed):
+            self._record(name)
+
+    def _record(self, name: str, item: dict | None = None) -> None:
+        """Record who wrote a folder from the pane it names (scratch.record), retried each
+        scan while that cannot be done yet: a scan sees an unchanged folder only once."""
+        item = item or scratch.read(self.scratch, self.scratch / name)
+        if not item or scratch.record(item, self.watcher.states if self.watcher.booted()
+                                      else None):
+            self._unrecorded.discard(name)
+        else:
+            self._unrecorded.add(name)
 
     def _ready_push(self, item: dict, now: float, verb: str = "Ready") -> dict | None:
         """Tell every device a pending page has landed, under a tag of its own: a page is news
