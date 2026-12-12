@@ -105,6 +105,11 @@
   </section>
 
   <section class="feature-details wrap" aria-label="Explore tmux-rc features">
+    <!-- A section, not an article, so the articles below keep their alternating sides. -->
+    <section class="feature-detail" id="eyes">
+      <div><p class="eyebrow">AWAY FROM THE DESK</p><h2>Eyes on every screen.</h2><p>A terminal only helps while you sit in front of it. tmux-rc keeps watching for you: a model reads every pane, the way an assistant would glance at your screens, and tells your phone what each one says.</p><ul><li>Which agent needs you, and the question it asks.</li><li>Its options as buttons, one tap to answer.</li><li>Or just say it, and the answer goes to the right pane.</li></ul></div>
+      <img class="diagram" src="{{ "img/eyes-on-screen.svg" | relURL }}" width="358" height="686" alt="Three tmux panes on a desk run Codex, a shell and Claude Code. A model reads each one and turns it into a card on the phone: Claude needs you and asks whether to merge a pull request, with Merge and Not yet buttons; Codex is working; the shell is idle. A spoken answer is passed back to the pane." loading="lazy">
+    </section>
     <article class="feature-detail" id="voice">
       <div><p class="eyebrow">TALK, THEN KEEP GOING</p><h2>A conversation with your fleet.</h2><p>Use text chat or an active voice session from desktop or phone. Ask what your agents are doing, relay an instruction, and hear a follow-up when the work you directed changes.</p><ul><li>“Which agents need me?” — get a fleet update.</li><li>“Show me e2e triage.” — get an Open button.</li><li>“Tell it to rerun with tracing.” — send an instruction.</li><li>“Press Escape in that pane.” — send a control key.</li><li>“Resume the checkout session.” — find and resume earlier work when session history is installed.</li></ul><p class="feature-note">Chat offers pane-changing actions for approval. Voice follows your spoken instructions and reports back; routine fleet updates stay quiet.</p><a href="{{ "design/live-mode/" | relURL }}">Voice and chat setup <span aria-hidden="true">→</span></a></div>
       <img src="{{ "img/website-voice.png" | relURL }}" width="2880" height="1800" alt="Live Mode conversation delivering an instruction and following up on the checkout rerun" loading="lazy">

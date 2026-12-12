@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 358 686" width="358" height="686" role="img" aria-labelledby="t d">
+<title id="t">Eyes on your screens</title>
+<desc id="d">At your desk, three tmux panes run Codex, a shell and Claude Code. A model reads every pane, the way an assistant watching your screens would. On your phone, away from the desk, each pane is a plain card: Claude needs you and asks whether to merge a pull request, with Merge and Not yet buttons; Codex is working on a guide; the shell is idle after its tests passed. You can also say what to do, and the assistant passes your answer back to the pane.</desc>
+<style>
+  svg { --bg: #f5f7f6; --surface: #fff; --raised: #e7ede9; --line: #ccd7d0; --fg: #1b2821; --muted: #53655b;
+        --accent: #146b46; --accent-bg: #dcf4e7; --amber: #7a5200; --amber-bg: #fff4dc; --amber-line: #e6c483;
+        font: 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  text { fill: var(--fg); }
+  .mu { fill: var(--muted); } .b { font-weight: 650; font-size: 15px; } .am { fill: var(--amber); font-weight: 600; }
+  .mono { font-family: ui-monospace, Menlo, "DejaVu Sans Mono", Consolas, monospace; }
+  .box { fill: var(--surface); stroke: var(--line); } .hub { fill: var(--accent-bg); stroke: var(--accent); }
+  .term { fill: var(--bg); stroke: var(--line); } .bar { fill: var(--line); }
+  .ask { fill: var(--amber-bg); stroke: var(--amber-line); } .me { fill: var(--accent-bg); } .bot { fill: var(--raised); }
+  .phone { fill: var(--bg); stroke: var(--muted); stroke-width: 1.5; }
+  .wire { stroke: var(--muted); stroke-width: 1.5; fill: none; } .tap { stroke: var(--accent); stroke-width: 1.5; fill: none; stroke-dasharray: 4 4; }
+  .icon { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  #ah { fill: var(--muted); } #at { fill: var(--accent); }
+</style>
+<defs><marker id="ah" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z"/></marker>
+<marker id="at" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z"/></marker></defs>
+
+<!-- The desk: one screen, three panes. -->
+<text class="mu" x="1" y="16">At your desk</text>
+<rect class="box" x="1" y="28" width="356" height="140" rx="14"/>
+<rect class="term" x="9" y="40" width="108" height="116" rx="8"/><rect class="term" x="125" y="40" width="108" height="116" rx="8"/><rect class="ask" x="241" y="40" width="108" height="116" rx="8"/>
+<g class="b"><text x="19" y="62">codex</text><text x="135" y="62">shell</text><text x="251" y="62">claude</text></g>
+<g class="mu"><text x="19" y="80">api-docs</text><text x="135" y="80">deploy</text><text x="251" y="80">checkout</text></g>
+<g class="bar"><rect x="19" y="90" width="80" height="6" rx="3"/><rect x="135" y="90" width="84" height="6" rx="3"/></g>
+<g class="mono"><text x="19" y="124">• Working</text><text class="mu" x="27" y="144">4m 12s</text>
+<text x="135" y="124">42 passed</text><text class="mu" x="135" y="144">$ _</text>
+<text class="am" x="251" y="106">Merge #12?</text><text x="251" y="126">&gt; 1. Yes</text><text x="267" y="144">2. No</text></g>
+
+<!-- The model reads every pane. -->
+<g class="wire" marker-end="url(#ah)"><path d="M63 168V192"/><path d="M179 168V192"/><path d="M295 168V192"/></g>
+<rect class="hub" x="39" y="196" width="280" height="64" rx="16"/>
+<g class="icon" stroke="#146b46" transform="translate(53 216)"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></g>
+<text class="b" x="89" y="222">A model reads every pane</text>
+<text class="mu" x="89" y="244">and tells you what each says</text>
+
+<!-- The phone, away from the desk. -->
+<path class="wire" d="M179 260V284" marker-end="url(#ah)"/>
+<text class="mu" x="1" y="280">Away from the desk</text>
+<rect class="phone" x="49" y="288" width="260" height="396" rx="28"/>
+<rect class="bar" x="149" y="298" width="60" height="6" rx="3"/>
+
+<rect class="ask" x="61" y="316" width="236" height="108" rx="12"/>
+<text x="73" y="340"><tspan class="b">checkout</tspan><tspan class="mu" dx="6">claude</tspan></text><text class="am" x="285" y="340" text-anchor="end">Needs you</text>
+<text x="73" y="362">Tests pass. Merge PR #12?</text>
+<rect x="73" y="376" width="84" height="36" rx="18" fill="#fff" stroke="#146b46"/><rect class="box" x="165" y="376" width="84" height="36" rx="18"/>
+<g text-anchor="middle" font-weight="600"><text x="115" y="399">Merge</text><text x="207" y="399">Not yet</text></g>
+
+<rect class="box" x="61" y="432" width="236" height="64" rx="12"/>
+<text x="73" y="456"><tspan class="b">api-docs</tspan><tspan class="mu" dx="6">codex</tspan></text><text class="mu" x="285" y="456" text-anchor="end">Working</text>
+<text x="73" y="480">Writing the rate-limit guide</text>
+<rect class="box" x="61" y="504" width="236" height="64" rx="12"/>
+<text x="73" y="528"><tspan class="b">deploy</tspan><tspan class="mu" dx="6">shell</tspan></text><text class="mu" x="285" y="528" text-anchor="end">Idle</text>
+<text x="73" y="552">All 42 tests passed</text>
+
+<!-- Voice: say it, and the answer goes to the pane. -->
+<rect class="me" x="117" y="580" width="180" height="40" rx="14"/>
+<g class="icon" stroke="#146b46" transform="translate(129 591) scale(.75)"><path d="M12 19v3M19 10v2a7 7 0 0 1-14 0v-2"/><rect x="9" y="2" width="6" height="13" rx="3"/></g>
+<text x="153" y="605">“Merge checkout’s PR.”</text>
+<rect class="bot" x="61" y="628" width="212" height="40" rx="14"/>
+<text x="73" y="653">Sent. I’ll say when it lands.</text>
+
+<path class="tap" d="M297 394H333V172" marker-end="url(#at)"/>
+<text class="mu" transform="translate(352 320) rotate(-90)" text-anchor="middle">your answer, typed in</text>
+</svg>
