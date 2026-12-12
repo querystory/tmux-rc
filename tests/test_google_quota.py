@@ -215,17 +215,33 @@ def test_an_answer_with_no_metered_model_is_unavailable(monkeypatch, tmp_path):
         q.fetch("antigravity", account, NOW, {})
 
 
-def test_a_gemini_pane_keeps_only_its_own_homes_expired_login(monkeypatch, tmp_path):
-    monkeypatch.setattr(google_quota.time, "time", lambda: NOW)
+def _file_homes(tmp_path, accounts=None):
+    """Gemini CLI file logins in homes a (expired) and b (live)."""
     for home, expires in (("a", NOW - 1), ("b", NOW + H)):
         (tmp_path / home / ".gemini").mkdir(parents=True)
         (tmp_path / home / ".gemini/oauth_creds.json").write_text(
             json.dumps({"access_token": f"tok-{home}", "expiry_date": expires * 1000}))
+        if accounts:
+            (tmp_path / home / ".gemini/google_accounts.json").write_text(accounts)
+
+
+def test_a_gemini_pane_keeps_only_its_own_homes_expired_login(monkeypatch, tmp_path):
+    monkeypatch.setattr(google_quota.time, "time", lambda: NOW)
+    _file_homes(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path / "a"))
     q, _ = _quota({}, {})
     accounts = q.accounts([("gemini", {"HOME": str(tmp_path / "b")}, "%1")])
     assert [a["login"]["token"] for a in accounts.values()] == ["tok-b"]
     assert [a["login"]["token"] for a in q.accounts([]).values()] == ["tok-b"]  # pane closed
+
+
+def test_two_file_homes_on_one_email_use_the_live_token(monkeypatch, tmp_path):
+    monkeypatch.setattr(google_quota.time, "time", lambda: NOW)
+    _file_homes(tmp_path, '{"active": "pat@example.com"}')
+    monkeypatch.setenv("HOME", str(tmp_path / "a"))
+    q, _ = _quota({}, {})
+    [account] = q.accounts([("gemini", {"HOME": str(tmp_path / h)}, h) for h in "ab"]).values()
+    assert account["login"]["token"] == "tok-b"
 
 
 def test_a_family_used_under_another_window_length_stays_shown(tmp_path):

@@ -257,6 +257,8 @@ class GoogleQuota:
                                                    "name": login["email"], "login": login,
                                                    "project": None})
             account["homes"] += [w for w in where if w not in account["homes"]]
+            if login["expires"] > account["login"]["expires"]:  # one email, two file homes
+                account["login"] = login
         for tool, env, pane_id in envs:
             home = _home(env)
             for (t, _), account in out.items():

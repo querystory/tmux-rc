@@ -1,4 +1,4 @@
-// Plan limits: each Claude and Codex account's 5h and 7d windows, from /api/usage. The session
+// Plan limits: each Claude, Codex and Google account's 5h and 7d windows, from /api/usage. The session
 // list's strip (a phone's list top, the wide sidebar's foot) draws a small ring card per
 // window (renderStrip); the dashboard's card draws a meter per window, each wide one swapping
 // its bar for the window's trend, dashed on to the reset at the fitted pace (renderUsage).

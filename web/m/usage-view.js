@@ -233,8 +233,8 @@ export function renderUsageView(root, all, options) {
 function setup(root, refetch, icon) {
   root.innerHTML = '<div class="uv-bar"><div class="uv-errs"></div><span class="uv-span"></span></div><div class="uv-stack"></div>'
     // No plan, no meters: say how to get them rather than show empty charts.
-    + '<p class="uv-empty" hidden>No plan limits yet. Usage charts the 5-hour and weekly limits of a Claude or Codex subscription: '
-    + 'start a Claude Code or Codex pane signed in with a plan (not an API key) and its meters appear here within a few minutes.</p>'
+    + '<p class="uv-empty" hidden>No plan limits yet. Usage charts the limits of a Claude, Codex or Google (Antigravity, Gemini CLI) plan: '
+    + 'start one of those CLIs signed in with a plan (not an API key) and its meters appear here within a few minutes.</p>'
     // What the shading and the dashes mean, once under the charts.
     + '<div class="uv-key" aria-hidden="true"><span><i class="now"></i>current window</span><span><i class="was"></i><i></i>earlier windows</span><span><i class="fc"></i>forecast</span></div>';
   const v = { root, types: [], cards: [], bar: root.firstChild, span: root.querySelector('.uv-span'), stack: root.querySelector('.uv-stack'), errs: root.querySelector('.uv-errs'), empty: root.querySelector('.uv-empty') };
