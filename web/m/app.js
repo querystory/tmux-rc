@@ -3,7 +3,7 @@ import { renderAtlas, renderFleet, refreshAtlasHistory, renderHeatView, detailCa
 import { renderCaptureLines, linkifyText, besideHeld, keptRows } from "/terminal.js";
 import { setupLiveMode } from "/m/live.js";
 import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, block } from "/m/composer.js";
-import { answerBody, pickCursorRow, shownChord, STALE, UNTAKEN } from "/cursor-pick.js";
+import { answerBody, pickCursorRow, chordTap, STALE, UNTAKEN } from "/cursor-pick.js";
 import { setupPush } from "/push.js";
 import { linkGroups, askLink } from "/pr-links.js";
 import { needsYou, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, newestFirst, stillOnPane, paneName, AGENT_TOOLS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, loadedAssetVersion } from "/m/pane-model.js";
@@ -210,8 +210,9 @@ const pendingAnswers = new Map();
 let captureLines = [], captureDirty = false;
 let latestFrame = "", paintedFrame = "", shown = { kept: [], count: 0 }; // the painted frame's rows (frameLines)
 // The token of the key question this stream's latest frame shows (server _live),
-// "" until it says: a chord goes only while it is its card's (shownChord).
+// "" until it says: a chord goes only while it is its card's (chordTap).
 let liveQuestion = "";
+let seenChord = ["", ""]; // [pane, token]: the last token painted beside its frame (chordTap)
 // Earlier history (docs/design/live-view.md): tmux rows above the live frame, fetched as you
 // near the top and kept, since a history row never changes. Rows are counted from the
 // oldest one tmux keeps, so new output (which only adds rows below) never renumbers a row
@@ -1664,6 +1665,10 @@ function frameLines() {
   const all = renderCaptureLines(latestCapture, { color: true }), kept = fitAlt ? keptRows(all) : [...all.keys()];
   return Object.assign(lineMarkup(kept.map((i) => all[i])), { kept, count: all.length });
 }
+// Pane `id`'s terminal is on screen showing /live's latest frame (a selection can hold one
+// back). On screen is rendered, not just selected: a full-screen chat hides the pane behind it.
+const showsLatest = (id) => active === id && detailId === id && terminalVisible() && $("detail").getClientRects().length > 0 && paintedFrame === latestFrame && !captureDirty;
+const noteChord = () => { if (liveQuestion && showsLatest(active)) seenChord = [active, liveQuestion]; };
 const selectionHolds = (lines) => { const s = getSelection(); return !!s && !s.isCollapsed && selectionDirty(s, lines); };
 function paintCapture(force = false) {
   // A reflow (new width) or a switch of screen renumbers every row, and trimmed or cleared
@@ -1685,7 +1690,7 @@ function paintCapture(force = false) {
   if (earlier.top === earlier.end && !earlier.busy && follow) earlier.top = earlier.end = top;
   if (!follow && !force && earlier.end < top && !backingOff()) { loadEarlier(); return; }
   paintLines(lines);
-  paintedFrame = latestFrame; shownTop = top; shown = lines;
+  paintedFrame = latestFrame; shownTop = top; shown = lines; noteChord();
   if (follow) scroll.scrollTop = scroll.scrollHeight;
   loadEarlier();
 }
@@ -1831,8 +1836,9 @@ async function streamTerminal(id, signal) {
       // left. Queued, not left to fitDue: a reply already in flight would mark it done.
       // Before the frame: a full-screen app's is drawn squeezed (frameLines).
       if ("alt" in data && data.alt !== fitAlt) { if (fitMode(id) === "auto") refitNow(); fitAlt = data.alt; }
+      liveQuestion = data.question || ""; // first: the frame painted below pairs with it
       if (typeof data.text === "string") { latestCapture = data.text; latestFrame = frame; latestGeometry = [data.top, data.screen]; paintCapture(); }
-      liveQuestion = data.question || "";
+      noteChord();
       fitDue();
       text($("terminal-status"), "Live terminal");
       await pause(100, signal);
@@ -2107,19 +2113,15 @@ async function answer(id, option, index, offer = false) {
   const q = offer ? {} : current.question, cursor = q.answer_style === "cursor", body = !cursor && answerBody(q, option, index);
   // Open the pane first, as the cursor walk does, so the keyboard reaches the right one. A
   // chord ("C-k" approve) answers a command its card never names (a key question keeps no
-  // ask), so unless that pane's terminal is in view showing this stream's latest frame (a
-  // selection can hold one back), a tap only opens it there. /live lands a new screen within
-  // a poll, well before its parse makes the question, so that frame shows the command.
-  // And only while /live's token beside that frame is the card's: a card whose parse ran
-  // ahead of a stalled stream, or one left behind by a stream that ran ahead, waits. "In
-  // view" is rendered, not just selected: a full-screen chat hides the pane behind it.
+  // ask), so it goes only once that pane's terminal has painted /live's latest frame beside
+  // the card's own token (seenChord): until then a tap opens the terminal there. /live
+  // lands a new screen within a poll, well before its parse makes the question, so that
+  // frame shows the command. A card whose parse ran ahead of a stalled stream, or one left
+  // behind by a stream that ran ahead, waits.
   const chord = body && !body.literal;
-  if (chord && (active !== id || !terminalVisible() || !$("detail").getClientRects().length || detailId !== id || paintedFrame !== latestFrame || captureDirty)) {
-    leaveChatFull(); navigate(id, "terminal"); notice("Check the command on screen, then tap again."); return settle(false);
-  }
-  if (chord && !shownChord(q, liveQuestion)) { // a fresh parse brings the token that matches
-    notice(CHANGED); post(paneUrl(id, "reread")).catch(() => {}); startState(); return settle(false);
-  }
+  const tap = chord && chordTap(q, seenChord[0] === id ? seenChord[1] : "", showsLatest(id));
+  if (tap === "look") { leaveChatFull(); navigate(id, "terminal"); notice("Check the command on screen, then tap again."); return settle(false); }
+  if (tap === "changed") { notice(CHANGED); post(paneUrl(id, "reread")).catch(() => {}); startState(); return settle(false); }
   if ((cursor || !body) && active !== id) navigate(id);
   // Delivered: a walk says so as its select lands, before it waits on the picker to close.
   settle(!!(cursor ? await pickCursorRow(cursorIO(id, () => settle(true)), option, index)

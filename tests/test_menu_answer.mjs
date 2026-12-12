@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { answerBody, shownChord } from "../web/cursor-pick.js";
+import { answerBody, chordTap, shownChord } from "../web/cursor-pick.js";
 
 const menu = (...options) => ({ answer_style: "menu", options, fp: "q1" });
 // A menu answer names the question it was tapped on, so the server can refuse a stale one.
@@ -52,4 +52,16 @@ test("a chord goes only while the painted frame shows its card's question", () =
   assert.equal(shownChord(box, "q2"), false); // live ran ahead of a card still drawn
   assert.equal(shownChord(box, ""), false); // the new ask's frame, not parsed yet
   assert.equal(shownChord({ ...box, fp: undefined }, undefined), false);
+});
+
+test("a chord the terminal showed goes from the card, though the terminal is hidden again", () => {
+  // A phone shows the card or the terminal, never both: the tap after a look is made from
+  // the card, with the terminal's stream stopped.
+  const box = { answer_style: "key", options: ["Approve"], keys: ["C-k"], fp: "q1" };
+  assert.equal(chordTap(box, "", false), "look"); // never painted: open the terminal
+  assert.equal(chordTap(box, "q1", false), "send"); // painted beside its frame, then back to the card
+  assert.equal(chordTap(box, "q1", true), "send"); // card and terminal side by side
+  assert.equal(chordTap(box, "q0", true), "changed"); // the terminal on screen pairs another ask
+  assert.equal(chordTap(box, "q2", false), "look"); // the last look was at a newer ask
+  assert.equal(chordTap({ ...box, fp: undefined }, "", true), "changed");
 });
