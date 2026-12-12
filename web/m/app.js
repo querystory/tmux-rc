@@ -1125,7 +1125,7 @@ function paintViewerForm() {
   $("viewer-to").hidden = !p; $("viewer-send").setAttribute("aria-disabled", String(!p));
   const { editor } = viewerCarry(p ? viewerKey(p) : `scratch:${viewerTo.folder}`), frame = $("scratch-viewer").querySelector("iframe");
   if (!form.contains(editor)) { form.querySelector("#viewer-reply")?.remove(); $("viewer-send").before(editor); }
-  editor.dataset.placeholder = p ? "Message…" : "Message… (choose a pane above to send)"; editor.setAttribute("aria-label", p ? `Message ${paneWhere(p)}` : "Message"); // the chip above names it
+  editor.dataset.placeholder = "Message…"; editor.setAttribute("aria-label", p ? `Message ${paneWhere(p)}` : "Message"); // the chip above names it
   editor.contentEditable = String(!p?.secret); // a password goes in the pane's own field, never here
   // No pane found, or it has closed: the chip picks one, and Send says so.
   if (p) { $("viewer-to").href = "#" + formatHash({ pane: p.pane_id }); $("viewer-send").setAttribute("aria-disabled", String(!!viewerWhy(p))); } // the pane it goes to, a tap away
