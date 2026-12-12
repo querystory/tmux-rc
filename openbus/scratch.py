@@ -431,10 +431,10 @@ def opened(root: Path, visits: list[tuple[str, float]], n: int,
     found = list(islice(((item, at) for name, at in visits
                          if (item := read(root, root / name))), n))
     _progress([i for i, _ in found], states)
-    return [_link(i, at) for i, at in found]
+    return [link(i, at) for i, at in found]
 
 
-def _link(i: dict, at: float) -> dict:
+def link(i: dict, at: float) -> dict:
     """A page as the app links it: its title and link, `at`, and whether it is still being
     made (not stopped)."""
     return {"title": i["title"], "href": i["href"], "at": at,
@@ -752,30 +752,60 @@ def made_by(root: Path, pane: str, *who) -> list[dict]:
     resolve(listed, *who)
     # Each with its thumbnail, if one shows this page (a pending folder's is an earlier
     # page's, as on its card), named by when it was shot so a new shot is fetched anew.
-    return [{**_link(i, i["updated"]), "thumb": f'{quote(i["name"])}/thumb.webp?v={int(i["thumb"])}'
+    return [{**link(i, i["updated"]), "thumb": f'{quote(i["name"])}/thumb.webp?v={int(i["thumb"])}'
              if i["thumb"] and not i["pending"] else None} for i in listed if i["pane"] == pane]
 
 
-def page(root: Path, states: list[dict], profiles: list[dict], style: Path,
-         pane_of=lambda _entry: None, sidecars=lambda _listed: None, docs: str = DOCS,
-         *, archived: bool = False, publishing: bool = False) -> str:
-    """The gallery, with `style` the app's stylesheet, `pane_of` the pane a running
-    agent-history entry is in (live.running_pane), `sidecars` what queues the missing
-    thumbnails and descriptions (scratch_sidecars.queue) and `docs` its documentation;
-    `archived`, the archive's instead (an archived page is still served at its link);
-    `publishing`, with Publish and Unpublish (scratch_publish.configured)."""
+def _listed(root: Path, states: list[dict], profiles: list[dict], pane_of, sidecars,
+            *, archived: bool = False) -> tuple[list[dict], str]:
+    """The gallery's cards, each resolved (who made it, its state), and the tag the open
+    gallery's check compares (tag), queueing the missing sidecars on the way."""
     listed = listing(root, archived=archived)
     sidecars([i for i in listed if not (i["pending"] or archived)])  # nothing to shoot yet
     unresolved = [dict(i) for i in listed]  # as the open gallery's check lists it
     resolve(listed, states, profiles, pane_of)
-    seen = tag(unresolved, states)  # by the panes resolve read each card from
+    return listed, tag(unresolved, states)  # by the panes resolve read each card from
+
+
+def merged(seen: str, tags: list[str]) -> str:
+    """The gallery's tag with each peer's (peers.Fleet.scratch): any machine's change is one."""
+    return str(hash((seen, *tags))) if tags else seen
+
+
+# What a card says, as GET /api/scratch lists it for a hub (peers.py) to show beside its own.
+CARD = ("name", "title", "description", "pane", "href", "created", "updated", "updating",
+        "pending", "state", "thumb", "shot", "who", "where", "tool", "account", "color", "icon",
+        "publish", "publish_failed")
+
+
+def cards(root: Path, states: list[dict], profiles: list[dict], _style: Path,
+          pane_of=lambda _entry: None, sidecars=lambda _listed: None) -> dict:
+    """The gallery as data: its tag and each card (CARD), as page() would draw them."""
+    listed, seen = _listed(root, states, profiles, pane_of, sidecars)
+    return {"tag": seen, "pages": [{k: i.get(k) for k in CARD} for i in listed]}
+
+
+def page(root: Path, states: list[dict], profiles: list[dict], style: Path,  # noqa: PLR0913 (each keyword a separate switch the server sets)
+         pane_of=lambda _entry: None, sidecars=lambda _listed: None, docs: str = DOCS,
+         *, archived: bool = False, publishing: bool = False, others: list[dict] = (),
+         tags: list[str] = ()) -> str:
+    """The gallery, with `style` the app's stylesheet, `pane_of` the pane a running
+    agent-history entry is in (live.running_pane), `sidecars` what queues the missing
+    thumbnails and descriptions (scratch_sidecars.queue) and `docs` its documentation;
+    `archived`, the archive's instead (an archived page is still served at its link);
+    `publishing`, with Publish and Unpublish (scratch_publish.configured).
+    `others` are other machines' cards, resolved there and named as the hub names them,
+    and `tags` their listings' tags (peers.Fleet.scratch)."""
+    listed, seen = _listed(root, states, profiles, pane_of, sidecars, archived=archived)
     for i in listed if archived else ():  # its own link: the name may be taken again since
         i["under"] = f"{scratch_markdown.ARCHIVE}/"
         i["href"] = i["under"] + i["href"]
+    listed = sorted([*listed, *others], key=lambda i: -i["updated"])
     listed.sort(key=lambda i: not i["pending"] or i["state"] == "stopped")  # in progress: first
     shown = " ".join(c for c, on in (("archived", archived), ("publishing", publishing)) if on)
     out = _PAGE.read_text().replace("/*tokens*/", scratch_markdown.tokens(style)).replace(
-        "DOCS_URL", docs).replace("LISTING_TAG", seen).replace("<html>", f'<html class="{shown}">')
+        "DOCS_URL", docs).replace("LISTING_TAG", merged(seen, list(tags))).replace(
+        "<html>", f'<html class="{shown}">')
     if not (listed or archived):  # what scratch is, and how agents come to publish here
         out = out.replace('<section id="empty" hidden>', '<section id="empty">').replace(
             '<input type="search"', '<input hidden type="search"').replace(
@@ -783,16 +813,28 @@ def page(root: Path, states: list[dict], profiles: list[dict], style: Path,
     return out.replace("<!--cards-->", "".join(_card(i) for i in listed))
 
 
+# Lucide's server, as app.js's LUCIDE map draws the machine chip's.
+_SERVER = ('<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+           'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+           '<rect width="20" height="8" x="2" y="2" rx="2" ry="2"/>'
+           '<rect width="20" height="8" x="2" y="14" rx="2" ry="2"/>'
+           '<path d="M6 6h.01M6 18h.01"/></svg>')
+
+
 def _chip(i: dict, e: dict) -> str:
     """The agent, then its account as the app's own chip (accounts.js badge); a tap on
     either filters the cards to it."""
     tool = (f'<button type="button" class="who tool">{e["tool"]}</button>' if "tool" in e
             else '<span class="tool">unknown</span>')
+    if i.get("machine"):  # a peer's page: its machine's chip, as the app's rows wear it
+        slot = int(i.get("machine_color") or 0)
+        tool += (f'<button type="button" class="who mach-chip" style="--m:var(--mach-{slot})">'
+                 f'{_SERVER}<span>{e["machine"]}</span></button>')
     if not i.get("account") or i["account"].lower() == (i.get("tool") or "").lower():
         return tool
-    return (f'{tool}<button type="button" class="who acct-badge" '
-            f'style="--a:var(--acct-{e.get("color", "")})"><i class="acct-dot"></i>'
-            f'<span>{e["account"]}</span></button>')
+    color = f'var(--acct-{int(i["color"])})' if isinstance(i.get("color"), int) else "var(--muted)"
+    return (f'{tool}<button type="button" class="who acct-badge" style="--a:{color}">'
+            f'<i class="acct-dot"></i><span>{e["account"]}</span></button>')
 
 
 def _where(i: dict, e: dict) -> str:
@@ -824,7 +866,8 @@ def _card(i: dict) -> str:
              else f'<span class="{i["state"] if i["pending"] else ""}">{wait}</span>'
              if wait else "No preview") + (  # an update: the page so far, with a badge
         f'<span class="badge {i["state"]}">{label}</span>' if i.get("updating") else "")
-    words = " ".join([i["title"], i["description"], i["who"], i["where"]]).lower()
+    words = " ".join([i["title"], i["description"], i["who"], i["where"],  # account: a
+                      i.get("account") or "", i.get("machine") or ""]).lower()  # peer's, renamed
     return (f'<article data-q="{escape(words)}" data-name="{e["name"]}"'
             f' data-pane="{e.get("pane", "")}">'
             f'<a class="thumb" href="{e["href"]}" tabindex="-1" aria-hidden="true">{thumb}</a>'

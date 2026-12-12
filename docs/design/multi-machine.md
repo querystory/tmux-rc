@@ -1,6 +1,7 @@
 # Several machines, one fleet
 
-Status: implemented (`openbus/peers.py`, `TMUXRC_PEERS`, the New session sheet's Machine).
+Status: implemented (`openbus/peers.py`, `TMUXRC_PEERS`, the New session sheet's Machine,
+accounts merged across machines, the machine chip and filter).
 
 ## Why
 
@@ -97,6 +98,61 @@ rides in `machines` and the app's Live badge reads Stalled, naming it. One that 
 ticked yet answers at once rather than holding, so the hub waits a second before asking
 again.
 
+## Scratch: listed and forwarded, never copied
+
+Each page stays on the machine that made it, beside the repo and the agent that wrote it.
+The hub only lists and forwards:
+
+- **Listing.** Wherever the hub lists pages (the Scratch gallery, Recent scratch, a pane's
+  Links), it adds each online peer's, read from that peer's `GET /api/scratch` (the gallery
+  as data, cards resolved there, where the panes and transcripts are). A peer's folder
+  `wip` is `lab:wip` on the hub, and the pane that made it `lab:%9`, so "made by this pane"
+  needs no special case. A peer offline, slow (5s) or without scratch adds nothing. The
+  open gallery's five-second check compares the hub's tag with every peer's, so a page
+  landing on any machine reloads it.
+- **Serving.** `/scratch/lab:wip/...` goes to lab's `/scratch/wip/...` through
+  `PeerProxy`, and `/api/scratch/lab:wip/...` (the viewer's maker, version and move) to
+  lab's `/api/scratch/wip/...`. The folder must be one folder name and no segment may be
+  `.` or `..`, so nothing climbs out. The hub's own `no_cache` middleware runs outside
+  the proxy, so a forwarded page gets the hub's sandbox and `no-store`, never the peer's
+  headers. A peer's redirect into its `/scratch/` is renamed under `lab:`.
+  A colon is legal in a folder's name, so a folder of the hub's own already called
+  `lab:wip` (live or archived) wins the name: its link and its Archive, Restore and Delete
+  stay on the hub, and lab's `wip` is left out of the hub's lists until the name is free
+  (`Fleet.folder`). Local first, so adding a peer never takes over a page that was there.
+- **Ready and Updated.** The hub already follows each peer's `/api/state`, which carries
+  that peer's news (push.py). The hub adds it to its own, renamed, so every open app shows
+  the notice, and pushes each one that is new since it last looked: the phone subscribes
+  only at the hub. What a peer lists as it comes online is old news.
+- **Feedback.** The viewer's composer asks the page's machine for its maker, so a peer's
+  page answers with a peer pane (`lab:%9`) and the message goes there, its `Re scratch
+  wip: ` naming the folder as that agent knows it. The To chip offers only that machine's
+  panes. Archive and Delete of a peer's page go to the peer.
+
+## Accounts: one login, one account
+
+Each daemon lists its own accounts and meters their plans, since both read local files.
+The hub asks each answering peer for its `/api/accounts` and `/api/usage` whenever the
+phone asks it, and merges them (`peers.merge_accounts`, `peers.merge_usage`):
+
+- A login is matched by `identity`, a digest of its Claude account and organisation ids
+  that `accounts.py` reports for each signed-in profile. Never by dir, which is each
+  machine's own, nor by name, which two people in one organisation can share.
+- A peer's profile on a login the hub already has joins it: its panes (prefixed) are the
+  account's, so the chip, the filter, the graph's Account lens and Move all see one
+  account. The profile keeps `on`, its dir on each machine (`""` is the hub), and `also`,
+  those dirs as the phone names them, so a call to a machine names that machine's dir.
+- A login only a peer has is its own account, named `Work · lab`, in a free colour, and
+  listed read-only in Settings: its rename and removal belong to that machine.
+- Usage is one meter per login: a peer's row for a login already metered is the same
+  plan, so its panes join that meter and it is not counted twice.
+- The New session sheet offers, for a window on a peer, the accounts signed in there,
+  and sends that machine's dir. A machine that does not answer is left out, as its panes
+  are.
+
+The machine itself shows as a chip on a peer's panes and as a filter
+([machine-chip.md](machine-chip.md)).
+
 ## Reaching a peer
 
 The daemon has no authentication of its own: it trusts the network (docs/PRD.md).
@@ -125,11 +181,13 @@ refused, or has no route.
 - **Push notifications** come from each daemon's own watcher, and the phone subscribes
   only at the hub, so a peer's pane that needs you shows up in the list but sends no
   push. Next step: the hub raises pushes from the peer states it already follows.
-- **Accounts** are per machine. The New session sheet's account picker lists the hub's
-  accounts, so it is skipped for a peer, and agents there start on that machine's
-  default account. Moving a peer's pane to another account or agent is hidden for the
-  same reason: the choices would be the hub's logins.
-- **Scratch pages, pins, Recent and history** (the heatmap and usage) stay per machine.
-  The hub does not serve a peer's pages, so a peer pane's card lists none rather than
-  links that would resolve against the hub's own Scratch.
+- **Codex accounts** are never merged across machines: Codex keeps no non-secret file
+  that names its login, so a peer's Codex account is always its own, labelled with the
+  machine, and its meter is shown beside the hub's even when it is the same login.
+- **Pins, the Archived shelf and history** (the heatmap and usage) stay per machine. A
+  peer's page can't be pinned on the hub, and its archived pages are listed only on the
+  peer (Undo after an Archive still works from the hub).
+- **A peer's placeholder** (its page still in progress) links its maker as `/m/#pane=%9`,
+  the peer's own id, and its newer pages under the peer's `/scratch/`: rendered by the
+  peer, it does not know the hub's names for them.
 - **Live Mode** (voice) routes only to the hub's panes.

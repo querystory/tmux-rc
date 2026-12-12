@@ -6,8 +6,8 @@
 // fields (push's `from=push`) are ignored on read and dropped on write; `compose=1` is
 // read-only, set by push links to focus the reply box. `open` is the page the Scratch view's viewer
 // shows (`#view=scratch&open=/scratch/wip/`), so the URL bar is a link to it. `draft`, text a link offers for the
-// pane's composer (linkDraft), is read-only too. `filter`, `acct` and `agent` are lists (a
-// pane shows if it matches any state, any account and any agent; empty is all), comma-separated, so an old
+// pane's composer (linkDraft), is read-only too. `filter`, `acct`, `agent` and `mach` are lists (a
+// pane shows if it matches any state, any account, any agent and any machine; empty is all), comma-separated, so an old
 // single-value link reads as a list of one. The sort is a per-browser preference, not here.
 //
 // Also reads the old desktop UI's `#/pane/<id>` and `#/list/<filter>` so links saved from it
@@ -37,6 +37,7 @@ export function parseHash(hash, tab = "summary") {
     filter: FILTERS.filter((f) => list(lists, "filter").map((v) => OLD[v] || v).includes(f)),
     acct: list(lists, "acct"), // the account filter: names accounts.js resolves
     agent: list(lists, "agent"), // the agent filter (a pane's tool), the list's and the dashboard's alike
+    mach: list(lists, "mach"), // the machine filter: machine names (machines.js), with peers only
     q: params.get("q")?.trim() || "", // the list's search box
     compose: params.get("compose") === "1",
     open: params.get("open"),
@@ -50,13 +51,13 @@ export function parseHash(hash, tab = "summary") {
 export const linkDraft = (s) => [...String(s ?? "").replace(/[\p{Cc}\p{Cf}]/gu, " ")].slice(0, 500).join("").trim() || null;
 
 // Defaults are omitted so the bare list is the bare URL.
-export function formatHash({ pane = null, view = "summary", dashboard = false, page = null, filter = [], acct = [], agent = [], q = "", open = null }) {
+export function formatHash({ pane = null, view = "summary", dashboard = false, page = null, filter = [], acct = [], agent = [], mach = [], q = "", open = null }) {
   const params = new URLSearchParams();
   if (q.trim()) params.set("q", q.trim());
   if (pane) { params.set("pane", pane); if (view === "terminal") params.set("view", "terminal"); }
   else if (dashboard) params.set("view", page || "dashboard");
   if (page === "scratch" && open) params.set("open", open);
-  const lists = Object.entries({ filter, acct, agent }).filter(([, v]) => v.length).map(([k, v]) => `${k}=${v.map(encodeURIComponent).join(",")}`);
+  const lists = Object.entries({ filter, acct, agent, mach }).filter(([, v]) => v.length).map(([k, v]) => `${k}=${v.map(encodeURIComponent).join(",")}`);
   return [...lists, params.toString().replace(/%2F/g, "/")].filter(Boolean).join("&"); // a slash reads as one
 }
 // The hash with a link's one-shots (compose, draft) taken out and every other field as written:

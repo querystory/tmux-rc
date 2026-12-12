@@ -88,6 +88,26 @@ SIGN_IN = demo.sign_in_pane() if hasattr(demo, "sign_in_pane") else None
 _signing_in: dict[str, float] = {}
 # The two-account screenshot state (scripts/screenshots.mjs); unset, one account each.
 TWO_ACCOUNTS = os.environ.get("TMUXRC_DEMO_ACCOUNTS") == "2"
+# The several-machines state (scripts/screenshots.mjs): peers lab and gpu (demo_fleet).
+PEERS = os.environ.get("TMUXRC_DEMO_PEERS") == "1"
+
+
+def _peer_fleet():
+    """A hub's Fleet that never dials out: lab's state as its long-poll would hold it, gpu
+    unreachable, and lab's accounts and usage as fetch() would bring them."""
+    try:
+        from openbus import peers  # here: a base tree that predates peers has none
+    except ImportError:
+        return None  # its baseline: one machine, as that tree draws it
+
+    fleet = peers.Fleet(peers.parse("lab=http://lab.invalid:18030 gpu=http://gpu.invalid:18030"))
+    fleet.peers["lab"].state = {"version": 1, "panes": demo.peer_panes()}
+    fleet.peers["gpu"].error = "timed out"
+
+    async def fetch(path, **_):
+        return {"lab": demo.peer_accounts() if path == "/api/accounts" else {"accounts": []}}
+    fleet.fetch = fetch
+    return fleet
 
 
 def _capture(pane_id, **_):
@@ -155,6 +175,8 @@ async def lifespan(app):
             server._pane_session = _expunge_demo(Path(tmp) / "claude")  # noqa: SLF001
         app.state.history = demo.seed_history(DemoHistory(Path(tmp) / "history.sqlite3"))
         app.state.watcher, app.state.push = DemoWatcher(), None
+        if PEERS:
+            app.state.fleet = _peer_fleet()
         if PlanUsage:
             app.state.usage = demo.seed_usage(PlanUsage(app.state.history), TWO_ACCOUNTS)
             app.state.usage.report = partial(app.state.usage.report, demo.NOW)
