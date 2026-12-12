@@ -6,8 +6,8 @@ that it watches what a pane *renders* and integrates with no agent in particular
 unconfigured agent works. These settings make it work *better*, and two of them make it
 work considerably cheaper.
 
-tmux-rc recognises Claude Code, Codex, Gemini CLI, Antigravity CLI (`agy`), OpenCode and
-omp, and the **+** menu launches each of them (`TMUXRC_LAUNCHERS` adds variants such as a
+tmux-rc recognises Claude Code, Codex, Gemini CLI, Antigravity CLI (`agy`), OpenCode,
+omp and Freehand (`freehand`), and the **+** menu launches each of them (`TMUXRC_LAUNCHERS` adds variants such as a
 pinned model). Anything else is read as a shell.
 
 ## Why your agent's settings are tmux-rc's business at all
@@ -95,7 +95,7 @@ column of identical headings.
 "Looks deliberate" is judged on the name itself, not on who set it. tmux names a window
 after the command that launched it, so the rejected set names the shells and runtimes
 *and the agent CLIs it knows about* (`claude`, `codex`, `gemini`, `agy`, `antigravity`,
-`opencode`, `omp`, `aider`): they
+`opencode`, `omp`, `freehand`, `aider`): they
 would otherwise be rows headed only by the command name, and a qualified coordinate tells
 them apart. It is a literal list, so a CLI that is not on it is taken at face value and
 its auto-name collides as before — one more reason to rename the window yourself. The
