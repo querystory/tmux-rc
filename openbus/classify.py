@@ -24,6 +24,7 @@ from itertools import islice, product
 from pathlib import Path
 from typing import NamedTuple
 
+from .config import summary_language_prompt
 from .tmux import (
     INTERPRETERS,
     OMP_TITLE_RE,
@@ -442,7 +443,9 @@ Claude Code's review screen, the last tab of its multi-question picker, lists th
 answers above "❯ 1. Submit answers" / "2. Cancel". It is a menu whatever its footer says,
 since the digit submits: those rows are the question's "options", each the row's words
 after its digit, and its "prompt" stops above them (a summary drawing "Size:  Large" over
-"Crust:  Thin" is quoted "Size:  Large\nCrust:  Thin"). It has no "items": omit that field.
+"Crust:  Thin" is quoted "Size:  Large\nCrust:  Thin"). "items" belongs to a typed question
+naming rows of the agent's message; this is a menu, so its question has prompt, options and
+answer_style alone.
 """
 
 # The production parser prompt lives in parser_prompt.txt (a load-bearing ~120-line
@@ -475,12 +478,19 @@ def compose_prompt(read_prompt) -> str:
     return prompt
 
 
+# The eval harness's `--prompt` candidate appends this same suffix when its callable
+# runs. The language is chosen per sample, after the fragments are composed.
+PARSER_SUMMARY_FIELDS = "`headline`, each `events[].text` and `events[].meta`"
+
+
 def parser_prompt() -> str:
-    return compose_prompt(_load_prompt)
+    return compose_prompt(_load_prompt) + summary_language_prompt(PARSER_SUMMARY_FIELDS)
 
 
 def bootstrap_prompt() -> str:
-    return _load_prompt("bootstrap_prompt.txt")
+    return _load_prompt("bootstrap_prompt.txt") + summary_language_prompt(
+        "`name`, `summary`, and each `events[].text`"
+    )
 
 
 def _codex_model_segments(line: str) -> list[int]:

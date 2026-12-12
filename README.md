@@ -22,6 +22,14 @@ a question, tappable answers, and a snapshot timeline.
   HTML or in a Markdown viewer with tables, mermaid and callouts ([below](#review-agents-work)).
 
 <p align="center">
+  <img src="docs/img/eyes-on-screen.svg" alt="Three tmux panes on a desk run Codex, a shell and Claude Code. A model reads each one. Away from the desk, the Claude pane reaches the phone as a Needs you card asking whether to merge a pull request, with Merge and Not yet buttons, and the answer is typed back into the pane. Below, the rest of the app: Live mode answering a spoken question, Chat proposing a message for approval, the fleet graph, plan usage with a forecast, the activity dashboard, Scratch pages and restore after a reboot." width="382">
+</p>
+
+<p align="center"><em>A terminal only helps while you sit in front of it. Away from the desk, a model keeps
+its eyes on every pane and tells you what each one says. Answer with a tap, talk it over in Live mode or chat,
+and see the whole fleet at a glance.</em></p>
+
+<p align="center">
   <img src="docs/img/mobile-list.png" alt="The phone session list: every tmux pane grouped by session, each row showing the agent's name, its state badge, and a one-line summary of what it is doing" width="240">
   <img src="docs/img/one-tap-pane.png" alt="Needs you in an agent's overview: it asks whether to merge two green, reviewed PRs, with a summary, both answers as buttons, and both PRs under Links with their titles" width="240">
   <img src="docs/img/mobile-scratch.png" alt="The Scratch tab on the phone: cards with a thumbnail of each page, its title, a one-line description, when it was made and which session made it; one card is marked Updating" width="240">
@@ -188,8 +196,9 @@ the tunnel client ship in [`deploy/systemd/`](deploy/systemd/):
 
 ```bash
 make install-units                        # copy units, enable + start them, enable-linger
+make install-digest                       # daily + weekly digest pages and the dashboard's Digest card
 make install-agent-hooks                  # Claude Code hooks: agent-history index + safety guard
-make doctor                               # what this host is missing (hooks, guard, service)
+make doctor                               # what this host is missing (hooks, guard, units)
 journalctl --user -fu tmux-rc             # daemon logs (replaces watching a pane)
 systemctl --user restart tmux-rc          # after a git pull or a .env change
 systemctl --user restart tmux-rc.target   # both halves (daemon + tunnel)
@@ -270,6 +279,11 @@ uvx --from "git+https://github.com/querystory/tmux-rc.git" tmux-rc
 
 Loaded from `.env` at startup (real shell env vars still override). See `.env.example`.
 
+`TMUXRC_SUMMARY_LANGUAGE` accepts any BCP-47 tag or language name. The eight built-in
+names — English, German, French, Spanish, Japanese, Simplified Chinese, Traditional
+Chinese and Portuguese — are conveniences, not a closed list. Any other value is sent
+to the model unchanged (for example `ko`, `Korean`, `한국어`).
+
 | var | default | meaning |
 | --- | --- | --- |
 | `GEMINI_API_KEY` | — | AI Studio key for the LLM pass: the simplest setup, no GCP project needed. Used only when `GOOGLE_CLOUD_PROJECT` is unset. Keep it in `~/.config/tmux-rc/openai.env` (mode 600), not `.env` |
@@ -277,9 +291,14 @@ Loaded from `.env` at startup (real shell env vars still override). See `.env.ex
 | `GOOGLE_APPLICATION_CREDENTIALS` | — | absolute path to the Vertex service-account key ([why](docs/design/durable-vertex-auth.md)) |
 | `VERTEX_AI_REGION_GEMINI` | `global` | Vertex region |
 | `TMUXRC_GEMINI_MODEL` | `gemini-3.1-flash-lite` | the classifier model |
-| `TMUXRC_IN_PER_M` / `TMUXRC_OUT_PER_M` | `0.25` / `1.50` | its USD prices per 1M tokens, for the cost figures |
-| `TMUXRC_LLM_TIMEOUT_MS` | `20000` | per-call timeout |
+| `TMUXRC_LLM_API` | unset | `openai` for Chat Completions or `anthropic` for Messages. With these settings unset or blank, the classifier uses Vertex or AI Studio |
+| `TMUXRC_LLM_BASE_URL` | unset | API base URL including any path prefix |
+| `TMUXRC_LLM_MODEL` | unset | model ID as advertised by the configured endpoint |
+| `TMUXRC_LLM_API_KEY` | unset | dedicated optional key for the configured endpoint. Keep it in `~/.config/tmux-rc/openai.env` (mode 600) |
+| `TMUXRC_IN_PER_M` / `TMUXRC_OUT_PER_M` | Gemini `0.25` / `1.50`, compatible endpoints `0` / `0` | estimated USD per 1M input/output tokens. Compatible endpoints use a flat input rate including cached tokens |
+| `TMUXRC_LLM_TIMEOUT_MS` | `20000` | HTTP timeout in milliseconds. The overall call deadline adds 10 seconds |
 | `TMUXRC_NO_LLM` | unset | `1` runs heuristics-only (no model calls) |
+| `TMUXRC_SUMMARY_LANGUAGE` | unset (English) | language for model-written summaries: any BCP-47 tag or language name. Built in: English, German, French, Spanish, Japanese, Simplified Chinese, Traditional Chinese and Portuguese; other values pass through unchanged |
 | `TMUXRC_TARGET` | unset (all panes) | watch one pane: a pane id (`%3`) or `session:window[.pane]` by index. The derived labels `.env.example` describes also work; a card's title does not |
 | `TMUXRC_TMUX_SOCKET` | unset (default server) | a `tmux -L` socket name, for a dev daemon that must not touch your real server |
 | `TMUXRC_HOST` / `TMUXRC_PORT` | `127.0.0.1` / `18030` | HTTP bind |
@@ -312,6 +331,30 @@ Loaded from `.env` at startup (real shell env vars still override). See `.env.ex
 | `TMUXRC_METRICS_LOG` / `TMUXRC_LLM_LOG` | `/tmp/tmux-rc-metrics.jsonl` / `/tmp/tmux-rc-llm.log` | per-call cost ledger (JSONL) and the model's inputs and outputs, for debugging |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_EXPORTER_OTLP_HEADERS` | unset | OTLP/gRPC receiver for per-call telemetry, and its `authorization=Bearer <token>`; unset = off |
 | `TMUXRC_QSDEBUG` | unset | `1` also sends raw pane text and model output to telemetry (privacy: content leaves the host) |
+
+Set these three variables together in `.env` to use a compatible classifier endpoint.
+
+```dotenv
+TMUXRC_LLM_API=openai
+TMUXRC_LLM_BASE_URL=https://api.example.com/gateway/v1
+TMUXRC_LLM_MODEL=example-model
+```
+
+Replace the example URL and model ID with values supported by your endpoint. tmux-rc
+appends `/chat/completions` for `openai` or `/messages` for `anthropic`. HTTPS is
+required outside loopback. If the endpoint requires authentication, set
+`TMUXRC_LLM_API_KEY` in `~/.config/tmux-rc/openai.env`.
+
+These settings cover pane cards, idle summaries, and the scheduled digest. Chat
+Completions requires JSON-object mode for structured calls. Messages requests JSON in
+the prompt and allows up to 8,192 output tokens for structured calls. Image input
+requires a model that accepts PNGs. An invalid explicit configuration surfaces a
+classifier error and uses heuristics. Live Mode uses its own settings.
+
+The scheduled digest uses the same configured endpoint and model, and defaults to a
+600-second HTTP timeout when `TMUXRC_LLM_TIMEOUT_MS` is unset. Its Gemini-only model
+and thinking overrides apply on the legacy route. An empty `TMUXRC_LLM_API=` (or any
+other blank value) leaves the Vertex route in place.
 
 ### What it costs
 
