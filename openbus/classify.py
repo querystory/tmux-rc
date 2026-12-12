@@ -269,16 +269,31 @@ def highlighted_row(visible: str, prompt: str, options: list) -> str | None:
         return None
     label = row["label"]
     # A stepper row draws its value between ←/→ arrows ("Autocompact at ‹ 400k › tokens")
-    # that its option leaves out; read so only where the row as drawn names no option.
-    for drawn in (label, _STEPPER_RE.sub(r"\1", label)):
-        named = [option for option in options if isinstance(option, str)
-                 and (drawn == option or drawn.startswith(f"{option}  "))]
-        if named:
-            return named[0] if len(named) == 1 else None
-    return None
+    # that its option leaves out; read so only where the row as drawn names no option. Any
+    # exact match wins before a looser one: "Yes" is not also the start of "Yes please", nor
+    # "Wait ‹ 30s ›" the "Wait" it starts with when "Wait 30s" is an option. A looser match
+    # reads both forms at once, so two options it could be leave the row unnamed.
+    labels = [option for option in options if isinstance(option, str)]
+    forms = (label, _STEPPER_RE.sub(r"\1", label))
+    named = ([option for option in labels if option == forms[0]]
+             or [option for option in labels if option == forms[1]]
+             or [option for option in labels if any(_beside(drawn, option) for drawn in forms)])
+    return named[0] if len(named) == 1 else None
 
 
 _STEPPER_RE = re.compile(r"‹ (.*?) ›")
+
+
+def _beside(drawn: str, option: str) -> bool:
+    """Whether a row as drawn is `option` beside what the widget prints with it, either way
+    the model words the option: the option ahead of a value column ("Auto-compact   true")
+    or a separated description ("Pro plan · Billed monthly"), or an option that carries its
+    description cut where the row wraps ("Pro plan ·" for "Pro plan · Billed monthly"),
+    which only a separator drawn on the row evidences. Never more words of a longer label:
+    "Yes please" is not "Yes", nor "Pro plan Plus" "Pro plan ·"."""
+    return ((drawn.startswith(f"{option} ") and not drawn[len(option) + 1:][:1].isalnum())
+            or (option.startswith(f"{drawn} ")
+                and any(not any(c.isalnum() for c in word) for word in drawn.split())))
 
 
 # The last prompt row, when empty (its greyed suggestion already stripped): an agent idle

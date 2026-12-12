@@ -247,6 +247,72 @@ CASES = [
         {"sent": ["Down", "Enter"], "selected": 1, "notes": []},
     ),
     (
+        # The stepper row's arrow-less option is an exact match, so the "Wait" it starts
+        # with is never taken for it: the walk commits the stepper row, not "Wait".
+        "a stepper row's read-back is its exact option, not a shorter one it starts with",
+        {"options": ["Start", "Wait", "Wait 30s"], "drawn": ["Start", "Wait", "Wait ‹ 30s ›"],
+         "selected": 0, "keymap": NO_SEARCH_KM, "reads": True, "stride": 2},
+        "Wait 30s", 2,
+        {"sent": ["Down", "Enter"], "selected": 2, "notes": []},
+    ),
+    (
+        # Beside a value column the stepper row reads as "Wait" and as "Wait 30s" alike, so
+        # it names neither: a walk from "End" toward "Wait" stops there, never pressing Enter.
+        "a read-back two options could be names neither",
+        {"options": ["Wait", "Wait 30s", "End"],
+         "drawn": ["Wait", "Wait ‹ 30s ›  timeout", "End"],
+         "selected": 2, "keymap": NO_SEARCH_KM, "reads": True},
+        "Wait", 0,
+        {"sent": ["Up"], "selected": 1, "notes": 1},
+    ),
+    (
+        # A row drawn with its description after a " · " (cut to a bare "·" where a narrow
+        # pane wraps the rest) still names its option, so the walk commits off /send.
+        "a row's read-back names its option ahead of a description",
+        {"options": ["Pro plan", "Team plan"], "drawn": ["Pro plan ·", "Team plan · Shared"],
+         "selected": 0, "keymap": NO_SEARCH_KM, "reads": True},
+        "Team plan", 1,
+        {"sent": ["Down", "Enter"], "selected": 1, "notes": []},
+    ),
+    (
+        # A malformed (null) option the model sent beside the rows is skipped, not read.
+        "a null option is passed over when naming a read-back",
+        {"options": ["Start", "Team plan", None], "selected": 0, "keymap": NO_SEARCH_KM,
+         "reads": True},
+        "Team plan", 1,
+        {"sent": ["Down", "Enter"], "selected": 1, "notes": []},
+    ),
+    (
+        # The same rows with each description joined into its option: a row cut where it
+        # wraps still names the option it starts.
+        "a wrapped row's read-back names the described option it starts",
+        {"options": ["Pro plan · Billed monthly", "Team plan · Shared"],
+         "drawn": ["Pro plan ·", "Team plan ·"],
+         "selected": 1, "keymap": NO_SEARCH_KM, "reads": True},
+        "Pro plan · Billed monthly", 0,
+        {"sent": ["Up", "Enter"], "selected": 0, "notes": []},
+    ),
+    (
+        # Without a separator drawn on the row, a longer label is never inferred from it:
+        # a read-back "Yes" is not "Yes please", so the walk stops instead of pressing Enter.
+        "a read-back is never taken for a longer label it starts",
+        {"options": ["Start", "Yes please", "Other"], "drawn": ["Start", "Yes please", "Yes"],
+         "selected": 0, "keymap": NO_SEARCH_KM, "reads": True, "stride": 2},
+        "Yes please", 1,
+        {"sent": ["Down"], "selected": 2, "notes": 1},
+    ),
+    (
+        # Each key jumps two rows, so a Down lands on a row reading back "Yes 𐐀𐐁": more
+        # words of a longer label (astral letters included), never the "Yes" it starts with,
+        # so the walk stops there rather than press Enter on it.
+        "a read-back with more words after an option is not that option",
+        {"options": ["Start", "Yes", "Other"],
+         "drawn": ["Start", "Yes", "Yes \U00010400\U00010401"], "selected": 0,
+         "keymap": NO_SEARCH_KM, "reads": True, "stride": 2},
+        "Yes", 1,
+        {"sent": ["Down"], "selected": 2, "notes": 1},
+    ),
+    (
         # Far, with a search box: filter for the row and commit it off the box's read-back.
         "a far row is filtered for and committed off the read-back",
         {"options": [f"r{i}" for i in range(20)], "selected": 0, "keymap": FULL_KM,

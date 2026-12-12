@@ -1,0 +1,22 @@
+{
+  "description": "Synthetic: a Claude Code cursor picker in a narrow pane whose rows draw each option ahead of a ' · description' that wraps, so the highlighted row ends in a bare '·'. Guards that the model reads it as a cursor list driven by Up/Down/Enter with the highlight on the first row. The model may word each option with or without its description; classify() grounds either on the drawn row and binds the picker digest a phone tap walks by (tests/test_cursor_select.py). Fictional screen (tmux-rc, 2026-12-11).",
+  "current_command": "claude",
+  "capture": "\u001e[visible screen]\u001f\n❯ /plan\n\n⟪dim⟫────────────────────────────────────────────⟪/dim⟫\n  Choose a plan\n\n  Harbor Tide can bill your team monthly or\n  by usage.\n\n  Select a billing plan:\n\n  ❯ Monthly seats ·\n     Fixed price per member\n    Usage billing · Pay per tide\n     forecast\n    Partner reseller · Billed by your\n     reseller\n\n  ⟪dim⟫↑/↓ to choose · enter to confirm · esc to cancel⟪/dim⟫\n",
+  "expected": {
+    "tool": "claude",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "question": {
+      "present": true,
+      "answer_style": "cursor",
+      "selected": 0,
+      "keymap": {
+        "next": "Down",
+        "prev": "Up",
+        "select": "Enter",
+        "search": false
+      }
+    },
+    "headline": "Asking which billing plan to use"
+  }
+}
