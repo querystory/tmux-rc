@@ -196,6 +196,15 @@ def nested(tree, *, added=False):
         git(tree, "commit", "-qm", "Vendor")
 
 
+def nested_in_tracked(tree):
+    (tree / "pantry").mkdir()
+    (tree / "pantry/flour.txt").write_text("flour\n")
+    git(tree, "add", "-A")
+    git(tree, "commit", "-qm", "Pantry")
+    git(tree / "pantry", "init", "-q")  # status stays clean: only this folder has its commits
+    git(tree / "pantry", "commit", "-q", "--allow-empty", "-m", "Shelf")
+
+
 def submodule(tree):
     git(tree, "-c", "protocol.file.allow=always", "submodule", "add", "-q",
         str(tree.parents[4] / "bakery"), "oven")
@@ -230,11 +239,12 @@ def hidden_by_settings(tree):
     (merging, "unfinished"),
     (rebasing, "unfinished"),
     (nested, "repository of its own"),
+    (nested_in_tracked, "pantry/ holds a repository"),
     (functools.partial(nested, added=True), "submodule"),
     (submodule, "submodule"),
     (lambda t: (t / ".git").unlink(), "")],
     ids=["staged", "unstaged", "untracked", "ignored", "hidden", "assumed", "detached", "left",
-         "merge", "rebase", "nested", "gitlink", "submodule", "no-git"])
+         "merge", "rebase", "nested", "nested-tracked", "gitlink", "submodule", "no-git"])
 def test_discard_keeps_the_folder_when_anything_is_only_there(client, repo, leave, why):
     run, tree = saved(client, repo)
     leave(tree)

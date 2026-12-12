@@ -382,11 +382,11 @@ def _only_here(wt: str) -> tuple[str | None, list[str], str]:
                 "--ignored", "--no-renames", "--untracked-files=normal",
                 "--ignore-submodules=none").split("\0")[:-1]
     names = [x[3:] for x in left]
-    inside = []
-    for path in (x for x in names if x.endswith("/")):
-        for at, dirs, files in os.walk(f"{wt}/{path}"):
-            if ".git" in [*dirs, *files]:
-                return f"{path} holds a repository of its own", [], ""
+    folders, inside = tuple(f"{wt}/{x}" for x in names if x.endswith("/")), []
+    for at, dirs, files in os.walk(wt):  # a repository in a tracked folder is not in status
+        if at != wt and ".git" in [*dirs, *files]:
+            return f"{os.path.relpath(at, wt)}/ holds a repository of its own", [], ""
+        if f"{at}/".startswith(folders):
             inside += (f"{at}/{x}" for x in dirs + files)
     which = hashlib.sha256("\0".join(names + inside).encode()).hexdigest()[:16]
     if not left:
