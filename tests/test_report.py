@@ -159,6 +159,14 @@ def test_a_closed_prs_replacement_is_held_to_the_text(world, comments, body, ans
     assert old["state"] == "CLOSED" and old.get("by", {}).get("number") == number
 
 
+@pytest.mark.parametrize("rows", [7, True, {"id": 1}])
+def test_a_wrongly_shaped_answer_finds_no_replacement_each_time(world, rows):
+    world.github = {5: pr(5, "CLOSED", comments=["Superseded by #8."]), 8: pr(8, "MERGED")}
+    world.answers = [{"replaced": rows}]
+    for _ in range(2):  # the second reads the kept answer
+        assert "by" not in report.became([(REPO, 5)], SID)[0]
+
+
 def test_another_repositorys_own_number_is_not_this_pr(world):
     tools = {**pr(8, "MERGED", "Replaces #5."),
              "repository": {"nameWithOwner": "example-org/tools"}}

@@ -51,10 +51,13 @@ func creates(line []byte) bool {
 
 // Codex writes no record of the PRs it opens, as Claude's pr-link is, so one is read off
 // the command that opened it (its argv joined, with any flags such as -R): it prints the new PR's URL on a line of its own.
+// Quoted text is dropped first and gh must then start a command (the argv, a shell's -c
+// script, or after ; & | or a newline), so a create inside a commit message is not one.
 // Any other command's URLs are PRs it looked at, not its work, and output with more URLs
 // than creates can't say which is which, so it links none.
 var (
-	prCreate = regexp.MustCompile(`\bgh(?:\s+-\S+(?:\s+[^\s-]\S*)?)*\s+pr(?:\s+-\S+(?:\s+[^\s-]\S*)?)*\s+create\b`)
+	prCreate = regexp.MustCompile(`(?:^|[;&|(\n]|\s-l?c)\s*gh(?:\s+-\S+(?:\s+[^\s-]\S*)?)*\s+pr(?:\s+-\S+(?:\s+[^\s-]\S*)?)*\s+create\b`)
+	quoted   = regexp.MustCompile(`'[^']*'|"(?:\\.|[^"\\])*"`)
 	prURL    = regexp.MustCompile(`(?m)^https://github\.com/[\w.-]+/[\w.-]+/pull/\d+\s*$`)
 )
 
@@ -113,7 +116,7 @@ func ReadCodex(files []string) (Session, error) {
 			case p.Item.Type == "UserMessage":
 				s.said(rec.Timestamp, "user", p.Item.Content)
 			case p.Item.Type == "CommandExecution" && p.Item.ExitCode == 0:
-				made := prCreate.FindAllString(strings.Join(p.Item.Command, " "), -1)
+				made := prCreate.FindAllString(quoted.ReplaceAllString(strings.Join(p.Item.Command, " "), ""), -1)
 				var urls []string
 				for _, url := range prURL.FindAllString(p.Item.Output, -1) {
 					if url = strings.TrimSpace(url); !slices.Contains(urls, url) {

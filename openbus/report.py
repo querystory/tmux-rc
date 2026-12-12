@@ -33,11 +33,11 @@ def build(session: expunge.Session, files: list[Path], worked: list[dict]) -> di
     the PRs the watcher saw it work on, beside those the index says it opened."""
     with _ONE:
         sid, index = session.session_id, session.index.parents[1]  # the one Expunge clears
-        with expunge.lock:  # an entry written while its session is deleted would outlive it
+        with expunge.lock:  # an entry written while its session is deleted would outlive it,
             agent_history.refresh(session.harness, sid, files[-1], session.root, index)
-        family = agent_history.family(sid, index)
-        own = family[0] if family and family[0]["session_id"] == sid else None
-        typed = agent_history.typed(own) if own else None
+            family = agent_history.family(sid, index)  # and one read then could vanish
+            own = family[0] if family and family[0]["session_id"] == sid else None
+            typed = agent_history.typed(own) if own else None
         refs = [_ref(url) for e in family for url in e.get("prs") or []]
         refs += [(p["repo"].lower(), p["number"]) for p in worked]
         prs = became(list(dict.fromkeys(r for r in refs if r)), sid)
@@ -150,10 +150,10 @@ def replaced(closed: list[tuple[str, int]], sid: str) -> dict[tuple[str, int], d
                            for k, s in given.items()]}, ensure_ascii=False))
     if not asked:
         return {}
-    out = _ask(f"replaced:{sid}", "replaced_prompt.txt", "\n".join(asked),
-               "replaced") or {}
+    rows = (_ask(f"replaced:{sid}", "replaced_prompt.txt", "\n".join(asked),
+                 "replaced") or {}).get("replaced")
     found = {}
-    for row in out.get("replaced") or []:
+    for row in rows if isinstance(rows, list) else []:  # a kept answer of another shape too
         if not isinstance(row, dict) or not isinstance(row.get("id"), int) \
                 or row["id"] not in candidates:
             continue

@@ -152,6 +152,9 @@ func TestCodexPRsByCommandShape(t *testing.T) {
 		{`["/bin/bash","-lc","gh pr -R o/r create"]`, "https://github.com/o/r/pull/7"},
 		{`["/bin/bash","-lc","gh pr view 7 # then create"]`, ""},
 		{`["/bin/bash","-lc","high pr create"]`, ""},
+		{`["/bin/bash","-lc","git commit -m 'next; gh pr create' && gh pr view 7"]`, ""},
+		{`["/bin/bash","-lc","git commit -m \"a \\\"q\\\"; gh pr create\" && gh pr view 7"]`, ""},
+		{`["/bin/bash","-lc","gh pr create --title 'Beds; edging' --body \"x\""]`, "https://github.com/o/r/pull/7"},
 	} {
 		path := filepath.Join(t.TempDir(), "rollout-2026-09-01T10-00-00-"+codexID+".jsonl")
 		must(t, os.WriteFile(path, []byte(`{"timestamp":"2026-09-01T10:00:00Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","command":`+c.command+`,"exit_code":0,"aggregated_output":"https://github.com/o/r/pull/7\n"}}}`+"\n"), 0o600))
