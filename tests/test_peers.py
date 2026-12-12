@@ -370,6 +370,15 @@ def test_usage_is_one_meter_per_login():
     blind = [{**local[0], "windows": [], "error": "unavailable"}]
     out = peers.merge_usage(merged, blind, {"lab": lab[:1]})
     assert out == [{**lab[0], "dirs": ["/home/u/.claude"], "panes": ["%1", "lab:%3"]}]
+    # Two dirs on the hub's login there: one meter, the second its own account on the hub.
+    lab2 = {"profiles": [profile("/home/u/.claude-w", "Work", "aaa", 0, ["%3"]),
+                         profile("/home/u/.claude-x", "Work 2", "aaa", 1, ["%4"])]}
+    merged = peers.merge_accounts(HUB, {"lab": lab2})
+    both = [{**row("/home/u/.claude-w", ["%3"]), "dirs": ["/home/u/.claude-w",
+                                                           "/home/u/.claude-x"]}]
+    out = peers.merge_usage(merged, local[:1], {"lab": both})
+    assert [(r["dirs"], r["panes"]) for r in out] == [
+        (["/home/u/.claude", "lab:/home/u/.claude-x"], ["%1", "lab:%3"])]
 
 
 def test_a_peers_scratch_card_wears_the_hubs_account_and_its_machines_colour():

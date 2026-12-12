@@ -480,11 +480,16 @@ def merge_usage(accounts: dict, local: list[dict], remote: dict[str, list[dict]]
             panes = [tag(x, name) if name else x for x in row.get("panes", [])]
             if kept := next((metered[o] for d in dirs if (o := owner.get(d, d)) in metered), None):
                 both = kept["panes"] + panes  # its panes on this machine, on one meter
+                # The row may also carry an account the hub keeps apart (a second dir on
+                # that login there): its dir joins this meter, so filtering to it finds one.
+                more = [o for d in dirs if (o := owner.get(d, d)) not in metered]
                 if not kept.get("windows") and row.get("windows"):  # a reading beats none
                     kept_dirs = kept["dirs"]
                     kept.clear()
                     kept.update({**row, "dirs": kept_dirs})
                 kept["panes"] = both
+                kept["dirs"] = kept["dirs"] + more
+                metered.update(dict.fromkeys(more, kept))
                 continue
             out.append(kept := {**row, "dirs": dirs, "panes": panes})
             metered.update({owner.get(d, d): kept for d in dirs})
