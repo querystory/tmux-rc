@@ -14,9 +14,11 @@ import hashlib
 import json
 import logging
 import os
+import stat
 import threading
 import time
 from concurrent.futures import Future
+from contextlib import suppress
 from functools import cache, partial
 from http.client import HTTPException
 
@@ -105,16 +107,75 @@ def usage_totals() -> dict:
     }
 
 
-# Dedicated LLM trace log so we can grep exactly what the model saw and returned.
-# Path override via TMUXRC_LLM_LOG; default alongside the repo. tail -f to watch.
-_trace = logging.getLogger("openbus.llm.trace")
-if not _trace.handlers:
-    _path = os.environ.get("TMUXRC_LLM_LOG", "/tmp/tmux-rc-llm.log")
-    _h = logging.FileHandler(_path)
-    _h.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
-    _trace.addHandler(_h)
-    _trace.setLevel(logging.INFO)
-    _trace.propagate = False
+# Trace of what the model saw and returned, to grep while debugging. Off unless
+# TMUXRC_LLM_LOG names a file: it holds pane text. Opened per write, owner-only, and only as
+# a regular file that isn't itself a symlink, since the path may be in /tmp. Its directories
+# may be symlinks: the user chose them, and /tmp is one on macOS. At the size cap the log
+# starts over; the first full one is kept aside, since it may be a log that was there before,
+# which is not ours to drop.
+_TRACE_LOG = os.environ.get("TMUXRC_LLM_LOG", "")
+_TRACE_ASIDE = ".1"
+_TRACE_MAX = 20_000_000
+_trace_lock = threading.Lock()
+_trace_epoch = 0  # bumped by clear_trace, so a call already in flight then writes nothing
+
+
+def _owner_only(path: str, flags: int) -> int:
+    # Nonblocking: opening a FIFO planted at the path would wait for a reader, lock held.
+    fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    if not stat.S_ISREG(os.fstat(fd).st_mode):  # a FIFO would hand the text to its reader
+        os.close(fd)
+        raise OSError(f"{path} is not a regular file")
+    try:
+        os.fchmod(fd, 0o600)  # a file that already existed kept its own mode
+    except OSError:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _start_over(path: str) -> None:
+    os.close(_owner_only(path, os.O_WRONLY))  # private first, so a bad aside can't leave it open
+    with suppress(FileExistsError):  # one was kept already
+        os.link(path, path + _TRACE_ASIDE)
+    os.close(_owner_only(path + _TRACE_ASIDE, os.O_WRONLY))  # whichever it is, make it private
+    os.unlink(path)
+
+
+def _trace(epoch: int, *lines: str) -> None:
+    if not _TRACE_LOG:
+        return
+    stamp = logging.Formatter().formatTime(logging.makeLogRecord({}))
+    try:
+        with _trace_lock:
+            if epoch != _trace_epoch:
+                return
+            if os.path.lexists(_TRACE_LOG) and os.lstat(_TRACE_LOG).st_size > _TRACE_MAX:
+                _start_over(_TRACE_LOG)
+            with open(_TRACE_LOG, "a", errors="backslashreplace", opener=_owner_only) as f:
+                f.writelines(f"{stamp} {line}\n" for line in lines)
+    except OSError as e:
+        logger.warning("LLM trace log not written: %s", e)
+
+
+def clear_trace() -> bool:
+    """Empty the trace log, and the one kept aside, for Expunge. Both go whole: an entry is
+    a tail of a screen, which doesn't say which session it came from. False if the text may
+    still be there."""
+    global _trace_epoch  # noqa: PLW0603 - one counter for the one log, under its lock
+    cleared = True
+    with _trace_lock:
+        _trace_epoch += 1
+        for path in (_TRACE_LOG, _TRACE_LOG + _TRACE_ASIDE) if _TRACE_LOG else ():
+            try:
+                with open(path, "r+", opener=_owner_only) as f:  # never creates it
+                    f.truncate(0)
+            except FileNotFoundError:
+                pass  # nothing was traced
+            except OSError as e:
+                logger.warning("LLM trace log not cleared: %s", e)
+                cleared = False
+    return cleared
 
 
 _TIMEOUT_MS = int(os.environ.get("TMUXRC_LLM_TIMEOUT_MS", "20000"))
@@ -339,7 +400,7 @@ def _rate_limited(t0: float) -> str:
     return short
 
 
-def _parse_json(text: str) -> dict:
+def _parse_json(text: str, epoch: int | None = None) -> dict:
     """Parse the model's JSON reply, tolerating trailing garbage.
 
     flash-lite sometimes emits a valid object and then keeps going (e.g. the same block
@@ -356,7 +417,8 @@ def _parse_json(text: str) -> dict:
         logger.warning(
             "LLM model returned trailing data after JSON; salvaged first object"
         )
-        _trace.info("TRAILING after salvaged JSON: %r", stripped[end:][:500])
+        _trace(_trace_epoch if epoch is None else epoch,
+               f"TRAILING after salvaged JSON: {stripped[end:][:500]!r}")
     if not isinstance(obj, dict):
         raise llm_compatible.InvalidCompletionError
     return obj
@@ -399,12 +461,12 @@ def _success(t0: float) -> None:
             last_error["msg"] = None
 
 
-def _failure(exc: Exception, t0: float, backend: str, kind: str) -> str:
+def _failure(exc: Exception, t0: float, backend: str, kind: str, epoch: int) -> str:
     msg = _handle_llm_error(exc, t0, backend)
     last_error["msg"] = msg
     _totals["errors"] += 1
     _metrics.info(json.dumps({"ts": time.time(), "provider": backend, "error": msg}))
-    _trace.info("%s provider=%s latency=%.3fs error=%s", kind, backend, time.time() - t0, msg)
+    _trace(epoch, f"{kind} provider={backend} latency={time.time() - t0:.3f}s error={msg}")
     return msg
 
 
@@ -446,6 +508,7 @@ def classify_text(
     # Which pane, and which exact payload: the tail alone is the same auto-mode trailer on
     # every call, so it can't tell one call from another or spot a resend.
     # The uid too: split panes share a window label.
+    epoch = _trace_epoch
     who = pane_label
     backend, model = "configuration", None
     try:
@@ -455,13 +518,12 @@ def classify_text(
         answer, usage = _complete(endpoint, system, text, image_png=image_png, thinking=thinking)
         if endpoint is not None and endpoint.api == "anthropic":
             answer = _unwrap_json_fence(answer)
-        result = _parse_json(answer)
-        # Trace the tail we sent and what came back — grep /tmp/tmux-rc-llm.log.
-        _trace.info("IN%s [%s]: %r", "+img" if image_png else "", who, text[-500:])
-        _trace.info("OUT: %s", json.dumps(result))
+        result = _parse_json(answer, epoch)
+        _trace(epoch, f"IN{'+img' if image_png else ''} [{who}]: {text[-500:]!r}",
+               f"OUT: {json.dumps(result)}")
     except Exception as e:  # noqa: BLE001 - parse pass must never break the watcher
-        _trace.info("ERROR on IN [%s]: %r", who, text[-500:])
-        msg = _failure(e, t0, backend, kind)
+        _trace(epoch, f"ERROR on IN [{who}]: {text[-500:]!r}")
+        msg = _failure(e, t0, backend, kind, epoch)
         if model is not None:
             _emit(
                 text, None, time.time() - t0, None, changed, pane_uid, pane_label, msg,
@@ -469,7 +531,7 @@ def classify_text(
             )
         return None
     _record(usage, backend, model)
-    _trace.info("%s provider=%s latency=%.3fs ok", kind, backend, time.time() - t0)
+    _trace(epoch, f"{kind} provider={backend} latency={time.time() - t0:.3f}s ok")
     _emit(
         text, result, time.time() - t0, usage, changed, pane_uid, pane_label, None,
         kind, backend, model,
@@ -498,16 +560,17 @@ def one_sentence(prompt: str) -> str | None:
     prompt += summary_language_prompt("the sentence")
     if wait > 0:
         return None  # skip while rate-limited — same gate as classify_text
+    epoch = _trace_epoch
     backend = "configuration"
     try:
         endpoint = llm_compatible.classifier_endpoint()
         backend, model = (endpoint.api, endpoint.model) if endpoint else (provider(), _MODEL)
         answer, usage = _complete(endpoint, None, prompt)
     except Exception as e:  # noqa: BLE001
-        _failure(e, t0, backend, "summary")
+        _failure(e, t0, backend, "summary", epoch)
         return None
     _record(usage, backend, model)
-    _trace.info("summary provider=%s latency=%.3fs ok", backend, time.time() - t0)
+    _trace(epoch, f"summary provider={backend} latency={time.time() - t0:.3f}s ok")
     _success(t0)
     return answer.strip()[:200]
 

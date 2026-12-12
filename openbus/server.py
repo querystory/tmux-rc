@@ -92,6 +92,7 @@ from . import (  # noqa: E402
     export,
     expunge,
     fit,
+    google_quota,
     mentions,
     plan_usage,
     restore,
@@ -108,7 +109,7 @@ from .browser_security import BrowserOriginMiddleware  # noqa: E402
 from .classify import picker_digest, picker_read, prompt_gone  # noqa: E402
 from .history import History, default_path, pane_key  # noqa: E402
 from .host_security import TrustedHostMiddleware  # noqa: E402
-from .llm import last_error, usage_totals  # noqa: E402
+from .llm import clear_trace, last_error, usage_totals  # noqa: E402
 from .peers import Fleet, PeerProxy  # noqa: E402
 from .plan_usage import ENV, PlanUsage, canonical  # noqa: E402
 from .push import ONE_KEY, PushManager, claim_question, contract, pane_input  # noqa: E402
@@ -557,7 +558,8 @@ async def lifespan(app: FastAPI):
                                  shoot=lambda item: _sidecars([item]),
                                  settled=lambda item: _republish(item))  # defined below
     app.state.push.start()
-    app.state.usage = PlanUsage(app.state.history, profiles=accounts.metered)
+    app.state.usage = PlanUsage(app.state.history, profiles=accounts.metered,
+                                google=google_quota.GoogleQuota())
     app.state.worktrees = Worktrees()
     app.state.fleet = Fleet.from_env()  # other machines' daemons, shown beside this one's panes
     tasks = [asyncio.create_task(app.state.usage.run(app.state.watcher)),
@@ -894,8 +896,9 @@ def put_goal(body: GoalBody, request: Request):
 
 @app.get("/api/usage")
 def get_usage(past: float = 0):
-    """Each Claude and Codex account's plan windows, trend and projection; with ?past=<days>,
-    the windows that ended in those days too (the usage view's sawtooth)."""
+    """Each Claude, Codex, Antigravity and Gemini CLI account's plan windows, trend and
+    projection; with ?past=<days>, the windows that ended in those days too (the usage
+    view's sawtooth)."""
     usage = getattr(app.state, "usage", None)
     return {"accounts": usage.report(past=past) if usage else []}
 
@@ -1984,6 +1987,7 @@ def expunge_session(pane_id: str, body: ExpungeBody, request: Request):
         _audit(request, "expunge", pane_id, detail, outcome="error: agent still running")
         raise HTTPException(500, "the window closed, but the agent is still running: "
                                  "nothing was deleted")
+    trace_cleared = clear_trace()  # first, so a failure below can't leave its text behind
     try:
         result = expunge.expunge(s)
     except (OSError, expunge.Refused) as e:
@@ -1994,6 +1998,10 @@ def expunge_session(pane_id: str, body: ExpungeBody, request: Request):
         _audit(request, "expunge", pane_id, detail, outcome="error: checkpoint kept")
         raise HTTPException(500, "the session's files are deleted, but tmux-rc could not "
                                  "delete its own stored card for the pane yet")
+    if not trace_cleared:
+        _audit(request, "expunge", pane_id, detail, outcome="error: trace log kept")
+        raise HTTPException(500, "the session's files are deleted, but the model trace log "
+                                 "(TMUXRC_LLM_LOG) could not be cleared: delete it yourself")
     _audit(request, "expunge", pane_id, detail)
     return {"ok": True, **result, "killed": killed}
 
