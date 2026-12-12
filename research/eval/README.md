@@ -255,6 +255,7 @@ actually hit:
 | `325_claude_review_your_answers_menu` | synthetic: Claude Code's multi-question "Review your answers" screen under its tab row → a menu with "Submit answers" and "Cancel" in `options`, none in `question.items` |
 | `326_antigravity_login_method_cursor_picker` | synthetic: Antigravity CLI's sign-in picker, digits on its rows under a `>` highlight; agy drops a typed digit → a cursor question selected on row 0 with the arrow keymap |
 | `329_claude_mode_is_its_status_line` | synthetic: a finished turn whose status line reads "⏵⏵ auto mode on" → mode "auto mode" from the status line, not `plan` |
+| `327_antigravity_swarm_approval_chord_keys` | synthetic: an Antigravity CLI swarm worker's approval box, "ctrl+k approve · alt+j manage", above the swarm's status rows → a key question whose keys are the chords in tmux's form (`C-k`, `M-j`), not their letters |
 | `332_claude_question_names_rows_reads_alone` | synthetic: a closing "go ahead with 1 and rewrite 4?" under a numbered list → `question.ask` names the two rows' work, and no reply button keeps a row number |
 | `340_claude_chinese_summary_language` | synthetic: `summary_language` zh-CN → a Chinese headline, and the question prompt left as the English sentence on screen |
 

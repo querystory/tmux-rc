@@ -12,6 +12,7 @@ from py_vapid import Vapid
 from pydantic import ValidationError
 
 from openbus import push
+from openbus.classify import _visible as visible
 from openbus.classify import _widget_text, question_rows
 from openbus.watcher import Watcher as RealWatcher
 from openbus.watcher import _fingerprint, _turn
@@ -270,6 +271,11 @@ def test_option_mapping_matches_card_semantics():
     assert push.option_keys(question, 0) == "Ship it"
     question = {"answer_style": "key", "options": ["Retry", "Fork"], "keys": ["r", "f"]}
     assert push.option_keys(question, 0) == "r"
+    assert push.typed(question, "r")
+    question = {"answer_style": "key", "options": ["Approve"], "keys": ["C-k"]}
+    assert push.option_keys(question, 0) == "C-k"
+    assert not push.typed(question, "C-k")
+    assert push.typed({"answer_style": "text"}, "C-k")  # a reply is typed, whatever it says
     with pytest.raises(ValueError, match="app"):
         push.option_keys({"answer_style": "cursor", "options": ["row"]}, 0)
     question = {"answer_style": "text", "options": ["  ", "Ship it"]}
@@ -589,6 +595,63 @@ def test_key_notice_action_sends_its_own_key_without_enter(tmp_path, monkeypatch
     assert sent == [("%1", "f", {"enter": False, "literal": True, "expected_pid": "123"})]
 
 
+def test_key_notice_chord_only_opens_the_app(tmp_path):
+    """A chord approves a command the notification never names, so it offers no action;
+    a one-letter key beside it still does."""
+    clock = [100.0]
+    watcher = Watcher()
+    watcher.states = [waiting({"prompt": "worker needs approval for Bash",
+                               "answer_style": "key", "options": ["Approve", "Retry"],
+                               "keys": ["C-k", "r"]})]
+    service, sender = manager(tmp_path, watcher, clock)
+    service.evaluate()
+    clock[0] += push.SETTLE_SECONDS
+    service.evaluate()
+    assert [a["action"] for a in sender.payloads[0]["actions"]] == ["answer:1"]
+
+
+def test_key_notice_frame_is_its_own_rows():
+    """A key notice's frame is its own box: the swarm rows and status line under it tick
+    on without staling the answer, while another command in the box is another ask."""
+    question = {"prompt": "worker needs approval for Bash", "answer_style": "key",
+                "options": ["Approve"], "keys": ["C-k"]}
+    def screen(command="git log -5", timer="2m41s"):
+        return ("● Ran (ls) (ctrl+o to expand)\n ┃ worker needs approval for Bash\n"
+                f" ┃ ● Bash({command})\n ┃ ctrl+k approve · alt+j manage\n{'─' * 30}\n>\n"
+                f"{'─' * 30}\n  ● Agent(worker)  Reading file · {timer}\n")
+    rows = question_rows(question, screen())
+    assert rows.startswith(" ┃ worker needs approval")
+    assert rows.endswith("alt+j manage")
+    assert question_rows(question, screen(timer="3m02s")) == rows
+    assert question_rows(question, screen(command="rm -rf build")) != rows
+    # No composer rule under the box (a survey drawn there instead): the box still ends.
+    bare = screen().replace(f"{'─' * 30}\n>\n", " How was it?\n")
+    assert question_rows(question, bare) == rows
+    # Unboxed (Codex's notice): down to a column-0 rule, or the screen's end.
+    codex = {**question, "prompt": "press R to continue here."}
+    notice = "  Close it there and press R to continue here.\n\n   r retry   f fork\n"
+    assert question_rows(codex, f"● Ran ls\n{notice}") == f"● Ran ls\n{notice}"
+    assert question_rows(codex, f"● Ran ls\n{'─' * 30}\n{notice}") == notice
+    # The prompt quoting the hint row: the whole box still, so its command is in the frame.
+    hint = {**question, "prompt": "ctrl+k approve · alt+j manage"}
+    assert question_rows(hint, screen()) == rows
+    # The prompt on no one row (wrapped): the whole screen, verbatim, so a changed
+    # duration in its command is still a new frame.
+    wrapped = {**question, "prompt": "worker needs approval for Bash git log -5"}
+    assert question_rows(wrapped, screen()) == visible(screen())
+    assert question_rows(wrapped, screen(command="sleep 10s")) != question_rows(
+        wrapped, screen(command="sleep 20s"))
+    # Quoted in the command too: which copy starts the box is unknown, so the whole screen.
+    def quoted(wait):
+        return screen(command=f"sleep {wait}; echo worker needs approval for Bash")
+    assert question_rows(question, quoted("10s")) == visible(quoted("10s"))
+    assert question_rows(question, quoted("10s")) != question_rows(question, quoted("20s"))
+    # Quoted on one row above while the notice wraps it: still two copies, the whole screen.
+    above = "$ echo worker needs approval for Bash\n" + screen().replace(
+        "approval for Bash\n", "approval\n ┃ for Bash\n", 1)
+    assert question_rows(question, above) == visible(above)
+
+
 def test_action_refuses_a_screen_advanced_from_the_keyboard(tmp_path, monkeypatch, _screen):
     """Keyboard input never reaches the input generation: until the new frame's parse is
     published, only a fresh capture shows the notification's question is gone."""
@@ -758,8 +821,8 @@ def _send_app(monkeypatch, watcher):
     monkeypatch.setattr(server.tmux, "send_keys", send)
     monkeypatch.setitem(server.app.state._state, "watcher", watcher)
     client = TestClient(server.app)
-    def tap(token):
-        body = {"keys": "1", "enter": False, "literal": True, "question": token}
+    def tap(token, keys="1"):
+        body = {"keys": keys, "enter": False, "literal": len(keys) == 1, "question": token}
         return client.post("/api/panes/%1/send", json=body)
     def token():
         return client.get("/api/state").json()["panes"][0]["question"]["fp"]
@@ -796,6 +859,44 @@ def test_send_refuses_a_menu_answer_tapped_on_a_different_question(monkeypatch, 
     # land a second digit on whatever the first one opened.
     assert tap(token()).status_code == 409
     assert sent == ["1"]
+
+
+def test_a_chord_answers_with_the_token_beside_the_painted_frame(monkeypatch, _screen):
+    """A chord approves a command its card never names, so it carries the token /live gave
+    beside the frame the phone painted: a live view stalled on one command while the next
+    ask's parse lands must not approve that next command with its fresh card's token."""
+    from openbus import server
+
+    def notice(command):
+        return (f" ┃ worker needs approval for Bash\n ┃ ● Bash({command})\n"
+                " ┃ ctrl+k approve · alt+j manage\n")
+
+    question = {"prompt": "worker needs approval for Bash", "answer_style": "key",
+                "options": ["Approve", "Manage"], "keys": ["C-k", "M-j"]}
+    watcher = Watcher()
+    watcher.states = [waiting(question, notice("git log -5"))]
+    _screen[0] = notice("git log -5")
+    tap, token, sent = _send_app(monkeypatch, watcher)
+    # The frame and the screen a parse reads come from one capture (tmux.capture_live).
+    monkeypatch.setattr(server.tmux, "capture_live", lambda _pane, *, marked: (
+        "colored", 0, "80", _screen[0]))
+    def shown():
+        return server._live("%1")[3]
+    painted = shown()
+    assert painted == token()
+    # The next command is up, its parse not yet landed: no token goes beside its frame.
+    _screen[0] = notice("rm -rf build")
+    assert shown() is None
+    # Parsed now, but the phone still paints git log: its token is refused, nothing sent.
+    watcher.states = [waiting(question, notice("rm -rf build"))]
+    response = tap(painted, "C-k")
+    assert response.status_code == 409
+    assert "changed" in response.json()["detail"]
+    assert sent == []
+    # The frame showing rm -rf build brings its own token, and that one approves.
+    assert shown() == token() != painted
+    assert tap(token(), "C-k").status_code == 200
+    assert sent == ["C-k"]
 
 
 def test_only_a_menu_question_carries_an_answer_token(monkeypatch, _screen):
