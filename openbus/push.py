@@ -217,10 +217,12 @@ class PushStore:
                 self._save()
             return changed
 
-    def told(self, pane: str, turn: str | None) -> bool:
-        """Was the user already told about this pane (id and birth) at this turn?"""
+    def told(self, turn: str | None) -> bool:
+        """Was the user already told about this turn, from any pane? Two panes can show
+        one agent (a tmux client inside a pane, as `scientists attach` runs, shows another
+        pane), and both read its transcript's turn: one question, one notification."""
         with self._lock:
-            return turn is not None and self._load()["turns"].get(pane) == turn
+            return turn is not None and turn in self._load()["turns"].values()
 
     def tell(self, pane: str, turn: str | None) -> None:
         """Remember `turn` as the pane's last one the user was told about, or that ended
@@ -781,7 +783,7 @@ class PushManager:
             # Evidence, not wording: a turn already told about (before a restart, too) is
             # not news however its card reads now (re-read after a resize, by a new parser),
             # and a new one is, however alike.
-            if self.store.told(_pane_key(pane), turn := pane.get("turn")):
+            if self.store.told(turn := pane.get("turn")):
                 continue
             rate = self._rates[(pane_id, self.watcher.pane_birth(pane_id))]
             if len(rate) >= RATE_MAX:

@@ -1264,6 +1264,20 @@ def test_a_turn_already_told_about_never_buzzes_again(tmp_path, monkeypatch):
     assert json.loads(service.store.path.read_text())["turns"] == {"%2:123": "i"}
 
 
+def test_two_panes_showing_one_agent_notify_once(tmp_path, monkeypatch):
+    """A viewer pane (`scientists attach`) shows another pane's agent and reads its
+    transcript's turn: the one question buzzes once, whichever pane settles first."""
+    clock, watcher = [100.0], Watcher()
+    watcher.births["%2"] = "456"
+    service, sender = manager(tmp_path, watcher, clock)
+    watcher.states = [{**waiting(held()), "turn": "s.jsonl:t1"},
+                      {**waiting(held()), "pane_id": "%2", "birth": "456", "turn": "s.jsonl:t1"}]
+    for _ in range(3):
+        service.evaluate()
+        clock[0] += push.SETTLE_SECONDS
+    assert len(sender.payloads) == 1
+
+
 def test_a_screen_s_turn_is_the_same_under_any_card_version_or_width(monkeypatch):
     """With no agent transcript the screen is the turn: a new parser or a reflow leaves it
     be, and a menu's own rows tell "sleep 10s" from "sleep 20s"."""
