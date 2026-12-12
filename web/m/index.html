@@ -141,7 +141,7 @@
            Voice are toggles, icons in the head. Under them, the scratch pages opened last (app.js). -->
       <div id="sb-nav" class="sb-only"><a id="dash-nav" class="icon-button" href="#view=dashboard" aria-label="Dashboard" title="Dashboard"></a><a id="graph-nav" class="icon-button" href="#view=graph" aria-label="Graph" title="Graph" hidden></a><a id="scratch-nav" class="icon-button" href="#view=scratch" aria-label="Scratch" title="Scratch" hidden></a><div id="sb-pins"></div></div><div id="sb-recent" class="sb-only"></div>
       <div id="sb-sticky"><div id="sb-sess" class="sb-only"><b>Sessions</b></div></div>
-      <button type="button" id="restore" hidden></button>
+      <button type="button" id="restore" hidden></button><button type="button" id="stale" hidden></button>
       <div id="pane-list"></div>
       <div id="side-list" class="sb-only"></div>
       <p id="empty" class="empty" role="status">Loading sessions...</p><button type="button" id="empty-needs" class="empty-needs" hidden></button><button type="button" id="empty-history" class="empty-needs" hidden>Search previous sessions</button><button id="list-start" class="primary start-session" hidden>Start a tmux session</button>
@@ -155,6 +155,7 @@
       <div id="landing-main" class="landing-inner">
         <h2 id="landing-title"></h2>
         <p id="landing-sub" class="muted"></p><button id="landing-start" class="primary start-session" hidden>Start a tmux session</button>
+        <button type="button" id="memory-warning" hidden></button><!-- stale.js: while memory is tight -->
         <div id="session-atlas" role="region" aria-label="Session atlas"></div>
         <!-- The grid of cards under the filters, placed by atlas.js: the Fleet graph, the Digest (digest.js: a
              job outside the daemon writes it to scratch, and the card shows once it has), the
@@ -182,7 +183,7 @@
         <section id="fresh-section" hidden><img id="fresh-logo" alt=""><h2>Ready when you are</h2><p id="fresh-meta"></p><div id="fresh-recent" role="group" aria-label="Recent sessions"></div><button id="fresh-resume" type="button"></button></section>
         <section id="question" hidden><h2 id="prompt"></h2><p id="question-items" class="q-items"></p><div id="ask-link"></div><details id="question-command" class="q-command" hidden><summary>Details</summary><pre class="q-cmd"></pre></details><div id="offers" role="group" aria-label="Replies the agent offered"></div><div id="options"></div><p id="answer-status" role="status" hidden></p></section>
         <section id="signin-section" hidden></section>
-        <section id="link-section" hidden><h2>Links</h2><div id="screen-group" class="link-group" hidden><h3>On screen <span class="count"></span></h3><div id="links"></div></div><div id="pr-group" class="link-group" hidden><h3>Pull requests <span class="count"></span><button id="more-prs" class="link-act" type="button" aria-expanded="false" aria-controls="pr-more" hidden><span></span></button></h3><div id="pr-links"></div><div id="pr-more" hidden></div></div><div id="page-group" class="link-group" hidden><h3>Scratch pages <span class="count"></span><button id="more-pages" class="link-act" type="button"><span></span></button></h3><div id="page-links"></div></div></section>
+        <section id="link-section" hidden><div id="screen-group" class="link-group" hidden><h3>On screen <span class="count"></span></h3><div id="links"></div></div><div id="pr-group" class="link-group" hidden><h3>Pull requests <span class="count"></span><button id="more-prs" class="link-act" type="button" aria-expanded="false" aria-controls="pr-more" hidden><span></span></button></h3><div id="pr-links"></div><div id="pr-more" hidden></div></div><div id="page-group" class="link-group" hidden><h3>Scratch pages <span class="count"></span><button id="more-pages" class="link-act" type="button"><span></span></button></h3><div id="page-links"></div></div></section>
         <section id="table-section" hidden><div id="tables"></div></section>
         <section id="task-section" hidden><h2>Tasks <span id="task-count"></span></h2><div id="tasks"></div></section>
         <section id="agent-section" hidden><h2>Agents</h2><div id="agents"></div></section>
