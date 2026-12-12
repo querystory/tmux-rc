@@ -1126,10 +1126,9 @@ function paintViewerForm() {
   const { editor } = viewerCarry(p ? viewerKey(p) : `scratch:${viewerTo.folder}`), frame = $("scratch-viewer").querySelector("iframe");
   if (!form.contains(editor)) { form.querySelector("#viewer-reply")?.remove(); $("viewer-send").before(editor); }
   editor.dataset.placeholder = p ? "Message…" : "Message… (choose a pane above to send)"; editor.setAttribute("aria-label", p ? `Message ${paneWhere(p)}` : "Message"); // the chip above names it
-  if (!p) return; // no pane found, or it has closed: the chip picks one, and Send says so
-  $("viewer-to").href = "#" + formatHash({ pane: p.pane_id }); // the pane it goes to, a tap away
-  editor.contentEditable = String(!p.secret); // a password goes in the pane's own field, never here
-  $("viewer-send").setAttribute("aria-disabled", String(!!viewerWhy(p)));
+  editor.contentEditable = String(!p?.secret); // a password goes in the pane's own field, never here
+  // No pane found, or it has closed: the chip picks one, and Send says so.
+  if (p) { $("viewer-to").href = "#" + formatHash({ pane: p.pane_id }); $("viewer-send").setAttribute("aria-disabled", String(!!viewerWhy(p))); } // the pane it goes to, a tap away
   // Last, so the size is the frame's beside the finished box (read now, it lays out).
   if (frame?.clientHeight && !document.documentElement.classList.contains("editing")) viewerSize = `${frame.clientWidth}x${frame.clientHeight}`;
 }

@@ -40,7 +40,7 @@ test("no open pane: the box stays, Send greyed until a pane is chosen", () => {
   h.useMaker({ pane: "%9", birth: "1", folder: "orchard-map", about: "Re scratch orchard-map: " }); // its pane closed
   const box = h.reply();
   assert.ok(box, "the message box is there");
-  assert.notEqual(box.contentEditable, "false");
+  assert.equal(box.contentEditable, "true");
   assert.equal(h.send.attrs["aria-disabled"], "true");
   assert.equal(h.$("viewer-to").hidden, true); // no pane to open
 });
