@@ -2120,8 +2120,13 @@ async function answer(id, option, index, offer = false) {
   // behind by a stream that ran ahead, waits.
   const chord = body && !body.literal;
   const tap = chord && chordTap(q, seenChord[0] === id ? seenChord[1] : "", showsLatest(id));
-  if (tap === "look") { leaveChatFull(); navigate(id, "terminal"); notice("Check the command on screen, then tap again."); return settle(false); }
-  if (tap === "changed") { notice(CHANGED); post(paneUrl(id, "reread")).catch(() => {}); startState(); return settle(false); }
+  // Either way a fresh parse is asked for: a look made before a timer moved the screen
+  // left a card whose token no frame will pair with again until the pane is read anew.
+  if (tap === "look") { leaveChatFull(); navigate(id, "terminal"); }
+  if (chord && tap !== "send") {
+    notice(tap === "look" ? "Check the command on screen, then tap again." : CHANGED);
+    post(paneUrl(id, "reread")).catch(() => {}); startState(); return settle(false);
+  }
   if ((cursor || !body) && active !== id) navigate(id);
   // Delivered: a walk says so as its select lands, before it waits on the picker to close.
   settle(!!(cursor ? await pickCursorRow(cursorIO(id, () => settle(true)), option, index)
