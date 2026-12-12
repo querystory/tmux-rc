@@ -176,8 +176,9 @@ def agy_quotas(data: dict) -> list[tuple]:
 
 
 def gemini_quotas(data: dict) -> list[tuple]:
-    """retrieveUserQuota's buckets, one per model (and token type)."""
-    return [(family(b.get("modelId") or ""), b.get("remainingFraction"), b.get("resetTime"))
+    """retrieveUserQuota's buckets, one per model (and token type); a spent one may leave
+    out its zero fraction."""
+    return [(family(b.get("modelId") or ""), b.get("remainingFraction", 0.0), b.get("resetTime"))
             for b in data["buckets"] or [] if b.get("modelId")]
 
 

@@ -118,11 +118,10 @@ def test_gemini_alone_falls_back_to_the_per_model_quota(monkeypatch, tmp_path):
 def test_gemini_cli_buckets_by_family():
     data = {"buckets": [
         {"modelId": "gemini-2.5-pro", "remainingFraction": 0.9, "resetTime": _iso(NOW + 14 * H)},
-        {"modelId": "gemini-3-pro-preview", "remainingFraction": 0.5,
-         "resetTime": _iso(NOW + 14 * H)},
+        {"modelId": "gemini-3-pro-preview", "resetTime": _iso(NOW + 14 * H)},  # spent
         {"modelId": "gemini-2.5-flash", "remainingFraction": 1, "resetTime": _iso(NOW + 14 * H)}]}
     got = samples(google_quota.gemini_quotas(data), NOW, {})
-    assert [(s["window"], s["pct"]) for s in got] == [("1d Flash", 0.0), ("1d Pro", 50.0)]
+    assert [(s["window"], s["pct"]) for s in got] == [("1d Flash", 0.0), ("1d Pro", 100.0)]
 
 
 def _quota(items: dict, answers: dict) -> tuple[GoogleQuota, list]:
