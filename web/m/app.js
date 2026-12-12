@@ -1668,7 +1668,7 @@ function frameLines() {
 // Pane `id`'s terminal is on screen showing /live's latest frame (a selection can hold one
 // back). On screen is rendered, not just selected: a full-screen chat hides the pane behind it.
 const showsLatest = (id) => active === id && detailId === id && terminalVisible() && $("detail").getClientRects().length > 0 && paintedFrame === latestFrame && !captureDirty;
-const noteChord = () => { if (liveQuestion && showsLatest(active)) seenChord = [active, liveQuestion]; };
+const noteChord = () => { if (showsLatest(active)) seenChord = [active, liveQuestion]; }; // "" too: a newer frame unparsed
 const selectionHolds = (lines) => { const s = getSelection(); return !!s && !s.isCollapsed && selectionDirty(s, lines); };
 function paintCapture(force = false) {
   // A reflow (new width) or a switch of screen renumbers every row, and trimmed or cleared
