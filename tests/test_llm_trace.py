@@ -106,6 +106,18 @@ def test_a_log_already_kept_aside_is_made_private_too(log, monkeypatch):
     assert stat.S_IMODE(kept.stat().st_mode) == 0o600
 
 
+def test_an_unusable_aside_still_leaves_the_log_private(log, tmp_path, monkeypatch):
+    monkeypatch.setattr(llm, "_TRACE_MAX", 1000)
+    target = tmp_path / "elsewhere"
+    target.write_text("keep")
+    log.with_name("trace.log.1").symlink_to(target)
+    log.write_text("x" * 5000)
+    log.chmod(0o644)
+    assert _call(monkeypatch)
+    assert stat.S_IMODE(log.stat().st_mode) == 0o600
+    assert target.read_text() == "keep"
+
+
 def test_clearing_takes_a_call_in_flight_with_it(log, monkeypatch):
     _call(monkeypatch)
     assert _call(monkeypatch, during=llm.clear_trace)

@@ -135,6 +135,7 @@ def _owner_only(path: str, flags: int) -> int:
 
 
 def _start_over(path: str) -> None:
+    os.close(_owner_only(path, os.O_WRONLY))  # private first, so a bad aside can't leave it open
     with suppress(FileExistsError):  # one was kept already
         os.link(path, path + _TRACE_ASIDE)
     os.close(_owner_only(path + _TRACE_ASIDE, os.O_WRONLY))  # whichever it is, make it private
