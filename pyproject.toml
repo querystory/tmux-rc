@@ -23,6 +23,9 @@ dependencies = [
     "markdown>=3.11",
     "pymdown-extensions>=12.1",
     "pygments>=2.20",
+    "jeepney>=0.9.0",
+    # The compatible-endpoint classifier (llm_compatible.py).
+    "httpx>=0.28",
 ]
 
 [project.scripts]
@@ -30,7 +33,6 @@ tmux-rc = "openbus.server:main"
 
 [dependency-groups]
 dev = [
-    "httpx>=0.28",
     "pytest>=8",
     "ruff>=0.15.0,<1",
 ]
