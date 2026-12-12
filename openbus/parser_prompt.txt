@@ -218,6 +218,7 @@ screen (a logo or banner, a welcome box, "Tips for getting started", a "Recent a
 tool output, and an EMPTY input box (a greyed placeholder counts as empty; typed text does
 not, since the screen's resume command would land after it). Once any turn has run, or the
 agent exited to a shell, it is not fresh. Report activity "idle" with it.
+Signing in at startup ("Signed in with Google") is part of that welcome screen.
 "recent_sessions": only with "fresh", the titles of past sessions that welcome screen
 itself lists as resumable (Claude Code's "Recent activity" rows), each verbatim as shown,
 without its age ("2d ago"), most recent first, at most 5. Omit when it lists none.
