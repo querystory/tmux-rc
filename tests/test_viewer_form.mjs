@@ -1,0 +1,57 @@
+// The scratch viewer's footer keeps its message box whatever the page's pane: with none open
+// (it closed, or was never found) the To chip reads Choose a pane, the box still takes text,
+// and the pane picked then gets what was typed. Runs app.js's useMaker and paintViewerForm
+// on a stub DOM.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import vm from "node:vm";
+
+const app = readFileSync(new URL("../web/m/app.js", import.meta.url), "utf8");
+const from = (start, end) => app.slice(app.indexOf(start), app.indexOf(end, app.indexOf(start)));
+const block = from("const viewerDraft = ", "// The To chip") + from("const viewerKey = ", '$("viewer-to").onclick');
+
+class Element {
+  constructor(id) { this.id = id; this.attrs = {}; this.dataset = {}; this.kids = []; this.hidden = false; this.open = true; }
+  setAttribute(k, v) { this.attrs[k] = v; }
+  contains(el) { return this.kids.includes(el); }
+  querySelector(sel) { return sel === "iframe" ? null : this.kids.find((k) => `#${k.id}` === sel) || null; }
+  before(el) { form.kids.push(el); }
+  remove() { form.kids = form.kids.filter((k) => k !== this); }
+}
+let form;
+class Composer {
+  constructor(changed, error, { id }) { this.editor = new Element(id); this.typed = ""; }
+  segments() { return this.typed ? [{ text: this.typed }] : []; }
+}
+function harness(panes) {
+  const els = {}; form = new Element("viewer-form");
+  const $ = (id) => id === "viewer-form" ? form : els[id] ||= new Element(id);
+  const sandbox = { $, panes, Composer, document: { documentElement: { classList: { contains: () => false } } },
+    html() {}, text() {}, esc: (s) => s, paintMove() {}, formatHash: () => "", paneWhere: (p) => p.title, AGENT_TOOLS: new Set(["claude"]),
+    viewerDrafts: new Map(), viewerTo: null, moving: null, sending: false };
+  vm.runInNewContext(`${block}; this.useMaker = useMaker; this.reply = () => $("viewer-form").querySelector("#viewer-reply"); this.drafts = viewerDrafts;`, sandbox);
+  return { ...sandbox, send: $("viewer-send") };
+}
+const agent = { pane_id: "%4", birth: "100", tool: "claude", session: "notes", title: "notes:draft" };
+
+test("no open pane: the box stays, Send greyed until a pane is chosen", () => {
+  const h = harness([agent]);
+  h.useMaker({ pane: "%9", birth: "1", folder: "orchard-map", about: "Re scratch orchard-map: " }); // its pane closed
+  const box = h.reply();
+  assert.ok(box, "the message box is there");
+  assert.notEqual(box.contentEditable, "false");
+  assert.equal(h.send.attrs["aria-disabled"], "true");
+  assert.equal(h.$("viewer-to").hidden, true); // no pane to open
+});
+
+test("what was typed before picking goes to the pane picked", () => {
+  const h = harness([agent]);
+  h.useMaker({ pane: null, birth: null, folder: "orchard-map", about: "Re scratch orchard-map: " });
+  const loose = h.drafts.get("scratch:orchard-map");
+  loose.typed = "label the pear rows";
+  h.useMaker({ pane: "%4", birth: "100", folder: "orchard-map", about: "Re scratch orchard-map: " });
+  assert.equal(h.drafts.get("%4@100"), loose);
+  assert.equal(h.reply(), loose.editor);
+  assert.equal(h.send.attrs["aria-disabled"], "false");
+});
