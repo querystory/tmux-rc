@@ -247,6 +247,8 @@ actually hit:
 | `228_claude_your_call_above_an_idle_compaction` | synthetic: "Merging any of the PRs remains your call" above re-read rows and an idle-compaction note → user-wait (fails today on flash-lite and 3.5-flash) |
 | `229_claude_say_go_in_a_list_of_open_items` | synthetic: 'Say "go" and I'll start a fresh sign-in' in a list of open items → user-wait offering "go" |
 | `265_claude_ok_to_merge_after_a_review_in_a_waiting_list` | synthetic: a "Still waiting on:" list with another person's approval, then the user's OK to merge and a question, under an unsent draft → user-wait |
+| `255_claude_bang_row_showing_code_is_no_offer` | synthetic: a finished auto-mode turn shows a `! grep` guard line as code → no offer, idle |
+| `256_claude_handoff_sent_with_its_bang` | synthetic: a finished auto-mode turn hands over `! rm -rf …` to run here → the offer keeps its `! ` |
 | `318_antigravity_wrapped_permission_menu` | synthetic: an Antigravity CLI permission picker at phone width whose rows 2 and 3 wrap onto unindented lines → a menu with all four rows whole in `options`, none in `question.items` |
 | `325_claude_review_your_answers_menu` | synthetic: Claude Code's multi-question "Review your answers" screen under its tab row → a menu with "Submit answers" and "Cancel" in `options`, none in `question.items` |
 | `326_antigravity_login_method_cursor_picker` | synthetic: Antigravity CLI's sign-in picker, digits on its rows under a `>` highlight; agy drops a typed digit → a cursor question selected on row 0 with the arrow keymap |
