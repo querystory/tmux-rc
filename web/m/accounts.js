@@ -220,12 +220,13 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
           + btns('<button type="button" data-back>Back</button>', '<button type="button" class="primary" data-start>Start</button>');
       }).join("");
     };
+    const back = () => { step = null; paint(); };
     box.onclick = (e) => {
       const b = e.target.closest("button[data-dir]");
       if (b) { picks[b.dataset.provider] = b.dataset.dir; paint(); }
       if (e.target.closest("[data-add]")) { select.closest("dialog").close(); open("name"); }
       if (e.target.closest("[data-start]")) step.start();
-      if (e.target.closest("[data-back]")) { step = null; paint(); }
+      if (e.target.closest("[data-back]")) back();
     };
     box.onchange = async (e) => {
       const provider = e.target.dataset.defaultFor;
@@ -234,12 +235,13 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
       delete picks[provider]; await refresh(); paint();
     };
     // Another session (or New session…) is a fresh choice: its default, and the agents again.
-    select.addEventListener("change", () => { for (const k of Object.keys(picks)) delete picks[k]; step = null; paint(); }, { signal: done.signal });
+    select.addEventListener("change", () => { for (const k of Object.keys(picks)) delete picks[k]; back(); }, { signal: done.signal });
     choices.before(box); paint();
     return {
       account: (provider) => several(provider) ? picks[provider] : undefined,
       // An agent picked: its account step when it has several accounts, else straight to start.
       pick: (provider, start) => { if (!several(provider)) return start(); step = { provider, start }; paint(); box.querySelector("[aria-pressed=true]")?.focus(); },
+      back, // the agents again: the sheet changed what a tap on one does
       remove: () => { done.abort(); box.remove(); choices.hidden = false; },
     };
   }

@@ -1,0 +1,656 @@
+"""Side-by-side runs (docs/design/side-by-side.md) against throwaway repositories and a
+private tmux server. The agents are shell one-liners: what they do to files is the test's."""
+
+import functools
+import json
+import os
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+import openbus.server as S
+import openbus.tmux as T
+from openbus import side_by_side as sbs
+from tests.test_new_session import audits, pytestmark, sock  # noqa: F401  (fixtures, no-tmux skip)
+
+WHO = ["-c", "user.name=Ada", "-c", "user.email=ada@example.org"]
+
+
+def git(cwd, *args):
+    return subprocess.run(["git", "-C", str(cwd), *WHO, *args], check=True,
+                          capture_output=True, text=True).stdout.strip()
+
+
+def agent(icon, script, **more):
+    """A launcher whose command runs `script`, then stays open as an agent does."""
+    return {"label": icon.title(), "icon": icon,
+            "command": f"sh -c '{script}; exec sleep 60' agent", **more}
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch, sock):  # noqa: F811
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setattr(T, "pane_pid", lambda p: T._run(
+        ["display-message", "-p", "-t", p, "#{pane_pid}"]).strip() or None)
+    path = tmp_path / "bakery"
+    path.mkdir()
+    git(path, "init", "-q", "-b", "main")
+    (path / "loaf.txt").write_text("flour\nwater\n")
+    (path / ".gitignore").write_text("*.log\n")
+    git(path, "add", "-A")
+    git(path, "commit", "-qm", "First loaf")
+    return path
+
+
+@pytest.fixture
+def client(repo, monkeypatch):
+    class Watcher:
+        states, dropped, nudges = [], set(), 0
+        def nudge(self): self.nudges += 1
+        def request_reparse(self, _pane): pass
+        def drop_panes(self, panes): self.dropped |= panes
+    monkeypatch.setattr(S.app.state, "watcher", Watcher(), raising=False)
+    monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps([
+        agent("codex", 'echo "$@" > args.txt; echo salt >> loaf.txt', models=["small", "large"]),
+        agent("claude", "echo rye > rye.txt; echo noise > run.log"),
+        {"label": "Shell", "icon": "shell", "command": "sh"}]))
+    return TestClient(S.app)
+
+
+def start(client, repo, *entries, prompt="Add salt"):
+    return client.post("/api/side-by-side", json={
+        "cwd": str(repo), "prompt": prompt,
+        "entries": [{"launcher": label, "model": model} for label, model in entries]})
+
+
+def until(check, wait=5):
+    end = time.monotonic() + wait
+    while not (got := check()) and time.monotonic() < end:
+        time.sleep(0.05)
+    return got
+
+
+def started(client, repo, *entries):
+    run = start(client, repo, *entries).json()
+    assert until(lambda: all(sbs.facts(run, n)["files"] for n in range(len(entries))))
+    return run
+
+
+def test_one_harness_twice_with_two_models_each_in_its_own_worktree(client, repo):
+    base = git(repo, "rev-parse", "HEAD")
+    run = started(client, repo, ("Codex", "small"), ("Codex", "large"))
+    trees = [Path(e["worktree"]) for e in run["entries"]]
+    assert len(set(trees)) == 2
+    for tree, model in zip(trees, ("small", "large"), strict=True):
+        assert git(tree, "rev-parse", "HEAD") == run["base"] == base
+        sent = (tree / "args.txt").read_text()
+        assert sent.startswith(f"--model {model} Task:\n\nAdd salt\n")
+        assert "Do not push" in sent
+    assert git(repo, "status", "--porcelain") == ""  # the user's checkout is untouched
+    assert sbs.get(run["id"])["prompt"] == "Add salt"  # from disk, as a restart reads it
+
+
+def test_a_prompt_is_one_argument_no_shell_reads(client, repo, tmp_path):
+    run = start(client, repo, ("Codex", None), ("Claude", None),
+                prompt=f"'; touch {tmp_path}/owned; $(touch {tmp_path}/owned)").json()
+    assert until(lambda: sbs.facts(run, 0)["files"])
+    assert not (tmp_path / "owned").exists()
+
+
+def test_facts_count_uncommitted_and_new_files_and_leave_git_alone(client, repo):
+    run = started(client, repo, ("Codex", None), ("Claude", None))
+    tree = run["entries"][1]["worktree"]
+    before = git(tree, "status", "--porcelain"), git(repo, "count-objects")
+    facts = client.get(f"/api/side-by-side/{run['id']}/1").json()
+    assert facts["files"] == [{"path": "rye.txt", "added": 1, "removed": 0}]  # run.log is ignored
+    assert "+rye" in facts["diff"]
+    assert (facts["commits"], facts["elsewhere"], facts["uncommitted"]) == (0, 0, 1)
+    assert (git(tree, "status", "--porcelain"), git(repo, "count-objects")) == before
+
+
+def test_an_agent_that_changed_nothing_shows_nothing(client, repo, monkeypatch):
+    idle = [agent("codex", "true"), agent("claude", "true")]
+    monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps(idle))
+    run = start(client, repo, ("Codex", None), ("Claude", None)).json()
+    assert client.get(f"/api/side-by-side/{run['id']}/0").json()["files"] == []
+
+
+def test_discard_closes_only_its_own_pane_and_keeps_the_branch(client, repo):
+    run, _ = saved(client, repo)
+    sbs.pick(run["id"], None)
+    url, (kept, gone) = f"/api/side-by-side/{run['id']}", run["entries"]
+    assert client.post(f"{url}/discard", json={"entry": 1}).status_code == 409  # nothing picked yet
+    assert client.post(f"{url}/pick", json={"entry": 0}).json()["pick"] == 0
+    assert client.post(f"{url}/discard", json={"entry": 0}).status_code == 409  # the pick
+    split = T._run(["split-window", "-d", "-P", "-F", "#{pane_id}", "-c", "/", "-t", gone["pane"],
+                    "sleep 60"]).strip()  # the user's own, beside the agent
+    assert client.post(f"{url}/discard", json={"entry": 1}).status_code == 200
+    assert {p.id for p in T.list_panes()} == {kept["pane"], split}
+    assert not Path(gone["worktree"]).exists()
+    assert git(repo, "show", f"{gone['branch']}:rye.txt") == "rye"
+    assert (Path(kept["worktree"]) / "args.txt").exists()
+    facts = client.get(f"{url}/1").json()  # still readable, from the branch
+    assert [f["path"] for f in facts["files"]] == ["rye.txt"]
+    assert client.post(f"{url}/pick", json={"entry": 1}).status_code == 409
+    assert client.post(f"{url}/discard", json={"entry": 1}).status_code == 200  # a second tap
+
+
+def test_picking_none_lets_every_one_go(client, repo):
+    run = started(client, repo, ("Codex", None), ("Claude", None))
+    url = f"/api/side-by-side/{run['id']}"
+    client.post(f"{url}/pick", json={"entry": -1})
+    for n in (0, 1):
+        assert client.post(f"{url}/discard", json={"entry": n}).status_code == 200
+    assert len(git(repo, "branch", "--list", "side-by-side/*").splitlines()) == 2
+
+
+def discarded(run):
+    sbs.discard(run["id"], 1)
+    return sbs.get(run["id"])["entries"][1]
+
+
+def saved(client, repo):
+    """A run with its first entry picked and its second's work all committed."""
+    run = started(client, repo, ("Codex", None), ("Claude", None))
+    tree = Path(run["entries"][1]["worktree"])
+    assert until(lambda: (tree / "run.log").exists())  # its agent's last act
+    (tree / "run.log").unlink()
+    git(tree, "add", "-A")
+    git(tree, "commit", "-qm", "Rye")
+    sbs.pick(run["id"], 0)
+    return run, tree
+
+
+def merging(tree):
+    git(tree, "switch", "-qc", "side", "HEAD~1")
+    git(tree, "commit", "-q", "--allow-empty", "-m", "Side")
+    git(tree, "merge", "-q", "--no-ff", "--no-commit", "-")
+
+
+def rebasing(tree):
+    subprocess.run(["git", "-C", str(tree), *WHO, "rebase", "-q", "-i", "HEAD~1"], check=True,
+                   env={**os.environ, "GIT_SEQUENCE_EDITOR": "sed -i s/^pick/edit/"},
+                   capture_output=True)
+
+
+def detached(tree, *, back=False):
+    git(tree, "switch", "-q", "--detach")
+    git(tree, "commit", "-q", "--allow-empty", "-m", "Loose")
+    if back:  # nothing but HEAD's own log still knows the commit
+        git(tree, "switch", "-q", "side-by-side/" + tree.parent.name + "/2-claude")
+
+
+def nested(tree, *, added=False):
+    inner = tree / "vendor"
+    inner.mkdir()
+    git(inner, "init", "-q")
+    (inner / "oven.txt").write_text("hot\n")
+    git(inner, "add", "-A")
+    git(inner, "commit", "-qm", "Oven")
+    if added:  # committed as a gitlink: status is clean, its files are nowhere else
+        git(tree, "add", "vendor")
+        git(tree, "commit", "-qm", "Vendor")
+
+
+def nested_in_tracked(tree):
+    (tree / "pantry").mkdir()
+    (tree / "pantry/flour.txt").write_text("flour\n")
+    git(tree, "add", "-A")
+    git(tree, "commit", "-qm", "Pantry")
+    git(tree / "pantry", "init", "-q")  # status stays clean: only this folder has its commits
+    git(tree / "pantry", "commit", "-q", "--allow-empty", "-m", "Shelf")
+
+
+def submodule(tree):
+    git(tree, "-c", "protocol.file.allow=always", "submodule", "add", "-q",
+        str(tree.parents[4] / "bakery"), "oven")
+    git(tree, "commit", "-qm", "Oven")
+
+
+def staged_then_edited(tree):
+    (tree / "rye.txt").write_text("staged\n")
+    git(tree, "add", "-A")
+    (tree / "rye.txt").write_text("rye\n")  # as committed: only the index differs
+
+
+def overlooked(tree):
+    git(tree, "update-index", "--assume-unchanged", "rye.txt")
+    (tree / "rye.txt").write_text("hidden from status\n")
+
+
+def hidden_by_settings(tree):
+    git(tree, "config", "status.showUntrackedFiles", "no")
+    (tree / "oats.txt").write_text("oats\n")
+
+
+@pytest.mark.parametrize(("leave", "why"), [
+    (staged_then_edited, "uncommitted changes"),
+    (lambda t: (t / "rye.txt").write_text("more\n"), "uncommitted changes"),
+    (lambda t: (t / "oats.txt").write_text("oats\n"), "uncommitted changes"),
+    (lambda t: (t / "run.log").write_text("a run\n"), "files git ignores"),
+    (hidden_by_settings, "uncommitted changes"),
+    (overlooked, "overlook"),
+    (detached, "commits that are on no branch"),
+    (functools.partial(detached, back=True), "commits that are on no branch"),
+    (merging, "unfinished"),
+    (rebasing, "unfinished"),
+    (nested, "repository of its own"),
+    (nested_in_tracked, "pantry/ holds a repository"),
+    (functools.partial(nested, added=True), "submodule"),
+    (submodule, "submodule"),
+    (lambda t: (t / ".git").unlink(), "")],
+    ids=["staged", "unstaged", "untracked", "ignored", "hidden", "assumed", "detached", "left",
+         "merge", "rebase", "nested", "nested-tracked", "gitlink", "submodule", "no-git"])
+def test_discard_keeps_the_folder_when_anything_is_only_there(client, repo, leave, why):
+    run, tree = saved(client, repo)
+    leave(tree)
+    before = {p: p.read_bytes() for p in tree.rglob("*") if p.is_file()}
+    e = discarded(run)
+    assert e["discarded"]
+    assert why in e["kept"]["why"]
+    assert {p: p.read_bytes() for p in tree.rglob("*") if p.is_file()} == before
+    assert [p.id for p in T.list_panes()] == [run["entries"][0]["pane"]]  # its agent is closed
+
+
+def test_discard_removes_a_folder_whose_work_the_repository_has(client, repo):
+    """Committed, on another branch, or stashed: all of it is the repository's, not the folder's."""
+    run, tree = saved(client, repo)
+    (tree / "oats.txt").write_text("oats\n")
+    git(tree, "stash", "-u")
+    git(tree, "switch", "-qc", "elsewhere")
+    git(tree, "commit", "-q", "--allow-empty", "-m", "Elsewhere")
+    assert discarded(run)["kept"] is None
+    assert not tree.exists()
+    assert git(repo, "show", f"{run['entries'][1]['branch']}:rye.txt") == "rye"
+    assert git(repo, "log", "-1", "--format=%s", "elsewhere") == "Elsewhere"
+    assert git(repo, "show", "stash@{0}^3:oats.txt") == "oats"
+
+
+def test_a_run_never_touches_a_folder_that_was_there(client, repo, monkeypatch):
+    run = started(client, repo, ("Codex", None), ("Claude", None))
+    monkeypatch.setattr(sbs.secrets, "token_hex", lambda _n: run["id"])
+    assert start(client, repo, ("Codex", None), ("Claude", None)).status_code == 409
+    assert all((Path(e["worktree"]) / ".git").exists() for e in run["entries"])
+    assert len(sbs.runs()) == 1
+
+
+def test_discard_keeps_the_folder_while_something_runs_in_it(client, repo, monkeypatch):
+    run, tree = saved(client, repo)
+    monkeypatch.setattr(sbs._running, "__defaults__", (0.3,))
+    with subprocess.Popen(["sleep", "60"], cwd=tree) as left:
+        assert discarded(run)["kept"]["why"] == "sleep is still running in it"
+        left.kill()
+    assert tree.exists()
+    assert discarded(run)["kept"] is None  # asked again, it goes
+    assert not tree.exists()
+
+
+def test_hooks_never_see_the_daemons_keys(client, repo, tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "invented")
+    hook = repo / ".git/hooks/post-checkout"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text(f"#!/bin/sh\nenv > {tmp_path}/seen\n")
+    hook.chmod(0o755)
+    start(client, repo, ("Codex", None), ("Claude", None))
+    assert "OPENAI_API_KEY" not in (tmp_path / "seen").read_text()
+
+
+def test_an_entry_that_did_not_start_can_be_discarded(client, repo, monkeypatch):
+    real = sbs.live.open_window
+
+    def second_fails(name, *args, **kw):
+        if name == "2 Claude":
+            raise OSError("no window")
+        return real(name, *args, **kw)
+    monkeypatch.setattr(sbs.live, "open_window", second_fails)
+    run = start(client, repo, ("Codex", None), ("Claude", None)).json()
+    assert "did not open" in run["entries"][1]["error"]
+    sbs.pick(run["id"], 0)
+    sbs.discard(run["id"], 1)
+    assert not Path(run["entries"][1]["worktree"]).exists()
+
+
+def test_a_run_outlives_the_worktree_it_started_from(client, repo, tmp_path):
+    linked = tmp_path / "linked"
+    git(repo, "worktree", "add", "-q", str(linked))
+    run = started(client, linked, ("Codex", None), ("Claude", None))
+    git(repo, "worktree", "remove", str(linked))
+    sbs.pick(run["id"], 0)
+    sbs.discard(run["id"], 1)
+    assert [f["path"] for f in sbs.facts(sbs.get(run["id"]), 1)["files"]] == ["rye.txt"]
+
+
+def test_only_the_user_can_read_the_record_and_the_copies(client, repo):
+    start(client, repo, ("Codex", None), ("Claude", None))
+    assert sbs.root().stat().st_mode & 0o077 == 0
+    assert sbs.store().parent == sbs.root()
+
+
+def test_a_reused_pane_id_is_never_closed(client, repo, monkeypatch):
+    run = started(client, repo, ("Codex", None), ("Claude", None))
+    sbs.pick(run["id"], 0)
+    sbs.change(run["id"], lambda r: r["entries"][1].update(birth="1"))
+    monkeypatch.setattr(sbs._running, "__defaults__", (0.3,))
+    assert "still running" in discarded(run)["kept"]["why"]
+    assert len(T.list_panes()) == 2
+
+
+def test_a_failed_worktree_undoes_the_run(client, repo, monkeypatch):
+    real = sbs._git
+
+    def fails_second(cwd, *args, env=None):
+        if args[:2] == ("worktree", "add") and args[3].endswith("2-claude"):
+            real(cwd, "branch", args[3], args[5])  # as git does, then fails to check out
+            raise ValueError("disk full")
+        return real(cwd, *args, env=env)
+    monkeypatch.setattr(sbs, "_git", fails_second)
+    undone(client, repo, "disk full")
+
+
+def test_an_undo_keeps_a_same_named_branch_with_work(client, repo, monkeypatch):
+    monkeypatch.setattr(sbs.secrets, "token_hex", lambda _n: "cafe0001")
+    git(repo, "branch", "side-by-side/cafe0001/2-claude")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "Older work")
+    git(repo, "branch", "-f", "side-by-side/cafe0001/2-claude")
+    git(repo, "reset", "-q", "--hard", "HEAD~")
+    assert start(client, repo, ("Codex", None), ("Claude", None)).status_code == 409
+    assert git(repo, "branch", "--format=%(refname:short)").split() == [
+        "main", "side-by-side/cafe0001/2-claude"]
+
+
+def test_a_failed_record_undoes_the_run(client, repo, monkeypatch):
+    def full(*_args):
+        raise OSError("disk full")
+    monkeypatch.setattr(sbs.scratch, "save", full)
+    undone(client, repo, "disk full")
+
+
+def test_an_agent_the_record_could_not_name_is_closed(client, repo, monkeypatch):
+    real, saves = sbs.scratch.save, []
+
+    def third_fails(*args):  # the run, the first window, then the second's
+        saves.append(args)
+        if len(saves) == 3:
+            raise OSError("disk full")
+        real(*args)
+    monkeypatch.setattr(sbs.scratch, "save", third_fails)
+    assert start(client, repo, ("Codex", None), ("Claude", None)).status_code == 409
+    run, = sbs.runs()  # still there to look at and discard
+    assert [p.id for p in T.list_panes()] == [run["entries"][0]["pane"]]
+    assert "pane" not in run["entries"][1]
+
+
+def test_a_discard_waits_for_the_windows_to_be_on_record(client, repo, monkeypatch):
+    real, others = sbs.live.open_window, []
+
+    def meanwhile(*args, **kw):
+        if not others:  # another phone, as the first window opens
+            run_id = sbs.runs()[0]["id"]
+            others.append(threading.Thread(
+                target=lambda: (sbs.pick(run_id, 0), sbs.discard(run_id, 1))))
+            others[0].start()
+            others[0].join(0.5)
+        return real(*args, **kw)
+    monkeypatch.setattr(sbs.live, "open_window", meanwhile)
+    run = start(client, repo, ("Codex", None), ("Claude", None)).json()
+    others[0].join(10)
+    assert sbs.get(run["id"])["entries"][1]["discarded"]
+    assert [p.id for p in T.list_panes()] == [run["entries"][0]["pane"]]
+
+
+def undone(client, repo, why):
+    answer = start(client, repo, ("Codex", None), ("Claude", None))
+    assert (answer.status_code, answer.json()["detail"]) == (409, why)
+    assert sbs.runs() == []
+    assert git(repo, "branch", "--format=%(refname:short)") == "main"
+    assert not T.server_running()
+
+
+@pytest.mark.parametrize(("entries", "status"), [
+    ([("Codex", None)], 422), ([("Codex", None)] * 5, 422),
+    ([("Codex", None), ("Shell", None)], 400),
+    ([("Codex", None), ("Nobody", None)], 404), ([("Codex", "huge"), ("Claude", None)], 422)])
+def test_refused_entries_start_nothing(client, repo, entries, status):
+    assert start(client, repo, *entries).status_code == status
+    assert sbs.runs() == []
+
+
+def test_source_says_what_the_worktrees_will_not_have(client, repo, tmp_path):
+    (repo / "loaf.txt").write_text("flour\n")
+    got = client.get("/api/side-by-side/source", params={"cwd": str(repo)}).json()
+    assert (got["from"], got["uncommitted"]) == ("main", 1)
+    (repo / ".env").write_text("A=1\n")
+    (repo / ".gitignore").write_text("*.log\n.env\n")
+    (repo / "a.log").write_text("a\n")
+    (repo / "src").mkdir()
+    got = client.get("/api/side-by-side/source", params={"cwd": str(repo / "src")}).json()
+    assert (got["repo"], got["inside"]) == (str(repo), "src")
+    assert (got["ignored"], got["submodules"]) == ([".env", "a.log"], False)
+    (tmp_path / "plain").mkdir()
+    for folder in ("plain", "nowhere"):
+        answer = client.get("/api/side-by-side/source", params={"cwd": str(tmp_path / folder)})
+        assert answer.status_code == 422
+        assert answer.json()["detail"] == "That is not a folder in a git repository."
+
+
+def test_models_are_those_of_the_session_the_run_opens_in(repo, tmp_path):
+    whose = tmp_path / "whose"
+    whose.write_text('#!/bin/sh\necho "model-of-$CODEX_HOME"\n')
+    os.chmod(whose, 0o755)
+    (repo / "src").mkdir()
+    for session, folder in (("attic", "/"), ("bakery", str(repo))):  # attic is listed first
+        T.new_session(session, folder, "sleep 60")
+        T.set_env("CODEX_HOME", session, session)
+    for asked in (repo, repo / "src"):  # a folder inside it opens in the same one
+        assert sbs.models({"icon": "codex", "command": str(whose)}, str(asked)) == [
+            "model-of-bakery"]
+
+
+def test_models_include_those_the_repository_configures(repo, tmp_path):
+    local = tmp_path / "local"
+    local.write_text("#!/bin/sh\necho shared\ncat project-models 2>/dev/null\nexit 0\n")
+    os.chmod(local, 0o755)
+    (repo / "project-models").write_text("only-here\n")
+    (repo / "src").mkdir()
+    entry = {"icon": "opencode", "command": str(local)}
+    T.new_session("bakery", "/", "sleep 60")
+    for folder, listed in ((repo, ["shared", "only-here"]), (repo / "src", ["shared", "only-here"]),
+                           (tmp_path, ["shared"])):  # each its own list, never another's cached
+        assert sbs.models(entry, str(folder)) == listed
+
+
+def test_the_model_and_cost_an_agent_shows_are_noted(client, repo):
+    run = started(client, repo, ("Codex", None), ("Claude", None))
+    e = run["entries"][0]
+    pane = {"pane_id": e["pane"], "birth": e["birth"], "activity": "running"}
+    sbs.change(run["id"], lambda r: r["entries"][1].update(server="an earlier one"))
+    other = pane | {k: run["entries"][1][v] for k, v in (("pane_id", "pane"), ("birth", "birth"))}
+    sbs.observe([pane | {"model": "Large 2", "cost": "$0.12"}, other | {"model": "Not its own"}])
+    sbs.observe([pane])  # a screen that shows neither takes nothing back
+    noted, wrong = sbs.get(run["id"])["entries"]
+    assert (noted["ran"], noted["cost"]) == ("Large 2", "$0.12")
+    assert "ran" not in wrong
+
+
+def test_a_prompt_that_starts_with_a_dash_is_not_an_option(client, repo):
+    run = start(client, repo, ("Codex", None), ("Claude", None), prompt="- salt\n- yeast").json()
+    args = Path(run["entries"][0]["worktree"]) / "args.txt"
+    assert until(args.exists)
+    assert until(args.read_text).startswith("Task:\n\n- salt\n- yeast\n")
+
+
+@pytest.mark.parametrize("prefix", ["", "exec "])
+def test_an_agent_that_exits_at_once_says_what_it_showed(client, repo, monkeypatch, prefix):
+    monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps([
+        {"label": "Codex", "icon": "codex",
+         "command": prefix + "sh -c 'echo no such model; exit 3' x"},
+        agent("claude", "true")]))
+    run = start(client, repo, ("Codex", None), ("Claude", None)).json()
+
+    def entries():
+        return client.get("/api/side-by-side").json()["runs"][0]["entries"]
+    assert until(lambda: "exit" in entries()[0])
+    assert entries()[0]["exit"] == {"code": 3, "output": "no such model"}
+    assert "exit" not in entries()[1]
+    assert sbs._ours(run["entries"][0]) is None  # its pane is gone, if not its id
+    assert sbs._ours(run["entries"][1])
+
+
+def test_a_server_gone_with_the_first_agent_is_started_for_the_second(client, repo, monkeypatch):
+    real, opened = sbs.live.open_window, []
+
+    def gone_meanwhile(*args, **kw):
+        opened.append(args)
+        if len(opened) == 2:
+            raise subprocess.CalledProcessError(1, "tmux")
+        return real(*args, **kw)
+    monkeypatch.setattr(sbs.live, "open_window", gone_meanwhile)
+    run = start(client, repo, ("Codex", None), ("Claude", None)).json()
+    assert all("pane" in e for e in run["entries"])
+
+
+def test_new_files_count_where_the_users_settings_hide_them(client, repo):
+    run = started(client, repo, ("Codex", None), ("Claude", None))
+    git(repo, "config", "status.showUntrackedFiles", "no")
+    assert sbs.facts(run, 1)["uncommitted"] == 1
+
+
+def test_windows_are_told_apart(client, repo, monkeypatch):
+    long = "some-provider/a-family-of-models-with-a-long-name"
+    launchers = [agent("codex", "true", models=[f"{long}-a", f"{long}-b"])]
+    monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps(launchers))
+    start(client, repo, ("Codex", f"{long}-a"), ("Codex", f"{long}-b"))
+    assert len({p.window_name for p in T.list_panes()}) == 2
+
+
+def test_commit_puts_the_work_on_its_branch_as_the_user(client, repo):
+    run = started(client, repo, ("Codex", None), ("Claude", None))
+    url, branch = f"/api/side-by-side/{run['id']}", run["entries"][0]["branch"]
+    git(repo, "config", "user.name", "Ada")
+    git(repo, "config", "user.email", "ada@example.org")
+    assert sbs.facts(run, 0)["commits"] == 0
+    hook = repo / ".git/hooks/pre-commit"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("#!/bin/sh\necho 'loaf.txt: too salty' >&2\nexit 1\n")
+    hook.chmod(0o755)
+    refused = client.post(f"{url}/commit", json={"entry": 0})
+    assert (refused.status_code, refused.json()["detail"]) == (409, "loaf.txt: too salty")
+    assert git(repo, "rev-parse", branch) == run["base"]
+    hook.unlink()
+    assert client.post(f"{url}/commit", json={"entry": 0}).json()["entries"][0]["committed"]
+    assert git(repo, "log", "-1", "--format=%an %s", branch) == "Ada Add salt"
+    facts = sbs.facts(run, 0)
+    assert (facts["commits"], facts["uncommitted"]) == (1, 0)
+    assert git(repo, "show", f"{branch}:loaf.txt").endswith("salt")
+
+
+def test_commit_refuses_a_folder_that_left_its_branch(client, repo):
+    run = started(client, repo, ("Codex", None), ("Claude", None))
+    tree = run["entries"][0]["worktree"]
+    git(tree, "switch", "-qc", "elsewhere")
+    git(tree, "commit", "-q", "--allow-empty", "-m", "Elsewhere")
+    assert sbs.facts(run, 0)["elsewhere"] == 1
+    with pytest.raises(ValueError, match="on elsewhere, not its own branch"):
+        sbs.commit(run["id"], 0)
+
+
+def test_leftover_files_go_only_when_the_user_saw_that_list(client, repo):
+    run, tree = saved(client, repo)
+    (tree / "run.log").write_text("a run\n")
+    kept = discarded(run)["kept"]
+    assert (kept["left"], kept["count"]) == (["run.log"], 1)
+    (tree / "oats.txt").write_text("oats\n")  # since it was shown
+    url = f"/api/side-by-side/{run['id']}/discard"
+    client.post(url, json={"entry": 1, "delete": kept["id"]})
+    kept = sbs.get(run["id"])["entries"][1]["kept"]
+    assert sorted(kept["left"]) == ["oats.txt", "run.log"]
+    e = client.post(url, json={"entry": 1, "delete": kept["id"]}).json()["entries"][1]
+    assert (e["kept"], e["deleted"], tree.exists()) == (None, 2, False)
+    assert git(repo, "show", f"{e['branch']}:rye.txt") == "rye"
+
+
+def test_a_file_new_in_a_listed_folder_needs_a_fresh_look(client, repo):
+    run, tree = saved(client, repo)
+    (tree / "crumbs").mkdir()
+    (tree / "crumbs/rye.txt").write_text("rye\n")
+    kept = discarded(run)["kept"]
+    assert kept["left"] == ["crumbs/"]
+    (tree / "crumbs/oats.txt").write_text("oats\n")  # since it was shown: still "crumbs/"
+    sbs.discard(run["id"], 1, kept["id"])
+    assert (tree / "crumbs/oats.txt").exists()
+
+
+def test_delete_never_takes_what_is_not_a_file(client, repo):
+    run, tree = saved(client, repo)
+    nested(tree)
+    kept = discarded(run)["kept"]
+    assert kept["left"] == []
+    sbs.discard(run["id"], 1, kept["id"])
+    assert (tree / "vendor/oven.txt").exists()
+
+
+def test_a_deleted_branch_is_said_plainly(client, repo):
+    run, _ = saved(client, repo)
+    discarded(run)
+    git(repo, "branch", "-D", run["entries"][1]["branch"])
+    answer = client.get(f"/api/side-by-side/{run['id']}/1")
+    assert answer.json()["detail"] == "Its branch was deleted, so there is nothing left to show."
+
+
+def test_a_repository_that_moved_since_it_was_shown_is_not_started_from(client, repo):
+    src = sbs.source(str(repo))
+    (repo / "loaf.txt").write_text("flour\n")
+    body = {"cwd": str(repo), "prompt": "Add salt", "seen": [src["base"], src["uncommitted"]],
+            "entries": [{"launcher": "Codex"}, {"launcher": "Claude"}]}
+    answer = client.post("/api/side-by-side", json=body)
+    assert answer.status_code == 409
+    assert "with 1 uncommitted" in answer.json()["detail"]
+    assert sbs.runs() == []
+    assert client.post("/api/side-by-side", json=body | {"seen": [src["base"], 1]}).is_success
+
+
+def test_every_change_to_a_run_reaches_the_other_clients(client, repo):
+    stamps = {sbs.stamp()}
+    run, _ = saved(client, repo)
+    url, watcher = f"/api/side-by-side/{run['id']}", S.app.state.watcher
+    for act, body in (("pick", {"entry": 0}), ("discard", {"entry": 1})):
+        before = watcher.nudges
+        stamps.add(sbs.stamp())
+        assert client.post(f"{url}/{act}", json=body).is_success
+        assert watcher.nudges == before + 1
+        assert sbs.stamp() not in stamps
+
+
+def test_too_long_a_prompt_says_by_how_much(client, repo):
+    answer = start(client, repo, ("Codex", None), ("Claude", None), prompt="a" * (sbs.LONGEST + 7))
+    assert answer.json()["detail"] == "The prompt is too long, by about 7 characters."
+    assert start(client, repo, ("Codex", None), ("Claude", None),
+                 prompt="a" * sbs.LONGEST).is_success
+
+
+def test_models_come_from_the_agent_or_the_configuration(sock, tmp_path, monkeypatch):  # noqa: F811
+    lines = tmp_path / "lines"
+    lines.write_text("#!/bin/sh\necho 'Fetching models...'\n"
+                     "printf 'bread-1\\tBread One\\ncake-2\\n'\n")
+    catalog = tmp_path / "catalog"
+    catalog.write_text("""#!/bin/sh
+echo '{"models":[{"slug":"a","visibility":"list"},{"slug":"b","visibility":"hide"}]}'\n""")
+    for f in (lines, catalog):
+        os.chmod(f, 0o755)
+    listed = lambda icon, cmd, **more: sbs.models(  # noqa: E731
+        {"icon": icon, "command": str(cmd), **more}, "/")
+    assert listed("opencode", lines) == ["bread-1", "cake-2"]
+    assert listed("codex", catalog) == ["a"]
+    assert listed("codex", catalog, models=["mine"]) == ["mine"]
+    assert listed("claude", lines) == []
+    whose = tmp_path / "whose"
+    whose.write_text('#!/bin/sh\necho "model-of-$CODEX_HOME"\n')
+    os.chmod(whose, 0o755)
+    T.new_session("bakery", "/", "sleep 60")
+    for home in ("one", "two"):  # the session's account, and its own cached list
+        T.set_env("CODEX_HOME", home, "bakery")
+        assert listed("codex", whose) == [f"model-of-{home}"]

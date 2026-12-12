@@ -110,6 +110,12 @@ const SHOTS = [
   ["wide-scratch", WIDE, "light", "#view=scratch", stillFrame],
   // New session's sheet, a file on the pane's composer, and a reply's code blocks with Copy.
   ["mobile-new-session", PHONE, "light", "", (page) => page.click("#new-window")],
+  // Side by side (docs/design/side-by-side.md): New session's compare mode, its row in the
+  // list, and the view with a diff open.
+  ["mobile-compare-new", PHONE, "light", "", composeRun],
+  ["mobile-compare-list", PHONE, "light", ""],
+  ["mobile-compare", PHONE, "light", "#view=compare", compareRun],
+  ["wide-compare", WIDE, "light", "#view=compare", compareRun],
   ["mobile-attach", PHONE, "light", "#pane=%259", attachFile],
   ["mobile-copy-block", PHONE, "light", "#pane=%2510"],
 ];
@@ -125,6 +131,22 @@ async function stillFrame(page, selector = ".scratch-frame") {
   await frame.waitForLoadState();
   await frame.addStyleTag({ content: STILL });
   return frame;
+}
+// A run being set up: one harness twice with two models.
+async function composeRun(page) {
+  await page.click("#new-window");
+  await page.click("#launch-several");
+  await page.fill("#compare-dir", "/work/shop-api");
+  await page.fill("#compare-prompt", "Importing an empty CSV throws. Make it import zero rows, and add a test.");
+  for (const n of [0, 1]) {
+    await page.click('#launch-choices button:has-text("OpenCode")');
+    await page.selectOption(`#compare-picks [data-model="${n}"]`, { index: n + 1 });
+  }
+  await page.locator("#compare-prompt").blur();
+}
+async function compareRun(page) {
+  await page.waitForSelector(".sbs-entry details");
+  await page.click(".sbs-entry summary");
 }
 // A small invented file picked through the composer's Attach button (its chooser).
 async function attachFile(page) {
@@ -434,6 +456,8 @@ try {
       // sub-agent rows fit below one actionable card. Other shots keep all states. As in
       // noTmux: no timeout on what may be a long poll, and a page gone under it is dropped.
       // Stale sessions and the memory warning likewise show in their own shots only.
+      // So does the comparison waiting on a pick.
+      if (!name.includes("compare")) await page.route("**/api/side-by-side", (route) => route.fulfill({ json: { runs: [], most: 4 } }));
       await page.route("**/api/state*", async (route) => {
         try {
           const response = await route.fetch({ timeout: 0 }), data = await response.json();
