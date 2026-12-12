@@ -34,7 +34,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     if (e.discarded) return "Discarded";
     const p = paneOf(e), young = Math.abs(Date.now() / 1000 - e.started) < OPENING_S;
     // An agent sits idle while it loads, which the list calls Just finished.
-    if (p && (panePending(p) || (young && !needsYou(p) && !isRunning(p) && !f?.files?.length))) return "Starting";
+    if (p && (panePending(p) || (young && !needsYou(p) && p.activity === "idle" && !f?.files?.length))) return "Starting";
     if (p) return states[Object.keys(FILTERS).find((f) => FILTERS[f](p))] || "Idle";
     if (e.exit) return "Exited";
     return !panes ? "Loading" : e.server === server && young ? "Starting" : "Window closed";
@@ -206,11 +206,10 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     if (!on) return;
     load().then(() => { past(); paint(); });
     q("#compare-dir").value = dir || "";
-    paint();
+    look(); // never the last open's repository and models
     // Home is the sheet's "nowhere in particular": the repository worked in last is a better guess.
     request("/api/side-by-side/repos").then((d) => { repos = d.repos; }, () => {}).then(() => {
-      if (["", "~"].includes(q("#compare-dir").value) && repos.length) q("#compare-dir").value = home(repos[0]);
-      look();
+      if (["", "~"].includes(q("#compare-dir").value) && repos.length) { q("#compare-dir").value = home(repos[0]); look(); }
     });
   }
   // A launcher tapped in this mode: true when it was taken here, so it starts nothing.

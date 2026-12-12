@@ -100,11 +100,13 @@ def _git(cwd: str | Path, *args: str, env: dict | None = None, wait: float = 120
          lines: int = 1) -> str:
     """git's output; a failure is a ValueError carrying its last `lines`, for the phone. Run in
     what a tmux session may see: a repository's hooks and filters run under it, so they get
-    none of the daemon's keys, and no GIT_DIR of its own points it at another repository."""
+    none of the daemon's keys, and no GIT_DIR of its own points it at another repository; on
+    the PATH its shells have, as those hooks and filters may need the user's tools."""
+    path = {"PATH": p} if (p := tmux.server_path()) else {}
     try:
         return subprocess.run(
             ["git", "-C", str(cwd), *args], capture_output=True, text=True, errors="replace",
-            timeout=wait, check=True, env={**tmux.safe_env(), **(env or {})}).stdout
+            timeout=wait, check=True, env={**tmux.safe_env(), **path, **(env or {})}).stdout
     except subprocess.CalledProcessError as e:
         said = (e.stderr or e.stdout or "").strip().splitlines()
         raise ValueError("\n".join(said[-lines:]) or f"git {args[0]} failed") from e
@@ -399,8 +401,8 @@ def _unfinished(own: str) -> bool:
 
 def commit(run_id: str, n: int) -> dict:
     """Commit what an entry left uncommitted to its branch, as the user would: their identity,
-    their hooks, on the PATH their shells have. Some agents' sandboxes cannot write to a
-    worktree's git dir, so their branch is still where it started. Only ever the user's tap."""
+    their hooks. Some agents' sandboxes cannot write to a worktree's git dir, so their branch
+    is still where it started. Only ever the user's tap."""
     run = get(run_id)
     e = _entry(run, n)
     wt = e["worktree"]
@@ -412,11 +414,10 @@ def commit(run_id: str, n: int) -> dict:
                          + ", not its own branch. Open the pane to sort that out.")
     if _unfinished(_git(wt, "rev-parse", "--path-format=absolute", "--git-dir").strip()):
         raise ValueError("A merge, rebase or the like is unfinished there. Open the pane.")
-    env = {"PATH": path} if (path := tmux.server_path()) else None
-    _git(wt, "add", "-A", env=env)
+    _git(wt, "add", "-A")
     title = run["prompt"].splitlines()[0].lstrip("-*# ")[:72] or "Side by side"
     _git(wt, "commit", "-q", "-m", f"{title}\n\nWork by {e['label']} in a side-by-side run.",
-         env=env, wait=600, lines=8)  # a hook may run a whole test suite, and says why it refused
+         wait=600, lines=8)  # a hook may run a whole test suite, and says why it refused
     return change(run_id, lambda r: r["entries"][n].update(committed=time.time()))
 
 

@@ -146,13 +146,17 @@ test("a pane just opened is starting, not closed", { skip }, async () => {
         const now = await page.evaluate(() => Date.now() / 1000);
         Object.assign(d.runs[0].entries[0], { pane: "%900", started: now, began: null, finished: null });
         Object.assign(d.runs[0].entries[1], { pane: "%901", started: now - 3600 });
-        d.runs[0].entries[2].started = now; await r.fulfill({ json: d }); });
+        d.runs[0].entries[2].started = now;
+        const { panes } = await (await r.fetch({ url: r.request().url().replace(/side-by-side$/, "state") })).json();
+        d.runs[0].entries.push({ ...d.runs[0].entries[2], pane: panes.find((p) => p.activity === "quota_blocked").pane_id });
+        await r.fulfill({ json: d }); });
     });
     await page.waitForFunction(() => /Open pane/.test(document.querySelector(".sbs-grid")?.textContent));
     const state = (n) => page.locator(".sbs-entry .stale-head small").nth(n).textContent();
     assert.equal(await state(0), "Starting");
     assert.equal(await state(1), "Window closed");
     assert.equal(await state(2), "Starting"); // idle as it loads, with nothing changed yet: not Just finished
+    assert.match(await state(3), /^Quota blocked/); // says why it cannot go on, however young
   } finally { await api.close(); }
 });
 
