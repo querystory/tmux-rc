@@ -3,7 +3,7 @@ import { bareSession } from "./machines.js";
 // Pure pane predicates for the mobile UI: no DOM, no clock of their own (time is injected),
 // so tests/test_mobile_pane_model.py can run them under node against fixture panes.
 
-export const AGENT_TOOLS = new Set(["claude", "codex", "gemini", "antigravity", "opencode", "omp", "freehand"]); // history.py's AGENT_TOOLS
+export const AGENT_TOOLS = new Set(["claude", "codex", "gemini", "antigravity", "opencode", "omp", "fx", "freehand"]); // history.py's AGENT_TOOLS
 // A scratch page's ask to send a line (app.js askSend), checked before the app shows its sheet.
 // The page is agent-written, so: one line of at most 500 characters with nothing hidden in it
 // (no control or format character: no Enter, escape or bidi override), to a pane in the feed
@@ -45,7 +45,7 @@ const has = (map, key) => Object.prototype.hasOwnProperty.call(map, key);
 // omp and OpenCode drive any vendor's model, so their own logo can't say whose is running.
 // The families match how the parsers emit pane.model ("GPT-6.1-Sol", "Claude Opus 5.5",
 // "Opus 4.8"); anything else gets no badge rather than a guess.
-const MULTI_VENDOR = ["omp", "opencode", "antigravity", "freehand"];
+const MULTI_VENDOR = ["omp", "opencode", "antigravity", "fx", "freehand"];
 const PROVIDERS = [[/\b(claude|opus|sonnet|haiku|fable)\b/i, "Anthropic", "/claude.png"], [/\b(gpt|o\d|codex)/i, "OpenAI", "/openai.svg"], [/\bgemini\b/i, "Google", "/gemini.svg"]];
 export const modelProvider = (pane) => (MULTI_VENDOR.includes(pane.tool) && PROVIDERS.find(([re]) => re.test(pane.model || ""))?.slice(1)) || null;
 // Set a pane's logo and animate it while it works; CSS keys the motion off .working and data-tool.

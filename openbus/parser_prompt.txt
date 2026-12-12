@@ -29,7 +29,7 @@ changes across versions and tools):
   ("usage limit reached · resets 2:10pm", "quota reached … resets in 3h58m" at the live
   bottom)? Report "quota_blocked". The newest limit notice decides: one below the user's latest
   prompt means that prompt hit the limit, so the pane is quota_blocked even when an older
-  message says the quota recovered or asks a question, and while the user types a draft.
+  message above the notice says the quota recovered or asks a question, and while the user types a draft.
 - Is there a SELECTION MENU — a list of choices with one marked by a cursor/highlight
   (❯, ›, >, an arrow, a bold or colored line) that you'd move through with up/down?
 - Is there an INPUT PROMPT — a yes/no confirmation, a numbered choice, or a free-text

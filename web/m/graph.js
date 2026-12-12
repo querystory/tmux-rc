@@ -15,7 +15,7 @@ const LEGEND = {
   worktree: 'Panes in one git worktree share a ring. Amber: two agents busy in one checkout.',
   tool: 'Tool, then model.',
 };
-const TOOLS = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', omp: 'omp', freehand: 'Freehand', gemini: 'Gemini', antigravity: 'Antigravity', shell: 'Shell' };
+const TOOLS = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', omp: 'omp', fx: 'fx', freehand: 'Freehand', gemini: 'Gemini', antigravity: 'Antigravity', shell: 'Shell' };
 const K_MIN = 0.05; // the farthest zoom out, Fit's and the user's alike
 const MAX_SUBS = 8; // satellites drawn per pane; the popover still counts them all
 const motion = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;

@@ -154,6 +154,16 @@ def test_opencode_spinner_appearance_changes_the_fingerprint():
     assert _fingerprint(idle) != _fingerprint(running)
 
 
+def test_fx_blinking_activity_marker_and_timer_share_one_fingerprint():
+    """fx blinks its leading activity dot every 500ms and ticks elapsed seconds."""
+    on = "• Thinking (8s) · ↓ 1.4k\n\n❯ \n\nauto · opus 4-7 · herb-garden (main)"
+    off = "  Thinking (9s) · ↓ 1.5k\n\n❯ \n\nauto · opus 4-7 · herb-garden (main)"
+    assert _fingerprint(on) == _fingerprint(off)
+    assert _fingerprint("• Compacting 0% (0s)") == _fingerprint("  Compacting 0% (1s)")
+    idle = "❯ \n\nauto · opus 4-7 · herb-garden (main)"
+    assert _fingerprint(on) != _fingerprint(idle)
+
+
 def test_freehand_spinner_and_timer_frames_share_one_fingerprint():
     """Freehand's pen spinner (◜◠◝◞◡◟) and elapsed counter must not reparse every tick."""
     base = " {} Connecting to model…  {} · ↓ 1.2k tokens · esc to interrupt"
