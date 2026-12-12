@@ -508,6 +508,9 @@ def _launcher(e: dict) -> dict:
     out = {"label": str(e["label"]), "command": str(e["command"]), "icon": icon,
            "provider": provider}
     # Models to offer in a side-by-side run, in place of the ones the agent itself lists.
+    # A bare string would iterate letter by letter into one-letter models: reject it.
+    if e.get("models") and not isinstance(e["models"], list):
+        raise ValueError("launcher models must be a list")
     return out | ({"models": [str(m) for m in e["models"]]} if e.get("models") else {})
 
 
