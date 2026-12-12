@@ -307,6 +307,7 @@ to the model unchanged (for example `ko`, `Korean`, `한국어`).
 | `TMUXRC_ALLOWED_ORIGINS` | the local origins on `TMUXRC_PORT` | extra browser origins allowed to write and open Live sockets: your tunnel's `https://host`. Not auth |
 | `TMUXRC_TUNNEL_SECRET_FILE` | unset | opt-in: the tunnel client must echo this file's secret before its `X-Tunnel-User` is trusted ([SECURITY.md](SECURITY.md)) |
 | `TMUXRC_AUDIT_KEYS` | `1` | `0` logs actions without the keys typed (no-echo passwords would otherwise reach the journal) |
+| `TMUXRC_UPLOAD_MAX_MB` | `50` | the most file bytes one send carries; the app refuses a bigger draft before sending it (files go in slices, so a proxy's request cap does not bound it) |
 | `TMUXRC_API_DOCS` | unset | `1` serves `/apidocs` and `/apiredoc` (they load third-party JS); `/openapi.json` is always on |
 | `TMUXRC_DOCS_DIR` | `docs-site/serve` beside the package | the built docs site served at `/docs/` (`make docs`); absent = no Docs button |
 | `TMUXRC_ENTER_SETTLE_S` | `0.3` | pause between typed text and the Return that submits it; agent TUIs read a Return inside a paste burst as a newline. Raise it if a TUI swallows submits, `0` disables |

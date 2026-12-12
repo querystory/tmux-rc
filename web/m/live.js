@@ -25,7 +25,7 @@ const CHAT_MODEL_KEY = "tmuxrc-chat-model"; // Chat's last model, apart from the
 const TAP_CACHE = "chat-tap", TAP_KEY = "/__tapped-chat", SPENT_KEY = "/__spent-tap", TAP_FRESH_MS = 60000;
 const TAP_READS_MS = [0, 1000, 3000]; // when a page coming back reads it, the worker maybe not yet run
 
-export function setupLiveMode({ request, session, licon, wide, open, onLink = () => {}, report = () => {}, onVersion = () => {}, onChat = () => {}, account = () => "", panes = () => [], logos = {} }) {
+export function setupLiveMode({ request, session, licon, wide, open, onLink = () => {}, report = () => {}, onVersion = () => {}, onUploadLimit = () => {}, onChat = () => {}, account = () => "", panes = () => [], logos = {} }) {
   const $ = (id) => document.getElementById(id);
   const mic = licon("mic"), dialog = $("voice-dialog"), log = $("voice-log");
   $("live-mode").innerHTML = $("voice-mute").innerHTML = mic;
@@ -138,6 +138,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     try {
       const data = await request("/api/version");
       onVersion(data.version);
+      if (Number.isFinite(data.upload_max_bytes)) onUploadLimit(data.upload_max_bytes);
       if (!run) { menu = data.live_models || [{ label: "Default", value: "" }]; renderModels(); }
       enabled = data.live_enabled;
       $("live-mode").hidden = !!why(false);
