@@ -584,6 +584,35 @@ def test_a_file_new_in_a_listed_folder_needs_a_fresh_look(client, repo):
     assert (tree / "crumbs/oats.txt").exists()
 
 
+def test_delete_takes_each_kind_of_leftover(client, repo):
+    run, tree = saved(client, repo)
+    (tree / "rye.txt").write_text("stale\n")  # tracked and edited
+    (tree / "new [1].txt").write_text("staged\n")
+    git(tree, "add", "new [1].txt")
+    (tree / "crumbs/deep").mkdir(parents=True)
+    (tree / "crumbs/deep/oats.txt").write_text("oats\n")
+    (tree / "crumbs/link").symlink_to("deep")
+    kept = discarded(run)["kept"]
+    assert sorted(kept["left"]) == ["crumbs/", "new [1].txt", "rye.txt"]
+    sbs.discard(run["id"], 1, kept["id"])
+    e = sbs.get(run["id"])["entries"][1]
+    assert (e["kept"], e["deleted"], tree.exists()) == (None, 3, False)
+
+
+def test_a_file_made_during_the_delete_keeps_the_folder(client, repo, monkeypatch):
+    run, tree = saved(client, repo)
+    (tree / "run.log").write_text("a run\n")
+    kept, delete = discarded(run)["kept"], sbs._delete
+
+    def late(*args):  # after the look the user confirmed, before the folder goes
+        (tree / "oats.txt").write_text("oats\n")
+        delete(*args)
+    monkeypatch.setattr(sbs, "_delete", late)
+    sbs.discard(run["id"], 1, kept["id"])
+    assert sbs.get(run["id"])["entries"][1]["kept"]["left"] == ["oats.txt"]
+    assert (tree / "oats.txt").exists() and not (tree / "run.log").exists()
+
+
 def test_delete_never_takes_what_is_not_a_file(client, repo):
     run, tree = saved(client, repo)
     nested(tree)

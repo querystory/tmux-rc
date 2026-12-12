@@ -357,26 +357,28 @@ UNFINISHED = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "se
               "rebase-merge", "rebase-apply")
 
 
-def _only_here(wt: str) -> tuple[str | None, list[str], str]:
+def _only_here(wt: str) -> tuple[str | None, list[str], str, list[str]]:
     """Why removing the worktree would lose something, or None. It asks whether anything at
     all exists only there, and saves nothing itself: each kind of state saved is one more to
     get wrong. Branches, tags and stashes are the repository's, so what is on them is safe.
     When files are all it would lose, those too, for the user to decide on, and an id that
-    changes with any name in them, also inside a folder git shows as one name."""
+    changes with any name in them, also inside a folder git shows as one name. Last, what is
+    inside those folders, a folder before its contents."""
     top, own = _git(wt, "rev-parse", "--path-format=absolute", "--show-toplevel",
                     "--git-dir").splitlines()
     if not os.path.samefile(top, wt):  # its .git is gone, and git found a repository above it
-        return "it is no longer a worktree", [], ""
+        return "it is no longer a worktree", [], "", []
     if _unfinished(own):
-        return "a merge, rebase or the like is unfinished", [], ""
+        return "a merge, rebase or the like is unfinished", [], "", []
     if any(not x.startswith("H ") for x in _git(wt, "ls-files", "-v").splitlines()):
-        return "some files are marked for git to overlook", [], ""  # assume-unchanged hides edits
+        # assume-unchanged hides edits
+        return "some files are marked for git to overlook", [], "", []
     # Every commit HEAD has been at here: that log goes with the folder.
     been = {"HEAD", *_git(wt, "log", "-g", "--format=%H", "HEAD").split()}
     if int(_git(wt, "rev-list", "--count", *been, "--not", "--branches", "--tags")):
-        return "it has commits that are on no branch", [], ""
+        return "it has commits that are on no branch", [], "", []
     if any(x.startswith("160000") for x in _git(wt, "ls-files", "-s").splitlines()):
-        return "it has a submodule", [], ""
+        return "it has a submodule", [], "", []
     # Every option spelled out: the user's own settings may hide untracked files or submodules.
     left = _git(wt, "--no-optional-locks", "status", "--porcelain", "-z",
                 "--ignored", "--no-renames", "--untracked-files=normal",
@@ -385,14 +387,31 @@ def _only_here(wt: str) -> tuple[str | None, list[str], str]:
     folders, inside = tuple(f"{wt}/{x}" for x in names if x.endswith("/")), []
     for at, dirs, files in os.walk(wt):  # a repository in a tracked folder is not in status
         if at != wt and ".git" in [*dirs, *files]:
-            return f"{os.path.relpath(at, wt)}/ holds a repository of its own", [], ""
+            return f"{os.path.relpath(at, wt)}/ holds a repository of its own", [], "", []
         if f"{at}/".startswith(folders):
             inside += (f"{at}/{x}" for x in dirs + files)
     which = hashlib.sha256("\0".join(names + inside).encode()).hexdigest()[:16]
     if not left:
-        return None, [], which
+        return None, [], which, []
     return ("it holds files git ignores" if all(x.startswith("!!") for x in left)
-            else "it has uncommitted changes"), names, which
+            else "it has uncommitted changes"), left, which, inside
+
+
+def _delete(wt: str, left: list[str], inside: list[str]) -> None:
+    """Delete the files the user was shown, one by one, and nothing that came since: a file
+    made after the look keeps its folder, so the look after this one finds it."""
+    if tracked := [x[3:] for x in left if x[0] not in "?!"]:
+        _git(wt, "--literal-pathspecs", "restore", "--source=HEAD", "--staged", "--worktree",
+             "--", *tracked)
+    loose = [f"{wt}/{x[3:]}" for x in left if x[0] in "?!"]
+    for path in [*reversed(inside), *loose]:  # a folder after its contents
+        try:
+            if os.path.isdir(path) and not os.path.islink(path):
+                os.rmdir(path)
+            else:
+                os.unlink(path)
+        except OSError:  # gone already, or something new is in it
+            continue
 
 
 def _unfinished(own: str) -> bool:
@@ -440,13 +459,15 @@ def discard(run_id: str, n: int, delete: str | None = None) -> str | None:
             try:
                 why, left, which = _running(e["worktree"]), [], ""
                 if not why:
-                    why, left, which = _only_here(e["worktree"])
+                    why, left, which, inside = _only_here(e["worktree"])
                 if left and delete == which:
-                    _git(run["git"], "worktree", "remove", "--force", e["worktree"])
+                    _delete(e["worktree"], left, inside)
                     deleted = len(left)
-                elif why:  # every name: `delete` removes all of them, so the user sees all
-                    kept = {"why": why, "left": left, "count": len(left), "id": which}
-                else:  # never --force unasked: git looks once more itself
+                    why, left, which, _ = _only_here(e["worktree"])  # what came since stays
+                if why:  # every name: `delete` removes all of them, so the user sees all
+                    names = [x[3:] for x in left]
+                    kept = {"why": why, "left": names, "count": len(names), "id": which}
+                else:  # never --force: git looks once more itself
                     _git(run["git"], "worktree", "remove", e["worktree"])
             except ValueError as no:
                 kept = {"why": f"git would not remove it ({no})"}

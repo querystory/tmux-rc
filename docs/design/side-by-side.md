@@ -87,7 +87,8 @@ An earlier version saved whatever it found onto the branch and then forced the r
 review found another state it missed: submodules, then content staged and edited again. Asking
 whether anything is there is one question; saving every kind of it is an open list. When files are all that keeps a
 folder, the card names them and offers to delete them with it, and does so only while that list
-is still what is there. Nothing else can be deleted from here.
+is still what is there. It deletes those files one by one and then removes the folder unforced, so
+a file made in between keeps the folder. Nothing else can be deleted from here.
 
 **The record is local and is kept.** Prompt, commit, entries, times and pick are in one file in the
 state directory. A run settled months ago is still a fair comparison, and enough of them are
