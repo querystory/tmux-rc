@@ -468,10 +468,11 @@ STOPPED = [{"session_id": "5e1f0c2a-7b3d-4c8e-9a6f-2d4b8e1c7a90", "cwd": "/work/
 # The Old sessions reader's turns (stale.read): the stopped one's, a stale pane's its verdict's.
 STOPPED_TURNS = [
     ("user", "Group these by topic and drop the duplicates."),
-    ("assistant", ("> Read saved/articles.md\nFound 3 duplicates. Grouped the other 14 "
-                   "into databases, queues, testing and writing.")),
+    ("assistant", ("> Read saved/articles.md\n\nFound 3 duplicates. Grouped the other 14 "
+                   "by topic:\n\n- **Databases**: 5\n- **Queues**: 4\n"
+                   "- **Testing** and **writing**: 5")),
     ("user", "Put it in a file I can keep."),
-    ("assistant", "> Write reading-list.md\nSaved reading-list.md, one heading per group."),
+    ("assistant", "> Write reading-list.md\n\nSaved `reading-list.md`, one heading per group."),
     ("user", "Good, that's all for now."),
     ("assistant", "Done. The list is in reading-list.md whenever you want it."),
     ("user", "Thanks."),

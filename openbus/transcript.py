@@ -353,9 +353,41 @@ def turns(path: Path, n: int, chars: int = 2000, reader: bool = False) -> list[t
         out = _turns(_entries(path, stamp) if tail == _TAIL
                      else _entries.__wrapped__(path, stamp, tail), reader)
         if not reader or len(out) >= n or tail >= min(stamp[1], _READ_MAX):
-            return [(who, text[-chars:] if len(text) <= chars or not reader
-                     else "..." + text[-chars:]) for who, text in out[-n:]]  # the reader says so
+            return [(who, text[-chars:] if len(text) <= chars or not reader  # the reader says so
+                     else _clip(text, chars) if who == "assistant" else "..." + text[-chars:])
+                    for who, text in out[-n:]]
         tail *= 8
+
+
+def _clip(text: str, chars: int) -> str:
+    """The reader's cut of a long agent turn, which it renders as Markdown: the last `chars`,
+    from a line break near the start (else a word's), so no bold or list item begins mid-way,
+    with the code span or fence the cut lands in opened again. It says so."""
+    tail = text[-chars:]
+    line = tail.find("\n")
+    tail = tail[line + 1:] if 0 <= line < chars // 4 else (tail.split(None, 1) or [""])[-1]
+    return "...\n" + _unclosed(text[:len(text) - len(tail)]) + tail
+
+
+def _unclosed(text: str) -> str:
+    """The backtick run that opened the code span or fence `text` ends inside (a fence's with
+    its line break), else "": only a run as long closes a span, a fence's at a line start, and
+    a backslash keeps a backtick outside them literal."""
+    run, i = "", 0
+    while (i := text.find("`", i)) >= 0:
+        if not run and (i - len(text[:i].rstrip("\\"))) % 2:  # an escaped backtick is literal
+            i += 1
+            continue
+        j = i
+        while j < len(text) and text[j] == "`":
+            j += 1
+        fence = j - i >= 3 and not text[text.rfind("\n", 0, i) + 1:i].strip()
+        if not run:
+            run = text[i:j] + "\n" * fence
+        elif (run.endswith("\n") and fence and j - i >= len(run) - 1) or run == text[i:j]:
+            run = ""
+        i = j
+    return run
 
 
 def _turns(entries: tuple[dict, ...], reader: bool) -> list[list[str]]:
@@ -366,7 +398,7 @@ def _turns(entries: tuple[dict, ...], reader: bool) -> list[list[str]]:
             continue
         text = _words(content)
         if reader and isinstance(content, list):  # in order: a call between two texts stays there
-            text = "\n".join(filter(None, (_text([x]) or _tool_line(x) for x in content)))
+            text = "\n\n".join(filter(None, (_text([x]) or _tool_line(x) for x in content)))
         if not text or (reader and who == "message"):
             continue
         if out and out[-1][0] == who:
