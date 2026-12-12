@@ -272,6 +272,12 @@ def test_two_dirs_on_one_login_on_a_peer_stay_two_choices():
     work, _, second = peers.merge_accounts(HUB, {"lab": lab})["profiles"]
     assert work["on"] == {"": "/home/u/.claude", "lab": "/home/u/.claude"}
     assert second["on"] == {"lab": "/home/u/.claude-work"} and second["panes"] == ["lab:%4"]
+    # Each still knows the other is the same login: Move between them says it keeps the limits.
+    lab["profiles"][0]["same_as"] = ["/home/u/.claude-work"]
+    lab["profiles"][1]["same_as"] = ["/home/u/.claude"]
+    work, _, second = peers.merge_accounts(HUB, {"lab": lab})["profiles"]
+    assert work["same_as"] == ["lab:/home/u/.claude-work"]
+    assert second["same_as"] == ["/home/u/.claude"]  # lab's first dir is the hub's account now
 
 
 def test_an_offline_peer_leaves_the_hubs_accounts_as_they_are():

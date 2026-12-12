@@ -40,11 +40,11 @@ export const accountOnMachines = (profile, on) => !hasPeers() || !on.length || !
 // reads as the round, tinted account chip beside it. A machine not answering goes grey and
 // dashed, its server struck through, and says "offline". Its look is style.css's `.mach-chip` rules alone, so another style
 // (a filled tint, a monospace tag) is a swap there. A tap on one filters to its machine
-// (app.js); `tap: false` draws it inert, inside a control that does its own thing.
+// (app.js), and so do Enter and Space on it, focused; `tap: false` draws it inert, inside a control that does its own thing.
 export function machineChip(name, icon, { tap = true } = {}) {
   const m = peers.get(name);
   if (!m) return "";
   const title = !m.online ? `${name} is offline${m.error ? `: ${m.error}` : ""}` : tap ? `Machine ${name}: tap to show only its panes` : `Machine ${name}`;
-  return `<span class="mach-chip${m.online ? "" : " off"}"${tap ? ` data-machine="${esc(name)}"` : ""} style="--m:${machineColor(name)}" title="${esc(title)}">${icon(m.online ? "server" : "serverOff", 11)}<span>${esc(name)}</span>${m.online ? "" : "<em>· offline</em>"}</span>`;
+  return `<span class="mach-chip${m.online ? "" : " off"}"${tap ? ` data-machine="${esc(name)}" role="button" tabindex="0"` : ""} style="--m:${machineColor(name)}" title="${esc(title)}">${icon(m.online ? "server" : "serverOff", 11)}<span>${esc(name)}</span>${m.online ? "" : "<em>· offline</em>"}</span>`;
 }
 export const paneMachineChip = (pane, icon) => machineChip(peerOf(pane), icon);

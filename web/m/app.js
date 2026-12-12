@@ -235,13 +235,16 @@ function paintMachines() {
 // One machine in or out of the filter; "" (All) clears it. The menu stays open, as Account's.
 const pickMachine = (m) => { machFilter = !m ? [] : machFilter.includes(m) ? machFilter.filter((x) => x !== m) : [...machFilter, m]; stayPut(); };
 machGroup.onclick = (e) => { const b = e.target.closest("[data-mach]"); if (b) pickMachine(b.dataset.mach); };
-// A chip tapped where it sits in a pane's row (a link) filters to its machine instead of opening the pane.
-document.addEventListener("click", (e) => {
+// A chip tapped where it sits in a pane's row (a link) filters to its machine instead of opening
+// the pane; so do Enter and Space on a focused one, the keyboard's tap.
+const chipFilter = (e) => {
   const chip = e.target.closest?.(".mach-chip[data-machine]");
-  if (!chip) return;
+  if (!chip || e.type === "keydown" && (e.target !== chip || !["Enter", " "].includes(e.key))) return;
   e.preventDefault(); e.stopPropagation();
   if (String(machFilter) !== chip.dataset.machine) { machFilter = [chip.dataset.machine]; stayPut(); } // only its panes
-}, true);
+};
+document.addEventListener("click", chipFilter, true);
+document.addEventListener("keydown", chipFilter, true);
 try { pinNeeds = localStorage.getItem("tmuxrc-pin-needs") !== "off"; } catch {}
 const setPinNeeds = (v) => { pinNeeds = v === "on"; try { localStorage.setItem("tmuxrc-pin-needs", v); } catch {} renderList(); paintSettings(); };
 const setSort = (v) => { sort = v; try { localStorage.setItem("tmuxrc-sort", v); } catch {} renderList(); paintSettings(); };
@@ -668,6 +671,8 @@ const renderLanding = steady(() => {
   text($("landing-sub"), !booted ? "Saved history is available while the current inventory loads." : panes.length
     ? "" : tmuxRunning ? "No tmux panes are open. Start a session and it will appear here."
       : `${NO_TMUX} Start a session to bring it back.`);
+  // The atlas's history is the hub's own: its sessions have no cards while the hub is filtered out.
+  $("session-atlas")._hubHistory = onMachines({}, machFilter);
   renderAtlas($("session-atlas"), panes.filter(inScope), navigate, LOGOS, term => {
     $("search").value = term;
     filter = [];

@@ -305,6 +305,8 @@ def merge_accounts(local: dict, remote: dict[str, dict]) -> dict:
                 same["on"] = {**same["on"], name: p["dir"]}
                 same["also"] = [*same["also"], dir_]
                 same["default_on"] = same["default_on"] + [name] * bool(p["default"])
+                same["same_as"] = [*same.get("same_as", []),
+                                   *(tag(d, name) for d in p.get("same_as", []))]
                 continue
             # The login is this machine's alone: its own account, named for the machine,
             # in the first colour no account before it has.
@@ -323,6 +325,11 @@ def merge_accounts(local: dict, remote: dict[str, dict]) -> dict:
         for session, dirs in doc.get("sessions", {}).items():
             key = tag(session, name) or f"{name}{SEP}"
             sessions[key] = {t: tag(d, name) for t, d in dirs.items()}
+    # A peer's `same_as` names its dirs there: each as the account it now belongs to.
+    owner = {d: p["dir"] for p in out for d in p["also"]}
+    for p in out:
+        p["same_as"] = list(dict.fromkeys(owner.get(d, d) for d in p.get("same_as", [])
+                                          if owner.get(d, d) != p["dir"]))
     return {**local, "profiles": out, "sessions": sessions}
 
 

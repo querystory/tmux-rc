@@ -549,14 +549,17 @@ export function renderAtlas(root, panes, navigate, logos, searchTopic = () => {}
   // The session cards chart the last week (the heatmap's history, the chart's until it loads)
   // and need one averaging window before it. The filters offer what the chart and that week hold.
   const src = heat ? heat.samples : history, step = heat ? heat.step : historyData?.step || 60000, end = src.at(-1)?.t ?? 0, recent = src.filter(s => s.t > end - ms('7d') - ms(fleet.average));
-  const weekGroups = recent.filter(s => s.t > end - ms('7d')).flatMap(s => s.groups || []), seen = [...history.flatMap(s => s.groups), ...weekGroups];
+  // History is this daemon's own (app.js sets _hubHistory false while the machine filter leaves
+  // it out): its sessions are then none of the panes shown, so they get no cards or choices.
+  const own = root._hubHistory !== false;
+  const weekGroups = own ? recent.filter(s => s.t > end - ms('7d')).flatMap(s => s.groups || []) : [], seen = own ? [...history.flatMap(s => s.groups), ...weekGroups] : [];
   const tools = [...new Set(['claude', 'codex', 'shell', ...allPanes.map(toolOf), ...seen.map(g => g.tool)].filter(isAgent))];
   const sessions = [...new Set([...allPanes.map(p => p.session), ...seen.map(g => g.session)].filter(Boolean))].sort();
   panes = allPanes.filter(p => inTools(scope, toolOf(p)) && (!scope.session || p.session === scope.session));
   // Preserve focus and pointer targets across unchanged long polls.
   // draft too: the goal editor is shared, so an edit on one surface refreshes the other.
   refreshHeat();
-  if (unchanged(root, [heat, ...sessions.map(chip), String(scope.tools), scope.session, history, historyData, historyError, settings, goal, draft, draftInvalid, ...allPanes.flatMap(p => [p.pane_id, p.session, paneName(p), p.activity,
+  if (unchanged(root, [heat, own, ...sessions.map(chip), String(scope.tools), scope.session, history, historyData, historyError, settings, goal, draft, draftInvalid, ...allPanes.flatMap(p => [p.pane_id, p.session, paneName(p), p.activity,
     p.waiting_on, p.tool, p.model, p.session_summary, p.status_line, p.agents, JSON.stringify(p.subagents)])])) return;
   const focus = focusKey(root);
   const charts = root._charts ||= atlasCharts();

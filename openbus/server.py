@@ -951,6 +951,8 @@ async def get_state(v: int | None = None):
             s["question"] = {**s["question"], "fp": fp}
     # The machine's name for the app's tab titles (docs/design/tab-icons.md): zero setup.
     host = os.environ.get("TMUXRC_HOST_NAME") or socket.gethostname().split(".")[0]
+    while fleet and host in fleet.peers:  # a peer named as this host: the hub's panes stay apart
+        host += "-hub"
     if fleet:  # every pane says whose it is; a peer's arrive prefixed, fp and all
         panes = [{**s, "machine": host} for s in panes] + fleet.panes()
     return {
