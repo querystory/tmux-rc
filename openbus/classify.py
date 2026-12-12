@@ -1028,7 +1028,10 @@ def _quoted(text, visible: str, *, rows: bool = False, url: bool = False) -> int
     and a blank row (or the screen's end) follows, so no wrapped remainder was left out.
     `url`: the quote is a whole URL, never part of a longer one (another code, a redirect
     target): a space or an opening bracket or quote starts it, and a space, a closing one,
-    or a sentence's last mark ends it."""
+    or a sentence's last mark ends it. A row break bounds it only where it cannot be a
+    wrap inside a longer URL: before it, the row above ends in no URL joint (`/=?&#%`);
+    after it, a blank row or the screen's end follows (a URL ending at a row's end may
+    go on below, and the screen cannot tell)."""
     if not isinstance(text, str) or not text.strip():
         return 0
     # One row break at most between two characters, never a blank row: a word may wrap
@@ -1042,7 +1045,8 @@ def _quoted(text, visible: str, *, rows: bool = False, url: bool = False) -> int
     if rows:
         exact = rf"^[ \t]*{exact}[ \t]*(?:\n[ \t]*$|\Z)"
     if url:
-        exact = rf"(?<![^\s(\[<\"'`]){exact}(?=[\s)\]>\"'`]|[.,;:!?]?(?:\s|$))"
+        exact = (rf"(?:\A[ \t]*|(?<![/=?&#%])\n[ \t]*|(?<=\S)[ \t]+|[(\[<\"'`]){exact}"
+                 rf"(?=[.,;:!?]?(?:[ \t)\]>\"'`]|[ \t]*\n[ \t]*$|\Z))")
     return len(re.findall(exact, _FRAME_BARS_RE.sub("", visible), re.MULTILINE))
 
 
