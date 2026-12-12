@@ -26,7 +26,10 @@ changes across versions and tools):
   activity "compacting" (not "running") so the UI can show the agent is briefly busy
   on itself. It ends by returning to normal working/idle; classify by the CURRENT frame.
 - Is the agent QUOTA-BLOCKED — halted at its plan's usage limit until a reset time
-  ("usage limit reached · resets 2:10pm" at the live bottom)? Report "quota_blocked".
+  ("usage limit reached · resets 2:10pm", "quota reached … resets in 3h58m" at the live
+  bottom)? Report "quota_blocked". The newest limit notice decides: one below the user's latest
+  prompt means that prompt hit the limit, so the pane is quota_blocked even when an older
+  message says the quota recovered or asks a question, and while the user types a draft.
 - Is there a SELECTION MENU — a list of choices with one marked by a cursor/highlight
   (❯, ›, >, an arrow, a bold or colored line) that you'd move through with up/down?
 - Is there an INPUT PROMPT — a yes/no confirmation, a numbered choice, or a free-text
@@ -150,6 +153,7 @@ Return ONLY compact JSON. Include a field only if you can determine it — do no
   "tables": [{"title": "optional caption", "headers": ["col", ...], "rows": [["cell", ...], ...]}],
   "question": {"prompt": "...", "options": ["..."], "answer_style": "text"|"menu"|"cursor"|"key",
                "selected": <int|null>,   // cursor style: index of the ❯-highlighted option
+               "ask": "...",   // text style: the same question, reworded to read alone on the phone, away from the screen; a row it names by number or letter ("do 1?", "option B") named as the thing itself
                "keys": ["r"],   // key style: each option's one key, in order
                "free_text": <int>,   // index of an option that only opens the agent's own free-text field
                "items": ["1. ..."],   // when it names rows of a list above it ("do 1 and 2?", "A or B?"): exactly the rows it names

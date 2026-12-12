@@ -11,6 +11,7 @@ test("Activity folds only while its slot is below the dashboard", { skip: !demo 
   try {
     const page = await api.open({ width: 375, height: 700 }, "dark", "#view=dashboard");
     await page.waitForSelector(".atlas-pulse.compact");
+    await page.waitForSelector("#heat-card .heat-grid"); // the week's history grows the page when it lands
     const folded = (on) => page.waitForFunction((on) => document.querySelector(".atlas-pulse").classList.contains("compact") === on, on);
     const scroll = (to) => page.evaluate((to) => { const l = document.getElementById("landing"); l.scrollTop = to ?? l.scrollHeight; }, to);
     const flips = await page.evaluateHandle(() => { const n = { count: 0 };

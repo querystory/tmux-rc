@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 EVERY = 60
 KEEP = 30 * 86400  # a dead server's snapshot is offered this long, then dropped
 RECENT = 86400  # pane defaults: active this close to the server's death is recent
-_SHELLS = frozenset({"bash", "zsh", "fish", "sh"})
+SHELLS = frozenset({"bash", "zsh", "fish", "sh"})
 PACE = 3  # agents starting at once: forty Node processes on a just-booted box fight
 READY = 60  # seconds an agent gets to reach its prompt before its slot passes on
 
@@ -277,7 +277,7 @@ def _judge(pane: dict, died: float, entries: dict | None) -> tuple[bool, str | N
     elif pane.get("tool") in AGENT_TOOLS:
         pane["note"] = "no conversation was recorded for it, so it returns as a shell"
         return False, None
-    elif pane.get("command") in _SHELLS:
+    elif pane.get("command") in SHELLS:
         return False, None  # a shell with nothing running: there for the asking
     # One resuming on another account (_elsewhere) comes back only if picked.
     return (working or died - last < RECENT) and "resume_from" not in pane, None
