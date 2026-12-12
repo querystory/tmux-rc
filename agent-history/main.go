@@ -26,7 +26,11 @@ const reconcileEvery = 6 * time.Hour
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: agent-history hook | index <transcript.jsonl>... | reconcile | resolve [flags] <query> | get <session-id>... | live")
+		fmt.Fprintln(os.Stderr, "usage: agent-history hook | index <transcript.jsonl>... | session <transcript.jsonl|codex-thread-id> | reconcile | resolve [flags] <query> | get <session-id>... | live")
+		os.Exit(2)
+	}
+	if os.Args[1] == "session" && len(os.Args) != 3 {
+		fmt.Fprintln(os.Stderr, "usage: agent-history session <transcript.jsonl|codex-thread-id>")
 		os.Exit(2)
 	}
 	switch os.Args[1] {
@@ -41,6 +45,16 @@ func main() {
 		if reconcileDue() {
 			Reconcile()
 		}
+	case "session":
+		// One Claude or Codex session and its subagents, and never a reconcile, as index may
+		// run: the store may be one session's own, where the others don't belong.
+		withLock("index", true, func() {
+			if id := os.Args[2]; strings.HasSuffix(id, ".jsonl") {
+				report(IndexTranscript(id, recordedFormat() != Format))
+			} else {
+				report(IndexCodex(id))
+			}
+		})
 	case "reconcile":
 		Reconcile()
 	case "resolve":

@@ -79,6 +79,7 @@ words of the transcript, since they show on a phone that others may see over a s
   and it needs the conversation and the PR states.
 - **Judge every idle session, not just stale ones.** That would mean many more calls for
   sessions the user is still about to come back to. The verdict exists to make stopping safe,
-  so it is spent only where stopping is on offer.
+  so it is spent only where stopping is on offer. The
+  [session report](session-report.md) reads any session, but only when its card is opened.
 - **Auto-stop sessions judged Done.** That would put a model's guess between the user and
   their sessions with no review. Stopping stays a deliberate tap.

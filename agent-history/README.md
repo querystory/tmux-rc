@@ -57,12 +57,14 @@ themselves when the last is more than six hours old, so no timer is needed.
 
 Codex and omp have no such hook here, so their sessions (`~/.codex/sessions` or
 `$CODEX_HOME`; `~/.omp/agent/sessions` or `$PI_CODING_AGENT_DIR/sessions`) arrive with reconcile, which `resolve` also starts in the background when one is due.
-No search waits for it, so a search after a long idle period answers from the index as
+`agent-history session <transcript|codex-thread-id>` indexes one session and its subagents now
+(a Codex thread from `$CODEX_HOME`) and nothing else, for tmux-rc's session report. No search waits for a reconcile, so a search after a long idle period answers from the index as
 it was and starts the refresh; a later search sees the result.
 
 An entry is one Codex thread, not one file: resuming a thread continues it in a new
 rollout file under the same ID, so its files are read together and the entry is fresh
-while none is newer. Its title is the thread name Codex keeps in `session_index.jsonl`;
+while none is newer. Its `prs` are read off the `gh pr create` commands that opened them,
+since Codex records none itself; PRs it only viewed or commented on are not its. Its title is the thread name Codex keeps in `session_index.jsonl`;
 renaming an idle thread touches no rollout, so the rename's time dates the entry as
 well. The source is the thread's latest file, the one Codex's retention deletes last.
 Work a thread delegates (`thread_spawn`) is indexed under it like a Claude subagent,
