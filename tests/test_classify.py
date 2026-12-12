@@ -1181,6 +1181,10 @@ def test_an_ask_the_agent_wrote_past_is_history():
     split = f"● {ask}\n\n● {notice}\n{mark}  {green}\n\n" + _kiln_screen(notice).removeprefix(mark)
     calls, _ = _rereads(split, ask, shared)
     assert green in calls[-1]
+    # Nor when the last message is not drawn yet and a notice's words merely open it.
+    sweep = 'Task "Sweep" completed'
+    calls, result = _rereads(_kiln_screen(ask, sweep), ask, f"{sweep}. {green}")
+    assert len(calls) == 1 and result["activity"] == "waiting"
 
 
 def test_a_reread_repeating_the_superseded_ask_is_not_a_question():
