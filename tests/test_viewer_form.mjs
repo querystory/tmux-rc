@@ -74,6 +74,17 @@ test("a pane closing while the viewer is shut hands its draft over on the next v
   assert.equal(h.reply(), typed.editor);
 });
 
+test("folders sharing a pane each find their own draft, wherever it went", () => {
+  const h = harness([agent]), to = (folder, pane = "%4", birth = "100") => ({ pane, birth, folder, about: `Re scratch ${folder}: ` });
+  h.useMaker(to("orchard-map")); h.useMaker(to("orchard-plan")); // both show %4's box
+  const typed = h.drafts.get("%4@100"); typed.typed = "the walnut rows";
+  h.panes.length = 0; h.useMaker(to("orchard-plan", null, null)); // %4 closes: the plan's box takes it
+  assert.equal(h.drafts.get("scratch:orchard-plan"), typed);
+  h.useMaker(to("orchard-map", null, null)); // the map's last box went with the plan: nothing to carry here
+  assert.equal(h.drafts.get("scratch:orchard-plan"), typed);
+  assert.notEqual(h.drafts.get("scratch:orchard-map"), typed);
+});
+
 // compose() empties a composer while its message is on the way and puts it back there on failure.
 test("the pane closing mid-send keeps the sent composer in the box", () => {
   const h = harness([agent]), to = { pane: "%4", birth: "100", folder: "orchard-map", about: "Re scratch orchard-map: " };

@@ -1076,14 +1076,15 @@ async function findMaker(href) {
 // closed), unless a draft there has text of its own. A composer mid-send (viewerSent) is empty
 // but counts as typed: a failed send puts its message back there (compose), so it is carried
 // and never replaced, and the message comes back in the box on screen. Which draft a folder's
-// box last showed (viewerShown) outlives the visit: a pane that closes while the viewer is shut
+// box last showed (viewerShown, the composer itself: folders share a pane's) outlives the visit: a pane that closes while the viewer is shut
 // hands its draft over when the page is next opened.
 const viewerDraft = (key) => viewerDrafts.get(key) || viewerDrafts.set(key, new Composer(() => { text($("viewer-status"), ""); paintViewerForm(); }, (m) => text($("viewer-status"), m), { id: "viewer-reply" })).get(key);
 function viewerCarry(key) {
-  const from = viewerShown.get(viewerTo.folder), typed = viewerDrafts.get(from); viewerShown.set(viewerTo.folder, key);
+  const own = `scratch:${viewerTo.folder}`, typed = viewerShown.get(viewerTo.folder), from = [...viewerDrafts].find(([, value]) => value === typed)?.[0]; // under whatever key it went since
   const holds = (value) => value && (value === viewerSent || value.segments().length);
-  if (from !== key && holds(typed) && !holds(viewerDrafts.get(key))) { viewerDrafts.set(key, typed); viewerDrafts.delete(from); }
-  return viewerDraft(key);
+  if (from && from !== key && (from === own || !from.startsWith("scratch:")) /* not another folder's */ && holds(typed) && !holds(viewerDrafts.get(key))) { viewerDrafts.set(key, typed); viewerDrafts.delete(from); }
+  viewerShown.set(viewerTo.folder, viewerDraft(key));
+  return viewerShown.get(viewerTo.folder);
 }
 function useMaker(to) {
   viewerTo = to; text($("viewer-prefix"), to.about); paintViewerForm(); // the line the server opens a send with
