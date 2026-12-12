@@ -109,7 +109,7 @@ from .browser_security import BrowserOriginMiddleware  # noqa: E402
 from .classify import picker_digest, picker_read, prompt_gone  # noqa: E402
 from .history import History, default_path, pane_key  # noqa: E402
 from .host_security import TrustedHostMiddleware  # noqa: E402
-from .llm import last_error, usage_totals  # noqa: E402
+from .llm import clear_trace, last_error, usage_totals  # noqa: E402
 from .plan_usage import ENV, PlanUsage, canonical  # noqa: E402
 from .push import ONE_KEY, PushManager, claim_question, contract, pane_input  # noqa: E402
 from .watcher import Watcher, _fingerprint  # noqa: E402
@@ -1969,6 +1969,7 @@ def expunge_session(pane_id: str, body: ExpungeBody, request: Request):
         _audit(request, "expunge", pane_id, detail, outcome="error: agent still running")
         raise HTTPException(500, "the window closed, but the agent is still running: "
                                  "nothing was deleted")
+    trace_cleared = clear_trace()  # first, so a failure below can't leave its text behind
     try:
         result = expunge.expunge(s)
     except (OSError, expunge.Refused) as e:
@@ -1979,6 +1980,10 @@ def expunge_session(pane_id: str, body: ExpungeBody, request: Request):
         _audit(request, "expunge", pane_id, detail, outcome="error: checkpoint kept")
         raise HTTPException(500, "the session's files are deleted, but tmux-rc could not "
                                  "delete its own stored card for the pane yet")
+    if not trace_cleared:
+        _audit(request, "expunge", pane_id, detail, outcome="error: trace log kept")
+        raise HTTPException(500, "the session's files are deleted, but the model trace log "
+                                 "(TMUXRC_LLM_LOG) could not be cleared: delete it yourself")
     _audit(request, "expunge", pane_id, detail)
     return {"ok": True, **result, "killed": killed}
 
