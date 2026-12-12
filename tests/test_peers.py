@@ -316,6 +316,10 @@ def test_usage_is_one_meter_per_login():
         (["/home/u/.claude"], ["%1", "lab:%3"]), (["/home/u/.claude-home"], ["%2"]),
         (["lab:/home/u/.claude"], ["lab:%4"])]
     assert peers.merge_usage(merged, local, {}) == local
+    # The hub could not read the plan, lab could: lab's reading fills the hub's meter.
+    blind = [{**local[0], "windows": [], "error": "unavailable"}]
+    out = peers.merge_usage(merged, blind, {"lab": lab[:1]})
+    assert out == [{**lab[0], "dirs": ["/home/u/.claude"], "panes": ["%1", "lab:%3"]}]
 
 
 def test_a_peers_scratch_card_wears_the_hubs_account_and_its_machines_colour():

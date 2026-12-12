@@ -228,7 +228,7 @@ document.addEventListener("click", (e) => {
   const chip = e.target.closest?.(".mach-chip[data-machine]");
   if (!chip) return;
   e.preventDefault(); e.stopPropagation();
-  if (!machFilter.includes(chip.dataset.machine)) { machFilter = [chip.dataset.machine]; stayPut(); }
+  if (machFilter.join() !== chip.dataset.machine) { machFilter = [chip.dataset.machine]; stayPut(); }
 }, true);
 try { pinNeeds = localStorage.getItem("tmuxrc-pin-needs") !== "off"; } catch {}
 const setPinNeeds = (v) => { pinNeeds = v === "on"; try { localStorage.setItem("tmuxrc-pin-needs", v); } catch {} renderList(); paintSettings(); };

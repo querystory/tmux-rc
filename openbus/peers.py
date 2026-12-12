@@ -295,13 +295,13 @@ class Fleet:
         return tags, cards
 
     async def _listing(self, peer: Peer, pages: bool):
-        try:
-            r = await self.client.get(f"{peer.url}/api/scratch",
-                                      params={} if pages else {"pages": "0"},
-                                      headers=await peer_auth.headers_for(peer),
-                                      timeout=LISTING_READ)
-            return None if refusal(peer, r) or not r.is_success else r.json()
-        except (httpx.HTTPError, ValueError, peer_auth.AuthError) as e:
+        try:  # the whole of it bounded, signing in included: one network phase can take that long
+            async with asyncio.timeout(LISTING_READ):
+                r = await self.client.get(f"{peer.url}/api/scratch",
+                                          params={} if pages else {"pages": "0"},
+                                          headers=await peer_auth.headers_for(peer))
+                return None if refusal(peer, r) or not r.is_success else r.json()
+        except (httpx.HTTPError, ValueError, peer_auth.AuthError, TimeoutError) as e:
             logger.info("Scratch of %s not listed: %s", peer.name, e or type(e).__name__)
             return None
 
@@ -382,7 +382,9 @@ class Fleet:
         keep = {k: v for k, v in r.headers.items() if k not in DROP}
         if (to := keep.get("location", "")).startswith("/scratch/"):  # its folder, as the hub's
             keep["location"] = "/scratch/" + under(peer.name, to.removeprefix("/scratch/"))
-        if not r.headers.get("content-type", "").startswith("application/json"):
+        # Only an API reply names panes; a scratch page's JSON asset is its author's data.
+        if path.startswith("/scratch/") or not r.headers.get(
+                "content-type", "").startswith("application/json"):
             return StreamingResponse(r.aiter_bytes(), r.status_code, headers=keep,
                                      background=BackgroundTask(r.aclose))
         try:
@@ -472,7 +474,12 @@ def merge_usage(accounts: dict, local: list[dict], remote: dict[str, list[dict]]
             dirs = [tag(d, name) if name else d for d in row.get("dirs", [])]
             panes = [tag(x, name) if name else x for x in row.get("panes", [])]
             if kept := next((metered[o] for d in dirs if (o := owner.get(d, d)) in metered), None):
-                kept["panes"] = kept["panes"] + panes  # its panes on this machine, on one meter
+                both = kept["panes"] + panes  # its panes on this machine, on one meter
+                if not kept.get("windows") and row.get("windows"):  # a reading beats none
+                    kept_dirs = kept["dirs"]
+                    kept.clear()
+                    kept.update({**row, "dirs": kept_dirs})
+                kept["panes"] = both
                 continue
             out.append(kept := {**row, "dirs": dirs, "panes": panes})
             metered.update({owner.get(d, d): kept for d in dirs})

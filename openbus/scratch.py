@@ -839,8 +839,8 @@ def _card(i: dict) -> str:
              else f'<span class="{i["state"] if i["pending"] else ""}">{wait}</span>'
              if wait else "No preview") + (  # an update: the page so far, with a badge
         f'<span class="badge {i["state"]}">{label}</span>' if i.get("updating") else "")
-    words = " ".join([i["title"], i["description"], i["who"], i["where"],
-                      i.get("machine") or ""]).lower()
+    words = " ".join([i["title"], i["description"], i["who"], i["where"],  # account: a
+                      i.get("account") or "", i.get("machine") or ""]).lower()  # peer's, renamed
     return (f'<article data-q="{escape(words)}" data-name="{e["name"]}"'
             f' data-pane="{e.get("pane", "")}">'
             f'<a class="thumb" href="{e["href"]}" tabindex="-1" aria-hidden="true">{thumb}</a>'

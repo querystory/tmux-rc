@@ -208,7 +208,8 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
         if (provider !== step?.provider) return "";
         return `<label>${title(provider)} account <small class="acct-why">${title(provider)} starts signed in as this account</small></label><div class="acct-pick">`
           + mine.map((p) => `<button type="button" data-provider="${provider}" data-dir="${esc(p.dir)}" aria-pressed="${p === pick}" style="--a:var(--acct-${p.color})" title="${esc(sub(p))}">${dot(p)}<strong>${esc(p.name)}</strong></button>`).join("")
-          + `<button type="button" class="add" data-add>+ Add account</button></div>`
+          // Adding one signs in on the hub, so a peer's picker offers only what it has.
+          + (machine() ? "" : `<button type="button" class="add" data-add>+ Add account</button>`) + "</div>"
           // The session's default, as a sentence: make the picked account every new window's
           // here (tmux set-environment on change), and what happens otherwise.
           + (!session ? `<p class="acct-default">${startsOn(def)}</p>`
