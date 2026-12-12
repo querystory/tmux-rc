@@ -1,6 +1,6 @@
 // The scratch viewer's footer keeps its message box whatever the page's pane: with none open
 // (it closed, or was never found) the To chip reads Choose a pane, the box still takes text,
-// and the pane picked then gets what was typed. Runs app.js's useMaker and paintViewerForm
+// and what was typed follows where messages go (the pane picked, or the folder when it closes). Runs app.js's useMaker and paintViewerForm
 // on a stub DOM.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -29,7 +29,7 @@ function harness(panes) {
   const $ = (id) => id === "viewer-form" ? form : els[id] ||= new Element(id);
   const sandbox = { $, panes, Composer, document: { documentElement: { classList: { contains: () => false } } },
     html() {}, text() {}, esc: (s) => s, paintMove() {}, formatHash: () => "", paneWhere: (p) => p.title, AGENT_TOOLS: new Set(["claude"]),
-    viewerDrafts: new Map(), viewerTo: null, moving: null, sending: false };
+    viewerDrafts: new Map(), viewerTo: null, viewerShown: null, moving: null, sending: false };
   vm.runInNewContext(`${block}; this.useMaker = useMaker; this.reply = () => $("viewer-form").querySelector("#viewer-reply"); this.drafts = viewerDrafts;`, sandbox);
   return { ...sandbox, send: $("viewer-send") };
 }
@@ -54,4 +54,14 @@ test("what was typed before picking goes to the pane picked", () => {
   assert.equal(h.drafts.get("%4@100"), loose);
   assert.equal(h.reply(), loose.editor);
   assert.equal(h.send.attrs["aria-disabled"], "false");
+});
+
+test("the pane closing keeps what was typed for it", () => {
+  const h = harness([agent]), to = { pane: "%4", birth: "100", folder: "orchard-map", about: "Re scratch orchard-map: " };
+  h.useMaker(to);
+  const typed = h.drafts.get("%4@100");
+  typed.typed = "and the plum rows";
+  h.panes.length = 0; h.useMaker(to); // the feed no longer has it
+  assert.equal(h.reply(), typed.editor);
+  assert.equal(h.drafts.get("scratch:orchard-map"), typed);
 });

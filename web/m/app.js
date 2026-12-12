@@ -176,7 +176,7 @@ const reviewing = () => effectiveLayout() !== "focus";
 const terminalVisible = () => reviewing() || view === "terminal";
 const overviewVisible = () => reviewing() || view === "summary";
 const drafts = new Map();
-let viewerTo = null; const viewerDrafts = new Map(); // the scratch viewer's maker and composers: see findMaker
+let viewerTo = null, viewerShown = null; const viewerDrafts = new Map(); // the scratch viewer's maker and composers: see findMaker
 // page: a dashboard card's own view (url-state.js PAGES), which replaces the page; leaving
 // it lands on its card (CARDS).
 let dashboard = false, page = null;
@@ -1061,7 +1061,7 @@ for (const load of [loadPins, loadRecent]) { addEventListener("focus", load); lo
 // or the one the user moved the page to with the To chip. A Composer per pane, sent through
 // compose() like the pane's footer and a sidebar Reply.
 async function findMaker(href) {
-  viewerTo = moving = viewerIcon = null; paintViewerForm(); paintTab(); text($("viewer-status"), ""); const out = $("viewer-out").href;
+  viewerTo = moving = viewerIcon = viewerShown = null; paintViewerForm(); paintTab(); text($("viewer-status"), ""); const out = $("viewer-out").href;
   const url = new URL(href), [, , top, ...rest] = url.pathname.split("/"); // the page and query it opened at
   const archived = top === ".archive", [folder, ...view] = archived ? rest : [top, ...rest]; // archived: its title, no pane
   const to = folder ? { ...await request(`/api/scratch/${folder}/pane${archived ? "?archived=1" : ""}`).catch(() => ({})), folder: decodeURIComponent(folder), view: view.join("/") + url.search + url.hash } : {};
@@ -1072,11 +1072,15 @@ async function findMaker(href) {
   shotChip(true); useMaker(to);
 }
 // A Composer per pane, and one per folder while it has none (the box stays, to type before
-// picking): a pane picked with no draft of its own takes over what was typed there.
+// picking). What this visit's box shows follows where its messages go (a pane picked, or
+// closed), unless a draft there has text of its own.
 const viewerDraft = (key) => viewerDrafts.get(key) || viewerDrafts.set(key, new Composer(() => { text($("viewer-status"), ""); paintViewerForm(); }, (m) => text($("viewer-status"), m), { id: "viewer-reply" })).get(key);
+function viewerCarry(key) {
+  const from = viewerShown, typed = viewerDrafts.get(from); viewerShown = key;
+  if (from !== key && typed?.segments().length && !viewerDrafts.get(key)?.segments().length) { viewerDrafts.set(key, typed); viewerDrafts.delete(from); }
+  return viewerDraft(key);
+}
 function useMaker(to) {
-  const key = viewerKey({ pane_id: to.pane, birth: to.birth }), loose = viewerDrafts.get(`scratch:${to.folder}`);
-  if (to.pane && loose?.segments().length && !viewerDrafts.get(key)?.segments().length) { viewerDrafts.set(key, loose); viewerDrafts.delete(`scratch:${to.folder}`); }
   viewerTo = to; text($("viewer-prefix"), to.about); paintViewerForm(); // the line the server opens a send with
 }
 // The To chip: every open agent pane, named as the gallery's cards name them (scratch.where).
@@ -1119,7 +1123,7 @@ function paintViewerForm() {
   html($("viewer-move"), (p ? "" : '<option value="">Choose a pane</option>') + panes.filter((q) => AGENT_TOOLS.has(q.tool) || q === p).map((q) => `<option value="${esc(viewerKey(q))}">${esc(paneWhere(q))}</option>`).join(""));
   $("viewer-move").value = p ? viewerKey(p) : ""; paintMove();
   $("viewer-to").hidden = !p; $("viewer-send").setAttribute("aria-disabled", String(!p));
-  const { editor } = viewerDraft(p ? viewerKey(p) : `scratch:${viewerTo.folder}`), frame = $("scratch-viewer").querySelector("iframe");
+  const { editor } = viewerCarry(p ? viewerKey(p) : `scratch:${viewerTo.folder}`), frame = $("scratch-viewer").querySelector("iframe");
   if (!form.contains(editor)) { form.querySelector("#viewer-reply")?.remove(); $("viewer-send").before(editor); }
   editor.dataset.placeholder = p ? "Message…" : "Message… (choose a pane above to send)"; editor.setAttribute("aria-label", p ? `Message ${paneWhere(p)}` : "Message"); // the chip above names it
   if (!p) return; // no pane found, or it has closed: the chip picks one, and Send says so
