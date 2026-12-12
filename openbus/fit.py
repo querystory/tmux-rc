@@ -75,7 +75,8 @@ def answer_key(rows: str) -> str:
     """A menu's rows regardless of the width they were laid out at, for its answer token.
     Only what a reflow redraws is dropped: line breaks with their padding, blank rows, the
     length of a line-drawing rule (`───` keys as `─`, `╭───╮` as `╭─╮`; block glyphs such
-    as `█` are kept as drawn, and a command's own rule row still counts), and a box's
+    as `█` are kept as drawn, save a first row of `▔` from column 0: the dialog edge
+    question_rows starts at; a command's own rule row still counts), and a box's
     gutters on each row with their padding. A box is only one framed on its own rows from
     column 0 (a `╭` top, then only `│…│` rows, to a `╰` bottom or the last row, since
     question_rows ends inside the box); its rows key as one `│ … │` cell, so its text may
@@ -111,6 +112,8 @@ def answer_key(rows: str) -> str:
         # whose length a reflow redraws: `╭───╮` keys as `╭─╮`, while `███` and `░░░` differ.
         cell = text if reflow_key(text) else "".join(
             c if "\u2500" <= c <= "\u257f" else "".join(g) for c, g in groupby(text))
+        if i == 0 and row.rstrip() and not row.rstrip().strip("▔"):
+            cell = "▔"  # Claude's dialog edge (question_rows starts there): its length too
         if cell and not (cell == "─" and keyed[-1:] == ["─"]):
             keyed.append(cell)
         if i in inside and i + 1 not in inside:

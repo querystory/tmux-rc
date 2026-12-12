@@ -1301,6 +1301,24 @@ def test_send_accepts_a_menu_answer_after_a_width_reflow(monkeypatch, _screen):
     assert sent == ["1"]
 
 
+def test_send_accepts_a_menu_under_a_block_edge_after_a_width_reflow(monkeypatch, _screen):
+    """Claude draws some dialogs under a full-width `▔` edge: refitting the pane redraws it
+    at the new width, which must not refuse the card's answer token."""
+    def screen(width, command="sleep 10s"):
+        return (f"\u25cf Bash({command})\n{'\u2594' * width}\n Switch model?\n\n"
+                " \u276f 1. Yes, switch\n   2. No, go back\n")
+    question = {"prompt": "Switch model?", "answer_style": "menu",
+                "options": ["Yes, switch", "No, go back"]}
+    watcher = Watcher()
+    watcher.states = [waiting(question, screen(40))]
+    tap, token, sent = _send_app(monkeypatch, watcher)
+    _screen[0] = screen(90).replace("Switch model?", "Switch effort?")
+    assert tap(token()).status_code == 409
+    _screen[0] = screen(90)
+    assert tap(token()).status_code == 200
+    assert sent == ["1"]
+
+
 def test_send_refuses_a_menu_whose_command_lost_a_literal_edge_glyph(monkeypatch, _screen):
     """A box's gutters are dropped from the answer key, but a command's own trailing glyph
     is not one: `rm -- draft│` and `rm -- draft` target different files."""

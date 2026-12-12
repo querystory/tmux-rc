@@ -362,6 +362,10 @@ def test_answer_key_collapses_wraps_and_rules_but_not_a_row_s_own_text():
     bar = "cat > bar <<EOF\n    {}\n    EOF"
     assert key(menu(bar.format("\u2588" * 3))) != key(menu(bar.format("\u2591" * 3)))
     assert key(menu(bar.format("\u2500" * 3))) != key(menu(bar.format("\u2550" * 3)))
+    # Claude's `▔` dialog edge is redrawn at each width too; a `▔` row below it is payload.
+    edge = "{}\n Switch model?\n\u276f 1. Yes\n  2. No"
+    assert key(edge.format("\u2594" * 40)) == key(edge.format("\u2594" * 90))
+    assert key(f"{'\u2500' * 9}\n\u2594\u2594\n1. Yes") != key(f"{'\u2500' * 9}\n\u2594\n1. Yes")
 
 
 def test_answer_key_ignores_a_box_s_gutters_and_padding_at_any_width():
