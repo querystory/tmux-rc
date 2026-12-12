@@ -112,7 +112,7 @@ from .desktop import DesktopSender  # noqa: E402
 from .history import History, default_path, pane_key  # noqa: E402
 from .host_security import TrustedHostMiddleware  # noqa: E402
 from .llm import clear_trace, last_error, usage_totals  # noqa: E402
-from .peers import Fleet, PeerProxy, merge_accounts, merge_usage  # noqa: E402
+from .peers import Fleet, PeerProxy, merge_accounts, merge_usage, passed  # noqa: E402
 from .plan_usage import ENV, PlanUsage, canonical  # noqa: E402
 from .push import (  # noqa: E402
     ONE_KEY,
@@ -567,6 +567,7 @@ async def lifespan(app: FastAPI):
     app.state.watcher = Watcher(target=target, use_llm=use_llm, history=app.state.history)
     app.state.watcher.start()
     _advertise_scratch()
+    app.state.fleet = Fleet.from_env()  # other machines' daemons, shown beside this one's panes
     store = PushStore()
     sender = PushSender(store)
     if os.environ.get("TMUXRC_DESKTOP_NOTIFY") == "1":
@@ -574,12 +575,12 @@ async def lifespan(app: FastAPI):
     app.state.push = PushManager(app.state.watcher, store, sender=sender,
                                  scratch=_scratch_dir and Path(_scratch_dir),
                                  shoot=lambda item: _sidecars([item]),
-                                 settled=lambda item: _republish(item))  # defined below
+                                 settled=lambda item: _republish(item),  # defined below
+                                 fleet=app.state.fleet)
     app.state.push.start()
     app.state.usage = PlanUsage(app.state.history, profiles=accounts.metered,
                                 google=google_quota.GoogleQuota())
     app.state.worktrees = Worktrees()
-    app.state.fleet = Fleet.from_env()  # other machines' daemons, shown beside this one's panes
     tasks = [asyncio.create_task(app.state.usage.run(app.state.watcher)),
              asyncio.create_task(app.state.worktrees.run(app.state.watcher))]
     if app.state.fleet:
@@ -989,6 +990,10 @@ async def get_state(v: int | None = None):
     # One-key questions only: no other answer sends it, and a changed fp would re-enable an
     # answered text card's buttons (app.js pendingAnswers) before its reply has landed.
     for s in panes:
+        # A question retained over a failed reparse: a hub raising this peer's pushes
+        # skips it as this machine's own push does (push.evaluate).
+        if not w.pane_parse_valid(s.get("pane_id")):
+            s["parse_ok"] = False
         if isinstance(s.get("question"), dict) and s["question"].get("answer_style") in ONE_KEY:
             s["question"] = {**s["question"], "fp": _answer_token(s)}
     # The machine's name for the app's tab titles (docs/design/tab-icons.md): zero setup.
@@ -1052,9 +1057,10 @@ def push_revoke_all(request: Request):
 
 
 @app.post("/api/push/answer")
-def push_answer(body: PushAnswerBody, request: Request):
+async def push_answer(body: PushAnswerBody, request: Request):
     try:
-        pane_id, keys = app.state.push.answer(body.nonce, body.option_index)
+        pane_id, keys = await app.state.push.reply(body.nonce, body.option_index,
+                                                   passed(request.headers))
     except (ValueError, tmux.PaneChangedError) as exc:
         _audit(request, "push_answer", "push", detail="actor=push-action",
                outcome=f"rejected: {exc}")
