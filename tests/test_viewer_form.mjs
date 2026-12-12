@@ -29,8 +29,8 @@ function harness(panes) {
   const $ = (id) => id === "viewer-form" ? form : els[id] ||= new Element(id);
   const sandbox = { $, panes, Composer, document: { documentElement: { classList: { contains: () => false } } },
     html() {}, text() {}, esc: (s) => s, paintMove() {}, formatHash: () => "", paneWhere: (p) => p.title, AGENT_TOOLS: new Set(["claude"]),
-    viewerDrafts: new Map(), viewerTo: null, viewerShown: null, moving: null, sending: false };
-  vm.runInNewContext(`${block}; this.useMaker = useMaker; this.reply = () => $("viewer-form").querySelector("#viewer-reply"); this.drafts = viewerDrafts;`, sandbox);
+    viewerDrafts: new Map(), viewerTo: null, viewerShown: null, viewerSent: null, moving: null, sending: false };
+  vm.runInNewContext(`${block}; this.useMaker = useMaker; this.reply = () => $("viewer-form").querySelector("#viewer-reply"); this.drafts = viewerDrafts; this.pending = (value) => { viewerSent = value; };`, sandbox);
   return { ...sandbox, send: $("viewer-send") };
 }
 const agent = { pane_id: "%4", birth: "100", tool: "claude", session: "notes", title: "notes:draft" };
@@ -64,4 +64,41 @@ test("the pane closing keeps what was typed for it", () => {
   h.panes.length = 0; h.useMaker(to); // the feed no longer has it
   assert.equal(h.reply(), typed.editor);
   assert.equal(h.drafts.get("scratch:orchard-map"), typed);
+});
+
+// compose() empties a composer while its message is on the way and puts it back there on failure.
+test("the pane closing mid-send keeps the sent composer in the box", () => {
+  const h = harness([agent]), to = { pane: "%4", birth: "100", folder: "orchard-map", about: "Re scratch orchard-map: " };
+  h.useMaker(to);
+  const sent = h.drafts.get("%4@100");
+  h.pending(sent); // emptied, delivery pending
+  h.panes.length = 0; h.useMaker(to);
+  assert.equal(h.reply(), sent.editor);
+  assert.equal(h.drafts.get("scratch:orchard-map"), sent);
+});
+
+test("a draft typed for another pane mid-send never replaces the sent composer", () => {
+  const other = { ...agent, pane_id: "%5", title: "notes:review" };
+  const h = harness([agent, other]), to = { pane: "%4", birth: "100", folder: "orchard-map", about: "Re scratch orchard-map: " };
+  h.drafts.set("%5@100", Object.assign(new Composer(null, null, { id: "viewer-reply" }), { typed: "prune first" })); // B's own draft
+  h.useMaker(to);
+  const sent = h.drafts.get("%4@100");
+  h.pending(sent);
+  h.useMaker({ ...to, pane: "%5" }); h.useMaker(to); // A → B → A
+  assert.equal(h.drafts.get("%4@100"), sent);
+  assert.equal(h.reply(), sent.editor);
+  assert.equal(h.drafts.get("%5@100").typed, "prune first");
+});
+
+test("the sent composer follows a move made mid-send, and back", () => {
+  const other = { ...agent, pane_id: "%5", title: "notes:review" };
+  const h = harness([agent, other]), to = { pane: "%4", birth: "100", folder: "orchard-map", about: "Re scratch orchard-map: " };
+  h.useMaker(to);
+  const sent = h.drafts.get("%4@100");
+  h.pending(sent);
+  h.useMaker({ ...to, pane: "%5" });
+  assert.equal(h.reply(), sent.editor);
+  sent.typed = "and the quince"; h.useMaker(to);
+  assert.equal(h.drafts.get("%4@100"), sent);
+  assert.ok([...h.drafts.values()].includes(sent)); // where compose() looks for a viewer composer
 });

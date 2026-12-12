@@ -176,7 +176,7 @@ const reviewing = () => effectiveLayout() !== "focus";
 const terminalVisible = () => reviewing() || view === "terminal";
 const overviewVisible = () => reviewing() || view === "summary";
 const drafts = new Map();
-let viewerTo = null, viewerShown = null; const viewerDrafts = new Map(); // the scratch viewer's maker and composers: see findMaker
+let viewerTo = null, viewerShown = null, viewerSent = null; const viewerDrafts = new Map(); // the scratch viewer's maker and composers: see findMaker
 // page: a dashboard card's own view (url-state.js PAGES), which replaces the page; leaving
 // it lands on its card (CARDS).
 let dashboard = false, page = null;
@@ -1073,11 +1073,14 @@ async function findMaker(href) {
 }
 // A Composer per pane, and one per folder while it has none (the box stays, to type before
 // picking). What this visit's box shows follows where its messages go (a pane picked, or
-// closed), unless a draft there has text of its own.
+// closed), unless a draft there has text of its own. A composer mid-send (viewerSent) is empty
+// but counts as typed: a failed send puts its message back there (compose), so it is carried
+// and never replaced, and the message comes back in the box on screen.
 const viewerDraft = (key) => viewerDrafts.get(key) || viewerDrafts.set(key, new Composer(() => { text($("viewer-status"), ""); paintViewerForm(); }, (m) => text($("viewer-status"), m), { id: "viewer-reply" })).get(key);
 function viewerCarry(key) {
   const from = viewerShown, typed = viewerDrafts.get(from); viewerShown = key;
-  if (from !== key && typed?.segments().length && !viewerDrafts.get(key)?.segments().length) { viewerDrafts.set(key, typed); viewerDrafts.delete(from); }
+  const holds = (value) => value && (value === viewerSent || value.segments().length);
+  if (from !== key && holds(typed) && !holds(viewerDrafts.get(key))) { viewerDrafts.set(key, typed); viewerDrafts.delete(from); }
   return viewerDraft(key);
 }
 function useMaker(to) {
@@ -1144,7 +1147,8 @@ $("viewer-form").onsubmit = async (event) => {
   moving = null;
   if (!now) return text($("viewer-status"), "Could not check where this page goes. Your message is kept: send again.");
   if (viewerKey({ pane_id: now.pane, birth: now.birth }) !== viewerKey(p)) { useMaker({ ...viewerTo, ...now }); return text($("viewer-status"), "This page was moved: check the To chip, then send again."); }
-  const value = viewerDraft(viewerKey(p)), sent = await compose(p.pane_id, value, p.birth, { scratch: viewerTo.folder, ...viewerShot() && { shot: viewerShot(), view: viewerTo.view } });
+  const value = viewerSent = viewerDraft(viewerKey(p)), sent = await compose(p.pane_id, value, p.birth, { scratch: viewerTo.folder, ...viewerShot() && { shot: viewerShot(), view: viewerTo.view } });
+  viewerSent = null;
   // Only on the visit it was sent from, and "Sent" not over a next draft typed meanwhile.
   if (viewer.open && $("viewer-out").href === href) text($("viewer-status"), !sent ? KEPT : value.segments().length ? "" : "Sent");
 };
