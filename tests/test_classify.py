@@ -78,6 +78,14 @@ def test_offers_are_the_models_text_held_to_the_screen():
     # A command bash cannot read whole, or one ending in a continuation, is no offer.
     for row in ("! for k in a b", "! make deploy \\"):
         assert classify_mod.screen_offers([row], f"● Then:\n\n  {row}\n\n❯ ") == []
+    # A command only a notice above the final message names is no offer.
+    notice = "  ⎿  1 action blocked · /permissions to review\n\n● Allow it and I'll finish.\n\n❯ "
+    assert classify_mod.screen_offers(["! /permissions"], notice) == []
+    # A bare command alone on its rows is handed over, notes on background agents below
+    # included; the same command in an older turn is not.
+    final = '● Ready:\n\n  make tea\n\n● Agent "brew" finished · 1m\n\n❯ '
+    assert classify_mod.screen_offers(["! make tea"], f"❯ go\n\n{final}") == ["! make tea"]
+    assert classify_mod.screen_offers(["! make tea"], f"{final}ok\n\n● Done.\n\n❯ ") == []
 
 
 def test_a_copyable_the_model_sends_is_offered():

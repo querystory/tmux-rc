@@ -1,0 +1,15 @@
+{
+  "description": "Synthetic: a finished auto-mode turn writes a merge command on a row of its own WITHOUT the \"!\" and tells the user to run it with \"!\"; Claude Code then notes two background agents below the message (one finished, one waiting on its own work). The notes below do not hide the handed-over command: it is offered as \"! \" plus the command, and the pane waits on the user. The command is paste-worthy too, so a copyable beside the offer is expected.",
+  "current_command": "claude",
+  "capture": "\u001e[visible screen]\u001f\n❯ is the font upgrade ready?\n\n● The font upgrade is done.\n\n  - acme/garden#12 (bump the icon font): CI is green and the review is clean.\n  - acme/garden#13 (new menu glyphs): still waiting on its screenshots.\n\n  #12 is ready to merge:\n\n  gh pr merge 12 --squash -R acme/garden\n\n  Run it with ! when you're happy.\n\n● Agent \"Checking the glyph sizes\" finished · 2m 8s\n\n● Agent \"Taking the menu screenshots\" is waiting on its own background work · 1m 2s\n\n✻ Waiting for 1 background agent to finish… (3m 40s)\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n❯ \n────────────────────────────────────────────────────────────────────────────────────────────────────\n  ~/src/garden on main | Opus 5.5 | 14% ctx\n  ⏵⏵ auto mode on · 2 shells\n\n  ● main\n  ◯ general-purpose  Taking the menu screenshots\n  ◯ general-purpose  Checking the glyph sizes\n",
+  "expected": {
+    "tool": "claude",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "headline": "PR #12 is ready to merge while an agent takes menu screenshots",
+    "offers": [
+      "! gh pr merge 12 --squash -R acme/garden"
+    ],
+    "copyables": true
+  }
+}
