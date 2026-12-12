@@ -73,15 +73,29 @@ def get(session_id: str) -> dict | None:
 
 def get_many(session_ids: list[str]) -> dict[str, dict] | None:
     """get for several sessions, sharing one liveness scan: {session_id: entry}, an
-    unknown id left out; None if agent-history is unavailable or failed."""
+    unknown id left out; None if agent-history is unavailable or failed. Liveness is
+    scanned across every default account, as for live(), and also in an inherited
+    CLAUDE_CONFIG_DIR outside them, which no default scan sees: a writer is running if
+    either scan finds it so."""
     exe = binary()
     if not exe:
         return None
     if not session_ids:
         return {}
+    env = _every_account()
+    found = _get(exe, session_ids, env)
+    extra = os.environ.get("CLAUDE_CONFIG_DIR")
+    if found is not None and extra and not _default_account(extra):
+        for sid, e in (_get(exe, session_ids, {**env, "CLAUDE_CONFIG_DIR": extra}) or {}).items():
+            if e.get("running") or sid not in found:
+                found[sid] = e
+    return found
+
+
+def _get(exe: str, session_ids: list[str], env: dict[str, str]) -> dict[str, dict] | None:
     try:  # exit 1 only means some id was unknown; the rest are still printed
         out = subprocess.run([exe, "get", *session_ids], capture_output=True, text=True,
-                             timeout=_TIMEOUT, check=False)
+                             timeout=_TIMEOUT, check=False, env=env)
         found = [json.loads(line) for line in out.stdout.splitlines() if line]
     except (subprocess.SubprocessError, OSError, ValueError):
         return None
@@ -89,6 +103,12 @@ def get_many(session_ids: list[str]) -> dict[str, dict] | None:
         logger.warning("agent-history get exited %d: %s", out.returncode, out.stderr.strip())
         return None
     return {e["session_id"]: e for e in found if isinstance(e, dict) and "session_id" in e}
+
+
+def _default_account(path: str) -> bool:
+    """Whether the binary's default scan (~/.claude and each ~/.claude-<name>) covers path."""
+    p, home = Path(path).expanduser().resolve(), Path.home().resolve()
+    return p.parent == home and (p.name == ".claude" or p.name.startswith(".claude-"))
 
 
 def indexed(session_ids: list[str]) -> dict[str, dict]:
@@ -109,6 +129,12 @@ def reconcile() -> None:
             pass
 
 
+def _every_account() -> dict[str, str]:
+    """The daemon's env minus an inherited CLAUDE_CONFIG_DIR, which would narrow the
+    binary's liveness scan to that one account: a writer under another looks exited."""
+    return {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
+
+
 @functools.cache  # once per path, not every snapshot: the fix is a rebuild, not a retry
 def _warn_unavailable(exe: str | None) -> None:
     logger.warning("agent-history (%s) can't report live sessions, so restore snapshots "
@@ -125,7 +151,7 @@ def live(claude_home: str | None = None) -> dict | None:
     `claude_home`, Claude's are that config dir's: a custom CLAUDE_CONFIG_DIR is in no
     default scan (~/.claude and ~/.claude-*). Without it, every account: an override the
     daemon inherited would narrow the scan to one."""
-    env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
+    env = _every_account()
     result = _run("live", env={**env, "CLAUDE_CONFIG_DIR": claude_home} if claude_home else env)
     if result is None:
         _warn_unavailable(binary())

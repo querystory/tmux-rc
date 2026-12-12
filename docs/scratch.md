@@ -98,9 +98,8 @@ pixels), so "the chart on the right is wrong" needs no further description;
 **Screenshot attached** toggles it off. The box sends only while
 that very pane is still open, never to another pane that later took its id.
 
-Its **To** chip names that pane. The maker is the one the gallery's card names: for a Codex
-page, whose meta.json names whichever pane started Codex's shared app-server, the pane
-showing the thread its transcript says wrote the page. When no open pane can be confirmed
+Its **To** chip names that pane. The maker is the one the gallery's card names: the pane
+the session that wrote the page runs in now, whatever pane id its meta.json names. When no open pane can be confirmed
 the chip reads **Choose a pane**; picking any agent pane there moves the page to it, for
 every device, until that pane closes.
 
@@ -273,19 +272,21 @@ tmux-rc fills in the rest in the background, so the gallery never waits for it:
 - **Descriptions.** With the parse model configured, a folder without a description gets
   one sentence, written into its `meta.json` and marked `"generated": ["description"]`. A
   description already there is never replaced.
-- **Who made it.** While the pane named in `meta.json` is open, the card links to it
-  (a Codex pane is checked against the transcript first, since Codex's shared app server
-  stamps every session's `meta.json` with its first pane; so is the pane any running
-  app-server daemon inherited as `TMUX_PANE`, whatever that pane runs now, since the
-  daemon outlives the Codex that started it). The pane's tmux server is noted there too,
-  as a generated `"server"`, so the pane keeps its page after its program restarts (a
-  respawn, a resume); a page from another machine names some other server. For a page
-  being updated, the
-  session asked for is the reviser's, active when the `updating` mark was written.
-  Otherwise tmux-rc asks [agent-history](https://github.com/querystory/tmux-rc/tree/main/agent-history)
-  which session was active when the folder appeared and mentioned its path, and writes the
+- **Who made it.** A page belongs to the agent session that wrote it, and the card links
+  to the pane that session runs in now: after a tmux restart the old pane ids name other
+  panes, and a restored session is in a new one. tmux-rc asks
+  [agent-history](https://github.com/querystory/tmux-rc/tree/main/agent-history) which
+  session was active when the folder appeared and mentioned its path, and writes the
   answer into `meta.json` as `"agent_session"`, marked generated, so each folder is
-  searched once. An orchestrator that hands out a subagent's link writes `meta.json` with
+  searched once. For a page being updated, the session asked for is the reviser's, active
+  when the `updating` mark was written; the author stays the page's owner after. The pane
+  named in `meta.json` stands only until the session is found, or when nobody can say
+  where it runs (no agent-history), and never for Codex: its shared app server stamps
+  every session's `meta.json` with its first pane, and a running app-server daemon's
+  `TMUX_PANE` names whatever that pane runs now. While that named pane stands, its tmux
+  server is noted there too, as a generated `"server"`, so the pane keeps its page after
+  its program restarts (a respawn, a resume); a page from another machine names some other
+  server. An orchestrator that hands out a subagent's link writes `meta.json` with
   its own `$TMUX_PANE`, since the subagent runs in that pane; a worker in another pane
   rewrites it with its own when it starts.
 
