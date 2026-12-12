@@ -21,8 +21,8 @@ from functools import lru_cache
 from pathlib import Path
 
 from . import plan_usage, tmux
-from .classify import _programs
-from .expunge import codex_status_segments
+from .classify import _host_tool, _programs
+from .expunge import codex_names, codex_status_line, codex_status_segments, codex_thread
 from .tmux import Pane
 
 # The final message sits at the end, but a session's file grows to megabytes (pasted
@@ -126,16 +126,29 @@ def _shown(pane: Pane) -> Pane:
     return replace(pane, pid=shown) if shown else pane
 
 
+@lru_cache(maxsize=16)
+def _codex_index(home: Path, _names: tuple, _config: tuple) -> tuple[dict, list]:
+    """Codex's thread names and status line items under `home`, read again only when
+    session_index.jsonl or config.toml changes."""
+    return codex_names(home), codex_status_line(home)
+
+
 def _codex_file(pane: Pane, text: str) -> Path | None:
-    """Codex's app-server, not the pane's process, holds the rollout, so the thread id
-    comes from the status bar (when configured to show it), as live._codex_pane does.
-    A shell can print a captured footer, so Codex must also be running in the pane."""
+    """Codex's app-server, not the pane's process, holds the rollout, so the thread is the
+    id on the status bar, else the thread the pane's title names, as live._codex_pane finds
+    it: a bar cut to a phone's width, or configured without `session-id`, shows no id.
+    A shell can print a captured footer, so Codex must also be running in the pane; for a
+    title, which outlives Codex, in front of it (_host_tool), as no other pane is walked."""
     pane = _shown(pane)
     ids = {s for s in codex_status_segments(text) if _UUID_RE.fullmatch(s)}
-    if len(ids) != 1 or not (pane.pid and "codex" in _programs(pane.pid)):
+    one = len(ids) == 1
+    if not (pane.pid and ("codex" in _programs(pane.pid) if one else _host_tool(pane) == "codex")):
         return None
     home = _home(pane, "codex")
-    return _codex_rollout(home, ids.pop(), _stamp(home / "sessions" / time.strftime("%Y/%m/%d")))
+    names, shown = _codex_index(home, _stamp(home / "session_index.jsonl"),
+                                _stamp(home / "config.toml"))
+    sid = ids.pop() if one else codex_thread(names, pane.title, shown, text)
+    return sid and _codex_rollout(home, sid, _stamp(home / "sessions" / time.strftime("%Y/%m/%d")))
 
 
 def _text(blocks) -> str | None:

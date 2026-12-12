@@ -4,6 +4,7 @@ Claude or Codex session file located from the pane."""
 import json
 import os
 import time
+from dataclasses import replace
 
 import pytest
 
@@ -170,6 +171,16 @@ def test_codex_turn_open_from_its_rollout(homes, monkeypatch):
     path.unlink()
     path.write_text(event("task_started") + event("task_complete"))
     assert transcript.turn_live(_pane("7"), status) is False
+    # A bar without the id (cut to a phone's width, or not configured to show it): the
+    # thread the pane's title names, by Codex's index, and only that one.
+    path.write_text(event("task_started"))
+    monkeypatch.setattr(transcript, "_host_tool", lambda pane: "codex")  # Codex in front
+    bare = "› Ask Codex to do anything\n  gpt-6-sol medium · ~/src/app · Plan a garden…"
+    titled = replace(_pane("7"), title="Plan a garden | app")
+    assert transcript.turn_live(titled, bare) is None  # no index yet
+    _write(homes / "codex/session_index.jsonl", [{"id": SID, "thread_name": "Plan a garden"}])
+    assert transcript.turn_live(titled, bare) is True
+    assert transcript.turn_live(replace(titled, title="Bake bread | app"), bare) is None
 
 
 def test_claude_model_from_its_latest_assistant_record(homes):
