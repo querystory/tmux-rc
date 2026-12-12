@@ -115,6 +115,16 @@ def test_gemini_alone_falls_back_to_the_per_model_quota(monkeypatch, tmp_path):
     assert [c[0] for c in calls] == ["retrieveUserQuotaSummary", "fetchAvailableModels"]
 
 
+def test_a_failed_gemini_fallback_keeps_the_summarys_pools(monkeypatch, tmp_path):
+    monkeypatch.setattr(google_quota.time, "time", lambda: NOW)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    q, _ = _quota({"gemini": _agy_item()}, {  # no answer: fetchAvailableModels fails
+        "retrieveUserQuotaSummary": {"groups": SUMMARY["groups"][1:]}})
+    [account] = q.accounts([]).values()
+    got = q.fetch("antigravity", account, NOW, {})
+    assert [s["window"] for s in got] == ["7d Claude & GPT", "5h Claude & GPT"]
+
+
 def test_gemini_cli_buckets_by_family():
     data = {"buckets": [
         {"modelId": "gemini-2.5-pro", "remainingFraction": 0.9, "resetTime": _iso(NOW + 14 * H)},

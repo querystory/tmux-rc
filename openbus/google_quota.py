@@ -280,7 +280,12 @@ class GoogleQuota:
                 # Left out for a client it finds too old. Each model still has the tighter
                 # of its limits, so Gemini keeps a meter, but maybe not its weekly one.
                 logger.info("agy's quota summary has no Gemini pool: is AGY_AGENT too old?")
-                found += samples(agy_quotas(ask("fetchAvailableModels")), now, prior)
+                try:  # a failed fallback costs only Gemini's meter, not the pools read above
+                    found += samples(agy_quotas(ask("fetchAvailableModels")), now, prior)
+                except (OSError, ValueError, KeyError, TypeError) as e:
+                    if not found:
+                        raise
+                    logger.info("agy's per-model quota is unreadable: %s", e)
             return _some(found)
         project = account.get("project") or self._projects.get(account["key"])
         if not project:  # as Gemini CLI finds it: the project Code Assist assigns the login
