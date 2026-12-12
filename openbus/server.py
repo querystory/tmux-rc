@@ -955,7 +955,7 @@ def _live(pane_id: str) -> tuple[str, int, str, str | None]:
 
 
 @app.get("/api/state")
-async def get_state(v: int | None = None):
+async def get_state(v: int | None = None, bg: int | None = None):
     """Deck state for the phone. With `?v=<version>` this LONG-POLLS: it holds until the
     watcher's state_version passes `v` (a pane switch, add/remove, label/activity change,
     or new events on any pane) or ~25s elapses, then returns the fresh state plus the new
@@ -963,6 +963,10 @@ async def get_state(v: int | None = None):
     up within the fast-poll cadence instead of a fixed 2s interval. Omitting `v` returns
     immediately (unchanged legacy behavior)."""
     w = app.state.watcher
+    if not bg:
+        note_deck_poll = getattr(w, "note_deck_poll", None)
+        if note_deck_poll is not None:
+            note_deck_poll()
     push = getattr(app.state, "push", None)
     # With other machines (peers.py) the version adds their changes to this watcher's, so
     # either one ends the hold. Both only grow, and so does the sum.
