@@ -383,6 +383,11 @@ def test_client_runs_the_binary_with_a_literal_query(monkeypatch, tmp_path):
     assert agent_history.get_many(["x"]) == {}  # 1: only an unknown id
     fake.write_text("#!/bin/sh\necho usage >&2\nexit 2\n")
     assert agent_history.get_many(["x", "y"]) is None  # an outdated binary's usage error
+    # An inherited account override must not narrow the liveness scan to one account.
+    fake.write_text('#!/bin/sh\nprintf \'{"session_id":"x","cfg":"%s"}\\n\' '
+                    '"${CLAUDE_CONFIG_DIR-unset}"\n')
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", "/home/dev/.claude-work")
+    assert agent_history.get_many(["x"]) == {"x": {"session_id": "x", "cfg": "unset"}}
     monkeypatch.setenv("TMUXRC_AGENT_HISTORY", str(tmp_path / "missing"))
     assert agent_history.binary() is None and agent_history.resolve("q") is None
 
