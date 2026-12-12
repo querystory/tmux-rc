@@ -2800,13 +2800,13 @@ const sessionName = (dir) => (dir.replace(/\/+$/, "").split("/").pop() || "").re
 $("launch-dir").oninput = () => { $("launch-name").placeholder = sessionName($("launch-dir").value.trim()); };
 document.querySelectorAll(".start-session").forEach((b) => { b.onclick = () => openLaunch(true, b); }); // docked beside the sidebar too
 $("new-window").onclick = () => openLaunch(false, $("new-window"));
-// A phone's New session floats over the list like Gmail's Compose: scrolling down folds it to
-// its +, scrolling up or reaching the top opens it out again.
-let listTop = 0;
-$("sessions").addEventListener("scroll", () => {
-  const y = $("sessions").scrollTop;
-  if (Math.abs(y - listTop) > 8 || y <= 0) { $("new-window").classList.toggle("folded", y > listTop && y > 0); listTop = y; }
+// A phone's floating action (style.css .fab) folds to its icon as its list scrolls down, like
+// Gmail's Compose, and opens out again scrolling up or at the top.
+const foldOnScroll = (scroller, button, last = 0) => scroller.addEventListener("scroll", () => {
+  const y = scroller.scrollTop;
+  if (Math.abs(y - last) > 8 || y <= 0) { button.classList.toggle("folded", y > last && y > 0); last = y; }
 }, { passive: true });
+foldOnScroll($("sessions"), $("new-window"));
 const LAST_DIR = "tmuxrc-last-dir";
 let launchPick = null, launchLoad = 0; // the account picker (accounts.js), with several accounts; the newest load
 let launchAccounts = false; // the accounts loaded for this open: a teleport must know which one to ask

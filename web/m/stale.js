@@ -97,7 +97,7 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
       ${done.length ? `<div class="stale-done">${licon("circleCheck", 16)}<span><b>${done.length} look done</b><small>Nothing left to do in them</small></span>
         <button type="button" data-act="done"${busy ? " disabled" : ""}>${allDone ? "Clear" : "Select them"}</button></div>` : ""}
       ${shown.length ? `${shown.map(row).join("")}<div class="restore-actions">
-        <button type="button" class="primary" data-act="stop"${chosen.length && !busy ? "" : " disabled"}>${chosen.length ? `Stop ${chosen.length} and keep resumable (${total(chosen)})` : "Stop and keep resumable"}</button>
+        <button type="button" class="primary fab" data-act="stop"${chosen.length && !busy ? "" : " disabled"}>${chosen.length ? `Stop ${chosen.length}<span> and keep resumable (${total(chosen)})</span>` : "Stop and keep resumable"}</button>
         <button type="button" data-act="all"${busy ? " disabled" : ""}>${chosen.length === shown.length ? "Select none" : "Select all"}</button></div>` : none("idle")}`;
     }
     list.querySelectorAll("[data-go]").forEach((a) => link(a, a.dataset.go));
