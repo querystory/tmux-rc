@@ -149,6 +149,7 @@ def test_prs_come_from_the_session_its_subagents_and_the_pane_once_each(world):
     (["Superseded by example-org/tools#8."], "",
      {"by": f"{REPO}#8", "quote": "Superseded by example-org/tools#8"}, None),
     (["Superseded by #80."], "", {"by": f"{REPO}#8", "quote": "Superseded by #80"}, None),
+    (["Superseded by #80."], "", {"by": f"{REPO}#8", "quote": "Superseded by #8"}, None),
     (["Beside #5."], "", {"by": f"{REPO}#8", "quote": "Beside #5"}, None),  # not the new one's
 ])
 def test_a_closed_prs_replacement_is_held_to_the_text(world, comments, body, answer, number):

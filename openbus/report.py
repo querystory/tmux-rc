@@ -162,8 +162,10 @@ def replaced(closed: list[tuple[str, int]], sid: str) -> dict[tuple[str, int], d
         if not (s := given.get(by)):
             continue
         # Held to the text: a comment on the closed PR that names the new one, or the new
-        # one's own words naming the closed, each read in its own repository.
-        if (_ref(by) in _refs(quote, ref[0]) and any(quote in c for c in said[ref])) or (
+        # one's own words naming the closed, each read in its own repository. The source
+        # must name it too, so a quote cut short ("#8" of "#80") proves nothing.
+        if (_ref(by) in _refs(quote, ref[0])
+                and any(quote in c and _ref(by) in _refs(c, ref[0]) for c in said[ref])) or (
                 ref in _refs(quote, s["repository"]["nameWithOwner"])
                 and any(quote in x for x in says[by])):
             found[ref] = _shown((s["repository"]["nameWithOwner"], s["number"]), s)
