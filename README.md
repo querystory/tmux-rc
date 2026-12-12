@@ -22,7 +22,7 @@ a question, tappable answers, and a snapshot timeline.
   HTML or in a Markdown viewer with tables, mermaid and callouts ([below](#review-agents-work)).
 
 <p align="center">
-  <img src="docs/img/eyes-on-screen.svg" alt="Three tmux panes on a desk run Codex, a shell and Claude Code. A model reads each one and turns it into a card on the phone: Claude needs you and asks whether to merge a pull request, with Merge and Not yet buttons; Codex is working; the shell is idle. A spoken answer is passed back to the pane." width="358">
+  <img src="docs/img/eyes-on-screen.svg" alt="Three tmux panes on a desk run Codex, a shell and Claude Code. A model reads each one and turns it into a card on the phone: Claude needs you and asks whether to merge a pull request, with Merge and Not yet buttons; Codex is working; the shell is idle. A spoken answer is passed back to the pane." width="382">
 </p>
 
 <p align="center"><em>A terminal only helps while you sit in front of it. Away from the desk, a model keeps
