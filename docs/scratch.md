@@ -102,7 +102,9 @@ Its **To** chip names that pane. The maker is the one the gallery's card names: 
 page, whose meta.json names whichever pane started Codex's shared app-server, the pane
 showing the thread its transcript says wrote the page. When no open pane can be confirmed
 the chip reads **Choose a pane**; picking any agent pane there moves the page to it, for
-every device, until that pane closes.
+every device, until that pane closes. The message box stays meanwhile, so you can write
+first and pick after: the text goes with the page to the pane you choose. Send stays
+greyed until then, and a tap on it says why.
 
 A page can also offer replies of its own, two ways, and neither sends anything by itself.
 A draft: inside the app's viewer the page posts `{pane, draft}` to its parent, and a page
