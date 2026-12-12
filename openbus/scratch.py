@@ -219,6 +219,7 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
             "named": named, "since": named if updating else created,
             "inode": folder.stat().st_ino,  # the folder until replaced, however rewritten
             "page": page, "pending": pending, "files": len(files),
+            "listing": hash(frozenset(files)),  # its files and their mtimes: any one's change
             "revising": bool(meta.get("updating")),  # its mark, pending a moment or not
             "publish": meta.get("publish"),  # its published copy's URL (scratch_publish)
             "publish_failed": meta.get("publish_failed"),  # why its last copy failed
