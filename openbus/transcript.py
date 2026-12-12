@@ -118,12 +118,13 @@ def _codex_file(pane: Pane, text: str) -> Path | None:
     A shell can print a captured footer, so Codex must also be running in the pane; for a
     title, which outlives Codex, in front of it (_host_tool), as no other pane is walked."""
     ids = {s for s in codex_status_segments(text) if _UUID_RE.fullmatch(s)}
-    if not (pane.pid and ("codex" in _programs(pane.pid) if ids else _host_tool(pane) == "codex")):
+    one = len(ids) == 1
+    if not (pane.pid and ("codex" in _programs(pane.pid) if one else _host_tool(pane) == "codex")):
         return None
     home = _home(pane, "codex")
     names, shown = _codex_index(home, _stamp(home / "session_index.jsonl"),
                                 _stamp(home / "config.toml"))
-    sid = ids.pop() if len(ids) == 1 else codex_thread(names, pane.title, shown, text)
+    sid = ids.pop() if one else codex_thread(names, pane.title, shown, text)
     return sid and _codex_rollout(home, sid, _stamp(home / "sessions" / time.strftime("%Y/%m/%d")))
 
 
