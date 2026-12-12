@@ -22,11 +22,12 @@ a question, tappable answers, and a snapshot timeline.
   HTML or in a Markdown viewer with tables, mermaid and callouts ([below](#review-agents-work)).
 
 <p align="center">
-  <img src="docs/img/eyes-on-screen.svg" alt="Three tmux panes on a desk run Codex, a shell and Claude Code. A model reads each one and turns it into a card on the phone: Claude needs you and asks whether to merge a pull request, with Merge and Not yet buttons; Codex is working; the shell is idle. A spoken answer is passed back to the pane." width="382">
+  <img src="docs/img/eyes-on-screen.svg" alt="Three tmux panes on a desk run Codex, a shell and Claude Code. A model reads each one. Away from the desk, the Claude pane reaches the phone as a Needs you card asking whether to merge a pull request, with Merge and Not yet buttons, and the answer is typed back into the pane. Below, the rest of the app: Live mode answering a spoken question, Chat proposing a message for approval, the fleet graph, plan usage with a forecast, the activity dashboard, Scratch pages and restore after a reboot." width="382">
 </p>
 
 <p align="center"><em>A terminal only helps while you sit in front of it. Away from the desk, a model keeps
-its eyes on every pane and tells you what each one says, and you answer with a tap or your voice.</em></p>
+its eyes on every pane and tells you what each one says. Answer with a tap, talk it over in Live mode or chat,
+and see the whole fleet at a glance.</em></p>
 
 <p align="center">
   <img src="docs/img/mobile-list.png" alt="The phone session list: every tmux pane grouped by session, each row showing the agent's name, its state badge, and a one-line summary of what it is doing" width="240">
