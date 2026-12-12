@@ -385,6 +385,10 @@ def test_answer_key_ignores_a_box_s_gutters_and_padding_at_any_width():
     assert key("   rm -- draft\u2502\n> 1. Yes") != key("   rm -- draft\n> 1. Yes")
     assert key(box(40, ["rm -- draft\u2502"])) != key(box(40, ["rm -- draft"]))
     assert key(box(40, ["\u2502 branch"])) != key(box(40, ["branch"]))
+    # A box's gutter style is content too: a framed payload whose row swaps `│` for `┃`.
+    heavy = box(40, ["tree"]).replace("\u2502 tree", "\u2503 tree")
+    heavy = heavy[:heavy.rindex("\u2502")] + "\u2503" + heavy[heavy.rindex("\u2502") + 1:]
+    assert key(heavy) != key(box(40, ["tree"]))
 
 
 def test_frame_fp_of_a_boxed_menu_is_the_same_at_any_width():

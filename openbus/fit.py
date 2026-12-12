@@ -80,13 +80,15 @@ def answer_key(rows: str) -> str:
     gutters on each row with their padding. A box is only one framed on its own rows from
     column 0 (a `╭` top, then only `│…│` rows, to a `╰` bottom or the last row, since
     question_rows ends inside the box); its rows key as one `│ … │` cell, so its text may
-    rewrap. In an unboxed menu a leading `│` may be a command's payload (a heredoc writing
-    a diagram), so `│ branch` and `branch` never share a key, at the cost of a reparse
-    when such a row rewraps. Stricter than reflow_key, so two commands
-    that differ in a row's own spacing or a literal glyph never collide ("rm 'a  b'" is not
-    "rm 'a b'"). A break and its indentation can't be told from a wrap on screen, so a menu
-    that differs only there shares a key, and an app's mid-word wrap ("--dry-" / "run")
-    keeps the key changed, costing a reparse rather than a collision."""
+    rewrap, opened by the set of gutter glyphs it uses (a framed payload that swaps `│`
+    for `┃` on a row is another command). In an unboxed menu a leading `│` may be a
+    command's payload (a heredoc writing a diagram), so `│ branch` and `branch` never
+    share a key, at the cost of a reparse when such a row rewraps. Stricter than
+    reflow_key, so two commands that differ in a row's own spacing or a literal glyph never
+    collide ("rm 'a  b'" is not "rm 'a b'"). A break and its indentation can't be told
+    from a wrap on screen, so a menu that differs only there shares a key, and an app's
+    mid-word wrap ("--dry-" / "run") keeps the key changed, costing a reparse rather than a
+    collision."""
     lines = rows.split("\n")
     inside: set[int] = set()  # rows between a box's own top and bottom
     top = None
@@ -105,9 +107,11 @@ def answer_key(rows: str) -> str:
     for i, row in enumerate(lines):
         text = row.strip()
         if i in inside:  # a box's rows key as one `│ … │` cell, however its text wraps
+            if i - 1 not in inside:  # opened by the gutter glyphs the whole box uses
+                run = range(i, next(j for j in range(i, len(lines) + 1) if j not in inside))
+                keyed.append("".join(sorted({c for j in run for c in
+                                             (lines[j].strip()[0], lines[j].strip()[-1])})))
             text = text[1:-1].strip()
-            if i - 1 not in inside:
-                keyed.append(_GUTTERS[0])
         # A glyph-only row keeps its glyphs, but a run of one line-drawing glyph is a rule
         # whose length a reflow redraws: `╭───╮` keys as `╭─╮`, while `███` and `░░░` differ.
         cell = text if reflow_key(text) else "".join(
