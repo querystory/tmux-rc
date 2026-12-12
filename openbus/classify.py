@@ -399,19 +399,6 @@ def _checklist_text(text: str) -> str:
     return " ".join(text.split()).casefold()
 
 
-
-# A concrete CLI section cue needs a local clarification, not more rules applied
-# to every unrelated pane. The model still identifies and classifies the workers.
-_BACKGROUND_TERMINALS_HINT = """
-AGENT COUNTS: a background process is not a background coding agent. In particular,
-Codex's "Background terminals" / "exec session" rows describe shell commands it ran,
-not delegated agents. A screen containing only "exec session 1: tail -f ... (running)"
-must omit subagents (or emit []). They also do not make the HOST agent's activity
-"running": classify the host from its own current chrome and words (idle at an empty
-input, or waiting/external when it says it is waiting for real coding agents). Only
-include actual spawned-agent contexts.
-"""
-
 # The review tab of Claude Code's multi-question picker lists the answers above two
 # numbered rows, which the shared prompt reads as a list to quote (items) rather than
 # the widget's own replies: no buttons. Every shared-prompt wording tried that fixed it
@@ -1439,10 +1426,6 @@ def classify(
                 "Modal pickers (/resume, /model, /effort, confirmations) mark the highlighted "
                 'row with "❯ " and are arrow-driven (answer_style "cursor").\n'
             )
-        if re.search(
-            r"(?im)^\s*(?:Background terminals\s*:|\d+ background terminals? running\b)", text,
-        ):
-            prompt += _BACKGROUND_TERMINALS_HINT
         if "1. Submit answers" in visible:
             prompt += _REVIEW_ANSWERS_HINT
         result = llm_fn(prompt, payload)
