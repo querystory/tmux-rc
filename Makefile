@@ -1,4 +1,4 @@
-.PHONY: dev run test lint fmt docs docs-dev docs-check docs-clean install-units install-agent-hooks doctor install-apparmor digest digest-eval install-digest demo screenshots screenshots-diff mock mock-check mock-live
+.PHONY: dev run test lint fmt docs docs-dev docs-check docs-clean install-units install-agent-hooks doctor install-apparmor digest digest-eval install-digest install-pr-steward demo screenshots screenshots-diff mock mock-check mock-live
 
 # Dev server with auto-reload on source changes. Reload restarts the process (the
 # watcher's in-memory cache resets and rebuilds from tmux within a couple ticks — safe,
@@ -67,6 +67,19 @@ install-digest:
 	$(STAMP) deploy/systemd/tmux-rc-digest.service > $(UNITS)/tmux-rc-digest.service
 	systemctl --user daemon-reload
 	systemctl --user enable --now tmux-rc-digest.timer
+
+# The PR steward (scripts/pr_steward.py) on a ten-minute timer, plus `pr-steward` and
+# `pr-clean <repo> <N>` on PATH. Its config is ~/.config/tmux-rc/pr-steward.json
+# (deploy/pr-steward.example.json).
+install-pr-steward:
+	install -Dm644 -t $(UNITS) deploy/systemd/tmux-rc-pr-steward.timer
+	$(STAMP) deploy/systemd/tmux-rc-pr-steward.service > $(UNITS)/tmux-rc-pr-steward.service
+	printf '#!/bin/sh\ncd %s && exec uv run python -m scripts.pr_steward "$$@"\n' \
+		'$(CURDIR)' > $(HOME)/.local/bin/pr-steward && chmod +x $(HOME)/.local/bin/pr-steward
+	printf '#!/bin/sh\nexec pr-steward clean "$$@"\n' > $(HOME)/.local/bin/pr-clean
+	chmod +x $(HOME)/.local/bin/pr-clean
+	systemctl --user daemon-reload
+	systemctl --user enable --now tmux-rc-pr-steward.timer
 
 # The suite starts demo servers (tests/*.mjs, scripts/demo_browser.mjs), each with a run dir
 # in the temp root: fail if it left one behind (scripts/demo_runs.py lists the orphans).
