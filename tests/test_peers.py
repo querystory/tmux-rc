@@ -299,6 +299,31 @@ def test_usage_is_one_meter_per_login():
     assert "error" not in work
 
 
+def test_a_shared_meter_keeps_a_peers_second_dir_on_that_login():
+    lab = {"profiles": [profile("/home/u/.claude", "Work", "aaa", 1, ["%3"]),
+                        profile("/home/u/.claude-work", "Work", "aaa", 0, ["%4"])]}
+    merged = peers.merge_accounts(HUB, {"lab": lab})
+    local = [{"provider": "claude", "dirs": ["/home/u/.claude"], "panes": ["%1"], "windows": []}]
+    row = {"provider": "claude", "dirs": ["/home/u/.claude", "/home/u/.claude-work"],
+           "panes": ["%3", "%4"], "windows": [{"pct": 10}]}
+    (work, *_) = peers.merge_usage(merged, local, {"lab": [row]})
+    assert work["dirs"] == ["/home/u/.claude", "lab:/home/u/.claude-work"]
+    assert work["windows"] == [{"pct": 10}] and work["panes"] == ["%1", "lab:%3", "lab:%4"]
+
+
+def test_fetch_leaves_out_a_peer_slower_than_its_deadline(monkeypatch):
+    async def peer(request):
+        if request.url.host == "gpu.test":
+            await asyncio.sleep(10)
+        return httpx.Response(200, json={"profiles": []})
+    monkeypatch.setattr(peers, "FETCH", 0.05)
+    fleet = peers.Fleet(peers.parse("lab=http://lab.test:1 gpu=http://gpu.test:1"))
+    fleet.client = httpx.AsyncClient(transport=httpx.MockTransport(peer))
+    for p in fleet.peers.values():
+        p.state = STATE
+    assert asyncio.run(fleet.fetch("/api/accounts")) == {"lab": {"profiles": []}}
+
+
 def test_unchanged_version_still_refreshes_state():
     fresh = {**STATE, "panes": []}  # its worktrees refresh apart from its version
     answers = [httpx.Response(200, json=STATE), httpx.Response(200, json=fresh)]

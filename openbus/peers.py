@@ -48,7 +48,9 @@ SEP = ":"
 STATE_READ = 40.0  # a peer holds /api/state ~25s before answering unchanged
 FORWARD_READ = 300.0  # a forwarded call may hold as long (live frames) or work longer (compose)
 RETRY = 5.0  # after a failed poll: a peer that is down is retried, not hammered
-FETCH = 8.0  # a peer's accounts or usage, asked on the phone's behalf: a slow one is left out
+# A peer's accounts or usage, asked on the phone's behalf, sign-in included: a slow one is
+# left out, well inside the phone's own 8s (app.js REQUEST_TIMEOUT_MS), so the rest still land.
+FETCH = 5.0
 # A peer down no longer than this keeps its last panes: a tunnel relay that caps each
 # connection (an hour, say) drops it for a few seconds as it reconnects, and a fleet whose
 # panes vanish and return on every such blip tells the user a machine is gone when it is not.
@@ -211,14 +213,14 @@ class Fleet:
         is left out, as its panes are: the hub answers with what it has."""
         async def one(peer: Peer):
             try:
-                r = await self.client.get(f"{peer.url}{path}", params=params,
-                                          headers=await peer_auth.headers_for(peer),
-                                          timeout=httpx.Timeout(FETCH))
+                async with asyncio.timeout(FETCH):  # end to end: httpx's is per phase
+                    r = await self.client.get(f"{peer.url}{path}", params=params,
+                                              headers=await peer_auth.headers_for(peer))
                 if refusal(peer, r):
                     return None
                 r.raise_for_status()
                 return r.json()
-            except (httpx.HTTPError, ValueError, peer_auth.AuthError) as e:
+            except (TimeoutError, httpx.HTTPError, ValueError, peer_auth.AuthError) as e:
                 logger.info("Machine %s: %s failed: %s", peer.name, path, e or type(e).__name__)
                 return None
         online = [p for p in self.peers.values() if p.state is not None]
@@ -344,11 +346,16 @@ def merge_usage(accounts: dict, local: list[dict], remote: dict[str, list[dict]]
             panes = [tag(x, name) if name else x for x in row.get("panes", [])]
             if kept := next((metered[k] for k in keys(row, dirs) if k in metered), None):
                 both = kept["panes"] + panes  # its panes on this machine, on one meter
+                # Every account it stands for (a second dir on that login there is its own),
+                # so picking any of them finds this meter.
+                have = {owner.get(d, d) for d in kept["dirs"]}
+                every = kept["dirs"] + [d for d in dirs if owner.get(d, d) not in have]
                 if row.get("windows") and not kept.get("windows"):  # a reading beats none
-                    fresh = {**row, "dirs": kept["dirs"]}
                     kept.clear()
-                    kept.update(fresh)
-                kept["panes"] = both
+                    kept.update(row)
+                kept["panes"], kept["dirs"] = both, every
+                for k in keys(row, dirs):
+                    metered.setdefault(k, kept)
                 continue
             out.append(kept := {**row, "dirs": dirs, "panes": panes})
             metered.update(dict.fromkeys(keys(row, dirs), kept))

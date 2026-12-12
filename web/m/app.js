@@ -202,7 +202,7 @@ const scope = $("session-atlas")._scope = { tools: [], session: "", pick: (tools
 const ofAgent = (p) => !scope.tools.length || scope.tools.includes(p.tool || "other");
 // The machine filter (the URL's mach=, machines.js): with peers only, beside the accounts'.
 // A link's mach= on a hub without peers narrows nothing, so it neither counts nor shows.
-let machFilter = [];
+let machFilter = [], usageMach = ""; // usageMach: the filter the meters were last drawn for
 const machOn = () => hasPeers() ? machFilter : [];
 const inScope = (p) => accounts.matches(p) && onMachines(p, machFilter); // the account and machine filters
 // A peer pane's chip, by its id ("lab:%3"); the hub's panes have none.
@@ -218,7 +218,10 @@ function paintMachines() {
       || `<span class="mach-ico">${licon("server", 12)}</span><span>${esc(m)}</span><span class="mach-this">this machine</span>`) + `<small class="mach-n">${panes.filter((p) => (p.machine || hubName()) === m).length}</small>`])]
       .map(([m, label]) => `<button type="button" class="acct-opt" data-mach="${esc(m)}" aria-pressed="${m ? machFilter.includes(m) : !machFilter.length}">${label}</button>`).join("");
   machGroup.hidden = !names.length;
+  // A redraw replaces the pressed button: keep keyboard focus on it, as Account's filter does.
+  const was = machGroup.contains(document.activeElement) && document.activeElement.dataset.mach;
   html(machGroup, markup);
+  if (typeof was === "string") machGroup.querySelector(`[data-mach="${CSS.escape(was)}"]`)?.focus({ preventScroll: true });
 }
 // One machine in or out of the filter; "" (All) clears it. The menu stays open, as Account's.
 const pickMachine = (m) => { machFilter = !m ? [] : machFilter.includes(m) ? machFilter.filter((x) => x !== m) : [...machFilter, m]; stayPut(); };
@@ -228,7 +231,7 @@ document.addEventListener("click", (e) => {
   const chip = e.target.closest?.(".mach-chip[data-machine]");
   if (!chip) return;
   e.preventDefault(); e.stopPropagation();
-  if (!machFilter.includes(chip.dataset.machine)) { machFilter = [chip.dataset.machine]; stayPut(); }
+  if (String(machFilter) !== chip.dataset.machine) { machFilter = [chip.dataset.machine]; stayPut(); } // only its panes
 }, true);
 try { pinNeeds = localStorage.getItem("tmuxrc-pin-needs") !== "off"; } catch {}
 const setPinNeeds = (v) => { pinNeeds = v === "on"; try { localStorage.setItem("tmuxrc-pin-needs", v); } catch {} renderList(); paintSettings(); };
@@ -449,7 +452,8 @@ function route() {
   linked = state.draft || (changed ? null : linked); // a reroute on the same pane (a resize) keeps it
   ({ dashboard, view, filter, page } = state);
   scope.tools = state.agent;
-  if (String(machFilter) !== String(state.mach)) { machFilter = state.mach; paintUsage(); } // the meters follow it too
+  machFilter = state.mach; // a tap set it already, so the meters go by what they last drew
+  if (usageMach !== String(machFilter)) { usageMach = String(machFilter); paintUsage(); } // the meters follow it too
   if (state.q !== $("search").value.trim()) $("search").value = state.q; // a reload, a link or Back: typing writes the URL, not this
   if (accounts.follow(state.acct)) paintUsage(); // the strip and meters are filtered too
   if (page !== wasPage) { $("dash-page").replaceChildren(); $("dash-page")._signature = null; } // each view builds afresh
@@ -878,7 +882,7 @@ function usageEnd(el, list, more = "") {
 const paintUsage = steady(() => {
   // Every meter, most urgent first; Auto folds the quiet ones into a "+N", the
   // strip's last card (usage.js).
-  const all = accounts.usage(usage).filter((a) => !a.acct || accountOnMachines(a.acct, machFilter)), several = accounts.any();
+  const all = accounts.usage(usage).filter((a) => !a.acct || a.accts.some((p) => accountOnMachines(p, machFilter))), several = accounts.any();
   const focused = document.activeElement?.id === "usage-more"; // a redrawn strip takes it along
   const { shown, quiet } = shownUsage(byUrgency(all), WIDE.matches && usageMode !== "off" ? "on" : usageMode);
   renderStrip($("usage"), shown);
@@ -1305,9 +1309,9 @@ function render() {
   for (const id of ["expunge-rule", "expunge-pane"]) show(id, ["claude", "codex"].includes(pane?.tool));
   // Which account it runs on, when that needs saying: first on a phone, which ellipsizes the end.
   const account = pane && accounts.badge(pane.pane_id);
-  show("move-pane", !!pane && !onPeer(pane) && accounts.moveTargets(pane.pane_id, pane.tool).length > 0);
+  show("move-pane", !!pane && accounts.moveTargets(pane.pane_id, pane.tool).length > 0);
   html($("move-pane"), `${licon("users", 18)}<span>Move to another account…${account ? `<small class="acct-on">Now on ${account}</small>` : ""}</span>`);
-  show("move-agent", !onPeer(pane) && !!OTHER_AGENT[pane?.tool] && accounts.moveTargets(pane.pane_id, pane.tool, OTHER_AGENT[pane.tool]).length > 0);
+  show("move-agent", !!pane && !!OTHER_AGENT[pane?.tool] && accounts.moveTargets(pane.pane_id, pane.tool, OTHER_AGENT[pane.tool]).length > 0);
   html($("move-agent"), `${licon("bot", 18)}<span>Move to another agent…</span>`);
   markEnding($("detail"), pane);
   text($("pane-location"), pane ? [sessionOf(pane), pane.window_name || pane.pane_id].filter(Boolean).join(" / ") : "Waiting for session state");
@@ -3189,7 +3193,7 @@ $("move-dialog").addEventListener("cancel", (e) => { if ($("move-choices").inert
 const moveSheet = (other) => async () => {
   closePaneMenu();
   const pane = panes.find((p) => p.pane_id === active);
-  if (!pane || onPeer(pane)) return;
+  if (!pane) return;
   const to = other ? OTHER_AGENT[pane.tool] : pane.tool, [name, vendor] = AGENT[to] || [];
   // Which account each pane runs on, fresh: a stale list offers the pane its own.
   if (!await accounts.refresh()) return notice("Could not load the accounts.", 6000);
