@@ -190,6 +190,17 @@ function closeUp(session) {
   };
 }
 
+// The same fleet on a hub with peers (TMUXRC_DEMO_PEERS=1, demo_fleet.PEER_ROWS): lab's panes
+// wear its chip, gpu is offline, and the filter menu and the graph's lens add Machine.
+const PEERS = [
+  ["machines-wide-list", WIDE, "light", "#pane=%2509"],
+  ["machines-wide-filter", WIDE, "dark", "", (page) => page.click("#side-filter-picker summary")],
+  ["machines-wide-filtered", WIDE, "light", "#mach=lab"],
+  ["machines-wide-graph", WIDE, "light", "#view=graph", (page) => page.click('.fg-lenses [data-lens="machine"]')],
+  ["machines-mobile-list", PHONE, "light", ""],
+  ["machines-mobile-list-dark", PHONE, "dark", ""],
+];
+
 // The same fleet with a second Claude account (TMUXRC_DEMO_ACCOUNTS=2, demo_fleet.PERSONAL):
 // badges, the strip by urgency, grouped Plan usage, the picker, the filter and Accounts….
 // Everything above is the one-account state, which must look as it did before accounts.
@@ -419,6 +430,7 @@ try {
   demos.push([SHOTS, await startDemo(tree)]); // each pushed as it starts, so a later failure closes it
   demos.push([TWO_ACCOUNTS, await startDemo(tree, { TMUXRC_DEMO_ACCOUNTS: "2" })]);
   demos.push([GRAPH, await startDemo(tree, { TMUXRC_DEMO_GRAPH: "1" })]);
+  demos.push([PEERS, await startDemo(tree, { TMUXRC_DEMO_PEERS: "1" })]);
   for (const [shots, demo] of demos) for (const [name, viewport, colorScheme, hash, step, crop] of shots) {
     const speaking = name === "website-voice" || name === "website-voice-phone";
     const page = await demo.open(viewport, colorScheme, hash, speaking ? stubVoice : undefined, async (page) => {
