@@ -1533,3 +1533,150 @@ def test_state_marks_a_question_kept_over_a_failed_parse(monkeypatch, _screen):
     assert "parse_ok" not in state()["panes"][0]
     watcher.parse_valid = False
     assert state()["panes"][0]["parse_ok"] is False
+
+
+def test_send_accepts_a_menu_answer_after_a_width_reflow(monkeypatch, _screen):
+    """Opening a pane fits its width (267->265 or 50->265), redrawing a menu's full-width
+    rule and soft wraps. The same menu at another width must still take its answer token,
+    while any changed command, duration, or word boundary is still refused with 409."""
+    narrow = (
+        f"Command\n{'─' * 50}\n\n"
+        "Reason: Syncing files to the shared bucket.\n"
+        "Requesting permission for:\n   sleep 10s\n\n"
+        "Run this command?\n"
+        "> 1. Yes, run command\n"
+        "  2. Yes, and always allow in this\nconversation\n"
+        "  3. No, cancel\n"
+    )
+    wide = (
+        f"Command\n{'─' * 120}\n\n"
+        "Reason: Syncing files to the shared bucket.\n"
+        "Requesting permission for:\n   sleep 10s\n\n"
+        "Run this command?\n"
+        "> 1. Yes, run command\n"
+        "  2. Yes, and always allow in this conversation\n"
+        "  3. No, cancel\n"
+    )
+    question = {"prompt": "Run this command?", "answer_style": "menu",
+                "options": ["Yes, run command", "Yes, and always allow in this conversation",
+                            "No, cancel"]}
+    watcher = Watcher()
+    watcher.states = [waiting(question, narrow)]
+    tap, token, sent = _send_app(monkeypatch, watcher)
+    # A different duration or word boundary is still refused.
+    _screen[0] = wide.replace("sleep 10s", "sleep 20s")
+    assert tap(token()).status_code == 409
+    _screen[0] = wide.replace("sleep 10s", "sleep10s")
+    assert tap(token()).status_code == 409
+    assert sent == []
+    # The same menu reflowed at a new width is accepted without waiting on a reparse.
+    _screen[0] = wide
+    assert tap(token()).status_code == 200
+    assert sent == ["1"]
+
+
+def test_send_accepts_a_menu_under_a_block_edge_after_a_width_reflow(monkeypatch, _screen):
+    """Claude draws some dialogs under a full-width `▔` edge: refitting the pane redraws it
+    at the new width, which must not refuse the card's answer token."""
+    def screen(width, command="sleep 10s"):
+        return (f"\u25cf Bash({command})\n{'\u2594' * width}\n Switch model?\n\n"
+                " \u276f 1. Yes, switch\n   2. No, go back\n")
+    question = {"prompt": "Switch model?", "answer_style": "menu",
+                "options": ["Yes, switch", "No, go back"]}
+    watcher = Watcher()
+    watcher.states = [waiting(question, screen(40))]
+    tap, token, sent = _send_app(monkeypatch, watcher)
+    _screen[0] = screen(90).replace("Switch model?", "Switch effort?")
+    assert tap(token()).status_code == 409
+    _screen[0] = screen(90)
+    assert tap(token()).status_code == 200
+    assert sent == ["1"]
+
+
+def test_send_refuses_a_menu_whose_command_lost_a_literal_edge_glyph(monkeypatch, _screen):
+    """A box's gutters are dropped from the answer key, but a command's own trailing glyph
+    is not one: `rm -- draft│` and `rm -- draft` target different files."""
+    def screen(cmd):
+        return (f"{'─' * 50}\nRequesting permission for:\n   {cmd}\n\n"
+                "Run this command?\n> 1. Yes, run command\n  2. No, cancel\n")
+    question = {"prompt": "Run this command?", "answer_style": "menu",
+                "options": ["Yes, run command", "No, cancel"]}
+    watcher = Watcher()
+    watcher.states = [waiting(question, screen("rm -- draft\u2502"))]
+    tap, token, sent = _send_app(monkeypatch, watcher)
+    _screen[0] = screen("rm -- draft")
+    assert tap(token()).status_code == 409
+    assert sent == []
+
+
+def test_send_refuses_a_menu_whose_file_write_lost_a_leading_bar(monkeypatch, _screen):
+    """An unboxed menu's leading `│` can be the payload of the file it writes, not a
+    gutter: approving `│ branch` must not write `branch`."""
+    def screen(line):
+        return (f"{'─' * 50}\nRequesting permission for:\n   cat > diagram.txt <<'EOF'\n"
+                f"   {line}\n   EOF\n\nRun this command?\n> 1. Yes, run command\n"
+                "  2. No, cancel\n")
+    question = {"prompt": "Run this command?", "answer_style": "menu",
+                "options": ["Yes, run command", "No, cancel"]}
+    for old in ("\u2502 branch", "\u2502 branch \u2502"):
+        watcher = Watcher()
+        watcher.states = [waiting(question, screen(old))]
+        tap, token, sent = _send_app(monkeypatch, watcher)
+        _screen[0] = screen("branch")
+        assert tap(token()).status_code == 409
+        assert sent == []
+
+
+def test_send_refuses_a_menu_whose_framed_file_write_swapped_a_gutter(monkeypatch, _screen):
+    """A heredoc can write a whole box: approving `│ tree │` must not write `┃ tree ┃`."""
+    def screen(bar):
+        return (f"{'─' * 50}\nRequesting permission for:\ncat > diagram.txt <<'EOF'\n"
+                f"\u256d{'─' * 8}\u256e\n{bar} tree {bar}\n\u2570{'─' * 8}\u256f\nEOF\n\n"
+                "Run this command?\n> 1. Yes, run command\n  2. No, cancel\n")
+    question = {"prompt": "Run this command?", "answer_style": "menu",
+                "options": ["Yes, run command", "No, cancel"]}
+    watcher = Watcher()
+    watcher.states = [waiting(question, screen("\u2502"))]
+    tap, token, sent = _send_app(monkeypatch, watcher)
+    _screen[0] = screen("\u2503")
+    assert tap(token()).status_code == 409
+    assert sent == []
+
+
+def test_send_refuses_a_menu_whose_mixed_gutter_file_write_moved_a_glyph(monkeypatch, _screen):
+    """A framed payload drawing both `│` and `┃`: swapping their sides, or which row has
+    which, is a different file write."""
+    def screen(*rows):
+        body = "\n".join(rows)
+        return (f"{'─' * 50}\nRequesting permission for:\ncat > diagram.txt <<'EOF'\n"
+                f"\u256d{'─' * 8}\u256e\n{body}\n\u2570{'─' * 8}\u256f\nEOF\n\n"
+                "Run this command?\n> 1. Yes, run command\n  2. No, cancel\n")
+    question = {"prompt": "Run this command?", "answer_style": "menu",
+                "options": ["Yes, run command", "No, cancel"]}
+    light, heavy = "\u2502", "\u2503"
+    for before, after in [((f"{light} tree {heavy}",), (f"{heavy} tree {light}",)),
+                          ((f"{light} a {light}", f"{heavy} b {heavy}"),
+                           (f"{heavy} a {heavy}", f"{light} b {light}"))]:
+        watcher = Watcher()
+        watcher.states = [waiting(question, screen(*before))]
+        tap, token, sent = _send_app(monkeypatch, watcher)
+        _screen[0] = screen(*after)
+        assert tap(token()).status_code == 409
+        assert sent == []
+
+
+def test_send_refuses_a_menu_whose_file_write_swapped_a_block_glyph(monkeypatch, _screen):
+    """A glyph-only payload row is content, not a rule: approving a write of `███` must not
+    write `░░░`."""
+    def screen(glyph):
+        return (f"{'─' * 50}\nRequesting permission for:\n   cat > bar.txt <<'EOF'\n"
+                f"   {glyph * 8}\n   EOF\n\nRun this command?\n> 1. Yes, run command\n"
+                "  2. No, cancel\n")
+    question = {"prompt": "Run this command?", "answer_style": "menu",
+                "options": ["Yes, run command", "No, cancel"]}
+    watcher = Watcher()
+    watcher.states = [waiting(question, screen("\u2588"))]
+    tap, token, sent = _send_app(monkeypatch, watcher)
+    _screen[0] = screen("\u2591")
+    assert tap(token()).status_code == 409
+    assert sent == []

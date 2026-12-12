@@ -15,6 +15,7 @@ import subprocess
 import threading
 import time
 from contextlib import suppress
+from itertools import groupby
 
 from . import tmux
 
@@ -36,6 +37,7 @@ _FMT = "\t".join(["#{window_panes}", "#{window_zoomed_flag}", "#{pane_active}",
                   f"#{{{MARK}}}", "#{P:#{pane_id} }"])
 
 _REFLOWED = re.compile(r"[\s\u2500-\u259f]+")  # whitespace, box drawing, block elements
+_GUTTERS = ("│", "┃")  # a box's sides, which Claude draws on every row inside it
 _lock = threading.Lock()  # one read-decide-resize at a time
 # pane -> when the first and the latest still-unread resizes of its window began
 _resized: dict[str, tuple[float, float]] = {}
@@ -67,6 +69,66 @@ def reflow_key(text: str, sep: str = "") -> str:
     nothing else (markers such as a draft's placeholder are content). With a `sep`, each
     run of it becomes one, so words stay apart ("ls a b" is not "ls ab")."""
     return _REFLOWED.sub(sep, text).strip()
+
+
+def answer_key(rows: str) -> str:
+    """A menu's rows regardless of the width they were laid out at, for its answer token.
+    Only what a reflow redraws is dropped: line breaks with their padding, blank rows, the
+    length of a line-drawing rule (`───` keys as `─`, `╭───╮` as `╭─╮`; block glyphs such
+    as `█` are kept as drawn, save a first row of `▔` from column 0: the dialog edge
+    question_rows starts at; a command's own rule row still counts), and a box's
+    gutters on each row with their padding. A box is only one framed on its own rows from
+    column 0 (a `╭` top, then only `│…│` rows, to a `╰` bottom or the last row, since
+    question_rows ends inside the box); its rows key as one `│ … │` cell, so its text may
+    rewrap, opened by the one gutter glyph it uses (a framed payload that swaps `│`
+    for `┃` on a row is another command). A box mixing both glyphs keys row by row,
+    gutters and all, since which side or row each sits on is content. In an unboxed
+    menu a leading `│` may be a command's payload (a heredoc writing a diagram), so
+    `│ branch` and `branch` never share a key, at the cost of a reparse when such a row
+    rewraps. Stricter than
+    reflow_key, so two commands that differ in a row's own spacing or a literal glyph never
+    collide ("rm 'a  b'" is not "rm 'a b'"). A break and its indentation can't be told
+    from a wrap on screen, so a menu that differs only there shares a key, and an app's
+    mid-word wrap ("--dry-" / "run") keeps the key changed, costing a reparse rather than a
+    collision."""
+    lines = rows.split("\n")
+    inside: set[int] = set()  # rows between a box's own top and bottom
+    top = None
+
+    def frame(end: int) -> None:  # rows top+1..end are a box if one gutter glyph draws them
+        run = range(top + 1, end)
+        if len({c for j in run for c in (lines[j].strip()[0], lines[j].strip()[-1])}) < 2:
+            inside.update(run)
+
+    for i, row in enumerate(lines):
+        edge = row.rstrip()
+        if edge[:1] == "╭":
+            top = i
+        elif edge[:1] == "╰" and top is not None:
+            frame(i)
+            top = None
+        elif not (len(edge) > 1 and edge[0] in _GUTTERS and edge[-1] in _GUTTERS):
+            top = None  # not a box row: whatever opened above was no frame
+    if top is not None:  # question_rows ends at the last option, still inside its box
+        frame(len(lines))
+    keyed: list[str] = []
+    for i, row in enumerate(lines):
+        text = row.strip()
+        if i in inside:  # a box's rows key as one `│ … │` cell, however its text wraps
+            if i - 1 not in inside:  # opened by the gutter glyph the whole box uses
+                keyed.append(text[0])
+            text = text[1:-1].strip()
+        # A glyph-only row keeps its glyphs, but a run of one line-drawing glyph is a rule
+        # whose length a reflow redraws: `╭───╮` keys as `╭─╮`, while `███` and `░░░` differ.
+        cell = text if reflow_key(text) else "".join(
+            c if "\u2500" <= c <= "\u257f" else "".join(g) for c, g in groupby(text))
+        if i == 0 and row.rstrip() and not row.rstrip().strip("▔"):
+            cell = "▔"  # Claude's dialog edge (question_rows starts there): its length too
+        if cell and not (cell == "─" and keyed[-1:] == ["─"]):
+            keyed.append(cell)
+        if i in inside and i + 1 not in inside:
+            keyed.append(_GUTTERS[0])
+    return " ".join(keyed)
 
 
 def _in_use(clients: str) -> set[str]:

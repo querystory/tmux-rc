@@ -343,6 +343,101 @@ def test_reflow_key_ignores_layout_not_content():
     assert fit.reflow_key(narrow) != fit.reflow_key(narrow + "Ship it now?")
 
 
+def test_answer_key_collapses_wraps_and_rules_but_not_a_row_s_own_text():
+    """A menu's answer token survives a reflow, but never confuses two commands that differ
+    only in their own spacing or a literal box-drawing glyph."""
+    def menu(cmd, rule=40, wrap=False):
+        tail = "allow in this\n    conversation" if wrap else "allow in this conversation"
+        return f"{'\u2500' * rule}\n   {cmd}\n> 1. Yes\n  2. Yes, and always {tail}\n"
+    key = fit.answer_key
+    assert key(menu("rm -- 'draft backup'")) == key(menu("rm -- 'draft backup'", 120, wrap=True))
+    assert key(menu("rm -- 'draft  backup'")) != key(menu("rm -- 'draft backup'"))
+    assert key(menu("rm -- 'draft\u2500backup'")) != key(menu("rm -- 'draft backup'"))
+    assert key(menu("ls a b")) != key(menu("ls ab"))
+    # A command's own rule row is content: dropping it changes the key, its length does not.
+    heredoc = "cat > notes <<EOF\n    \u2500\u2500\u2500\n    EOF"
+    assert key(menu(heredoc)) != key(menu(heredoc.replace("    \u2500\u2500\u2500\n", "")))
+    assert key(menu(heredoc)) == key(menu(heredoc.replace("\u2500" * 3, "\u2500" * 9), 90))
+    # Block glyphs are payload, never a rule: a heredoc writing `███` is not one writing `░░░`.
+    bar = "cat > bar <<EOF\n    {}\n    EOF"
+    assert key(menu(bar.format("\u2588" * 3))) != key(menu(bar.format("\u2591" * 3)))
+    assert key(menu(bar.format("\u2500" * 3))) != key(menu(bar.format("\u2550" * 3)))
+    # Claude's `▔` dialog edge is redrawn at each width too; a `▔` row below it is payload.
+    edge = "{}\n Switch model?\n\u276f 1. Yes\n  2. No"
+    assert key(edge.format("\u2594" * 40)) == key(edge.format("\u2594" * 90))
+    assert key(f"{'\u2500' * 9}\n\u2594\u2594\n1. Yes") != key(f"{'\u2500' * 9}\n\u2594\n1. Yes")
+
+
+def test_answer_key_ignores_a_box_s_gutters_and_padding_at_any_width():
+    """Claude's permission box pads every row to its right edge, and a wrapped prompt
+    repeats its left gutter on each row: neither is the menu's content."""
+    def box(width, lines):
+        inner = width - 4
+        rows = [f"\u2502 {line.ljust(inner)} \u2502" for line in lines]
+        edge = "\u2500" * (width - 2)
+        return "\n".join([f"\u256d{edge}\u256e", *rows, f"\u2570{edge}\u256f"])
+    body = ["Bash command", "", "  make lint", "", "Do you want to proceed?",
+            "\u276f 1. Yes", "  2. No"]
+    key = fit.answer_key
+    assert key(box(40, body)) == key(box(90, body))
+    assert key(box(40, body)) != key(box(90, [r.replace("lint", "test") for r in body]))
+    # Only a box's own padding goes: a command's literal edge glyph is content.
+    assert key("   rm -- draft\u2502\n> 1. Yes") != key("   rm -- draft\n> 1. Yes")
+    assert key(box(40, ["rm -- draft\u2502"])) != key(box(40, ["rm -- draft"]))
+    assert key(box(40, ["\u2502 branch"])) != key(box(40, ["branch"]))
+    # A box's gutter style is content too: a framed payload whose row swaps `│` for `┃`.
+    heavy = box(40, ["tree"]).replace("\u2502 tree", "\u2503 tree")
+    heavy = heavy[:heavy.rindex("\u2502")] + "\u2503" + heavy[heavy.rindex("\u2502") + 1:]
+    assert key(heavy) != key(box(40, ["tree"]))
+    # A box mixing both glyphs keys row by row: which side and row each sits on is content.
+    def mixed(*rows):
+        return "\n".join(["\u256d\u2500\u2500\u256e", *rows, "\u2570\u2500\u2500\u256f"])
+    light, heavy = "\u2502", "\u2503"
+    assert key(mixed(f"{light} tree {heavy}")) != key(mixed(f"{heavy} tree {light}"))
+    assert key(mixed(f"{light} a {light}", f"{heavy} b {heavy}")) \
+        != key(mixed(f"{heavy} a {heavy}", f"{light} b {light}"))
+
+
+def test_frame_fp_of_a_boxed_menu_is_the_same_at_any_width():
+    """frame_fp keys a menu by question_rows, which stop at its last option inside the box,
+    before the `╰` bottom: the box's padding still goes, and its command still counts."""
+    def box(width, cmd):
+        lines = ["Bash command", "", f"  {cmd}", "", "Do you want to proceed?",
+                 "\u276f 1. Yes", "  2. No"]
+        rows = [f"\u2502 {line.ljust(width - 4)} \u2502" for line in lines]
+        edge = "\u2500" * (width - 2)
+        return "\n".join([f"\u256d{edge}\u256e", *rows, f"\u2570{edge}\u256f"])
+    menu = {"prompt": "Do you want to proceed?", "answer_style": "menu",
+            "options": ["Yes", "No"]}
+    fp = watcher.Watcher(target=None, use_llm=False, history=None).frame_fp
+    assert fp(box(40, "make lint"), menu) == fp(box(90, "make lint"), menu)
+    assert fp(box(40, "make lint"), menu) != fp(box(90, "make test"), menu)
+    # Narrow enough to wrap the prompt, the box's rows still key as one cell.
+    wrapped = box(90, "make lint").replace(
+        "\u2502 Do you want to proceed?".ljust(89) + "\u2502",
+        "\u2502 Do you want to".ljust(25) + "\u2502\n\u2502 proceed?".ljust(27) + "\u2502")
+    assert "\u2502 proceed?" in wrapped
+    assert fp(wrapped, menu) == fp(box(40, "make lint"), menu)
+
+
+def test_answer_key_keeps_a_leading_bar_outside_a_box():
+    """With no box framed on its own rows, a row's leading or trailing `│` may be a
+    command's payload (a heredoc writing a diagram), so it is never taken for a gutter."""
+    def menu(*payload):
+        rows = "\n".join(f"   {line}" for line in payload)
+        return (f"{'\u2500' * 50}\n   cat > diagram.txt <<'EOF'\n{rows}\n   EOF\n"
+                "Do you want to proceed?\n\u276f 1. Yes\n  2. No")
+    key = fit.answer_key
+    assert key(menu("\u2502 branch")) != key(menu("branch"))
+    assert key(menu("\u2502 branch \u2502")) != key(menu("branch"))
+    # Unindented too: only a frame that opens with `╭` and closes with `╰` marks a box.
+    bare = "\u2500" * 50 + "\n{}\n\u276f 1. Yes\n  2. No"
+    assert key(bare.format("\u2502 branch")) != key(bare.format("branch"))
+    assert key(bare.format("\u2502 branch \u2502")) != key(bare.format("branch"))
+    assert key(bare.format("\u256d\u2500\u256e\n\u2502 branch \u2502\n\u2570\u2500\u256f")) != \
+        key(bare.format("\u256d\u2500\u256e\nbranch\n\u2570\u2500\u256f"))
+
+
 def test_a_reflow_ignores_timers_but_not_news():
     screen = T.VISIBLE_SCREEN
     wide = f"older output\n{screen}\u256d\u2500\u2500\u2500\u256e\nthe release ships on thursday\n"
@@ -360,3 +455,53 @@ def test_a_reflow_ignores_timers_but_not_news():
     assert not watcher._reflowed(f"{screen}\u276f Run the checks", ghost)
     # Scrollback that fell out of the capture costs a parse rather than risk the above.
     assert not watcher._reflowed(f"the release\n{screen}ships on\nthursday\n", wide)
+
+
+def test_fit_reflow_with_a_menu_question_keeps_the_card_and_frame(monkeypatch):
+    """Reflowing a pane holding a menu question does not reparse when its reflow-invariant
+    frame_fp still matches, and still reparses if the menu's command changed under the
+    redraw (even when _fingerprint strips the duration)."""
+    menu = {"prompt": "Run this command?", "answer_style": "menu",
+            "options": ["Yes", "No"]}
+    narrow = f"{'─' * 40}\nRun sleep 10s?\n> 1. Yes\n  2. No\n"
+    wide = f"{'─' * 100}\nRun sleep 10s?\n> 1. Yes\n  2. No\n"
+    changed = f"{'─' * 100}\nRun sleep 20s?\n> 1. Yes\n  2. No\n"
+    screens, parses = [narrow], []
+    pane = T.Pane("s", "0", "agy", "0", "%1", "agy", "t", "/tmp")
+    w = watcher.Watcher(target=None, use_llm=False, history=None)
+    monkeypatch.setattr(watcher.tmux, "server_running", lambda: True)
+    monkeypatch.setattr(watcher.tmux, "list_panes", lambda: [pane])
+    monkeypatch.setattr(watcher.tmux, "capture_pane", lambda *a, **k: screens[0])
+    monkeypatch.setattr(fit, "release_attached", lambda *a, **k: None)
+    monkeypatch.setattr(watcher.transcript, "last_reply", lambda *a: None)
+    monkeypatch.setattr(watcher.transcript, "turn_live", lambda *a: None)
+    monkeypatch.setattr(watcher.transcript, "turn", lambda *a: None)
+    monkeypatch.setattr(watcher.transcript, "model", lambda *a: None)
+    monkeypatch.setattr(watcher, "CONFIRM_SECONDS", 0)
+
+    def fake_classify(*a, **k):
+        parses.append(screens[0])
+        return {"tool": "antigravity", "activity": "waiting", "waiting_on": "user",
+                "headline": "Asking permission", "question": dict(menu)}
+
+    monkeypatch.setattr(watcher, "classify", fake_classify)
+    w._tick()
+    assert len(parses) == 1
+    first_frame = w.states[0]["frame"]
+
+    # Pure width reflow: hold during redraw, skip reparse once settled, keep frame valid.
+    screens[0] = wide
+    monkeypatch.setattr(fit, "just_resized", lambda *a: "redraw")
+    w._tick()
+    assert len(parses) == 1
+    monkeypatch.setattr(fit, "just_resized", lambda *a: "settled")
+    w._tick()
+    assert len(parses) == 1
+    assert w.frame_fp(wide, menu) == first_frame
+
+    # Command changed under the redraw (sleep 10s -> 20s, same _fingerprint): must reparse.
+    screens[0] = changed
+    monkeypatch.setattr(fit, "just_resized", lambda *a: "settled")
+    w._tick()
+    assert len(parses) == 2
+    assert w.states[0]["frame"] != first_frame
