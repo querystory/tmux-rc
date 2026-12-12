@@ -231,12 +231,16 @@ class PushStore:
                 turns[pane] = turn
                 self._save()
 
-    def keep(self, panes: set[str]) -> None:
-        """Forget the turns of panes gone (not in `panes`): what bounds the store."""
+    def keep(self, panes: set[str], machines: set[str] = frozenset()) -> None:
+        """Forget the turns of panes gone (not in `panes`): what bounds the store. A pane of
+        one of `machines` (peers out of sight) is kept: it may be there still, and its
+        turn told about must not buzz again once its machine is back."""
+        def kept(key: str) -> bool:
+            return key in panes or key.partition(":")[0] in machines
         with self._lock:
             data = self._load()
-            if not set(data["turns"]) <= panes:
-                data["turns"] = {k: v for k, v in data["turns"].items() if k in panes}
+            if not all(map(kept, data["turns"])):
+                data["turns"] = {k: v for k, v in data["turns"].items() if kept(k)}
                 self._save()
 
     def revoke_all(self) -> int:
@@ -503,8 +507,12 @@ def _push_text(value, limit: int) -> str:
 class PushManager:
     def __init__(self, watcher, store: PushStore | None = None, *, clock=time.monotonic,
                  sender=None, scratch: Path | None = None, shoot=lambda _item: None,
-                 settled=lambda _item: None):
+                 settled=lambda _item: None, fleet=None):
         self.watcher = watcher
+        # Other machines' daemons (peers.py): a hub raises their panes' pushes too, since
+        # the phone subscribes only here (docs/design/multi-machine.md, "Push
+        # notifications from peers").
+        self.fleet = fleet
         self.store = store or PushStore()
         self.sender = sender or PushSender(self.store)
         self.clock = clock
@@ -557,7 +565,7 @@ class PushManager:
         return self.sender.send({"title": "Chat needs you", "body": _push_text(text, 400),
                           "tag": "chat", "url": "/m", "chat": card, "actions": []})
 
-    def answer(self, nonce: str, option_index: int) -> tuple[str, str]:
+    def _redeem(self, nonce: str, option_index: int) -> dict:
         now = self.clock()
         with self._lock:
             issued = self._nonces.pop(nonce, None)
@@ -565,6 +573,31 @@ class PushManager:
             raise ValueError("notification answer expired or was already used")
         if option_index not in issued["indices"]:
             raise ValueError("option was not offered by this notification")
+        return issued
+
+    async def reply(self, nonce: str, option_index: int, headers=()) -> tuple[str, str]:
+        """A notification's answer: typed here, or for a peer's pane sent to that peer.
+        The hub adds no guard of its own to a peer's: it sends the menu digit with the
+        question token the peer's /api/state carried, and the peer's /send claims it
+        (claim_question) against its own pane, generation and screen, as for an answer
+        tapped in the app. `headers`: the tap's, passed on for the peer's audit log."""
+        issued = self._redeem(nonce, option_index)
+        if "token" not in issued:
+            return await asyncio.to_thread(self._type, issued, option_index)
+        question = issued["question"]
+        keys = option_keys(question, option_index)
+        await self.fleet.send(issued["pane_id"], {
+            "keys": keys, "enter": question.get("answer_style") not in ONE_KEY, "literal": True,
+            "question": issued["token"]}, list(headers))
+        return issued["pane_id"], keys
+
+    def answer(self, nonce: str, option_index: int) -> tuple[str, str]:
+        """A notification's answer on one of this machine's panes, typed here."""
+        return self._type(self._redeem(nonce, option_index), option_index)
+
+    def _type(self, issued: dict, option_index: int) -> tuple[str, str]:
+        if "token" in issued:
+            raise ValueError("a peer's pane is answered by its own machine")
         if (self.watcher.pane_input_generation(issued["pane_id"])
                 != issued["input_generation"]):
             raise ValueError("the pane received newer input")
@@ -673,21 +706,30 @@ class PushManager:
         return message if sent or not self.store.subscriptions() else None
 
     def evaluate(self) -> None:
-        if self._stopping.is_set() or self.watcher.is_stale():
+        if self._stopping.is_set():
             return
         now = self.clock()
-        booted = self.watcher.booted()  # before the copy: then it lists every pane
+        # A stale local watcher holds back only the local panes (their last states still
+        # count as active, so their settle times and nonces keep): peers are followed apart.
+        stale = self.watcher.is_stale()
+        booted = not stale and self.watcher.booted()  # before the copy: then it lists every pane
         panes = [dict(s) for s in self.watcher.states]
+        # A peer's panes as the hub lists them ("lab:%3"), from a state its own watcher
+        # says is live. Its parse validity and birth come with the state (server.get_state).
+        remote, unseen = self.fleet.current() if self.fleet else ([], set())
         active: set[tuple[str, str]] = set()
         candidates = []
-        for pane in panes:
+        for pane in panes + remote:
             pane_id = pane.get("pane_id")
-            if (not isinstance(pane_id, str)
-                    or not self.watcher.pane_parse_valid(pane_id)):
+            peer = "machine" in pane  # only fleet.panes() names one
+            fresh = peer or not stale
+            if not isinstance(pane_id, str) or not (
+                    pane.get("parse_ok", True) if peer
+                    else self.watcher.pane_parse_valid(pane_id)):
                 continue
             if (pane.get("activity") != "waiting"
                     or pane.get("waiting_on") == "external"):
-                if pane.get("activity") in ("idle", "waiting"):  # it ended asking nothing
+                if pane.get("activity") in ("idle", "waiting") and fresh:  # it ended asking nothing
                     self.store.tell(_pane_key(pane), pane.get("turn"))
                 continue
             # The snapshot's own birth: held_question checks it against the live one, so
@@ -698,11 +740,12 @@ class PushManager:
             if previous is None or (previous[0], previous[2]) != (fp, pane.get("turn")):
                 self._stable[pane_id] = (fp, now, pane.get("turn"))
                 continue
-            if now - previous[1] >= SETTLE_SECONDS:
-                candidates.append((pane, fp, question))
+            if now - previous[1] >= SETTLE_SECONDS and fresh:
+                candidates.append((pane, fp, question, peer))
 
-        if booted:  # the rest are gone
-            self.store.keep({_pane_key(p) for p in panes if isinstance(p.get("pane_id"), str)})
+        if booted:  # the rest are gone; an unreachable peer's are only out of sight
+            self.store.keep({_pane_key(p) for p in panes + remote
+                             if isinstance(p.get("pane_id"), str)}, unseen)
         self._ready = {k: at for k, at in self._ready.items() if now - at < READY_QUIET_SECONDS}
         self._stable = {pid: value for pid, value in self._stable.items()
                         if (pid, value[0]) in active}
@@ -719,14 +762,16 @@ class PushManager:
                         or (issued["pane_id"], issued["fingerprint"]) not in active):
                     self._nonces.pop(nonce, None)
 
-        for pane, fp, question in candidates:
+        for pane, fp, question, peer in candidates:
             pane_id = pane["pane_id"]
+            # A peer's pane's incarnation is the one its peer published; ours, the live one.
+            birth = pane.get("birth") if peer else self.watcher.pane_birth(pane_id)
             # Evidence, not wording: a turn already told about (before a restart, too) is
             # not news however its card reads now (re-read after a resize, by a new parser),
             # and a new one is, however alike.
             if self.store.told(_pane_key(pane), turn := pane.get("turn")):
                 continue
-            rate = self._rates[(pane_id, self.watcher.pane_birth(pane_id))]
+            rate = self._rates[(pane_id, birth)]
             if len(rate) >= RATE_MAX:
                 continue
             offered = renderable_options(question)[:2] if question else []
@@ -751,8 +796,10 @@ class PushManager:
             style = (question or {}).get("answer_style")
             if (style == "cursor" or (style == "menu" and not question.get("context"))
                     or (style == "menu" and is_approval(question) and not question.get("ask"))
-                    or (items and len(body) > PUSH_BODY_MAX)
-                    or not self.watcher.pane_birth(pane_id)):
+                    or (items and len(body) > PUSH_BODY_MAX) or not birth
+                    # A peer's pane is answered by the peer, which guards only an answer
+                    # that carries its question token, and it issues one for one-key styles alone.
+                    or (peer and not (style in ONE_KEY and isinstance(question.get("fp"), str)))):
                 offered = []
             if not question and (pane_id, pane.get("birth")) in self._ready:
                 self.store.tell(_pane_key(pane), turn)  # a plain turn ended: "Ready" was the news
@@ -763,6 +810,8 @@ class PushManager:
                     self._nonces[nonce] = {
                         "pane_id": pane_id, "fingerprint": fp,
                         "indices": {index for index, _ in offered},
+                        # A peer's: the token its /send claims, and the rows it maps to keys.
+                        **({"token": question["fp"], "question": question} if peer else {}),
                         # Both from the published snapshot the question came from, as
                         # /api/state takes them: a live generation would vouch for a
                         # stale frame whose successor's parse has not landed yet.
