@@ -49,7 +49,7 @@ def test_working_prs_accumulate_but_a_visible_pr_list_adds_nothing(monkeypatch):
 
     first = w._tick_pane(pane)
     assert first["prs"] == [{"repo": "example-org/example-app", "number": 4955}]
-    assert "working_prs" not in first
+    assert first["working_prs"] == first["prs"]  # what this read works on (pr_titles.shown)
 
     listed = w._tick_pane(pane)
     assert listed["prs"] == first["prs"]
@@ -229,3 +229,18 @@ def test_a_screen_link_keeps_when_it_first_showed_until_it_leaves():
     w._first_seen({"pane_id": "%1", "updated_at": 700, "links": [{"href": []}, a]})  # no TypeError
     w._gc(alive=set())
     assert "%1" not in w._link_seen
+
+
+def test_a_new_conversation_in_the_pane_does_not_inherit_the_last_ones_prs(monkeypatch):
+    w, on = Watcher(None), {"sessionId": "old"}
+    monkeypatch.setattr(W.transcript, "claude_session", lambda pane: on)
+    w._accumulate_prs("%1", [{"repo": "example-org/example-app", "number": 1}], _Pane())
+    on = {"sessionId": "new"}
+    w._accumulate_prs("%1", [{"repo": "example-org/example-app", "number": 2}], _Pane())
+    w._prs["%1"].append({"repo": "example-org/example-app", "number": 3})  # an older card's
+    monkeypatch.setattr(W.stale, "check", lambda s, p: {"session_id": "new"})
+    monkeypatch.setattr(w._pr_titles, "enrich", list)
+    w._parse_valid["%1"], w.use_llm = True, False
+    s = w._finish({"pane_id": "%1"}, _Pane())
+    assert [p["number"] for p in s["stale"]["prs"]] == [2, 3]  # the verdict never reads #1
+    assert [p["number"] for p in s["prs"]] == [1, 2, 3]  # the links are the pane's, as ever
