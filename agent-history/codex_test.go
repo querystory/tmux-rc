@@ -152,6 +152,7 @@ func TestCodexPRsByCommandShape(t *testing.T) {
 		{`["/bin/bash","-lc","gh pr -R o/r create"]`, "https://github.com/o/r/pull/7"},
 		{`["/bin/bash","-lc","gh pr view 7 # then create"]`, ""},
 		{`["/bin/bash","-lc","high pr create"]`, ""},
+		{`["/bin/bash","-lc","gh pr create --fill || gh pr view 7"]`, ""},
 		{`["/bin/bash","-lc","git commit -m 'next; gh pr create' && gh pr view 7"]`, ""},
 		{`["/bin/bash","-lc","git commit -m \"a \\\"q\\\"; gh pr create\" && gh pr view 7"]`, ""},
 		{`["/bin/bash","-lc","gh pr create --title 'Beds; edging' --body \"x\""]`, "https://github.com/o/r/pull/7"},
@@ -162,6 +163,19 @@ func TestCodexPRsByCommandShape(t *testing.T) {
 		must(t, err)
 		check(t, c.command, strings.Join(s.PRs, ","), c.want)
 	}
+}
+
+// A thread resumed headless (codex exec resume) marks the prompts sent then as exec.
+func TestCodexHeadlessResumeMarksItsPrompts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rollout-2026-09-01T10-00-00-"+codexID+".jsonl")
+	must(t, os.WriteFile(path, []byte(`{"timestamp":"t1","type":"session_meta","payload":{"source":"cli"}}
+{"timestamp":"t2","type":"event_msg","payload":{"type":"user_message","message":"edge the beds"}}
+{"timestamp":"t3","type":"session_meta","payload":{"source":"exec"}}
+{"timestamp":"t4","type":"event_msg","payload":{"type":"user_message","message":"report progress"}}
+`), 0o600))
+	s, err := ReadCodex([]string{path})
+	must(t, err)
+	check(t, "kinds", fmt.Sprint(s.Messages), "[{t2 user edge the beds} {t4 exec report progress}]")
 }
 
 // Expunge removes a thread's rollouts and its entries but not its subagents' rollouts, so a

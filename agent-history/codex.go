@@ -54,7 +54,8 @@ func creates(line []byte) bool {
 // Quoted text is dropped first and gh must then start a command (the argv, a shell's -c
 // script, or after ; & | or a newline), so a create inside a commit message is not one.
 // Any other command's URLs are PRs it looked at, not its work, and output with more URLs
-// than creates can't say which is which, so it links none.
+// than creates can't say which is which, so it links none; nor does a create with a fallback
+// (||), whose URL may be the fallback's.
 var (
 	prCreate = regexp.MustCompile(`(?:^|[;&|(\n]|\s-l?c)\s*gh(?:\s+-\S+(?:\s+[^\s-]\S*)?)*\s+pr(?:\s+-\S+(?:\s+[^\s-]\S*)?)*\s+create\b`)
 	quoted   = regexp.MustCompile(`'[^']*'|"(?:\\.|[^"\\])*"`)
@@ -83,7 +84,7 @@ func ReadCodex(files []string) (Session, error) {
 	// The source is the latest file, the one retention deletes last.
 	s := Session{Harness: "codex", Source: files[len(files)-1]}
 	s.ID = codexThreadID(files[0])
-	lastActive := ""
+	lastActive, kind := "", "user"
 	for _, f := range files {
 		err := scanLines(f, func(line []byte) error {
 			// Every line starts with its timestamp; reading it there spares decoding the
@@ -111,10 +112,14 @@ func ReadCodex(files []string) (Session, error) {
 				s.Parent = p.Parent
 				s.seen(rec.Timestamp, p.Cwd, p.Git.Branch)
 				json.Unmarshal(p.Source, &s.Entrypoint)
+				kind = "user"
+				if s.Entrypoint == "exec" { // a headless run (codex exec, resumed or not) sends the prompts
+					kind = "exec"
+				}
 			case p.Type == "user_message":
-				s.said(rec.Timestamp, "user", p.Message)
+				s.said(rec.Timestamp, kind, p.Message)
 			case p.Item.Type == "UserMessage":
-				s.said(rec.Timestamp, "user", p.Item.Content)
+				s.said(rec.Timestamp, kind, p.Item.Content)
 			case p.Item.Type == "CommandExecution" && p.Item.ExitCode == 0:
 				made := prCreate.FindAllString(quoted.ReplaceAllString(strings.Join(p.Item.Command, " "), ""), -1)
 				var urls []string
@@ -123,7 +128,7 @@ func ReadCodex(files []string) (Session, error) {
 						urls = append(urls, url)
 					}
 				}
-				if len(urls) <= len(made) {
+				if len(urls) <= len(made) && !strings.Contains(strings.Join(p.Item.Command, " "), "||") {
 					for _, url := range urls {
 						s.opened(url)
 					}

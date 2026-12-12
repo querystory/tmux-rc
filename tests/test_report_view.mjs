@@ -92,3 +92,14 @@ test("another pane starts folded, and one with no report shows none", async () =
     assert.equal(v.mount.hidden, true);
   }
 });
+
+test("a reopening keeps its own answer, though the first one's arrives later", async () => {
+  let first;
+  const v = view([new Promise((r) => { first = r; }), report({ stepped_in: 4 })]);
+  v.update(pane());
+  v.open(); v.open(); v.open(); // open, fold, open again: both ask the same
+  await settle();
+  first(report({ stepped_in: 1 }));
+  await settle();
+  assert.match(v.body(), /4 messages/);
+});

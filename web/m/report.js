@@ -33,7 +33,7 @@ export function reportHtml(r, { licon, working = false, all = false }) {
 }
 
 export function setupReport({ mount, request, slow, licon }) {
-  let pane = null, key = "", open = false, all = false, got = null, error = "", asked = "", drawn = "";
+  let pane = null, key = "", open = false, all = false, got = null, error = "", asked = "", drawn = "", loads = 0;
   const [button, body] = ["button", "div"].map((t) => document.createElement(t));
   Object.assign(button, { type: "button", className: "report-open" });
   body.id = "report-body";
@@ -54,11 +54,11 @@ export function setupReport({ mount, request, slow, licon }) {
   // Asked for on opening, and again when the session goes quiet after more work. The daemon
   // keeps the model's part until the transcript changes, so a reopening costs a GitHub read.
   async function load() {
-    const ask = asked = `${key} ${pane.state_since} ${isRunning(pane)}`;
+    const ask = asked = `${key} ${pane.state_since} ${isRunning(pane)}`, mine = ++loads; // a reopening asks the same
     let next = got, why = "";
     try { next = await request(`/api/panes/${encodeURIComponent(pane.pane_id)}/report?birth=${encodeURIComponent(pane.birth)}`, {}, slow); }
     catch (err) { why = err.detail || err.message; }
-    if (asked === ask) { got = next; error = why; render(); }
+    if (asked === ask && mine === loads) { got = next; error = why; render(); }
   }
   button.onclick = () => { open = !open; if (open) { error = ""; load(); } else asked = ""; render(); };
   body.addEventListener("click", (e) => { if (e.target.closest("[data-all]")) { all = !all; render(); } });

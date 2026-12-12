@@ -190,7 +190,7 @@ def typed(entry: dict) -> list[str]:
         if line.startswith("## ") and sep and _when(stamp):  # not a heading someone pasted
             said.append("")
             kind = how
-        elif said and kind != "sdk":
+        elif said and kind not in ("sdk", "exec"):
             said[-1] += line + "\n"
     said = [t.strip() for t in said]
     return [t for t in said if t and (not t.startswith("/") or len(t.split()) > 1)]

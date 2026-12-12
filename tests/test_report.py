@@ -73,7 +73,7 @@ def test_stepping_in_counts_the_persons_messages_after_the_first(world):
     entry(world.root, f"claude/{SID}.md", session_id=SID, messages=[
         ("typed", "Plan the beds.\n\n## 2 · not a message: a heading I pasted"),
         ("typed", "/model opus"), ("typed", "/compact"),  # the second asks for nothing
-        ("queued", "Use larch."), ("sdk", "a headless prompt")])
+        ("queued", "Use larch."), ("sdk", "a headless prompt"), ("exec", "codex exec resume")])
     assert world.build()["stepped_in"] == 2
 
 
