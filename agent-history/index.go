@@ -29,7 +29,7 @@ func indexPath(harness, parent, id string) string {
 // Format versions the entry layout. Entries are skipped by mtime alone, so a new
 // layout would otherwise only reach sessions that happen to change; reconcile
 // rebuilds everything once when the recorded format differs.
-const Format = "2" // 2: resume_argv
+const Format = "3" // 3: Freehand activity timestamps (2: resume_argv)
 
 // A harness is one coding agent whose sessions are indexed.
 type harness struct {
@@ -230,9 +230,10 @@ func writeAtomic(path string, data []byte, mtime time.Time) error {
 	return os.Rename(tmp.Name(), path)
 }
 
-// MarkMissing flags entries whose transcript the harness has deleted. The entry keeps
+// MarkMissing flags entries whose source is gone; absent also covers a deleted row
+// in a shared database that still exists. The entry keeps
 // working (header, messages, summary); it just can't be grepped for detail or resumed.
-func MarkMissing(entry string) error {
+func MarkMissing(entry string, absent bool) error {
 	data, err := os.ReadFile(entry)
 	if err != nil {
 		return err
@@ -251,8 +252,10 @@ func MarkMissing(entry string) error {
 		if err != nil {
 			return fmt.Errorf("%s: bad source line: %w", entry, err)
 		}
-		if _, err := os.Stat(src); !errors.Is(err, os.ErrNotExist) {
-			return err // present, or unknown: either way not known to be gone
+		if !absent {
+			if _, err := os.Stat(src); !errors.Is(err, os.ErrNotExist) {
+				return err // present, or unknown: either way not known to be gone
+			}
 		}
 		// The epoch mtime matches no transcript, so one restored later gets rebuilt.
 		return writeAtomic(entry, bytes.Replace(data, []byte(line), []byte(line+"source_missing: true\n"), 1), time.Unix(0, 0))

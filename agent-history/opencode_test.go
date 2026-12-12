@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -74,5 +75,57 @@ func TestReconcileIndexesOpencode(t *testing.T) {
 func TestOpencodeIdentityPathWithHash(t *testing.T) {
 	if id, _ := opencodeIdentity("/data/archive#1/opencode.db#ses_main"); id != "ses_main" {
 		t.Fatalf("id = %q, want ses_main", id)
+	}
+}
+
+// The database survives a session deletion; only a successful listing proves it gone.
+func TestOpencodeDeletedSession(t *testing.T) {
+	t.Setenv("AGENT_HISTORY_DIR", t.TempDir())
+	db := filepath.Join(t.TempDir(), "opencode.db")
+	must(t, os.WriteFile(db, nil, 0o600))
+	fixture := strings.ReplaceAll(opencodeFixture, "/data/opencode.db", db)
+	t.Setenv("OPENCODE_ROWS", fixture)
+	Reconcile("opencode")
+	path := indexPath("opencode", "", "ses_main")
+	var rows []map[string]any
+	must(t, json.Unmarshal([]byte(fixture), &rows))
+	remaining, err := json.Marshal(rows[2:]) // remove only ses_main's rows
+	must(t, err)
+	t.Setenv("OPENCODE_ROWS", string(remaining))
+	Reconcile("opencode")
+	e, err := ReadEntry(path)
+	must(t, err)
+	if !e.SourceMissing || !strings.Contains(e.body, "tomato") || e.ResumeArgv != nil {
+		t.Fatalf("deleted session lost its history or still appears resumable: %+v", e)
+	}
+	other, err := ReadEntry(indexPath("opencode", "", "ses_new"))
+	must(t, err)
+	if other.SourceMissing {
+		t.Fatal("marked an existing row missing")
+	}
+	t.Setenv("OPENCODE_ROWS", fixture) // same row timestamps must still clear the flag
+	Reconcile("opencode")
+	e, err = ReadEntry(path)
+	must(t, err)
+	if e.SourceMissing || e.ResumeArgv == nil {
+		t.Fatal("restored row still marked missing")
+	}
+	for _, unavailable := range []string{"malformed", "uninstalled", "unselected"} {
+		t.Run(unavailable, func(t *testing.T) {
+			t.Setenv("OPENCODE_ROWS", "not json")
+			only := "opencode"
+			if unavailable == "uninstalled" {
+				t.Setenv("PATH", t.TempDir())
+			}
+			if unavailable == "unselected" {
+				only = "freehand"
+			}
+			Reconcile(only)
+			e, err := ReadEntry(path)
+			must(t, err)
+			if e.SourceMissing {
+				t.Fatal("an unavailable listing was treated as a deletion")
+			}
+		})
 	}
 }

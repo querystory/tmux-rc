@@ -240,6 +240,7 @@ func recordedFormat() string {
 
 func reconcileAll(force bool, only ...string) (ok bool) {
 	ok = true
+	opencodeListed := false
 	check := func(err error) {
 		report(err)
 		ok = ok && err == nil
@@ -250,6 +251,9 @@ func reconcileAll(force bool, only ...string) (ok bool) {
 		}
 		sessions, err := h.sessions()
 		check(err)
+		if h.name == "opencode" {
+			opencodeListed = err == nil && opencodeRows != nil
+		}
 		copies, err := latestCopies(h, sessions)
 		check(err)
 		for _, files := range copies {
@@ -259,7 +263,12 @@ func reconcileAll(force bool, only ...string) (ok bool) {
 	entries, err := indexEntries()
 	check(err)
 	for _, e := range entries {
-		check(MarkMissing(e))
+		absent := false
+		if opencodeListed && strings.HasPrefix(e, filepath.Join(Root(), "index", "opencode")+string(os.PathSeparator)) {
+			_, present := opencodeRows[strings.TrimSuffix(filepath.Base(e), ".md")]
+			absent = !present
+		}
+		check(MarkMissing(e, absent))
 	}
 	return ok
 }

@@ -645,3 +645,17 @@ def test_a_pane_keeps_its_sessions_pages_after_a_restore(tmp_path, monkeypatch):
     os.utime(tmp_path / "status" / "thumb.webp", (now + 5, now + 5))  # shot again: a new URL
     made = scratch.made_by(tmp_path, "%9", states, [], lambda e: e["running"]["tmux_pane"])
     assert made[0]["thumb"] == f"status/thumb.webp?v={int(now) + 5}"
+
+
+def test_freehand_writer_after_a_long_turn(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path))
+    source = tmp_path / "session.json"
+    source.write_text("{}")
+    (tmp_path / "transcript.json").write_text('{"items":[{"text":"/scratch/garden-chart/"}]}')
+    at = 1796121000  # 2026-12-01T10:30:00Z, half an hour after the last human message
+    index = tmp_path / "index"
+    _entry(index, "freehand", "garden", source, "2026-12-01T10:00:00Z", "2026-12-01T10:00:00Z")
+    assert agent_history.writers(scratch._MENTION, {"garden-chart": at}) == {}
+    _entry(index, "freehand", "garden", source, "2026-12-01T10:00:00Z", "2026-12-01T10:30:00Z")
+    found = agent_history.writers(scratch._MENTION, {"garden-chart": at})
+    assert found["garden-chart"]["session_id"] == "garden"

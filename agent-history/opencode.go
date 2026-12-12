@@ -29,9 +29,10 @@ type opencodeSession struct {
 }
 
 // opencodeRows holds the last listing, which read and identity answer from.
-var opencodeRows = map[string]opencodeSession{}
+var opencodeRows map[string]opencodeSession
 
 func opencodeSessions() ([][]string, error) {
+	opencodeRows = nil // nil means no successful listing, not an empty database
 	// --pure: no user plugins, so a plugin that calls the hook can't run inside this.
 	out, err := exec.Command("opencode", "db", "--pure", "--format", "json", opencodeQuery).Output()
 	if errors.Is(err, exec.ErrNotFound) {

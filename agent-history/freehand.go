@@ -52,6 +52,12 @@ func ReadFreehand(files []string) (Session, error) {
 			s.seen(at, "", "")
 		}
 	}
+	// A turn may keep working long after the last typed message.
+	if active, err := os.Stat(filepath.Join(filepath.Dir(files[0]), ".state", "meta.json")); err == nil {
+		s.LastActive = max(s.LastActive, stamp(active.ModTime().UnixMilli()))
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return Session{}, err
+	}
 	if s.Cwd != "" {
 		s.ResumeArgv = []string{"freehand", "--resume", s.ID}
 	}
@@ -64,7 +70,7 @@ func freehandSessions() ([][]string, error) {
 	paths, err := find(freehandSessionsDir(), "session.json", 2)
 	var out [][]string
 	for _, p := range paths {
-		out = append(out, []string{p, filepath.Join(filepath.Dir(p), "messages.json")})
+		out = append(out, []string{p, filepath.Join(filepath.Dir(p), "messages.json"), filepath.Join(filepath.Dir(p), ".state", "meta.json")})
 	}
 	return out, err
 }

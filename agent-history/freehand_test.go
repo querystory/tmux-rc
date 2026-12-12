@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 // writeFreehand lays out a session as Freehand does and returns its files.
@@ -59,4 +61,37 @@ func TestReadFreehandMalformed(t *testing.T) {
 	if _, err := ReadFreehand(files); err == nil {
 		t.Error("read a truncated messages.json without error")
 	}
+}
+
+// Native activity advances without another human message; older sessions have no marker.
+func TestFreehandActivityReindexes(t *testing.T) {
+	t.Setenv("FREEHAND_HOME", t.TempDir())
+	t.Setenv("AGENT_HISTORY_DIR", t.TempDir())
+	files := writeFreehand(t, "long-garden-turn", `{"cwd":"/src/garden","created":"2026-12-01T10:00:00+0000","interactive":true}`, `[{"text":"draw the garden","time":1796119200}]`)
+	asked := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	for _, file := range files {
+		must(t, os.Chtimes(file, asked, asked))
+	}
+	Reconcile("freehand")
+	entry := indexPath("freehand", "", "long-garden-turn")
+	e, err := ReadEntry(entry)
+	must(t, err)
+	check(t, "older session activity", e.LastActive, stamp(asked.UnixMilli()))
+	active := filepath.Join(filepath.Dir(files[0]), ".state", "meta.json")
+	must(t, os.WriteFile(active, []byte(`{"turn":12}`), 0o600))
+	done := asked.Add(30 * time.Minute)
+	must(t, os.Chtimes(active, done, done))
+	Reconcile("freehand")
+	e, err = ReadEntry(entry)
+	must(t, err)
+	check(t, "activity after a long turn", e.LastActive, stamp(done.UnixMilli()))
+	if !strings.Contains(e.body, "draw the garden") {
+		t.Error("activity changed the human messages")
+	}
+	// The marker cannot move activity backwards past a later typed message.
+	must(t, os.Chtimes(active, asked.Add(-time.Hour), asked.Add(-time.Hour)))
+	Reconcile("freehand")
+	e, err = ReadEntry(entry)
+	must(t, err)
+	check(t, "older marker", e.LastActive, stamp(asked.UnixMilli()))
 }
