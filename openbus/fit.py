@@ -80,10 +80,12 @@ def answer_key(rows: str) -> str:
     gutters on each row with their padding. A box is only one framed on its own rows from
     column 0 (a `╭` top, then only `│…│` rows, to a `╰` bottom or the last row, since
     question_rows ends inside the box); its rows key as one `│ … │` cell, so its text may
-    rewrap, opened by the set of gutter glyphs it uses (a framed payload that swaps `│`
-    for `┃` on a row is another command). In an unboxed menu a leading `│` may be a
-    command's payload (a heredoc writing a diagram), so `│ branch` and `branch` never
-    share a key, at the cost of a reparse when such a row rewraps. Stricter than
+    rewrap, opened by the one gutter glyph it uses (a framed payload that swaps `│`
+    for `┃` on a row is another command). A box mixing both glyphs keys row by row,
+    gutters and all, since which side or row each sits on is content. In an unboxed
+    menu a leading `│` may be a command's payload (a heredoc writing a diagram), so
+    `│ branch` and `branch` never share a key, at the cost of a reparse when such a row
+    rewraps. Stricter than
     reflow_key, so two commands that differ in a row's own spacing or a literal glyph never
     collide ("rm 'a  b'" is not "rm 'a b'"). A break and its indentation can't be told
     from a wrap on screen, so a menu that differs only there shares a key, and an app's
@@ -92,25 +94,29 @@ def answer_key(rows: str) -> str:
     lines = rows.split("\n")
     inside: set[int] = set()  # rows between a box's own top and bottom
     top = None
+
+    def frame(end: int) -> None:  # rows top+1..end are a box if one gutter glyph draws them
+        run = range(top + 1, end)
+        if len({c for j in run for c in (lines[j].strip()[0], lines[j].strip()[-1])}) < 2:
+            inside.update(run)
+
     for i, row in enumerate(lines):
         edge = row.rstrip()
         if edge[:1] == "╭":
             top = i
         elif edge[:1] == "╰" and top is not None:
-            inside.update(range(top + 1, i))
+            frame(i)
             top = None
         elif not (len(edge) > 1 and edge[0] in _GUTTERS and edge[-1] in _GUTTERS):
             top = None  # not a box row: whatever opened above was no frame
     if top is not None:  # question_rows ends at the last option, still inside its box
-        inside.update(range(top + 1, len(lines)))
+        frame(len(lines))
     keyed: list[str] = []
     for i, row in enumerate(lines):
         text = row.strip()
         if i in inside:  # a box's rows key as one `│ … │` cell, however its text wraps
-            if i - 1 not in inside:  # opened by the gutter glyphs the whole box uses
-                run = range(i, next(j for j in range(i, len(lines) + 1) if j not in inside))
-                keyed.append("".join(sorted({c for j in run for c in
-                                             (lines[j].strip()[0], lines[j].strip()[-1])})))
+            if i - 1 not in inside:  # opened by the gutter glyph the whole box uses
+                keyed.append(text[0])
             text = text[1:-1].strip()
         # A glyph-only row keeps its glyphs, but a run of one line-drawing glyph is a rule
         # whose length a reflow redraws: `╭───╮` keys as `╭─╮`, while `███` and `░░░` differ.

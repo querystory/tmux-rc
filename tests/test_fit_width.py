@@ -389,6 +389,13 @@ def test_answer_key_ignores_a_box_s_gutters_and_padding_at_any_width():
     heavy = box(40, ["tree"]).replace("\u2502 tree", "\u2503 tree")
     heavy = heavy[:heavy.rindex("\u2502")] + "\u2503" + heavy[heavy.rindex("\u2502") + 1:]
     assert key(heavy) != key(box(40, ["tree"]))
+    # A box mixing both glyphs keys row by row: which side and row each sits on is content.
+    def mixed(*rows):
+        return "\n".join(["\u256d\u2500\u2500\u256e", *rows, "\u2570\u2500\u2500\u256f"])
+    light, heavy = "\u2502", "\u2503"
+    assert key(mixed(f"{light} tree {heavy}")) != key(mixed(f"{heavy} tree {light}"))
+    assert key(mixed(f"{light} a {light}", f"{heavy} b {heavy}")) \
+        != key(mixed(f"{heavy} a {heavy}", f"{light} b {light}"))
 
 
 def test_frame_fp_of_a_boxed_menu_is_the_same_at_any_width():

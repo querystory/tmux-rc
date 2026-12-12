@@ -1369,6 +1369,28 @@ def test_send_refuses_a_menu_whose_framed_file_write_swapped_a_gutter(monkeypatc
     assert sent == []
 
 
+def test_send_refuses_a_menu_whose_mixed_gutter_file_write_moved_a_glyph(monkeypatch, _screen):
+    """A framed payload drawing both `│` and `┃`: swapping their sides, or which row has
+    which, is a different file write."""
+    def screen(*rows):
+        body = "\n".join(rows)
+        return (f"{'─' * 50}\nRequesting permission for:\ncat > diagram.txt <<'EOF'\n"
+                f"\u256d{'─' * 8}\u256e\n{body}\n\u2570{'─' * 8}\u256f\nEOF\n\n"
+                "Run this command?\n> 1. Yes, run command\n  2. No, cancel\n")
+    question = {"prompt": "Run this command?", "answer_style": "menu",
+                "options": ["Yes, run command", "No, cancel"]}
+    light, heavy = "\u2502", "\u2503"
+    for before, after in [((f"{light} tree {heavy}",), (f"{heavy} tree {light}",)),
+                          ((f"{light} a {light}", f"{heavy} b {heavy}"),
+                           (f"{heavy} a {heavy}", f"{light} b {light}"))]:
+        watcher = Watcher()
+        watcher.states = [waiting(question, screen(*before))]
+        tap, token, sent = _send_app(monkeypatch, watcher)
+        _screen[0] = screen(*after)
+        assert tap(token()).status_code == 409
+        assert sent == []
+
+
 def test_send_refuses_a_menu_whose_file_write_swapped_a_block_glyph(monkeypatch, _screen):
     """A glyph-only payload row is content, not a rule: approving a write of `███` must not
     write `░░░`."""
