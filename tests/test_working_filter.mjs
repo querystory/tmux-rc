@@ -27,3 +27,9 @@ test("a question still needs you, whatever its subagents are doing", () => {
   assert.equal(matchesFilter(pane, ["working"], now), false);
   assert.equal(activityLabel(pane), "Needs you");
 });
+
+test("a stale pane is in Stale alone, however recently its state changed", () => {
+  const pane = { ...idle, state_since: now / 1000 - 5, stale: { since: now / 1000 - 9 * 86400, rss: 4e8 } };
+  const groups = ["attention", "working", "blocked", "finished", "stale", "idle"].filter((f) => matchesFilter(pane, [f], now));
+  assert.deepEqual(groups, ["stale"]);
+});

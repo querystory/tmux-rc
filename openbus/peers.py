@@ -228,9 +228,11 @@ class Fleet:
         return {p.name: d for p, d in zip(online, docs, strict=True) if isinstance(d, dict)}
 
     def machines(self, host: str) -> list[dict]:
+        # `booted`: its inventory is known, so a pane missing from it is gone, not pending.
         return [{"name": host, "online": True}] + [
             {"name": p.name, "online": p.state is not None, "error": p.error,
-             "stale": bool(p.state and p.state.get("stale"))}
+             "stale": bool(p.state and p.state.get("stale")),
+             "booted": bool(p.state) and p.state.get("booted") is not False}
             for p in self.peers.values()]
 
     def route(self, value) -> tuple[Peer, str] | None:
@@ -383,18 +385,23 @@ class PeerProxy:
         query = [(k, v) for k, v in request.query_params.multi_items() if k != "machine"]
         path, body, named = scope["path"], None, {}  # machine name -> its Peer; "" the hub
         pane, slash, rest = path.removeprefix("/api/panes/").partition("/")
-        if path.startswith("/api/panes/") and (hit := fleet.route(pane)):
+        # Only a pane id: "lab:0.0" is still the hub's own session lab, window 0, pane 0.
+        if path.startswith("/api/panes/") and (hit := fleet.route(pane)) and hit[1].startswith("%"):
             path = f"/api/panes/{quote(hit[1], safe='')}{slash}{rest}"
             named[hit[0].name] = hit[0]
-        elif path.startswith("/api/panes/%"):
+        # Any other pane path is a local tmux address (%id or session:window.pane, as
+        # tmux.find_pane takes); Scratch is per machine too.
+        elif path.startswith("/api/scratch/") or (pane and path.startswith("/api/panes/")):
             named[""] = None
         if machine := request.query_params.get("machine"):  # "" or none: the hub
             if machine not in fleet.peers:
                 return await PlainTextResponse(f"No machine {machine}",
                                                status_code=404)(scope, receive, send)
             named[machine] = fleet.peers[machine]
+        # Only a body of a stated, small size is read to look: a chunked one (no length) or a
+        # large one streams on untouched, under the route's own limits.
         if request.method in ("POST", "PUT") and request.headers.get(
-                "content-type", "").startswith("application/json") and int(
+                "content-type", "").startswith("application/json") and 0 < int(
                 request.headers.get("content-length") or 0) <= BODY_MAX:
             body = await request.body()
             with suppress(ValueError):
