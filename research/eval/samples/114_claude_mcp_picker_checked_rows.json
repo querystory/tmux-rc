@@ -13,8 +13,7 @@
         "next": "Down",
         "prev": "Up",
         "select": "Enter"
-      },
-      "prompt": "Manage MCP servers"
+      }
     },
     "headline": "Showing the MCP server manager to pick a server"
   }
