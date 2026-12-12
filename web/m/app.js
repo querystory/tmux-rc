@@ -143,9 +143,9 @@ const paneUrl = (id, path) => `/api/panes/${encodeURIComponent(id)}/${path}`;
 // the hub sends a call that names one to its machine. A call that names neither, like the
 // launchers, says which with ?machine=; "" is the hub's own.
 const machineOf = (session) => { const [m, rest] = String(session || "").split(":"); return rest !== undefined && machines.some((x, i) => i && x.name === m) ? m : ""; };
-const peerOf = (id) => machines.find((m, i) => i && m.name === machineOf(id)); // the peer a pane id is on
+const peerAt = (id) => machines.find((m, i) => i && m.name === machineOf(id)); // the peer a pane id is on
 // A launch's grace waits out a stalled watcher: the hub's, or for a peer's pane, that peer's (awaitingLaunch).
-const staleFor = (id) => stateStale || !!peerOf(id)?.stale;
+const staleFor = (id) => stateStale || !!peerAt(id)?.stale;
 const keyPrefix = () => panes.find((p) => p.pane_id === active)?.prefix ?? prefix; // the active pane's machine's
 // Accounts (accounts.js) and Scratch are each machine's own: a peer's pane gets neither from the hub.
 const onPeer = (p) => String(p?.pane_id || "").includes(":");
@@ -1316,7 +1316,7 @@ function render() {
   // this rather than on `booted` alone, so the grace reads as "still loading" throughout
   // instead of announcing the pane unavailable on a screen we are deliberately holding.
   // A peer's pane waits on that machine's inventory too (peers.py machines: booted).
-  const settled = booted && peerOf(active)?.booted !== false && !awaitingLaunch(launched, active, Date.now(), staleFor(active));
+  const settled = booted && peerAt(active)?.booted !== false && !awaitingLaunch(launched, active, Date.now(), staleFor(active));
   if (settled && loaded && !pane) { leaveMissingPane(active); return; }
   text($("pane-title"), (pane && paneName(pane)) || (settled ? "Pane unavailable" : "Loading pane"));
   // Expunge is offered only where it can work: a Claude Code or Codex pane (the server refuses the rest anyway).
