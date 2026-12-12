@@ -197,106 +197,41 @@ restricts watching to a *single* pane, so it is a blunt instrument: today it is 
 right answer when you have one agent you care about, and the wrong one when you have a
 fleet plus a stray `top`. Closing the `top` pane is often the better fix.
 
-## Freehand: instructions, Scratch and the limits of integration
+## Freehand
 
-Freehand works as a watched pane without installing an agent plugin. The default **+**
-menu already includes `freehand`. Install and sign into the CLI separately, for example
-with uv and Freehand's interactive login:
+Install the CLI and sign in:
 
 ```sh
 uv tool install freehand-ai
-freehand --version
 freehand login
 ```
 
-New windows run with the **tmux server's** environment, not the daemon's, so `freehand`
-must be on the PATH of the tmux server (set it in your login shell before tmux starts, or
-`tmux set-environment -g PATH ...`). Adding it only to the daemon's unit silences the
-availability check while the window still fails with "command not found". Alternatively,
-give an absolute command in `TMUXRC_LAUNCHERS`. The pane keeps its Freehand identity whichever model backend it uses. tmux-rc
-also filters its pen spinner and elapsed timer from change fingerprints, so those alone
-do not trigger a new classifier call.
+The **+** menu already includes Freehand. Its command must be on the **tmux server's
+PATH**, not just the daemon's; alternatively use an absolute command in
+`TMUXRC_LAUNCHERS`.
 
-### Give it the shared instructions
+Freehand reads `$FREEHAND_HOME/AGENTS.md` (default `~/.freehand/AGENTS.md`) at session
+start. Link it to your shared instructions using
+[the shared-file setup](deploy/previews.md#one-instruction-file-for-every-agent),
+checking that the target exists rather than just the symlink. Start a new session after
+linking it.
 
-Freehand reads `$FREEHAND_HOME/AGENTS.md` (default `~/.freehand/AGENTS.md`) for every new
-session. Follow [one instruction file for every agent](deploy/previews.md#one-instruction-file-for-every-agent)
-to link it to your shared instructions, including [the Scratch snippet](scratch.md#the-agent-snippet).
-For a machine that already has the shared file:
+Project instructions load from the Git root down to the starting directory, not from
+child repositories or a later shell `cd`. Start in the intended repository/worktree;
+untrusted projects omit their own instructions and skills, but not global instructions.
 
-```sh
-mkdir -p "${FREEHAND_HOME:-$HOME/.freehand}"
-ln -s "$HOME/.config/agents/AGENTS.md" "${FREEHAND_HOME:-$HOME/.freehand}/AGENTS.md"
-```
+For previews, follow [Scratch setup](deploy/previews.md#telling-agents-about-it) and
+[the agent snippet](scratch.md#the-agent-snippet). Environment advertising supplies the
+location, not instructions; only new panes inherit the advertised variables.
 
-Check that the shared target exists first. Do not overwrite an existing instructions
-file: merge its contents into the shared one before linking. `ln -s` deliberately refuses
-to replace it. Check with both `test -f "${FREEHAND_HOME:-$HOME/.freehand}/AGENTS.md"` and
-`readlink -f "${FREEHAND_HOME:-$HOME/.freehand}/AGENTS.md"`: a symlink alone can be broken.
-Start a new Freehand session after changing instructions; they enter context at the start,
-not on each shell `cd`.
+`make install-agent-hooks` configures Claude Code, not Freehand safety hooks. **Do not
+point Freehand directly at `tmux-rc-agent-guard`: their event formats differ and the
+Claude guard ignores Freehand's payload.** A clean doctor result does not prove
+Freehand policy enforcement.
 
-For project instructions, Freehand walks from the Git root down to the starting directory,
-reading the first of `AGENTS.md` or `CLAUDE.md` in each directory. It does not scan child
-repositories. Start in the repository or worktree whose guidance you want, and accept its
-trust prompt only if you trust it. Declining trust leaves project instructions and
-project skills out, but does not disable your global instructions. For this repository,
-develop in a worktree off `origin/main`, not the live deploy directory (see `AGENTS.md`).
-
-### Check Scratch independently of instructions
-
-Knowing *where* to write and knowing *what* to write are separate setup steps. Enable
-[Scratch advertising](deploy/previews.md#telling-agents-about-it), then open a **new tmux
-pane** and check:
-
-```sh
-command -v freehand
-env | grep '^TMUXRC_SCRATCH_'
-test -f "${FREEHAND_HOME:-$HOME/.freehand}/AGENTS.md"
-```
-
-Advertising puts `TMUXRC_SCRATCH_DIR`, `TMUXRC_SCRATCH_URL` and
-`TMUXRC_SCRATCH_LOCAL_URL` in new panes' environment; it does not create an instructions
-file. Have the agent write `meta.json` first, then an `index.md` or `index.html` under a
-new Scratch subfolder, as the snippet describes. Check its local URL for **200** (not
-202, which means still in progress), and open the public URL from your device. Neither
-step needs another server or tunnel.
-
-### Hooks are a different integration
-
-`make install-agent-hooks` installs **Claude Code** hooks into Claude's settings, not
-Freehand's. `make doctor` checks those hooks, the helper and units on **this host only**
-(it never contacts peers, so check each peer separately); it does **not** verify Freehand's instructions, hook settings or transcript support.
-A clean doctor result is not evidence that Freehand has the safety guard.
-
-Freehand's native hooks, as implemented in Freehand 0.1.3, live under `hooks` in
-`$FREEHAND_HOME/config.json`: `on_session_start`, `pre_bash`, `post_bash` and `post_turn`.
-A failing `pre_bash` blocks the command; the others are observational. These are user
-settings, never repository hooks. The event shapes are different:
-
-```json
-{"event":"pre_bash","session":"example-session","cwd":"/tmp/example-worktree","command":"git status"}
-```
-
-The Claude guard expects `tool_name: "Bash"` and `tool_input: {"command": ...}` instead.
-**Do not point a Freehand hook straight at `tmux-rc-agent-guard`: it ignores that event
-shape and allows the call.** tmux-rc does not yet ship a Freehand adapter, installer or
-check. An adapter would need to translate the event, preserve its working directory and
-blocking result, and be tested with synthetic events before being enabled. Even adapted,
-the current guard checks command text and selected Git operations, not arbitrary shell
-writes; it is a mistake catcher, not a security sandbox. Repo safety rules apply with or
-without a hook.
-
-### Watched panes are not transcript history
-
-Freehand's launcher, classification, model subtitle and pane-history recording are
-supported. The separate `agent-history` helper currently reads **Claude Code, Codex and
-omp** transcripts only. Freehand therefore has no transcript-backed search/resume,
-closed-conversation Scratch resume, or conversation binding for fleet restore through
-that helper. A live Scratch page can still name its maker with `meta.json`'s `pane`.
-To resume manually, use Freehand's own `freehand --resume <session-id>` from the right
-directory; this is not automatic tmux-rc recovery. Its account picker also does not
-isolate Freehand logins: authenticate with Freehand itself.
+For supported transcript readers, refresh hooks and resume limitations, see
+[agent-history](https://github.com/querystory/tmux-rc/tree/main/agent-history).
+Pane recognition alone does not imply automatic conversation recovery.
 
 ## Antigravity (`agy`): accounts and gcloud ADC
 

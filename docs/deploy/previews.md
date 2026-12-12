@@ -122,12 +122,8 @@ omp 18.4, Gemini CLI 0.63) and Claude Code's memory documentation for `@~/` impo
 was exercised end to end. opencode also falls back to `~/.claude/CLAUDE.md` when it has no
 global `AGENTS.md`, which the symlink makes moot.
 
-For Freehand, check that the target exists with
-`test -f "${FREEHAND_HOME:-$HOME/.freehand}/AGENTS.md"` and start a new session after
-linking it. Project instructions depend on the starting directory and trust decision;
-Scratch environment advertising does not supply instructions. See
-[Freehand setup and integration limits](../agent-setup.md#freehand-instructions-scratch-and-the-limits-of-integration),
-including why the Claude-only hook installer does not protect Freehand.
+For Freehand's startup-directory, trust and hook caveats, see
+[Freehand setup](../agent-setup.md#freehand).
 
 ## What it exposes, and what it won't run
 
