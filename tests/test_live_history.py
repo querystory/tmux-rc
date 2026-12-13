@@ -395,6 +395,15 @@ def test_client_runs_the_binary_with_a_literal_query(monkeypatch, tmp_path):
                     'printf \'{"session_id":"x"%s}\\n\' "$r"\n')
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "work"))
     assert agent_history.get_many(["x"]) == {"x": {"session_id": "x", "running": {"pid": 7}}}
+    # A writer the extra scan could not check, or failed on, is not a confirmed exit.
+    quiet = {"session_id": "x", "running_unknown": True}
+    fake.write_text('#!/bin/sh\n'
+                    'if [ -n "$CLAUDE_CONFIG_DIR" ]; then r=\',"running_unknown":true\'; fi\n'
+                    'printf \'{"session_id":"x"%s}\\n\' "$r"\n')
+    assert agent_history.get_many(["x"]) == {"x": quiet}
+    fake.write_text('#!/bin/sh\n[ -n "$CLAUDE_CONFIG_DIR" ] && exit 2\n'
+                    'printf \'{"session_id":"x"}\\n\'\n')
+    assert agent_history.get_many(["x"]) == {"x": quiet}
     monkeypatch.setenv("TMUXRC_AGENT_HISTORY", str(tmp_path / "missing"))
     assert agent_history.binary() is None and agent_history.resolve("q") is None
 

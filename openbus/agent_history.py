@@ -77,7 +77,9 @@ def get_many(session_ids: list[str]) -> dict[str, dict] | None:
     unknown id left out; None if agent-history is unavailable or failed. Liveness is
     scanned across every default account, as for live(), and also in an inherited
     CLAUDE_CONFIG_DIR outside them, which no default scan sees: a writer is running if
-    either scan finds it so."""
+    either scan finds it so, and has exited only if both say so. One scan cannot vouch
+    for the other's account, so a writer the extra scan failed on, or could not check
+    (`running_unknown`), stays unknown rather than looking like a confirmed exit."""
     exe = binary()
     if not exe:
         return None
@@ -87,9 +89,13 @@ def get_many(session_ids: list[str]) -> dict[str, dict] | None:
     found = _get(exe, session_ids, env)
     extra = os.environ.get("CLAUDE_CONFIG_DIR")
     if found is not None and extra and not _default_account(extra):
-        for sid, e in (_get(exe, session_ids, {**env, "CLAUDE_CONFIG_DIR": extra}) or {}).items():
-            if e.get("running") or sid not in found:
+        other = _get(exe, session_ids, {**env, "CLAUDE_CONFIG_DIR": extra})
+        for sid in session_ids if other is None else other:
+            e, mine = (other or {}).get(sid), found.get(sid)
+            if e and (e.get("running") or mine is None):
                 found[sid] = e
+            elif mine and not mine.get("running") and (e is None or e.get("running_unknown")):
+                found[sid] = {**mine, "running_unknown": True}
     return found
 
 
