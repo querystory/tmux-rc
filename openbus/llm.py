@@ -79,8 +79,8 @@ _live_totals = {"sessions": 0, "cost": 0.0, "in_tokens": 0, "out_tokens": 0}
 _started = time.time()
 
 
-def record_live_usage(*, in_tokens: int, out_tokens: int, cost: float, provider: str,
-                      model: str) -> None:
+def record_live_usage(*, in_tokens: int, cached: int, out_tokens: int, cost: float,
+                      provider: str, model: str) -> None:
     """Fold one Live Mode session's cumulative usage into the running totals (called once
     at session end with the session's totals). Best-effort — metering never breaks a
     session."""
@@ -89,7 +89,7 @@ def record_live_usage(*, in_tokens: int, out_tokens: int, cost: float, provider:
         _live_totals["in_tokens"] += in_tokens
         _live_totals["out_tokens"] += out_tokens
         _live_totals["cost"] += cost
-        _log_usage("live", provider, model, (in_tokens, 0, out_tokens, cost))
+        _log_usage("live", provider, model, (in_tokens, cached, out_tokens, cost))
     except Exception:  # noqa: BLE001
         pass
 

@@ -48,10 +48,10 @@ def test_a_failed_call_logs_its_kind(lines, monkeypatch):
 
 
 def test_a_live_session_logs_as_live(lines):
-    llm.record_live_usage(in_tokens=5, out_tokens=7, cost=0.25, provider="vertex",
+    llm.record_live_usage(in_tokens=5, cached=4, out_tokens=7, cost=0.25, provider="vertex",
                           model="example-live")
     assert lines[-1] | {"ts": 0} == {"ts": 0, "kind": "live", "provider": "vertex",
-                                     "model": "example-live", "in": 5, "cached": 0,
+                                     "model": "example-live", "in": 5, "cached": 4,
                                      "out": 7, "cost": 0.25}
 
 
@@ -108,3 +108,11 @@ def test_like_needs_a_known_kind(tmp_path):
     log.write_text(_line(1, "summary"))
     with pytest.raises(SystemExit):
         llm_costs.main(["--log", str(log), "--like", "digest", "--calls-per-day", "5"])
+
+
+def test_the_total_does_not_count_the_switch_over_twice(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(llm_costs.time, "time", lambda: NOW)
+    log = tmp_path / "metrics.jsonl"
+    log.write_text("\n".join(_line(d, "parse" if d <= 2 else None) for d in range(1, 15)))
+    llm_costs.main(["--log", str(log)])
+    assert capsys.readouterr().out.split("\n")[-2].split() == ["total", "14.0", "0.30"]

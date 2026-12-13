@@ -1167,7 +1167,7 @@ def test_meter_emits_per_turn_and_folds_into_totals(monkeypatch):
     )
     assert emitted[-1]["cost"] == m.usage.cost() and emitted[-1]["cached_tokens"] == 0
     # Session cost is folded into the status-bar totals exactly once, at finish().
-    assert folded == {"in_tokens": 200, "out_tokens": 80, "cost": m.usage.cost(),
+    assert folded == {"in_tokens": 200, "cached": 0, "out_tokens": 80, "cost": m.usage.cost(),
                       "provider": "vertex", "model": P._DEFAULT[0].model}
 
 

@@ -65,12 +65,14 @@ def main(argv=None) -> None:
     per = costs(lines, a.days, time.time())
     print(f"{path}, last {a.days:g} days\n")
     print(f"{'kind':<14}{'days':>6}{'calls/day':>11}{'$/1k calls':>12}{'$/month':>10}")
-    total = 0.0
     for kind, (n, c, days) in sorted(per.items(), key=lambda kv: -kv[1][1] / kv[1][2]):
-        month = c / days * DAYS_PER_MONTH
-        total += month
-        print(f"{kind:<14}{days:>6.1f}{n / days:>11.0f}{c / n * 1000:>12.3f}{month:>10.2f}")
-    print(f"{'total':<14}{'':>29}{total:>10.2f}")
+        print(f"{kind:<14}{days:>6.1f}{n / days:>11.0f}{c / n * 1000:>12.3f}"
+              f"{c / days * DAYS_PER_MONTH:>10.2f}")
+    # Over the whole window, not a sum of rows: while tagging is new, the unlabelled and
+    # tagged rows each project the same workload over their own era.
+    days = max((d for *_, d in per.values()), default=1)
+    total = sum(c for _, c, _ in per.values()) / days * DAYS_PER_MONTH
+    print(f"{'total':<14}{days:>6.1f}{'':>23}{total:>10.2f}")
     if a.like:
         if a.like not in per:
             ap.error(f"no {a.like!r} calls in the window; kinds: {', '.join(sorted(per))}")
