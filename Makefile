@@ -85,7 +85,7 @@ test:
 lint:
 	uv run ruff check .
 
-# Each LLM feature's monthly cost at this machine's usage; quote it in an LLM PR's body.
+# Each LLM feature's monthly cost at this machine's usage; private (AGENTS.md).
 llm-costs:
 	uv run python -m scripts.llm_costs $(ARGS)
 
