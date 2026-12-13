@@ -11,9 +11,6 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 
-# The per-call cost ledger openbus.llm appends to and scripts/llm_costs.py reads.
-METRICS_LOG = os.environ.get("TMUXRC_METRICS_LOG", "/tmp/tmux-rc-metrics.jsonl")
-
 _MAJOR_LANGUAGES = {
     "es": "Spanish",
     "fr": "French",
@@ -64,6 +61,12 @@ def summary_language_prompt(fields: str) -> str:
         "copyables, and question text and options exactly as shown. Do not translate "
         "literal text the user must send or compare.\n"
     )
+
+
+def metrics_log() -> str:
+    """The per-call cost ledger openbus.llm appends to and scripts/llm_costs.py reads. A
+    call, not a constant: it must read the environment after the .env is loaded."""
+    return os.environ.get("TMUXRC_METRICS_LOG", "/tmp/tmux-rc-metrics.jsonl")
 
 
 def dotenv_path() -> Path:

@@ -16,7 +16,9 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
-from openbus.config import METRICS_LOG
+from dotenv import load_dotenv
+
+from openbus.config import dotenv_path, metrics_log
 
 DAYS_PER_MONTH = 30
 
@@ -50,7 +52,8 @@ def costs(lines, days: float, now: float) -> dict[str, tuple[int, float, float]]
 
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--log", default=METRICS_LOG)
+    load_dotenv(dotenv_path())  # the daemon's own configuration, so its log path
+    ap.add_argument("--log", default=metrics_log())
     ap.add_argument("--days", type=float, default=14)
     ap.add_argument("--like", help="price a new feature at this kind's cost per call")
     ap.add_argument("--calls-per-day", type=float, help="the new feature's expected rate")

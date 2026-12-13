@@ -26,7 +26,7 @@ from . import llm_compatible
 from .telemetry import emit_parse
 
 # config sorts above telemetry, on lines the compatible-endpoint client also fills in.
-from .config import METRICS_LOG, summary_language_prompt  # isort: skip
+from .config import metrics_log, summary_language_prompt  # isort: skip
 
 logger = logging.getLogger(__name__)
 
@@ -63,7 +63,7 @@ _COMPAT_OUT_PER_M = float(os.environ.get("TMUXRC_OUT_PER_M", "0"))
 # Each line names its feature (`kind`), so `make llm-costs` can price one feature alone.
 _metrics = logging.getLogger("openbus.llm.metrics")
 if not _metrics.handlers:
-    _mh = logging.FileHandler(METRICS_LOG)
+    _mh = logging.FileHandler(metrics_log())
     _mh.setFormatter(logging.Formatter("%(message)s"))
     _metrics.addHandler(_mh)
     _metrics.setLevel(logging.INFO)
