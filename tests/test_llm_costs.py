@@ -113,7 +113,8 @@ def test_report_and_a_new_feature_priced_like_an_old_one(tmp_path, capsys, monke
 def test_an_unpriced_kind_is_flagged_not_counted_as_free(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(llm_costs.time, "time", lambda: NOW)
     log = tmp_path / "metrics.jsonl"
-    log.write_text("\n".join([_line(1, "parse", cost=0), _line(1, "parse"), _line(1, "digest")]))
+    log.write_text("\n".join([_line(1, "parse", cost=0, out=3), _line(1, "parse"),
+                              _line(1, "digest"), _line(1, "digest", cost=0, out=0)]))
     llm_costs.main(["--log", str(log)])
     assert "some calls unpriced, so short of the total: parse " in capsys.readouterr().out
     with pytest.raises(SystemExit):

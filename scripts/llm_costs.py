@@ -27,10 +27,10 @@ DAYS_PER_MONTH = 30
 def costs(lines, days: float, now: float) -> tuple[float, dict[str, tuple[int, float, float]],
                                                    set[str]]:
     """(days the whole log is observed, {kind: (calls, cost, days observed)}, the kinds with
-    a $0 call, which an unpriced endpoint logs) over the last `days`. Unlabelled lines are
-    observed from the log's first line, tagged kinds from its first tagged one (both read
-    from every line, old ones too), so neither a young log nor one tagged only lately
-    dilutes a rate."""
+    a call that spent tokens at $0, as an unpriced endpoint logs) over the last `days`.
+    Unlabelled lines are observed from the log's first line, tagged kinds from its first
+    tagged one (both read from every line, old ones too), so neither a young log nor one
+    tagged only lately dilutes a rate."""
     since, start, tagged, per = now - days * 86400, now, now, defaultdict(lambda: [0, 0.0])
     unpriced = set()
     for line in lines:
@@ -48,7 +48,7 @@ def costs(lines, days: float, now: float) -> tuple[float, dict[str, tuple[int, f
         kind = r.get("kind") or "unlabelled"  # lines from before calls carried a kind
         per[kind][0] += 1
         per[kind][1] += r["cost"]
-        if not r["cost"]:
+        if not r["cost"] and (r.get("in") or r.get("out")):  # tokens spent, none charged
             unpriced.add(kind)
 
     def observed(kind):
