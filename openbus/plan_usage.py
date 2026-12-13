@@ -75,8 +75,19 @@ def home(provider: str, env: dict) -> Path:
 def _agent(pid: str, tool: str) -> str:
     """The tool's own process under the pane, by name or the script bun/node runs, else the
     pane's (an inline `VAR=… tool` sets VAR only in the tool's process)."""
-    return next((p for p in tmux.processes(pid)
-                 if tool in (tmux.proc_read(p, "comm").strip(), tmux.program(p))), pid)
+    return next(iter(_agents(pid, tool)), pid)
+
+
+def _agents(pid: str, tool: str) -> list[str]:
+    return [p for p in tmux.processes(pid)
+            if tool in (tmux.proc_read(p, "comm").strip(), tmux.program(p))]
+
+
+def personal_agy(pid: str) -> bool:
+    """Whether agy runs under this pane now on its personal login, not gcloud ADC: what a
+    restart on the ADC launcher would replace (server.new_window)."""
+    agy = _agents(pid, "agy")
+    return bool(agy) and not google_quota.adc("antigravity", _environ(agy[0], ("AGY_ADC_AUTH",)))
 
 
 def _environ(pid: str, keys: tuple[str, ...]) -> dict:

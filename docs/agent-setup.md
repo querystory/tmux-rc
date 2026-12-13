@@ -234,7 +234,9 @@ screen (a pool the meters show spent, or the credits setting below) and offers t
 that pane on the ADC launcher in the same directory. It restarts the pane rather than opening
 a window beside it, because the blocked one can do nothing until its pool refills. The
 launcher is found by its `AGY_ADC_AUTH` assignment, so whatever you name it works; with no
-such entry the card gives only the reason.
+such entry the card gives only the reason. Both come from the plan meters of your personal
+login, so they need that login to be metered (below): with the keyring unreadable the card
+shows only the parser's "Quota blocked".
 
 ### Google One AI credits are off until you turn them on
 

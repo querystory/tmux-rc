@@ -902,7 +902,10 @@ def get_usage(past: float = 0):
 
 def _adc_launcher(command: str) -> bool:
     """A launcher that runs agy signed in by gcloud ADC: AGY_ADC_AUTH=true among its leading
-    assignments, then agy itself, so no other entry can stand in for it and kill the pane."""
+    assignments, then agy itself, so no other entry can stand in for it and kill the pane.
+    One plain command only: on a line of its own, the assignment would not reach agy."""
+    if set(command) & set("\n;&|"):
+        return False
     try:
         words = shlex.split(command)
     except ValueError:
@@ -1459,6 +1462,11 @@ def new_window(body: NewWindowBody, request: Request):
         if not (pane and pane.pid == body.replace[1] == state.get("birth")
                 and pane.session == body.session and state.get("activity") == "quota_blocked"):
             _refuse(request, "new_window", detail, 409, "that pane is no longer quota-blocked")
+        if not _adc_launcher(entry["command"]):  # the config changed since the card was drawn
+            _refuse(request, "new_window", detail, 409, "that launcher does not run agy on gcloud")
+        if not plan_usage.personal_agy(pane.pid):
+            _refuse(request, "new_window", detail, 409,
+                    "that pane no longer runs agy on its personal login")
     try:
         restarted = body.replace and tmux.respawn(pane.id, command, pane.cwd, pane.pid)
         pane_id = pane.id if body.replace else tmux.new_window(body.session, entry["label"],

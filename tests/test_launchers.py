@@ -346,12 +346,15 @@ ADC = [{"label": "Antigravity", "command": "agy", "icon": "antigravity"},
        {"label": "Antigravity (gcloud)", "command": "AGY_ADC_AUTH=true agy", "icon": "antigravity"}]
 
 
-@pytest.mark.parametrize(("activity", "birth", "tmux_says", "status"), [
-    ("quota_blocked", "111", "", 200), ("running", "111", "", 409),
-    ("quota_blocked", "222", "", 409),
-    ("quota_blocked", "111", "kept", 409)])  # restarted by a first tap after the lookup
+@pytest.mark.parametrize(("activity", "birth", "tmux_says", "launcher", "personal", "status"), [
+    ("quota_blocked", "111", "", "Antigravity (gcloud)", True, 200),
+    ("running", "111", "", "Antigravity (gcloud)", True, 409),
+    ("quota_blocked", "222", "", "Antigravity (gcloud)", True, 409),
+    ("quota_blocked", "111", "", "Antigravity", True, 409),  # not an ADC launcher (any more)
+    ("quota_blocked", "111", "", "Antigravity (gcloud)", False, 409),  # agy gone, or on ADC
+    ("quota_blocked", "111", "kept", "Antigravity (gcloud)", True, 409)])  # a first tap won
 def test_a_quota_blocked_pane_restarts_on_a_launcher(monkeypatch, activity, birth, tmux_says,
-                                                     status):
+                                                     launcher, personal, status):
     """The pane itself, in its own cwd, only while the incarnation the card showed is still
     quota-blocked, checked again inside tmux: a stale tap must not kill a pane that moved on."""
     monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps(ADC))
@@ -361,12 +364,13 @@ def test_a_quota_blocked_pane_restarts_on_a_launcher(monkeypatch, activity, birt
     monkeypatch.setattr(T, "find_pane", lambda target: pane if target == "%9" else None)
     calls = []
     monkeypatch.setattr(T, "_run", lambda argv: calls.append(argv) or tmux_says)
+    monkeypatch.setattr(S.plan_usage, "personal_agy", lambda pid: personal and pid == "111")
     state = {"pane_id": "%9", "activity": activity, "birth": "111"}
     S.app.state.watcher = type("W", (), {"states": [state],
                                          "request_reparse": lambda self, pane_id: None})()
     try:
         r = TestClient(S.app).post("/api/windows", json={
-            "session": "work", "launcher": "Antigravity (gcloud)", "replace": ["%9", birth]})
+            "session": "work", "launcher": launcher, "replace": ["%9", birth]})
     finally:
         del S.app.state.watcher
     assert r.status_code == status
@@ -374,13 +378,14 @@ def test_a_quota_blocked_pane_restarts_on_a_launcher(monkeypatch, activity, birt
     assert guarded == ([["if-shell", "-F", "-t", "%9", "#{==:#{pane_pid},111}",
                          "respawn-pane -k -c '/src/app;' -t %9 -- 'AGY_ADC_AUTH=true agy'",
                          "display-message -p kept"]]
-                       if birth == "111" and activity == "quota_blocked" else [])
+                       if status == 200 or tmux_says else [])
 
 
 @pytest.mark.parametrize(("command", "adc"), [
     ("AGY_ADC_AUTH=true agy", True), ("AGY_ADC_AUTH=1 /opt/bin/agy --effort high", True),
     ("AGY_ADC_AUTH=true", False), ("AGY_ADC_AUTH=true gemini", False), ("agy", False),
-    ("AGY_ADC_AUTH='unbalanced agy", False)])
+    ("AGY_ADC_AUTH='unbalanced agy", False), ("AGY_ADC_AUTH=true\nagy", False),
+    ("AGY_ADC_AUTH=true; agy", False)])
 def test_only_an_agy_launcher_on_adc_is_the_restart(command, adc):
     assert S._adc_launcher(command) is adc
 
