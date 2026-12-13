@@ -81,6 +81,12 @@ def test_a_young_log_covers_only_its_own_age():
     assert per == {"parse": (2, 0.02)}
 
 
+def test_an_old_log_quiet_lately_still_covers_the_window():
+    span, per = llm_costs.costs([_line(30, "parse"), _line(1, "parse")], 14, NOW)
+    assert span == pytest.approx(14)
+    assert per == {"parse": (1, 0.01)}
+
+
 def test_report_and_a_new_feature_priced_like_an_old_one(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(llm_costs.time, "time", lambda: NOW)
     log = tmp_path / "metrics.jsonl"

@@ -30,13 +30,15 @@ def costs(lines, days: float, now: float) -> tuple[float, dict[str, tuple[int, f
             r = json.loads(line)
         except ValueError:
             continue
-        if not isinstance(r, dict) or r.get("ts", 0) < since or "cost" not in r:
+        if not isinstance(r, dict) or "ts" not in r:
             continue
-        first = min(first, r["ts"])
+        first = min(first, r["ts"])  # the log's age, from every line: a quiet one isn't young
+        if r["ts"] < since or "cost" not in r:
+            continue
         k = per[r.get("kind") or "unlabelled"]  # lines from before calls carried a kind
         k[0] += 1
         k[1] += r["cost"]
-    return max(now - first, 3600) / 86400, {k: (n, c) for k, (n, c) in per.items()}
+    return max(now - max(first, since), 3600) / 86400, {k: (n, c) for k, (n, c) in per.items()}
 
 
 def main(argv=None) -> None:
