@@ -45,6 +45,8 @@ const SHOTS = [
   ["wide-overview-folded", WIDE, "light", "#pane=%259", (page) => page.click("#overview-toggle")],
   ["wide-overview-folded-dark", WIDE, "dark", "#pane=%259", (page) => page.click("#overview-toggle")],
   ["wide-needs-you", WIDE, "light", "#pane=%2548"],
+  // A quota-blocked agy pane: why (its pool spent, its credits off) and the restart on gcloud ADC.
+  ["mobile-agy-blocked", PHONE, "light", "#pane=%2524"],
   ["wide-layout-menu", WIDE, "light", "#pane=%259", (page) => page.click("#review-layout-picker summary")],
   ["wide-dashboard", WIDE, "light", "#view=dashboard"],
   ["wide-dashboard-dark", WIDE, "dark", "#view=dashboard"],
