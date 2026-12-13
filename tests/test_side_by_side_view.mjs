@@ -25,9 +25,10 @@ test("compare mode adds the tapped agents to one run", { skip }, async () => {
     await page.waitForFunction(() => /7be41c09/.test(document.getElementById("compare-src").textContent));
     await page.dispatchEvent("#compare-go", "click"); // greyed, and says why
     assert.equal(await why(), "Add at least two agents.");
-    await agent("Freehand");
-    assert.match(await why(), /Freehand: takes no opening prompt/);
-    await agent("OpenCode"); await agent("OpenCode");
+    await agent("Shell");
+    assert.match(await why(), /Shell: takes no opening prompt/);
+    await agent("Claude"); await agent("Freehand");
+    await page.selectOption('[data-model="0"]', "example/large-2");
     await page.selectOption('[data-model="1"]', "example/small-2");
     await page.dispatchEvent("#compare-go", "click");
     assert.equal(await why(), "Write the prompt to send.");
@@ -36,7 +37,7 @@ test("compare mode adds the tapped agents to one run", { skip }, async () => {
     assert.match(warned, /happens twice/); assert.match(warned, /2 uncommitted changes/);
     await page.dispatchEvent("#compare-go", "click");
     await page.waitForFunction(() => document.getElementById("compare-why").textContent === "disk full");
-    assert.deepEqual(sent.slice(1), [["many", { cwd: "/work/shop-api", prompt: "Sort the rows", entries: [{ launcher: "OpenCode", model: null }, { launcher: "OpenCode", model: "example/small-2" }], seen: ["7be41c09d2", 2] }]]);
+    assert.deepEqual(sent.slice(1), [["many", { cwd: "/work/shop-api", prompt: "Sort the rows", entries: [{ launcher: "Claude", model: "example/large-2" }, { launcher: "Freehand", model: "example/small-2" }], seen: ["7be41c09d2", 2] }]]);
 
     await page.click("#compare-past"); // the way to a run the list no longer shows
     await page.waitForSelector(".sbs-entry");

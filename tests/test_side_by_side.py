@@ -675,7 +675,7 @@ echo '{"models":[{"slug":"a","visibility":"list"},{"slug":"b","visibility":"hide
     assert listed("opencode", lines) == ["bread-1", "cake-2"]
     assert listed("codex", catalog) == ["a"]
     assert listed("codex", catalog, models=["mine"]) == ["mine"]
-    assert listed("claude", lines) == []
+    assert listed("shell", lines) == []
     whose = tmp_path / "whose"
     whose.write_text('#!/bin/sh\necho "model-of-$CODEX_HOME"\n')
     os.chmod(whose, 0o755)
@@ -683,3 +683,25 @@ echo '{"models":[{"slug":"a","visibility":"list"},{"slug":"b","visibility":"hide
     for home in ("one", "two"):  # the session's account, and its own cached list
         T.set_env("CODEX_HOME", home, "bakery")
         assert listed("codex", whose) == [f"model-of-{home}"]
+
+
+@pytest.mark.parametrize(("icon", "output", "expected"), [
+    ("freehand", "loaf  (Whole grain)\nroll\n", ["loaf", "roll"]),
+    ("gemini", '[{"id":"rye","name":"Rye"}]', ["rye"]),
+    ("claude", json.dumps({"type": "status"}) + "\n" + json.dumps({
+        "type": "control_response", "response": {"request_id": "1", "response": {"models": [
+            {"value": "default"}, {"value": "large", "resolvedModel": "loaf-2"},
+            {"value": "roll"}]}}}),
+     ["loaf-2", "roll"]),
+])
+def test_picker_reads_the_cli_catalog(repo, icon, output, expected):
+    cli = repo / "baker"
+    cli.write_text(f"#!/bin/sh\ncat > request\ncat <<'EOF'\n{output}\nEOF\n")
+    cli.chmod(0o755)
+    assert sbs.models({"icon": icon, "command": str(cli)}, str(repo)) == expected
+    request = (repo / "request").read_text()
+    if icon == "claude":
+        assert json.loads(request) == {"type": "control_request", "request_id": "1",
+                                       "request": {"subtype": "initialize"}}
+    else:
+        assert not request

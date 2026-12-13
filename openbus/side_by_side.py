@@ -29,9 +29,12 @@ MODELS_TTL = 600
 # How each agent takes an opening prompt and stays interactive (the flags before it), and
 # the arguments that make it list its own models. Every one of them takes `--model`.
 AGENTS = {
-    "claude": ([], None),
+    "claude": ([], ["-p", "--safe-mode", "--verbose", "--no-session-persistence",
+                    "--strict-mcp-config", "--input-format", "stream-json",
+                    "--output-format", "stream-json"]),
     "codex": ([], ["debug", "models"]),
-    "gemini": ([], None),
+    "freehand": ([], ["models"]),
+    "gemini": ([], ["--list-models", "--output-format", "json"]),
     "omp": ([], ["models", "--json"]),
     "opencode": (["--prompt"], ["models"]),
     "antigravity": (["--prompt-interactive"], ["models"]),
@@ -160,11 +163,10 @@ def models(entry: dict, cwd: str) -> list[str]:
     """The models a launcher may be given: those its configuration names, else those the
     agent itself lists, run in that repository, whose own configuration may add some, and in
     the environment of the tmux session a run from `cwd` opens in, so signed in to the same
-    account. Empty when it lists none (Claude Code): its default."""
+    account. Empty when it lists none: its default."""
     if entry.get("models"):
         return entry["models"]
-    _, listing = AGENTS.get(entry["icon"], ([], None))
-    if not listing:
+    if entry["icon"] not in AGENTS:
         return []
     with contextlib.suppress(ValueError):  # no repository: create refuses it anyway
         cwd = _git(cwd, "rev-parse", "--show-toplevel").strip()  # what create opens near
@@ -172,18 +174,31 @@ def models(entry: dict, cwd: str) -> list[str]:
         env = {**tmux.show_env(), **tmux.show_env(live.session_for(tmux.list_panes(), cwd))}
     else:
         env = tmux.server_env()
-    return _listed(entry["command"], tuple(listing), cwd, tuple(sorted(env.items())),
+    return _listed(entry["command"], entry["icon"], cwd, tuple(sorted(env.items())),
                    int(time.time() // MODELS_TTL))
 
 
 @functools.lru_cache(maxsize=32)
-def _listed(command: str, args: tuple[str, ...], cwd: str, env: tuple,
-            _when: int) -> list[str]:
-    out = subprocess.run(mentions.argv(command, *args), capture_output=True, text=True,
+def _listed(command: str, icon: str, cwd: str, env: tuple, _when: int) -> list[str]:
+    # Claude's SDK initialization returns its picker. Close stdin after that one control
+    # request: no user message, model turn, or session to resume.
+    request = '{"type":"control_request","request_id":"1","request":{"subtype":"initialize"}}\n'
+    out = subprocess.run(mentions.argv(command, *AGENTS[icon][1]), capture_output=True, text=True,
                          timeout=30, check=True, env=dict(env), cwd=cwd,
-                         stdin=subprocess.DEVNULL).stdout
-    if not out.lstrip().startswith("{"):  # one a line, a display name after a tab
-        names = (line.split("\t")[0].strip() for line in out.splitlines())
+                         input=request if icon == "claude" else "").stdout
+    if icon == "claude":
+        for line in out.splitlines():
+            event = json.loads(line)
+            if event.get("type") == "control_response" and event["response"]["request_id"] == "1":
+                models = event["response"]["response"]["models"]
+                return [m.get("resolvedModel") or m["value"] for m in models
+                        if m["value"] != "default"]
+        return []
+    if icon == "gemini":
+        return [m["id"] for m in json.loads(out)]
+    if not out.lstrip().startswith("{"):  # one a line, display names after a tab or in parentheses
+        separator = "  (" if icon == "freehand" else "\t"
+        names = (line.partition(separator)[0].strip() for line in out.splitlines())
         return [m for m in names if m and " " not in m]
     return [m.get("selector") or m["slug"] for m in json.loads(out)["models"]
             if m.get("visibility", "list") == "list" and m.get("kind", "chat") == "chat"]

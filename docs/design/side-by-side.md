@@ -29,15 +29,15 @@ what it changed, its model and cost if it shows them, and the diff. The user pic
 is as common a question as two harnesses. Four is the most: each entry is a whole agent
 spending the user's own plan, and on a phone each is a card to scroll past.
 
-**Models are the agent's own list.** Codex, OpenCode, omp and Antigravity can print the models
-they accept, and the one chosen goes in by the agent's own `--model` flag, for that launch only. The list is asked for in the
-chosen repository, whose own configuration may add models.
-Claude Code prints no list, so it runs on its default unless the launcher names `models` in
-`TMUXRC_LAUNCHERS`. A list kept here would be wrong within weeks.
+**Models are the agent's own list.** A list kept here would go stale within weeks. Ask the
+same executable in the repository and tmux environment the launch will use, since versions,
+accounts and project configuration can all change the answer. Claude Code returns its picker
+when its SDK initializes, without sending a prompt. A launcher's `models` in `TMUXRC_LAUNCHERS`
+overrides discovery. The choice goes in by `--model` for that launch only.
 
-**Only agents that take an opening prompt can join,** the same line the
-[mention trigger](mention-trigger.md) draws. Freehand does not, so it is greyed out and says
-so when tapped. Typing its prompt in after it loads would mean guessing when it is ready.
+**Send the opening prompt as an argument.** Freehand, like Codex, takes a positional message
+and stays interactive; its `-p` would exit. Typing after startup could land the prompt in a
+trust dialog or a shell instead.
 
 **Each gets a git worktree of one pinned commit,** on a new branch, under tmux-rc's state
 directory, which only the user can read, rather than inside the repository, where it would

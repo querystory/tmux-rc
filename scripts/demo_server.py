@@ -196,8 +196,7 @@ def install() -> None:
                                                    "submodules": False,
                                                    "ignored": [".env", "dist/"]}
         server.side_by_side.stamp = lambda: "demo"
-        server.side_by_side.models = lambda e, _cwd: (["example/large-2", "example/small-2"]
-                                                if e["icon"] == "opencode" else [])
+        server.side_by_side.models = lambda _e, _cwd: ["example/large-2", "example/small-2"]
         server.side_by_side.observe = lambda _states: None
         server.side_by_side.repos = lambda _dirs: ["/work/shop-api", "/work/docs-site"]
     if hasattr(server, "report"):  # no transcript, index or GitHub is read
