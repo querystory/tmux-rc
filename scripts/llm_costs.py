@@ -5,7 +5,8 @@ metrics log (openbus/llm.py, one line per call, tagged with its `kind`).
     make llm-costs ARGS="--like summary --calls-per-day 300"   # a new feature, priced
                                                     # at a similar one's cost per call
 
-A PR that adds or changes an LLM call comes with this estimate (AGENTS.md). The figures
+Run it in the live checkout, whose .env names the ledger, or pass --log: a worktree has no
+.env. A PR that adds or changes an LLM call comes with this estimate (AGENTS.md). The figures
 are the user's own spend: they go on the user's scratch page, never in the public repo.
 """
 from __future__ import annotations
@@ -75,6 +76,9 @@ def main(argv=None) -> None:
     # tagged rows each project the same workload over their own era.
     total = sum(c for _, c, _ in per.values()) / days * DAYS_PER_MONTH
     print(f"{'total':<14}{days:>6.1f}{'':>23}{total:>10.2f}")
+    if free := sorted(k for k, (_, c, _) in per.items() if not c):
+        print(f"\nunpriced, so short of the total: {', '.join(free)} (a compatible endpoint "
+              "logs $0 unless TMUXRC_IN_PER_M and TMUXRC_OUT_PER_M are set)")
     if a.like:
         if a.like not in per:
             ap.error(f"no {a.like!r} calls in the window; kinds: {', '.join(sorted(per))}")

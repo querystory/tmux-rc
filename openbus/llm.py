@@ -512,7 +512,7 @@ def classify_text(
     # The uid too: split panes share a window label.
     epoch = _trace_epoch
     who = pane_label
-    backend, model = "configuration", None
+    backend, model, usage = "configuration", None, None
     try:
         endpoint = llm_compatible.classifier_endpoint()
         backend, model = (endpoint.api, endpoint.model) if endpoint else (provider(), _MODEL)
@@ -525,10 +525,12 @@ def classify_text(
                f"OUT: {json.dumps(result)}")
     except Exception as e:  # noqa: BLE001 - parse pass must never break the watcher
         _trace(epoch, f"ERROR on IN [{who}]: {text[-500:]!r}")
+        if usage:  # an answer that would not parse was still billed
+            _record(usage, backend, model, kind)
         msg = _failure(e, t0, backend, kind, epoch)
         if model is not None:
             _emit(
-                text, None, time.time() - t0, None, changed, pane_uid, pane_label, msg,
+                text, None, time.time() - t0, usage, changed, pane_uid, pane_label, msg,
                 kind, backend, model,
             )
         return None

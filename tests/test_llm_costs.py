@@ -47,6 +47,13 @@ def test_a_failed_call_logs_its_kind(lines, monkeypatch):
     assert "error" in lines[-1]
 
 
+def test_an_answer_that_will_not_parse_is_still_billed(lines, monkeypatch):
+    monkeypatch.setattr(llm, "_complete", lambda *_a, **_k: ("not json", (10, 2, 3, 0.5)))
+    monkeypatch.setattr(llm, "last_error", {"msg": None})
+    assert llm.classify_text("system", "the tomato bed", kind="replies") is None
+    assert [(r.get("cost"), "error" in r) for r in lines] == [(0.5, False), (None, True)]
+
+
 def test_a_live_session_logs_as_live(lines):
     llm.record_live_usage(in_tokens=5, cached=4, out_tokens=7, cost=0.25, provider="vertex",
                           model="example-live")
@@ -101,6 +108,14 @@ def test_report_and_a_new_feature_priced_like_an_old_one(tmp_path, capsys, monke
     out = capsys.readouterr().out
     assert out.split("\n")[3].split() == ["summary", "10.0", "10", "2.000", "0.60"]
     assert "300 calls/day, priced like summary: $18.00/month" in out
+
+
+def test_an_unpriced_kind_is_flagged_not_counted_as_free(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(llm_costs.time, "time", lambda: NOW)
+    log = tmp_path / "metrics.jsonl"
+    log.write_text("\n".join([_line(1, "parse", cost=0), _line(1, "digest")]))
+    llm_costs.main(["--log", str(log)])
+    assert "unpriced, so short of the total: parse " in capsys.readouterr().out
 
 
 def test_like_needs_a_known_kind(tmp_path):
