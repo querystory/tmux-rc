@@ -253,7 +253,7 @@ actually hit:
 | `329_claude_mode_is_its_status_line` | synthetic: a finished turn whose status line reads "⏵⏵ auto mode on" → mode "auto mode" from the status line, not `plan` |
 | `332_claude_question_names_rows_reads_alone` | synthetic: a closing "go ahead with 1 and rewrite 4?" under a numbered list → `question.ask` names the two rows' work, and no reply button keeps a row number |
 | `340_claude_chinese_summary_language` | synthetic: `summary_language` zh-CN → a Chinese headline, and the question prompt left as the English sentence on screen |
-| `347_freehand_wrapped_url_in_question` | synthetic: a narrow Freehand finished turn whose closing question has a PR URL hard-wrapped across Freehand's `│` border bar → `parse_ok: true`, text user-wait question preserved |
+| `348_freehand_wrapped_url_in_question` | synthetic: a narrow Freehand finished turn whose closing question has a PR URL hard-wrapped across Freehand's `│` border bar → `parse_ok: true`, text user-wait question preserved |
 
 Sample 16 originally exposed a table-extraction failure: the prompt said to carry a
 question's supporting list but also to omit tables unless an actual table was shown.
