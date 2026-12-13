@@ -26,7 +26,7 @@ from . import llm_compatible
 from .telemetry import emit_parse
 
 # config sorts above telemetry, on lines the compatible-endpoint client also fills in.
-from .config import summary_language_prompt  # isort: skip
+from .config import METRICS_LOG, summary_language_prompt  # isort: skip
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +61,6 @@ _COMPAT_OUT_PER_M = float(os.environ.get("TMUXRC_OUT_PER_M", "0"))
 # introspection). We had this data in every response's usage_metadata and were throwing
 # it away — now it's recorded. Live totals also kept in-memory (see usage_totals()).
 # Each line names its feature (`kind`), so `make llm-costs` can price one feature alone.
-METRICS_LOG = os.environ.get("TMUXRC_METRICS_LOG", "/tmp/tmux-rc-metrics.jsonl")
 _metrics = logging.getLogger("openbus.llm.metrics")
 if not _metrics.handlers:
     _mh = logging.FileHandler(METRICS_LOG)

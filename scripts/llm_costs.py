@@ -16,15 +16,17 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
-from openbus.llm import METRICS_LOG
+from openbus.config import METRICS_LOG
 
 DAYS_PER_MONTH = 30
 
 
-def costs(lines, days: float, now: float) -> tuple[float, dict[str, tuple[int, float]]]:
-    """(days the window really covers, {kind: (calls, cost)}) over the last `days`. A log
-    younger than the window covers only its own age, so its rates are not diluted."""
-    since, first, per = now - days * 86400, now, defaultdict(lambda: [0, 0.0])
+def costs(lines, days: float, now: float) -> dict[str, tuple[int, float, float]]:
+    """{kind: (calls, cost, days observed)} over the last `days`. Unlabelled lines are
+    observed from the log's first line, tagged kinds from its first tagged one (both read
+    from every line, old ones too), so neither a young log nor one tagged only lately
+    dilutes a rate."""
+    since, start, tagged, per = now - days * 86400, now, now, defaultdict(lambda: [0, 0.0])
     for line in lines:
         try:
             r = json.loads(line)
@@ -32,13 +34,18 @@ def costs(lines, days: float, now: float) -> tuple[float, dict[str, tuple[int, f
             continue
         if not isinstance(r, dict) or "ts" not in r:
             continue
-        first = min(first, r["ts"])  # the log's age, from every line: a quiet one isn't young
+        start = min(start, r["ts"])
+        if r.get("kind"):
+            tagged = min(tagged, r["ts"])
         if r["ts"] < since or "cost" not in r:
             continue
         k = per[r.get("kind") or "unlabelled"]  # lines from before calls carried a kind
         k[0] += 1
         k[1] += r["cost"]
-    return max(now - max(first, since), 3600) / 86400, {k: (n, c) for k, (n, c) in per.items()}
+
+    def observed(kind):
+        return max(now - max(start if kind == "unlabelled" else tagged, since), 3600) / 86400
+    return {k: (n, c, observed(k)) for k, (n, c) in per.items()}
 
 
 def main(argv=None) -> None:
@@ -52,19 +59,19 @@ def main(argv=None) -> None:
         ap.error("--like and --calls-per-day go together")
     path = Path(a.log)
     lines = path.read_text(errors="replace").splitlines() if path.exists() else []
-    span, per = costs(lines, a.days, time.time())
-    print(f"{path}: last {span:.1f} days\n")
-    print(f"{'kind':<14}{'calls/day':>11}{'$/1k calls':>12}{'$/month':>10}")
+    per = costs(lines, a.days, time.time())
+    print(f"{path}, last {a.days:g} days\n")
+    print(f"{'kind':<14}{'days':>6}{'calls/day':>11}{'$/1k calls':>12}{'$/month':>10}")
     total = 0.0
-    for kind, (n, c) in sorted(per.items(), key=lambda kv: -kv[1][1]):
-        month = c / span * DAYS_PER_MONTH
+    for kind, (n, c, days) in sorted(per.items(), key=lambda kv: -kv[1][1] / kv[1][2]):
+        month = c / days * DAYS_PER_MONTH
         total += month
-        print(f"{kind:<14}{n / span:>11.0f}{c / n * 1000:>12.3f}{month:>10.2f}")
-    print(f"{'total':<14}{'':>23}{total:>10.2f}")
+        print(f"{kind:<14}{days:>6.1f}{n / days:>11.0f}{c / n * 1000:>12.3f}{month:>10.2f}")
+    print(f"{'total':<14}{'':>29}{total:>10.2f}")
     if a.like:
         if a.like not in per:
             ap.error(f"no {a.like!r} calls in the window; kinds: {', '.join(sorted(per))}")
-        n, c = per[a.like]
+        n, c, _ = per[a.like]
         print(f"\nnew feature at {a.calls_per_day:g} calls/day, priced like {a.like}: "
               f"${c / n * a.calls_per_day * DAYS_PER_MONTH:.2f}/month")
 

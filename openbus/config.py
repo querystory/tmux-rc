@@ -11,6 +11,9 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 
+# The per-call cost ledger openbus.llm appends to and scripts/llm_costs.py reads.
+METRICS_LOG = os.environ.get("TMUXRC_METRICS_LOG", "/tmp/tmux-rc-metrics.jsonl")
+
 _MAJOR_LANGUAGES = {
     "es": "Spanish",
     "fr": "French",

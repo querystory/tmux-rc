@@ -62,6 +62,10 @@ def _line(age_days, kind=None, cost=0.01, **extra):
     return json.dumps(r)
 
 
+def _costs(log):
+    return {k: tuple(round(x, 6) for x in v) for k, v in llm_costs.costs(log, 14, NOW).items()}
+
+
 def test_costs_per_kind_over_the_window():
     log = [
         _line(20, "parse"),  # outside a 14-day window
@@ -70,21 +74,23 @@ def test_costs_per_kind_over_the_window():
         json.dumps({"ts": NOW - DAY, "kind": "parse", "error": "down"}),  # no cost: skipped
         "not json", "[]",
     ]
-    span, per = llm_costs.costs(log, 14, NOW)
-    assert span == pytest.approx(14)
-    assert per == {"parse": (2, 0.02), "digest": (1, 0.5), "unlabelled": (1, 0.01)}
+    assert _costs(log) == {
+        "parse": (2, 0.02, 14), "digest": (1, 0.5, 14), "unlabelled": (1, 0.01, 14)}
 
 
 def test_a_young_log_covers_only_its_own_age():
-    span, per = llm_costs.costs([_line(2, "parse"), _line(1, "parse")], 14, NOW)
-    assert span == pytest.approx(2)
-    assert per == {"parse": (2, 0.02)}
+    log = [_line(2, "parse"), _line(1, "parse")]
+    assert _costs(log) == {"parse": (2, 0.02, 2)}
 
 
 def test_an_old_log_quiet_lately_still_covers_the_window():
-    span, per = llm_costs.costs([_line(30, "parse"), _line(1, "parse")], 14, NOW)
-    assert span == pytest.approx(14)
-    assert per == {"parse": (1, 0.01)}
+    log = [_line(30, "parse"), _line(1, "parse")]
+    assert _costs(log) == {"parse": (1, 0.01, 14)}
+
+
+def test_kinds_count_from_the_first_tagged_line_not_the_untagged_history():
+    log = [_line(30), _line(10), _line(2, "parse"), _line(1, "parse")]
+    assert _costs(log) == {"unlabelled": (1, 0.01, 14), "parse": (2, 0.02, 2)}
 
 
 def test_report_and_a_new_feature_priced_like_an_old_one(tmp_path, capsys, monkeypatch):
@@ -93,8 +99,7 @@ def test_report_and_a_new_feature_priced_like_an_old_one(tmp_path, capsys, monke
     log.write_text("\n".join([_line(10, "summary", cost=0.002)] * 100))  # 10/day, $0.002
     llm_costs.main(["--log", str(log), "--like", "summary", "--calls-per-day", "300"])
     out = capsys.readouterr().out
-    assert "last 10.0 days" in out
-    assert out.split("\n")[3].split() == ["summary", "10", "2.000", "0.60"]
+    assert out.split("\n")[3].split() == ["summary", "10.0", "10", "2.000", "0.60"]
     assert "300 calls/day, priced like summary: $18.00/month" in out
 
 
