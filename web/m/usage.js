@@ -48,7 +48,7 @@ function reading(w, a, now) {
   const when = live ? countdown(w.resets_at - now) : '';
   const full = live && w.limit_at > now ? `full in ${countdown(w.limit_at - now)}` : '';
   const stale = a.as_of ? `as of ${countdown(now - a.as_of)} ago` : ''; // the last read failed: an older reading
-  const title = `${who(a)} ${w.window}: ${Math.round(w.pct)}% used${full && `, ${full}`}${when && `, resets in ${when}`}${stale && `, ${stale}`}`
+  const title = `${who(a)} ${w.window}: ${Math.round(w.pct)}% used${full && `, ${full}`}${when && `, resets in ${when}`}${stale && `, ${stale}`}${a.credits_off ? `, ${CREDITS_OFF}` : ''}`
     + (w.projected != null ? `; at this pace ${Math.round(w.projected)}% by the reset` : '');
   return { used: Math.min(100, w.pct), level: w.limit_at || w.pct >= 100 ? 'full' : Math.min(100, w.projected ?? w.pct) >= 90 ? 'warn' : '', when, full, stale, title };
 }

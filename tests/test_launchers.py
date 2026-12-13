@@ -367,6 +367,7 @@ def test_a_quota_blocked_pane_restarts_on_a_launcher(monkeypatch, activity, birt
     monkeypatch.setattr(S.plan_usage, "personal_agy", lambda pid: personal and pid == "111")
     state = {"pane_id": "%9", "activity": activity, "birth": "111"}
     S.app.state.watcher = type("W", (), {"states": [state],
+                                         "pane_parse_valid": lambda self, pane_id: True,
                                          "request_reparse": lambda self, pane_id: None})()
     try:
         r = TestClient(S.app).post("/api/windows", json={
@@ -386,7 +387,8 @@ def test_a_quota_blocked_pane_restarts_on_a_launcher(monkeypatch, activity, birt
     ("AGY_ADC_AUTH=true", False), ("AGY_ADC_AUTH=true gemini", False), ("agy", False),
     ("AGY_ADC_AUTH='unbalanced agy", False), ("AGY_ADC_AUTH=true\nagy", False),
     ("AGY_ADC_AUTH=true; agy", False), ("'AGY_ADC_AUTH=true' agy", False),
-    ("AGY_ADC_AUTH='true' agy", True)])
+    ("AGY_ADC_AUTH='true' agy", True), ("AGY_ADC_AUTH='true agy", False),
+    ('GOOGLE_APPLICATION_CREDENTIALS="/tmp/demo key.json" AGY_ADC_AUTH=true agy', True)])
 def test_only_an_agy_launcher_on_adc_is_the_restart(command, adc):
     assert S._adc_launcher(command) is adc
 

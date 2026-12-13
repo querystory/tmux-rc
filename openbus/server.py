@@ -907,15 +907,20 @@ def _adc_launcher(command: str) -> bool:
     One plain command only: on a line of its own, the assignment would not reach agy."""
     if set(command) & set("\n;&|"):
         return False
-    try:  # quotes kept: a quoted name is no assignment to sh, nor a quoted command agy
-        words = shlex.split(command, posix=False)
-    except ValueError:
+    lex, words, at = shlex.shlex(command, posix=True), [], 0
+    lex.whitespace_split = True
+    try:  # each word as sh reads it, beside its text as written
+        for word in iter(lex.get_token, None):
+            words.append((word, command[at:lex.instream.tell()].lstrip()))
+            at = lex.instream.tell()
+    except ValueError:  # malformed quoting: sh would refuse the line
         return False
-    assigns = list(itertools.takewhile(
-        lambda w: "=" in w and w.split("=", 1)[0].isidentifier(), words))
-    env = {k: v.strip("'\"") for k, _, v in (w.partition("=") for w in assigns)}
-    rest = words[len(assigns):]
-    return google_quota.adc("antigravity", env) and bool(rest) and Path(rest[0]).name == "agy"
+    # An assignment's name is written unquoted: sh runs a quoted one as the command.
+    n = sum(1 for _ in itertools.takewhile(
+        lambda w: "=" in w[1] and w[1].split("=", 1)[0].isidentifier(), words))
+    env = dict(w.split("=", 1) for w, _ in words[:n])
+    rest = [w for w, _ in words[n:]]
+    return google_quota.adc("antigravity", env) and Path((rest or [""])[0]).name == "agy"
 
 
 @app.get("/api/state")
@@ -1462,7 +1467,8 @@ def new_window(body: NewWindowBody, request: Request):
         state = next((s for s in app.state.watcher.states
                       if pane and s.get("pane_id") == pane.id), {})
         if not (pane and pane.pid == body.replace[1] == state.get("birth")
-                and pane.session == body.session and state.get("activity") == "quota_blocked"):
+                and pane.session == body.session and state.get("activity") == "quota_blocked"
+                and app.state.watcher.pane_parse_valid(pane.id)):  # not a card kept from before
             _refuse(request, "new_window", detail, 409, "that pane is no longer quota-blocked")
         if not _adc_launcher(entry["command"]):  # the config changed since the card was drawn
             _refuse(request, "new_window", detail, 409, "that launcher does not run agy on gcloud")

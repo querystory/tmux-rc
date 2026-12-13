@@ -113,7 +113,8 @@ test("an agy login with its credits off says so on its meter and strip card", ()
   for (const render of [renderUsage, renderStrip]) {
     const el = {};
     render(el, [agy, { ...agy, credits_off: false }]);
-    assert.equal(el.innerHTML.match(/credits off/g).length, 1);
+    assert.equal(el.innerHTML.match(/credits off</g).length, 1); // the note, once
+    assert.equal(el.innerHTML.match(/aria-valuetext="[^"]*credits off/g).length, 1); // and to a screen reader
   }
 });
 
