@@ -1451,7 +1451,8 @@ def new_window(body: NewWindowBody, request: Request):
         raise HTTPException(404, "unknown account")
     if body.replace:
         pane = tmux.find_pane(body.replace[0])
-        state = next((s for s in app.state.watcher.states if pane and s.get("pane_id") == pane.id), {})
+        state = next((s for s in app.state.watcher.states
+                      if pane and s.get("pane_id") == pane.id), {})
         if not (pane and pane.pid == body.replace[1] and pane.session == body.session
                 and state.get("activity") == "quota_blocked"):
             _refuse(request, "new_window", detail, 409, "that pane is no longer quota-blocked")

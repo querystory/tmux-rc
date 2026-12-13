@@ -366,8 +366,9 @@ def test_a_quota_blocked_pane_restarts_on_a_launcher(monkeypatch, activity, birt
     finally:
         del S.app.state.watcher
     assert r.status_code == status
-    assert [a for a in calls if a[0] == "respawn-pane"] == ([["respawn-pane", "-k", "-c", "/src/app", "-t", "%9", "--",
-                       "AGY_ADC_AUTH=true agy"]] if status == 200 else [])
+    respawned = [a for a in calls if a[0] == "respawn-pane"]
+    assert respawned == ([["respawn-pane", "-k", "-c", "/src/app", "-t", "%9", "--",
+                           "AGY_ADC_AUTH=true agy"]] if status == 200 else [])
 
 
 def test_usage_names_the_adc_launcher_on_agy_logins(monkeypatch):

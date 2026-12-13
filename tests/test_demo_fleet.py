@@ -60,10 +60,13 @@ def test_plan_usage_reads_like_a_typical_day(tmp_path):
     assert not PRIVATE.findall(json.dumps(report))
     by = {(a["provider"], w["window"]): w for a in report for w in a["windows"]}
     assert set(by) == {("claude", "5h"), ("claude", "7d"), ("claude", "7d Fable"),
-                       ("codex", "7d")}  # weekly-only Codex
+                       ("codex", "7d"),  # weekly-only Codex
+                       ("antigravity", "5h"), ("antigravity", "7d")}
     assert 90 <= by["claude", "7d"]["projected"] < 100  # amber, not out before the reset
     assert by["codex", "7d"]["limit_at"]  # red: out before the reset, which still shows
-    assert [a["dirs"] for a in report] == [["~/.claude"], ["~/.codex"]]  # one account each
+    assert [a["dirs"] for a in report] == [["~/.gemini/antigravity-cli"], ["~/.claude"],
+                                           ["~/.codex"]]  # one account each
+    assert by["antigravity", "5h"]["pct"] == 100  # the blocked agy pane's spent pool
 
 
 def test_the_two_account_state_is_fictional_and_splits_the_sessions(tmp_path):
@@ -72,7 +75,7 @@ def test_the_two_account_state_is_fictional_and_splits_the_sessions(tmp_path):
     profiles = demo.accounts(two=True)
     assert not PRIVATE.findall(json.dumps([report, profiles]))
     dirs = sorted(p["dir"] for p in profiles["profiles"])
-    assert sorted(d for a in report for d in a["dirs"]) == dirs
+    assert sorted(d for a in report if a["provider"] != "antigravity" for d in a["dirs"]) == dirs
     personal, work = (next(p for p in profiles["profiles"] if p["dir"] == d)
                       for d in ("~/.claude-personal", "~/.claude"))
     assert personal["panes"] and work["panes"] and not set(personal["panes"]) & set(work["panes"])

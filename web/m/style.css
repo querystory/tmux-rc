@@ -217,10 +217,12 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
 #fresh-meta:empty { display: none; }
 #fresh-recent:empty { display: none; }
 #fresh-recent { display: grid; gap: 8px; width: 100%; }
-#fresh-section button { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); text-align: left; overflow-wrap: anywhere; }
+:is(#fresh-section, #quota-next) button { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); text-align: left; overflow-wrap: anywhere; }
 #fresh-recent button { width: 100%; }
-#fresh-resume { font-weight: 600; }
-#fresh-section button:hover:not(:disabled, [aria-disabled="true"]) { border-color: var(--amber); }
+#fresh-resume, #quota-restart { font-weight: 600; }
+#quota-next { background: var(--amber-bg); }
+#quota-why:not(:empty) { margin-bottom: 12px; }
+:is(#fresh-section, #quota-next) button:hover:not(:disabled, [aria-disabled="true"]) { border-color: var(--amber); }
 #answer-status { color: var(--muted); font-size: 12px; padding-top: 10px; }
 #task-count { color: var(--muted); font-size: 12px; margin-left: 6px; }
 /* A title too long to share its line with the meta keeps the line beside its icon (the

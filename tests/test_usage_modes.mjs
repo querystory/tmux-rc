@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { renderUsage, renderStrip, staleUsage, byUrgency, shownUsage, moreUsage, HIGH_PCT } from "../web/m/usage.js";
+import { renderUsage, renderStrip, staleUsage, byUrgency, shownUsage, moreUsage, quotaNext, HIGH_PCT } from "../web/m/usage.js";
 
 const w = (window, pct, limit_at = null) => ({ window, pct, limit_at });
 const ACCOUNTS = [
@@ -106,4 +106,24 @@ test("two logins of one Google CLI are labelled by email, a lone one and profile
   assert.deepEqual(rows.map((a) => a.label), ["a@example.com", "b@example.com", null, undefined]);
   assert.match(rows[0].chip, /title="a@example.com"/); // the ungrouped meters' only identity
   assert.equal(rows[2].chip, "");
+});
+
+test("an agy login with its credits off says so on its meter and strip card", () => {
+  const agy = { provider: "antigravity", family: "Gemini", panes: [], credits_off: true, windows: [w("5h", 100)] };
+  for (const render of [renderUsage, renderStrip]) {
+    const el = {};
+    render(el, [agy, { ...agy, credits_off: false }]);
+    assert.equal(el.innerHTML.match(/credits off/g).length, 1);
+  }
+});
+
+test("a quota-blocked agy pane names why from its own login's meters and offers the ADC launcher", () => {
+  const pane = { tool: "antigravity", activity: "quota_blocked", pane_id: "%7" };
+  const login = { provider: "antigravity", family: "Gemini", panes: ["%7"], adc: "Antigravity (gcloud)", windows: [w("5h", 100), w("7d", 40)] };
+  assert.deepEqual(quotaNext(pane, [login, { ...login, family: "Claude & GPT", windows: [w("5h", 20)], credits_off: true }]),
+    { why: "5h Gemini pool spent · Google One AI credits off", launcher: "Antigravity (gcloud)" });
+  assert.deepEqual(quotaNext(pane, [{ ...login, adc: undefined, windows: [] }]), { why: "", launcher: undefined });
+  assert.equal(quotaNext(pane, [{ ...login, panes: ["%8"] }]), null); // on ADC already: no metered login
+  assert.equal(quotaNext({ ...pane, activity: "running" }, [login]), null);
+  assert.equal(quotaNext({ ...pane, tool: "claude" }, [login]), null);
 });
