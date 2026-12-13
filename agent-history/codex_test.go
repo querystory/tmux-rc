@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -39,6 +40,10 @@ var codexRollouts = map[string]string{
 `,
 	"2026/09/02/rollout-2026-09-02T09-00-00-" + codexID + "_0000bbbb-0000-7000-8000-000000000002.jsonl": `{"timestamp":"2026-09-02T09:00:00Z","type":"session_meta","payload":{"id":"` + codexID + `","parent_thread_id":null,"cwd":"/src/my repo","source":"cli","git":{"branch":"feat/x"}}}
 {"timestamp":"2026-09-02T09:00:05Z","type":"event_msg","payload":{"type":"user_message","message":"also the tests"}}
+{"timestamp":"2026-09-02T09:00:06Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","command":["/bin/bash","-lc","git push && gh pr create --fill"],"exit_code":0,"aggregated_output":"remote: https://github.com/o/r/pull/new/feat/x\nhttps://github.com/o/r/pull/7\n"}}}
+{"timestamp":"2026-09-02T09:00:07Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","command":["/bin/bash","-lc","gh pr create --fill"],"exit_code":1,"aggregated_output":"a pull request already exists:\nhttps://github.com/o/r/pull/8\n"}}}
+{"timestamp":"2026-09-02T09:00:08Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","command":["/bin/bash","-lc","gh pr view 9"],"exit_code":0,"aggregated_output":"https://github.com/o/r/pull/9\n"}}}
+{"timestamp":"2026-09-02T09:00:08Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","command":["/bin/bash","-lc","gh pr create --fill && gh pr view 11"],"exit_code":0,"aggregated_output":"https://github.com/o/r/pull/10\nhttps://github.com/o/r/pull/11\n"}}}
 {"timestamp":"2026-09-02T09:00:09Z","type":"event_msg","payload":{"type":"task_complete"}}
 
 {"timestamp":"2026-09-02T09:00:11Z","type":"event_msg","payl`, // cut short by a crash
@@ -83,6 +88,7 @@ func TestReadCodex(t *testing.T) {
 	check(t, "id", s.ID, codexID)
 	check(t, "title (last rename wins)", s.Title, "live mode fix")
 	check(t, "branches", strings.Join(s.Branches, ","), "main,feat/x")
+	check(t, "prs (opened, not failed or only viewed)", strings.Join(s.PRs, ","), "https://github.com/o/r/pull/7")
 	check(t, "entrypoint", s.Entrypoint, "cli")
 	check(t, "started", s.Started, "2026-09-01T10:00:00Z")
 	check(t, "last_active", s.LastActive, "2026-09-02T09:00:11Z")
@@ -106,6 +112,99 @@ func TestReadCodex(t *testing.T) {
 	s, err = ReadCodex(sessions[0])
 	must(t, err)
 	check(t, "unnamed title", s.Title, "")
+}
+
+func TestIndexCodexTakesOneThreadAndItsSubagents(t *testing.T) {
+	t.Setenv("AGENT_HISTORY_DIR", t.TempDir())
+	writeCodex(t)
+	other := "0000eeee-0000-7000-8000-000000000005"
+	must(t, os.WriteFile(filepath.Join(codexSessionsDir(), "2026/09/01/rollout-2026-09-01T11-00-00-"+other+".jsonl"),
+		[]byte(`{"timestamp":"2026-09-01T11:00:00Z","type":"session_meta","payload":{"id":"`+other+`","cwd":"/r","source":"cli"}}`+"\n"), 0o600))
+	must(t, IndexCodex(codexID))
+	entries, err := indexEntries()
+	must(t, err)
+	want := []string{indexPath("codex", codexID, "0000dddd-0000-7000-8000-000000000004"), indexPath("codex", "", codexID)}
+	if len(entries) != 2 || !slices.Contains(entries, want[0]) || !slices.Contains(entries, want[1]) {
+		t.Errorf("entries = %v, want %v", entries, want)
+	}
+
+	// The thread expunged, its subagent's rollout left behind: nothing is indexed again.
+	must(t, os.RemoveAll(filepath.Join(Root(), "index")))
+	rollouts, err := filepath.Glob(filepath.Join(codexSessionsDir(), "*/*/*/rollout-*-"+codexID+"*.jsonl"))
+	must(t, err)
+	for _, f := range rollouts {
+		must(t, os.Remove(f))
+	}
+	must(t, IndexCodex(codexID))
+	if entries, _ := indexEntries(); len(rollouts) != 2 || len(entries) != 0 {
+		t.Errorf("after expunge, entries = %v (removed %d rollouts)", entries, len(rollouts))
+	}
+}
+
+// Every shape a create can take links its PR; text that only reads like one links none.
+func TestCodexPRsByCommandShape(t *testing.T) {
+	for _, c := range []struct {
+		command, want string
+	}{
+		{`["gh","pr","create","--fill"]`, "https://github.com/o/r/pull/7"},
+		{`["/bin/bash","-lc","gh -R o/r pr create --fill"]`, "https://github.com/o/r/pull/7"},
+		{`["/bin/bash","-lc","gh --repo=o/r pr create"]`, "https://github.com/o/r/pull/7"},
+		{`["/bin/bash","-lc","gh pr -R o/r create"]`, "https://github.com/o/r/pull/7"},
+		{`["/bin/bash","-lc","gh pr view 7 # then create"]`, ""},
+		{`["/bin/bash","-lc","high pr create"]`, ""},
+		{`["/bin/bash","-lc","gh pr create --fill || gh pr view 7"]`, ""},
+		{`["/bin/bash","-lc","git commit -m 'next; gh pr create' && gh pr view 7"]`, ""},
+		{`["/bin/bash","-lc","git commit -m \"a \\\"q\\\"; gh pr create\" && gh pr view 7"]`, ""},
+		{`["/bin/bash","-lc","gh pr create --title 'Beds; edging' --body \"x\""]`, "https://github.com/o/r/pull/7"},
+	} {
+		path := filepath.Join(t.TempDir(), "rollout-2026-09-01T10-00-00-"+codexID+".jsonl")
+		must(t, os.WriteFile(path, []byte(`{"timestamp":"2026-09-01T10:00:00Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","command":`+c.command+`,"exit_code":0,"aggregated_output":"https://github.com/o/r/pull/7\n"}}}`+"\n"), 0o600))
+		s, err := ReadCodex([]string{path})
+		must(t, err)
+		check(t, c.command, strings.Join(s.PRs, ","), c.want)
+	}
+}
+
+// A thread resumed headless (codex exec resume) marks the prompts sent then as exec.
+func TestCodexHeadlessResumeMarksItsPrompts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rollout-2026-09-01T10-00-00-"+codexID+".jsonl")
+	must(t, os.WriteFile(path, []byte(`{"timestamp":"t1","type":"session_meta","payload":{"source":"cli"}}
+{"timestamp":"t2","type":"event_msg","payload":{"type":"user_message","message":"edge the beds"}}
+{"timestamp":"t3","type":"session_meta","payload":{"source":"exec"}}
+{"timestamp":"t4","type":"event_msg","payload":{"type":"user_message","message":"report progress"}}
+`), 0o600))
+	s, err := ReadCodex([]string{path})
+	must(t, err)
+	check(t, "kinds", fmt.Sprint(s.Messages), "[{t2 user edge the beds} {t4 exec report progress}]")
+}
+
+// Expunge removes a thread's rollouts and its entries but not its subagents' rollouts, so a
+// reconcile must not index those again, nor what they delegated in turn. Codex's own
+// retention leaves the thread's entry, and its subagents stay indexed.
+func TestReconcileLeavesAnExpungedThreadsSubagentsOut(t *testing.T) {
+	for _, expunged := range []bool{true, false} {
+		t.Setenv("AGENT_HISTORY_DIR", t.TempDir())
+		t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+		writeCodex(t)
+		child, grandchild := "0000dddd-0000-7000-8000-000000000004", "0000ffff-0000-7000-8000-000000000006"
+		must(t, os.WriteFile(filepath.Join(codexSessionsDir(), "2026/09/01/rollout-2026-09-01T10-00-07-"+grandchild+".jsonl"),
+			[]byte(`{"timestamp":"2026-09-01T10:00:07Z","type":"session_meta","payload":{"id":"`+grandchild+`","parent_thread_id":"`+child+`","cwd":"/r"}}`+"\n"), 0o600))
+		reconcileAll(false)
+		rollouts, err := filepath.Glob(filepath.Join(codexSessionsDir(), "*/*/*/rollout-*-"+codexID+"*.jsonl"))
+		must(t, err)
+		for _, f := range rollouts {
+			must(t, os.Remove(f))
+		}
+		if expunged {
+			must(t, os.RemoveAll(filepath.Join(Root(), "index")))
+		}
+		reconcileAll(true)
+		entries, err := indexEntries()
+		must(t, err)
+		if want := map[bool]int{true: 0, false: 3}[expunged]; len(entries) != want {
+			t.Errorf("expunged %v: entries = %v, want %d", expunged, entries, want)
+		}
+	}
 }
 
 func TestReconcileIndexesCodex(t *testing.T) {
