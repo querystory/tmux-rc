@@ -148,8 +148,11 @@ def test_key_row_can_page_a_tui():
     shows the task list or transcript, Ctrl-K is agy's approve."""
     root = Path(__file__).resolve().parents[1]
     text = (root / "web/m/app.js").read_text()
-    for key in ("PPage", "NPage", "C-x", "C-s", "BTab", "C-t", "C-k"):
+    for key in ("PPage", "NPage", "C-x", "C-s"):
         assert f'"{key}"' in text, f"{key} missing from the key row"
+    # Label beside key, so a swap (Ctrl-T sending agy's approve) fails here.
+    for pair in ('["Ctrl-T", "C-t"]', '["Ctrl-K", "C-k"]', '"BTab", null, "Shift+Tab"]'):
+        assert pair in text, f"{pair} missing from the key row"
     assert '["Ctrl-B", "C-b"]' in (root / "web/m/app.js").read_text(), "phone has no literal Ctrl-B"
 
 
