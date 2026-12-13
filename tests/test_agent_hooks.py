@@ -137,3 +137,16 @@ def test_check_reports_the_digest_timer(tmp_path, timer):
     assert "--user is-enabled --quiet tmux-rc-digest.timer" in log.read_text()
     assert ("digest.timer is not enabled (make install-digest)" in out.stdout) == bool(timer)
     assert out.returncode == (1 if timer else 0)
+
+
+@pytest.mark.parametrize(("settings", "warned"), [(None, False), ({}, True),
+                                                  ({"useG1Credits": False}, True),
+                                                  ({"useG1Credits": True}, False)])
+def test_check_warns_while_agy_credits_are_off(tmp_path, settings, warned):
+    if settings is not None:
+        agy = tmp_path / ".gemini/antigravity-cli"
+        agy.mkdir(parents=True)
+        (agy / "settings.json").write_text(json.dumps(settings))
+    out = agent_hooks("check", tmp_path)
+    assert ("useG1Credits" in out.stdout) == warned
+    assert "Traceback" not in out.stderr

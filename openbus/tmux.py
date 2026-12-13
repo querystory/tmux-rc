@@ -600,6 +600,13 @@ def new_window(session: str, name: str, command: str | list[str], cwd: str | Non
     ).strip()
 
 
+def respawn(pane_id: str, command: str | list[str], cwd: str) -> str:
+    """Restart the pane on `command` in `cwd`, killing what runs in it (-k), and return
+    its id: the same pane, so its place and card stay."""
+    _run(["respawn-pane", "-k", "-c", cwd, "-t", pane_id, "--", *_argv(command)])
+    return pane_id
+
+
 # What a tmux server this daemon STARTS may inherit. The server's environment becomes every
 # future shell's, and the daemon's is not a user's: `uv run` puts the daemon's virtualenv
 # first on PATH (so `python` in every pane would be tmux-rc's), and the daemon holds .env

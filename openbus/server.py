@@ -291,6 +291,8 @@ class NewWindowBody(BaseModel):
     session: str
     launcher: str  # label of a configured launcher — never a raw command
     account: str | None = None  # a listed profile's config dir (accounts.py); None = inherit
+    # (pane id, birth): restart that quota-blocked pane on the launcher, not a new window
+    replace: tuple[str, str] | None = None
 
 
 class TeleportBody(BaseModel):
@@ -892,7 +894,20 @@ def get_usage(past: float = 0):
     projection; with ?past=<days>, the windows that ended in those days too (the usage
     view's sawtooth)."""
     usage = getattr(app.state, "usage", None)
-    return {"accounts": usage.report(past=past) if usage else []}
+    # A spent agy login's way on: the launcher that signs agy in by gcloud ADC, if one is set up.
+    adc = next((e["label"] for e in _launchers() if _adc_launcher(e["command"])), None)
+    return {"accounts": [{**a, "adc": adc} if adc and a["provider"] == "antigravity" else a
+                         for a in (usage.report(past=past) if usage else [])]}
+
+
+def _adc_launcher(command: str) -> bool:
+    """A launcher whose leading assignments sign agy in by gcloud ADC (AGY_ADC_AUTH=true agy)."""
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return False
+    env = dict(w.split("=", 1) for w in itertools.takewhile(lambda w: "=" in w, words))
+    return google_quota.adc("antigravity", env)
 
 
 @app.get("/api/state")
@@ -1414,7 +1429,8 @@ def new_window(body: NewWindowBody, request: Request):
     entry = next((e for e in _launchers() if e["label"] == body.launcher), None)
     # !r + a cap: both fields are client-supplied, and an audit line is one line. A
     # newline in `session` would otherwise forge a second record in the log.
-    detail = f"session={body.session[:80]!r} launcher={body.launcher[:80]!r}"
+    detail = f"session={body.session[:80]!r} launcher={body.launcher[:80]!r}" + (
+        f" replace={body.replace[0][:20]!r}" if body.replace else "")
     if entry is None:
         _audit(request, "new_window", "-", detail, outcome="rejected: unknown launcher")
         raise HTTPException(404, "unknown launcher")
@@ -1433,8 +1449,15 @@ def new_window(body: NewWindowBody, request: Request):
     if command is None:
         _audit(request, "new_window", "-", detail, outcome="rejected: unknown account")
         raise HTTPException(404, "unknown account")
+    if body.replace:
+        pane = tmux.find_pane(body.replace[0])
+        state = next((s for s in app.state.watcher.states if pane and s.get("pane_id") == pane.id), {})
+        if not (pane and pane.pid == body.replace[1] and pane.session == body.session
+                and state.get("activity") == "quota_blocked"):
+            _refuse(request, "new_window", detail, 409, "that pane is no longer quota-blocked")
     try:
-        pane_id = tmux.new_window(body.session, entry["label"], command)
+        pane_id = (tmux.respawn(pane.id, command, pane.cwd) if body.replace
+                   else tmux.new_window(body.session, entry["label"], command))
     except Exception as e:
         _audit(request, "new_window", "-", detail, outcome=f"error: {e}"[:80])
         raise
