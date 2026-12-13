@@ -1,0 +1,99 @@
+"""Each metrics line names its feature, and scripts/llm_costs.py prices features from them."""
+import json
+
+import pytest
+
+from openbus import llm
+from scripts import llm_costs
+
+NOW = 2_000_000_000.0
+DAY = 86400
+
+
+class Endpoint:
+    api = "openai"
+    model = "example-model"
+
+
+@pytest.fixture
+def lines(monkeypatch):
+    out = []
+    monkeypatch.setattr(llm._metrics, "info", lambda line: out.append(json.loads(line)))
+    monkeypatch.setattr(llm.llm_compatible, "classifier_endpoint", lambda: Endpoint())
+    monkeypatch.setattr(llm, "_admit", lambda: (0, 0.0))
+    monkeypatch.setattr(llm, "_success", lambda *_: None)
+    return out
+
+
+@pytest.mark.parametrize(("call", "kind"), [
+    (lambda: llm.classify_text("system", "the tomato bed", kind="stale"), "stale"),
+    (lambda: llm.one_sentence("the tomato bed"), "summary"),
+    (lambda: llm.one_sentence("the tomato bed", kind="describe"), "describe"),
+])
+def test_a_call_logs_its_kind(lines, monkeypatch, call, kind):
+    monkeypatch.setattr(llm, "_complete", lambda *_a, **_k: ('{"ok": 1}', (10, 2, 3, 0.5)))
+    call()
+    assert lines[-1]["kind"] == kind
+    assert lines[-1]["cost"] == 0.5
+
+
+def test_a_failed_call_logs_its_kind(lines, monkeypatch):
+    def fail(*_a, **_k):
+        raise RuntimeError("down")
+    monkeypatch.setattr(llm, "_complete", fail)
+    monkeypatch.setattr(llm, "last_error", {"msg": None})
+    llm.classify_text("system", "the tomato bed", kind="replies")
+    assert lines[-1]["kind"] == "replies"
+    assert "error" in lines[-1]
+
+
+def test_a_live_session_logs_as_live(lines):
+    llm.record_live_usage(in_tokens=5, out_tokens=7, cost=0.25, provider="vertex",
+                          model="example-live")
+    assert lines[-1] | {"ts": 0} == {"ts": 0, "kind": "live", "provider": "vertex",
+                                     "model": "example-live", "in": 5, "cached": 0,
+                                     "out": 7, "cost": 0.25}
+
+
+def _line(age_days, kind=None, cost=0.01, **extra):
+    r = {"ts": NOW - age_days * DAY, "cost": cost, **extra}
+    if kind:
+        r["kind"] = kind
+    return json.dumps(r)
+
+
+def test_costs_per_kind_over_the_window():
+    log = [
+        _line(20, "parse"),  # outside a 14-day window
+        _line(14, "parse"), _line(7, "parse"), _line(1, "digest", cost=0.5),
+        _line(3),  # from before lines carried a kind
+        json.dumps({"ts": NOW - DAY, "kind": "parse", "error": "down"}),  # no cost: skipped
+        "not json", "[]",
+    ]
+    span, per = llm_costs.costs(log, 14, NOW)
+    assert span == pytest.approx(14)
+    assert per == {"parse": (2, 0.02), "digest": (1, 0.5), "unlabelled": (1, 0.01)}
+
+
+def test_a_young_log_covers_only_its_own_age():
+    span, per = llm_costs.costs([_line(2, "parse"), _line(1, "parse")], 14, NOW)
+    assert span == pytest.approx(2)
+    assert per == {"parse": (2, 0.02)}
+
+
+def test_report_and_a_new_feature_priced_like_an_old_one(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(llm_costs.time, "time", lambda: NOW)
+    log = tmp_path / "metrics.jsonl"
+    log.write_text("\n".join([_line(10, "summary", cost=0.002)] * 100))  # 10/day, $0.002
+    llm_costs.main(["--log", str(log), "--like", "summary", "--calls-per-day", "300"])
+    out = capsys.readouterr().out
+    assert "last 10.0 days" in out
+    assert out.split("\n")[3].split() == ["summary", "10", "2.000", "0.60"]
+    assert "300 calls/day, priced like summary: $18.00/month" in out
+
+
+def test_like_needs_a_known_kind(tmp_path):
+    log = tmp_path / "metrics.jsonl"
+    log.write_text(_line(1, "summary"))
+    with pytest.raises(SystemExit):
+        llm_costs.main(["--log", str(log), "--like", "digest", "--calls-per-day", "5"])

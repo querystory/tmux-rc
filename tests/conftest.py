@@ -1,3 +1,9 @@
+import os
+
+# Before openbus.llm opens its metrics log at import: the suite's calls never land in the
+# developer's real one, which `make llm-costs` prices.
+os.environ["TMUXRC_METRICS_LOG"] = os.devnull
+
 import pytest
 
 from openbus import tmux, transcript, watcher

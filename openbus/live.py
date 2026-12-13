@@ -218,6 +218,8 @@ class _Meter:
             in_tokens=self.usage.in_tokens,
             out_tokens=self.usage.out_tokens,
             cost=self.usage.cost(),
+            provider=self.model.backend,
+            model=self.model.model,
         )
 
     def _emit(self, *, final: bool) -> None:
