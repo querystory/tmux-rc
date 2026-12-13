@@ -328,7 +328,8 @@ to the model unchanged (for example `ko`, `Korean`, `한국어`).
 | `TMUXRC_PREFER_IPV4` | `1` | outbound connections prefer IPv4; `0` if your v6 works and v4 does not |
 | `TMUXRC_RELOAD` | `1` from a checkout, `0` installed | restart on source changes (`make dev`); the unit sets `0` |
 | `TMUXRC_LOG_LEVEL` | `INFO` | daemon log level |
-| `TMUXRC_METRICS_LOG` / `TMUXRC_LLM_LOG` | `/tmp/tmux-rc-metrics.jsonl` / `/tmp/tmux-rc-llm.log` | per-call cost ledger (JSONL) and the model's inputs and outputs, for debugging |
+| `TMUXRC_METRICS_LOG` | `/tmp/tmux-rc-metrics.jsonl` | per-call cost ledger (JSONL): tokens, cost and errors, no pane text |
+| `TMUXRC_LLM_LOG` | unset (off) | a file to trace the model's inputs and outputs to, for debugging. It holds pane text: owner-only, and emptied whole by Expunge. Past 20 MB it starts over, keeping the first full log beside it as `<file>.1`. Older versions always wrote `/tmp/tmux-rc-llm.log`; tmux-rc no longer touches that file, Expunge included, so delete it if you don't want it |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_EXPORTER_OTLP_HEADERS` | unset | OTLP/gRPC receiver for per-call telemetry, and its `authorization=Bearer <token>`; unset = off |
 | `TMUXRC_QSDEBUG` | unset | `1` also sends raw pane text and model output to telemetry (privacy: content leaves the host) |
 

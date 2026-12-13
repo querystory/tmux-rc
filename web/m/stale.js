@@ -21,6 +21,10 @@ const rank = (p) => Object.keys(VERDICT).indexOf(verdictOf(p) || "unclear");
 export const ranked = (panes) => [...panes].sort((a, b) => rank(a) - rank(b)); // stable: ties keep the list's order
 export const lookDone = (panes) => panes.filter((p) => verdictOf(p) === "done");
 const PR_STATE = { MERGED: ["Merged", "gitMerge"], CLOSED: ["Closed", "pullRequest"], OPEN: ["Open", "pullRequest"] };
+// Shared with the session report (report.js): a verdict's chip, and a PR with its state.
+export const chip = (v, licon) => `<span class="stale-chip ${esc(v)}">${licon(VERDICT[v][1], 12)}${VERDICT[v][0]}</span>`;
+export const prWord = (p) => (p.draft && p.state === "OPEN" ? "Draft" : PR_STATE[p.state]?.[0]); // none until GitHub answers
+export const prRow = (p, licon) => `<a class="stale-pr" href="https://github.com/${esc(p.repo)}/pull/${esc(p.number)}" target="_blank" rel="noopener">${licon(PR_STATE[p.state]?.[1] || "pullRequest", 14)}<span>${esc(p.title || `#${p.number}`)}<small>${esc(p.repo)}#${esc(p.number)}</small></span>${prWord(p) ? `<span class="stale-state ${esc(p.state.toLowerCase())}">${prWord(p)}</span>` : ""}</a>`;
 const WHO = { user: "You", assistant: "Claude" };
 const TURNS = 6, MORE = 20, MOST = 200; // the turns the reader opens on, how many more each tap shows, and the server's limit
 
@@ -61,10 +65,7 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
     mount.title = `Old sessions: ${what}`;
     warning.hidden = !memory.high;
     warning.innerHTML = `${licon("alert", 16)}<span><strong>Memory is tight</strong><small>Swap ${esc(memory.swap_pct)}% used${memory.pressure ? `, ${esc(memory.pressure)}% stalled on memory` : ""}${panes.length ? ` · ${esc(what)}` : ""}</small></span>${licon("chevron", 16)}`;
-    const chip = (v) => `<span class="stale-chip ${esc(v.verdict)}">${licon(VERDICT[v.verdict][1], 12)}${VERDICT[v.verdict][0]}</span>`;
-    const verdict = (v) => (VERDICT[v?.verdict] ? `<span class="stale-verdict">${chip(v)}${esc(v.reason)}</span>` : "");
-    const pr = (p) => { const [word, icon] = PR_STATE[p.state] || [null, "pullRequest"]; // no state until GitHub answers
-      return `<p class="stale-pr">${licon(icon, 14)}<span>${esc(p.title || `#${p.number}`)}<small>${esc(p.repo)}#${esc(p.number)}</small></span>${word ? `<span class="stale-state ${esc(p.state.toLowerCase())}">${p.draft && p.state === "OPEN" ? "Draft" : word}</span>` : ""}</p>`; };
+    const verdict = (v) => (VERDICT[v?.verdict] ? `<span class="stale-verdict">${chip(v.verdict, licon)}${esc(v.reason)}</span>` : "");
     const logo = (size) => `<img src="${esc(logos.claude)}" alt="" width="${size}" height="${size}">`;
     // The checkbox picks an idle row for Stop; the rest of a row opens it in the reader.
     const row = (y) => `<div class="restore-pane stale-row">${y.stale ? `<input type="checkbox" data-pane="${esc(ident(y))}" aria-label="Select ${esc(title(y))}"${picked.has(ident(y)) ? " checked" : ""}${busy ? " disabled" : ""}>` : ""}
@@ -80,7 +81,7 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
         ? `<a class="primary" data-go="${esc(x.pane_id)}">${licon("terminal", 16)}Open pane</a><button type="button" data-act="stop1"${dis}>${licon("power", 16)}Stop and keep resumable</button>`
         : `<button type="button" class="primary" data-resume="${esc(f.session_id)}"${dis}>${licon("play", 16)}Resume</button><button type="button" data-forget="${esc(f.session_id)}" title="Drop its Resume; the conversation stays on disk"${dis}>${licon("trash", 16)}Forget</button>`}</div>
         <div class="stale-over">${f.verdict?.about || x.session_summary ? `<p><span class="stale-k">About</span>${esc(f.verdict?.about || x.session_summary)}</p>` : ""}
-          ${ended(x) ? `<p><span class="stale-k">Where it ended</span>${esc(ended(x))}</p>` : ""}${verdict(f.verdict)}${(f.prs || []).map(pr).join("")}</div>
+          ${ended(x) ? `<p><span class="stale-k">Where it ended</span>${esc(ended(x))}</p>` : ""}${verdict(f.verdict)}${(f.prs || []).map((p) => prRow(p, licon)).join("")}</div>
         <h3>Last turns</h3>
         ${t?.more && t.n < MOST ? `<button type="button" class="stale-more" data-act="more">${licon("chevronUp", 14)}Show earlier turns</button>` : ""}
         ${t?.error ? `<p class="muted">${esc(t.error)}</p>` : ""}${!t ? '<p class="muted">Reading its transcript...</p>'
