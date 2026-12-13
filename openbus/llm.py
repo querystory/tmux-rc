@@ -483,20 +483,20 @@ def _unwrap_json_fence(text: str) -> str:
     return body[:-3].strip()
 
 
-_THINKING_OFF = frozenset({"off", "disabled", "none", "false", "0"})
 _THINKING_LEVELS = frozenset({"minimal", "low", "medium", "high"})
 
 
 def _thinking_config(thinking: str | None, types):
+    """A Gemini thinking level from `thinking`, else TMUXRC_LLM_THINKING; unset sends none.
+    "off" is a zero budget, which models without a minimal level (3.1 Pro) still accept."""
     raw = os.environ.get("TMUXRC_LLM_THINKING") if thinking is None else thinking
     val = (raw or "").strip().lower()
-    if not val:
-        return None
-    if val in _THINKING_OFF:
+    if val == "off":
         return types.ThinkingConfig(thinking_budget=0)
     if val in _THINKING_LEVELS:
         return types.ThinkingConfig(thinking_level=val)
-    logger.warning("Ignoring unknown thinking setting %r", raw)
+    if val:
+        logger.warning("Ignoring unknown thinking setting %r", raw)
     return None
 
 
