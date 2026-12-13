@@ -10,9 +10,11 @@ const JSON_POST = (body) => ({ method: "POST", headers: { "Content-Type": "appli
 const REFRESH_MS = 15000, OPENING_S = 30; // how long a pane just opened may take to reach /api/state
 export const settled = (run) => run.pick != null && run.entries.every((e, n) => n === run.pick || e.discarded);
 export const named = (e) => [e.label, e.model].filter(Boolean).join(" · ");
-// The diff's text by file, in the order its list of files has (git sorts both by path), from
-// its first hunk: the header only repeats the name. One without hunks (a mode) keeps it.
-export const byFile = (diff) => diff.split(/^(?=diff --git )/m).filter(Boolean).map((d) => d.slice(Math.max(0, d.search(/^@@ /m))));
+// The diff's text by file, in the order its list of files has (git sorts both by path),
+// without the header lines that only repeat the name: what else it says (a mode, a rename)
+// is a change too. One without hunks keeps it all.
+export const byFile = (diff) => diff.split(/^(?=diff --git )/m).filter(Boolean).map((d) => { const at = d.search(/^@@ /m);
+  return at < 0 ? d : d.slice(0, at).split("\n").filter((l) => l && !/^(diff --git|index|---|\+\+\+) /.test(l)).map((l) => l + "\n").join("") + d.slice(at); });
 const some = (n, what) => `${n} ${what}${n === 1 ? "" : "s"}`;
 export function warning(n, src) {
   const times = { 2: "twice", 3: "three times", 4: "four times" }[n], lack = src ? [src.uncommitted && some(src.uncommitted, "uncommitted change"), src.submodules && "submodules", src.ignored?.length && `files git ignores (${src.ignored.join(", ")}${src.ignored.length > 2 ? "..." : ""})`].filter(Boolean) : [];
@@ -34,9 +36,9 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     if (e.discarded) return "Discarded";
     const p = paneOf(e), young = Math.abs(Date.now() / 1000 - e.started) < OPENING_S;
     // An agent sits idle while it loads, which the list calls Just finished.
+    if (e.exit) return "Exited"; // before its pane: tmux can be told to keep an exited one
     if (p && (panePending(p) || (young && !needsYou(p) && p.activity === "idle" && !f?.files?.length))) return "Starting";
     if (p) return states[Object.keys(FILTERS).find((f) => FILTERS[f](p))] || "Idle";
-    if (e.exit) return "Exited";
     return !panes ? "Loading" : e.server === server && young ? "Starting" : "Window closed";
   }
   function entry(run, e, n) {
@@ -50,7 +52,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     const files = e.error ? "" : (f?.files || []).map((x, i) => { const key = `${run.id}/${n}/${x.path}`;
       return `<details data-file="${esc(key)}"${opened.has(key) ? " open" : ""}><summary><span>${esc(x.path)}</span>${x.added == null ? "binary" : `${plus(x.added, "+")} ${plus(x.removed, "-")}`}</summary><pre>${parts[i] ? parts[i].trimEnd().split("\n").map(line).join("") : "Past the end of the diff shown here."}</pre></details>`; }).join("");
     // An agent that went at once leaves nothing else to say why.
-    const exit = e.exit && !p ? `<div class="sbs-exit"><p>Exited with code ${e.exit.code}.${e.exit.output ? " The last it showed:" : ""}</p>${e.exit.output ? `<pre>${esc(e.exit.output)}</pre>` : ""}</div>` : "";
+    const exit = e.exit ? `<div class="sbs-exit"><p>Exited with code ${e.exit.code}.${e.exit.output ? " The last it showed:" : ""}</p>${e.exit.output ? `<pre>${esc(e.exit.output)}</pre>` : ""}</div>` : "";
     // The delete button removes every one of them, so every name is there to read.
     const left = e.kept?.left || [], names = (xs) => xs.map((x) => `<code>${esc(x)}</code>`).join(", ");
     const acts = e.discarded ? (e.kept ? `<div class="sbs-next"><p>Its folder stays, as ${esc(e.kept.why)}: <code>${esc(home(e.worktree))}</code></p>${left.length ? `<p>Only there: ${names(left.slice(0, 20))}</p>${left.length > 20 ? `<details><summary>And ${left.length - 20} more</summary><p>${names(left.slice(20))}</p></details>` : ""}` : ""}</div>

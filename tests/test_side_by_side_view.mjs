@@ -215,11 +215,14 @@ test("a card says when its agent needs you, or has exited", { skip }, async () =
     const page = await api.open(demo.PHONE, "light", "#view=compare", undefined, withRun((run) => {
       run.entries[0].pane = "%48"; // the demo's pane that asks
       Object.assign(run.entries[1], { pane: "%901", started: 1, exit: { code: 1, output: "error: no such model <x>" } });
-    }));
+      run.entries[2].exit = { code: 2, output: "" }; // its pane is still there, as remain-on-exit leaves it
+    }, [{ diff: "diff --git a/a.ts b/a.ts\nold mode 100644\nnew mode 100755\nindex 1..2\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1,2 @@\n one\n+two\n" }]));
     const card = (n) => page.locator(".sbs-entry").nth(n);
     await page.waitForFunction(() => document.querySelector(".sbs-entry .sbs-need"));
     assert.match(await card(0).locator(".sbs-need").textContent(), /^Needs you$/);
     assert.match(await card(1).textContent(), /Exited.*Exited with code 1\. The last it showed:error: no such model <x>/s);
+    assert.match(await card(2).textContent(), /Exited.*Exited with code 2\./s);
+    assert.equal(await card(0).locator("details pre").textContent(), "old mode 100644new mode 100755@@ -1 +1,2 @@ one+two");
   } finally { await api.close(); }
 });
 
