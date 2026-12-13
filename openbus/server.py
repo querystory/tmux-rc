@@ -909,7 +909,7 @@ def _adc_launcher(command: str) -> bool:
     if set(command) & set("\n$`\\"):
         return False
     lex, words, at = shlex.shlex(command, posix=True, punctuation_chars=True), [], 0
-    lex.whitespace_split = True
+    lex.whitespace_split, lex.commenters = True, ""  # sh: agy#note is one word
     try:  # each word as sh reads it, beside its text as written
         for word in iter(lex.get_token, None):
             words.append((word, command[at:lex.instream.tell()].lstrip()))

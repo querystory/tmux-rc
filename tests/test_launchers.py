@@ -390,7 +390,8 @@ def test_a_quota_blocked_pane_restarts_on_a_launcher(monkeypatch, activity, birt
     ("AGY_ADC_AUTH='true' agy", True), ("AGY_ADC_AUTH='true agy", False),
     ('GOOGLE_APPLICATION_CREDENTIALS="/tmp/demo key (1).json" AGY_ADC_AUTH=true agy', True),
     ("AGY_ADC_AUTH=true agy >", False), ("AGY_ADC_AUTH=true agy )", False),
-    ("AGY_ADC_AUTH=true agy&&x", False), ("AGY_ADC_AUTH=$X agy", False)])
+    ("AGY_ADC_AUTH=true agy&&x", False), ("AGY_ADC_AUTH=$X agy", False),
+    ("AGY_ADC_AUTH=true agy#note", False)])
 def test_only_an_agy_launcher_on_adc_is_the_restart(command, adc):
     assert S._adc_launcher(command) is adc
 
