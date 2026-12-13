@@ -147,12 +147,12 @@ def _start_over(path: str) -> None:
     os.unlink(path)
 
 
-def _append(path: str, epoch: int, lines) -> None:
-    """Append `lines(fresh)` to `path`, fresh when the file starts empty."""
+def _append(path: str, epoch: int, lines) -> bool:
+    """Append `lines(fresh)` to `path`, fresh when the file starts empty. False on failure."""
     try:
         with _trace_lock:
             if epoch != _trace_epoch:
-                return
+                return True  # cleared since the call began: nothing is owed
             size = os.lstat(path).st_size if os.path.lexists(path) else 0
             if size > _TRACE_MAX:
                 _start_over(path)
@@ -161,6 +161,8 @@ def _append(path: str, epoch: int, lines) -> None:
                 f.writelines(lines(size == 0))
     except OSError as e:
         logger.warning("LLM log %s not written: %s", path, e)
+        return False
+    return True
 
 
 def _trace(epoch: int, *lines: str) -> None:
@@ -186,7 +188,8 @@ def _capture(epoch: int, kind: str, model: str, system: str | None, text: str,
                           "text": text, "thinking": thinking, "output": output,
                           "usage": usage}) + "\n"
 
-    _append(_CAPTURE, epoch, lines)
+    if not _append(_CAPTURE, epoch, lines):
+        _captured.clear()  # a prompt may be missing from the file: write each again
 
 
 def clear_trace() -> bool:
