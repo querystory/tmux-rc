@@ -377,8 +377,8 @@ def test_answer_key_ignores_a_box_s_gutters_and_padding_at_any_width():
     def box(width, lines):
         inner = width - 4
         rows = [f"\u2502 {line.ljust(inner)} \u2502" for line in lines]
-        edge = "\u2500" * (width - 2)
-        return "\n".join([f"\u256d{edge}\u256e", *rows, f"\u2570{edge}\u256f"])
+        # No `╰` bottom: question_rows hands over the rows down to the last option.
+        return "\n".join([f"\u256d{'\u2500' * (width - 2)}\u256e", *rows])
     body = ["Bash command", "", "  make lint", "", "Do you want to proceed?",
             "\u276f 1. Yes", "  2. No"]
     key = fit.answer_key
@@ -401,6 +401,11 @@ def test_answer_key_ignores_a_box_s_gutters_and_padding_at_any_width():
         != key(mixed(f"{heavy} a {heavy}", f"{light} b {light}"))
     # Nor does a one-glyph box share a key with a mixed one: it closes with its own glyph.
     assert key(mixed(f"{heavy} tree {heavy}")) != key(mixed(f"{heavy} tree {light}"))
+    # A box closed above the options is a command's payload, so its rows never merge.
+    def payload(*rows):
+        return mixed(*rows) + "\nEOF\n\u276f 1. Yes\n  2. No"
+    assert key(payload(f"{light} a {light}", f"{light} b {light}")) \
+        != key(payload(f"{light} a b {light}"))
 
 
 def test_frame_fp_of_a_boxed_menu_is_the_same_at_any_width():

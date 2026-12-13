@@ -1369,6 +1369,24 @@ def test_send_refuses_a_menu_whose_framed_file_write_swapped_a_gutter(monkeypatc
     assert sent == []
 
 
+def test_send_refuses_a_menu_whose_framed_file_write_merged_two_rows(monkeypatch, _screen):
+    """A heredoc's own box is payload, not the dialog's: approving `│ a │` over `│ b │`
+    must not write the one row `│ a b │`."""
+    def screen(*rows):
+        body = "\n".join(rows)
+        return (f"{'─' * 50}\nRequesting permission for:\ncat > diagram.txt <<'EOF'\n"
+                f"\u256d{'─' * 8}\u256e\n{body}\n\u2570{'─' * 8}\u256f\nEOF\n\n"
+                "Run this command?\n> 1. Yes, run command\n  2. No, cancel\n")
+    question = {"prompt": "Run this command?", "answer_style": "menu",
+                "options": ["Yes, run command", "No, cancel"]}
+    watcher = Watcher()
+    watcher.states = [waiting(question, screen("\u2502 a \u2502", "\u2502 b \u2502"))]
+    tap, token, sent = _send_app(monkeypatch, watcher)
+    _screen[0] = screen("\u2502 a b \u2502")
+    assert tap(token()).status_code == 409
+    assert sent == []
+
+
 def test_send_refuses_a_menu_whose_mixed_gutter_file_write_moved_a_glyph(monkeypatch, _screen):
     """A framed payload drawing both `│` and `┃`: swapping their sides, or which row has
     which, is a different file write."""

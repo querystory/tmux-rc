@@ -79,12 +79,14 @@ def answer_key(rows: str) -> str:
     a vertical `││` or a block such as `█`, is kept as drawn, save a first row of `▔`
     from column 0: the dialog edge question_rows starts at; a command's own rule row
     still counts), and a box's
-    gutters on each row with their padding. A box is only one framed on its own rows from
-    column 0 (a `╭` top, then only `│…│` rows, to a `╰` bottom or the last row, since
-    question_rows ends inside the box); its rows key as one `│ … │` cell, so its text may
-    rewrap, opened and closed by the one gutter glyph it uses (a framed payload that
-    swaps `│` for `┃` on a row is another command). A box mixing both glyphs keys row by row,
-    gutters and all, since which side or row each sits on is content. In an unboxed
+    gutters on each row with their padding. A box is only the dialog's own: framed on its
+    rows from column 0 (a `╭` top, then only `│…│` rows) and still open at the last row,
+    since question_rows ends at the last option, inside it. Its rows key as one `│ … │`
+    cell, so its text may rewrap, opened and closed by the one gutter glyph it uses (a
+    row that swaps `│` for `┃` is another command). A box mixing both glyphs keys row by
+    row, gutters and all, since which side or row each sits on is content, and so does
+    one closed by a `╰` above the options: that is a command's payload (a heredoc writing
+    a box), where `│ a │` over `│ b │` is not `│ a b │`. In an unboxed
     menu a leading `│` may be a command's payload (a heredoc writing a diagram), so
     `│ branch` and `branch` never share a key, at the cost of a reparse when such a row
     rewraps. Stricter than
@@ -106,12 +108,9 @@ def answer_key(rows: str) -> str:
         edge = row.rstrip()
         if edge[:1] == "╭":
             top = i
-        elif edge[:1] == "╰" and top is not None:
-            frame(i)
-            top = None
         elif not (len(edge) > 1 and edge[0] in _GUTTERS and edge[-1] in _GUTTERS):
-            top = None  # not a box row: whatever opened above was no frame
-    if top is not None:  # question_rows ends at the last option, still inside its box
+            top = None  # not a box row (a `╰` too): what opened above was no dialog
+    if top is not None:  # the dialog's box: question_rows ends at its last option, inside
         frame(len(lines))
     keyed: list[str] = []
     for i, row in enumerate(lines):
