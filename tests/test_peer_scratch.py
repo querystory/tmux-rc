@@ -133,7 +133,9 @@ def test_scratch_paths_go_to_their_machine():
     assert client.get("/scratch/wip/").json() == {"local": "wip/"}
     assert client.get("/scratch/x:wip/").json() == {"local": "x:wip/"}
     # The viewer's composer finds the peer's pane, named as the hub names it.
-    assert client.get("/api/scratch/lab:wip/pane").json()["pane"] == "lab:%9"
+    # And the reply says whose page it is, which its name alone does not.
+    assert client.get("/api/scratch/lab:wip/pane").json() == {
+        "pane": "lab:%9", "birth": "9", "about": "Re scratch wip: ", "machine": "lab"}
 
 
 def test_the_hubs_own_folder_named_like_a_peers_stays_the_hubs(tmp_path):
@@ -146,6 +148,15 @@ def test_the_hubs_own_folder_named_like_a_peers_stays_the_hubs(tmp_path):
     assert fleet.folder("lab:wip") is None
     assert asyncio.run(fleet.scratch())[1] == []  # lab's wip can't be told from it: left out
     assert [q.url.path for q in seen] == ["/api/scratch"]
+    # Nor is lab's news of its wip told: its link would open the hub's page.
+    pushed, lab = [], fleet.peers["lab"]
+    fleet.announce = lambda m: not pushed.append(m)
+    other = {**NEWS, "at": 7, "tag": "scratch:other", "title": "Ready: Other"}
+    lab.state["scratch"] = later = [NEWS, {**NEWS, "at": 6}, other]
+    lab.news_at = 5
+    fleet._landed(lab, {"scratch": later})
+    assert [m["tag"] for m in pushed] == ["scratch:lab:other"] and lab.news_at == 7
+    assert [m["tag"] for m in fleet.news()] == ["scratch:lab:other"]
     # Archived, the name is still the hub's (its old link, Restore and Delete).
     (tmp_path / "lab:wip").rename(tmp_path / ".archive")
     (tmp_path / ".archive" / "lab:wip").mkdir()

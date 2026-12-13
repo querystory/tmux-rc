@@ -124,6 +124,7 @@ const LUCIDE = {
 const tiles = {}, tabIcons = {};
 let awayPane = null, tabKey = "home:", painted; // awayPane: worked while the tab was hidden, "done" until seen
 let viewerIcon = null; // the viewer's page's meta.json icon (findMaker), for the tab
+let viewerMachine = null; // the peer the viewer's page is on, "" the hub (findMaker): the server's word, as the hub's own folder may be named lab:wip; null till it answers
 for (const t of ["scratch", "icon"]) fetch(`/${t}.svg`).then((r) => r.text()).then((svg) => { tiles[t] = svg; paintTabIcon(); });
 function paintTabIcon(key = tabKey) {
   tabKey = key;
@@ -1078,7 +1079,7 @@ function paintPins(list) {
   html($("drawer-pins"), recentList("Pinned", list.map((p) => `<button type="button" data-via="pin-${esc(p.name)}">${licon(pinGlyph(p.icon))}<span>${esc(p.title)}</span></button>`)));
   // The viewer's Pin: for a folder of scratch (an archived page's link is under .archive/).
   const folder = viewedFolder(), on = list.some((p) => p.name === folder), full = !on && list.length >= 6;
-  $("viewer-pin").hidden = !folder || folder.startsWith(".") || !!machineOf(folder); // pins are per machine
+  $("viewer-pin").hidden = !folder || folder.startsWith(".") || !!(viewerMachine ?? machineOf(folder)); // pins are per machine: a peer's page has none here
   const get = new URL($("viewer-out").href || location.href); get.searchParams.set("download", 1);
   Object.assign($("viewer-get"), { hidden: !folder, href: get.href }); // a navigation, not <a download>: iOS's standalone PWA saves it
   const pinTitle = full ? "Six pins at most: unpin one first" : on ? "Unpin from the menu" : "Pin to the menu";
@@ -1112,11 +1113,13 @@ for (const load of [loadPins, loadRecent]) { addEventListener("focus", load); lo
 // or the one the user moved the page to with the To chip. A Composer per pane, sent through
 // compose() like the pane's footer and a sidebar Reply.
 async function findMaker(href) {
-  viewerTo = moving = viewerIcon = null; paintViewerForm(); paintTab(); text($("viewer-status"), ""); const out = $("viewer-out").href;
+  viewerTo = moving = viewerIcon = viewerMachine = null; paintViewerForm(); paintTab(); text($("viewer-status"), ""); const out = $("viewer-out").href;
   const url = new URL(href), [, , top, ...rest] = url.pathname.split("/"); // the page and query it opened at
   const archived = top === ".archive", [folder, ...view] = archived ? rest : [top, ...rest]; // archived: its title, no pane
-  const to = folder ? { ...await request(`/api/scratch/${folder}/pane${archived ? "?archived=1" : ""}`).catch(() => ({})), folder: decodeURIComponent(folder), view: view.join("/") + url.search + url.hash } : {};
+  const found = folder && await request(`/api/scratch/${folder}/pane${archived ? "?archived=1" : ""}`).catch(() => null);
+  const to = folder ? { ...found, folder: decodeURIComponent(folder), view: view.join("/") + url.search + url.hash } : {};
   if (!viewer.open || $("viewer-out").href !== out) return; // another page opened meanwhile
+  if (found) { viewerMachine = to.machine = found.machine || ""; paintPins(pins); } // whose page it is: Pin, the To chip's panes, the folder a send names
   if (to.title) text($("viewer-title"), to.title); // the gallery's: meta.json's, or the page's <title>
   viewerIcon = to.icon; paintTab();
   if (viewer.querySelector("iframe")?.loads > 1 || !to.about) return; // it navigated, or names no pane or no sendable folder
@@ -1165,7 +1168,7 @@ function paintViewerForm() {
   form.hidden = !($("scratch-viewer").open && viewerTo); // not a page messages can go from
   if (form.hidden) return;
   // Only the page's own machine's panes: a peer's page (lab:<folder>) is that peer's to send from.
-  html($("viewer-move"), (p ? "" : '<option value="">Choose a pane</option>') + panes.filter((q) => (AGENT_TOOLS.has(q.tool) && machineOf(q.pane_id) === machineOf(viewerTo.folder)) || q === p).map((q) => `<option value="${esc(viewerKey(q))}">${esc(paneWhere(q))}</option>`).join(""));
+  html($("viewer-move"), (p ? "" : '<option value="">Choose a pane</option>') + panes.filter((q) => (AGENT_TOOLS.has(q.tool) && machineOf(q.pane_id) === viewerTo.machine) || q === p).map((q) => `<option value="${esc(viewerKey(q))}">${esc(paneWhere(q))}</option>`).join(""));
   $("viewer-move").value = p ? viewerKey(p) : ""; paintMove();
   $("viewer-to").hidden = !p; $("viewer-send").setAttribute("aria-disabled", String(!p));
   if (!p) return form.querySelector("#viewer-reply")?.remove(); // no pane found, or it has closed: the chip picks one
@@ -1190,7 +1193,7 @@ $("viewer-form").onsubmit = async (event) => {
   moving = null;
   if (!now) return text($("viewer-status"), "Could not check where this page goes. Your message is kept: send again.");
   if (viewerKey({ pane_id: now.pane, birth: now.birth }) !== viewerKey(p)) { useMaker({ ...viewerTo, ...now }); return text($("viewer-status"), "This page was moved: check the To chip, then send again."); }
-  const machine = machineOf(viewerTo.folder), folder = machine ? viewerTo.folder.slice(machine.length + 1) : viewerTo.folder; // as its machine names it
+  const { machine } = viewerTo, folder = machine ? viewerTo.folder.slice(machine.length + 1) : viewerTo.folder; // as its machine names it
   const value = viewerDrafts.get(viewerKey(p)), sent = await compose(p.pane_id, value, p.birth, { scratch: folder, ...viewerShot() && { shot: viewerShot(), view: viewerTo.view } });
   // Only on the visit it was sent from, and "Sent" not over a next draft typed meanwhile.
   if (viewer.open && $("viewer-out").href === href) text($("viewer-status"), !sent ? KEPT : value.segments().length ? "" : "Sent");

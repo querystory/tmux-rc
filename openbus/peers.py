@@ -268,7 +268,7 @@ class Fleet:
         for n in fresh if peer.news_at is not None else ():
             if n["at"] <= peer.news_at:
                 continue
-            if (message := news(n, peer.name)) and not self.announce(
+            if (message := self._news(peer, n)) and not self.announce(
                     {k: v for k, v in message.items() if k != "at"}):
                 return
             peer.news_at = n["at"]
@@ -277,7 +277,13 @@ class Fleet:
     def news(self) -> list[dict]:
         """Every peer's scratch news, as the hub tells it (news), for /api/state."""
         return [m for p in self.peers.values() for n in (p.state or {}).get("scratch") or []
-                if (m := news(n, p.name))]
+                if (m := self._news(p, n))]
+
+    def _news(self, peer: Peer, n) -> dict | None:
+        """news() of a page the hub lists: never one the hub's own folder names (folder),
+        whose link would open the hub's page."""
+        m = news(n, peer.name)
+        return m if m and self.folder(m["tag"].removeprefix("scratch:")) else None
 
     async def scratch(self, *, pages: bool = True) -> tuple[list[str], list[dict]]:
         """Each online peer's scratch, from its own listing (GET /api/scratch): the tag its
@@ -409,11 +415,14 @@ class Fleet:
             return _unreachable(peer, e)
         finally:
             await r.aclose()
-        # A reply naming a pane or session names it as the phone does.
+        # A reply naming a pane or session names it as the phone does. A folder's says whose
+        # it is: the viewer can't tell from the name (the hub's own `lab:wip`, Fleet.folder).
         with suppress(ValueError, TypeError):
             doc = json.loads(data)
-            if isinstance(doc, dict) and (tagged := _tag_reply(doc, peer.name)) != doc:
-                data = json.dumps(tagged).encode()
+            if isinstance(doc, dict):
+                theirs = {"machine": peer.name} if path.startswith("/api/scratch/") else {}
+                if (tagged := {**_tag_reply(doc, peer.name), **theirs}) != doc:
+                    data = json.dumps(tagged).encode()
         return Response(data, r.status_code, headers=keep)
 
 
