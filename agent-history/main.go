@@ -279,8 +279,13 @@ func reconcileAll(force bool, only ...string) (ok bool) {
 	for _, e := range entries {
 		absent := false
 		if opencodeListed && strings.HasPrefix(e, filepath.Join(Root(), "index", "opencode")+string(os.PathSeparator)) {
-			_, present := opencodeRows[strings.TrimSuffix(filepath.Base(e), ".md")]
-			absent = !present
+			// A row gone from the database this entry came from; another database's
+			// listing (XDG_DATA_HOME moved) proves nothing about it.
+			if _, present := opencodeRows[strings.TrimSuffix(filepath.Base(e), ".md")]; !present {
+				entry, err := ReadEntry(e)
+				check(err)
+				absent = err == nil && entry.Source == opencodeDB
+			}
 		}
 		check(MarkMissing(e, absent))
 	}

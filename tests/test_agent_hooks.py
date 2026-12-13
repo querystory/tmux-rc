@@ -80,10 +80,10 @@ def test_edit_elsewhere_passes(tmp_path):
     assert guard(event, tmp_path / "root") == 0
 
 
-def agent_hooks(cmd, home, path=None, freehand_home=None):
-    env = {k: v for k, v in os.environ.items() if k not in {"CLAUDE_CONFIG_DIR", "FREEHAND_HOME"}}
-    if freehand_home is not None:
-        env["FREEHAND_HOME"] = str(freehand_home)
+def agent_hooks(cmd, home, path=None, freehand_home=None, xdg_config_home=None):
+    moved = {"FREEHAND_HOME": freehand_home, "XDG_CONFIG_HOME": xdg_config_home}
+    env = {k: v for k, v in os.environ.items() if k not in {"CLAUDE_CONFIG_DIR", *moved}}
+    env.update({k: str(v) for k, v in moved.items() if v is not None})
     path = str(home / "bin") if path is None else path
     return subprocess.run([sys.executable, SCRIPTS / "agent_hooks.py", cmd], capture_output=True,
                           text=True, env={**env, "HOME": str(home), "PATH": path})
@@ -151,19 +151,24 @@ def test_other_history_hooks(tmp_path, harness, installed, configured):
         cli = bin_dir / harness
         cli.write_text("#!/bin/sh\nexit 0\n")
         cli.chmod(0o755)
-    custom = tmp_path / "custom-freehand"
+    custom, xdg = tmp_path / "custom-freehand", tmp_path / "custom-config"
+    # A stale default-home hook must not satisfy a custom home's check.
     if harness == "freehand":
-        # A stale default-home hook must not satisfy a custom home's check.
         default = tmp_path / ".freehand/config.json"
         default.parent.mkdir()
         default.write_text('{"hooks":{"post_turn":["agent-history hook freehand"]}}')
         target = custom / "config.json"
     else:
-        target = tmp_path / ".config/opencode/plugins/history.js"
+        default = tmp_path / ".config/opencode/plugins/history.js"
+        default.parent.mkdir(parents=True)
+        default.write_text("const command = 'agent-history hook opencode';\n")
+        target = xdg / "opencode/plugins/history.js"
     if configured:
         target.parent.mkdir(parents=True, exist_ok=True)
         hook = f"agent-history hook {harness}"
         target.write_text(json.dumps({"hooks": {"post_turn": [hook]}}) if harness == "freehand"
                           else f"// synthetic plugin\nconst command = '{hook}';\n")
-    out = agent_hooks("check", tmp_path, freehand_home=custom)
+    out = agent_hooks("check", tmp_path, freehand_home=custom, xdg_config_home=xdg)
     assert (f"{harness} never runs" in out.stdout) == (installed and not configured)
+    if harness == "opencode" and installed:  # unset, the default ~/.config is searched
+        assert "opencode never runs" not in agent_hooks("check", tmp_path).stdout

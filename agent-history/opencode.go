@@ -16,11 +16,13 @@ import (
 // path, "#", the ID), which no stat finds, so its freshness is the row's time_updated.
 const opencodeQuery = `select s.id, s.parent_id as parent, s.directory as cwd, s.title,
  s.time_created as started, s.time_updated as updated, p.time_created as said_at,
- json_extract(p.data, '$.text') as text, (select file from pragma_database_list where name = 'main') as db
-from session s
+ json_extract(p.data, '$.text') as text, d.file as db
+from pragma_database_list d
+left join session s on 1
 left join message m on m.session_id = s.id and json_extract(m.data, '$.role') = 'user'
 left join part p on p.message_id = m.id and json_extract(p.data, '$.type') = 'text'
  and not coalesce(json_extract(p.data, '$.synthetic'), 0) and not coalesce(json_extract(p.data, '$.ignored'), 0)
+where d.name = 'main'
 order by s.id, p.id`
 
 type opencodeSession struct {
@@ -28,11 +30,17 @@ type opencodeSession struct {
 	updated time.Time
 }
 
-// opencodeRows holds the last listing, which read and identity answer from.
-var opencodeRows map[string]opencodeSession
+// opencodeRows holds the last listing, which read and identity answer from, and
+// opencodeDB the database it came from: XDG_DATA_HOME picks one, so a listing says
+// nothing about another database's sessions. The query starts from the database so
+// that an empty one still names itself, in a single row with no session.
+var (
+	opencodeRows map[string]opencodeSession
+	opencodeDB   string
+)
 
 func opencodeSessions() ([][]string, error) {
-	opencodeRows = nil // nil means no successful listing, not an empty database
+	opencodeRows, opencodeDB = nil, "" // nil means no successful listing, not an empty database
 	// --pure: no user plugins, so a plugin that calls the hook can't run inside this.
 	out, err := exec.Command("opencode", "db", "--pure", "--format", "json", opencodeQuery).Output()
 	if errors.Is(err, exec.ErrNotFound) {
@@ -53,6 +61,10 @@ func opencodeSessions() ([][]string, error) {
 	opencodeRows = map[string]opencodeSession{}
 	var refs [][]string
 	for _, r := range rows {
+		opencodeDB = r.DB
+		if r.ID == "" {
+			continue // the empty database's one row
+		}
 		o, ok := opencodeRows[r.ID]
 		if !ok {
 			o = opencodeSession{Session{Harness: "opencode", ID: r.ID, Source: r.DB, Cwd: r.Cwd, Title: r.Title,

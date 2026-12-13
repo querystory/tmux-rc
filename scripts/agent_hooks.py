@@ -37,15 +37,15 @@ HOOKS = {
 }
 # opencode and Freehand take their hooks in their own config (agent-history/README.md):
 # without one, their sessions still arrive, only up to hours late with a reconcile.
-OTHER_HOOKS = {"opencode": (".config/opencode/plugin/*.[jt]s", ".config/opencode/plugins/*.[jt]s"),
+OTHER_HOOKS = {"opencode": ("opencode/plugin/*.[jt]s", "opencode/plugins/*.[jt]s"),
                "freehand": ("config.json",)}
 
 
 def hook_dir(harness: str) -> Path:
-    """Where a harness's hook patterns are rooted: Freehand's home may be moved."""
+    """Where a harness's hook patterns are rooted: either's config home may be moved."""
     if harness == "freehand":
         return Path(os.environ.get("FREEHAND_HOME") or Path.home() / ".freehand")
-    return Path.home()
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
 
 
 def settings_files() -> list[Path]:

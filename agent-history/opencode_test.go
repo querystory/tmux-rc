@@ -103,6 +103,22 @@ func TestOpencodeDeletedSession(t *testing.T) {
 	if other.SourceMissing {
 		t.Fatal("marked an existing row missing")
 	}
+	// Another database's listing (XDG_DATA_HOME moved), even an empty one, lists none
+	// of this one's sessions and proves none deleted.
+	for _, elsewhere := range []string{strings.ReplaceAll(strings.ReplaceAll(fixture, db, db+".other"), "ses_", "oth_"),
+		`[{"id":null,"parent":null,"cwd":null,"title":null,"started":null,"updated":null,"said_at":null,"text":null,"db":"` + db + `.other"}]`} {
+		t.Setenv("OPENCODE_ROWS", elsewhere)
+		Reconcile("opencode")
+		if other, err = ReadEntry(indexPath("opencode", "", "ses_new")); err != nil || other.SourceMissing {
+			t.Fatalf("another database's listing marked a session missing: %v", err)
+		}
+	}
+	// The same database, emptied, does.
+	t.Setenv("OPENCODE_ROWS", `[{"id":null,"parent":null,"cwd":null,"title":null,"started":null,"updated":null,"said_at":null,"text":null,"db":"`+db+`"}]`)
+	Reconcile("opencode")
+	if other, err = ReadEntry(indexPath("opencode", "", "ses_new")); err != nil || !other.SourceMissing {
+		t.Fatalf("an emptied database left its session unmarked: %v", err)
+	}
 	t.Setenv("OPENCODE_ROWS", fixture) // same row timestamps must still clear the flag
 	Reconcile("opencode")
 	e, err = ReadEntry(path)
