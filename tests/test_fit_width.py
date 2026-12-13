@@ -362,6 +362,9 @@ def test_answer_key_collapses_wraps_and_rules_but_not_a_row_s_own_text():
     bar = "cat > bar <<EOF\n    {}\n    EOF"
     assert key(menu(bar.format("\u2588" * 3))) != key(menu(bar.format("\u2591" * 3)))
     assert key(menu(bar.format("\u2500" * 3))) != key(menu(bar.format("\u2550" * 3)))
+    # Only a horizontal run is a rule: a row of vertical glyphs keeps its count.
+    assert key(menu(bar.format("\u2502\u2502\u2503\u2503"))) \
+        != key(menu(bar.format("\u2502\u2503")))
     # Claude's `▔` dialog edge is redrawn at each width too; a `▔` row below it is payload.
     edge = "{}\n Switch model?\n\u276f 1. Yes\n  2. No"
     assert key(edge.format("\u2594" * 40)) == key(edge.format("\u2594" * 90))
@@ -396,6 +399,8 @@ def test_answer_key_ignores_a_box_s_gutters_and_padding_at_any_width():
     assert key(mixed(f"{light} tree {heavy}")) != key(mixed(f"{heavy} tree {light}"))
     assert key(mixed(f"{light} a {light}", f"{heavy} b {heavy}")) \
         != key(mixed(f"{heavy} a {heavy}", f"{light} b {light}"))
+    # Nor does a one-glyph box share a key with a mixed one: it closes with its own glyph.
+    assert key(mixed(f"{heavy} tree {heavy}")) != key(mixed(f"{heavy} tree {light}"))
 
 
 def test_frame_fp_of_a_boxed_menu_is_the_same_at_any_width():

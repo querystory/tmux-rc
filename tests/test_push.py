@@ -1381,6 +1381,7 @@ def test_send_refuses_a_menu_whose_mixed_gutter_file_write_moved_a_glyph(monkeyp
                 "options": ["Yes, run command", "No, cancel"]}
     light, heavy = "\u2502", "\u2503"
     for before, after in [((f"{light} tree {heavy}",), (f"{heavy} tree {light}",)),
+                          ((f"{heavy} tree {heavy}",), (f"{heavy} tree {light}",)),
                           ((f"{light} a {light}", f"{heavy} b {heavy}"),
                            (f"{heavy} a {heavy}", f"{light} b {light}"))]:
         watcher = Watcher()
@@ -1404,5 +1405,22 @@ def test_send_refuses_a_menu_whose_file_write_swapped_a_block_glyph(monkeypatch,
     watcher.states = [waiting(question, screen("\u2588"))]
     tap, token, sent = _send_app(monkeypatch, watcher)
     _screen[0] = screen("\u2591")
+    assert tap(token()).status_code == 409
+    assert sent == []
+
+
+def test_send_refuses_a_menu_whose_file_write_lost_vertical_glyphs(monkeypatch, _screen):
+    """Only a horizontal run is a rule a reflow redraws: approving a write of `││┃┃` must
+    not write `│┃`."""
+    def screen(row):
+        return (f"{'─' * 50}\nRequesting permission for:\n   cat > bar.txt <<'EOF'\n"
+                f"   {row}\n   EOF\n\nRun this command?\n> 1. Yes, run command\n"
+                "  2. No, cancel\n")
+    question = {"prompt": "Run this command?", "answer_style": "menu",
+                "options": ["Yes, run command", "No, cancel"]}
+    watcher = Watcher()
+    watcher.states = [waiting(question, screen("\u2502\u2502\u2503\u2503"))]
+    tap, token, sent = _send_app(monkeypatch, watcher)
+    _screen[0] = screen("\u2502\u2503")
     assert tap(token()).status_code == 409
     assert sent == []
