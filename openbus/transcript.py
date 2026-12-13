@@ -342,28 +342,43 @@ def _clip(text: str, chars: int) -> str:
     tail = text[-chars:]
     line = tail.find("\n")
     tail = tail[line + 1:] if 0 <= line < chars // 4 else (tail.split(None, 1) or [""])[-1]
-    return "...\n" + _unclosed(text[:len(text) - len(tail)]) + tail
+    opened = _unclosed(text[:len(text) - len(tail)])
+    if opened.endswith("`"):  # a span is one only if its paragraph closes it: else a literal
+        rest = tail.split("\n\n")[0]
+        opened *= opened in "".join(c if c == "`" else " " for c in rest).split()
+    return "...\n" + opened + tail
 
 
 def _unclosed(text: str) -> str:
-    """The backtick run that opened the code span or fence `text` ends inside (a fence's with
-    its line break), else "": only a run as long closes a span, a fence's at a line start, and
-    a backslash keeps a backtick outside them literal."""
-    run, i = "", 0
-    while (i := text.find("`", i)) >= 0:
-        if not run and (i - len(text[:i].rstrip("\\"))) % 2:  # an escaped backtick is literal
-            i += 1
+    """The run that opened the code span or fence `text` ends inside (a fence's with its line
+    break), else "", read as Markdown does. A fence is a line starting with three or more
+    backticks or tildes (backticks: none after them on that line), closed by a line of only
+    as many of the same. A span is closed by a backtick run as long and ends with its
+    paragraph; a backslash keeps a backtick outside one literal."""
+    fence = span = ""
+    for line in text.splitlines():
+        mark = line.strip()
+        run = mark[:len(mark) - len(mark.lstrip(mark[0]))] if mark[:1] in ("`", "~") else ""
+        if fence:
+            if run == mark and run[:1] == fence[0] and len(run) >= len(fence):
+                fence = ""
             continue
-        j = i
-        while j < len(text) and text[j] == "`":
-            j += 1
-        fence = j - i >= 3 and not text[text.rfind("\n", 0, i) + 1:i].strip()
-        if not run:
-            run = text[i:j] + "\n" * fence
-        elif (run.endswith("\n") and fence and j - i >= len(run) - 1) or run == text[i:j]:
-            run = ""
-        i = j
-    return run
+        if len(run) >= 3 and (run[0] == "~" or "`" not in mark[len(run):]):
+            fence, span = run, ""
+            continue
+        if not mark:
+            span = ""
+        i = 0
+        while (i := line.find("`", i)) >= 0:
+            j = len(line) - len(line[i:].lstrip("`"))
+            if not span and (i - len(line[:i].rstrip("\\"))) % 2:  # an escaped backtick is literal
+                j = i + 1
+            elif not span:
+                span = line[i:j]
+            elif span == line[i:j]:
+                span = ""
+            i = j
+    return fence + "\n" * bool(fence) or span
 
 
 def _turns(entries: tuple[dict, ...], reader: bool) -> list[list[str]]:

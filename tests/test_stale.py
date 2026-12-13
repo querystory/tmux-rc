@@ -650,6 +650,17 @@ def test_the_reader_cuts_a_long_turn_where_its_markdown_still_reads(tmp_path):
     assert transcript._clip("Result." + " " * 30, 20) == "...\n"
     assert transcript._clip(r"Type \` then \\`a b` and " + "y" * 20 + " see `c.md`.", 14) == \
         "...\nsee `c.md`."  # an escaped backtick opens nothing; an escaped backslash does
+    tilde = "~~~py\n" + "a = 1\n" * 9 + "~~~\nDone `x`."  # a tilde fence is a fence too
+    assert transcript._clip(tilde, 30) == "...\n~~~\na = 1\na = 1\n~~~\nDone `x`."
+    trailed = "```\na = 1\n``` literal\n" + "b = 2\n" * 9 + "```\nDone."  # text after it: no close
+    assert transcript._clip(trailed, 20) == "...\n```\nb = 2\n```\nDone."
+    inline = "```x```\n" + "y" * 30 + "\nSee `a.md`."  # backticks after the run: a span, no fence
+    assert transcript._clip(inline, 20) == "...\nSee `a.md`."
+    # a backtick nothing closes is literal: its paragraph ends it, and so does a tail without one
+    assert transcript._clip("A lone ` here.\n\n" + "y" * 30 + " see `c.md` now.", 16) == \
+        "...\n`c.md` now."
+    assert transcript._unclosed("```\na\n```\nb") == ""  # the closing line opens nothing
+    assert transcript._clip("A lone ` here " + "y" * 30 + " and done now.", 14) == "...\ndone now."
     path = tmp_path / "t.jsonl"  # the person's turn shows as typed, so it is cut as before
     _write(path, [{"type": "user", "origin": {"kind": "human"}, "message": {"content": "`a ``x`"}}])
     assert transcript.turns(path, 1, chars=4, reader=True) == [("user", "...``x`")]
