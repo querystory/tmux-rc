@@ -67,7 +67,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("-n", type=int, default=50, help="replay the last N calls")
     ap.add_argument("--prompt", type=Path, help="candidate prompt file")
     ap.add_argument("--base", type=Path, help="the prompt file it replaces")
-    ap.add_argument("--model", help="candidate model, on the provider the calls were captured on")
+    ap.add_argument("--model", help="candidate model (default: each call's own), same endpoint")
     ap.add_argument("--capture", help="capture file (default: TMUXRC_LLM_CAPTURE)")
     a = ap.parse_args(argv)
     if a.n < 1:
@@ -84,11 +84,7 @@ def main(argv: list[str] | None = None) -> int:
         sys.exit(f"No {a.kind} calls in {path}")
     llm._TRACE_LOG = ""  # the replay is not traffic  # noqa: SLF001
     endpoint = llm_compatible.classifier_endpoint()
-    dest, model = llm.destination(endpoint), endpoint.model if endpoint else llm._MODEL  # noqa: SLF001
-    if a.model and endpoint:
-        endpoint = dataclasses.replace(endpoint, model=a.model)
-    elif a.model:
-        llm._MODEL = a.model  # noqa: SLF001
+    dest = llm.destination(endpoint)
 
     def composed(text: str) -> str:  # a parser template with its fragments filled in
         return classify.compose_prompt(lambda name: text if name == "parser_prompt.txt" else
@@ -105,8 +101,8 @@ def main(argv: list[str] | None = None) -> int:
     skipped = Counter()
     for c in calls[-a.n:]:
         system = c["system"]
-        if (c.get("dest"), c["model"] if not a.model else model) != (dest, model):
-            skipped["captured at another destination or model"] += 1  # never send it elsewhere
+        if c.get("dest") != dest:
+            skipped["captured at another destination"] += 1  # never send it elsewhere
             continue
         if base is not None and (system is None or base not in system):
             skipped["captured under another prompt"] += 1
@@ -114,7 +110,9 @@ def main(argv: list[str] | None = None) -> int:
         if base is not None:
             system = system.replace(base, cand)
         try:
-            out, usage = llm._ask(endpoint, system, c["text"], thinking=c["thinking"])  # noqa: SLF001
+            llm._MODEL = a.model or c["model"]  # noqa: SLF001
+            to = endpoint and dataclasses.replace(endpoint, model=llm._MODEL)  # noqa: SLF001
+            out, usage = llm._ask(to, system, c["text"], thinking=c["thinking"])  # noqa: SLF001
         except Exception as e:  # noqa: BLE001 - one failed call is a result, not the end
             failed += 1
             print(f"{c['ts']:.0f}  error: {e!r}")

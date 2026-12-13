@@ -180,6 +180,7 @@ def test_text_gathered_before_a_clear_stays_out_of_the_logs(log, tmp_path, monke
     with llm.dated():  # gathered in the block, sent after a clear
         llm.clear_trace()
         assert llm.classify_text("system", "shed colours") == {}
+        assert llm.one_sentence("shed colours") == "{}"
     assert not cap.exists() and not log.exists()
 
 

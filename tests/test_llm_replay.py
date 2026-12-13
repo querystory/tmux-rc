@@ -105,3 +105,14 @@ def test_an_empty_base_is_refused(capture, tmp_path, ask):
         llm_replay.main(["--capture", str(capture), "--prompt", str(tmp_path / "base.txt"),
                          "--base", str(tmp_path / "base.txt")])
     assert not ask
+
+
+def test_each_call_replays_on_its_own_model_unless_one_is_named(tmp_path, ask, monkeypatch):
+    path = tmp_path / "capture.jsonl"
+    path.write_text(json.dumps({**_call(0, None), "model": "older"}) + "\n")
+    used = []
+    monkeypatch.setattr(llm, "_ask",
+                        lambda *_a, **_k: used.append(llm._MODEL) or ({}, (0, 0, 0, 0)))
+    llm_replay.main(["--capture", str(path)])
+    llm_replay.main(["--capture", str(path), "--model", "newer"])
+    assert used == ["older", "newer"]

@@ -133,8 +133,10 @@ def start_capture() -> None:
 
 
 def trace_epoch() -> int:
-    """For work queued now and sent later: a clear in between keeps it out of the logs."""
-    return _trace_epoch
+    """For work queued now and sent later: a clear in between keeps it out of the logs. Inside
+    dated(), the epoch when that block began."""
+    since = _since.get()
+    return _trace_epoch if since is None else since
 
 
 _since: ContextVar[int | None] = ContextVar("since", default=None)
@@ -597,7 +599,7 @@ def classify_text(
     # Which pane, and which exact payload: the tail alone is the same auto-mode trailer on
     # every call, so it can't tell one call from another or spot a resend.
     # The uid too: split panes share a window label.
-    epoch = next(e for e in (epoch, _since.get(), _trace_epoch) if e is not None)
+    epoch = trace_epoch() if epoch is None else epoch
     who = pane_label
     backend, model = "configuration", None
     try:
@@ -648,7 +650,7 @@ def one_sentence(prompt: str, kind: str = "summary") -> str | None:
     prompt += summary_language_prompt("the sentence")
     if wait > 0:
         return None  # skip while rate-limited — same gate as classify_text
-    epoch = _trace_epoch
+    epoch = trace_epoch()
     backend = "configuration"
     try:
         endpoint = llm_compatible.classifier_endpoint()
