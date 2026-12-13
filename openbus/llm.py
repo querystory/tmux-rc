@@ -157,7 +157,9 @@ def _append(path: str, epoch: int, lines) -> bool:
             if size > _TRACE_MAX:
                 _start_over(path)
                 size = 0
-            with open(path, "a", errors="backslashreplace", opener=_owner_only) as f:
+            with open(path, "a+", errors="backslashreplace", opener=_owner_only) as f:
+                if size and os.pread(f.fileno(), 1, size - 1) != b"\n":
+                    f.write("\n")  # end a line a failed write cut off
                 f.writelines(lines(size == 0))
     except OSError as e:
         logger.warning("LLM log %s not written: %s", path, e)
@@ -172,7 +174,7 @@ def _trace(epoch: int, *lines: str) -> None:
     _append(_TRACE_LOG, epoch, lambda _: (f"{stamp} {line}\n" for line in lines))
 
 
-def _capture(epoch: int, kind: str, model: str, system: str | None, text: str,
+def _capture(epoch: int, kind: str, provider: str, model: str, system: str | None, text: str,
              thinking: str | None, output, usage) -> None:
     if not _CAPTURE:
         return
@@ -184,8 +186,8 @@ def _capture(epoch: int, kind: str, model: str, system: str | None, text: str,
         if pid and pid not in _captured:
             _captured.add(pid)
             yield json.dumps({"prompt": pid, "system": system}) + "\n"
-        yield json.dumps({"ts": time.time(), "kind": kind, "model": model, "prompt": pid,
-                          "text": text, "thinking": thinking, "output": output,
+        yield json.dumps({"ts": time.time(), "kind": kind, "provider": provider, "model": model,
+                          "prompt": pid, "text": text, "thinking": thinking, "output": output,
                           "usage": usage}) + "\n"
 
     if not _append(_CAPTURE, epoch, lines):
@@ -575,7 +577,7 @@ def classify_text(
         return None
     _record(usage, backend, model)
     if image_png is None:  # a screenshot call can't be replayed from text
-        _capture(epoch, kind, model, system, text, thinking, result, usage)
+        _capture(epoch, kind, backend, model, system, text, thinking, result, usage)
     _trace(epoch, f"{kind} provider={backend} latency={time.time() - t0:.3f}s ok")
     _emit(
         text, result, time.time() - t0, usage, changed, pane_uid, pane_label, None,
@@ -615,7 +617,7 @@ def one_sentence(prompt: str, kind: str = "summary") -> str | None:
         _failure(e, t0, backend, kind, epoch)
         return None
     _record(usage, backend, model)
-    _capture(epoch, kind, model, None, prompt, None, answer, usage)
+    _capture(epoch, kind, backend, model, None, prompt, None, answer, usage)
     _trace(epoch, f"{kind} provider={backend} latency={time.time() - t0:.3f}s ok")
     _success(t0)
     return answer

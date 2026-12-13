@@ -2002,7 +2002,8 @@ def expunge_session(pane_id: str, body: ExpungeBody, request: Request):
     if not trace_cleared:
         _audit(request, "expunge", pane_id, detail, outcome="error: trace log kept")
         raise HTTPException(500, "the session's files are deleted, but the model trace log "
-                                 "(TMUXRC_LLM_LOG) could not be cleared: delete it yourself")
+                                 "(TMUXRC_LLM_LOG) or replay capture (TMUXRC_LLM_CAPTURE) "
+                                 "could not be cleared: delete it yourself")
     _audit(request, "expunge", pane_id, detail)
     return {"ok": True, **result, "killed": killed}
 

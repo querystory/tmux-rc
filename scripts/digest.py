@@ -607,6 +607,7 @@ def model():
     load_dotenv(dotenv_path())  # the daemon's own configuration and model credentials
     load_dotenv(Path.home() / ".config/tmux-rc/openai.env")
     os.environ.setdefault("TMUXRC_LLM_TIMEOUT_MS", "600000")
+    os.environ["TMUXRC_LLM_CAPTURE"] = ""  # the daemon's alone: Expunge can't stop this process
     from openbus.llm_compatible import classifier_configured
     legacy = not classifier_configured() and os.environ.get("TMUXRC_NO_LLM") != "1"
     if legacy:

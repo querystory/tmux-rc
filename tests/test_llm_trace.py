@@ -156,3 +156,12 @@ def test_capture_holds_the_whole_call_and_each_prompt_once(log, tmp_path, monkey
     assert not cap.read_text()
     _call(monkeypatch)  # an emptied capture names its prompt again
     assert "system" in json.loads(cap.read_text().splitlines()[0])
+
+
+def test_a_write_cut_off_mid_line_does_not_swallow_the_next(log, tmp_path, monkeypatch):
+    cap = tmp_path / "capture.jsonl"
+    cap.write_text('{"prompt": "p0", "sys')
+    monkeypatch.setattr(llm, "_CAPTURE", str(cap))
+    monkeypatch.setattr(llm, "_captured", set())
+    _call(monkeypatch)
+    assert json.loads(cap.read_text().splitlines()[1])["system"] == "system"

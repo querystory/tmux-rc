@@ -16,6 +16,7 @@ import difflib
 import json
 import os
 import sys
+from collections import Counter
 from contextlib import suppress
 from pathlib import Path
 
@@ -24,23 +25,33 @@ from dotenv import load_dotenv
 from openbus.config import dotenv_path
 
 
-def load(path: str, kind: str) -> tuple[list[dict], float | None]:
-    """Every captured call of `kind`, oldest first, with its system prompt, and how many
-    such calls the capture holds per day (None over too short a span to say)."""
-    prompts, calls = {}, []
+def load(path: str, kind: str) -> tuple[list[dict], float | None, int]:
+    """Every captured call of `kind`, oldest first, with its system prompt; how many such
+    calls a day the longest unbroken file holds (None under an hour); and how many calls
+    lost their prompt to a write cut off mid-line."""
+    from openbus.llm import _owner_only  # private, never followed through a symlink
+
+    prompts, calls, rates, lost = {}, [], [(0, None)], 0
     for part in (path + ".1", path):  # the log kept aside is the older one
-        with suppress(FileNotFoundError), open(part, encoding="utf-8") as f:
+        mine = []
+        with suppress(FileNotFoundError), open(part, encoding="utf-8", opener=_owner_only) as f:
             for line in f:
                 try:
                     rec = json.loads(line)
                 except json.JSONDecodeError:
-                    continue  # a line cut off by a crash mid-write
+                    continue
                 if "system" in rec:
                     prompts[rec["prompt"]] = rec["system"]
-                elif rec.get("kind") == kind:
-                    calls.append({**rec, "system": prompts.get(rec["prompt"])})
-    span = calls[-1]["ts"] - calls[0]["ts"] if calls else 0
-    return calls, len(calls) / (span / 86400) if span > 0 else None
+                elif rec.get("kind") != kind:
+                    pass
+                elif rec["prompt"] and rec["prompt"] not in prompts:
+                    lost += 1
+                else:
+                    mine.append({**rec, "system": prompts.get(rec["prompt"])})
+        span = mine[-1]["ts"] - mine[0]["ts"] if mine else 0  # the gap between files is unknown
+        rates.append((span, len(mine) / (span / 86400) if span >= 3600 else None))
+        calls += mine
+    return calls, max(rates)[1], lost
 
 
 def lines(output) -> list[str]:
@@ -55,36 +66,54 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("-n", type=int, default=50, help="replay the last N calls")
     ap.add_argument("--prompt", type=Path, help="candidate prompt file")
     ap.add_argument("--base", type=Path, help="the prompt file it replaces")
-    ap.add_argument("--model", help="candidate model")
+    ap.add_argument("--model", help="candidate model, on the provider the calls were captured on")
     ap.add_argument("--capture", help="capture file (default: TMUXRC_LLM_CAPTURE)")
     a = ap.parse_args(argv)
+    if a.n < 1:
+        ap.error("-n must be at least 1")
     load_dotenv(dotenv_path())  # the daemon's configuration and credentials, before llm reads them
     load_dotenv(Path.home() / ".config/tmux-rc/openai.env")
-    from openbus import llm, llm_compatible  # it reads its environment at import
+    from openbus import classify, llm, llm_compatible  # they read their environment at import
 
     path = a.capture or os.environ.get("TMUXRC_LLM_CAPTURE")
     if not path:
         sys.exit("No capture: set TMUXRC_LLM_CAPTURE (README, Replaying calls) or pass --capture")
-    calls, per_day = load(path, a.kind)
+    calls, per_day, lost = load(path, a.kind)
+    if not calls:
+        sys.exit(f"No {a.kind} calls in {path}")
     llm._CAPTURE = llm._TRACE_LOG = ""  # the replay is not traffic  # noqa: SLF001
     endpoint = llm_compatible.classifier_endpoint()
+    backend, model = (endpoint.api, endpoint.model) if endpoint else (llm.provider(), llm._MODEL)  # noqa: SLF001
     if a.model and endpoint:
         endpoint = dataclasses.replace(endpoint, model=a.model)
     elif a.model:
         llm._MODEL = a.model  # noqa: SLF001
-    base = a.prompt and (a.base or Path(llm.__file__).with_name(a.prompt.name)).read_text()
+
+    def composed(text: str) -> str:  # a parser template with its fragments filled in
+        return classify.compose_prompt(lambda name: text if name == "parser_prompt.txt" else
+                                       Path(classify.__file__).with_name(name).read_text())
+
+    base = cand = None
+    if a.prompt:
+        base = composed((a.base or Path(llm.__file__).with_name(a.prompt.name)).read_text())
+        cand = composed(a.prompt.read_text())
     old = new = 0.0
-    done = changed = skipped = 0
+    done = changed = failed = 0
+    skipped = Counter()
     for c in calls[-a.n:]:
         system = c["system"]
+        if (c.get("provider"), c["model"] if not a.model else model) != (backend, model):
+            skipped["captured on another provider or model"] += 1  # never send it elsewhere
+            continue
         if base is not None and (system is None or base not in system):
-            skipped += 1  # captured under another prompt, or a kind without one
+            skipped["captured under another prompt"] += 1
             continue
         if base is not None:
-            system = system.replace(base, a.prompt.read_text())
+            system = system.replace(base, cand)
         try:
             out, usage = llm._ask(endpoint, system, c["text"], thinking=c["thinking"])  # noqa: SLF001
         except Exception as e:  # noqa: BLE001 - one failed call is a result, not the end
+            failed += 1
             print(f"{c['ts']:.0f}  error: {e}")
             continue
         done += 1
@@ -96,13 +125,17 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{c['ts']:.0f}  ${c['usage'][3]:.6f} -> ${usage[3]:.6f}  {verdict}")
         if diff:
             print("\n".join(diff[2:]))  # without the ---/+++ header
-    print(f"\n{done} replayed, {changed} changed, {skipped} skipped (prompt not in them)")
+    if lost:
+        skipped["prompt lost to a cut-off write"] = lost
+    print(f"\n{done} replayed, {changed} changed, {failed} failed")
+    for why, n in skipped.items():
+        print(f"{n} skipped: {why}")
     if done:
         print(f"total ${old:.4f} -> ${new:.4f}, per call ${old / done:.6f} -> ${new / done:.6f}")
     if done and per_day:
         print(f"a month at {per_day:.3g} {a.kind} calls/day: "
               f"${old / done * per_day * 30:.2f} -> ${new / done * per_day * 30:.2f}")
-    return 0
+    return 0 if done else 1
 
 
 if __name__ == "__main__":
