@@ -12,8 +12,8 @@ beyond what [Get started](getting-started.md) and [Configure your agents](agent-
 cover.
 
 <p align="center">
-  <img src="../docs/img/website-usage-phone.png" alt="Plan usage on the phone: a 5-hour chart and a Weekly chart, each headed by a row per account (Personal, Work and Codex) with its percent used, a forecast such as full 4:10p in red, and the time to its reset; red triangles on the lines mark where a past window hit its limit" width="280">
-  <img src="../docs/img/website-stale-phone.png" alt="Old sessions on the phone: Idle and Stopped tabs under a search box, a banner reading 3 look done, nothing left to do in them, with a Select them button, then a row per session with its folder, days idle, memory held, where it ended and a Done, Unclear or Loose end chip with the reason" width="280">
+  <img src="../docs/img/website-usage-phone.png" alt="Plan usage on the phone, last 7 days: a 5-hour chart with Work at 15% and Personal at 32%, red triangles along the top where past windows hit the limit, and a Weekly chart with Work at 89%, Personal at 22% and Codex at 40% with a forecast in red, full Fri 3:36a, beside its reset time" width="280">
+  <img src="../docs/img/website-stale-phone.png" alt="Old sessions on the phone: Idle and Stopped tabs under a search box, a banner reading 3 look done, nothing left to do in them, with a Select them button, then a row per session with its folder, days idle, memory held, where it ended and a Done, Unclear or Loose end chip with the reason, such as Done: Records removed; PR merged" width="280">
 </p>
 
 <p align="center"><em>The real UI over an invented fleet (<code>make screenshots</code>).</em></p>
@@ -23,7 +23,7 @@ cover.
 It is Sunday, your weekly limit reads 69%, and you are about to start a sweep across ten
 panes. Will it finish, and if not, which other login should it run on?
 
-**Usage**, in the phone's tab bar and the wide sidebar, puts every plan on one screen:
+**Usage**, in the phone's tab bar, opens **Plan usage**, which puts every plan on one screen:
 each Claude login, Codex, Antigravity (as two pools, "Gemini" and "Claude & GPT") and
 Gemini CLI. The same meters ride along as a strip above the session list, so the answer is
 in view while you work.
@@ -32,7 +32,7 @@ in view while you work.
   plan has one. Every account is a line on it, because the comparison you make is across
   accounts on the same limit.
 - **Each account's row** gives the percent used, the time to its reset, and, when the
-  current pace would fill the window before then, a forecast in red: "full 5:42a".
+  current pace would fill the window before then, a forecast in red: "full Fri 3:36a".
 - **The line is the history.** Each window climbs and drops to zero at its reset. A red
   triangle marks every time a window hit its limit, and a hollow one where the current
   window will at this pace. 1d, 7d, 30d and All set how far back you look.
