@@ -61,8 +61,10 @@ def main(argv=None) -> None:
     if bool(a.like) != (a.calls_per_day is not None):
         ap.error("--like and --calls-per-day go together")
     path = Path(a.log)
-    lines = path.read_text(errors="replace").splitlines() if path.exists() else []
-    per = costs(lines, a.days, time.time())
+    if not path.exists():
+        ap.error(f"no metrics log at {path}")
+    with path.open(errors="replace") as lines:  # streamed: the ledger only grows
+        per = costs(lines, a.days, time.time())
     print(f"{path}, last {a.days:g} days\n")
     print(f"{'kind':<14}{'days':>6}{'calls/day':>11}{'$/1k calls':>12}{'$/month':>10}")
     for kind, (n, c, days) in sorted(per.items(), key=lambda kv: -kv[1][1] / kv[1][2]):
