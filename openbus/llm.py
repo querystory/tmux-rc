@@ -488,11 +488,9 @@ _THINKING_LEVELS = frozenset({"minimal", "low", "medium", "high"})
 
 def _thinking_config(thinking: str | None, types):
     """A Gemini thinking level from `thinking`, else TMUXRC_LLM_THINKING; unset sends none.
-    "off" is a zero budget, which models without a minimal level (3.1 Pro) still accept."""
+    No zero budget: Google warns it can fail Gemini 3 calls, and minimal is the floor."""
     raw = os.environ.get("TMUXRC_LLM_THINKING") if thinking is None else thinking
     val = (raw or "").strip().lower()
-    if val == "off":
-        return types.ThinkingConfig(thinking_budget=0)
     if val in _THINKING_LEVELS:
         return types.ThinkingConfig(thinking_level=val)
     if val:

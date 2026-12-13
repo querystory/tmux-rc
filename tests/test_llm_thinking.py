@@ -23,7 +23,6 @@ def _capture_config(monkeypatch, *, thinking=None):
 @pytest.mark.parametrize(("value", "expected"), [
     (None, None),
     ("   ", None),
-    ("off", genai_types.ThinkingConfig(thinking_budget=0)),
     ("MEDIUM", genai_types.ThinkingConfig(thinking_level=genai_types.ThinkingLevel.MEDIUM)),
 ])
 def test_env_sets_thinking(monkeypatch, value, expected):
@@ -35,14 +34,14 @@ def test_env_sets_thinking(monkeypatch, value, expected):
 
 
 def test_explicit_thinking_overrides_env(monkeypatch):
-    monkeypatch.setenv("TMUXRC_LLM_THINKING", "off")
+    monkeypatch.setenv("TMUXRC_LLM_THINKING", "high")
     assert _capture_config(monkeypatch, thinking="low") == genai_types.ThinkingConfig(
         thinking_level=genai_types.ThinkingLevel.LOW)
     assert _capture_config(monkeypatch, thinking="") is None
 
 
 def test_unknown_setting_warns_and_sends_none(monkeypatch, caplog):
-    monkeypatch.setenv("TMUXRC_LLM_THINKING", "bogus")
+    monkeypatch.setenv("TMUXRC_LLM_THINKING", "off")
     with caplog.at_level(logging.WARNING, logger="openbus.llm"):
         assert _capture_config(monkeypatch) is None
-    assert "bogus" in caplog.text
+    assert "off" in caplog.text
