@@ -904,16 +904,19 @@ def get_usage(past: float = 0):
 def _adc_launcher(command: str) -> bool:
     """A launcher that runs agy signed in by gcloud ADC: AGY_ADC_AUTH=true among its leading
     assignments, then agy itself, so no other entry can stand in for it and kill the pane.
-    One plain command only: on a line of its own, the assignment would not reach agy."""
-    if set(command) & set("\n;&|"):
+    One plain command only: on a line of its own the assignment would not reach agy, and a
+    stray operator or expansion fails or changes the line after the pane is already killed."""
+    if set(command) & set("\n$`\\"):
         return False
-    lex, words, at = shlex.shlex(command, posix=True), [], 0
+    lex, words, at = shlex.shlex(command, posix=True, punctuation_chars=True), [], 0
     lex.whitespace_split = True
     try:  # each word as sh reads it, beside its text as written
         for word in iter(lex.get_token, None):
             words.append((word, command[at:lex.instream.tell()].lstrip()))
             at = lex.instream.tell()
     except ValueError:  # malformed quoting: sh would refuse the line
+        return False
+    if any(set(w) <= set(lex.punctuation_chars) for w, _ in words):  # ; && > ( and the like
         return False
     # An assignment's name is written unquoted: sh runs a quoted one as the command.
     n = sum(1 for _ in itertools.takewhile(
