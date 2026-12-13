@@ -165,3 +165,20 @@ def test_a_write_cut_off_mid_line_does_not_swallow_the_next(log, tmp_path, monke
     monkeypatch.setattr(llm, "_captured", set())
     _call(monkeypatch)
     assert json.loads(cap.read_text().splitlines()[1])["system"] == "system"
+
+
+def test_text_gathered_before_a_clear_stays_out_of_the_logs(log, tmp_path, monkeypatch):
+    cap = tmp_path / "capture.jsonl"
+    monkeypatch.setattr(llm, "_CAPTURE", str(cap))
+    asked = llm.trace_epoch()  # a job queued with the text, sent after Expunge
+    llm.clear_trace()
+    monkeypatch.setattr(llm, "_generate", lambda **_: SimpleNamespace(text="{}"))
+    assert llm.classify_text("system", "shed colours", epoch=asked) == {}
+    assert not cap.exists() and not log.exists()
+
+
+def test_only_the_daemon_turns_capture_on(monkeypatch):
+    monkeypatch.setenv("TMUXRC_LLM_CAPTURE", "/nowhere/capture.jsonl")
+    assert not llm._CAPTURE  # importing llm alone never captures
+    llm.start_capture()
+    assert llm._CAPTURE == "/nowhere/capture.jsonl"

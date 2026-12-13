@@ -18,7 +18,8 @@ def _vertex_project(monkeypatch):
     monkeypatch.delenv("TMUXRC_SCRATCH_DIR", raising=False)  # nor the scratch agent shells export
     monkeypatch.delenv("TMUXRC_SUMMARY_LANGUAGE", raising=False)  # nor the dev's summary language
     monkeypatch.setenv("TMUXRC_LIVE_RECORD", "0")  # nor recordings in the dev's state dir
-    monkeypatch.setattr(llm, "_CAPTURE", "")  # nor calls in the dev's replay capture
+    monkeypatch.delenv("TMUXRC_LLM_CAPTURE", raising=False)  # nor the dev's replay capture
+    monkeypatch.setattr(llm, "_CAPTURE", "")
 
 
 @pytest.fixture(autouse=True)

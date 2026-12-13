@@ -110,7 +110,7 @@ from .browser_security import BrowserOriginMiddleware  # noqa: E402
 from .classify import picker_digest, picker_read, prompt_gone  # noqa: E402
 from .history import History, default_path, pane_key  # noqa: E402
 from .host_security import TrustedHostMiddleware  # noqa: E402
-from .llm import clear_trace, last_error, usage_totals  # noqa: E402
+from .llm import clear_trace, last_error, start_capture, usage_totals  # noqa: E402
 from .plan_usage import ENV, PlanUsage, canonical  # noqa: E402
 from .push import ONE_KEY, PushManager, claim_question, contract, pane_input  # noqa: E402
 from .watcher import Watcher, _fingerprint  # noqa: E402
@@ -544,6 +544,7 @@ def _audit(
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    start_capture()
     target = os.environ.get("TMUXRC_TARGET")
     use_llm = os.environ.get("TMUXRC_NO_LLM") != "1"
     try:

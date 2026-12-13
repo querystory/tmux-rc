@@ -377,17 +377,18 @@ across 3 hosts, agents running most of the day), at Gemini 3.1 Flash Lite list p
 
 A prompt or model change is judged on the eval samples, which cover the cases someone
 thought to write down, not the mix your fleet actually sends. Setting
-`TMUXRC_LLM_CAPTURE` keeps each classifier and summary call that returned an answer whole: the full system
-prompt (each distinct one written once), the full pane text, the thinking level, the
-answer and its tokens. The trace log can't serve here, since it keeps only a screen's
-tail and never the prompt. `make llm-replay ARGS="--kind parse -n 50 --prompt FILE"`
-(or `--model M`) reruns the latest calls of one kind under the candidate and prints
-each call's old and new cost, the answers that changed, and a monthly projection from
-how often that kind answered. A replay goes only to the provider and model the call was
-captured on, unless `--model` names another model there. Failed calls, screenshot calls,
-the digest and Live Mode are not captured. The capture
-holds pane text like the trace does: owner-only, capped the same way, and emptied by
-Expunge.
+`TMUXRC_LLM_CAPTURE` in the daemon's environment keeps each classifier and summary call
+that returned an answer whole: the full system prompt (each distinct one written once),
+the full input (pane text, but also transcript excerpts for session reports and page
+text for scratch descriptions), the thinking level, the answer and its tokens. The trace
+log can't serve here, since it keeps only a screen's tail and never the prompt. `make
+llm-replay ARGS="--kind parse -n 50 --prompt FILE"` (or `--model M`) reruns the latest
+calls of one kind under the candidate and prints each call's old and new cost, the
+answers that changed, and a monthly projection from how often that kind answered. A
+replay goes only to the endpoint (URL, or Vertex project and region) and model the call
+was captured on, unless `--model` names another model there. Failed calls, screenshot
+calls, the digest and Live Mode are not captured. The capture holds private text like
+the trace does: owner-only, capped the same way, and emptied by Expunge.
 
 ## API
 

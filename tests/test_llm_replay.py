@@ -11,8 +11,8 @@ from scripts import llm_replay
 CODEX = (Path(llm.__file__).with_name("parser_codex.txt")).read_text()
 
 
-def _call(day, prompt="p1", provider="vertex"):
-    return {"ts": 86400 * day, "kind": "parse", "provider": provider, "model": "m",
+def _call(day, prompt="p1", dest="vertex:garden:global"):
+    return {"ts": 86400 * day, "kind": "parse", "dest": dest, "model": "m",
             "prompt": prompt, "text": f"bed {day}: carrots", "thinking": None,
             "output": {"headline": "Carrots"}, "usage": [100, 0, 10, 0.002]}
 
@@ -36,7 +36,7 @@ def ask(monkeypatch):
         return {"headline": "Root" if text.startswith("bed 2") else "Carrots"}, (50, 0, 5, 0.001)
     monkeypatch.setattr(llm, "_ask", answer)
     monkeypatch.setattr(llm.llm_compatible, "classifier_endpoint", lambda: None)
-    monkeypatch.setattr(llm, "provider", lambda: "vertex")
+    monkeypatch.setattr(llm, "destination", lambda _endpoint: "vertex:garden:global")
     monkeypatch.setattr(llm, "_MODEL", "m")
     monkeypatch.setattr(llm_replay, "load_dotenv", lambda _path: None)  # not the dev's keys
     monkeypatch.setattr(llm, "_TRACE_LOG", "")  # main blanks it; restored after
@@ -76,16 +76,24 @@ def test_a_template_is_matched_with_its_fragments_filled_in(tmp_path, ask):
 
 def test_calls_from_elsewhere_or_without_their_prompt_never_go_out(tmp_path, ask, capsys):
     path = tmp_path / "capture.jsonl"
-    rows = [_call(0, None, "anthropic"), _call(1, prompt="gone")]
+    rows = [_call(0, None, "http://elsewhere.example"), _call(1, prompt="gone")]
     path.write_text("".join(json.dumps(r) + "\n" for r in rows))
     assert llm_replay.main(["--capture", str(path)]) == 1  # nothing replayed is a failure
     out = capsys.readouterr().out
     assert not ask
-    assert "1 skipped: captured on another provider" in out
+    assert "1 skipped: captured at another destination" in out
     assert "1 skipped: prompt lost" in out
 
 
 def test_a_count_below_one_is_refused(capture, ask):
     with pytest.raises(SystemExit):
         llm_replay.main(["--capture", str(capture), "-n", "0"])
+    assert not ask
+
+
+def test_an_empty_base_is_refused(capture, tmp_path, ask):
+    (tmp_path / "base.txt").write_text("\n")
+    with pytest.raises(SystemExit):
+        llm_replay.main(["--capture", str(capture), "--prompt", str(tmp_path / "base.txt"),
+                         "--base", str(tmp_path / "base.txt")])
     assert not ask

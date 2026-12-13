@@ -117,12 +117,33 @@ _TRACE_LOG = os.environ.get("TMUXRC_LLM_LOG", "")
 # Replay capture (scripts/llm_replay.py): off unless TMUXRC_LLM_CAPTURE names a file. One JSON
 # line per call with the whole input, so a candidate prompt or model can rerun it; kept like
 # the trace. A system prompt is written once per file, as {"prompt": id, "system": text}.
-_CAPTURE = os.environ.get("TMUXRC_LLM_CAPTURE", "")
+# Only the daemon turns it on (start_capture): Expunge can't reach another process's calls.
+_CAPTURE = ""
 _captured: set[str] = set()  # prompt ids already in the capture file
 _TRACE_ASIDE = ".1"
 _TRACE_MAX = 20_000_000
 _trace_lock = threading.Lock()
 _trace_epoch = 0  # bumped by clear_trace, so a call already in flight then writes nothing
+
+
+def start_capture() -> None:
+    global _CAPTURE  # noqa: PLW0603 - set once, at daemon start
+    _CAPTURE = os.environ.get("TMUXRC_LLM_CAPTURE", "")
+
+
+def trace_epoch() -> int:
+    """For work queued now and sent later: a clear in between keeps it out of the logs."""
+    return _trace_epoch
+
+
+def destination(endpoint) -> str:
+    """Where a call goes, without secrets, so a replay can go to the same place."""
+    if endpoint is not None:
+        return endpoint.base_url.geturl()
+    if provider() == "vertex":
+        return (f"vertex:{os.environ['GOOGLE_CLOUD_PROJECT']}:"
+                f"{os.environ.get('VERTEX_AI_REGION_GEMINI', 'global')}")
+    return "gemini-api"
 
 
 def _owner_only(path: str, flags: int) -> int:
@@ -174,19 +195,20 @@ def _trace(epoch: int, *lines: str) -> None:
     _append(_TRACE_LOG, epoch, lambda _: (f"{stamp} {line}\n" for line in lines))
 
 
-def _capture(epoch: int, kind: str, provider: str, model: str, system: str | None, text: str,
+def _capture(epoch: int, kind: str, endpoint, model: str, system: str | None, text: str,
              thinking: str | None, output, usage) -> None:
     if not _CAPTURE:
         return
-    pid = system and hashlib.sha256(system.encode()).hexdigest()[:16]
+    dest = destination(endpoint)
+    pid = None if system is None else hashlib.sha256(system.encode()).hexdigest()[:16]
 
     def lines(fresh: bool):
         if fresh:
             _captured.clear()
-        if pid and pid not in _captured:
+        if pid is not None and pid not in _captured:
             _captured.add(pid)
             yield json.dumps({"prompt": pid, "system": system}) + "\n"
-        yield json.dumps({"ts": time.time(), "kind": kind, "provider": provider, "model": model,
+        yield json.dumps({"ts": time.time(), "kind": kind, "dest": dest, "model": model,
                           "prompt": pid, "text": text, "thinking": thinking, "output": output,
                           "usage": usage}) + "\n"
 
@@ -540,11 +562,13 @@ def classify_text(
     pane_label: str = "",
     kind: str = "parse",
     thinking: str | None = None,
+    epoch: int | None = None,
 ) -> dict | None:
     """Send pane text (and optionally a screenshot) to the classifier. Returns the parsed
     dict, or None on any failure (caller falls back). `changed` and the pane's stable
     `pane_uid`/`pane_label` pass through to the benchmark record. `thinking` caps a
-    thinking model's effort on the Gemini route; a compatible endpoint ignores it."""
+    thinking model's effort on the Gemini route; a compatible endpoint ignores it. `epoch`
+    (trace_epoch) dates text gathered earlier, so a clear since then keeps it out of the logs."""
     if os.environ.get("TMUXRC_NO_LLM") == "1":
         return None
     wait, t0 = _admit()
@@ -556,7 +580,7 @@ def classify_text(
     # Which pane, and which exact payload: the tail alone is the same auto-mode trailer on
     # every call, so it can't tell one call from another or spot a resend.
     # The uid too: split panes share a window label.
-    epoch = _trace_epoch
+    epoch = _trace_epoch if epoch is None else epoch
     who = pane_label
     backend, model = "configuration", None
     try:
@@ -577,7 +601,7 @@ def classify_text(
         return None
     _record(usage, backend, model)
     if image_png is None:  # a screenshot call can't be replayed from text
-        _capture(epoch, kind, backend, model, system, text, thinking, result, usage)
+        _capture(epoch, kind, endpoint, model, system, text, thinking, result, usage)
     _trace(epoch, f"{kind} provider={backend} latency={time.time() - t0:.3f}s ok")
     _emit(
         text, result, time.time() - t0, usage, changed, pane_uid, pane_label, None,
@@ -617,7 +641,7 @@ def one_sentence(prompt: str, kind: str = "summary") -> str | None:
         _failure(e, t0, backend, kind, epoch)
         return None
     _record(usage, backend, model)
-    _capture(epoch, kind, backend, model, None, prompt, None, answer, usage)
+    _capture(epoch, kind, endpoint, model, None, prompt, None, answer, usage)
     _trace(epoch, f"{kind} provider={backend} latency={time.time() - t0:.3f}s ok")
     _success(t0)
     return answer

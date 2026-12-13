@@ -81,9 +81,9 @@ def main(argv: list[str] | None = None) -> int:
     calls, per_day, lost = load(path, a.kind)
     if not calls:
         sys.exit(f"No {a.kind} calls in {path}")
-    llm._CAPTURE = llm._TRACE_LOG = ""  # the replay is not traffic  # noqa: SLF001
+    llm._TRACE_LOG = ""  # the replay is not traffic  # noqa: SLF001
     endpoint = llm_compatible.classifier_endpoint()
-    backend, model = (endpoint.api, endpoint.model) if endpoint else (llm.provider(), llm._MODEL)  # noqa: SLF001
+    dest, model = llm.destination(endpoint), endpoint.model if endpoint else llm._MODEL  # noqa: SLF001
     if a.model and endpoint:
         endpoint = dataclasses.replace(endpoint, model=a.model)
     elif a.model:
@@ -97,13 +97,15 @@ def main(argv: list[str] | None = None) -> int:
     if a.prompt:
         base = composed((a.base or Path(llm.__file__).with_name(a.prompt.name)).read_text())
         cand = composed(a.prompt.read_text())
+        if not base.strip():
+            sys.exit(f"{a.base or a.prompt.name}: nothing to replace")
     old = new = 0.0
     done = changed = failed = 0
     skipped = Counter()
     for c in calls[-a.n:]:
         system = c["system"]
-        if (c.get("provider"), c["model"] if not a.model else model) != (backend, model):
-            skipped["captured on another provider or model"] += 1  # never send it elsewhere
+        if (c.get("dest"), c["model"] if not a.model else model) != (dest, model):
+            skipped["captured at another destination or model"] += 1  # never send it elsewhere
             continue
         if base is not None and (system is None or base not in system):
             skipped["captured under another prompt"] += 1
