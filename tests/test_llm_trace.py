@@ -4,6 +4,8 @@ whole by Expunge, even under a call still in flight."""
 import json
 import os
 import stat
+import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -175,10 +177,16 @@ def test_text_gathered_before_a_clear_stays_out_of_the_logs(log, tmp_path, monke
     monkeypatch.setattr(llm, "_generate", lambda **_: SimpleNamespace(text="{}"))
     assert llm.classify_text("system", "shed colours", epoch=asked) == {}
     assert not cap.exists() and not log.exists()
+    with llm.dated():  # gathered in the block, sent after a clear
+        llm.clear_trace()
+        assert llm.classify_text("system", "shed colours") == {}
+    assert not cap.exists() and not log.exists()
 
 
 def test_only_the_daemon_turns_capture_on(monkeypatch):
     monkeypatch.setenv("TMUXRC_LLM_CAPTURE", "/nowhere/capture.jsonl")
-    assert not llm._CAPTURE  # importing llm alone never captures
+    imported = "from openbus import llm; print(repr(llm._CAPTURE))"  # a fresh process
+    assert subprocess.run([sys.executable, "-c", imported], capture_output=True, text=True,
+                          check=True).stdout == "''\n"
     llm.start_capture()
     assert llm._CAPTURE == "/nowhere/capture.jsonl"

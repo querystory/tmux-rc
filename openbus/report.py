@@ -31,7 +31,7 @@ _merged: dict[tuple[str, int], dict] = {}  # merged is final: never asked about 
 def build(session: expunge.Session, files: list[Path], worked: list[dict]) -> dict:
     """The report on a pane's session. `files` are its transcript's, oldest first; `worked`
     the PRs the watcher saw it work on, beside those the index says it opened."""
-    with _ONE:
+    with _ONE, llm.dated():  # what it reads may be expunged before the model is asked
         sid, index = session.session_id, session.index.parents[1]  # the one Expunge clears
         with expunge.lock:  # an entry written while its session is deleted would outlive it,
             agent_history.refresh(session.harness, sid, files[-1], session.root, index)

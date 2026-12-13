@@ -18,7 +18,8 @@ import stat
 import threading
 import time
 from concurrent.futures import Future
-from contextlib import suppress
+from contextlib import contextmanager, suppress
+from contextvars import ContextVar
 from functools import cache, partial
 from http.client import HTTPException
 
@@ -136,14 +137,29 @@ def trace_epoch() -> int:
     return _trace_epoch
 
 
+_since: ContextVar[int | None] = ContextVar("since", default=None)
+
+
+@contextmanager
+def dated():
+    """Calls in this block log only if nothing was cleared since it began: the text they send
+    may have been gathered before an Expunge."""
+    token = _since.set(_trace_epoch)
+    try:
+        yield
+    finally:
+        _since.reset(token)
+
+
 def destination(endpoint) -> str:
     """Where a call goes, without secrets, so a replay can go to the same place."""
     if endpoint is not None:
-        return endpoint.base_url.geturl()
+        return f"{endpoint.api}:{endpoint.base_url.geturl()}"
     if provider() == "vertex":
         return (f"vertex:{os.environ['GOOGLE_CLOUD_PROJECT']}:"
-                f"{os.environ.get('VERTEX_AI_REGION_GEMINI', 'global')}")
-    return "gemini-api"
+                f"{os.environ.get('VERTEX_AI_REGION_GEMINI', 'global')}:"
+                f"{os.environ.get('GOOGLE_VERTEX_BASE_URL', '')}")
+    return f"gemini-api:{os.environ.get('GOOGLE_GEMINI_BASE_URL', '')}"  # the SDK's overrides
 
 
 def _owner_only(path: str, flags: int) -> int:
@@ -153,7 +169,8 @@ def _owner_only(path: str, flags: int) -> int:
         os.close(fd)
         raise OSError(f"{path} is not a regular file")
     try:
-        os.fchmod(fd, 0o600)  # a file that already existed kept its own mode
+        if flags & (os.O_WRONLY | os.O_RDWR):  # a reader leaves the mode alone
+            os.fchmod(fd, 0o600)  # a file that already existed kept its own mode
     except OSError:
         os.close(fd)
         raise
@@ -580,7 +597,7 @@ def classify_text(
     # Which pane, and which exact payload: the tail alone is the same auto-mode trailer on
     # every call, so it can't tell one call from another or spot a resend.
     # The uid too: split panes share a window label.
-    epoch = _trace_epoch if epoch is None else epoch
+    epoch = next(e for e in (epoch, _since.get(), _trace_epoch) if e is not None)
     who = pane_label
     backend, model = "configuration", None
     try:

@@ -33,30 +33,31 @@ def load(path: str, kind: str) -> tuple[list[dict], float | None, int]:
 
     prompts, calls, rates, lost = {}, [], [(0, None)], 0
     for part in (path + ".1", path):  # the log kept aside is the older one
-        mine = []
+        mine, seen = [], []  # this kind's calls; every call's time
         with suppress(FileNotFoundError), open(part, encoding="utf-8", opener=_owner_only) as f:
             for line in f:
                 try:
                     rec = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if "system" in rec:
-                    prompts[rec["prompt"]] = rec["system"]
-                elif rec.get("kind") != kind:
-                    pass
-                elif rec["prompt"] and rec["prompt"] not in prompts:
-                    lost += 1
-                else:
+                    if "system" in rec:
+                        prompts[rec["prompt"]] = rec["system"]
+                        continue
+                    seen.append(float(rec["ts"]))
+                    if rec["kind"] != kind:
+                        continue
+                    if rec["prompt"] is not None and rec["prompt"] not in prompts:
+                        lost += 1
+                        continue
                     mine.append({**rec, "system": prompts.get(rec["prompt"])})
-        span = mine[-1]["ts"] - mine[0]["ts"] if mine else 0  # the gap between files is unknown
+                except (ValueError, TypeError, KeyError):
+                    continue  # cut off by a crash mid-write, or not a capture line
+        span = max(seen) - min(seen) if seen else 0  # the gap between files is unknown
         rates.append((span, len(mine) / (span / 86400) if span >= 3600 else None))
         calls += mine
     return calls, max(rates)[1], lost
 
 
 def lines(output) -> list[str]:
-    if isinstance(output, str):
-        return output.splitlines()
+    """For the diff, with control characters escaped: an answer can echo a terminal's."""
     return json.dumps(output, indent=1, sort_keys=True, ensure_ascii=False).splitlines()
 
 
@@ -116,7 +117,7 @@ def main(argv: list[str] | None = None) -> int:
             out, usage = llm._ask(endpoint, system, c["text"], thinking=c["thinking"])  # noqa: SLF001
         except Exception as e:  # noqa: BLE001 - one failed call is a result, not the end
             failed += 1
-            print(f"{c['ts']:.0f}  error: {e}")
+            print(f"{c['ts']:.0f}  error: {e!r}")
             continue
         done += 1
         old += c["usage"][3]

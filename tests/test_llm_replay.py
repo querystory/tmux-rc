@@ -23,6 +23,7 @@ def capture(tmp_path):
     rows = [{"prompt": "p1", "system": "Name the vegetable. Answer in JSON."}]
     rows += [_call(day) for day in range(3)]
     rows.append({**_call(0, None), "kind": "summary", "output": "x"})
+    rows += [None, {"kind": "parse"}]  # valid JSON, not capture lines
     path.write_text("".join(json.dumps(r) + "\n" for r in rows) + '{"cut off')
     return path
 
@@ -46,7 +47,14 @@ def ask(monkeypatch):
 def test_load_reads_one_kind_with_its_prompt_and_rate(capture):
     calls, per_day, lost = llm_replay.load(str(capture), "parse")
     assert [c["system"] for c in calls] == ["Name the vegetable. Answer in JSON."] * 3
-    assert (per_day, lost) == (1.5, 0)  # three calls over two days
+    assert (per_day, lost) == (1.5, 0)  # three calls over the file's two days
+
+
+def test_the_rate_counts_the_whole_file_not_just_the_kind(tmp_path):
+    path = tmp_path / "capture.jsonl"
+    rows = [_call(0, None), _call(0.1, None), {**_call(10, None), "kind": "summary"}]
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    assert llm_replay.load(str(path), "parse")[1] == 0.2  # two calls in ten days
 
 
 def test_replay_swaps_the_prompt_and_reports_changes(capture, tmp_path, ask, capsys):
