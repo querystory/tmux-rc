@@ -30,6 +30,7 @@ const SHOTS = [
   ["website-dashboard", WIDE, "light", "#view=dashboard"],
   ["website-restore", WIDE, "light", "#view=restore", afterReboot],
   ["website-restore-phone", PHONE, "light", "#view=restore", afterReboot],
+  ["website-stale-phone", PHONE, "light", "#view=stale"], // docs/big-fleet.md: the Idle tab, nothing ticked
   // Old sessions (docs/design/stale-sessions.md): the dashboard's memory warning, the list's
   // row and group, the view to stop them in, two ticked, and its reader.
   ["wide-stale-dashboard", WIDE, "light", "#view=dashboard"],
@@ -208,6 +209,7 @@ const TWO_ACCOUNTS = [
     const r = await handle.boundingBox();
     await page.mouse.move(r.x + 100, r.y + 4); await page.mouse.down(); await page.mouse.move(r.x + 100, r.y - 110, { steps: 4 }); await page.mouse.up();
   })],
+  ["website-usage-phone", PHONE, "light", "#view=usage", two()], // docs/big-fleet.md: three plans on one screen
   ["accounts-mobile-list", PHONE, "light", "", two()],
   ["accounts-mobile-list-dark", PHONE, "dark", "", two()],
   ["accounts-mobile-settings", PHONE, "light", "", two(phoneSettings)],
