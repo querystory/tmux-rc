@@ -23,8 +23,9 @@ from openbus.config import dotenv_path, metrics_log
 DAYS_PER_MONTH = 30
 
 
-def costs(lines, days: float, now: float) -> dict[str, tuple[int, float, float]]:
-    """{kind: (calls, cost, days observed)} over the last `days`. Unlabelled lines are
+def costs(lines, days: float, now: float) -> tuple[float, dict[str, tuple[int, float, float]]]:
+    """(days the whole log is observed, {kind: (calls, cost, days observed)}) over the last
+    `days`. Unlabelled lines are
     observed from the log's first line, tagged kinds from its first tagged one (both read
     from every line, old ones too), so neither a young log nor one tagged only lately
     dilutes a rate."""
@@ -47,7 +48,7 @@ def costs(lines, days: float, now: float) -> dict[str, tuple[int, float, float]]
 
     def observed(kind):
         return max(now - max(start if kind == "unlabelled" else tagged, since), 3600) / 86400
-    return {k: (n, c, observed(k)) for k, (n, c) in per.items()}
+    return observed("unlabelled"), {k: (n, c, observed(k)) for k, (n, c) in per.items()}
 
 
 def main(argv=None) -> None:
@@ -64,15 +65,14 @@ def main(argv=None) -> None:
     if not path.exists():
         ap.error(f"no metrics log at {path}")
     with path.open(errors="replace") as lines:  # streamed: the ledger only grows
-        per = costs(lines, a.days, time.time())
+        days, per = costs(lines, a.days, time.time())
     print(f"{path}, last {a.days:g} days\n")
     print(f"{'kind':<14}{'days':>6}{'calls/day':>11}{'$/1k calls':>12}{'$/month':>10}")
-    for kind, (n, c, days) in sorted(per.items(), key=lambda kv: -kv[1][1] / kv[1][2]):
-        print(f"{kind:<14}{days:>6.1f}{n / days:>11.0f}{c / n * 1000:>12.3f}"
-              f"{c / days * DAYS_PER_MONTH:>10.2f}")
+    for kind, (n, c, seen) in sorted(per.items(), key=lambda kv: -kv[1][1] / kv[1][2]):
+        print(f"{kind:<14}{seen:>6.1f}{n / seen:>11.0f}{c / n * 1000:>12.3f}"
+              f"{c / seen * DAYS_PER_MONTH:>10.2f}")
     # Over the whole window, not a sum of rows: while tagging is new, the unlabelled and
     # tagged rows each project the same workload over their own era.
-    days = max((d for *_, d in per.values()), default=1)
     total = sum(c for _, c, _ in per.values()) / days * DAYS_PER_MONTH
     print(f"{'total':<14}{days:>6.1f}{'':>23}{total:>10.2f}")
     if a.like:

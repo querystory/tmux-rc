@@ -63,7 +63,7 @@ def _line(age_days, kind=None, cost=0.01, **extra):
 
 
 def _costs(log):
-    return {k: tuple(round(x, 6) for x in v) for k, v in llm_costs.costs(log, 14, NOW).items()}
+    return {k: tuple(round(x, 6) for x in v) for k, v in llm_costs.costs(log, 14, NOW)[1].items()}
 
 
 def test_costs_per_kind_over_the_window():
@@ -114,5 +114,14 @@ def test_the_total_does_not_count_the_switch_over_twice(tmp_path, capsys, monkey
     monkeypatch.setattr(llm_costs.time, "time", lambda: NOW)
     log = tmp_path / "metrics.jsonl"
     log.write_text("\n".join(_line(d, "parse" if d <= 2 else None) for d in range(1, 15)))
+    llm_costs.main(["--log", str(log)])
+    assert capsys.readouterr().out.split("\n")[-2].split() == ["total", "14.0", "0.30"]
+
+
+def test_the_total_spans_the_whole_log_when_only_recent_calls_are_in_it(tmp_path, capsys,
+                                                                         monkeypatch):
+    monkeypatch.setattr(llm_costs.time, "time", lambda: NOW)
+    log = tmp_path / "metrics.jsonl"
+    log.write_text("\n".join([_line(30, cost=0), _line(1, "digest", cost=0.14)]))
     llm_costs.main(["--log", str(log)])
     assert capsys.readouterr().out.split("\n")[-2].split() == ["total", "14.0", "0.30"]
