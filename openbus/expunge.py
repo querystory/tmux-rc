@@ -45,7 +45,7 @@ _LINES = {"claude": {"history.jsonl": "sessionId"},
 
 # One expunge at a time: each rewrites shared logs by read, filter and replace, and two at
 # once would each restore the lines the other removed.
-_lock = threading.Lock()
+lock = threading.Lock()
 
 
 def codex_status_segments(text: str) -> list[str]:
@@ -337,7 +337,7 @@ def _drop_lines(path: Path, key: str, sid: str) -> int:
 
 def expunge(s: Session) -> dict:
     """Delete everything targets() names. Call only once the agent is gone (wait_gone)."""
-    with _lock:
+    with lock:
         return _expunge(s)
 
 
