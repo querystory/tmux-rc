@@ -449,6 +449,30 @@ def stale_read(session_id: str, n: int, panes) -> dict:
     v = pane["stale"]["verdict"] if pane else None
     said = [("user", v["ask"]), ("assistant", v["answer"])] if v else STOPPED_TURNS
     return {"turns": said[-n:], "more": len(said) > n}
+
+
+# The session report (openbus/report.py) on the pane its screenshots open, a closed PR
+# replaced by another among its work; every other pane's is a Codex benchmark with no PR.
+REPORT = {
+    "started": "2026-06-12T09:10:00Z", "stepped_in": 11,
+    "left": {"asked": "You asked it to find the end-to-end tests that fail at random, quarantine "
+                      "them and fix the worst one.",
+             "left": "Two tests were quarantined with an issue each. The fix for the coupon test "
+                     "was in review.", "state": "loose"},
+    "prs": [{"repo": "example-org/shop-web", "number": 418, "state": "OPEN", "draft": True,
+             "title": "Report the ten slowest end-to-end tests"},
+            {"repo": "example-org/shop-web", "number": 405, "state": "CLOSED", "draft": False,
+             "title": "Retry the coupon test three times",
+             "by": {"repo": "example-org/shop-web", "number": 411, "state": "MERGED",
+                    "title": "Wait for the coupon frame before typing", "draft": False}},
+            {"repo": "example-org/shop-web", "number": 407, "state": "MERGED", "draft": False,
+             "title": "Quarantine two flaky end-to-end tests"}]}
+NO_PR_REPORT = {
+    "started": "2026-06-08T14:00:00Z", "stepped_in": 2, "prs": [],
+    "left": {"asked": "You asked it to measure the new tokenizer against the old one on long "
+                      "inputs.",
+             "left": "The benchmark finished: the new one is 1.8 times faster. Nothing was "
+                     "waiting.", "state": "done"}}
 MEMORY = {"swap_pct": 82, "pressure": 3.4, "high": True}
 
 

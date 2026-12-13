@@ -11,7 +11,7 @@ from unittest.mock import Mock
 import pytest
 from fastapi.testclient import TestClient
 
-from openbus import expunge, server, tmux, watcher
+from openbus import accounts, expunge, server, stale, tmux, watcher
 from openbus.expunge import Empty, Refused, Session
 
 A, B = "0f0f0f0f-1111-4222-8333-444444444444", "0e0e0e0e-5555-4666-8777-888888888888"
@@ -34,8 +34,12 @@ def jsonl(path, rows):
 
 
 @pytest.fixture
-def claude(tmp_path):
-    """A Claude config dir and agent-history index holding sessions A and B."""
+def claude(tmp_path, monkeypatch):
+    """A Claude config dir and agent-history index holding sessions A and B, and the
+    daemon's state dir: never the real one, whose readings Expunge clears."""
+    monkeypatch.setattr(accounts, "store_path", lambda: tmp_path / "state/accounts.json")
+    monkeypatch.setattr(stale, "_expunged", set())
+    stale._judged.cache_clear()
     root = tmp_path / "claude"
     for sid in (A, B):
         for rel in (f"projects/-src-api/{sid}.jsonl", f"projects/-src-api/{sid}/subagents/x.jsonl",
@@ -50,7 +54,8 @@ def claude(tmp_path):
                                    {"display": "b", "sessionId": B},
                                    {"display": A, "sessionId": B}])
     (root / "history.jsonl").chmod(0o600)
-    return root
+    yield root
+    stale._judged.cache_clear()
 
 
 def test_claude_expunges_one_session_and_leaves_the_other(claude, tmp_path):
@@ -367,6 +372,33 @@ def test_route_kills_first_then_deletes(monkeypatch, claude):
         monkeypatch.setattr(server, "clear_trace", lambda ok=cleared: order.append("trace") or ok)
         r = client.post("/api/panes/work:0.0/expunge", json=CONFIRM)
         assert r.status_code == 500 and why in r.json()["detail"] and "trace" in order
+
+
+@pytest.mark.parametrize("broken", ["the session's files", "the kept readings"])
+def test_a_failed_expunge_still_drops_the_summaries_and_says_it_failed(
+        monkeypatch, claude, broken):
+    """The window is closed by then, so there is no second try at what was skipped."""
+    stale.remember(f"report:{A}", "k", {"left": "what the conversation came to"})
+    pane = SimpleNamespace(id="%1", pid="1234", title="")
+    monkeypatch.setattr(tmux, "find_pane", lambda _p: pane)
+    monkeypatch.setattr(tmux, "capture_pane", lambda _p: "")
+    monkeypatch.setattr(server, "_kill_window", lambda *_a: ["%1"])
+    monkeypatch.setattr(expunge, "identify", lambda *_a: session("claude", claude))
+    monkeypatch.setattr(expunge, "wait_gone", lambda s: True)
+    monkeypatch.setattr(expunge, "alive", lambda s: True)
+    server.app.state.watcher = SimpleNamespace(
+        checkpoint_key=lambda *_a: "uid", history=object(), forget_checkpoint=lambda uid: True)
+
+    def unreadable(*_a):
+        raise PermissionError("no")
+    monkeypatch.setattr(*((expunge, "_drop_lines") if broken == "the session's files"
+                          else (stale, "_save")), unreadable)
+    r = TestClient(server.app).post("/api/panes/%251/expunge", json=CONFIRM)
+    assert r.status_code == 500 and "failed partway" in r.json()["detail"]
+    assert not (claude / f"projects/-src-api/{A}.jsonl").exists()
+    if broken == "the session's files":
+        assert A not in stale._path("verdicts.json").read_text()
+    assert stale.recall(f"report:{A}", "k") is None  # nor served again by this daemon
 
 
 def test_a_killed_window_leaves_the_next_state_at_once(monkeypatch):
