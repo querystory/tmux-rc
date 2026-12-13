@@ -86,8 +86,14 @@ def _agents(pid: str, tool: str) -> list[str]:
 def personal_agy(pid: str) -> bool:
     """Whether agy runs under this pane now on its personal login, not gcloud ADC: what a
     restart on the ADC launcher would replace (server.new_window)."""
-    agy = _agents(pid, "agy")
+    agy = [p for p in _agents(pid, "agy") if _foreground(p)]
     return bool(agy) and not google_quota.adc("antigravity", _environ(agy[0], ("AGY_ADC_AUTH",)))
+
+
+def _foreground(pid: str) -> bool:
+    """Whether the process's group holds its terminal: not a job suspended behind another."""
+    stat = tmux.proc_read(pid, "stat").rpartition(")")[2].split()  # state ppid pgrp ... tpgid
+    return len(stat) > 5 and stat[2] == stat[5]
 
 
 def _environ(pid: str, keys: tuple[str, ...]) -> dict:

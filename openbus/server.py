@@ -895,7 +895,8 @@ def get_usage(past: float = 0):
     view's sawtooth)."""
     usage = getattr(app.state, "usage", None)
     # A spent agy login's way on: the launcher that signs agy in by gcloud ADC, if one is set up.
-    adc = next((e["label"] for e in _launchers() if _adc_launcher(e["command"])), None)
+    first = {e["label"]: e for e in reversed(_launchers())}  # new_window's lookup: first wins
+    adc = next((label for label, e in first.items() if _adc_launcher(e["command"])), None)
     return {"accounts": [{**a, "adc": adc} if adc and a["provider"] == "antigravity" else a
                          for a in (usage.report(past=past) if usage else [])]}
 
@@ -906,14 +907,15 @@ def _adc_launcher(command: str) -> bool:
     One plain command only: on a line of its own, the assignment would not reach agy."""
     if set(command) & set("\n;&|"):
         return False
-    try:
-        words = shlex.split(command)
+    try:  # quotes kept: a quoted name is no assignment to sh, nor a quoted command agy
+        words = shlex.split(command, posix=False)
     except ValueError:
         return False
-    assigns = list(itertools.takewhile(lambda w: "=" in w, words))
+    assigns = list(itertools.takewhile(
+        lambda w: "=" in w and w.split("=", 1)[0].isidentifier(), words))
+    env = {k: v.strip("'\"") for k, _, v in (w.partition("=") for w in assigns)}
     rest = words[len(assigns):]
-    return (google_quota.adc("antigravity", dict(w.split("=", 1) for w in assigns))
-            and bool(rest) and Path(rest[0]).name == "agy")
+    return google_quota.adc("antigravity", env) and bool(rest) and Path(rest[0]).name == "agy"
 
 
 @app.get("/api/state")

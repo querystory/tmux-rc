@@ -82,7 +82,8 @@ from . import demo_fleet as demo
 # machine's agy settings.
 os.environ["TMUXRC_LAUNCHERS"] = json.dumps([*server._DEFAULT_LAUNCHERS, {  # noqa: SLF001
     "label": "Antigravity (gcloud)", "command": "AGY_ADC_AUTH=true agy", "icon": "antigravity"}])
-if hasattr(server.google_quota, "credits_off"):  # a base tree that predates it reads none
+# A base tree that predates it reads none.
+if hasattr(getattr(server, "google_quota", None), "credits_off"):
     server.google_quota.credits_off = lambda: True
 
 

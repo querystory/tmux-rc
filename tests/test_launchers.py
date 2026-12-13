@@ -385,7 +385,8 @@ def test_a_quota_blocked_pane_restarts_on_a_launcher(monkeypatch, activity, birt
     ("AGY_ADC_AUTH=true agy", True), ("AGY_ADC_AUTH=1 /opt/bin/agy --effort high", True),
     ("AGY_ADC_AUTH=true", False), ("AGY_ADC_AUTH=true gemini", False), ("agy", False),
     ("AGY_ADC_AUTH='unbalanced agy", False), ("AGY_ADC_AUTH=true\nagy", False),
-    ("AGY_ADC_AUTH=true; agy", False)])
+    ("AGY_ADC_AUTH=true; agy", False), ("'AGY_ADC_AUTH=true' agy", False),
+    ("AGY_ADC_AUTH='true' agy", True)])
 def test_only_an_agy_launcher_on_adc_is_the_restart(command, adc):
     assert S._adc_launcher(command) is adc
 
@@ -397,7 +398,8 @@ def test_usage_names_the_adc_launcher_on_agy_logins(monkeypatch):
         monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps(ADC))
         assert [a.get("adc") for a in TestClient(S.app).get("/api/usage").json()["accounts"]] == [
             "Antigravity (gcloud)", None]
-        monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps(ADC[:1]))
+        shadowed = [ADC[0], {**ADC[1], "label": ADC[0]["label"]}]  # new_window runs the first
+        monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps(shadowed))
         assert "adc" not in TestClient(S.app).get("/api/usage").json()["accounts"][0]
     finally:
         del S.app.state.usage
