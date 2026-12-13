@@ -1,6 +1,6 @@
 import pytest
 
-from openbus import tmux, transcript, watcher
+from openbus import llm, tmux, transcript, watcher
 
 
 @pytest.fixture(autouse=True)
@@ -18,6 +18,7 @@ def _vertex_project(monkeypatch):
     monkeypatch.delenv("TMUXRC_SCRATCH_DIR", raising=False)  # nor the scratch agent shells export
     monkeypatch.delenv("TMUXRC_SUMMARY_LANGUAGE", raising=False)  # nor the dev's summary language
     monkeypatch.setenv("TMUXRC_LIVE_RECORD", "0")  # nor recordings in the dev's state dir
+    monkeypatch.setattr(llm, "_CAPTURE", "")  # nor calls in the dev's replay capture
 
 
 @pytest.fixture(autouse=True)

@@ -114,6 +114,11 @@ def usage_totals() -> dict:
 # starts over; the first full one is kept aside, since it may be a log that was there before,
 # which is not ours to drop.
 _TRACE_LOG = os.environ.get("TMUXRC_LLM_LOG", "")
+# Replay capture (scripts/llm_replay.py): off unless TMUXRC_LLM_CAPTURE names a file. One JSON
+# line per call with the whole input, so a candidate prompt or model can rerun it; kept like
+# the trace. A system prompt is written once per file, as {"prompt": id, "system": text}.
+_CAPTURE = os.environ.get("TMUXRC_LLM_CAPTURE", "")
+_captured: set[str] = set()  # prompt ids already in the capture file
 _TRACE_ASIDE = ".1"
 _TRACE_MAX = 20_000_000
 _trace_lock = threading.Lock()
@@ -142,31 +147,58 @@ def _start_over(path: str) -> None:
     os.unlink(path)
 
 
-def _trace(epoch: int, *lines: str) -> None:
-    if not _TRACE_LOG:
-        return
-    stamp = logging.Formatter().formatTime(logging.makeLogRecord({}))
+def _append(path: str, epoch: int, lines) -> None:
+    """Append `lines(fresh)` to `path`, fresh when the file starts empty."""
     try:
         with _trace_lock:
             if epoch != _trace_epoch:
                 return
-            if os.path.lexists(_TRACE_LOG) and os.lstat(_TRACE_LOG).st_size > _TRACE_MAX:
-                _start_over(_TRACE_LOG)
-            with open(_TRACE_LOG, "a", errors="backslashreplace", opener=_owner_only) as f:
-                f.writelines(f"{stamp} {line}\n" for line in lines)
+            size = os.lstat(path).st_size if os.path.lexists(path) else 0
+            if size > _TRACE_MAX:
+                _start_over(path)
+                size = 0
+            with open(path, "a", errors="backslashreplace", opener=_owner_only) as f:
+                f.writelines(lines(size == 0))
     except OSError as e:
-        logger.warning("LLM trace log not written: %s", e)
+        logger.warning("LLM log %s not written: %s", path, e)
+
+
+def _trace(epoch: int, *lines: str) -> None:
+    if not _TRACE_LOG:
+        return
+    stamp = logging.Formatter().formatTime(logging.makeLogRecord({}))
+    _append(_TRACE_LOG, epoch, lambda _: (f"{stamp} {line}\n" for line in lines))
+
+
+def _capture(epoch: int, kind: str, model: str, system: str | None, text: str,
+             thinking: str | None, output, usage) -> None:
+    if not _CAPTURE:
+        return
+    pid = system and hashlib.sha256(system.encode()).hexdigest()[:16]
+
+    def lines(fresh: bool):
+        if fresh:
+            _captured.clear()
+        if pid and pid not in _captured:
+            _captured.add(pid)
+            yield json.dumps({"prompt": pid, "system": system}) + "\n"
+        yield json.dumps({"ts": time.time(), "kind": kind, "model": model, "prompt": pid,
+                          "text": text, "thinking": thinking, "output": output,
+                          "usage": usage}) + "\n"
+
+    _append(_CAPTURE, epoch, lines)
 
 
 def clear_trace() -> bool:
-    """Empty the trace log, and the one kept aside, for Expunge. Both go whole: an entry is
-    a tail of a screen, which doesn't say which session it came from. False if the text may
-    still be there."""
+    """Empty the trace log and replay capture, and the ones kept aside, for Expunge. They go
+    whole: an entry is a screen, which doesn't say which session it came from. False if the
+    text may still be there."""
     global _trace_epoch  # noqa: PLW0603 - one counter for the one log, under its lock
     cleared = True
     with _trace_lock:
         _trace_epoch += 1
-        for path in (_TRACE_LOG, _TRACE_LOG + _TRACE_ASIDE) if _TRACE_LOG else ():
+        for path in (p + aside for p in (_TRACE_LOG, _CAPTURE) if p
+                     for aside in ("", _TRACE_ASIDE)):
             try:
                 with open(path, "r+", opener=_owner_only) as f:  # never creates it
                     f.truncate(0)
@@ -454,6 +486,17 @@ def _complete(
     return answer, _tokens_cost(resp)
 
 
+def _ask(endpoint, system: str | None, text: str, epoch: int | None = None, *,
+         image_png: bytes | None = None, thinking: str | None = None):
+    """(answer, usage): the parsed object under a system prompt, else one plain line."""
+    answer, usage = _complete(endpoint, system, text, image_png=image_png, thinking=thinking)
+    if system is None:
+        return answer.strip()[:200], usage
+    if endpoint is not None and endpoint.api == "anthropic":
+        answer = _unwrap_json_fence(answer)
+    return _parse_json(answer, epoch), usage
+
+
 def _success(t0: float) -> None:
     with _backoff_lock:
         if _backoff["armed"] < t0:
@@ -515,10 +558,7 @@ def classify_text(
         endpoint = llm_compatible.classifier_endpoint()
         backend, model = (endpoint.api, endpoint.model) if endpoint else (provider(), _MODEL)
         who = f"{pane_label} {pane_uid} {hashlib.sha256(text.encode()).hexdigest()[:12]}"
-        answer, usage = _complete(endpoint, system, text, image_png=image_png, thinking=thinking)
-        if endpoint is not None and endpoint.api == "anthropic":
-            answer = _unwrap_json_fence(answer)
-        result = _parse_json(answer, epoch)
+        result, usage = _ask(endpoint, system, text, epoch, image_png=image_png, thinking=thinking)
         _trace(epoch, f"IN{'+img' if image_png else ''} [{who}]: {text[-500:]!r}",
                f"OUT: {json.dumps(result)}")
     except Exception as e:  # noqa: BLE001 - parse pass must never break the watcher
@@ -531,6 +571,8 @@ def classify_text(
             )
         return None
     _record(usage, backend, model)
+    if image_png is None:  # a screenshot call can't be replayed from text
+        _capture(epoch, kind, model, system, text, thinking, result, usage)
     _trace(epoch, f"{kind} provider={backend} latency={time.time() - t0:.3f}s ok")
     _emit(
         text, result, time.time() - t0, usage, changed, pane_uid, pane_label, None,
@@ -549,9 +591,9 @@ def summarize_events(event_texts: list[str]) -> str | None:
                         f"(what was accomplished, past tense):\n{joined}")
 
 
-def one_sentence(prompt: str) -> str | None:
+def one_sentence(prompt: str, kind: str = "summary") -> str | None:
     """The model's one-line answer to `prompt` as plain text, or None on failure. Cheap: no
-    schema, tiny output."""
+    schema, tiny output. `kind` names the feature in the replay capture."""
     if os.environ.get("TMUXRC_NO_LLM") == "1":
         return None
     wait, t0 = _admit()
@@ -565,14 +607,15 @@ def one_sentence(prompt: str) -> str | None:
     try:
         endpoint = llm_compatible.classifier_endpoint()
         backend, model = (endpoint.api, endpoint.model) if endpoint else (provider(), _MODEL)
-        answer, usage = _complete(endpoint, None, prompt)
+        answer, usage = _ask(endpoint, None, prompt)
     except Exception as e:  # noqa: BLE001
-        _failure(e, t0, backend, "summary", epoch)
+        _failure(e, t0, backend, kind, epoch)
         return None
     _record(usage, backend, model)
-    _trace(epoch, f"summary provider={backend} latency={time.time() - t0:.3f}s ok")
+    _capture(epoch, kind, model, None, prompt, None, answer, usage)
+    _trace(epoch, f"{kind} provider={backend} latency={time.time() - t0:.3f}s ok")
     _success(t0)
-    return answer.strip()[:200]
+    return answer
 
 
 def _tokens_cost(resp) -> tuple[int, int, int, float]:

@@ -138,3 +138,21 @@ def test_a_call_failing_after_clearing_writes_nothing(log, monkeypatch, call):
     monkeypatch.setattr(llm, "last_error", {"msg": None})
     assert call() is None
     assert not log.exists() or not log.read_text()
+
+
+def test_capture_holds_the_whole_call_and_each_prompt_once(log, tmp_path, monkeypatch):
+    cap = tmp_path / "capture.jsonl"
+    monkeypatch.setattr(llm, "_CAPTURE", str(cap))
+    monkeypatch.setattr(llm, "_captured", set())
+    _call(monkeypatch)
+    _call(monkeypatch)
+    prompt, *calls = [json.loads(line) for line in cap.read_text().splitlines()]
+    assert prompt["system"] == "system"
+    assert [c["text"] for c in calls] == ["shed colours"] * 2
+    assert calls[0]["output"] == {"headline": "Paint the shed"}
+    assert calls[0]["prompt"] == prompt["prompt"]
+    assert stat.S_IMODE(cap.stat().st_mode) == 0o600
+    assert llm.clear_trace()
+    assert not cap.read_text()
+    _call(monkeypatch)  # an emptied capture names its prompt again
+    assert "system" in json.loads(cap.read_text().splitlines()[0])

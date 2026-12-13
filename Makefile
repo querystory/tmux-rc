@@ -1,4 +1,4 @@
-.PHONY: dev run test lint fmt docs docs-dev docs-check docs-clean install-units install-agent-hooks doctor install-apparmor digest digest-eval install-digest demo screenshots screenshots-diff mock mock-check mock-live
+.PHONY: dev run test lint fmt docs docs-dev docs-check docs-clean install-units install-agent-hooks doctor install-apparmor digest digest-eval install-digest demo screenshots screenshots-diff mock mock-check mock-live llm-replay
 
 # Dev server with auto-reload on source changes. Reload restarts the process (the
 # watcher's in-memory cache resets and rebuilds from tmux within a couple ticks — safe,
@@ -87,6 +87,10 @@ lint:
 
 fmt:
 	uv run ruff check --fix .
+
+# Rerun captured LLM calls under a candidate prompt or model (README, "Replaying calls").
+llm-replay:
+	uv run python -m scripts.llm_replay $(ARGS)
 
 # Build the docs site the daemon serves, into docs-site/serve/ (NOT public/).
 # Needs the EXTENDED Hugo build AND `go` on PATH (Hugo Modules fetches the Hextra

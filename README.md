@@ -330,6 +330,7 @@ to the model unchanged (for example `ko`, `Korean`, `한국어`).
 | `TMUXRC_LOG_LEVEL` | `INFO` | daemon log level |
 | `TMUXRC_METRICS_LOG` | `/tmp/tmux-rc-metrics.jsonl` | per-call cost ledger (JSONL): tokens, cost and errors, no pane text |
 | `TMUXRC_LLM_LOG` | unset (off) | a file to trace the model's inputs and outputs to, for debugging. It holds pane text: owner-only, and emptied whole by Expunge. Past 20 MB it starts over, keeping the first full log beside it as `<file>.1`. Older versions always wrote `/tmp/tmux-rc-llm.log`; tmux-rc no longer touches that file, Expunge included, so delete it if you don't want it |
+| `TMUXRC_LLM_CAPTURE` | unset (off) | a file to capture whole model calls to, for `make llm-replay` (see Replaying calls). Holds pane text and is kept like `TMUXRC_LLM_LOG`: owner-only, emptied by Expunge, `<file>.1` past 20 MB |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_EXPORTER_OTLP_HEADERS` | unset | OTLP/gRPC receiver for per-call telemetry, and its `authorization=Bearer <token>`; unset = off |
 | `TMUXRC_QSDEBUG` | unset | `1` also sends raw pane text and model output to telemetry (privacy: content leaves the host) |
 
@@ -371,6 +372,20 @@ across 3 hosts, agents running most of the day), at Gemini 3.1 Flash Lite list p
 - A lightly used single-pane setup runs pennies per day. `GET /api/state` reports
   running totals, and the OTLP telemetry (above) records per-call tokens/cost if you
   want the real queryable ledger.
+
+### Replaying calls
+
+A prompt or model change is judged on the eval samples, which cover the cases someone
+thought to write down, not the mix your fleet actually sends. Setting
+`TMUXRC_LLM_CAPTURE` keeps every classifier and summary call whole: the full system
+prompt (each distinct one written once), the full pane text, the thinking level, the
+answer and its tokens. The trace log can't serve here, since it keeps only a screen's
+tail and never the prompt. `make llm-replay ARGS="--kind parse -n 50 --prompt FILE"`
+(or `--model M`) reruns the latest calls of one kind under the candidate and prints
+each call's old and new cost, the answers that changed, and a monthly projection from
+how often that kind runs. Screenshot calls and Live Mode are not captured. The capture
+holds pane text like the trace does: owner-only, capped the same way, and emptied by
+Expunge.
 
 ## API
 
