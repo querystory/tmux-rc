@@ -1,8 +1,9 @@
 import os
 
-# Before openbus.llm opens its metrics log at import: the suite's calls never land in the
-# developer's real one, which `make llm-costs` prices.
+# Before openbus.llm reads these at import: the suite's calls never land in the developer's
+# real metrics log, which `make llm-costs` prices, nor in their trace (empty turns it off).
 os.environ["TMUXRC_METRICS_LOG"] = os.devnull
+os.environ["TMUXRC_LLM_LOG"] = ""
 
 import pytest
 
