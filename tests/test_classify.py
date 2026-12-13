@@ -2286,3 +2286,49 @@ def test_a_startup_banner_with_no_turn_under_it_is_fresh():
                 r = classify(_pane(tool), f"{VISIBLE_SCREEN}\n{shown}",
                              _llm({"tool": tool, "activity": "idle", **said}))
                 assert (r.get("fresh"), r.get("resumable")) == want, (tool, said, shown)
+
+
+def test_question_with_hard_wrapped_url_across_border_bar_stays_grounded():
+    """A narrow pane (such as Freehand's 50-col bordered turn) hard-wraps URLs and paths
+    mid-token across `│` bars. Rejoining the token in question.prompt must stay grounded
+    instead of tripping bad_question and parse_ok=False."""
+    import time
+
+    screen = (
+        f"{VISIBLE_SCREEN}\n"
+        " │  Should I push the fixes to PR #42\n"
+        " │  (https://github.com/example-org/orchard-plan/p\n"
+        " │  ull/42) and publish the preview?\n"
+        " │\n"
+        " ╰─ ✓ Worked for 4m 12s\n\n"
+        "──────────────────────────────────────────────────\n"
+        "› \n"
+        "──────────────────────────────────────────────────\n"
+        "  atlas-pro · high                     32% context\n"
+    )
+    prompt = ("Should I push the fixes to PR #42 "
+              "(https://github.com/example-org/orchard-plan/pull/42) and publish the preview?")
+    reply = {"tool": "freehand", "activity": "waiting", "waiting_on": "user",
+             "headline": "Asking to push PR #42",
+             "question": {"prompt": prompt, "options": ["Yes", "No"], "answer_style": "text"}}
+    r = classify(_pane("freehand"), screen, _llm(reply))
+    assert r.get("parse_ok", True) is True
+    assert r["activity"] == "waiting" and r["waiting_on"] == "user"
+    assert r["question"]["prompt"] == prompt
+    # Omitting a Rich-rendered parenthetical URL ("PR #42 (https://...)") stays grounded too,
+    # while omitting arbitrary non-URL parentheticals does not.
+    short = "Should I push the fixes to PR #42 and publish the preview?"
+    short_reply = {**reply, "question": {**reply["question"], "prompt": short}}
+    r2 = classify(_pane("freehand"), screen, _llm(short_reply))
+    assert r2.get("parse_ok", True) is True and r2["question"]["prompt"] == short
+    assert not classify_mod._occurrences("Deploy to prod now?", "Deploy to (staging) prod now?")
+    # Hyphen-wrapped words across a border bar match too, while short words cannot split.
+    hyphen = " │  Pass --skip-\n │  permissions now?"
+    assert classify_mod._occurrences("Pass --skip-permissions now?", hyphen)
+    assert not classify_mod._occurrences("yes", "y\nes")
+    # A long wrapped URL near-miss fails fast without backtracking.
+    rows = "\n".join(f" │  https://example.org/segment-{i}/path" for i in range(40))
+    started = time.monotonic()
+    assert not classify_mod._occurrences(
+        " ".join(f"https://example.org/segment-{i}/path" for i in range(40)) + " extra", rows)
+    assert time.monotonic() - started < 1
