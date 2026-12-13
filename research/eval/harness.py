@@ -22,8 +22,12 @@ JSON. It then scores the candidate against the sample's blessed `expected`:
   FREE-TEXT fields (LLM-as-judge) — `headline` is prose; exact-match would be noise.
   A second Vertex call (temperature 0) rules PASS/FAIL on whether the candidate
   headline captures the SAME situation as the expected one, given the screen.
-  An expected `question.ask` (the plain restatement of an approval prompt) is judged the
-  same way: same most consequential effect, destructive steps named, no command text.
+  A sample with `summary_language` also requires that language: the judge is told so,
+  and a headline in a different writing system from the expected one fails even when
+  the judge would pass it on meaning alone. An expected `question.ask` (the plain
+  restatement of an approval prompt) is judged the same way: same most consequential
+  effect, destructive steps named, no command text. A sample that pins
+  `question.prompt` requires that exact text.
 
   A sample PASSES only if structured fields match AND the judge agrees. Both signals
   are surfaced so a failure tells you which half broke.
@@ -37,6 +41,7 @@ bench) — one place that assembles the production payload and calls the model.
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -74,6 +79,7 @@ class Sample:
     reply: str | None = None  # the agent's last transcript message, as the watcher reads it
     turn_live: bool | None = None  # Codex's rollout has a turn open, as the watcher reads it
     processes: tuple[str, ...] = ()  # the process tree under the pane, argv space-joined
+    summary_language: str | None = None
 
     @classmethod
     def load(cls, path: Path) -> Sample:
@@ -88,6 +94,7 @@ class Sample:
             reply=d.get("reply"),
             turn_live=d.get("turn_live"),
             processes=tuple(d.get("processes", ())),
+            summary_language=d.get("summary_language"),
             capture=d["capture"],
             expected=d["expected"],
         )
@@ -121,7 +128,9 @@ def run_classifier(sample: Sample, llm_fn) -> dict:
         title=sample.title or sample.name,
         pid="0" if procs else "",
     )
-    with patch.object(classify_mod, "processes", lambda _pid: list(procs)), \
+    with patch.dict(os.environ, {
+        "TMUXRC_SUMMARY_LANGUAGE": sample.summary_language or "",
+    }), patch.object(classify_mod, "processes", lambda _pid: list(procs)), \
          patch.object(tmux, "proc_read", lambda p, _name: procs[p]):  # program() reads it
         return classify(
             pane, sample.capture, llm_fn=llm_fn, prior=list(sample.prior),
@@ -164,7 +173,7 @@ def _shape(field: dict | list | None, extra: tuple[str, ...] = ()) -> object:
     """The structural signature we score `question` on: present-or-absent, and if a
     question, its answer_style (menu vs text vs cursor — the phone sends a keystroke,
     typed text, or a whole arrow walk, so this is behavior, not prose). Body text is
-    left to the judge.
+    left to the judge, unless the sample pins `prompt`, which is then exact.
 
     ABSENT (missing or explicit null) → None. A PRESENT question — even an empty `{}`,
     which the web UI's `if (s.question)` treats as truthy and would try (and fail) to
@@ -197,7 +206,8 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
     """Compare the STRUCTURED fields. Returns (ok, mismatches) — a human-readable diff
     line per field that disagrees. `waiting_on` is only meaningful when waiting, so it's
     compared as absent==absent there. `question` compares by shape (presence +
-    answer_style); `rewind`/`tasks`/`copyables` by presence. `tables` is presence too but
+    answer_style), and by exact `prompt` when the sample pins one. `rewind`, `tasks`
+    and `copyables` compare by presence. `tables` is presence too but
     OPT-IN — scored only on a sample whose `expected` names it, and counted present only
     when the phone could actually draw it (a table object carrying rows)."""
     diffs = []
@@ -278,6 +288,12 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
               and not o.startswith("! ") and o.strip().lower() not in said]
     if len(pills) > expected.get("buttons_at_most", len(pills)):
         diffs.append(f"buttons: {len(pills)} over {expected['buttons_at_most']}: {pills!r}")
+    # Opt-in exact question text. Most prompts are prose and stay unscored; a sample
+    # that names `prompt` is pinning the words the user would send, so a translation fails.
+    if isinstance(want_q, dict) and "prompt" in want_q:
+        got_prompt = got_q.get("prompt") if isinstance(got_q, dict) else None
+        if got_prompt != want_q["prompt"]:
+            diffs.append(f"question.prompt: got {got_prompt!r} want {want_q['prompt']!r}")
     # Opt-in: text the question's prompt must not quote (a panel drawn beside the message).
     prompt = str(got_q.get("prompt")) if isinstance(got_q, dict) else ""
     if quoted := [t for t in (want_q or {}).get("prompt_excludes", []) if t in prompt]:
@@ -379,6 +395,59 @@ _JUDGE_SYSTEM = (
     '{"verdict":"PASS"|"FAIL","reason":"<one short line>"}.'
 )
 
+# Inserted into the headline question for a sample that sets summary_language. Wording
+# of the same situation still passes; a different language does not.
+_JUDGE_LANGUAGE = "and in the same language as the expected headline"
+
+# Writing systems a summary language can require. Latin-script languages share English's
+# letters, so only the judge can tell them apart. A different system is rejected here:
+# the judge is lenient on wording, and an English paraphrase would otherwise pass.
+_SCRIPT_PATTERNS = (
+    ("han", re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]")),
+    ("kana", re.compile(r"[\u3040-\u30ff]")),
+    ("hangul", re.compile(r"[\uac00-\ud7af]")),
+    ("arabic", re.compile(r"[\u0600-\u06ff]")),
+    ("cyrillic", re.compile(r"[\u0400-\u04ff]")),
+    ("hebrew", re.compile(r"[\u0590-\u05ff]")),
+    ("devanagari", re.compile(r"[\u0900-\u097f]")),
+)
+
+
+def _judge_system(sample: Sample) -> str:
+    """The grader prompt. Samples with a summary language also grade the headline's language."""
+    if not sample.summary_language:
+        return _JUDGE_SYSTEM
+    system = _JUDGE_SYSTEM.replace(
+        "the expected one?",
+        f"the expected one, {_JUDGE_LANGUAGE}?",
+        1,
+    )
+    return system.replace(
+        "or contradicts the screen.",
+        "contradicts the screen, or is not in the same language as the expected headline.",
+        1,
+    )
+
+
+def _non_latin_scripts(text: object) -> frozenset[str]:
+    if not isinstance(text, str):
+        return frozenset()
+    return frozenset(name for name, pattern in _SCRIPT_PATTERNS if pattern.search(text))
+
+
+def _headline_language_rejected(sample: Sample, candidate: dict) -> bool:
+    """True when a summary-language headline shares no non-Latin writing system with the
+    expected one (Japanese may drop Han, and a kept filename may add another).
+
+    The judge call still happens, and its prompt names the language, but a PASS on
+    meaning must not carry an English headline past a Chinese (or other non-Latin)
+    expectation. Matching systems, including two Latin languages, are the judge's call.
+    """
+    if not sample.summary_language:
+        return False
+    want = _non_latin_scripts(sample.expected.get("headline"))
+    return bool(want) and not _non_latin_scripts(candidate.get("headline")) & want
+
 
 def judge_freetext(sample: Sample, candidate: dict, llm_fn) -> tuple[bool, str]:
     """Second opinion on the prose. Returns (passed, reason). `llm_fn(system, text)`
@@ -395,7 +464,11 @@ def judge_freetext(sample: Sample, candidate: dict, llm_fn) -> tuple[bool, str]:
         fields["expected_ask"] = want_q["ask"]
         fields["candidate_ask"] = got_q.get("ask") if isinstance(got_q, dict) else None
     payload = json.dumps(fields, ensure_ascii=False)
-    reply = llm_fn(_JUDGE_SYSTEM, payload)
+    reply = llm_fn(_judge_system(sample), payload)
+    # After the judge, so its prompt is the one a live run sends, and a meaning-only
+    # PASS still cannot accept another writing system.
+    if _headline_language_rejected(sample, candidate):
+        return False, "headline is not in the same language as the expected headline"
     if not isinstance(reply, dict) or reply.get("verdict") not in ("PASS", "FAIL"):
         return False, f"judge returned no verdict: {str(reply)[:80]}"
     return reply["verdict"] == "PASS", str(reply.get("reason", ""))[:120]

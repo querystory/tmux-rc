@@ -14,6 +14,7 @@ import logging
 import os
 import shutil
 import subprocess
+from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import unquote
@@ -109,6 +110,17 @@ def reconcile() -> None:
             pass
 
 
+def refresh(harness: str, session_id: str, transcript: Path, home: Path, root: Path) -> None:
+    """Bring one Claude or Codex session's entry, and its subagents', up to date from the
+    account dir it is in, in the index under `root`."""
+    which = transcript if harness == "claude" else session_id
+    if exe := binary():
+        with suppress(subprocess.SubprocessError, OSError):  # the entry as it was
+            subprocess.run([exe, "session", which], capture_output=True, timeout=60, check=False,
+                           env={**os.environ, "AGENT_HISTORY_DIR": str(root),
+                                **({"CODEX_HOME": str(home)} if harness == "codex" else {})})
+
+
 @functools.cache  # once per path, not every snapshot: the fix is a rebuild, not a retry
 def _warn_unavailable(exe: str | None) -> None:
     logger.warning("agent-history (%s) can't report live sessions, so restore snapshots "
@@ -132,11 +144,11 @@ def live(claude_home: str | None = None) -> dict | None:
     return result
 
 
-def _entries():
+def _entries(root: Path | None = None):
     """Every index entry's front matter, read straight from the index (its documented
     contract, see agent-history/README.md) rather than via the binary: no `resolve` call
     can list without a query, and reading a few header lines per entry takes milliseconds."""
-    root = Path(os.environ.get("AGENT_HISTORY_DIR") or Path.home() / "agent-history")
+    root = root or Path(os.environ.get("AGENT_HISTORY_DIR") or Path.home() / "agent-history")
     for path in (root / "index").glob("*/**/*.md"):
         meta = {}
         try:
@@ -149,7 +161,39 @@ def _entries():
                         meta[key] = json.loads(value)
         except (OSError, ValueError, UnicodeDecodeError):
             continue
-        yield meta
+        yield {**meta, "entry": str(path)}
+
+
+def family(session_id: str, root: Path) -> list[dict]:
+    """A session's own entry first, then its subagents', theirs included, from the index
+    under `root`."""
+    under: dict[str | None, list[dict]] = {}  # by parent, as a copied session's subagents
+    for e in _entries(root):  # keep their ids, so an id alone can name two of them
+        under.setdefault(e.get("parent_session"), []).append(e)
+    found = [e for e in under.get(None, []) if e.get("session_id") == session_id]
+    todo = [session_id]
+    while todo:
+        children = under.pop(todo.pop(), [])  # popped: a loop of parents ends
+        found += children
+        todo += [e["session_id"] for e in children]
+    return found
+
+
+def typed(entry: dict) -> list[str]:
+    """What the person typed into the session of this entry, oldest first: its body's
+    sections (agent-history/README.md), less a headless run's prompts and bare slash
+    commands (/model, /compact), which ask the agent for nothing."""
+    said, kind = [], ""
+    body = Path(entry["entry"]).read_text(encoding="utf-8").partition("\n---\n")[2]
+    for line in body.split("\n"):
+        stamp, sep, how = line.removeprefix("## ").partition(" · ")
+        if line.startswith("## ") and sep and _when(stamp):  # not a heading someone pasted
+            said.append("")
+            kind = how
+        elif said and kind not in ("sdk", "exec"):
+            said[-1] += line + "\n"
+    said = [t.strip() for t in said]
+    return [t for t in said if t and (not t.startswith("/") or len(t.split()) > 1)]
 
 
 def _when(stamp) -> float:

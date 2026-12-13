@@ -37,7 +37,8 @@ external waiting and compacting count as running, user waiting as needs-you.
 
 ## Backfilling older local logs
 
-Older `/tmp/tmux-rc-llm.log` entries contain state but omit pane identity. The systemd
+Older versions traced every model call to `/tmp/tmux-rc-llm.log` (tracing is now opt-in, through
+`TMUXRC_LLM_LOG`). Those entries contain state but omit pane identity. The systemd
 journal contains some watcher messages with both a pane ID and the exact first 80
 characters of a re-emitted event. The importer joins those records within two seconds,
 accepting only a unique match. It rejects other hosts, boots, services, and records
