@@ -57,6 +57,14 @@ def test_the_rate_counts_the_whole_file_not_just_the_kind(tmp_path):
     assert llm_replay.load(str(path), "parse")[1] == 0.2  # two calls in ten days
 
 
+def test_a_call_that_lost_its_prompt_still_counts_toward_the_rate(tmp_path):
+    path = tmp_path / "capture.jsonl"
+    rows = [_call(0, None), _call(1, "gone"), _call(2, "gone"), _call(2, None)]
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    calls, per_day, lost = llm_replay.load(str(path), "parse")
+    assert (len(calls), per_day, lost) == (2, 2.0, 2)  # four made in two days
+
+
 def test_replay_swaps_the_prompt_and_reports_changes(capture, tmp_path, ask, capsys):
     base, cand = tmp_path / "base.txt", tmp_path / "cand.txt"
     base.write_text("Name the vegetable.")

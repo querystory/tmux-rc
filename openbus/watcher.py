@@ -31,7 +31,7 @@ from .classify import (
     screen_offers,
 )
 from .history import AGENT_TOOLS, pane_key
-from .llm import _DEADLINE_S, backing_off, classify_text, summarize_events
+from .llm import _DEADLINE_S, backing_off, classify_text, dated, summarize_events
 from .pr_titles import PRTitles, shown
 from .repository import github_repository
 from .restore import Recorder
@@ -1364,16 +1364,17 @@ class Watcher:
         Returns the cached/new summary, or None if there's nothing to summarize yet."""
         if pane_id in self._summary:
             return self._summary[pane_id]  # already summarized this idle period
-        burst = self._burst.get(pane_id)
-        if (
-            not self.use_llm
-            or idle < IDLE_SUMMARY_AFTER
-            or not burst
-            or not burst["events"]
-        ):
-            return None
-        texts = [e["text"] for e in burst["events"]]
-        summary_text = summarize_events(texts)  # may be None on LLM failure
+        with dated():  # an Expunge after the burst is read keeps it out of the capture
+            burst = self._burst.get(pane_id)
+            if (
+                not self.use_llm
+                or idle < IDLE_SUMMARY_AFTER
+                or not burst
+                or not burst["events"]
+            ):
+                return None
+            texts = [e["text"] for e in burst["events"]]
+            summary_text = summarize_events(texts)  # may be None on LLM failure
         if not summary_text:
             return None
         span = {

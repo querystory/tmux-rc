@@ -33,7 +33,7 @@ def load(path: str, kind: str) -> tuple[list[dict], float | None, int]:
 
     prompts, calls, rates, lost = {}, [], [(0, None)], 0
     for part in (path + ".1", path):  # the log kept aside is the older one
-        mine, seen = [], []  # this kind's calls; every call's time
+        mine, seen, made = [], [], 0  # this kind's replayable calls; every call's time
         with suppress(FileNotFoundError), open(part, encoding="utf-8", opener=_owner_only) as f:
             for line in f:
                 try:
@@ -44,6 +44,7 @@ def load(path: str, kind: str) -> tuple[list[dict], float | None, int]:
                     seen.append(float(rec["ts"]))
                     if rec["kind"] != kind:
                         continue
+                    made += 1  # one that lost its prompt still happened
                     if rec["prompt"] is not None and rec["prompt"] not in prompts:
                         lost += 1
                         continue
@@ -51,7 +52,7 @@ def load(path: str, kind: str) -> tuple[list[dict], float | None, int]:
                 except (ValueError, TypeError, KeyError):
                     continue  # cut off by a crash mid-write, or not a capture line
         span = max(seen) - min(seen) if seen else 0  # the gap between files is unknown
-        rates.append((span, len(mine) / (span / 86400) if span >= 3600 else None))
+        rates.append((span, made / (span / 86400) if span >= 3600 else None))
         calls += mine
     return calls, max(rates)[1], lost
 

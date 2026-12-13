@@ -189,8 +189,8 @@ def _start_over(path: str) -> None:
 
 def _append(path: str, epoch: int, lines) -> bool:
     """Append `lines(fresh)` to `path`, fresh when the file starts empty. False on failure."""
-    try:
-        with _trace_lock:
+    with _trace_lock:
+        try:
             if epoch != _trace_epoch:
                 return True  # cleared since the call began: nothing is owed
             size = os.lstat(path).st_size if os.path.lexists(path) else 0
@@ -201,9 +201,13 @@ def _append(path: str, epoch: int, lines) -> bool:
                 if size and os.pread(f.fileno(), 1, size - 1) != b"\n":
                     f.write("\n")  # end a line a failed write cut off
                 f.writelines(lines(size == 0))
-    except OSError as e:
-        logger.warning("LLM log %s not written: %s", path, e)
-        return False
+        except OSError as e:
+            logger.warning("LLM log %s not written: %s", path, e)
+            if path == _CAPTURE:
+                # A prompt may be missing from the file: write each again. Under the lock,
+                # or the next capture would find its prompt listed and write a call without it.
+                _captured.clear()
+            return False
     return True
 
 
@@ -231,8 +235,7 @@ def _capture(epoch: int, kind: str, endpoint, model: str, system: str | None, te
                           "prompt": pid, "text": text, "thinking": thinking, "output": output,
                           "usage": usage}) + "\n"
 
-    if not _append(_CAPTURE, epoch, lines):
-        _captured.clear()  # a prompt may be missing from the file: write each again
+    _append(_CAPTURE, epoch, lines)
 
 
 def clear_trace() -> bool:

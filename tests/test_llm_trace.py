@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from openbus import llm
+from openbus import llm, watcher
 
 
 @pytest.fixture
@@ -169,6 +169,28 @@ def test_a_write_cut_off_mid_line_does_not_swallow_the_next(log, tmp_path, monke
     assert json.loads(cap.read_text().splitlines()[1])["system"] == "system"
 
 
+@pytest.mark.skipif(not os.path.exists("/dev/full"), reason="needs a device that is full")
+def test_a_failed_capture_write_forgets_its_prompts_before_the_lock_is_free(
+        log, tmp_path, monkeypatch):
+    """Cleared after the lock, another call could find its prompt listed and write itself
+    without it."""
+    monkeypatch.setattr(llm, "_CAPTURE", str(tmp_path / "capture.jsonl"))
+    monkeypatch.setattr(llm, "_captured", set())
+    monkeypatch.setattr(llm, "_owner_only", lambda _path, flags: os.open("/dev/full", flags))
+    lock, freed = llm._trace_lock, []
+
+    class Watched:
+        def __enter__(self):
+            lock.acquire()
+
+        def __exit__(self, *_):
+            freed.append(set(llm._captured))
+            lock.release()
+    monkeypatch.setattr(llm, "_trace_lock", Watched())
+    _call(monkeypatch)
+    assert freed and not any(freed)  # the capture's write, then the trace line's
+
+
 def test_text_gathered_before_a_clear_stays_out_of_the_logs(log, tmp_path, monkeypatch):
     cap = tmp_path / "capture.jsonl"
     monkeypatch.setattr(llm, "_CAPTURE", str(cap))
@@ -181,6 +203,22 @@ def test_text_gathered_before_a_clear_stays_out_of_the_logs(log, tmp_path, monke
         llm.clear_trace()
         assert llm.classify_text("system", "shed colours") == {}
         assert llm.one_sentence("shed colours") == "{}"
+    assert not cap.exists() and not log.exists()
+
+
+def test_an_idle_summary_dates_its_burst_from_before_it_is_read(log, tmp_path, monkeypatch):
+    cap = tmp_path / "capture.jsonl"
+    monkeypatch.setattr(llm, "_CAPTURE", str(cap))
+    w = watcher.Watcher(target=None)
+    w.use_llm = True
+    w._burst["%1"] = {"events": [{"text": "Painted the shed.", "ts": 1}]}
+
+    def expunged_meanwhile(texts):
+        llm.clear_trace()
+        return llm.one_sentence(texts[0])
+    monkeypatch.setattr(watcher, "summarize_events", expunged_meanwhile)
+    monkeypatch.setattr(llm, "_generate", lambda **_: SimpleNamespace(text="Shed painted."))
+    assert w._maybe_summarize("%1", watcher.IDLE_SUMMARY_AFTER)["text"] == "Shed painted."
     assert not cap.exists() and not log.exists()
 
 
