@@ -24,13 +24,15 @@ from openbus.config import dotenv_path, metrics_log
 DAYS_PER_MONTH = 30
 
 
-def costs(lines, days: float, now: float) -> tuple[float, dict[str, tuple[int, float, float]]]:
-    """(days the whole log is observed, {kind: (calls, cost, days observed)}) over the last
-    `days`. Unlabelled lines are
+def costs(lines, days: float, now: float) -> tuple[float, dict[str, tuple[int, float, float]],
+                                                   set[str]]:
+    """(days the whole log is observed, {kind: (calls, cost, days observed)}, the kinds with
+    a $0 call, which an unpriced endpoint logs) over the last `days`. Unlabelled lines are
     observed from the log's first line, tagged kinds from its first tagged one (both read
     from every line, old ones too), so neither a young log nor one tagged only lately
     dilutes a rate."""
     since, start, tagged, per = now - days * 86400, now, now, defaultdict(lambda: [0, 0.0])
+    unpriced = set()
     for line in lines:
         try:
             r = json.loads(line)
@@ -43,13 +45,16 @@ def costs(lines, days: float, now: float) -> tuple[float, dict[str, tuple[int, f
             tagged = min(tagged, r["ts"])
         if r["ts"] < since or "cost" not in r:
             continue
-        k = per[r.get("kind") or "unlabelled"]  # lines from before calls carried a kind
-        k[0] += 1
-        k[1] += r["cost"]
+        kind = r.get("kind") or "unlabelled"  # lines from before calls carried a kind
+        per[kind][0] += 1
+        per[kind][1] += r["cost"]
+        if not r["cost"]:
+            unpriced.add(kind)
 
     def observed(kind):
         return max(now - max(start if kind == "unlabelled" else tagged, since), 3600) / 86400
-    return observed("unlabelled"), {k: (n, c, observed(k)) for k, (n, c) in per.items()}
+    return (observed("unlabelled"), {k: (n, c, observed(k)) for k, (n, c) in per.items()},
+            unpriced)
 
 
 def main(argv=None) -> None:
@@ -66,7 +71,7 @@ def main(argv=None) -> None:
     if not path.exists():
         ap.error(f"no metrics log at {path}")
     with path.open(errors="replace") as lines:  # streamed: the ledger only grows
-        days, per = costs(lines, a.days, time.time())
+        days, per, unpriced = costs(lines, a.days, time.time())
     print(f"{path}, last {a.days:g} days\n")
     print(f"{'kind':<14}{'days':>6}{'calls/day':>11}{'$/1k calls':>12}{'$/month':>10}")
     for kind, (n, c, seen) in sorted(per.items(), key=lambda kv: -kv[1][1] / kv[1][2]):
@@ -76,12 +81,14 @@ def main(argv=None) -> None:
     # tagged rows each project the same workload over their own era.
     total = sum(c for _, c, _ in per.values()) / days * DAYS_PER_MONTH
     print(f"{'total':<14}{days:>6.1f}{'':>23}{total:>10.2f}")
-    if free := sorted(k for k, (_, c, _) in per.items() if not c):
-        print(f"\nunpriced, so short of the total: {', '.join(free)} (a compatible endpoint "
-              "logs $0 unless TMUXRC_IN_PER_M and TMUXRC_OUT_PER_M are set)")
+    if unpriced:
+        print(f"\nsome calls unpriced, so short of the total: {', '.join(sorted(unpriced))} (a "
+              "compatible endpoint logs $0 unless TMUXRC_IN_PER_M and TMUXRC_OUT_PER_M are set)")
     if a.like:
         if a.like not in per:
             ap.error(f"no {a.like!r} calls in the window; kinds: {', '.join(sorted(per))}")
+        if a.like in unpriced:
+            ap.error(f"{a.like!r} has unpriced calls in the window: its cost per call is short")
         n, c, _ = per[a.like]
         print(f"\nnew feature at {a.calls_per_day:g} calls/day, priced like {a.like}: "
               f"${c / n * a.calls_per_day * DAYS_PER_MONTH:.2f}/month")

@@ -5,7 +5,7 @@ import os
 # nor at their telemetry receiver.
 os.environ["TMUXRC_METRICS_LOG"] = os.devnull
 os.environ["TMUXRC_LLM_LOG"] = ""
-os.environ.pop("OTEL_EXPORTER_OTLP_ENDPOINT", None)
+os.environ["OTEL_EXPORTER_OTLP_ENDPOINT"] = ""  # set, so a later .env load can't fill it
 
 import pytest
 
