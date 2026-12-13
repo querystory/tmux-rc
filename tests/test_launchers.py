@@ -373,8 +373,8 @@ def test_a_quota_blocked_pane_restarts_on_a_launcher(monkeypatch, activity, birt
     guarded = [a for a in calls if a[0] == "if-shell"]
     assert guarded == ([["if-shell", "-F", "-t", "%9", "#{==:#{pane_pid},111}",
                          "respawn-pane -k -c '/src/app;' -t %9 -- 'AGY_ADC_AUTH=true agy'",
-                         "display-message -p kept"]] if birth == "111" and activity == "quota_blocked"
-                       else [])
+                         "display-message -p kept"]]
+                       if birth == "111" and activity == "quota_blocked" else [])
 
 
 @pytest.mark.parametrize(("command", "adc"), [
