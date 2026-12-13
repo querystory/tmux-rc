@@ -1541,15 +1541,27 @@ dialog .acct-check.locked { opacity: .6; cursor: default; }
 .stale-over { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 9px; background: var(--raised); font-size: 13.5px; }
 .stale-over p { margin: 0; }
 .stale-k { display: block; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; }
-.stale-pr { display: flex; align-items: center; gap: 6px; }
+.stale-pr { display: flex; align-items: center; gap: 6px; color: inherit; text-decoration: none; }
 .stale-pr > svg { flex: none; color: var(--muted); }
 .stale-pr > span:first-of-type { flex: 1; min-width: 0; }
+.stale-pr small { display: block; color: var(--muted); font-size: 12px; }
 .stale-state { flex: none; padding: 0 7px; border-radius: 9px; background: var(--surface); font-size: 11px; line-height: 18px; color: var(--accent); }
 .stale-state.merged { color: var(--purple); }
 .stale-state.closed { color: var(--muted); }
 .stale-done { display: flex; align-items: center; gap: 8px; margin: 4px 0 6px; padding: 8px 10px; border-radius: 8px; background: var(--accent-bg); color: var(--accent); }
 .stale-done > span { flex: 1; color: var(--fg); font-size: 13.5px; }
 .stale-done small { display: block; color: var(--muted); font-size: 12px; }
+/* The session report (report.js): a folded row in the overview, its card built of the above. */
+#overview > #report-section { padding-top: 6px; padding-bottom: 6px; }
+.report-open { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0; border: 0; background: none; box-shadow: none; color: var(--fg); font: inherit; font-size: 13px; font-weight: 600; text-align: left; }
+.report-open > span { flex: 1; }
+.report-open > svg { flex: none; color: var(--muted); }
+#report-body > * { margin: 2px 0 12px; }
+#report-body .stale-over { gap: 12px; line-height: 1.45; }
+#report-body .stale-pr { min-height: 40px; }
+.report-by { margin-left: 20px; }
+.report-by > small { color: var(--muted); font-size: 12px; }
+
 /* Old sessions' tabs and search, and the reader (stale.js): its actions, overview and turns. */
 .stale-tabs { display: flex; margin: 0 0 10px; padding: 3px; border-radius: 9px; background: var(--raised); }
 .stale-tabs button { flex: 1; min-height: 34px; border: 0; border-radius: 7px; background: none; box-shadow: none; font: inherit; font-size: 14px; font-weight: 600; color: var(--muted); }

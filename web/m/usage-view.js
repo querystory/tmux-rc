@@ -6,14 +6,14 @@
 import { load } from './atlas-charts.js';
 import { segmented } from './atlas.js';
 import { dismissable } from './header-picker.js';
-import { countdown } from './usage.js';
+import { countdown, who } from './usage.js';
 import { esc } from './pane-model.js';
 
 const H = 3600e3, D = 24 * H, NARROW = 700;
 const RANGES = { '1d': D, '7d': 7 * D, '30d': 30 * D, All: Infinity };
 const SPAN = { '1d': 'last 24 hours', '7d': 'last 7 days', '30d': 'last 30 days', All: 'all history' };
-const NAMES = { claude: 'Claude', codex: 'Codex' };
-const title = name => name === '5h' ? '5-hour' : name.replace(/^7d\b/, 'Weekly');
+// Window types: 5h, 7d, then per-model ones ("7d Fable"); Gemini CLI's quotas are daily (1d).
+const title = name => name.replace(/^5h\b/, '5-hour').replace(/^1d\b/, 'Daily').replace(/^7d\b/, 'Weekly');
 const order = name => name === '5h' ? 0 : name === '7d' ? 1 : 2;
 const day = t => new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric' });
 const stamp = t => new Date(t).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
@@ -25,9 +25,10 @@ const clock = (t, now) => new Date(t).toLocaleString([], { ...(new Date(t).toDat
 let picked = null, zoom = null, view = null;
 // The account each chart's bands follow, by window type: the one picked by its chip, else the fullest.
 const focusBy = {};
-// The accounts this view shows, by id (provider and dirs); none is all. Its own, per browser:
+// The accounts this view shows, by id (provider and dirs, or a Google login's email, whose
+// dirs grow as panes run under new homes); none is all. Its own, per browser:
 // the list's account filter scopes the list, and narrowing the charts should not hide panes.
-const KEY = 'tmuxrc-usage-accounts', idOf = a => `${a.provider} ${a.dirs}`;
+const KEY = 'tmuxrc-usage-accounts', idOf = a => `${a.provider} ${a.name || a.dirs}${a.family ? ` ${a.family}` : ''}`;
 let chosen = [];
 try { chosen = JSON.parse(localStorage.getItem(KEY)) || []; } catch {}
 const rangeOf = () => picked || '7d';
@@ -189,7 +190,7 @@ export function renderUsageView(root, all, options) {
   const menu = '<div role="group" aria-label="Account"><div class="menu-sec">Account</div>'
     + '<button type="button" class="acct-opt" data-id=""><i class="acct-dot none"></i><span>All accounts</span></button>'
     + ids.map(k => { const a = all.find(x => idOf(x) === k);
-      return `<button type="button" class="acct-opt" data-id="${esc(k)}"><i class="acct-dot" style="--a:var(--acct-${a.acct?.color ?? 0})"></i><span>${esc(a.acct?.name || NAMES[a.provider] || a.provider)}</span></button>`; }).join('') + '</div>';
+      return `<button type="button" class="acct-opt" data-id="${esc(k)}"><i class="acct-dot" style="--a:var(--acct-${a.acct?.color ?? 0})"></i><span>${esc(a.acct?.name || who(a) || a.provider)}</span></button>`; }).join('') + '</div>';
   // Redrawn only when the accounts change, and the picks marked in place: a click on a redrawn
   // button would read as outside the menu, and close it.
   if (view.menuHtml !== menu) view.menu.innerHTML = view.menuHtml = menu;
@@ -201,8 +202,8 @@ export function renderUsageView(root, all, options) {
   // A meter per account and window, grouped by window type: Codex's week sits in Weekly.
   const byType = {};
   accounts.forEach((a, i) => (a.windows || []).forEach(w => (byType[w.window] ||= []).push({
-    w, as_of: a.as_of, chip: a.chip, id: idOf(a), dirs: (a.dirs || []).join(', '), name: a.acct?.name || NAMES[a.provider] || a.provider,
-    color: css.getPropertyValue(`--acct-${a.acct?.color ?? i}`).trim(), ...teeth(w, now) })));
+    w, as_of: a.as_of, chip: a.chip, id: idOf(a), dirs: (a.dirs || []).join(', '), name: a.acct?.name || who(a) || a.provider,
+    color: css.getPropertyValue(`--acct-${a.acct?.color ?? i % 6}`).trim(), ...teeth(w, now) }))); // six colours (style.css), more rows: a family each
   // Every window type of every account, picked or not, so a chart the pick empties says so.
   const types = [...new Set([...all.flatMap(a => (a.windows || []).map(w => w.window)), ...Object.keys(byType)])].sort((a, b) => order(a) - order(b) || a.localeCompare(b));
   if (types.join() !== view.types.join()) build(types);
@@ -212,14 +213,14 @@ export function renderUsageView(root, all, options) {
   view.extent = { min: Math.min(now - (usageDays() === Infinity ? D : usageDays() * D), ...times), max: Math.max(now + 6 * H, ...times) + H };
   if (zoom) zoomTo(zoom.startValue, zoom.endValue - zoom.startValue); // within the new extent: a filter can narrow it
   // An account that cannot be read has no windows to draw; it says so rather than vanish.
-  view.errs.innerHTML = accounts.filter(a => a.error).map(a => `<span class="uv-read">${a.chip || esc(NAMES[a.provider] || a.provider)}<span>${esc(a.error)}</span></span>`).join('');
+  view.errs.innerHTML = accounts.filter(a => a.error).map(a => `<span class="uv-read">${a.chip || esc(who(a) || a.provider)}<span>${esc(a.error)}</span></span>`).join('');
   for (const card of view.cards) {
     card.meters = byType[card.type] || []; // none: the account filter hides every account with this window
     card.el.classList.toggle('empty', !card.meters.length);
     if (card.meters.length && !card.meters.some(m => m.id === focusBy[card.type])) // the fullest shown, until a chip is picked
       focusBy[card.type] = card.meters.reduce((a, b) => b.w.pct > a.w.pct ? b : a).id; // by its dirs: names need not be unique
     const head = `<h3>${esc(title(card.type))} <small>${esc(card.type)}</small></h3>${card.meters.map(m => readout(m, now, card.type, m.id === focusBy[card.type])).join('')
-      || '<span class="uv-none">No selected account has this window</span>'}`;
+      || '<span class="uv-none">Not reported for the accounts selected</span>'}`;
     if (card.headEl.innerHTML !== head) card.headEl.innerHTML = head;
     // The chart in words: what the canvas shows past the heading's numbers.
     card.chartEl.setAttribute('aria-label', `${title(card.type)} usage over time. ${card.meters.map(m => `${m.name}: ${(m.w.past || []).length} earlier windows loaded, `
@@ -232,8 +233,8 @@ export function renderUsageView(root, all, options) {
 function setup(root, refetch, icon) {
   root.innerHTML = '<div class="uv-bar"><div class="uv-errs"></div><span class="uv-span"></span></div><div class="uv-stack"></div>'
     // No plan, no meters: say how to get them rather than show empty charts.
-    + '<p class="uv-empty" hidden>No plan limits yet. Usage charts the 5-hour and weekly limits of a Claude or Codex subscription: '
-    + 'start a Claude Code or Codex pane signed in with a plan (not an API key) and its meters appear here within a few minutes.</p>'
+    + '<p class="uv-empty" hidden>No plan limits yet. Usage charts the limits of a Claude, Codex or Google (Antigravity, Gemini CLI) plan: '
+    + 'start one of those CLIs signed in with a plan (not an API key) and its meters appear here within a few minutes.</p>'
     // What the shading and the dashes mean, once under the charts.
     + '<div class="uv-key" aria-hidden="true"><span><i class="now"></i>current window</span><span><i class="was"></i><i></i>earlier windows</span><span><i class="fc"></i>forecast</span></div>';
   const v = { root, types: [], cards: [], bar: root.firstChild, span: root.querySelector('.uv-span'), stack: root.querySelector('.uv-stack'), errs: root.querySelector('.uv-errs'), empty: root.querySelector('.uv-empty') };

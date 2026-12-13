@@ -1001,7 +1001,7 @@ async def _dispatch(
 
     if session is not None:  # none for a resumed card (_resume)
         _background(asyncio.create_task(refresh()))
-    return _sent(label)
+    return _sent(label, submitted=submitted)
 
 
 # How much of a relay labelled as the user's must be words they said: speech noise may drop out
@@ -1073,11 +1073,15 @@ def _pane_arg(fc) -> str:
     return str((fc.args if isinstance(fc.args, dict) else {}).get("pane_id") or "").strip()
 
 
-def _sent(label: str) -> dict:
+def _sent(label: str, *, submitted: bool = False) -> dict:
     """A delivered send. Not "done": the model read that as the work being done, and told the
-    user what the pane was "now" doing before it had seen the pane react at all."""
-    return {"status": "sent", "pane": label,
-            "note": "delivered; you haven't seen the pane react, so say only what you sent"}
+    user what the pane was "now" doing before it had seen the pane react at all. A submitted
+    one says so: told only "sent", Flash once asked to press Enter after a type_in_pane that
+    had already pressed it."""
+    return {"status": "sent", "pane": label, **({"submitted": True} if submitted else {}),
+            "note": ("delivered and submitted with Enter, so don't press Enter again; "
+                     if submitted else "delivered; ")
+            + "you haven't seen the pane react, so say only what you sent"}
 
 
 def _send_failed(e: Exception, rec: dict, reason: str) -> dict:
