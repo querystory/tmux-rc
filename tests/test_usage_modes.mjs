@@ -119,10 +119,12 @@ test("an agy login with its credits off says so on its meter and strip card", ()
 
 test("a quota-blocked agy pane names why from its own login's meters and offers the ADC launcher", () => {
   const pane = { tool: "antigravity", activity: "quota_blocked", pane_id: "%7" };
-  const login = { provider: "antigravity", family: "Gemini", panes: ["%7"], adc: "Antigravity (gcloud)", windows: [w("5h", 100), w("7d", 40)] };
+  const later = Date.now() + 3600e3, spent = { ...w("5h", 100), resets_at: later };
+  const login = { provider: "antigravity", family: "Gemini", panes: ["%7"], adc: "Antigravity (gcloud)", windows: [spent, w("7d", 40)] };
   assert.deepEqual(quotaNext(pane, [login, { ...login, family: "Claude & GPT", windows: [w("5h", 20)], credits_off: true }]),
     { why: "5h Gemini pool spent · Google One AI credits off", launcher: "Antigravity (gcloud)" });
   assert.deepEqual(quotaNext(pane, [{ ...login, adc: undefined, windows: [] }]), { why: "", launcher: undefined });
+  assert.equal(quotaNext(pane, [login], later + 1).why, ""); // a cached reading past its reset is spent no more
   assert.equal(quotaNext(pane, [{ ...login, panes: ["%8"] }]), null); // on ADC already: no metered login
   assert.equal(quotaNext({ ...pane, activity: "running" }, [login]), null);
   assert.equal(quotaNext({ ...pane, tool: "claude" }, [login]), null);

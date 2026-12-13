@@ -242,7 +242,8 @@ A Google One AI plan's credits can carry `agy` past a spent 5-hour or weekly poo
 uses them only when `useG1Credits` is `true` in its `settings.json`, and it leaves that unset
 (off) until you set it. So an account with credits still blocks when a pool runs out, with
 nothing on screen saying why. tmux-rc reads that one setting and says "credits off" on the
-Antigravity plan meters, and `make doctor` prints a warning. Both are about the personal
+Antigravity meters in the session list's strip and the dashboard's Plan usage card, and
+`make doctor` prints a warning. Both are about the personal
 login only: an ADC session bills a Google Cloud project and has no credits to use.
 
 ## Plan usage for Antigravity (`agy`) and Gemini CLI

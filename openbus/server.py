@@ -901,13 +901,16 @@ def get_usage(past: float = 0):
 
 
 def _adc_launcher(command: str) -> bool:
-    """A launcher whose leading assignments sign agy in by gcloud ADC (AGY_ADC_AUTH=true agy)."""
+    """A launcher that runs agy signed in by gcloud ADC: AGY_ADC_AUTH=true among its leading
+    assignments, then agy itself, so no other entry can stand in for it and kill the pane."""
     try:
         words = shlex.split(command)
     except ValueError:
         return False
-    env = dict(w.split("=", 1) for w in itertools.takewhile(lambda w: "=" in w, words))
-    return google_quota.adc("antigravity", env)
+    assigns = list(itertools.takewhile(lambda w: "=" in w, words))
+    rest = words[len(assigns):]
+    return (google_quota.adc("antigravity", dict(w.split("=", 1) for w in assigns))
+            and bool(rest) and Path(rest[0]).name == "agy")
 
 
 @app.get("/api/state")
@@ -1453,15 +1456,18 @@ def new_window(body: NewWindowBody, request: Request):
         pane = tmux.find_pane(body.replace[0])
         state = next((s for s in app.state.watcher.states
                       if pane and s.get("pane_id") == pane.id), {})
-        if not (pane and pane.pid == body.replace[1] and pane.session == body.session
-                and state.get("activity") == "quota_blocked"):
+        if not (pane and pane.pid == body.replace[1] == state.get("birth")
+                and pane.session == body.session and state.get("activity") == "quota_blocked"):
             _refuse(request, "new_window", detail, 409, "that pane is no longer quota-blocked")
     try:
-        pane_id = (tmux.respawn(pane.id, command, pane.cwd) if body.replace
-                   else tmux.new_window(body.session, entry["label"], command))
+        restarted = body.replace and tmux.respawn(pane.id, command, pane.cwd, pane.pid)
+        pane_id = pane.id if body.replace else tmux.new_window(body.session, entry["label"],
+                                                               command)
     except Exception as e:
         _audit(request, "new_window", "-", detail, outcome=f"error: {e}"[:80])
         raise
+    if body.replace and not restarted:  # tmux found another process in it by then
+        _refuse(request, "new_window", detail, 409, "that pane is no longer quota-blocked")
     _audit(request, "new_window", pane_id, detail)
     return _opened(pane_id)
 

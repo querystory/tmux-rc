@@ -600,11 +600,16 @@ def new_window(session: str, name: str, command: str | list[str], cwd: str | Non
     ).strip()
 
 
-def respawn(pane_id: str, command: str | list[str], cwd: str) -> str:
-    """Restart the pane on `command` in `cwd`, killing what runs in it (-k), and return
-    its id: the same pane, so its place and card stay."""
-    _run(["respawn-pane", "-k", "-c", cwd, "-t", pane_id, "--", *_argv(command)])
-    return pane_id
+def respawn(pane_id: str, command: str | list[str], cwd: str, pid: str) -> bool:
+    """Restart the pane on `command` in `cwd`, killing what runs in it (-k): the same pane,
+    so its place and card stay. Only while `pid` still owns it, checked and restarted in one
+    command as kill_window does, so a second tap cannot kill the restarted agent. False when
+    it declined."""
+    restart = shlex.join(["respawn-pane", "-k", "-c", cwd, "-t", pane_id, "--",
+                          *([command] if isinstance(command, str) else command)])
+    guard = f"#{{==:#{{pane_pid}},{int(pid)}}}"
+    return "kept" not in _run(["if-shell", "-F", "-t", pane_id, guard, restart,
+                               "display-message -p kept"])
 
 
 # What a tmux server this daemon STARTS may inherit. The server's environment becomes every
