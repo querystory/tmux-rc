@@ -2315,13 +2315,13 @@ def test_question_with_hard_wrapped_url_across_border_bar_stays_grounded():
     assert r.get("parse_ok", True) is True
     assert r["activity"] == "waiting" and r["waiting_on"] == "user"
     assert r["question"]["prompt"] == prompt
-    # Omitting a Rich-rendered parenthetical URL ("PR #42 (https://...)") stays grounded too,
-    # while omitting arbitrary non-URL parentheticals does not.
-    short = "Should I push the fixes to PR #42 and publish the preview?"
-    short_reply = {**reply, "question": {**reply["question"], "prompt": short}}
-    r2 = classify(_pane("freehand"), screen, _llm(short_reply))
-    assert r2.get("parse_ok", True) is True and r2["question"]["prompt"] == short
-    assert not classify_mod._occurrences("Deploy to prod now?", "Deploy to (staging) prod now?")
+    # Wrapping inside `(https://` or right before `)` grounds cleanly too.
+    for broken in (
+        screen.replace("(https://", "(ht\n │  tps://"),
+        screen.replace("ull/42)", "ull/42\n │  )"),
+    ):
+        rb = classify(_pane("freehand"), broken, _llm(reply))
+        assert rb.get("parse_ok", True) is True and rb["question"]["prompt"] == prompt
     # Hyphen-wrapped words across a border bar match too, while short words cannot split.
     hyphen = " │  Pass --skip-\n │  permissions now?"
     assert classify_mod._occurrences("Pass --skip-permissions now?", hyphen)

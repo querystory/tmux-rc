@@ -591,12 +591,8 @@ def _occurrences(prompt: str, visible: str, *, row: bool = False) -> list[re.Mat
             return f"{row_wrap}?".join(map(re.escape, word))
         return re.escape(word[:-1]).replace(r"\-", f"-{row_wrap}?") + re.escape(word[-1])
 
-    gap = r"(?:[ \t]*\n[ \t]*[│┃╎][ \t]*|[ \t]*[│┃╎][ \t]*\n[ \t]*(?:[│┃╎][ \t]*)?|\s+)"
-    if not row:
-        # Agents such as Freehand render markdown links as "PR #42 (https://...)" (often
-        # hard-wrapped across rows); the model may omit that parenthetical URL in prompt.
-        gap = rf"(?:{gap}\(https?://[^)\s│┃╎]+(?:{row_wrap}[^)\s│┃╎]+)*\))?{gap}"
-    words = gap.join(map(_token, prompt.split()))
+    words = (r"(?:[ \t]*\n[ \t]*[│┃╎][ \t]*|[ \t]*[│┃╎][ \t]*\n[ \t]*(?:[│┃╎][ \t]*)?|\s+)"
+             .join(map(_token, prompt.split())))
     if row:
         words = (rf"^[ \t│┃╎]*(?:⌕[ \t]*)?{words}(?:[ \t]*{_LIVE_COUNT})?"
                  r"(?=[ \t│┃╎]*$|(?<=[?.!])[ \t]+\S)")
@@ -1448,7 +1444,9 @@ def classify(
                 "· esc to interrupt', optional '$ <cmd>' output, and queued outgoing user "
                 "messages prefixed with '↳ … · at the next step' (never agent questions). "
                 "Modal pickers (/resume, /model, /effort, confirmations) mark the highlighted "
-                'row with "❯ " and are arrow-driven (answer_style "cursor").\n'
+                'row with "❯ " and are arrow-driven (answer_style "cursor"). '
+                'When a closing question includes a link URL in parentheses, keep it verbatim '
+                'in "question.prompt" (rejoining any line wraps).\n'
             )
         if re.search(
             r"(?im)^\s*(?:Background terminals\s*:|\d+ background terminals? running\b)", text,
