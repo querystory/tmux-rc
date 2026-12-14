@@ -2653,7 +2653,7 @@ if _scratch_dir:
         (PeerProxy leaves this one to the hub)."""
         if (fleet := _fleet()) and fleet.route(pane_id):
             _tags, cards = await fleet.scratch()
-            return [scratch.link(c, c["updated"]) for c in cards if c["pane"] == pane_id]
+            return [scratch.linked(c) for c in cards if c["pane"] == pane_id]
 
         def mine() -> list[dict]:
             states, profiles, _style, pane_of = _who()

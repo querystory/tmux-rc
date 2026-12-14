@@ -148,7 +148,9 @@ def card(c, name: str, slot: int = 0) -> dict | None:
         return None
     pending = bool(c.get("pending"))
     color = c.get("color") if type(c.get("color")) is int else None
-    return {**out, "pending": pending, "thumb": bool(c.get("thumb")), "machine": name,
+    thumb = c.get("thumb")  # when it was shot, which versions its link (scratch.linked)
+    thumb = float(thumb) if type(thumb) in (int, float) else False
+    return {**out, "pending": pending, "thumb": thumb, "machine": name,
             "machine_color": slot, "color": color,
             "state": out["state"] if out["state"] in scratch.STATES else "working",
             "title": out["title"] or out["name"], "description": out["description"] or "",

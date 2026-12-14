@@ -750,10 +750,16 @@ def made_by(root: Path, pane: str, *who) -> list[dict]:
     one made before a restore still finds the session in its new pane."""
     listed = items(root)
     resolve(listed, *who)
-    # Each with its thumbnail, if one shows this page (a pending folder's is an earlier
-    # page's, as on its card), named by when it was shot so a new shot is fetched anew.
-    return [{**link(i, i["updated"]), "thumb": f'{quote(i["name"])}/thumb.webp?v={int(i["thumb"])}'
-             if i["thumb"] and not i["pending"] else None} for i in listed if i["pane"] == pane]
+    return [linked(i) for i in listed if i["pane"] == pane]
+
+
+def linked(i: dict) -> dict:
+    """A card as a pane's Links show it: its link with its thumbnail, if one shows this page
+    (a pending folder's is an earlier page's, as on its card), named by when it was shot so
+    a new shot is fetched anew. A peer's card (peers.card) is named under its machine, so
+    the same name finds its thumbnail through the hub."""
+    return {**link(i, i["updated"]), "thumb": f'{quote(i["name"])}/thumb.webp?v={int(i["thumb"])}'
+            if i["thumb"] and not i["pending"] else None}
 
 
 def _listed(root: Path, states: list[dict], profiles: list[dict], pane_of, sidecars,

@@ -14,7 +14,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from openbus import peers
+from openbus import peers, scratch
 
 CARD = {"name": "wip", "title": "A chart", "description": "", "pane": "%9", "href": "wip/",
         "created": 1000.0, "updated": 2000.0, "updating": "", "pending": True,
@@ -64,6 +64,9 @@ def test_a_peer_card_is_named_under_its_machine():
     assert peers.card(["wip"], "lab") is None
     # A state from another version reads as in progress, never a KeyError in the gallery.
     assert peers.card({**CARD, "state": "odd"}, "lab")["state"] == "working"
+    # A pane's Links show a done page's thumbnail through the hub, versioned by its shot.
+    done = peers.card({**CARD, "pending": False, "thumb": 1234.5}, "lab")
+    assert scratch.linked(done)["thumb"] == "lab%3Awip/thumb.webp?v=1234"
 
 
 def test_listing_merges_online_peers_and_skips_the_rest():
@@ -249,7 +252,7 @@ def test_the_hub_serves_its_peers_scratch(tmp_path):
     assert out["climb"] == 404
     # lab's %9 is lab:%9 here, and the hub's own %9 never gets lab's page.
     assert out["links"] == [{"title": "A chart", "href": "lab%3Awip/", "at": 2000.0,
-                             "pending": True}]
+                             "pending": True, "thumb": None}]
     assert "A chart" not in out["mine"]
     # what the hub lists for a hub: its own, never a peer's
     assert sorted(out["listing"]) == ["lab:own", "mine"]
