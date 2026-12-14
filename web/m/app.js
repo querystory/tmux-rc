@@ -1643,6 +1643,11 @@ $("tall-rows").onchange = (e) => {
 };
 
 function clearCapture() { $("capture").replaceChildren(); captureLines = []; captureDirty = false; latestFrame = paintedFrame = ""; latestGeometry = [0, ""]; shownTop = 0; resetEarlier(); }
+// The box shrinking under a view that followed the tail (the session chips landing after the
+// frame) keeps it there: scrollTop alone would leave the last rows hidden, past the slack. So
+// the height a tail was reached at is kept, by every scroll to it and every resize.
+let termHeight = 0;
+const toTail = () => { const s = $("terminal-scroll"); s.scrollTop = s.scrollHeight; termHeight = s.clientHeight; };
 const following = (height) => { const s = $("terminal-scroll"); return s.scrollTop + (height ?? s.clientHeight) >= s.scrollHeight - FOLLOW_SLACK_PX; };
 // One <span> per screen line, each ending in its own "\n" (except the last), so inside the
 // <pre>'s `white-space: pre` the layout and copied text are exactly what one innerHTML of
@@ -1701,7 +1706,7 @@ function paintCapture(force = false) {
   if (!follow && !force && earlier.end < top && !backingOff()) { loadEarlier(); return; }
   paintLines(lines);
   paintedFrame = latestFrame; shownTop = top; shown = lines;
-  if (follow) scroll.scrollTop = scroll.scrollHeight;
+  if (follow) toTail();
   loadEarlier();
 }
 function resetEarlier(top = 0, screen = "") {
@@ -1724,7 +1729,7 @@ function holdView(change, ifAbove = false) {
   const y = mark.getBoundingClientRect().top;
   const hold = !ifAbove || !$("earlier").firstChild || y < box.getBoundingClientRect().top; // nothing above: the frame it is
   change();
-  if (tail) box.scrollTop = box.scrollHeight;
+  if (tail) toTail();
   else if (hold) box.scrollTop += mark.getBoundingClientRect().top - y;
 }
 const backingOff = () => performance.now() - (earlier.failed ?? -Infinity) < 3000; // after a failed request
@@ -1761,7 +1766,7 @@ async function loadEarlier() {
     const tail = following();
     for (const [node, markup] of redraws) draw(node, markup);
     pre.append(...held); Object.assign(h, { end: heldEnd, tail: heldTail, wraps: heldWraps }); if (whole(heldTail)) h.head = heldTail;
-    if (tail) box.scrollTop = box.scrollHeight;
+    if (tail) toTail();
     if (paintedFrame !== latestFrame) paintCapture(force); // the frame that waited
   };
   try {
@@ -2616,7 +2621,7 @@ for (const d of document.querySelectorAll("dialog:not(#drawer)")) { // the drawe
 WIDE.addEventListener?.("change", () => [$("settings"), $("launch-dialog"), $("drawer")].forEach((d) => d.close()));
 function zoom(delta) { fontSize = Math.max(9, Math.min(22, fontSize + delta)); $("terminal-scroll").style.setProperty("--term-font", `${fontSize}px`); text($("font-size"), fontSize); $("zoom-out").disabled = fontSize === 9; $("zoom-in").disabled = fontSize === 22; refit(); }
 $("zoom-in").onclick = () => zoom(1); $("zoom-out").onclick = () => zoom(-1);
-$("tail").onclick = () => { $("terminal-scroll").scrollTop = $("terminal-scroll").scrollHeight; wheelHome(active); };
+$("tail").onclick = () => { toTail(); wheelHome(active); };
 // Overscroll past the top of the live view scrolls the pane's own app (overscroll.js). Only
 // tools whose fullscreen mode takes the wheel: Codex, omp and shells write their history
 // into tmux, which the view already shows, and the daemon refuses anything else that has
@@ -2681,10 +2686,7 @@ function overscrollPane(dy) {
 }
 // Pinch-zoom arrives as a ctrl+wheel. deltaMode counts in px, ~16px lines (Firefox) or pages.
 $("terminal-scroll").addEventListener("scroll", loadEarlier, { passive: true });
-// The box shrinking under a view that followed the tail (the session chips landing after the
-// frame) keeps it there: scrollTop alone would leave the last rows hidden, past the slack.
-let termHeight = 0;
-new ResizeObserver(() => { const s = $("terminal-scroll"); if (following(termHeight)) s.scrollTop = s.scrollHeight; termHeight = s.clientHeight; }).observe($("terminal-scroll"));
+new ResizeObserver(() => { if (following(termHeight)) toTail(); termHeight = $("terminal-scroll").clientHeight; }).observe($("terminal-scroll"));
 $("terminal-scroll").addEventListener("wheel", (e) => { if (!e.ctrlKey) overscrollPane(e.deltaY * [1, 16, e.currentTarget.clientHeight][e.deltaMode]); }, { passive: true });
 $("terminal-scroll").addEventListener("touchstart", (e) => { touchY = e.touches.length === 1 ? e.touches[0].clientY : null; }, { passive: true });
 // A second finger drops the baseline, so the move after a pinch starts a new one.
