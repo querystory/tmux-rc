@@ -241,7 +241,8 @@ def test_omp_status_row_sets_cost_and_context(spend, cost, bar):
     ("bash", "π ⠧ x", "bun\0/home/x/.bun/bin/omp\0--model\0x\0", "omp"),  # `omp …; exec bash`
     ("bash", "π ⠧ x", "/usr/local/bin/omp\0", "omp"),
     ("bash", "π ⠧ x", "vim\0notes.txt\0", "opencode"),  # omp has exited; its title lingers
-    ("bash", "x", "/usr/local/bin/codex\0", "opencode"),  # no title: a stopped agent proves nothing
+    # any agent behind a wrapper (side-by-side's `sh -c 'agy …'`) shares the shell's group
+    ("sh", "x", "/home/x/.local/bin/agy\0--sandbox\0", "antigravity"),
     # an npm-installed agent's foreground is `node`; the script it runs names the agent
     ("node", "x", "node\0/opt/nvm/bin/codex\0", "codex"),
     ("node", "x", "node\0/opt/nvm/bin/claude\0--resume\0", "claude"),
@@ -266,21 +267,25 @@ def test_omp_status_row_sets_cost_and_context(spend, cost, bar):
 ])
 def test_host_tool_from_the_process_tree(monkeypatch, command, title, child, tool):
     proc = {("10", "cmdline"): "bash\0", ("10", "task/10/children"): "11 ",
-            ("11", "cmdline"): child}
+            ("10", "stat"): "10 (bash) S 1 10 10 0 10",
+            ("11", "stat"): "11 (x) S 10 10 10 0 10", ("11", "cmdline"): child}
     monkeypatch.setattr(tmux, "proc_read", lambda pid, name: proc.get((pid, name), ""))
     pane = Pane("work", "0", "bash", "0", "%0", command, title, "/x", pid="10")
     r = classify(pane, "…", _llm({"tool": "opencode", "activity": "running"}))
     assert r["tool"] == tool
 
 
-def test_host_tool_walks_only_the_foreground_group(monkeypatch):
-    # a Freehand job stopped under the shell (group 11) beside a foreground server (group 12)
-    proc = {("10", "stat"): "10 (bash) S 1 10 10 0 12", ("10", "task/10/children"): "11 12",
+@pytest.mark.parametrize(("command", "foreground"), [("python3", "12"), ("bash", "10")])
+def test_host_tool_walks_only_the_foreground_group(monkeypatch, command, foreground):
+    # a Freehand job stopped under the shell (group 11), beside a foreground server (group
+    # 12) or with the shell itself at its prompt (group 10)
+    proc = {("10", "stat"): f"10 (bash) S 1 10 10 0 {foreground}",
+            ("10", "task/10/children"): "11 12",
             ("11", "stat"): "11 (freehand) T 10 11 10 0 12", ("11", "cmdline"): "freehand\0",
             ("12", "stat"): "12 (python3) S 10 12 10 0 12",
             ("12", "cmdline"): "python3\0server.py\0"}
     monkeypatch.setattr(tmux, "proc_read", lambda pid, name: proc.get((pid, name), ""))
-    pane = Pane("work", "0", "bash", "0", "%0", "python3", "x", "/x", pid="10")
+    pane = Pane("work", "0", "bash", "0", "%0", command, "x", "/x", pid="10")
     r = classify(pane, "…", _llm({"tool": "opencode", "activity": "running"}))
     assert r["tool"] == "opencode"
 

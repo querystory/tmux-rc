@@ -33,6 +33,7 @@ from .tmux import (
     PLACEHOLDER_CLOSE,
     PLACEHOLDER_OPEN,
     PROMPT_GLYPHS,
+    SHELLS,
     VISIBLE_SCREEN,
     Pane,
     is_interpreter,
@@ -313,13 +314,12 @@ _PROCESS_TOOLS = {
 }
 # An agent installed through npm or bun runs as `node`/`bun`, so the foreground executable
 # proves nothing; the agent that interpreter runs, found under the pane, does. omp's title
-# (OMP_TITLE_RE) proves it outright under bun. Launched behind a wrapper (`omp …; exec
-# bash`, a script, `uv run`) the foreground is a shell, and the title alone can't be
-# trusted there because it outlives omp, but the title plus a live omp process under the
-# pane can. Other agents get no such shell walk: without a title to corroborate it, a
-# suspended or backgrounded agent under an idle shell would claim the pane. For the same
-# reason an interpreter's walk counts only the terminal's foreground group, so a stopped
-# agent beside a foreground `python3 server.py` proves nothing.
+# (OMP_TITLE_RE) proves it outright under bun. Launched behind a wrapper (`sh -c 'agy …'`,
+# as side-by-side does, a script, `omp …; exec bash`) the foreground is a shell, and the
+# agent it runs sits in the shell's own process group, the terminal's foreground one. So
+# both walks count only that group: a job suspended or backgrounded under an idle shell,
+# or beside a foreground `python3 server.py`, has a group of its own and proves nothing.
+# omp's title outlives omp, so it proves omp only with a live omp process under the pane.
 def _programs(pid: str, group: str | None = None) -> set[str]:
     """Programs among `pid` and its descendants, only those in process `group` if given."""
     return {program(p) for p in processes(pid) if group is None or proc_stat(p)[2:3] == [group]}
@@ -333,6 +333,7 @@ def _host_tool(pane: Pane) -> str | None:
     hosted = is_interpreter(pane.current_command)
     if pane.current_command in INTERPRETERS and omp_title:
         return "omp"
+    hosted |= pane.current_command in SHELLS
     if not pane.pid or not (hosted or omp_title):
         return None
     group = proc_stat(pane.pid)[5:6] if hosted else []  # the terminal's foreground group
