@@ -531,8 +531,9 @@ class PushManager:
         # its notice and its Recent.
         self.news: deque[dict] = deque(maxlen=10)
         # The last pushes sent (tag, address, time), for an iPhone app that a tap brings
-        # forward without opening its address (/api/push/sent, app.js).
-        self.sent: deque[dict] = deque(maxlen=10)
+        # forward without opening its address (/api/push/sent, app.js): as many as a phone
+        # is likely to still be showing.
+        self.sent: deque[dict] = deque(maxlen=50)
 
     def start(self) -> None:
         self._task = asyncio.create_task(self._loop())

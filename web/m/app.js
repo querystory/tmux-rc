@@ -3208,27 +3208,31 @@ const openLink = (url) => {
 // iOS opens a declarative push's address (push.py) only to start the app: tapped while the
 // home-screen app runs, in view or behind another app, it leaves the app on its screen, and
 // no worker code runs for the tap (sw.js). What a tap does leave is its notification gone from
-// the list. So the app reads the list every second while in view, and once back in view:
-// a push whose notification was listed last time, or was sent while the app was away, and is
-// no longer listed (tapped, or swiped away: nothing tells the two apart) opens, the newest
-// first, unless the address moved meanwhile (an iOS that did open it).
+// the list. So a device that gets the pushes reads the list every second while in view, and
+// once back in view: a push whose notification was listed last time, or was sent while the
+// app was away, and is no longer listed (tapped, or swiped away: nothing tells the two apart)
+// opens, the newest first, unless the screen changed meanwhile (an iOS that did open it, or
+// the user). A failed lookup keeps the list and the time away for the next read to try again.
 const TAP_READ_MS = 1000;
-let away = null, listed = [], reading = Promise.resolve(), tapsBusy = false;
+let away = null, retry = null, listed = [], reading = Promise.resolve(), tapsBusy = false;
 async function readTaps(left) {
-  const was = listed, shown = (await (await navigator.serviceWorker.ready).getNotifications()).map((n) => n.tag);
+  const registration = await navigator.serviceWorker.ready;
+  if (Notification.permission !== "granted" || !await registration.pushManager.getSubscription()) return;
+  const shown = (await registration.getNotifications()).map((n) => n.tag), href = left?.href ?? location.href;
+  if (!left && listed.every((tag) => shown.includes(tag))) { listed = shown; return; } // nothing left the list
+  const url = tappedPush(await request("/api/push/sent"), left?.at ?? Infinity, Date.now(), shown, listed);
   listed = shown;
-  if (!left && was.every((tag) => shown.includes(tag))) return; // nothing left the list
-  const url = tappedPush(await request("/api/push/sent"), left?.at ?? Infinity, Date.now(), shown, was);
-  if (url && (!left || left.href === location.href)) openLink(url);
+  if (url && !document.hidden && href === location.href) openLink(url);
 }
-function checkTaps(left) { // one read at a time, each on the list the last one left
+function checkTaps(left = retry) { // one read at a time, each on the list the last one left
   if (navigator.standalone !== true || document.hidden) return; // iOS's home-screen app only: elsewhere a tap reaches sw.js
   tapsBusy = true;
-  reading = reading.then(() => readTaps(left)).catch(() => {}).finally(() => { tapsBusy = false; });
+  reading = reading.then(() => readTaps(left)).then(() => { retry = null; }, () => { retry = left; })
+    .finally(() => { tapsBusy = false; });
 }
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) away = { at: Date.now(), href: location.href };
-  else { checkTaps(away); away = null; }
+  else { checkTaps(away ?? retry); away = null; }
 });
 setInterval(() => tapsBusy || checkTaps(), TAP_READ_MS);
 checkTaps();

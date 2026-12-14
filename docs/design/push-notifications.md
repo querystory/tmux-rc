@@ -189,16 +189,17 @@ iOS opens `navigate` only when the tap starts the app. If the app is already run
 in view or in the background, the tap leaves it on its current screen (often a scratch
 page). WebKit skips `notificationclick` for a declarative notification, so no worker code
 runs either. The device keeps one trace of the tap: the notification leaves the list
-`getNotifications()` returns. The daemon logs the last pushes it queued
-(`/api/push/sent`, with its clock, so device clock skew drops out). The home-screen app
-reads that list every second while in view, and again when it comes back into view.
-It opens the newest push whose tag was listed at the last read, or that was sent while
-the app was away (more than three seconds ago, so it has had time to arrive), and is no
-longer listed. If its address changed meanwhile, iOS did
-open the push, and nothing more happens. A notification swiped away looks the same as one
-tapped, so clearing notifications lands on the newest of them, a session that did ask for
-the user. An older notification stacked under the same tag hides a tap, which then leaves
-the app where it was, as before. Polling was chosen over waiting for an event because a
+`getNotifications()` returns. The daemon logs the last fifty pushes it queued
+(`/api/push/sent`, with its clock, so device clock skew drops out). A home-screen app
+that holds a push subscription of its own, and so gets every push, reads that list every
+second while in view, and again when it comes back into view. It opens the newest push
+whose tag was listed at the last read, or that was sent while the app was away (more than
+three seconds ago, so it has had time to arrive), and is no longer listed. If the screen
+changed meanwhile (iOS did open the push, or the user moved), nothing more happens. A
+failed lookup is tried again at the next read. A notification swiped away looks the same
+as one tapped, so clearing notifications lands on the newest of them, a session that did
+ask for the user. An older notification stacked under the same tag hides a tap, which
+then leaves the app where it was, as before. Polling was chosen over waiting for an event because a
 tap on a banner while the app is in view fires none. Browsers that run
 `notificationclick` (anything but an iOS home-screen app) never take this path.
 
