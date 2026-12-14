@@ -7,9 +7,11 @@ title: "Running a big fleet"
 
 Three agents need watching. Thirty need managing: they spend a week's plan by Thursday,
 they pile up until the machine swaps, and a reboot takes all of them at once. This page is
-about the screens you reach for once that is your problem. None of them needs setting up
-beyond what [Get started](getting-started.md) and [Configure your agents](agent-setup.md)
-cover.
+about the screens you reach for once that is your problem. They need no setup beyond what
+[Get started](getting-started.md) and [Configure your agents](agent-setup.md) cover, with
+one exception: resuming a stopped session, and restoring after a reboot, need the
+`agent-history` helper, which `make install-units` builds
+([Run it as a service](https://github.com/querystory/tmux-rc#run-it-as-a-service)).
 
 <p align="center">
   <img src="../docs/img/website-usage-phone.png" alt="Plan usage on the phone, last 7 days: a 5-hour chart with the Claude plan at 15%, red triangles along the top where past windows hit the limit, and a Weekly chart with the Claude plan at 89% and Codex at 40% with a forecast in red, full Fri 3:36a, beside its reset time" width="280">
@@ -28,8 +30,8 @@ one meter per agent vendor: Claude, Codex, Antigravity (as two pools, "Gemini" a
 "Claude & GPT") and Gemini CLI. The same meters ride along as a strip above the session list, so the answer is
 in view while you work.
 
-- **One chart per kind of limit**: 5-hour, Weekly, and Weekly for a single model where a
-  plan has one. Every plan is a line on it, because the comparison you make is across
+- **One chart per kind of limit**: 5-hour, Weekly, Weekly for a single model where a
+  plan has one, and Daily for Gemini CLI. Every plan is a line on it, because the comparison you make is across
   plans on the same limit.
 - **Each plan's row** gives the percent used, the time to its reset, and, when the
   current pace would fill the window before then, a forecast in red: "full Fri 3:36a".
@@ -72,8 +74,10 @@ or carry the work elsewhere.
 
 To carry it, open the pane's "…" menu: **Move to another agent…** takes a Claude Code
 conversation to Codex, or a Codex one to Claude Code, in a new window beside the old one.
-Your messages and the replies go over word for word; the model's private reasoning does
-not.
+The item shows only when the other agent is signed in on this machine. Your messages and
+the replies go over word for word, and each tool call and its output as a text note, so
+the other vendor sees those too; the model's private reasoning stays behind. A very long
+conversation may arrive with long results or middle turns cut.
 
 The move is a copy. The old pane keeps running until you exit it, and the original
 conversation stays readable where it was. What a move copies:
@@ -90,7 +94,7 @@ some sessions have sat for a week. It has two tabs under one search box.
 
 **Idle** lists the sessions with no work, sub-agents, input or messages for days. Each row
 has the folder, how long it has been idle, the memory it holds, one line on where it
-ended, and a verdict with its reason:
+ended, and, once the model has read it, a verdict with its reason:
 
 - **Done**: nothing is left in it ("PR merged").
 - **Loose end**: it stopped on something unanswered ("Offered a fix; no reply").
@@ -111,6 +115,8 @@ What to keep in mind:
   ones; it never stops or hides anything. Tap a row to read it yourself before you decide.
 - **Pull request states are facts** from GitHub, not a model's guess. A session with pull
   requests gets no verdict on a machine where `gh` does not work.
+- **A row without a verdict** (not read yet, or the daemon runs without a model) can still
+  be read and stopped by hand.
 - **Nothing is stopped automatically,** however long it has been idle.
 - **Only Claude Code sessions are listed** today.
 
@@ -125,7 +131,8 @@ Why it works this way: [stale sessions](design/stale-sessions.md) and
   [Design note](design/fleet-graph.md).
 - **Reboot without losing the fleet.** tmux-rc records the layout and which conversation
   each pane holds, and after a reboot offers it back: you tick what returns, and each
-  agent resumes into its own conversation.
+  Claude Code, Codex or omp agent resumes into its own conversation. Anything else comes
+  back as a shell in its folder.
   [What comes back](https://github.com/querystory/tmux-rc#reboot-without-losing-your-fleet),
   and [the design](design/reboot-restore.md).
 - **A digest of what got done.** `make install-digest` adds a daily and a weekly page, on
