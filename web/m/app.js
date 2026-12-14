@@ -1146,9 +1146,10 @@ function paintViewerForm() {
 // What is selected on the page (scratch_markdown.OUT), quoted into the message at a tap: the
 // agent finds the sentence by its words, so nothing else about it is kept.
 $("viewer-quote").onclick = () => {
-  const frame = viewer.querySelector("iframe");
-  viewerDrafts.get(viewerKey(viewerPane())).insert(document.createTextNode(frame.quote));
-  frame.quote = ""; paintViewerForm();
+  const frame = viewer.querySelector("iframe"); // a reload since may have dropped it
+  if (frame?.quote) viewerDrafts.get(viewerKey(viewerPane())).insert(document.createTextNode(frame.quote));
+  if (frame) frame.quote = "";
+  paintViewerForm();
 };
 $("viewer-to").onclick = inApp(() => navigate(viewerTo.pane)); // leaving Scratch closes the viewer (route)
 $("viewer-form").onsubmit = async (event) => {

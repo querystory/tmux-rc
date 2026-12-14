@@ -7,4 +7,5 @@ test("a selection is quoted as one clean line, ready for the remark after it", (
   assert.equal(quoteOf(" \n "), "");
   assert.equal(quoteOf("rm\u001b[2J -rf​\u0007 x"), '"rm [2J -rf x" '); // nothing a terminal acts on
   assert.equal(quoteOf("ab \u{1F600}\u{1F600} cd", 4), '"ab \u{1F600}…" '); // cut on whole characters
+  for (const word of ["\u{1F469}\u200d\u{1F4BB}", "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"]) assert.equal(quoteOf(word), `"${word}" `); // joiners stay
 });

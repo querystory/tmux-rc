@@ -192,9 +192,10 @@ export function bindAttach(button, input, target) {
 }
 
 // A page's selected text as the one line a message quotes it by, "" for none: the page is
-// anyone's words on their way to a terminal, so no control or invisible character goes.
+// anyone's words on their way to a terminal, so no control or invisible character goes, but
+// the joiners inside words (an emoji sequence, Persian) stay.
 export function quoteOf(selected, max = 280) {
-  const line = [...String(selected).replace(/[\s\p{C}]+/gu, " ").trim()];
+  const line = [...String(selected).replace(/(?:(?![\u200c\u200d])[\s\p{C}])+/gu, " ").trim()];
   return line.length ? `"${line.length > max ? `${line.slice(0, max).join("").trimEnd()}…` : line.join("")}" ` : "";
 }
 
