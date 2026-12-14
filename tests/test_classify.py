@@ -591,16 +591,18 @@ def test_working_pr_repo_is_the_panes_origin_or_written_with_its_number():
 
 def test_gh_hint_url_grounds_no_working_pr():
     # gh prints an event-listen hint naming the PR after every `gh pr view`: a PR the
-    # agent only looked at is not grounded by it, while one it opened still is.
+    # agent only looked at is not grounded by it; one it opened, or ran that command on
+    # itself, still is.
     screen = ("● Bash(gh pr view 41 -R acme/shop-app --json state)\n"
               "  ⎿ hint: if you need to wait for this pull request to be reviewed, use:\n"
               "    gh event listen --resource https://github.com/acme/shop-app/pull/41 --event e\n"
               '    {"state":"OPEN"}\n'
               "● Bash(gh pr create --fill)\n  ⎿ https://github.com/acme/shop-app/pull/57\n"
-              "● #41 is still open; opened #57 for the fix.")
-    guessed = [{"repo": "acme/shop-app", "number": n} for n in (41, 57)]
+              "● #41 is still open; opened #57 for the fix.\n"
+              "● Bash(gh event listen --resource https://github.com/acme/shop-app/pull/58)")
+    guessed = [{"repo": "acme/shop-app", "number": n} for n in (41, 57, 58)]
     r = classify(_pane(), screen, _llm({"activity": "idle", "working_prs": guessed}))
-    assert r["working_prs"] == [{"repo": "acme/shop-app", "number": 57}]
+    assert r["working_prs"] == [{"repo": "acme/shop-app", "number": n} for n in (57, 58)]
 
 
 def test_pipes_llm_json_through():

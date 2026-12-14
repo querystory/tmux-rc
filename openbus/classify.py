@@ -58,10 +58,8 @@ _OUTPUT_LABELS = frozenset({
 })
 _GITHUB_REPOSITORY_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 # A PR named with its repository on screen: a GitHub pull/issue URL, or a standalone
-# "owner/name#N" that is not the tail of a path or of another host's URL. The URL gh
-# prints after every `gh pr view` ("hint: … gh event listen --resource <url>") names
-# whatever PR was looked at, so it grounds nothing.
-_QUALIFIED_PR_RE = re.compile(r"(?<![\w./:-])(?<!--resource )((?i:(?:https?://)?(?:www\.)?github\.com/))?"
+# "owner/name#N" that is not the tail of a path or of another host's URL.
+_QUALIFIED_PR_RE = re.compile(r"(?<![\w./:-])((?i:(?:https?://)?(?:www\.)?github\.com/))?"
                               r"([\w.-]+/[\w.-]+)(?(1)/(?:pull|issues)/|#)(\d{1,16})")
 _CHECKLIST_LINE_RE = re.compile(
     # OpenCode 1.18 draws todos as [✓] done, [•] in progress, [ ] pending; its cancelled
@@ -1169,7 +1167,12 @@ def _working_prs(value, repository: str | None, text: str) -> list[dict]:
         return []
     out = []
     seen = set()
-    cited = {(m[2].lower(), int(m[3])) for m in _QUALIFIED_PR_RE.finditer(strip_dim(text))}
+    # gh prints a hint after every `gh pr view`, a row of its own that begins with the
+    # command `gh event listen --resource <url>`: it names whatever PR was looked at, so
+    # it grounds nothing. The same command as the agent ran it (Bash(…), Ran …) still does.
+    text = "\n".join(line for line in strip_dim(text).splitlines()
+                     if not line.lstrip(" \t│└⎿").startswith("gh event listen "))
+    cited = {(m[2].lower(), int(m[3])) for m in _QUALIFIED_PR_RE.finditer(text)}
     own = (repository or "").lower()
     for item in value:
         if not isinstance(item, dict) or not isinstance(item.get("repo"), str):
