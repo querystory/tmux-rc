@@ -51,6 +51,7 @@ STALE_AFTER_SECONDS = 2 * _DEADLINE_S + 5 * POLL_SECONDS
 CONFIRM_SECONDS = 1.2
 MAX_PRS_PER_PANE = 64  # retain recent evidence, bound state/Live payloads
 REPOSITORY_REFRESH_SECONDS = 60.0
+MAX_KNOWN_REPOSITORIES = 20  # each is a few words in every parse's context line
 # Between full ticks, re-check ONLY the focused pane id this often (one cheap tmux call,
 # no capture/LLM) so a pane switch reflects on the phone near-instantly (see _loop). 0.1s
 # is the perceived floor for "instant" switching; the cost is one local `display-message`
@@ -73,7 +74,7 @@ DEAD_SERVER_RETENTION = 30 * 86400
 # Bump when classification or the fingerprint changes meaning: stored cards then miss
 # their hash once and every pane is re-read, instead of restoring an older parser's card.
 # Its clocks stand while its screen does.
-CARD_VERSION = 182
+CARD_VERSION = 191
 # LLM parse cadence. We capture every tick (cheap, for the snapshot buffer) but only
 # PARSE when the content fingerprint CHANGED vs. the last parse (or on a forced reparse).
 # `changed` compares against _prev_fp, which is written only on a SUCCESSFUL parse — so a
@@ -864,6 +865,10 @@ class Watcher:
         unread = set()
         if not prepublish:
             states = [None] * len(panes)
+        if self.use_llm:  # every checkout is known, and current, before a pane is read
+            for gone in self._repositories.keys() - {p.id for p in panes}:  # closed since last tick
+                self._repositories.pop(gone, None)  # must not count toward the known-repo cap
+            list(self._pool.map(self._repository_for, panes))  # concurrently: each may take 2s
         ticks = {self._pool.submit(self._tick_pane, p): (i, p) for i, p in enumerate(panes)}
         for future in as_completed(ticks):
             index, p = ticks[future]
@@ -960,8 +965,7 @@ class Watcher:
             if s.get("pane_id") in self._prs:  # a finished PR keeps its state, never read again
                 self._prs[s["pane_id"]] = known
             if s["stale"]:  # the Stale view's overview lists them all, and its verdict reads them
-                sid = s["stale"]["session_id"]  # an untagged PR (an older card's) may be its
-                s["stale"]["prs"] = [q for q in known if q.get("session") in (None, sid)]
+                s["stale"]["prs"] = self.session_prs(p.id, s["stale"]["session_id"])
                 said = {"headline": s.get("headline"),
                         "summary": (self._boot.get(s.get("pane_id")) or {}).get("summary")}
                 s["stale"]["verdict"] = stale.verdict(s["stale"], said) if self.use_llm else None
@@ -1153,6 +1157,7 @@ class Watcher:
                     tmux.capture_pane(p.id, lines=BOOTSTRAP_LINES, mark_dim=True),
                     llm_fn,
                     repository=self._repository_for(p),
+                    known=self._known_repositories(),
                 )
             except Exception:  # one pane must never wedge the watcher
                 logger.warning("bootstrap failed for %s", p.id, exc_info=True)
@@ -1227,6 +1232,12 @@ class Watcher:
             self._repositories[pane.id] = cached
         return cached[1]
 
+    def _known_repositories(self) -> tuple[str, ...]:
+        """The GitHub repositories the fleet's panes sit in: the checkouts an agent can be
+        working in from another pane's directory, already looked up and cached."""
+        found = {cached[1] for cached in list(self._repositories.values()) if cached[1]}
+        return tuple(sorted(found)[:MAX_KNOWN_REPOSITORIES])
+
     def _accumulate_prs(self, pane_id: str, candidates: list[dict], pane=None) -> None:
         """Keep a bounded, most-recently-evidenced set of classifier-confirmed PR work, each
         tagged with the Claude session last seen on it: a new conversation in the same pane
@@ -1242,6 +1253,11 @@ class Watcher:
                 previous = indexed.pop(key, None)
                 indexed[key] = {**(previous or pr), **({"session": sid} if sid else {})}
             self._prs[pane_id] = list(indexed.values())[-MAX_PRS_PER_PANE:]
+
+    def session_prs(self, pane_id: str, session_id: str) -> list[dict]:
+        """The PRs the pane's session worked on, finished ones too. An untagged one (an older
+        card's, or Codex's, which this can't tell apart) may be its, so it counts."""
+        return [q for q in self._prs.get(pane_id, []) if q.get("session") in (None, session_id)]
 
     def label_for(self, pane_id: str) -> str:
         """Last-known human label for a pane (falls back to the id), for out-of-tick
@@ -1718,6 +1734,7 @@ class Watcher:
             # What we last knew, so a failed parse holds that instead of guessing.
             prev_activity=(previous or {}).get("activity"),
             repository=self._repository_for(pane) if self.use_llm else None,
+            known=self._known_repositories(),
         )
         state["turn"] = _turn(said, text)
         # Preserve the parsed conversation name before session is stamped with the
