@@ -474,7 +474,9 @@ def test_the_first_codex_pane_to_link_a_folder_is_noted_as_its_author(tmp_path, 
         _folder(tmp_path, name, 1000, {"pane": "%6"})
     _folder(tmp_path, "claude's", 1000, {"pane": "%2"})  # a Codex pane only reviewed it
     link = [{"href": "https://host.example/scratch/tide%20tables/index.html", "text": "x"},
-            {"href": "https://host.example/scratch/missing/"}, {"href": 7}, "junk"]
+            {"href": "https://host.example/scratch/missing/"}, {"href": 7}, "junk",
+            # a file in some repo's scratch/ dir: not the daemon's /scratch/
+            {"href": "https://code.example/example-org/site/blob/main/scratch/notes/a.md"}]
     later = [{**x, "seen": 20} if isinstance(x, dict) else x for x in link]
     first = [{"pane_id": "%2", "tool": "claude", "links": link},
              {"pane_id": "%43", "tool": "codex", "links": later},  # listed first, linked later
@@ -524,6 +526,15 @@ def test_the_codex_daemons_pane_is_distrusted_whatever_it_runs_now(tmp_path, mon
     items, _ = _resolved(tmp_path, states, pane_of=lambda _e: "%44")
     found = {"pane": None, "who": "codex", "where": "Survey tides"}
     assert items["atlas"] | found == items["atlas"]
+    # A new folder whose session is known to have exited has stopped, though the pane named
+    # is the daemon's and says nothing; one still running in no pane works on by time.
+    _folder(tmp_path, "tides", time.time(), {"pane": "%3", "agent_session": "t2"})
+    monkeypatch.setattr(agent_history, "get_many", lambda ids: {
+        sid: {"session_id": sid, "harness": "codex"} for sid in ids})
+    assert _resolved(tmp_path, states[:2])[0]["tides"]["state"] == "stopped"
+    monkeypatch.setattr(agent_history, "get_many", lambda ids: {
+        sid: {"session_id": sid, "harness": "codex", "running": {"thread": sid}} for sid in ids})
+    assert _resolved(tmp_path, states[:2])[0]["tides"]["state"] == "working"
 
 
 def test_daemon_panes_are_what_codex_app_servers_inherited(monkeypatch):

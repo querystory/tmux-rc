@@ -476,10 +476,11 @@ def note_links(root: Path, states: list[dict]) -> None:
     for _, pane, href in shown:
         if (pane, href) in _noted:
             continue
-        try:
-            _, at, rest = urlsplit(href).path.partition("/scratch/")
+        try:  # the daemon's own route: not a scratch/ deeper in some other site's path
+            lead, at, rest = urlsplit(href).path.partition("/scratch/")
         except ValueError:  # a malformed URL: no folder's
-            at = ""
+            lead = at = rest = ""
+        at = at and not lead
         i = at and named(root, unquote(rest.partition("/")[0]))  # once it exists
         settled = i and i["read"] and (i["shown_in"] or i["pane"] not in codex
                                        or not made_in(by_id[pane], i["created"]))
@@ -671,7 +672,7 @@ def _open(i: dict, panes: dict) -> str | None:
 def _basis(panes: dict, pane: str | None, named: str | None) -> tuple:
     """What a state is read from: `pane` (open, or None) as it is now, and the pane its
     writer was `named` in, never a Codex daemon's, which names no one writer (progress then
-    goes by time)."""
+    goes by time); or, for `named`, the session resolve found exited."""
     return pane, (panes.get(pane) or {}).get("birth"), None if named in daemon_panes() else named
 
 
@@ -702,6 +703,9 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     ids = sorted({i["session_id"] for i in todo if i["session_id"]})
     running = agent_history.get_many(ids) or {} if ids else {}
     open_in = {sid: pane_of(e) for sid, e in running.items()}  # asks tmux: once a session
+    # Known to have exited, which the index alone (below) never says.
+    exited = {sid for sid, e in running.items()
+              if not (e.get("running") or e.get("running_unknown"))}
     if missing := [sid for sid in ids if sid not in running]:  # no binary, or a subagent
         running = {**agent_history.indexed(missing), **running}  # the index still says who
     bound = _bound(states)
@@ -722,7 +726,9 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
         if moved := bound.get(i["name"]):
             at, i["sure"] = moved, True
         if at != i["pane"]:
-            named = at or (None if s.get("running") else i["pane"])
+            # An exit stands by its session: the pane named may be a daemon's, read as nobody's.
+            sid = s.get("session_id")
+            named = at or (None if s.get("running") else sid if sid in exited else i["pane"])
             i["pane"] = at
             _read(i, panes, at, named)
         if (pane := panes.get(i["pane"])) is not None:
