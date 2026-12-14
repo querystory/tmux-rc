@@ -8,6 +8,57 @@ phone. A small local service reads a `tmux` pane, figures out what's happening, 
 shows a phone-native dashboard: status at a glance, alerts when an agent is blocked on
 a question, tappable answers, and a snapshot timeline.
 
+**Away for the holidays?** Your agents keep working while you are away from the laptop: a
+pane that needs you notifies your phone, and you answer it with a tap. And when the machine
+reboots, one tap brings the whole fleet back, each agent resumed into its own conversation
+([how](#reboot-without-losing-your-fleet)).
+
+## Quick start
+
+**Try it in a minute,** with no clone and no model key. It needs `tmux` and
+[`uv`](https://docs.astral.sh/uv/) (install lines for both are just below):
+
+```bash
+tmux new -d -s work          # a session to watch; skip it if tmux is already running
+TMUXRC_NO_LLM=1 uvx --from "git+https://github.com/querystory/tmux-rc.git" tmux-rc
+```
+
+Then open <http://127.0.0.1:18030> in a browser on that machine. `TMUXRC_NO_LLM=1` runs
+heuristics-only: every pane with basic activity and prompt detection, but no summaries or
+answers until you add a model key (step 3 below).
+
+**Install it from a clone,** for daily use (verified on Ubuntu 24.04 and Fedora):
+
+```bash
+# 1. Prerequisites: tmux 3.4+, Python 3.12+, git, curl and uv
+sudo apt update && sudo apt install -y tmux git curl python3   # Debian, Ubuntu
+sudo dnf install -y tmux git curl python3                      # Fedora
+curl -LsSf https://astral.sh/uv/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"                           # where uv lands; or open a new shell
+
+# 2. Clone and run
+git clone https://github.com/querystory/tmux-rc.git
+cd tmux-rc
+uv sync
+tmux new -d -s work          # skip it if tmux is already running
+TMUXRC_NO_LLM=1 uv run python -m openbus.server    # then open http://127.0.0.1:18030
+
+# 3. Add a model key, for summaries and tappable answers. Get a Gemini API key at
+#    https://aistudio.google.com/apikey, stop the server (Ctrl-C), then:
+mkdir -p ~/.config/tmux-rc
+printf 'GEMINI_API_KEY=%s\n' 'paste-your-key-here' > ~/.config/tmux-rc/openai.env
+chmod 600 ~/.config/tmux-rc/openai.env
+uv run python -m openbus.server                    # no TMUXRC_NO_LLM this time
+```
+
+`tmux attach -t work` in another terminal and start an agent in it (codex, claude, gemini,
+opencode, anything) to see it on the dashboard. Next: [reach it from your
+phone](#run), [keep it running as a service](#run-it-as-a-service), and
+[notifications](#phone-notifications-chat-and-voice). The daemon has no login of its own:
+read the warning under [Run](#run) before you open it up to anything but this machine.
+
+## What it does
+
 - **Drive tmux from anywhere.** Every pane, any agent, from a phone or a browser: the live
   terminal, tappable answers to its questions, and the keys a phone keyboard lacks.
 - **Talk to your fleet.** A plain-English summary of every pane, and a chat or voice
@@ -145,11 +196,13 @@ keep, the requirements other tools left open for us, and the alternatives we res
 
 ## Run
 
-Prereqs: `tmux` 3.4+, Python 3.12+, [`uv`](https://docs.astral.sh/uv/), and a way to reach
+[Quick start](#quick-start) has the install commands; this section is the detail behind
+them. Prereqs: `tmux` 3.4+, Python 3.12+, [`uv`](https://docs.astral.sh/uv/), and a way to reach
 Gemini Flash Lite for the classification pass. The simplest is a **Gemini API key**: get one
 at [aistudio.google.com](https://aistudio.google.com/apikey) and put `GEMINI_API_KEY=…` in
-`~/.config/tmux-rc/openai.env` (mode 600, outside every checkout), with no Google Cloud project
-needed. The free tier works for trying it out, but Google may use free-tier requests to improve
+`~/.config/tmux-rc/openai.env` (mode 600, outside every checkout; Quick start step 3 creates
+it), with no Google Cloud project needed. With no key and no Vertex, start the daemon with
+`TMUXRC_NO_LLM=1`: without it every classify attempt logs an error. The free tier works for trying it out, but Google may use free-tier requests to improve
 its products, and your pane text is what gets sent, so enable billing on the key for private
 work. The alternative is Vertex, which takes over whenever
 `GOOGLE_CLOUD_PROJECT` is set and suits an org that already bills AI through GCP. Because the
@@ -165,7 +218,8 @@ falls back to Gemini on Vertex ([details](docs/design/live-mode.md#gpt-live)).
 
 ```bash
 uv sync
-cp .env.example .env          # then edit .env: the two Vertex vars, or delete them to use the key
+cp .env.example .env          # optional, and works unedited: uncomment what you want to change
+                              # (for Vertex, its three lines: project, region, key file)
 
 # In another terminal, start a tmux session and run an agent in it:
 tmux new -s work
@@ -175,15 +229,29 @@ tmux new -s work
 uv run python -m openbus.server
 ```
 
+Then open <http://127.0.0.1:18030> on that machine: `/` redirects to the app at `/m/`.
+
 > **The daemon has no authentication, so run it only on a single-user machine.** There is
 > no login, no API key, no token — any client that can reach the port can call the API, and
 > `POST /api/panes/{id}/send` types into a real terminal. It binds `127.0.0.1:18030`, but
 > a loopback bind is not a permission check: anyone who can reach that port can control
 > your terminal, which on a shared host means every other account on it.
 
-To browse it from a phone on the same network, set `TMUXRC_HOST=0.0.0.0` and open
-`http://<machine-lan-ip>:18030` — that hands the same control to everyone on the LAN, so
-only do it on a network you trust. For access from anywhere else, put something
+To browse it from a phone on the same network, bind every interface and name the
+machine's LAN address in both allow-lists, then open `http://<machine-lan-ip>:18030`.
+All three lines are required, in `.env` or the environment (here for a machine at
+`192.168.1.20`):
+
+```dotenv
+TMUXRC_HOST=0.0.0.0
+TMUXRC_ALLOWED_HOSTS=192.168.1.20
+TMUXRC_ALLOWED_ORIGINS=http://192.168.1.20:18030
+```
+
+Without `TMUXRC_ALLOWED_HOSTS` every request to that address is refused with HTTP 400
+`Host is not allowed`; without `TMUXRC_ALLOWED_ORIGINS` the page loads but anything you
+send from it is refused with 403 `Browser origin is not allowed`. This hands the same
+control to everyone on the LAN, so only do it on a network you trust. For access from anywhere else, put something
 authenticating in front of it: see [docs/deploy/](docs/deploy/) — Tailscale keeps it off
 the public internet entirely, and there's a step-by-step Cloudflare Tunnel + Access
 runbook if you need a public hostname.
@@ -236,9 +304,11 @@ See [docs/design/deployment.md](docs/design/deployment.md) for why user units + 
 
 `uv` installs straight from the git repo — no manual clone or checkout to
 manage. The wheel bundles the phone UI, so this is fully self-contained (`tmux-rc` is a
-console script; reload defaults off when installed). You still need `tmux`, a running
-agent, a Vertex service-account key file **on the machine**, and the env vars pointing at
-it — `uvx` fetches the code, not your credentials.
+console script; reload defaults off when installed). You still need `tmux` and, for
+summaries and answers, a model key or Vertex credentials **on the machine** — `uvx`
+fetches the code, not your credentials. A Gemini key in `~/.config/tmux-rc/openai.env`
+([Quick start](#quick-start) step 3) is read here too, with nothing else to set; with no
+credentials at all, add `TMUXRC_NO_LLM=1` as Quick start does.
 
 ```bash
 uvx --from "git+https://github.com/querystory/tmux-rc.git" tmux-rc
@@ -249,8 +319,10 @@ uvx --from "git+https://github.com/querystory/tmux-rc.git@main" tmux-rc
 The `docs/` site is checkout-only (not bundled); the phone dashboard and API work
 without it.
 
-**Setting the env vars.** There's no repo-root `.env` here, so use one of (real shell env
-vars always win — `.env` never overrides them):
+Open <http://127.0.0.1:18030> once it is up.
+
+**Setting the env vars.** There's no repo-root `.env` here, so for Vertex or any other
+setting use one of (real shell env vars always win — `.env` never overrides them):
 
 ```bash
 # 1. Exported shell env vars (simplest, persists across runs in the shell):
