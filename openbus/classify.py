@@ -328,6 +328,8 @@ def _programs(pid: str, group: str | None = None) -> list[str]:
     """Programs among `pid` and its descendants, outermost first; given the terminal's
     foreground `group`, only those in it that read `pid`'s stdin."""
     tty = proc_stdin(pid) if group else ""
+    if group and not tty.startswith("/dev/pts/"):  # its stdin is no terminal: nothing to match
+        return []
     return list(dict.fromkeys(program(p) for p in processes(pid) if group is None or (
         proc_stat(p)[2:3] == [group] and proc_stdin(p) == tty)))
 

@@ -292,6 +292,8 @@ TTY, NULL = "/dev/pts/1", "/dev/null"
                          "12": ("python3 server.py", "12", TTY, "10")}, "opencode"),
     # no job control: a background job shares the shell's group but reads /dev/null
     ("sh", "x", "10", {"11": ("codex exec x", "10", NULL, "10")}, "opencode"),
+    ("sh", "x", "10", {"10": ("sh", "10", NULL, "1"), "11": ("codex exec x", "10", NULL, "10")},
+     "opencode"),  # ...even when the wrapper's own stdin is /dev/null too
     # the outermost agent wins: omp running `codex exec` is still omp
     ("sh", "π ⠧ x", "10", {"11": ("omp", "10", TTY, "10"),
                             "12": ("codex exec x", "10", TTY, "11")}, "omp"),
