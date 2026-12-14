@@ -148,6 +148,19 @@ const keyPrefix = () => panes.find((p) => p.pane_id === active)?.prefix ?? prefi
 // Accounts (accounts.js) and Scratch are each machine's own: a peer's pane gets neither from the hub.
 const onPeer = (p) => String(p?.pane_id || "").includes(":");
 const onMachine = (url, machine) => machine ? `${url}?machine=${encodeURIComponent(machine)}` : url;
+// A peer's pane uploads to that machine, under its own cap (its /api/version), not the hub's.
+// Until its answer is in, none is presumed: the peer still refuses an oversized send with a 413.
+const peerLimits = new Map();
+const uploadLimit = (id) => { const peer = peerOf(id); return peer ? peerLimits.get(peer.name) ?? Infinity : uploads.limit; };
+function askPeerLimits() {
+  for (const { name, online } of machines.slice(1)) {
+    if (!online || peerLimits.has(name)) continue;
+    peerLimits.set(name, undefined);
+    request(onMachine("/api/version", name)).then((data) => {
+      if (Number.isFinite(data.upload_max_bytes)) { peerLimits.set(name, data.upload_max_bytes); updateComposer(); }
+    }, () => peerLimits.delete(name)); // asked again on the next state
+  }
+}
 const LOGOS = { claude: "/claude.png", codex: "/openai.svg", gemini: "/gemini.svg", antigravity: "/antigravity.svg", opencode: "/opencode.svg", omp: "/omp.svg", freehand: "/freehand.svg", shell: "/bash.png" };
 const NO_TMUX = "tmux is not running on this host (it does not survive a reboot).";
 // What an empty list says was filtered: "No Personal panes are working."
@@ -238,7 +251,7 @@ const liveSession = (() => {
 })();
 
 function draft(id = active) {
-  if (!drafts.has(id)) drafts.set(id, new Composer(() => { text($("draft-status"), "Draft"); updateComposer(); }, notice));
+  if (!drafts.has(id)) drafts.set(id, new Composer(() => { text($("draft-status"), "Draft"); updateComposer(); }, notice, { limit: () => uploadLimit(id) }));
   return drafts.get(id);
 }
 
@@ -504,7 +517,7 @@ function updateRow(button, pane) {
   html(button.querySelector(".row-acct"), accounts.badge(pane.pane_id));
   text(button.querySelector(".row-details"), [pane.tool, pane.model, pane.window_index !== "" && pane.window_index != null ? `Window ${pane.window_index}` : ""].filter(Boolean).join(" / "));
 }
-const renderSidebar = setupSidebar({ licon, reconcile, text, html, renderItems, logos: LOGOS, navigate, paneLink, leaveChatFull, notice, badge: accounts.badge,
+const renderSidebar = setupSidebar({ licon, reconcile, text, html, renderItems, logos: LOGOS, navigate, paneLink, leaveChatFull, notice, uploadLimit, badge: accounts.badge,
   active: () => active, wide: () => WIDE.matches, sending: () => sending, answers: answerOptions, answered: isAnswered, picked, asks, badgeOf, answer, compose, offers: (p) => offersOf(p).filter(isCommand), copy: copyText, linkPair,
   setFilter: (value) => { filter = value; stayPut(); }, setAgents: scope.pick,
   setSession: scope.pickSession, clearAll: clearFilters, outside: (p) => outside.has(p.pane_id), sort: () => sort, setSort, repaint: () => renderList() });
@@ -1087,7 +1100,7 @@ async function findMaker(href) {
 }
 function useMaker(to) {
   const key = viewerKey({ pane_id: to.pane, birth: to.birth });
-  if (to.pane && !viewerDrafts.has(key)) viewerDrafts.set(key, new Composer(() => { text($("viewer-status"), ""); paintViewerForm(); }, (m) => text($("viewer-status"), m), { id: "viewer-reply" }));
+  if (to.pane && !viewerDrafts.has(key)) viewerDrafts.set(key, new Composer(() => { text($("viewer-status"), ""); paintViewerForm(); }, (m) => text($("viewer-status"), m), { id: "viewer-reply", limit: () => uploadLimit(to.pane) }));
   viewerTo = to; text($("viewer-prefix"), to.about); paintViewerForm(); // the line the server opens a send with
 }
 // The To chip: every open agent pane, named as the gallery's cards name them (scratch.where).
@@ -1938,7 +1951,7 @@ async function pollState(signal) {
       const ids = (data.panes || []).map((p) => `${p.pane_id}:${p.birth}:${p.tool}`).join(); // birth: a recycled id is a new pane
       if (ids !== paneIds || Date.now() - accountsAt > 20000) { paneIds = ids; accountsAt = Date.now(); accounts.refresh(); }
       const wasRunning = loaded ? tmuxRunning : null; // null: the first answer always asks
-      scratchNews(data.scratch); statePanes = data.panes || []; showPanes(); loaded = true; booted = data.booted !== false; tmuxRunning = data.tmux_running !== false; prefix = data.prefix; host = data.host || ""; machines = data.machines || [];
+      scratchNews(data.scratch); statePanes = data.panes || []; showPanes(); loaded = true; booted = data.booted !== false; tmuxRunning = data.tmux_running !== false; prefix = data.prefix; host = data.host || ""; machines = data.machines || []; askPeerLimits();
       const gone = machines.filter((m) => !m.online).map((m) => m.name).join(", ");
       if (gone && gone !== offline) notice(`Can't reach ${gone}: its panes are back when it answers.`, 10000); // the badge's title keeps saying so
       offline = gone;
@@ -2015,7 +2028,7 @@ const online = () => $("connection").classList.contains("online");
 function sendWhy() {
   const pane = panes.find((p) => p.pane_id === active), value = draft();
   const secret = !!pane?.secret, empty = secret ? !$("secret").value : !value.segments().length;
-  return sendBlock({ sending, available: paneDeliverable(panes, active, launched, Date.now(), staleFor(active)), online: online(), secret, empty, big: secret ? "" : tooBig(files(value.segments())) });
+  return sendBlock({ sending, available: paneDeliverable(panes, active, launched, Date.now(), staleFor(active)), online: online(), secret, empty, big: secret ? "" : tooBig(files(value.segments()), uploadLimit(active)) });
 }
 // A greyed button (block()) says why when tapped. A submit is left to its form, which asks
 // afresh (sendWhy), so a stale look can never refuse a send that may go.
@@ -2204,7 +2217,7 @@ const files = (segments) => segments.flatMap((segment) => segment.file ? [segmen
 async function compose(id, value, birth, fields = {}) {
   const secret = value === $("secret"), sent = secret ? value.value : value.segments();
   // Too big for one send: say so and keep the draft, rather than lose it to a proxy's cap.
-  const big = !secret && tooBig(files(sent));
+  const big = !secret && tooBig(files(sent), uploadLimit(id));
   if (big) { notice(compose.why = big); return false; }
   const pane = panes.find((p) => p.pane_id === id);
   const settle = pane && needsYou(pane) && !isAnswered(pane) ? hold(id, { key: questionKey(pane.question), since: pane.state_since }) : () => {};

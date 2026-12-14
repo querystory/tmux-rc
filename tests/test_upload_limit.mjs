@@ -39,7 +39,7 @@ test("Send says why a too-big draft can't go, and an empty one still can't", () 
 // attach() with no DOM: the editor stub and chip()/insert() record what was attached.
 const fakeComposer = () => {
   const c = Object.create(Composer.prototype);
-  Object.assign(c, { images: false, errors: [], inserted: [], editor: { contentEditable: "true" } });
+  Object.assign(c, { images: false, limit: () => uploads.limit, errors: [], inserted: [], editor: { contentEditable: "true" } });
   c.error = (m) => c.errors.push(m);
   c.chip = (f) => f; c.insert = (f) => c.inserted.push(f.name);
   return c;
@@ -64,4 +64,13 @@ test("Chat's images keep their own guard, not the pane's upload cap", () => {
   const before = uploads.limit; uploads.limit = 10 * MB;
   try { c.attach(file("photo.png", 20 * MB, "image/png")); } finally { uploads.limit = before; }
   assert.deepEqual(c.inserted, ["photo.png"]);
+});
+
+test("a composer for another machine's pane takes that machine's limit, not the hub's", () => {
+  const c = fakeComposer(); c.limit = () => 100 * MB; // a peer with a larger cap than the hub's 50 MB
+  c.attach(file("memo.m4a", 60 * MB));
+  assert.deepEqual(c.inserted, ["memo.m4a"]);
+  const small = fakeComposer(); small.limit = () => 10 * MB; // and a smaller one
+  small.attach(file("memo.m4a", 20 * MB));
+  assert.deepEqual(small.errors, ["memo.m4a is 20 MB; the limit is 10 MB. Not attached."]);
 });

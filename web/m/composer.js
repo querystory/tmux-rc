@@ -4,8 +4,9 @@
 // could not show it, and the spacer survives typing, copy and paste where no marker could.
 const ZW = /\u200B/g;
 const spacer = () => document.createTextNode("\u200B");
-// The most file bytes one send may carry: the daemon's upload_max_bytes (/api/version), which
-// the app sets here once it knows; until then the daemon's default.
+// The most file bytes one send to this machine's panes may carry: the daemon's upload_max_bytes
+// (/api/version), which the app sets here once it knows; until then the daemon's default. A
+// peer's panes have their own (app.js uploadLimit), passed to the Composer as `limit`.
 export const uploads = { limit: 50 * 2 ** 20 };
 const mb = (bytes) => `${Number((bytes / 2 ** 20).toFixed(1))} MB`;
 // Why `files` can't go in one send, or "" when they can. Said before sending: a proxy that
@@ -20,8 +21,9 @@ export function tooBig(files, limit = uploads.limit) {
 }
 export class Composer {
   // The Live chat (/live-chat.js) reuses this editor under its own id and label.
-  constructor(changed, error, { id = "reply", label = "Message this pane", max = Infinity, images = false } = {}) {
+  constructor(changed, error, { id = "reply", label = "Message this pane", max = Infinity, images = false, limit = () => uploads.limit } = {}) {
     this.changed = changed;
+    this.limit = limit; // the upload cap of the machine this draft goes to
     this.error = error;
     this.max = max; // files one draft may hold (the chat turn limit); the pane composer has none
     this.images = images; // only images (the chat sends them to the model inline); a pane takes any file
@@ -125,7 +127,7 @@ export class Composer {
     if (this.images && !/^image\/(png|jpeg|webp|gif)$/.test(file.type)) { this.error("Choose a PNG, JPEG, WebP, or GIF."); return; }
     // Chat downscales its images before they go, so the pane's upload cap isn't its; it keeps
     // the original 50 MB guard on what the browser must decode.
-    const big = tooBig([file], this.images ? 50 * 2 ** 20 : uploads.limit);
+    const big = tooBig([file], this.images ? 50 * 2 ** 20 : this.limit());
     if (big) { this.error(`${big} Not attached.`); return; }
     this.insert(this.chip(file));
   }
