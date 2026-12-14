@@ -1159,15 +1159,17 @@ def _parser_context(pane: Pane, repository: str | None, host_tool: str | None,
 
 def _without_gh_hint(text: str) -> str:
     """The screen without the row gh's hint draws after every `gh pr view`: a `hint:` line
-    (wrapped over a few rows at most) and then one that begins with the bare command
+    (wrapped over a few rows at most) and then one row that begins with the bare command
     `gh event listen --resource <url>`. That URL names whatever PR was looked at, so it
     grounds nothing; the command as the agent ran it (Bash(…), Ran …, a continuation row
-    of its own command) still does."""
+    of its own command) still does. Each hint drops one row, its own."""
     rows, hint = strip_dim(text).splitlines(), -9
     kept = []
     for i, row in enumerate(rows):
         hint = i if "hint:" in row else hint
-        if i - hint > 4 or not row.lstrip(" \t│└⎿").startswith("gh event listen "):
+        if i - hint <= 4 and row.lstrip(" \t│└⎿").startswith("gh event listen "):
+            hint = -9
+        else:
             kept.append(row)
     return "\n".join(kept)
 
