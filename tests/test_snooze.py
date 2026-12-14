@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock
 
 from fastapi.testclient import TestClient
 
-from openbus import push, server
+from openbus import push, server, tmux
 from openbus.history import History, pane_key
 from openbus.watcher import Watcher
 
@@ -25,17 +26,22 @@ def _private_db(tmp_path: Path) -> Path:
 
 def _waiting_state(pane_id: str = "%4", *, birth: str = "100",
                    prompt: str = "Approve deploy?", activity: str = "waiting",
-                   waiting_on: str | None = "user") -> dict:
+                   waiting_on: str | None = "user", answer_style: str = "menu",
+                   options: list[str] | None = None, selected: int | None = None,
+                   parsed_at: float | None = 1.0) -> dict:
+    q = ({"prompt": prompt, "options": ["Yes", "No"] if options is None else options,
+          "answer_style": answer_style, **({"selected": selected} if selected is not None else {})}
+         if activity == "waiting" and waiting_on != "external" else None)
     return {
         "pane_id": pane_id,
         "birth": birth,
         "activity": activity,
         "waiting_on": waiting_on,
-        "question": {"prompt": prompt, "options": ["Yes", "No"], "answer_style": "menu"}
-        if activity == "waiting" and waiting_on != "external" else None,
+        "question": q,
         "turn": "t1",
         "frame": "abc",
         "input_generation": 1,
+        **({"parsed_at": parsed_at} if parsed_at is not None else {}),
     }
 
 
@@ -50,8 +56,8 @@ def _watcher(tmp_path: Path) -> tuple[Watcher, History]:
 
 def test_history_snooze_roundtrip(tmp_path: Path):
     hist = History(_private_db(tmp_path))
-    hist.save_snooze("srv-1:%4:100", "srv-1", 12345.5, '["waiting","Approve?"]')
-    hist.save_snooze("srv-1:%5:101", "srv-1", None, '["waiting","Other?"]')
+    hist.save_snooze("srv-1:%4:100", "srv-1", 12345.5, "deadbeef")
+    hist.save_snooze("srv-1:%5:101", "srv-1", None, "cafebabe")
     rows = hist.load_snoozes()
     assert rows["srv-1:%4:100"]["until"] == 12345.5
     assert rows["srv-1:%5:101"]["until"] is None
@@ -63,16 +69,22 @@ def test_watcher_snooze_wake_and_validation(tmp_path: Path):
     w, hist = _watcher(tmp_path)
     v0 = w.state_version()
     until = time.time() + 3600
+    ask_id = w.states[0]["ask_id"]
 
-    status, snooze = w.snooze_pane("%4", until, birth="100")
+    status, snooze = w.snooze_pane("%4", until, birth="100", ask_id=ask_id)
     assert status == "ok"
     assert snooze == {"until": until}
     assert w.states[0]["snooze"] == {"until": until}
     assert w.state_version() > v0
-    assert pane_key("srv-1", "%4", "100") in hist.load_snoozes()
+    rows = hist.load_snoozes()
+    uid = pane_key("srv-1", "%4", "100")
+    assert uid in rows
+    # Digest only: literal prompt text is never written to pane_snoozes.
+    assert "Approve deploy?" not in rows[uid]["ask_key"]
 
     assert w.snooze_pane("%99", until)[0] == "not_found"
     assert w.snooze_pane("%4", until, birth="999")[0] == "birth_mismatch"
+    assert w.snooze_pane("%4", until, birth="100", ask_id="wrong-digest")[0] == "ask_mismatch"
     assert w.wake_pane("%4", birth="999") == "birth_mismatch"
 
     v1 = w.state_version()
@@ -89,7 +101,7 @@ def test_watcher_snooze_wake_and_validation(tmp_path: Path):
     assert w.snooze_pane("%4", until)[0] == "not_needs_you"
 
 
-def test_watcher_auto_wake_rules(tmp_path: Path):
+def test_watcher_auto_wake_and_picker_identity(tmp_path: Path):
     w, hist = _watcher(tmp_path)
     future = time.time() + 3600
 
@@ -104,114 +116,155 @@ def test_watcher_auto_wake_rules(tmp_path: Path):
     w._publish_states([_waiting_state(prompt="Different question?")], record_history=False)
     assert "snooze" not in w.states[0]
 
-    # 3. Leaving waiting-on-user wakes.
-    assert w.snooze_pane("%4", future)[0] == "ok"
+    # 3. Cursor picker highlight movement stays snoozed, but replaced options wake.
+    w._publish_states([_waiting_state(prompt="Pick model", answer_style="cursor",
+                                      options=["Alpha", "Beta"], selected=0)],
+                      record_history=False)
+    assert w.snooze_pane("%4", None)[0] == "ok"
+    w._publish_states([_waiting_state(prompt="Pick model", answer_style="cursor",
+                                      options=["Alpha", "Beta"], selected=1)],
+                      record_history=False)
+    assert w.states[0]["snooze"] == {"until": None}
+    w._publish_states([_waiting_state(prompt="Pick model", answer_style="cursor",
+                                      options=["Gamma", "Delta"], selected=0)],
+                      record_history=False)
+    assert "snooze" not in w.states[0]
+
+    # 4. Free-text suggested replies changing do NOT wake an unchanged prompt.
+    w._publish_states([_waiting_state(prompt="What next?", answer_style="text",
+                                      options=["Run tests"])], record_history=False)
+    assert w.snooze_pane("%4", None)[0] == "ok"
+    w._publish_states([_waiting_state(prompt="What next?", answer_style="text",
+                                      options=["Ship it"])], record_history=False)
+    assert w.states[0]["snooze"] == {"until": None}
+
+    # 5. Leaving waiting-on-user and drop_question both wake.
     w._publish_states([_waiting_state(activity="running", waiting_on=None)], record_history=False)
     assert "snooze" not in w.states[0]
-
-    # 4. User input (note_input) wakes.
     w._publish_states([_waiting_state()], record_history=False)
-    assert w.snooze_pane("%4", None)[0] == "ok"
-    assert w.states[0]["snooze"] == {"until": None}
-    w.note_input("%4")
-    assert "snooze" not in w.states[0]
-
-    # 5. drop_question wakes.
     assert w.snooze_pane("%4", future)[0] == "ok"
     w.drop_question("%4", "Approve deploy?")
     assert "snooze" not in w.states[0]
 
 
-def test_watcher_snooze_persists_across_restart(tmp_path: Path):
+def test_watcher_snooze_survives_startup_placeholder_and_expunge(tmp_path: Path):
     w1, hist = _watcher(tmp_path)
     future = time.time() + 3600
     assert w1.snooze_pane("%4", future, birth="100")[0] == "ok"
 
-    # Simulated restart with a fresh Watcher reading the same SQLite DB.
+    # Simulated restart: tick 1 first publishes an `unknown` placeholder (no parsed_at)
+    # before the real classified card lands. The saved snooze must survive the placeholder.
     w2 = Watcher(None, use_llm=False, history=hist)
     w2._load_checkpoints("srv-1", None)
     w2._server = "srv-1"
     w2._birth["%4"] = "100"
+    placeholder = {"pane_id": "%4", "birth": "100", "activity": "unknown"}
+    w2._publish_states([placeholder], record_history=False)
+    assert "snooze" not in w2.states[0]
+    assert hist.load_snoozes()  # still pending in DB
+
     w2._publish_states([_waiting_state()], record_history=False)
     assert w2.states[0]["snooze"] == {"until": future}
 
-    # If the prompt changed while the daemon was down, the restored snooze auto-wakes.
-    w3 = Watcher(None, use_llm=False, history=hist)
-    w3._load_checkpoints("srv-1", None)
-    w3._server = "srv-1"
-    w3._birth["%4"] = "100"
-    w3._publish_states([_waiting_state(prompt="New prompt after restart")], record_history=False)
-    assert "snooze" not in w3.states[0]
+    # Expunge removes pane_snoozes alongside pane_checkpoints.
+    uid = pane_key("srv-1", "%4", "100")
+    assert w2.forget_checkpoint(uid) is True
+    assert hist.load_snoozes() == {}
+
+    # A stale save from an older generation is skipped once a newer wake bumped _snooze_gen.
+    stale_gen = w2._snooze_gen.get("%4", 0)
+    w2.wake_pane("%4")
+    w2._persist_snooze("%4", stale_gen, "save", uid=uid, server="srv-1",
+                       until=future, ask_digest="stale")
     assert hist.load_snoozes() == {}
 
 
-def test_push_suppressed_while_snoozed_and_re_alerts_after_wake(tmp_path: Path):
+def test_push_uses_wall_clock_and_rechecks_live_snooze(tmp_path: Path):
     store = push.PushStore(tmp_path / "push.json")
     store.upsert({"endpoint": "https://push.example/1", "keys": {"p256dh": "k", "auth": "a"}})
-    now = 1_000_000.0
-    pane = {**_waiting_state(), "snooze": {"until": now + 3600}}
+    mono = 100.0
+    wall = 1_700_000_000.0
+    pane = {**_waiting_state(), "snooze": {"until": wall + 60}}
 
     watcher = MagicMock()
     watcher.is_stale.return_value = False
     watcher.booted.return_value = True
     watcher.pane_parse_valid.return_value = True
     watcher.pane_birth.return_value = "100"
+    watcher.is_snoozed.side_effect = lambda _pid, w: pane.get("snooze", {}).get("until", 0) > w
     watcher.states = [pane]
 
     sender = MagicMock()
     sender.send.return_value = True
-    mgr = push.PushManager(watcher, store, sender=sender, clock=lambda: now)
+    mgr = push.PushManager(watcher, store, sender=sender, clock=lambda: mono,
+                           wall_clock=lambda: wall)
 
-    # While snoozed, evaluate skips the pane and does not mark the turn told.
+    # While wall < until, evaluate skips without telling (even though mono != wall).
     mgr.evaluate()
-    now += push.SETTLE_SECONDS + 1
+    mono += push.SETTLE_SECONDS + 1
     mgr.evaluate()
     assert sender.send.call_count == 0
     assert not store.told("%4:100", "t1")
 
-    # Once woken, settle window passes and push fires.
-    pane.pop("snooze")
+    # Once wall passes until (while snapshot STILL carries stale snooze dict), push fires.
+    wall += 61
     mgr.evaluate()
-    now += push.SETTLE_SECONDS + 1
+    mono += push.SETTLE_SECONDS + 1
     mgr.evaluate()
     assert sender.send.call_count == 1
     assert store.told("%4:100", "t1")
 
-    # Snoozing again forgets the told turn so a future wake can notify again.
+    # If a concurrent snooze lands before enqueue, the live is_snoozed recheck blocks sending.
     mgr.forget_turn("%4", "100")
+    pane.pop("snooze")
+    watcher.is_snoozed.side_effect = lambda _pid, _w: True
+    mgr.evaluate()
+    mono += push.SETTLE_SECONDS + 1
+    mgr.evaluate()
+    assert sender.send.call_count == 1
     assert not store.told("%4:100", "t1")
 
 
-def test_http_snooze_and_wake_routes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_http_snooze_wake_and_reply_delivery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     w, _ = _watcher(tmp_path)
-    push_mgr = MagicMock()
+    push_mgr = push.PushManager(w, push.PushStore(tmp_path / "push.json"), sender=MagicMock())
     monkeypatch.setattr(server.app.state, "watcher", w, raising=False)
     monkeypatch.setattr(server.app.state, "push", push_mgr, raising=False)
+    fake_pane = SimpleNamespace(id="%4", pid="100", session="work")
+    monkeypatch.setattr(tmux, "find_pane", lambda pid: fake_pane if pid == "%4" else None)
+    monkeypatch.setattr(tmux, "send_keys", lambda *_a, **_kw: None)
     client = TestClient(server.app)
 
     # Past deadline rejected with 400.
     r = client.post("/api/panes/%254/snooze", json={"until": time.time() - 10})
     assert r.status_code == 400
 
-    # Valid timed snooze succeeds and forgets push turn.
+    # Wrong ask_id rejected with 409.
     until = time.time() + 1800
-    r = client.post("/api/panes/%254/snooze", json={"until": until, "birth": "100"})
+    r = client.post("/api/panes/%254/snooze",
+                    json={"until": until, "birth": "100", "ask_id": "stale"})
+    assert r.status_code == 409
+
+    # Valid timed snooze succeeds.
+    ask_id = w.states[0]["ask_id"]
+    r = client.post("/api/panes/%254/snooze",
+                    json={"until": until, "birth": "100", "ask_id": ask_id})
     assert r.status_code == 200
     assert r.json() == {"ok": True, "snooze": {"until": until}}
-    push_mgr.forget_turn.assert_called_once_with("%4", "100")
 
-    # Indefinite snooze (until=None) succeeds.
-    r = client.post("/api/panes/%254/snooze", json={"until": None, "birth": "100"})
+    # Submitting a reply via /send (enter=True) wakes the snoozed pane.
+    r = client.post("/api/panes/%254/send", json={"keys": "yes", "enter": True, "literal": True})
     assert r.status_code == 200
-    assert r.json() == {"ok": True, "snooze": {"until": None}}
+    assert "snooze" not in w.states[0]
 
-    # Wrong birth returns 409; missing pane returns 404.
-    r = client.post("/api/panes/%254/snooze", json={"until": None, "birth": "999"})
-    assert r.status_code == 409
-    assert client.post("/api/panes/%2599/snooze", json={"until": None}).status_code == 404
+    # Indefinite snooze succeeds; bare non-Enter key does NOT wake it.
+    assert client.post("/api/panes/%254/snooze",
+                       json={"until": None, "birth": "100", "ask_id": ask_id}).status_code == 200
+    assert client.post("/api/panes/%254/send",
+                       json={"keys": "Down", "enter": False, "literal": False}).status_code == 200
+    assert w.states[0]["snooze"] == {"until": None}
 
-    # Wake clears snooze; mismatched birth returns 409.
+    # Explicit DELETE wakes it.
     assert client.delete("/api/panes/%254/snooze?birth=999").status_code == 409
-    r = client.delete("/api/panes/%254/snooze?birth=100")
-    assert r.status_code == 200
+    assert client.delete("/api/panes/%254/snooze?birth=100").status_code == 200
     assert "snooze" not in w.states[0]

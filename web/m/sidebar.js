@@ -22,7 +22,7 @@ const save = () => { try { localStorage.setItem(KEY, JSON.stringify(prefs)); } c
 
 const rank = (p) => needsYou(p) ? 0 : isRunning(p) ? 1 : isSnoozed(p) ? 2 : isRecent(p) ? 3 : 4;
 export const SHOW = { attention: "Needs you", working: "Working", blocked: "Quota blocked", snoozed: "Snoozed", finished: "Just finished", stale: "Stale", idle: "Idle" }; // the sections, by filter name
-const STATES = [["run", "working"], ["blocked", "blocked"], ["snoozed", "snoozed"], ["done", "finished"], ["stale", "stale"], ["idle", "idle"]].map(([id, f]) => [id, SHOW[f], (p) => FILTERS[f](p)]); // the filters' own sets (no index as nowMs)
+const STATES = [["run", "working"], ["blocked", "blocked"], ["snoozed", "snoozed"], ["done", "finished"], ["stale", "stale"], ["idle", "idle"]].map(([id, f]) => [id, SHOW[f], (p, now) => FILTERS[f](p, now)]); // explicit now: never array index
 export const SORTS = { updated: "Last activity", session: "Session order" }; // app.js keeps the choice
 const HOVER_MS = 350;
 const bySession = () => prefs.by === "session" && !oneSession(); // one session is one group: by state instead
@@ -31,20 +31,21 @@ const bySession = () => prefs.by === "session" && !oneSession(); // one session 
 const searched = { query: "", fold: {} };
 function groups(subset, query, sort) {
   if (searched.query !== query) Object.assign(searched, { query, fold: {} });
+  const now = Date.now();
   // Session order is the order the watcher publishes, tmux's own: a stable sort that ties keeps it.
   const order = sort === "session" ? () => 0 : (a, b) => rank(a) - rank(b) || newestFirst(a, b);
-  const rest = subset.filter((p) => !needsYou(p)).sort(order); // in session order, the sessions are too
+  const rest = subset.filter((p) => !needsYou(p, now)).sort(order); // in session order, the sessions are too
   const list = bySession()
     ? [...new Set(rest.map((p) => p.session))].map((s) => {
       const panes = rest.filter((p) => p.session === s);
       return { id: `session:${s}`, label: s || "Session", panes };
     })
     : STATES.map(([id, label, test]) => {
-      const panes = rest.filter(test);
+      const panes = rest.filter((p) => test(p, now));
       panes.forEach((p) => rest.splice(rest.indexOf(p), 1)); // each pane lands in its first matching state
       return { id, label, panes };
     });
-  list.unshift({ id: "need", label: "Needs you", panes: subset.filter(needsYou), alert: true });
+  list.unshift({ id: "need", label: "Needs you", panes: subset.filter((p) => needsYou(p, now)), alert: true });
   for (const g of list) {
     g.panes.sort(order);
     g.cards = prefs.cards[g.id] ?? g.id === "need";

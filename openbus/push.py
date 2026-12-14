@@ -510,16 +510,18 @@ def _push_text(value, limit: int) -> str:
 
 class PushManager:
     def __init__(self, watcher, store: PushStore | None = None, *, clock=time.monotonic,
-                 sender=None, scratch: Path | None = None, shoot=lambda _item: None,
-                 settled=lambda _item: None):
+                 wall_clock=time.time, sender=None, scratch: Path | None = None,
+                 shoot=lambda _item: None, settled=lambda _item: None):
         self.watcher = watcher
         self.store = store or PushStore()
         self.sender = sender or PushSender(self.store)
         self.clock = clock
+        self.wall_clock = wall_clock
         self._stable: dict[str, tuple[str, float, str | None]] = {}  # fp, since, turn
         self._rates: dict[tuple[str, str | None], deque[float]] = defaultdict(deque)
         self._nonces: dict[str, dict] = {}
         self._lock = threading.Lock()
+        self.snooze_lock = threading.Lock()  # orders push enqueue/tell against snooze+forget
         self._stopping = threading.Event()
         self._task: asyncio.Task | None = None
         self.scratch = scratch  # the scratch dir whose pending pages notify as they land
@@ -689,6 +691,7 @@ class PushManager:
         if self._stopping.is_set() or self.watcher.is_stale():
             return
         now = self.clock()
+        wall_now = self.wall_clock()
         booted = self.watcher.booted()  # before the copy: then it lists every pane
         panes = [dict(s) for s in self.watcher.states]
         active: set[tuple[str, str]] = set()
@@ -705,7 +708,7 @@ class PushManager:
                 continue
             snooze = pane.get("snooze")
             if isinstance(snooze, dict) and (
-                    snooze.get("until") is None or float(snooze["until"]) > now):
+                    snooze.get("until") is None or float(snooze["until"]) > wall_now):
                 continue
             # The snapshot's own birth: held_question checks it against the live one, so
             # a recycled pane id can never inherit this question.
@@ -803,10 +806,19 @@ class PushManager:
                 "actions": [{"action": f"answer:{index}", "title": _push_text(text, 50)}
                             for index, text in offered],
             }
-            if self._stopping.is_set() or not self.sender.send(payload):
-                if nonce:
-                    with self._lock:
-                        self._nonces.pop(nonce, None)
-                continue
-            self.store.tell(_pane_key(pane), turn)
+            with self.snooze_lock:
+                # Recheck live snooze state under the same lock that serializes snooze+forget
+                # so a concurrent snooze never loses its forget_turn or gets a stray buzz.
+                is_snoozed = getattr(self.watcher, "is_snoozed", None)
+                if callable(is_snoozed) and is_snoozed(pane_id, self.wall_clock()):
+                    if nonce:
+                        with self._lock:
+                            self._nonces.pop(nonce, None)
+                    continue
+                if self._stopping.is_set() or not self.sender.send(payload):
+                    if nonce:
+                        with self._lock:
+                            self._nonces.pop(nonce, None)
+                    continue
+                self.store.tell(_pane_key(pane), turn)
             rate.append(now)

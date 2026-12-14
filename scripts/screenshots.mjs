@@ -122,16 +122,16 @@ const SHOTS = [
 ];
 
 async function openSnoozeSheet(page) {
-  if (!await page.locator("#question-snooze").count()) return;
-  await page.click("#question-snooze");
+  if (!await page.locator("#snooze-dialog").count()) return; // base tree predates snooze
+  await loud(page.click("#question-snooze"), "could not click Snooze button");
   await loud(page.waitForSelector("#snooze-dialog[open]"), "snooze sheet did not open");
 }
 async function snoozePane(page) {
-  if (!await page.locator("#question-snooze").count()) return;
-  if (await page.locator("#question-snooze").isVisible()) {
-    await page.click("#question-snooze");
+  if (!await page.locator("#snooze-dialog").count()) return; // base tree predates snooze
+  if (!await page.locator("#snooze-bar").isVisible()) {
+    await loud(page.click("#question-snooze"), "could not click Snooze button");
     await loud(page.waitForSelector("#snooze-dialog[open]"), "snooze sheet did not open");
-    await page.locator("#snooze-choices button", { hasText: "2 hours" }).click();
+    await loud(page.locator("#snooze-choices button", { hasText: "2 hours" }).click(), "could not pick 2 hours");
   }
   await loud(page.waitForSelector("#snooze-bar:not([hidden])"), "snooze bar did not appear");
 }

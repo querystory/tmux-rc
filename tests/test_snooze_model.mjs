@@ -34,7 +34,7 @@ test("snoozed pane leaves Needs you without counting as Running", () => {
   assert.equal(activityClass(p, NOW), "snoozed");
   assert.equal(isRunning(p, NOW), false);
   assert.equal(activityLabel(p, NOW), "Snoozed · 2h");
-  assert.equal(stateOf(p), 2); // Idle in Atlas/Graph, never Needs you (0) or Running/Waiting (5)
+  assert.equal(stateOf(p, NOW), 2); // Idle in Atlas/Graph, never Needs you (0) or Running/Waiting (5)
 });
 
 test("expired snooze immediately returns to Needs you", () => {
@@ -43,6 +43,7 @@ test("expired snooze immediately returns to Needs you", () => {
   assert.equal(needsYou(p, NOW), true);
   assert.equal(activityClass(p, NOW), "waiting");
   assert.equal(activityLabel(p, NOW), "Needs you");
+  assert.equal(stateOf(p, NOW), 0);
 });
 
 test("indefinite snooze (until: null) stays snoozed", () => {

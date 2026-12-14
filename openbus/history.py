@@ -380,22 +380,16 @@ class History:
             rows = db.execute("SELECT * FROM pane_snoozes").fetchall()
         return {r["uid"]: dict(r) for r in rows}
 
-    def save_snooze(self, uid: str, server: str, until: float | None, ask_key: str) -> None:
-        try:
-            with self.connect() as db:
-                db.execute("INSERT OR REPLACE INTO pane_snoozes VALUES (?, ?, ?, ?)",
-                           (uid, server, until, ask_key))
-        except (OSError, sqlite3.Error):
-            logger.warning("Could not persist pane snooze", exc_info=True)
+    def save_snooze(self, uid: str, server: str, until: float | None, ask_digest: str) -> None:
+        with self.connect() as db:
+            db.execute("INSERT OR REPLACE INTO pane_snoozes VALUES (?, ?, ?, ?)",
+                       (uid, server, until, ask_digest))
 
     def delete_snoozes(self, uids: list[str]) -> None:
         if not uids:
             return
-        try:
-            with self.connect() as db:
-                db.executemany("DELETE FROM pane_snoozes WHERE uid=?", [(u,) for u in uids])
-        except (OSError, sqlite3.Error):
-            logger.warning("Could not delete pane snoozes", exc_info=True)
+        with self.connect() as db:
+            db.executemany("DELETE FROM pane_snoozes WHERE uid=?", [(u,) for u in uids])
 
     def record_usage(self, rows: list[tuple]) -> None:
         """(provider, account, window, seconds, t, pct, resets_at) rows. A Codex sample is

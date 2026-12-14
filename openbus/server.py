@@ -31,7 +31,7 @@ import threading
 import time
 import urllib.error
 from collections.abc import Callable
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager, nullcontext, suppress
 from dataclasses import replace
 from functools import partial
 from http import HTTPStatus
@@ -258,6 +258,7 @@ class RenameBody(BaseModel):
 class SnoozeBody(BaseModel):
     until: float | None = None  # Unix epoch seconds, or None for "until new ask"
     birth: str = ""
+    ask_id: str = ""  # digest of the question shown when the sheet opened
 
 
 class ClickBody(BaseModel):
@@ -1002,6 +1003,7 @@ def push_answer(body: PushAnswerBody, request: Request):
                outcome=f"error: {exc}"[:80])
         raise
     _audit(request, "push_answer", pane_id, detail="actor=push-action", keys=keys)
+    app.state.watcher.wake_pane(pane_id)
     return {"ok": True}
 
 
@@ -1273,6 +1275,10 @@ def send(pane_id: str, body: SendBody, request: Request):
     # instead of waiting on an agent that never heard it.
     if shown and shown[0] is not None and not _redrawn(pane.id, shown[0]):
         after = {"took": False}
+    # Clear any active snooze on a delivered reply (a submitted Enter or an accepted one-key
+    # menu answer), never on refused input or bare cursor navigation inside a picker.
+    elif fp or (body.enter and body.picker is None):
+        w.wake_pane(pane.id)
     return {"ok": True, **after}
 
 
@@ -1885,18 +1891,25 @@ def snooze_pane(pane_id: str, body: SnoozeBody, request: Request):
             or body.until > now + MAX_SNOOZE_SECONDS):
         _audit(request, "snooze", pane_id, f"until={body.until}", outcome="rejected: invalid until")
         raise HTTPException(400, "snooze deadline must be a finite time within 30 days")
-    status, snooze = app.state.watcher.snooze_pane(pane_id, body.until, birth=body.birth)
+    push = getattr(app.state, "push", None)
+    guard = push.snooze_lock if push is not None else nullcontext()
+    with guard:
+        status, snooze = app.state.watcher.snooze_pane(
+            pane_id, body.until, birth=body.birth, ask_id=body.ask_id)
+        if status == "ok" and push is not None:
+            push.forget_turn(pane_id, app.state.watcher.pane_birth(pane_id))
     if status == "not_found":
         _audit(request, "snooze", pane_id, outcome="rejected: pane not found")
         raise HTTPException(404, "pane not found")
     if status == "birth_mismatch":
         _audit(request, "snooze", pane_id, outcome="rejected: the pane changed")
         raise HTTPException(409, "the pane changed")
+    if status == "ask_mismatch":
+        _audit(request, "snooze", pane_id, outcome="rejected: the question changed")
+        raise HTTPException(409, "the question changed")
     if status != "ok":
         _audit(request, "snooze", pane_id, outcome="rejected: pane does not need you")
         raise HTTPException(409, "pane does not need you right now")
-    if push := getattr(app.state, "push", None):
-        push.forget_turn(pane_id, app.state.watcher.pane_birth(pane_id))
     _audit(request, "snooze", pane_id, f"until={body.until}")
     return {"ok": True, "snooze": snooze}
 
@@ -2504,6 +2517,7 @@ async def _compose(pane_id: str, request: Request):
     else:
         await asyncio.to_thread(
             _input_attempt, pane.id, _deliver_composer, pane.id, birth or pane.pid, segments)
+    app.state.watcher.wake_pane(pane.id)
     _audit(request, "compose", pane_id,
            detail="secret" if secret else f"{len(segments)} segments")
     return {"ok": True}

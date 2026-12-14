@@ -530,7 +530,7 @@ function renderList() {
   show("empty", !subset.length);
   text($("empty"), emptyMessage(query));
   // Empty, while panes the filter hides need you: say so, a click from them.
-  const needing = subset.length ? [] : panes.filter(needsYou), hidden = needing.length, accts = accounts.on();
+  const needing = subset.length ? [] : panes.filter((p) => needsYou(p)), hidden = needing.length, accts = accounts.on();
   // A phone's list narrowed by the filter menu says so at its foot too, a tap from all of them.
   const scopedOn = !hidden && !WIDE.matches && accts.length + filter.length + scope.tools.length > 0, scoped = subset.filter((p) => !outside.has(p.pane_id)).length; // not the pinned
   show("empty-needs", hidden > 0 || scopedOn);
@@ -3058,10 +3058,10 @@ function snoozePresets(nowMs = Date.now()) {
     ["Until new ask", "Wakes when the prompt changes or you reply", null],
   ];
 }
-async function submitSnooze(paneId, until, birth = "") {
+async function submitSnooze(paneId, until, birth = "", askId = "") {
   $("snooze-choices").inert = true;
   try {
-    const res = await post(paneUrl(paneId, "snooze"), { until, birth });
+    const res = await post(paneUrl(paneId, "snooze"), { until, birth, ask_id: askId });
     const target = panes.find((p) => p.pane_id === paneId);
     if (target) target.snooze = res?.snooze ?? { until };
     $("snooze-dialog").close();
@@ -3090,7 +3090,7 @@ function openSnooze(paneId = active) {
   text($("snooze-what"), `${paneName(pane)} · ${snoozed ? snoozeUntilText(pane.snooze?.until) : "Hides from Needs you and pauses push alerts until then."}`);
   const rows = [
     ...(snoozed ? [["Wake now", "Return to Needs you right away", () => wakePane(pane.pane_id)]] : []),
-    ...snoozePresets().map(([label, sub, until]) => [label, sub, () => submitSnooze(pane.pane_id, until, pane.birth ?? "")]),
+    ...snoozePresets().map(([label, sub, until]) => [label, sub, () => submitSnooze(pane.pane_id, until, pane.birth ?? "", pane.ask_id ?? "")]),
   ];
   $("snooze-choices").replaceChildren(...rows.map(([label, sub, go]) => {
     const b = document.createElement("button"); b.type = "button";
