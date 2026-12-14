@@ -11,7 +11,9 @@ about the screens you reach for once that is your problem. They need no setup be
 [Get started](getting-started.md) and [Configure your agents](agent-setup.md) cover, with
 one exception: resuming a stopped session, and restoring after a reboot, need the
 `agent-history` helper, which `make install-units` builds
-([Run it as a service](https://github.com/querystory/tmux-rc#run-it-as-a-service)).
+([Run it as a service](https://github.com/querystory/tmux-rc#run-it-as-a-service)). They
+do need the model that reads each pane: with `TMUXRC_NO_LLM=1` no pane is classified, so
+nothing reaches Quota blocked or the Idle list.
 
 <p align="center">
   <img src="../docs/img/website-usage-phone.png" alt="Plan usage on the phone, last 7 days: a 5-hour chart with the Claude plan at 15%, red triangles along the top where past windows hit the limit, and a Weekly chart with the Claude plan at 89% and Codex at 40% with a forecast in red, full Fri 3:36a, beside its reset time" width="280">
@@ -54,7 +56,7 @@ there is, and says so when it has nothing:
   minutes and then reads "unavailable" rather than show a stale figure. On macOS, where
   the login sits in the Keychain, it always reads unavailable.
 - **Antigravity and Gemini CLI** come from the quota calls those tools make themselves.
-  The login is read from the desktop keyring; a pane on gcloud
+  The login is read from the desktop keyring, or Gemini CLI's own credentials file; a pane on gcloud
   ADC bills a cloud project and has no plan window to show.
 - **The forecast is a pace, not a prediction.** It is a straight line through this
   window's readings, so it answers "at this rate" and is slow to notice a sudden burst.
@@ -75,9 +77,10 @@ or carry the work elsewhere.
 To carry it, open the pane's "…" menu: **Move to another agent…** takes a Claude Code
 conversation to Codex, or a Codex one to Claude Code, in a new window beside the old one.
 The item shows only when the other agent is signed in on this machine. Your messages and
-the replies go over word for word, and each tool call and its output as a text note, so
-the other vendor sees those too; the model's private reasoning stays behind. A very long
-conversation may arrive with long results or middle turns cut.
+the replies go over word for word, and each tool call and its output as a text note cut
+to 4,000 characters, so the other vendor sees those too. Images become a placeholder, and
+the model's private reasoning stays behind. A very long Codex conversation also loses
+middle turns on its way to Claude Code.
 
 The move is a copy. The old pane keeps running until you exit it, and the original
 conversation stays readable where it was. What a move copies:
@@ -115,8 +118,7 @@ What to keep in mind:
   ones; it never stops or hides anything. Tap a row to read it yourself before you decide.
 - **Pull request states are facts** from GitHub, not a model's guess. A session with pull
   requests gets no verdict on a machine where `gh` does not work.
-- **A row without a verdict** (not read yet, or the daemon runs without a model) can still
-  be read and stopped by hand.
+- **A row without a verdict yet** can still be read and stopped by hand.
 - **Nothing is stopped automatically,** however long it has been idle.
 - **Only Claude Code sessions are listed** today.
 
@@ -131,10 +133,10 @@ Why it works this way: [stale sessions](design/stale-sessions.md) and
   [Design note](design/fleet-graph.md).
 - **Reboot without losing the fleet.** tmux-rc records the layout and which conversation
   each pane holds, and after a reboot offers it back: you tick what returns, and each
-  Claude Code, Codex or omp agent resumes into its own conversation. Anything else comes
-  back as a shell in its folder.
+  Claude Code, Codex or omp agent whose conversation was recorded before the reboot
+  resumes into it. Anything else comes back as a shell in its folder.
   [What comes back](https://github.com/querystory/tmux-rc#reboot-without-losing-your-fleet),
   and [the design](design/reboot-restore.md).
-- **A digest of what got done.** `make install-digest` adds a daily and a weekly page, on
-  [Scratch](scratch.md) and as a card on the dashboard, that sort the fleet's changes by
-  theme of work and say what needs you. [Design note](design/digest.md).
+- **A digest of what got done.** With [Scratch](scratch.md) set up, `make install-digest`
+  adds a daily and a weekly page there, and a card on the dashboard, that sort the
+  fleet's changes by theme of work and say what needs you. [Design note](design/digest.md).

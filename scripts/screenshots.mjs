@@ -312,7 +312,7 @@ async function noTmux(page, ready = ".start-session:not([hidden])") {
   await page.waitForSelector(ready);
 }
 // Just after a reboot: no tmux, and the demo fleet's dead server on offer.
-async function tickStale(page) { for (const box of await page.locator(".restore-card [data-pane]").all()) if (!(await box.getAttribute("data-pane")).startsWith("%17 ")) await box.check(); } // a pick is "pane birth session"
+async function tickStale(page) { for (const box of await page.locator(".restore-card [data-pane]").all()) if (!(await box.getAttribute("data-pane")).startsWith("%17 ")) await box.check(); await page.locator('[data-act="stop"]').scrollIntoViewIfNeeded(); } // a pick is "pane birth session"; the Stop button stays in the shot
 // A row's reader, once its turns are in. A base without the tabs shoots as is; with them, a reader
 // that never draws fails the shot rather than passing off the list as it.
 function readStale(tab) {
