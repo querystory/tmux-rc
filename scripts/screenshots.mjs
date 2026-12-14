@@ -10,6 +10,7 @@ import path from "node:path";
 import { PHONE, STILL, WIDE, chat, pace, settle, start, startDemo } from "./demo_browser.mjs";
 
 const [out = ".screenshots", tree = process.cwd()] = process.argv.slice(2);
+const IS_BASE = process.env.TMUXRC_SHOT_SIDE === "base";
 const HD = { width: 1920, height: 1080 };
 // A wait a shot requires: its failure fails the run (the runner shoots past any other step error).
 const loud = (wait, what) => wait.catch((e) => { throw Object.assign(new Error(`${what}: ${e.message}`), { loud: true }); });
@@ -122,12 +123,12 @@ const SHOTS = [
 ];
 
 async function openSnoozeSheet(page) {
-  if (!await page.locator("#snooze-dialog").count()) return; // base tree predates snooze
+  if (IS_BASE && !await page.locator("#snooze-dialog").count()) return; // base tree predates snooze
   await loud(page.click("#question-snooze"), "could not click Snooze button");
   await loud(page.waitForSelector("#snooze-dialog[open]"), "snooze sheet did not open");
 }
 async function snoozePane(page) {
-  if (!await page.locator("#snooze-dialog").count()) return; // base tree predates snooze
+  if (IS_BASE && !await page.locator("#snooze-dialog").count()) return; // base tree predates snooze
   if (!await page.locator("#snooze-bar").isVisible()) {
     await loud(page.click("#question-snooze"), "could not click Snooze button");
     await loud(page.waitForSelector("#snooze-dialog[open]"), "snooze sheet did not open");

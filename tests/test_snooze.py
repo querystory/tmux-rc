@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
+import sqlite3
 import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 from fastapi.testclient import TestClient
 
-from openbus import push, server, tmux
-from openbus.history import History, pane_key
+from openbus import live, push, server, tmux
+from openbus.history import History, pane_key, state_index
 from openbus.watcher import Watcher
 
 if TYPE_CHECKING:
@@ -264,7 +266,163 @@ def test_http_snooze_wake_and_reply_delivery(tmp_path: Path, monkeypatch: pytest
                        json={"keys": "Down", "enter": False, "literal": False}).status_code == 200
     assert w.states[0]["snooze"] == {"until": None}
 
+    # Terminal Enter key (literal=False, enter=False) also wakes an indefinite snooze.
+    assert client.post("/api/panes/%254/snooze",
+                       json={"until": None, "birth": "100", "ask_id": ask_id}).status_code == 200
+    assert client.post("/api/panes/%254/send",
+                       json={"keys": "Enter", "enter": False, "literal": False}).status_code == 200
+    assert "snooze" not in w.states[0]
+
     # Explicit DELETE wakes it.
+    assert client.post("/api/panes/%254/snooze",
+                       json={"until": None, "birth": "100", "ask_id": ask_id}).status_code == 200
     assert client.delete("/api/panes/%254/snooze?birth=999").status_code == 409
     assert client.delete("/api/panes/%254/snooze?birth=100").status_code == 200
     assert "snooze" not in w.states[0]
+
+
+def test_malformed_picker_options_do_not_crash_publish(tmp_path: Path):
+    w, _ = _watcher(tmp_path)
+    bad = _waiting_state("%4", answer_style="cursor")
+    bad["question"]["options"] = 3
+    bad["question"]["keys"] = 9
+    bad["question"]["items"] = 7
+    healthy = _waiting_state("%5", birth="200", prompt="Ship release?")
+    w._birth["%5"] = "200"
+
+    w._publish_states([bad, healthy], record_history=False)
+    assert len(w.states) == 2
+    assert w.states[0]["ask_id"]
+    assert w.states[1]["ask_id"]
+
+
+def test_offer_only_rewind_and_cursor_keymap_change_ask_id(tmp_path: Path):
+    w, _ = _watcher(tmp_path)
+    offer_a = {
+        "pane_id": "%4", "birth": "100", "activity": "waiting", "waiting_on": "user",
+        "question": None, "offers": ["Run tests"], "parsed_at": 1.0,
+    }
+    w._publish_states([offer_a], record_history=False)
+    assert w.snooze_pane("%4", None, birth="100", ask_id=w.states[0]["ask_id"])[0] == "ok"
+
+    # Replacing the offer on a questionless card changes ask_id and wakes the snooze.
+    offer_b = {**offer_a, "offers": ["Review changes"]}
+    w._publish_states([offer_b], record_history=False)
+    assert "snooze" not in w.states[0]
+    assert w.states[0]["ask_id"] != Watcher._ask_digest(offer_a)
+
+    # Rewind flag also distinguishes a questionless card.
+    rewind_card = {**offer_b, "offers": [], "rewind": True}
+    assert Watcher._ask_digest(rewind_card) != Watcher._ask_digest({**rewind_card, "rewind": False})
+
+    # Cursor keymap binding change changes ask_id, while highlight movement does not.
+    cur_enter = _waiting_state("%4", answer_style="cursor", selected=0)
+    cur_enter["question"]["keymap"] = {"next": "Down", "prev": "Up", "select": "Enter"}
+    cur_moved = _waiting_state("%4", answer_style="cursor", selected=1)
+    cur_moved["question"]["keymap"] = {"next": "Down", "prev": "Up", "select": "Enter"}
+    cur_tab = _waiting_state("%4", answer_style="cursor", selected=0)
+    cur_tab["question"]["keymap"] = {"next": "Down", "prev": "Up", "select": "Tab"}
+    assert Watcher._ask_digest(cur_enter) == Watcher._ask_digest(cur_moved)
+    assert Watcher._ask_digest(cur_enter) != Watcher._ask_digest(cur_tab)
+
+
+def test_retired_unread_startup_parse_keeps_saved_snooze_pending(tmp_path: Path):
+    w, h = _watcher(tmp_path)
+    until = time.time() + 3600
+    assert w.snooze_pane("%4", until, birth="100")[0] == "ok"
+
+    # Simulate daemon restart: first a prepublish placeholder, then a retired unread card
+    # (parsed_at set, parse_ok=False, _parse_valid=False, activity="unknown").
+    w2 = Watcher("", use_llm=False, history=h)
+    w2._server = "srv-1"
+    w2._birth = {"%4": "100"}
+    w2._load_checkpoints("srv-1", None)
+    w2._parse_valid["%4"] = False
+    retired = {
+        "pane_id": "%4", "birth": "100", "activity": "unknown",
+        "parsed_at": time.time(), "parse_ok": False,
+    }
+    w2._publish_states([retired], record_history=False)
+    assert h.load_snoozes()  # saved row still intact in SQLite
+
+    # Later valid parse of the same prompt restores the snooze.
+    w2._parse_valid["%4"] = True
+    w2._publish_states([_waiting_state()], record_history=False)
+    assert w2.states[0]["snooze"] == {"until": until}
+
+
+def test_failed_wake_sqlite_writes_require_durable_or_retry_safely(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+):
+    w, h = _watcher(tmp_path)
+    until = time.time() + 3600
+    assert w.snooze_pane("%4", until, birth="100")[0] == "ok"
+    uid = pane_key("srv-1", "%4", "100")
+
+    monkeypatch.setattr(server.app.state, "watcher", w, raising=False)
+    client = TestClient(server.app)
+
+    # Explicit DELETE fails loudly (503) and keeps in-memory snooze when SQLite is busy.
+    real_delete = h.delete_snoozes
+    monkeypatch.setattr(h, "delete_snoozes",
+                        MagicMock(side_effect=sqlite3.OperationalError("database is locked")))
+    assert client.delete("/api/panes/%254/snooze?birth=100").status_code == 503
+    assert w.is_snoozed("%4")
+    assert uid in h.load_snoozes()
+
+    # Automatic wake queues the failed delete for retry without resurrecting on restart.
+    w.wake_pane("%4")
+    assert not w.is_snoozed("%4")
+    assert uid in w._pending_snooze_deletes
+    monkeypatch.setattr(h, "delete_snoozes", real_delete)
+    w._flush_snooze_deletes()
+    assert uid not in w._pending_snooze_deletes
+    assert uid not in h.load_snoozes()
+
+    # A newer snooze cancels any pending failed delete so retry never wipes it.
+    assert w.snooze_pane("%4", until, birth="100")[0] == "ok"
+    monkeypatch.setattr(h, "delete_snoozes",
+                        MagicMock(side_effect=sqlite3.OperationalError("database is locked")))
+    w.wake_pane("%4")
+    assert uid in w._pending_snooze_deletes
+    monkeypatch.setattr(h, "delete_snoozes", real_delete)
+    assert w.snooze_pane("%4", until + 60, birth="100")[0] == "ok"
+    assert uid not in w._pending_snooze_deletes
+    w._flush_snooze_deletes()
+    assert uid in h.load_snoozes()
+
+
+def test_history_state_index_matches_atlas_for_snoozed_panes():
+    waiting = _waiting_state()
+    assert state_index(waiting) == 0
+    assert state_index({**waiting, "snooze": {"until": None}}) == 2
+
+
+def test_live_mode_dispatch_wakes_only_on_submitted_input(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+):
+    w, _ = _watcher(tmp_path)
+    assert w.snooze_pane("%4", None, birth="100")[0] == "ok"
+    monkeypatch.setattr(tmux, "send_keys", lambda *_a, **_kw: None)
+    ws = SimpleNamespace(send_json=AsyncMock())
+
+    # Cursor navigation via press_key("Up") does not submit and keeps snooze active.
+    up_fc = SimpleNamespace(name="press_key", args={"pane_id": "%4", "key": "Up"})
+    asyncio.run(live._dispatch(ws, None, up_fc, w, {}, expected_pid="100"))
+    assert w.is_snoozed("%4")
+
+    # Submitting Enter via press_key("Enter") wakes the snooze.
+    enter_fc = SimpleNamespace(name="press_key", args={"pane_id": "%4", "key": "Enter"})
+    asyncio.run(live._dispatch(ws, None, enter_fc, w, {}, expected_pid="100"))
+    assert not w.is_snoozed("%4")
+
+    # Submitting text with press_enter=True wakes the snooze; press_enter=False does not.
+    assert w.snooze_pane("%4", None, birth="100")[0] == "ok"
+    draft_fc = SimpleNamespace(name="type_in_pane",
+                               args={"pane_id": "%4", "text": "hi", "press_enter": False})
+    asyncio.run(live._dispatch(ws, None, draft_fc, w, {}, expected_pid="100"))
+    assert w.is_snoozed("%4")
+    send_fc = SimpleNamespace(name="type_in_pane",
+                              args={"pane_id": "%4", "text": "go", "press_enter": True})
+    asyncio.run(live._dispatch(ws, None, send_fc, w, {}, expected_pid="100"))
+    assert not w.is_snoozed("%4")

@@ -1275,9 +1275,11 @@ def send(pane_id: str, body: SendBody, request: Request):
     # instead of waiting on an agent that never heard it.
     if shown and shown[0] is not None and not _redrawn(pane.id, shown[0]):
         after = {"took": False}
-    # Clear any active snooze on a delivered reply (a submitted Enter or an accepted one-key
-    # menu answer), never on refused input or bare cursor navigation inside a picker.
-    elif fp or (body.enter and body.picker is None):
+    # Clear any active snooze on a delivered reply (a submitted Enter, an accepted one-key
+    # menu answer, or an explicit terminal Enter key), never on refused input, ordinary
+    # typing, or cursor navigation inside a picker.
+    elif (fp or (body.picker is None and (
+            body.enter or (not body.literal and body.keys in ("Enter", "KPEnter", "C-m"))))):
         w.wake_pane(pane.id)
     return {"ok": True, **after}
 
@@ -1917,9 +1919,13 @@ def snooze_pane(pane_id: str, body: SnoozeBody, request: Request):
 @app.delete("/api/panes/{pane_id}/snooze")
 def wake_pane(pane_id: str, request: Request, birth: str = ""):
     """Wake a snoozed pane immediately."""
-    if app.state.watcher.wake_pane(pane_id, birth=birth) == "birth_mismatch":
+    status = app.state.watcher.wake_pane(pane_id, birth=birth, require_durable=True)
+    if status == "birth_mismatch":
         _audit(request, "wake", pane_id, outcome="rejected: the pane changed")
         raise HTTPException(409, "the pane changed")
+    if status == "db_error":
+        _audit(request, "wake", pane_id, outcome="error: could not clear saved snooze")
+        raise HTTPException(503, "could not clear saved snooze; try again")
     _audit(request, "wake", pane_id)
     return {"ok": True}
 

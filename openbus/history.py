@@ -47,7 +47,10 @@ def default_path() -> Path:
 
 def state_index(pane: dict) -> int:
     activity = pane.get("activity")
-    if activity == "waiting" and pane.get("waiting_on") != "external": return 0
+    if activity == "waiting" and pane.get("waiting_on") != "external":
+        # Match Atlas (web/m/atlas.js stateOf): a snoozed Needs-you pane counts as Idle
+        # until it wakes, so the live strip and recorded Fleet chart agree.
+        return 2 if pane.get("snooze") else 0
     if activity == "running": return 1
     if activity == "compacting": return 4
     if activity == "waiting": return 5

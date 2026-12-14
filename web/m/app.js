@@ -3058,7 +3058,19 @@ function snoozePresets(nowMs = Date.now()) {
     ["Until new ask", "Wakes when the prompt changes or you reply", null],
   ];
 }
+function showSnoozeError(prefix, error) {
+  const msg = `${prefix}: ${error.detail || error.message}`;
+  if (error.status === 409 || error.status === 404) {
+    if ($("snooze-dialog").open) $("snooze-dialog").close();
+    notice(msg, 6000);
+    startState();
+    return;
+  }
+  if ($("snooze-dialog").open) text($("snooze-error"), msg);
+  else notice(msg, 6000);
+}
 async function submitSnooze(paneId, until, birth = "", askId = "") {
+  text($("snooze-error"), "");
   $("snooze-choices").inert = true;
   try {
     const res = await post(paneUrl(paneId, "snooze"), { until, birth, ask_id: askId });
@@ -3067,20 +3079,22 @@ async function submitSnooze(paneId, until, birth = "", askId = "") {
     $("snooze-dialog").close();
     render(); startState();
   } catch (error) {
-    notice(`Could not snooze: ${error.detail || error.message}`, 6000);
+    showSnoozeError("Could not snooze", error);
   } finally { $("snooze-choices").inert = false; }
 }
 async function wakePane(paneId) {
   const target = panes.find((p) => p.pane_id === paneId);
   const birth = target?.birth ?? "";
+  text($("snooze-error"), "");
+  if ($("snooze-dialog").open) $("snooze-choices").inert = true;
   try {
     await request(`${paneUrl(paneId, "snooze")}?birth=${encodeURIComponent(birth)}`, { method: "DELETE" });
     if (target) delete target.snooze;
     if ($("snooze-dialog").open) $("snooze-dialog").close();
     render(); startState();
   } catch (error) {
-    notice(`Could not wake: ${error.detail || error.message}`, 6000);
-  }
+    showSnoozeError("Could not wake", error);
+  } finally { $("snooze-choices").inert = false; }
 }
 function openSnooze(paneId = active) {
   const pane = panes.find((p) => p.pane_id === paneId);
@@ -3088,6 +3102,7 @@ function openSnooze(paneId = active) {
   const snoozed = isSnoozed(pane);
   text($("snooze-title"), snoozed ? "Change snooze" : "Snooze");
   text($("snooze-what"), `${paneName(pane)} · ${snoozed ? snoozeUntilText(pane.snooze?.until) : "Hides from Needs you and pauses push alerts until then."}`);
+  text($("snooze-error"), "");
   const rows = [
     ...(snoozed ? [["Wake now", "Return to Needs you right away", () => wakePane(pane.pane_id)]] : []),
     ...snoozePresets().map(([label, sub, until]) => [label, sub, () => submitSnooze(pane.pane_id, until, pane.birth ?? "", pane.ask_id ?? "")]),
