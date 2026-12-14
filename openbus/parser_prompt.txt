@@ -145,6 +145,9 @@ Return ONLY compact JSON. Include a field only if you can determine it — do no
                 chip). E.g. a usage-limit readout of limit: 36%/30% 5h/7d becomes the
                 single entry 36%/30% 5h/7d — keep it ONE entry, don't split or
                 restructure it. Never repeat model/context/cost/mode. At most 4.>],
+  "chrome_rows": <int — how many rows at the bottom of the screen sit below where the
+                  user types, counted one by one up from the last row, 0 if none; see
+                  "chrome_rows" below>,
   "session": "the agent's session name/title if it shows one — use it as the pane's "
              "name; omit if none is shown. Claude Code prints it at the far right of "
              "the line just above its status bar (e.g. 'tmux-rc-dev'); Codex puts it "
@@ -221,6 +224,12 @@ agent exited to a shell, it is not fresh. Report activity "idle" with it.
 "recent_sessions": only with "fresh", the titles of past sessions that welcome screen
 itself lists as resumable (Claude Code's "Recent activity" rows), each verbatim as shown,
 without its age ("2d ago"), most recent first, at most 5. Omit when it lists none.
+
+"chrome_rows": the number of rows at the bottom of the screen below where the user types:
+the agent's status and everything else it draws there, 0 if there are none. The app
+already shows that status in its own chips and card, and on a phone those rows waste
+space, so the terminal view keeps them just below the scroll fold, with the input line as
+the visible bottom, where the user can still scroll down to them.
 
 "offers": when the agent is blocked on the user or hands them the next step, and that action is text to
 send into this pane (a command it could not run itself, a reply it asks for word for word:

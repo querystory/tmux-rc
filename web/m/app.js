@@ -1650,8 +1650,19 @@ function clearCapture() { $("capture").replaceChildren(); captureLines = []; cap
 // the height a tail was reached at is kept, by every scroll to it and every resize, and a
 // shrink the observer has yet to see still counts as following.
 let termHeight = 0;
-const toTail = () => { const s = $("terminal-scroll"); s.scrollTop = s.scrollHeight; termHeight = s.clientHeight; };
-const following = () => { const s = $("terminal-scroll"); return s.scrollTop + Math.max(s.clientHeight, termHeight) >= s.scrollHeight - FOLLOW_SLACK_PX; };
+// The tail is where the user types: the status rows the parser counts under it
+// (chrome_rows) are on the chips and card already, so they stay a scroll below. A view
+// scrolled down to them, at the end (at the height last seen too), stays there.
+const tailEnd = (s) => {
+  const n = panes.find((p) => p.pane_id === active)?.chrome_rows, row = n < captureLines.length && captureLines[captureLines.length - n];
+  return row ? s.scrollTop + row.getBoundingClientRect().top - s.getBoundingClientRect().top : s.scrollHeight;
+};
+const toTail = () => {
+  const s = $("terminal-scroll"), rest = tailEnd(s) - s.clientHeight;
+  s.scrollTop = s.scrollTop > rest + 1 && s.scrollTop + Math.max(s.clientHeight, termHeight) >= s.scrollHeight - 1 ? s.scrollHeight : rest;
+  termHeight = s.clientHeight;
+};
+const following = () => { const s = $("terminal-scroll"); return s.scrollTop + Math.max(s.clientHeight, termHeight) >= tailEnd(s) - FOLLOW_SLACK_PX; };
 // One <span> per screen line, each ending in its own "\n" (except the last), so inside the
 // <pre>'s `white-space: pre` the layout and copied text are exactly what one innerHTML of
 // the whole frame gave — no extra CSS, and no block children to lose the newlines. The

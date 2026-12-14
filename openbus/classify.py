@@ -1369,6 +1369,15 @@ _TURN_LEFT_RE = {"codex": re.compile(r"^• ", re.MULTILINE),
                  "gemini": re.compile(r"^[ \t]*(?:✦|> \S)", re.MULTILINE)}
 
 
+def _ground_chrome_rows(result: dict, visible: str) -> None:
+    """Keep the model's count of status rows under the input line only where it leaves at
+    least one of the screen's rows above it, clamped to that. The terminal view rests on
+    the row above them (docs/design/live-view.md)."""
+    count, rows = result.pop("chrome_rows", None), len(visible.strip("\n").split("\n"))
+    if type(count) is int and count > 0 and rows > 1:
+        result["chrome_rows"] = min(count, rows - 1)
+
+
 def _ground_fresh(result: dict, text: str, visible: str) -> None:
     """Keep the model's "fresh" (an agent at its welcome screen, no conversation yet), or
     read it off a startup banner (_BANNER_RE), only where nothing on screen contradicts
@@ -1871,6 +1880,7 @@ def classify(  # noqa: PLR0913
     else:
         result.pop("working_prs", None)
     _ground_fresh(result, text, visible)
+    _ground_chrome_rows(result, visible)
     result["pane_id"] = pane.id
     # Prefer the agent's own session name (read from the pane by the LLM, e.g.
     # "tmux-rc-dev") over the tmux-derived label — it's what the user recognizes.
