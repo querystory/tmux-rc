@@ -393,3 +393,10 @@ def test_a_peers_scratch_card_wears_the_hubs_account_and_its_machines_colour():
         == {"account": "Team", "color": 1}
     # An account the hub can't place keeps its name, and none of the peer's colour.
     assert peers.rename_accounts([c], {"profiles": []}, remote)[0]["color"] is None
+    # Two of lab's logins named "Work": the card's pane says which, else it stays uncoloured.
+    on2 = {"": "/y", "lab": "/home/u/.claude-2"}
+    merged["profiles"].append({"name": "Other", "color": 3, "on": on2})
+    remote["lab"]["profiles"] = [{"name": "Work", "dir": "/home/u/.claude", "panes": []},
+                                 {"name": "Work", "dir": "/home/u/.claude-2", "panes": ["%9"]}]
+    assert peers.rename_accounts([c], merged, remote)[0]["color"] is None
+    assert peers.rename_accounts([{**c, "pane": "lab:%9"}], merged, remote)[0]["color"] == 3

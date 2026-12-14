@@ -480,12 +480,17 @@ def rename_accounts(cards: list[dict], merged: dict, remote: dict[str, dict]) ->
     """Peers' scratch cards named by the hub's accounts (merge_accounts): a card names its
     account as its machine does, and wears that machine's colour for it, so the same login
     would read differently on the hub's own cards. A card whose account the hub can't place
-    keeps its name, uncoloured."""
+    keeps its name, uncoloured: so does one whose name two of its machine's logins share,
+    unless its pane is still in one of them."""
     def hubs(card):
-        mine = next((p for p in remote.get(card["machine"], {}).get("profiles", [])
-                     if p.get("name") == card.get("account")), None)
-        return mine and next((q for q in merged.get("profiles", [])
-                              if q.get("on", {}).get(card["machine"]) == mine.get("dir")), None)
+        m = card["machine"]
+        named = [p for p in remote.get(m, {}).get("profiles", [])
+                 if p.get("name") == card.get("account")]
+        if len(named) > 1:
+            pane = (card.get("pane") or "").removeprefix(f"{m}{SEP}")
+            named = [p for p in named if pane in p.get("panes", [])]
+        return len(named) == 1 and next((q for q in merged.get("profiles", [])
+                                         if q.get("on", {}).get(m) == named[0].get("dir")), None)
     return [{**c, "account": hub["name"], "color": hub["color"]} if (hub := hubs(c))
             else {**c, "color": None} for c in cards]
 
