@@ -4,7 +4,7 @@ import { renderCaptureLines, linkifyText, besideHeld, keptRows } from "/terminal
 import { setupLiveMode } from "/m/live.js";
 import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, block } from "/m/composer.js";
 import { answerBody, pickCursorRow, STALE, UNTAKEN } from "/cursor-pick.js";
-import { setupPush } from "/push.js";
+import { setupPush, tappedPush } from "/push.js";
 import { linkGroups, askLink } from "/pr-links.js";
 import { needsYou, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, newestFirst, stillOnPane, paneName, AGENT_TOOLS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, loadedAssetVersion } from "/m/pane-model.js";
 import { tabIcon } from "/tab-icon.js";
@@ -3205,6 +3205,23 @@ const openLink = (url) => {
   const how = historyMode(location.hash, new URL(url, location.href).hash);
   history[`${how}State`](how === "replace" ? history.state : null, "", url); route();
 };
+// iOS opens a declarative push's address (push.py) only to start the app: a home-screen app
+// still running just comes forward on its last screen, and no worker code runs for the tap
+// (sw.js). So, back in view, it opens the newest push sent while it was away whose
+// notification is gone (tapped, or swiped away: nothing tells the two apart), unless its
+// address moved meanwhile (an iOS that did open it).
+let away = null;
+document.addEventListener("visibilitychange", async () => {
+  if (navigator.standalone !== true) return; // iOS's home-screen app only: elsewhere a tap reaches sw.js
+  if (document.hidden) { away = { at: Date.now(), href: location.href }; return; }
+  const left = away; away = null;
+  if (!left) return;
+  try {
+    const [sent, shown] = await Promise.all([request("/api/push/sent"), navigator.serviceWorker.ready.then((r) => r.getNotifications())]);
+    const url = left.href === location.href && tappedPush(sent, left.at, Date.now(), shown.map((n) => n.tag));
+    if (url) openLink(url);
+  } catch { /* no answer or no notification list: the app stays where it was */ }
+});
 // Pages that landed (push.py's news in /api/state), each told once: a notice with Open (a link
 // to the page itself, or to the gallery for several) and the Recent pages read again. A
 // notification is the push's alone, so a device that turned them off gets none, and two tabs

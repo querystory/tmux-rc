@@ -500,6 +500,11 @@ def _push_text(value, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
+def _stamp(log: deque, entry: dict) -> None:
+    """Log `entry` at a ms clock, strictly increasing however the clock steps: the app's cursor."""
+    log.append({**entry, "at": max(int(time.time() * 1000), log[-1]["at"] + 1 if log else 0)})
+
+
 class PushManager:
     def __init__(self, watcher, store: PushStore | None = None, *, clock=time.monotonic,
                  sender=None, scratch: Path | None = None, shoot=lambda _item: None,
@@ -525,6 +530,9 @@ class PushManager:
         # The last pages that landed, as their push said it, for every open app (/api/state):
         # its notice and its Recent.
         self.news: deque[dict] = deque(maxlen=10)
+        # The last pushes sent (tag, address, time), for an iPhone app that a tap brings
+        # forward without opening its address (/api/push/sent, app.js).
+        self.sent: deque[dict] = deque(maxlen=10)
 
     def start(self) -> None:
         self._task = asyncio.create_task(self._loop())
@@ -639,9 +647,7 @@ class PushManager:
                 self._waiting.pop(key)  # its mark came and went, its page untouched: no news
             elif verb and item["read"] and (verb == "Updated" or item["href"].endswith("/")):
                 if message := self._ready_push(item, now, verb):
-                    # the app's cursor: a ms clock, strictly increasing however the clock steps
-                    at = max(int(time.time() * 1000), self.news[-1]["at"] + 1 if self.news else 0)
-                    self.news.append({**message, "at": at})
+                    _stamp(self.news, message)
                     self.watcher.nudge()
                     self.shoot(item)  # the gallery's spinner polls for it
                     self._waiting.pop(key, None)
@@ -667,10 +673,17 @@ class PushManager:
             "tag": f"scratch:{item['name']}",
             "url": "/m#" + urlencode({"view": "scratch", "open": f"/scratch/{item['href']}"}),
             "actions": []}
-        sent = self.sender.send(message)
+        sent = self._send(message)
         if sent and pane:
             self._ready[(item["pane"], pane.get("birth"))] = now
         return message if sent or not self.store.subscriptions() else None
+
+    def _send(self, payload: dict) -> bool:
+        """Queue a push that opens an address, logging it in `sent` once queued."""
+        if not self.sender.send(payload):
+            return False
+        _stamp(self.sent, {"tag": payload["tag"], "url": payload["url"]})
+        return True
 
     def evaluate(self) -> None:
         if self._stopping.is_set() or self.watcher.is_stale():
@@ -786,7 +799,7 @@ class PushManager:
                 "actions": [{"action": f"answer:{index}", "title": _push_text(text, 50)}
                             for index, text in offered],
             }
-            if self._stopping.is_set() or not self.sender.send(payload):
+            if self._stopping.is_set() or not self._send(payload):
                 if nonce:
                     with self._lock:
                         self._nonces.pop(nonce, None)

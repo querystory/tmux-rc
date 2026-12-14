@@ -185,6 +185,20 @@ you" stays on the worker path, because a navigation would reload the page and lo
 chat it holds. An iOS older than 18.4 hands the declarative message to the worker,
 which unwraps it.
 
+iOS opens `navigate` only when the tap starts the app. An app that is still running
+in the background just comes forward on its last screen, often a scratch page, and
+WebKit skips `notificationclick` for a declarative notification, so no worker code runs.
+The device keeps one trace of the tap: the notification leaves the list that
+`getNotifications()` returns. The daemon logs the last pushes it queued
+(`/api/push/sent`, with its clock, so device clock skew drops out). When the home-screen
+app comes back into view, it opens the newest push sent while it was away whose tag is
+no longer listed, unless its address changed meanwhile, which means iOS did open it. A
+notification swiped away looks the same as one tapped. The cost is that opening the app
+after clearing its notifications lands on the newest of them, a session that did ask for
+the user. A stacked older notification under the same tag hides a tap, which then leaves
+the app where it was, as before. Browsers that run `notificationclick` (anything but an
+iOS home-screen app) never take this path.
+
 ### Subscriptions and keys
 
 Push subscriptions must survive a daemon restart — push exists precisely for when no

@@ -502,6 +502,32 @@ def test_free_text_question_deep_links_to_the_composer(tmp_path, monkeypatch):
     assert sender.payloads[0]["url"].endswith("&compose=1")
 
 
+def test_each_push_sent_is_logged_for_an_app_brought_back_by_its_tap(tmp_path, monkeypatch):
+    """iOS brings a running home-screen app forward without opening a push's address: the
+    app reads the pushes sent while it was away (/api/push/sent), each once it is queued."""
+    from fastapi.testclient import TestClient
+
+    from openbus import server
+
+    clock = [100.0]
+    watcher = Watcher()
+    watcher.states = [waiting()]
+    service, sender = manager(tmp_path, watcher, clock)
+    sender.available = False  # a full queue sends nothing, so logs nothing
+    service.evaluate()
+    clock[0] += push.SETTLE_SECONDS
+    service.evaluate()
+    assert list(service.sent) == []
+    sender.available = True
+    service.evaluate()
+    assert [(s["tag"], s["url"]) for s in service.sent] == [
+        (p["tag"], p["url"]) for p in sender.payloads] == [("block:%1", "/m#pane=%251&from=push")]
+    monkeypatch.setitem(server.app.state._state, "push", service)
+    answer = TestClient(server.app).get("/api/push/sent").json()
+    assert answer["sent"] == list(service.sent)
+    assert abs(answer["now"] - service.sent[0]["at"]) < 60_000  # one clock, in ms
+
+
 def test_cursor_question_never_focuses_the_text_composer(tmp_path, monkeypatch):
     clock = [100.0]
     watcher = Watcher()

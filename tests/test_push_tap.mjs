@@ -1,0 +1,28 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { tappedPush } from "../web/push.js";
+
+// The server's clock runs 5s ahead of the device's; the app hid at device time 1000.
+const sent = [
+  { tag: "block:%1", url: "/m#pane=%251", at: 5900 }, // before the hide
+  { tag: "block:%2", url: "/m#pane=%252", at: 6100 },
+  { tag: "scratch:wip", url: "/m#view=scratch&open=%2Fscratch%2Fwip%2F", at: 6200 },
+];
+const answer = { sent, now: 9000 }; // answered at device time 4000
+
+test("the newest push sent while away whose notification is gone is the one to open", () => {
+  assert.equal(tappedPush(answer, 1000, 4000, ["block:%2"]), "/m#view=scratch&open=%2Fscratch%2Fwip%2F");
+  assert.equal(tappedPush(answer, 1000, 4000, ["scratch:wip"]), "/m#pane=%252");
+});
+
+test("nothing opens while every push sent while away is still listed", () => {
+  assert.equal(tappedPush(answer, 1000, 4000, ["block:%2", "scratch:wip"]), null);
+  assert.equal(tappedPush({ sent: [], now: 9000 }, 1000, 4000, []), null);
+});
+
+test("a push from before the hide never opens, on the server's clock", () => {
+  // %1 went out at 5900 server time, 900 device time: before the hide at 1000.
+  assert.equal(tappedPush({ sent: sent.slice(0, 1), now: 9000 }, 1000, 4000, []), null);
+  // With no skew it would have been after the hide.
+  assert.equal(tappedPush({ sent: sent.slice(0, 1), now: 4000 }, 1000, 4000, []), "/m#pane=%251");
+});

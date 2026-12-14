@@ -970,6 +970,13 @@ def push_subscribe(body: PushSubscriptionBody, request: Request):
     return {"ok": True}
 
 
+@app.get("/api/push/sent")
+def push_sent():
+    """The last pushes sent and the server's ms clock now, for the app to place them on its own."""
+    push = getattr(app.state, "push", None)
+    return {"now": int(time.time() * 1000), "sent": list(push.sent) if push else []}
+
+
 @app.post("/api/push/unsubscribe")
 def push_unsubscribe(body: PushUnsubscribeBody, request: Request):
     removed = app.state.push.store.remove(body.endpoint)
