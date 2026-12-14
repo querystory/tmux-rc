@@ -1650,8 +1650,28 @@ function clearCapture() { $("capture").replaceChildren(); captureLines = []; cap
 // the height a tail was reached at is kept, by every scroll to it and every resize, and a
 // shrink the observer has yet to see still counts as following.
 let termHeight = 0;
-const toTail = () => { const s = $("terminal-scroll"); s.scrollTop = s.scrollHeight; termHeight = s.clientHeight; };
-const following = () => { const s = $("terminal-scroll"); return s.scrollTop + Math.max(s.clientHeight, termHeight) >= s.scrollHeight - FOLLOW_SLACK_PX; };
+// Claude Code's input box is the tail the view rests at: its bottom rule at the box's lower
+// edge, with the status line, mode and agent rows Claude draws under it a scroll away (they
+// fill a phone's screen otherwise). Found by its shape: a rule, a ❯ or ! prompt row, any
+// draft rows, a rule. Any other pane, or a Claude screen without the box, rests at the end.
+const RULE_ROW = /^\s*[╭╰]?[─━]{3,}/, PROMPT_ROW = /^[\s│]*[❯!]/;
+function inputBoxEnd() {
+  if (panes.find((p) => p.pane_id === active)?.tool !== "claude") return null;
+  for (let i = captureLines.length - 1, below = null; i >= 0; i--) {
+    if (!RULE_ROW.test(captureLines[i].textContent)) continue;
+    if (below !== null && PROMPT_ROW.test(captureLines[i + 1].textContent)) return captureLines[below];
+    below = i;
+  }
+  return null;
+}
+const tailEnd = (s) => { const end = inputBoxEnd(); return end ? s.scrollTop + end.getBoundingClientRect().bottom - s.getBoundingClientRect().top : s.scrollHeight; };
+// A view scrolled past the box to the very end, reading those rows, stays at the end.
+const toTail = () => {
+  const s = $("terminal-scroll"), rest = tailEnd(s) - s.clientHeight;
+  s.scrollTop = s.scrollTop > rest + 1 && s.scrollTop + s.clientHeight >= s.scrollHeight - 1 ? s.scrollHeight : rest;
+  termHeight = s.clientHeight;
+};
+const following = () => { const s = $("terminal-scroll"); return s.scrollTop + Math.max(s.clientHeight, termHeight) >= tailEnd(s) - FOLLOW_SLACK_PX; };
 // One <span> per screen line, each ending in its own "\n" (except the last), so inside the
 // <pre>'s `white-space: pre` the layout and copied text are exactly what one innerHTML of
 // the whole frame gave — no extra CSS, and no block children to lose the newlines. The
