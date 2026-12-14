@@ -19,10 +19,10 @@ make demo        # the real app over an invented fleet, on http://127.0.0.1:1803
 `make demo` is the quickest way in: no model key and no tmux involved, and it can never
 reach a real pane. To run against your own tmux:
 
-1. `cp .env.example .env`.
-2. Choose the model in `.env` before starting, because the copied file selects Vertex
-   with placeholder values: fill in the Vertex lines, or delete them and use a Gemini API
-   key, or set `TMUXRC_NO_LLM=1` for heuristics only ([README](README.md#run)).
+1. `cp .env.example .env` (it works unedited).
+2. Choose the model: a Gemini API key in `~/.config/tmux-rc/openai.env`, the Vertex lines
+   in `.env` uncommented, or `TMUXRC_NO_LLM=1` in `.env` for heuristics only
+   ([README](README.md#run)).
 3. `make dev` (auto-reload). The daemon has no authentication: single-user machines only.
 
 ## Check your change
