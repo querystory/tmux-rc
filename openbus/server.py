@@ -899,9 +899,13 @@ def put_goal(body: GoalBody, request: Request):
 def get_usage(past: float = 0):
     """Each Claude, Codex, Antigravity and Gemini CLI account's plan windows, trend and
     projection; with ?past=<days>, the windows that ended in those days too (the usage
-    view's sawtooth)."""
+    view's sawtooth), and the instant it was read at, which the view charts up to: the
+    readings' own clock, not the phone's."""
     usage = getattr(app.state, "usage", None)
-    return {"accounts": usage.report(past=past) if usage else []}
+    if not usage:
+        return {"accounts": []}
+    now = usage.clock()
+    return {"accounts": usage.report(now, past=past), "now": now * 1000}
 
 
 @app.get("/api/state")

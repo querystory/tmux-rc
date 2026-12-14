@@ -437,3 +437,15 @@ def test_an_omp_pane_is_a_pane_of_each_claude_account_its_profile_holds(tmp_path
     assert {k: a["panes"] for (_, k), a in found.items()} == {"u-home": [], "u-omp": ["%1", "%2"]}
     assert found[("claude", "u-omp")]["homes"] == [work, again]
     assert sorted(p for *_, p in runs) == ["", "spare"]
+
+
+def test_the_api_reports_the_instant_its_readings_are_charted_to(tmp_path, monkeypatch):
+    # The usage view draws up to this instant rather than the phone's clock: the readings'
+    # own time, and the same pixels on every redraw until the next fetch.
+    from fastapi.testclient import TestClient
+
+    from openbus import server
+    usage = PlanUsage(History(tmp_path / "h.sqlite3"))
+    usage.clock = lambda: NOW
+    monkeypatch.setitem(server.app.state._state, "usage", usage)
+    assert TestClient(server.app).get("/api/usage").json() == {"accounts": [], "now": NOW * 1000}

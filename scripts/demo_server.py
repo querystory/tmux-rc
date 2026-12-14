@@ -21,7 +21,6 @@ import sys
 import tempfile
 import time
 from contextlib import asynccontextmanager
-from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -158,7 +157,7 @@ async def lifespan(app):
         app.state.watcher, app.state.push = DemoWatcher(), None
         if PlanUsage:
             app.state.usage = demo.seed_usage(PlanUsage(app.state.history), TWO_ACCOUNTS)
-            app.state.usage.report = partial(app.state.usage.report, demo.NOW)
+            app.state.usage.clock = lambda: demo.NOW
         if Worktrees:
             app.state.worktrees = Worktrees()
             app.state.worktrees.rows = demo.worktrees()
