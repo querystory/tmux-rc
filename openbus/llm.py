@@ -145,8 +145,8 @@ _since: ContextVar[int | None] = ContextVar("since", default=None)
 @contextmanager
 def dated():
     """Calls in this block log only if nothing was cleared since it began: the text they send
-    may have been gathered before an Expunge."""
-    token = _since.set(_trace_epoch)
+    may have been gathered before an Expunge. Nested, the outer block's epoch holds."""
+    token = _since.set(trace_epoch())
     try:
         yield
     finally:

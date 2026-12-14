@@ -1147,12 +1147,13 @@ class Watcher:
                     pane_uid=tmux.pane_uid(p),
                     pane_label=p.label,
                 )
-                result = bootstrap(
-                    p,
-                    tmux.capture_pane(p.id, lines=BOOTSTRAP_LINES, mark_dim=True),
-                    llm_fn,
-                    repository=self._repository_for(p),
-                )
+                with dated():  # before the capture, as in _tick_pane
+                    result = bootstrap(
+                        p,
+                        tmux.capture_pane(p.id, lines=BOOTSTRAP_LINES, mark_dim=True),
+                        llm_fn,
+                        repository=self._repository_for(p),
+                    )
             except Exception:  # one pane must never wedge the watcher
                 logger.warning("bootstrap failed for %s", p.id, exc_info=True)
                 result = None
@@ -1544,7 +1545,9 @@ class Watcher:
         """One pane's read, the full pass's and request_reparse's alike, which share its
         buffers and so take turns. `since`: parse even an unchanged screen, unless a parse
         of a capture taken after then has landed meanwhile (input changed the pane)."""
-        with self._pane_lock(pane.id):
+        # Dated before the capture: an Expunge mid-parse keeps this text, retries included,
+        # out of the capture.
+        with self._pane_lock(pane.id), dated():
             return self._first_seen(self._read_pane(pane, since))
 
     def _pane_lock(self, pane_id: str) -> threading.RLock:

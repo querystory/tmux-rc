@@ -222,6 +222,26 @@ def test_an_idle_summary_dates_its_burst_from_before_it_is_read(log, tmp_path, m
     assert not cap.exists() and not log.exists()
 
 
+def test_a_pane_read_dates_its_text_from_before_the_capture(log, tmp_path, monkeypatch):
+    """Retries and nested blocks included: an Expunge during the first call keeps the rest out."""
+    cap = tmp_path / "capture.jsonl"
+    monkeypatch.setattr(llm, "_CAPTURE", str(cap))
+    monkeypatch.setattr(llm, "_generate", lambda **_: SimpleNamespace(text="{}"))
+    w = watcher.Watcher(target=None)
+
+    def read(pane, since):
+        llm.classify_text("system", "shed colours")
+        llm.clear_trace()
+        llm.classify_text("system", "shed colours")  # a grounding retry
+        with llm.dated():
+            llm.classify_text("system", "shed colours")
+        return {}
+    monkeypatch.setattr(w, "_read_pane", read)
+    monkeypatch.setattr(w, "_first_seen", lambda state: state)
+    w._tick_pane(SimpleNamespace(id="%1"))
+    assert cap.read_text() == "" and log.read_text() == ""  # emptied, then kept empty
+
+
 def test_only_the_daemon_turns_capture_on(monkeypatch):
     monkeypatch.setenv("TMUXRC_LLM_CAPTURE", "/nowhere/capture.jsonl")
     imported = "from openbus import llm; print(repr(llm._CAPTURE))"  # a fresh process
