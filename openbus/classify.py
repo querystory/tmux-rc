@@ -58,8 +58,10 @@ _OUTPUT_LABELS = frozenset({
 })
 _GITHUB_REPOSITORY_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 # A PR named with its repository on screen: a GitHub pull/issue URL, or a standalone
-# "owner/name#N" that is not the tail of a path or of another host's URL.
-_QUALIFIED_PR_RE = re.compile(r"(?<![\w./:-])((?i:(?:https?://)?(?:www\.)?github\.com/))?"
+# "owner/name#N" that is not the tail of a path or of another host's URL. The URL gh
+# prints after every `gh pr view` ("hint: … gh event listen --resource <url>") names
+# whatever PR was looked at, so it grounds nothing.
+_QUALIFIED_PR_RE = re.compile(r"(?<![\w./:-])(?<!--resource )((?i:(?:https?://)?(?:www\.)?github\.com/))?"
                               r"([\w.-]+/[\w.-]+)(?(1)/(?:pull|issues)/|#)(\d{1,16})")
 _CHECKLIST_LINE_RE = re.compile(
     # OpenCode 1.18 draws todos as [✓] done, [•] in progress, [ ] pending; its cancelled
