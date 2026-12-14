@@ -1137,7 +1137,8 @@ function paintViewerForm() {
   $("viewer-move").value = p ? viewerKey(p) : ""; paintMove();
   $("viewer-to").hidden = !p; $("viewer-send").setAttribute("aria-disabled", String(!p));
   $("viewer-resume").hidden = !!p || !viewerTo.session;
-  if (!p && viewerTo.pane && !moving && viewerTo.lost !== viewerTo.pane) { viewerTo.lost = viewerTo.pane; moveTo("pane", {}, "Could not check where this page goes"); } // it closed: who has the page now, or Resume
+  if (p) viewerTo.lost = null; // seen: its closing is asked about
+  else if (viewerTo.pane && !moving && viewerTo.lost !== viewerTo.pane) { viewerTo.lost = viewerTo.pane; moveTo("pane", {}, "Could not check where this page goes"); } // it closed: who has the page now, or Resume
   if (!p) return form.querySelector("#viewer-reply")?.remove(); // no pane found, or it has closed: the chip picks one
   const { editor } = viewerDrafts.get(viewerKey(p)), frame = $("scratch-viewer").querySelector("iframe");
   if (!form.contains(editor)) { form.querySelector("#viewer-reply")?.remove(); $("viewer-send").before(editor); }

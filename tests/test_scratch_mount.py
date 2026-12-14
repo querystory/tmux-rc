@@ -187,7 +187,7 @@ async def ready(_watcher, pane):
 server.live.resume, server.restore.ready = resume, ready
 c = TestClient(server.app)
 to = lambda name: c.get(f"/api/scratch/{name}/pane").json()
-print(to("made")["session"], to("anon")["session"])
+print(to("made")["session"], to("anon")["session"], to("old")["session"])  # old: archived
 r = c.post("/api/scratch/made/resume").json()
 print(r["pane"], r["birth"], r["session"], *waited)
 print(c.post("/api/scratch/made/resume").json()["pane"], len(waited))  # a second tap
@@ -201,19 +201,21 @@ def test_resume_reopens_the_makers_conversation_and_the_page_follows_it(tmp_path
     # for its prompt, and the page goes to the pane it is in now, found as the gallery finds
     # any session's. One that can't come back says why; a page with none recorded has none.
     scratch = tmp_path / "scratch"
-    for name, session in (("made", "s1"), ("lost", "s2"), ("anon", None)):
+    for name, session in (("made", "s1"), ("lost", "s2"), ("anon", None),
+                          (".archive/old", "s3")):
         (scratch / name).mkdir(parents=True)
         (scratch / name / "index.html").write_text("page")
         (scratch / name / "meta.json").write_text(json.dumps(
             {"pane": "%7", **({"agent_session": session} if session else {})}))
     env = {"TMUXRC_SCRATCH_DIR": str(scratch), "XDG_STATE_HOME": str(tmp_path / "state")}
     assert _probe(env, tmp_path, RESUME, str) == [
-        "s1", "None", "%40", "77", "None", "%40", "%40", "1",
+        "s1", "None", "None", "%40", "77", "None", "%40", "%40", "1",
         "session-directory-is-gone", "no-conversation-was-recorded-for-this-page"]
     # Single-pane mode shows no new window: Resume is neither offered nor run.
     asks = 'print(c.post("/api/scratch/made/resume").status_code)'
     single = RESUME.partition("r = c.post")[0] + asks
-    assert _probe({**env, "TMUXRC_TARGET": "%1"}, tmp_path, single, str) == ["None", "None", "409"]
+    assert _probe({**env, "TMUXRC_TARGET": "%1"}, tmp_path, single, str) == [
+        "None", "None", "None", "409"]
 
 
 def _probe(env, tmp_path, probe=PROBE, read=int):

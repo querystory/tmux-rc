@@ -2684,11 +2684,13 @@ if _scratch_dir:
         watcher = app.state.watcher
         pane = scratch.maker(root, name, list(watcher.states),
                              lambda entry: live.running_pane(entry, watcher)) or {}
-        page = scratch.named(root, name) or scratch.named(scratch.archive(root), name) or {}
+        live_page = scratch.named(root, name)
+        page = live_page or scratch.named(scratch.archive(root), name) or {}
         return {"pane": pane.get("pane_id"), "birth": pane.get("birth"),
-                # with no pane, the conversation Resume would reopen, where a window can open
-                "session": None if pane or os.environ.get("TMUXRC_TARGET")
-                else page.get("session_id"),
+                # with no pane, the conversation Resume would reopen: a live page's, where a
+                # window can open
+                "session": None if pane or not live_page or os.environ.get("TMUXRC_TARGET")
+                else live_page.get("session_id"),
                 "about": scratch.about(root, name), "title": page.get("title"),
                 "icon": page.get("icon")}
 
