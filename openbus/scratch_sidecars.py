@@ -231,9 +231,9 @@ def _isolated(exe: str, profile: str, url: str) -> list[str]:
 def _orphanless() -> bool:
     """Whether setpriv (util-linux, so Linux) can have the kernel kill the shell when this
     process dies (a test or a server killed mid-shot), which nothing else would ever do."""
-    with suppress(OSError):
+    with suppress(OSError, subprocess.TimeoutExpired):
         return subprocess.run(["setpriv", "--pdeathsig", "KILL", "--", "true"],
-                              capture_output=True, check=False).returncode == 0
+                              capture_output=True, check=False, timeout=5).returncode == 0
     return False
 
 
