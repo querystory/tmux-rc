@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pytest
 
 from openbus import tmux, transcript, watcher
@@ -38,3 +40,11 @@ def _no_enter_settle(monkeypatch):
     monkeypatch.setattr(tmux, "pane_pid", lambda pane_id: "1234")
     monkeypatch.setattr(tmux, "at_password_prompt", lambda pane_id: False)
     monkeypatch.setattr(tmux, "_last_paste", {})
+
+
+@pytest.fixture
+def stub_watcher():
+    """A stand-in for app.state.watcher answering the calls every input route makes; a test
+    passes any call it records or needs beyond those."""
+    return lambda **calls: SimpleNamespace(
+        **{"request_reparse": lambda p: None, "wake_pane": lambda p: None, **calls})

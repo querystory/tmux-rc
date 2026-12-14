@@ -55,7 +55,7 @@ def _until(check):
 
 
 def test_password_prompts_are_detected_answered_and_never_logged(private_tmux, caplog,
-                                                                  tmp_path):
+                                                                  tmp_path, stub_watcher):
     # ICANON and bracketed paste left on by an earlier app, as sudo met them in the field:
     # a job of a job-control shell, so the foreground is not the shell.
     reader = tmp_path / "reader.sh"
@@ -91,7 +91,7 @@ tty.setraw(0); sys.stdin.read(1)'""")
     fp = watcher.Watcher._deck_fp
     assert fp([state]) != fp([{**state, "secret": False}])
 
-    server.app.state.watcher = SimpleNamespace(request_reparse=lambda p: None)
+    server.app.state.watcher = stub_watcher()
     client = TestClient(server.app)
     caplog.set_level(logging.INFO)
     # A stale page cannot type a password into a pane that echoes.
