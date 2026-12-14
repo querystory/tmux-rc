@@ -7,8 +7,8 @@ is the short version; [AGENTS.md](AGENTS.md) has the full conventions and their 
 ## Set up
 
 You need `tmux` 3.4+, Python 3.12+, [`uv`](https://docs.astral.sh/uv/) and Node (CI uses
-24) for the browser-side tests. Go is needed only for `agent-history/`, and Hugo (extended)
-only to build the docs site.
+24) for the browser-side tests. Go is needed for `agent-history/` and for the docs site,
+which also needs Hugo (extended): Hugo fetches its theme through the Go toolchain.
 
 ```bash
 uv sync
@@ -16,9 +16,13 @@ make demo        # the real app over an invented fleet, on http://127.0.0.1:1803
 ```
 
 `make demo` is the quickest way in: no model key and no tmux involved, and it can never
-reach a real pane. To run against your own tmux, `cp .env.example .env` and `make dev`
-(auto-reload); the [README](README.md#run) covers model keys, and `TMUXRC_NO_LLM=1` runs
-without one. The daemon has no authentication, so keep it on a single-user machine.
+reach a real pane. To run against your own tmux:
+
+1. `cp .env.example .env`.
+2. Choose the model in `.env` before starting, because the copied file selects Vertex
+   with placeholder values: fill in the Vertex lines, or delete them and use a Gemini API
+   key, or set `TMUXRC_NO_LLM=1` for heuristics only ([README](README.md#run)).
+3. `make dev` (auto-reload). The daemon has no authentication: single-user machines only.
 
 ## Check your change
 
@@ -28,8 +32,9 @@ make test        # pytest, then the browser modules under `node --test`
 make docs-check  # after editing docs/: builds the site, fails on broken links
 ```
 
-CI runs the same lint and tests, plus `npm ci --ignore-scripts && npm run vendor:check`
-for the vendored browser assets and `gofmt`, `go vet` and `go test` in `agent-history/`.
+CI runs the same lint and tests, plus `npm run vendor:check` and `npm audit` on the
+browser assets and `gofmt`, `go vet` and `go test` in `agent-history/`; the exact list is
+[ci.yml](.github/workflows/ci.yml).
 
 A few rules that surprise newcomers, each explained in AGENTS.md:
 
@@ -38,8 +43,10 @@ A few rules that surprise newcomers, each explained in AGENTS.md:
 - **Tests never touch your tmux server.** Isolate with `env -u TMUX tmux -L <socket>`, and
   never run `tmux kill-server`: `$TMUX` makes it hit the server you are working in.
 - **What a pane means is the model's call, not a regex's.** Fix a misread pane in
-  `openbus/parser_prompt.txt`, with a case in `research/eval/samples/`; a regex on terminal
-  wording breaks the day an agent rephrases its UI.
+  `openbus/parser_prompt.txt`, not with a regex on terminal wording, which breaks the day
+  an agent rephrases its UI. A prompt or classifier change must add or update a case in
+  `research/eval/samples/` and pass `python -m research.eval`
+  ([how](research/eval/README.md)).
 - **Everything committed is invented.** Fixtures, eval samples and screenshots are written
   from scratch, never redacted from a real session: this repo is public and a redacted
   capture still describes the work it came from.
