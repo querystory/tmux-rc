@@ -18,10 +18,13 @@ const PUSH_LABELS = {
 // (`sent`, push.py, on the server's clock, `now` its time as it answered), the newest whose
 // notification is no longer listed (`shown`, their tags) and either was listed at the last
 // read (`was`) or was sent while the app was away. `away` and `back` are the device's clock
-// at the hide (Infinity: never away) and at the answer.
+// at the hide (Infinity: never away) and at the answer. One sent in the last DELIVERY_MS may
+// not be on the device yet, so being unlisted says nothing about it.
+const DELIVERY_MS = 3000;
 export function tappedPush({ sent = [], now }, away, back, shown, was = []) {
   const since = away + now - back; // the hide, on the server's clock
-  return sent.filter((push) => (push.at > since || was.includes(push.tag)) && !shown.includes(push.tag)).at(-1)?.url ?? null;
+  const candidate = (push) => (push.at > since && push.at < now - DELIVERY_MS) || was.includes(push.tag);
+  return sent.filter((push) => candidate(push) && !shown.includes(push.tag)).at(-1)?.url ?? null;
 }
 
 export async function setupPush(button, announce = () => {}, bell = "") {

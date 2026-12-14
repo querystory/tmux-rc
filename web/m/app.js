@@ -3208,11 +3208,11 @@ const openLink = (url) => {
 // iOS opens a declarative push's address (push.py) only to start the app: tapped while the
 // home-screen app runs, in view or behind another app, it leaves the app on its screen, and
 // no worker code runs for the tap (sw.js). What a tap does leave is its notification gone from
-// the list. So the app reads the list every few seconds while in view, and once back in view:
+// the list. So the app reads the list every second while in view, and once back in view:
 // a push whose notification was listed last time, or was sent while the app was away, and is
 // no longer listed (tapped, or swiped away: nothing tells the two apart) opens, the newest
 // first, unless the address moved meanwhile (an iOS that did open it).
-const TAP_READ_MS = 2000;
+const TAP_READ_MS = 1000;
 let away = null, listed = [], reading = Promise.resolve(), tapsBusy = false;
 async function readTaps(left) {
   const was = listed, shown = (await (await navigator.serviceWorker.ready).getNotifications()).map((n) => n.tag);

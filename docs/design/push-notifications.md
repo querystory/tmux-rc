@@ -191,9 +191,10 @@ page). WebKit skips `notificationclick` for a declarative notification, so no wo
 runs either. The device keeps one trace of the tap: the notification leaves the list
 `getNotifications()` returns. The daemon logs the last pushes it queued
 (`/api/push/sent`, with its clock, so device clock skew drops out). The home-screen app
-reads that list every two seconds while in view, and again when it comes back into view.
+reads that list every second while in view, and again when it comes back into view.
 It opens the newest push whose tag was listed at the last read, or that was sent while
-the app was away, and is no longer listed. If its address changed meanwhile, iOS did
+the app was away (more than three seconds ago, so it has had time to arrive), and is no
+longer listed. If its address changed meanwhile, iOS did
 open the push, and nothing more happens. A notification swiped away looks the same as one
 tapped, so clearing notifications lands on the newest of them, a session that did ask for
 the user. An older notification stacked under the same tag hides a tap, which then leaves
