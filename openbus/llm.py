@@ -265,7 +265,7 @@ def _build_client():
         where = {"vertexai": False, "api_key": key}  # beats GOOGLE_GENAI_USE_* env
         http["api_version"] = AI_STUDIO_API_VERSION
     else:
-        raise RuntimeError(
+        raise llm_compatible.ClassifierConfigError(
             "Neither GOOGLE_CLOUD_PROJECT (Vertex) nor GEMINI_API_KEY (AI Studio) is set; "
             "cannot reach Gemini."
         )
