@@ -48,9 +48,12 @@ class BrowserOriginMiddleware:
         if len(origins) == 1:
             try:
                 origin = _origin(origins[0])
+                # The arrival address only for a same-origin page that addressed it: behind a
+                # proxy, a page at the daemon's upstream IP:port is some other server.
                 allowed = origin in self.origins or (
                     origin[0] == "http" and arrival_ip(origin[1], scope)
-                    and origin[2] == scope["server"][1])
+                    and origin[2] == scope["server"][1]
+                    and headers.get("host", "").lower() == urlsplit(origins[0]).netloc.lower())
             except ValueError:
                 allowed = False
         if allowed:

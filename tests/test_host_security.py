@@ -69,7 +69,7 @@ def test_wildcard_bind_does_not_allow_arbitrary_hosts(monkeypatch, bind):
 
 @pytest.mark.parametrize("kind", ["http", "websocket"])
 @pytest.mark.parametrize(("arrival", "host"), [("192.0.2.10", "192.0.2.10:18030"),
-    ("2001:db8::5", "[2001:DB8:0::5]:18030")])
+    ("2001:db8::5", "[2001:DB8:0::5]:18030"), ("::ffff:192.0.2.10", "192.0.2.10")])
 def test_wildcard_bind_admits_the_arrival_ip(monkeypatch, kind, arrival, host):
     calls, _ = request(monkeypatch, [host], kind=kind, bind="0.0.0.0", server=(arrival, 18030))
     assert calls == ["dispatched"]

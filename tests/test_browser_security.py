@@ -53,17 +53,24 @@ def test_local_and_configured_origins_dispatch(monkeypatch, kind, origin):
 
 
 @pytest.mark.parametrize("kind", ["http", "websocket"])
-@pytest.mark.parametrize(("arrival", "origin"), [("192.0.2.10", "http://192.0.2.10:18030"),
-    ("2001:db8::5", "http://[2001:db8::5]:18030")])
-def test_the_arrival_ip_origin_dispatches(monkeypatch, kind, arrival, origin):
-    calls, _ = request(monkeypatch, [("origin", origin)], kind=kind, server=(arrival, 18030))
+@pytest.mark.parametrize(("arrival", "host"), [("192.0.2.10", "192.0.2.10:18030"),
+    ("2001:db8::5", "[2001:db8::5]:18030"), ("::ffff:192.0.2.10", "192.0.2.10:18030")])
+def test_the_arrival_ip_origin_dispatches(monkeypatch, kind, arrival, host):
+    calls, _ = request(monkeypatch, [("origin", f"http://{host}"), ("host", host)], kind=kind,
+                       server=(arrival, 18030))
     assert calls == ["dispatched"]
 
 
-@pytest.mark.parametrize("origin", ["http://192.0.2.11:18030", "http://192.0.2.10:8080",
-    "https://192.0.2.10:18030", "http://lan.example.com:18030"])
-def test_other_ips_ports_and_hostnames_are_refused(monkeypatch, origin):
-    assert not request(monkeypatch, [("origin", origin)], server=("192.0.2.10", 18030))[0]
+@pytest.mark.parametrize(("origin", "host"), [
+    ("http://192.0.2.11:18030", "192.0.2.11:18030"),     # another IP
+    ("http://192.0.2.10:8080", "192.0.2.10:8080"),       # another port
+    ("https://192.0.2.10:18030", "192.0.2.10:18030"),
+    ("http://lan.example.com:18030", "lan.example.com:18030"),
+    ("http://192.0.2.10:18030", "console.example.com"),  # a proxy's upstream, not this page
+])
+def test_other_ips_ports_hosts_and_hostnames_are_refused(monkeypatch, origin, host):
+    headers = [("origin", origin), ("host", host)]
+    assert not request(monkeypatch, headers, server=("192.0.2.10", 18030))[0]
 
 
 def test_duplicate_origins_are_refused(monkeypatch):

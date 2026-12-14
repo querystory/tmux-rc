@@ -51,13 +51,16 @@ missing, malformed or repeated Host headers are refused before API dispatch. Thi
 a DNS-rebinding defense, not user authentication; direct local callers can set Host.
 
 On any bind, a Host that is the IP literal of the local address the connection arrived
-on is also allowed, and so is an `http://` Origin naming that same address and port.
+on is also allowed (its port is ignored, as for every Host), and so is an `http://` Origin
+naming that same address and port when the request's Host names it too. Requiring the
+Host keeps a proxy's upstream address from vouching for whatever page sits at that
+address on the browser's own network.
 That is what a phone on the LAN types for a wildcard bind (`http://192.168.1.20:18030`),
 so it works without listing the address. It stays a DNS-rebinding defense because
 rebinding needs a hostname: a rebound name arrives with that name in Host, and an IP
 literal can only name the socket the browser really connected to. Another of the
-machine's addresses, or the same address on another port, is not allowed; hostnames
-still have to be listed.
+machine's addresses is not allowed, nor is an Origin on another port; hostnames still
+have to be listed.
 
 ## Tunnel identity (`X-Tunnel-User`)
 

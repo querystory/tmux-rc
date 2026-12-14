@@ -29,7 +29,8 @@ def arrival_ip(host: str, scope) -> bool:
     browser addresses when the daemon is bound to a wildcard.
     """
     try:
-        return ip_address(host) == ip_address(scope["server"][0])
+        server = ip_address(scope["server"][0])
+        return ip_address(host) == (getattr(server, "ipv4_mapped", None) or server)
     except (KeyError, TypeError, ValueError):
         return False
 
