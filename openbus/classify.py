@@ -1157,6 +1157,21 @@ def _parser_context(pane: Pane, repository: str | None, host_tool: str | None,
     return context + "]"
 
 
+def _without_gh_hint(text: str) -> str:
+    """The screen without the row gh's hint draws after every `gh pr view`: a `hint:` line
+    (wrapped over a few rows at most) and then one that begins with the bare command
+    `gh event listen --resource <url>`. That URL names whatever PR was looked at, so it
+    grounds nothing; the command as the agent ran it (Bash(…), Ran …, a continuation row
+    of its own command) still does."""
+    rows, hint = strip_dim(text).splitlines(), -9
+    kept = []
+    for i, row in enumerate(rows):
+        hint = i if "hint:" in row else hint
+        if i - hint > 4 or not row.lstrip(" \t│└⎿").startswith("gh event listen "):
+            kept.append(row)
+    return "\n".join(kept)
+
+
 def _working_prs(value, repository: str | None, text: str) -> list[dict]:
     """Validate the model's semantic PR associations before they become sticky state.
 
@@ -1167,12 +1182,7 @@ def _working_prs(value, repository: str | None, text: str) -> list[dict]:
         return []
     out = []
     seen = set()
-    # gh prints a hint after every `gh pr view`, a row of its own that begins with the
-    # command `gh event listen --resource <url>`: it names whatever PR was looked at, so
-    # it grounds nothing. The same command as the agent ran it (Bash(…), Ran …) still does.
-    text = "\n".join(line for line in strip_dim(text).splitlines()
-                     if not line.lstrip(" \t│└⎿").startswith("gh event listen "))
-    cited = {(m[2].lower(), int(m[3])) for m in _QUALIFIED_PR_RE.finditer(text)}
+    cited = {(m[2].lower(), int(m[3])) for m in _QUALIFIED_PR_RE.finditer(_without_gh_hint(text))}
     own = (repository or "").lower()
     for item in value:
         if not isinstance(item, dict) or not isinstance(item.get("repo"), str):

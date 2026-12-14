@@ -599,10 +599,12 @@ def test_gh_hint_url_grounds_no_working_pr():
               '    {"state":"OPEN"}\n'
               "● Bash(gh pr create --fill)\n  ⎿ https://github.com/acme/shop-app/pull/57\n"
               "● #41 is still open; opened #57 for the fix.\n"
-              "● Bash(gh event listen --resource https://github.com/acme/shop-app/pull/58)")
-    guessed = [{"repo": "acme/shop-app", "number": n} for n in (41, 57, 58)]
+              "● Bash(gh event listen --resource https://github.com/acme/shop-app/pull/58)\n"
+              "● Bash(cd shop-app &&\n"
+              "      gh event listen --resource https://github.com/acme/shop-app/pull/59)")
+    guessed = [{"repo": "acme/shop-app", "number": n} for n in (41, 57, 58, 59)]
     r = classify(_pane(), screen, _llm({"activity": "idle", "working_prs": guessed}))
-    assert r["working_prs"] == [{"repo": "acme/shop-app", "number": n} for n in (57, 58)]
+    assert r["working_prs"] == [{"repo": "acme/shop-app", "number": n} for n in (57, 58, 59)]
 
 
 def test_pipes_llm_json_through():
