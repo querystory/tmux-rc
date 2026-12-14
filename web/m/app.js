@@ -21,7 +21,7 @@ import { setupRestore } from "/m/restore.js";
 import { setupStale } from "/m/stale.js";
 import { setupReport } from "/m/report.js";
 import { renderGraphView, renderGraphCard, idleWithin, IDLE_PICKS } from "/m/graph.js";
-import { noteMachines, hasPeers, hubName, machineNames, machineChip, peerOf, onMachines, accountOnMachines } from "/m/machines.js";
+import { noteMachines, hasPeers, hubName, machineNames, machineChip, peerOf, onMachines, accountOnMachines, dirsOnMachines } from "/m/machines.js";
 
 const refreshViewPicker = headerPicker(document.getElementById("review-layout"));
 
@@ -902,7 +902,7 @@ function usageEnd(el, list, more = "") {
 const paintUsage = steady(() => {
   // Every meter, most urgent first; Auto folds the quiet ones into a "+N", the
   // strip's last card (usage.js).
-  const all = accounts.usage(usage).filter((a) => !a.acct || a.accts.some((p) => accountOnMachines(p, machFilter))), several = accounts.any();
+  const all = accounts.usage(usage).filter((a) => a.acct ? a.accts.some((p) => accountOnMachines(p, machFilter)) : dirsOnMachines(a.dirs, machFilter)), several = accounts.any();
   const focused = document.activeElement?.id === "usage-more"; // a redrawn strip takes it along
   const { shown, quiet } = shownUsage(byUrgency(all), WIDE.matches && usageMode !== "off" ? "on" : usageMode);
   renderStrip($("usage"), shown);

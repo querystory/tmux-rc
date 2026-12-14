@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { noteMachines, hasPeers, machineNames, peerOf, bareSession, onMachines, accountOnMachines, machineChip, machineColor } from "../web/m/machines.js";
+import { noteMachines, hasPeers, machineNames, peerOf, bareSession, onMachines, accountOnMachines, dirsOnMachines, machineChip, machineColor } from "../web/m/machines.js";
 import { noteSessions, sessionOf } from "../web/m/pane-model.js";
 import { formatHash, parseHash } from "../web/m/url-state.js";
 
@@ -64,6 +64,12 @@ test("the machine filter composes: none is all, the hub by name", () => {
   assert.ok(accountOnMachines(both, ["desk"]) && accountOnMachines(both, ["lab"]));
   assert.ok(!accountOnMachines(labOnly, ["desk"]));
   assert.ok(accountOnMachines(labOnly, []));
+  // A meter with no profile (a Google login) goes by its dirs: a peer's prefixed, the hub's bare.
+  const gem = ["/h/.gemini"], gemLab = ["lab:/h/.gemini"], shared = ["/h/.gemini", "lab:/h/.gemini"];
+  assert.ok(dirsOnMachines(gem, ["desk"]) && !dirsOnMachines(gem, ["lab"]));
+  assert.ok(dirsOnMachines(gemLab, ["lab"]) && !dirsOnMachines(gemLab, ["desk"]));
+  assert.ok(dirsOnMachines(shared, ["lab"]) && dirsOnMachines(shared, ["desk"]));
+  assert.ok(dirsOnMachines(gem, []) && dirsOnMachines([], ["lab"]));
 });
 
 test("the machine filter rides in the URL with the others", () => {

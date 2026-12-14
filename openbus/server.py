@@ -909,8 +909,10 @@ async def get_usage(past: float = 0):
                                               fleet.fetch("/api/accounts"),
                                               fleet.fetch("/api/usage", past=past))
     merged = merge_accounts(mine, theirs)
+    # A peer whose accounts didn't answer this time has no identity mapping: its meter on a
+    # login shared with the hub would come in as a second one, so it waits for the next poll.
     return {"accounts": merge_usage(merged, local, {
-        name: doc.get("accounts", []) for name, doc in used.items()})}
+        name: doc.get("accounts", []) for name, doc in used.items() if name in theirs})}
 
 
 @app.get("/api/state")
