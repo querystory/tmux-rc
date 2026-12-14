@@ -1495,6 +1495,12 @@ def test_codex_linked_closing_question_is_on_screen(monkeypatch):
                  "question": {"prompt": prompt, "answer_style": "text"}}
         result = classify(_pane("node"), screen, lambda _s, _t, asked=asked: dict(asked))
         assert result["question"]["prompt"] == prompt and "parse_ok" not in result
+        assert not classify_mod.prompt_gone(screen, prompt)
+    # A target the model quotes must be the one on screen.
+    wrong = {"tool": "codex", "activity": "waiting", "waiting_on": "user", "question": {
+        "prompt": "Should I publish the [release notes](https://example-org.github.io/x)?",
+        "answer_style": "text"}}
+    assert "question" not in classify(_pane("node"), screen, lambda _s, _t: dict(wrong))
 
 
 def test_codex_text_question_without_a_composer_is_not_typed(monkeypatch):

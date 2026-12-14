@@ -584,7 +584,7 @@ def _question_prompt(question) -> str | None:
     return prompt if isinstance(prompt, str) and prompt.strip() else None
 
 
-def _occurrences(prompt: str, visible: str, *, row: bool = False) -> list[re.Match]:
+def _occurrences(prompt: str, visible: str, *, row: bool = False, gap: str = "") -> list[re.Match]:
     """The prompt's matches; with row, only those that are a whole row bar the frame (and
     a search field's ⌕), so the same words inside a command (`printf "Proceed?"; rm …`)
     never stand in for it. The row may close on a live count, which the model drops; any
@@ -598,13 +598,22 @@ def _occurrences(prompt: str, visible: str, *, row: bool = False) -> list[re.Mat
     # text may break a word after a hyphen ("--skip-" / "permissions"), which the model
     # rejoins, so a hyphen inside a word may end a row. Not one ending the word: the gap
     # after it is already a separator, and two ways to match one gap backtrack as above.
+    # In the second pass (gap) any character may sit beside a link's markup: see the end.
     words = (r"(?:[ \t]*\n[ \t]*[│┃╎][ \t]*|[ \t]*[│┃╎][ \t]*\n[ \t]*(?:[│┃╎][ \t]*)?|\s+)"
-             .join(re.escape(w[:-1]).replace(r"\-", r"-(?:[ \t]*\n[ \t]*)?") + re.escape(w[-1])
+             .join(gap + gap.join(r"-(?:[ \t]*\n[ \t]*)?" if c == "-" and i < len(w) - 1
+                                  else re.escape(c) for i, c in enumerate(w)) + gap
                    for w in prompt.split()))
     if row:
         words = (rf"^[ \t│┃╎]*(?:⌕[ \t]*)?{words}(?:[ \t]*{_LIVE_COUNT})?"
                  r"(?=[ \t│┃╎]*$|(?<=[?.!])[ \t]+\S)")
-    return list(re.finditer(words, visible, re.IGNORECASE | re.MULTILINE))
+    found = list(re.finditer(words, visible, re.IGNORECASE | re.MULTILINE))
+    # A terminal hyperlink shows only its label ("[label](url)" in the capture), which is
+    # how the model may quote it: retry with the markup skipped, in place, so every match
+    # still indexes the capture. A target the prompt does quote must be the one on screen.
+    if found or gap or not _LINK_TARGET_RE.search(visible) or any(
+            m[0] not in visible for m in _LINK_TARGET_RE.finditer(prompt)):
+        return found
+    return _occurrences(_LINK_TARGET_RE.sub(r"\1", prompt), visible, row=row, gap=_LINK_GAP)
 
 
 def _last_occurrence(prompt: str, visible: str) -> re.Match | None:
@@ -675,9 +684,6 @@ def _supported_question(question, text: str, tool, pane: Pane) -> bool:
         ):
             return False  # Right-aligned label above the idle footer, not assistant prose.
         visible = _omp_asking_view(text)
-    # Links read as their labels on both sides: the capture spells a terminal hyperlink
-    # "[label](url)" (Codex links its prose and URLs), which the model quotes as it reads.
-    visible, prompt = (_LINK_TARGET_RE.sub(r"\1", s) for s in (visible, prompt))
     found = _last_occurrence(prompt, visible)
     if tool == "shell" and _answered_prompt(question, visible):
         return False
@@ -956,8 +962,9 @@ _CONTEXT_ENTRY_RE = re.compile(r"(?i)\(?\d+%\s*(?:ctx|context)\b.*")
 # Code draws down the right of its transcript.
 _FRAME_BARS_RE = re.compile(r"(?m)^[ \t]*[│┃▎▍▌][ \t]?|[ \t]*[│┃][ \t]*$")
 # A terminal hyperlink as the capture spells it (tmux._materialize_links): "[label](url)".
-_LINK_TARGET_RE = re.compile(
-    r"\[((?:[^][\n]|\[[^][\n]*\])*)\]\((?:[^()\s]|\([^()\s]*\))*\)")
+_LINK_URL = r"\((?:[^()\s]|\([^()\s]*\))*\)"
+_LINK_TARGET_RE = re.compile(r"\[((?:[^][\n]|\[[^][\n]*\])*)\]" + _LINK_URL)
+_LINK_GAP = rf"(?:\[|\]{_LINK_URL})?"  # a link's opening bracket, or its close and target
 
 
 @lru_cache(maxsize=256)
