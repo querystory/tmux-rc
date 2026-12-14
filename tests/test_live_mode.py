@@ -225,7 +225,8 @@ def test_typing_dispatches_and_logs(monkeypatch):
                for m in ws.sent)
     call, payload = session.responses[0]
     assert call.id == "call-1"  # the call (with its id) rides back to the provider
-    assert payload == L._sent("work")
+    assert payload == L._sent("work", submitted=True)
+    assert "don't press Enter again" in payload["note"]  # its Enter went with it
     # the tool result never carries screen content (echo-loop guard)
     assert "screen" not in str(payload)
 
@@ -354,7 +355,7 @@ def test_text_session_runs_a_pane_action_only_once_the_user_approves(monkeypatch
     assert ws.sent[1] == {"type": "decided", "id": ws.sent[0]["id"], "ok": ok}  # then final
     assert typed == ([("%1", "rebase onto main", True, True)] if ok else [])
     assert session.responses[0][1] == (
-        L._sent("work") if ok
+        L._sent("work", submitted=True) if ok
         else {"status": "declined", "reason": "the user declined"})
     assert audits[-1]["consent"] == ("approved" if ok else "declined")
     assert audits[-1]["pane"] == "%1"  # recorded even when declined
@@ -796,7 +797,7 @@ def test_press_key_dispatches_named_key(monkeypatch):
     assert w.reparsed == ["%1"]
     assert any(m["type"] == "typed" and m["text"] == "[Escape]" and m["key"] == "Escape"
                for m in ws.sent)
-    assert session.responses[0][1] == L._sent("work")
+    assert session.responses[0][1] == L._sent("work")  # Escape submits nothing
     # The model sees readable names; tmux gets its canonical ones.
     fc = _FC(name="press_key", args={"pane_id": "%1", "key": "PageUp"})
     assert _dispatch(fc, monkeypatch)[3] == [("%1", "PPage", False, False)]

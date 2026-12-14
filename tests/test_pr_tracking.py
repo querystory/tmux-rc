@@ -17,6 +17,7 @@ class _Pane:
     cwd = "/repo/worktree"
     label = "work:0"
     display_title = "Address review"
+    title = ""
     session = "work"
     window_index = "0"
     window_name = "codex"
