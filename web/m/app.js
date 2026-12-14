@@ -3214,7 +3214,7 @@ const openLink = (url) => {
 // opens, the newest first, unless the screen changed meanwhile (an iOS that did open it, or
 // the user). A failed lookup keeps the list and the time away for the next read to try again.
 const TAP_READ_MS = 1000;
-let away = null, retry = null, visit = 0, listed = { tags: [], at: -Infinity }, reading = Promise.resolve(), tapsBusy = false;
+let away = null, retry = null, visit = 0, listed = { tags: [], at: -Infinity }, reading = Promise.resolve(), tapReads = 0;
 async function readTaps(left, seen) {
   const current = () => seen === visit && !document.hidden; // a read from an earlier visit does nothing
   const registration = await navigator.serviceWorker.ready, held = await registration.pushManager.getSubscription();
@@ -3230,19 +3230,23 @@ async function readTaps(left, seen) {
   if (url && href === location.href) openLink(url);
   else if (fresh) throw new Error("a push sent while away may still be on its way: read again");
 }
-function checkTaps(left = retry) { // one read at a time, each on the list the last one left
+// One read at a time, each on the list the last one left, and on a time away still to settle
+// as it stands when the read starts, not when it was queued.
+function checkTaps(left) {
   if (navigator.standalone !== true || document.hidden) return; // iOS's home-screen app only: elsewhere a tap reaches sw.js
-  tapsBusy = true;
   const seen = visit;
-  reading = reading.then(() => readTaps(left, seen)).then(() => { retry = null; }, () => { retry = left; })
-    .finally(() => { tapsBusy = false; });
+  tapReads++;
+  reading = reading.then(async () => {
+    const pending = left ?? retry;
+    try { await readTaps(pending, seen); retry = null; } catch { retry = pending; } finally { tapReads--; }
+  });
 }
 document.addEventListener("visibilitychange", () => { // a read begun before is the last visit's
-  visit++;
+  visit++; retry = null;
   if (document.hidden) away = { at: Date.now(), href: location.href };
-  else { checkTaps(away ? { ...away, back: Date.now() } : retry); away = null; }
+  else { checkTaps(away && { ...away, back: Date.now() }); away = null; }
 });
-setInterval(() => tapsBusy || checkTaps(), TAP_READ_MS);
+setInterval(() => tapReads || checkTaps(), TAP_READ_MS);
 checkTaps();
 // Pages that landed (push.py's news in /api/state), each told once: a notice with Open (a link
 // to the page itself, or to the gallery for several) and the Recent pages read again. A
