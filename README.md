@@ -303,8 +303,8 @@ to the model unchanged (for example `ko`, `Korean`, `한국어`).
 | `TMUXRC_TMUX_SOCKET` | unset (default server) | a `tmux -L` socket name, for a dev daemon that must not touch your real server |
 | `TMUXRC_HOST` / `TMUXRC_PORT` | `127.0.0.1` / `18030` | HTTP bind |
 | `TMUXRC_HOST_NAME` | the hostname, up to its first dot | this machine's name at the end of each app tab's title, to tell machines apart |
-| `TMUXRC_ALLOWED_HOSTS` | loopback names, the bind address and the IP a request arrived on | extra `Host` names the daemon answers to, comma-separated: the tunnel's upstream host, a LAN name |
-| `TMUXRC_ALLOWED_ORIGINS` | the local origins on `TMUXRC_PORT` and the IP a request arrived on | extra browser origins allowed to write and open Live sockets: your tunnel's `https://host`. Not auth |
+| `TMUXRC_ALLOWED_HOSTS` | loopback names, the bind address, and on a wildcard bind the IP a request arrived on | extra `Host` names the daemon answers to, comma-separated: the tunnel's upstream host, a LAN name |
+| `TMUXRC_ALLOWED_ORIGINS` | the local origins on `TMUXRC_PORT`, and on a wildcard bind the IP a request arrived on | extra browser origins allowed to write and open Live sockets: your tunnel's `https://host`. Not auth |
 | `TMUXRC_TUNNEL_SECRET_FILE` | unset | opt-in: the tunnel client must echo this file's secret before its `X-Tunnel-User` is trusted ([SECURITY.md](SECURITY.md)) |
 | `TMUXRC_AUDIT_KEYS` | `1` | `0` logs actions without the keys typed (no-echo passwords would otherwise reach the journal) |
 | `TMUXRC_API_DOCS` | unset | `1` serves `/apidocs` and `/apiredoc` (they load third-party JS); `/openapi.json` is always on |

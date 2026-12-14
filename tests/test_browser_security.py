@@ -11,8 +11,9 @@ from openbus.browser_security import BrowserOriginMiddleware
 
 
 def request(monkeypatch, headers=(), *, kind="http", method="POST", configured="",
-            server=None):
+            server=None, bind="127.0.0.1"):
     monkeypatch.setenv("TMUXRC_ALLOWED_ORIGINS", configured)
+    monkeypatch.setenv("TMUXRC_HOST", bind)
     monkeypatch.setenv("TMUXRC_PORT", "18030")
     calls, sent = [], []
 
@@ -54,23 +55,25 @@ def test_local_and_configured_origins_dispatch(monkeypatch, kind, origin):
 
 @pytest.mark.parametrize("kind", ["http", "websocket"])
 @pytest.mark.parametrize(("arrival", "host"), [("192.0.2.10", "192.0.2.10:18030"),
-    ("2001:db8::5", "[2001:db8::5]:18030"), ("::ffff:192.0.2.10", "192.0.2.10:18030")])
+    ("2001:db8::5", "[2001:db8::5]:18030"), ("::ffff:192.0.2.10", "192.0.2.10:18030"),
+    ("192.0.2.10", "[::ffff:c000:20a]:18030")])
 def test_the_arrival_ip_origin_dispatches(monkeypatch, kind, arrival, host):
     calls, _ = request(monkeypatch, [("origin", f"http://{host}"), ("host", host)], kind=kind,
-                       server=(arrival, 18030))
+                       server=(arrival, 18030), bind="0.0.0.0")
     assert calls == ["dispatched"]
 
 
-@pytest.mark.parametrize(("origin", "host"), [
-    ("http://192.0.2.11:18030", "192.0.2.11:18030"),     # another IP
-    ("http://192.0.2.10:8080", "192.0.2.10:8080"),       # another port
-    ("https://192.0.2.10:18030", "192.0.2.10:18030"),
-    ("http://lan.example.com:18030", "lan.example.com:18030"),
-    ("http://192.0.2.10:18030", "console.example.com"),  # a proxy's upstream, not this page
+@pytest.mark.parametrize(("bind", "origin", "host"), [
+    ("0.0.0.0", "http://192.0.2.11:18030", "192.0.2.11:18030"),     # another IP
+    ("0.0.0.0", "http://192.0.2.10:8080", "192.0.2.10:8080"),       # another port
+    ("0.0.0.0", "https://192.0.2.10:18030", "192.0.2.10:18030"),
+    ("0.0.0.0", "http://lan.example.com:18030", "lan.example.com:18030"),
+    ("0.0.0.0", "http://192.0.2.10:18030", "console.example.com"),  # a proxy's public name
+    ("192.0.2.10", "http://192.0.2.10:18030", "192.0.2.10:18030"),  # a proxy rewrote Host
 ])
-def test_other_ips_ports_hosts_and_hostnames_are_refused(monkeypatch, origin, host):
+def test_other_ips_ports_hosts_and_hostnames_are_refused(monkeypatch, bind, origin, host):
     headers = [("origin", origin), ("host", host)]
-    assert not request(monkeypatch, headers, server=("192.0.2.10", 18030))[0]
+    assert not request(monkeypatch, headers, server=("192.0.2.10", 18030), bind=bind)[0]
 
 
 def test_duplicate_origins_are_refused(monkeypatch):

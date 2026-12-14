@@ -17,7 +17,8 @@ These pages cover the ways to do that safely.
 ## Tell the daemon its public name
 
 The daemon answers only requests whose `Host` it knows: `localhost`, `127.0.0.1`, `[::1]`
-and a specific `TMUXRC_HOST` bind. Tunnels and reverse proxies forward the name the phone
+and a specific `TMUXRC_HOST` bind (a wildcard bind also answers to the LAN IP a request
+arrived on, so opening the machine's IP directly works). Tunnels and reverse proxies forward the name the phone
 typed, so until that name is in `TMUXRC_ALLOWED_HOSTS=tmux.example.com` (comma-separated,
 no scheme) every request gets `400 Host is not allowed` and WebSockets close with code
 1008. Browser writes also need the public origin in

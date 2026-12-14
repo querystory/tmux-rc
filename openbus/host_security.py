@@ -22,6 +22,17 @@ def _hostname(authority: str) -> str:
     return host
 
 
+def wildcard_bind() -> bool:
+    """Whether the daemon listens on every address, which is how direct LAN access is set up."""
+    return os.environ.get("TMUXRC_HOST", "127.0.0.1") in ("0.0.0.0", "::", "[::]")
+
+
+def _ip(value: str):
+    """An IP address, with an IPv4-mapped IPv6 one (a dual-stack listener's view) as IPv4."""
+    ip = ip_address(value)
+    return getattr(ip, "ipv4_mapped", None) or ip
+
+
 def arrival_ip(host: str, scope) -> bool:
     """Whether host is the IP literal of the local address this connection arrived on.
 
@@ -29,8 +40,7 @@ def arrival_ip(host: str, scope) -> bool:
     browser addresses when the daemon is bound to a wildcard.
     """
     try:
-        server = ip_address(scope["server"][0])
-        return ip_address(host) == (getattr(server, "ipv4_mapped", None) or server)
+        return _ip(host) == _ip(scope["server"][0])
     except (KeyError, TypeError, ValueError):
         return False
 
@@ -41,8 +51,9 @@ class TrustedHostMiddleware:
     def __init__(self, app):
         self.app = app
         self.hosts = {"localhost", "127.0.0.1", "::1"}
+        self.wildcard = wildcard_bind()
         bind = os.environ.get("TMUXRC_HOST", "127.0.0.1")
-        if bind not in ("0.0.0.0", "::", "[::]"):
+        if not self.wildcard:
             self.hosts.add(_hostname(f"[{bind}]" if ":" in bind and not bind.startswith("[")
                                      else bind))
         for value in os.environ.get("TMUXRC_ALLOWED_HOSTS", "").split(","):
@@ -58,7 +69,7 @@ class TrustedHostMiddleware:
         if len(hosts) == 1:
             try:
                 host = _hostname(hosts[0])
-                allowed = host in self.hosts or arrival_ip(host, scope)
+                allowed = host in self.hosts or (self.wildcard and arrival_ip(host, scope))
             except ValueError:
                 pass
         if allowed:

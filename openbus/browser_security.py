@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 from starlette.datastructures import Headers
 from starlette.responses import PlainTextResponse
 
-from openbus.host_security import arrival_ip
+from openbus.host_security import arrival_ip, wildcard_bind
 
 
 def _origin(value: str) -> tuple[str, str, int]:
@@ -36,6 +36,7 @@ class BrowserOriginMiddleware:
         for value in os.environ.get("TMUXRC_ALLOWED_ORIGINS", "").split(","):
             if value.strip():
                 self.origins.add(_origin(value.strip()))
+        self.wildcard = wildcard_bind()
 
     async def __call__(self, scope, receive, send):
         kind = scope["type"]
@@ -51,7 +52,7 @@ class BrowserOriginMiddleware:
                 # The arrival address only for a same-origin page that addressed it: behind a
                 # proxy, a page at the daemon's upstream IP:port is some other server.
                 allowed = origin in self.origins or (
-                    origin[0] == "http" and arrival_ip(origin[1], scope)
+                    self.wildcard and origin[0] == "http" and arrival_ip(origin[1], scope)
                     and origin[2] == scope["server"][1]
                     and headers.get("host", "").lower() == urlsplit(origins[0]).netloc.lower())
             except ValueError:
