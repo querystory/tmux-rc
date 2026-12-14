@@ -165,10 +165,11 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
   // ---- usage: named by profile, filtered, and with several, one strip (usage.js byUrgency) ----
   // A meter's account is the profile of its first listed dir; one no longer listed (removed)
   // drops out. Before the first answer the meters stand as they come.
-  // `fits` narrows the accounts a meter may take (the machine filter, app.js).
-  function usage(list, fits) {
+  // `fits` narrows the accounts a meter may take (the machine filter, app.js), and `rowFits`
+  // the meters no profile names, by their own dirs.
+  function usage(list, fits, rowFits = () => true) {
     list = bareNames(list);
-    const named = list.filter((a) => !(a.provider in ENV));
+    const named = list.filter((a) => !(a.provider in ENV) && rowFits(a));
     list = list.filter((a) => a.provider in ENV);
     if (!profiles.length) return [...list, ...named];
     const on = active();

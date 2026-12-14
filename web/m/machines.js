@@ -35,6 +35,9 @@ export const onMachines = (pane, on) => !hasPeers() || !on.length || on.includes
 // An account (accounts.js profile) is on the machines whose dir it has (`on`, "" the hub).
 export const accountOnMachines = (profile, on) => !hasPeers() || !on.length || !profile?.on
   || Object.keys(profile.on).some((m) => on.includes(m || hub));
+// A meter no profile names (a Google login's) is on the machines its dirs are: "lab:/…" is lab's.
+export const dirsOnMachines = (dirs, on) => accountOnMachines({ on: Object.fromEntries((dirs || [])
+  .map((d) => [[...peers.keys()].find((m) => d.startsWith(`${m}:`)) || "", d])) }, on);
 
 // The chip: square corners, an outline and a server icon, in the machine's colour, so it never
 // reads as the round, tinted account chip beside it. A machine not answering goes grey and

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { noteMachines, hasPeers, machineNames, peerOf, bareSession, onMachines, accountOnMachines, machineChip, machineColor } from "../web/m/machines.js";
+import { noteMachines, hasPeers, machineNames, peerOf, bareSession, onMachines, accountOnMachines, dirsOnMachines, machineChip, machineColor } from "../web/m/machines.js";
 import { meterAccount } from "../web/m/accounts.js";
 import { noteSessions, sessionOf } from "../web/m/pane-model.js";
 import { formatHash, parseHash } from "../web/m/url-state.js";
@@ -73,6 +73,9 @@ test("the machine filter composes: none is all, the hub by name", () => {
   assert.equal(meterAccount([first], [], fits), undefined);
   assert.equal(meterAccount([first, both], [both]), both);
   assert.equal(meterAccount([first, both], []), first);
+  // A Google meter, which no profile names, is on the machines its own dirs are.
+  assert.ok(dirsOnMachines(["lab:/h/.gemini"], ["lab"]) && !dirsOnMachines(["/h/.gemini"], ["lab"]));
+  assert.ok(dirsOnMachines(["/h/.gemini", "lab:/h/.gemini"], ["desk"]));
 });
 
 test("the machine filter rides in the URL with the others", () => {
