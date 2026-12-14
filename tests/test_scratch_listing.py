@@ -468,9 +468,14 @@ def test_the_first_codex_pane_to_link_a_folder_is_noted_as_its_author(tmp_path):
         _folder(tmp_path, name, 1000, {"pane": "%6"})
     link = [{"href": "https://host.example/scratch/tide%20tables/index.html", "text": "x"},
             {"href": "https://host.example/scratch/missing/"}, {"href": 7}, "junk"]
+    later = [{**x, "seen": 20} if isinstance(x, dict) else x for x in link]
     first = [{"pane_id": "%2", "tool": "claude", "links": link},
-             {"pane_id": "%44", "tool": "codex", "links": link}]
+             {"pane_id": "%43", "tool": "codex", "links": later},  # listed first, linked later
+             {"pane_id": "%44", "tool": "codex", "links": [
+                 *link, {"href": "http://[bad/scratch/notes/"}]}]
+    before = scratch.tag(scratch.items(tmp_path))
     scratch.note_links(tmp_path, first)
+    assert scratch.tag(scratch.items(tmp_path)) != before  # the open gallery reloads
     scratch.note_links(tmp_path, [{"pane_id": "%45", "tool": "codex", "links": link}])
     meta = json.loads((tmp_path / "tide tables" / "meta.json").read_text())
     assert meta == {"pane": "%6", "shown_in": "%44", "generated": ["shown_in"]}

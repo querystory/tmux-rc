@@ -383,9 +383,10 @@ def listing(root: Path, *, archived: bool = False) -> list[dict]:
 def tag(listed: list[dict], states: list[dict] = ()) -> str:
     """What the open gallery compares to see that it changed: a folder came, went or
     changed (its page too, say renamed to its index), its thumbnail, title or description
-    landed, an update began or ended, a page was moved to a pane (bind), or a page in
-    progress or being updated stopped (by `states`, the panes: its agent's pane closed or
-    went quiet, or it got too old), or may have started again. Only that: working and quiet
+    landed, an update began or ended, its author was noted (note_links), a page was moved
+    to a pane (bind), or a page in progress or being updated stopped (by `states`, the
+    panes: its agent's pane closed or went quiet, or it got too old), or may have started
+    again. Only that: working and quiet
     look the same. In no particular order, as the gallery sorts after listing."""
     panes = {s.get("pane_id"): s for s in states}
 
@@ -397,7 +398,7 @@ def tag(listed: list[dict], states: list[dict] = ()) -> str:
                         i["since"]) == "stopped"
     return str(hash((*sorted((i["name"], i["href"], i["updated"], i["pending"], i["thumb"],
                               i["title"], i["description"], i["updating"], i["publish"],
-                              i["publish_failed"]) for i in listed),
+                              i["publish_failed"], i["shown_in"]) for i in listed),
                      json.dumps(load(BINDINGS, {}), sort_keys=True),
                      # and its meta.json rewritten (another agent took it over) or its pane back
                      *sorted((i["name"], i["named"], stopped(i), bool(_open(i, panes)))
@@ -462,18 +463,24 @@ def note_links(root: Path, states: list[dict]) -> None:
     `shown_in`, for resolve to trust where meta.json names Codex's daemon's pane: the
     agent that makes a page shows the user its link. Only Codex panes, since only their
     meta.json is in doubt, so a Claude pane passing links on (a coordinator) never counts;
-    the first, since one linking it later is passing it on. Each link is read once per
-    pane; a screen soon forgets it, so this runs every scan (push)."""
-    for s in states:
-        for link in s.get("links") or [] if s.get("tool") == "codex" else []:
-            href = isinstance(link, dict) and link.get("href")
-            if not isinstance(href, str) or (key := (s.get("pane_id"), href)) in _noted:
-                continue
+    the first by when it showed (the watcher's `seen`), since one linking it later is
+    passing it on. Each link is read until its folder has a pane noted; a screen soon
+    forgets it, so this runs every scan (push)."""
+    shown = sorted((t if isinstance(t := link.get("seen"), (int, float)) else 0,
+                    s.get("pane_id"), link["href"])
+                   for s in states if s.get("tool") == "codex" for link in s.get("links") or []
+                   if isinstance(link, dict) and isinstance(link.get("href"), str))
+    for _, pane, href in shown:
+        if (pane, href) in _noted:
+            continue
+        try:
             _, at, rest = urlsplit(href).path.partition("/scratch/")
-            if i := at and named(root, unquote(rest.partition("/")[0])):  # once it exists
-                annotate(i["folder"] / "meta.json", root, "shown_in", key[0], i["inode"])
-            if i or not at:
-                _noted.add(key)
+        except ValueError:  # a malformed URL: no folder's
+            at = ""
+        i = at and named(root, unquote(rest.partition("/")[0]))  # once it exists
+        if not at or (i and (i["shown_in"] or annotate(
+                i["folder"] / "meta.json", root, "shown_in", pane, i["inode"]))):
+            _noted.add((pane, href))
 
 
 def replace(path: Path, root: Path, write, *, exclusive: bool = False) -> None:
