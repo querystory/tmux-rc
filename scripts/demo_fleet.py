@@ -407,7 +407,8 @@ EVENTS = {
 _UNITS = {"m": 60, "h": 3600, "d": 86400}
 # Stale sessions (openbus/stale.py): idle Claude panes nobody has used for days, days idle and
 # MB held each; one already stopped; and the memory reading the dashboard warns on.
-STALE_PANES = {"paper notes": (9, 412), "k8s upgrade notes": (12, 338), "rss digest": (8, 296)}
+STALE_PANES = {"paper notes": (9, 412), "k8s upgrade notes": (12, 338), "rss digest": (8, 296),
+               "dns cleanup": (10, 367), "launch email": (15, 321)}
 # The model's verdict on each (stale.verdict), and the PRs each worked on with their states.
 VERDICTS = {
     "k8s upgrade notes": ({"verdict": "done", "reason": "Checklist merged; you said thanks",
@@ -424,6 +425,16 @@ VERDICTS = {
                      "about": "Notes on a paper about queueing in web services.",
                      "ask": "Summarise sections 3 and 4.",
                      "answer": "Summarised both and offered to do section 5 next."}, []),
+    "dns cleanup": ({"verdict": "done", "reason": "Records removed; PR merged",
+                     "about": "Removing DNS records that pointed at retired hosts.",
+                     "ask": "Remove the ones nothing resolves any more.",
+                     "answer": "Removed 9 records; the change was merged."},
+                    [{"repo": "example-org/infra", "number": 207, "state": "MERGED",
+                      "title": "Remove 9 stale DNS records"}]),
+    "launch email": ({"verdict": "done", "reason": "Copy sent; you said it went out",
+                      "about": "The announcement email for the 0.15 launch.",
+                      "ask": "Send the final copy for review.",
+                      "answer": "Sent. You replied that it went out on Tuesday."}, []),
 }
 STOPPED = [{"session_id": "5e1f0c2a-7b3d-4c8e-9a6f-2d4b8e1c7a90", "cwd": "/work/notes",
             "title": "reading list", "stopped_at": NOW - 2 * 3600, "rss": 287_000_000,
@@ -433,10 +444,11 @@ STOPPED = [{"session_id": "5e1f0c2a-7b3d-4c8e-9a6f-2d4b8e1c7a90", "cwd": "/work/
 # The Old sessions reader's turns (stale.read): the stopped one's, a stale pane's its verdict's.
 STOPPED_TURNS = [
     ("user", "Group these by topic and drop the duplicates."),
-    ("assistant", ("> Read saved/articles.md\nFound 3 duplicates. Grouped the other 14 "
-                   "into databases, queues, testing and writing.")),
+    ("assistant", ("> Read saved/articles.md\n\nFound 3 duplicates. Grouped the other 14 "
+                   "by topic:\n\n- **Databases**: 5\n- **Queues**: 4\n"
+                   "- **Testing** and **writing**: 5")),
     ("user", "Put it in a file I can keep."),
-    ("assistant", "> Write reading-list.md\nSaved reading-list.md, one heading per group."),
+    ("assistant", "> Write reading-list.md\n\nSaved `reading-list.md`, one heading per group."),
     ("user", "Good, that's all for now."),
     ("assistant", "Done. The list is in reading-list.md whenever you want it."),
     ("user", "Thanks."),
