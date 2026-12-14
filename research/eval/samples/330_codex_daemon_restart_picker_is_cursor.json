@@ -1,0 +1,22 @@
+{
+  "description": "Invented Codex startup dialog: the background server was started with other feature settings, and Codex offers three numbered rows under a › highlight on row 2, with no key-hint footer below them. As in the folder-trust dialog, a digit only moves Codex's highlight and Enter commits (seen: a tap sent \"2\" alone and the dialog stayed up, highlight on row 2), so with no footer to read it is still a cursor picker driven by arrows and Enter, not a menu. 120 columns.",
+  "current_command": "codex",
+  "capture": "\u001e[visible screen]\u001f\n\n\n\n\n\n\n\n\n\n\n  Background server has incompatible feature settings\n  This session requires lantern_sync to be disabled\n  Restart will use these shared feature settings:\n    lantern_sync = false\n    pebble_cache = true\n    quill_preview = true\n  These settings persist and can disable functionality for other clients. Restart may interrupt\n  active or queued work.\n  1. Run without daemon this time\n› 2. Restart with these settings\n  3. Cancel\n\n\n",
+  "expected": {
+    "tool": "codex",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "question": {
+      "present": true,
+      "answer_style": "cursor",
+      "selected": 1,
+      "keymap": {
+        "next": "Down",
+        "prev": "Up",
+        "select": "Enter",
+        "search": false
+      }
+    },
+    "headline": "Asking whether to restart Codex's background server with new feature settings"
+  }
+}
