@@ -1372,24 +1372,29 @@ async def _launched_pid(pane_id: str) -> str | None:
     return None
 
 
-def open_window(name: str, argv: list[str], cwd: str, near: str = "") -> tuple[str, str]:
+def open_window(name: str, argv: list[str], cwd: str, near: str = "",
+                home: str = "") -> tuple[str, str]:
     """Run `argv` in a new window `name` starting in `cwd`: its pane and tmux session, the one
-    already working in `near` (else in `cwd`) if any. After a reboot no server runs: start one
-    with its own session, as Restore does."""
-    target = session_for(tmux.list_panes() if tmux.server_running() else [], near or cwd)
+    already working in `near` (else in `cwd`) if any, else session `home` (made if missing)
+    when given. After a reboot no server runs: start one with its own session, as Restore
+    does."""
+    target = session_for(tmux.list_panes() if tmux.server_running() else [], near or cwd, home)
     if target:
         return tmux.new_window(target, name, argv, cwd), target
-    return tmux.new_session(name, cwd, argv, name), name
+    return tmux.new_session(home or name, cwd, argv, name), home or name
 
 
-def session_for(panes, cwd: str) -> str | None:
+def session_for(panes, cwd: str, home: str = "") -> str | None:
     """The tmux session to open a resumed agent in: one already working in or under its
-    directory, else the session of the active window, else any."""
+    directory, else `home` if it exists, else (no `home`) the session of the active window,
+    else any."""
     if not panes:
         return None
     for p in panes:
         if p.cwd and (p.cwd == cwd or p.cwd.startswith(cwd.rstrip("/") + "/")):
             return p.session
+    if home:
+        return home if any(p.session == home for p in panes) else None
     active = next((p for p in panes if p.window_active == "1" and p.pane_active == "1"), panes[0])
     return active.session
 

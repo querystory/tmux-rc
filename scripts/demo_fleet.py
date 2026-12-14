@@ -470,7 +470,7 @@ _RUN = "3c9e51d0"
 def _run_entry(n: int, icon: str, label: str, model: str | None, ran: str, pane: int,
                cost: str | None = None) -> dict:
     return {"label": label, "icon": icon, "model": model, "ran": ran, "cost": cost,
-            "branch": f"side-by-side/{_RUN}/{n}-{icon}",
+            "branch": f"side-by-side-{_RUN}-{n}-{icon}",
             "worktree": f"/work/side-by-side/{_RUN}/shop-api-{n}-{icon}",
             "pane": f"%{pane}", "birth": None, "started": NOW - 1500}
 

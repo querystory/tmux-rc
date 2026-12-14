@@ -145,7 +145,7 @@ def test_picking_none_lets_every_one_go(client, repo):
     client.post(f"{url}/pick", json={"entry": -1})
     for n in (0, 1):
         assert client.post(f"{url}/discard", json={"entry": n}).status_code == 200
-    assert len(git(repo, "branch", "--list", "side-by-side/*").splitlines()) == 2
+    assert len(git(repo, "branch", "--list", "side-by-side-*").splitlines()) == 2
 
 
 def discarded(run):
@@ -181,7 +181,7 @@ def detached(tree, *, back=False):
     git(tree, "switch", "-q", "--detach")
     git(tree, "commit", "-q", "--allow-empty", "-m", "Loose")
     if back:  # nothing but HEAD's own log still knows the commit
-        git(tree, "switch", "-q", "side-by-side/" + tree.parent.name + "/2-claude")
+        git(tree, "switch", "-q", f"side-by-side-{tree.parent.name}-2-claude")
 
 
 def nested(tree, *, added=False):
@@ -299,6 +299,28 @@ def test_hooks_never_see_the_daemons_keys(client, repo, tmp_path, monkeypatch):
     assert "OPENAI_API_KEY" not in (tmp_path / "seen").read_text()
 
 
+def test_a_branch_named_side_by_side_does_not_block_a_run(client, repo):
+    git(repo, "branch", "side-by-side")  # as in any checkout of the branch that added this
+    started(client, repo, ("Codex", None), ("Claude", None))
+
+
+def test_windows_open_in_a_session_named_after_the_repo_not_the_active_one(client, repo, tmp_path):
+    T.new_session("elsewhere", str(tmp_path), "sleep 60")
+    run = start(client, repo, ("Codex", None), ("Claude", None)).json()
+    panes = {p.id: p.session for p in T.list_panes()}
+    assert [panes[e["pane"]] for e in run["entries"]] == ["bakery", "bakery"]
+
+
+def test_a_session_working_in_the_repo_beats_the_one_named_after_it():
+    pane = functools.partial(T.Pane, window_index="0", window_name="w", pane_index="0", id="%1",
+                             current_command="sh", title="", window_active="1", pane_active="1")
+    there = [pane(session="mine", cwd="/src/bakery/oven"), pane(session="bakery", cwd="/tmp")]
+    assert sbs.live.session_for(there, "/src/bakery", "bakery") == "mine"
+    assert sbs.live.session_for(there[1:], "/src/bakery", "bakery") == "bakery"
+    elsewhere = [pane(session="other", cwd="/tmp")]
+    assert sbs.live.session_for(elsewhere, "/src/bakery", "bakery") is None
+
+
 def test_an_entry_that_did_not_start_can_be_discarded(client, repo, monkeypatch):
     real = sbs.live.open_window
 
@@ -353,13 +375,13 @@ def test_a_failed_worktree_undoes_the_run(client, repo, monkeypatch):
 
 def test_an_undo_keeps_a_same_named_branch_with_work(client, repo, monkeypatch):
     monkeypatch.setattr(sbs.secrets, "token_hex", lambda _n: "cafe0001")
-    git(repo, "branch", "side-by-side/cafe0001/2-claude")
+    git(repo, "branch", "side-by-side-cafe0001-2-claude")
     git(repo, "commit", "-q", "--allow-empty", "-m", "Older work")
-    git(repo, "branch", "-f", "side-by-side/cafe0001/2-claude")
+    git(repo, "branch", "-f", "side-by-side-cafe0001-2-claude")
     git(repo, "reset", "-q", "--hard", "HEAD~")
     assert start(client, repo, ("Codex", None), ("Claude", None)).status_code == 409
     assert git(repo, "branch", "--format=%(refname:short)").split() == [
-        "main", "side-by-side/cafe0001/2-claude"]
+        "main", "side-by-side-cafe0001-2-claude"]
 
 
 def test_a_failed_record_undoes_the_run(client, repo, monkeypatch):

@@ -41,7 +41,10 @@ trust dialog or a shell instead.
 
 **Each gets a git worktree of one pinned commit,** on a new branch, under tmux-rc's state
 directory, which only the user can read, rather than inside the repository, where it would
-show up as untracked files.
+show up as untracked files. The branch name is flat (`side-by-side-<run>-<entry>`): nested under
+`side-by-side/`, any branch named `side-by-side` would make git refuse to create them.
+The windows open in the tmux session already working in the repository, else in one named after
+it, made if needed, rather than whichever session the user happens to have open.
 Uncommitted changes are not copied: that would mean writing a commit on the user's behalf, or
 starting the agents from something no commit names. The sheet says how many there are, names what git ignores that will be missing (a `.env`, the
 installed dependencies), and says when a folder inside a repository means its agents start at the

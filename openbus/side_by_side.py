@@ -122,6 +122,12 @@ def solo(entry: dict) -> str | None:
     return None if entry["icon"] in AGENTS else "takes no opening prompt, so it can't be compared"
 
 
+def home(repo: str) -> str:
+    """The tmux session a run opens in when none is working in its repository: one named
+    after it, as tmux would spell it, rather than whichever the user has open."""
+    return Path(repo).name.replace(".", "_").replace(":", "_")
+
+
 def repos(folders: list[str]) -> list[str]:
     """The main checkouts among them, in order: what the sheet offers to start from."""
     return [d for d in dict.fromkeys(folders) if os.path.isdir(f"{d}/.git")][:8]
@@ -171,7 +177,8 @@ def models(entry: dict, cwd: str) -> list[str]:
     with contextlib.suppress(ValueError):  # no repository: create refuses it anyway
         cwd = _git(cwd, "rev-parse", "--show-toplevel").strip()  # what create opens near
     if tmux.server_running():
-        env = {**tmux.show_env(), **tmux.show_env(live.session_for(tmux.list_panes(), cwd))}
+        there = live.session_for(tmux.list_panes(), cwd, home(cwd))
+        env = {**tmux.show_env(), **tmux.show_env(there)}
     else:
         env = tmux.server_env()
     return _listed(entry["command"], entry["icon"], cwd, tuple(sorted(env.items())),
@@ -222,7 +229,8 @@ def create(cwd: str, prompt: str, picks: list[tuple[dict, str | None]],
     for n, (launcher, model) in enumerate(picks, 1):
         name = f"{n}-{launcher['icon']}"
         entries.append({"label": launcher["label"], "icon": launcher["icon"], "model": model,
-                        "branch": f"side-by-side/{run_id}/{name}",
+                        # Flat: under "side-by-side/", a branch side-by-side would block them all.
+                        "branch": f"side-by-side-{run_id}-{name}",
                         "worktree": str(folder / f"{Path(src['repo']).name}-{name}")})
     run = {"id": run_id, "prompt": prompt, **{k: src[k] for k in ("repo", "base", "git", "from")},
            "created": time.time(), "entries": entries, "pick": None}
@@ -268,11 +276,11 @@ def _open(launcher: dict, model: str | None, entry: dict, n: int, prompt: str, r
     name = f"{n + 1} {launcher['label']} {short}".strip()[:40]
     try:
         try:
-            pane, _ = live.open_window(name, command, entry["worktree"], near=repo)
+            pane, _ = live.open_window(name, command, entry["worktree"], repo, home(repo))
         except subprocess.CalledProcessError:
             # An agent before it quit at once, and tmux, with no other window, went with it:
             # asked again, this starts the server.
-            pane, _ = live.open_window(name, command, entry["worktree"], near=repo)
+            pane, _ = live.open_window(name, command, entry["worktree"], repo, home(repo))
         return {"pane": pane, "birth": tmux.pane_pid(pane), "server": tmux.server_uid(),
                 "started": time.time()}
     except Exception as e:  # the others still start, and this one's card says why
