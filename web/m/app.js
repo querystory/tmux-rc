@@ -2254,8 +2254,13 @@ for (const [id, label, glyph] of TABS) {
 // reveals it unless the prefix IS C-b, where it would just duplicate Prefix.
 //
 // Ctrl-D and Ctrl-O were missing here at first: this list was written fresh rather than
-// ported, so the two keys you need when a pane has dropped to a bare shell — EOF to
-// close it, and Claude Code's newline — were unreachable from a phone.
+// ported, so EOF to close a pane that has dropped to a bare shell, and Claude Code's
+// transcript viewer, were unreachable from a phone.
+//
+// The rest are the agents' own chords. Shift-Tab (tmux's BTab) cycles the permission or
+// approval mode in Claude Code and Gemini, and the agent in opencode. Ctrl-T shows the
+// task list (Claude Code, Gemini) or the transcript (Codex). Ctrl-K approves the pending
+// subagent action in Antigravity's agy without leaving the main conversation.
 //
 // S-Left is the mobile-only one that matters most: codex parks follow-up questions behind
 // "shift + ← to answer", which a hardware keyboard simply types. Here it is the
@@ -2273,7 +2278,7 @@ for (const [id, label, glyph] of TABS) {
 // with a glyph or an abbreviation needs one: a screen reader handed "⇧←" announces two arrow characters,
 // or nothing at all — useless for the very key you opened the row to press. The icon
 // buttons (Up/Down) already carry words, so they need nothing extra.
-for (const [label, key, name, aria = label] of [["Esc", "Escape"], ["Tab", "Tab"], ["Up", "Up", "up"], ["Down", "Down", "down"], ["PgUp", "PPage", null, "Page Up"], ["PgDn", "NPage", null, "Page Down"], ["\u21e7\u2190", "S-Left", null, "Shift+Left"], ["Enter", "Enter"], ["Ctrl-C", "C-c"], ["Ctrl-D", "C-d"], ["Ctrl-O", "C-o"], ["Ctrl-X", "C-x"], ["Ctrl-S", "C-s"], ["Ctrl-B", "C-b"], ["Prefix", "prefix"]]) {
+for (const [label, key, name, aria = label] of [["Esc", "Escape"], ["Tab", "Tab"], ["\u21e7Tab", "BTab", null, "Shift+Tab"], ["Up", "Up", "up"], ["Down", "Down", "down"], ["PgUp", "PPage", null, "Page Up"], ["PgDn", "NPage", null, "Page Down"], ["\u21e7\u2190", "S-Left", null, "Shift+Left"], ["Enter", "Enter"], ["Ctrl-C", "C-c"], ["Ctrl-D", "C-d"], ["Ctrl-O", "C-o"], ["Ctrl-T", "C-t"], ["Ctrl-K", "C-k"], ["Ctrl-X", "C-x"], ["Ctrl-S", "C-s"], ["Ctrl-B", "C-b"], ["Prefix", "prefix"]]) {
   const button = document.createElement("button"); button.title = aria; button.setAttribute("aria-label", aria);
   if (name) html(button, licon(name, 18)); else text(button, label);
   if (key === "C-b") { button.id = "ctrl-b"; button.hidden = true; }

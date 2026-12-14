@@ -144,11 +144,15 @@ def test_key_row_can_answer_a_codex_queued_question():
 def test_key_row_can_page_a_tui():
     """PgUp/PgDn scroll agent TUIs and pagers; tmux's canonical names are PPage/NPage.
     Ctrl-X then Ctrl-S is Claude Code's "send now" for queued messages; Ctrl-B is a literal
-    C-b for when tmux's prefix is something else."""
+    C-b for when tmux's prefix is something else. Shift-Tab (BTab) cycles agent modes, Ctrl-T
+    shows the task list or transcript, Ctrl-K is agy's approve."""
     root = Path(__file__).resolve().parents[1]
     text = (root / "web/m/app.js").read_text()
     for key in ("PPage", "NPage", "C-x", "C-s"):
         assert f'"{key}"' in text, f"{key} missing from the key row"
+    # Label beside key, so a swap (Ctrl-T sending agy's approve) fails here.
+    for pair in ('["Ctrl-T", "C-t"]', '["Ctrl-K", "C-k"]', '"BTab", null, "Shift+Tab"]'):
+        assert pair in text, f"{pair} missing from the key row"
     assert '["Ctrl-B", "C-b"]' in (root / "web/m/app.js").read_text(), "phone has no literal Ctrl-B"
 
 
