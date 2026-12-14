@@ -30,3 +30,18 @@ def test_live_in_a_custom_config_dir_scans_that_dir(monkeypatch):
     agent_history.live()
     assert seen[0]["CLAUDE_CONFIG_DIR"] == "/work/claude-config"
     assert "CLAUDE_CONFIG_DIR" not in seen[1]  # every account, not the inherited one
+
+
+def test_reconcile_indexes_every_codex_account_in_home(monkeypatch, tmp_path):
+    """The binary reads one Codex dir; a thread on another account must be indexed too, or
+    the scratch gallery never finds who made its pages."""
+    for name in (".codex", ".codex-two", ".claude"):
+        (tmp_path / name).mkdir()
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+    monkeypatch.setattr(agent_history, "binary", lambda: "/bin/agent-history")
+    seen = []
+    monkeypatch.setattr(subprocess, "run", lambda argv, **k: seen.append(
+        (argv[1:], (k["env"] or {}).get("CODEX_HOME"))))
+    agent_history.reconcile()
+    assert seen == [(["reconcile"], None), (["reconcile", "codex"], str(tmp_path / ".codex-two"))]

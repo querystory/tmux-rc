@@ -19,6 +19,8 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import unquote
 
+from . import accounts, plan_usage
+
 # resolve reads a few MB of index and answers in tens of ms; a slow disk shouldn't
 # stall a voice turn for long.
 _TIMEOUT = 5
@@ -101,11 +103,19 @@ def indexed(session_ids: list[str]) -> dict[str, dict]:
 def reconcile() -> None:
     """Bring the index up to date with every transcript: about a second cold, a fraction
     warm. Without Claude Code's hook installed, nothing else refreshes it for hours, and a
-    restore judged on it saw sessions from that morning as days idle, or not at all."""
-    exe = binary()
-    if exe:
+    restore judged on it saw sessions from that morning as days idle, or not at all. The
+    binary reads one Codex dir, so each other Codex account in HOME is reconciled on its
+    own: a thread on one was never indexed, and the scratch gallery never found its pages."""
+    if not (exe := binary()):
+        return
+    default = str(plan_usage.home("codex", os.environ))
+    runs = [([], None), *((["codex"], {**os.environ, "CODEX_HOME": d})
+                          for d, tool in accounts.in_home().items()
+                          if tool == "codex" and d != default)]
+    for only, env in runs:
         try:  # a stale index judges worse, but must not fail the offer
-            subprocess.run([exe, "reconcile"], capture_output=True, timeout=60, check=False)
+            subprocess.run([exe, "reconcile", *only], capture_output=True, timeout=60,
+                           check=False, env=env)
         except (subprocess.SubprocessError, OSError):
             pass
 
