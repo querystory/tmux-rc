@@ -97,7 +97,7 @@ func TestReadCodex(t *testing.T) {
 	// An unreadable name log is an error, not an untitled thread, and isn't cached.
 	if os.Getuid() != 0 {
 		names := filepath.Join(codexDir(), "session_index.jsonl")
-		nameLog.path = ""
+		delete(nameLogs, names)
 		must(t, os.Chmod(names, 0o000))
 		if _, err := ReadCodex(sessions[0]); err == nil {
 			t.Errorf("unreadable name log read as no names")
@@ -425,4 +425,41 @@ func TestIndexRefusesPathShapedIDs(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(Root(), "escape")); err == nil {
 		t.Error("an entry was written outside the index")
 	}
+}
+
+// codexDir is the one account a test sets with CODEX_HOME.
+func codexDir() string { return codexDirs()[0] }
+
+func codexSessionsDir() string { return filepath.Join(codexDir(), "sessions") }
+
+// Every Codex account in HOME is indexed, as for Claude; a thread copied to two (Move)
+// is indexed from the newer copy.
+func TestCodexSessionsListEveryAccountAndKeepTheNewerCopy(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CODEX_HOME", "")
+	t.Setenv("AGENT_HISTORY_DIR", t.TempDir())
+	meta := func(id string) []byte {
+		return []byte(`{"timestamp":"2026-09-01T10:00:00Z","type":"session_meta","payload":{"id":"` + id + `","cwd":"/r","source":"cli"}}` + "\n")
+	}
+	moved, only := "0000aaaa-0000-7000-8000-000000000001", "0000bbbb-0000-7000-8000-000000000002"
+	var written []string
+	for _, f := range []struct{ account, id string }{{".codex", moved}, {".codex-two", moved}, {".codex-two", only}} {
+		path := filepath.Join(home, f.account, "sessions/2026/09/01/rollout-2026-09-01T10-00-00-"+f.id+".jsonl")
+		must(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		must(t, os.WriteFile(path, meta(f.id), 0o600))
+		written = append(written, path)
+	}
+	old := time.Now().Add(-time.Hour)
+	must(t, os.Chtimes(written[0], old, old))
+	sessions, err := codexSessions()
+	must(t, err)
+	copies, err := latestCopies(codex, sessions)
+	must(t, err)
+	var got []string
+	for _, files := range copies {
+		got = append(got, files[0])
+	}
+	slices.Sort(got)
+	check(t, "indexed", strings.Join(got, ","), written[1]+","+written[2])
 }

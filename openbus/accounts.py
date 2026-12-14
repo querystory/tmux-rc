@@ -297,13 +297,16 @@ def pinned(provider: str, value: str | None, cmd: str | list[str]) -> list[str]:
 
 def resume_command(entry: dict, config: str | None = None) -> list[str]:
     """agent-history's resume argv for `entry`, on account `config`, else the one whose dir
-    holds its transcript: a Claude session resumes only under the config dir it was
-    written in, and a copy (Move) leaves the id in two."""
+    holds its transcript: a session resumes only under the config dir it was written in
+    (Claude's <dir>/projects/<p>/<id>.jsonl, Codex's <dir>/sessions/<y>/<m>/<d>/<rollout>),
+    and a copy (Move) leaves the id in two."""
     argv, source = entry.get("resume_argv") or [], Path(entry.get("source") or "/")
     if config and argv[:1] and argv[0] in ENV:
         return command(argv[0], config, argv)
-    if argv[:1] == ["claude"] and source.parent.parent.name == "projects":
-        return command("claude", str(source.parents[2]), argv)
+    marker, depth = {"claude": ("projects", 2), "codex": ("sessions", 4)}.get(
+        (argv or [""])[0], ("", 0))
+    if depth and len(source.parents) > depth and source.parents[depth - 1].name == marker:
+        return command(argv[0], str(source.parents[depth]), argv)
     return argv
 
 
