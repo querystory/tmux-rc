@@ -314,14 +314,7 @@ class PushSender:
                 futures = [pool.submit(self._deliver, subscription, payload, private)
                            for subscription in subscriptions]
                 # _deliver contains and logs endpoint-specific errors; never log an endpoint.
-                took = [future.result() for future in futures]
-            sent = sum(took)
-            if payload.get("url") and "chat" not in payload:  # a chat's tap is the worker's (sw.js)
-                entry = {"tag": payload.get("tag"), "url": payload["url"]}
-                with self._state_lock:
-                    for subscription, ok in zip(subscriptions, took, strict=True):
-                        if ok:
-                            _stamp(self._delivered, {"endpoint": subscription["endpoint"], **entry})
+                sent = sum(future.result() for future in futures)
             if sent:
                 logger.info("push sent to %d of %d devices: %s %r", sent, len(subscriptions),
                             payload.get("tag"), payload.get("title"))
@@ -342,6 +335,10 @@ class PushSender:
                 ttl=600,
                 headers={"Urgency": "high"},
             )
+            if payload.get("url") and "chat" not in payload:  # a chat's tap is the worker's (sw.js)
+                with self._state_lock:  # at once: a tap may come back before slower relays answer
+                    _stamp(self._delivered, {"endpoint": subscription["endpoint"],
+                                             "tag": payload.get("tag"), "url": payload["url"]})
             return True
         except WebPushException as exc:
             status = getattr(getattr(exc, "response", None), "status_code", None)
