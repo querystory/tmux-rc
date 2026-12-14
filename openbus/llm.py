@@ -446,7 +446,7 @@ def _complete(
     config = {"temperature": 0.0}
     if system is not None:
         config.update(system_instruction=system, response_mime_type="application/json",
-                      thinking_config=thinking and types.ThinkingConfig(thinking_level=thinking))
+                      thinking_config=_thinking_config(thinking, types))
     resp = _generate(model=_MODEL, contents=parts, config=types.GenerateContentConfig(**config))
     answer = resp.text
     if not isinstance(answer, str) or not answer.strip():
@@ -481,6 +481,21 @@ def _unwrap_json_fence(text: str) -> str:
     if not body.endswith("```"):
         return text
     return body[:-3].strip()
+
+
+_THINKING_LEVELS = frozenset({"minimal", "low", "medium", "high"})
+
+
+def _thinking_config(thinking: str | None, types):
+    """A Gemini thinking level from `thinking`, else TMUXRC_LLM_THINKING; unset sends none.
+    No zero budget: Google warns it can fail Gemini 3 calls, and minimal is the floor."""
+    raw = os.environ.get("TMUXRC_LLM_THINKING") if thinking is None else thinking
+    val = (raw or "").strip().lower()
+    if val in _THINKING_LEVELS:
+        return types.ThinkingConfig(thinking_level=val)
+    if val:
+        logger.warning("Ignoring unknown thinking setting %r", raw)
+    return None
 
 
 def classify_text(
