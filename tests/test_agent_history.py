@@ -3,6 +3,7 @@ subcommand existed prints "unknown command" on stdout and exits 0; for weeks tha
 every restore snapshot bind no agent to its conversation, with nothing in the log."""
 
 import subprocess
+from pathlib import Path
 
 from openbus import agent_history
 
@@ -30,3 +31,17 @@ def test_live_in_a_custom_config_dir_scans_that_dir(monkeypatch):
     agent_history.live()
     assert seen[0]["CLAUDE_CONFIG_DIR"] == "/work/claude-config"
     assert "CLAUDE_CONFIG_DIR" not in seen[1]  # every account, not the inherited one
+
+
+def test_an_inherited_codex_home_in_home_does_not_narrow_the_scan(monkeypatch):
+    """The binary reads every ~/.codex* account unless CODEX_HOME names one: a daemon
+    started from a shell on a second account would index and watch only that one."""
+    seen = []
+    monkeypatch.setattr(agent_history, "binary", lambda: "/bin/agent-history")
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: seen.append(k["env"]) or
+                        subprocess.CompletedProcess([], 0, "", ""))
+    for inherited in (f"{Path.home()}/.codex-two", "/elsewhere/codex"):
+        monkeypatch.setenv("CODEX_HOME", inherited)
+        agent_history.reconcile()
+    assert "CODEX_HOME" not in seen[0]
+    assert seen[1]["CODEX_HOME"] == "/elsewhere/codex"  # no scan sees it but its own

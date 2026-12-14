@@ -82,7 +82,7 @@ def get_many(session_ids: list[str]) -> dict[str, dict] | None:
         return {}
     try:  # exit 1 only means some id was unknown; the rest are still printed
         out = subprocess.run([exe, "get", *session_ids], capture_output=True, text=True,
-                             timeout=_TIMEOUT, check=False)
+                             timeout=_TIMEOUT, check=False, env=_every_codex(os.environ))
         found = [json.loads(line) for line in out.stdout.splitlines() if line]
     except (subprocess.SubprocessError, OSError, ValueError):
         return None
@@ -105,7 +105,8 @@ def reconcile() -> None:
     exe = binary()
     if exe:
         try:  # a stale index judges worse, but must not fail the offer
-            subprocess.run([exe, "reconcile"], capture_output=True, timeout=60, check=False)
+            subprocess.run([exe, "reconcile"], capture_output=True, timeout=60, check=False,
+                           env=_every_codex(os.environ))
         except (subprocess.SubprocessError, OSError):
             pass
 
@@ -119,6 +120,16 @@ def refresh(harness: str, session_id: str, transcript: Path, home: Path, root: P
             subprocess.run([exe, "session", which], capture_output=True, timeout=60, check=False,
                            env={**os.environ, "AGENT_HISTORY_DIR": str(root),
                                 **({"CODEX_HOME": str(home)} if harness == "codex" else {})})
+
+
+def _every_codex(env) -> dict[str, str]:
+    """`env` without a CODEX_HOME the binary's own scan covers (~/.codex and each
+    ~/.codex<name>), which would narrow its index and liveness to that one account; one
+    elsewhere is kept, as no scan would see it."""
+    home = Path(env.get("CODEX_HOME") or "/").expanduser()
+    covered = home.parent == Path.home() and home.name.startswith(".codex") \
+        and ".pre-import-" not in home.name
+    return {k: v for k, v in env.items() if not (covered and k == "CODEX_HOME")}
 
 
 @functools.cache  # once per path, not every snapshot: the fix is a rebuild, not a retry
@@ -137,7 +148,7 @@ def live(claude_home: str | None = None) -> dict | None:
     `claude_home`, Claude's are that config dir's: a custom CLAUDE_CONFIG_DIR is in no
     default scan (~/.claude and ~/.claude-*). Without it, every account: an override the
     daemon inherited would narrow the scan to one."""
-    env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
+    env = {k: v for k, v in _every_codex(os.environ).items() if k != "CLAUDE_CONFIG_DIR"}
     result = _run("live", env={**env, "CLAUDE_CONFIG_DIR": claude_home} if claude_home else env)
     if result is None:
         _warn_unavailable(binary())
