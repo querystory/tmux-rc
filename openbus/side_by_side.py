@@ -277,11 +277,11 @@ def _open(launcher: dict, model: str | None, entry: dict, n: int, prompt: str, r
     try:
         try:
             pane, _ = live.open_window(name, command, entry["worktree"], repo, home(repo))
-        except subprocess.CalledProcessError:
+        except subprocess.CalledProcessError as e:
             # An agent before it quit at once, and tmux, with no other window, went with it:
             # asked again, this starts the server. Not if it still runs: a timeout may have
             # opened the window all the same.
-            if tmux.server_running():
+            if e.returncode == 124 or tmux.server_running():  # 124: tmux timed out
                 raise
             pane, _ = live.open_window(name, command, entry["worktree"], repo, home(repo))
         return {"pane": pane, "birth": tmux.pane_pid(pane), "server": tmux.server_uid(),
@@ -397,6 +397,8 @@ def _only_here(wt: str) -> tuple[str | None, list[str], str, list[str]]:
         return "it is no longer a worktree", [], "", []
     if _unfinished(own):
         return "a merge, rebase or the like is unfinished", [], "", []
+    if os.path.exists(f"{own}/locked"):  # git worktree lock: git itself wants it forced twice
+        return "it is locked", [], "", []
     if any(not x.startswith("H ") for x in _git(wt, "ls-files", "-v").splitlines()):
         # assume-unchanged hides edits
         return "some files are marked for git to overlook", [], "", []
@@ -441,14 +443,15 @@ def _delete(wt: str, left: list[str], inside: list[str]) -> None:
             continue
 
 
-def _remove(wt: str) -> bool:
+def _remove(wt: str, looked: int) -> bool:
     """Remove a worktree found clean one tracked file at a time, never recursively: anything
-    written there since the look (an ignored file, which git's own remove would take) keeps
-    the folder, still a worktree. Whether it is gone."""
+    written there since the look at `looked` (ns), a save to a tracked file or an ignored
+    file git's own remove would take, keeps the folder, still a worktree. Whether it is gone."""
     own = _git(wt, "rev-parse", "--path-format=absolute", "--git-dir").strip()
     for name in _git(wt, "ls-files", "-z").split("\0")[:-1]:
         with contextlib.suppress(FileNotFoundError):
-            os.unlink(f"{wt}/{name}")
+            if os.lstat(f"{wt}/{name}").st_mtime_ns < looked:
+                os.unlink(f"{wt}/{name}")
     for at, _, _ in os.walk(wt, topdown=False):
         with contextlib.suppress(OSError):  # not empty: something new is in it
             if at != wt:
@@ -484,8 +487,8 @@ def commit(run_id: str, n: int) -> dict:
         raise ValueError("Some files were staged, then changed again: committing would lose "
                          "the staged version. Open the pane to sort that out.")
     _git(wt, "add", "-A")
-    title = run["prompt"].splitlines()[0].lstrip("-*# ")[:72] or "Side by side"
-    _git(wt, "commit", "-q", "-m", f"{title}\n\nWork by {e['label']} in a side-by-side run.",
+    # Not the prompt: the user never sees this message, and a push would carry it off.
+    _git(wt, "commit", "-q", "-m", f"Work by {e['label']} in a side-by-side run",
          wait=600, lines=8)  # a hook may run a whole test suite, and says why it refused
     return change(run_id, lambda r: r["entries"][n].update(committed=time.time()))
 
@@ -507,17 +510,19 @@ def discard(run_id: str, n: int, delete: str | None = None) -> str | None:
         kept, deleted = None, 0
         if os.path.isdir(e["worktree"]):
             try:
+                looked = time.time_ns()
                 why, left, which = _running(e["worktree"]), [], ""
                 if not why:
                     why, left, which, inside = _only_here(e["worktree"])
                 if left and delete == which:
                     _delete(e["worktree"], left, inside)
                     deleted = len(left)
+                    looked = time.time_ns()
                     why, left, which, _ = _only_here(e["worktree"])  # what came since stays
                 if why:  # every name: `delete` removes all of them, so the user sees all
                     names = [x[3:] for x in left]
                     kept = {"why": why, "left": names, "count": len(names), "id": which}
-                elif not _remove(e["worktree"]):
+                elif not _remove(e["worktree"], looked):
                     kept = {"why": "something was written to it as it was removed"}
             except ValueError as no:
                 kept = {"why": f"git would not remove it ({no})"}

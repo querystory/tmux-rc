@@ -443,18 +443,18 @@ def test_refused_entries_start_nothing(client, repo, entries, status):
 
 def test_source_says_what_the_worktrees_will_not_have(client, repo, tmp_path):
     (repo / "loaf.txt").write_text("flour\n")
-    got = client.get("/api/side-by-side/source", params={"cwd": str(repo)}).json()
+    got = client.post("/api/side-by-side/source", json={"cwd": str(repo)}).json()
     assert (got["from"], got["uncommitted"]) == ("main", 1)
     (repo / ".env").write_text("A=1\n")
     (repo / ".gitignore").write_text("*.log\n.env\n")
     (repo / "a.log").write_text("a\n")
     (repo / "src").mkdir()
-    got = client.get("/api/side-by-side/source", params={"cwd": str(repo / "src")}).json()
+    got = client.post("/api/side-by-side/source", json={"cwd": str(repo / "src")}).json()
     assert (got["repo"], got["inside"]) == (str(repo), "src")
     assert (got["ignored"], got["submodules"]) == ([".env", "a.log"], False)
     (tmp_path / "plain").mkdir()
     for folder in ("plain", "nowhere"):
-        answer = client.get("/api/side-by-side/source", params={"cwd": str(tmp_path / folder)})
+        answer = client.post("/api/side-by-side/source", json={"cwd": str(tmp_path / folder)})
         assert answer.status_code == 422
         assert answer.json()["detail"] == "That is not a folder in a git repository."
 
@@ -547,23 +547,33 @@ def test_a_launch_that_may_have_opened_is_not_tried_again_nor_logged(client, rep
             raise subprocess.CalledProcessError(124, ["tmux", "new-window", *args[1]])
         return real(*args, **kw)
     monkeypatch.setattr(sbs.live, "open_window", timed_out)
+    running = sbs.tmux.server_running  # gone after it, too: the window may still have run
+    monkeypatch.setattr(sbs.tmux, "server_running", lambda: len(opened) != 2 and running())
     run = start(client, repo, ("Codex", None), ("Claude", None), prompt="Secret recipe").json()
     assert (len(opened), "did not open" in run["entries"][1]["error"]) == (2, True)
     assert "Secret recipe" not in caplog.text
 
 
-def test_an_ignored_file_written_as_the_folder_goes_keeps_it(client, repo, monkeypatch):
+@pytest.mark.parametrize("name", ["late.log", "rye.txt"], ids=["ignored", "tracked"])
+def test_a_file_written_as_the_folder_goes_keeps_it(client, repo, monkeypatch, name):
     run, tree = saved(client, repo)
     look = sbs._only_here
 
     def late(wt):  # after the look found it clean, before the folder goes
         found = look(wt)
-        (tree / "late.log").write_text("late\n")
+        (tree / name).write_text("late\n")
         return found
     monkeypatch.setattr(sbs, "_only_here", late)
     assert discarded(run)["kept"]["why"] == "something was written to it as it was removed"
-    assert (tree / "late.log").read_text() == "late\n"
+    assert (tree / name).read_text() == "late\n"
     assert git(repo, "show", f"{run['entries'][1]['branch']}:rye.txt") == "rye"
+
+
+def test_a_locked_worktree_stays(client, repo):
+    run, tree = saved(client, repo)
+    git(repo, "worktree", "lock", "--reason", "mine", str(tree))
+    assert discarded(run)["kept"]["why"] == "it is locked"
+    assert (tree / "rye.txt").exists()
 
 
 def test_commit_refuses_to_lose_a_staged_version(client, repo):
@@ -620,7 +630,8 @@ def test_commit_puts_the_work_on_its_branch_as_the_user(client, repo):
     assert git(repo, "rev-parse", branch) == run["base"]
     hook.unlink()
     assert client.post(f"{url}/commit", json={"entry": 0}).json()["entries"][0]["committed"]
-    assert git(repo, "log", "-1", "--format=%an %s", branch) == "Ada Add salt"
+    assert git(repo, "log", "-1", "--format=%an %s", branch) == (
+        "Ada Work by Codex in a side-by-side run")
     facts = sbs.facts(run, 0)
     assert (facts["commits"], facts["uncommitted"]) == (1, 0)
     assert git(repo, "show", f"{branch}:loaf.txt").endswith("salt")

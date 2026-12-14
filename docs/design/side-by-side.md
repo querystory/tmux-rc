@@ -85,8 +85,8 @@ The folder is then removed only if nothing exists there alone; otherwise it stay
 says where and why. Uncommitted or ignored files, commits on no branch, an unfinished merge or
 rebase, a repository inside it or a process still running each keep it. Branches and stashes
 belong to the repository, so what is on them is safe. The removal is never recursive: it
-deletes the tracked files and then only empty folders, because git's own unforced remove would
-still take an ignored file written after the look.
+deletes the tracked files not saved since the look and then only empty folders, because git's
+own unforced remove would still take an ignored file written after it. A locked worktree stays.
 
 An earlier version saved whatever it found onto the branch and then forced the removal. Each
 review found another state it missed: submodules, then content staged and edited again. Asking

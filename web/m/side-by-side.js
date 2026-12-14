@@ -101,8 +101,9 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     if (on) (same?.querySelector("summary") || same || card.querySelector("h2")).focus({ preventScroll: true });
   }
   // Where each entry stands: any change since the last reading means new files to read, a
-  // later turn too quick to be seen running and a tap on another client included.
-  const turns = (run) => JSON.stringify(run.entries.map((e) => { const p = paneOf(e); return [p && [p.activity, p.state_since], e.discarded, e.committed]; }));
+  // later turn too quick to be seen running, an exit never seen at all and a tap on another
+  // client included.
+  const turns = (run) => JSON.stringify(run.entries.map((e) => { const p = paneOf(e); return [p && [p.activity, p.state_since], e.discarded, e.committed, !!e.exit]; }));
   async function read() {
     const run = runs.find((r) => r.id === at);
     if (!run) return;
@@ -194,7 +195,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     if (same !== true) { catalogs = {}; picks.forEach((p) => { p.model = null; catalog(p.label); }); }
     paint(); // Start waits for this folder's answer, never runs on the last one's
     if (cwd) {
-      const got = await request(`/api/side-by-side/source?${new URLSearchParams({ cwd })}`).catch((e) => ({ error: e.detail || "That folder could not be read." }));
+      const got = await request("/api/side-by-side/source", JSON_POST({ cwd })).catch((e) => ({ error: e.detail || "That folder could not be read." }));
       if (mine !== asked) return;
       src = got;
     }

@@ -300,6 +300,10 @@ class SideBySideEntry(BaseModel):
     model: str | None = Field(None, max_length=200)  # one its listing holds; None = its default
 
 
+class SourceBody(BaseModel):
+    cwd: str = Field(max_length=4096)
+
+
 class ModelsBody(BaseModel):
     launcher: str = Field(max_length=200)
     cwd: str = Field("~", max_length=4096)
@@ -1533,11 +1537,12 @@ def side_by_side_runs():
             "server": tmux.server_uid()}  # an entry opened on another is on none of these panes
 
 
-@app.get("/api/side-by-side/source")
-def side_by_side_source(cwd: str):
-    """The commit a run from `cwd` would start at, and what is uncommitted there."""
+@app.post("/api/side-by-side/source")
+def side_by_side_source(body: SourceBody):
+    """The commit a run from `cwd` would start at, and what is uncommitted there. A POST: git
+    may run the folder's own helpers (fsmonitor), and a foreign page must not pick the folder."""
     try:
-        return side_by_side.source(os.path.expanduser(cwd))
+        return side_by_side.source(os.path.expanduser(body.cwd))
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
 

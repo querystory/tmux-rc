@@ -62,7 +62,7 @@ test("compare mode leaves a pending account step, and Start waits for a new fold
     for (let i = 0; i < 2; i++) await page.click('#launch-choices button:has-text("OpenCode")');
     await page.waitForSelector('#compare-go[aria-disabled="false"]');
     let answer;
-    await page.route("**/api/side-by-side/source?*", (r) => { answer = () => r.fallback(); });
+    await page.route("**/api/side-by-side/source", (r) => { answer = () => r.fallback(); });
     await page.fill("#compare-dir", "/work/shop-web"); await page.locator("#compare-dir").blur();
     await page.waitForSelector('#compare-go[aria-disabled="true"]');
     assert.equal(await page.getAttribute("#compare-go", "data-why"), "Checking the repository...");
@@ -112,6 +112,27 @@ test("a later turn's changes show, however quick, and only on the server that op
     await page.waitForFunction(() => /late\.ts/.test(document.querySelectorAll(".sbs-entry")[2].textContent));
     assert.match(await codex.textContent(), /Window closed/);
     assert.doesNotMatch(await codex.textContent(), /Open pane/);
+  } finally { await api.close(); }
+});
+
+test("an agent that exits unseen has its changes read again with its exit", { skip }, async () => {
+  const api = await demo.startDemo();
+  try {
+    let exited = false, poll;
+    const turn = new Promise((go) => { poll = go; });
+    const page = await api.open(demo.PHONE, "light", "#view=compare", undefined, async (page) => {
+      await page.route("**/api/side-by-side", async (r) => { const res = await r.fetch(), d = await res.json();
+        d.runs[0].entries.forEach((e) => { e.server = "gone"; }); // no pane, so no turn to see
+        if (exited) d.runs[0].entries[2].exit = { code: 0, output: "done" };
+        await r.fulfill({ json: d }); });
+      await page.route("**/api/side-by-side/*/2", (r) => r.fulfill({ json: { files: exited ? [{ path: "late.ts", added: 1, removed: 0 }] : [], diff: "", cut: false, commits: 0, uncommitted: 0 } }));
+      await page.route("**/api/state*", async (r) => { try { if (r.request().url().includes("?v=")) await (exited ? new Promise(() => {}) : turn);
+        const res = await r.fetch({ url: r.request().url().replace(/\?.*/, ""), timeout: 0 }), d = await res.json();
+        if (exited) d.side_by_side = "exited"; await r.fulfill({ json: d }); } catch (e) { if (!/closed/.test(e.message)) throw e; } });
+    });
+    await page.waitForFunction(() => /No changes/.test(document.querySelectorAll(".sbs-entry")[2]?.textContent));
+    exited = true; poll();
+    await page.waitForFunction(() => /late\.ts/.test(document.querySelectorAll(".sbs-entry")[2].textContent));
   } finally { await api.close(); }
 });
 
@@ -271,7 +292,7 @@ test("the sheet offers a repository, and says what is wrong in words", { skip },
   const api = await demo.startDemo();
   try {
     const page = await api.open(demo.PHONE, "light"), sent = [];
-    await page.route("**/api/side-by-side/source?*", (r) => (/nowhere/.test(r.request().url()) ? r.fulfill({ status: 422, json: { detail: "That is not a folder in a git repository." } }) : r.fallback()));
+    await page.route("**/api/side-by-side/source", (r) => (/nowhere/.test(r.request().postData()) ? r.fulfill({ status: 422, json: { detail: "That is not a folder in a git repository." } }) : r.fallback()));
     await page.route("**/api/side-by-side", (r) => { if (r.request().method() === "GET") return r.fallback(); sent.push(r.request().postDataJSON()); return r.fulfill({ status: 409, json: { detail: "The repository changed" } }); });
     await page.click("#new-window"); await page.waitForSelector("#launch-choices button"); await page.click("#launch-several");
     await page.waitForFunction(() => /7be41c09/.test(document.getElementById("compare-src").textContent)); // not home: the last repository worked in
