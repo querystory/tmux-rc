@@ -188,11 +188,12 @@ server.live.resume, server.restore.ready = resume, ready
 c = TestClient(server.app)
 to = lambda name: c.get(f"/api/scratch/{name}/pane").json()
 print(to("made")["session"], to("anon")["session"], to("old")["session"])  # old: archived
-r = c.post("/api/scratch/made/resume").json()
+tap = lambda name, s="s1": c.post(f"/api/scratch/{name}/resume?session={s}")
+r = tap("made").json()
 print(r["pane"], r["birth"], r["session"], *waited)
-print(c.post("/api/scratch/made/resume").json()["pane"], len(waited))  # a second tap
-for name in ("lost", "anon"):
-    print(c.post(f"/api/scratch/{name}/resume").json()["detail"].replace(" ", "-"))
+print(tap("made").json()["pane"], len(waited))  # a second tap
+for name, s in (("lost", "s2"), ("anon", ""), ("lost", "s1")):  # s1: not the one it names now
+    print(tap(name, s).json()["detail"].replace(" ", "-"))
 """
 
 
@@ -210,10 +211,10 @@ def test_resume_reopens_the_makers_conversation_and_the_page_follows_it(tmp_path
     env = {"TMUXRC_SCRATCH_DIR": str(scratch), "XDG_STATE_HOME": str(tmp_path / "state")}
     assert _probe(env, tmp_path, RESUME, str) == [
         "s1", "None", "None", "%40", "77", "None", "%40", "%40", "1",
-        "session-directory-is-gone", "no-conversation-was-recorded-for-this-page"]
+        "session-directory-is-gone", "no-conversation-was-recorded-for-this-page",
+        "this-page-has-changed-since-it-was-opened:-open-it-again"]
     # Single-pane mode shows no new window: Resume is neither offered nor run.
-    asks = 'print(c.post("/api/scratch/made/resume").status_code)'
-    single = RESUME.partition("r = c.post")[0] + asks
+    single = RESUME.partition("r = tap")[0] + 'print(tap("made").status_code)'
     assert _probe({**env, "TMUXRC_TARGET": "%1"}, tmp_path, single, str) == [
         "None", "None", "None", "409"]
 

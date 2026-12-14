@@ -2727,11 +2727,11 @@ if _scratch_dir:
     _resuming = asyncio.Lock()  # a second tap, from any device, waits out the first's wait
 
     @app.post("/api/scratch/{name}/resume")
-    async def scratch_resume(name: str, request: Request) -> dict:
-        """Reopen the conversation that made a scratch folder whose pane has closed, as Live
-        Mode resumes one (live.resume), and once its agent is at its prompt (restore.ready)
-        answer as GET .../pane: the gallery follows a session to its new pane (scratch.resolve),
-        so nothing is bound."""
+    async def scratch_resume(name: str, request: Request, session: str = "") -> dict:
+        """Reopen `session`, the conversation that made a scratch folder whose pane has closed
+        (only while the folder still names it), as Live Mode resumes one (live.resume), and
+        once its agent is at its prompt (restore.ready) answer as GET .../pane: the gallery
+        follows a session to its new pane (scratch.resolve), so nothing is bound."""
         refuse = partial(_refuse, request, "scratch_resume", name[:120])
         _single_pane(refuse, "a resumed conversation")
         async with _resuming:
@@ -2739,14 +2739,16 @@ if _scratch_dir:
                 return to  # resumed meanwhile
             if not to["session"]:
                 refuse(409, "no conversation was recorded for this page")
+            if to["session"] != session:
+                refuse(409, "this page has changed since it was opened: open it again")
             found = await live.resume(to["session"], app.state.watcher, {})
             if not (pane := found.get("pane_id")):
                 refuse(409, found["reason"])
             if found["status"] == "opened":
                 await restore.ready(app.state.watcher, pane)
+            if not (to := await asyncio.to_thread(scratch_maker, name))["pane"]:  # or it exited
+                refuse(409, "its conversation came back in no pane this page can confirm")
             _audit(request, "scratch_resume", pane, name[:120])
-            if not (to := await asyncio.to_thread(scratch_maker, name))["pane"]:
-                refuse(409, "its conversation is open, in no pane this page can confirm")
             return to
 
     def _pins() -> Path:

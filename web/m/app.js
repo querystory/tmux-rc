@@ -1114,7 +1114,7 @@ $("viewer-move").onchange = () => {
 };
 $("viewer-resume").onclick = () => {
   text($("viewer-status"), "Resuming its conversation…");
-  if (!moving) moveTo("resume", { method: "POST" }, "Could not resume its conversation", NO_TIMEOUT); // it waits for the agent's prompt
+  if (!moving) moveTo(`resume?session=${encodeURIComponent(viewerTo.session)}`, { method: "POST" }, "Could not resume its conversation", NO_TIMEOUT); // it waits for the agent's prompt
 };
 // The page as the user sees it goes with each send unless they take it off: the server draws it
 // (the sandboxed frame can't be read from here) at the frame's size (as last seen without the
