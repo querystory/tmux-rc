@@ -54,7 +54,7 @@ export function setupRestore({ mount, request, slow, logos, licon, notice, runni
             ${offer.windows[w.id].panes.map(p => paneRow(w.id, p)).join("")}`).join("")}
         </details>`;
       }).join("")}
-      <div class="restore-actions"><button type="button" class="primary" data-act="restore"${chosen.length ? "" : " disabled"}>Restore ${esc(what)}</button>
+      <div class="restore-actions"><button type="button" class="primary fab" data-act="restore"${chosen.length ? "" : " disabled"}>Restore ${esc(what)}</button>
       <button type="button" data-act="dismiss">${running() ? "Keep current" : "Start fresh"}</button></div>`;
     card.querySelectorAll("[data-mixed]").forEach(b => { b.indeterminate = true; });
     if (again) card.querySelector(again)?.focus({ preventScroll: true });
