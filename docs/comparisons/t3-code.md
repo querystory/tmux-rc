@@ -37,9 +37,9 @@ Both projects have grown rapidly since October 2026:
 | Remote clients and multi-machine | Desktop, browser (`app.t3.codes`), iOS, Android; T3 Connect (3 free hosts; 10/100 with T3 Chat Pro/Premier), LAN/Tailscale/SSH multi-route failover, load balancing, linked environments with cross-machine delegation and idle thread moves, guest links (Labs). Background mobile push and Live Activities / Android Live Updates require T3 Connect. | Self-hosted browser/PWA with no vendor account or host cap; runs on your tmux host behind your own authenticated tunnel, IAP, or tailnet; Declarative Web Push directly from your own daemon. |
 | Parallel tasks and fleet views | Multi-model fanout into worktrees, Working section, cross-project/cross-machine Thread groups (beta), project folders (beta), side chats (`/side`, `/btw`), pop-out windows (beta), auto-settlement (7d idle or PR merge), and snooze. | Keeps existing tmux sessions in place; interactive [Fleet Graph](../design/fleet-graph.md) groups panes by Session, Account, Repo/dir, Worktree (flagging two busy agents in one checkout), or Tool/model; Idle/Stopped session tabs with session reports and stale verdicts; daily/weekly [digests](../design/digest.md). |
 | Subagents | Interactive T3-delegated subagents (`delegate_task` across models, worktrees, or linked machines) plus read-only provider-native subagents shown inline and in a Subagents/Lineage panel. | Surfaces provider-native subagents inline, in card state (counting active subagents as working), and as Fleet Graph satellites alongside any other tmux pane or shell. |
-| Usage and limits | Token history (92d default), cache savings, API-equivalent cost, per-account balances and reset times across environments (Codex, Claude, Grok Build, OpenCode, Antigravity, Pi, Muse), CLIProxyAPI hubs, custom HTTP quota sources, banked reset credits (`Use reset`), and mobile widgets. | Tracks Claude, Codex, Antigravity, and Gemini CLI windows across local accounts, fits **burn-rate projections ("full in X")**, and marks `quota_blocked` panes ([plan usage](../design/plan-usage.md)). |
-| Visual previews and browser | Sandboxed inline HTML renders (`html_render`), interactive MCP Apps, and a built-in preview browser (bundled headless Chromium, element picker, annotations, screen recording, port forwarding). | [Scratch](../scratch.md) gallery (HTML, Markdown, Mermaid, admonitions, thumbnails, live reload) with in-page feedback routed back to the authoring pane and one-tap team publishing. |
-| Automation and external tools | OAuth MCP server + MCP Events (streaming/webhooks), local host scripting (`t3 thread`), scheduled tasks (with zero-token gate scripts and cache-warm compaction), and durable TypeScript Workflows (Labs, `t3 workflow`) with webhooks, issue/PR triggers, and approval queues. | HTTP/SSE API, opt-in `@agent` [mention triggers](../design/mention-trigger.md) in Markdown notes, deterministic [PR CI/review loop](../design/pr-loop.md), and any CLI/script already running in tmux. |
+| Usage and limits | Token history (92d default), cache savings, API-equivalent cost, per-account balances and reset times across environments (Codex, Claude, Grok Build, OpenCode, Antigravity, Pi, Muse), CLIProxyAPI hubs, custom HTTP quota sources, banked reset credits (`Use reset`), and mobile widgets. | Tracks Claude, Codex, Antigravity, and Gemini CLI windows across local accounts, adds at-current-pace **burn-rate projections ("full in X" when projected to fill before reset)**, and marks `quota_blocked` panes ([plan usage](../design/plan-usage.md)). |
+| Visual previews and browser | Sandboxed inline HTML renders (`html_render`), interactive MCP Apps, and a built-in preview browser (bundled headless Chromium, element picker, annotations, screen recording, port forwarding). | [Scratch](../scratch.md) gallery (HTML, Markdown, Mermaid, admonitions, thumbnails, live reload) with in-page feedback routed back to the authoring pane and optional publishing of selected pages to a configured GCS bucket and serving endpoint. |
+| Automation and external tools | OAuth MCP server + MCP Events (streaming/webhooks), local host scripting (`t3 thread`), scheduled tasks (with zero-token gate scripts and cache-warm compaction), and durable TypeScript Workflows (Labs, `t3 workflow`) with webhooks, issue/PR triggers, and approval queues. | HTTP/JSON API with long polling, opt-in `@agent` [mention triggers](../design/mention-trigger.md) in Markdown notes, deterministic [PR CI/review loop](../design/pr-loop.md), and any CLI/script already running in tmux. |
 
 Sources: [remote access](https://github.com/pingdotgg/t3code/blob/main/docs/user/remote-access.md),
 [threads and recovery](https://github.com/pingdotgg/t3code/blob/main/docs/user/thread-sidebar.md),
@@ -76,9 +76,10 @@ T3 Code's voice support has expanded well beyond iOS local dictation since Octob
 
 All three capabilities operate inside a single thread. They do not provide a real-time
 spoken fleet assistant that answers cross-session questions, reads reports aloud on
-demand, announces updates, and dispatches instructions across arbitrary panes with safety
-confirmations for idle windows — which is what tmux-rc's [Live Mode](../design/live-mode.md)
-is built for.
+demand, announces updates, and dispatches instructions across arbitrary panes — asking
+for confirmation first before typing into an inactive pane that has been idle for over an
+hour and has not already been reached in that Live session — which is what tmux-rc's
+[Live Mode](../design/live-mode.md) is built for.
 [T3 voice input](https://github.com/pingdotgg/t3code/blob/main/docs/user/voice-input.md),
 [read replies aloud](https://github.com/pingdotgg/t3code/blob/main/docs/user/composer.md#read-replies-aloud).
 
@@ -103,8 +104,10 @@ thread-reading tool.
 [thread migration](https://github.com/pingdotgg/t3code/blob/main/docs/user/thread-migration.md).
 
 tmux-rc instead keeps every agent inside tmux, adds [reboot restore](../design/reboot-restore.md)
-to rebuild a lost tmux layout and resume each agent on its original account, and supports
-pulling `claude.ai/code` sessions into a local pane via Teleport.
+to rebuild a lost tmux layout and resume selected, recorded conversations on supported
+harnesses (Claude, Codex, and omp, on their recorded account when available; unrecorded
+panes come back as shells), and supports pulling `claude.ai/code` sessions into a local
+pane via Teleport.
 
 ## How tmux-rc differentiates
 
@@ -116,10 +119,12 @@ a large terminal fleet:
 - **Existing fleet in place:** Drop the daemon onto a host and every running tmux pane —
   hand-started agents, agent-spawned windows, shells, builds, and scripts — appears
   immediately without importing or changing how you launch work.
-- **Day-0 coverage of any CLI or TUI:** Because an LLM reads the rendered screen
-  ([architecture](../design/architecture.md)), new or custom CLIs (such as omp, Freehand,
-  Gemini CLI, or interactive shell prompts) work immediately without waiting for a
-  provider adapter or ACP compliance.
+- **Adapter-free terminal access alongside built-in harness support:** Because tmux-rc
+  watches and drives the tmux pane directly ([architecture](../design/architecture.md)),
+  any CLI, TUI, or interactive shell works immediately as a remote terminal without
+  waiting for a provider adapter or ACP compliance. Named agent recognition and tailored
+  prompt/picker controls cover its built-in harnesses (Claude Code, Codex, Gemini CLI,
+  Antigravity CLI, OpenCode, omp, fx, and Freehand) and vary by harness.
 - **Fleet-level situational awareness:** The [Fleet Graph](../design/fleet-graph.md)
   (including amber warnings when two busy agents share a worktree), daily/weekly theme
   [digests](../design/digest.md), and stale-session verdicts answer what the entire fleet
@@ -127,12 +132,12 @@ a large terminal fleet:
 - **Conversational fleet voice:** Live Mode speaks across the whole fleet — querying
   status, reading Scratch pages, and routing replies to any pane — rather than only
   dictating into or reading back one thread.
-- **Pace-fitted quota forecasting:** Projects when each subscription window will actually
-  exhaust ("full in X") alongside `quota_blocked` pane detection, rather than showing only
-  current balances and reset timestamps.
+- **Pace-fitted quota forecasting:** Estimates at current burn rate when a subscription
+  window is projected to fill before reset ("full in X") alongside `quota_blocked` pane
+  detection, rather than showing only current balances and reset timestamps.
 - **Self-hosted with no vendor account:** Runs behind your own tunnel, IAP, or tailnet
-  with no relay account, no 3-machine free-tier cap, direct Web Push, and team-shareable
-  Scratch publishing on your own storage.
+  with no relay account, no 3-machine free-tier cap, direct Web Push, and optional
+  Scratch publishing of selected pages to a configured GCS bucket and serving endpoint.
 
 ## Interoperability and ideas worth borrowing
 
