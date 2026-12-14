@@ -3,7 +3,7 @@
 // that sets their results beside each other to pick from. What git measured is the daemon's
 // (openbus/side_by_side.py); an agent's state is its pane's, in the list's own words.
 // `row` is the list's way in, shown while a run still waits on a pick or a discard.
-import { esc, home, isRunning, needsYou, panePending, since, FILTERS } from "/m/pane-model.js";
+import { esc, home, isRunning, needsYou, paneHeadline, panePending, since, FILTERS } from "/m/pane-model.js";
 import { block } from "/m/composer.js";
 
 const JSON_POST = (body) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -22,7 +22,7 @@ export function warning(n, src) {
     lack.length ? `The copies start from the last commit, without your ${lack.join(", ").replace(/, (?=[^,()]*(\([^)]*\))?$)/, " and ")}.` : ""].filter(Boolean);
 }
 
-export function setupSideBySide({ row, dialog, choices, toggle, request, slow, licon, logos, states, notice, open, link }) {
+export function setupSideBySide({ row, dialog, choices, toggle, request, slow, licon, logos, states, notice, open, link, pages }) {
   let runs = [], most = 4, longest = Infinity, stamp = null, server = null, seen = "", panes = null, reads = 0, lists = 0, loading = false, at = null, facts = {}, loaded = 0, readFor = null, drawn = "", busy = false, asking = null;
   const opened = new Set(), card = document.createElement("div");
   card.className = "restore-card sbs-card";
@@ -49,8 +49,12 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
       ["Branch", `<code>${esc(e.branch)}</code>${f?.uncommitted ? `<small>${some(f.uncommitted, "change")} not committed to it</small>` : ""}`]];
     const parts = f?.diff ? byFile(f.diff) : [];
     const line = (l) => `<span class="${l[0] === "+" ? "sbs-add" : l[0] === "-" ? "sbs-del" : l[0] === "@" ? "sbs-at" : ""}">${esc(l) || " "}</span>`;
-    const files = e.error ? "" : (f?.files || []).map((x, i) => { const key = `${run.id}/${n}/${x.path}`;
-      return `<details data-file="${esc(key)}"${opened.has(key) ? " open" : ""}><summary><span>${esc(x.path)}</span>${x.added == null ? "binary" : `${plus(x.added, "+")} ${plus(x.removed, "-")}`}</summary><pre>${parts[i] ? parts[i].trimEnd().split("\n").map(line).join("") : "Past the end of the diff shown here."}</pre></details>`; }).join("");
+    const fold = (key, summary, body) => `<details data-file="${esc(key)}"${opened.has(key) ? " open" : ""}><summary>${summary}</summary>${body}</details>`;
+    const files = e.error ? "" : (f?.files || []).map((x, i) => fold(`${run.id}/${n}/${x.path}`, `<span>${esc(x.path)}</span>${x.added == null ? "binary" : `${plus(x.added, "+")} ${plus(x.removed, "-")}`}`,
+      `<pre>${parts[i] ? parts[i].trimEnd().split("\n").map(line).join("") : "Past the end of the diff shown here."}</pre>`)).join("");
+    // What it did: its report once it lands, its pane's own headline until then. What git
+    // measured folds away below, for the pick.
+    const report = e.report ? `<div class="link-group sbs-report" data-report="${n}"></div>` : "", now = (!e.report || e.report.pending) && p && paneHeadline(p);
     // An agent that went at once leaves nothing else to say why.
     const exit = e.exit ? `<div class="sbs-exit"><p>Exited with code ${e.exit.code}.${e.exit.output ? " The last it showed:" : ""}</p>${e.exit.output ? `<pre>${esc(e.exit.output)}</pre>` : ""}</div>` : "";
     // The delete button removes every one of them, so every name is there to read.
@@ -63,7 +67,8 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
       : `<div class="stale-acts">${p ? `<a data-go="${esc(p.pane_id)}">${licon("terminal", 16)}Open pane</a>` : ""}${picked ? `<button type="button" data-pick="null"${dis}>${licon("x", 16)}Undo pick</button>`
         : run.pick != null ? `<button type="button" data-ask="${n}"${dis}>${licon("trash", 16)}Discard</button>` : ""}${!picked && !e.error ? `<button type="button" class="${run.pick == null ? "primary" : ""}" data-pick="${n}"${dis}>${licon("check", 16)}Pick</button>` : ""}</div>`;
     return `<section class="sbs-entry${picked ? " picked" : ""}" aria-label="${esc(named(e))}"><div class="stale-head">${logo(e.icon, 20)}<div><h3>${esc(named(e))}</h3><small${p && needsYou(p) && !e.discarded ? ` class="sbs-need">${licon("alert", 12)}` : ">"}${esc(state(e, f))}</small></div>${picked ? `<span class="stale-chip done">${licon("circleCheck", 12)}Picked</span>` : ""}</div>
-      ${e.error ? `<p>${esc(e.error)}</p>` : `<dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>`}${exit}${picked ? where(e, f, p, n) : ""}${acts}${files}${f?.cut ? '<p class="muted">The diff is cut at 200 KB. Open the pane for the rest.</p>' : ""}</section>`;
+      ${e.error ? `<p>${esc(e.error)}</p>` : `${report}${now ? `<p class="sbs-now">${esc(now)}</p>` : ""}`}${exit}${picked ? where(e, f, p, n) : ""}${acts}
+      ${e.error ? "" : fold(`${run.id}/${n}`, "<span>Changes and details</span>", `<dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>${files}${f?.cut ? '<p class="muted">The diff is cut at 200 KB. Open the pane for the rest.</p>' : ""}`)}</section>`;
   }
   // Where a picked entry's work is: only what is committed to its branch is there to merge,
   // and some agents' sandboxes cannot commit in a worktree.
@@ -75,6 +80,15 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     if (f.elsewhere) return `<div class="sbs-where"><p>${licon("alert", 16)}<span><b>Not on its branch.</b> ${some(f.elsewhere, "commit")} ${f.elsewhere === 1 ? "is" : "are"} on another branch, or none, in ${folder}.</span></p></div>`;
     return `<p class="sbs-next">${f.commits ? `Its work is committed on ${branch}. Merging it is yours.` : "It changed nothing, so there is nothing to merge."}</p>`;
   }
+  // The run on screen: the one tapped, else the only one waiting (or the only one at all).
+  // Several, and the view lists them; `at` "" is that list, asked for.
+  function current() {
+    const waiting = runs.filter((r) => !settled(r));
+    return runs.find((r) => r.id === at) || (at == null && (waiting.length === 1 ? waiting[0] : runs.length === 1 ? runs[0] : null)) || null;
+  }
+  const working = (r) => r.entries.filter((e) => isRunning(paneOf(e) || {})).length;
+  const listed = (r) => `<button type="button" class="sbs-run" data-run="${esc(r.id)}"><span class="sbs-logos">${r.entries.map((e) => logo(e.icon, 18)).join("")}</span><span><b>${esc(r.prompt.split("\n")[0])}</b>
+    <small>${r.entries.length - working(r)} finished, ${working(r)} ${states.working.toLowerCase()} · ${esc(home(r.repo))} · ${esc(since({ state_since: r.created }))} ago</small></span>${licon("chevron", 16)}</button>`;
   function render() {
     const waiting = runs.filter((r) => !settled(r));
     row.hidden = !waiting.length;
@@ -82,21 +96,28 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     // The folded rail hides the text, so the name rides on the button itself.
     row.title = `Side by side: ${waiting.length} to compare`;
     row.setAttribute("aria-label", row.title);
-    const run = runs.find((r) => r.id === at) || waiting[0] || runs[0];
+    const run = current();
     if (run) at = run.id;
-    const key = JSON.stringify([runs, at, facts, busy, asking, !panes || loading, run?.entries.map((e, n) => [state(e, facts[`${run.id}/${n}`]), isRunning(paneOf(e) || {})])]);
+    const key = JSON.stringify([runs, at, facts, busy, asking, !panes || loading, runs.map((r) => r.entries.map((e, n) => [state(e, facts[`${r.id}/${n}`]), isRunning(paneOf(e) || {}), paneHeadline(paneOf(e))]))]);
     if (key === drawn) return;
     drawn = key;
-    if (!run) { card.innerHTML = `<div class="landing-head"><h2>Side by side</h2></div><p class="muted">${panes && !loading ? "No comparisons yet. Start one from New session." : "Reading the comparisons..."}</p>`; return; }
+    if (!run) {
+      const done = runs.filter(settled);
+      card.innerHTML = `<div class="landing-head"><h2 tabindex="-1">Side by side</h2></div>${!runs.length ? `<p class="muted">${panes && !loading ? "No comparisons yet. Start one from New session." : "Reading the comparisons..."}</p>`
+        : `${waiting.length ? `<h3>${waiting.length} to compare</h3>${waiting.map(listed).join("")}` : ""}${done.length ? `<h3>Picked</h3>${done.map(listed).join("")}` : ""}`}`;
+      return;
+    }
     // A repaint keeps the keyboard's place, or the heading when its control is gone.
     const on = card.contains(document.activeElement) ? document.activeElement : null, data = on && Object.entries(on.closest("[data-file]")?.dataset || on.dataset)[0];
-    card.innerHTML = `<div class="landing-head"><h2 tabindex="-1">Side by side</h2></div>
-      ${runs.length > 1 ? `<select aria-label="Comparison">${runs.map((r) => `<option value="${esc(r.id)}"${r === run ? " selected" : ""}>${esc(r.prompt.slice(0, 60))} (${esc(since({ state_since: r.created }))} ago)</option>`).join("")}</select>` : ""}
-      <p class="sbs-prompt">${esc(run.prompt)}</p><p class="muted">${esc(home(run.repo))}, from ${esc(run.from)} at <code>${esc(run.base.slice(0, 8))}</code>, ${esc(since({ state_since: run.created }))} ago</p>
+    const prompt = `${run.id}/prompt`;
+    card.innerHTML = `<div class="landing-head">${runs.length > 1 ? `<button type="button" class="icon-button" data-act="runs" aria-label="All comparisons">${licon("back", 18)}</button>` : ""}<h2 tabindex="-1">Side by side</h2></div>
+      <details class="sbs-prompt" data-file="${esc(prompt)}"${opened.has(prompt) ? " open" : ""}><summary>${esc(run.prompt)}</summary></details>
+      <p class="muted">${esc(home(run.repo))} · ${esc(run.from)} <code>${esc(run.base.slice(0, 7))}</code> · ${esc(since({ state_since: run.created }))} ago</p>
       <div class="sbs-grid">${run.entries.map((e, n) => entry(run, e, n)).join("")}</div>
       <div class="restore-actions">${run.pick == null ? `<button type="button" data-pick="-1"${busy ? " disabled" : ""}>Pick none of them</button>` : run.pick < 0 ? `<button type="button" data-pick="null"${busy ? " disabled" : ""}>Undo: none picked</button>` : ""}<button type="button" data-act="refresh">Refresh</button></div>
       <p class="muted">Changes are measured with git. No tests are run here: open a pane to see what its agent ran. Model and cost are what the agent's own screen says.</p>`;
     card.querySelectorAll("[data-go]").forEach((a) => link(a, a.dataset.go));
+    card.querySelectorAll("[data-report]").forEach((el) => pages(el, [run.entries[el.dataset.report].report]));
     const same = data ? card.querySelector(`[data-${data[0]}="${CSS.escape(data[1])}"]`) : on && card.querySelector(on.tagName);
     if (on) (same?.querySelector("summary") || same || card.querySelector("h2")).focus({ preventScroll: true });
   }
@@ -105,10 +126,10 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   // an exit never seen at all and a tap on another client.
   const turns = (run) => JSON.stringify(run.entries.map((e) => { const p = paneOf(e); return [p && [p.activity, p.parsed_at], e.discarded, e.committed, !!e.exit]; }));
   async function read() {
-    const run = runs.find((r) => r.id === at);
+    const run = current();
     if (!run) return;
     const mine = ++reads, got = {};
-    loaded = Date.now(); readFor = at; seen = turns(run);
+    loaded = Date.now(); readFor = run.id; seen = turns(run);
     await Promise.all(run.entries.map(async (e, n) => {
       if (e.error) return;
       try { got[`${run.id}/${n}`] = await request(`/api/side-by-side/${run.id}/${n}`, {}, slow); } catch (err) { got[`${run.id}/${n}`] = { files: [], error: err.detail || err.message }; }
@@ -129,7 +150,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     render();
   }
   // Opened by a link or a reload, the view has its first reading once the runs and panes are in.
-  const first = () => { if (panes && !loading && card.isConnected && runs.length && readFor !== at) read(); };
+  const first = () => { if (panes && !loading && card.isConnected && current() && readFor !== current().id) read(); };
   async function act(path, body) {
     busy = path; render();
     try {
@@ -141,10 +162,10 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     busy = false; render(); read();
   }
   card.addEventListener("toggle", (e) => { const k = e.target.dataset?.file; if (k) { if (e.target.open) opened.add(k); else opened.delete(k); } }, true);
-  card.addEventListener("change", (e) => { if (e.target.tagName === "SELECT") { at = e.target.value; asking = null; render(); read(); } });
   card.addEventListener("click", (e) => {
     const b = e.target.closest("button")?.dataset;
     if (!b) return;
+    if (b.run || b.act === "runs") { at = b.run || ""; asking = null; render(); card.querySelector("h2").focus({ preventScroll: true }); if (b.run) read(); }
     if (b.pick) act("pick", { entry: JSON.parse(b.pick) });
     if (b.ask) { asking = +b.ask; render(); card.querySelector(".sbs-ask button")?.focus(); }
     if (b.act === "cancel") { asking = null; render(); }
@@ -152,7 +173,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     if (b.commit) act("commit", { entry: +b.commit });
     if (b.act === "refresh") load().then(read);
   });
-  const show = () => { const ready = load(); open(); ready.then(read); };
+  const show = () => { at = null; const ready = load(); open(); ready.then(read); };
   row.onclick = show;
 
   // --- New session's compare mode: the agents below are then added to a list, not started. ---
@@ -236,8 +257,8 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     try {
       const run = await request("/api/side-by-side", JSON_POST({ cwd: q("#compare-dir").value.trim(), prompt: q("#compare-prompt").value.trim(), entries: picks.map((p) => ({ launcher: p.label, model: p.model })), seen: [src.base, src.uncommitted] }), slow);
       lists++; loading = false;
-      runs = [run, ...runs]; at = run.id; q("#compare-prompt").value = ""; // known before the view draws, or it opens an older one
-      dialog.close(); show();
+      runs = [run, ...runs]; q("#compare-prompt").value = "";
+      dialog.close(); show(); at = run.id; render(); // known before the view draws, or it opens an older one
     } catch (err) { say(err.detail || "Starting could not be confirmed. Check the list before trying again."); load().then(past); look(true); } // the repository may be what changed
     starting = false; paint();
   };
@@ -252,7 +273,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   };
   function catchUp() {
     render(); first();
-    const run = runs.find((r) => r.id === at);
+    const run = current();
     if (!run || loading || !card.isConnected || !card.offsetParent) return;
     const working = run.entries.some((e) => isRunning(paneOf(e) || {}));
     if (working ? Date.now() - loaded > REFRESH_MS : turns(run) !== seen) load().then(read);

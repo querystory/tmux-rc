@@ -45,7 +45,14 @@ PROMPT = ("Task:\n\n{prompt}\n\n---\nYou are in a new git worktree of this repos
           "of its own made for this task. Work only inside this folder, and commit your changes "
           "to that branch when you finish, if you are able to. Do not push, open a pull request, "
           "send messages, deploy, or change anything outside this folder.")
-LONGEST = PROMPT_BYTES - len(PROMPT.encode())  # of a prompt, in bytes
+# Its scratch page is what the run's card shows (docs/scratch.md), so its agent is asked to
+# leave one, in a folder of its own: the entry's branch name.
+REPORT = ("\n\nWhen you finish, write a short report of what you did and how to see or try it, "
+          "as a scratch page in {folder}/. Follow your scratch-page instructions: meta.json "
+          'first, with title, description and "pane": "$TMUX_PANE", then the page, in the '
+          "house page style.")
+# Of a prompt, in bytes; with room for the report's folder, a path in the user's home.
+LONGEST = PROMPT_BYTES - len((PROMPT + REPORT).encode()) - 512
 _LOCK = threading.RLock()  # the store's read-modify-write, and one discard at a time
 
 
@@ -73,7 +80,8 @@ def stamp() -> str:
 
 
 def listing() -> list[dict]:
-    """Every run, newest first, each entry whose agent has exited with how that went."""
+    """Every run, newest first, each entry whose agent has exited with how that went, and
+    each with its report's card once that folder is in scratch."""
     listed = runs()[::-1]
     for r in listed:
         for n, e in enumerate(r["entries"]):
@@ -81,7 +89,14 @@ def listing() -> list[dict]:
                 code, _, said = _exit_file(e, n).read_text(errors="replace").partition("\n")
                 lines = [x for x in said.splitlines() if x.strip()]
                 e["exit"] = {"code": int(code), "output": "\n".join(lines[-20:])[-2000:]}
+            if (folder := report(e)) and (page := scratch.read(folder.parent, folder)):
+                e["report"] = scratch.thumbed(page)
     return listed
+
+
+def report(entry: dict) -> Path | None:
+    """The scratch folder its agent is asked to report in, while scratch is served."""
+    return Path(top) / entry["branch"] if (top := scratch.configured()) else None
 
 
 def _exit_file(entry: dict, n: int) -> Path:
@@ -270,7 +285,8 @@ def _open(launcher: dict, model: str | None, entry: dict, n: int, prompt: str, r
               'tmux capture-pane -p -S -200 -t "$TMUX_PANE"; } > "$0"')
     command = ["sh", "-c", script, str(_exit_file(entry, n)),
                *(["--model", model] if model else []), *AGENTS[launcher["icon"]][0],
-               PROMPT.format(prompt=prompt)]
+               PROMPT.format(prompt=prompt)
+               + (REPORT.format(folder=folder) if (folder := report(entry)) else "")]
     # Numbered, and the model without its provider: a long one is cut where they differ.
     short = model.split("/")[-1] if model else ""
     name = f"{n + 1} {launcher['label']} {short}".strip()[:40]

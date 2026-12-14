@@ -318,7 +318,7 @@ const restore = setupRestore({ mount: $("restore"), request, slow: NO_TIMEOUT, l
   closed: () => { if (page === "restore") closePage(); } });
 const report = setupReport({ mount: $("report-section"), request, slow: NO_TIMEOUT, licon });
 const stale = setupStale({ mount: $("stale"), warning: $("memory-warning"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, notice: (...a) => notice(...a), open: () => openPage("stale"), link: (...a) => paneLink(...a) }); // paneLink is defined below
-const sideBySide = setupSideBySide({ row: $("side-by-side"), dialog: $("launch-dialog"), choices: $("launch-choices"), toggle: $("launch-several"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, states: SHOW, notice: (...a) => notice(...a), open: () => openPage("compare"), link: (...a) => paneLink(...a) });
+const sideBySide = setupSideBySide({ row: $("side-by-side"), dialog: $("launch-dialog"), choices: $("launch-choices"), toggle: $("launch-several"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, states: SHOW, notice: (...a) => notice(...a), open: () => openPage("compare"), link: (...a) => paneLink(...a), pages: (el, list) => renderLinks(el, list.map(pageLink)) });
 // shared: a link shared to the app (boot, below), pending while its notice asks for a pane.
 // Any other notice replaces that ask, and so drops the link: nothing pending goes unseen.
 let shared = null;
@@ -1432,6 +1432,10 @@ function renderLinks(el, links, chevron = false) {
   });
 }
 
+// A scratch page (scratch.thumbed) as a link row: its title, age, state and thumbnail.
+const pageLink = (p) => ({ href: new URL(`/scratch/${p.href}`, location.href).href, text: p.title, pending: p.pending,
+  detail: `${since({ state_since: p.at })} ago`, state: p.pending ? "In progress" : "",
+  thumb: p.thumb && new URL(`/scratch/${p.thumb}`, location.href).href });
 // The scratch pages a pane's session made (GET /api/panes/{id}/scratch), asked again at
 // most once a minute while its overview shows: they stay in Links as long as they exist.
 const scratchPages = new Map();
@@ -1441,9 +1445,7 @@ function pageLinks(pane) {
   if (id && overviewVisible() && !(had?.at > Date.now() - 60000)) {
     scratchPages.set(key, { at: Date.now(), links: had?.links || [] });
     request(`/api/panes/${encodeURIComponent(id)}/scratch`).then((pages) => {
-      scratchPages.set(key, { at: Date.now(), links: pages.map((p) => ({ href: new URL(`/scratch/${p.href}`, location.href).href, text: p.title, pending: p.pending,
-        detail: `${since({ state_since: p.at })} ago`, state: p.pending ? "In progress" : "",
-        thumb: p.thumb && new URL(`/scratch/${p.thumb}`, location.href).href })) });
+      scratchPages.set(key, { at: Date.now(), links: pages.map(pageLink) });
       if (paneKey(active) === key) renderRichContent(panes.find((p) => p.pane_id === active));
     }, () => {});
   }

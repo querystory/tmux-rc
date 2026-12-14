@@ -438,7 +438,7 @@ def _link(i: dict, at: float) -> dict:
     """A page as the app links it: its title and link, `at`, and whether it is still being
     made (not stopped)."""
     return {"title": i["title"], "href": i["href"], "at": at,
-            "pending": i["pending"] and i["state"] != "stopped"}
+            "pending": i["pending"] and i.get("state") != "stopped"}  # unresolved: not stopped
 
 
 def named(root: Path, name: str) -> dict | None:
@@ -750,10 +750,15 @@ def made_by(root: Path, pane: str, *who) -> list[dict]:
     one made before a restore still finds the session in its new pane."""
     listed = items(root)
     resolve(listed, *who)
-    # Each with its thumbnail, if one shows this page (a pending folder's is an earlier
-    # page's, as on its card), named by when it was shot so a new shot is fetched anew.
-    return [{**_link(i, i["updated"]), "thumb": f'{quote(i["name"])}/thumb.webp?v={int(i["thumb"])}'
-             if i["thumb"] and not i["pending"] else None} for i in listed if i["pane"] == pane]
+    return [thumbed(i) for i in listed if i["pane"] == pane]
+
+
+def thumbed(i: dict) -> dict:
+    """A page as the app links it, with its thumbnail if one shows this page (a pending
+    folder's is an earlier page's, as on its card), named by when it was shot so a new shot
+    is fetched anew."""
+    return {**_link(i, i["updated"]), "thumb": f'{quote(i["name"])}/thumb.webp?v={int(i["thumb"])}'
+            if i["thumb"] and not i["pending"] else None}
 
 
 def page(root: Path, states: list[dict], profiles: list[dict], style: Path,

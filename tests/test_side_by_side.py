@@ -94,6 +94,23 @@ def test_one_harness_twice_with_two_models_each_in_its_own_worktree(client, repo
     assert sbs.get(run["id"])["prompt"] == "Add salt"  # from disk, as a restart reads it
 
 
+def test_each_agent_is_asked_for_a_report_its_card_then_shows(client, repo, tmp_path,
+                                                              monkeypatch):
+    (tmp_path / "scratch").mkdir()
+    monkeypatch.setenv("TMUXRC_SCRATCH_DIR", str(tmp_path / "scratch"))
+    run = started(client, repo, ("Codex", None), ("Claude", None))
+    folder = sbs.report(run["entries"][0])
+    assert folder.name == run["entries"][0]["branch"]  # one per run and entry
+    sent = (Path(run["entries"][0]["worktree"]) / "args.txt").read_text()
+    assert f"scratch page in {folder}/." in sent
+    assert "report" not in client.get("/api/side-by-side").json()["runs"][0]["entries"][0]
+    folder.mkdir()
+    (folder / "meta.json").write_text(json.dumps({"title": "Salted", "pane": "%1"}))
+    (folder / "index.md").write_text("# Salted\n")
+    card = client.get("/api/side-by-side").json()["runs"][0]["entries"][0]["report"]
+    assert (card["title"], card["href"], card["pending"]) == ("Salted", f"{folder.name}/", False)
+
+
 def test_a_prompt_is_one_argument_no_shell_reads(client, repo, tmp_path):
     run = start(client, repo, ("Codex", None), ("Claude", None),
                 prompt=f"'; touch {tmp_path}/owned; $(touch {tmp_path}/owned)").json()

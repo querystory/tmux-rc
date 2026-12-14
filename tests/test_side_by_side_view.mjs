@@ -98,7 +98,8 @@ test("a later turn's changes show, however quick, and only on the server that op
     const turn = new Promise((go) => { poll = go; }); // called before the long poll is out, it still answers it
     const page = await api.open(demo.PHONE, "light", "#view=compare", undefined, async (page) => {
       await page.route("**/api/side-by-side", async (r) => { const res = await r.fetch(), d = await res.json();
-        d.runs[0].entries.forEach((e) => { e.server = "demo"; }); d.server = server; await r.fulfill({ json: d }); });
+        d.runs[0].entries.forEach((e) => { e.server = "demo"; }); d.runs[0].entries[2].pane = "%31"; // idle: read at its turn's end
+        d.server = server; await r.fulfill({ json: d }); });
       await page.route("**/api/side-by-side/*/2", (r) => r.fulfill({ json: { files: changed ? [{ path: "late.ts", added: 1, removed: 0 }] : [], diff: "", cut: false, commits: 0, uncommitted: 0 } }));
       // A first poll as it is; a long one only once told to, its idle panes read again after a
       // turn, their state_since kept as the watcher keeps it.
@@ -169,7 +170,7 @@ test("a pane just opened is starting, not closed", { skip }, async () => {
         const now = await page.evaluate(() => Date.now() / 1000);
         Object.assign(d.runs[0].entries[0], { pane: "%900", started: now, began: null, finished: null });
         Object.assign(d.runs[0].entries[1], { pane: "%901", started: now - 3600 });
-        d.runs[0].entries[2].started = now;
+        Object.assign(d.runs[0].entries[2], { pane: "%31", started: now }); // an idle pane
         const { panes } = await (await r.fetch({ url: r.request().url().replace(/side-by-side$/, "state") })).json();
         d.runs[0].entries.push({ ...d.runs[0].entries[2], pane: panes.find((p) => p.activity === "quota_blocked").pane_id });
         await r.fulfill({ json: d }); });
@@ -208,6 +209,26 @@ const withRun = (edit, facts) => async (page) => {
   await page.route("**/api/side-by-side", async (r) => { const res = await r.fetch(), d = await res.json(); edit(d.runs[0], d); await r.fulfill({ json: d }); });
   if (facts) await page.route(/side-by-side\/\w+\/\d$/, (r) => r.fulfill({ json: { files: [{ path: "a.ts", added: 1, removed: 0 }], diff: "", cut: false, commits: 0, elsewhere: 0, uncommitted: 0, ...facts[+r.request().url().slice(-1)] } }));
 };
+
+test("several runs waiting are listed, and a run's cards show each report, or its pane's headline until then", { skip }, async () => {
+  const api = await demo.startDemo();
+  try {
+    const page = await api.open(demo.PHONE, "light", "", undefined, withRun((_run, d) => { d.runs[1].pick = null; }));
+    await page.waitForFunction(() => /2 to compare/.test(document.getElementById("side-by-side").textContent));
+    await page.click("#side-by-side");
+    await page.waitForSelector(".sbs-run");
+    assert.equal(await page.locator(".sbs-run").count(), 2);
+    await page.click(".sbs-run");
+    await page.waitForSelector(".sbs-report img:not([hidden])");
+    const card = (n) => page.locator(".sbs-entry").nth(n);
+    assert.equal(await card(0).locator(".sbs-report span").textContent(), "Empty CSV: zero rows, with a test");
+    assert.match(await card(0).locator(".sbs-report a").getAttribute("href"), /\/scratch\/side-by-side-3c9e51d0-1-opencode\/$/);
+    assert.equal(await card(2).locator(".sbs-report").count(), 0);
+    assert.match(await card(2).locator(".sbs-now").textContent(), /major upgrades/);
+    await page.click('[data-act="runs"]');
+    await page.waitForSelector(".sbs-run");
+  } finally { await api.close(); }
+});
 
 test("a pick says where the work is, and a tap commits it", { skip }, async () => {
   const api = await demo.startDemo();
@@ -336,9 +357,8 @@ test("a discard waits for a pick and a second tap", { skip }, async () => {
       if (act === "pick") run.pick = entry; else Object.assign(run.entries[entry], sent.length > 2 ? { deleted: 22, kept: null } : { discarded: 1, kept: { why: "it has uncommitted changes", left: ["__pycache__/", "notes.txt", ...Array.from({ length: 20 }, (_, i) => `f${i}.txt`)], count: 22, id: "abc" } });
       return r.fulfill({ json: run });
     });
-    await page.waitForSelector(".sbs-entry details");
+    await page.waitForFunction(() => /No changes/.test(document.querySelectorAll(".sbs-entry")[2]?.textContent));
     const card = (n) => page.locator(".sbs-entry").nth(n);
-    assert.match(await card(2).textContent(), /No changes/);
     assert.equal(await page.locator("[data-ask]").count(), 0); // nothing picked: nothing to discard
     await card(0).locator("[data-pick]").click();
     await page.waitForSelector(".sbs-entry.picked");

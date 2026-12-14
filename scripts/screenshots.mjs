@@ -116,9 +116,10 @@ const SHOTS = [
   // New session's sheet, a file on the pane's composer, and a reply's code blocks with Copy.
   ["mobile-new-session", PHONE, "light", "", (page) => page.click("#new-window")],
   // Side by side (docs/design/side-by-side.md): New session's compare mode, its row in the
-  // list, and the view with a diff open.
+  // list, the runs waiting on a pick, and one of them with two reports in.
   ["mobile-compare-new", PHONE, "light", "", composeRun],
   ["mobile-compare-list", PHONE, "light", ""],
+  ["mobile-compare-runs", PHONE, "light", "#view=compare", (page) => page.waitForSelector(".sbs-run")],
   ["mobile-compare", PHONE, "light", "#view=compare", compareRun],
   ["wide-compare", WIDE, "light", "#view=compare", compareRun],
   ["mobile-attach", PHONE, "light", "#pane=%259", attachFile],
@@ -150,8 +151,8 @@ async function composeRun(page) {
   await page.locator("#compare-prompt").blur();
 }
 async function compareRun(page) {
-  await page.waitForSelector(".sbs-entry details");
-  await page.click(".sbs-entry summary");
+  await page.click(".sbs-run");
+  await page.waitForSelector(".sbs-report img:not([hidden])");
 }
 // A small invented file picked through the composer's Attach button (its chooser).
 async function attachFile(page) {

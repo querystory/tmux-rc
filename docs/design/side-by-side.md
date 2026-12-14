@@ -1,7 +1,7 @@
 # Side by side
 
 Status: implemented (`openbus/side_by_side.py`, `web/m/side-by-side.js`). Opt-in per prompt.
-A written analysis of how the results differ is the next step, below.
+Judging the results is the next step, below.
 
 ## Why
 
@@ -20,8 +20,9 @@ and a note of what was chosen.
 New session, the sheet that starts one agent, gains one line: Compare several agents. Until
 it is tapped nothing else in the sheet is different, so starting a single agent is what it
 always was. Tapped, the same list of agents adds to a run instead of starting one, and an
-agent added twice can be given two models. The view then shows one card for each: its state,
-what it changed, its model and cost if it shows them, and the diff. The user picks one, or none.
+agent added twice can be given two models. The view then shows one card for each: its state
+and the report its agent wrote, with what git measured folded away under it. The user picks
+one, or none. With several runs waiting, the view opens on a list of them.
 
 ## Decisions
 
@@ -62,6 +63,20 @@ changes". The comparison reads each worktree through a copy of its index and a t
 object store, so looking disturbs neither the agent nor the repository. Model and cost are what
 the agent's own screen shows, and "Not reported" otherwise. tmux-rc runs no tests and says so.
 
+**Each agent reports on a scratch page, and the card shows it.** On a phone, a file list with
+line counts says almost nothing about which result to keep: what was done, and how to see it,
+does. The agent is the one that knows that, so its prompt asks it to write a short report to a
+scratch folder named after its branch, one per run and entry, following the user's own scratch
+instructions. The card shows that page's thumbnail and title, opening in the scratch viewer, so
+the comparison is the pages side by side. Until the page lands the card shows the pane's own
+headline, the line the session list already has, so no model is asked anything new. Without
+scratch the request is left out of the prompt. A report is the agent's word, so the measured
+facts stay one tap away, folded under it, and the pick's warnings about the branch still come
+from git.
+
+**The prompt folds to two lines.** It is the user's own text and was the first screenful of every
+card before; one tap shows it whole.
+
 **No times.** A first version timed each agent's first turn from its pane's state. That state is
 read seconds late, by more or less, and in a real run a 9-second turn read as 4. A wrong time in a
 comparison is worse than none.
@@ -101,9 +116,12 @@ what an evaluation on one's own work would need.
 
 ## Not in this version
 
-- **A written analysis.** On demand, a model could say where the approaches diverge and what
-  each missed. It should read the diffs without being told which agent wrote which, and its
-  answer should be marked as an opinion and kept apart from the measured facts.
+- **Judging.** Once the reports are in, a model could read them with the diffs, without being
+  told which agent wrote which, and say where the approaches diverge and what each missed. The
+  reports make that cheap, since each already says what was done and how to check it, and a
+  judge is what turns several pages into one decision on a phone. It waits because it is a new
+  model call per run, its answer is an opinion that must be kept apart from what git measured,
+  and the reports should prove useful on their own first.
 - **Running the project's tests in each worktree.** It needs a command per repository, and
   dependencies in each copy.
 - **Choosing an account per entry.** Each runs on its tmux session's account, like a new window.
