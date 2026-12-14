@@ -143,6 +143,8 @@ a file can publish one. The full comparison with claude.ai Artifacts, and setup:
 [Why tmux-rc](docs/comparisons/_index.md): the existing tmux workflow we wanted to
 keep, the requirements other tools left open for us, and the alternatives we researched.
 
+Want to help? [CONTRIBUTING.md](CONTRIBUTING.md) covers setup, checks and what makes a PR easy to merge.
+
 ## Run
 
 Prereqs: `tmux` 3.4+, Python 3.12+, [`uv`](https://docs.astral.sh/uv/), and a way to reach
@@ -401,6 +403,19 @@ The full list, and `/openapi.json` for the exact version you run:
 - **`web/`** — installable vanilla-JS PWA.
 
 The end-to-end tour, with diagrams: [docs/design/architecture.md](docs/design/architecture.md).
+
+## Contributors
+
+Thanks to the people outside the team whose pull requests have landed:
+
+- [@doskoi](https://github.com/doskoi): configurable classifier endpoints, thinking effort
+  and summary language, plus fixes to password-prompt detection on macOS, slow
+  classifications and stale mobile bundles.
+- [@ninjaa](https://github.com/ninjaa): renaming a pane and its session from the phone,
+  and the fix for a tmux server memory leak.
+- [@jacksonrafter](https://github.com/jacksonrafter): fixes to the Scratch header on phones.
+
+Yours can be next: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
