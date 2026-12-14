@@ -342,9 +342,56 @@ def turns(path: Path, n: int, chars: int = 2000, reader: bool = False) -> list[t
         out = _turns(_entries(path, stamp) if tail == _TAIL
                      else _entries.__wrapped__(path, stamp, tail), reader)
         if not reader or len(out) >= n or tail >= min(stamp[1], _READ_MAX):
-            return [(who, text[-chars:] if len(text) <= chars or not reader
-                     else "..." + text[-chars:]) for who, text in out[-n:]]  # the reader says so
+            return [(who, text[-chars:] if len(text) <= chars or not reader  # the reader says so
+                     else _clip(text, chars) if who == "assistant" else "..." + text[-chars:])
+                    for who, text in out[-n:]]
         tail *= 8
+
+
+def _clip(text: str, chars: int) -> str:
+    """The reader's cut of a long agent turn, which it renders as Markdown: the last `chars`,
+    from a line break near the start (else a word's), so no bold or list item begins mid-way,
+    with the code span or fence the cut lands in opened again. It says so."""
+    tail = text[-chars:]
+    line = tail.find("\n")
+    tail = tail[line + 1:] if 0 <= line < chars // 4 else (tail.split(None, 1) or [""])[-1]
+    opened = _unclosed(text[:len(text) - len(tail)])
+    if opened.endswith("`"):  # a span is one only if its paragraph closes it: else a literal
+        rest = tail.split("\n\n")[0]
+        opened *= opened in "".join(c if c == "`" else " " for c in rest).split()
+    return "...\n" + opened + tail
+
+
+def _unclosed(text: str) -> str:
+    """The run that opened the code span or fence `text` ends inside (a fence's with its line
+    break), else "", read as Markdown does. A fence is a line starting with three or more
+    backticks or tildes (backticks: none after them on that line), closed by a line of only
+    as many of the same. A span is closed by a backtick run as long and ends with its
+    paragraph; a backslash keeps a backtick outside one literal."""
+    fence = span = ""
+    for line in text.splitlines():
+        mark = line.strip()
+        run = mark[:len(mark) - len(mark.lstrip(mark[0]))] if mark[:1] in ("`", "~") else ""
+        if fence:
+            if run == mark and run[:1] == fence[0] and len(run) >= len(fence):
+                fence = ""
+            continue
+        if len(run) >= 3 and (run[0] == "~" or "`" not in mark[len(run):]):
+            fence, span = run, ""
+            continue
+        if not mark:
+            span = ""
+        i = 0
+        while (i := line.find("`", i)) >= 0:
+            j = len(line) - len(line[i:].lstrip("`"))
+            if not span and (i - len(line[:i].rstrip("\\"))) % 2:  # an escaped backtick is literal
+                j = i + 1
+            elif not span:
+                span = line[i:j]
+            elif span == line[i:j]:
+                span = ""
+            i = j
+    return fence + "\n" * bool(fence) or span
 
 
 def _turns(entries: tuple[dict, ...], reader: bool) -> list[list[str]]:
@@ -355,7 +402,7 @@ def _turns(entries: tuple[dict, ...], reader: bool) -> list[list[str]]:
             continue
         text = _words(content)
         if reader and isinstance(content, list):  # in order: a call between two texts stays there
-            text = "\n".join(filter(None, (_text([x]) or _tool_line(x) for x in content)))
+            text = "\n\n".join(filter(None, (_text([x]) or _tool_line(x) for x in content)))
         if not text or (reader and who == "message"):
             continue
         if out and out[-1][0] == who:
