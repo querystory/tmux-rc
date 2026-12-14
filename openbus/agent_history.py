@@ -218,11 +218,13 @@ def recent_dirs(limit: int = 30) -> list[str]:
 def _transcripts(e: dict) -> list[str]:
     """Every file of an entry's conversation. A resumed Codex thread continues in a new
     rollout under the same ID, sessions/<y>/<m>/<d>/rollout-<time>-<id>[_<n>].jsonl, and its
-    entry's source is only the latest one (agent-history/codex.go)."""
+    entry's source is only the latest one (agent-history/codex.go), in one account."""
     source, sid = Path(e["source"]), glob.escape(str(e.get("session_id")))
-    if e.get("harness") != "codex" or len(source.parents) < 4:
+    if e.get("harness") != "codex" or len(source.parents) < 6:
         return [e["source"]]
-    return sorted({e["source"], *map(str, source.parents[3].glob(f"*/*/*/*-{sid}*.jsonl"))})
+    # Every account's copy (Move leaves one in each): the page may be in the older's.
+    return sorted({e["source"], *map(str, source.parents[4].parent.glob(
+        f"*/sessions/*/*/*/rollout-*-{sid}*.jsonl"))})
 
 
 def _root(e: dict, by_id: dict) -> dict:

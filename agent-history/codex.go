@@ -7,7 +7,6 @@ import (
 	"errors"
 	"io"
 	"io/fs"
-	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -290,10 +289,11 @@ func IndexCodex(id string) error {
 			}
 		}
 	}
-	for _, files := range sessions {
-		if family[codexThreadID(files[0])] {
-			errs = append(errs, indexFile(codex, files, recordedFormat() != Format))
-		}
+	mine := slices.DeleteFunc(sessions, func(files []string) bool { return !family[codexThreadID(files[0])] })
+	copies, err := latestCopies(codex, mine) // a thread in two accounts: the newer copy
+	errs = append(errs, err)
+	for _, files := range copies {
+		errs = append(errs, indexFile(codex, files, recordedFormat() != Format))
 	}
 	return errors.Join(errs...)
 }
@@ -312,7 +312,11 @@ func RunningCodex() (map[string]Running, error) {
 		if err != nil {
 			return nil, err
 		}
-		maps.Copy(out, found)
+		for id, r := range found { // a thread in two accounts (Move): the copy in a pane
+			if had, ok := out[id]; !ok || had.TmuxPane == "" {
+				out[id] = r
+			}
+		}
 	}
 	return out, nil
 }
