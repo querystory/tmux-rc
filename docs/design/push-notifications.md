@@ -188,24 +188,33 @@ which unwraps it.
 iOS opens `navigate` only when the tap starts the app. If the app is already running,
 in view or in the background, the tap leaves it on its current screen (often a scratch
 page). WebKit skips `notificationclick` for a declarative notification, so no worker code
-runs either. The device keeps one trace of the tap: the notification leaves the list
-`getNotifications()` returns. The daemon logs the last fifty pushes it queued
-(`/api/push/sent`, with its clock, so device clock skew drops out). It answers only to a
-subscription it still sends to, so a phone the daemon dropped never acts on pushes it
-did not get. A home-screen app that holds such a subscription reads that list every
-second while in view, and again when it comes back into view. It opens the newest push
-whose tag was listed at the last read, or that was sent between the hide and the return, and is no longer listed. A listed tag
-stands for the pushes sent before the read that listed it, so a newer ask under the
-same tag never takes its place. A push sent in the last three seconds that no read
-listed is never taken, since it may not have reached the phone yet. If the screen
-changed meanwhile, or the app went away and came back, nothing more happens: iOS did open
-the push, or the user moved on. A
-failed lookup is tried again at the next read. A notification swiped away looks the same
-as one tapped, so clearing notifications lands on the newest of them, a session that did
-ask for the user. An older notification stacked under the same tag hides a tap, which
-then leaves the app where it was, as before. Polling was chosen over waiting for an event because a
-tap on a banner while the app is in view fires none. Browsers that run
-`notificationclick` (anything but an iOS home-screen app) never take this path.
+runs either, and a tap on a banner while the app is in view fires no page event. The device
+keeps one trace of the tap: the notification leaves the list `getNotifications()` returns.
+So the home-screen app polls that list, every second while in view and once when it comes
+back, and works out what disappeared.
+
+The tag that disappeared still has to be mapped to an address, and iOS returns no data for
+a declarative notification. So the daemon logs every push a device's relay accepted, per
+device. The app asks `/api/push/sent` with its own endpoint, and the answer carries the
+daemon's clock, which takes device clock skew out of the comparison. A phone therefore never
+acts on a push it was not sent, or one whose delivery failed.
+
+The app opens the newest push that is no longer listed and that either:
+
+- was listed at the last read, and was sent before that read (so a newer ask under the same
+  tag never takes its place), or
+- was sent between the hide and the return, more than three seconds ago. A younger one may
+  not have reached the phone yet, so the app reads again until it is old enough.
+
+If the screen changed meanwhile, or the app went away and came back, nothing more happens:
+either iOS did open the push, or the user moved on. A failed lookup is tried again at the
+next read.
+
+Costs: a notification swiped away looks the same as one tapped, so clearing notifications
+lands on the newest of them, which is a session that did ask for the user. An older
+notification stacked under the same tag hides a tap, and the app then stays where it was,
+as it did before. Browsers that run `notificationclick` (anything but an iOS home-screen
+app) never take this path.
 
 ### Subscriptions and keys
 

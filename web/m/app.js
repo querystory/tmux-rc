@@ -3224,9 +3224,11 @@ async function readTaps(left, seen) {
   if (!left && listed.tags.every((tag) => shown.tags.includes(tag))) { listed = shown; return; } // nothing left the list
   // Only to a subscription the daemon still sends to: one it dropped never got the pushes.
   const asked = Date.now(), answer = await request("/api/push/sent", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint: held.endpoint }) });
-  const url = tappedPush(answer, (asked + Date.now()) / 2, shown.tags, listed, left); // the answer's time, halfway
+  const { url, fresh } = tappedPush(answer, (asked + Date.now()) / 2, shown.tags, listed, left); // the answer's time, halfway
+  if (!current()) return;
   listed = shown;
-  if (url && current() && href === location.href) openLink(url);
+  if (url && href === location.href) openLink(url);
+  else if (fresh) throw new Error("a push sent while away may still be on its way: read again");
 }
 function checkTaps(left = retry) { // one read at a time, each on the list the last one left
   if (navigator.standalone !== true || document.hidden) return; // iOS's home-screen app only: elsewhere a tap reaches sw.js

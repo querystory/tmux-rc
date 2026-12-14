@@ -502,35 +502,49 @@ def test_free_text_question_deep_links_to_the_composer(tmp_path, monkeypatch):
     assert sender.payloads[0]["url"].endswith("&compose=1")
 
 
-def test_each_push_sent_is_logged_for_an_app_brought_back_by_its_tap(tmp_path, monkeypatch):
+def test_each_push_a_relay_took_is_logged_for_its_device(monkeypatch):
     """iOS brings a running home-screen app forward without opening a push's address: the
-    app reads the pushes sent while it was away (/api/push/sent), each once it is queued."""
+    app reads the pushes its own relay took (/api/push/sent), and none that failed to reach
+    it, nor any chat (its tap is the worker's)."""
+    from types import SimpleNamespace
+
     from fastapi.testclient import TestClient
 
     from openbus import server
 
-    clock = [100.0]
-    watcher = Watcher()
-    watcher.states = [waiting()]
-    service, sender = manager(tmp_path, watcher, clock)
-    sender.available = False  # a full queue sends nothing, so logs nothing
-    service.evaluate()
-    clock[0] += push.SETTLE_SECONDS
-    service.evaluate()
-    assert list(service.sent) == []
-    sender.available = True
-    service.evaluate()
-    assert [(s["tag"], s["url"]) for s in service.sent] == [
-        (p["tag"], p["url"]) for p in sender.payloads] == [("block:%1", "/m#pane=%251&from=push")]
-    monkeypatch.setitem(server.app.state._state, "push", service)
-    service.store.upsert(subscription())
+    one, two = (subscription(f"https://web.push.apple.com/Q1/{n}") for n in ("one", "two"))
+
+    class Store:
+        @staticmethod
+        def subscriptions():
+            return [one, two]
+
+        @staticmethod
+        def keys():
+            return push._new_keys()[0], "unused"
+
+        @staticmethod
+        def remove(_endpoint):
+            return False
+
+    def webpush(**kwargs):
+        if kwargs["subscription_info"] is two:
+            raise push.WebPushException("relay down")
+
+    monkeypatch.setattr(push, "webpush", webpush)
+    sender = push.PushSender(Store())
+    for payload in ({"title": "Q", "tag": "block:%1", "url": "/m#pane=%251&from=push"},
+                    {"title": "Chat needs you", "tag": "chat", "url": "/m", "chat": "card"}):
+        assert sender.send(payload)
+    sender.close()  # drains the queue first
+    monkeypatch.setitem(server.app.state._state, "push", SimpleNamespace(sender=sender))
     def ask(endpoint):
         return TestClient(server.app).post("/api/push/sent", json={"endpoint": endpoint}).json()
-    answer = ask(subscription()["endpoint"])
-    assert answer["sent"] == list(service.sent)
-    assert abs(answer["now"] - service.sent[0]["at"]) < 60_000  # one clock, in ms
-    # A subscription the daemon dropped (or never had) got none of them.
-    assert ask("https://web.push.apple.com/Q1/dropped")["sent"] == []
+    answer = ask(one["endpoint"])
+    took = [(d["tag"], d["url"]) for d in answer["sent"]]
+    assert took == [("block:%1", "/m#pane=%251&from=push")]
+    assert abs(answer["now"] - answer["sent"][0]["at"]) < 60_000  # one clock, in ms
+    assert ask(two["endpoint"])["sent"] == []  # its relay never took it
 
 
 def test_cursor_question_never_focuses_the_text_composer(tmp_path, monkeypatch):

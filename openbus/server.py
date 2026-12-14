@@ -972,12 +972,11 @@ def push_subscribe(body: PushSubscriptionBody, request: Request):
 
 @app.post("/api/push/sent")
 def push_sent(body: PushEndpointBody):
-    """The last pushes sent and the server's ms clock now, for the app to place them on its own;
-    none for a subscription not sent to, which never got them. POST: an endpoint stays out of
-    the access log."""
+    """The last pushes this device's relay took, and the server's ms clock now for the app to
+    place them on its own. POST: an endpoint stays out of the access log."""
     push = getattr(app.state, "push", None)
-    ours = push and any(s["endpoint"] == body.endpoint for s in push.store.subscriptions())
-    return {"now": int(time.time() * 1000), "sent": list(push.sent) if ours else []}
+    return {"now": int(time.time() * 1000),
+            "sent": push.sender.delivered(body.endpoint) if push else []}
 
 
 @app.post("/api/push/unsubscribe")

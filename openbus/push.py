@@ -257,6 +257,10 @@ class PushSender:
         self._queue: queue.Queue[dict | None] = queue.Queue(maxsize=16)
         self._state_lock = threading.Lock()
         self._closed = False
+        # Each push a device's relay took (endpoint, tag, address, time), for an iPhone app
+        # a tap brings forward without opening its address (/api/push/sent, app.js): as many
+        # as a phone is likely to still be showing.
+        self._delivered: deque[dict] = deque(maxlen=200)
         self._thread = threading.Thread(target=self._run, name="tmux-rc-push", daemon=True)
         self._thread.start()
 
@@ -272,6 +276,12 @@ class PushSender:
                 logger.warning("push queue full; deferring notification")
                 return False
         return True
+
+    def delivered(self, endpoint: str) -> list[dict]:
+        """The pushes `endpoint`'s relay took, oldest first."""
+        with self._state_lock:
+            return [{k: v for k, v in d.items() if k != "endpoint"}
+                    for d in self._delivered if d["endpoint"] == endpoint]
 
     def close(self) -> None:
         with self._state_lock:
@@ -304,7 +314,14 @@ class PushSender:
                 futures = [pool.submit(self._deliver, subscription, payload, private)
                            for subscription in subscriptions]
                 # _deliver contains and logs endpoint-specific errors; never log an endpoint.
-                sent = sum(future.result() for future in futures)
+                took = [future.result() for future in futures]
+            sent = sum(took)
+            if payload.get("url") and "chat" not in payload:  # a chat's tap is the worker's (sw.js)
+                entry = {"tag": payload.get("tag"), "url": payload["url"]}
+                with self._state_lock:
+                    for subscription, ok in zip(subscriptions, took, strict=True):
+                        if ok:
+                            _stamp(self._delivered, {"endpoint": subscription["endpoint"], **entry})
             if sent:
                 logger.info("push sent to %d of %d devices: %s %r", sent, len(subscriptions),
                             payload.get("tag"), payload.get("title"))
@@ -530,10 +547,6 @@ class PushManager:
         # The last pages that landed, as their push said it, for every open app (/api/state):
         # its notice and its Recent.
         self.news: deque[dict] = deque(maxlen=10)
-        # The last pushes sent (tag, address, time), for an iPhone app that a tap brings
-        # forward without opening its address (/api/push/sent, app.js): as many as a phone
-        # is likely to still be showing.
-        self.sent: deque[dict] = deque(maxlen=50)
 
     def start(self) -> None:
         self._task = asyncio.create_task(self._loop())
@@ -674,17 +687,10 @@ class PushManager:
             "tag": f"scratch:{item['name']}",
             "url": "/m#" + urlencode({"view": "scratch", "open": f"/scratch/{item['href']}"}),
             "actions": []}
-        sent = self._send(message)
+        sent = self.sender.send(message)
         if sent and pane:
             self._ready[(item["pane"], pane.get("birth"))] = now
         return message if sent or not self.store.subscriptions() else None
-
-    def _send(self, payload: dict) -> bool:
-        """Queue a push that opens an address, logging it in `sent` once queued."""
-        if not self.sender.send(payload):
-            return False
-        _stamp(self.sent, {"tag": payload["tag"], "url": payload["url"]})
-        return True
 
     def evaluate(self) -> None:
         if self._stopping.is_set() or self.watcher.is_stale():
@@ -800,7 +806,7 @@ class PushManager:
                 "actions": [{"action": f"answer:{index}", "title": _push_text(text, 50)}
                             for index, text in offered],
             }
-            if self._stopping.is_set() or not self._send(payload):
+            if self._stopping.is_set() or not self.sender.send(payload):
                 if nonce:
                     with self._lock:
                         self._nonces.pop(nonce, None)
