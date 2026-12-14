@@ -607,6 +607,18 @@ def test_gh_hint_url_grounds_no_working_pr():
     assert r["working_prs"] == [{"repo": "acme/shop-app", "number": n} for n in (57, 58, 59)]
 
 
+def test_gh_hint_leaves_a_created_prs_url_beside_it():
+    # The PR an agent opens right under a hint (its own `hint:` row clipped away, or git's
+    # hint) is still grounded: only a bare `gh event listen` row is gh's hint.
+    screen = ("  ⎿ hint: if you need to wait for this pull request to be reviewed, use:\n"
+              "● Bash(gh pr create --fill)\n  ⎿ https://github.com/acme/shop-app/pull/57\n"
+              "  ⎿ hint: Updates were rejected because the tip is behind\n"
+              "    acme/shop-app#58 opened from the retry")
+    guessed = [{"repo": "acme/shop-app", "number": n} for n in (57, 58)]
+    r = classify(_pane(), screen, _llm({"activity": "idle", "working_prs": guessed}))
+    assert r["working_prs"] == guessed
+
+
 def test_pipes_llm_json_through():
     r = classify(
         _pane(),
