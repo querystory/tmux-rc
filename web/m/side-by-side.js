@@ -134,8 +134,8 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     busy = path; render();
     try {
       const run = await request(`/api/side-by-side/${at}/${path}`, JSON_POST(body), slow);
-      lists++; loading = false; // a list asked for before this tap knows nothing of it
-      runs = runs.map((r) => (r.id === run.id ? run : r));
+      lists++; loading = false; stamp = null; // a list asked for before this tap knows nothing of it: the next state lists again
+      runs = runs.map((r) => (r.id === run.id ? { ...run, entries: run.entries.map((e, n) => ({ exit: r.entries[n]?.exit, ...e })) } : r)); // exits come only with a list
       asking = null;
     } catch (err) { notice(err.detail || err.message, path === "commit" ? 20000 : 6000); } // a hook's reason takes reading
     busy = false; render(); read();

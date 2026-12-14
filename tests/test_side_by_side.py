@@ -309,6 +309,8 @@ def test_windows_open_in_a_session_named_after_the_repo_not_the_active_one(clien
     run = start(client, repo, ("Codex", None), ("Claude", None)).json()
     panes = {p.id: p.session for p in T.list_panes()}
     assert [panes[e["pane"]] for e in run["entries"]] == ["bakery", "bakery"]
+    rooted = T._run(["display-message", "-p", "-t", "bakery:", "#{session_path}"]).strip()
+    assert rooted == str(repo)  # a window the user opens there next starts in the repository
 
 
 def test_a_session_working_in_the_repo_beats_the_one_named_after_it():
@@ -554,14 +556,18 @@ def test_a_launch_that_may_have_opened_is_not_tried_again_nor_logged(client, rep
     assert "Secret recipe" not in caplog.text
 
 
-@pytest.mark.parametrize("name", ["late.log", "rye.txt"], ids=["ignored", "tracked"])
-def test_a_file_written_as_the_folder_goes_keeps_it(client, repo, monkeypatch, name):
+@pytest.mark.parametrize(("name", "old"), [("late.log", False), ("rye.txt", False),
+                                           ("rye.txt", True)],
+                         ids=["ignored", "tracked", "replaced-keeping-its-time"])
+def test_a_file_written_as_the_folder_goes_keeps_it(client, repo, monkeypatch, name, old):
     run, tree = saved(client, repo)
     look = sbs._only_here
 
     def late(wt):  # after the look found it clean, before the folder goes
         found = look(wt)
         (tree / name).write_text("late\n")
+        if old:  # as cp -p does
+            os.utime(tree / name, ns=(0, 0))
         return found
     monkeypatch.setattr(sbs, "_only_here", late)
     assert discarded(run)["kept"]["why"] == "something was written to it as it was removed"

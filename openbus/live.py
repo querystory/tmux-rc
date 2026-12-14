@@ -1375,13 +1375,16 @@ async def _launched_pid(pane_id: str) -> str | None:
 def open_window(name: str, argv: list[str], cwd: str, near: str = "",
                 home: str = "") -> tuple[str, str]:
     """Run `argv` in a new window `name` starting in `cwd`: its pane and tmux session, the one
-    already working in `near` (else in `cwd`) if any, else session `home` (made if missing)
-    when given. After a reboot no server runs: start one with its own session, as Restore
-    does."""
+    already working in `near` (else in `cwd`) if any, else session `home` when given, made
+    in `near` if missing. After a reboot no server runs: start one with its own session, as
+    Restore does."""
     target = session_for(tmux.list_panes() if tmux.server_running() else [], near or cwd, home)
     if target:
         return tmux.new_window(target, name, argv, cwd), target
-    return tmux.new_session(home or name, cwd, argv, name), home or name
+    if home:  # rooted where it is named for, so its next window starts there; this one in cwd
+        cd = ["sh", "-c", 'cd -- "$0" && exec "$@"', cwd, *argv]
+        return tmux.new_session(home, near or cwd, cd, name), home
+    return tmux.new_session(name, cwd, argv, name), name
 
 
 def session_for(panes, cwd: str, home: str = "") -> str | None:

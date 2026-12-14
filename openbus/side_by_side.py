@@ -450,7 +450,7 @@ def _remove(wt: str, looked: int) -> bool:
     own = _git(wt, "rev-parse", "--path-format=absolute", "--git-dir").strip()
     for name in _git(wt, "ls-files", "-z").split("\0")[:-1]:
         with contextlib.suppress(FileNotFoundError):
-            if os.lstat(f"{wt}/{name}").st_mtime_ns < looked:
+            if os.lstat(f"{wt}/{name}").st_ctime_ns < looked:  # ctime: no tool sets it back
                 os.unlink(f"{wt}/{name}")
     for at, _, _ in os.walk(wt, topdown=False):
         with contextlib.suppress(OSError):  # not empty: something new is in it
@@ -458,8 +458,13 @@ def _remove(wt: str, looked: int) -> bool:
                 os.rmdir(at)
     if os.listdir(wt) != [".git"]:
         return False
+    pointer = Path(f"{wt}/.git").read_bytes()
     os.unlink(f"{wt}/.git")
-    os.rmdir(wt)
+    try:
+        os.rmdir(wt)
+    except OSError:  # written to just now: it stays a worktree
+        Path(f"{wt}/.git").write_bytes(pointer)
+        return False
     shutil.rmtree(own)  # its record in the repository, as `git worktree remove` does
     return True
 

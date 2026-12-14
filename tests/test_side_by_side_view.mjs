@@ -118,7 +118,7 @@ test("a later turn's changes show, however quick, and only on the server that op
 test("an agent that exits unseen has its changes read again with its exit", { skip }, async () => {
   const api = await demo.startDemo();
   try {
-    let exited = false, poll;
+    let exited = false, told = false, poll;
     const turn = new Promise((go) => { poll = go; });
     const page = await api.open(demo.PHONE, "light", "#view=compare", undefined, async (page) => {
       await page.route("**/api/side-by-side", async (r) => { const res = await r.fetch(), d = await res.json();
@@ -126,9 +126,9 @@ test("an agent that exits unseen has its changes read again with its exit", { sk
         if (exited) d.runs[0].entries[2].exit = { code: 0, output: "done" };
         await r.fulfill({ json: d }); });
       await page.route("**/api/side-by-side/*/2", (r) => r.fulfill({ json: { files: exited ? [{ path: "late.ts", added: 1, removed: 0 }] : [], diff: "", cut: false, commits: 0, uncommitted: 0 } }));
-      await page.route("**/api/state*", async (r) => { try { if (r.request().url().includes("?v=")) await (exited ? new Promise(() => {}) : turn);
+      await page.route("**/api/state*", async (r) => { try { if (r.request().url().includes("?v=")) await (told ? new Promise(() => {}) : turn);
         const res = await r.fetch({ url: r.request().url().replace(/\?.*/, ""), timeout: 0 }), d = await res.json();
-        if (exited) d.side_by_side = "exited"; await r.fulfill({ json: d }); } catch (e) { if (!/closed/.test(e.message)) throw e; } });
+        if (exited) { d.side_by_side = "exited"; told = true; } await r.fulfill({ json: d }); } catch (e) { if (!/closed/.test(e.message)) throw e; } });
     });
     await page.waitForFunction(() => /No changes/.test(document.querySelectorAll(".sbs-entry")[2]?.textContent));
     exited = true; poll();
