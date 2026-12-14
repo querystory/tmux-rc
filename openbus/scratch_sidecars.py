@@ -15,7 +15,6 @@ import logging
 import math
 import os
 import re
-import shutil
 import signal
 import subprocess
 import tempfile
@@ -23,7 +22,7 @@ import threading
 import time
 from collections import defaultdict
 from contextlib import ExitStack, contextmanager, suppress
-from functools import partial
+from functools import cache, partial
 from html.parser import HTMLParser
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -228,16 +227,25 @@ def _isolated(exe: str, profile: str, url: str) -> list[str]:
             f"--proxy-bypass-list=<-loopback>;{urlsplit(url).netloc}"]
 
 
-# Linux: the shell is killed when this process dies (a test or a server killed mid-shot),
-# which nothing else would ever do. Its helpers quit on their own once it is gone.
-_ORPHANLESS = ["setpriv", "--pdeathsig", "KILL", "--"] if shutil.which("setpriv") else []
+@cache
+def _orphanless() -> bool:
+    """Whether setpriv (util-linux, so Linux) can have the kernel kill the shell when this
+    process dies (a test or a server killed mid-shot), which nothing else would ever do."""
+    with suppress(OSError):
+        return subprocess.run(["setpriv", "--pdeathsig", "KILL", "--", "true"],
+                              capture_output=True, check=False).returncode == 0
+    return False
 
 
 @contextmanager
 def _shell(argv: list[str], **popen):
     """The headless shell running `argv`, killed on the way out with every helper it started,
-    which share its new session: a timeout or error would otherwise leave them running."""
-    with subprocess.Popen([*_ORPHANLESS, *argv], start_new_session=True, **popen) as proc:
+    which share its new session: a timeout or error would otherwise leave them running. Its
+    helpers quit on their own once it is gone, so only it need die with this process: armed,
+    then started only if this is still its parent (not if it died before the arming)."""
+    tied = ["setpriv", "--pdeathsig", "KILL", "--", "sh", "-c",
+            f'[ "$PPID" = {os.getpid()} ] && exec "$@"', "sh"] if _orphanless() else []
+    with subprocess.Popen([*tied, *argv], start_new_session=True, **popen) as proc:
         try:
             yield proc
         finally:

@@ -5,6 +5,7 @@ profile."""
 import io
 import json
 import os
+import shlex
 import signal
 import subprocess
 import sys
@@ -147,10 +148,10 @@ def test_a_shot_runs_the_bundled_shell_in_a_throwaway_profile(tmp_path, monkeypa
     shell.parent.mkdir(parents=True)
     Image.new("RGB", (1280, 800), "red").save(red := tmp_path / "red.png")
     shell.write_text(f"""#!/bin/sh
-printf '%s\\n' "$0" "$@" > {tmp_path}/argv
+printf '%s\\n' "$0" "$@" > {shlex.quote(str(tmp_path / "argv"))}
 for a; do case $a in
   --user-data-dir=*) [ -z "$(ls -A "${{a#*=}}")" ] || exit 3 ;;  # fresh and empty
-  --screenshot=*) cp {red} "${{a#*=}}" ;;
+  --screenshot=*) cp {shlex.quote(str(red))} "${{a#*=}}" ;;
 esac; done
 """)
     shell.chmod(0o755)
@@ -228,7 +229,7 @@ def test_a_shell_that_hangs_is_killed_with_every_helper(tmp_path, monkeypatch):
     assert _gone(int((tmp_path / "pid").read_text()))
 
 
-@pytest.mark.skipif(not S._ORPHANLESS, reason="setpriv (Linux) is what ties the shell to us")
+@pytest.mark.skipif(not S._orphanless(), reason="setpriv (Linux) is what ties the shell to us")
 def test_a_shell_dies_with_the_process_that_started_it(tmp_path):
     # Chrome's helpers quit once the shell's end of their channel closes, as this one does.
     shell = _fake_shell(tmp_path, "os.read(r, 1)")
@@ -237,7 +238,7 @@ import os
 from openbus import scratch_sidecars as S
 S.browser, S.urlopen = lambda: {str(shell)!r}, lambda url, timeout: open(os.devnull)
 S.render("http://127.0.0.1:1/scratch/p/", timeout=300)
-"""])
+"""], env={**os.environ, "TMPDIR": str(tmp_path)})  # its abandoned profile: in the fixture
     pid = tmp_path / "pid"
     try:
         for _ in range(200):
