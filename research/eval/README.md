@@ -156,6 +156,7 @@ loosen the score.
   "description": "why this sample exists / what it asserts",
   "current_command": "node",          // the pane's tmux foreground process
   "repository": "owner/name",         // optional local GitHub repository context
+  "known_repositories": ["owner/b"],  // optional: other local checkouts' repositories
   "capture": "…the pane text…",       // what the model sees
   "prior": ["…an earlier frame…"],    // optional: earlier captures, sent as production does
   "reply": "…agent message…",         // optional: the agent's last message, from its transcript
@@ -198,6 +199,7 @@ actually hit:
 | `26_pr_list_is_not_work` | a visible `gh pr list` does not create associations |
 | `101_bare_pr_numbers_outside_a_checkout` | synthetic: a pane outside any checkout → only the PR written with its repo; bare `#N`s get no repo guessed from the folder or another mention |
 | `104_bare_pr_numbers_beside_another_repos_link` | synthetic: outside a checkout, bare `#N`s beside a status-line link to another repo → only the PR whose github.com URL is on screen |
+| `331_claude_bare_prs_in_another_known_checkout` | synthetic: a pane in one checkout, bare `#N`s the screen ties to another known checkout by its short name → that repository, not the cwd's, not a third listed one merely mentioned |
 | `28_opencode_claude_model` | OpenCode using Claude/Bedrock → tool=opencode, not claude |
 | `29_opencode_interrupt_spinner` | OpenCode `esc interrupt` spinner → running, not idle |
 | `54_claude_user_turn_is_not_question` | the user's own ❯ turn above a live spinner → running, no question |
@@ -386,6 +388,13 @@ production prompt against the `live-relay-request` candidate ("the words that pi
 window or correct you are for you; deliver the request they carry, in the user's words"):
 `misheard_window_name` 2/3 to 3/3, `correction_carries_a_request` 1/3 to 3/3, every other
 case unchanged (26/33 to 29/33 in all).
+
+## Session report (`research/eval/report/`)
+
+`python -m research.eval.report` runs the session report's two prompts over the invented cases
+in `cases.json`, through the report's own code: how a session was left
+(`openbus/report_prompt.txt`), and which pull request took over a closed one's work
+(`openbus/replaced_prompt.txt`). Add a case with any change to either prompt.
 
 ## Inline replies experiment (closing-question buttons: separate call vs the main parse)
 
