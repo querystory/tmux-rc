@@ -222,6 +222,12 @@ def _with_deadline(request, backend: str):
 _client_lock = threading.Lock()
 
 
+class MissingKeyError(llm_compatible.ClassifierConfigError):
+    """No Gemini credential. Logged as one line like any configuration error, but it leaves
+    the shared brake alone: nothing fixes it before a restart, so each pane's own retry
+    budget should settle its card rather than keep it pending behind the brake."""
+
+
 def _client():
     """The one Vertex client, built on first use and shared by every parse thread.
 
@@ -265,7 +271,7 @@ def _build_client():
         where = {"vertexai": False, "api_key": key}  # beats GOOGLE_GENAI_USE_* env
         http["api_version"] = AI_STUDIO_API_VERSION
     else:
-        raise llm_compatible.ClassifierConfigError(
+        raise MissingKeyError(
             "Neither GOOGLE_CLOUD_PROJECT (Vertex) nor GEMINI_API_KEY (AI Studio) is set; "
             "cannot reach Gemini."
         )
@@ -359,7 +365,8 @@ def _handle_llm_error(e: Exception, t0: float | None = None, backend: str = "Goo
         short = "model returned an invalid response"
     elif isinstance(e, llm_compatible.ClassifierConfigError):
         short = message
-        _arm_backoff(short, t0)
+        if not isinstance(e, MissingKeyError):
+            _arm_backoff(short, t0)
     elif isinstance(e, llm_compatible.ClassifierHTTPError):
         if e.status == 429:
             return _rate_limited(t0)

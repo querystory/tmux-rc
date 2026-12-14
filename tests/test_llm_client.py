@@ -9,7 +9,7 @@ import time
 import pytest
 from google import genai
 
-from openbus import llm, llm_compatible
+from openbus import llm
 
 
 def test_concurrent_first_calls_share_one_client(monkeypatch):
@@ -56,10 +56,12 @@ def test_project_picks_vertex_else_api_key(monkeypatch, caplog):
             assert llm.provider() == ("vertex" if project else "gemini-api")  # telemetry, hints
         monkeypatch.delenv("GEMINI_API_KEY")
         llm._build_client.cache_clear()
-        with pytest.raises(llm_compatible.ClassifierConfigError,
+        with pytest.raises(llm.MissingKeyError,
                            match=r"GOOGLE_CLOUD_PROJECT.*GEMINI_API_KEY") as err:
             llm._build_client()
+        monkeypatch.setattr(llm, "_backoff", {**llm._backoff})  # never leak a brake
         llm._handle_llm_error(err.value)
         assert [r.exc_info for r in caplog.records] == [None]
+        assert not llm.backing_off()  # the watcher's retry budget settles each card
     finally:
         llm._build_client.cache_clear()
