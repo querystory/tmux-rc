@@ -576,7 +576,10 @@ const functions = functionNames.map((name) => {
   assert.ok(match, `Could not extract ${name} from app.js`);
   return match[0];
 });
-for (const name of ["KEPT", "files", "online", "paneUrl", "post", "text"]) {
+const consts = [
+  "KEPT", "files", "online", "paneUrl", "post", "text", "machineOf", "peerOf", "staleFor",
+];
+for (const name of consts) {
   const match = source.match(new RegExp(`^const ${name} = .+$`, "m"));
   assert.ok(match, `Could not extract ${name} from app.js`);
   functions.push(match[0]);
@@ -642,7 +645,7 @@ function app({
     return { ok: true };
   };
   const context = {
-    ...paneBindings, active, panes, launched, stateStale, STALE, UNTAKEN, inputQueue,
+    ...paneBindings, active, panes, launched, stateStale, machines: [], STALE, UNTAKEN, inputQueue,
     sending: false, block, sendBlock, draftForm, tooBig,
     $: (id) => nodes[id], draft: () => draft, FormData,
     paneInput: { run: (_id, send) => send() },
