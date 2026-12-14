@@ -299,6 +299,9 @@ TTY, NULL = "/dev/pts/1", "/dev/null"
     # the outermost agent wins: omp running `codex exec` is still omp
     ("sh", "π ⠧ x", "10", {"11": ("omp", "10", TTY, "10"),
                             "12": ("codex exec x", "10", TTY, "11")}, "omp"),
+    # agents side by side under one wrapper prove neither: the model decides
+    ("sh", "x", "10", {"11": ("claude", "10", TTY, "10"),
+                       "12": ("codex", "10", TTY, "10")}, "opencode"),
 ])
 def test_host_tool_walks_only_the_foreground_group(monkeypatch, command, title, foreground,
                                                    tree, tool):
