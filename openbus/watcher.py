@@ -664,6 +664,7 @@ class Watcher:
             except RuntimeError:  # shut down: the keys went out, nothing left to show
                 pass
 
+    @dated()  # before the pane is read, as _tick
     def _reparse_now(self, pane_id: str) -> None:
         """request_reparse's read: the full pass's per-pane path, published alone."""
         time.sleep(SETTLE_SECONDS)  # sends meanwhile join this read
@@ -752,6 +753,9 @@ class Watcher:
         self.invalidate_input_actions(pane_id)
         self.request_reparse(pane_id)
 
+    # Dated before any pane is read: a card's headline and summary reach stale.verdict's call
+    # later, and an Expunge meanwhile must keep them out of the capture.
+    @dated()
     def _tick(self) -> None:
         self._delete_forgotten()
         self.tmux_running = tmux.server_running()

@@ -249,3 +249,37 @@ def test_only_the_daemon_turns_capture_on(monkeypatch):
                           check=True).stdout == "''\n"
     llm.start_capture()
     assert llm._CAPTURE == "/nowhere/capture.jsonl"
+
+
+def test_a_scratch_description_dates_its_page_from_before_it_is_read(
+        log, tmp_path, monkeypatch):
+    from openbus import scratch_sidecars
+    cap = tmp_path / "capture.jsonl"
+    monkeypatch.setattr(llm, "_CAPTURE", str(cap))
+    monkeypatch.setattr(llm, "_generate", lambda **_: SimpleNamespace(text="A shed."))
+
+    def read_then_expunged(*_a, **_k):
+        llm.clear_trace()
+        return "shed colours", False
+    monkeypatch.setattr(scratch_sidecars, "text", read_then_expunged)
+    monkeypatch.setattr(scratch_sidecars.scratch, "annotate", lambda *_a: True)
+    assert scratch_sidecars.describe(tmp_path / "meta.json", tmp_path / "index.md", "Shed",
+                                     tmp_path) == "A shed."
+    assert not cap.exists() and not log.exists()
+
+
+@pytest.mark.parametrize("env", [None, "low"])
+def test_capture_names_the_thinking_the_call_used(log, tmp_path, monkeypatch, env):
+    """Resolved before sending, so a replay never inherits its own environment's setting."""
+    cap = tmp_path / "capture.jsonl"
+    monkeypatch.setattr(llm, "_CAPTURE", str(cap))
+    monkeypatch.setattr(llm, "_captured", set())
+    if env is None:
+        monkeypatch.delenv("TMUXRC_LLM_THINKING", raising=False)
+    else:
+        monkeypatch.setenv("TMUXRC_LLM_THINKING", env)
+    monkeypatch.setattr(llm, "_generate", lambda **_: SimpleNamespace(text="{}"))
+    llm.classify_text("system", "shed colours")
+    llm.one_sentence("shed colours")
+    calls = [c for c in map(json.loads, cap.read_text().splitlines()) if "text" in c]
+    assert [c["thinking"] for c in calls] == [env or ""] * 2

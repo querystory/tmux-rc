@@ -578,6 +578,12 @@ def _unwrap_json_fence(text: str) -> str:
 _THINKING_LEVELS = frozenset({"minimal", "low", "medium", "high"})
 
 
+def _thinking(thinking: str | None) -> str:
+    """`thinking`, else TMUXRC_LLM_THINKING, else "" (none): resolved before a call, so its
+    capture names the setting and a replay never inherits a different environment's."""
+    return os.environ.get("TMUXRC_LLM_THINKING", "") if thinking is None else thinking
+
+
 def _thinking_config(thinking: str | None, types):
     """A Gemini thinking level from `thinking`, else TMUXRC_LLM_THINKING; unset sends none.
     No zero budget: Google warns it can fail Gemini 3 calls, and minimal is the floor."""
@@ -618,6 +624,7 @@ def classify_text(
     # every call, so it can't tell one call from another or spot a resend.
     # The uid too: split panes share a window label.
     epoch = trace_epoch() if epoch is None else epoch
+    thinking = _thinking(thinking)
     who = pane_label
     backend, model = "configuration", None
     try:
@@ -673,12 +680,12 @@ def one_sentence(prompt: str, kind: str = "summary") -> str | None:
     try:
         endpoint = llm_compatible.classifier_endpoint()
         backend, model = (endpoint.api, endpoint.model) if endpoint else (provider(), _MODEL)
-        answer, usage = _ask(endpoint, None, prompt)
+        answer, usage = _ask(endpoint, None, prompt, thinking=(thinking := _thinking(None)))
     except Exception as e:  # noqa: BLE001
         _failure(e, t0, backend, kind, epoch)
         return None
     _record(usage, backend, model)
-    _capture(epoch, kind, endpoint, model, None, prompt, None, answer, usage)
+    _capture(epoch, kind, endpoint, model, None, prompt, thinking, answer, usage)
     _trace(epoch, f"{kind} provider={backend} latency={time.time() - t0:.3f}s ok")
     _success(t0)
     return answer

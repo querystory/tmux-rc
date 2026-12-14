@@ -428,6 +428,7 @@ def text(page: Path, root: Path, chars: int, *, markup: bool = True) -> tuple[st
     return seen()[:chars], more or len(seen()) > chars
 
 
+@llm.dated()  # before the page is read: an Expunge then keeps it out of the capture
 def describe(meta: Path, page: Path, title: str, root: Path, inode: int = 0) -> str | None:
     """Ask the parse model for one sentence on the page and add it to meta.json, marked as
     generated. Never over a description already there, nor into a meta.json that is
