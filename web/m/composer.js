@@ -192,11 +192,12 @@ export function bindAttach(button, input, target) {
 }
 
 // A page's selected text as the one line a message quotes it by, "" for none: the page is
-// anyone's words on their way to a terminal, so no control or invisible character goes, but
-// the joiners inside words (an emoji sequence, Persian) stay.
+// anyone's words on their way to a terminal, so no control character goes and invisible ones
+// are dropped, all but the joiners and tags inside words and emoji. A long one is cut first.
 export function quoteOf(selected, max = 280) {
-  const line = [...String(selected).replace(/(?:(?![\u200c\u200d])[\s\p{C}])+/gu, " ").trim()];
-  return line.length ? `"${line.length > max ? `${line.slice(0, max).join("").trimEnd()}…` : line.join("")}" ` : "";
+  const raw = String(selected), kept = raw.slice(0, 4 * max).replace(/[^\P{Cf}\u200c\u200d\u{e0020}-\u{e007f}]/gu, "");
+  const line = [...kept.replace(/[\s\p{Cc}\p{Cs}]+/gu, " ").trim()], cut = line.length > max || raw.length > 4 * max;
+  return line.length ? `"${cut ? `${line.slice(0, max).join("").trimEnd()}…` : line.join("")}" ` : "";
 }
 
 // Why a Send can't go now, or "" when it can: one answer for both the greyed look and what

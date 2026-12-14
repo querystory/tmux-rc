@@ -139,7 +139,7 @@ OUT = (b'<style>html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
        # app, at its URL's origin (the sandboxed document's own is opaque): a site framing
        # the page learns nothing of it.
        b' { let t; document.addEventListener("selectionchange", () => { clearTimeout(t); t ='
-       b' setTimeout(() => parent.postMessage({ selected: String(getSelection()) },'
+       b' setTimeout(() => parent.postMessage({ selected: String(getSelection()).slice(0, 4096) },'
        b' location.origin), 300); }); }</script>')
 
 
