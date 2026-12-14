@@ -24,7 +24,7 @@ COVERAGE = 120
 VISITS = 200  # the drawer shows a handful; this many outlast the panes and folders now gone
 BACKFILL_TTL = 4 * 3600
 STATES = ("Needs you", "Running", "Idle", "Unknown", "Compacting", "Waiting", "Quota blocked")
-AGENT_TOOLS = {"claude", "codex", "gemini", "antigravity", "opencode", "omp"}
+AGENT_TOOLS = {"claude", "codex", "gemini", "antigravity", "opencode", "omp", "freehand"}
 MAX_SPAN = 90 * 86400  # bounds a request; the database itself is never pruned
 GOAL_KEY = "running_goal"
 USAGE_KEEP = 8 * 86400  # plan_usage keeps raw samples this long, then one an hour: see record_usage
@@ -401,6 +401,13 @@ class History:
             return db.execute("SELECT t, pct, resets_at FROM plan_usage WHERE provider=? "
                               "AND account=? AND window=? AND t BETWEEN ? AND ? ORDER BY t",
                               (provider, account, window, since, until)).fetchall()
+
+    def used_since(self, provider: str, account: str, window: str, since: float) -> bool:
+        """Whether this window read above 0% at any time since then."""
+        with self.connect() as db:
+            return db.execute("SELECT 1 FROM plan_usage WHERE provider=? AND account=? AND "
+                              "window=? AND t >= ? AND pct > 0 LIMIT 1",
+                              (provider, account, window, since)).fetchone() is not None
 
     def import_logs(self, observations: list[tuple]) -> int:
         """Idempotent, transactional import. Raw screen/summary text is never stored."""

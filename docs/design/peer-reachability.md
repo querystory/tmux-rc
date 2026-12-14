@@ -61,11 +61,12 @@ A common shape puts two checks between the internet and a peer's shells:
 
 **Do both, Tailscale first.**
 
-1. **Tailscale (default, documented, no daemon code).** On the peer,
+1. **Tailscale (default, documented, no daemon code).** First give the tailnet an ACL
+   that lets only the user's own devices (`autogroup:self`) reach the peer, so the port
+   is never open to the rest of the tailnet. Then on the peer,
    `tailscale serve --bg 18030` publishes `https://<peer>.<tailnet>.ts.net` to the tailnet
    while the daemon stays bound to loopback. Add that name to the peer's
-   `TMUXRC_ALLOWED_HOSTS`. Give the tailnet an ACL that lets only the user's own devices
-   (`autogroup:self`) reach it. On the hub:
+   `TMUXRC_ALLOWED_HOSTS`. On the hub:
    `TMUXRC_PEERS=lab=https://lab.<tailnet>.ts.net`.
 2. **Identity-aware proxy (small code change, no proxy change).** A peer entry may say it
    sits behind the proxy: `lab=iap+https://lab.example.com`. The hub then attaches an OIDC

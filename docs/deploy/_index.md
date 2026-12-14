@@ -31,9 +31,9 @@ serves stale JS after an upgrade.
 ## More than one machine
 
 Run the daemon on every machine, then list the others in one machine's `.env` and
-point the phone at that one, the hub. The recommended way to reach a peer is
-`tailscale serve --bg 18030` on the peer, which keeps its daemon on loopback, with a
-tailnet ACL of `autogroup:self` and the peer's `ts.net` name in its
+point the phone at that one, the hub. The recommended way to reach a peer is a tailnet
+ACL of `autogroup:self`, set first, then `tailscale serve --bg 18030` on the peer, which
+keeps its daemon on loopback, and the peer's `ts.net` name in its
 `TMUXRC_ALLOWED_HOSTS`. Then on the hub:
 `TMUXRC_PEERS=lab=https://lab.<tailnet>.ts.net`. Their panes join the hub's list as
 `lab:main`, and everything you do to one goes to its machine. On one LAN an ssh forward

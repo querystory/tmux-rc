@@ -1001,7 +1001,7 @@ async def _dispatch(
 
     if session is not None:  # none for a resumed card (_resume)
         _background(asyncio.create_task(refresh()))
-    return _sent(label)
+    return _sent(label, submitted=submitted)
 
 
 # How much of a relay labelled as the user's must be words they said: speech noise may drop out
@@ -1073,11 +1073,15 @@ def _pane_arg(fc) -> str:
     return str((fc.args if isinstance(fc.args, dict) else {}).get("pane_id") or "").strip()
 
 
-def _sent(label: str) -> dict:
+def _sent(label: str, *, submitted: bool = False) -> dict:
     """A delivered send. Not "done": the model read that as the work being done, and told the
-    user what the pane was "now" doing before it had seen the pane react at all."""
-    return {"status": "sent", "pane": label,
-            "note": "delivered; you haven't seen the pane react, so say only what you sent"}
+    user what the pane was "now" doing before it had seen the pane react at all. A submitted
+    one says so: told only "sent", Flash once asked to press Enter after a type_in_pane that
+    had already pressed it."""
+    return {"status": "sent", "pane": label, **({"submitted": True} if submitted else {}),
+            "note": ("delivered and submitted with Enter, so don't press Enter again; "
+                     if submitted else "delivered; ")
+            + "you haven't seen the pane react, so say only what you sent"}
 
 
 def _send_failed(e: Exception, rec: dict, reason: str) -> dict:
@@ -1338,16 +1342,12 @@ async def _resume_locked(websocket, sid: str, watcher, rec: dict) -> dict:
     title = entry.get("title") or entry["session_id"][:8]
     name = title[:24]
     try:  # tmux can fail here too; report, don't kill the session
-        # After a reboot no server runs: start one with its own session, as Restore does.
-        up = await asyncio.to_thread(tmux.server_running)
-        target = _session_for(await asyncio.to_thread(tmux.list_panes) if up else [], cwd)
-        pane_id = await asyncio.to_thread(tmux.new_window, target, name, argv, cwd) if target \
-            else await asyncio.to_thread(tmux.new_session, name, cwd, argv, name)
+        pane_id, target = await asyncio.to_thread(open_window, name, argv, cwd)
     except Exception as e:
         logger.warning("[live] resume_session failed for %s", entry["session_id"], exc_info=True)
         rec["detail"] = (getattr(e, "stderr", None) or str(e)).strip()[:120]
         return {"status": "error", "reason": "could not open a window", "detail": rec["detail"]}
-    rec.update(pane_id=pane_id, window=name, tmux_session=target or name)
+    rec.update(pane_id=pane_id, window=name, tmux_session=target)
     pid = await _launched_pid(pane_id)
     if pid is None:  # the window closed at once: the command failed to start
         return {"status": "error", "reason": "the resumed session exited immediately"}
@@ -1370,6 +1370,15 @@ async def _launched_pid(pane_id: str) -> str | None:
             return pid
         await asyncio.sleep(_LAUNCH_PID_RETRY_S)
     return None
+
+
+def open_window(name: str, argv: list[str], cwd: str) -> tuple[str, str]:
+    """Run `argv` in a new window `name` starting in `cwd`: its pane and tmux session. After
+    a reboot no server runs: start one with its own session, as Restore does."""
+    target = _session_for(tmux.list_panes() if tmux.server_running() else [], cwd)
+    if target:
+        return tmux.new_window(target, name, argv, cwd), target
+    return tmux.new_session(name, cwd, argv, name), name
 
 
 def _session_for(panes, cwd: str) -> str | None:
@@ -1494,26 +1503,47 @@ async def _transcript(websocket: WebSocket, meter: _Meter, role: str, text: str,
     await websocket.send_json({"type": "transcript", "role": role, "text": text, **extra})
 
 
-def _mic(meter: _Meter, data: dict, dropped: str | None = None) -> bytes:
+def _mic(meter: _Meter, data: dict, dropped: str | None = None, pace=None) -> bytes:
     """Decode one browser audio frame and record it; the PCM to forward, b"" if none.
-    lost_ms is mic audio the phone itself dropped (socket backlog) since its last frame."""
+    lost_ms is mic audio the phone itself dropped (socket backlog) since its last frame.
+    pace, a provider's own rate limit, names why a frame must not go ("late"), if it must not."""
     try:
         audio = base64.b64decode(data.get("data") or "")
     except Exception:  # noqa: BLE001 - skip one bad frame, keep streaming
         audio, dropped = b"", "undecodable"
-    dropped = dropped or ("empty" if not audio else None)
+    dropped = dropped or ("empty" if not audio else None) or (pace and pace(audio))
     meter.rec.mic(audio, dropped, data.get("lost_ms"))
     return b"" if dropped else audio
 
 
-async def _forward_client(websocket: WebSocket, session, meter: _Meter) -> None:
-    """Client → model: base64 16kHz PCM frames and typed turns until the client says stop.
-    A typed turn is echoed as the user's transcript, so both clients render it like speech."""
+async def _forward_client(websocket: WebSocket, session, meter: _Meter,
+                          idle: float | None = None) -> None:
+    """Client → model until the client says stop. With `idle`, a phone that sends no mic
+    frame for that long is gone, as if it had closed, even mid-way through handling a turn:
+    only for a provider whose phone keeps sending frames while muted (gpt_live.IDLE_SECONDS)."""
+    loop = asyncio.get_running_loop()
+    try:
+        async with asyncio.timeout_at(idle and loop.time() + idle) as deadline:
+            await _client_actions(websocket, session, meter,
+                                  lambda: idle and deadline.reschedule(loop.time() + idle))
+    except TimeoutError:
+        if not deadline.expired():
+            raise
+        logger.info("[live] no mic frames for %ss; ending the session", idle)
+        meter.rec.event("idle_end", seconds=idle)
+        raise WebSocketDisconnect(1001, "no mic frames") from None
+
+
+async def _client_actions(websocket: WebSocket, session, meter: _Meter, heard) -> None:
+    """Base64 16kHz PCM frames and typed turns until the client says stop; heard() on each
+    frame. A typed turn is echoed as the user's transcript, so both clients render it like
+    speech."""
     while True:
         data = await websocket.receive_json()
         action = data.get("action")
         if action == "audio":
-            if audio := _mic(meter, data):
+            heard()
+            if audio := _mic(meter, data, pace=getattr(session, "pace", None)):
                 await session.send_audio(audio)
         elif action == "text":
             text = data.get("text")

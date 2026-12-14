@@ -112,6 +112,41 @@ CASES = [
         {"sent": ["Down"] * 13 + ["Enter"], "selected": 13, "notes": []},
     ),
     (
+        "quoted picker readback walks to the second of two equally titled rows",
+        {"options": ["Sort garden seeds"] * 2, "selected": 0, "keymap": FULL_KM,
+         "reads": True, "layout": "unchanged"},
+        "Sort garden seeds", 1,
+        {"sent": ["Down", "Enter"], "selected": 1, "notes": []},
+    ),
+    (
+        "quoted picker cancels if a redraw changes the layout during the move",
+        {"options": ["Sort garden seeds"] * 2, "selected": 0, "keymap": FULL_KM,
+         "reads": True, "layout": "unchanged", "new_layout": "changed"},
+        "Sort garden seeds", 1,
+        {"sent": ["Down"], "selected": 1, "notes": 1},
+    ),
+    (
+        "quoted picker refuses a stale retry whose identical labels moved to other lines",
+        {"options": ["Sort garden seeds"] * 2, "selected": 0, "keymap": FULL_KM,
+         "reads": True, "layout": "unchanged", "refuse_first": True, "origin_shift": 1},
+        "Sort garden seeds", 1,
+        {"sent": [], "selected": 0, "notes": 1},
+    ),
+    (
+        "a unique far title is still searched for where another title repeats",
+        {"options": ["Sort garden seeds"] * 2 + [f"r{i}" for i in range(2, 40)], "selected": 0,
+         "keymap": FULL_KM, "reads": True, "filters": True, "layout": "unchanged"},
+        "r35", 35,
+        {"sent": ["r35", "Enter"], "selected": 0, "notes": []},
+    ),
+    (
+        "quoted picker cancels if the move skips a row",
+        {"options": ["Sort garden seeds"] * 3, "selected": 0, "keymap": FULL_KM,
+         "reads": True, "layout": "unchanged", "stride": 2},
+        "Sort garden seeds", 2,
+        {"sent": ["Down"], "selected": 2, "notes": 1},
+    ),
+    (
         # A duplicated title can't be filtered for, however far: walk to the tapped index.
         # Its read-back can't say which "beta" it is, so the walk takes the parse there.
         "a far duplicate title is walked to by its index, not searched for",
@@ -210,6 +245,72 @@ CASES = [
          "selected": 0, "keymap": NO_SEARCH_KM, "reads": True, "guard_ms": 250},
         "Wait 30s", 1,
         {"sent": ["Down", "Enter"], "selected": 1, "notes": []},
+    ),
+    (
+        # The stepper row's arrow-less option is an exact match, so the "Wait" it starts
+        # with is never taken for it: the walk commits the stepper row, not "Wait".
+        "a stepper row's read-back is its exact option, not a shorter one it starts with",
+        {"options": ["Start", "Wait", "Wait 30s"], "drawn": ["Start", "Wait", "Wait ‹ 30s ›"],
+         "selected": 0, "keymap": NO_SEARCH_KM, "reads": True, "stride": 2},
+        "Wait 30s", 2,
+        {"sent": ["Down", "Enter"], "selected": 2, "notes": []},
+    ),
+    (
+        # Beside a value column the stepper row reads as "Wait" and as "Wait 30s" alike, so
+        # it names neither: a walk from "End" toward "Wait" stops there, never pressing Enter.
+        "a read-back two options could be names neither",
+        {"options": ["Wait", "Wait 30s", "End"],
+         "drawn": ["Wait", "Wait ‹ 30s ›  timeout", "End"],
+         "selected": 2, "keymap": NO_SEARCH_KM, "reads": True},
+        "Wait", 0,
+        {"sent": ["Up"], "selected": 1, "notes": 1},
+    ),
+    (
+        # A row drawn with its description after a " · " (cut to a bare "·" where a narrow
+        # pane wraps the rest) still names its option, so the walk commits off /send.
+        "a row's read-back names its option ahead of a description",
+        {"options": ["Pro plan", "Team plan"], "drawn": ["Pro plan ·", "Team plan · Shared"],
+         "selected": 0, "keymap": NO_SEARCH_KM, "reads": True},
+        "Team plan", 1,
+        {"sent": ["Down", "Enter"], "selected": 1, "notes": []},
+    ),
+    (
+        # A malformed (null) option the model sent beside the rows is skipped, not read.
+        "a null option is passed over when naming a read-back",
+        {"options": ["Start", "Team plan", None], "selected": 0, "keymap": NO_SEARCH_KM,
+         "reads": True},
+        "Team plan", 1,
+        {"sent": ["Down", "Enter"], "selected": 1, "notes": []},
+    ),
+    (
+        # The same rows with each description joined into its option: a row cut where it
+        # wraps still names the option it starts.
+        "a wrapped row's read-back names the described option it starts",
+        {"options": ["Pro plan · Billed monthly", "Team plan · Shared"],
+         "drawn": ["Pro plan ·", "Team plan ·"],
+         "selected": 1, "keymap": NO_SEARCH_KM, "reads": True},
+        "Pro plan · Billed monthly", 0,
+        {"sent": ["Up", "Enter"], "selected": 0, "notes": []},
+    ),
+    (
+        # Without a separator drawn on the row, a longer label is never inferred from it:
+        # a read-back "Yes" is not "Yes please", so the walk stops instead of pressing Enter.
+        "a read-back is never taken for a longer label it starts",
+        {"options": ["Start", "Yes please", "Other"], "drawn": ["Start", "Yes please", "Yes"],
+         "selected": 0, "keymap": NO_SEARCH_KM, "reads": True, "stride": 2},
+        "Yes please", 1,
+        {"sent": ["Down"], "selected": 2, "notes": 1},
+    ),
+    (
+        # Each key jumps two rows, so a Down lands on a row reading back "Yes 𐐀𐐁": more
+        # words of a longer label (astral letters included), never the "Yes" it starts with,
+        # so the walk stops there rather than press Enter on it.
+        "a read-back with more words after an option is not that option",
+        {"options": ["Start", "Yes", "Other"],
+         "drawn": ["Start", "Yes", "Yes \U00010400\U00010401"], "selected": 0,
+         "keymap": NO_SEARCH_KM, "reads": True, "stride": 2},
+        "Yes", 1,
+        {"sent": ["Down"], "selected": 2, "notes": 1},
     ),
     (
         # Far, with a search box: filter for the row and commit it off the box's read-back.
@@ -430,6 +531,8 @@ function fake(spec) {{
       ? {{
         answer_style: p.style, selected: p.selected, keymap: p.keymap,
         picker: spec.dead_select && "same",
+        picker_layout: spec.layout,
+        picker_line: 6 + p.selected + (p.refused ? spec.origin_shift ?? 0 : 0),
         prompt: spec.reask_after !== undefined && p.sends >= spec.reask_after ? "B?" : "A?",
         options: spec.no_options ? undefined : p.options,
       }}
@@ -459,7 +562,9 @@ function fake(spec) {{
       if (k === km.select && (spec.dead_select || early)) return {{ picker: q.picker, row: "" }};
       if (k === km.select && !spec.hold_open) p.open = false;
       const row = (spec.drawn || p.options)[p.selected]; // as drawn: a stepper's ‹ › too
-      return spec.reads ? {{ picker: `f${{p.sends}}`, row }} : true;
+      return spec.reads ? {{
+        picker: `f${{p.sends}}`, row, layout: spec.new_layout ?? spec.layout, line: 6 + p.selected,
+      }} : true;
     }},
     sendText: async (t) => {{
       if (spec.refuse_text && !p.refused) {{ p.refused = true; p.parsed_at += 1; return STALE; }}

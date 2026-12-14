@@ -484,7 +484,8 @@ def test_a_conversation_gone_from_its_account_is_never_resumed_elsewhere_unasked
     # Only the work account has it: offered, unticked, naming where it would resume.
     assert R._judge(pane, 1_000_000.0, entries) == (False, None)
     assert pane["resume_from"] == str(work)
-    assert pane["note"].startswith(f"its account dir {personal} no longer has this conversation")
+    assert pane["note"].startswith(
+        f"its account dir {R.accounts.tilde(str(personal))} no longer has this conversation")
     assert "resume from Work" in pane["note"]
     # Two others have it: no guess.
     _transcript(side, "s1")

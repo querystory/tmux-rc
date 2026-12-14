@@ -150,8 +150,9 @@ def test_plain_peer_gets_no_token_and_no_forwarded_credential(signed_in):
     app.state.fleet = fleet
     app.add_middleware(peers.PeerProxy)
     TestClient(app).get("/api/panes/lab%3A%253/live",
-                        headers={"authorization": "Bearer x", "cookie": "hub-session=x"})
-    assert not {"authorization", "cookie"} & set(seen[0].headers)
+                        headers={"authorization": "Bearer x", "cookie": "hub-session=x",
+                                 "x-tunnel-secret": "hub-only"})
+    assert not {"authorization", "cookie", "x-tunnel-secret"} & set(seen[0].headers)
     assert mints == []
 
 
@@ -173,7 +174,8 @@ def test_proxy_answers_become_peer_errors(signed_in, monkeypatch, answer, error)
                 break
         task.cancel()
     asyncio.run(go())
-    assert fleet.machines("hub")[1] == {"name": "lab", "online": False, "error": error}
+    assert fleet.machines("hub")[1] == {"name": "lab", "online": False, "error": error,
+                                        "stale": False, "booted": False}
     app = FastAPI()
     app.state.fleet = fleet
     app.add_middleware(peers.PeerProxy)
@@ -241,7 +243,8 @@ def test_login_paste_flow(signed_in, tmp_path, monkeypatch, answer):
     monkeypatch.setattr(peer_auth, "say", said.append)
 
     def paste(_prompt):
-        url = next(line.split()[-1] for line in said if "accounts.google.com" in line)
+        url = next(w for line in said for w in line.split()
+                   if urlsplit(w).hostname == "accounts.google.com")
         sent.update(q := {k: v[0] for k, v in parse_qs(urlsplit(url).query).items()})
         reply = {"good": {"state": q["state"], "code": "c0de"},
                  "wrong-state": {"state": "forged", "code": "c0de"},
