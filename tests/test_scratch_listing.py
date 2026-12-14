@@ -394,6 +394,10 @@ def test_a_revision_is_read_from_its_revisers_pane_not_its_authors_session(tmp_p
     states = [{"pane_id": "%44", "tool": "codex", "session": "s", "activity": "running"}]
     items, _ = _resolved(tmp_path, states, pane_of=lambda _e: "%44")
     assert (items["page"]["pane"], items["page"]["sure"]) == (None, False)
+    # %6 is the daemon's: it names no one writer, so the update works on by time.
+    monkeypatch.setattr(scratch, "daemon_panes", lambda: {"%6"})
+    assert _resolved(tmp_path, states)[0]["page"]["state"] == "working"
+    assert scratch.bar(tmp_path, "page", states)[0] == "Updating"
 
 
 def test_one_find_lists_scratch_and_none_means_an_empty_gallery(tmp_path, monkeypatch):
@@ -461,11 +465,13 @@ def test_a_codex_page_goes_to_its_writer_never_to_the_pane_codex_stamped(tmp_pat
     assert scratch.maker(tmp_path, "plan", states[:1]) is None  # %44 closed
 
 
-def test_the_first_codex_pane_to_link_a_folder_is_noted_as_its_author(tmp_path):
+def test_the_first_codex_pane_to_link_a_folder_is_noted_as_its_author(tmp_path, monkeypatch):
     # A Claude pane passing links on (a coordinator) never counts, nor does a Codex pane
     # linking the folder after another, nor a link to no folder of scratch.
+    monkeypatch.setattr(scratch, "daemon_panes", lambda: {"%6"})
     for name in ("tide tables", "notes"):
         _folder(tmp_path, name, 1000, {"pane": "%6"})
+    _folder(tmp_path, "claude's", 1000, {"pane": "%2"})  # a Codex pane only reviewed it
     link = [{"href": "https://host.example/scratch/tide%20tables/index.html", "text": "x"},
             {"href": "https://host.example/scratch/missing/"}, {"href": 7}, "junk"]
     later = [{**x, "seen": 20} if isinstance(x, dict) else x for x in link]
@@ -480,8 +486,10 @@ def test_the_first_codex_pane_to_link_a_folder_is_noted_as_its_author(tmp_path):
     meta = json.loads((tmp_path / "tide tables" / "meta.json").read_text())
     assert meta == {"pane": "%6", "shown_in": "%44", "generated": ["shown_in"]}
     assert json.loads((tmp_path / "notes" / "meta.json").read_text()) == {"pane": "%6"}
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["notes", "tide tables"]
-    _folder(tmp_path, "missing", 1000)  # linked before it was made: noted once it is
+    _folder(tmp_path, "missing", 1000, {"pane": "%6"})  # linked before it was made: noted then
+    claude = {"href": "https://host.example/scratch/claude's/"}
+    scratch.note_links(tmp_path, [{"pane_id": "%44", "tool": "codex", "links": [claude]}])
+    assert json.loads((tmp_path / "claude's" / "meta.json").read_text()) == {"pane": "%2"}
     scratch.note_links(tmp_path, first)
     assert json.loads((tmp_path / "missing" / "meta.json").read_text())["shown_in"] == "%44"
 

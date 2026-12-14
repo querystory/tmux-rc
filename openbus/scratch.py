@@ -460,9 +460,10 @@ def about(root: Path, name: str) -> str | None:
 
 def note_links(root: Path, states: list[dict]) -> None:
     """Note in a folder's meta.json the first Codex pane that showed a link to it,
-    `shown_in`, for resolve to trust where meta.json names Codex's daemon's pane: the
-    agent that makes a page shows the user its link. Only Codex panes, since only their
-    meta.json is in doubt, so a Claude pane passing links on (a coordinator) never counts;
+    `shown_in`, for resolve to trust over the pane meta.json names: the agent that makes a
+    page shows the user its link. Only where Codex stamped that pane (a Codex pane, or a
+    daemon's), and only Codex panes count, so a Claude pane passing links on (a
+    coordinator) never does, nor a Codex pane reviewing another agent's page;
     the first by when it showed (the watcher's `seen`), since one linking it later is
     passing it on. Each link is read until its folder has a pane noted; a screen soon
     forgets it, so this runs every scan (push)."""
@@ -470,6 +471,7 @@ def note_links(root: Path, states: list[dict]) -> None:
                     s.get("pane_id"), link["href"])
                    for s in states if s.get("tool") == "codex" for link in s.get("links") or []
                    if isinstance(link, dict) and isinstance(link.get("href"), str))
+    codex = daemon_panes() | {s.get("pane_id") for s in states if s.get("tool") == "codex"}
     for _, pane, href in shown:
         if (pane, href) in _noted:
             continue
@@ -478,7 +480,7 @@ def note_links(root: Path, states: list[dict]) -> None:
         except ValueError:  # a malformed URL: no folder's
             at = ""
         i = at and named(root, unquote(rest.partition("/")[0]))  # once it exists
-        if not at or (i and (i["shown_in"] or annotate(
+        if not at or (i and (i["shown_in"] or i["pane"] not in codex or annotate(
                 i["folder"] / "meta.json", root, "shown_in", pane, i["inode"]))):
             _noted.add((pane, href))
 
@@ -665,14 +667,15 @@ def _open(i: dict, panes: dict) -> str | None:
 
 def _basis(panes: dict, pane: str | None, named: str | None) -> tuple:
     """What a state is read from: `pane` (open, or None) as it is now, and the pane its
-    writer was `named` in."""
-    return pane, (panes.get(pane) or {}).get("birth"), named
+    writer was `named` in, never a Codex daemon's, which names no one writer (progress then
+    goes by time)."""
+    return pane, (panes.get(pane) or {}).get("birth"), None if named in daemon_panes() else named
 
 
 def _read(i: dict, panes: dict, pane: str | None, named: str | None) -> None:
     """i's `state` by `pane` and `named` (_basis), kept with it for resolve to note."""
     i["basis"] = _basis(panes, pane, named)
-    i["state"] = progress(panes.get(pane), named, i["since"])
+    i["state"] = progress(panes.get(pane), i["basis"][2], i["since"])
 
 
 def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
