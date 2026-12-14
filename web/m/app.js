@@ -229,7 +229,11 @@ function paintMachines() {
       || `<span class="mach-ico">${licon("server", 12)}</span><span>${esc(m)}</span><span class="mach-this">this machine</span>`) + `<small class="mach-n">${panes.filter((p) => (p.machine || hubName()) === m).length}</small>`])]
       .map(([m, label]) => `<button type="button" class="acct-opt" data-mach="${esc(m)}" aria-pressed="${m ? machFilter.includes(m) : !machFilter.length}">${label}</button>`).join("");
   machGroup.hidden = !names.length;
+  // A redraw (a toggle's aria-pressed, a poll's pane count) replaces the focused option:
+  // focus its successor, so the keyboard stays in the open menu.
+  const was = machGroup.contains(document.activeElement) && document.activeElement.dataset.mach;
   html(machGroup, markup);
+  if (was !== false) machGroup.querySelector(`[data-mach="${CSS.escape(was)}"]`)?.focus({ preventScroll: true });
 }
 // One machine in or out of the filter; "" (All) clears it. The menu stays open, as Account's.
 const pickMachine = (m) => { machFilter = !m ? [] : machFilter.includes(m) ? machFilter.filter((x) => x !== m) : [...machFilter, m]; stayPut(); };
