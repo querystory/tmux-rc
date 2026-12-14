@@ -141,7 +141,7 @@ a file can publish one. The full comparison with claude.ai Artifacts, and setup:
 > [Run](#run)); the [PRD](docs/PRD.md)'s non-goals stay out of scope.
 
 Running dozens of agents? [Running a big fleet](docs/big-fleet.md) covers plan usage across
-every account, what to do when a plan runs out, and stopping old sessions to get memory back.
+every agent, what to do when a plan runs out, and stopping old sessions to get memory back.
 
 [Why tmux-rc](docs/comparisons/_index.md): the existing tmux workflow we wanted to
 keep, the requirements other tools left open for us, and the alternatives we researched.

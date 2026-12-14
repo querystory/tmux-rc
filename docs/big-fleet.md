@@ -21,24 +21,24 @@ cover.
 ## Plan usage: which plan has room
 
 It is Sunday, your weekly limit reads 69%, and you are about to start a sweep across ten
-panes. Will it finish, and if not, which other login should it run on?
+panes. Will it finish, and if not, which other agent's plan has room for it?
 
-**Usage**, in the phone's tab bar, opens **Plan usage**, which puts every plan on one screen:
-each Claude login, Codex, Antigravity (as two pools, "Gemini" and "Claude & GPT") and
-Gemini CLI. The same meters ride along as a strip above the session list, so the answer is
+**Usage**, in the phone's tab bar, opens **Plan usage**, which puts every plan on one screen,
+one meter per agent vendor: Claude, Codex, Antigravity (as two pools, "Gemini" and
+"Claude & GPT") and Gemini CLI. The same meters ride along as a strip above the session list, so the answer is
 in view while you work.
 
 - **One chart per kind of limit**: 5-hour, Weekly, and Weekly for a single model where a
-  plan has one. Every account is a line on it, because the comparison you make is across
-  accounts on the same limit.
-- **Each account's row** gives the percent used, the time to its reset, and, when the
+  plan has one. Every plan is a line on it, because the comparison you make is across
+  plans on the same limit.
+- **Each plan's row** gives the percent used, the time to its reset, and, when the
   current pace would fill the window before then, a forecast in red: "full Fri 3:36a".
 - **The line is the history.** Each window climbs and drops to zero at its reset. A red
   triangle marks every time a window hit its limit, and a hollow one where the current
   window will at this pace. 1d, 7d, 30d and All set how far back you look.
 
 What to do with it: when a forecast lands before the reset, pause the sweep, let a pane
-idle, or [move the work](#when-a-plan-runs-out) to the account whose line is lowest.
+idle, or [move the work](#when-a-plan-runs-out) to the agent whose line is lowest.
 
 ### What the meters can and cannot know
 
@@ -52,7 +52,7 @@ there is, and says so when it has nothing:
   minutes and then reads "unavailable" rather than show a stale figure. On macOS, where
   the login sits in the Keychain, it always reads unavailable.
 - **Antigravity and Gemini CLI** come from the quota calls those tools make themselves.
-  There is one login of each per machine, read from the desktop keyring; a pane on gcloud
+  The login is read from the desktop keyring; a pane on gcloud
   ADC bills a cloud project and has no plan window to show.
 - **The forecast is a pace, not a prediction.** It is a straight line through this
   window's readings, so it answers "at this rate" and is slow to notice a sudden burst.
@@ -70,17 +70,14 @@ blocked**, labelled with the reset time the agent printed ("resets 4:10pm"). It 
 under Needs you, because there is nothing for you to answer: you can wait for the reset,
 or carry the work elsewhere.
 
-To carry it, open the pane's "…" menu:
+To carry it, open the pane's "…" menu: **Move to another agent…** takes a Claude Code
+conversation to Codex, or a Codex one to Claude Code, in a new window beside the old one.
+Your messages and the replies go over word for word; the model's private reasoning does
+not.
 
-- **Move to another account…** resumes the same conversation on another login of the same
-  tool, in a new window beside the old one.
-- **Move to another agent…** takes a Claude Code conversation to Codex, or a Codex one to
-  Claude Code. Your messages and the replies go over word for word; the model's private
-  reasoning does not.
-
-Both are copies. The old pane keeps running until you exit it, and the original
-conversation stays readable where it was. How accounts are added, and what a move copies:
-[agent accounts](design/agent-accounts.md).
+The move is a copy. The old pane keeps running until you exit it, and the original
+conversation stays readable where it was. What a move copies:
+[the design note](design/agent-accounts.md#moving-a-session-to-another-agent).
 
 ## Old sessions: get the memory back
 
@@ -104,7 +101,7 @@ want gone and tap **Stop and keep resumable**. The agent exits and its memory co
 the pane stays where it was, at a shell prompt.
 
 **Stopped** lists what you stopped. Tap a row to read where it ended and its last few
-turns, then **Resume** it on the account and in the folder it ran in, or **Forget** it
+turns, then **Resume** it in the folder it ran in, or **Forget** it
 (the conversation stays on disk either way).
 
 What to keep in mind:

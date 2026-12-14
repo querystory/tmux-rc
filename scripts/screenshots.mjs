@@ -27,6 +27,7 @@ const SHOTS = [
   ["website-voice", WIDE, "light", "#pane=%259", voice],
   ["website-voice-phone", PHONE, "light", "", voice],
   ["website-usage-detail", WIDE, "light", "#view=usage"],
+  ["website-usage-phone", PHONE, "light", "#view=usage"], // docs/big-fleet.md: every plan on one screen
   ["website-dashboard", WIDE, "light", "#view=dashboard"],
   ["website-restore", WIDE, "light", "#view=restore", afterReboot],
   ["website-restore-phone", PHONE, "light", "#view=restore", afterReboot],
@@ -209,7 +210,6 @@ const TWO_ACCOUNTS = [
     const r = await handle.boundingBox();
     await page.mouse.move(r.x + 100, r.y + 4); await page.mouse.down(); await page.mouse.move(r.x + 100, r.y - 110, { steps: 4 }); await page.mouse.up();
   })],
-  ["website-usage-phone", PHONE, "light", "#view=usage", two()], // docs/big-fleet.md: three plans on one screen
   ["accounts-mobile-list", PHONE, "light", "", two()],
   ["accounts-mobile-list-dark", PHONE, "dark", "", two()],
   ["accounts-mobile-settings", PHONE, "light", "", two(phoneSettings)],
