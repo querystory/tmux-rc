@@ -79,8 +79,8 @@ conversation to Codex, or a Codex one to Claude Code, in a new window beside the
 The item shows only when the other agent is signed in on this machine. Your messages and
 the replies go over word for word, and each tool call and its output as a text note cut
 to 4,000 characters, so the other vendor sees those too. Images become a placeholder, and
-the model's private reasoning stays behind. A very long Codex conversation also loses
-middle turns on its way to Claude Code.
+the model's private reasoning stays behind. On its way to Claude Code, a very long Codex
+conversation also loses middle turns, and a very long single turn its end.
 
 The move is a copy. The old pane keeps running until you exit it, and the original
 conversation stays readable where it was. What a move copies:
@@ -114,8 +114,8 @@ turns, then **Resume** it in the folder it ran in, or **Forget** it
 What to keep in mind:
 
 - **The verdict is a cheap model's reading of the last few turns and the state of the
-  session's pull requests.** It can be wrong. It orders the rows and pre-selects the Done
-  ones; it never stops or hides anything. Tap a row to read it yourself before you decide.
+  session's pull requests.** It can be wrong. It orders the rows and offers the Done ones
+  to select; it never stops or hides anything. Tap a row to read it yourself before you decide.
 - **Pull request states are facts** from GitHub, not a model's guess. A session with pull
   requests gets no verdict on a machine where `gh` does not work.
 - **A row without a verdict yet** can still be read and stopped by hand.
@@ -133,10 +133,10 @@ Why it works this way: [stale sessions](design/stale-sessions.md) and
   [Design note](design/fleet-graph.md).
 - **Reboot without losing the fleet.** tmux-rc records the layout and which conversation
   each pane holds, and after a reboot offers it back: you tick what returns, and each
-  Claude Code, Codex or omp agent whose conversation was recorded before the reboot
-  resumes into it. Anything else comes back as a shell in its folder.
+  Claude Code, Codex or omp agent whose conversation was recorded before the reboot,
+  and is still on disk, resumes into it. Anything else comes back as a shell in its folder.
   [What comes back](https://github.com/querystory/tmux-rc#reboot-without-losing-your-fleet),
   and [the design](design/reboot-restore.md).
-- **A digest of what got done.** With [Scratch](scratch.md) set up, `make install-digest`
+- **A digest of what got done.** With [Scratch](scratch.md) set up and `gh` signed in, `make install-digest`
   adds a daily and a weekly page there, and a card on the dashboard, that sort the
   fleet's changes by theme of work and say what needs you. [Design note](design/digest.md).
