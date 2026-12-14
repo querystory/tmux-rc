@@ -1645,10 +1645,11 @@ $("tall-rows").onchange = (e) => {
 function clearCapture() { $("capture").replaceChildren(); captureLines = []; captureDirty = false; latestFrame = paintedFrame = ""; latestGeometry = [0, ""]; shownTop = 0; resetEarlier(); }
 // The box shrinking under a view that followed the tail (the session chips landing after the
 // frame) keeps it there: scrollTop alone would leave the last rows hidden, past the slack. So
-// the height a tail was reached at is kept, by every scroll to it and every resize.
+// the height a tail was reached at is kept, by every scroll to it and every resize, and a
+// shrink the observer has yet to see still counts as following.
 let termHeight = 0;
 const toTail = () => { const s = $("terminal-scroll"); s.scrollTop = s.scrollHeight; termHeight = s.clientHeight; };
-const following = (height) => { const s = $("terminal-scroll"); return s.scrollTop + (height ?? s.clientHeight) >= s.scrollHeight - FOLLOW_SLACK_PX; };
+const following = () => { const s = $("terminal-scroll"); return s.scrollTop + Math.max(s.clientHeight, termHeight) >= s.scrollHeight - FOLLOW_SLACK_PX; };
 // One <span> per screen line, each ending in its own "\n" (except the last), so inside the
 // <pre>'s `white-space: pre` the layout and copied text are exactly what one innerHTML of
 // the whole frame gave — no extra CSS, and no block children to lose the newlines. The
@@ -2686,7 +2687,7 @@ function overscrollPane(dy) {
 }
 // Pinch-zoom arrives as a ctrl+wheel. deltaMode counts in px, ~16px lines (Firefox) or pages.
 $("terminal-scroll").addEventListener("scroll", loadEarlier, { passive: true });
-new ResizeObserver(() => { if (following(termHeight)) toTail(); termHeight = $("terminal-scroll").clientHeight; }).observe($("terminal-scroll"));
+new ResizeObserver(() => { const s = $("terminal-scroll"); if (s.clientHeight < termHeight && following()) toTail(); termHeight = s.clientHeight; }).observe($("terminal-scroll"));
 $("terminal-scroll").addEventListener("wheel", (e) => { if (!e.ctrlKey) overscrollPane(e.deltaY * [1, 16, e.currentTarget.clientHeight][e.deltaMode]); }, { passive: true });
 $("terminal-scroll").addEventListener("touchstart", (e) => { touchY = e.touches.length === 1 ? e.touches[0].clientY : null; }, { passive: true });
 // A second finger drops the baseline, so the move after a pinch starts a new one.
