@@ -366,6 +366,10 @@ def test_usage_is_one_meter_per_login():
         (["/home/u/.claude"], ["%1", "lab:%3"]), (["/home/u/.claude-home"], ["%2"]),
         (["lab:/home/u/.claude"], ["lab:%4"])]
     assert peers.merge_usage(merged, local, {}) == local
+    # One Google login meters each model family apart: both rows stay, offline peers or not.
+    google = [{"provider": "antigravity", "family": f, "dirs": ["/home/u/.gemini"], "panes": []}
+              for f in ("claude", "gemini")]
+    assert peers.merge_usage(merged, google, {}) == google
     # The hub could not read the plan, lab could: lab's reading fills the hub's meter.
     blind = [{**local[0], "windows": [], "error": "unavailable"}]
     out = peers.merge_usage(merged, blind, {"lab": lab[:1]})

@@ -498,31 +498,34 @@ def rename_accounts(cards: list[dict], merged: dict, remote: dict[str, dict]) ->
 def merge_usage(accounts: dict, local: list[dict], remote: dict[str, list[dict]]) -> list[dict]:
     """GET /api/usage across the fleet: one row per account. A peer's row for a login
     already metered (the hub's, or an earlier peer's) is the same plan, so it is dropped
-    rather than counted twice; one on a login of its own comes in, its ids prefixed."""
+    rather than counted twice; one on a login of its own comes in, its ids prefixed. A
+    meter is its account's dir and, as one Google login meters each model family apart
+    (plan_usage.by_family), its provider and family."""
     owner = {}
     for p in accounts.get("profiles", []):
         for d in [p["dir"], *p.get("also", [])]:
             owner[d] = p["dir"]
-    out, metered = [], {}  # each account's row, by the account's dir
+    out, metered = [], {}  # each meter's row, by (provider, family, the account's dir)
     for name, rows in [("", local), *remote.items()]:
         for row in rows:
             dirs = [tag(d, name) if name else d for d in row.get("dirs", [])]
             panes = [tag(x, name) if name else x for x in row.get("panes", [])]
-            if kept := next((metered[o] for d in dirs if (o := owner.get(d, d)) in metered), None):
+            keys = [(row.get("provider"), row.get("family"), owner.get(d, d)) for d in dirs]
+            if kept := next((metered[k] for k in keys if k in metered), None):
                 both = kept["panes"] + panes  # its panes on this machine, on one meter
                 # The row may also carry an account the hub keeps apart (a second dir on
                 # that login there): its dir joins this meter, so filtering to it finds one.
-                more = [o for d in dirs if (o := owner.get(d, d)) not in metered]
+                more = [k for k in keys if k not in metered]
                 if not kept.get("windows") and row.get("windows"):  # a reading beats none
                     kept_dirs = kept["dirs"]
                     kept.clear()
                     kept.update({**row, "dirs": kept_dirs})
                 kept["panes"] = both
-                kept["dirs"] = kept["dirs"] + more
+                kept["dirs"] = kept["dirs"] + [k[2] for k in more]
                 metered.update(dict.fromkeys(more, kept))
                 continue
             out.append(kept := {**row, "dirs": dirs, "panes": panes})
-            metered.update({owner.get(d, d): kept for d in dirs})
+            metered.update(dict.fromkeys(keys, kept))
     return out
 
 
