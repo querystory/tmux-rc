@@ -231,6 +231,14 @@ class PushStore:
                 turns[pane] = turn
                 self._save()
 
+    def forget(self, pane: str) -> None:
+        """Clear a pane's told-turn record so an expiring snooze can alert once more."""
+        with self._lock:
+            turns = self._load()["turns"]
+            if pane in turns:
+                turns.pop(pane, None)
+                self._save()
+
     def keep(self, panes: set[str]) -> None:
         """Forget the turns of panes gone (not in `panes`): what bounds the store."""
         with self._lock:
@@ -672,6 +680,11 @@ class PushManager:
             self._ready[(item["pane"], pane.get("birth"))] = now
         return message if sent or not self.store.subscriptions() else None
 
+    def forget_turn(self, pane_id: str, birth: str | None) -> None:
+        """Forget any sent push for this pane's current turn (used on snooze)."""
+        if birth:
+            self.store.forget(f"{pane_id}:{birth}")
+
     def evaluate(self) -> None:
         if self._stopping.is_set() or self.watcher.is_stale():
             return
@@ -689,6 +702,10 @@ class PushManager:
                     or pane.get("waiting_on") == "external"):
                 if pane.get("activity") in ("idle", "waiting"):  # it ended asking nothing
                     self.store.tell(_pane_key(pane), pane.get("turn"))
+                continue
+            snooze = pane.get("snooze")
+            if isinstance(snooze, dict) and (
+                    snooze.get("until") is None or float(snooze["until"]) > now):
                 continue
             # The snapshot's own birth: held_question checks it against the live one, so
             # a recycled pane id can never inherit this question.

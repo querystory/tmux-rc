@@ -487,7 +487,7 @@ for tool, model, expected in [
         "modelProvider", [{"tool": tool, "model": model}], expected,
     ))
 
-FILTER_NAMES = ["attention", "working", "blocked", "finished", "stale", "idle"]
+FILTER_NAMES = ["attention", "working", "blocked", "snoozed", "finished", "stale", "idle"]
 INVALID_FILTERS = (
     "__proto__", "toString", "constructor", "hasOwnProperty", "valueOf", "", None,
 )
@@ -524,7 +524,7 @@ const check = (description, actual, expected) => {{
 }};
 
 {checks}
-check("FILTERS exposes exactly the six filter names",
+check("FILTERS exposes exactly the seven filter names",
       () => Object.keys(m.FILTERS).sort(), {json.dumps(sorted(FILTER_NAMES))});
 
 if (failures.length) {{

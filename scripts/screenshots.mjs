@@ -115,7 +115,26 @@ const SHOTS = [
   ["mobile-new-session", PHONE, "light", "", (page) => page.click("#new-window")],
   ["mobile-attach", PHONE, "light", "#pane=%259", attachFile],
   ["mobile-copy-block", PHONE, "light", "#pane=%2510"],
+  // Snooze for Needs you: duration sheet on phone, snoozed pane overview, and desktop Snoozed group.
+  ["mobile-snooze-sheet", PHONE, "light", "#pane=%2548", openSnoozeSheet],
+  ["mobile-snoozed-pane", PHONE, "light", "#pane=%2548", snoozePane],
+  ["wide-snoozed", WIDE, "light", "#pane=%2548", snoozePane],
 ];
+
+async function openSnoozeSheet(page) {
+  if (!await page.locator("#question-snooze").count()) return;
+  await page.click("#question-snooze");
+  await loud(page.waitForSelector("#snooze-dialog[open]"), "snooze sheet did not open");
+}
+async function snoozePane(page) {
+  if (!await page.locator("#question-snooze").count()) return;
+  if (await page.locator("#question-snooze").isVisible()) {
+    await page.click("#question-snooze");
+    await loud(page.waitForSelector("#snooze-dialog[open]"), "snooze sheet did not open");
+    await page.locator("#snooze-choices button", { hasText: "2 hours" }).click();
+  }
+  await loud(page.waitForSelector("#snooze-bar:not([hidden])"), "snooze bar did not appear");
+}
 
 // The gallery's badge and an updating page's bar spin: STILL again for the daemon's own page,
 // and for the app's frames of them (sandboxed, so the app's copy does not reach them).

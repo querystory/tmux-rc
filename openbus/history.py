@@ -222,10 +222,18 @@ def _add_visits(db) -> None:
     db.execute("CREATE INDEX visits_by_time ON visits(at)")
 
 
+def _add_snoozes(db) -> None:
+    # Snoozed Needs-you panes persisted across daemon restarts: one row per live pane uid.
+    db.execute("CREATE TABLE pane_snoozes ("
+               "uid TEXT PRIMARY KEY, server TEXT NOT NULL, "
+               "until REAL, ask_key TEXT NOT NULL)")
+
+
 MIGRATIONS = (_create_base, _add_valid_until, _widen_states, _compress_snapshots,
               _add_checkpoints, _add_plan_usage, _index_plan_usage, _index_plan_usage_resets,
               _drop_plan_usage_resets, _add_layout_snapshots, _add_visits,
-              partial(_widen_states, legacy="BETWEEN 0 AND 5"))  # Quota blocked, state 6
+              partial(_widen_states, legacy="BETWEEN 0 AND 5"),  # Quota blocked, state 6
+              _add_snoozes)
 
 
 class History:
@@ -364,6 +372,30 @@ class History:
     def delete_checkpoints(self, uids: list[str]) -> None:
         with self.connect() as db:
             db.executemany("DELETE FROM pane_checkpoints WHERE uid=?", [(u,) for u in uids])
+
+    def load_snoozes(self) -> dict[str, dict]:
+        """Every persisted pane snooze, read once at startup; watcher memory is authoritative."""
+        with self.connect() as db:
+            db.row_factory = sqlite3.Row
+            rows = db.execute("SELECT * FROM pane_snoozes").fetchall()
+        return {r["uid"]: dict(r) for r in rows}
+
+    def save_snooze(self, uid: str, server: str, until: float | None, ask_key: str) -> None:
+        try:
+            with self.connect() as db:
+                db.execute("INSERT OR REPLACE INTO pane_snoozes VALUES (?, ?, ?, ?)",
+                           (uid, server, until, ask_key))
+        except (OSError, sqlite3.Error):
+            logger.warning("Could not persist pane snooze", exc_info=True)
+
+    def delete_snoozes(self, uids: list[str]) -> None:
+        if not uids:
+            return
+        try:
+            with self.connect() as db:
+                db.executemany("DELETE FROM pane_snoozes WHERE uid=?", [(u,) for u in uids])
+        except (OSError, sqlite3.Error):
+            logger.warning("Could not delete pane snoozes", exc_info=True)
 
     def record_usage(self, rows: list[tuple]) -> None:
         """(provider, account, window, seconds, t, pct, resets_at) rows. A Codex sample is

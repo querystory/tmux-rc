@@ -255,6 +255,11 @@ class RenameBody(BaseModel):
     was: Annotated[str, StringConstraints(strip_whitespace=False)] = ""
 
 
+class SnoozeBody(BaseModel):
+    until: float | None = None  # Unix epoch seconds, or None for "until new ask"
+    birth: str = ""
+
+
 class ClickBody(BaseModel):
     frame: str = Field(pattern=r"^[0-9a-f]{32}$")
     from_bottom: int = Field(ge=0)  # lines above the live frame's last line (see tmux.click)
@@ -1866,6 +1871,44 @@ def close_window(pane_id: str, request: Request, birth: str | None = None):
     killed = _kill_window(request, pane_id, "kill_window", pid=birth or None)
     _audit(request, "kill_window", pane_id)
     return {"ok": True, "killed": killed}
+
+
+MAX_SNOOZE_SECONDS = 30 * 86400
+
+
+@app.post("/api/panes/{pane_id}/snooze")
+def snooze_pane(pane_id: str, body: SnoozeBody, request: Request):
+    """Snooze a Needs-you pane until `until` (or until its prompt changes / manual wake)."""
+    now = time.time()
+    if body.until is not None and (
+            not math.isfinite(body.until) or body.until <= now
+            or body.until > now + MAX_SNOOZE_SECONDS):
+        _audit(request, "snooze", pane_id, f"until={body.until}", outcome="rejected: invalid until")
+        raise HTTPException(400, "snooze deadline must be a finite time within 30 days")
+    status, snooze = app.state.watcher.snooze_pane(pane_id, body.until, birth=body.birth)
+    if status == "not_found":
+        _audit(request, "snooze", pane_id, outcome="rejected: pane not found")
+        raise HTTPException(404, "pane not found")
+    if status == "birth_mismatch":
+        _audit(request, "snooze", pane_id, outcome="rejected: the pane changed")
+        raise HTTPException(409, "the pane changed")
+    if status != "ok":
+        _audit(request, "snooze", pane_id, outcome="rejected: pane does not need you")
+        raise HTTPException(409, "pane does not need you right now")
+    if push := getattr(app.state, "push", None):
+        push.forget_turn(pane_id, app.state.watcher.pane_birth(pane_id))
+    _audit(request, "snooze", pane_id, f"until={body.until}")
+    return {"ok": True, "snooze": snooze}
+
+
+@app.delete("/api/panes/{pane_id}/snooze")
+def wake_pane(pane_id: str, request: Request, birth: str = ""):
+    """Wake a snoozed pane immediately."""
+    if app.state.watcher.wake_pane(pane_id, birth=birth) == "birth_mismatch":
+        _audit(request, "wake", pane_id, outcome="rejected: the pane changed")
+        raise HTTPException(409, "the pane changed")
+    _audit(request, "wake", pane_id)
+    return {"ok": True}
 
 
 @app.post("/api/panes/{pane_id}/rename")
