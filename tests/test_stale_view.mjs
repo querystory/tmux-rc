@@ -4,7 +4,8 @@ import { test } from "node:test";
 
 // stale.js imports by its served path; point that at the file and load it as a module.
 const model = new URL("../web/m/pane-model.js", import.meta.url).href;
-const source = readFileSync(new URL("../web/m/stale.js", import.meta.url), "utf8").replace("/m/pane-model.js", model);
+const markdown = new URL("../web/chat-markdown.js", import.meta.url).href;
+const source = readFileSync(new URL("../web/m/stale.js", import.meta.url), "utf8").replace("/m/pane-model.js", model).replace('"/chat-markdown.js"', `"${markdown}"`);
 
 // Just enough DOM for render(): each node keeps its markup, the card its parts, and the card
 // remembers its focused control and finds it again.
@@ -27,7 +28,7 @@ function view(answer = { stopped: [], refused: [] }) {
   let failing = false;
   const request = async (url, init) => {
     if (!init && failing) throw Object.assign(new Error("Request failed"), { detail: "its transcript isn't indexed" });
-    if (!init) { asked.push(url); return { turns: [["user", "Sort these."], ["assistant", "> Write list.md\nSorted."]], more: true }; }
+    if (!init) { asked.push(url); return { turns: [["user", "Sort **these**."], ["assistant", "> Write list.md\n\nSorted **2** into `list.md`:\n- one\n- two"]], more: true }; }
     sent.push([url, JSON.parse(init.body)]); return answer;
   };
   const v = setupStale({ mount: node(), warning: node(), request, licon: () => "", logos: {}, notice: (m) => notices.push(m), open() {}, link: (a, id) => linked.push(id) });
@@ -97,7 +98,9 @@ test("an idle row opens the reader, which links its pane and stops just it", asy
   assert.deepEqual(asked, ["/api/stale/turns?session_id=s-1&n=6"]);
   assert.equal(linked.at(-1), "%4");
   assert.match(html(), /Open pane.*Stop and keep resumable/s);
-  assert.match(html(), /<b>Claude<\/b>&#62; Write list.md\nSorted./);
+  // Claude's words read as Markdown, the person's as typed.
+  assert.match(html(), /<b>You<\/b>Sort \*\*these\*\*.<\/div>/);
+  assert.match(html(), /<b>Claude<\/b><div class="chat-markdown"><blockquote>\n<p>Write list.md<\/p>\n<\/blockquote>\n<p>Sorted <strong>2<\/strong> into <code>list.md<\/code>:<\/p>\n<ul>\n<li>one<\/li>/);
   tap(card, { act: "stop1" });
   assert.deepEqual(sent, [["/api/stale/stop", { panes: [["%4", "100", "s-1"]] }]]);
 });
@@ -138,7 +141,7 @@ test("a failed read of earlier turns keeps the ones shown and says why", async (
   fail();
   tap(card, { act: "more" });
   await settle();
-  assert.match(html(), /its transcript isn't indexed.*Sort these\./s);
+  assert.match(html(), /its transcript isn't indexed.*Sort \*\*these\*\*\./s);
 });
 
 test("a copy of one session in two accounts reads and stops as its own row", async () => {
@@ -160,7 +163,7 @@ test("an answer overtaken by a later ask is dropped", async () => {
   tap(card, { act: "back" });
   tap(card, { read: "s-1" });
   await settle();
-  assert.match(html(), /Sort these\./);
+  assert.match(html(), /Sort \*\*these\*\*\./);
 });
 
 test("Select all and Stop leave a pick the search hides", () => {
