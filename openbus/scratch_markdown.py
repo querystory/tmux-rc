@@ -136,9 +136,9 @@ OUT = (b'<style>html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
        b' && typeof e.data?.scroll === "number" && scrollTo(0, e.data.scroll));'
        # And what is selected, for its Quote chip, once settled: dragging a handle changes it
        # many times, and a tap on the chip may clear it before the tap lands.
-       b' { let t; document.addEventListener("selectionchange", () => { clearTimeout(t); t ='
-       b' setTimeout(() => parent.postMessage({ selected: String(getSelection()) }, "*"), 300); }); }'
-       b'</script>')
+       b' { let t; document.addEventListener("selectionchange", () => { clearTimeout(t);'
+       b' t = setTimeout(() => parent.postMessage({ selected: String(getSelection()) }, "*"),'
+       b' 300); }); }</script>')
 
 
 async def _out(response: Response) -> Response:
