@@ -133,7 +133,12 @@ OUT = (b'<style>html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
        # In the app's viewer, where the page is: a reload for its update keeps it (app.js).
        b' addEventListener("scroll", () => parent.postMessage({ scrolled: scrollY }, "*"));'
        b' addEventListener("message", (e) => e.source === parent'
-       b' && typeof e.data?.scroll === "number" && scrollTo(0, e.data.scroll));</script>')
+       b' && typeof e.data?.scroll === "number" && scrollTo(0, e.data.scroll));'
+       # And what is selected, for its Quote chip, once settled: dragging a handle changes it
+       # many times, and a tap on the chip may clear it before the tap lands.
+       b' { let t; document.addEventListener("selectionchange", () => { clearTimeout(t); t ='
+       b' setTimeout(() => parent.postMessage({ selected: String(getSelection()) }, "*"), 300); }); }'
+       b'</script>')
 
 
 async def _out(response: Response) -> Response:
