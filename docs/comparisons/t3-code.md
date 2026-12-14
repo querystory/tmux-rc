@@ -94,14 +94,17 @@ running tmux process.
 [Welcome page](https://github.com/pingdotgg/t3code/blob/main/docs/user/welcome-page.md),
 [importer](https://github.com/pingdotgg/t3code/blob/main/apps/server/src/project/AgentSessionImporter.ts).
 
-Switching providers mid-thread, recovering after a V1→V2 migration, or moving an idle Git
-thread between linked machines (`Continue on another machine`, carrying unpushed commits,
-uncommitted edits, and subagent branches up to 50 MB) transfers a budgeted selection of
-history (default 16,000 tokens, configurable up to 64,000) without reasoning traces,
-raw tool-call state, or attachments; omitted messages stay retrievable via T3's
-thread-reading tool.
+Switching providers mid-thread or continuing after a V1→V2 migration transfers a budgeted
+selection of local history (default 16,000 tokens, configurable up to 64,000) without
+reasoning traces, raw tool-call state, or attachments; omitted saved messages stay
+retrievable locally via T3's thread-reading tool. Moving an idle Git thread between linked
+machines (`Continue on another machine`, carrying unpushed commits, uncommitted edits, and
+subagent branches up to 50 MB) separately copies a bounded slice of recent conversation
+history (capped at 4 MiB on export), so older omitted messages are not guaranteed to be
+retrievable on the destination host.
 [Portable handoffs](https://github.com/pingdotgg/t3code/blob/main/docs/user/portable-handoffs.md),
-[thread migration](https://github.com/pingdotgg/t3code/blob/main/docs/user/thread-migration.md).
+[thread migration](https://github.com/pingdotgg/t3code/blob/main/docs/user/thread-migration.md),
+[moving threads](https://github.com/pingdotgg/t3code/blob/main/docs/user/remote-access.md#continue-a-thread-on-another-machine).
 
 tmux-rc instead keeps every agent inside tmux, adds [reboot restore](../design/reboot-restore.md)
 to rebuild a lost tmux layout and resume selected, recorded conversations on supported
@@ -151,10 +154,10 @@ CLIs is neither established nor recommended.
 - **Clean coexistence:** Use T3 Code on separate worktrees or tasks where its GUI diff,
   preview browser, or workflows help, and keep the live tmux fleet under tmux-rc; exchange
   work through normal Git branches and pull requests.
-- **Narrow script/MCP seam:** T3's `t3 thread` CLI (`start`, `send`, `list --wait --json`)
-  and OAuth MCP server (`io.modelcontextprotocol/events`) let an agent running inside a
-  tmux-rc pane delegate to or inspect T3 threads as an external tool without coupling the
-  two daemons.
+- **Narrow script/MCP seam:** T3's `t3 thread` CLI (`start` and `send` with
+  `--wait`/`--json`, plus `list --json`) and OAuth MCP server
+  (`io.modelcontextprotocol/events`) let an agent running inside a tmux-rc pane delegate
+  to or inspect T3 threads as an external tool without coupling the two daemons.
 - **Patterns worth considering for tmux-rc:**
   - *Quota-reset auto-resume and pane snooze:* T3's "snooze until reset / resume at reset"
     maps cleanly onto tmux-rc's existing `quota_blocked` state and reset clocks, and
