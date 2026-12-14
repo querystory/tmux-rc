@@ -102,6 +102,16 @@ retried every tick, and the response reports the failure instead of claiming suc
 The structural pane history (counts and states per minute) holds no session content and
 is left alone.
 
+The model trace log, when `TMUXRC_LLM_LOG` turns one on, is emptied whole, along with
+the full log kept beside it (`<file>.1`). Each entry is the
+tail of a screen and the model's answer, and neither names its session, so removing only
+this session's would be a guess. Losing the rest costs little in a debugging log. That cost
+is also why tracing is off by default: it used to run for everyone, in a world-readable
+file that Expunge never touched, and not writing the text protects it better than any
+cleanup. The log is emptied after the window is gone and before any file is deleted, so a
+deletion that fails partway doesn't leave it behind, and a model call in flight at that
+moment writes nothing when it returns.
+
 ## Order and safety
 
 1. Identify the session and resolve every target while the agent is still alive.
@@ -136,6 +146,11 @@ The audit line records the pane and the session id, and nothing else.
   outlives the client and has a schema that changes between versions, and
   `codex-native-context.md` already rules out a second writable owner of that state.
   Removing those rows is Codex's job, through its own interface.
+- `/tmp/tmux-rc-llm.log` from a version that traced by default. Nothing writes it now, and
+  tmux-rc doesn't touch a file it no longer owns, so an expunged session's text stays in it
+  until it is removed by hand.
+- With tracing on, a screen captured before the window closed but sent to the model only
+  after the log was emptied is still traced.
 - The harnesses append to their shared logs without a lock. Expunges are serialized
   within the daemon, and the rewrite keeps the old file open. Anything appended to it
   while the new file is written, or as it is renamed into place, is read back and
