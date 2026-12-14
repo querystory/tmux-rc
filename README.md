@@ -11,8 +11,8 @@ a question, tappable answers, and a snapshot timeline.
 **Away for the holidays?** Your agents keep working while you are away from the laptop: a
 pane that needs you notifies your phone, and you answer it with a tap. And when the machine
 reboots, one tap brings the fleet's sessions, windows and splits back, with Claude Code,
-Codex and omp agents resumed into their own conversations once the `agent-history` helper
-is installed ([how](#reboot-without-losing-your-fleet), [service
+Codex and omp agents resumed into the conversations the `agent-history` helper recorded
+before the reboot ([how](#reboot-without-losing-your-fleet), [service
 install](#run-it-as-a-service)).
 
 ## Quick start
@@ -26,15 +26,16 @@ TMUXRC_NO_LLM=1 uvx --from "git+https://github.com/querystory/tmux-rc.git" tmux-
 ```
 
 Then open <http://127.0.0.1:18030> in a browser on that machine. `TMUXRC_NO_LLM=1` runs
-heuristics-only: every pane with basic activity and prompt detection, but no summaries or
-answers until you add a model key (step 3 below).
+heuristics-only: every pane, its live terminal and manual control, with limited status
+hints. Summaries, detected questions and tappable answers need a model key (step 3 below).
 
 **Install it from a clone,** for daily use (verified on Ubuntu 24.04 and Fedora):
 
 ```bash
 # 1. Prerequisites: tmux 3.4+, Python 3.12+, git, curl and uv
-sudo apt update && sudo apt install -y tmux git curl python3   # Debian, Ubuntu
+sudo apt update && sudo apt install -y tmux git curl python3   # Ubuntu 24.04+, Debian 13+
 sudo dnf install -y tmux git curl python3                      # Fedora
+tmux -V                                                        # older releases ship tmux below 3.4
 curl -LsSf https://astral.sh/uv/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"                           # where uv lands; or open a new shell
 
@@ -45,21 +46,24 @@ uv sync
 tmux new -d -s work          # skip it if tmux is already running
 TMUXRC_NO_LLM=1 uv run python -m openbus.server    # then open http://127.0.0.1:18030
 
-# 3. Add a model key, for summaries and tappable answers. Get a Gemini API key at
+# 3. Add a model key, for summaries and tappable answers. With a key, the text of every
+#    pane on this tmux server is sent to Gemini, and Google may use free-tier requests to
+#    improve its products: enable billing on the key for private work. Get a key at
 #    https://aistudio.google.com/apikey, stop the server (Ctrl-C), then:
 mkdir -p ~/.config/tmux-rc
 (umask 077; touch ~/.config/tmux-rc/openai.env)    # owner-only from the start; an existing file is kept
 chmod 600 ~/.config/tmux-rc/openai.env
-echo 'GEMINI_API_KEY=paste-your-key-here' >> ~/.config/tmux-rc/openai.env   # appends: other keys stay
+${EDITOR:-nano} ~/.config/tmux-rc/openai.env       # add a line of its own: GEMINI_API_KEY=your-key
 uv run python -m openbus.server                    # no TMUXRC_NO_LLM this time
 ```
 
-To keep the key out of your shell history, add that `GEMINI_API_KEY=…` line in an editor
-instead of with `echo`. In another terminal, attach to the session (`tmux attach -t work`,
+The key goes in with an editor so it stays out of your shell history, and so other keys
+already in that file are kept. In another terminal, attach to the session (`tmux attach -t work`,
 or one of your own from `tmux list-sessions`) and start an agent in it (codex, claude,
 gemini, opencode, anything) to see it on the dashboard. Still without a key when you
-install the service? Put `TMUXRC_NO_LLM=1` in the checkout's `.env` first: the unit does
-not inherit what you typed in front of a command. Next: [reach it from your
+install the service? Put `TMUXRC_NO_LLM=1` in the checkout's `.env` first, since the unit
+does not inherit what you typed in front of a command, and take it out again (then
+restart) when you add a key: the flag wins over a key. Next: [reach it from your
 phone](#run), [keep it running as a service](#run-it-as-a-service), and
 [notifications](#phone-notifications-chat-and-voice). The daemon has no login of its own:
 read the warning under [Run](#run) before you open it up to anything but this machine.
@@ -259,7 +263,9 @@ TMUXRC_ALLOWED_ORIGINS=http://192.168.1.20:18030
 Without `TMUXRC_ALLOWED_HOSTS` every request to that address is refused with HTTP 400
 `Host is not allowed`; without `TMUXRC_ALLOWED_ORIGINS` the page loads but anything you
 send from it is refused with 403 `Browser origin is not allowed`. This hands the same
-control to everyone on the LAN, so only do it on a network you trust. For access from anywhere else, put something
+control to everyone on the LAN, so only do it on a network you trust. Plain HTTP at a LAN
+address is for browsing and manual control: browsers offer push notifications and the
+microphone only over HTTPS, so for those use one of the authenticated HTTPS routes below. For access from anywhere else, put something
 authenticating in front of it: see [docs/deploy/](docs/deploy/) — Tailscale keeps it off
 the public internet entirely, and there's a step-by-step Cloudflare Tunnel + Access
 runbook if you need a public hostname.
