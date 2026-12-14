@@ -10,9 +10,9 @@ a question, tappable answers, and a snapshot timeline.
 
 **Away for the holidays?** Your agents keep working while you are away from the laptop: a
 pane that needs you notifies your phone, and you answer it with a tap. And when the machine
-reboots, one tap brings the fleet's sessions, windows and splits back, with Claude Code,
-Codex and omp agents resumed into the conversations the `agent-history` helper recorded
-before the reboot ([how](#reboot-without-losing-your-fleet), [service
+reboots, the app offers the fleet back: one tap rebuilds the sessions, windows and splits
+you leave ticked, with Claude Code, Codex and omp agents resumed into the conversations
+the `agent-history` helper recorded before the reboot ([how](#reboot-without-losing-your-fleet), [service
 install](#run-it-as-a-service)).
 
 ## Quick start
@@ -27,7 +27,8 @@ TMUXRC_NO_LLM=1 uvx --from "git+https://github.com/querystory/tmux-rc.git" tmux-
 
 Then open <http://127.0.0.1:18030> in a browser on that machine. `TMUXRC_NO_LLM=1` runs
 heuristics-only: every pane, its live terminal and manual control, with limited status
-hints. Summaries, detected questions and tappable answers need a model key (step 3 below).
+hints. Summaries, detected questions and tappable answers need a model: step 3 below adds
+a Gemini key, and [Config](#config-env) lists the other providers.
 
 **Install it from a clone,** for daily use (verified on Ubuntu 24.04 and Fedora):
 
@@ -212,8 +213,8 @@ them. Prereqs: `tmux` 3.4+, Python 3.12+, [`uv`](https://docs.astral.sh/uv/), an
 Gemini Flash Lite for the classification pass. The simplest is a **Gemini API key**: get one
 at [aistudio.google.com](https://aistudio.google.com/apikey) and put `GEMINI_API_KEY=…` in
 `~/.config/tmux-rc/openai.env` (mode 600, outside every checkout; Quick start step 3 creates
-it), with no Google Cloud project needed. With no key and no Vertex, start the daemon with
-`TMUXRC_NO_LLM=1`: without it every classify attempt logs an error. The free tier works for trying it out, but Google may use free-tier requests to improve
+it), with no Google Cloud project needed. With no classifier configured at all, start the
+daemon with `TMUXRC_NO_LLM=1`: without it every classify attempt logs an error. The free tier works for trying it out, but Google may use free-tier requests to improve
 its products, and your pane text is what gets sent, so enable billing on the key for private
 work. The alternative is Vertex, which takes over whenever
 `GOOGLE_CLOUD_PROJECT` is set and suits an org that already bills AI through GCP. Because the
@@ -238,6 +239,8 @@ tmux new -s work
 
 # Start tmux-rc (config is loaded from .env automatically):
 uv run python -m openbus.server
+# or, with no classifier configured:
+TMUXRC_NO_LLM=1 uv run python -m openbus.server
 ```
 
 Then open <http://127.0.0.1:18030> on that machine: `/` redirects to the app at `/m/`.
@@ -248,24 +251,27 @@ Then open <http://127.0.0.1:18030> on that machine: `/` redirects to the app at 
 > a loopback bind is not a permission check: anyone who can reach that port can control
 > your terminal, which on a shared host means every other account on it.
 
-To browse it from a phone on the same network, bind every interface and name the
-machine's LAN address in both allow-lists, then open `http://<machine-lan-ip>:18030`.
-All three lines are required, in the environment or in the `.env` the daemon loads (the
+To browse it from a phone on the same network, bind the machine's LAN address and allow
+that origin, then open `http://<machine-lan-ip>:18030` (on the machine itself too:
+loopback no longer answers). In the environment or in the `.env` the daemon loads (the
 checkout's, or `~/.config/tmux-rc/.env` when run without cloning), here for a machine at
 `192.168.1.20`:
 
 ```dotenv
-TMUXRC_HOST=0.0.0.0
-TMUXRC_ALLOWED_HOSTS=192.168.1.20
+TMUXRC_HOST=192.168.1.20
 TMUXRC_ALLOWED_ORIGINS=http://192.168.1.20:18030
 ```
 
-Without `TMUXRC_ALLOWED_HOSTS` every request to that address is refused with HTTP 400
-`Host is not allowed`; without `TMUXRC_ALLOWED_ORIGINS` the page loads but anything you
-send from it is refused with 403 `Browser origin is not allowed`. This hands the same
-control to everyone on the LAN, so only do it on a network you trust. Plain HTTP at a LAN
-address is for browsing and manual control: browsers offer push notifications and the
-microphone only over HTTPS, so for those use one of the authenticated HTTPS routes below. For access from anywhere else, put something
+Without `TMUXRC_ALLOWED_ORIGINS` the page loads but anything you send from it is refused
+with 403 `Browser origin is not allowed`. Binding `TMUXRC_HOST=0.0.0.0` instead listens on
+every interface the machine has, trusted or not, and then also requires
+`TMUXRC_ALLOWED_HOSTS=192.168.1.20`: without it every request to that address is refused
+with HTTP 400 `Host is not allowed`. Either way this hands the same control to everyone
+who can reach the port, and the allow-lists are not access control, so only do it on a
+network you trust and firewall port 18030 to it. Plain HTTP at a LAN address is for
+browsing and manual control: browsers offer push notifications and the microphone only
+over HTTPS, so for those use one of the authenticated HTTPS routes below, and go back to
+the loopback bind when you do, so nothing bypasses its login. For access from anywhere else, put something
 authenticating in front of it: see [docs/deploy/](docs/deploy/) — Tailscale keeps it off
 the public internet entirely, and there's a step-by-step Cloudflare Tunnel + Access
 runbook if you need a public hostname.
