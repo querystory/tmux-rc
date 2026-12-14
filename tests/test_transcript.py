@@ -206,3 +206,23 @@ def test_codex_model_from_its_latest_turn_context(homes, monkeypatch):
                   context("gpt-6.1-sol")])
     assert transcript.model(_pane("7"), status) == "gpt-6.1-sol"  # Codex shows its id as is
     assert transcript.turn_live(_pane("7"), status) is True  # one read serves both
+
+
+def test_a_viewer_pane_reads_the_transcript_of_the_pane_it_shows(homes, monkeypatch):
+    # Pane 800 runs `scientists attach`: a tmux client (900) showing the pane whose
+    # shell is this test's parent, where Claude (this test process) runs.
+    _write(homes / "claude/sessions/1.json", [_registration()])
+    _write(homes / f"claude/projects/-x/{SID}.jsonl", [
+        _say("user", "ask"), _say("assistant", [{"type": "text", "text": "Close it?"}])])
+    real_read, real_processes = transcript.tmux.proc_read, transcript.tmux.processes
+    monkeypatch.setattr(transcript.tmux, "processes",
+                        lambda pid: ["800", "900"] if pid == "800" else real_processes(pid))
+    monkeypatch.setattr(transcript.tmux, "proc_read", lambda pid, name: "tmux: client\n" if (
+        str(pid), name) == ("900", "comm") else real_read(pid, name))
+    monkeypatch.setattr(transcript.tmux, "run", lambda *_: f"900\t{os.getppid()}\n901\t1")
+    viewer, shown = _pane("800"), _pane(str(os.getppid()))
+    assert transcript.last_reply(viewer, "") == "Close it?"
+    assert transcript.turn(viewer, "") == transcript.turn(shown, "")
+    # A client on another server is not in this one's list: no transcript, as before.
+    monkeypatch.setattr(transcript.tmux, "run", lambda *_: "")
+    assert transcript.last_reply(viewer, "") is None

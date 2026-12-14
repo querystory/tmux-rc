@@ -13,7 +13,9 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import time
+from dataclasses import replace
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
@@ -104,10 +106,31 @@ def _codex_rollout(home: Path, thread: str, _today: tuple) -> Path | None:
     return max((home / "sessions").glob(f"*/*/*/rollout-*-{thread}*.jsonl"), default=None)
 
 
+def _shown(pane: Pane) -> Pane:
+    """The pane whose agent `pane` shows. Itself, unless it runs a tmux client attached to
+    this server (a viewer, as `scientists attach` is): then the pane that client shows,
+    whose agent's transcript is the one on screen. Without this a viewer's turn falls back
+    to the screen, which a nested status bar's clock changes every minute."""
+    if not pane.pid:
+        return pane
+    clients = [p for p in tmux.processes(pane.pid)
+               if tmux.proc_read(p, "comm").strip() == "tmux: client"]
+    if not clients:
+        return pane
+    try:
+        shows = dict(row.split("\t") for row in tmux.run(
+            "list-clients", "-F", "#{client_pid}\t#{pane_pid}").splitlines())
+    except (OSError, ValueError, subprocess.SubprocessError):  # tmux gone or slow: no viewer
+        return pane
+    shown = next((shows[c] for c in clients if c in shows), None)
+    return replace(pane, pid=shown) if shown else pane
+
+
 def _codex_file(pane: Pane, text: str) -> Path | None:
     """Codex's app-server, not the pane's process, holds the rollout, so the thread id
     comes from the status bar (when configured to show it), as live._codex_pane does.
     A shell can print a captured footer, so Codex must also be running in the pane."""
+    pane = _shown(pane)
     ids = {s for s in codex_status_segments(text) if _UUID_RE.fullmatch(s)}
     if len(ids) != 1 or not (pane.pid and "codex" in _programs(pane.pid)):
         return None
@@ -126,6 +149,7 @@ def claude_session(pane: Pane) -> dict | None:
     """The registration of the one Claude running under the pane (sessions/<pid>.json:
     pid, sessionId, cwd, status, ...) with its config dir as `home` and its transcript's
     path, None until written, as `transcript`; or None."""
+    pane = _shown(pane)
     claude = _home(pane, "claude")
     registry = tuple((p.name, _stamp(p)) for p in sorted((claude / "sessions").glob("*.json")))
     # Checked afresh: a process can exit (and its pid be reused) and the transcript
