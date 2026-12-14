@@ -100,10 +100,11 @@ test("a later turn's changes show, however quick, and only on the server that op
       await page.route("**/api/side-by-side", async (r) => { const res = await r.fetch(), d = await res.json();
         d.runs[0].entries.forEach((e) => { e.server = "demo"; }); d.server = server; await r.fulfill({ json: d }); });
       await page.route("**/api/side-by-side/*/2", (r) => r.fulfill({ json: { files: changed ? [{ path: "late.ts", added: 1, removed: 0 }] : [], diff: "", cut: false, commits: 0, uncommitted: 0 } }));
-      // A first poll as it is; a long one only once told to, its idle panes having had a turn.
+      // A first poll as it is; a long one only once told to, its idle panes read again after a
+      // turn, their state_since kept as the watcher keeps it.
       await page.route("**/api/state*", async (r) => { try { if (r.request().url().includes("?v=")) await (told ? new Promise(() => {}) : turn);
         const res = await r.fetch({ url: r.request().url().replace(/\?.*/, ""), timeout: 0 }), d = await res.json();
-        d.version = version++; if (changed) { told = true; d.panes.forEach((p) => { p.state_since += 5; }); } await r.fulfill({ json: d }); } catch (e) { if (!/closed/.test(e.message)) throw e; } });
+        d.version = version++; if (changed) { told = true; d.panes.forEach((p) => { p.parsed_at += 5; }); } await r.fulfill({ json: d }); } catch (e) { if (!/closed/.test(e.message)) throw e; } });
     });
     const codex = page.locator(".sbs-entry").nth(2);
     await page.waitForFunction(() => /No changes/.test(document.querySelectorAll(".sbs-entry")[2]?.textContent));
@@ -311,6 +312,16 @@ test("the sheet offers a repository, and says what is wrong in words", { skip },
     await page.waitForFunction(() => document.getElementById("compare-why").textContent === "The repository changed");
     assert.deepEqual(sent[0].seen, ["7be41c09d2", 2]);
     assert.equal(await page.inputValue('[data-model="0"]'), "example/large-2"); // read again, the choices kept
+  } finally { await api.close(); }
+});
+
+test("a repository offered under someone's /home is started from as it is, not as ~", { skip }, async () => {
+  const api = await demo.startDemo();
+  try {
+    const page = await api.open(demo.PHONE, "light");
+    await page.route("**/api/side-by-side/repos", (r) => r.fulfill({ json: { repos: ["/home/shared/bakery"] } }));
+    await page.click("#new-window"); await page.waitForSelector("#launch-choices button"); await page.click("#launch-several");
+    await page.waitForFunction(() => document.getElementById("compare-dir").value === "/home/shared/bakery");
   } finally { await api.close(); }
 });
 

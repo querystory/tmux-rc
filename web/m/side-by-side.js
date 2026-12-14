@@ -100,10 +100,10 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     const same = data ? card.querySelector(`[data-${data[0]}="${CSS.escape(data[1])}"]`) : on && card.querySelector(on.tagName);
     if (on) (same?.querySelector("summary") || same || card.querySelector("h2")).focus({ preventScroll: true });
   }
-  // Where each entry stands: any change since the last reading means new files to read, a
-  // later turn too quick to be seen running, an exit never seen at all and a tap on another
-  // client included.
-  const turns = (run) => JSON.stringify(run.entries.map((e) => { const p = paneOf(e); return [p && [p.activity, p.state_since], e.discarded, e.committed, !!e.exit]; }));
+  // Where each entry stands: any change since the last reading means new files to read. A
+  // reparse counts (an idle pane read again after a quick turn keeps its state_since), as do
+  // an exit never seen at all and a tap on another client.
+  const turns = (run) => JSON.stringify(run.entries.map((e) => { const p = paneOf(e); return [p && [p.activity, p.parsed_at], e.discarded, e.committed, !!e.exit]; }));
   async function read() {
     const run = runs.find((r) => r.id === at);
     if (!run) return;
@@ -212,7 +212,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     look(); // never the last open's repository and models
     // Home is the sheet's "nowhere in particular": the repository worked in last is a better guess.
     request("/api/side-by-side/repos").then((d) => { repos = d.repos; }, () => {}).then(() => {
-      if (["", "~"].includes(q("#compare-dir").value) && repos.length) { q("#compare-dir").value = home(repos[0]); look(); }
+      if (["", "~"].includes(q("#compare-dir").value) && repos.length) { q("#compare-dir").value = repos[0]; look(); }
     });
   }
   // A launcher tapped in this mode: true when it was taken here, so it starts nothing.
@@ -227,7 +227,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     return true;
   }
   q("#compare-dir").onchange = look;
-  q("#compare-repos").onclick = (e) => { const r = e.target.closest("button")?.dataset.repo; if (r) { q("#compare-dir").value = home(r); look(); } };
+  q("#compare-repos").onclick = (e) => { const r = e.target.closest("button")?.dataset.repo; if (r) { q("#compare-dir").value = r; look(); } };
   q("#compare-prompt").oninput = () => { say(""); paint(); };
   q("#compare-picks").addEventListener("change", (e) => { const i = e.target.dataset.model; if (i) { picks[i].model = e.target.value || null; paint(); q(`[data-model="${i}"]`).focus(); } });
   q("#compare-picks").addEventListener("click", (e) => { const i = e.target.closest("button")?.dataset.drop; if (i) { picks.splice(i, 1); say(""); paint(); } });
