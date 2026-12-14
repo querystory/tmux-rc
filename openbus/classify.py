@@ -38,6 +38,7 @@ from .tmux import (
     Pane,
     is_interpreter,
     proc_stat,
+    proc_stdin,
     processes,
     program,
     strip_dim,
@@ -319,10 +320,16 @@ _PROCESS_TOOLS = {
 # agent it runs sits in the shell's own process group, the terminal's foreground one. So
 # both walks count only that group: a job suspended or backgrounded under an idle shell,
 # or beside a foreground `python3 server.py`, has a group of its own and proves nothing.
-# omp's title outlives omp, so it proves omp only with a live omp process under the pane.
-def _programs(pid: str, group: str | None = None) -> set[str]:
-    """Programs among `pid` and its descendants, only those in process `group` if given."""
-    return {program(p) for p in processes(pid) if group is None or proc_stat(p)[2:3] == [group]}
+# A shell without job control keeps its background jobs in its group but points their
+# stdin at /dev/null, so the walk also counts only processes reading the pane's terminal.
+# The outermost agent wins: omp running `codex exec` is still omp. omp's title outlives
+# omp, so it proves omp only with a live omp process under the pane.
+def _programs(pid: str, group: str | None = None) -> list[str]:
+    """Programs among `pid` and its descendants, outermost first; given the terminal's
+    foreground `group`, only those in it that read `pid`'s stdin."""
+    tty = proc_stdin(pid) if group else ""
+    return list(dict.fromkeys(program(p) for p in processes(pid) if group is None or (
+        proc_stat(p)[2:3] == [group] and proc_stdin(p) == tty)))
 
 
 def _host_tool(pane: Pane) -> str | None:
@@ -337,8 +344,8 @@ def _host_tool(pane: Pane) -> str | None:
     if not pane.pid or not (hosted or omp_title):
         return None
     group = proc_stat(pane.pid)[5:6] if hosted else []  # the terminal's foreground group
-    found = _programs(pane.pid, *group) & (_PROCESS_TOOLS.keys() if hosted else {"omp"})
-    return _PROCESS_TOOLS[found.pop()] if len(found) == 1 else None
+    found = [p for p in _programs(pane.pid, *group) if p in (_PROCESS_TOOLS if hosted else {"omp"})]
+    return _PROCESS_TOOLS[found[0]] if found else None
 
 
 # omp's status row is fixed-format chrome (status-line/metrics.ts), read here rather than

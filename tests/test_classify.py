@@ -270,24 +270,42 @@ def test_host_tool_from_the_process_tree(monkeypatch, command, title, child, too
             ("10", "stat"): "10 (bash) S 1 10 10 0 10",
             ("11", "stat"): "11 (x) S 10 10 10 0 10", ("11", "cmdline"): child}
     monkeypatch.setattr(tmux, "proc_read", lambda pid, name: proc.get((pid, name), ""))
+    monkeypatch.setattr(classify_mod, "proc_stdin", lambda _pid: "/dev/pts/1")
     pane = Pane("work", "0", "bash", "0", "%0", command, title, "/x", pid="10")
     r = classify(pane, "…", _llm({"tool": "opencode", "activity": "running"}))
     assert r["tool"] == tool
 
 
-@pytest.mark.parametrize(("command", "foreground"), [("python3", "12"), ("bash", "10")])
-def test_host_tool_walks_only_the_foreground_group(monkeypatch, command, foreground):
+TTY, NULL = "/dev/pts/1", "/dev/null"
+
+
+@pytest.mark.parametrize(("command", "title", "foreground", "tree", "tool"), [
     # a Freehand job stopped under the shell (group 11), beside a foreground server (group
     # 12) or with the shell itself at its prompt (group 10)
-    proc = {("10", "stat"): f"10 (bash) S 1 10 10 0 {foreground}",
-            ("10", "task/10/children"): "11 12",
-            ("11", "stat"): "11 (freehand) T 10 11 10 0 12", ("11", "cmdline"): "freehand\0",
-            ("12", "stat"): "12 (python3) S 10 12 10 0 12",
-            ("12", "cmdline"): "python3\0server.py\0"}
+    ("python3", "x", "12", {"11": ("freehand", "11", TTY, "10"),
+                            "12": ("python3 server.py", "12", TTY, "10")}, "opencode"),
+    ("bash", "x", "10", {"11": ("freehand", "11", TTY, "10"),
+                         "12": ("python3 server.py", "12", TTY, "10")}, "opencode"),
+    # no job control: a background job shares the shell's group but reads /dev/null
+    ("sh", "x", "10", {"11": ("codex exec x", "10", NULL, "10")}, "opencode"),
+    # the outermost agent wins: omp running `codex exec` is still omp
+    ("sh", "π ⠧ x", "10", {"11": ("omp", "10", TTY, "10"),
+                            "12": ("codex exec x", "10", TTY, "11")}, "omp"),
+])
+def test_host_tool_walks_only_the_foreground_group(monkeypatch, command, title, foreground,
+                                                   tree, tool):
+    tree = {"10": ("bash", "10", TTY, "1"), **tree}
+    proc = {}
+    for pid, (argv, group, _stdin, parent) in tree.items():
+        proc[pid, "stat"] = f"{pid} (x) S {parent} {group} 10 0 {foreground}"
+        proc[pid, "cmdline"] = argv.replace(" ", "\0")
+        kids = parent, f"task/{parent}/children"
+        proc[kids] = f"{proc.get(kids, '')} {pid}"
     monkeypatch.setattr(tmux, "proc_read", lambda pid, name: proc.get((pid, name), ""))
-    pane = Pane("work", "0", "bash", "0", "%0", command, "x", "/x", pid="10")
+    monkeypatch.setattr(classify_mod, "proc_stdin", lambda pid: tree[pid][2])
+    pane = Pane("work", "0", "bash", "0", "%0", command, title, "/x", pid="10")
     r = classify(pane, "…", _llm({"tool": "opencode", "activity": "running"}))
-    assert r["tool"] == "opencode"
+    assert r["tool"] == tool
 
 
 @pytest.mark.parametrize("parsed", [

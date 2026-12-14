@@ -1,0 +1,13 @@
+{
+  "description": "Antigravity launched behind a shell wrapper, as side-by-side does: tmux's foreground is `sh`, and agy runs under it in the same foreground group. The screen names only a Gemini model, no product banner, so the process tree is what identifies the host. Invented recipe-scaling task.",
+  "current_command": "sh",
+  "processes": [
+    "sh -c ( agy --sandbox \"$@\" ); code=$?",
+    "agy --sandbox --model gemini-4-argon --prompt-interactive Scale the recipe"
+  ],
+  "capture": "✦ Scaled the pancake recipe to serve twelve and wrote it to recipes/pancakes.md.\n\n╭──────────────────────────────╮\n│ >                            │\n╰──────────────────────────────╯\n ~/kitchen          gemini-4-argon\n",
+  "expected": {
+    "tool": "antigravity",
+    "activity": "idle"
+  }
+}

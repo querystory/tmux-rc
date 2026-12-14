@@ -1211,6 +1211,14 @@ def proc_read(pid: int | str, name: str) -> str:
         return ""
 
 
+def proc_stdin(pid: int | str) -> str:
+    """What `pid`'s stdin is (a terminal, a pipe, /dev/null), or "" if it can't be read."""
+    try:
+        return os.readlink(f"/proc/{pid}/fd/0")
+    except OSError:
+        return ""
+
+
 def proc_stat(pid: int | str) -> list[str]:
     """/proc/<pid>/stat fields from the state on (field 3), so field N is [N - 3]: [2] the
     process group, [5] the terminal's foreground group, [19] the start time. Empty if the
