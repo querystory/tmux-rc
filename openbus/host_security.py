@@ -2,6 +2,7 @@
 
 import os
 import re
+from ipaddress import ip_address
 from urllib.parse import urlsplit
 
 from starlette.datastructures import Headers
@@ -19,6 +20,18 @@ def _hostname(authority: str) -> str:
             not 0 < url.port <= 65535)):
         raise ValueError("invalid hostname or port")
     return host
+
+
+def arrival_ip(host: str, scope) -> bool:
+    """Whether host is the IP literal of the local address this connection arrived on.
+
+    DNS rebinding needs a hostname, so no rebound name can produce this; it is what a LAN
+    browser addresses when the daemon is bound to a wildcard.
+    """
+    try:
+        return ip_address(host) == ip_address(scope["server"][0])
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
 class TrustedHostMiddleware:
@@ -43,7 +56,8 @@ class TrustedHostMiddleware:
         allowed = False
         if len(hosts) == 1:
             try:
-                allowed = _hostname(hosts[0]) in self.hosts
+                host = _hostname(hosts[0])
+                allowed = host in self.hosts or arrival_ip(host, scope)
             except ValueError:
                 pass
         if allowed:

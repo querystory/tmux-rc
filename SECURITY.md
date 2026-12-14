@@ -23,7 +23,8 @@ that it can be reached in a way the docs say is safe are very much in scope.
 
 Browser writes and Live WebSocket handshakes must have an allowed Origin. By default
 only `http://localhost`, `http://127.0.0.1` and `http://[::1]` on `TMUXRC_PORT`
-(18030 by default) are allowed. For remote browser access, set
+(18030 by default) are allowed, plus the address a request arrived on (see Trusted hosts
+below). For remote browser access, set
 `TMUXRC_ALLOWED_ORIGINS=https://console.example.com` to the public origin your browser
 uses. Multiple origins are comma-separated; paths, credentials and wildcards are not
 allowed. This configuration is independent of the incoming Host and proxy headers, so
@@ -48,6 +49,15 @@ Configure the Host the tunnel forwards upstream, which may differ from the publi
 hostname. Forwarded and X-Forwarded-Host headers cannot authorize a request. Unknown,
 missing, malformed or repeated Host headers are refused before API dispatch. This is
 a DNS-rebinding defense, not user authentication; direct local callers can set Host.
+
+On any bind, a Host that is the IP literal of the local address the connection arrived
+on is also allowed, and so is an `http://` Origin naming that same address and port.
+That is what a phone on the LAN types for a wildcard bind (`http://192.168.1.20:18030`),
+so it works without listing the address. It stays a DNS-rebinding defense because
+rebinding needs a hostname: a rebound name arrives with that name in Host, and an IP
+literal can only name the socket the browser really connected to. Another of the
+machine's addresses, or the same address on another port, is not allowed; hostnames
+still have to be listed.
 
 ## Tunnel identity (`X-Tunnel-User`)
 

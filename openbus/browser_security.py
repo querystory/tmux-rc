@@ -6,6 +6,8 @@ from urllib.parse import urlsplit
 from starlette.datastructures import Headers
 from starlette.responses import PlainTextResponse
 
+from openbus.host_security import arrival_ip
+
 
 def _origin(value: str) -> tuple[str, str, int]:
     """Parse one serialized web origin without accepting URL paths or credentials."""
@@ -45,7 +47,10 @@ class BrowserOriginMiddleware:
         allowed = not origins and headers.get("sec-fetch-site") in (None, "same-origin", "none")
         if len(origins) == 1:
             try:
-                allowed = _origin(origins[0]) in self.origins
+                origin = _origin(origins[0])
+                allowed = origin in self.origins or (
+                    origin[0] == "http" and arrival_ip(origin[1], scope)
+                    and origin[2] == scope["server"][1])
             except ValueError:
                 allowed = False
         if allowed:

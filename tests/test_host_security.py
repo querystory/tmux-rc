@@ -8,7 +8,7 @@ from openbus.host_security import TrustedHostMiddleware
 
 
 def request(monkeypatch, hosts=(), *, kind="http", configured="", bind="127.0.0.1",
-            extra=()):
+            extra=(), server=None):
     monkeypatch.setenv("TMUXRC_ALLOWED_HOSTS", configured)
     monkeypatch.setenv("TMUXRC_HOST", bind)
     calls, sent = [], []
@@ -23,7 +23,8 @@ def request(monkeypatch, hosts=(), *, kind="http", configured="", bind="127.0.0.
         sent.append(message)
 
     headers = [("host", host) for host in hosts] + list(extra)
-    scope = {"type": kind, "headers": [(k.encode(), v.encode()) for k, v in headers]}
+    scope = {"type": kind, "headers": [(k.encode(), v.encode()) for k, v in headers],
+             "server": server}
     asyncio.run(TrustedHostMiddleware(app)(scope, receive, send))
     return calls, sent
 
@@ -64,6 +65,23 @@ def test_explicit_bind_is_allowed(monkeypatch, bind):
 @pytest.mark.parametrize("bind", ["0.0.0.0", "::"])
 def test_wildcard_bind_does_not_allow_arbitrary_hosts(monkeypatch, bind):
     assert not request(monkeypatch, ["other.example.com"], bind=bind)[0]
+
+
+@pytest.mark.parametrize("kind", ["http", "websocket"])
+@pytest.mark.parametrize(("arrival", "host"), [("192.0.2.10", "192.0.2.10:18030"),
+    ("2001:db8::5", "[2001:DB8:0::5]:18030")])
+def test_wildcard_bind_admits_the_arrival_ip(monkeypatch, kind, arrival, host):
+    calls, _ = request(monkeypatch, [host], kind=kind, bind="0.0.0.0", server=(arrival, 18030))
+    assert calls == ["dispatched"]
+
+
+@pytest.mark.parametrize(("bind", "arrival", "host"), [
+    ("0.0.0.0", "192.0.2.10", "192.0.2.11"),       # another of the box's IPs, or a stranger's
+    ("0.0.0.0", "192.0.2.10", "lan.example.com"),  # a hostname could be a rebound name
+    ("127.0.0.1", "127.0.0.1", "192.0.2.10"),      # loopback binds admit nothing new
+])
+def test_only_the_arrival_ip_literal_is_admitted(monkeypatch, bind, arrival, host):
+    assert not request(monkeypatch, [host], bind=bind, server=(arrival, 18030))[0]
 
 
 def test_wildcard_configuration_fails_closed(monkeypatch):

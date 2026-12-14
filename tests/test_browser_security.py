@@ -10,7 +10,8 @@ import pytest
 from openbus.browser_security import BrowserOriginMiddleware
 
 
-def request(monkeypatch, headers=(), *, kind="http", method="POST", configured=""):
+def request(monkeypatch, headers=(), *, kind="http", method="POST", configured="",
+            server=None):
     monkeypatch.setenv("TMUXRC_ALLOWED_ORIGINS", configured)
     monkeypatch.setenv("TMUXRC_PORT", "18030")
     calls, sent = [], []
@@ -25,7 +26,8 @@ def request(monkeypatch, headers=(), *, kind="http", method="POST", configured="
         sent.append(message)
 
     scope = {"type": kind, "method": method,
-             "headers": [(key.encode(), value.encode()) for key, value in headers]}
+             "headers": [(key.encode(), value.encode()) for key, value in headers],
+             "server": server}
     asyncio.run(BrowserOriginMiddleware(app)(scope, receive, send))
     return calls, sent
 
@@ -48,6 +50,20 @@ def test_local_and_configured_origins_dispatch(monkeypatch, kind, origin):
     calls, sent = request(monkeypatch, [("origin", origin)], kind=kind,
                           configured="https://console.example.com")
     assert calls == ["dispatched"] and not sent
+
+
+@pytest.mark.parametrize("kind", ["http", "websocket"])
+@pytest.mark.parametrize(("arrival", "origin"), [("192.0.2.10", "http://192.0.2.10:18030"),
+    ("2001:db8::5", "http://[2001:db8::5]:18030")])
+def test_the_arrival_ip_origin_dispatches(monkeypatch, kind, arrival, origin):
+    calls, _ = request(monkeypatch, [("origin", origin)], kind=kind, server=(arrival, 18030))
+    assert calls == ["dispatched"]
+
+
+@pytest.mark.parametrize("origin", ["http://192.0.2.11:18030", "http://192.0.2.10:8080",
+    "https://192.0.2.10:18030", "http://lan.example.com:18030"])
+def test_other_ips_ports_and_hostnames_are_refused(monkeypatch, origin):
+    assert not request(monkeypatch, [("origin", origin)], server=("192.0.2.10", 18030))[0]
 
 
 def test_duplicate_origins_are_refused(monkeypatch):
