@@ -463,15 +463,16 @@ def note_links(root: Path, states: list[dict]) -> None:
     `shown_in`, for resolve to trust over the pane meta.json names: the agent that makes a
     page shows the user its link. Only where Codex stamped that pane (a Codex pane, or a
     daemon's), and only Codex panes count, so a Claude pane passing links on (a
-    coordinator) never does, nor a Codex pane reviewing another agent's page;
-    the first by when it showed (the watcher's `seen`), since one linking it later is
-    passing it on. Each link is read until its folder has a pane noted; a screen soon
-    forgets it, so this runs every scan (push)."""
+    coordinator) never does, nor a Codex pane reviewing another agent's page, nor one
+    younger than the folder; the first by when it showed (the watcher's `seen`), since one
+    linking it later is passing it on. Each link is read until its folder has a pane
+    noted; a screen soon forgets it, so this runs every scan (push)."""
     shown = sorted((t if isinstance(t := link.get("seen"), (int, float)) else 0,
                     s.get("pane_id"), link["href"])
                    for s in states if s.get("tool") == "codex" for link in s.get("links") or []
                    if isinstance(link, dict) and isinstance(link.get("href"), str))
-    codex = daemon_panes() | {s.get("pane_id") for s in states if s.get("tool") == "codex"}
+    by_id = {s.get("pane_id"): s for s in states}
+    codex = daemon_panes() | {p for p, s in by_id.items() if s.get("tool") == "codex"}
     for _, pane, href in shown:
         if (pane, href) in _noted:
             continue
@@ -480,8 +481,10 @@ def note_links(root: Path, states: list[dict]) -> None:
         except ValueError:  # a malformed URL: no folder's
             at = ""
         i = at and named(root, unquote(rest.partition("/")[0]))  # once it exists
-        if not at or (i and i["read"] and (i["shown_in"] or i["pane"] not in codex or annotate(
-                i["folder"] / "meta.json", root, "shown_in", pane, i["inode"]))):
+        settled = i and i["read"] and (i["shown_in"] or i["pane"] not in codex
+                                       or not made_in(by_id[pane], i["created"]))
+        if not at or settled or (i and i["read"] and annotate(
+                i["folder"] / "meta.json", root, "shown_in", pane, i["inode"])):
             _noted.add((pane, href))
 
 

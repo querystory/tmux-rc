@@ -491,6 +491,9 @@ def test_the_first_codex_pane_to_link_a_folder_is_noted_as_its_author(tmp_path, 
     claude = {"href": "https://host.example/scratch/claude's/"}
     scratch.note_links(tmp_path, [{"pane_id": "%44", "tool": "codex", "links": [claude]}])
     assert json.loads((tmp_path / "claude's" / "meta.json").read_text()) == {"pane": "%2"}
+    young = {"pane_id": "%46", "tool": "codex", "birth": str(os.getpid()), "links": link}
+    scratch.note_links(tmp_path, [young])  # started after the folder: never its maker
+    assert "shown_in" not in json.loads((tmp_path / "missing" / "meta.json").read_text())
     scratch.note_links(tmp_path, first)
     assert json.loads((tmp_path / "missing" / "meta.json").read_text())["shown_in"] == "%44"
 
