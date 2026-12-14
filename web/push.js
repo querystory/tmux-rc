@@ -17,15 +17,16 @@ const PUSH_LABELS = {
 // The push a tap was for, when iOS did not open its address (app.js): of the pushes sent
 // (`sent`, push.py, on the server's clock, `now` its time as it answered at `answered` on the
 // device's), the newest whose notification is no longer listed (`shown`, their tags) and
-// either was listed at the last read (`was`) or was sent while the app was away (`away`: the
-// device's clock at the hide and at the return). One sent in the last DELIVERY_MS may not be
-// on the device yet, so being unlisted says nothing about it.
+// either was listed at the last read (`listed`: its tags, and when it was taken), so was sent
+// before it, or was sent while the app was away (`away`: the device's clock at the hide and
+// at the return). One sent in the last DELIVERY_MS and never seen listed may not be on the
+// device yet, so being unlisted says nothing about it.
 const DELIVERY_MS = 3000;
-export function tappedPush({ sent = [], now }, answered, shown, was = [], away = null) {
+export function tappedPush({ sent = [], now }, answered, shown, listed = { tags: [], at: -Infinity }, away = null) {
   const skew = now - answered; // device clock to the server's
-  const sentAway = (push) => away && push.at > away.at + skew && push.at < away.back + skew;
-  return sent.filter((push) => push.at < now - DELIVERY_MS && !shown.includes(push.tag)
-    && (was.includes(push.tag) || sentAway(push))).at(-1)?.url ?? null;
+  const seen = (push) => listed.tags.includes(push.tag) && push.at < listed.at + skew;
+  const sentAway = (push) => away && push.at > away.at + skew && push.at < Math.min(away.back + skew, now - DELIVERY_MS);
+  return sent.filter((push) => !shown.includes(push.tag) && (seen(push) || sentAway(push))).at(-1)?.url ?? null;
 }
 
 export async function setupPush(button, announce = () => {}, bell = "") {

@@ -3214,22 +3214,25 @@ const openLink = (url) => {
 // opens, the newest first, unless the screen changed meanwhile (an iOS that did open it, or
 // the user). A failed lookup keeps the list and the time away for the next read to try again.
 const TAP_READ_MS = 1000;
-let away = null, retry = null, visit = 0, listed = [], reading = Promise.resolve(), tapsBusy = false;
-async function readTaps(left) {
+let away = null, retry = null, visit = 0, listed = { tags: [], at: -Infinity }, reading = Promise.resolve(), tapsBusy = false;
+async function readTaps(left, seen) {
+  const current = () => seen === visit && !document.hidden; // a read from an earlier visit does nothing
   const registration = await navigator.serviceWorker.ready, held = await registration.pushManager.getSubscription();
-  if (Notification.permission !== "granted" || !held) return;
-  const shown = (await registration.getNotifications()).map((n) => n.tag), href = left?.href ?? location.href, seen = visit;
-  if (!left && listed.every((tag) => shown.includes(tag))) { listed = shown; return; } // nothing left the list
+  if (Notification.permission !== "granted" || !held || !current()) return;
+  const shown = { tags: (await registration.getNotifications()).map((n) => n.tag), at: Date.now() }, href = left?.href ?? location.href;
+  if (!current()) return;
+  if (!left && listed.tags.every((tag) => shown.tags.includes(tag))) { listed = shown; return; } // nothing left the list
   // Only to a subscription the daemon still sends to: one it dropped never got the pushes.
-  const answer = await request("/api/push/sent", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint: held.endpoint }) });
-  const url = tappedPush(answer, Date.now(), shown, listed, left);
+  const asked = Date.now(), answer = await request("/api/push/sent", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint: held.endpoint }) });
+  const url = tappedPush(answer, (asked + Date.now()) / 2, shown.tags, listed, left); // the answer's time, halfway
   listed = shown;
-  if (url && seen === visit && !document.hidden && href === location.href) openLink(url);
+  if (url && current() && href === location.href) openLink(url);
 }
 function checkTaps(left = retry) { // one read at a time, each on the list the last one left
   if (navigator.standalone !== true || document.hidden) return; // iOS's home-screen app only: elsewhere a tap reaches sw.js
   tapsBusy = true;
-  reading = reading.then(() => readTaps(left)).then(() => { retry = null; }, () => { retry = left; })
+  const seen = visit;
+  reading = reading.then(() => readTaps(left, seen)).then(() => { retry = null; }, () => { retry = left; })
     .finally(() => { tapsBusy = false; });
 }
 document.addEventListener("visibilitychange", () => { // a read begun before is the last visit's

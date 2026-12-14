@@ -194,8 +194,10 @@ runs either. The device keeps one trace of the tap: the notification leaves the 
 subscription it still sends to, so a phone the daemon dropped never acts on pushes it
 did not get. A home-screen app that holds such a subscription reads that list every
 second while in view, and again when it comes back into view. It opens the newest push
-whose tag was listed at the last read, or that was sent between the hide and the return, and is no longer listed. A push sent in
-the last three seconds is never taken, since it may not have reached the phone yet. If the screen
+whose tag was listed at the last read, or that was sent between the hide and the return, and is no longer listed. A listed tag
+stands for the pushes sent before the read that listed it, so a newer ask under the
+same tag never takes its place. A push sent in the last three seconds that no read
+listed is never taken, since it may not have reached the phone yet. If the screen
 changed meanwhile, or the app went away and came back, nothing more happens: iOS did open
 the push, or the user moved on. A
 failed lookup is tried again at the next read. A notification swiped away looks the same
