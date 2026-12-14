@@ -231,7 +231,7 @@ class PushSubscriptionBody(BaseModel):
     expiration_time: float | None = Field(default=None, alias="expirationTime")
 
 
-class PushUnsubscribeBody(BaseModel):
+class PushEndpointBody(BaseModel):
     endpoint: str = Field(min_length=1, max_length=4096)
 
 
@@ -970,15 +970,18 @@ def push_subscribe(body: PushSubscriptionBody, request: Request):
     return {"ok": True}
 
 
-@app.get("/api/push/sent")
-def push_sent():
-    """The last pushes sent and the server's ms clock now, for the app to place them on its own."""
+@app.post("/api/push/sent")
+def push_sent(body: PushEndpointBody):
+    """The last pushes sent and the server's ms clock now, for the app to place them on its own;
+    none for a subscription not sent to, which never got them. POST: an endpoint stays out of
+    the access log."""
     push = getattr(app.state, "push", None)
-    return {"now": int(time.time() * 1000), "sent": list(push.sent) if push else []}
+    ours = push and any(s["endpoint"] == body.endpoint for s in push.store.subscriptions())
+    return {"now": int(time.time() * 1000), "sent": list(push.sent) if ours else []}
 
 
 @app.post("/api/push/unsubscribe")
-def push_unsubscribe(body: PushUnsubscribeBody, request: Request):
+def push_unsubscribe(body: PushEndpointBody, request: Request):
     removed = app.state.push.store.remove(body.endpoint)
     _audit(request, "push_unsubscribe", "push", detail=f"removed={removed}")
     return {"ok": True, "removed": removed}

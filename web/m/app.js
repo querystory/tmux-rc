@@ -3214,15 +3214,17 @@ const openLink = (url) => {
 // opens, the newest first, unless the screen changed meanwhile (an iOS that did open it, or
 // the user). A failed lookup keeps the list and the time away for the next read to try again.
 const TAP_READ_MS = 1000;
-let away = null, retry = null, listed = [], reading = Promise.resolve(), tapsBusy = false;
+let away = null, retry = null, visit = 0, listed = [], reading = Promise.resolve(), tapsBusy = false;
 async function readTaps(left) {
-  const registration = await navigator.serviceWorker.ready;
-  if (Notification.permission !== "granted" || !await registration.pushManager.getSubscription()) return;
-  const shown = (await registration.getNotifications()).map((n) => n.tag), href = left?.href ?? location.href;
+  const registration = await navigator.serviceWorker.ready, held = await registration.pushManager.getSubscription();
+  if (Notification.permission !== "granted" || !held) return;
+  const shown = (await registration.getNotifications()).map((n) => n.tag), href = left?.href ?? location.href, seen = visit;
   if (!left && listed.every((tag) => shown.includes(tag))) { listed = shown; return; } // nothing left the list
-  const url = tappedPush(await request("/api/push/sent"), left?.at ?? Infinity, Date.now(), shown, listed);
+  // Only to a subscription the daemon still sends to: one it dropped never got the pushes.
+  const answer = await request("/api/push/sent", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint: held.endpoint }) });
+  const url = tappedPush(answer, Date.now(), shown, listed, left);
   listed = shown;
-  if (url && !document.hidden && href === location.href) openLink(url);
+  if (url && seen === visit && !document.hidden && href === location.href) openLink(url);
 }
 function checkTaps(left = retry) { // one read at a time, each on the list the last one left
   if (navigator.standalone !== true || document.hidden) return; // iOS's home-screen app only: elsewhere a tap reaches sw.js
@@ -3230,9 +3232,10 @@ function checkTaps(left = retry) { // one read at a time, each on the list the l
   reading = reading.then(() => readTaps(left)).then(() => { retry = null; }, () => { retry = left; })
     .finally(() => { tapsBusy = false; });
 }
-document.addEventListener("visibilitychange", () => {
+document.addEventListener("visibilitychange", () => { // a read begun before is the last visit's
+  visit++;
   if (document.hidden) away = { at: Date.now(), href: location.href };
-  else { checkTaps(away ?? retry); away = null; }
+  else { checkTaps(away ? { ...away, back: Date.now() } : retry); away = null; }
 });
 setInterval(() => tapsBusy || checkTaps(), TAP_READ_MS);
 checkTaps();

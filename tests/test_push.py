@@ -523,9 +523,14 @@ def test_each_push_sent_is_logged_for_an_app_brought_back_by_its_tap(tmp_path, m
     assert [(s["tag"], s["url"]) for s in service.sent] == [
         (p["tag"], p["url"]) for p in sender.payloads] == [("block:%1", "/m#pane=%251&from=push")]
     monkeypatch.setitem(server.app.state._state, "push", service)
-    answer = TestClient(server.app).get("/api/push/sent").json()
+    service.store.upsert(subscription())
+    def ask(endpoint):
+        return TestClient(server.app).post("/api/push/sent", json={"endpoint": endpoint}).json()
+    answer = ask(subscription()["endpoint"])
     assert answer["sent"] == list(service.sent)
     assert abs(answer["now"] - service.sent[0]["at"]) < 60_000  # one clock, in ms
+    # A subscription the daemon dropped (or never had) got none of them.
+    assert ask("https://web.push.apple.com/Q1/dropped")["sent"] == []
 
 
 def test_cursor_question_never_focuses_the_text_composer(tmp_path, monkeypatch):
