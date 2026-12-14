@@ -463,6 +463,7 @@ def test_a_codex_page_goes_to_its_writer_never_to_the_pane_codex_stamped(tmp_pat
     scratch.note_links(tmp_path, states)
     assert scratch.maker(tmp_path, "plan", states)["pane_id"] == "%44"
     assert scratch.maker(tmp_path, "plan", states[:1]) is None  # %44 closed
+    assert scratch.maker(tmp_path, "plan", [states[0], {**states[1], "tool": "shell"}]) is None
 
 
 def test_the_first_codex_pane_to_link_a_folder_is_noted_as_its_author(tmp_path, monkeypatch):

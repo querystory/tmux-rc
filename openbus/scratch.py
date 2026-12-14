@@ -480,7 +480,7 @@ def note_links(root: Path, states: list[dict]) -> None:
         except ValueError:  # a malformed URL: no folder's
             at = ""
         i = at and named(root, unquote(rest.partition("/")[0]))  # once it exists
-        if not at or (i and (i["shown_in"] or i["pane"] not in codex or annotate(
+        if not at or (i and i["read"] and (i["shown_in"] or i["pane"] not in codex or annotate(
                 i["folder"] / "meta.json", root, "shown_in", pane, i["inode"]))):
             _noted.add((pane, href))
 
@@ -714,7 +714,7 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
         at = stand if s.get("running_unknown") else open_in.get(s.get("session_id"), stand)
         i["sure"] = i["pane"] in sure or (bool(at) and at == open_in.get(s.get("session_id")))
         if i["pane"] not in sure and (shown := panes.get(i["shown_in"])) and made_in(
-                shown, i["created"]):
+                shown, i["created"]) and shown.get("tool") == "codex":  # not its shell since
             at, i["sure"], s = i["shown_in"], True, {}
         if moved := bound.get(i["name"]):
             at, i["sure"] = moved, True
