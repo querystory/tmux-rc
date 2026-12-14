@@ -1517,6 +1517,9 @@ def test_prompt_matches_read_links_as_labels_in_capture_order():
     assert classify_mod._occurrences(f"Use [this]{b} instead of [this]{a}?", swap) == []
     assert len(classify_mod._occurrences(f"Use this instead of [this]{b}?", swap)) == 1
     assert len(classify_mod._occurrences(f"Use [this]{a} instead of this?", swap)) == 1
+    joined = f"Compare [v1]{a}/[v2]{b}?"  # two links in one word keep their own targets
+    assert classify_mod._occurrences(f"Compare [v1]{b}/[v2]{a}?", joined) == []
+    assert len(classify_mod._occurrences(f"Compare v1/[v2]{b}?", joined)) == 1
     wrapped = f"Ship [the]{a}\n[notes]{a}?"  # a wrapped link is one link per row
     assert len(classify_mod._occurrences(f"Ship [the notes]{a}?", wrapped)) == 1
 

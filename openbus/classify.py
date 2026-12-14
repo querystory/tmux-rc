@@ -647,14 +647,14 @@ def _occurrences(prompt: str, visible: str, *, row: bool = False) -> list[re.Mat
     # after it is already a separator, and two ways to match one gap backtrack as above.
     # A hyperlink shows only its label, which is how the model may quote it: the prompt is
     # matched as quoted on the capture, and with its links as labels on the screen as
-    # shown, where each word it quotes with a link must show that same link.
+    # shown, where each character it quotes as linked must show that same link.
     bare, _, _, quoted = _as_shown(prompt)
     if not bare.split():
         return []  # "" would match anywhere, and a blank label is no question
     links, at = [], 0
     for word in bare.split():
         at = bare.index(word, at)
-        links.append(set(quoted[at:at + len(word)]) - {""})
+        links.append(quoted[at:at + len(word)])
         at += len(word)
     # Codex's "label (url)" may be quoted as the one link it reads as, or with its URL.
     passes = {(prompt, visible): None}  # one if no links
@@ -674,7 +674,12 @@ def _occurrences(prompt: str, visible: str, *, row: bool = False) -> list[re.Mat
                 found.setdefault(m.start(), m)
                 continue
             starts, ends, targets = as_shown
-            if all(want <= set(targets[m.start(i):m.end(i)]) for i, want in enumerate(links, 1)):
+            # Each word's characters, bar the gap a hyphen may wrap at, with their links.
+            got = [[t for c, t in zip(screen[m.start(i):m.end(i)], targets[m.start(i):m.end(i)],
+                                      strict=True) if not c.isspace()]
+                   for i in range(1, len(links) + 1)]
+            if all(w in ("", g) for want, have in zip(links, got, strict=True)
+                   for w, g in zip(want, have, strict=True)):
                 found.setdefault(starts[m.start()],
                                  _Shown(visible, starts[m.start()], ends[m.end() - 1]))
     return [found[start] for start in sorted(found)]
