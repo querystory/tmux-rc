@@ -1,0 +1,16 @@
+{
+  "description": "Synthetic: the pane sits in one checkout while the agent's work is in another local checkout, which the screen names only by its short name beside bare #N. The PRs belong to that repository from the context line's list, not to the cwd repository, and not to a third listed repository the screen only mentions.",
+  "current_command": "claude",
+  "repository": "example-org/trail-maps",
+  "known_repositories": ["example-org/dock-signs", "example-org/tide-tables"],
+  "capture": "> how are the harbour offset changes doing?\n\n● Both tide-tables PRs are waiting on review, checks green:\n  - #5120 adds the harbour offset table and its loader\n  - #5131 reads the offsets when a forecast is drawn\n\n  I rebased #5131 onto main and pushed it again. dock-signs picks the offsets up\n  on its next release without a change of its own.\n\n✻ Worked for 4m 12s\n\n────────────────────────────────────────────────────────────\n❯ \n────────────────────────────────────────────────────────────\n  ? for shortcuts",
+  "expected": {
+    "tool": "claude",
+    "activity": "idle",
+    "working_prs": [
+      {"repo": "example-org/tide-tables", "number": 5120},
+      {"repo": "example-org/tide-tables", "number": 5131}
+    ],
+    "headline": "Both tide-tables PRs, 5120 and 5131, are waiting on review with green checks"
+  }
+}
