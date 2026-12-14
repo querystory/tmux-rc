@@ -243,7 +243,8 @@ def test_login_paste_flow(signed_in, tmp_path, monkeypatch, answer):
     monkeypatch.setattr(peer_auth, "say", said.append)
 
     def paste(_prompt):
-        url = next(line.split()[-1] for line in said if "accounts.google.com" in line)
+        url = next(w for line in said for w in line.split()
+                   if urlsplit(w).hostname == "accounts.google.com")
         sent.update(q := {k: v[0] for k, v in parse_qs(urlsplit(url).query).items()})
         reply = {"good": {"state": q["state"], "code": "c0de"},
                  "wrong-state": {"state": "forged", "code": "c0de"},
