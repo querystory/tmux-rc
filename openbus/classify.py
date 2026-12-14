@@ -336,17 +336,19 @@ _PROCESS_TOOLS = {
 # both walks count only that group: a job suspended or backgrounded under an idle shell,
 # or beside a foreground `python3 server.py`, has a group of its own and proves nothing.
 # A shell without job control keeps its background jobs in its group but points their
-# stdin at /dev/null, so the walk also counts only processes reading the pane's terminal.
+# stdin at /dev/null, so a shell's walk also counts only processes reading the pane's
+# terminal. An interpreter in front is itself the foreground job, so its walk keeps an
+# agent reading a pipe (`printf task | node …/claude -p`).
 # The outermost agent wins: omp running `codex exec` is still omp. omp's title outlives
 # omp, so it proves omp only with a live omp process under the pane.
-def _programs(pid: str, group: str | None = None) -> list[str]:
+def _programs(pid: str, group: str | None = None, *, on_tty: bool = False) -> list[str]:
     """Programs among `pid` and its descendants, outermost first; given the terminal's
-    foreground `group`, only those in it that read `pid`'s stdin."""
-    tty = proc_stdin(pid) if group else ""
-    if group and not tty.startswith("/dev/pts/"):  # its stdin is no terminal: nothing to match
+    foreground `group`, only those in it, and `on_tty`, only those reading `pid`'s stdin."""
+    tty = proc_stdin(pid) if on_tty else ""
+    if on_tty and not tty.startswith("/dev/pts/"):  # its stdin is no terminal: nothing to match
         return []
     return list(dict.fromkeys(program(p) for p in processes(pid) if group is None or (
-        proc_stat(p)[2:3] == [group] and proc_stdin(p) == tty)))
+        proc_stat(p)[2:3] == [group] and (not on_tty or proc_stdin(p) == tty))))
 
 
 def _host_tool(pane: Pane) -> str | None:
@@ -361,7 +363,8 @@ def _host_tool(pane: Pane) -> str | None:
     if not pane.pid or not (hosted or omp_title):
         return None
     group = proc_stat(pane.pid)[5:6] if hosted else []  # the terminal's foreground group
-    found = [p for p in _programs(pane.pid, *group) if p in (_PROCESS_TOOLS if hosted else {"omp"})]
+    found = [p for p in _programs(pane.pid, *group, on_tty=pane.current_command in SHELLS)
+             if p in (_PROCESS_TOOLS if hosted else {"omp"})]
     return _PROCESS_TOOLS[found[0]] if found else None
 
 
