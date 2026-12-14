@@ -476,6 +476,9 @@ def test_the_first_codex_pane_to_link_a_folder_is_noted_as_its_author(tmp_path):
     assert meta == {"pane": "%6", "shown_in": "%44", "generated": ["shown_in"]}
     assert json.loads((tmp_path / "notes" / "meta.json").read_text()) == {"pane": "%6"}
     assert sorted(p.name for p in tmp_path.iterdir()) == ["notes", "tide tables"]
+    _folder(tmp_path, "missing", 1000)  # linked before it was made: noted once it is
+    scratch.note_links(tmp_path, first)
+    assert json.loads((tmp_path / "missing" / "meta.json").read_text())["shown_in"] == "%44"
 
 
 def test_the_codex_daemons_pane_is_distrusted_whatever_it_runs_now(tmp_path, monkeypatch):

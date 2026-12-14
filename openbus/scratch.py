@@ -198,7 +198,7 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
             "description": meta.get("description", ""), "pane": meta.get("pane"),
             "server": meta.get("server"),  # the pane's tmux server, as _open noted it
             "icon": meta.get("icon"),  # a Lucide name, drawn only if the app ships it
-            # an update's writer is its reviser, searched for from its mark, never the author
+            # an update's writer is its reviser: neither the author's session nor pane
             "session_id": None if updating else meta.get("agent_session"), "folder": folder,
             "shown_in": None if updating else meta.get("shown_in"),  # note_links: the author
             "href": quote(page.relative_to(root).as_posix() if page != index and not pending
@@ -469,10 +469,11 @@ def note_links(root: Path, states: list[dict]) -> None:
             href = isinstance(link, dict) and link.get("href")
             if not isinstance(href, str) or (key := (s.get("pane_id"), href)) in _noted:
                 continue
-            _noted.add(key)
             _, at, rest = urlsplit(href).path.partition("/scratch/")
-            if at and (i := named(root, unquote(rest.partition("/")[0]))):
+            if i := at and named(root, unquote(rest.partition("/")[0])):  # once it exists
                 annotate(i["folder"] / "meta.json", root, "shown_in", key[0], i["inode"])
+            if i or not at:
+                _noted.add(key)
 
 
 def replace(path: Path, root: Path, write, *, exclusive: bool = False) -> None:
