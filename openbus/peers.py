@@ -500,7 +500,8 @@ def merge_usage(accounts: dict, local: list[dict], remote: dict[str, list[dict]]
     already metered (the hub's, or an earlier peer's) is the same plan, so it is dropped
     rather than counted twice; one on a login of its own comes in, its ids prefixed. A
     meter is its account's dir and, as one Google login meters each model family apart
-    (plan_usage.by_family), its provider and family."""
+    (plan_usage.by_family), its provider and family. A Google login has no profile to
+    own its dirs, so its email (the row's name) is a meter's key as well."""
     owner = {}
     for p in accounts.get("profiles", []):
         for d in [p["dir"], *p.get("also", [])]:
@@ -510,7 +511,9 @@ def merge_usage(accounts: dict, local: list[dict], remote: dict[str, list[dict]]
         for row in rows:
             dirs = [tag(d, name) if name else d for d in row.get("dirs", [])]
             panes = [tag(x, name) if name else x for x in row.get("panes", [])]
-            keys = [(row.get("provider"), row.get("family"), owner.get(d, d)) for d in dirs]
+            meter = (row.get("provider"), row.get("family"))
+            by_dir = [(*meter, owner.get(d, d)) for d in dirs]
+            keys = by_dir + ([(*meter, ("login", row["name"]))] if row.get("name") else [])
             if kept := next((metered[k] for k in keys if k in metered), None):
                 both = kept["panes"] + panes  # its panes on this machine, on one meter
                 # The row may also carry an account the hub keeps apart (a second dir on
@@ -521,7 +524,7 @@ def merge_usage(accounts: dict, local: list[dict], remote: dict[str, list[dict]]
                     kept.clear()
                     kept.update({**row, "dirs": kept_dirs})
                 kept["panes"] = both
-                kept["dirs"] = kept["dirs"] + [k[2] for k in more]
+                kept["dirs"] = kept["dirs"] + [k[2] for k in more if k in by_dir]
                 metered.update(dict.fromkeys(more, kept))
                 continue
             out.append(kept := {**row, "dirs": dirs, "panes": panes})

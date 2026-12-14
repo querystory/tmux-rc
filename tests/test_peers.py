@@ -370,6 +370,11 @@ def test_usage_is_one_meter_per_login():
     google = [{"provider": "antigravity", "family": f, "dirs": ["/home/u/.gemini"], "panes": []}
               for f in ("claude", "gemini")]
     assert peers.merge_usage(merged, google, {}) == google
+    # No profile owns a Google dir: the same login on lab is the hub's meter, by its email.
+    mail = [{**g, "name": "u@example.com"} for g in google]
+    there = [{**g, "panes": ["%5"]} for g in mail]
+    assert [(r["dirs"], r["panes"]) for r in peers.merge_usage(merged, mail, {"lab": there})] \
+        == [(["/home/u/.gemini", "lab:/home/u/.gemini"], ["lab:%5"])] * 2
     # The hub could not read the plan, lab could: lab's reading fills the hub's meter.
     blind = [{**local[0], "windows": [], "error": "unavailable"}]
     out = peers.merge_usage(merged, blind, {"lab": lab[:1]})
