@@ -185,19 +185,21 @@ you" stays on the worker path, because a navigation would reload the page and lo
 chat it holds. An iOS older than 18.4 hands the declarative message to the worker,
 which unwraps it.
 
-iOS opens `navigate` only when the tap starts the app. An app that is still running
-in the background just comes forward on its last screen, often a scratch page, and
-WebKit skips `notificationclick` for a declarative notification, so no worker code runs.
-The device keeps one trace of the tap: the notification leaves the list that
+iOS opens `navigate` only when the tap starts the app. If the app is already running,
+in view or in the background, the tap leaves it on its current screen (often a scratch
+page). WebKit skips `notificationclick` for a declarative notification, so no worker code
+runs either. The device keeps one trace of the tap: the notification leaves the list
 `getNotifications()` returns. The daemon logs the last pushes it queued
-(`/api/push/sent`, with its clock, so device clock skew drops out). When the home-screen
-app comes back into view, it opens the newest push sent while it was away whose tag is
-no longer listed, unless its address changed meanwhile, which means iOS did open it. A
-notification swiped away looks the same as one tapped. The cost is that opening the app
-after clearing its notifications lands on the newest of them, a session that did ask for
-the user. A stacked older notification under the same tag hides a tap, which then leaves
-the app where it was, as before. Browsers that run `notificationclick` (anything but an
-iOS home-screen app) never take this path.
+(`/api/push/sent`, with its clock, so device clock skew drops out). The home-screen app
+reads that list every two seconds while in view, and again when it comes back into view.
+It opens the newest push whose tag was listed at the last read, or that was sent while
+the app was away, and is no longer listed. If its address changed meanwhile, iOS did
+open the push, and nothing more happens. A notification swiped away looks the same as one
+tapped, so clearing notifications lands on the newest of them, a session that did ask for
+the user. An older notification stacked under the same tag hides a tap, which then leaves
+the app where it was, as before. Polling was chosen over waiting for an event because a
+tap on a banner while the app is in view fires none. Browsers that run
+`notificationclick` (anything but an iOS home-screen app) never take this path.
 
 ### Subscriptions and keys
 

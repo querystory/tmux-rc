@@ -26,3 +26,14 @@ test("a push from before the hide never opens, on the server's clock", () => {
   // With no skew it would have been after the hide.
   assert.equal(tappedPush({ sent: sent.slice(0, 1), now: 4000 }, 1000, 4000, []), "/m#pane=%251");
 });
+
+test("in view, a push whose notification was listed and is gone is the one to open", () => {
+  // Never away: only the list read last time names candidates.
+  const shownBefore = ["block:%2", "scratch:wip"];
+  assert.equal(tappedPush(answer, Infinity, 4000, ["block:%2"], shownBefore), "/m#view=scratch&open=%2Fscratch%2Fwip%2F");
+  assert.equal(tappedPush(answer, Infinity, 4000, shownBefore, shownBefore), null);
+  // Gone, but never listed while the app watched (it came and went unseen): not a tap it saw.
+  assert.equal(tappedPush(answer, Infinity, 4000, [], []), null);
+  // Listed before the app went away, tapped while away: opens on the way back.
+  assert.equal(tappedPush({ sent: sent.slice(0, 1), now: 9000 }, 1000, 4000, [], ["block:%1"]), "/m#pane=%251");
+});

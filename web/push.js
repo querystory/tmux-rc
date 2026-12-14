@@ -14,13 +14,14 @@ const PUSH_LABELS = {
   Orphaned: "Notify me when a session needs me", // permission revoked in the OS: it reads, and acts, as Off
 };
 
-// The push a tap brought the app back for, when iOS did not open its address (app.js): of
-// the pushes sent while the app was away (`sent`, push.py, on the server's clock, `now` its
-// time as it answered), the newest whose notification is no longer listed (`shown`, their
-// tags). `away` and `back` are the device's clock at the hide and at the answer.
-export function tappedPush({ sent = [], now }, away, back, shown) {
+// The push a tap was for, when iOS did not open its address (app.js): of the pushes sent
+// (`sent`, push.py, on the server's clock, `now` its time as it answered), the newest whose
+// notification is no longer listed (`shown`, their tags) and either was listed at the last
+// read (`was`) or was sent while the app was away. `away` and `back` are the device's clock
+// at the hide (Infinity: never away) and at the answer.
+export function tappedPush({ sent = [], now }, away, back, shown, was = []) {
   const since = away + now - back; // the hide, on the server's clock
-  return sent.filter((push) => push.at > since && !shown.includes(push.tag)).at(-1)?.url ?? null;
+  return sent.filter((push) => (push.at > since || was.includes(push.tag)) && !shown.includes(push.tag)).at(-1)?.url ?? null;
 }
 
 export async function setupPush(button, announce = () => {}, bell = "") {
