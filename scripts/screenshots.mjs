@@ -29,7 +29,7 @@ const SHOTS = [
   ["website-usage-detail", WIDE, "light", "#view=usage"],
   ["website-dashboard", WIDE, "light", "#view=dashboard"],
   ["website-restore", WIDE, "light", "#view=restore", afterReboot],
-  ["website-restore-phone", PHONE, "light", "#view=restore", afterReboot],
+  ["website-restore-phone", PHONE, "light", "#view=restore", async (page) => { await afterReboot(page); await reach(".restore-pane", true)(page); }],
   // Old sessions (docs/design/stale-sessions.md): the dashboard's memory warning, the list's
   // row and group, the view to stop them in, two ticked, and its reader.
   ["wide-stale-dashboard", WIDE, "light", "#view=dashboard"],
