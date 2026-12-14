@@ -5,6 +5,9 @@ profile."""
 import io
 import json
 import os
+import signal
+import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -142,24 +145,21 @@ def test_the_renderer_is_served_scratch_and_nothing_else(tmp_path):
 def test_a_shot_runs_the_bundled_shell_in_a_throwaway_profile(tmp_path, monkeypatch):
     shell = tmp_path / "ms-playwright/chromium_headless_shell-9/chrome-linux/chrome-headless-shell"
     shell.parent.mkdir(parents=True)
-    shell.write_text("")
+    Image.new("RGB", (1280, 800), "red").save(red := tmp_path / "red.png")
+    shell.write_text(f"""#!/bin/sh
+printf '%s\\n' "$0" "$@" > {tmp_path}/argv
+for a; do case $a in
+  --user-data-dir=*) [ -z "$(ls -A "${{a#*=}}")" ] || exit 3 ;;  # fresh and empty
+  --screenshot=*) cp {red} "${{a#*=}}" ;;
+esac; done
+""")
     shell.chmod(0o755)
     monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path / "ms-playwright"))
     monkeypatch.delenv("TMUXRC_THUMB_BROWSER", raising=False)
     monkeypatch.setattr(S, "urlopen", lambda url, timeout: open(os.devnull))  # noqa: SIM115
-    runs = []
-
-    def run(argv, **_):
-        runs.append(argv)
-        profile = Path(next(a for a in argv if a.startswith("--user-data-dir="))[16:])
-        assert profile.is_dir() and not list(profile.iterdir())  # fresh and empty
-        Image.new("RGB", (1280, 800), "red").save(next(a for a in argv
-                                                       if a.startswith("--screenshot="))[13:])
-
-    monkeypatch.setattr(S.subprocess, "run", run)
     out = tmp_path / "thumb.webp"
     assert S.shoot("http://127.0.0.1:1/scratch/p/", out, tmp_path, 1234)
-    [argv] = runs
+    argv = (tmp_path / "argv").read_text().splitlines()
     assert argv[0] == str(shell) and "--headless" in argv
     assert "--proxy-bypass-list=<-loopback>;127.0.0.1:1" in argv  # nothing else reachable
     profile = next(a for a in argv if a.startswith("--user-data-dir="))[16:]
@@ -175,10 +175,8 @@ def test_a_browser_that_hangs_or_cannot_start_draws_nothing(tmp_path, monkeypatc
     monkeypatch.setattr(S, "browser", lambda: "/no/such/shell")
     monkeypatch.setattr(S, "urlopen", lambda url, timeout: open(os.devnull))  # noqa: SIM115
     fail = lambda error: lambda *a, **k: (_ for _ in ()).throw(error)  # noqa: E731
-    for error in (OSError("cannot start"), S.subprocess.TimeoutExpired("shell", 20)):
-        monkeypatch.setattr(S.subprocess, "run", fail(error))
-        assert S.render("http://127.0.0.1:1/scratch/p/") is None
     monkeypatch.setattr(S.subprocess, "Popen", fail(OSError("cannot start")))
+    assert S.render("http://127.0.0.1:1/scratch/p/") is None
     assert S.whole("http://127.0.0.1:1/scratch/p/", (390, 844), 2, dark=False) is None
     shell = tmp_path / "shell"  # starts, then dies at once (a missing library, say)
     shell.write_text("#!/bin/sh\necho 'FATAL: No usable sandbox!' >&2\nexit 1\n")
@@ -193,10 +191,69 @@ def test_a_browser_that_hangs_or_cannot_start_draws_nothing(tmp_path, monkeypatc
     assert "No usable sandbox" in caplog.text  # says why, not just "No preview"
 
 
+def _fake_shell(tmp_path, helper):
+    """A "browser" that starts a helper process, notes its own pid, and hangs."""
+    shell = tmp_path / "shell"
+    shell.write_text(f"""#!{sys.executable}
+import os, time
+r, w = os.pipe()
+if os.fork() == 0:
+    os.close(w)
+    {helper}
+    os._exit(0)
+open({str(tmp_path / "pid")!r}, "w").write(str(os.getpid()))
+time.sleep(300)
+""")
+    shell.chmod(0o755)
+    return shell
+
+
+def _gone(group: int) -> bool:
+    """Whether every process in `group` has exited (and been reaped), waiting up to 5s."""
+    for _ in range(100):
+        try:
+            os.killpg(group, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.05)
+    os.killpg(group, signal.SIGKILL)  # only what this test started
+    return False
+
+
+def test_a_shell_that_hangs_is_killed_with_every_helper(tmp_path, monkeypatch):
+    # A helper that never notices the shell is gone: only killing the group ends it.
+    monkeypatch.setattr(S, "browser", lambda: str(_fake_shell(tmp_path, "time.sleep(300)")))
+    monkeypatch.setattr(S, "urlopen", lambda url, timeout: open(os.devnull))  # noqa: SIM115
+    assert S.render("http://127.0.0.1:1/scratch/p/", timeout=1) is None
+    assert _gone(int((tmp_path / "pid").read_text()))
+
+
+@pytest.mark.skipif(not S._ORPHANLESS, reason="setpriv (Linux) is what ties the shell to us")
+def test_a_shell_dies_with_the_process_that_started_it(tmp_path):
+    # Chrome's helpers quit once the shell's end of their channel closes, as this one does.
+    shell = _fake_shell(tmp_path, "os.read(r, 1)")
+    parent = subprocess.Popen([sys.executable, "-c", f"""
+import os
+from openbus import scratch_sidecars as S
+S.browser, S.urlopen = lambda: {str(shell)!r}, lambda url, timeout: open(os.devnull)
+S.render("http://127.0.0.1:1/scratch/p/", timeout=300)
+"""])
+    pid = tmp_path / "pid"
+    try:
+        for _ in range(200):
+            if pid.is_file() and pid.read_text():
+                break
+            time.sleep(0.05)
+        parent.kill()  # mid-shot, with no chance to clean up
+    finally:
+        parent.wait()
+    assert _gone(int(pid.read_text()))
+
+
 def test_no_bundled_shell_means_no_shot(tmp_path, monkeypatch):
     monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path))  # however Chrome is on PATH
     monkeypatch.delenv("TMUXRC_THUMB_BROWSER", raising=False)
-    monkeypatch.setattr(S.subprocess, "run", lambda *a, **k: pytest.fail("ran a browser"))
+    monkeypatch.setattr(S.subprocess, "Popen", lambda *a, **k: pytest.fail("ran a browser"))
     assert S.browser() is None and not S.shoot("http://127.0.0.1:1/", tmp_path / "t.webp", tmp_path)
 
 
