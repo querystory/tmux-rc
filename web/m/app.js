@@ -14,11 +14,12 @@ import { overscroll, overscrollState, RESIST_PX, IDLE_MS } from "/m/overscroll.j
 import { dragToDismiss } from "/m/drag-dismiss.js";
 import { tmuxKey, inputQueue } from "/m/keys.js";
 import { setupSidebar, SHOW, SORTS } from "/m/sidebar.js";
-import { renderUsage, renderStrip, byUrgency, shownUsage, moreUsage, staleUsage } from "/m/usage.js";
+import { renderUsage, renderStrip, byUrgency, shownUsage, moreUsage, staleUsage, bareChip } from "/m/usage.js";
 import { renderUsageView, usageDays } from "/m/usage-view.js";
-import { setupAccounts } from "/m/accounts.js";
+import { setupAccounts, bareNames } from "/m/accounts.js";
 import { setupRestore } from "/m/restore.js";
 import { setupStale } from "/m/stale.js";
+import { setupReport } from "/m/report.js";
 import { renderGraphView, renderGraphCard, idleWithin, IDLE_PICKS } from "/m/graph.js";
 import { noteMachines, hasPeers, hubName, machineNames, machineChip, onMachines, accountOnMachines } from "/m/machines.js";
 
@@ -347,6 +348,7 @@ const restore = setupRestore({ mount: $("restore"), request, slow: NO_TIMEOUT, l
   open: () => openPage("restore"),
   opened: () => { if (!active && !page && !dashboard) navigate(null, "restore", { mode: "replace" }); },
   closed: () => { if (page === "restore") closePage(); } });
+const report = setupReport({ mount: $("report-section"), request, slow: NO_TIMEOUT, licon });
 const stale = setupStale({ mount: $("stale"), warning: $("memory-warning"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, notice: (...a) => notice(...a), open: () => openPage("stale"), link: (...a) => paneLink(...a) }); // paneLink is defined below
 // shared: a link shared to the app (boot, below), pending while its notice asks for a pane.
 // Any other notice replaces that ask, and so drops the link: nothing pending goes unseen.
@@ -916,10 +918,10 @@ const paintUsage = steady(() => {
   if (usagePast !== usageDays()) refreshCached(true); // past windows: only this view asks for them
   // Every account's meters, whatever the list's filters: the view picks its own (usage-view.js).
   // Named and chipped as the list names them.
-  const list = usage.map((a) => {
+  const list = bareNames(usage).map((a) => {
     const p = (a.dirs || []).map(accounts.profile).find((p) => p?.signed_in);
-    return { ...a, acct: p, chip: p ? accounts.chip(p) : "" };
-  }).filter((a) => a.acct || !accounts.list().length); // a removed account drops out, as in accounts.usage()
+    return { ...a, acct: p, chip: p ? accounts.chip(p) : accounts.profiled(a.provider) ? "" : bareChip(a) };
+  }).filter((a) => a.acct || !accounts.profiled(a.provider) || !accounts.list().length); // a removed account drops out, as in accounts.usage()
   renderUsageView(cardView("Plan usage", usageView), list, { refetch: () => refreshCached(true), icon: licon("filter", 16) });
 });
 const usageView = document.createElement("section");
@@ -1423,6 +1425,7 @@ function render() {
   });
   for (const fold of $("offers").querySelectorAll('[aria-expanded="false"]')) fold.classList.toggle("fits", fold.firstChild.scrollWidth <= fold.firstChild.clientWidth);
   renderFresh(pane);
+  report(pane, $("pane-summary").hidden);
   renderTasks(pane);
   renderRichContent(pane);
   updateComposer();
@@ -2318,8 +2321,13 @@ for (const [id, label, glyph] of TABS) {
 // reveals it unless the prefix IS C-b, where it would just duplicate Prefix.
 //
 // Ctrl-D and Ctrl-O were missing here at first: this list was written fresh rather than
-// ported, so the two keys you need when a pane has dropped to a bare shell — EOF to
-// close it, and Claude Code's newline — were unreachable from a phone.
+// ported, so EOF to close a pane that has dropped to a bare shell, and Claude Code's
+// transcript viewer, were unreachable from a phone.
+//
+// The rest are the agents' own chords. Shift-Tab (tmux's BTab) cycles the permission or
+// approval mode in Claude Code and Gemini, and the agent in opencode. Ctrl-T shows the
+// task list (Claude Code, Gemini) or the transcript (Codex). Ctrl-K approves the pending
+// subagent action in Antigravity's agy without leaving the main conversation.
 //
 // S-Left is the mobile-only one that matters most: codex parks follow-up questions behind
 // "shift + ← to answer", which a hardware keyboard simply types. Here it is the
@@ -2337,7 +2345,7 @@ for (const [id, label, glyph] of TABS) {
 // with a glyph or an abbreviation needs one: a screen reader handed "⇧←" announces two arrow characters,
 // or nothing at all — useless for the very key you opened the row to press. The icon
 // buttons (Up/Down) already carry words, so they need nothing extra.
-for (const [label, key, name, aria = label] of [["Esc", "Escape"], ["Tab", "Tab"], ["Up", "Up", "up"], ["Down", "Down", "down"], ["PgUp", "PPage", null, "Page Up"], ["PgDn", "NPage", null, "Page Down"], ["\u21e7\u2190", "S-Left", null, "Shift+Left"], ["Enter", "Enter"], ["Ctrl-C", "C-c"], ["Ctrl-D", "C-d"], ["Ctrl-O", "C-o"], ["Ctrl-X", "C-x"], ["Ctrl-S", "C-s"], ["Ctrl-B", "C-b"], ["Prefix", "prefix"]]) {
+for (const [label, key, name, aria = label] of [["Esc", "Escape"], ["Tab", "Tab"], ["\u21e7Tab", "BTab", null, "Shift+Tab"], ["Up", "Up", "up"], ["Down", "Down", "down"], ["PgUp", "PPage", null, "Page Up"], ["PgDn", "NPage", null, "Page Down"], ["\u21e7\u2190", "S-Left", null, "Shift+Left"], ["Enter", "Enter"], ["Ctrl-C", "C-c"], ["Ctrl-D", "C-d"], ["Ctrl-O", "C-o"], ["Ctrl-T", "C-t"], ["Ctrl-K", "C-k"], ["Ctrl-X", "C-x"], ["Ctrl-S", "C-s"], ["Ctrl-B", "C-b"], ["Prefix", "prefix"]]) {
   const button = document.createElement("button"); button.title = aria; button.setAttribute("aria-label", aria);
   if (name) html(button, licon(name, 18)); else text(button, label);
   if (key === "C-b") { button.id = "ctrl-b"; button.hidden = true; }
@@ -2838,13 +2846,13 @@ const sessionName = (dir) => (dir.replace(/\/+$/, "").split("/").pop() || "").re
 $("launch-dir").oninput = () => { $("launch-name").placeholder = sessionName($("launch-dir").value.trim()); };
 document.querySelectorAll(".start-session").forEach((b) => { b.onclick = () => openLaunch(true, b); }); // docked beside the sidebar too
 $("new-window").onclick = () => openLaunch(false, $("new-window"));
-// A phone's New session floats over the list like Gmail's Compose: scrolling down folds it to
-// its +, scrolling up or reaching the top opens it out again.
-let listTop = 0;
-$("sessions").addEventListener("scroll", () => {
-  const y = $("sessions").scrollTop;
-  if (Math.abs(y - listTop) > 8 || y <= 0) { $("new-window").classList.toggle("folded", y > listTop && y > 0); listTop = y; }
+// A phone's floating action (style.css .fab) folds to its icon as its list scrolls down, like
+// Gmail's Compose, and opens out again scrolling up or at the top.
+const foldOnScroll = (scroller, button, last = 0) => scroller.addEventListener("scroll", () => {
+  const y = scroller.scrollTop;
+  if (Math.abs(y - last) > 8 || y <= 0) { button.classList.toggle("folded", y > last && y > 0); last = y; }
 }, { passive: true });
+foldOnScroll($("sessions"), $("new-window"));
 const LAST_DIR = "tmuxrc-last-dir";
 let launchPick = null, launchLoad = 0; // the account picker (accounts.js), with several accounts; the newest load
 let launchAccounts = false; // the accounts loaded for this open: a teleport must know which one to ask
