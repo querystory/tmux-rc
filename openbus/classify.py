@@ -639,6 +639,8 @@ def _occurrences(prompt: str, visible: str, *, row: bool = False) -> list[re.Mat
     # matched on the screen as shown, and a target it does quote must be in its match.
     quoted = [m[0] for m in _LINK_TARGET_RE.finditer(prompt)]
     prompt = _LINK_TARGET_RE.sub(r"\1", prompt)
+    if not prompt.split():
+        return []  # "" would match anywhere, and a blank label is no question
     words = (r"(?:[ \t]*\n[ \t]*[│┃╎][ \t]*|[ \t]*[│┃╎][ \t]*\n[ \t]*(?:[│┃╎][ \t]*)?|\s+)"
              .join(re.escape(w[:-1]).replace(r"\-", r"-(?:[ \t]*\n[ \t]*)?") + re.escape(w[-1])
                    for w in prompt.split()))

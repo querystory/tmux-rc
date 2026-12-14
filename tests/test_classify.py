@@ -1509,6 +1509,7 @@ def test_prompt_matches_read_links_as_labels_in_capture_order():
     screen = f"Proceed with the plan? (y/n)\nok\nProceed with {link} You can change it later.\n"
     found = classify_mod._occurrences("Proceed with the plan?", screen, row=True)
     assert [m.group() for m in found] == ["Proceed with the plan?", f"Proceed with {link}"]
+    assert classify_mod._occurrences("[ ](https://example-org.github.io/p)", screen) == []
 
 
 def test_codex_text_question_without_a_composer_is_not_typed(monkeypatch):
