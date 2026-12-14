@@ -8,7 +8,8 @@ is the short version; [AGENTS.md](AGENTS.md) has the full conventions and their 
 
 You need `tmux` 3.4+, Python 3.12+, [`uv`](https://docs.astral.sh/uv/) and Node (CI uses
 24) for the browser-side tests. Go is needed for `agent-history/` and for the docs site,
-which also needs Hugo (extended): Hugo fetches its theme through the Go toolchain.
+which also needs a recent Hugo extended (the published docs build with 0.167.0): Hugo
+fetches its theme through the Go toolchain.
 
 ```bash
 uv sync
@@ -48,9 +49,9 @@ A few rules that surprise newcomers, each explained in AGENTS.md:
 - **What a pane means is the model's call, not a regex's.** Fix a misread pane in
   `openbus/parser_prompt.txt`, not with a regex on terminal wording, which breaks the day
   an agent rephrases its UI. A prompt or classifier change must add or update a case in
-  `research/eval/samples/` and pass `python -m research.eval`; for a prompt edit, also
-  A/B it with `--prompt <candidate>` to show nothing else regressed
-  ([how](research/eval/README.md)).
+  `research/eval/samples/` and pass `python -m research.eval` on three full runs, since
+  one pass can be luck. For a prompt edit, keep the candidate in its own file and A/B it
+  with `--prompt <candidate>` against the unedited prompt ([how](research/eval/README.md)).
 - **Everything committed is invented.** Fixtures, eval samples and screenshots are written
   from scratch, never redacted from a real session: this repo is public and a redacted
   capture still describes the work it came from.
@@ -61,8 +62,9 @@ A few rules that surprise newcomers, each explained in AGENTS.md:
   wait for the slowest. Branch from `main`, and merge `main` in rather than stacking PRs.
 - **Comes with a test** that fails without the change. Much of the UI is only verified
   live on a phone, so a test is what keeps your fix from being undone later.
-- **Shows UI changes.** Take screenshots from the demo fleet (`make screenshots-diff`),
-  never a live daemon, which shows real session names and paths. CI builds the same diff
+- **Shows UI changes.** Take screenshots from the demo fleet (`make screenshots-diff`; from
+  a fork, add `BASE=<upstream remote>/main`), never a live daemon, which shows real
+  session names and paths. CI builds the same diff
   for a PR touching `web/` (an artifact on fork PRs). Say in the PR body which visual
   changes you intended, so an unintended one stands out.
 - **Says why.** The title is the change in plain words; the body is the problem and the
