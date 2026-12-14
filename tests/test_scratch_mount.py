@@ -211,8 +211,8 @@ def test_resume_reopens_the_makers_conversation_and_the_page_follows_it(tmp_path
         "s1", "None", "%40", "77", "None", "%40", "%40", "1",
         "session-directory-is-gone", "no-conversation-was-recorded-for-this-page"]
     # Single-pane mode shows no new window: Resume is neither offered nor run.
-    single = RESUME.partition("r = c.post")[0] + 'print(c.post("/api/scratch/made/resume")' \
-        ".status_code)"
+    asks = 'print(c.post("/api/scratch/made/resume").status_code)'
+    single = RESUME.partition("r = c.post")[0] + asks
     assert _probe({**env, "TMUXRC_TARGET": "%1"}, tmp_path, single, str) == ["None", "None", "409"]
 
 
