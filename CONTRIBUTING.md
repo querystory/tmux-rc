@@ -36,6 +36,9 @@ CI runs the same lint and tests, plus `npm run vendor:check` and `npm audit` on 
 browser assets and `gofmt`, `go vet` and `go test` in `agent-history/`; the exact list is
 [ci.yml](.github/workflows/ci.yml).
 
+A few tests drive a real browser and skip silently without Playwright, in CI too. For a
+UI change, run `make screenshots-diff` once (it installs the pinned browser), then `make test`.
+
 A few rules that surprise newcomers, each explained in AGENTS.md:
 
 - **`ruff format` is not used.** The hand-aligned tables are deliberate, and reflowing
@@ -45,7 +48,8 @@ A few rules that surprise newcomers, each explained in AGENTS.md:
 - **What a pane means is the model's call, not a regex's.** Fix a misread pane in
   `openbus/parser_prompt.txt`, not with a regex on terminal wording, which breaks the day
   an agent rephrases its UI. A prompt or classifier change must add or update a case in
-  `research/eval/samples/` and pass `python -m research.eval`
+  `research/eval/samples/` and pass `python -m research.eval`; for a prompt edit, also
+  A/B it with `--prompt <candidate>` to show nothing else regressed
   ([how](research/eval/README.md)).
 - **Everything committed is invented.** Fixtures, eval samples and screenshots are written
   from scratch, never redacted from a real session: this repo is public and a redacted
