@@ -34,7 +34,7 @@ Both projects have grown rapidly since October 2026:
 
 | Capability | T3 Code (December 2026) | tmux-rc (December 2026) |
 | --- | --- | --- |
-| Remote clients and multi-machine | Desktop, browser (`app.t3.codes`), iOS, Android; T3 Connect (3 free hosts; 10/100 with T3 Chat Pro/Premier), LAN/Tailscale/SSH multi-route failover, load balancing, linked environments with cross-machine delegation and idle thread moves, guest links (Labs). Background mobile push and Live Activities / Android Live Updates require T3 Connect. | Self-hosted browser/PWA with no vendor account or host cap; runs on your tmux host behind your own authenticated tunnel, IAP, or tailnet; Declarative Web Push directly from your own daemon. |
+| Remote clients and multi-machine | Desktop, browser (`app.t3.codes`), iOS, Android; T3 Connect (3 free hosts; 10/100 with T3 Chat Pro/Premier), LAN/Tailscale/SSH multi-route failover, load balancing, linked environments with cross-machine delegation and idle thread moves, guest links (Labs). Background mobile push and Live Activities / Android Live Updates require T3 Connect. | Self-hosted browser/PWA with no vendor account or vendor-imposed cap on separate deployments; each daemon watches one tmux server behind your own authenticated tunnel, IAP, or tailnet (no unified multi-host fleet view); Declarative Web Push directly from your own daemon. |
 | Parallel tasks and fleet views | Multi-model fanout into worktrees, Working section, cross-project/cross-machine Thread groups (beta), project folders (beta), side chats (`/side`, `/btw`), pop-out windows (beta), auto-settlement (7d idle or PR merge), and snooze. | Keeps existing tmux sessions in place; interactive [Fleet Graph](../design/fleet-graph.md) groups panes by Session, Account, Repo/dir, Worktree (flagging two busy agents in one checkout), or Tool/model; Idle/Stopped session tabs with session reports and stale verdicts; daily/weekly [digests](../design/digest.md). |
 | Subagents | Interactive T3-delegated subagents (`delegate_task` across models, worktrees, or linked machines) plus read-only provider-native subagents shown inline and in a Subagents/Lineage panel. | Surfaces provider-native subagents inline, in card state (counting active subagents as working), and as Fleet Graph satellites alongside any other tmux pane or shell. |
 | Usage and limits | Token history (92d default), cache savings, API-equivalent cost, per-account balances and reset times across environments (Codex, Claude, Grok Build, OpenCode, Antigravity, Pi, Muse), CLIProxyAPI hubs, custom HTTP quota sources, banked reset credits (`Use reset`), and mobile widgets. | Tracks Claude, Codex, Antigravity, and Gemini CLI windows across local accounts, adds at-current-pace **burn-rate projections ("full in X" when projected to fill before reset)**, and marks `quota_blocked` panes ([plan usage](../design/plan-usage.md)). |
@@ -76,10 +76,10 @@ T3 Code's voice support has expanded well beyond iOS local dictation since Octob
 
 All three capabilities operate inside a single thread. They do not provide a real-time
 spoken fleet assistant that answers cross-session questions, reads reports aloud on
-demand, announces updates, and dispatches instructions across arbitrary panes — asking
-for confirmation first before typing into an inactive pane that has been idle for over an
-hour and has not already been reached in that Live session — which is what tmux-rc's
-[Live Mode](../design/live-mode.md) is built for.
+demand, follows up on work requested through Live Mode, and dispatches instructions
+across arbitrary panes — asking for confirmation first before typing into an inactive
+pane that has been idle for over an hour and has not already been reached in that Live
+session — which is what tmux-rc's [Live Mode](../design/live-mode.md) is built for.
 [T3 voice input](https://github.com/pingdotgg/t3code/blob/main/docs/user/voice-input.md),
 [read replies aloud](https://github.com/pingdotgg/t3code/blob/main/docs/user/composer.md#read-replies-aloud).
 
@@ -119,12 +119,14 @@ a large terminal fleet:
 - **Existing fleet in place:** Drop the daemon onto a host and every running tmux pane —
   hand-started agents, agent-spawned windows, shells, builds, and scripts — appears
   immediately without importing or changing how you launch work.
-- **Adapter-free terminal access alongside built-in harness support:** Because tmux-rc
+- **Adapter-free pane access alongside built-in harness support:** Because tmux-rc
   watches and drives the tmux pane directly ([architecture](../design/architecture.md)),
-  any CLI, TUI, or interactive shell works immediately as a remote terminal without
-  waiting for a provider adapter or ACP compliance. Named agent recognition and tailored
-  prompt/picker controls cover its built-in harnesses (Claude Code, Codex, Gemini CLI,
-  Antigravity CLI, OpenCode, omp, fx, and Freehand) and vary by harness.
+  any CLI, TUI, or interactive shell can be viewed and sent supported text/key input
+  immediately without waiting for a provider adapter or ACP compliance (full-screen TUIs
+  that rely on unsupported mouse/terminal features do not get full terminal parity).
+  Named agent recognition and tailored prompt/picker controls cover its built-in
+  harnesses (Claude Code, Codex, Gemini CLI, Antigravity CLI, OpenCode, omp, and
+  Freehand) and vary by harness.
 - **Fleet-level situational awareness:** The [Fleet Graph](../design/fleet-graph.md)
   (including amber warnings when two busy agents share a worktree), daily/weekly theme
   [digests](../design/digest.md), and stale-session verdicts answer what the entire fleet
@@ -135,9 +137,10 @@ a large terminal fleet:
 - **Pace-fitted quota forecasting:** Estimates at current burn rate when a subscription
   window is projected to fill before reset ("full in X") alongside `quota_blocked` pane
   detection, rather than showing only current balances and reset timestamps.
-- **Self-hosted with no vendor account:** Runs behind your own tunnel, IAP, or tailnet
-  with no relay account, no 3-machine free-tier cap, direct Web Push, and optional
-  Scratch publishing of selected pages to a configured GCS bucket and serving endpoint.
+- **Self-hosted with no vendor account:** Runs each host behind your own tunnel, IAP, or
+  tailnet with no relay account or vendor-imposed cap on separate deployments, direct Web
+  Push, and optional Scratch publishing of selected pages to a configured GCS bucket and
+  serving endpoint.
 
 ## Interoperability and ideas worth borrowing
 
