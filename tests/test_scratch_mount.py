@@ -1,6 +1,7 @@
 """/scratch/ serves TMUXRC_SCRATCH_DIR read-only, and nothing at all unless it is set.
 The mount is decided at import, so each case runs in a fresh interpreter."""
 
+import json
 import os
 import subprocess
 import sys
@@ -164,12 +165,63 @@ print(int(bare and all("publishing" not in pub(f"rev/version{q}") for q in ("?ar
 """
 
 
-def _probe(env, tmp_path):
+RESUME = """
+import sys
+from types import SimpleNamespace
+from fastapi.testclient import TestClient
+from openbus import server
+watcher = server.app.state.watcher = SimpleNamespace(states=[])
+server.app.state.history = server.History(server.Path(sys.argv[1]))
+running, waited = {}, []
+server.agent_history.get_many = lambda ids: {i: running[i] for i in ids if i in running}
+server.agent_history.indexed = lambda _ids: {}
+server.live.running_pane = lambda entry, _watcher: entry["running"]
+async def resume(sid, _watcher, _rec):  # Live Mode's: opens a window, or says why not
+    if sid != "s1":
+        return {"status": "rejected", "reason": "session directory is gone"}
+    watcher.states = [{"pane_id": "%40", "birth": "77", "tool": "claude", "session": "s"}]
+    running[sid] = {"session_id": sid, "running": "%40"}
+    return {"status": "opened", "pane_id": "%40"}
+async def ready(_watcher, pane):
+    waited.append(pane)
+server.live.resume, server.restore.ready = resume, ready
+c = TestClient(server.app)
+to = lambda name: c.get(f"/api/scratch/{name}/pane").json()
+print(to("made")["session"], to("anon")["session"])
+r = c.post("/api/scratch/made/resume").json()
+print(r["pane"], r["birth"], r["session"], *waited)
+print(c.post("/api/scratch/made/resume").json()["pane"], len(waited))  # a second tap
+for name in ("lost", "anon"):
+    print(c.post(f"/api/scratch/{name}/resume").json()["detail"].replace(" ", "-"))
+"""
+
+
+def test_resume_reopens_the_makers_conversation_and_the_page_follows_it(tmp_path):
+    # The maker's pane has closed: Resume reopens the conversation meta.json records, waits
+    # for its prompt, and the page goes to the pane it is in now, found as the gallery finds
+    # any session's. One that can't come back says why; a page with none recorded has none.
+    scratch = tmp_path / "scratch"
+    for name, session in (("made", "s1"), ("lost", "s2"), ("anon", None)):
+        (scratch / name).mkdir(parents=True)
+        (scratch / name / "index.html").write_text("page")
+        (scratch / name / "meta.json").write_text(json.dumps(
+            {"pane": "%7", **({"agent_session": session} if session else {})}))
+    env = {"TMUXRC_SCRATCH_DIR": str(scratch), "XDG_STATE_HOME": str(tmp_path / "state")}
+    assert _probe(env, tmp_path, RESUME, str) == [
+        "s1", "None", "%40", "77", "None", "%40", "%40", "1",
+        "session-directory-is-gone", "no-conversation-was-recorded-for-this-page"]
+    # Single-pane mode shows no new window: Resume is neither offered nor run.
+    single = RESUME.partition("r = c.post")[0] + 'print(c.post("/api/scratch/made/resume")' \
+        ".status_code)"
+    assert _probe({**env, "TMUXRC_TARGET": "%1"}, tmp_path, single, str) == ["None", "None", "409"]
+
+
+def _probe(env, tmp_path, probe=PROBE, read=int):
     env = {**os.environ, "AGENT_HISTORY_DIR": "/nonexistent", **env}  # no real transcripts
-    out = subprocess.run([sys.executable, "-c", PROBE, str(tmp_path / "state" / "h.db")],
+    out = subprocess.run([sys.executable, "-c", probe, str(tmp_path / "state" / "h.db")],
                          stdout=subprocess.PIPE, text=True, check=True, env=env,
                          timeout=60).stdout
-    return [int(code) for code in out.split()]
+    return [read(code) for code in out.split()]
 
 
 def test_scratch_serves_only_inside_the_configured_dir(tmp_path):

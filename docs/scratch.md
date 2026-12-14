@@ -104,6 +104,11 @@ showing the thread its transcript says wrote the page. When no open pane can be 
 the chip reads **Choose a pane**; picking any agent pane there moves the page to it, for
 every device, until that pane closes.
 
+A page outlives its pane. When the maker's pane has closed and tmux-rc knows which
+conversation wrote the page, **Resume its conversation** takes the box's place: a tap reopens
+it in a new window, as Live Mode's resume does (one still running is found, never started
+twice), and the box comes back addressed to it once the agent is at its prompt.
+
 A page can also offer replies of its own, two ways, and neither sends anything by itself.
 A draft: inside the app's viewer the page posts `{pane, draft}` to its parent, and a page
 opened in a tab of its own links to the app with the draft in its hash
