@@ -157,7 +157,11 @@ async def lifespan(app):
         app.state.watcher, app.state.push = DemoWatcher(), None
         if PlanUsage:
             app.state.usage = demo.seed_usage(PlanUsage(app.state.history), TWO_ACCOUNTS)
-            app.state.usage.clock = lambda: demo.NOW
+            # Read at NOW: by its clock, and by `report` for a base checkout without one
+            # (scripts/screenshots_diff.py runs this file against it).
+            usage, report = app.state.usage, app.state.usage.report
+            usage.clock = lambda: demo.NOW
+            usage.report = lambda _now=None, past=0: report(demo.NOW, past=past)
         if Worktrees:
             app.state.worktrees = Worktrees()
             app.state.worktrees.rows = demo.worktrees()

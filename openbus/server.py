@@ -900,12 +900,13 @@ def get_usage(past: float = 0):
     """Each Claude, Codex, Antigravity and Gemini CLI account's plan windows, trend and
     projection; with ?past=<days>, the windows that ended in those days too (the usage
     view's sawtooth), and the instant it was read at, which the view charts up to: the
-    readings' own clock, not the phone's."""
+    readings' own clock, not the phone's. That instant is taken after the report, so a
+    sample the poller adds meanwhile is never past it."""
     usage = getattr(app.state, "usage", None)
     if not usage:
         return {"accounts": []}
-    now = usage.clock()
-    return {"accounts": usage.report(now, past=past), "now": now * 1000}
+    accounts = usage.report(usage.clock(), past=past)
+    return {"accounts": accounts, "now": usage.clock() * 1000}
 
 
 @app.get("/api/state")
