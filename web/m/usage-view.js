@@ -179,8 +179,10 @@ const windowOf = ({ min, max }, now) => {
 };
 
 // `all`: every account, named as app.js names them (acct, chip); the view shows `chosen`.
+// `now` to the minute, the finest the charts show: a redraw within it draws the same pixels,
+// rather than every line a fraction of a pixel along.
 export function renderUsageView(root, all, options) {
-  const { now = Date.now(), refetch, icon } = options;
+  const { now = Math.floor(Date.now() / 60e3) * 60e3, refetch, icon } = options;
   if (!view) view = setup(root, refetch, icon);
   view.again = () => renderUsageView(root, all, options);
   const ids = [...new Set(all.map(idOf))], on = chosen.filter(k => ids.includes(k));
