@@ -59,7 +59,8 @@ def test_project_picks_vertex_else_api_key(monkeypatch, caplog):
         with pytest.raises(llm.MissingKeyError,
                            match=r"GOOGLE_CLOUD_PROJECT.*GEMINI_API_KEY") as err:
             llm._build_client()
-        monkeypatch.setattr(llm, "_backoff", {**llm._backoff})  # never leak a brake
+        monkeypatch.setattr(llm, "_backoff", {"delay": 0.0, "until": 0.0, "armed": 0.0,
+                                              "reason": ""})  # its own brake, never shared
         llm._handle_llm_error(err.value)
         assert [r.exc_info for r in caplog.records] == [None]
         assert not llm.backing_off()  # the watcher's retry budget settles each card
