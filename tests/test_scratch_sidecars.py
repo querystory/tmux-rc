@@ -150,7 +150,7 @@ def test_a_shot_runs_the_bundled_shell_in_a_throwaway_profile(tmp_path, monkeypa
     shell.write_text(f"""#!/bin/sh
 printf '%s\\n' "$0" "$@" > {shlex.quote(str(tmp_path / "argv"))}
 for a; do case $a in
-  --user-data-dir=*) [ -d "${{a#*=}}" ] && [ -z "$(ls -A "${{a#*=}}")" ] || exit 3 ;;  # fresh, empty
+  --user-data-dir=*) [ -d "${{a#*=}}" ] && [ -z "$(ls -A "${{a#*=}}")" ] || exit 3 ;;  # fresh
   --screenshot=*) cp {shlex.quote(str(red))} "${{a#*=}}" ;;
 esac; done
 """)
