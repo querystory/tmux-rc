@@ -84,13 +84,15 @@ its window, and only while it holds the process this run started, because tmux r
 The folder is then removed only if nothing exists there alone; otherwise it stays, and the card
 says where and why. Uncommitted or ignored files, commits on no branch, an unfinished merge or
 rebase, a repository inside it or a process still running each keep it. Branches and stashes
-belong to the repository, so what is on them is safe. The removal is never forced.
+belong to the repository, so what is on them is safe. The removal is never recursive: it
+deletes the tracked files and then only empty folders, because git's own unforced remove would
+still take an ignored file written after the look.
 
 An earlier version saved whatever it found onto the branch and then forced the removal. Each
 review found another state it missed: submodules, then content staged and edited again. Asking
 whether anything is there is one question; saving every kind of it is an open list. When files are all that keeps a
 folder, the card names them and offers to delete them with it, and does so only while that list
-is still what is there. It deletes those files one by one and then removes the folder unforced, so
+is still what is there. It deletes those files one by one and then removes the folder the same way, so
 a file made in between keeps the folder. Nothing else can be deleted from here.
 
 **The record is local and is kept.** Prompt, commit, entries, times and pick are in one file in the

@@ -67,8 +67,8 @@ def runs() -> list[dict]:
 
 def stamp() -> str:
     """Changes with the record, so a client elsewhere knows to read it again."""
-    with contextlib.suppress(OSError):
-        return str(store().stat().st_mtime_ns)
+    with contextlib.suppress(OSError):  # an exit capture changes what listing() says
+        return str(max(p.stat().st_mtime_ns for p in [store(), *root().glob("*/*.exit")]))
     return ""
 
 
@@ -279,12 +279,16 @@ def _open(launcher: dict, model: str | None, entry: dict, n: int, prompt: str, r
             pane, _ = live.open_window(name, command, entry["worktree"], repo, home(repo))
         except subprocess.CalledProcessError:
             # An agent before it quit at once, and tmux, with no other window, went with it:
-            # asked again, this starts the server.
+            # asked again, this starts the server. Not if it still runs: a timeout may have
+            # opened the window all the same.
+            if tmux.server_running():
+                raise
             pane, _ = live.open_window(name, command, entry["worktree"], repo, home(repo))
         return {"pane": pane, "birth": tmux.pane_pid(pane), "server": tmux.server_uid(),
                 "started": time.time()}
-    except Exception as e:  # the others still start, and this one's card says why
-        logger.warning("side-by-side window failed", exc_info=True)
+    except Exception as e:  # noqa: BLE001 - the others still start, and this card says why
+        # Not the exception itself: tmux's carries the command line, and so the prompt.
+        logger.warning("side-by-side window failed: %s", type(e).__name__)
         return {"error": f"Its window did not open: {type(e).__name__}"}
 
 
@@ -437,6 +441,26 @@ def _delete(wt: str, left: list[str], inside: list[str]) -> None:
             continue
 
 
+def _remove(wt: str) -> bool:
+    """Remove a worktree found clean one tracked file at a time, never recursively: anything
+    written there since the look (an ignored file, which git's own remove would take) keeps
+    the folder, still a worktree. Whether it is gone."""
+    own = _git(wt, "rev-parse", "--path-format=absolute", "--git-dir").strip()
+    for name in _git(wt, "ls-files", "-z").split("\0")[:-1]:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(f"{wt}/{name}")
+    for at, _, _ in os.walk(wt, topdown=False):
+        with contextlib.suppress(OSError):  # not empty: something new is in it
+            if at != wt:
+                os.rmdir(at)
+    if os.listdir(wt) != [".git"]:
+        return False
+    os.unlink(f"{wt}/.git")
+    os.rmdir(wt)
+    shutil.rmtree(own)  # its record in the repository, as `git worktree remove` does
+    return True
+
+
 def _unfinished(own: str) -> bool:
     return any(os.path.lexists(f"{own}/{name}") for name in UNFINISHED)
 
@@ -456,6 +480,9 @@ def commit(run_id: str, n: int) -> dict:
                          + ", not its own branch. Open the pane to sort that out.")
     if _unfinished(_git(wt, "rev-parse", "--path-format=absolute", "--git-dir").strip()):
         raise ValueError("A merge, rebase or the like is unfinished there. Open the pane.")
+    if any(x[0] not in " ?" and x[1] != " " for x in _changed(wt)):
+        raise ValueError("Some files were staged, then changed again: committing would lose "
+                         "the staged version. Open the pane to sort that out.")
     _git(wt, "add", "-A")
     title = run["prompt"].splitlines()[0].lstrip("-*# ")[:72] or "Side by side"
     _git(wt, "commit", "-q", "-m", f"{title}\n\nWork by {e['label']} in a side-by-side run.",
@@ -490,8 +517,8 @@ def discard(run_id: str, n: int, delete: str | None = None) -> str | None:
                 if why:  # every name: `delete` removes all of them, so the user sees all
                     names = [x[3:] for x in left]
                     kept = {"why": why, "left": names, "count": len(names), "id": which}
-                else:  # never --force: git looks once more itself
-                    _git(run["git"], "worktree", "remove", e["worktree"])
+                elif not _remove(e["worktree"]):
+                    kept = {"why": "something was written to it as it was removed"}
             except ValueError as no:
                 kept = {"why": f"git would not remove it ({no})"}
         change(run_id, lambda r: r["entries"][n].update(

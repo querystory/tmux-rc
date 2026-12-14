@@ -531,8 +531,64 @@ def test_a_server_gone_with_the_first_agent_is_started_for_the_second(client, re
             raise subprocess.CalledProcessError(1, "tmux")
         return real(*args, **kw)
     monkeypatch.setattr(sbs.live, "open_window", gone_meanwhile)
+    running = sbs.tmux.server_running  # as the second fails, its server is gone
+    monkeypatch.setattr(sbs.tmux, "server_running", lambda: len(opened) != 2 and running())
     run = start(client, repo, ("Codex", None), ("Claude", None)).json()
     assert all("pane" in e for e in run["entries"])
+
+
+def test_a_launch_that_may_have_opened_is_not_tried_again_nor_logged(client, repo, monkeypatch,
+                                                                      caplog):
+    real, opened = sbs.live.open_window, []
+
+    def timed_out(*args, **kw):  # tmux's timeout: the window may be there all the same
+        opened.append(args)
+        if len(opened) == 2:
+            raise subprocess.CalledProcessError(124, ["tmux", "new-window", *args[1]])
+        return real(*args, **kw)
+    monkeypatch.setattr(sbs.live, "open_window", timed_out)
+    run = start(client, repo, ("Codex", None), ("Claude", None), prompt="Secret recipe").json()
+    assert (len(opened), "did not open" in run["entries"][1]["error"]) == (2, True)
+    assert "Secret recipe" not in caplog.text
+
+
+def test_an_ignored_file_written_as_the_folder_goes_keeps_it(client, repo, monkeypatch):
+    run, tree = saved(client, repo)
+    look = sbs._only_here
+
+    def late(wt):  # after the look found it clean, before the folder goes
+        found = look(wt)
+        (tree / "late.log").write_text("late\n")
+        return found
+    monkeypatch.setattr(sbs, "_only_here", late)
+    assert discarded(run)["kept"]["why"] == "something was written to it as it was removed"
+    assert (tree / "late.log").read_text() == "late\n"
+    assert git(repo, "show", f"{run['entries'][1]['branch']}:rye.txt") == "rye"
+
+
+def test_commit_refuses_to_lose_a_staged_version(client, repo):
+    run, tree = saved(client, repo)
+    staged_then_edited(tree)
+    with pytest.raises(ValueError, match="staged, then changed again"):
+        sbs.commit(run["id"], 1)
+    assert git(tree, "show", ":rye.txt") == "staged"
+
+
+def test_an_exit_capture_changes_the_stamp(client, repo):
+    run = started(client, repo, ("Codex", None), ("Claude", None))
+    before = sbs.stamp()
+    time.sleep(0.01)
+    sbs._exit_file(run["entries"][0], 0).write_text("0\ndone\n")
+    assert sbs.stamp() != before
+
+
+def test_models_are_asked_with_a_post_a_foreign_page_cannot_send(client, repo):
+    body = {"launcher": "Codex", "cwd": str(repo)}
+    assert client.post("/api/launchers/models", json=body).json() == {"models": ["small", "large"]}
+    foreign = client.post("/api/launchers/models", json=body,
+                          headers={"Origin": "https://evil.example"})
+    assert foreign.status_code == 403
+    assert client.get("/api/launchers/models", params=body).status_code != 200
 
 
 def test_new_files_count_where_the_users_settings_hide_them(client, repo):

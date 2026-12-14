@@ -57,7 +57,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     const left = e.kept?.left || [], names = (xs) => xs.map((x) => `<code>${esc(x)}</code>`).join(", ");
     const acts = e.discarded ? (e.kept ? `<div class="sbs-next"><p>Its folder stays, as ${esc(e.kept.why)}: <code>${esc(home(e.worktree))}</code></p>${left.length ? `<p>Only there: ${names(left.slice(0, 20))}</p>${left.length > 20 ? `<details><summary>And ${left.length - 20} more</summary><p>${names(left.slice(20))}</p></details>` : ""}` : ""}</div>
         <div class="stale-acts"><button type="button" data-discard="${n}"${dis}>Check again</button>${left.length ? `<button type="button" class="sbs-danger" data-discard="${n}" data-delete="${esc(e.kept.id)}"${dis}>${licon("trash", 16)}Delete ${e.kept.count === 1 ? "it" : `all ${e.kept.count}`} and the folder</button>` : ""}</div>`
-        : `<p class="muted">${e.deleted ? `Its folder was deleted with ${some(e.deleted, "item")} that had not been committed. Its branch stays.` : "Everything it did is committed, on its branch."}</p>`)
+        : `<p class="muted">${e.deleted ? `Its folder was deleted with ${some(e.deleted, "item")} that had not been committed. Its branch stays.` : "Nothing was only in its folder, so the folder is gone. Its branch stays."}</p>`)
       : asking === n ? `<div class="sbs-ask" role="alert"><p>Discard ${esc(named(e))}? ${p ? `Its pane closes${isRunning(p) ? ", stopping it mid-task," : ""}. ` : ""}If anything in its folder is not committed, the folder stays and you are shown what. Its branch stays either way.</p>
           <button type="button" class="sbs-danger" data-discard="${n}"${dis}>${licon("trash", 16)}Discard</button><button type="button" data-act="cancel">Cancel</button></div>`
       : `<div class="stale-acts">${p ? `<a data-go="${esc(p.pane_id)}">${licon("terminal", 16)}Open pane</a>` : ""}${picked ? `<button type="button" data-pick="null"${dis}>${licon("x", 16)}Undo pick</button>`
@@ -185,7 +185,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     const mine = catalogs;
     if (mine[label] !== undefined) return;
     mine[label] = null;
-    request(`/api/launchers/models?${new URLSearchParams({ launcher: label, cwd: q("#compare-dir").value.trim() || "~" })}`, {}, slow)
+    request("/api/launchers/models", JSON_POST({ launcher: label, cwd: q("#compare-dir").value.trim() || "~" }), slow)
       .then((d) => { mine[label] = d.models; }, () => { mine[label] = []; }).then(paint);
   }
   async function look(same = false) {

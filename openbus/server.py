@@ -300,6 +300,11 @@ class SideBySideEntry(BaseModel):
     model: str | None = Field(None, max_length=200)  # one its listing holds; None = its default
 
 
+class ModelsBody(BaseModel):
+    launcher: str = Field(max_length=200)
+    cwd: str = Field("~", max_length=4096)
+
+
 class SideBySideBody(BaseModel):
     cwd: str = Field(max_length=4096)
     prompt: str = Field(min_length=1, max_length=1_000_000)  # create says by how much it is over
@@ -1504,7 +1509,12 @@ def _on_account(entry: dict, account: str | None) -> str | list[str] | None:
     return profile and accounts.command(profile["provider"], profile["dir"], entry["command"])
 
 
-@app.get("/api/launchers/models")
+@app.post("/api/launchers/models")
+def launcher_models_route(body: ModelsBody):
+    """A POST, as it starts the agent: a foreign page must not (BrowserOriginMiddleware)."""
+    return launcher_models(body.launcher, body.cwd)
+
+
 def launcher_models(launcher: str, cwd: str = "~"):
     """The models a side-by-side entry may name: the launcher's own, or what its agent lists."""
     entry = next((e for e in _launchers() if e["label"] == launcher), None)
