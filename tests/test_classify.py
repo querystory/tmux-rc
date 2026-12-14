@@ -1483,6 +1483,20 @@ def test_a_finished_turn_is_over_and_a_draft_answers_nothing():
         assert result["question"]["prompt"] == ask and result["activity"] == "waiting"
 
 
+def test_codex_linked_closing_question_is_on_screen(monkeypatch):
+    # Codex hyperlinks its prose and URLs ("[label](url)" in the capture); the model quotes
+    # the question as it reads, plainly or with the links, and both are on screen.
+    monkeypatch.setattr(classify_mod, "_host_tool", lambda _pane: "codex")
+    screen = _sample("353_codex_linked_closing_question")
+    url = "https://example-org.github.io/tiles/notes/v2-launch/#summary"
+    for prompt in (f"Should I publish the release notes ({url})?",
+                   f"Should I publish the [release notes]({url}) ({url})?"):
+        asked = {"tool": "codex", "activity": "waiting", "waiting_on": "user",
+                 "question": {"prompt": prompt, "answer_style": "text"}}
+        result = classify(_pane("node"), screen, lambda _s, _t, asked=asked: dict(asked))
+        assert result["question"]["prompt"] == prompt and "parse_ok" not in result
+
+
 def test_codex_text_question_without_a_composer_is_not_typed(monkeypatch):
     monkeypatch.setattr(classify_mod, "_host_tool", lambda _pane: "codex")
     screen = _sample("98_codex_device_code_is_not_a_question")

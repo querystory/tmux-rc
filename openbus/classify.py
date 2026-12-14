@@ -675,6 +675,9 @@ def _supported_question(question, text: str, tool, pane: Pane) -> bool:
         ):
             return False  # Right-aligned label above the idle footer, not assistant prose.
         visible = _omp_asking_view(text)
+    # Links read as their labels on both sides: the capture spells a terminal hyperlink
+    # "[label](url)" (Codex links its prose and URLs), which the model quotes as it reads.
+    visible, prompt = (_LINK_TARGET_RE.sub(r"\1", s) for s in (visible, prompt))
     found = _last_occurrence(prompt, visible)
     if tool == "shell" and _answered_prompt(question, visible):
         return False
