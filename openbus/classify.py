@@ -605,10 +605,17 @@ class _Shown(NamedTuple):
 def _as_shown(text: str) -> tuple[str, list[int], list[int], list[str]]:
     """The text with each terminal hyperlink ("[label](url)" in the capture) read as its
     label, and for each shown character where it starts and ends in the text (a label's
-    first and last take in the link's markup) and the target it links to ("" if none)."""
-    shown, starts, ends, targets, pos = [], [], [], [], 0
+    first and last take in the link's markup) and the target it links to ("" if none).
+    Codex draws a markdown link as "label (url)", both linked: the model reads that as the
+    one link it is, so the repeat shows nothing but closes the label."""
+    shown, starts, ends, targets, pos, last = [], [], [], [], 0, None
     for m in [*_LINK_TARGET_RE.finditer(text), None]:
         lo, hi = (m.start(), m.end()) if m else (len(text), len(text))
+        target, close = m and text[m.end(1):hi], text.find(")", hi)
+        if (m and last == (pos, target) and text[pos:lo].lstrip() == "(" and close > 0
+                and not set(text[hi:close]) & set("( \t\n")):
+            ends[-1] = pos = close + 1
+            continue
         shown.append(text[pos:lo])
         starts += range(pos, lo)
         ends += range(pos + 1, lo + 1)
@@ -618,7 +625,8 @@ def _as_shown(text: str) -> tuple[str, list[int], list[int], list[str]]:
             shown.append(m[1])
             starts += [lo, *label[1:]]
             ends += [*(i + 1 for i in label[:-1]), hi]
-            targets += [text[m.end(1):hi]] * len(label)
+            targets += [target] * len(label)
+            last = (hi, target)
         pos = hi
     return "".join(shown), starts, ends, targets
 

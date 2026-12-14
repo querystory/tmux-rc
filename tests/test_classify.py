@@ -1484,13 +1484,13 @@ def test_a_finished_turn_is_over_and_a_draft_answers_nothing():
 
 
 def test_codex_linked_closing_question_is_on_screen(monkeypatch):
-    # Codex hyperlinks its prose and URLs ("[label](url)" in the capture); the model quotes
-    # the question as it reads, plainly or with the links, and both are on screen.
+    # Codex hyperlinks its prose and draws a link "label (url)", both linked ("[label](url)"
+    # in the capture); the model quotes the question as it reads, plainly or with the link.
     monkeypatch.setattr(classify_mod, "_host_tool", lambda _pane: "codex")
     screen = _sample("353_codex_linked_closing_question")
     url = "https://example-org.github.io/tiles/notes/v2-launch/#summary"
-    for prompt in (f"Should I publish the release notes ({url})?",
-                   f"Should I publish the [release notes]({url}) ({url})?"):
+    for prompt in ("Should I publish the release notes?",
+                   f"Should I publish the [release notes]({url})?"):
         asked = {"tool": "codex", "activity": "waiting", "waiting_on": "user",
                  "question": {"prompt": prompt, "answer_style": "text"}}
         result = classify(_pane("node"), screen, lambda _s, _t, asked=asked: dict(asked))
@@ -1500,7 +1500,7 @@ def test_codex_linked_closing_question_is_on_screen(monkeypatch):
     draft = "[release notes](https://example-org.github.io/draft)"
     screen = screen.replace("• Wrote", f"• Drafted {draft}.\n• Wrote")
     wrong = {"tool": "codex", "activity": "waiting", "waiting_on": "user", "question": {
-        "prompt": f"Should I publish the {draft} ({url})?", "answer_style": "text"}}
+        "prompt": f"Should I publish the {draft}?", "answer_style": "text"}}
     assert "question" not in classify(_pane("node"), screen, lambda _s, _t: dict(wrong))
 
 
