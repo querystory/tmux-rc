@@ -222,9 +222,10 @@ def _transcripts(e: dict) -> list[str]:
     source, sid = Path(e["source"]), glob.escape(str(e.get("session_id")))
     if e.get("harness") != "codex" or len(source.parents) < 6:
         return [e["source"]]
-    # Every account's copy (Move leaves one in each): the page may be in the older's.
-    return sorted({e["source"], *map(str, source.parents[4].parent.glob(
-        f"*/sessions/*/*/*/rollout-*-{sid}*.jsonl"))})
+    # Every account's copy (Move leaves one in each): the page may be in the older's. Not
+    # an import's backup of an account (accounts.in_home leaves those out too).
+    return sorted({e["source"], *(str(p) for p in source.parents[4].parent.glob(
+        f"*/sessions/*/*/*/rollout-*-{sid}*.jsonl") if ".pre-import-" not in p.parts[-6])})
 
 
 def _root(e: dict, by_id: dict) -> dict:
