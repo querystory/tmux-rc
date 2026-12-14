@@ -10,13 +10,15 @@ a question, tappable answers, and a snapshot timeline.
 
 **Away for the holidays?** Your agents keep working while you are away from the laptop: a
 pane that needs you notifies your phone, and you answer it with a tap. And when the machine
-reboots, one tap brings the whole fleet back, each agent resumed into its own conversation
-([how](#reboot-without-losing-your-fleet)).
+reboots, one tap brings the fleet's sessions, windows and splits back, with Claude Code,
+Codex and omp agents resumed into their own conversations once the `agent-history` helper
+is installed ([how](#reboot-without-losing-your-fleet), [service
+install](#run-it-as-a-service)).
 
 ## Quick start
 
-**Try it in a minute,** with no clone and no model key. It needs `tmux` and
-[`uv`](https://docs.astral.sh/uv/) (install lines for both are just below):
+**Try it in a minute,** with no clone and no model key. It needs `tmux`, `git` and
+[`uv`](https://docs.astral.sh/uv/) (install lines for all three are just below):
 
 ```bash
 tmux new -d -s work          # a session to watch; skip it if tmux is already running
@@ -46,13 +48,18 @@ TMUXRC_NO_LLM=1 uv run python -m openbus.server    # then open http://127.0.0.1:
 # 3. Add a model key, for summaries and tappable answers. Get a Gemini API key at
 #    https://aistudio.google.com/apikey, stop the server (Ctrl-C), then:
 mkdir -p ~/.config/tmux-rc
-printf 'GEMINI_API_KEY=%s\n' 'paste-your-key-here' > ~/.config/tmux-rc/openai.env
+(umask 077; touch ~/.config/tmux-rc/openai.env)    # owner-only from the start; an existing file is kept
 chmod 600 ~/.config/tmux-rc/openai.env
+echo 'GEMINI_API_KEY=paste-your-key-here' >> ~/.config/tmux-rc/openai.env   # appends: other keys stay
 uv run python -m openbus.server                    # no TMUXRC_NO_LLM this time
 ```
 
-`tmux attach -t work` in another terminal and start an agent in it (codex, claude, gemini,
-opencode, anything) to see it on the dashboard. Next: [reach it from your
+To keep the key out of your shell history, add that `GEMINI_API_KEY=…` line in an editor
+instead of with `echo`. In another terminal, attach to the session (`tmux attach -t work`,
+or one of your own from `tmux list-sessions`) and start an agent in it (codex, claude,
+gemini, opencode, anything) to see it on the dashboard. Still without a key when you
+install the service? Put `TMUXRC_NO_LLM=1` in the checkout's `.env` first: the unit does
+not inherit what you typed in front of a command. Next: [reach it from your
 phone](#run), [keep it running as a service](#run-it-as-a-service), and
 [notifications](#phone-notifications-chat-and-voice). The daemon has no login of its own:
 read the warning under [Run](#run) before you open it up to anything but this machine.
@@ -239,8 +246,9 @@ Then open <http://127.0.0.1:18030> on that machine: `/` redirects to the app at 
 
 To browse it from a phone on the same network, bind every interface and name the
 machine's LAN address in both allow-lists, then open `http://<machine-lan-ip>:18030`.
-All three lines are required, in `.env` or the environment (here for a machine at
-`192.168.1.20`):
+All three lines are required, in the environment or in the `.env` the daemon loads (the
+checkout's, or `~/.config/tmux-rc/.env` when run without cloning), here for a machine at
+`192.168.1.20`:
 
 ```dotenv
 TMUXRC_HOST=0.0.0.0
@@ -322,7 +330,7 @@ without it.
 Open <http://127.0.0.1:18030> once it is up.
 
 **Setting the env vars.** There's no repo-root `.env` here, so for Vertex or any other
-setting use one of (real shell env vars always win — `.env` never overrides them):
+setting use one of (real shell env vars always win, `.env` never overrides them):
 
 ```bash
 # 1. Exported shell env vars (simplest, persists across runs in the shell):
@@ -335,11 +343,9 @@ GOOGLE_CLOUD_PROJECT=your-gcp-project \
 GOOGLE_APPLICATION_CREDENTIALS=/abs/path/to/sa-key.json \
   uvx --from "git+https://github.com/querystory/tmux-rc.git" tmux-rc
 
-# 3. A .env in (or above) the directory you launch from — the daemon searches upward
-#    from the cwd when there's no repo-root .env:
-mkdir -p ~/tmux-rc && cd ~/tmux-rc
-# create .env with GOOGLE_CLOUD_PROJECT + GOOGLE_APPLICATION_CREDENTIALS (see the table
-# below and `.env.example` in the repo)
+# 3. ~/.config/tmux-rc/.env, the file an installed daemon loads when there is no
+#    checkout: create it with GOOGLE_CLOUD_PROJECT + GOOGLE_APPLICATION_CREDENTIALS (see
+#    the table below and `.env.example` in the repo)
 uvx --from "git+https://github.com/querystory/tmux-rc.git" tmux-rc
 ```
 
