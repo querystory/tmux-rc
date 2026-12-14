@@ -52,8 +52,9 @@ def _run(*args: str, env: dict | None = None) -> dict | None:
     if not exe:
         return None
     try:
-        out = subprocess.run(
-            [exe, *args], capture_output=True, text=True, timeout=_TIMEOUT, check=True, env=env
+        out = subprocess.run(  # every Codex account unless told: get's `running` too
+            [exe, *args], capture_output=True, text=True, timeout=_TIMEOUT, check=True,
+            env=_every_codex(os.environ) if env is None else env
         )
         return json.loads(out.stdout)
     except (subprocess.SubprocessError, OSError, ValueError):

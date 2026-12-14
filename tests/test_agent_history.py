@@ -45,3 +45,9 @@ def test_an_inherited_codex_home_in_home_does_not_narrow_the_scan(monkeypatch):
         agent_history.reconcile()
     assert "CODEX_HOME" not in seen[0]
     assert seen[1]["CODEX_HOME"] == "/elsewhere/codex"  # no scan sees it but its own
+    # Nor a lookup: a thread live on another account must come back `running`, or a
+    # resume starts a second process on it.
+    monkeypatch.setenv("CODEX_HOME", f"{Path.home()}/.codex-two")
+    del seen[:]
+    agent_history.get("t1"), agent_history.get_many(["t1"]), agent_history.resolve("x")
+    assert len(seen) == 3 and not any("CODEX_HOME" in env for env in seen)
