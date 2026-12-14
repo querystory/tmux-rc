@@ -1152,7 +1152,9 @@ def _auto_mode_trailer(visible: str) -> str:
 
 def _parser_context(pane: Pane, repository: str | None, host_tool: str | None,
                     visible: str = "") -> str:
-    context = f"[tmux: this pane's foreground process is '{pane.current_command}'"
+    # A wrapper shell's agent is the pane's program: the prompt reads a shell as a shell pane.
+    fg = host_tool if host_tool and pane.current_command in SHELLS else pane.current_command
+    context = f"[tmux: this pane's foreground process is '{fg}'"
     if repository:
         context += f"; GitHub repository is '{repository}'"
     if mode := claude_mode(visible):

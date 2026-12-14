@@ -272,8 +272,12 @@ def test_host_tool_from_the_process_tree(monkeypatch, command, title, child, too
     monkeypatch.setattr(tmux, "proc_read", lambda pid, name: proc.get((pid, name), ""))
     monkeypatch.setattr(classify_mod, "proc_stdin", lambda _pid: "/dev/pts/1")
     pane = Pane("work", "0", "bash", "0", "%0", command, title, "/x", pid="10")
-    r = classify(pane, "…", _llm({"tool": "opencode", "activity": "running"}))
+    sent = []
+    r = classify(pane, "…", lambda _system, text: sent.append(text) or {"tool": "opencode"})
     assert r["tool"] == tool
+    # a wrapper shell's agent is what the model is told runs here, not the shell
+    named = tool if command in tmux.SHELLS and tool != "opencode" else command
+    assert sent[0].startswith(f"[tmux: this pane's foreground process is '{named}'")
 
 
 TTY, NULL = "/dev/pts/1", "/dev/null"
