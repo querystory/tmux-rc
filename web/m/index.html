@@ -121,7 +121,7 @@
       <a id="brand" href="/m" aria-label="tmux-rc sessions"><img src="/icon.svg" alt="" width="28" height="28"><span>tmux-rc</span></a>
       <!-- Search and the list's filter button (sidebar.js adds it, in both layouts) share a row. -->
       <div id="find"><div class="search" role="search"><span id="search-icon"></span><input id="search" type="search" placeholder="Find a session or pane" aria-label="Find a session or pane" autocomplete="off"><button id="clear-search" class="search-clear" type="button" aria-label="Clear search" title="Clear search" hidden></button></div></div>
-      <button id="new-window" class="icon-button" aria-label="New session" title="New session" disabled></button>
+      <button id="new-window" class="icon-button fab" aria-label="New session" title="New session" disabled></button>
       <!-- Settings: the wide sidebar's row; a phone opens it from the drawer. -->
       <button id="settings-open" class="icon-button" aria-label="Settings" title="Settings"></button>
     </header>
@@ -184,6 +184,7 @@
         <section id="fresh-section" hidden><img id="fresh-logo" alt=""><h2>Ready when you are</h2><p id="fresh-meta"></p><div id="fresh-recent" role="group" aria-label="Recent sessions"></div><button id="fresh-resume" type="button"></button></section>
         <section id="question" hidden><h2 id="prompt"></h2><p id="question-items" class="q-items"></p><div id="ask-link"></div><details id="question-command" class="q-command" hidden><summary>Details</summary><pre class="q-cmd"></pre></details><div id="offers" role="group" aria-label="Replies the agent offered"></div><div id="options"></div><p id="answer-status" role="status" hidden></p></section>
         <section id="signin-section" hidden></section>
+        <section id="report-section" hidden></section>
         <section id="link-section" hidden><div id="screen-group" class="link-group" hidden><h3>On screen <span class="count"></span></h3><div id="links"></div></div><div id="pr-group" class="link-group" hidden><h3>Pull requests <span class="count"></span><button id="more-prs" class="link-act" type="button" aria-expanded="false" aria-controls="pr-more" hidden><span></span></button></h3><div id="pr-links"></div><div id="pr-more" hidden></div></div><div id="page-group" class="link-group" hidden><h3>Scratch pages <span class="count"></span><button id="more-pages" class="link-act" type="button"><span></span></button></h3><div id="page-links"></div></div></section>
         <section id="table-section" hidden><div id="tables"></div></section>
         <section id="task-section" hidden><h2>Tasks <span id="task-count"></span></h2><div id="tasks"></div></section>
