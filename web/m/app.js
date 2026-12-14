@@ -1337,7 +1337,9 @@ function render() {
     ...(Array.isArray(pane?.status_entries) ? pane.status_entries.slice(0, 4) : []),
     ({ "plan mode": "Plan mode", "accept edits": "Accept edits", "bypass permissions": "Bypass permissions" })[pane?.mode],
     pane?.agents ? `${pane.agents} agents` : ""].filter(Boolean);
-  reconcile($("session-chips"), chips, (_, i) => i, () => document.createElement("span"), (node, value) => text(node, value));
+  // They sit under the terminal: changing its height in the frame that also changes them
+  // keeps the view where it was, at the tail if it followed it.
+  holdView(() => reconcile($("session-chips"), chips, (_, i) => i, () => document.createElement("span"), (node, value) => text(node, value)));
   // The card holds a question's answers and a finished turn's offers alike.
   const asking = !!pane?.question && needsYou(pane), offers = offersOf(pane).filter(isCommand);
   const question = asking ? pane.question : null, options = answerOptions(question, pane);
