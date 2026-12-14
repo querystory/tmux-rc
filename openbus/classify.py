@@ -602,17 +602,17 @@ class _Shown(NamedTuple):
         return self.string[self.lo:self.hi]
 
 
-def _as_shown(text: str) -> tuple[str, list[int], list[int], list[str]]:
+def _as_shown(text: str, *, pair: bool = True) -> tuple[str, list[int], list[int], list[str]]:
     """The text with each terminal hyperlink ("[label](url)" in the capture) read as its
     label, and for each shown character where it starts and ends in the text (a label's
     first and last take in the link's markup) and the target it links to ("" if none).
     Codex draws a markdown link as "label (url)", both linked: the model reads that as the
-    one link it is, so the repeat shows nothing but closes the label."""
+    one link it is, so with pair the repeat shows nothing but closes the label."""
     shown, starts, ends, targets, pos, last = [], [], [], [], 0, None
     for m in [*_LINK_TARGET_RE.finditer(text), None]:
         lo, hi = (m.start(), m.end()) if m else (len(text), len(text))
         target, close = m and text[m.end(1):hi], text.find(")", hi)
-        if (m and last == (pos, target) and text[pos:lo].lstrip() == "(" and close > 0
+        if (pair and m and last == (pos, target) and text[pos:lo].lstrip() == "(" and close > 0
                 and not set(text[hi:close]) & set("( \t\n")):
             ends[-1] = pos = close + 1
             continue
@@ -649,7 +649,6 @@ def _occurrences(prompt: str, visible: str, *, row: bool = False) -> list[re.Mat
     # matched as quoted on the capture, and with its links as labels on the screen as
     # shown, where each word it quotes with a link must show that same link.
     bare, _, _, quoted = _as_shown(prompt)
-    shown, starts, ends, targets = _as_shown(visible)
     if not bare.split():
         return []  # "" would match anywhere, and a blank label is no question
     links, at = [], 0
@@ -657,9 +656,13 @@ def _occurrences(prompt: str, visible: str, *, row: bool = False) -> list[re.Mat
         at = bare.index(word, at)
         links.append(set(quoted[at:at + len(word)]) - {""})
         at += len(word)
+    # Codex's "label (url)" may be quoted as the one link it reads as, or with its URL.
+    passes = {(prompt, visible): None}  # one if no links
+    for pair in (True, False):
+        shown, starts, ends, targets = _as_shown(visible, pair=pair)
+        passes.setdefault((bare, shown), (starts, ends, targets))
     found = {}
-    passes = dict.fromkeys([(prompt, visible), (bare, shown)])  # one if no links
-    for as_shown, (asked, screen) in enumerate(passes):
+    for (asked, screen), as_shown in passes.items():
         words = (r"(?:[ \t]*\n[ \t]*[│┃╎][ \t]*|[ \t]*[│┃╎][ \t]*\n[ \t]*(?:[│┃╎][ \t]*)?|\s+)"
                  .join("(" + re.escape(w[:-1]).replace(r"\-", r"-(?:[ \t]*\n[ \t]*)?")
                        + re.escape(w[-1]) + ")" for w in asked.split()))
@@ -669,8 +672,9 @@ def _occurrences(prompt: str, visible: str, *, row: bool = False) -> list[re.Mat
         for m in re.finditer(words, screen, re.IGNORECASE | re.MULTILINE):
             if not as_shown:
                 found.setdefault(m.start(), m)
-            elif all(want <= set(targets[m.start(i):m.end(i)])
-                     for i, want in enumerate(links, 1)):
+                continue
+            starts, ends, targets = as_shown
+            if all(want <= set(targets[m.start(i):m.end(i)]) for i, want in enumerate(links, 1)):
                 found.setdefault(starts[m.start()],
                                  _Shown(visible, starts[m.start()], ends[m.end() - 1]))
     return [found[start] for start in sorted(found)]

@@ -1490,7 +1490,8 @@ def test_codex_linked_closing_question_is_on_screen(monkeypatch):
     screen = _sample("353_codex_linked_closing_question")
     url = "https://example-org.github.io/tiles/notes/v2-launch/#summary"
     for prompt in ("Should I publish the release notes?",
-                   f"Should I publish the [release notes]({url})?"):
+                   f"Should I publish the [release notes]({url})?",
+                   f"Should I publish the release notes ({url})?"):
         asked = {"tool": "codex", "activity": "waiting", "waiting_on": "user",
                  "question": {"prompt": prompt, "answer_style": "text"}}
         result = classify(_pane("node"), screen, lambda _s, _t, asked=asked: dict(asked))
@@ -1516,7 +1517,8 @@ def test_prompt_matches_read_links_as_labels_in_capture_order():
     assert classify_mod._occurrences(f"Use [this]{b} instead of [this]{a}?", swap) == []
     assert len(classify_mod._occurrences(f"Use this instead of [this]{b}?", swap)) == 1
     assert len(classify_mod._occurrences(f"Use [this]{a} instead of this?", swap)) == 1
-    assert len(classify_mod._occurrences(f"Ship [the notes]{a}?", f"Ship [the\nnotes]{a}?")) == 1
+    wrapped = f"Ship [the]{a}\n[notes]{a}?"  # a wrapped link is one link per row
+    assert len(classify_mod._occurrences(f"Ship [the notes]{a}?", wrapped)) == 1
 
 
 def test_codex_text_question_without_a_composer_is_not_typed(monkeypatch):
