@@ -14,6 +14,7 @@ minimal dict (idle vs running) so the pipe never breaks.
 
 from __future__ import annotations
 
+import difflib
 import hashlib
 import logging
 import re
@@ -739,7 +740,8 @@ def _ground_visible_fields(
     # With no status chrome, an identity re-read has nothing to read a title from.
     retry = llm_fn(
         prompt, f"{_parser_context(pane, None, host_tool, visible)}\n\n{evidence}"
-        f"{_auto_mode_trailer(visible) if bad_action else ''}",
+        f"{_auto_mode_trailer(visible) if bad_action else ''}"
+        f"{_pane_hints_trailer(host_tool, text, visible)}",
     ) if llm_fn and (bad_action or identity_chrome) else None
     retry = dict(retry) if isinstance(retry, dict) else None
     if retry:
@@ -1093,7 +1095,26 @@ def _with_prior(text: str, prior: list[str]) -> str:
     free. The LAST block is the current screen — the one to report state for."""
     if not prior:
         return text
-    blocks = [f"[earlier frame -{len(prior) - i}]\n{p}" for i, p in enumerate(prior)]
+    frames = [*prior, text]
+    blocks: list[str] = []
+    for i, prev in enumerate(prior):
+        prev_lines = prev.splitlines()
+        next_lines = frames[i + 1].splitlines()
+        removed = [
+            line
+            for tag, i1, i2, _, _ in difflib.SequenceMatcher(
+                None, prev_lines, next_lines
+            ).get_opcodes()
+            if tag in ("delete", "replace")
+            for line in prev_lines[i1:i2]
+        ]
+        if any(line.strip() for line in removed):
+            delta = "\n".join(removed)
+            blocks.append(
+                f"[earlier frame -{len(prior) - i} — lines no longer on screen]\n{delta}"
+            )
+    if not blocks:
+        return text
     blocks.append(f"[current frame — report state for THIS one]\n{text}")
     return "\n\n".join(blocks)
 
@@ -1381,6 +1402,46 @@ def _ground_fresh(result: dict, text: str, visible: str) -> None:
         result["recent_sessions"] = titles
 
 
+def _pane_hints_trailer(process_tool: str | None, text: str, visible: str) -> str:
+    parts: list[str] = []
+    if process_tool == "antigravity":
+        parts.append(
+            "This pane runs Antigravity CLI (agy). Include antigravity among the "
+            "allowed tool values and report tool=antigravity. The selected model "
+            "(Gemini, Argon, Claude, etc.) is its backend, not the host agent. "
+            "A numbered widget's own rows go in \"options\" alone, each row's "
+            "words after its digit, wrapped lines and all. "
+            'A picker it commits with enter ("enter Select") ignores digits, so '
+            "a list whose rows carry digits under a > highlight there is still "
+            'answer_style "cursor", selected on the > row. Its permission box '
+            "(\"Run this command?\") commits on a row's digit wherever the "
+            'highlight sits: it is "menu".'
+        )
+    if process_tool == "freehand":
+        parts.append(
+            "This pane runs Freehand (Microsoft Research's coding agent CLI). Include "
+            "freehand among the allowed tool values and report tool=freehand. The selected "
+            "model (GPT, Claude, Opus, Sonnet, Gemini, etc.) is its backend, not the host "
+            "agent. Its welcome banner shows a braille script 'f' beside 'Freehand v…' and "
+            "'Give the model a freehand!'. Its composer is a '› ' row between two '─' rules "
+            "above a footer ('model · effort · ? for shortcuts' and context bar/cost). "
+            "While working, an activity line above the composer shows '● <status>…  <time> "
+            "· esc to interrupt', optional '$ <cmd>' output, and queued outgoing user "
+            "messages prefixed with '↳ … · at the next step' (never agent questions). "
+            "Modal pickers (/resume, /model, /effort, confirmations) mark the highlighted "
+            'row with "❯ " and are arrow-driven (answer_style "cursor").'
+        )
+    if re.search(
+        r"(?im)^\s*(?:Background terminals\s*:|\d+ background terminals? running\b)", text,
+    ):
+        parts.append(_BACKGROUND_TERMINALS_HINT.strip())
+    if "1. Submit answers" in visible:
+        parts.append(_REVIEW_ANSWERS_HINT.strip())
+    if not parts:
+        return ""
+    return "\n\n" + "\n\n".join(parts)
+
+
 def classify(
     pane: Pane,
     text: str,
@@ -1408,43 +1469,12 @@ def classify(
     # pane. Anchors tool identity when screen CONTENT mentions agents/models (a server
     # log printing gemini-… lines is not the Gemini CLI).
     payload = (f"{_parser_context(pane, repository, process_tool, visible)}\n\n{payload}"
-               f"{_auto_mode_trailer(visible)}")
+               f"{_auto_mode_trailer(visible)}"
+               f"{_pane_hints_trailer(process_tool, text, visible)}")
     result = None
     prompt = ""
     if llm_fn:
         prompt = parser_prompt()
-        # Keep other agents' prompts stable: adding a new tool must not change their reads.
-        if _host_tool(pane) == "antigravity":
-            prompt += ("\nThis pane runs Antigravity CLI (agy). Include antigravity among the "
-                       "allowed tool values and report tool=antigravity. The selected model "
-                       "(Gemini, Argon, Claude, etc.) is its backend, not the host agent. "
-                       "A numbered widget's own rows go in \"options\" alone, each row's "
-                       "words after its digit, wrapped lines and all. "
-                       'A picker it commits with enter ("enter Select") ignores digits, so '
-                       "a list whose rows carry digits under a > highlight there is still "
-                       'answer_style "cursor", selected on the > row. Its permission box '
-                       "(\"Run this command?\") commits on a row's digit wherever the "
-                       'highlight sits: it is "menu".\n')
-        if process_tool == "freehand":
-            prompt += (
-                "\nThis pane runs Freehand (Microsoft Research's coding agent CLI). Include "
-                "freehand among the allowed tool values and report tool=freehand. The selected "
-                "model (GPT, Claude, Opus, Sonnet, Gemini, etc.) is its backend, not the host "
-                "agent. Its welcome banner shows a braille script 'f' beside 'Freehand v…' and "
-                "'Give the model a freehand!'. Its composer is a '› ' row between two '─' rules "
-                "above a footer ('model · effort · ? for shortcuts' and context bar/cost). "
-                "While working, an activity line above the composer shows '● <status>…  <time> "
-                "· esc to interrupt', optional '$ <cmd>' output, and queued outgoing user "
-                "messages prefixed with '↳ … · at the next step' (never agent questions). "
-                "Modal pickers (/resume, /model, /effort, confirmations) mark the highlighted "
-                'row with "❯ " and are arrow-driven (answer_style "cursor").\n'
-            )
-        if re.search(
-            r"(?im)^\s*(?:Background terminals\s*:|\d+ background terminals? running\b)", text,
-        ):
-            prompt += _BACKGROUND_TERMINALS_HINT
-        if "1. Submit answers" in visible:
-            prompt += _REVIEW_ANSWERS_HINT
         result = llm_fn(prompt, payload)
     if not isinstance(result, dict):
         # A failed parse knows nothing about the screen, so it must not INVENT a state.
