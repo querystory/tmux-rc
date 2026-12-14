@@ -607,13 +607,19 @@ def _as_shown(text: str, *, pair: bool = True) -> tuple[str, list[int], list[int
     label, and for each shown character where it starts and ends in the text (a label's
     first and last take in the link's markup) and the target it links to ("" if none).
     Codex draws a markdown link as "label (url)", both linked: the model reads that as the
-    one link it is, so with pair the repeat shows nothing but closes the label."""
+    one link it is, so with pair the repeat shows nothing but closes the label. The repeat
+    must spell the target (its label, cut by a wrap, may run on unlinked), or it is words
+    of its own; one whose label is the URL is captured bare, "[label](url) (url)"."""
     shown, starts, ends, targets, pos, last = [], [], [], [], 0, None
     for m in [*_LINK_TARGET_RE.finditer(text), None]:
         lo, hi = (m.start(), m.end()) if m else (len(text), len(text))
+        if pair and last and last[0] == pos:
+            gap = len(text[pos:lo]) - len(text[pos:lo].lstrip())
+            if text.startswith(last[1][1:], pos + gap):  # the target's markup is "](url)"
+                ends[-1] = pos = pos + gap + len(last[1]) - 1
         target, close = m and text[m.end(1):hi], text.find(")", hi)
         if (pair and m and last == (pos, target) and text[pos:lo].lstrip() == "(" and close > 0
-                and not set(text[hi:close]) & set("( \t\n")):
+                and f"]({m[1]}{text[hi:close]})" == target):
             ends[-1] = pos = close + 1
             continue
         shown.append(text[pos:lo])

@@ -1534,6 +1534,20 @@ def test_prompt_matches_read_links_as_labels_in_capture_order():
     assert len(classify_mod._occurrences(f"Ship [the notes]{a}?", wrapped)) == 1
 
 
+def test_codex_link_repeat_must_spell_its_target():
+    url = "https://example-org.github.io/notes"
+    # A repeat whose label is the URL is captured bare, and still reads as the one link.
+    def link(label):
+        return f"\x1b]8;;{url}\x1b\\{label}\x1b]8;;\x1b\\"
+    bare = tmux._materialize_links(f"Publish the {link('notes')} ({link(url)})?")
+    assert bare == f"Publish the [notes]({url}) ({url})?"
+    assert len(classify_mod._occurrences("Publish the notes?", bare, row=True)) == 1
+    # A parenthetical linking the same target in words of its own is not the repeat.
+    cond = f"Publish the [notes]({url}) ([after review only]({url}))?"
+    assert classify_mod._occurrences("Publish the notes?", cond, row=True) == []
+    assert len(classify_mod._occurrences("Publish the notes (after review only)?", cond)) == 1
+
+
 def test_codex_text_question_without_a_composer_is_not_typed(monkeypatch):
     monkeypatch.setattr(classify_mod, "_host_tool", lambda _pane: "codex")
     screen = _sample("98_codex_device_code_is_not_a_question")
