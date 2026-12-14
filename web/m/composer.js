@@ -192,11 +192,12 @@ export function bindAttach(button, input, target) {
 }
 
 // A page's selected text as the one line a message quotes it by, "" for none: the page is
-// anyone's words on their way to a terminal, so no control character goes and invisible ones
-// are dropped, all but the joiners and tags inside words and emoji. A long one is cut first.
+// anyone's words on their way to a terminal, so no control character goes, and the invisible
+// ones that hide or reorder text (soft hyphen, zero-width space, bidi controls) are dropped.
+// A long one is cut first, and at the end on whole characters as seen (an emoji sequence).
 export function quoteOf(selected, max = 280) {
-  const raw = String(selected), kept = raw.slice(0, 4 * max).replace(/[^\P{Cf}\u200c\u200d\u{e0020}-\u{e007f}]/gu, "");
-  const line = [...kept.replace(/[\s\p{Cc}\p{Cs}]+/gu, " ").trim()], cut = line.length > max || raw.length > 4 * max;
+  const raw = String(selected), kept = raw.slice(0, 4 * max).replace(/[\u00ad\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/gu, "");
+  const line = Array.from(new Intl.Segmenter().segment(kept.replace(/[\s\p{Cc}]+/gu, " ").trim()), (g) => g.segment), cut = line.length > max || raw.length > 4 * max;
   return line.length ? `"${cut ? `${line.slice(0, max).join("").trimEnd()}…` : line.join("")}" ` : "";
 }
 
