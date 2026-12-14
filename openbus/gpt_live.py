@@ -15,6 +15,7 @@ import logging
 import math
 import os
 import re
+import time
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
@@ -36,6 +37,19 @@ ENTRY = live_providers.LiveModel(
 BACKEND = "gpt-5.6-luna"
 URL = "wss://api.openai.com/v1/live/sessions"
 logger = logging.getLogger(__name__)
+# A socket can outlive its phone: a relay held one open for minutes after the uplink died,
+# and GPT-Live narrated pane updates to nobody, billed by the second. The phone sends a mic
+# frame every 40 ms for as long as it is there, silence while muted (the frame_ms framing
+# run_session asks for), so a minute without one means it is gone. A minute, because uplink
+# stalls that later recover run to tens of seconds.
+IDLE_SECONDS = 60
+# GPT-Live drops input faster than "1.2x real-time speed with bursts of at most 5 seconds"
+# (input_audio_rate_limit_exceeded). A phone whose uplink stalls flushes its backlog all at
+# once, so input is paced here: a bucket that refills at real time and holds BURST_SECONDS,
+# comfortably inside that rule. A frame past it is dropped rather than queued: in a live
+# conversation audio seconds late is stale, and a queue drained at real time would keep
+# the whole call that far behind.
+BURST_SECONDS = 3.0
 
 VOICE_PROMPT = """You are the voice of the user's tmux terminal session.
 Speak naturally and concisely, usually one or two sentences. Refer to windows by
@@ -81,6 +95,7 @@ class ProviderError(RuntimeError):
         code = error.get("code") if isinstance(error, dict) else None
         if not isinstance(code, str) or not re.fullmatch(r"[a-z_]{1,64}", code):
             code = "unknown_error"
+        self.code = code
         super().__init__("GPT-Live: " + code)
 
 
@@ -207,6 +222,18 @@ class Session:
         self.pane_hints = self._hints()
         self.last_context = {}
         self.context_lock = asyncio.Lock()
+        self.allowance, self.paced_at = BURST_SECONDS, time.monotonic()
+
+    def pace(self, pcm16k: bytes) -> str | None:
+        """Spend this frame's duration from the bucket; "late" (drop it) if it is empty."""
+        now = time.monotonic()
+        self.allowance = min(BURST_SECONDS, self.allowance + now - self.paced_at)
+        self.paced_at = now
+        seconds = len(pcm16k) / 32000  # 16 kHz PCM16
+        if seconds > self.allowance:
+            return "late"
+        self.allowance -= seconds
+        return None
 
     async def send(self, event):
         await self.ws.send(json.dumps(event))
@@ -333,7 +360,13 @@ class Session:
             if kind == "error":
                 # Error messages may quote context; expose codes, not arbitrary content.
                 self.meter.rec.event("error", provider_event=event)  # local: kept whole
-                raise ProviderError(event)
+                error = ProviderError(event)
+                # Pacing should prevent it, but the provider only dropped some audio and
+                # kept the session: that is no reason to end the call.
+                if error.code != "input_audio_rate_limit_exceeded":
+                    raise error
+                logger.warning("[live] %s; session kept", error)
+                continue
             if kind == "session.output_audio.delta":
                 # Live streams continuous audio; it has no Realtime speech-start /
                 # output-done events. Do not infer interruptions from transcripts:
@@ -514,7 +547,7 @@ async def run_session(browser, watcher, meter):
                 {"type": "status", "status": "listening", "frame_ms": 40}
             )
             tasks = [
-                asyncio.create_task(live._forward_client(browser, session, meter)),  # noqa: SLF001 - shared Live adapter internals
+                asyncio.create_task(live._forward_client(browser, session, meter, IDLE_SECONDS)),  # noqa: SLF001 - shared Live adapter internals
                 asyncio.create_task(session.receive()),
                 asyncio.create_task(session.execute()),
                 asyncio.create_task(live._context_updater(session, watcher)),  # noqa: SLF001 - shared Live adapter internals

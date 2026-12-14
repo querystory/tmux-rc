@@ -24,6 +24,7 @@ from itertools import islice, product
 from pathlib import Path
 from typing import NamedTuple
 
+from .config import summary_language_prompt
 from .tmux import (
     DIM_CLOSE,
     DIM_OPEN,
@@ -34,6 +35,8 @@ from .tmux import (
     PROMPT_GLYPHS,
     VISIBLE_SCREEN,
     Pane,
+    is_interpreter,
+    proc_stat,
     processes,
     program,
     strip_dim,
@@ -266,16 +269,31 @@ def highlighted_row(visible: str, prompt: str, options: list) -> str | None:
         return None
     label = row["label"]
     # A stepper row draws its value between ←/→ arrows ("Autocompact at ‹ 400k › tokens")
-    # that its option leaves out; read so only where the row as drawn names no option.
-    for drawn in (label, _STEPPER_RE.sub(r"\1", label)):
-        named = [option for option in options if isinstance(option, str)
-                 and (drawn == option or drawn.startswith(f"{option}  "))]
-        if named:
-            return named[0] if len(named) == 1 else None
-    return None
+    # that its option leaves out; read so only where the row as drawn names no option. Any
+    # exact match wins before a looser one: "Yes" is not also the start of "Yes please", nor
+    # "Wait ‹ 30s ›" the "Wait" it starts with when "Wait 30s" is an option. A looser match
+    # reads both forms at once, so two options it could be leave the row unnamed.
+    labels = [option for option in options if isinstance(option, str)]
+    forms = (label, _STEPPER_RE.sub(r"\1", label))
+    named = ([option for option in labels if option == forms[0]]
+             or [option for option in labels if option == forms[1]]
+             or [option for option in labels if any(_beside(drawn, option) for drawn in forms)])
+    return named[0] if len(named) == 1 else None
 
 
 _STEPPER_RE = re.compile(r"‹ (.*?) ›")
+
+
+def _beside(drawn: str, option: str) -> bool:
+    """Whether a row as drawn is `option` beside what the widget prints with it, either way
+    the model words the option: the option ahead of a value column ("Auto-compact   true")
+    or a separated description ("Pro plan · Billed monthly"), or an option that carries its
+    description cut where the row wraps ("Pro plan ·" for "Pro plan · Billed monthly"),
+    which only a separator drawn on the row evidences. Never more words of a longer label:
+    "Yes please" is not "Yes", nor "Pro plan Plus" "Pro plan ·"."""
+    return ((drawn.startswith(f"{option} ") and not drawn[len(option) + 1:][:1].isalnum())
+            or (option.startswith(f"{drawn} ")
+                and any(not any(c.isalnum() for c in word) for word in drawn.split())))
 
 
 # The last prompt row, when empty (its greyed suggestion already stripped): an agent idle
@@ -306,6 +324,7 @@ _PROCESS_TOOLS = {
     "antigravity": "antigravity",
     "opencode": "opencode",
     "omp": "omp",
+    "freehand": "freehand",
 }
 # An agent installed through npm or bun runs as `node`/`bun`, so the foreground executable
 # proves nothing; the agent that interpreter runs, found under the pane, does. omp's title
@@ -313,10 +332,12 @@ _PROCESS_TOOLS = {
 # bash`, a script, `uv run`) the foreground is a shell, and the title alone can't be
 # trusted there because it outlives omp, but the title plus a live omp process under the
 # pane can. Other agents get no such shell walk: without a title to corroborate it, a
-# suspended or backgrounded agent under an idle shell would claim the pane.
-def _programs(pid: str) -> set[str]:
-    """Programs among `pid` and its descendants."""
-    return {program(p) for p in processes(pid)}
+# suspended or backgrounded agent under an idle shell would claim the pane. For the same
+# reason an interpreter's walk counts only the terminal's foreground group, so a stopped
+# agent beside a foreground `python3 server.py` proves nothing.
+def _programs(pid: str, group: str | None = None) -> set[str]:
+    """Programs among `pid` and its descendants, only those in process `group` if given."""
+    return {program(p) for p in processes(pid) if group is None or proc_stat(p)[2:3] == [group]}
 
 
 def _host_tool(pane: Pane) -> str | None:
@@ -324,12 +345,13 @@ def _host_tool(pane: Pane) -> str | None:
     if tool := _PROCESS_TOOLS.get(pane.current_command):
         return tool
     omp_title = OMP_TITLE_RE.match(pane.title)
-    hosted = pane.current_command in INTERPRETERS
-    if hosted and omp_title:
+    hosted = is_interpreter(pane.current_command)
+    if pane.current_command in INTERPRETERS and omp_title:
         return "omp"
     if not pane.pid or not (hosted or omp_title):
         return None
-    found = _programs(pane.pid) & (_PROCESS_TOOLS.keys() if hosted else {"omp"})
+    group = proc_stat(pane.pid)[5:6] if hosted else []  # the terminal's foreground group
+    found = _programs(pane.pid, *group) & (_PROCESS_TOOLS.keys() if hosted else {"omp"})
     return _PROCESS_TOOLS[found.pop()] if len(found) == 1 else None
 
 
@@ -405,6 +427,22 @@ input, or waiting/external when it says it is waiting for real coding agents). O
 include actual spawned-agent contexts.
 """
 
+# The review tab of Claude Code's multi-question picker lists the answers above two
+# numbered rows, which the shared prompt reads as a list to quote (items) rather than
+# the widget's own replies: no buttons. Every shared-prompt wording tried that fixed it
+# flipped unrelated Claude samples, so it rides only on the screen that shows it. Newer
+# Claude Code drops the "Review your answers" heading and names Enter in its footer, so
+# the gate is the Submit row both layouts draw.
+_REVIEW_ANSWERS_HINT = """
+Claude Code's review screen, the last tab of its multi-question picker, lists the chosen
+answers above "❯ 1. Submit answers" / "2. Cancel". It is a menu whatever its footer says,
+since the digit submits: those rows are the question's "options", each the row's words
+after its digit, and its "prompt" stops above them (a summary drawing "Size:  Large" over
+"Crust:  Thin" is quoted "Size:  Large\nCrust:  Thin"). "items" belongs to a typed question
+naming rows of the agent's message; this is a menu, so its question has prompt, options and
+answer_style alone.
+"""
+
 # The production parser prompt lives in parser_prompt.txt (a load-bearing ~120-line
 # artifact — kept as its own file so it can be edited/diffed as prose, not wrangled
 # inside a Python string). Stable between edits ⇒ hits Gemini's context cache.
@@ -435,12 +473,19 @@ def compose_prompt(read_prompt) -> str:
     return prompt
 
 
+# The eval harness's `--prompt` candidate appends this same suffix when its callable
+# runs. The language is chosen per sample, after the fragments are composed.
+PARSER_SUMMARY_FIELDS = "`headline`, each `events[].text` and `events[].meta`"
+
+
 def parser_prompt() -> str:
-    return compose_prompt(_load_prompt)
+    return compose_prompt(_load_prompt) + summary_language_prompt(PARSER_SUMMARY_FIELDS)
 
 
 def bootstrap_prompt() -> str:
-    return _load_prompt("bootstrap_prompt.txt")
+    return _load_prompt("bootstrap_prompt.txt") + summary_language_prompt(
+        "`name`, `summary`, and each `events[].text`"
+    )
 
 
 def _codex_model_segments(line: str) -> list[int]:
@@ -865,7 +910,15 @@ _ASK_SYSTEM = (
     "point. State only what the screen shows: no guesses about versions or risks beyond "
     "it."
 )
+ASK_MAX = 300  # a text question's ask: a sentence or two, well inside push.PUSH_BODY_MAX
 _asks: dict[tuple, str] = {}  # by (prompt, widget): one call per ask, not per tick
+
+
+def _card_line(value, limit: int) -> str:
+    """A model's sentence as a card prints it: one printable line of at most `limit`
+    characters, else ""."""
+    line = " ".join(value.split()) if isinstance(value, str) else ""
+    return line if len(line) <= limit and line.isprintable() else ""
 
 
 def is_approval(question: dict) -> bool:
@@ -884,12 +937,11 @@ def _restate(question: dict, replies_fn) -> str | None:
         options = [o for o in question.get("options") or () if isinstance(o, str)]
         reply = replies_fn(_ASK_SYSTEM, "\n\n".join(
             [question["context"], question["prompt"], "Options: " + " / ".join(options)]))
-        ask = reply.get("ask") if isinstance(reply, dict) else None
-        ask = " ".join(ask.split()) if isinstance(ask, str) else ""
+        ask = _card_line(reply.get("ask") if isinstance(reply, dict) else None, 160)
         # Only the asked-for shape replaces the prompt (and becomes the push body); stray
         # prose falls back to the grounded prompt. The length allows the mismatch form.
         if ask.startswith(("The agent wants to ", "The agent says it will ")) and (
-                ask.endswith(" Continue?") and len(ask) <= 160 and ask.isprintable()):
+                ask.endswith(" Continue?")):
             if len(_asks) > 256:
                 _asks.clear()
             _asks[key] = ask
@@ -1106,10 +1158,12 @@ def _auto_mode_trailer(visible: str) -> str:
 
 
 def _parser_context(pane: Pane, repository: str | None, host_tool: str | None,
-                    visible: str = "") -> str:
+                    visible: str = "", known: tuple[str, ...] = ()) -> str:
     context = f"[tmux: this pane's foreground process is '{pane.current_command}'"
     if repository:
         context += f"; GitHub repository is '{repository}'"
+    if others := sorted(set(known) - {repository}):
+        context += f"; other local checkouts' GitHub repositories are {', '.join(others)}"
     if mode := claude_mode(visible):
         context += f"; Claude Code's status line shows its mode: '{mode}'"
     # The title's live state must reach the model before an old Ask card can override it.
@@ -1120,18 +1174,21 @@ def _parser_context(pane: Pane, repository: str | None, host_tool: str | None,
     return context + "]"
 
 
-def _working_prs(value, repository: str | None, text: str) -> list[dict]:
+def _working_prs(value, repository: str | None, text: str,
+                 known: tuple[str, ...] = ()) -> list[dict]:
     """Validate the model's semantic PR associations before they become sticky state.
 
-    A PR's repository must be grounded: the pane's own origin, or that exact repo and
-    number written together on screen. Left to itself the model names a repo after the
-    cwd folder ("qs") or pairs a bare #N with every repo the screen mentions."""
+    A PR's repository must be grounded: the pane's own origin, another local checkout's
+    (`known`, which the model is shown and picks from by what the screen says the work is
+    in), or that exact repo and number written together on screen. Left to itself the
+    model names a repo after the cwd folder ("qs") or pairs a bare #N with every repo the
+    screen mentions."""
     if not isinstance(value, list):
         return []
     out = []
     seen = set()
     cited = {(m[2].lower(), int(m[3])) for m in _QUALIFIED_PR_RE.finditer(strip_dim(text))}
-    own = (repository or "").lower()
+    local = {r.lower() for r in (repository, *known) if r}
     for item in value:
         if not isinstance(item, dict) or not isinstance(item.get("repo"), str):
             continue
@@ -1151,7 +1208,7 @@ def _working_prs(value, repository: str | None, text: str) -> list[dict]:
         ):
             continue
         key = (repo.lower(), number)
-        if key in seen or (key[0] != own and key not in cited):
+        if key in seen or (key[0] not in local and key not in cited):
             continue
         seen.add(key)
         out.append({"repo": repo, "number": number})
@@ -1161,13 +1218,13 @@ def _working_prs(value, repository: str | None, text: str) -> list[dict]:
 
 
 def bootstrap(
-    pane: Pane, text: str, llm_fn, repository: str | None = None
+    pane: Pane, text: str, llm_fn, repository: str | None = None, known: tuple[str, ...] = (),
 ) -> dict | None:
     """One-time deep read of a pane's scrollback → {name, summary, events}, seeding the
     card before live watching has accumulated anything. Events come back flagged
     historical=True (reconstructed, not observed — the UI dims them). Returns None on
     any failure so the caller can retry later."""
-    payload = f"{_parser_context(pane, repository, _host_tool(pane))}\n\n{text}"
+    payload = f"{_parser_context(pane, repository, _host_tool(pane), known=known)}\n\n{text}"
     result = llm_fn(bootstrap_prompt(), payload)
     if not isinstance(result, dict) or not isinstance(result.get("summary"), str):
         return None
@@ -1182,7 +1239,7 @@ def bootstrap(
         "summary": result["summary"].strip(),
         "name": name,
         "events": events,
-        "working_prs": _working_prs(result.get("working_prs"), repository, text),
+        "working_prs": _working_prs(result.get("working_prs"), repository, text, known),
     }
 
 
@@ -1344,7 +1401,8 @@ def _ground_fresh(result: dict, text: str, visible: str) -> None:
         result["recent_sessions"] = titles
 
 
-def classify(
+# PLR0913 is suppressed below: each argument is one separate thing the watcher knows of the pane.
+def classify(  # noqa: PLR0913
     pane: Pane,
     text: str,
     llm_fn=None,
@@ -1355,11 +1413,14 @@ def classify(
     replies_fn=None,
     reply: str | None = None,
     turn_live: bool | None = None,
+    *,
+    known: tuple[str, ...] = (),
 ) -> dict:
     """Parse `pane` into a plain dict for the UI. `llm_fn(system, text) -> dict|None`
     is the Gemini parser. `prior` = recent prior captures (continuity); `recent_events`
     = events already reported (so the model doesn't repeat them). `prev_activity` is the
-    pane's last classified activity, held onto when the parse fails (see below). `reply`
+    pane's last classified activity, held onto when the parse fails (see below). `known`
+    is the GitHub repositories of other local checkouts, which a PR may belong to. `reply`
     is the agent's last message from its transcript, whose code blocks become copyables;
     `turn_live` whether Codex's rollout has its turn open (transcript.turn_live).
     Returns the model's JSON with pane_id/label merged in; on no/failed LLM a minimal
@@ -1370,7 +1431,7 @@ def classify(
     # Ground truth the model can't hallucinate past: tmux's foreground process for the
     # pane. Anchors tool identity when screen CONTENT mentions agents/models (a server
     # log printing gemini-… lines is not the Gemini CLI).
-    payload = (f"{_parser_context(pane, repository, process_tool, visible)}\n\n{payload}"
+    payload = (f"{_parser_context(pane, repository, process_tool, visible, known)}\n\n{payload}"
                f"{_auto_mode_trailer(visible)}")
     result = None
     prompt = ""
@@ -1383,12 +1444,31 @@ def classify(
                        "(Gemini, Argon, Claude, etc.) is its backend, not the host agent. "
                        "A numbered widget's own rows go in \"options\" alone, each row's "
                        "words after its digit, wrapped lines and all. "
-                       "Its pickers ignore digits, so a list whose rows carry digits under a "
-                       '> highlight is still answer_style "cursor", selected on the > row.\n')
+                       'A picker it commits with enter ("enter Select") ignores digits, so '
+                       "a list whose rows carry digits under a > highlight there is still "
+                       'answer_style "cursor", selected on the > row. Its permission box '
+                       "(\"Run this command?\") commits on a row's digit wherever the "
+                       'highlight sits: it is "menu".\n')
+        if process_tool == "freehand":
+            prompt += (
+                "\nThis pane runs Freehand (Microsoft Research's coding agent CLI). Include "
+                "freehand among the allowed tool values and report tool=freehand. The selected "
+                "model (GPT, Claude, Opus, Sonnet, Gemini, etc.) is its backend, not the host "
+                "agent. Its welcome banner shows a braille script 'f' beside 'Freehand v…' and "
+                "'Give the model a freehand!'. Its composer is a '› ' row between two '─' rules "
+                "above a footer ('model · effort · ? for shortcuts' and context bar/cost). "
+                "While working, an activity line above the composer shows '● <status>…  <time> "
+                "· esc to interrupt', optional '$ <cmd>' output, and queued outgoing user "
+                "messages prefixed with '↳ … · at the next step' (never agent questions). "
+                "Modal pickers (/resume, /model, /effort, confirmations) mark the highlighted "
+                'row with "❯ " and are arrow-driven (answer_style "cursor").\n'
+            )
         if re.search(
             r"(?im)^\s*(?:Background terminals\s*:|\d+ background terminals? running\b)", text,
         ):
             prompt += _BACKGROUND_TERMINALS_HINT
+        if "1. Submit answers" in visible:
+            prompt += _REVIEW_ANSWERS_HINT
         result = llm_fn(prompt, payload)
     if not isinstance(result, dict):
         # A failed parse knows nothing about the screen, so it must not INVENT a state.
@@ -1512,7 +1592,9 @@ def classify(
             and not question.get("options") and result.get("tool") != "shell"
             and not any(o.startswith("! ") for o in result.get("offers", ()))
             and (asked := _question_prompt(question))
-            and (options := _reply_options(asked.strip(), replies_fn))):
+            # Buttons for the question as the phone prints it, so they read alone as it does.
+            and (options := _reply_options(
+                _card_line(question.get("ask"), ASK_MAX) or asked.strip(), replies_fn))):
         question["options"] = options
     if result.get("tool") == "claude" and _tabbed_panel_open(visible):
         # Authoritative over the model, a failed parse included: the screen is a settings
@@ -1551,9 +1633,11 @@ def classify(
                                     picker_layout=read.position.layout,
                                     picker_line=read.position.line)
     if isinstance(question, dict):
-        # The widget's rows and their restatement are read here, never passed through.
-        for key in ("context", "ask"):
-            question.pop(key, None)
+        # The widget's rows and their restatement are read here, never passed through. A
+        # text question's ask is the model's own wording of its prompt for the phone, where
+        # the screen is out of view: the prompt, checked on screen, is its evidence.
+        question.pop("context", None)
+        worded = _card_line(question.pop("ask", None), ASK_MAX)
         # The rows the model cites for the question, and what they decide, must be on screen.
         items = question.pop("items", None)
         view = _ask_view(text) if result.get("tool") == "claude" else visible
@@ -1594,6 +1678,8 @@ def classify(
             question.pop("options", None)
         if style != "key":
             question.pop("keys", None)
+        if style == "text" and worded:
+            question["ask"] = worded
         # Numbered menus only: a cursor picker is a plain choice, never an approval.
         if context := style == "menu" and asked and _widget_text(asked, visible):
             question["context"] = context
@@ -1779,7 +1865,7 @@ def classify(
     if not _quoted(result.get("model"), visible):
         result.pop("model", None)
     working_prs = _working_prs(
-        result.get("working_prs"), repository, "\n".join([*(prior or []), text]))
+        result.get("working_prs"), repository, "\n".join([*(prior or []), text]), known)
     if working_prs:
         result["working_prs"] = working_prs
     else:

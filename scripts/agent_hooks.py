@@ -96,15 +96,20 @@ def check() -> int:
             if tools := missing(settings, event, matcher, marker):
                 tail = f" for {', '.join(tools)}" if matcher else ""
                 problems.append(f"{path}: no {event} hook ({marker}){tail}")
-    is_active = ["systemctl", "--user", "is-active", "--quiet", "tmux-rc.service"]
-    if not shutil.which("systemctl") or subprocess.run(is_active, check=False).returncode:
-        problems.append("tmux-rc.service is not running (make install-units)")
+    # The digest timer is its own install: without it the dashboard's Digest card just
+    # never appears, which reads as a missing feature rather than a missing setup step.
+    units = (("is-active", "tmux-rc.service", "running", "install-units"),
+             ("is-enabled", "tmux-rc-digest.timer", "enabled", "install-digest"))
+    for verb, unit, state, fix in units:
+        query = ["systemctl", "--user", verb, "--quiet", unit]
+        if not shutil.which("systemctl") or subprocess.run(query, check=False).returncode:
+            problems.append(f"{unit} is not {state} (make {fix})")
     for p in problems:
         print(f"MISSING  {p}")
     if problems:
-        print("Fix with `make install-agent-hooks` (and `make install-units` for the service).")
+        print("Fix with `make install-agent-hooks`, or the make target named beside a unit.")
         return 1
-    print("ok: agent hooks, guard, agent-history and tmux-rc.service are in place")
+    print("ok: agent hooks, guard, agent-history, tmux-rc.service and the digest timer are set up")
     return 0
 
 

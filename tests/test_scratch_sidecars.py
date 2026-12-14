@@ -164,7 +164,8 @@ def test_a_shot_runs_the_bundled_shell_in_a_throwaway_profile(tmp_path, monkeypa
     assert "--proxy-bypass-list=<-loopback>;127.0.0.1:1" in argv  # nothing else reachable
     profile = next(a for a in argv if a.startswith("--user-data-dir="))[16:]
     assert Path(profile).parent == Path(tempfile.gettempdir()) and not Path(profile).exists()
-    assert not any(str(Path.home()) in a for a in argv)
+    # nothing of the home dir, the temp root aside (which may sit in it: TMPDIR=~/.cache/tmp)
+    assert not any(str(Path.home()) in a.replace(tempfile.gettempdir(), "") for a in argv)
     with Image.open(out) as im:
         assert (im.format, im.size) == ("WEBP", S.THUMB)
     assert out.stat().st_mtime == 1234  # the version it shows, not when it was saved

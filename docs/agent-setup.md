@@ -6,8 +6,8 @@ that it watches what a pane *renders* and integrates with no agent in particular
 unconfigured agent works. These settings make it work *better*, and two of them make it
 work considerably cheaper.
 
-tmux-rc recognises Claude Code, Codex, Gemini CLI, Antigravity CLI (`agy`), OpenCode and
-omp, and the **+** menu launches each of them (`TMUXRC_LAUNCHERS` adds variants such as a
+tmux-rc recognises Claude Code, Codex, Gemini CLI, Antigravity CLI (`agy`), OpenCode,
+omp and Freehand (`freehand`), and the **+** menu launches each of them (`TMUXRC_LAUNCHERS` adds variants such as a
 pinned model). Anything else is read as a shell.
 
 ## Why your agent's settings are tmux-rc's business at all
@@ -95,7 +95,7 @@ column of identical headings.
 "Looks deliberate" is judged on the name itself, not on who set it. tmux names a window
 after the command that launched it, so the rejected set names the shells and runtimes
 *and the agent CLIs it knows about* (`claude`, `codex`, `gemini`, `agy`, `antigravity`,
-`opencode`, `omp`, `aider`): they
+`opencode`, `omp`, `freehand`, `aider`): they
 would otherwise be rows headed only by the command name, and a qualified coordinate tells
 them apart. It is a literal list, so a CLI that is not on it is taken at face value and
 its auto-name collides as before — one more reason to rename the window yourself. The
@@ -227,6 +227,31 @@ restart the daemon (`systemctl --user restart tmux-rc`). Leading `VAR=value` ass
 accepted by the launcher preflight check as-is. Because `agy` still runs a shared local
 daemon under `~/.gemini/antigravity-cli/daemon/`, test both entries side by side if you plan
 to keep personal OAuth and ADC panes open simultaneously.
+
+## Plan usage for Antigravity (`agy`) and Gemini CLI
+
+The plan meters (Settings › Plan usage) cover Antigravity CLI and Gemini CLI logins as well
+as Claude and Codex ones. Nothing needs setting up, but a few things decide what shows:
+
+- **Each CLI's own sign-in, from the OS keyring.** `agy` keeps its Google login in one
+  keyring slot for the whole machine, as does Gemini CLI (or in `~/.gemini/oauth_creds.json`
+  on older builds), so there is at most one account of each, named by its email. The daemon
+  reads the slot over the desktop's Secret Service; a locked keyring, or a machine with none
+  (a headless box without `gnome-keyring`), shows no meters.
+- **The token is the CLI's, and only the CLI refreshes it.** An access token lasts about an
+  hour and `agy` renews it while it runs. With no `agy` pane and an expired token the account
+  drops out of the strip until `agy` runs again; with a pane, it reads "unavailable" until
+  then.
+- **gcloud ADC sessions are not metered.** An `AGY_ADC_AUTH=true agy` pane (or Gemini CLI on
+  ADC) bills a Google Cloud project, which has no plan window to show.
+- **A 5-hour and a weekly meter per pool for Antigravity**, as its `/usage` screen shows:
+  "Antigravity · Gemini" and "Antigravity · Claude & GPT" (one pool), on the same charts as
+  Claude's and Codex's. Gemini CLI has a daily meter per model family ("Gemini CLI · Pro"). A
+  family shows once it has been used (in the last 30 days); a pool nothing has started reads
+  "not started".
+
+The numbers come from the same undocumented Cloud Code endpoints the CLIs call, so they can
+change shape or vanish; see [plan usage](design/plan-usage.md) ("Sources, and why each").
 
 ## What this all adds up to
 

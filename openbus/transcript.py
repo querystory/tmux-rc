@@ -14,17 +14,19 @@ import json
 import os
 import re
 import time
+from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 
 from . import plan_usage, tmux
-from .classify import _programs
-from .expunge import codex_status_segments
+from .classify import _host_tool, _programs
+from .expunge import codex_names, codex_status_line, codex_status_segments, codex_thread
 from .tmux import Pane
 
 # The final message sits at the end, but a session's file grows to megabytes (pasted
 # images, tool output); reading only its tail keeps this cheap on every parse.
 _TAIL = 1 << 20
+_READ_MAX = 64 << 20  # the Old sessions reader looks back this far for earlier turns
 # Conversation entries: Claude's messages and tool calls, Codex's response items and events
 # (all but its token counts).
 _SAID = frozenset({"user", "assistant", "response_item", "event_msg"})
@@ -45,23 +47,28 @@ def _stamp(path: Path) -> tuple[int, int]:
     return st.st_mtime_ns, st.st_size
 
 
+UNREADABLE = "unreadable"  # a transcript line that isn't a JSON object
+
+
 # A pane's reply, turn and model each read the same tail as its file stands: one decode.
 @lru_cache(maxsize=8)
-def _entries(path: Path, _stat: tuple) -> tuple[dict, ...]:
+def _entries(path: Path, _stat: tuple, tail: int = _TAIL) -> tuple[dict, ...]:
     try:
         with path.open("rb") as f:
             size = f.seek(0, os.SEEK_END)
-            f.seek(max(0, size - _TAIL))
-            lines = f.read().splitlines()[size > _TAIL:]  # a cut-short first line goes
+            f.seek(max(0, size - tail))
+            lines = f.read().splitlines()[size > tail:]  # a cut-short first line goes
     except OSError:
         return ()
     entries = []
     for line in lines:
         try:
-            entries.append(json.loads(line))
+            e = json.loads(line)
         except ValueError:
-            continue
-    return tuple(e for e in entries if isinstance(e, dict))
+            e = None
+        # A line that isn't a record keeps its place: it may be the newest message (_said_at).
+        entries.append(e if isinstance(e, dict) else {"type": UNREADABLE})
+    return tuple(entries)
 
 
 def _started(pid: int) -> str | None:
@@ -73,7 +80,7 @@ def _started(pid: int) -> str | None:
 @lru_cache(maxsize=256)
 def _claude_sessions(home: Path, pane_pid: str | None, _registry: tuple) -> tuple:
     """Claude registers each running process in sessions/<pid>.json; those running under
-    this pane name its sessions. Answers (pid, start, session id) for each."""
+    this pane name its sessions. Answers (pid, start, registration) for each."""
     found = []
     for reg in (home / "sessions").glob("*.json"):
         try:
@@ -86,7 +93,7 @@ def _claude_sessions(home: Path, pane_pid: str | None, _registry: tuple) -> tupl
         started = _started(pid)
         if (started and pane_pid and int(pane_pid) in tmux.ancestors(pid)
                 and _UUID_RE.fullmatch(sid) and str(data.get("procStart")) == started):
-            found.append((pid, started, sid))
+            found.append((pid, started, data))
     return tuple(found)
 
 
@@ -97,15 +104,28 @@ def _codex_rollout(home: Path, thread: str, _today: tuple) -> Path | None:
     return max((home / "sessions").glob(f"*/*/*/rollout-*-{thread}*.jsonl"), default=None)
 
 
+@lru_cache(maxsize=16)
+def _codex_index(home: Path, _names: tuple, _config: tuple) -> tuple[dict, list]:
+    """Codex's thread names and status line items under `home`, read again only when
+    session_index.jsonl or config.toml changes."""
+    return codex_names(home), codex_status_line(home)
+
+
 def _codex_file(pane: Pane, text: str) -> Path | None:
-    """Codex's app-server, not the pane's process, holds the rollout, so the thread id
-    comes from the status bar (when configured to show it), as live._codex_pane does.
-    A shell can print a captured footer, so Codex must also be running in the pane."""
+    """Codex's app-server, not the pane's process, holds the rollout, so the thread is the
+    id on the status bar, else the thread the pane's title names, as live._codex_pane finds
+    it: a bar cut to a phone's width, or configured without `session-id`, shows no id.
+    A shell can print a captured footer, so Codex must also be running in the pane; for a
+    title, which outlives Codex, in front of it (_host_tool), as no other pane is walked."""
     ids = {s for s in codex_status_segments(text) if _UUID_RE.fullmatch(s)}
-    if len(ids) != 1 or not (pane.pid and "codex" in _programs(pane.pid)):
+    one = len(ids) == 1
+    if not (pane.pid and ("codex" in _programs(pane.pid) if one else _host_tool(pane) == "codex")):
         return None
     home = _home(pane, "codex")
-    return _codex_rollout(home, ids.pop(), _stamp(home / "sessions" / time.strftime("%Y/%m/%d")))
+    names, shown = _codex_index(home, _stamp(home / "session_index.jsonl"),
+                                _stamp(home / "config.toml"))
+    sid = ids.pop() if one else codex_thread(names, pane.title, shown, text)
+    return sid and _codex_rollout(home, sid, _stamp(home / "sessions" / time.strftime("%Y/%m/%d")))
 
 
 def _text(blocks) -> str | None:
@@ -115,16 +135,49 @@ def _text(blocks) -> str | None:
     return "\n\n".join(texts) or None
 
 
-def _claude_file(pane: Pane) -> Path | None:
+def claude_session(pane: Pane) -> dict | None:
+    """The registration of the one Claude running under the pane (sessions/<pid>.json:
+    pid, sessionId, cwd, status, ...) with its config dir as `home` and its transcript's
+    path, None until written, as `transcript`; or None."""
     claude = _home(pane, "claude")
     registry = tuple((p.name, _stamp(p)) for p in sorted((claude / "sessions").glob("*.json")))
     # Checked afresh: a process can exit (and its pid be reused) and the transcript
     # appear after its registration, all with the registry unchanged. With several still
     # running under the pane (one suspended behind another), which is on screen is unknown.
-    live = [sid for pid, started, sid in _claude_sessions(claude, pane.pid, registry)
+    live = [reg for pid, started, reg in _claude_sessions(claude, pane.pid, registry)
             if _started(pid) == started]
-    return (len(live) == 1
-            and next((claude / "projects").glob(f"*/{live[0]}.jsonl"), None)) or None
+    if len(live) != 1:
+        return None
+    path = next((claude / "projects").glob(f"*/{live[0]['sessionId']}.jsonl"), None)
+    return {**live[0], "home": str(claude), "transcript": path}
+
+
+def _claude_file(pane: Pane) -> Path | None:
+    return (reg := claude_session(pane)) and reg["transcript"]
+
+
+def said_at(path: Path) -> float | None:
+    """When the conversation last moved: the newest user or assistant entry in the
+    transcript or its subagents' (a background agent writes only there). Every user entry
+    counts, not only a person's: a coordinator's message or a task notification is the
+    session in use too. Never a file's mtime, which moves without a message. None when any
+    file's is unknown (a message longer than the tail read hides it), not the others' time."""
+    files = [path, *path.with_suffix("").glob("subagents/*.jsonl")]
+    times = [_said_at(f, _stamp(f)) for f in files]
+    return None if None in times else max(times)
+
+
+@lru_cache(maxsize=1024)
+def _said_at(path: Path, _stat: tuple) -> float | None:
+    for e in reversed(_entries(path, _stat)):
+        if e.get("type") == UNREADABLE:
+            return None  # maybe a message, its time unknown: never an older one's
+        if e.get("type") in ("user", "assistant"):
+            try:
+                return datetime.fromisoformat(e["timestamp"]).timestamp()
+            except (KeyError, TypeError, ValueError):
+                return None  # the newest message's time unknown: never an older one's
+    return None
 
 
 def _path(pane: Pane, text: str) -> Path | None:
@@ -238,24 +291,132 @@ def _claude_model(path: Path, _stat: tuple) -> str | None:
 def _reply(path: Path, _stat: tuple) -> str | None:
     reply = None
     for e in _entries(path, _stat):
-        msg = e.get("message") if not e.get("isSidechain") else None
-        content = msg.get("content") if isinstance(msg, dict) else None
-        # Codex has written both {item_completed, item: {type: AgentMessage, ...}} and
-        # the older flat {type: agent_message, message: "..."} event shapes.
-        event = e.get("payload") if e.get("type") == "event_msg" else None
-        event = event if isinstance(event, dict) else {}
-        item = event.get("item") if isinstance(event.get("item"), dict) else event
-        kind = item.get("type") or e.get("type")
-        if kind == "assistant":
-            reply = _text(content) or reply
-        elif kind == "AgentMessage":
-            reply = _text(item.get("content")) or reply
-        elif kind == "agent_message" and isinstance(item.get("message"), str):
-            reply = item["message"] or reply
-        elif kind in ("UserMessage", "user_message") or (kind == "user" and (
-                # Only a person's (or a headless run's) prompt starts a turn, as in
-                # agent-history; reminders and task notifications are user-role too.
-                (isinstance(e.get("origin"), dict) and e["origin"].get("kind") == "human")
-                or e.get("promptSource") == "sdk")):
+        who, content = _spoken(e)
+        if who == "assistant":
+            reply = _words(content) or reply
+        elif who == "user":
             reply = None
     return reply
+
+
+# Codex has written both {item_completed, item: {type: AgentMessage, content}} and the older
+# flat {type: agent_message, message} event shapes.
+_CODEX_WHO = {"AgentMessage": "assistant", "agent_message": "assistant",
+              "UserMessage": "user", "user_message": "user"}
+
+
+def _spoken(e: dict) -> tuple[str | None, object]:
+    """Who said a Claude or Codex entry, and its content: "user" for a person, "assistant"
+    for the agent, "message" for other text sent in. (None, None) for anything else."""
+    if e.get("type") == "event_msg" and isinstance(event := e.get("payload"), dict):
+        item = event["item"] if isinstance(event.get("item"), dict) else event
+        return _CODEX_WHO.get(item.get("type")), item.get("content") or item.get("message")
+    if e.get("type") not in ("user", "assistant") or e.get("isSidechain"):
+        return None, None
+    msg = e.get("message")
+    return ("assistant" if e["type"] == "assistant" else "user" if _typed(e) else "message",
+            msg.get("content") if isinstance(msg, dict) else None)
+
+
+def _words(content) -> str | None:
+    return content if isinstance(content, str) else _text(content)
+
+
+def _typed(e: dict) -> bool:
+    """Whether a Claude user entry is a person's (or a headless run's) prompt, as in
+    agent-history: reminders, task notifications and peers' messages are user-role too."""
+    return (isinstance(e.get("origin"), dict) and e["origin"].get("kind") == "human") \
+        or e.get("promptSource") == "sdk"
+
+
+def turns(path: Path, n: int, chars: int = 2000, reader: bool = False) -> list[tuple[str, str]]:
+    """A Claude or Codex conversation's last `n` turns, oldest first, each as (who, text): "user"
+    for a prompt a person typed, "message" for other text sent in (a peer's message, a
+    task notification), "assistant" for the agent's words. Tool calls and results carry
+    no text and drop out; one speaker's run of entries is one turn, its last `chars` kept.
+    `reader` is the Old sessions reader's form: only the person and the agent, each tool
+    call folded to one line of its name and first argument, read back past the usual tail
+    (up to _READ_MAX, uncached) until `n` turns are found or the file begins."""
+    stamp, tail = _stamp(path), _TAIL
+    while True:
+        out = _turns(_entries(path, stamp) if tail == _TAIL
+                     else _entries.__wrapped__(path, stamp, tail), reader)
+        if not reader or len(out) >= n or tail >= min(stamp[1], _READ_MAX):
+            return [(who, text[-chars:] if len(text) <= chars or not reader  # the reader says so
+                     else _clip(text, chars) if who == "assistant" else "..." + text[-chars:])
+                    for who, text in out[-n:]]
+        tail *= 8
+
+
+def _clip(text: str, chars: int) -> str:
+    """The reader's cut of a long agent turn, which it renders as Markdown: the last `chars`,
+    from a line break near the start (else a word's), so no bold or list item begins mid-way,
+    with the code span or fence the cut lands in opened again. It says so."""
+    tail = text[-chars:]
+    line = tail.find("\n")
+    tail = tail[line + 1:] if 0 <= line < chars // 4 else (tail.split(None, 1) or [""])[-1]
+    opened = _unclosed(text[:len(text) - len(tail)])
+    if opened.endswith("`"):  # a span is one only if its paragraph closes it: else a literal
+        rest = tail.split("\n\n")[0]
+        opened *= opened in "".join(c if c == "`" else " " for c in rest).split()
+    return "...\n" + opened + tail
+
+
+def _unclosed(text: str) -> str:
+    """The run that opened the code span or fence `text` ends inside (a fence's with its line
+    break), else "", read as Markdown does. A fence is a line starting with three or more
+    backticks or tildes (backticks: none after them on that line), closed by a line of only
+    as many of the same. A span is closed by a backtick run as long and ends with its
+    paragraph; a backslash keeps a backtick outside one literal."""
+    fence = span = ""
+    for line in text.splitlines():
+        mark = line.strip()
+        run = mark[:len(mark) - len(mark.lstrip(mark[0]))] if mark[:1] in ("`", "~") else ""
+        if fence:
+            if run == mark and run[:1] == fence[0] and len(run) >= len(fence):
+                fence = ""
+            continue
+        if len(run) >= 3 and (run[0] == "~" or "`" not in mark[len(run):]):
+            fence, span = run, ""
+            continue
+        if not mark:
+            span = ""
+        i = 0
+        while (i := line.find("`", i)) >= 0:
+            j = len(line) - len(line[i:].lstrip("`"))
+            if not span and (i - len(line[:i].rstrip("\\"))) % 2:  # an escaped backtick is literal
+                j = i + 1
+            elif not span:
+                span = line[i:j]
+            elif span == line[i:j]:
+                span = ""
+            i = j
+    return fence + "\n" * bool(fence) or span
+
+
+def _turns(entries: tuple[dict, ...], reader: bool) -> list[list[str]]:
+    out: list[list[str]] = []
+    for e in entries:
+        who, content = _spoken(e)
+        if not who or e.get("isMeta"):
+            continue
+        text = _words(content)
+        if reader and isinstance(content, list):  # in order: a call between two texts stays there
+            text = "\n\n".join(filter(None, (_text([x]) or _tool_line(x) for x in content)))
+        if not text or (reader and who == "message"):
+            continue
+        if out and out[-1][0] == who:
+            out[-1][1] += "\n\n" + text
+        else:
+            out.append([who, text])
+    return out
+
+
+def _tool_line(block) -> str | None:
+    """A tool call as one line: its name and the first line of its first text argument."""
+    if not isinstance(block, dict) or block.get("type") != "tool_use":
+        return None
+    args = block.get("input") if isinstance(block.get("input"), dict) else {}
+    first = next((v.strip().splitlines()[0] for v in args.values()
+                  if isinstance(v, str) and v.strip()), "")
+    return f"> {block.get('name') or 'tool'} {first[:120]}".rstrip()
