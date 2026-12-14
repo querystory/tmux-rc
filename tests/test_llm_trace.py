@@ -1,0 +1,140 @@
+"""The model trace log holds pane text, so it is opt-in, owner-only, bounded, and cleared
+whole by Expunge, even under a call still in flight."""
+
+import json
+import os
+import stat
+from types import SimpleNamespace
+
+import pytest
+
+from openbus import llm
+
+
+@pytest.fixture
+def log(tmp_path, monkeypatch):
+    path = tmp_path / "trace.log"
+    monkeypatch.setattr(llm, "_TRACE_LOG", str(path))
+    monkeypatch.setattr(llm, "_record", lambda *_a: None)
+    monkeypatch.setattr(llm, "_emit", lambda *_a: None)
+    monkeypatch.setattr(llm, "_backoff", {"delay": 0.0, "until": 0.0, "armed": 0.0})
+    return path
+
+
+def _call(monkeypatch, during=lambda: None):
+    def reply(**_):
+        during()
+        return SimpleNamespace(text=json.dumps({"headline": "Paint the shed"}))
+    monkeypatch.setattr(llm, "_generate", reply)
+    return llm.classify_text("system", "shed colours")
+
+
+def test_nothing_is_traced_unless_a_file_is_named(log, monkeypatch):
+    monkeypatch.setattr(llm, "_TRACE_LOG", "")
+    assert _call(monkeypatch) and llm.clear_trace()
+    assert not list(log.parent.iterdir())
+
+
+def test_trace_is_owner_only_even_over_an_existing_file(log, monkeypatch):
+    log.write_text("")
+    log.chmod(0o644)
+    _call(monkeypatch)
+    assert stat.S_IMODE(log.stat().st_mode) == 0o600
+    assert "shed colours" in log.read_text()
+    assert " OUT: {" in log.read_text()
+
+
+def test_a_symlink_is_never_followed(log, tmp_path, monkeypatch):
+    target = tmp_path / "elsewhere"
+    target.write_text("keep")
+    log.symlink_to(target)
+    assert _call(monkeypatch)  # a trace that can't be written never fails the call
+    assert not llm.clear_trace()
+    assert target.read_text() == "keep"
+
+
+def test_a_fifo_neither_blocks_nor_gets_the_text(log, monkeypatch):
+    os.mkfifo(log)
+    assert _call(monkeypatch)  # no reader: the open would wait for one
+    reader = os.open(log, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        assert _call(monkeypatch)
+        assert not llm.clear_trace()
+        assert not os.read(reader, 1000)
+    finally:
+        os.close(reader)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+def test_only_a_missing_log_counts_as_cleared(log):
+    assert llm.clear_trace()
+    assert not log.exists()
+    log.write_text("shed colours")
+    log.parent.chmod(0o600)  # no search permission: the log is there but out of reach
+    try:
+        assert not llm.clear_trace()
+    finally:
+        log.parent.chmod(0o700)
+
+
+def test_an_existing_log_past_the_cap_is_kept_aside(log, monkeypatch):
+    """Pointing TMUXRC_LLM_LOG at a log from an older version must not lose it."""
+    monkeypatch.setattr(llm, "_TRACE_MAX", 1000)
+    kept, old = log.with_name("trace.log.1"), "x" * 5000
+    log.write_text(old)
+    log.chmod(0o644)
+    for _ in range(40):  # well past the cap again: only the newer log starts over
+        _call(monkeypatch)
+    assert kept.read_text() == old
+    assert stat.S_IMODE(kept.stat().st_mode) == 0o600
+    assert "shed colours" in log.read_text()
+    assert log.stat().st_size < 1500
+    assert sorted(p.name for p in log.parent.iterdir()) == ["trace.log", "trace.log.1"]
+    assert llm.clear_trace()  # Expunge empties both
+    assert not kept.read_text()
+    assert not log.read_text()
+
+
+def test_a_log_already_kept_aside_is_made_private_too(log, monkeypatch):
+    monkeypatch.setattr(llm, "_TRACE_MAX", 1000)
+    kept = log.with_name("trace.log.1")
+    kept.write_text("older")
+    kept.chmod(0o644)
+    log.write_text("x" * 5000)
+    _call(monkeypatch)
+    assert kept.read_text() == "older"
+    assert stat.S_IMODE(kept.stat().st_mode) == 0o600
+
+
+def test_an_unusable_aside_still_leaves_the_log_private(log, tmp_path, monkeypatch):
+    monkeypatch.setattr(llm, "_TRACE_MAX", 1000)
+    target = tmp_path / "elsewhere"
+    target.write_text("keep")
+    log.with_name("trace.log.1").symlink_to(target)
+    log.write_text("x" * 5000)
+    log.chmod(0o644)
+    assert _call(monkeypatch)
+    assert stat.S_IMODE(log.stat().st_mode) == 0o600
+    assert target.read_text() == "keep"
+
+
+def test_clearing_takes_a_call_in_flight_with_it(log, monkeypatch):
+    _call(monkeypatch)
+    assert _call(monkeypatch, during=llm.clear_trace)
+    assert not log.read_text()
+    _call(monkeypatch)  # later calls trace again
+    assert "shed colours" in log.read_text()
+
+
+@pytest.mark.parametrize("call", [
+    lambda: llm.classify_text("system", "shed colours"),
+    lambda: llm.one_sentence("shed colours"),
+])
+def test_a_call_failing_after_clearing_writes_nothing(log, monkeypatch, call):
+    def fail(**_):
+        llm.clear_trace()
+        raise RuntimeError("shed colours")  # an error message can echo the pane text
+    monkeypatch.setattr(llm, "_generate", fail)
+    monkeypatch.setattr(llm, "last_error", {"msg": None})
+    assert call() is None
+    assert not log.exists() or not log.read_text()
