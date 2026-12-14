@@ -602,23 +602,25 @@ class _Shown(NamedTuple):
         return self.string[self.lo:self.hi]
 
 
-def _as_shown(text: str) -> tuple[str, list[int], list[int]]:
+def _as_shown(text: str) -> tuple[str, list[int], list[int], list[str]]:
     """The text with each terminal hyperlink ("[label](url)" in the capture) read as its
-    label, and where each shown character starts and ends in the text: a label's first
-    and last take in the link's markup."""
-    shown, starts, ends, pos = [], [], [], 0
+    label, and for each shown character where it starts and ends in the text (a label's
+    first and last take in the link's markup) and the target it links to ("" if none)."""
+    shown, starts, ends, targets, pos = [], [], [], [], 0
     for m in [*_LINK_TARGET_RE.finditer(text), None]:
         lo, hi = (m.start(), m.end()) if m else (len(text), len(text))
         shown.append(text[pos:lo])
         starts += range(pos, lo)
         ends += range(pos + 1, lo + 1)
+        targets += [""] * (lo - pos)
         if m and m[1]:
             label = range(m.start(1), m.end(1))
             shown.append(m[1])
             starts += [lo, *label[1:]]
             ends += [*(i + 1 for i in label[:-1]), hi]
+            targets += [text[m.end(1):hi]] * len(label)
         pos = hi
-    return "".join(shown), starts, ends
+    return "".join(shown), starts, ends, targets
 
 
 def _occurrences(prompt: str, visible: str, *, row: bool = False) -> list[re.Match | _Shown]:
@@ -636,23 +638,34 @@ def _occurrences(prompt: str, visible: str, *, row: bool = False) -> list[re.Mat
     # rejoins, so a hyphen inside a word may end a row. Not one ending the word: the gap
     # after it is already a separator, and two ways to match one gap backtrack as above.
     # A hyperlink shows only its label, which is how the model may quote it: the prompt is
-    # matched on the screen as shown, and a target it does quote must be in its match.
-    quoted = [m[0] for m in _LINK_TARGET_RE.finditer(prompt)]
-    prompt = _LINK_TARGET_RE.sub(r"\1", prompt)
-    if not prompt.split():
+    # matched as quoted on the capture, and with its links as labels on the screen as
+    # shown, where each word it quotes with a link must show that same link.
+    bare, _, _, quoted = _as_shown(prompt)
+    shown, starts, ends, targets = _as_shown(visible)
+    if not bare.split():
         return []  # "" would match anywhere, and a blank label is no question
-    words = (r"(?:[ \t]*\n[ \t]*[│┃╎][ \t]*|[ \t]*[│┃╎][ \t]*\n[ \t]*(?:[│┃╎][ \t]*)?|\s+)"
-             .join(re.escape(w[:-1]).replace(r"\-", r"-(?:[ \t]*\n[ \t]*)?") + re.escape(w[-1])
-                   for w in prompt.split()))
-    if row:
-        words = (rf"^[ \t│┃╎]*(?:⌕[ \t]*)?{words}(?:[ \t]*{_LIVE_COUNT})?"
-                 r"(?=[ \t│┃╎]*$|(?<=[?.!])[ \t]+\S)")
-    shown, starts, ends = _as_shown(visible)
-    found = re.finditer(words, shown, re.IGNORECASE | re.MULTILINE)
-    if shown == visible:
-        return [] if quoted else list(found)
-    spans = (_Shown(visible, starts[m.start()], ends[m.end() - 1]) for m in found)
-    return [m for m in spans if all(link in m.group() for link in quoted)]
+    links, at = [], 0
+    for word in bare.split():
+        at = bare.index(word, at)
+        links.append(set(quoted[at:at + len(word)]) - {""})
+        at += len(word)
+    found = {}
+    passes = dict.fromkeys([(prompt, visible), (bare, shown)])  # one if no links
+    for as_shown, (asked, screen) in enumerate(passes):
+        words = (r"(?:[ \t]*\n[ \t]*[│┃╎][ \t]*|[ \t]*[│┃╎][ \t]*\n[ \t]*(?:[│┃╎][ \t]*)?|\s+)"
+                 .join("(" + re.escape(w[:-1]).replace(r"\-", r"-(?:[ \t]*\n[ \t]*)?")
+                       + re.escape(w[-1]) + ")" for w in asked.split()))
+        if row:
+            words = (rf"^[ \t│┃╎]*(?:⌕[ \t]*)?{words}(?:[ \t]*{_LIVE_COUNT})?"
+                     r"(?=[ \t│┃╎]*$|(?<=[?.!])[ \t]+\S)")
+        for m in re.finditer(words, screen, re.IGNORECASE | re.MULTILINE):
+            if not as_shown:
+                found.setdefault(m.start(), m)
+            elif all(want <= set(targets[m.start(i):m.end(i)])
+                     for i, want in enumerate(links, 1)):
+                found.setdefault(starts[m.start()],
+                                 _Shown(visible, starts[m.start()], ends[m.end() - 1]))
+    return [found[start] for start in sorted(found)]
 
 
 def _last_occurrence(prompt: str, visible: str) -> re.Match | _Shown | None:

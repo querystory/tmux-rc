@@ -1510,6 +1510,13 @@ def test_prompt_matches_read_links_as_labels_in_capture_order():
     found = classify_mod._occurrences("Proceed with the plan?", screen, row=True)
     assert [m.group() for m in found] == ["Proceed with the plan?", f"Proceed with {link}"]
     assert classify_mod._occurrences("[ ](https://example-org.github.io/p)", screen) == []
+    # Each quoted link is checked at its own label; one quoted as captured matches as before.
+    a, b = "(https://example-org.github.io/a)", "(https://example-org.github.io/b)"
+    swap = f"Use [this]{a} instead of [this]{b}?"
+    assert classify_mod._occurrences(f"Use [this]{b} instead of [this]{a}?", swap) == []
+    assert len(classify_mod._occurrences(f"Use this instead of [this]{b}?", swap)) == 1
+    assert len(classify_mod._occurrences(f"Use [this]{a} instead of this?", swap)) == 1
+    assert len(classify_mod._occurrences(f"Ship [the notes]{a}?", f"Ship [the\nnotes]{a}?")) == 1
 
 
 def test_codex_text_question_without_a_composer_is_not_typed(monkeypatch):
