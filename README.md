@@ -22,6 +22,14 @@ a question, tappable answers, and a snapshot timeline.
   HTML or in a Markdown viewer with tables, mermaid and callouts ([below](#review-agents-work)).
 
 <p align="center">
+  <img src="docs/img/eyes-on-screen.svg" alt="Three tmux panes on a desk run Codex, a shell and Claude Code. A model reads each one. Away from the desk, the Claude pane reaches the phone as a Needs you card asking whether to merge a pull request, with Merge and Not yet buttons, and the answer is typed back into the pane. Below, the rest of the app: Live mode answering a spoken question, Chat proposing a message for approval, the fleet graph, plan usage with a forecast, the activity dashboard, Scratch pages and restore after a reboot." width="382">
+</p>
+
+<p align="center"><em>A terminal only helps while you sit in front of it. Away from the desk, a model keeps
+its eyes on every pane and tells you what each one says. Answer with a tap, talk it over in Live mode or chat,
+and see the whole fleet at a glance.</em></p>
+
+<p align="center">
   <img src="docs/img/mobile-list.png" alt="The phone session list: every tmux pane grouped by session, each row showing the agent's name, its state badge, and a one-line summary of what it is doing" width="240">
   <img src="docs/img/one-tap-pane.png" alt="Needs you in an agent's overview: it asks whether to merge two green, reviewed PRs, with a summary, both answers as buttons, and both PRs under Links with their titles" width="240">
   <img src="docs/img/mobile-scratch.png" alt="The Scratch tab on the phone: cards with a thumbnail of each page, its title, a one-line description, when it was made and which session made it; one card is marked Updating" width="240">
@@ -320,7 +328,8 @@ to the model unchanged (for example `ko`, `Korean`, `한국어`).
 | `TMUXRC_PREFER_IPV4` | `1` | outbound connections prefer IPv4; `0` if your v6 works and v4 does not |
 | `TMUXRC_RELOAD` | `1` from a checkout, `0` installed | restart on source changes (`make dev`); the unit sets `0` |
 | `TMUXRC_LOG_LEVEL` | `INFO` | daemon log level |
-| `TMUXRC_METRICS_LOG` / `TMUXRC_LLM_LOG` | `/tmp/tmux-rc-metrics.jsonl` / `/tmp/tmux-rc-llm.log` | per-call cost ledger (JSONL) and the model's inputs and outputs, for debugging |
+| `TMUXRC_METRICS_LOG` | `/tmp/tmux-rc-metrics.jsonl` | per-call cost ledger (JSONL): tokens, cost and errors, no pane text |
+| `TMUXRC_LLM_LOG` | unset (off) | a file to trace the model's inputs and outputs to, for debugging. It holds pane text: owner-only, and emptied whole by Expunge. Past 20 MB it starts over, keeping the first full log beside it as `<file>.1`. Older versions always wrote `/tmp/tmux-rc-llm.log`; tmux-rc no longer touches that file, Expunge included, so delete it if you don't want it |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_EXPORTER_OTLP_HEADERS` | unset | OTLP/gRPC receiver for per-call telemetry, and its `authorization=Bearer <token>`; unset = off |
 | `TMUXRC_QSDEBUG` | unset | `1` also sends raw pane text and model output to telemetry (privacy: content leaves the host) |
 

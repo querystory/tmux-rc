@@ -38,6 +38,9 @@ const SHOTS = [
   ["mobile-stale", PHONE, "light", "#view=stale", tickStale],
   ["mobile-stale-open", PHONE, "light", "#view=stale", readStale("idle")], // the reader on an idle one
   ["mobile-stale-stopped", PHONE, "light", "#view=stale", readStale("stopped")], // and on a stopped one
+  // The session report, open in a pane's overview: PRs with one replaced, and none to go by.
+  ["mobile-report", PHONE, "light", "#pane=%258", openReport],
+  ["wide-report", WIDE, "light", "#pane=%2518", openReport],
   ["wide-pane-dark", WIDE, "dark", "#pane=%259"],
   ["wide-overview-folded", WIDE, "light", "#pane=%259", (page) => page.click("#overview-toggle")],
   ["wide-overview-folded-dark", WIDE, "dark", "#pane=%259", (page) => page.click("#overview-toggle")],
@@ -316,6 +319,11 @@ function readStale(tab) {
     await pick.waitFor({ timeout: 5000 });
     await loud((async () => { await pick.click(); await page.click(".stale-row .stale-go"); await page.waitForSelector(".stale-turns"); })(), "Old sessions reader");
   };
+}
+async function openReport(page) { // a base without it shoots the overview as it is
+  if (!(await page.locator("#report-section").count())) return;
+  await loud((async () => { await page.click(".report-open"); await page.waitForSelector("#report-body .stale-over"); })(), "Session report");
+  await page.locator("#report-section").evaluate((el) => el.scrollIntoView());
 }
 function afterReboot(page) { return noTmux(page, ".restore-pane"); }
 
