@@ -21,12 +21,13 @@ from concurrent.futures import Future
 from contextlib import suppress
 from functools import cache, partial
 from http.client import HTTPException
+from pathlib import Path
 
 from . import llm_compatible
 from .telemetry import emit_parse
 
 # config sorts above telemetry, on lines the compatible-endpoint client also fills in.
-from .config import summary_language_prompt  # isort: skip
+from .config import state_dir, summary_language_prompt  # isort: skip
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +63,8 @@ _COMPAT_OUT_PER_M = float(os.environ.get("TMUXRC_OUT_PER_M", "0"))
 # it away — now it's recorded. Live totals also kept in-memory (see usage_totals()).
 _metrics = logging.getLogger("openbus.llm.metrics")
 if not _metrics.handlers:
-    _mpath = os.environ.get("TMUXRC_METRICS_LOG", "/tmp/tmux-rc-metrics.jsonl")
+    _mpath = Path(os.environ.get("TMUXRC_METRICS_LOG") or state_dir() / "metrics.jsonl")
+    _mpath.parent.mkdir(parents=True, exist_ok=True)
     _mh = logging.FileHandler(_mpath)
     _mh.setFormatter(logging.Formatter("%(message)s"))
     _metrics.addHandler(_mh)

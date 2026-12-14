@@ -23,6 +23,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from . import plan_usage, tmux
+from .config import state_dir
 from .expunge import _FILES, Refused, Session, _home, _registration
 from .plan_usage import ENV
 from .plan_usage import canonical as _canonical
@@ -53,8 +54,7 @@ _LOCK = threading.RLock()
 
 
 def store_path() -> Path:
-    state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
-    return state / "tmux-rc" / "accounts.json"
+    return state_dir() / "accounts.json"
 
 
 def load() -> dict:

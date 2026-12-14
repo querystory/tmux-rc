@@ -18,6 +18,8 @@ from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
 
+from .config import state_dir
+
 logger = logging.getLogger(__name__)
 HEARTBEAT = 60
 COVERAGE = 120
@@ -41,8 +43,7 @@ def duration(text: str) -> int:
 
 
 def default_path() -> Path:
-    state = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state"))
-    return Path(os.environ.get("TMUXRC_HISTORY_DB", state / "tmux-rc/history.sqlite3"))
+    return Path(os.environ.get("TMUXRC_HISTORY_DB", state_dir() / "history.sqlite3"))
 
 
 def state_index(pane: dict) -> int:

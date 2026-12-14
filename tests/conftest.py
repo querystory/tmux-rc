@@ -1,4 +1,9 @@
+import os
+
 import pytest
+
+# Before openbus.llm is imported: the suite's model calls never land in the dev's ledger.
+os.environ["TMUXRC_METRICS_LOG"] = os.devnull
 
 from openbus import tmux, transcript, watcher
 
