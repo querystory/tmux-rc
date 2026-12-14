@@ -2744,7 +2744,8 @@ if _scratch_dir:
             found = await live.resume(to["session"], app.state.watcher, {})
             if not (pane := found.get("pane_id")):
                 refuse(409, found["reason"])
-            if found["status"] == "opened":
+            states = app.state.watcher.states  # one just opened here or by Live Mode: not yet seen
+            if found["status"] == "opened" or not any(s.get("pane_id") == pane for s in states):
                 await restore.ready(app.state.watcher, pane)
             if not (to := await asyncio.to_thread(scratch_maker, name))["pane"]:  # or it exited
                 refuse(409, "its conversation came back in no pane this page can confirm")
