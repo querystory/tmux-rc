@@ -188,7 +188,7 @@ def accounts(two: bool = False, signing_in: float | None = None) -> dict:
     profiles = [{"dir": d, "tilde": d, "provider": tool, "name": PROFILES[d][0],
                  "label": PROFILES[d][0] if two else None, "who": PROFILES[d][1],
                  "plan": PROFILES[d][2], "color": PROFILES[d][3], "signed_in": True,
-                 "default": "-" not in d,
+                 "default": "-" not in d, "identity": IDENTITY.get(d),
                  "panes": [p["pane_id"] for p in panes if p["tool"] == tool and p["session"] in ss]}
                 for tool, d, ss, _ in plans(two)]
     # Personal's sessions set it in their tmux environment; the rest set nothing.
@@ -197,6 +197,41 @@ def accounts(two: bool = False, signing_in: float | None = None) -> dict:
     if signing_in is not None:
         profiles.append({**DEMO_ACCOUNT, "signed_in": signing_in >= SIGNED_IN_AFTER})
     return {"profiles": profiles, "sessions": sessions}
+
+
+# Several machines (TMUXRC_DEMO_PEERS=1, docs/design/multi-machine.md): the hub's peer `lab`
+# runs a few panes of its own, its Claude ones on the hub's Work login (one account, merged)
+# and its Codex on a login only lab has; `gpu` is configured and not answering.
+PEER_SESSIONS = ["bench", "evals"]
+PEER_ROWS = """\
+0|claude|run|load test runner|now||Replaying a recorded checkout traffic sample at 4x speed.
+0|codex|need|index advisor|3m|Add the composite index on orders(status, created_at)?|Yes,No
+1|claude|idle|ranking eval|40m|u|Scored the ranking eval: two queries regressed, both flagged.
+"""
+IDENTITY = {"~/.claude": "demo-work", "~/.claude-personal": "demo-personal"}  # accounts.identity
+
+
+def peer_panes() -> list[dict]:
+    """lab's /api/state panes, as lab knows them: unprefixed (the hub adds `lab:`)."""
+    panes = []
+    for i, line in enumerate(PEER_ROWS.splitlines(), 1):
+        pane = _pane(60 + i, line, i - 1)
+        panes.append({**pane, "pane_id": f"%{i}", "session": PEER_SESSIONS[int(line[0])],
+                      "cwd": "/srv/lab/checkout"})
+    return panes
+
+
+def peer_accounts() -> dict:
+    """lab's GET /api/accounts: Work under another dir there, and Codex of its own."""
+    panes = peer_panes()
+    of = lambda tool: [p["pane_id"] for p in panes if p["tool"] == tool]  # noqa: E731
+    return {"profiles": [
+        {"dir": "~/.claude-work", "tilde": "~/.claude-work", "provider": "claude",
+         "name": "Work", "label": None, "who": "Example Org", "plan": "Team", "color": 0,
+         "signed_in": True, "default": False, "panes": of("claude"), "identity": "demo-work"},
+        {"dir": "~/.codex", "tilde": "~/.codex", "provider": "codex", "name": "Codex",
+         "label": None, "who": "", "plan": "", "color": 1, "signed_in": True, "default": True,
+         "panes": of("codex"), "identity": None}], "sessions": {}}
 
 
 STALE = {"claude": 360}  # a failed last read: the meter shows the reading from 6m before

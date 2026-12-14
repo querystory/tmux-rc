@@ -1,15 +1,16 @@
 // The Fleet graph (#view=graph, docs/design/fleet-graph.md): every pane a node on a canvas
 // you pan, pinch and zoom, its running sub-agents as satellites, grouped by a lens (Session,
-// Account, Repo / dir, Worktree, Tool / model) whose hubs fold. Switching lens glides each
+// Account, Machine, Repo / dir, Worktree, Tool / model) whose hubs fold. Switching lens glides each
 // node to its new place; a poll that changes nothing structural only recolours, and one that
 // adds a pane eases it in from its hub, so live updates never jump the layout.
 import { STATES, stateOf, segmented } from './atlas.js';
 import { esc, paneName, paneHeadline, records, since, shownAt, home, modelProvider } from './pane-model.js';
 
-const LENSES = [['session', 'Session'], ['account', 'Account'], ['repo', 'Repo / dir'], ['worktree', 'Worktree'], ['tool', 'Tool / model']];
+const LENSES = [['session', 'Session'], ['account', 'Account'], ['machine', 'Machine'], ['repo', 'Repo / dir'], ['worktree', 'Worktree'], ['tool', 'Tool / model']];
 const LEGEND = {
   session: 'A ring is a tmux session, coloured by its panes’ states. Tap a ring to fold it.',
   account: 'The account each agent runs under. Shells, and agents with their own login, apart.',
+  machine: 'The machine each pane runs on, then its tmux session.',
   repo: 'Repository, then the directory the pane works in.',
   worktree: 'Panes in one git worktree share a ring. Amber: two agents busy in one checkout.',
   tool: 'Tool, then model.',
@@ -57,6 +58,8 @@ const below = ({ cwd = '', worktree: w }) => cwd.startsWith(`${w.path}/`) ? cwd.
 const outside = p => ['no repository', home(p.cwd || '') || 'unknown'];
 const PATHS = {
   session: p => [p.session || 'no session'],
+  // A session under its machine, named without the machine its hub already says.
+  machine: (p, owner, ctx) => { const m = ctx.machine?.(p) || ''; return [m || ctx.hub?.() || 'this machine', [p.session || 'no session', m && p.session?.startsWith(`${m}:`) ? p.session.slice(m.length + 1) : p.session || 'no session']]; },
   account: (p, owner) => { const a = owner(p.pane_id); return [a ? [a.dir, a.name] : agent(p) ? 'Own login' : 'No agent']; },
   repo: p => p.worktree ? [[p.worktree.key, p.worktree.repo], ...below(p)] : outside(p),
   worktree: ({ worktree: w, ...p }) => w ? [[w.key, w.repo], [w.path, w.branch || w.path.split('/').pop()]] : outside(p),
@@ -97,7 +100,7 @@ export function fleetGraph(box, mini, ctx) {
     root.children = [];
     for (const p of panes) {
       let up = root, key = `g:${lens}`;
-      PATHS[lens](p, ctx.owner).filter(Boolean).forEach((part, d) => {
+      PATHS[lens](p, ctx.owner, ctx).filter(Boolean).forEach((part, d) => {
         const [id, seg] = Array.isArray(part) ? part : [part, part];
         key += `/${encodeURIComponent(id)}`; // a key can hold slashes; segments must not merge
         let g = groups.get(key);
@@ -404,6 +407,8 @@ export function fleetGraph(box, mini, ctx) {
     const p = n.p, k = view.k, close = n === hover || n === sel;
     if (!(close || s === 0 || k > 1.3 || (k > 0.3 && on))) return;
     const lines = [[paneName(p), on ? C.fg : C.muted, 10.5, on ? 600 : 400]];
+    const m = lens !== 'machine' && ctx.machine?.(p); // another machine's pane says which, where the lens does not
+    if (m) lines.push([m, C.muted, 9, 600, 0, true]);
     if (s === 0 || s === 5) lines.push([`waiting ${since(p) || 'now'}`, s === 0 ? C.amber : C.muted, 9.5, 600, 0, true]);
     const head = (k > 1.25 || close) && (s === 0 ? p.question?.prompt : paneHeadline(p));
     if (head) lines.push([cut(head, k > 2 ? 54 : 34), C.muted, 9.5, 400]);
@@ -622,6 +627,9 @@ export function fleetGraph(box, mini, ctx) {
   return api;
 }
 
+// Account only with several accounts, Machine only with peers (machines.js).
+const shows = (lens, ctx) => lens === 'account' ? ctx.several() : lens === 'machine' ? !!ctx.peers?.() : true;
+
 // The view: the graph filling it, under a HUD of lens chips, the counts, jump-to callouts and the
 // key. Built once and kept, so a visit back finds the lens, folds and places it left.
 export function renderGraphView(root, panes, ctx) {
@@ -683,7 +691,7 @@ export function renderGraphView(root, panes, ctx) {
         [t, `${p.session} / ${cut(paneName(p), 22)}`, v].forEach((x, j) => { if (b.children[j].textContent !== x) b.children[j].textContent = x; });
       });
       call.hidden = !items.length;
-      for (const b of lenses.querySelectorAll('button')) { b.hidden = b.dataset.lens === 'account' && !ctx.several(); b.setAttribute('aria-pressed', String(b.dataset.lens === lens)); }
+      for (const b of lenses.querySelectorAll('button')) { b.hidden = !shows(b.dataset.lens, ctx); b.setAttribute('aria-pressed', String(b.dataset.lens === lens)); }
     };
     let saved = 'session';
     try { saved = localStorage.getItem('tmuxrc-graph-lens') || saved; } catch {}
@@ -691,9 +699,10 @@ export function renderGraphView(root, panes, ctx) {
   }
   root._panes = panes; root._shown = recent(panes);
   const g = root._g, want = root._lens;
-  // The remembered lens once it can show: Account waits for the accounts, and is gone with one.
-  if (want && LENSES.some(l => l[0] === want) && (want !== 'account' || ctx.several())) { root._lens = null; if (g.lens() !== want) g.setLens(want); }
-  if (g.lens() === 'account' && !ctx.several()) g.setLens('session');
+  // The remembered lens once it can show: Account waits for the accounts, and is gone with one;
+  // Machine waits for the peers, and is gone without them.
+  if (want && LENSES.some(l => l[0] === want) && shows(want, ctx)) { root._lens = null; if (g.lens() !== want) g.setLens(want); }
+  if (!shows(g.lens(), ctx)) g.setLens('session');
   root._paint();
   g.update(root._shown);
   return root;

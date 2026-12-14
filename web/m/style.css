@@ -7,8 +7,11 @@
   --amber: #f1c56a; --amber-bg: #352d1c; --red: #ff9696; --purple: #a371f7;
   /* Fleet chart states, in history order: Needs you, Running, Idle, Unknown, Compacting, Waiting, Quota blocked. */
   --chart-s0: #f1bd53; --chart-s1: #60c992; --chart-s2: #3f4a55; --chart-s3: #4a5261; --chart-s4: #bea5ee; --chart-s5: #8bbdf5; --chart-s6: #ff9696;
-  /* Agent accounts (accounts.js), by the colour index openbus/accounts.py hands out. */
-  --acct-0: #5eead4; --acct-1: #c4b5fd; --acct-2: #a8b3c4; --acct-3: #fcd34d; --acct-4: #7dd3fc; --acct-5: #fda4af;
+  /* Agent accounts (accounts.js), by the colour index openbus/accounts.py hands out. No red:
+     an account is not an error, and a red chip reads as one. */
+  --acct-0: #5eead4; --acct-1: #c4b5fd; --acct-2: #a8b3c4; --acct-3: #fcd34d; --acct-4: #7dd3fc; --acct-5: #d9f99d;
+  /* Machines (machines.js), by a peer's place in TMUXRC_PEERS: hues the accounts' do not use. */
+  --mach-0: #fb923c; --mach-1: #e879f9; --mach-2: #bef264; --mach-3: #86efac; --mach-4: #a5b4fc; --mach-5: #d6d3d1;
 }
 :root.light {
   color-scheme: light;
@@ -16,7 +19,8 @@
   --fg: #1b2821; --muted: #53655b; --accent: #146b46; --accent-bg: #dcf4e7; --lift: #fff;
   --amber: #815600; --amber-bg: #fff2d4; --red: #b52c36; --purple: #8250df;
   --chart-s0: #f2ad32; --chart-s1: #39b978; --chart-s2: #e3e8ed; --chart-s3: #d1d8e2; --chart-s4: #9363c4; --chart-s5: #729cc1; --chart-s6: #b52c36;
-  --acct-0: #0f766e; --acct-1: #7c3aed; --acct-2: #64748b; --acct-3: #b45309; --acct-4: #0369a1; --acct-5: #be123c;
+  --acct-0: #0f766e; --acct-1: #7c3aed; --acct-2: #64748b; --acct-3: #b45309; --acct-4: #0369a1; --acct-5: #4d7c0f;
+  --mach-0: #c2410c; --mach-1: #a21caf; --mach-2: #4d7c0f; --mach-3: #15803d; --mach-4: #4338ca; --mach-5: #57534e;
 }
 * { box-sizing: border-box; letter-spacing: 0; -webkit-tap-highlight-color: transparent; }
 [hidden] { display: none !important; }
@@ -1283,6 +1287,27 @@ button.picked:is(:disabled, [aria-disabled="true"]) { opacity: 1; }
 .sb-open .sb-acct { flex: none; max-width: 50%; padding-left: 4px; } /* a long label takes the badge's own ellipsis */
 .sb-acct .acct-badge { font-size: 10.5px; }
 #pane-location .acct-badge { vertical-align: 1px; }
+/* A peer machine's chip (machines.js, docs/design/machine-chip.md): an outline and a server
+   icon, where the account chip beside it is a filled tint with a dot. The style lives in these
+   rules alone, so a filled tint or a monospace tag is a swap here. */
+.mach-chip { --m: var(--muted); display: inline-flex; align-items: center; gap: 3px; flex: none; max-width: 100%; padding: 0 5px 0 4px; border-radius: 4px; font-size: 11px; font-weight: 600; line-height: 1.4; white-space: nowrap; color: var(--m); border: 1px solid color-mix(in srgb, var(--m) 70%, transparent); background: none; cursor: pointer; }
+.mach-chip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.mach-chip svg { flex: none; }
+.mach-chip em { font-style: normal; font-weight: 500; }
+.mach-chip.off { --m: var(--muted) !important; border-style: dashed; }
+/* A row with both chips: the session text gives way before the pane's name does. Never a
+   shrink factor under 1: once the session is gone the name shrinks alone, and flex removes
+   only that fraction of the overflow, pushing the chips over the row's age. */
+.sb-open .t > .s { flex-shrink: 3; }
+.acct-opt .mach-this, .acct-opt .mach-n { margin-left: 6px; color: var(--muted); font-size: 11px; font-weight: 400; }
+.sb-acct, .row-acct { display: inline-flex; gap: 4px; align-items: center; min-width: 0; }
+.sb-acct .mach-chip { font-size: 10.5px; }
+/* Both chips in the room one had: the account's name ellipsizes, the machine chip holds. */
+.sb-acct .acct-badge, .row-acct .acct-badge { flex-shrink: 1; min-width: 0; }
+#pane-location .mach-chip { vertical-align: 1px; }
+.sb-rail .mach-chip { padding: 0 1px; border-radius: 3px; }
+.sb-rail .mach-chip > span { display: none; }
+.mach-ico { display: inline-flex; flex: none; color: var(--muted); }
 /* The strip's last card (app.js usageEnd): the accounts not in use, folded into a "+N"
    (usage.js inUse), and how old a kept reading is. */
 .usage-end { flex: none; scroll-snap-align: start; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 4px; padding: 0 4px; }
