@@ -1496,11 +1496,19 @@ def test_codex_linked_closing_question_is_on_screen(monkeypatch):
         result = classify(_pane("node"), screen, lambda _s, _t, asked=asked: dict(asked))
         assert result["question"]["prompt"] == prompt and "parse_ok" not in result
         assert not classify_mod.prompt_gone(screen, prompt)
-    # A target the model quotes must be the one on screen.
+    # A target the model quotes must be the one in the question, not one elsewhere on screen.
+    draft = "[release notes](https://example-org.github.io/draft)"
+    screen = screen.replace("• Wrote", f"• Drafted {draft}.\n• Wrote")
     wrong = {"tool": "codex", "activity": "waiting", "waiting_on": "user", "question": {
-        "prompt": "Should I publish the [release notes](https://example-org.github.io/x)?",
-        "answer_style": "text"}}
+        "prompt": f"Should I publish the {draft} ({url})?", "answer_style": "text"}}
     assert "question" not in classify(_pane("node"), screen, lambda _s, _t: dict(wrong))
+
+
+def test_prompt_matches_read_links_as_labels_in_capture_order():
+    link = "[the plan?](https://example-org.github.io/p)"
+    screen = f"Proceed with the plan? (y/n)\nok\nProceed with {link} You can change it later.\n"
+    found = classify_mod._occurrences("Proceed with the plan?", screen, row=True)
+    assert [m.group() for m in found] == ["Proceed with the plan?", f"Proceed with {link}"]
 
 
 def test_codex_text_question_without_a_composer_is_not_typed(monkeypatch):
