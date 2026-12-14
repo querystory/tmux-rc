@@ -8,7 +8,7 @@ import os
 import pytest
 
 import openbus.live as L
-from openbus import live_providers, scratch
+from openbus import live_providers
 from tests.test_live_mode import _FC, _METER, _WS, _run, _Session, _Watcher
 
 
@@ -29,7 +29,6 @@ def _folder(root, name, page, body, meta=None, at=1000.0):
 @pytest.fixture
 def root(monkeypatch, tmp_path):
     monkeypatch.setenv("TMUXRC_SCRATCH_DIR", str(tmp_path))
-    monkeypatch.setattr(scratch, "_writers", lambda todo: None)  # no transcript search
     monkeypatch.setattr(L, "_audit", lambda *a, **k: None)
     return tmp_path
 

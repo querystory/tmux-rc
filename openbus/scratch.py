@@ -4,11 +4,9 @@ each card saying who made it and linking to that pane while it is still open
 
 Who made a folder comes from its meta.json "pane" while that pane lives, unless Codex may
 have written it: a Codex pane, or the pane a Codex app-server daemon was started from
-(daemon_panes), which every Codex session names as its own. Otherwise the
-agent transcripts are searched for the folder's path, once per folder: a found author
-never changes, so its session id goes into the folder's meta.json (marked generated, like
-a description) and is never searched for again; a miss is retried after a while, since
-agent-history indexes a session only some time after it starts."""
+(daemon_panes), which every Codex session names as its own. Then it is the first Codex
+pane that showed a link to the folder (note_links), as the agent that makes a page shows
+the user its link; else the session meta.json's agent_session names, where it runs now."""
 
 import contextlib
 import ctypes
@@ -29,26 +27,17 @@ from datetime import datetime
 from html import escape, unescape
 from itertools import islice
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, unquote, urlsplit
 
 from . import agent_history, scratch_markdown, tmux
 
 logger = logging.getLogger(__name__)
 _TITLE = re.compile(r"<title[^>]*>([^<]*)", re.IGNORECASE)
-# How an agent names the folder: the served URL, the usual dir, or one of the variables.
-# The whole path component, so "mock" never takes "mock+draft"'s author, up to what
-# ends a path in prose, markdown, JSON or a URL.
-_MENTION = r"(scratch|SCRATCH_[A-Z_]+)/[^]/\"'\\<>()[{}`,;:*|?#[:space:]]+"
-_RETRY = 600
-_FRESH = 86400  # a miss is retried while its folder is this young: after that, never found
-_LOCK = threading.Lock()
 _ACT = threading.Lock()  # one Archive, Restore or Delete batch at a time
 _BIND = threading.Lock()  # one bind() read-merge-replace at a time
 _META = threading.Lock()  # one meta.json read-merge-replace at a time (authors, descriptions)
-_missed: dict[tuple, float] = {}  # when each (name, inode, update mark) was last not found
 _BASIS: dict[tuple, tuple] = {}  # (name, inode): what its card's state was read from (resolve)
-_found: dict[tuple, str] = {}  # for a refusing meta.json, or a listing older than it
-_reconciled = [0.0]
+_noted: set[tuple] = set()  # the (pane, link) pairs note_links has read
 DAEMONS = 10  # seconds daemon_panes() keeps what it last read
 _daemons: list = [float("-inf"), set()]  # when, and which panes Codex's daemons claim
 _PAGE = Path(__file__).resolve().parent / "scratch.html"
@@ -211,6 +200,7 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
             "icon": meta.get("icon"),  # a Lucide name, drawn only if the app ships it
             # an update's writer is its reviser, searched for from its mark, never the author
             "session_id": None if updating else meta.get("agent_session"), "folder": folder,
+            "shown_in": None if updating else meta.get("shown_in"),  # note_links: the author
             "href": quote(page.relative_to(root).as_posix() if page != index and not pending
                           else folder.name + "/"),
             "created": created, "updated": max(files)[0], "updating": updating,
@@ -451,7 +441,7 @@ def maker(root: Path, name: str, states: list[dict],
           pane_of=lambda _entry: None) -> dict | None:
     """The open pane (its state) where the scratch viewer's composer sends for folder `name`:
     the one it was moved to, else its maker as the gallery finds it (resolve), only where
-    that is sure, never a Codex meta.json's pane that no transcript confirms."""
+    that is sure, never a Codex meta.json's pane that nothing confirms."""
     if not (item := named(root, name)):
         return None
     panes = resolve([item], states, [], pane_of)
@@ -467,32 +457,22 @@ def about(root: Path, name: str) -> str | None:
     return f"Re scratch {name}: "
 
 
-def _writers(todo: list[dict]) -> None:
-    """Fill in each item's missing `session_id` from the transcripts, saving the author found
-    (an update's reviser is searched for from its mark, and kept only in memory)."""
-    now = time.time()
-    keys = {i["name"]: (i["name"], i["inode"], i["updating"] and i["since"]) for i in todo}
-    with _LOCK:  # a second request waits for the first's search instead of repeating it
-        for i in todo:
-            i["session_id"] = i["session_id"] or _found.get(keys[i["name"]])
-        # Searched once, then again only while young: an old miss's retry grepped weeks of
-        # transcripts for seconds, every _RETRY, holding up the gallery's every load.
-        due = {i["name"]: i["since"] for i in todo if not i["session_id"] and (
-            (key := keys[i["name"]]) not in _missed
-            or (now - _missed[key] > _RETRY and now - i["since"] < _FRESH))}
-        if due and now - _reconciled[0] > _RETRY:  # a running session's entry can be days old
-            agent_history.reconcile()
-            _reconciled[0] = now
-        hits = agent_history.writers(_MENTION, due) if due else {}
-        for i in todo:
-            if hit := hits.get(i["name"]):
-                i["session_id"] = hit["session_id"]
-                _found[keys[i["name"]]] = i["session_id"]
-                if not i["updating"]:  # not into a folder rebuilt during the search
-                    annotate(i["folder"] / "meta.json", i["folder"].parent, "agent_session",
-                             i["session_id"], i["inode"])
-            elif i["name"] in due:
-                _missed[keys[i["name"]]] = now
+def note_links(root: Path, states: list[dict]) -> None:
+    """Note in a folder's meta.json the first Codex pane that showed a link to it,
+    `shown_in`, for resolve to trust where meta.json names Codex's daemon's pane: the
+    agent that makes a page shows the user its link. Only Codex panes, since only their
+    meta.json is in doubt, so a Claude pane passing links on (a coordinator) never counts;
+    the first, since one linking it later is passing it on. Each link is read once per
+    pane; a screen soon forgets it, so this runs every scan (push)."""
+    for s in states:
+        for link in s.get("links") or [] if s.get("tool") == "codex" else []:
+            href = isinstance(link, dict) and link.get("href")
+            if not isinstance(href, str) or (key := (s.get("pane_id"), href)) in _noted:
+                continue
+            _noted.add(key)
+            _, at, rest = urlsplit(href).path.partition("/scratch/")
+            if at and (i := named(root, unquote(rest.partition("/")[0]))):
+                annotate(i["folder"] / "meta.json", root, "shown_in", key[0], i["inode"])
 
 
 def replace(path: Path, root: Path, write, *, exclusive: bool = False) -> None:
@@ -696,7 +676,8 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     panes = _progress(listed, states)
     # Codex runs every session's tool calls through one app-server daemon, forked by the
     # first Codex pane with its TMUX_PANE, so a meta.json Codex wrote names that pane
-    # whichever session wrote it: the transcript says which, the named pane failing that.
+    # whichever session wrote it: the Codex pane that first showed its link says which
+    # (note_links), the session meta.json names failing that, then the named pane.
     # The daemon outlives that first session, so its pane may run anything now (Claude, a
     # shell): it is the daemon's TMUX_PANE that is distrusted, as well as any Codex pane
     # (a daemon on another CODEX_HOME may have exited since its sessions wrote).
@@ -704,7 +685,6 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     sure = {p for p, s in panes.items() if s.get("tool") != "codex" and p not in daemons}
     account = {p: a for a in profiles for p in a.get("panes", [])}
     todo = [i for i in listed if i["pane"] not in sure]
-    _writers(todo)
     ids = sorted({i["session_id"] for i in todo if i["session_id"]})
     running = agent_history.get_many(ids) or {} if ids else {}
     open_in = {sid: pane_of(e) for sid, e in running.items()}  # asks tmux: once a session
@@ -722,6 +702,9 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
         stand = None if s and i["pane"] in daemons else i["pane"]
         at = stand if s.get("running_unknown") else open_in.get(s.get("session_id"), stand)
         i["sure"] = i["pane"] in sure or (bool(at) and at == open_in.get(s.get("session_id")))
+        if i["pane"] not in sure and (shown := panes.get(i["shown_in"])) and made_in(
+                shown, i["created"]):
+            at, i["sure"], s = i["shown_in"], True, {}
         if moved := bound.get(i["name"]):
             at, i["sure"] = moved, True
         if at != i["pane"]:

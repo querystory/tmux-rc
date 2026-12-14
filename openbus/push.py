@@ -605,6 +605,7 @@ class PushManager:
         now = self.clock()
         if not self.scratch:
             return
+        scratch.note_links(self.scratch, self.watcher.states)
         seen, self._mtimes = self._mtimes, {  # a meta.json finished in place: the folder's alone
             e.name: (e.stat(follow_symlinks=False).st_mtime_ns, _mtime(Path(e.path, "meta.json")))
             for e in os.scandir(self.scratch)}
