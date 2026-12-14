@@ -17,6 +17,11 @@ def state_dir() -> Path:
     return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "tmux-rc"
 
 
+def metrics_log() -> Path:
+    """The per-call cost ledger: this host's own record, never exported or imported."""
+    return Path(os.environ.get("TMUXRC_METRICS_LOG") or state_dir() / "metrics.jsonl")
+
+
 _MAJOR_LANGUAGES = {
     "es": "Spanish",
     "fr": "French",

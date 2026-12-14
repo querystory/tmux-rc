@@ -27,7 +27,7 @@ def _import_llm(tmp_path, **env):
 def test_ledger_defaults_to_the_users_private_state_folder(tmp_path):
     _import_llm(tmp_path)
     state = tmp_path / ".local/state/tmux-rc"
-    assert (state / "metrics.jsonl").is_file()
+    assert (state / "metrics.jsonl").stat().st_mode & 0o777 == 0o600
     History(state / "history.sqlite3")  # the folder stays private enough for history
 
 

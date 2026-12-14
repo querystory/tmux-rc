@@ -199,6 +199,8 @@ def test_nested_places_stay_their_parts(home, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(old / "share"))
     monkeypatch.setenv("XDG_DATA_HOME", str(old / "share"))
     monkeypatch.setenv("TMUXRC_SCRATCH_DIR", str(old / "share/tmux-rc/previews/pages"))
+    monkeypatch.delenv("TMUXRC_METRICS_LOG")  # the default ledger, in the data dir here
+    write(old / "share/tmux-rc/metrics.jsonl", "{}")
     write(old / "share/tmux-rc/push.json", "{}")
     blue = old / "share/tmux-rc/profiles/blue"  # an agent dir deeper than HOME: by hand
     write(old / "share/tmux-rc/accounts.json", json.dumps({str(blue): {}}))
@@ -215,7 +217,7 @@ def test_nested_places_stay_their_parts(home, monkeypatch):
         names = tar.getnames()
     assert {"data/previews/other.txt", "accounts.json"} <= set(names)
     assert not [n for n in names if "push.json" in n or "pages" in n or "data/acc" in n
-                or "profiles/" in n or "live-audio" in n]
+                or "profiles/" in n or "live-audio" in n or "metrics" in n]
 
     new = home("new")
     for var, path in (("XDG_STATE_HOME", "share/tmux-rc/previews"), ("XDG_DATA_HOME", "share"),
@@ -225,7 +227,9 @@ def test_nested_places_stay_their_parts(home, monkeypatch):
     write(new / "share/tmux-rc/previews/pages/mine/index.html")
     write(new / "share/tmux-rc/previews/pages/h.sqlite3-wal")
     write(new / "share/tmux-rc/previews/tmux-rc/live-audio/s-2/mic.wav")  # in a data part here
+    write(new / "share/tmux-rc/previews/tmux-rc/metrics.jsonl")
     export.restore(io.BytesIO(out.getvalue()))
+    assert (new / "share/tmux-rc/previews/tmux-rc/metrics.jsonl").exists()
     assert (new / "share/tmux-rc/previews/tmux-rc/live-audio/s-2/mic.wav").exists()
     assert (new / "share/tmux-rc/previews/other.txt").exists()
     assert (new / "share/tmux-rc/previews/pages/mine/index.html").exists()
