@@ -346,13 +346,20 @@ class PRTitles:
         it goes."""
         found, after, more = {}, None, True
         while more:
-            data = json.loads(run_gh(
-                ["api", "graphql", "-f", f"query={_OPEN_QUERY}",
-                 "-f", f"q=is:pr sort:updated-desc {which}",
-                 *(["-f", f"after={after}"] if after else [])], 30, self._stopping) or "")["data"]
-            page, rate = data["search"], data["rateLimit"]
-            self._points = rate["remaining"] / rate["limit"]
-            found |= self._keep(page["nodes"], self._open)
+            args = ["api", "graphql", "-f", f"query={_OPEN_QUERY}",
+                    "-f", f"q=is:pr sort:updated-desc {which}",
+                    *(["-f", f"after={after}"] if after else [])]
+            for left in (2, 1, 0):  # one slow page of twenty must not start the sweep over
+                try:
+                    data = json.loads(run_gh(args, 30, self._stopping) or "")["data"]
+                    page, read = data["search"], {_ref(f): f for f in map(
+                        facts, data["search"]["nodes"])}
+                    break
+                except (ValueError, LookupError, TypeError):
+                    if not left or self._stopping.is_set():
+                        raise
+            self._points = data["rateLimit"]["remaining"] / data["rateLimit"]["limit"]
+            found |= self._keep(read, self._open)
             more, after = page["pageInfo"]["hasNextPage"], page["pageInfo"]["endCursor"]
         return found
 
@@ -368,11 +375,11 @@ class PRTitles:
                 if not f["mine"] or f["ci"] == "running" or f["merge"] == "UNKNOWN"}
         rest = (rest | (refs - known.keys() - self._asked)) - found.keys() - asked.keys()
         self._asked |= refs
-        self._keep(read_prs(sorted(rest), STATUS, PAGE, self._stopping).values(), known)
+        named = read_prs(sorted(rest), STATUS, PAGE, self._stopping).values()
+        self._keep({_ref(f): f for f in map(facts, named)}, known)
 
-    def _keep(self, prs, known: dict) -> dict:
-        """File what was read of `prs` with the `known`: open, just merged, or gone."""
-        read = {(f["repo"].lower(), f["number"]): f for f in map(facts, prs)}
+    def _keep(self, read: dict, known: dict) -> dict:
+        """File what was `read` with the `known`: open, just merged, or gone."""
         asking = []
         for k, f in read.items():
             was = known.get(k) or {}
@@ -430,6 +437,10 @@ class PRTitles:
                         **({"draft": info.get("draft", False)} if info else {}),
                         **({"state": info["state"]} if (info or {}).get("state") else {})})
         return out
+
+
+def _ref(f: dict) -> tuple[str, int]:
+    return f["repo"].lower(), f["number"]
 
 
 def _stamp(at: float) -> str:

@@ -294,6 +294,16 @@ def test_a_failure_keeps_the_last_good_values_and_their_time(world):
     assert not world.read(after=61)[1]["failed"]
 
 
+def test_one_failed_page_is_asked_for_again(world, monkeypatch):
+    answers, asked = world.github, []
+    def flaky(args, *_):
+        asked.append(args)
+        return None if len(asked) == 2 else answers(args)
+    monkeypatch.setattr(pr_titles, "run_gh", flaky)
+    numbers, got = world.read()
+    assert numbers == {1, 2, 3, 4, 5} and not got["failed"] and asked[1] == asked[2]
+
+
 def test_a_low_rate_limit_slows_the_reads(world):
     world.github.remaining = 900
     world.read()
