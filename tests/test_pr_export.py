@@ -133,3 +133,18 @@ def test_a_bucket_out_of_reach_is_an_error_to_show(bucket, monkeypatch):
     monkeypatch.setattr(type(bucket), "get", down)
     with pytest.raises(OSError, match="no route"):
         bucket.export.look_up(REFS)
+
+
+def test_a_bucket_that_refuses_is_not_asked_again_at_once(monkeypatch, tmp_path):
+    asked = []
+    class Refuses:
+        def get(self, at, **_):
+            asked.append(at)
+            raise OSError("403")
+    monkeypatch.setenv("TMUXRC_PR_EXPORT", "gs://a-bucket")
+    monkeypatch.setattr(Export, "_session", lambda _self: Refuses())
+    export = Export(tmp_path)
+    for _ in range(3):
+        with pytest.raises(OSError, match=r"403|not asked again"):
+            export.look_up({("org/app", 1)})
+    assert len(asked) == 1

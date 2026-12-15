@@ -96,16 +96,21 @@ class Export:
     def _files(self, *names: str) -> tuple[Path, list[tuple]]:
         """The folder these files are in and each one's (when written, version)."""
         if self.source.startswith("gs://"):
-            return self.cache, [self._copy(name) for name in names]
+            try:
+                return self.cache, [self._copy(name) for name in names]
+            except Exception as e:  # a login that lapsed raises Google's own, no OSError
+                raise OSError(str(e)) from e
         folder = Path(self.source).expanduser()
         return folder, [(s.st_mtime, s.st_size) for s in ((folder / n).stat() for n in names)]
 
     def _copy(self, name: str) -> tuple:
         """Copy a bucket's file here when its generation is new."""
         was = self._copied.get(name)
-        if was and time.time() - self._checked[name] < CHECK:
-            return was
-        self._checked[name] = time.time()
+        if time.time() - self._checked.get(name, 0) < CHECK:
+            if was:
+                return was
+            raise OSError("the bucket could not be read, and is not asked again yet")
+        self._checked[name] = time.time() - CHECK + 60  # until it has been read: a minute
         bucket, _, prefix = self.source.removeprefix("gs://").partition("/")
         at = f"https://storage.googleapis.com/storage/v1/b/{bucket}/o/" + quote(
             f"{prefix}/{name}" if prefix else name, safe="")
@@ -123,6 +128,7 @@ class Export:
                         out.write(chunk)
                 part.replace(self.cache / name)
             self._copied[name] = stamp
+        self._checked[name] = time.time()
         return stamp
 
     def _session(self):
@@ -130,8 +136,11 @@ class Export:
             import google.auth  # noqa: PLC0415 - only a bucket pays for it
             from google.auth.transport.requests import AuthorizedSession  # noqa: PLC0415
             try:
-                self._http = AuthorizedSession(google.auth.default(
-                    scopes=["https://www.googleapis.com/auth/devstorage.read_only"])[0])
+                scopes = ["https://www.googleapis.com/auth/devstorage.read_only"]
+                login = os.environ.get("TMUXRC_PR_EXPORT_LOGIN")  # else the daemon's own account
+                self._http = AuthorizedSession((google.auth.load_credentials_from_file(
+                    Path(login).expanduser()) if login  # a person's login has its scopes already
+                    else google.auth.default(scopes=scopes))[0])
             except google.auth.exceptions.GoogleAuthError as e:
                 raise OSError(str(e)) from e
         return self._http
