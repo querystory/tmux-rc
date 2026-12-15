@@ -3,8 +3,10 @@ Claude or Codex session file located from the pane."""
 
 import json
 import os
+import subprocess
 import time
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -42,7 +44,7 @@ def _say(role, content, **extra):
 
 def test_claude_reply_from_the_session_running_under_the_pane(homes):
     # This test process stands in for Claude; its parent is the pane's shell.
-    _write(homes / "claude/sessions/1.json", [_registration()])
+    _write(homes / f"claude/sessions/{os.getpid()}.json", [_registration()])
     # Registered before its transcript exists: found once it appears.
     assert transcript.last_reply(_pane(str(os.getppid())), "") is None
     _write(homes / f"claude/projects/-x/{SID}.jsonl", [
@@ -77,25 +79,49 @@ def test_claude_reply_from_the_session_running_under_the_pane(homes):
         mp.setattr(transcript, "_started", lambda pid: None)
         assert transcript.last_reply(_pane(str(os.getppid())), "") is None
     # The same pid registered by a process that started at another time is stale.
-    _write(homes / "claude/sessions/1.json",
+    _write(homes / f"claude/sessions/{os.getpid()}.json",
            [{"pid": os.getpid(), "sessionId": SID, "procStart": "1"}])
     assert transcript.last_reply(_pane(str(os.getppid())), "") is None
     # A process under some other pane is not this pane's agent.
     assert transcript.last_reply(_pane("999999999"), "") is None
     # Two under the pane (one suspended behind the other): which is on screen is unknown.
-    _write(homes / "claude/sessions/1.json", [_registration()])
-    _write(homes / "claude/sessions/2.json", [_registration()])
-    assert transcript._claude_file(_pane(str(os.getppid()))) is None
+    _write(homes / f"claude/sessions/{os.getpid()}.json", [_registration()])
+    other = subprocess.Popen(["sleep", "60"])
+    _write(homes / f"claude/sessions/{other.pid}.json", [{
+        "pid": other.pid, "sessionId": SID, "procStart": transcript._started(other.pid)}])
+    try:
+        assert transcript._claude_file(_pane(str(os.getppid()))) is None
+    finally:
+        other.kill()
+        other.wait()
     # Once one of them has exited, the other is the pane's again.
-    real = transcript._started
-    with pytest.MonkeyPatch.context() as mp:
-        calls = iter([real(os.getpid()), None])
-        mp.setattr(transcript, "_started", lambda pid: next(calls, real(pid)))
-        assert transcript._claude_file(_pane(str(os.getppid()))) is not None
+    assert transcript._claude_file(_pane(str(os.getppid()))) == path
+
+
+def test_a_pane_reads_no_other_panes_registration_and_finds_its_transcript_once(
+        homes, monkeypatch):
+    """An account holds one registration per Claude running and one folder per project: a
+    pane that went through them all, several times a tick, took most of the watcher's time."""
+    pane, pid = _pane(str(os.getppid())), os.getpid()
+    _write(homes / f"claude/sessions/{pid}.json", [_registration()])
+    _write(homes / "claude/sessions/999999999.json", [{"pid": 999999999}])
+    path = homes / f"claude/projects/-x/{SID}.jsonl"
+    _write(path, [_say("assistant", "hi")])
+    stamped, globbed = [], []
+    stamp, glob = transcript._stamp, Path.glob
+    monkeypatch.setattr(transcript, "_stamp", lambda p: stamped.append(p.name) or stamp(p))
+    monkeypatch.setattr(Path, "glob", lambda p, g: globbed.append(g) or glob(p, g))
+    assert transcript._claude_file(pane) == transcript._claude_file(pane) == path
+    assert "999999999.json" not in stamped
+    assert len(globbed) == 1
+    moved = homes / f"claude/projects/-y/{SID}.jsonl"  # gone from there: looked for again
+    moved.parent.mkdir()
+    path.rename(moved)
+    assert transcript._claude_file(pane) == moved
 
 
 def test_claude_new_user_message_clears_the_reply(homes):
-    _write(homes / "claude/sessions/1.json", [_registration()])
+    _write(homes / f"claude/sessions/{os.getpid()}.json", [_registration()])
     _write(homes / f"claude/projects/-x/{SID}.jsonl", [
         _say("assistant", [{"type": "text", "text": "old reply"}]),
         _say("user", [{"type": "text", "text": "next"}], promptSource="sdk"),
@@ -184,7 +210,7 @@ def test_codex_turn_open_from_its_rollout(homes, monkeypatch):
 
 
 def test_claude_model_from_its_latest_assistant_record(homes):
-    _write(homes / "claude/sessions/1.json", [_registration()])
+    _write(homes / f"claude/sessions/{os.getpid()}.json", [_registration()])
     path = homes / f"claude/projects/-x/{SID}.jsonl"
     pane = _pane(str(os.getppid()))
     def ran(model, **extra):

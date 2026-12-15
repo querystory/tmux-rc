@@ -78,23 +78,27 @@ def _started(pid: int) -> str | None:
 
 
 @lru_cache(maxsize=256)
-def _claude_sessions(home: Path, pane_pid: str | None, _registry: tuple) -> tuple:
-    """Claude registers each running process in sessions/<pid>.json; those running under
-    this pane name its sessions. Answers (pid, start, registration) for each."""
-    found = []
-    for reg in (home / "sessions").glob("*.json"):
-        try:
-            data = json.loads(reg.read_text(encoding="utf-8"))
-            pid, sid = int(data["pid"]), str(data["sessionId"])
-        except (OSError, ValueError, KeyError, TypeError):
-            continue
-        # A crashed process leaves its file behind and its pid gets reused, so the
-        # process must also have started when the registration says.
-        started = _started(pid)
-        if (started and pane_pid and int(pane_pid) in tmux.ancestors(pid)
-                and _UUID_RE.fullmatch(sid) and str(data.get("procStart")) == started):
-            found.append((pid, started, data))
-    return tuple(found)
+def _registration(path: Path, _stat: tuple) -> dict | None:
+    """Claude registers each running process in sessions/<pid>.json."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        ok = str(data["pid"]) == path.stem and _UUID_RE.fullmatch(data["sessionId"])
+        return data if ok and data["procStart"] else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+_transcripts: dict[tuple[Path, str], Path] = {}  # (config dir, session) -> where it was found
+
+
+def _claude_transcript(claude: Path, sid: str) -> Path | None:
+    """The session's transcript, looked for in every project's folder only until found."""
+    path = _transcripts.get((claude, sid))
+    if path is None or not path.exists():
+        path = next((claude / "projects").glob(f"*/{sid}.jsonl"), None)
+        if path:
+            _transcripts[claude, sid] = path
+    return path
 
 
 @lru_cache(maxsize=256)
@@ -140,15 +144,18 @@ def claude_session(pane: Pane) -> dict | None:
     pid, sessionId, cwd, status, ...) with its config dir as `home` and its transcript's
     path, None until written, as `transcript`; or None."""
     claude = _home(pane, "claude")
-    registry = tuple((p.name, _stamp(p)) for p in sorted((claude / "sessions").glob("*.json")))
-    # Checked afresh: a process can exit (and its pid be reused) and the transcript
-    # appear after its registration, all with the registry unchanged. With several still
-    # running under the pane (one suspended behind another), which is on screen is unknown.
-    live = [reg for pid, started, reg in _claude_sessions(claude, pane.pid, registry)
-            if _started(pid) == started]
+    # Only the pane's own processes are looked up: every pane asks several times a tick, and
+    # an account keeps a registration per process and a folder per project, by the hundred.
+    # A crashed process leaves its file behind and its pid gets reused, so the process must
+    # also have started when the registration says. With several running under the pane (one
+    # suspended behind another), which is on screen is unknown.
+    files = [claude / "sessions" / f"{pid}.json"
+             for pid in (tmux.processes(pane.pid) if pane.pid else ())]
+    live = [reg for f in files if (reg := _registration(f, _stamp(f)))
+            and _started(reg["pid"]) == str(reg["procStart"])]
     if len(live) != 1:
         return None
-    path = next((claude / "projects").glob(f"*/{live[0]['sessionId']}.jsonl"), None)
+    path = _claude_transcript(claude, live[0]["sessionId"])
     return {**live[0], "home": str(claude), "transcript": path}
 
 
