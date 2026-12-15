@@ -935,6 +935,19 @@ def test_context_updater_skips_timeouts(monkeypatch):
     assert len(sent) == 1 and "[tmux update]" in sent[0]
 
 
+def test_an_update_that_failed_to_send_is_not_counted_as_known():
+    class Broken:
+        async def send_context(self, _text):
+            raise RuntimeError("provider hiccup")
+
+    class Fine:
+        async def send_context(self, _text):
+            pass
+
+    assert _run(L._catch_up(Broken(), _Watcher(), 0)) == 0  # still behind: the updater retries
+    assert _run(L._catch_up(Fine(), _Watcher(), 0)) == 1
+
+
 @pytest.mark.parametrize("voice", [False, True])
 def test_an_ask_that_lands_while_live_connects_reaches_it(monkeypatch, voice):
     """The prompt is built before the provider connects, which takes seconds. A pane that asked
