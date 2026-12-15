@@ -105,6 +105,7 @@ from . import (  # noqa: E402
     scratch_publish,
     scratch_sidecars,
     stale,
+    stall,
     telemetry,
     teleport,
     tmux,
@@ -567,7 +568,8 @@ async def lifespan(app: FastAPI):
                                 google=google_quota.GoogleQuota())
     app.state.worktrees = Worktrees()
     app.state.fleet = Fleet.from_env()  # other machines' daemons, shown beside this one's panes
-    tasks = [asyncio.create_task(app.state.usage.run(app.state.watcher)),
+    tasks = [asyncio.create_task(stall.watch()),
+             asyncio.create_task(app.state.usage.run(app.state.watcher)),
              asyncio.create_task(app.state.worktrees.run(app.state.watcher))]
     if app.state.fleet:
         tasks.append(asyncio.create_task(app.state.fleet.run()))
@@ -874,6 +876,14 @@ def dismiss_restore(body: RestoreBody, request: Request):
     return {"ok": True}
 
 
+def _encoded(data) -> bytes:
+    """The JSON of a big answer, made on the thread that calls this. FastAPI walks what a
+    handler returns on the event loop, in Python: for a chart's half a million numbers that
+    stopped every request, and a voice call's audio, until it was done."""
+    return json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":"),
+                      default=jsonable_encoder).encode()
+
+
 @app.get("/api/history")
 def get_history(window: str = "24h", lead: str | None = None, before: float | None = None):
     """`before` (epoch ms) ends the range there instead of now, so a client can page back."""
@@ -882,7 +892,8 @@ def get_history(window: str = "24h", lead: str | None = None, before: float | No
         raise HTTPException(400, "before is a finite, non-negative time in epoch milliseconds")
     now = None if before is None else min(before / 1000, time.time())  # a future cutoff is now
     try:
-        return history.query(window, lead=lead, now=now)
+        return Response(_encoded(history.query(window, lead=lead, now=now)),
+                        media_type="application/json")
     except ValueError:
         raise HTTPException(400, "window and lead are all, or a count of hours or days "
                                  "(24h, 7d) up to 90 days") from None
@@ -940,8 +951,7 @@ async def get_state(request: Request, v: int | None = None, bg: int | None = Non
 def _encoded_state() -> tuple[bytes, bytes]:
     """The /api/state answer, plain and gzipped, made on a worker thread: for a big fleet
     that takes long enough that on the event loop every other request waited behind it."""
-    body = json.dumps(_state(), ensure_ascii=False, allow_nan=False, separators=(",", ":"),
-                      default=jsonable_encoder).encode()
+    body = _encoded(_state())
     return body, compress(body, 5)
 
 
@@ -1053,7 +1063,8 @@ def get_digest():
     the server-side event log on demand); this returns the whole picture in one shot:
     headline, activity, idle time,
     pending question, the LLM idle-summary, and the recent timestamped event history."""
-    return {"panes": app.state.watcher.digest()}
+    return Response(_encoded({"panes": app.state.watcher.digest()}),
+                    media_type="application/json")
 
 
 @app.get("/api/panes/{pane_id}/events")

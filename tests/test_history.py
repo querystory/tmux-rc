@@ -513,3 +513,25 @@ def test_lead_cannot_outgrow_the_bucket_budget(tmp_path):
     now = 100 * 86400
     assert len(h.query("1h", now=now, lead="90d")["samples"]) <= LEAD_BUCKETS + 1
     assert h.query("24h", now=now, lead="7d")["step"] == h.query("24h", now=now)["step"]
+
+
+def test_the_chart_is_encoded_off_the_event_loop(tmp_path, monkeypatch):
+    """Encoding a big fleet's chart on the loop stopped every other request while it ran."""
+    import threading
+
+    from fastapi.testclient import TestClient
+
+    from openbus import server
+
+    h = History(tmp_path / "h.db")
+    h.record([pane()], "server", 600)
+    monkeypatch.setattr(server.app.state, "history", h, raising=False)
+    on, encode = [], server._encoded
+    monkeypatch.setattr(server, "_encoded", lambda data: on.append(
+        threading.current_thread().name) or encode(data))
+    monkeypatch.setattr("fastapi.routing.serialize_response",
+                        lambda **_: pytest.fail("encoded on the loop"))
+    r = TestClient(server.app, base_url="http://127.0.0.1").get("/api/history?window=24h")
+    assert r.json()["samples"]
+    assert len(on) == 1
+    assert "AnyIO worker" in on[0]
