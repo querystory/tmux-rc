@@ -127,6 +127,40 @@ def test_the_card_says_whose_review_is_of_an_older_commit():
     assert card["copilot"] == "clean" and card["qs"] == "none" and card["stale"] == ["qs"]
 
 
+BLOCK = """IMPACT
+Complexity | higher | Two queues do one job. | src/a.py:4
+Irreversible | none | - | -
+LLM | costlier | One more call a refund. | src/b.py:9, src/c.py:2
+Performance | none | - | -"""
+
+
+def test_a_reviews_word_on_the_impact():
+    said = {**ROUND, "body": f"{ROUND['body']}\n\n3 findings.\n\n{BLOCK}\n\n_footer_"}
+    plain = review("COMMENTED", ME, ROUND["body"], of="c2")
+    got = facts(node(commits=["c1", "c2"], reviews=[said, plain]))["impact"]
+    assert got["older"] and [(x["name"], x["word"]) for x in got["lines"]] == [
+        ("Complexity", "higher"), ("Irreversible", "none"), ("LLM", "costlier"),
+        ("Performance", "none")]
+    assert got["lines"][0]["why"] == "Two queues do one job." and got["lines"][1]["why"] == ""
+    assert not facts(node(reviews=[said]))["impact"]["older"]
+    assert facts(node())["impact"] is None
+    stranger = {**said, "author": PERSON}  # anyone can write the marker
+    assert facts(node(reviews=[stranger]))["impact"] is None
+    assert facts(node(reviews=[stranger]))["rounds"] == 0
+
+
+@pytest.mark.parametrize(("was", "now"), [
+    ("| higher |", "| great |"), ("LLM |", "Model |"), ("\nPerformance | none | - | -", ""),
+    ("| src/a.py:4", ""), ("IMPACT", "Impact")])
+def test_an_inexact_impact_block_is_no_answer(was, now):
+    assert pr_titles.impact(f"x\n{BLOCK}") and not pr_titles.impact(f"x\n{BLOCK}".replace(was, now))
+
+
+def test_an_impacts_text_is_cut():
+    long = pr_titles.impact(f"x\n{BLOCK}".replace("Two queues", "Two queues " * 99))
+    assert len(long[0]["why"]) == 300
+
+
 def test_a_stacked_pr_waits_for_the_one_under_it():
     """GitHub asks no approval to merge into a feature branch, so it would look ready."""
     assert pull_requests.status(read(node()), 7)[:2] == (

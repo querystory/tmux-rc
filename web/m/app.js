@@ -343,24 +343,13 @@ const accounts = setupAccounts({ request, post, licon, notice, repaint: () => { 
   clearChip: (k) => { filter = filter.filter((f) => f !== k); scope.tools = scope.tools.filter((t) => `agent:${t}` !== k); stayPut(); renderSidebar.picker.firstChild.focus(); }, clearAll: clearFilters });
 
 const writeHash = (next, how = "replace", state = history.state) => history[`${how}State`](state, "", next ? `#${next}` : location.pathname + location.search);
+let prsFilter = {}; // the Pull requests view's slice of its list, which the URL keeps
 // The hash a move writes, so a row's or a nav item's href is the view it opens: a middle or
 // modified click (new tab, new window) is the browser's, and lands on the same view.
 const hashFor = (id = null, nextView = "summary", acct = accounts.key()) => {
   const nextPage = PAGES.includes(nextView) ? nextView : null;
   return formatHash({ pane: id, view: nextView, dashboard: nextView === "dashboard" || !!nextPage, page: nextPage, filter, acct, agent: scope.tools, q: $("search").value, prs: prsFilter });
 };
-// The Pull requests view (prs.js), and its slice of the list, which the URL keeps.
-let prsFilter = {};
-const prs = setupPrs({ request, post, licon, html, text, paneName, notice: (...a) => notice(...a), filter: () => prsFilter, pick: (some) => { prsFilter = { ...prsFilter, ...some }; stayPut(); },
-  pane: (id) => panes.find((p) => p.pane_id === id && AGENT_TOOLS.has(p.tool)), paneLink: (...a) => paneLink(...a), opened: (id) => openLaunched(id),
-  send: (id, line, repo) => askSend({ pane: mergeTo(repo) || panes.find((p) => p.pane_id === id && sendable(p)), text: line }, "the Pull requests page", (p) => { mergeTos[repo] = viewerKey(p); try { localStorage.setItem(MERGE_KEY, JSON.stringify(mergeTos)); } catch {} }) });
-// Who a repository's merges go to, once picked in the sheet: one coordinator, say. It holds while
-// that pane runs the process it did; without one a merge goes to the PR's own session.
-const MERGE_KEY = "tmuxrc-merge-to";
-let mergeTos = {};
-try { mergeTos = JSON.parse(localStorage.getItem(MERGE_KEY)) || {}; } catch {}
-const sendable = (p) => AGENT_TOOLS.has(p.tool) && !onPeer(p);
-const mergeTo = (repo) => panes.find((p) => sendable(p) && viewerKey(p) === mergeTos[repo]);
 // Such a link's plain click routes in place instead.
 const plainClick = (e) => !(e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey); // a modified click opens a tab
 const inApp = (go) => (e) => { if (!plainClick(e)) return; e.preventDefault(); go(); };
@@ -382,6 +371,18 @@ function navigate(id = null, nextView = "summary", { mode, acct = accounts.key()
   }
   route();
 }
+
+// The Pull requests view (prs.js).
+const prs = setupPrs({ request, post, licon, html, text, paneName, notice: (...a) => notice(...a), filter: () => prsFilter, pick: (some) => { prsFilter = { ...prsFilter, ...some }; stayPut(); },
+  pane: (id) => panes.find((p) => p.pane_id === id && AGENT_TOOLS.has(p.tool)), paneLink: (...a) => paneLink(...a), opened: (id) => openLaunched(id),
+  send: (id, line, repo) => askSend({ pane: mergeTo(repo) || panes.find((p) => p.pane_id === id && sendable(p)), text: line }, "the Pull requests page", (p) => { mergeTos[repo] = viewerKey(p); try { localStorage.setItem(MERGE_KEY, JSON.stringify(mergeTos)); } catch {} }) });
+// Who a repository's merges go to, once picked in the sheet: one coordinator, say. It holds while
+// that pane runs the process it did; without one a merge goes to the PR's own session.
+const MERGE_KEY = "tmuxrc-merge-to";
+let mergeTos = {};
+try { mergeTos = JSON.parse(localStorage.getItem(MERGE_KEY)) || {}; } catch {}
+const sendable = (p) => AGENT_TOOLS.has(p.tool) && !onPeer(p);
+const mergeTo = (repo) => panes.find((p) => sendable(p) && viewerKey(p) === mergeTos[repo]);
 
 // Filters change the list, not the screen: with the sidebar beside an open pane
 // (wide layout) the pane, its tab and a dashboard view must survive them; on a phone a

@@ -46,9 +46,11 @@ asks, and a failure keeps the last values with their age.
 
 ## Not here
 
-- **No model.** "What it does" is the description's opening sentence. A better summary, and a
-  word on irreversible, cost and speed effects, belong to a reviewer that has read the diff.
-  Paths prove none of those, so the card says "not checked" until one says otherwise.
+- **No model is asked.** "What it does" is the description's opening sentence. Complexity, and
+  irreversible, model-cost and speed effects, take a reviewer that has read the diff: the
+  card shows the block qs-review's summary ends with, and says "not checked" without one.
+  Paths prove none of those. "None" for irreversible reads "none found", as a review can
+  miss one.
 - **The daemon merges nothing.** Merge drafts a line for a session, and only the user's tap
   in the send sheet sends it. Who gets it can be changed there, and is kept per repository.
 - Workstreams (several pull requests with one explanation and an order), deployments, and

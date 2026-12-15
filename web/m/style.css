@@ -1756,6 +1756,7 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 .pr-flags { display: flex; flex-wrap: wrap; gap: 6px; }
 :is(.pr-flags span, .pr-flag) { padding: 0 8px; border: 1px solid var(--amber); border-radius: 10px; color: var(--amber); font-size: 12px; line-height: 20px; font-weight: 600; }
 .prs-view code { padding: 0 3px; border-radius: 4px; background: var(--raised); font: 12px var(--mono); }
+.pr-impact { display: flex; flex-direction: column; gap: 4px; }
 .pr-shots figure { margin: 0 0 6px; }
 .pr-shots figcaption { color: var(--muted); font-size: 12.5px; }
 .pr-shot { display: flex; gap: 8px; width: 100%; height: auto; min-height: 0; padding: 0; border: 0; border-radius: 0; background: none; cursor: zoom-in; text-align: left; }

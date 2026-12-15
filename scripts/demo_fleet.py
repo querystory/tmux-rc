@@ -463,7 +463,13 @@ STOPPED_TURNS = [
 PULLS = [
     ({"number": 413, "repo": "shop-api", "title": "Retry refunds the payment provider dropped",
       "people": {"mara": "APPROVED"}, "decision": "APPROVED", "rounds": 3,
-      "flags": ["Dependencies changed"],
+      "flags": ["Dependencies changed"], "impact": {"older": False, "lines": [
+          {"name": "Complexity", "word": "higher", "where": "src/refunds.py:88",
+           "why": "Adds a retry queue beside the one orders already use."},
+          {"name": "Irreversible", "word": "yes", "where": "src/refunds.py:41",
+           "why": "A refund sent twice cannot be taken back; the provider's own key guards it."},
+          {"name": "LLM", "word": "none", "why": "", "where": ""},
+          {"name": "Performance", "word": "none", "why": "", "where": ""}]},
       "size": {"code": [64, 12], "tests": [90, 0]}}, 0.3, "%48",
      "A refund the provider drops is tried again by itself, so you stop chasing it by hand.",
      "Refund a test order with the provider paused: it lands once the provider is back.", ""),
@@ -555,7 +561,7 @@ def pull_requests() -> tuple[dict, dict, dict]:
              "rounds_stand": bool(pr.get("rounds")), "copilot_stands": bool(pr.get("copilot")),
              "stands": ["mara"],
              "copilot_asked": False, "asked": [], "people": {}, "decision": None, "size": {},
-             "files": 4, "counted": 4, "areas": ["src", "tests"], "flags": [], **pr,
+             "files": 4, "counted": 4, "areas": ["src", "tests"], "flags": [], "impact": None, **pr,
              "repo": f"example-org/{pr['repo']}"}
         f["url"] = f"https://{ORG}/{pr['repo']}/pull/{f['number']}"
         read.append(f)

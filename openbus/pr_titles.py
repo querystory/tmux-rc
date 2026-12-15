@@ -44,6 +44,12 @@ _THREAD = """nodes { isResolved opener: comments(first: 1) { totalCount nodes {
 THREADS = (f"reviewThreads(last: 100) {{ totalCount {_THREAD} }} "
            f"older: reviewThreads(first: 100) {{ {_THREAD} }}")
 CAP = 3  # qs-review's last round: its findings are fixed and answered, not reviewed again
+# What a qs-review says a change does beyond its code: the block its summary ends with, a line
+# each of "<name> | <word> | <reason> | <path:line>", after one that says IMPACT.
+IMPACT = {"Complexity": ("lower", "same", "higher", "unclear"),
+          "Irreversible": ("none", "yes", "unclear"),
+          "LLM": ("none", "cheaper", "costlier", "same", "mixed", "unclear"),
+          "Performance": ("none", "better", "worse", "mixed", "unclear")}
 QS_REVIEW = "<!-- qs-review -->"  # heads each round qs-review posts, as its app or as the user
 COPILOT = "copilot-pull-request-reviewer"
 BOTS = {COPILOT: "Copilot"}  # a reviewer's login, as the page names it
@@ -215,6 +221,19 @@ def _current(pr: dict) -> set[str]:
     return out
 
 
+def impact(summary: str) -> list[dict] | None:
+    """The IMPACT lines of a review's summary, None where its shape is not exact: a model
+    wrote it, so a word outside the list, or a line missing, is no answer."""
+    _, found, block = summary.replace("\r", "").rpartition("\nIMPACT\n")
+    rows = [[c.strip() for c in line.split("|")]
+            for line in block.strip().split("\n")[:len(IMPACT)]]
+    if not found or [r[0] for r in rows] != list(IMPACT) \
+            or any(len(r) != 4 or r[1] not in IMPACT[r[0]] for r in rows):
+        return None
+    return [{"name": name, "word": word, "why": why[:300] if why != "-" else "",
+             "where": where[:200] if where != "-" else ""} for name, word, why, where in rows]
+
+
 def facts(pr: dict) -> dict:
     """What a PR's card (pull_requests.py) is built from, out of its STATUS fields."""
     reviews, threads = pr["reviews"]["nodes"], _all_threads(pr)
@@ -232,7 +251,11 @@ def facts(pr: dict) -> dict:
             people[who["login"]] = r["state"]  # comment; and whose covers the head
             (stands.add if covers(r) else stands.discard)(who["login"])
     copilot = [r for r in reviews if (r["author"] or {}).get("login") == COPILOT]
-    rounds = [r for r in reviews if QS_REVIEW in r["body"]]
+    # Anyone can write the marker: a round is its app's, or the author's own run of it.
+    rounds = [r for r in reviews if r["body"].startswith(QS_REVIEW) and (
+        (r["author"] or {}).get("__typename") == "Bot"
+        or (r["author"] or {}).get("login") == author)]
+    judged = next(((r, lines) for r in reversed(rounds) if (lines := impact(r["body"]))), None)
     asked = [a for n in pr["reviewRequests"]["nodes"] if (a := n["requestedReviewer"])]
     changed, size, areas = pr["files"]["nodes"], {}, {}
     for f in changed:
@@ -260,6 +283,7 @@ def facts(pr: dict) -> dict:
         # Past the 200 one read covers, the rest count as open: never clean unseen.
         "threads": pr["reviewThreads"]["totalCount"] - sum(t["isResolved"] for t in threads),
         "open": None,  # of those, the unanswered ones, once read (unanswered)
+        "impact": judged and {"lines": judged[1], "older": not covers(judged[0])},
         "rounds": len(rounds), "copilot": bool(copilot),
         # Whether each one's last review still stands for what would merge.
         "rounds_stand": bool(rounds) and (covers(rounds[-1]) or len(rounds) >= CAP),

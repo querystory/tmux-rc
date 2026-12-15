@@ -182,10 +182,7 @@ def report(read: dict, states: list[dict], pane_of, noise=frozenset(), notes=Non
                      # Ready is the user's to act on, however long it has waited.
                      "group": group if touched > now - PARKED or group == "ready" else "parked",
                      "opener": by["opener"], **{k: f[k] for k in (
-                         "size", "files", "counted", "areas", "flags")}, **_cells(f),
-                     # Irreversible changes, and effects on cost and speed: no path proves
-                     # one, so a reviewer's word on them goes here. Nothing writes it yet.
-                     "effects": None}
+                         "size", "files", "counted", "areas", "flags", "impact")}, **_cells(f)}
         out.append(card)
     if notes:
         notes.add(out, prs)

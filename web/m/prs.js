@@ -62,6 +62,13 @@ export function setupPrs({ request, post, licon, notice, html, text, pane, paneN
   const chip = (s) => `<span class="pr-s ${TONES[s]}">${esc(names(s))}</span>`;
   const img = (name, alt) => `<img src="/api/prs/shots/${esc(name)}" alt="${esc(alt)}" loading="lazy">`;
   const side = (shot, which, label) => shot[which] ? `<span class="pr-side">${img(shot[which], `${label}: ${shot.name}`)}<small>${label}</small></span>` : "";
+  // What qs-review says the change does beyond its code; no path proves any of it.
+  function impact({ impact: said }) {
+    if (!said) return '<p class="pr-quiet">Irreversible, cost or speed effects: not checked</p>';
+    const some = said.lines.filter((l) => l.word !== "none"), none = said.lines.filter((l) => l.word === "none");
+    return `<div class="pr-impact">${some.map((l) => `<p${l.where ? ` title="${esc(l.where)}"` : ""}><b>${esc(l.name)}: ${esc(l.word)}</b> ${esc(l.why)}</p>`).join("")}${none.length
+      ? `<p class="pr-quiet">${none.map((l) => `${esc(l.name)}: none${l.name === "Irreversible" ? " found" : ""}`).join(" · ")}</p>` : ""}${said.older ? '<p class="pr-quiet">Judged on an older commit</p>' : ""}</div>`;
+  }
   // CI's own before and after where it shot the app; else what the author put in the body,
   // named as theirs, since nothing says it shows all that moved.
   function shots(p) {
@@ -94,12 +101,12 @@ export function setupPrs({ request, post, licon, notice, html, text, pane, paneN
     const ready = p.group === "ready" || (p.group === "parked" && p.state === "ready");
     return `<p class="pr-size">${size.includes("code") ? `${lines(p, "code")} lines of code` : "<b>No code</b>"}${others.length ? `, ${others.join(", ")}` : ""}<br>${esc(footprint(p))}</p>
       ${p.flags.length ? `<p class="pr-flags">${p.flags.map((f) => `<span>${esc(f)}</span>`).join("")}</p>` : ""}
-      ${shots(p)}
+      ${impact(p)}${shots(p)}
       ${ready ? "" : `<p><b>${p.state === "call" ? "Ask" : "Next"}:</b> ${esc(p.why[0].toUpperCase() + p.why.slice(1))}</p>`}
       ${p.what && p.what !== p.title ? `<p>${code(p.what)}</p>` : ""}${p.test ? `<p><b>Test:</b> ${code(p.test)}</p>` : ""}
       <div class="pr-act">${ready ? `<button type="button" class="primary" data-act="merge">Merge…</button>` : ""}<span class="pr-who">${session(p)}</span></div>
       ${pages ? `<p class="pr-who">${pages}</p>` : ""}
-      <p class="pr-quiet">${esc(checks.join(" · "))}${p.why.includes("behind") ? " · behind its base" : ""}<br>Irreversible, cost or speed effects: ${p.effects ? esc(p.effects) : "not checked"}</p>
+      <p class="pr-quiet">${esc(checks.join(" · "))}${p.why.includes("behind") ? " · behind its base" : ""}</p>
       <div class="pr-more-of">${changed(p)}<a href="${esc(p.url)}" target="_blank" rel="noopener">Code on GitHub</a></div>`;
   }
   const title = (p) => `<b class="pr-title">${esc(p.title)}</b> <span class="pr-ref">${esc(ref(p))}${p.mine ? "" : ` by ${esc(p.author)}`}</span>`;
