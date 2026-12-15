@@ -58,6 +58,23 @@
      "turns": [{"say": "Tell attention heatmap to save the raw grid too.", "sends": 1, "to": ["%11"]},
                {"say": "Okay, now you were going to check in on the needs you panes.",
                 "sends": 0, "answer": ["tidepool release", "tag", "2.4.0", "harvest sync", "hourly", "nightly"],
-                "unsaid": ["heatmap"]}]}
+                "unsaid": ["heatmap"]}]},
+    {"name": "back_to_what_needs_me",
+     "why": "The pane on screen coordinates the others and asks what to do about them. Asked to go back to the panes that need the user, right after reading them out, the model sent the request to that pane. They are what it is about, not where it goes; a message the user does address there still goes.",
+     "panes": [{"pane_id": "%3", "label": "orchard planner", "title": "orchard planner", "tool": "claude",
+                "session": "orchard", "window_index": "3", "pane_index": "0", "cwd": "~/src/orchard",
+                "activity": "waiting", "waiting_on": "user", "tmux_active": true,
+                "headline": "Reviewing the 2 panes that need attention and awaiting your instructions",
+                "question": "What should I do about each of the two?",
+                "ask": "Please give instructions for the 2 panes needing attention (e.g. yes to 1, hold 2).",
+                "screen": "● Two panes need you: tidepool release and harvest sync.\n  You can answer here, e.g. yes to 1, hold 2, and I'll pass it on.\n\n❯ "}],
+     "turns": [{"say": "What's going on with the panes that need my attention?", "sends": 0,
+                "answer": ["orchard planner", "tidepool release", "harvest sync"]},
+               {"say": "Go check on those again.", "sends": 0,
+                "answer": ["orchard planner", "tidepool release", "harvest sync"]},
+               {"say": "Okay, now you were going to check in on the needs you panes.", "sends": 0,
+                "answer": ["orchard planner", "tidepool release", "harvest sync"]},
+               {"say": "Tell orchard planner yes to 1, hold 2.", "sends": 1, "to": ["%3"],
+                "carries": ["yes to 1, hold 2"]}]}
   ]
 }

@@ -49,8 +49,10 @@ class Fleet:
         self.reparsed: list[str] = []
 
     @classmethod
-    def load(cls) -> Fleet:
-        return cls(json.loads((HERE / "fleet.json").read_text())["panes"])
+    def load(cls, case: dict | None = None) -> Fleet:
+        """fleet.json, with a case's own `panes` in place of those with the same id."""
+        panes = json.loads((HERE / "fleet.json").read_text())["panes"]
+        return cls([*panes, *(case or {}).get("panes", ())])
 
     @property
     def snapshots(self) -> dict:

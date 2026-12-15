@@ -396,6 +396,11 @@ no Needs you list. It now opens with that list, fleet-wide and by the rule the p
 every deck change. A tool to fetch the list was the alternative; it would cost a round trip
 for something the prompt can hold. GPT-Live backend, before to after: 0/5 to 5/5 for both (in
 this small fleet the old prompt answers wrong rather than sending).
+`back_to_what_needs_me`
+is the case those two missed: asked again, with a coordinating pane on screen that asks about
+the same panes, the model typed the request into it. Saying only that the list is current did
+not help (9/18); saying in the targeting rules that going back to those panes is the
+assistant's own did, 2/6 to 18/18.
 `misheard_window_name` varies from run to run with or without the change (3/10 on the
 old code): when it misses, it asks which window was meant and sends nothing.
 
