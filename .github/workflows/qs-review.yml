@@ -58,13 +58,14 @@ jobs:
       - name: Skip drafts and fork PRs
         id: pr
         run: |
-          ok=$(gh pr view "$PR" -R "$GITHUB_REPOSITORY" --json isDraft,isCrossRepository --jq '(.isDraft or .isCrossRepository) | not')
-          echo "ok=$ok" >> "$GITHUB_OUTPUT"
-          [ "$ok" = true ] || echo "::notice::PR #$PR is a draft or from a fork: not reviewed"
+          out=$(gh pr view "$PR" -R "$GITHUB_REPOSITORY" --json isDraft,isCrossRepository,headRefOid \
+            --jq '"ok=\((.isDraft or .isCrossRepository) | not)\nsha=\(.headRefOid)"')
+          echo "$out" >> "$GITHUB_OUTPUT"
+          [[ $out == ok=true* ]] || echo "::notice::PR #$PR is a draft or from a fork: not reviewed"
       - if: steps.pr.outputs.ok == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: refs/pull/${{ env.PR }}/head
+          ref: ${{ steps.pr.outputs.sha }}  # the commit that was checked, not whatever the PR points at later
           fetch-depth: 0
           persist-credentials: false
       - name: Pin the Codex CLI
