@@ -1744,15 +1744,22 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 .sbs-reply:not([open]) .chat-markdown { max-height: 180px; overflow: hidden; mask-image: linear-gradient(#000 130px, transparent 180px); } .sbs-reply .chat-markdown { overflow-wrap: anywhere; }
 .sbs-card > h3 { margin: 16px 0 4px; font-size: 13px; color: var(--muted); }
 .sbs-run { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; width: 100%; padding: 12px 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; color: var(--fg); font: inherit; text-align: left; cursor: pointer; } .sbs-run > svg { flex: none; color: var(--muted); } .sbs-run small { color: var(--muted); font-size: 13px; }
-.sbs-what { flex: 1; min-width: 0; } .sbs-what b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-weight: 600; } .sbs-what > span { display: none; font-size: 14px; } /* at a phone's width only its opening words fit, which say nothing */
+.sbs-what { flex: 1; min-width: 0; } .sbs-what b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-weight: 600; }
 .sbs-tiles { display: flex; flex: 0 0 100%; min-width: 0; gap: 6px; } .sbs-tile { display: flex; flex-direction: column; flex: 0 0 calc(25% - 4.5px); min-width: 0; } .sbs-tile.wordy { flex: 1 1 0; }
-.sbs-tile > b, .sbs-tile > small, .sbs-what > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .sbs-tile > b { margin-top: 4px; font-size: 12px; font-weight: 600; } .sbs-tile > small { font-size: 12px; } .sbs-tile > small > span + span { display: none; }
+.sbs-made { display: none; } .sbs-tile > b, .sbs-tile > small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .sbs-tile > b { margin-top: 4px; font-size: 12px; font-weight: 600; } .sbs-tile > small { font-size: 12px; } .sbs-tile > small > span + span { display: none; }
 /* A page is cut to its middle, where its content is: whole, it is too small to tell. */
 .sbs-shot { position: relative; box-sizing: border-box; height: 70px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); overflow: hidden; } .picked > .sbs-shot { border: 2px solid var(--accent); }
 .sbs-shot img:first-child { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; } .sbs-shot img:last-child { position: absolute; left: 3px; bottom: 3px; padding: 2px; border-radius: 4px; background: var(--surface); }
 .sbs-shot > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; margin: 5px 6px; overflow: hidden; overflow-wrap: anywhere; font-size: 11.5px; line-height: 1.3; } .wordy .sbs-shot img:last-child { left: auto; right: 3px; }
-@media (min-width: 700px) { .sbs-what > span { display: block; } .sbs-tiles { gap: 12px; } .sbs-tile, .sbs-tile.wordy { flex: 0 1 160px; } .sbs-shot { height: 116px; } .sbs-shot > span { -webkit-line-clamp: 5; margin: 8px 10px; font-size: 13px; } .sbs-tile > b { margin-top: 6px; font-size: 13px; } .sbs-tile > small > span + span { display: inline; } }
-@media (min-width: 1100px) { .sbs-run { flex-wrap: nowrap; gap: 20px; padding: 16px 0; } .sbs-run > svg { order: 1; } .sbs-tiles { flex: none; } .sbs-tile, .sbs-tile.wordy { flex-shrink: 0; } }
+/* With the room for it, what each made is said beside its thumbnail; without a page, beside its agent's icon. */
+@media (min-width: 700px) {
+  .sbs-card { container-type: inline-size; } .sbs-what { display: flex; align-items: baseline; gap: 12px; } .sbs-what small { flex: none; } .sbs-what b { -webkit-line-clamp: 1; }
+  .sbs-tiles { flex-wrap: wrap; gap: 12px 20px; } .sbs-tile, .sbs-tile.wordy { position: relative; box-sizing: border-box; flex: 1 1 210px; max-width: 460px; min-height: 84px; padding-left: 116px; } .sbs-tile.wordy { min-height: 32px; padding-left: 44px; }
+  .sbs-shot { position: absolute; top: 0; left: 0; width: 104px; height: 84px; } .sbs-tile > b { margin: 0; font-size: 14px; } .sbs-tile > small > span + span { display: inline; }
+  .sbs-made { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; flex: none; overflow: hidden; overflow-wrap: anywhere; color: var(--muted); font-size: 12.5px; line-height: 1.35; }
+  .wordy .sbs-shot { width: 32px; height: 32px; border: 0; background: none; } .wordy .sbs-shot > span { display: none; } .wordy .sbs-shot img:last-child { position: static; width: 32px; height: 32px; padding: 0; }
+  @container (width < 960px) { .sbs-tile:is(:first-child:nth-last-child(4), :first-child:nth-last-child(4) ~ *) { flex-basis: 40%; } } /* four: two and two, never three and one */
+}
 .sbs-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 12px; align-items: start; margin: 12px 0; }
 .sbs-entry { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); } .sbs-entry.picked { border-color: var(--accent); }
 .sbs-card { max-width: none; } .sbs-entry > .stale-acts:last-child { margin-bottom: 0; }

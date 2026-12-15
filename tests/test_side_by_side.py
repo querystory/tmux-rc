@@ -774,13 +774,11 @@ def test_a_run_is_called_what_a_session_is_then_a_page_then_its_prompt(
     history = History(tmp_path / "history" / "history.sqlite3")
     history.save_checkpoints([
         {"uid": f"{e['server']}:{e['pane']}:{e['birth']}", "server": e["server"], "fp": "x",
-         "last_activity_at": 1, "idle_since": None, "card": {"state": {
-             "bootstrap_title": title, "session_summary": f"{title}: done."}}}
+         "last_activity_at": 1, "idle_since": None, "card": {"state": {"bootstrap_title": title}}}
         for e, title in ((codex, "Loaf seasoning"), (claude, "Not this one"))])
-    sbs.observe([], sbs.kept_cards(history))
+    sbs.observe([], sbs.kept_names(history))
     assert [e["name"] for e in cards(client)] == ["Loaf seasoning", "Salt the loaf"]
-    assert client.get("/api/side-by-side").json()["runs"][0]["about"] == "Loaf seasoning: done."
-    assert sbs.kept_cards(None) == {}
+    assert sbs.kept_names(None) == {}
 
 
 def test_how_long_it_took_is_read_once_it_rests_and_kept(client, repo, tmp_path):

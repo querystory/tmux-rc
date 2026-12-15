@@ -265,12 +265,17 @@ test("several runs waiting are listed, and a run's cards lead with their pages, 
     await page.click("#side-by-side");
     await page.waitForSelector(".sbs-run");
     assert.equal(await page.locator(".sbs-run").count(), 2);
+    const flat = (all) => all.map((x) => x.replace(/\n/g, "")); // as shown: the words are placed by the screen's width
     const tiles = page.locator(".sbs-run").first().locator(".sbs-tile"), words = page.locator(".sbs-run").nth(1).locator(".sbs-tile");
-    assert.match(await page.textContent(".sbs-what"), /^Empty CSV import fixMakes an empty CSV .*1 of 3 working · shop-api · 25m ago$/);
-    assert.deepEqual(await tiles.allTextContents(), ["Large 26m · 118k tokens", "Small 24m · 64k tokens", "Checking 3 major upgrades against the changelogs.GPT ExampleWorking"]);
+    assert.match(await page.textContent(".sbs-what"), /^Empty CSV import fix1 of 3 working · shop-api · 25m ago$/);
+    assert.deepEqual(await tiles.allInnerTexts().then(flat), ["Large 26m", "Small 24m", "Checking 3 major upgrades against the changelogs.GPT ExampleWorking"]);
     assert.equal(await tiles.locator("img[src^='/scratch/']").count(), 2); // the third has no page yet
-    assert.deepEqual(await words.allTextContents(), ["Done. Every heading has an anchor.Large 2", "No page or messageSmall 2"]); // what is not known is not said
+    assert.deepEqual(await words.allInnerTexts().then(flat), ["Done. Every heading has an anchor.Large 2", "No page or messageSmall 2"]); // what is not known is not said
     assert.ok(await page.evaluate(() => document.querySelector(".sbs-card").scrollWidth <= innerWidth));
+    await page.setViewportSize(demo.WIDE); // room for what each one made, beside its page or its agent's icon
+    assert.deepEqual(await tiles.allInnerTexts().then(flat), ["Large 26m · 118k tokensThe parser drops blank lines; a new test covers an empty file.", "Small 24m · 64k tokensBlank rows are filtered after the split. No test added.", "GPT ExampleWorkingChecking 3 major upgrades against the changelogs."]);
+    assert.deepEqual(await words.allInnerTexts().then(flat), ["Large 2Done. Every heading has an anchor.", "Small 2No page or message"]);
+    await page.setViewportSize(demo.PHONE);
     await page.click(".sbs-run");
     await page.waitForSelector(".sbs-pages img:not([hidden])");
     const card = (n) => page.locator(".sbs-entry").nth(n);

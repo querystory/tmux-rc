@@ -120,12 +120,12 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   const plain = (md) => { const d = document.createElement("div"); d.innerHTML = renderChatMarkdown(md); return d.textContent.trim(); };
   const tile = (r) => (e, n) => {
     const p = paneOf(e), now = state(e), busy = p && isRunning(p), page = e.pages?.find((x) => x.thumb);
-    const words = busy ? paneHeadline(p) : e.reply ? plain(e.reply) : p ? paneHeadline(p) : e.said;
+    const words = (busy ? paneHeadline(p) : e.reply ? plain(e.reply) : p ? paneHeadline(p) : e.said) || (e.exit ? `Exited with code ${e.exit.code}` : "No page or message");
     const says = p && needsYou(p) ? `<span class="sbs-need">${esc(now)}</span>` : busy || now === "Starting" || e.error ? esc(now) : spent(e).map((x, i) => `<span>${i ? " · " : ""}${esc(x)}</span>`).join("");
-    return `<span class="sbs-tile${page ? "" : " wordy"}${r.pick === n ? " picked" : ""}"><span class="sbs-shot">${page ? `<img src="/scratch/${esc(page.thumb)}" alt="">` : `<span>${esc(words || (e.exit ? `Exited with code ${e.exit.code}` : "No page or message"))}</span>`}${logo(e.icon, 16)}</span><b>${esc(modelOf(e))}</b><small>${says}</small></span>`;
+    return `<span class="sbs-tile${page ? "" : " wordy"}${r.pick === n ? " picked" : ""}"><span class="sbs-shot">${page ? `<img src="/scratch/${esc(page.thumb)}" alt="">` : `<span>${esc(words)}</span>`}${logo(e.icon, 16)}</span><b>${esc(modelOf(e))}</b><small>${says}</small><span class="sbs-made">${esc(page ? page.description || page.title : words)}</span></span>`;
   };
   const repoOf = (r) => r.repo.split("/").pop();
-  const listed = (r) => `<button type="button" class="sbs-run" data-run="${esc(r.id)}"><span class="sbs-what"><b>${esc(r.name)}</b>${r.about ? `<span>${esc(r.about)}</span>` : ""}<small>${[stands(r), runs.some((x) => repoOf(x) !== repoOf(r)) && esc(repoOf(r)), `${esc(since({ state_since: r.created }))} ago`].filter(Boolean).join(" · ")}</small></span>${licon("chevron", 16)}<span class="sbs-tiles">${r.entries.map(tile(r)).join("")}</span></button>`;
+  const listed = (r) => `<button type="button" class="sbs-run" data-run="${esc(r.id)}"><span class="sbs-what"><b>${esc(r.name)}</b><small>${[stands(r), runs.some((x) => repoOf(x) !== repoOf(r)) && esc(repoOf(r)), `${esc(since({ state_since: r.created }))} ago`].filter(Boolean).join(" · ")}</small></span>${licon("chevron", 16)}<span class="sbs-tiles">${r.entries.map(tile(r)).join("")}</span></button>`;
   function render() {
     const open = waiting(), todo = `${open.length} to compare`;
     row.hidden = !open.length;

@@ -495,9 +495,7 @@ def side_by_side_runs() -> list[dict]:
              "created": NOW - 1500, "pick": None, "entries": [
                  entry(1, "opencode", "OpenCode", "example/large-2", "Large 2", "log triage",
                        "$0.31") | {
-                           "name": "Empty CSV import fix", "about": (
-                               "Makes an empty CSV import zero rows instead of throwing, with "
-                               "a test for it."), "work": {"seconds": 372, "tokens": 118_400}},
+                           "name": "Empty CSV import fix", "work": {"seconds": 372, "tokens": 118_400}},
                  entry(2, "opencode", "OpenCode", "example/small-2", "Small 2",
                        "invoice parser", "$0.04") | {
                            "made": {"csv-edge-cases": 0},

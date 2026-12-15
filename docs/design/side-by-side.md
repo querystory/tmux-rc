@@ -110,9 +110,10 @@ stands (who needs the user, how many still work, ready to compare, or what was p
 for each entry: its first page as a thumbnail with its agent's icon, over its model, time and
 tokens. Results are told apart faster by sight than by any sentence, also two runs of one prompt,
 and the entries are what is being compared, so what sets them apart is said without opening the
-run. An entry with no page has its words in a tile of the same size: what it is doing, its closing
-message, or its last headline. A wide screen also has the summary the daemon already writes of the
-session the name came from; at a phone's width only its opening words fit, and they say nothing. The
+run. With no page, an entry's words take its place: what it is
+doing, its closing message, or its last headline. Given the room, each also says what its agent
+made, in its page's own description, beside the page rather than as one line for the run: the
+daemon's summary of a session is one agent's status, and says little about a run of several. The
 repository is named only when the runs differ in it.
 
 **A picked run waits for nothing.** It is listed under Picked and leaves the count.
