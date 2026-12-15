@@ -496,6 +496,10 @@ PULLS = [
       "copilot": True, "decision": "REVIEW_REQUIRED", "size": {"code": [58, 4]}}, 30,
      "Saved addresses", "Checkout fills in the address you used last time.",
      "Place two orders: the second starts with the first one's address.", ""),
+    ({"number": 80, "repo": "docs", "title": "Explain the refund states", "author": "mara",
+      "mine": False, "asked": ["sam"], "size": {"docs": [64, 10]}}, 2, "",
+     "The docs say what each refund state means and how long it lasts.",
+     "Read the page for anything support would ask about.", ""),
     ({"number": 340, "repo": "shop-web", "title": "Try a darker product gallery",
       "draft": True, "size": {"code": [88, 70]}}, 40 * 24, "",
      "Product photos sit on a dark background.", "", ""),
@@ -531,6 +535,7 @@ def pull_requests() -> tuple[dict, dict, dict]:
     index[read[0]["url"]]["opener"] = index[read[2]["url"]]["opener"]
     return ({"prs": [f for f in read if f["state"] == "OPEN"],
              "landed": [f for f in read if f["state"] == "MERGED"],
+             "reviews": {(f["repo"], f["number"]) for f in read if not f["mine"]},
              "read_at": NOW - 12, "complete": True, "failed": False}, index, notes)
 
 

@@ -118,7 +118,7 @@ class GitHub:
     lookup by name from `named`."""
 
     def __init__(self, prs):
-        self.prs, self.merged, self.named = prs, [], {}
+        self.prs, self.merged, self.reviews, self.named = prs, [], [], {}
         self.searched, self.looked_up = [], []
         self.remaining, self.down = 5000, False
 
@@ -136,6 +136,8 @@ class GitHub:
         at, prs = int(fields.get("after", 0)), self.prs
         if "is:merged" in fields["q"]:
             prs = self.merged
+        if "review-requested" in fields["q"]:
+            prs = self.reviews
         return json.dumps({"data": {
             "rateLimit": {"remaining": self.remaining, "limit": 5000},
             "search": {"nodes": prs[at:at + 2], "pageInfo": {
@@ -167,15 +169,15 @@ def world(monkeypatch):
 def test_a_sweep_reads_every_page_and_the_reads_between_only_what_changed(world):
     numbers, got = world.read()
     assert numbers == {1, 2, 3, 4, 5} and got["complete"]
-    assert len(world.github.searched) == 4 and "is:open" in world.github.searched[0]
+    assert len(world.github.searched) == 5 and "is:open" in world.github.searched[0]
     world.github.prs = [node(2, state="MERGED", mergedAt="1970-01-01T02:47:00Z"), node(6)]
     numbers, got = world.read()
     assert numbers == {1, 3, 4, 5, 6}  # the merged one left, a new one came
     assert [p["number"] for p in got["landed"]] == [2]
-    assert len(world.github.searched) == 5 and "updated:>=" in world.github.searched[4]
+    assert len(world.github.searched) == 7 and "updated:>=" in world.github.searched[5]
     assert not world.github.looked_up  # nothing was running
     world.read(after=5)
-    assert len(world.github.searched) == 5  # too soon
+    assert len(world.github.searched) == 7  # too soon
 
 
 def test_a_sweep_drops_what_the_search_no_longer_lists(world):
@@ -210,6 +212,22 @@ def test_threads_are_read_only_where_some_are_open_and_again_once_they_change(wo
     assert len(world.github.looked_up) == 2
 
 
+def test_a_review_asked_of_the_user_is_theirs_to_give(world, monkeypatch):
+    """Whatever else the PR waits for; it leaves once the request does."""
+    monkeypatch.setattr(agent_history, "on_prs", lambda *_: {})
+    monkeypatch.setattr(agent_history, "get_many", lambda _ids: {})
+    world.now = facts(node())["touched_at"]
+    theirs = node(9, viewerDidAuthor=False, author=PERSON, ci="PENDING")
+    world.github.reviews, world.github.named = [theirs], {9: theirs}
+    def groups():
+        got = world.read()[1]
+        return {p["number"]: (p["group"], p["why"])
+                for p in pull_requests.report(got, [], None)["prs"]}
+    assert groups()[9] == ("reviews", "ana asked for your review")
+    world.github.reviews = []
+    assert 9 not in groups()
+
+
 def test_a_failure_keeps_the_last_good_values_and_their_time(world):
     good = world.read()[1]["read_at"]
     world.github.down = True
@@ -226,7 +244,7 @@ def test_a_low_rate_limit_slows_the_reads(world):
     world.github.remaining = 900
     world.read()
     world.read(after=100)
-    assert len(world.github.searched) == 4  # the sweep's pages, and nothing since
+    assert len(world.github.searched) == 5  # the sweep's pages, and nothing since
 
 
 def entry(root, sid, **meta):
@@ -257,8 +275,8 @@ def test_a_pr_leads_to_the_session_that_touched_it_last(tmp_path, monkeypatch):
     monkeypatch.setattr(agent_history, "get_many", agent_history.indexed)
     monkeypatch.setattr(server.live, "running_pane",
                         lambda e, _w: {"pusher": "%2"}.get(e["session_id"]))
-    prs = {"prs": [read(node(n)) for n in range(1, 8)], "landed": [], "read_at": 1.0,
-           "complete": True, "failed": False}
+    prs = {"prs": [read(node(n)) for n in range(1, 8)], "landed": [], "reviews": set(),
+           "read_at": 1.0, "complete": True, "failed": False}
     work = [{"repo": REPO, "number": 2}]
     states = [{"pane_id": "%1", "last_activity_at": time.time(), "prs": work, "working_prs": work},
               {"pane_id": "%2"}]
@@ -287,7 +305,8 @@ def test_an_untouched_pr_is_parked_whatever_its_state(monkeypatch):
     monkeypatch.setattr(agent_history, "get_many", lambda _ids: {})
     def group(now):
         monkeypatch.setattr(pull_requests.time, "time", lambda: now)
-        prs = {"prs": [read(node())], "landed": [], "read_at": 1, "complete": True, "failed": False}
+        prs = {"prs": [read(node())], "landed": [], "reviews": set(), "read_at": 1,
+               "complete": True, "failed": False}
         (card,) = pull_requests.report(prs, [], None)["prs"]
         return card["group"], card["state"]
     touched = facts(node())["touched_at"]

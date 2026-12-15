@@ -7,9 +7,9 @@ import { esc } from "/m/pane-model.js";
 
 // Group, its heading, and whether it starts folded: asking for a review is no decision, and
 // a parked PR is not in flight, so neither stands among the ones that need you.
-const GROUPS = [["call", "Decisions waiting on you"], ["ready", "Ready on your word"], ["progress", "In progress"],
+const GROUPS = [["call", "Decisions waiting on you"], ["ready", "Ready on your word"], ["reviews", "Reviews for you"], ["progress", "In progress"],
   ["unsent", "Not sent for review", true], ["landed", "Recently landed"], ["parked", "Parked", true]];
-const FLIGHT = ["call", "ready", "progress"]; // what the count chips count
+const FLIGHT = ["call", "ready", "reviews", "progress"]; // what the count chips count
 const POLL_MS = 30000, FIRST_MS = 4000; // the first read of every PR lands page by page
 const TONES = { "Your call": "call", Ready: "ok", "Needs a fix": "bad", Waiting: "wait", Merged: "done",
   green: "ok", clean: "ok", approved: "ok", red: "bad", "changes requested": "bad", running: "wait", waiting: "wait" };
@@ -38,7 +38,7 @@ export function slice(prs, { state, repo }) {
 export function needs(prs) {
   const of = (group) => prs.filter((p) => p.group === group);
   const some = (list) => list.slice(0, 4).map(ref).join(", ") + (list.length > 4 ? ` and ${list.length - 4} more` : "");
-  return [["merge", of("ready")], ["decide on", of("call")]].filter(([, list]) => list.length).map(([verb, list]) => `${verb} ${some(list)}`).join("; ") || "nothing";
+  return [["merge", of("ready")], ["decide on", of("call")], ["review", of("reviews")]].filter(([, list]) => list.length).map(([verb, list]) => `${verb} ${some(list)}`).join("; ") || "nothing";
 }
 
 // `pane` gives a live agent pane by id; `send` opens the send sheet; `filter` is app.js's
@@ -61,6 +61,7 @@ export function setupPrs({ request, post, licon, notice, html, text, pane, paneN
   }
   // Merge goes to the session that touched the PR last; with none open, the user merges on GitHub.
   function action(p) {
+    if (p.group === "reviews") return `<a class="pr-merge" href="${esc(p.url)}/files" target="_blank" rel="noopener">${licon("external", 14)}Review</a>`;
     if (p.state !== "ready") return `<button type="button" class="pr-merge" data-act="why" aria-disabled="true">Merge</button><small>${esc(p.why.split(":")[0])}</small>`;
     return p.session?.pane && pane(p.session.pane) ? `<button type="button" class="pr-merge primary" data-act="merge">Merge…</button>`
       : `<a class="pr-merge" href="${esc(p.url)}" target="_blank" rel="noopener">${licon("external", 14)}Merge on GitHub</a>`;

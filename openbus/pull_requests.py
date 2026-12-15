@@ -166,7 +166,9 @@ def report(read: dict, states: list[dict], pane_of, noise=frozenset(), notes=Non
         if f["merged_at"]:
             card |= {"state": "merged", "group": "landed", "merged_at": f["merged_at"]}
         else:
-            state, why, who, group = status(f, heads.get((f["repo"], f["base"])))
+            state, why, who, group = status(f, heads.get((f["repo"], f["base"]))) \
+                if ref not in read["reviews"] \
+                else ("call", f"{f['author']} asked for your review", "you", "reviews")
             card |= {"state": state, "why": why, "who": who, "opened_at": f["opened_at"],
                      "group": group if touched > now - PARKED else "parked",
                      "opener": by["opener"], "size": f["size"], "lines": f["lines"],

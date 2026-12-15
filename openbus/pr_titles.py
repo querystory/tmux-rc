@@ -217,6 +217,7 @@ class PRTitles:
         self._lock = Lock()
         # (repo, number) -> facts; each replaced whole, by the one read at a time
         self._open, self._landed = {}, {}
+        self._reviews = set()  # those of _open by someone else, waiting for the user's review
         self._reading = None
         self._read_at = self._swept_at = self._next = 0.0
         self._failed, self._points = False, 1.0  # the share of GitHub's hourly points left
@@ -237,6 +238,7 @@ class PRTitles:
                     and time.time() >= self._next):
                 self._reading = self._pool.submit(self._refresh, refs)
         return {"prs": list(self._open.values()), "landed": list(self._landed.values()),
+                "reviews": self._reviews,
                 "read_at": self._read_at or None, "complete": self._swept_at > 0,
                 "failed": self._failed}
 
@@ -248,8 +250,8 @@ class PRTitles:
                 agent_history.reconcile()  # who worked on what since: Codex has no hook for it
                 self._sweep(now, refs)
             else:  # finished ones too, or a merge would go unseen
-                found = self._search(f"updated:>={_stamp(self._read_at - LATE)}")
-                self._name({**self._open, **found}, refs, found.keys())
+                found = self._search(f"author:@me updated:>={_stamp(self._read_at - LATE)}")
+                self._name(self._open, refs, found)
         except (ValueError, LookupError, TypeError):
             self._failed, self._next = True, time.time() + 60
             return
@@ -261,21 +263,21 @@ class PRTitles:
         self._next = now + (CHANGES if self._points > 0.2 else SWEEP)
 
     def _sweep(self, now: float, refs: set[tuple[str, int]]) -> None:
-        found = self._search("is:open archived:false")
-        self._search(f"is:merged merged:>={_stamp(now - LANDED)}")
+        found = self._search("author:@me is:open archived:false")
+        self._search(f"author:@me is:merged merged:>={_stamp(now - LANDED)}")
         self._asked = set()
         # One of the user's no longer listed is finished.
         self._name({k: f for k, f in self._open.items() if k in found or not f["mine"]},
-                   refs, found.keys())
+                   refs, found)
 
     def _search(self, which: str) -> dict:
-        """The user's PRs GitHub's search lists, kept page by page: a first sweep shows as
+        """The PRs GitHub's search lists, kept page by page: a first sweep shows as
         it goes."""
         found, after, more = {}, None, True
         while more:
             data = json.loads(run_gh(
                 ["api", "graphql", "-f", f"query={_OPEN_QUERY}",
-                 "-f", f"q=is:pr author:@me sort:updated-desc {which}",
+                 "-f", f"q=is:pr sort:updated-desc {which}",
                  *(["-f", f"after={after}"] if after else [])], 30, self._stopping) or "")["data"]
             page, rate = data["search"], data["rateLimit"]
             self._points = rate["remaining"] / rate["limit"]
@@ -283,12 +285,17 @@ class PRTitles:
             more, after = page["pageInfo"]["hasNextPage"], page["pageInfo"]["endCursor"]
         return found
 
-    def _name(self, known: dict, refs: set[tuple[str, int]], found) -> None:
-        """Read by name what the search can't say: others' PRs, and checks or a merge test
-        that ended since."""
+    def _name(self, known: dict, refs: set[tuple[str, int]], found: dict) -> None:
+        """Read what the search that `found` some of the user's can't say: others' PRs, those
+        waiting for the user's review and those on panes, and checks or a merge test that
+        ended since."""
+        asked = self._search("-author:@me is:open archived:false review-requested:@me")
+        self._reviews = set(asked)
+        known = {k: f for k, f in {**known, **asked}.items()
+                 if f["mine"] or k in refs or k in asked}
         rest = {k for k, f in known.items()
                 if not f["mine"] or f["ci"] == "running" or f["merge"] == "UNKNOWN"}
-        rest = (rest | (refs - known.keys() - self._asked)) - found
+        rest = (rest | (refs - known.keys() - self._asked)) - found.keys() - asked.keys()
         self._asked |= refs
         self._keep(read_prs(sorted(rest), STATUS, PAGE, self._stopping).values(), known)
 
