@@ -388,9 +388,10 @@ production prompt against the `live-relay-request` candidate ("the words that pi
 window or correct you are for you; deliver the request they carry, in the user's words"):
 `misheard_window_name` 2/3 to 3/3, `correction_carries_a_request` 1/3 to 3/3, every other
 case unchanged (26/33 to 29/33 in all). `venting_in_a_correction` extends that rule to
-frustration at the assistant, which rode along with a correction (Dec 15 session): 4/8 to
-12/13, with strong words the user aims at the agent still delivered whole. A word list in
-code was not considered: whom a word is meant for is the model's to read.
+frustration at the assistant, which rode along with a correction (Dec 15 session): 3/12 to
+15/15. `strong_words_for_the_agent` holds the other side, the same words meant for the agent,
+at 15/15; folding both drop rules into one sentence broke it (9/12), so each direction has
+an example instead. A word list in code was not considered: whom a word is meant for is the model's to read.
 
 ## Session report (`research/eval/report/`)
 
