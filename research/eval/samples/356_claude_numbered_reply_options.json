@@ -1,0 +1,16 @@
+{
+  "description": "Synthetic: a finished turn offers two alternative comments as a numbered list of quoted sentences, wrapped by the pane. Each is offered; the surrounding advice is not.",
+  "current_command": "claude",
+  "reply": "The second one is warmer, and either fits under the limit. Copy one into the forum yourself; I won't post it.\n\n**Comments for the squash post**\n\n1. \"The squash that ate the fence is my favourite character this year, and I hope it gets a sequel.\"\n\n2. \"Forty kilos from one plant is absurd. What did you feed it, and can I have some before spring?\"",
+  "capture": "\u001e[visible screen]\u001f\n❯ draft a comment for the squash post\n\n● The second one is warmer, and either fits under the limit. Copy one\n    into the forum yourself; I won't post it.\n\n  Comments for the squash post\n\n  1. \"The squash that ate the fence is my favourite character this year,\n    and I hope it gets a sequel.\"\n\n  2. \"Forty kilos from one plant is absurd. What did you feed it, and\n    can I have some before spring?\"\n\n✻ Baked for 16s\n────────────────────────────────────────\n❯ \n────────────────────────────────────────\n  ⏵⏵ auto mode on\n  ~/src/kettle | Opus 5.5 | 12% ctx",
+  "expected": {
+    "tool": "claude",
+    "activity": "idle",
+    "copyables": true,
+    "copyables_include": [
+      "The squash that ate the fence is my favourite character this year, and I hope it gets a sequel.",
+      "Forty kilos from one plant is absurd. What did you feed it, and can I have some before spring?"
+    ],
+    "headline": "Drafted two comment options for the squash post"
+  }
+}

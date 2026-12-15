@@ -1460,13 +1460,15 @@ def classify(  # noqa: PLR0913
     turn_live: bool | None = None,
     *,
     known: tuple[str, ...] = (),
+    earlier: tuple[str, ...] = (),
 ) -> dict:
     """Parse `pane` into a plain dict for the UI. `llm_fn(system, text) -> dict|None`
     is the Gemini parser. `prior` = recent prior captures (continuity); `recent_events`
     = events already reported (so the model doesn't repeat them). `prev_activity` is the
     pane's last classified activity, held onto when the parse fails (see below). `known`
     is the GitHub repositories of other local checkouts, which a PR may belong to. `reply`
-    is the agent's last message from its transcript, whose code blocks become copyables;
+    is the agent's last message from its transcript, whose code blocks and quotes become
+    copyables, as do those of the turn's `earlier` ones still on screen;
     `turn_live` whether Codex's rollout has its turn open (transcript.turn_live).
     Returns the model's JSON with pane_id/label merged in; on no/failed LLM a minimal
     heuristic dict."""
@@ -1827,10 +1829,12 @@ def classify(  # noqa: PLR0913
                     value for row in [headers, *rows] for value in row
                 ).split()))
             table_text.update(" ".join(" ".join(row).split()) for row in rows)
+    # A message counts while the screen shows its end; its top may have scrolled off.
+    messages = [m for m in (reply, *reversed(earlier)) if m and _ends_on(visible, m)]
     # A hyperlink shows only its label, so a copy may quote the screen as captured (each
     # target intact) or as shown. It may also quote the agent's own message, as written or
     # with its bold and code marks off: the screen has scrolled, wrapped or drawn it since.
-    said = reply or ""
+    said = "\n".join(messages or [reply or ""])
     as_is = [s.replace("\\\n", "") for s in (
         _FRAME_BARS_RE.sub("", visible), said, said.replace("**", "").replace("`", ""))]
     copy_sources = {*as_is, *(_LINK_TARGET_RE.sub(r"\1", s) for s in as_is)}
@@ -1857,12 +1861,12 @@ def classify(  # noqa: PLR0913
         return (stripped and stripped not in hrefs
                 and " ".join(stripped.split()) not in table_text)
 
-    # What the agent set apart in its message is exact, so it is offered whole even where
-    # its top, or all of it, has scrolled off, as long as the screen shows that message's
-    # end or the block's. The model's picks add what the agent left in running text or a
-    # shell printed; each has to be on screen or in the message, and not in a block.
-    good = [c for c in _set_apart(reply)
-            if _usable(c) and (_ends_on(visible, reply) or _ends_on(visible, c["text"]))]
+    # What the agent set apart in a message is exact, so it is offered whole even where its
+    # top, or all of it, has scrolled off. The last message's blocks also count while only
+    # they are in view. The model's picks add what the agent left in running text or a shell
+    # printed; each has to be on screen or in a message, and not in a block.
+    good = [c for m in messages for c in _set_apart(m) if _usable(c)] or [
+        c for c in _set_apart(reply) if _usable(c) and _ends_on(visible, c["text"])]
     held = [_letters(c["text"]) for c in good]
     cps = result.get("copyables")
     for c in cps if isinstance(cps, list) else []:

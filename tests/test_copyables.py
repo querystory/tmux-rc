@@ -37,11 +37,11 @@ def _draw(reply: str, width: int, rows: int) -> str:
                       "✻ Baked for 16s", RULE, "❯ ", RULE, "  ⏵⏵ auto mode on"])
 
 
-def _copies(reply, picks=(), *, width=110, rows=60, screen=None, **read):
+def _copies(reply, picks=(), *, width=110, rows=60, screen=None, earlier=(), **read):
     read = {"tool": "claude", "activity": "idle",
             "copyables": [{"label": "Picked", "text": p} for p in picks], **read}
     card = classify(PANE, screen or _draw(reply, width, rows), lambda _s, _t, **_k: dict(read),
-                    reply=reply)
+                    reply=reply, earlier=earlier)
     return [(c["label"], c["text"]) for c in card.get("copyables", [])], card
 
 
@@ -151,6 +151,15 @@ def test_a_message_not_on_screen_gives_no_button():
     reply = f"Post this:\n\n{_quote(POST)}"
     other = f"{VISIBLE_SCREEN}\n● Reading the moisture probe\n  ⎿  41%\n{RULE}\n❯ \n{RULE}"
     assert _copies(reply, screen=other)[0] == []
+
+
+def test_a_draft_stays_when_the_agent_says_one_thing_more():
+    """A background agent's notice starts another message under the draft; a message of the
+    turn that has left the screen gives nothing."""
+    gone, draft = "Old draft:\n\n> Beans are late.", f"Post this:\n\n{_quote(POST)}"
+    last = "The probe check is still running."
+    screen = _draw(f"{draft}\n\n{last}", 110, 60)
+    assert _copies(last, screen=screen, earlier=(gone, draft))[0] == [("Post this", POST)]
 
 
 def test_a_codex_screen_shows_a_links_target():

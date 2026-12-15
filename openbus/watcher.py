@@ -1744,6 +1744,7 @@ class Watcher:
             llm_fn=llm_fn,
             replies_fn=llm_fn and partial(llm_fn, kind="replies"),
             reply=reply,
+            earlier=transcript.earlier_replies(pane, text),
             turn_live=turn_live,
             prior=prior,
             recent_events=recent_texts,
