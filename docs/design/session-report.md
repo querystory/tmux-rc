@@ -32,8 +32,8 @@ session can be renamed. What is unsafe is everything else that may hold the keyb
 draft the command would be sent as part of it, and in a menu its Enter would pick a row. So the
 button is greyed while the pane needs an answer. A text question is included, though its
 composer is free, since a command under it would read as your reply. The daemon then checks for
-itself as it types: the pane must still run the session the report read, its input box must be
-proven empty, and the command must still be what the box holds when the Enter goes, since a
+itself as it types: the pane must still run the session the report read, in the foreground, its
+input box must be proven empty, and the command must be all the box holds when the Enter goes, since a
 working agent can open a menu in between. Where a check fails the page says so. A title another
 Codex session already has is refused too: a Codex pane without its session id on the status line
 is told apart by that name alone, and a shared one would cost it its report.

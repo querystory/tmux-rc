@@ -112,7 +112,7 @@ def test_a_failed_or_partial_answer_is_no_reading(world):
 
 @pytest.mark.parametrize(("said", "title"), [
     (" Garden\nbed\tplan ", "Garden bed plan"), ("Beds\x1b[A\u202e\x7f", "Beds[A"),
-    ("Fix @types and $HOME", "Fix types and HOME"),  # either opens a Codex completion
+    ("Fix @types and $ HOME", "Fix types and HOME"),  # either opens a Codex completion
     ("bed " * 40, ("bed " * 15).strip()), ("", None), ("\n", None), (None, None), (["x"], None)])
 def test_the_title_is_one_line_safe_to_type_and_never_costs_the_rest(world, said, title):
     world.answers = [{**LEFT, "title": said}]

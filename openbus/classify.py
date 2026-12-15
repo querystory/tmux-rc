@@ -1306,43 +1306,61 @@ _CODEX_FOOTER_RE = re.compile(
 _DIM_SPAN_RE = re.compile(f"{DIM_OPEN}([\\s\\S]*?)(?:{DIM_CLOSE}|\\Z)")
 
 
-def _empty_composer(text: str, tool: str) -> bool:
-    """Whether the agent's composer is proven empty, a greyed hint aside: a command typed
-    into it then goes out alone, where after a draft it would send both as one prompt.
-    Rows are found on the screen without its markers and read on one whose dim text (a
-    hint, a dim border) is blanked in place, so both keep the same rows and columns. An
-    agent whose composer this cannot find whole is never proven empty."""
+def _composer_rows(text: str) -> tuple[list[str], list[str]]:
+    """The screen's rows without its markers, to find the composer in, and the same with
+    its dim text (a hint, a dim border) blanked in place, to read what was typed: both
+    keep the same rows and columns."""
     screen = text.rsplit(VISIBLE_SCREEN, 1)[-1]
     screen = re.sub(f"{PLACEHOLDER_OPEN}.*?{PLACEHOLDER_CLOSE}", "", screen)
-    shown = strip_dim(screen).split("\n")
     typed = _DIM_SPAN_RE.sub(lambda m: re.sub(r"[^\n]", " ", m[1]), screen)
-    typed = typed.replace(DIM_CLOSE, "").split("\n")
-    last = lambda rows, pattern: next(  # noqa: E731
-        (i for i in reversed(range(len(rows))) if pattern.match(rows[i])), None)
+    return strip_dim(screen).split("\n"), typed.replace(DIM_CLOSE, "").split("\n")
+
+
+def _last_row(rows: list[str], pattern: re.Pattern) -> int | None:
+    return next((i for i in reversed(range(len(rows))) if pattern.match(rows[i])), None)
+
+
+def _composer_text(text: str, tool: str) -> str | None:
+    """All that is typed in Claude Code's or Codex's composer, without its spaces (it wraps
+    where it likes); None when the composer can't be found whole. A menu's highlighted row
+    reads as text."""
+    shown, typed = _composer_rows(text)
+    if (row := _last_row(shown, _PROMPT_LINE_RE)) is None:
+        return None
+    # Every row a draft could reach, blank-led ones included: to its box's bottom rule (none
+    # found, not proven). Newer Codex draws a box too, whose bottom rule is its top one
+    # again at the full width, which a divider pasted into the indented draft never is.
+    rows = range(row + 1, len(shown))
+    box = row and _RULE_LINE_RE.match(shown[row - 1]) and shown[row - 1].rstrip()
+    if tool == "claude" or box:
+        end = next((i for i in rows if _RULE_LINE_RE.match(shown[i])
+                    and (tool == "claude" or shown[i].rstrip() == box)), None)
+        if end is None:
+            return None
+    else:
+        # A boxless Codex's runs to the screen's end bar its footer, one row after a blank
+        # one: a draft's words that read like it ("how context used is calculated") have no
+        # percentage, and a draft's row that names a model has the real footer under it.
+        blank = lambda i: not typed[i].strip(" \t\xa0│")  # noqa: E731
+        end = max((i for i in rows if not blank(i)), default=row)
+        last = not "".join(shown[end + 1:]).strip()
+        if not (end > row + 1 and blank(end - 1) and (
+                _CODEX_FOOTER_RE.search(shown[end])
+                or (last and _codex_model_segments(shown[end])))):
+            end = len(shown)
+    first = typed[row].strip(" \t\xa0│").lstrip(PROMPT_GLYPHS)
+    return "".join("".join([first, *(r.strip(" \t\xa0│") for r in typed[row + 1:end])]).split())
+
+
+def _empty_composer(text: str, tool: str) -> bool:
+    """Whether the agent's composer is proven empty, a greyed hint aside: a command typed
+    into it then goes out alone, where after a draft it would send both as one prompt. An
+    agent whose composer this cannot find whole is never proven empty."""
     if tool in ("claude", "codex"):
-        row = last(shown, _PROMPT_LINE_RE)
-        if row is None or typed[row].strip(" \t\xa0│").lstrip(PROMPT_GLYPHS).strip(" \t\xa0│"):
-            return False
-        # Every row a draft could reach, blank-led ones included: Claude's down to its box's
-        # bottom rule (none found, not proven), a boxless Codex's to the screen's end bar
-        # its footer.
-        rows = range(row + 1, len(shown))
-        # Newer Codex draws a box too. Its bottom rule is its top one again, at the full
-        # width, which a divider pasted into the indented draft never is.
-        box = row and _RULE_LINE_RE.match(shown[row - 1]) and shown[row - 1].rstrip()
-        if tool == "claude" or box:
-            end = next((i for i in rows if _RULE_LINE_RE.match(shown[i])
-                        and (tool == "claude" or shown[i].rstrip() == box)), None)
-            return end is not None and not any(
-                typed[i].strip(" \t\xa0│") for i in range(row + 1, end))
-        # The boxless one's footer is one row, after a blank one: a draft's words that read like it
-        # ("how context used is calculated") have no percentage, and a second row is text.
-        text = [i for i in rows if typed[i].strip(" \t\xa0│")]
-        return not text or (len(text) == 1 and text[0] > row + 1
-                            and bool(_CODEX_FOOTER_RE.search(shown[text[0]])
-                                     or _codex_model_segments(shown[text[0]])))
+        return _composer_text(text, tool) == ""  # None is no proof
+    shown, typed = _composer_rows(text)
     if tool in ("gemini", "antigravity"):
-        row = last(shown, _GEMINI_INPUT_RE)
+        row = _last_row(shown, _GEMINI_INPUT_RE)
         # In vim mode's NORMAL a typed "/resume" is keystrokes for the editor, not text.
         if row is None or any(_VIM_NORMAL_RE.search(r) for r in shown[row:]):
             return False
@@ -1355,7 +1373,7 @@ def _empty_composer(text: str, tool: str) -> bool:
         rows[row - top - 1] = rows[row - top - 1].removeprefix(">")
         return not any(r.strip(" \t│") for r in rows)
     if tool == "opencode":
-        end = last(shown, re.compile(r"^[ \t]*╹━"))
+        end = _last_row(shown, re.compile(r"^[ \t]*╹━"))
         start = end
         while start and shown[start - 1].lstrip().startswith("┃"):
             start -= 1
@@ -1363,14 +1381,6 @@ def _empty_composer(text: str, tool: str) -> bool:
             return False
         return not any(typed[i].strip(" \t┃") for i in range(start, end - 1))  # last: footer
     return False
-
-
-def _composer_holds(text: str, command: str) -> bool:
-    """Whether the last prompt row shows `command`, or its start where the box wraps it: a
-    menu that opened over the composer has its own row there."""
-    rows = [r for r in text.split("\n") if _PROMPT_LINE_RE.match(r)]
-    shown = " ".join(rows[-1].strip(" \t\xa0│").lstrip(PROMPT_GLYPHS).split()) if rows else ""
-    return bool(shown) and command.startswith(shown)
 
 
 # Startup banners the model misses as a welcome screen (Codex's bare header, Gemini CLI's

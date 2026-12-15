@@ -111,8 +111,9 @@ def _title(said: object) -> str | None:
     """The suggested title as one printable line, since the page types it into the agent
     after /rename. Without "@" and "$", which open Codex's completions: the Enter would pick
     a file or skill instead of sending."""
-    line = " ".join(said.split()) if isinstance(said, str) else ""
-    return "".join(c for c in line if c.isprintable() and c not in "@$")[:TITLE].strip() or None
+    kept = (c for c in (said if isinstance(said, str) else "")
+            if c.isspace() or (c.isprintable() and c not in "@$"))
+    return " ".join("".join(kept).split())[:TITLE].strip() or None
 
 
 def became(refs: list[tuple[str, int]], sid: str) -> list[dict]:

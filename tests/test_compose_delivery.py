@@ -167,11 +167,13 @@ CODEX_BOX = f"{RULE}\n› {{}}\n{RULE}\n  a name · Ready"
     ("claude", MENU, "", "", []),  # the Enter would answer it
     ("codex", CODEX_BOX, f"\n  {RULE[2:]}\n  water the beds", "", []),  # a divider in a draft
     ("claude", BOX, "", None, ["/rename Garden beds"]),  # a menu opened as it was typed: no Enter
+    ("claude", BOX, "", "/rename Garden\n  beds too", ["/rename Garden beds"]),  # typed over
 ])
 def test_a_title_goes_out_alone_in_its_own_sessions_empty_box(
         client, monkeypatch, harness, box, before, after, sent):
     calls, asked = [], []
-    session = SimpleNamespace(harness=harness, session_id="s1", root=None)
+    session = SimpleNamespace(harness=harness, session_id="s1", root=None, pid=5)
+    monkeypatch.setattr(tmux, "proc_stat", lambda p: ["S", "1", "7", "1", "1", "7"])
     monkeypatch.setattr(server, "_pane_session", lambda *a: (asked.append(a), session, None))
     monkeypatch.setattr(server.expunge, "codex_names", lambda root: {"s1": "Garden beds"})
     monkeypatch.setattr(tmux, "pane_pid", lambda p: "1234")
@@ -185,17 +187,23 @@ def test_a_title_goes_out_alone_in_its_own_sessions_empty_box(
     assert asked == [("%1", "1234", "s1")]  # it, not the session on screen now, was reported on
 
 
-def test_a_codex_title_another_session_has_is_refused(client, monkeypatch):
-    session = SimpleNamespace(harness="codex", session_id="s1", root=None)
+@pytest.mark.parametrize(("group", "names", "why"), [
+    ("7", {"s2": "Garden beds"}, "Another Codex session"),
+    ("8", {}, "Its input box has uns"),  # stopped by ^Z: the old box is above a shell prompt
+])
+def test_a_title_another_session_has_or_a_stopped_agent_is_refused(
+        client, monkeypatch, group, names, why):
+    session = SimpleNamespace(harness="codex", session_id="s1", root=None, pid=5)
+    monkeypatch.setattr(tmux, "proc_stat", lambda p: ["S", "1", "7", "1", "1", group])
     monkeypatch.setattr(server, "_pane_session", lambda *a: (None, session, None))
-    monkeypatch.setattr(server.expunge, "codex_names", lambda root: {"s2": "Garden beds"})
+    monkeypatch.setattr(server.expunge, "codex_names", lambda root: names)
     monkeypatch.setattr(tmux, "pane_pid", lambda p: "1234")
     monkeypatch.setattr(tmux, "at_password_prompt", lambda p: False)
     monkeypatch.setattr(tmux, "capture_pane", lambda *a, **k: CODEX_BOX.format(""))
     monkeypatch.setattr(tmux, "_run", lambda *a: pytest.fail("typed into the pane"))
     response = client.post("/api/panes/%1/send", json={
         "keys": "/rename Garden beds", "birth": "1234", "session": "s1"})
-    assert (response.status_code, response.json()["detail"][:21]) == (409, "Another Codex session")
+    assert (response.status_code, response.json()["detail"][:21]) == (409, why)
 
 
 def test_concurrent_sender_cannot_split_a_composer(monkeypatch):
