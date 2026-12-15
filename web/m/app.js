@@ -3147,6 +3147,7 @@ $("close-expunge").onclick = $("expunge-cancel").onclick = () => $("expunge-dial
 // and `other` names one that is not Expunge: its [label, icon].
 const KILL = ["Kill window", "power"];
 const expungeSheet = (what, act, other) => {
+  if ($("expunge-dialog").open) return; // a slow Expunge preview must not change what an open sheet's button does
   text($("expunge-title"), other ? other[0] : "Expunge session");
   text($("expunge-what"), what);
   $("expunge-caveat").hidden = !act || !!other;
@@ -3300,15 +3301,15 @@ for (const [id, kind] of [["chat", "chat"], ["live-mode", "voice"]]) {
 document.documentElement.classList.add("booted"); // icons in, chrome placed: unveil (style.css)
 let assetVersion = loadedAssetVersion(import.meta.url);
 // What a reload would lose, in the user's words. Not a closed pane's draft, which nothing can
-// open any more; a pane missing while a machine's list is still unknown may only be late. A
+// open any more; a pane missing while its machine's list is still unknown may only be late. A
 // scratch page's draft always counts: its page outlives the pane.
 function unsaved() {
-  const known = loaded && booted && machines.every((m) => m.booted !== false);
+  const known = (id) => loaded && booted && !machines.some((m) => m.booted === false && m.name === machineOf(id));
   const to = (p) => p ? ` for “${paneName(p)}”` : "";
   return [shared && "the link you shared",
     ...[...drafts, ...renderSidebar.drafts].map(([id, value]) => {
       const p = panes.find((q) => q.pane_id === id);
-      return (p || !known || id === active || id === launched?.id) && value.unsent(to(p));
+      return (p || !known(id) || id === active || id === launched?.id) && value.unsent(to(p));
     }),
     ...[...viewerDrafts].map(([key, value]) => value.unsent(`${to(panes.find((p) => viewerKey(p) === key))} on a scratch page`)),
     ...live.unsaved()].filter(Boolean);

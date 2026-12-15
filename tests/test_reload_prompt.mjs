@@ -116,6 +116,34 @@ test("drafts and attached files, by pane", opts, async () => {
   await confirm(page);
 });
 
+test("an update waits for a draft in another pane, then Reload names it", opts, async () => {
+  let update = {};
+  const page = await open("#pane=%251", { prepare: answer("**/api/version", () => update) });
+  await type(page, "try it headed");
+  await goto(page, "%9");
+  await page.evaluate(() => { window.before = true; });
+  update = { version: "next" };
+  await page.locator("#update-notice").waitFor({ timeout: 15000 });
+  await page.waitForTimeout(6000); // past another version poll
+  assert.equal(await page.evaluate(() => window.before), true);
+  await page.click("#reload-update");
+  assert.equal(await page.locator("#expunge-what").textContent(), "You’ll lose a draft for “release notes agent”.");
+});
+
+test("a slow Expunge preview leaves the open Reload sheet alone", opts, async () => {
+  let preview;
+  const page = await open("#pane=%258", { prepare: (p) => p.route("**/expunge?*", async (route) => {
+    await new Promise((r) => { preview = r; });
+    await route.continue();
+  }) });
+  await type(page, "one more");
+  await page.evaluate(() => document.getElementById("expunge-pane").click());
+  const asked = await reload(page), answered = page.waitForResponse("**/expunge?*");
+  preview(); await answered; await page.waitForTimeout(500);
+  assert.equal(await page.locator("#expunge-what").textContent(), asked);
+  assert.equal(await page.locator("#expunge-confirm").textContent(), "Reload");
+});
+
 test("a message typed under a scratch page", opts, async () => {
   const page = await open("#view=scratch&open=/scratch/checkout-variants/");
   await page.locator("#viewer-reply").waitFor();
@@ -144,7 +172,8 @@ test("no false drafts: blank, sent, or for a pane that has closed", opts, async 
   let closed = "", seq = 0;
   const page = await open("#pane=%251", { prepare: answer("**/api/state*", async ({ panes }) => {
     if (seq) await new Promise((r) => setTimeout(r, 300));
-    return { version: ++seq, panes: panes.filter((q) => q.pane_id !== closed) };
+    return { version: ++seq, machines: [{ name: "kestrel", online: true, booted: true }, { name: "lab", online: false, booted: false }], // another machine's list says nothing of this one's
+      panes: panes.filter((q) => q.pane_id !== closed) };
   }) });
   await type(page, "   "); await page.keyboard.press("Shift+Enter");
   await goto(page, "%2");
