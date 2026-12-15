@@ -1244,7 +1244,7 @@ def bootstrap(
 
 
 _COPY_CHARS = 12_000  # all a card's copyables together: they ride every state poll
-_COPY_MAX = 10
+_COPY_MAX = 20
 
 
 def _label(lead: list[str]) -> str:

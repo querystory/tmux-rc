@@ -182,8 +182,8 @@ def test_a_held_menu_keeps_the_draft_but_not_the_command_it_asks_about():
 
 def test_what_rides_every_poll_is_bounded():
     """Whole blocks, the first ones that fit: never a clipped one, never a giant card."""
-    many = "\n\n".join(f"**Part {n}**\n> Text {n}" for n in range(20))
-    assert [label for label, _ in _copies(many)[0]] == [f"Part {n}" for n in range(10)]
+    many = "\n\n".join(f"**Part {n}**\n> Text {n}" for n in range(25))
+    assert [label for label, _ in _copies(many)[0]] == [f"Part {n}" for n in range(20)]
     big = "seed " * 2000
     assert [label for label, _ in _copies(
         f"**One**\n> {big}\n\n**Two**\n> {big}\n\n**Three**\n> small")[0]] == ["One", "Three"]
