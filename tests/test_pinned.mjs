@@ -84,6 +84,6 @@ test("Pin in the pane's menu puts it in the list's Pinned group, a filter still 
     await page.goto(`${api.base}/m/#pane=%256`);
     await tap("Unpin");
     await wide.locator("#side-list .sb-group", { hasText: "Pinned" }).waitFor({ state: "detached" });
-    assert.deepEqual(sent, [["%6", true], ["%6", false]]);
+    assert.deepEqual(sent, [["%6", "born-%6", null], ["%6", "born-%6", 1]]);
   } finally { await api.close(); }
 });

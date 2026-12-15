@@ -267,8 +267,8 @@ class WheelBody(BaseModel):
 
 
 class PinBody(BaseModel):
-    pinned: bool
     birth: str  # the pane incarnation the menu was drawn for
+    unpin: float | None = None  # the pin to remove, by the card's `pinned`; none, pin it
 
 
 class ExpungeBody(BaseModel):
@@ -1931,9 +1931,14 @@ def rename(pane_id: str, body: RenameBody, request: Request):
 def pin_session(pane_id: str, body: PinBody, request: Request) -> dict:
     """Pin the pane's session to the top of every device's list, or unpin it
     (openbus/session_pins.py). Scratch's pages have their own pins: /api/pins."""
-    detail = f"pinned={body.pinned}"
+    detail = f"unpin={body.unpin}"
+    session = None
+    if not body.unpin:
+        # None that can be told: the pane is pinned.
+        with suppress(HTTPException, OSError, subprocess.CalledProcessError):
+            session = _pane_session(pane_id, body.birth)[1].session_id
     try:
-        found = app.state.watcher.pin(pane_id, body.birth, body.pinned)
+        found = app.state.watcher.pin(pane_id, body.birth, session, body.unpin)
     except OSError as e:
         _audit(request, "pin_session", pane_id, detail, outcome=f"error: {type(e).__name__}")
         raise HTTPException(500, "the pin could not be saved") from e

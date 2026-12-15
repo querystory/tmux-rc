@@ -6,9 +6,11 @@ from __future__ import annotations
 import threading
 import time
 from contextlib import suppress
+from math import inf
 from pathlib import Path
 
 from . import accounts, scratch
+from .agent_history import RESUMABLE
 from .history import pane_key
 
 
@@ -17,14 +19,18 @@ def store() -> Path:
 
 
 def _load() -> list[dict]:
-    return [p for p in scratch.load(store(), [])
-            if isinstance(p, dict) and {"pane", "session", "agent", "at"} <= p.keys()]
+    def sound(p: object) -> bool:  # a damaged one must not fail every tick of the watcher
+        return (isinstance(p, dict) and {"pane", "session", "agent", "at"} <= p.keys()
+                and all(isinstance(p[k], str | None) for k in ("pane", "session"))
+                and isinstance(p["at"], float) and 0 < p["at"] < inf)
+    return [p for p in scratch.load(store(), []) if sound(p)]
 
 
 class SessionPins:
     """Each pin is `pane`, the pane_key it was last seen in; `session`, the agent session it
-    belongs to once known; `agent`, whether it waits for one (a shell's pin stays the pane's,
-    whatever is run in it later); and `at`, when, its order."""
+    belongs to; `agent`, whether it waits for one, put on an agent with no conversation yet (any
+    other pin without a session stays the pane's, whatever is run there later); and `at`, when:
+    its order, and its name to the app."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -34,29 +40,29 @@ class SessionPins:
         """When the card's pane was pinned, None if it is not."""
         return self._shown.get((card.get("pane_id"), card.get("birth")))
 
-    def set(self, uid: str, card: dict, on: bool) -> None:
-        """Pin or unpin the pane on `card`. Its session is left for the next sample
-        (resolve): the last one can be a minute old, from before a /clear."""
+    def pin(self, uid: str, card: dict, session: str | None) -> None:
+        """Pin the pane on `card`, or the `session` it holds now if that can be told."""
         with self._lock:
-            if on and self.at(card):
+            if self.at(card):
                 return
             now = time.time()
-            pins = [p for p in _load() if p["pane"] != uid]
-            if on:
-                pins.append({"pane": uid, "session": None, "at": now,
-                             "agent": card.get("tool") != "shell"})
-            scratch.save(store(), pins)
-            key = card["pane_id"], card["birth"]
-            shown = {k: at for k, at in self._shown.items() if k != key}
-            self._shown = {**shown, key: now} if on else shown
+            scratch.save(store(), [*_load(), {"pane": uid, "session": session, "at": now,
+                                              "agent": card.get("tool") in RESUMABLE}])
+            self._shown = {**self._shown, (card["pane_id"], card["birth"]): now}
+
+    def unpin(self, uid: str, at: float) -> None:
+        """Drop the pin made `at`, wherever its session is now, and any other on that pane."""
+        with self._lock:
+            scratch.save(store(), [p for p in _load() if p["at"] != at and p["pane"] != uid])
+            self._shown = {k: v for k, v in self._shown.items() if v != at}
 
     def resolve(self, server: str, panes: list, sessions: dict[tuple, str],
                 sampled: float) -> None:
         """Find each pin's pane among the open ones. `sessions` is the agent session each
         (pane id, birth) held at `sampled` (restore.Recorder); one absent from it is not
-        known to hold any. A pin follows its session to whichever pane holds it; with the
-        session in none, it stays on its pane until that is seen holding another. Closed,
-        it is kept, for the session's return."""
+        known to hold any, and a pin made since waits for the next sample. A pin follows its
+        session to whichever pane holds it; with the session in none, it stays on its pane
+        until that is seen holding another. Closed, it is kept, for the session's return."""
         with self._lock:
             pins = _load()
             before = [dict(p) for p in pins]
@@ -65,9 +71,10 @@ class SessionPins:
             shown: dict[tuple, float] = {}
             for pin in pins:
                 held = sessions.get(here.get(pin["pane"]))
-                if pin["agent"] and not pin["session"] and sampled >= pin["at"]:
+                current = sampled >= pin["at"]
+                if current and pin["agent"] and not pin["session"]:
                     pin["session"] = held
-                if pin["session"] and held != pin["session"]:
+                if current and pin["session"] and held != pin["session"]:
                     pin["pane"] = homes.get(pin["session"]) or (None if held else pin["pane"])
                 if key := here.get(pin["pane"]):
                     shown.setdefault(key, pin["at"])

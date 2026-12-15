@@ -41,9 +41,9 @@ IN_A = {("%1", "10"): "s-a"}
 
 @pytest.fixture
 def pins():
-    """Session s-a pinned in pane A, its session sampled."""
+    """Session s-a pinned in pane A."""
     pins = SessionPins()
-    pins.set(A.uid, A.card, on=True)
+    pins.pin(A.uid, A.card, "s-a")
     assert shown(pins, [A, B], IN_A) == ["%1"]
     return pins
 
@@ -51,9 +51,9 @@ def pins():
 def test_pins_keep_the_order_pinned_and_unpin():
     pins = SessionPins()
     for p in (C, A, B, C):  # a second Pin of one changes nothing
-        pins.set(p.uid, p.card, on=True)
+        pins.pin(p.uid, p.card, None)
     assert shown(pins, [A, B, C]) == ["%3", "%1", "%2"]
-    pins.set(A.uid, A.card, on=False)
+    pins.unpin(A.uid, pins.at(A.card))
     assert pins.at(A.card) is None
     assert shown(pins, [A, B, C]) == ["%3", "%2"]
 
@@ -86,26 +86,47 @@ def test_an_agent_that_exits_keeps_the_pin_until_its_session_moves(pins):
     assert shown(pins, [A, B], {("%2", "20"): "s-a"}) == ["%2"]
 
 
-def test_a_sample_from_before_the_pin_does_not_name_its_session():
+def test_a_sample_from_before_the_pin_does_not_move_it():
     pins = SessionPins()
-    pins.set(A.uid, A.card, on=True)
-    assert shown(pins, [A], {("%1", "10"): "s-old"}, sampled=1) == ["%1"]
+    pins.pin(A.uid, A.card, "s-a")  # just after a /clear: the sample still has the last one
+    assert shown(pins, [A, B], {("%1", "10"): "s-old", ("%2", "20"): "s-a"}, sampled=1) == ["%1"]
     assert shown(pins, [A], IN_A) == ["%1"]
 
 
-def test_a_shells_pin_stays_the_panes_whatever_runs_in_it():
-    shell, pins = pane("%1", "10", tool="shell"), SessionPins()
-    pins.set(shell.uid, shell.card, on=True)
+def test_an_agent_with_no_conversation_yet_waits_for_its_first():
+    pins = SessionPins()
+    pins.pin(A.uid, A.card, None)
+    assert shown(pins, [A]) == shown(pins, [A], IN_A) == ["%1"]
+    assert shown(pins, [B], {("%2", "20"): "s-a"}) == ["%2"]
+
+
+@pytest.mark.parametrize("tool", ["shell", "opencode", "unknown"])
+def test_a_pin_with_no_session_to_tell_stays_the_panes(tool):
+    plain, pins = pane("%1", "10", tool=tool), SessionPins()
+    pins.pin(plain.uid, plain.card, None)
     for session in ("s-1", "s-2"):
-        assert shown(pins, [shell, B], {("%1", "10"): session}) == ["%1"]
+        assert shown(pins, [plain, B], {("%1", "10"): session}) == ["%1"]
     assert shown(pins, [B], {("%2", "20"): "s-2"}) == []
 
 
-def test_a_damaged_file_pins_nothing_and_is_replaced():
-    session_pins.store().write_text('[3, {"pane": "x"}]')
+def test_unpin_from_the_card_of_a_pane_its_session_has_left(pins):
+    at = pins.at(A.card)
+    assert shown(pins, [A, B], {("%2", "20"): "s-a"}) == ["%2"]
+    pins.unpin(A.uid, at)
+    assert pins.at(B.card) is None
+    assert shown(pins, [A, B], {("%2", "20"): "s-a"}) == []
+
+
+@pytest.mark.parametrize("damage", [
+    3, {"pane": "x"}, {"pane": [], "session": None, "agent": True, "at": 1.0},
+    {"pane": "x", "session": {}, "agent": True, "at": 1.0},
+    {"pane": "x", "session": None, "agent": True, "at": "now"},
+    {"pane": "x", "session": None, "agent": True, "at": float("nan")}])
+def test_a_damaged_record_pins_nothing_and_is_replaced(damage):
+    session_pins.store().write_text(json.dumps([damage]))
     pins = SessionPins()
     assert shown(pins, [A]) == []
-    pins.set(A.uid, A.card, on=True)
+    pins.pin(A.uid, A.card, None)
     assert [p["pane"] for p in json.loads(session_pins.store().read_text())] == [A.uid]
 
 
@@ -139,10 +160,10 @@ def agents(monkeypatch):
             subprocess.run(["tmux", "-L", name, "kill-pane", "-t", p], check=False)
 
 
-def daemon(tmp_path):
+def daemon(tmp_path, history=True):
     """A daemon started over the same state, as after a restart, its first two ticks run:
     the first samples the sessions, the next finds the pins by them."""
-    w = Watcher(None, use_llm=False, history=History(tmp_path / "h.db"))
+    w = Watcher(None, use_llm=False, history=History(tmp_path / "h.db") if history else None)
     S.app.state.watcher = w
     w._tick()
     w._tick()
@@ -161,8 +182,8 @@ def test_a_pin_outlives_the_daemon_and_the_tmux_server(agents, tmp_path, monkeyp
     client, birth = TestClient(S.app), w.pane_birth(keep)
     version = client.get("/api/state").json()["version"]
     url = f"/api/panes/{keep.replace('%', '%25')}/pin"
-    assert client.post(url, json={"pinned": True, "birth": "1"}).status_code == 409
-    assert client.post(url, json={"pinned": True, "birth": birth}).json() == {"ok": True}
+    assert client.post(url, json={"birth": "1"}).status_code == 409
+    assert client.post(url, json={"birth": birth}).json() == {"ok": True}
     state = client.get(f"/api/state?v={version}").json()  # at once: the version moved
     assert [p["pane_id"] for p in state["panes"] if p["pinned"]] == [keep]
     w._tick()  # samples the session, which the next tick puts on the pin
@@ -177,7 +198,7 @@ def test_a_pin_outlives_the_daemon_and_the_tmux_server(agents, tmp_path, monkeyp
     w = daemon(tmp_path)
     assert pinned(w) == [other]
     client.post(f"/api/panes/{other.replace('%', '%25')}/pin",
-                json={"pinned": False, "birth": w.pane_birth(other)})
+                json={"birth": w.pane_birth(other), "unpin": w.states[1]["pinned"]})
     assert pinned(w) == pinned(daemon(tmp_path)) == []
 
 
@@ -185,7 +206,20 @@ def test_an_input_driven_read_keeps_the_pin(agents, tmp_path):
     agents.serve()
     keep = agents.open("s-keep")
     w = daemon(tmp_path)
-    assert w.pin(keep, w.pane_birth(keep), on=True)
+    assert w.pin(keep, w.pane_birth(keep), None, None)
     w._queued[keep] = time.time()
     w._reparse_now(keep)
     assert pinned(w) == [keep]
+
+
+def test_the_tap_binds_the_session_held_then_with_no_history_database(
+        agents, tmp_path, monkeypatch):
+    agents.serve()
+    keep = agents.open("s-keep")
+    w = daemon(tmp_path, history=False)
+    monkeypatch.setattr(S, "_pane_session", lambda *_a: (None, SimpleNamespace(session_id="s"), ()))
+    r = TestClient(S.app).post(f"/api/panes/{keep.replace('%', '%25')}/pin",
+                               json={"birth": w.pane_birth(keep)})
+    assert r.status_code == 200
+    assert json.loads(session_pins.store().read_text())[0]["session"] == "s"
+    assert pinned(w) == pinned(daemon(tmp_path, history=False)) == [keep]

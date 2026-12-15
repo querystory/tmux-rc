@@ -3085,7 +3085,7 @@ html($("kill-pane"), `${licon("power", 18)}<span>Kill window</span>`);
 $("pin-pane").onclick = async () => {
   closePaneMenu();
   const { pane_id, birth, pinned } = panes.find((p) => p.pane_id === active);
-  try { await post(paneUrl(pane_id, "pin"), { birth: birth ?? "", pinned: !pinned }); } // the state poll brings the list
+  try { await post(paneUrl(pane_id, "pin"), { birth: birth ?? "", unpin: pinned }); } // the state poll brings the list
   catch (e) { notice(`Could not ${pinned ? "unpin" : "pin"} this session: ${e.detail || e.message}`, 6000); }
 };
 // Rename: the pane's own name (kept in tmux; it beats the title its agent sets, and empty
