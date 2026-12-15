@@ -25,7 +25,7 @@ read what the session became, so the same model call also suggests a title, with
 The button types `/rename <title>` into the agent instead of naming the tmux pane, because the
 agent's name follows the session: it is there on resume and in the agent's own lists. A name
 set by hand in tmux-rc still wins in the header, so there the new title shows only once that
-name is cleared.
+name is cleared, and the card says so.
 
 Claude Code and Codex both take the command, idle or mid-turn, and apply it at once, so a working
 session can be renamed. What is unsafe is everything else that may hold the keyboard: after a

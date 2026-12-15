@@ -23,9 +23,11 @@ function became(prs, licon, all) {
 }
 
 // The suggested title, and the button that sends it as the agent's own /rename. `names`: what
-// the pane is called now. `why`: what greys the button; a tap then says it (app.js).
-function retitle(title, { licon, names = [], sent = "", why = "" }) {
+// the pane is called now. `byHand`: the user's own name for it, which the list keeps showing.
+// `why`: what greys the button; a tap then says it (app.js).
+function retitle(title, { licon, names = [], byHand = "", sent = "", why = "" }) {
   const done = names.includes(title) ? "Already its name" : sent === title ? "Sent" : "";
+  if (done && byHand && byHand !== title) return `<b>${esc(title)}</b><p class="muted">${sent === title ? "Sent" : "Already set"}. The list still shows the name you set by hand.</p>`;
   return `<div class="report-title"><b>${esc(title)}</b>${done ? `<span class="muted">${done}</span>`
     : `<button type="button" data-retitle aria-disabled="${!!why}" data-why="${esc(why)}">${licon("pencil", 16)}Set title</button>`}</div>`;
 }
@@ -53,7 +55,7 @@ export function setupReport({ mount, request, slow, licon, blocked, rename }) {
 
   function render() {
     const working = !!pane && isRunning(pane);
-    const html = !open ? "" : got ? reportHtml(got, { licon, working, all, sent, names: [paneName(pane), pane.agent_title], why: blocked(pane) }) + (error ? `<p class="muted">${esc(error)}</p>` : "")
+    const html = !open ? "" : got ? reportHtml(got, { licon, working, all, sent, names: [paneName(pane), pane.agent_title], byHand: pane.name, why: blocked(pane) }) + (error ? `<p class="muted">${esc(error)}</p>` : "")
       : `<p class="muted">${error ? esc(`Can't tell: ${error}`) : `Reading this ${AGENTS[pane.tool]} session...`}</p>`;
     const now = `${open}${html}`;
     if (now === drawn) return;

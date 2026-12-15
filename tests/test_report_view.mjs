@@ -50,6 +50,13 @@ test("a suggested title has a button, unless it is missing or already the name",
   assert.match(reportHtml(titled(), { licon, why: 'Say "yes" first.' }), /aria-disabled="true" data-why="Say &#34;yes&#34; first\."/);
 });
 
+test("a title sent to a pane named by hand says that the list keeps that name", () => {
+  const text = (byHand) => said(titled(), { names: [byHand || "misc"], byHand, sent: "Garden bed plan" });
+  assert.match(text("my beds"), /Garden bed plan Sent\. The list still shows the name you set by hand\./);
+  assert.match(text(""), /Garden bed plan Sent Asked/);
+  assert.match(said(titled(), { names: ["my beds", "Garden bed plan"], byHand: "my beds" }), /Already set\. The list still shows/); // reopened
+});
+
 function view(answers, { blocked = () => "", rename = async () => true } = {}) {
   const node = () => ({ kids: [], html: "", attrs: {}, listeners: {}, append(...k) { this.kids = k; }, setAttribute(k, v) { this.attrs[k] = v; },
     addEventListener(t, fn) { this.listeners[t] = fn; }, set innerHTML(v) { this.html = v; } });
