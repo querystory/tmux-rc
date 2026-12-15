@@ -918,6 +918,15 @@ def get_prs():
         app.state.pr_board.read(states, held.rows if held else []), states)
 
 
+@app.get("/api/prs/shot")
+def get_pr_shot(repo: str, number: int, side: str, name: str, wide: bool = False):
+    """A screenshot CI took of a PR, out of local git: before (base), after (head) or diff."""
+    shot = app.state.pr_board.clones.shot(repo.lower(), number, side, name, 900 if wide else 120)
+    if shot is None:
+        raise HTTPException(404, "no such screenshot here")
+    return Response(shot, media_type="image/webp")
+
+
 @app.post("/api/prs/resume")
 async def resume_pr_session(body: StaleBody, request: Request):
     """Resume the closed session a PR came from, in a new window, as Chat does."""

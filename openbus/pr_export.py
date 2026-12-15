@@ -22,6 +22,12 @@ from . import accounts
 logger = logging.getLogger(__name__)
 FILES = ("github_prs.csv", "activity.csv")
 CHECK = 900  # seconds between looks at a bucket: its files are large, and change every few minutes
+# What a qs-review says a change does beyond its size: a table's rows, each one of its words.
+IMPACT = {"Complexity": {"lower", "same", "higher", "unclear"},
+          "Irreversible": {"none", "yes", "unclear"},
+          "LLM": {"none", "cheaper", "costlier", "same", "mixed", "unclear"},
+          "Performance": {"none", "better", "worse", "mixed", "unclear"}}
+CI_SHOTS = "<!-- screenshots-diff -->"  # heads the comment of the CI run that shot the app twice
 QS_REVIEW = "<!-- qs-review -->"  # on a line of each qs-review round, its app's or the author's
 COPILOT = "copilot-pull-request-reviewer"
 BOTS = {COPILOT, "qs-review", "github-actions", "github-advanced-security"}
@@ -131,6 +137,30 @@ class Export:
         return self._http
 
 
+def impact(body: str) -> list[dict] | None:
+    """The Impact rows of a qs-review, None where they are not all there: a model wrote them."""
+    table = [line for line in body.partition("### Impact")[2].splitlines() if line.strip()][2:6]
+    rows = [[c.strip() for c in line.strip("| ").split("|")] for line in table]
+    if [r[0] for r in rows] != list(IMPACT) \
+            or any(len(r) != 4 or r[1] not in IMPACT[r[0]] for r in rows):
+        return None
+    return [{"name": name, "word": word, "why": "" if why == "-" else why[:300]}
+            for name, word, why, _ in rows]
+
+
+def moved(comment: str) -> list[str]:
+    """The screenshots CI says a pull request moved, the largest change first (a new or resized
+    one is a whole one); [] when it moved none."""
+    found = {}
+    for line in comment.splitlines():
+        cells = [c.strip() for c in line.strip("| ").split("|")]
+        if len(cells) == 2 and "---" not in cells[0] and cells[0] != "shot" \
+                and "noise" not in cells[1]:
+            share = cells[1].rstrip("%")
+            found[cells[0]] = float(share) if share.replace(".", "", 1).isdigit() else 100.0
+    return sorted((name for name, share in found.items() if share), key=lambda n: -found[n])
+
+
 def _titles(folder: Path) -> dict[tuple[str, int], dict]:
     with (folder / FILES[0]).open(newline="", encoding="utf-8") as rows:
         return {("/".join(r["pr_url"].split("/")[3:5]).lower(), int(r["pr_number"])): {
@@ -155,7 +185,7 @@ def _read(folder: Path, refs: set[tuple[str, int]]) -> dict[tuple[str, int], dic
                 "threads": int(r["pr_review_thread_count"] or 0)
                 - int(r["pr_resolved_thread_count"] or 0),
                 "asked": json.loads(r["pr_requested_reviewers"] or "[]"),
-                "decision": r["pr_review_decision"] or None, "reviews": []}
+                "decision": r["pr_review_decision"] or None, "reviews": [], "moved": None}
     by_name = {(repo.rpartition("/")[2], str(number)): pr for (repo, number), pr in prs.items()}
     if not prs:
         return prs
@@ -167,10 +197,15 @@ def _read(folder: Path, refs: set[tuple[str, int]]) -> dict[tuple[str, int], dic
             "repo_name", "parent_type", "parent_number", "event_type", "actor", "event_at",
             "detail", "text"))
         for r in rows:
-            if r[event] == "reviewed" and r[kind] == "pr" \
-                    and (pr := by_name.get((r[repo].lower(), r[number]))):
+            if r[event] not in ("reviewed", "commented") or r[kind] != "pr" \
+                    or not (pr := by_name.get((r[repo].lower(), r[number]))):
+                continue
+            if r[event] == "reviewed":
+                round_ = is_round(r[text])
                 pr["reviews"].append({"who": r[actor], "said": r[detail], "at": when(r[stamp]),
-                                      "round": is_round(r[text])})
+                                      "round": round_, "impact": round_ and impact(r[text])})
+            elif bot(r[actor]) and r[text].startswith(CI_SHOTS):  # edited in place on a push
+                pr["moved"] = moved(r[text])
     for pr in prs.values():
         pr["reviews"].sort(key=lambda r: r["at"])
     return prs

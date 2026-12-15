@@ -10,6 +10,7 @@ History is generated from a seed, not stored, so it costs a few lines instead of
 """
 from __future__ import annotations
 
+import io
 import json
 import math
 import os
@@ -18,6 +19,8 @@ import sqlite3
 from contextlib import nullcontext
 from datetime import UTC, datetime
 from types import SimpleNamespace
+
+from PIL import Image, ImageDraw
 
 from openbus.history import COVERAGE, History
 
@@ -484,16 +487,49 @@ PULLS = [
 ]
 
 
-def pull_requests(states: dict) -> dict:
+# What reviews say some of them do, (word, reason) in pr_export.IMPACT's order, and their shots.
+PULL_IMPACT = {
+    398: [("same", "-"), ("none", "-"), ("none", "-"), ("none", "-")],
+    388: [("same", "-"), ("yes", "Snapshots older than a week are deleted for good."),
+          ("none", "-"), ("none", "-")],
+    412: [("lower", "One page replaces four, and their shared state is gone."), ("none", "-"),
+          ("none", "-"), ("better", "The cart loads once for the whole checkout.")],
+    413: [("higher", "A second queue decides when a refund is tried again."), ("none", "-"),
+          ("none", "-"), ("none", "-")]}
+PULL_SHOTS = {412: ["wide-checkout", "mobile-checkout"], 377: ["mobile-search"]}
+
+
+def pull_requests(states: dict, impact: dict) -> dict:
     """What GET /api/prs answers, with the words its `states` have."""
     return {"prs": [{
         "repo": f"example-org/{repo}", "number": n, "title": title, "state": state, "why": why,
         "url": f"https://{ORG}/{repo}/pull/{n}", "size": size, "files": 3 * len(size),
         "areas": ["src", "tests", "docs"][:len(size)], "since": NOW - hours * 3600,
         "group": state if state in ("call", "ready") and pane else "more", "people": ["mara"],
-        "pane": pane, "session_id": f"demo-{n}",
+        "pane": pane, "session_id": f"demo-{n}", "changed": [],
+        "flags": ["Workflow changed"] if n == 388 else [],
+        "impact": {"older": False, "lines": [
+            {"name": name, "word": word, "why": why.strip("-")}
+            for name, (word, why) in zip(impact, PULL_IMPACT[n], strict=True)]}
+        if n in PULL_IMPACT else None,
+        "shots": [[name, ["base", "head", "diff"]] for name in PULL_SHOTS.get(n, ())],
+        "moved": len(PULL_SHOTS.get(n, ())) if repo == "shop-web" else None,
     } for n, repo, title, state, why, hours, pane, size in PULLS], "states": states,
         "read_at": NOW - 240, "complete": True, "failed": "", "configured": True}
+
+
+def pull_shot(side: str, name: str, width: int) -> bytes:
+    """An invented page before and after, as WebP."""
+    size = (390, 700) if name.startswith("mobile") else (900, 560)
+    image = Image.new("RGB", size, "white")
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((0, 0, size[0], 56), fill="#24507a" if side == "base" else "#146c43")
+    for i in range(7 if side == "base" else 3):
+        draw.rectangle((24, 86 + 66 * i, size[0] - 24, 132 + 66 * i),
+                       fill="#f3c5c5" if side == "diff" else "#e4e8ee")
+    image.thumbnail((width, 2000))
+    image.save(out := io.BytesIO(), "WEBP")
+    return out.getvalue()
 
 
 def stale_read(session_id: str, n: int, panes) -> dict:

@@ -372,7 +372,14 @@ function navigate(id = null, nextView = "summary", { mode, acct = accounts.key()
 }
 
 const prs = setupPrs({ request, post, html, text, paneName, paneLink, notice: (...a) => notice(...a), opened: (id) => openLaunched(id),
-  pane: (id) => panes.find((p) => p.pane_id === id && AGENT_TOOLS.has(p.tool)), send: (pane, line) => askSend({ pane, text: line }, "the Pull requests page") });
+  pane: (id) => panes.find((p) => p.pane_id === id && AGENT_TOOLS.has(p.tool)), send: (pane, line, repo) => askSend({ pane: mergeTo(repo) || pane, text: line }, "the Pull requests page",
+    (p) => { mergeTos[repo] = viewerKey(p); try { localStorage.setItem(MERGE_KEY, JSON.stringify(mergeTos)); } catch {} }) });
+// Who a repository's merges go to, once picked in the sheet: one coordinator, say. It holds while
+// that pane lives; after, they go to the PR's own session again.
+const MERGE_KEY = "tmuxrc-merge-to";
+let mergeTos = {};
+try { mergeTos = JSON.parse(localStorage.getItem(MERGE_KEY)) || {}; } catch {}
+const mergeTo = (repo) => panes.find((p) => AGENT_TOOLS.has(p.tool) && viewerKey(p) === mergeTos[repo]);
 
 // Filters change the list, not the screen: with the sidebar beside an open pane
 // (wide layout) the pane, its tab and a dashboard view must survive them; on a phone a
@@ -1168,13 +1175,26 @@ $("close-viewer").onclick = () => viewer.close();
 // a tap here sends it, through the composer's path, and the user stays on the page. Send waits
 // half a second, so a tap already in flight when the sheet appears can't land on it. There is
 // no "don't ask again": a silent send is what an injected page would want.
+// `picked` offers another pane, for the app's own asks only (a page names its one), and is told it.
 let sendReady;
-function askSend(ask, by = new URL($("viewer-out").href).pathname) {
+const paintSendTo = headerPicker($("send-to"));
+function askSend(ask, by = new URL($("viewer-out").href).pathname, picked = null) {
   if (!ask) return;
-  const { pane, text: line } = ask, name = paneName(pane), go = $("send-go");
-  text($("send-what"), `Send "${line}" to ${name}?`);
-  text($("send-where"), `${pane.tool} in ${pane.session}, window ${pane.window_index}. Asked by ${by}.`);
-  go.disabled = true; clearTimeout(sendReady); sendReady = setTimeout(() => { go.disabled = false; }, 500);
+  const { text: line } = ask, go = $("send-go"), to = $("send-to");
+  let pane, name;
+  const aim = (p) => {
+    pane = p; name = paneName(p);
+    text($("send-what"), `Send "${line}" to ${name}?`);
+    text($("send-where"), `${p.tool} in ${p.session}, window ${p.window_index}. Asked by ${by}.`);
+    go.disabled = true; clearTimeout(sendReady); sendReady = setTimeout(() => { go.disabled = false; }, 500);
+  };
+  aim(ask.pane);
+  $("send-to-picker").hidden = !picked;
+  if (picked) {
+    html(to, panes.filter((p) => AGENT_TOOLS.has(p.tool)).sort(newestFirst).map((p) => `<option value="${esc(viewerKey(p))}">${esc(paneWhere(p))}</option>`).join(""));
+    to.value = viewerKey(pane); paintSendTo();
+    to.onchange = () => { const p = panes.find((q) => viewerKey(q) === to.value); if (p) { picked(p); aim(p); } };
+  }
   go.onclick = async () => { // still the same agent pane it named (the feed moved on meanwhile), and bound to it
     $("send-dialog").close();
     const now = sendIntent({ intent: "send", pane: pane.pane_id, text: line }, panes);

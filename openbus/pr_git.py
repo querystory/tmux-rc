@@ -2,24 +2,35 @@
 cleanly, and when it was last written to."""
 from __future__ import annotations
 
+import io
 import os
 import subprocess
 import time
 from pathlib import Path
 
+from PIL import Image
+
 from .repository import github_repository
 
+LOCKS = (".lock", "-lock.json", "-lock.yaml", "go.sum")
+# What a changed file alone proves, by its path: a lock file moves only with what it locks,
+# where a manifest may have changed in any other way.
+FLAGS = {"Prompt changed": lambda p: kind(p) == "code" and "prompt" in p.rpartition("/")[2],
+         "Dependencies changed": lambda p: p.endswith(LOCKS),
+         "Workflow changed": lambda p: p.startswith(".github/workflows/")}
+SIDES = ("base", "head", "diff")  # CI's folders of a PR's screenshots
 FETCH = 300  # seconds between two fetches of one clone, while the page is open
 
 
-def _git(folder: str, *args: str, timeout: float = 30) -> str | None:
+def _git(folder: str, *args: str, timeout: float = 30, text: bool = True) -> str | bytes | None:
     """git's output; None when it fails. It never asks for a password, and takes no lock an
     agent working in the same clone could be waiting for."""
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0",
            "GIT_SSH_COMMAND": "ssh -o BatchMode=yes -o ConnectTimeout=10"}
     try:
         return subprocess.run(["git", "--git-dir", folder, *args], capture_output=True, env=env,
-                              text=True, errors="replace", timeout=timeout, check=True).stdout
+                              timeout=timeout, check=True, **(
+                                  {"text": True, "errors": "replace"} if text else {})).stdout
     except (OSError, subprocess.SubprocessError):
         return None
 
@@ -27,7 +38,7 @@ def _git(folder: str, *args: str, timeout: float = 30) -> str | None:
 def kind(path: str) -> str:
     """Whether a changed file is tests, docs, code, or one nobody reads line by line."""
     *dirs, name = path.lower().split("/")
-    if name.endswith((".lock", "-lock.json", "-lock.yaml", ".sum", ".png", ".jpg", ".gif", ".webp",
+    if name.endswith((*LOCKS, ".png", ".jpg", ".gif", ".webp",
                       ".svg", ".pdf", ".min.js", ".min.css", ".snap")):
         return "unread"
     if {"test", "tests", "e2e", "__tests__"} & set(dirs) or name.startswith("test_") \
@@ -65,16 +76,19 @@ class Clones:
             self._at[repo] = next((str(at / ".git") for at in tried if (at / ".git").is_dir()
                                    and (github_repository(str(at)) or "").lower() == repo), None)
 
-    def look(self, repo: str) -> None:
+    def look(self, repo: str, shots: set[int]) -> None:
         """Read the clone's branches afresh, for the facts() that follow, after an ordinary fetch
-        when the last is old."""
+        when the last is old, with the screenshots CI pushed for the PRs of `shots`."""
         self._heads[repo] = {}
         if not (at := self._at.get(repo)):
             return
         if time.time() - self._fetched.get(at, 0) >= FETCH:
             self._fetched[at] = time.time()
             _git(at, "-c", "gc.auto=0", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head",
-                 "origin", timeout=120)
+                 "origin", "+refs/heads/*:refs/remotes/origin/*",
+                 # As patterns: a ref named outright that isn't there fails the whole fetch.
+                 *(f"+refs/screenshots/pr-{n}*:refs/screenshots/pr-{n}*" for n in shots),
+                 timeout=120)
         for line in (_git(at, "for-each-ref", "--format=%(objectname) %(refname:lstrip=3) "
                           "%(symref:lstrip=3)", "refs/remotes/origin") or "").splitlines():
             oid, name, main = line.split(" ")
@@ -91,9 +105,32 @@ class Clones:
         # GitHub asks for no approval to merge into a branch that is no main one.
         return {**self._facts[key], "stacked": base != heads.get("HEAD", base)}
 
+    def shots(self, repo: str, number: int) -> dict[str, list[str]]:
+        """{screenshot: the sides there are of it} CI pushed for a PR."""
+        out = {}
+        for path in (_git(self._at.get(repo) or "", "ls-tree", "-r", "--name-only",
+                          f"refs/screenshots/pr-{number}") or "").splitlines():
+            side, _, name = path.rpartition("/")
+            if side in SIDES:
+                out.setdefault(name.removesuffix(".png"), []).append(side)
+        return out
+
+    def shot(self, repo: str, number: int, side: str, name: str, width: int) -> bytes | None:
+        """One of them, as WebP no wider than `width`."""
+        if not (name.replace("-", "").isalnum() and side in SIDES):
+            return None
+        png = _git(self._at.get(repo) or "", "cat-file", "blob",
+                   f"refs/screenshots/pr-{number}:{side}/{name}.png", text=False)
+        if not png:
+            return None
+        with Image.open(io.BytesIO(png)) as image:
+            image.thumbnail((width, 20 * width))
+            image.save(out := io.BytesIO(), "WEBP", quality=80)
+        return out.getvalue()
+
     @staticmethod
     def _measure(at: str, base: str, head: str) -> dict:
-        size, areas, files = {}, {}, 0
+        size, areas, files = {}, {}, []
         for line in (_git(at, "diff", "--no-renames", "--numstat", f"{base}...{head}")
                      or "").splitlines():
             added, removed, path = line.split("\t", 2)
@@ -102,11 +139,13 @@ class Clones:
             size[kind(path)] = [was[0] + lines[0], was[1] + lines[1]]
             area = path.partition("/")[0] if "/" in path else "the top folder"
             areas[area] = areas.get(area, 0) + sum(lines)
-            files += 1
+            files.append([path, *lines])
         # The last commit that is the branch's own: merging its base in changes nothing of it.
         wrote = _git(at, "log", "-1", "--no-merges", "--first-parent", "--format=%ct",
                      f"{base}..{head}") or ""
         return {"head": head, "wrote_at": float(wrote.strip() or 0), "size": size, "files": files,
+                "flags": [flag for flag, has in FLAGS.items() if any(
+                    has(path.lower()) for path, *_ in files)],
                 "areas": sorted(areas, key=areas.get, reverse=True),
                 # It prints a tree either way, and fails when that tree has conflicts in it.
                 "conflicts": _git(at, "merge-tree", "--write-tree", "--no-messages",

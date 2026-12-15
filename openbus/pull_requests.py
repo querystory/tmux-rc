@@ -24,6 +24,7 @@ INDEX = 300  # and at what the open sessions opened
 # One word per state, everywhere.
 STATES = {"call": "Your call", "ready": "Ready", "notlive": "Not live", "fix": "Needs a fix",
           "wait": "Waiting"}
+SHOTS = 6  # screenshots shown of one, the largest changes
 DECIDE = ("call", "ready")  # the user's move
 
 
@@ -48,15 +49,18 @@ def facts(row: dict, git: dict | None) -> dict:
             (stands.add if covers(r) else stands.discard)(r["who"])
     # Anyone can write the marker: a round is its app's, or the author's own run of it.
     rounds = [r for r in reviews if r["round"] and (bot(r["who"]) or r["who"] == author)]
+    last = rounds[-1] if rounds else {"impact": None}
     bots = rounds + [r for r in reviews if r["who"] == COPILOT]
     return {
-        **row, "people": people, "stands": stands, "reviewed": bool(bots),
+        **row, "impact": last["impact"] and {"lines": last["impact"], "older": not covers(last)},
+        "people": people, "stands": stands, "reviewed": bool(bots),
         "clean": any(covers(r) for r in bots),
         # How long the user has been waited on: since anyone wrote or reviewed.
         "since": max([row["opened_at"], git["wrote_at"] if git else 0]
                      + [r["at"] for r in reviews]),
         # With no clone to count by kind, the export's totals.
-        **(git or {"head": "", "size": {"all": row["lines"]}, "files": 0, "areas": [],
+        **(git or {"head": "", "size": {"all": row["lines"]}, "files": [], "areas": [],
+                   "flags": [],
                    "conflicts": False, "stacked": False}), "local": bool(git)}
 
 
@@ -64,7 +68,8 @@ def unlisted(repo: str, number: int, title: str | None = None) -> dict:
     """The facts of a pane's PR the export doesn't hold, or that has not been looked up yet:
     that there is one."""
     return {"repo": repo, "number": number, "title": title or f"{repo}#{number}", "state": "OPEN",
-            "url": f"https://github.com/{repo}/pull/{number}", "size": {}, "files": 0, "areas": [],
+            "url": f"https://github.com/{repo}/pull/{number}", "size": {}, "files": [], "areas": [],
+            "flags": [], "impact": None, "moved": None,
             "head": "", "since": 0, "people": {}, "unlisted": True}
 
 
@@ -191,7 +196,9 @@ class Board:
         for repo in sorted({repo for repo, _ in tracked}):
             if self._stopping.is_set():
                 return
-            self.clones.look(repo)
+            shot = {k[1] for k, row in self.export.prs.items() if k[0] == repo and k in on_panes
+                    and row["moved"] and row["state"] == "OPEN"}
+            self.clones.look(repo, shot)
             for key in (k for k in tracked if k[0] == repo):
                 if row := self.export.prs.get(key):
                     found[key] = facts(row, self.clones.facts(repo, row["base"], row["branch"])
@@ -199,6 +206,9 @@ class Board:
                 elif q := on_panes.get(key):
                     found[key] = unlisted(q["repo"], key[1], q.get("title"))
                 if key in found:
+                    has = self.clones.shots(*key) if key[1] in shot else {}
+                    found[key]["shots"] = [[name, has[name]] for name in found[key]["moved"] or ()
+                                           if name in has][:SHOTS]
                     found[key] |= {"kept": tracked[key], "live": not here or here[0] != repo
                                    or found[key]["head"] in here[1]}
             if not self._complete:  # a first look shows as it goes
@@ -231,8 +241,11 @@ def report(read: dict, states: list[dict]) -> dict:
         sid, pane = f.get("kept"), on_panes.get(key, (None,))[0]
         if not pane and read["panes"].get(sid) in panes:
             pane = read["panes"][sid]
-        out.append({**{k: f[k] for k in ("repo", "number", "title", "url", "size", "files",
-                                         "areas", "since")},
+        out.append({**{k: f[k] for k in ("repo", "number", "title", "url", "size", "areas", "since",
+                                         "flags", "impact")},
+                    "files": len(f["files"]), "shots": f.get("shots", []),
+                    "moved": None if f["moved"] is None else len(f["moved"]),
+                    "changed": f["files"][:60] if key in on_panes else [],
                     "state": state, "why": why, "group": place(state, key in on_panes),
                     "people": list(f["people"]), "pane": pane, "session_id": sid})
     # The longest wait first where the user decides; then what moved last.

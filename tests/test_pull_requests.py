@@ -8,13 +8,14 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from openbus import agent_history, pr_export, pr_git, pull_requests, server, tmux
 from openbus.pull_requests import Board, facts, place, status
 
 REPO = "example-org/garden"
 DAY = 86400
-ROUND = {"who": "qs-review", "said": "COMMENTED", "at": 200.0, "round": True}
+ROUND = {"who": "qs-review", "said": "COMMENTED", "at": 200.0, "round": True, "impact": None}
 
 
 def review(said, who="ana", at=200.0):
@@ -24,12 +25,13 @@ def review(said, who="ana", at=200.0):
 def row(reviews=(ROUND,), **over):
     return {"title": "Bed 1", "state": "OPEN", "url": f"https://github.com/{REPO}/pull/1",
             "author": "sam", "draft": False, "base": "main", "opened_at": 50.0, "lines": [9, 2],
-            "threads": 0, "asked": [], "decision": None, "reviews": list(reviews), **over}
+            "threads": 0, "asked": [], "decision": None, "reviews": list(reviews), "moved": None,
+            **over}
 
 
 def clone(wrote_at=100.0, **over):
-    return {"head": "c1", "wrote_at": wrote_at, "size": {"code": [9, 2]}, "files": 2,
-            "areas": ["beds"], "conflicts": False, "stacked": False, **over}
+    return {"head": "c1", "wrote_at": wrote_at, "size": {"code": [9, 2]}, "files": [],
+            "areas": ["beds"], "flags": [], "conflicts": False, "stacked": False, **over}
 
 
 REQUIRED = {"decision": "REVIEW_REQUIRED"}
@@ -312,10 +314,11 @@ def test_a_clone_is_fetched_once_in_a_while_and_never_for_pull_refs(monkeypatch)
     monkeypatch.setattr(pr_git, "_git", lambda _at, *args, **_: ran.append(args))
     clones = pr_git.Clones()
     clones._at[REPO] = "/x/.git"
-    clones.look(REPO)
-    clones.look(REPO)
+    clones.look(REPO, {4})
+    clones.look(REPO, {4})
     (args,) = [a for a in ran if "fetch" in a]
     assert not any("refs/pull" in a for a in args)
+    assert sum("screenshots" in a for a in args) == 1  # that PR's, not everyone's
 
 
 def test_resume_opens_the_session_or_says_why_not(monkeypatch):
@@ -328,3 +331,34 @@ def test_resume_opens_the_session_or_says_why_not(monkeypatch):
     assert client.post("/api/prs/resume", json={"session_id": "gone"}).json()["pane_id"] == "%9"
     refused = client.post("/api/prs/resume", json={"session_id": "lost"})
     assert refused.status_code == 409 and refused.json()["detail"] == "session directory is gone"
+
+
+def test_what_a_review_and_ci_say_of_a_pr_is_on_its_line(world):
+    impact = ("### Impact\n\n| | | Why | Where |\n|---|---|---|---|\n"
+              "| Complexity | lower | One list. | plan.py:4 |\n| Irreversible | none | - | - |\n"
+              "| LLM | none | - | - |\n| Performance | none | - | - |\n")
+    world.events = [event(1, text=f"{impact}\n{ROUND_TEXT}")] + [
+        event(n, "github-actions", event_type="commented",
+              text=f"{pr_export.CI_SHOTS}\n| shot | changed |\n|---|---|\n{moved}")
+        for n, moved in ((1, "| wide-beds | 4.00% |\n| gone | 2.00% |"), (2, ""))]
+    for side in ("base", "head"):
+        (world.copy / side).mkdir()
+        Image.new("RGB", (300, 600), "white").save(world.copy / side / "wide-beds.png")
+    world.git("add", "-A")
+    world.git("commit", "-q", "-m", "shots")
+    world.git("update-ref", "refs/screenshots/pr-1", "HEAD")
+    world.git("reset", "-q", "--hard", "HEAD~1")
+    world.write()
+    world.pane(1, 2, 3)
+    got = world.look()
+    assert got[1]["impact"]["lines"][0] == {"name": "Complexity", "word": "lower",
+                                            "why": "One list."}
+    assert got[1]["impact"]["older"] is False and got[2]["impact"] is None
+    assert got[1]["shots"] == [["wide-beds", ["base", "head"]]]
+    # Two moved; CI ran and none did; CI said nothing.
+    assert [got[n]["moved"] for n in (1, 2, 3)] == [2, 0, None]
+    assert [path for path, *_ in got[1]["changed"]] == ["beds/plan.py", "tests/test_plan.py"]
+    asked = {"repo": REPO, "number": 1, "side": "head", "name": "wide-beds"}
+    assert world.client.get("/api/prs/shot", params=asked).headers["content-type"] == "image/webp"
+    for other in ({"number": 2}, {"repo": "else/where"}, {"side": "../x"}):
+        assert world.client.get("/api/prs/shot", params=asked | other).status_code == 404

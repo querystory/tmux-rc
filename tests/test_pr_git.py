@@ -1,7 +1,9 @@
 """What local git says of a pull request (openbus/pr_git.py), over real repositories."""
+import io
 import subprocess
 
 import pytest
+from PIL import Image
 
 from openbus import pr_git
 from openbus.pr_git import Clones, kind
@@ -48,7 +50,7 @@ def clone(tmp_path):
 def _facts(clone, branch="bed", base="main"):
     clones = Clones()
     clones.find([{"key": str(clone.copy / ".git"), "path": str(clone.copy)}], {REPO})
-    clones.look(REPO)
+    clones.look(REPO, set())
     return clones, clones.facts(REPO, base, branch)
 
 
@@ -57,7 +59,8 @@ def test_what_a_branch_changes(clone):
     clone.commit("bed", {"a.py": "1\n2\n", "tests/t.py": "t\n", "uv.lock": "l\n" * 900})
     clones, got = _facts(clone)
     assert got["size"] == {"code": [0, 1], "tests": [1, 0], "unread": [900, 0]}
-    assert got["files"] == 3 and got["areas"] == ["the top folder", "tests"]
+    assert [path for path, *_ in got["files"]] == ["a.py", "tests/t.py", "uv.lock"]
+    assert got["flags"] == ["Dependencies changed"] and got["areas"] == ["the top folder", "tests"]
     assert not got["conflicts"] and not got["stacked"]
     assert clones.facts(REPO, "main", "nowhere") is None
 
@@ -97,3 +100,31 @@ def test_what_runs_is_known_only_on_an_integration_branch(clone):
     clone("commit", "-q", "--allow-empty", "-m", "x")
     repo, commits = pr_git.running(clone.copy)
     assert repo == REPO and commits == {clone("rev-parse", "HEAD")}
+
+
+def test_the_fetch_brings_the_shots_of_the_prs_asked_for(clone, tmp_path):
+    remote = tmp_path / "remote.git"
+    subprocess.run(["git", "clone", "-q", "--bare", str(clone.copy), str(remote)], check=True)
+    Image.new("RGB", (300, 600), "white").save(clone.copy / "beds.png")
+    for side in ("base", "head"):
+        (clone.copy / side).mkdir()
+        (clone.copy / side / "beds.png").write_bytes((clone.copy / "beds.png").read_bytes())
+    clone("add", "base", "head")
+    clone("commit", "-q", "-m", "shots")
+    for n in (7, 8):
+        clone("push", "-q", str(remote), f"HEAD:refs/screenshots/pr-{n}")
+    clone("push", "-q", str(remote), "HEAD:refs/heads/pushed-since")
+    clone("reset", "-q", "--hard", "HEAD~1")
+    clones, _ = _facts(clone)
+    clone("remote", "set-url", "origin", str(remote))
+    clones._fetched.clear()
+    clones.look(REPO, {7, 9})  # CI's refs go once a PR closes: 9's is not there
+    assert clone("for-each-ref", "--format=%(refname)", "refs/screenshots") == (
+        "refs/screenshots/pr-7")
+    assert clone("rev-parse", "origin/pushed-since")
+    assert clones.shots(REPO, 7) == {"beds": ["base", "head"]} and not clones.shots(REPO, 9)
+    with Image.open(io.BytesIO(clones.shot(REPO, 7, "head", "beds", 120))) as small:
+        assert small.format == "WEBP" and small.size == (120, 240)
+    for asked in ((REPO, 7, "diff", "beds"), (REPO, 7, "head", "../beds"), ("else/where", 7,
+                                                                            "head", "beds")):
+        assert clones.shot(*asked, 120) is None

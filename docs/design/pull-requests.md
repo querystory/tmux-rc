@@ -1,6 +1,6 @@
 # Pull requests
 
-Status: the list is built. What a change does beyond its size, and deciding on it, come next.
+Status: the list and what a change does are built. Deciding on it from the page comes next.
 
 ## What it lists
 
@@ -19,12 +19,34 @@ session to go back to, and the one move it needs. That drafts a line for the ses
 the user's tap in the send sheet sends it: the daemon merges nothing. A sentence opens under the
 line on a tap. Full cards were tried first and read as a wall of text.
 
+## What a change does
+
+Size says how much there is to read, not what is at stake. Three things do, and each shows on the
+line only where there is something to weigh, as a page where every line says "none" hides the one
+that matters:
+
+- **Impact**, from the newest qs-review round: complexity, what can't be undone, AI cost and
+  speed, a word each. A model wrote it, so it is shown as a word from a fixed list with its reason
+  escaped and cut short, and a table that isn't whole counts as not reported. It says when it
+  judged an older commit. "Irreversible: none" reads "none found", its weakest answer.
+- **Flags** for what a changed file proves by its path: a prompt, a lock file, a workflow.
+- **The screen before and after**, from CI's screenshot comment. The comment names what moved and
+  git holds the images (`refs/screenshots/pr-<N>`), fetched with the branches for the pull
+  requests on a pane's list that moved something, and no others. Where CI compared and nothing
+  moved the page says so; without a comment it says nothing, as it can't know.
+
+## Who a merge goes to
+
+The session that made the pull request, unless the user picks another in the send sheet: one who
+coordinates a repository's merges, say. The pick is remembered per repository on that device,
+while that pane lives.
+
 ## Where it looks
 
 Not GitHub's API, whose quota a page that refreshes would keep drawing on. Instead:
 
 - **An export** (`TMUXRC_PR_EXPORT`): two CSV files some job keeps fresh, `github_prs.csv` with a
-  row for each pull request and `activity.csv` with one for each review. It is a lookup by
+  row for each pull request and `activity.csv` with one for each review and comment. It is a lookup by
   repository and number for what the panes brought, never a source of pull requests. A folder
   is read when its files change; a bucket is looked at every fifteen minutes at most, and copied
   when its files are new. The watcher's own lookup of titles reads the same export.
@@ -39,9 +61,8 @@ knows it, at once; the lookups fill it in, and the session index, the slowest, c
 
 A review counts only where nothing was written after it, and merging the base in writes nothing
 of the branch's own. The export has no commit for a review, so this goes by time: a commit made
-before a review and pushed after it passes unseen. qs-review is the exception: at its last round
-the findings are fixed and answered and not read again, by design, so past it the last fixes
-stand. GitHub's own decision on approvals, where it makes one, is used as is.
+before a review and pushed after it passes unseen. That holds for qs-review too,
+however many rounds it had. GitHub's own decision on approvals, where it makes one, is used as is.
 
 A pull request into a branch that is no main one waits for that one: GitHub asks for no approval
 to merge there, so it would otherwise look ready. Where the daemon runs an integration branch

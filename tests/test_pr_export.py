@@ -81,6 +81,37 @@ def test_a_round_of_qs_review(text, is_):
     assert pr_export.is_round(text) is is_
 
 
+HEAD = "### Round 1: clean\n\n### Impact\n\n| | | Why | Where |\n|---|---|---|---|\n"
+ROWS = ["| Complexity | higher | A second list of beds. | beds.py:4, plan.py:9 |",
+        "| Irreversible | none | - | - |", "| LLM | none | - | - |",
+        "| Performance | better | One read for all beds. | beds.py:7 |"]
+
+
+def test_the_impact_rows_of_a_round():
+    got = pr_export.impact(HEAD + "\r\n".join(ROWS) + "\n\nOutside the diff:\n| x |")
+    assert [(r["name"], r["word"]) for r in got] == [
+        ("Complexity", "higher"), ("Irreversible", "none"), ("LLM", "none"),
+        ("Performance", "better")]
+    assert [r["why"] for r in got] == ["A second list of beds.", "", "", "One read for all beds."]
+
+
+@pytest.mark.parametrize("body", [
+    "Impact: not reported this round.", "", HEAD, HEAD + "\n".join(ROWS[:3]),
+    HEAD + "\n".join(reversed(ROWS)), HEAD + "\n".join(ROWS).replace("better", "great")])
+def test_an_impact_that_is_not_whole_is_none(body):
+    assert pr_export.impact(body) is None
+
+
+def test_the_screenshots_ci_moved_largest_first():
+    table = "| shot | changed |\n|---|---|\n"
+    assert pr_export.moved(
+        f"{pr_export.CI_SHOTS}\n{table}| wide-beds | 0.40% |\n| beds | size (2, 3) -> (2, 4) |\n"
+        "| mobile-beds | 19.95% |\n| tools | 0.02% (noise) |\n| same | 0.00% |\n"
+        "| wide-beds | <img src=x> | <img src=y> | <img src=z> |") == [
+        "beds", "mobile-beds", "wide-beds"]
+    assert pr_export.moved(pr_export.CI_SHOTS + "\nNo visual changes.") == []
+
+
 def test_a_panes_pr_links_take_their_titles_from_it(bucket, monkeypatch):
     """The watcher's title lookup (pr_titles.py), which asks GitHub where no export is set."""
     def no(*_, **__): raise AssertionError("asked GitHub")
