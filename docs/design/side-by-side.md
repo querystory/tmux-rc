@@ -61,7 +61,8 @@ this feature's business in either direction.
 a list of file names says nothing about one, so neither is shown. A card's first thing is the
 scratch pages its agent made, thumbnail, title and description: the pages are often the result
 itself, and always the quickest look at it. The report below comes first and the rest newest
-first, the first page at full width so the cards compare at a glance. With no page the card has the
+first, the first page as wide as a narrow card, or with its words beside it on a wide one, so the cards
+compare at a glance. With no page the card has the
 agent's own closing message, and with neither, its pane's last headline, or a sentence saying it
 left nothing. No model is asked for any of this, but for the description of a page whose author
 wrote none, where the scratch gallery would ask for one too.

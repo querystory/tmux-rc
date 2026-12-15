@@ -603,12 +603,20 @@ def test_an_antigravity_conversation_is_continued_by_its_folder(client, repo, tm
 def test_a_continued_agent_gone_before_it_was_seen_leaves_its_reason(client, repo, monkeypatch):
     run = closed(client, repo)
 
-    def gone(_pane):
+    def gone(*_args):
         raise subprocess.CalledProcessError(1, "tmux")
-    monkeypatch.setattr(T, "pane_pid", gone)
+    with monkeypatch.context() as m:  # no window at all: the last one's reason stands
+        m.setattr(sbs.live, "open_window", gone)
+        assert carry_on(client, run).status_code == 409
+    assert cards(client)[0]["exit"]["output"] == "bye"
+
+    def seen_late(pane):
+        assert until(lambda: len(list(sbs.root().glob("*/1-*.exit"))) > 1)
+        gone(pane)
+    monkeypatch.setattr(T, "pane_pid", seen_late)
     monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps([agent("codex", "echo no flour; exit 3")]))
     assert carry_on(client, run).status_code == 409
-    assert until(lambda: "no flour" in cards(client)[0].get("exit", {}).get("output", ""))
+    assert "no flour" in cards(client)[0]["exit"]["output"]
 
 
 def test_what_cannot_be_continued_says_why(client, repo, monkeypatch):

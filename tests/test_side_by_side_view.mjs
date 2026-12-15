@@ -119,8 +119,8 @@ test("a run that starts late leaves a newer draft in the sheet alone", { skip },
   try {
     const page = await api.open(demo.PHONE, "light");
     const old = (await page.evaluate(() => fetch("/api/side-by-side").then((r) => r.json()))).runs[0];
-    let answer;
-    await page.route("**/api/side-by-side", (r) => { if (r.request().method() === "GET") return r.fallback(); answer = () => r.fulfill({ json: { ...old, id: "f00dcafe" } }); });
+    let answer, sent;
+    await page.route("**/api/side-by-side", (r) => { if (r.request().method() === "GET") return r.fallback(); sent = r; answer = () => r.fulfill({ json: { ...old, id: "f00dcafe" } }); });
     await page.click("#new-window"); await page.waitForSelector("#launch-choices button"); await page.click("#launch-several");
     await page.fill("#compare-dir", "/work/shop-api"); await page.fill("#compare-prompt", "Sort the rows");
     for (let i = 0; i < 2; i++) await page.click('#launch-choices button:has-text("OpenCode")');
@@ -133,6 +133,15 @@ test("a run that starts late leaves a newer draft in the sheet alone", { skip },
     assert.equal(await page.inputValue("#compare-prompt"), "Sort the rows");
     assert.equal(await page.inputValue('[data-model="0"]'), "example/small-2");
     assert.ok(await page.evaluate(() => document.getElementById("launch-dialog").open));
+    answer = null; // once more, its run in the list by the time Start answers
+    await page.click("#compare-go");
+    while (!answer) await page.waitForTimeout(50);
+    await page.route("**/api/side-by-side", (r) => r.abort()); // nothing puts it right after
+    await page.evaluate(() => { document.getElementById("launch-dialog").close(); location.hash = "#view=compare"; });
+    await sent.fulfill({ json: { ...old, name: "As it was at the start" } });
+    await page.waitForTimeout(1000);
+    assert.doesNotMatch(await page.textContent("body"), /As it was at the start/);
+    await page.unrouteAll({ behavior: "ignoreErrors" });
   } finally { await api.close(); }
 });
 
@@ -296,7 +305,7 @@ test("a picked run is not waiting for a comparison: listed under Picked, and the
   const api = await demo.startDemo();
   try {
     const more = (pick) => withRun((run, d) => { // and a run stored when an entry could be discarded
-      run.pick = pick; run.entries[0].pages[0].thumb = null; Object.assign(d.runs[1].entries[1], { pane: "%901", discarded: 1, kept: { why: "it is locked", left: [], count: 0, id: "" } });
+      run.pick = pick; run.entries[0].pages[0].thumb = null; run.entries[2].pages = [{ title: "First", description: "Its first report", href: "first/", at: 1, thumb: null }, run.entries[1].pages[0]]; // of an agent at work Object.assign(d.runs[1].entries[1], { pane: "%901", discarded: 1, kept: { why: "it is locked", left: [], count: 0, id: "" } });
     });
     const page = await api.open(demo.PHONE, "light", "", undefined, more(null)), row = page.locator("#side-by-side:not([hidden])");
     await row.waitFor();
@@ -307,6 +316,7 @@ test("a picked run is not waiting for a comparison: listed under Picked, and the
     await page.click('[data-act="runs"]');
     assert.deepEqual(await page.locator(".sbs-card > h3").allTextContents(), ["1 to compare", "Picked"]);
     assert.match(await page.locator(".sbs-tile.wordy").first().innerText(), /^The parser drops blank lines/); // its report, not yet pictured
+    assert.match(await page.locator(".sbs-tile.wordy").nth(1).innerText(), /^Its first report/); // not the later one, nor what it does now
     assert.match(await page.locator(".sbs-run").nth(1).textContent(), /linkable\.Picked OpenCode · docs-site/);
 
     await page.click('.sbs-run:has-text("linkable")');
@@ -577,7 +587,7 @@ test("a run opens at its name, Back returns to the list where it was left, and f
   const api = await demo.startDemo();
   try {
     const page = await api.open(demo.PHONE, "light", "#view=compare", undefined, withRun((run, d) => {
-      run.entries.push({ ...run.entries[0], model: "example/large-3" }); // its screen says the same of both
+      run.entries.push({ ...run.entries[0], model: "other/large-2" }); // its screen says the same of both
       d.runs = [...d.runs, ...Array.from({ length: 8 }, (_, i) => ({ ...run, id: `copy${i}` }))];
     }));
     const landing = (top) => page.evaluate((y) => { const l = document.getElementById("landing"); if (y != null) l.scrollTop = y; return l.scrollTop; }, top);
@@ -587,7 +597,7 @@ test("a run opens at its name, Back returns to the list where it was left, and f
     await page.evaluate(() => document.querySelectorAll(".sbs-run")[3].click());
     await page.waitForSelector(".sbs-entry");
     assert.equal(await landing(), 0);
-    assert.deepEqual(await page.locator(".sbs-entry h3").allTextContents(), ["OpenCode · large-2", "OpenCode · Small 2", "Codex · GPT Example", "OpenCode · large-3"]);
+    assert.deepEqual(await page.locator(".sbs-entry h3").allTextContents(), ["OpenCode · example/large-2", "OpenCode · Small 2", "Codex · GPT Example", "OpenCode · other/large-2"]);
     const rows = async (width) => { await page.setViewportSize({ width, height: 900 }); // how many cards each row has, its buttons in line
       const at = await page.evaluate(() => [...document.querySelectorAll(".sbs-entry")].map((x) => [x.getBoundingClientRect().top, x.querySelector("[data-pick]").getBoundingClientRect().bottom].map(Math.round).join()));
       return [...new Set(at)].map((r) => at.filter((x) => x === r).length); };

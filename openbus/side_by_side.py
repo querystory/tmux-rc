@@ -449,7 +449,8 @@ async def carry_on(run_id: str, n: int, launchers: list[dict], watcher) -> tuple
             opened = await asyncio.to_thread(_window, launcher, e["model"], e, n, run["repo"],
                                              *args)
             if not opened.get("birth"):
-                if "capture" in opened:  # what it last showed says why
+                # It opened and went at once: what it last showed says why.
+                if "capture" in opened and _exit_file(e | opened).exists():
                     await asyncio.to_thread(change, run_id, lambda r: r["entries"][n].update(
                         capture=opened["capture"]))
                 raise ValueError(opened.get("error") or "Its window closed at once.")
