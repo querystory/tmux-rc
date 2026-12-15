@@ -99,39 +99,38 @@ def test_claude_reply_from_the_session_running_under_the_pane(homes):
     assert transcript._claude_file(_pane(str(os.getppid()))) == path
 
 
-def test_a_pane_reads_no_other_panes_registration_and_finds_its_transcript_once(
-        homes, monkeypatch):
+def test_a_registration_is_read_and_its_transcript_looked_for_once(homes, monkeypatch):
     """An account holds one registration per Claude running and one folder per project: a
-    pane that went through them all, several times a tick, took most of the watcher's time."""
+    pane that read them all, several times a tick, took most of the watcher's time."""
     pane, pid = _pane(str(os.getppid())), os.getpid()
     _write(homes / f"claude/sessions/{pid}.json", [_registration()])
-    _write(homes / "claude/sessions/999999999.json", [{"pid": 999999999}])
     path = homes / f"claude/projects/-x/{SID}.jsonl"
     _write(path, [_say("assistant", "hi")])
-    stamped, globbed = [], []
-    stamp, glob = transcript._stamp, Path.glob
-    monkeypatch.setattr(transcript, "_stamp", lambda p: stamped.append(p.name) or stamp(p))
+    read, globbed = [], []
+    text, glob = Path.read_text, Path.glob
+    monkeypatch.setattr(Path, "read_text", lambda p, **k: read.append(p) or text(p, **k))
     monkeypatch.setattr(Path, "glob", lambda p, g: globbed.append(g) or glob(p, g))
     assert transcript._claude_file(pane) == transcript._claude_file(pane) == path
-    assert "999999999.json" not in stamped
-    assert len(globbed) == 1
+    assert (len(read), len(globbed)) == (1, 1)
     moved = homes / f"claude/projects/-y/{SID}.jsonl"  # gone from there: looked for again
     moved.parent.mkdir()
     path.rename(moved)
     assert transcript._claude_file(pane) == moved
 
 
-def test_a_reused_pids_claude_is_never_the_old_panes(homes, monkeypatch):
-    """A crash leaves the file; a new Claude under that pid, in another pane, writes over it
-    without the folder's own stamp moving."""
-    pid, above = os.getpid(), {"old": 70, "new": 80}
-    _write(homes / f"claude/sessions/{pid}.json", [_registration()])
-    at = "old"
-    monkeypatch.setattr(transcript.tmux, "ancestors", lambda p: [p, above[at]])
-    assert transcript.claude_session(_pane("70"))["pid"] == pid
-    at = "new"
-    assert transcript.claude_session(_pane("70")) is None
+def test_a_reused_pids_claude_is_the_new_panes(homes, monkeypatch):
+    """A crash leaves the file; a new Claude under that pid, in another pane, writes over it.
+    The old pane may be gone, so the new one's own look must find it."""
+    pid, above = os.getpid(), [70]
+    file = homes / f"claude/sessions/{pid}.json"
+    _write(file, [{**_registration(), "pid": str(pid)}])  # the pid as text reads the same
+    monkeypatch.setattr(transcript.tmux, "ancestors", lambda p: [p, *above])
+    assert transcript.claude_session(_pane("70"))
+    assert transcript.claude_session(_pane("80")) is None
+    above[:] = [80]
+    file.write_text(json.dumps({**_registration(), "status": "busy"}))
     assert transcript.claude_session(_pane("80"))["pid"] == pid
+    assert transcript.claude_session(_pane("70")) is None
 
 
 def test_a_claude_started_off_its_launchers_main_thread_is_still_the_panes(homes):

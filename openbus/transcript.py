@@ -9,6 +9,7 @@ The watcher asks on every tick, so a transcript written after the screen settled
 re-parses the card. Each lookup is therefore cached on the stat of what it read, and an
 unchanged tick costs a few stat calls."""
 
+import contextlib
 import hashlib
 import json
 import os
@@ -39,7 +40,7 @@ def _home(pane: Pane, tool: str) -> Path:
     return plan_usage.home(tool, plan_usage.pane_env(pane.pid, tool) if pane.pid else {})
 
 
-def _stamp(path: Path) -> tuple[int, int]:
+def _stamp(path: Path | os.DirEntry) -> tuple[int, int]:
     try:
         st = path.stat()
     except OSError:
@@ -77,24 +78,18 @@ def _started(pid: int) -> str | None:
     return fields[19] if len(fields) > 19 else None
 
 
-@lru_cache(maxsize=256)
-def _registration(path: Path, _stat: tuple) -> dict | None:
-    """Claude registers each running process in sessions/<pid>.json."""
+@lru_cache(maxsize=1024)
+def _registration(path: str, _stat: tuple) -> tuple[dict, int, frozenset[int]] | None:
+    """Claude registers each running process in sessions/<pid>.json: one registration, its
+    pid and the processes above it. All as the file stands, since the next Claude to get
+    that pid, under another pane, writes it anew."""
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        ok = str(data["pid"]) == path.stem and _UUID_RE.fullmatch(data["sessionId"])
-        return data if ok and data["procStart"] else None
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        pid = int(data["pid"])
+        return (data, pid, frozenset(tmux.ancestors(pid))) if _UUID_RE.fullmatch(
+            data["sessionId"]) else None
     except (OSError, ValueError, KeyError, TypeError):
         return None
-
-
-@lru_cache(maxsize=8)
-def _above(_sessions: Path, _stat: tuple, names: tuple[str, ...]) -> dict[Path, frozenset[int]]:
-    """The processes above each registered one, worked out again only when a registration
-    comes or goes. Upwards, since a process started off its parent's main thread is in no
-    list of children that tmux.processes reads."""
-    return {_sessions / n: frozenset(tmux.ancestors(int(n.removesuffix(".json"))))
-            for n in names}
 
 
 _transcripts: dict[tuple[Path, str], Path] = {}  # (config dir, session) -> where it was found
@@ -156,26 +151,17 @@ def claude_session(pane: Pane) -> dict | None:
     pid, sessionId, cwd, status, ...) with its config dir as `home` and its transcript's
     path, None until written, as `transcript`; or None."""
     claude = _home(pane, "claude")
-    sessions = claude / "sessions"
-    try:
-        names = tuple(sorted(n for n in os.listdir(sessions)
-                             if n.endswith(".json") and n.removesuffix(".json").isdecimal()))
-    except OSError:
-        return None
-    # Only the pane's own registrations are read: every pane asks several times a tick, and
-    # an account keeps a registration per process and a folder per project, by the hundred.
-    # A crashed process leaves its file behind and its pid gets reused, so the process must
-    # also have started when the registration says. With several running under the pane (one
-    # suspended behind another), which is on screen is unknown.
-    files = [f for f, above in _above(sessions, _stamp(sessions), names).items()
-             if pane.pid and int(pane.pid) in above]
-    live = [reg for f in files if (reg := _registration(f, _stamp(f)))
-            and _started(reg["pid"]) == str(reg["procStart"])]
-    # A crashed Claude's pid, taken by one in another pane that wrote over its file, leaves
-    # the folder looking unchanged: what is above a match is read afresh, and all if wrong.
-    if any(int(pane.pid) not in tmux.ancestors(reg["pid"]) for reg in live):
-        _above.cache_clear()
-        return None
+    # Every pane asks several times a tick, and an account keeps a registration per process and
+    # a folder per project, by the hundred: so each is read once, and this only looks whether
+    # any changed. A crashed process leaves its file behind and its pid gets reused, so the
+    # process must also have started when the registration says. With several running under
+    # the pane (one suspended behind another), which is on screen is unknown.
+    live, under = [], int(pane.pid or 0)
+    with contextlib.suppress(OSError), os.scandir(claude / "sessions") as files:
+        live = [reg for f in files if f.name.endswith(".json")
+                and (found := _registration(f.path, _stamp(f)))
+                for reg, pid, above in [found]
+                if under in above and _started(pid) == str(reg.get("procStart"))]
     if len(live) != 1:
         return None
     path = _claude_transcript(claude, live[0]["sessionId"])

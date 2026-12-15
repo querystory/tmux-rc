@@ -18,7 +18,7 @@ import subprocess
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from functools import lru_cache, partial
+from functools import partial
 
 from . import fit, stale, tmux, transcript
 from .classify import (
@@ -213,7 +213,6 @@ _SPARKLE_RADIUS = 2
 _WS_RUN_RE = re.compile(r"[ \t]+")
 
 
-@lru_cache(maxsize=tmux.SCREENS_KEPT)
 def _fingerprint(text: str) -> str:
     """Content signature of a pane, ignoring volatile timer/spinner churn.
 
@@ -228,7 +227,11 @@ def _fingerprint(text: str) -> str:
     untouched — including single-cell braille, which is real content — because
     collapsing spacing globally would erase the indentation that distinguishes one
     screen from another (a diff, a tree, nested output)."""
-    text = text.rsplit(tmux.VISIBLE_SCREEN, 1)[-1]
+    return _screen_print(text.rsplit(tmux.VISIBLE_SCREEN, 1)[-1])
+
+
+@tmux.kept
+def _screen_print(text: str) -> str:
     text = _VOLATILE_RE.sub("", text)
     lines = text.split("\n")
     anchors = [i for i, ln in enumerate(lines) if _CODEX_INPUT_RE.match(ln)]

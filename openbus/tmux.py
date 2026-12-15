@@ -775,20 +775,20 @@ _TRAILING_BLANK = re.compile(r"[ \t]+(?=(?:" + _SGR.pattern + r"|[ \t])*$)")
 
 
 # The watcher captures every pane every tick, nearly all unchanged, and reading a screen (here
-# and in watcher._fingerprint) walks it a character at a time: so the last readings are kept.
+# and in watcher._screen_print) walks it a character at a time: so the last readings are kept.
 # More of them than a big fleet has panes, or the oldest would go just before its turn; only
 # of a tick's captures, since the 800 rows a first summary reads would add up, read once.
 SCREENS_KEPT = 256
 SCREEN_MAX = 1 << 16
 
 
-def _kept(read: Callable[[str, int], str]) -> Callable[[str, int], str]:
+def kept(read: Callable[..., str]) -> Callable[..., str]:
     cached = lru_cache(maxsize=SCREENS_KEPT)(read)
 
     @wraps(read)
-    def kept(out: str, width: int) -> str:
-        return (cached if len(out) <= SCREEN_MAX else read)(out, width)
-    return kept
+    def look(screen: str, *args: int) -> str:
+        return (cached if len(screen) <= SCREEN_MAX else read)(screen, *args)
+    return look
 
 
 def _cell_width(ch: str) -> int:
@@ -826,7 +826,7 @@ def _panel_halves(rows: list[str], bars, width: int, col: int) -> dict[int, tupl
     return halves if any(lefts) and any(rights) and not closed else None
 
 
-@_kept
+@kept
 def split_side_panel(text: str, width: int) -> str:
     """Move a side panel out of the raw viewport rows into a SIDE_PANEL block above it,
     trying each column of bars, most common first (a gutter may tie with the panel's).
@@ -944,7 +944,7 @@ def _mark_dim(text: str) -> str:
 VIEWPORT_ROWS = 150
 
 
-@_kept
+@kept
 def _bottom_viewport(out: str, width: int) -> str:
     """Move the VISIBLE_SCREEN boundary down to VIEWPORT_ROWS inked rows above the last,
     counted in the physical rows a -J-joined line wrapped across at `width` cells."""

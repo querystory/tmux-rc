@@ -256,9 +256,9 @@ the same way, since every tab asks for them when a pane opens or closes.
 
 What is left is the watcher, which looks at every pane every tick. An unchanged pane should
 cost it a capture and little else, so anything it derives from a screen or a file is kept
-until that screen or file changes. Which Claude runs in a pane still takes a listing of the
-account's registrations on each lookup, but only the pane's own is read, and the processes
-above each are walked again only when a registration comes or goes.
+until that screen or file changes. Which Claude runs in a pane still takes a look at every
+registration the account has, on each lookup, to see whether any changed; only one that did
+is read again, with the processes above it.
 
 ## Rejected alternatives
 
