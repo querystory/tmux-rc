@@ -508,7 +508,7 @@ dialog select, dialog input:not([type="checkbox"]) { width: 100%; min-height: 48
 #voice-mute[aria-pressed="true"] { color: var(--red); background: var(--raised); }
 @media (prefers-reduced-motion: no-preference) { dialog[open] { animation: sheet-in .16s ease-out; } @keyframes sheet-in { from { transform: translateY(24px); opacity: 0; } to { transform: translateY(0); opacity: 1; } } }
 /* ...and what is on this one takes no tap until it is still; the sheet itself does, or a docked panel's would go through it. */
-#launch-dialog[open] > * { animation: hold .16s; } @keyframes hold { 0%, 99% { pointer-events: none; } }
+@media (prefers-reduced-motion: no-preference) { #launch-dialog[open] > * { animation: hold .16s; } @keyframes hold { 0%, 99% { pointer-events: none; } } }
 @media (min-width: 761px) { #app { border-left: 1px solid var(--line); border-right: 1px solid var(--line); } }
 @media (max-width: 359px) { .app-header { padding-inline: 8px; gap: 4px; } .pane-row { gap: 8px; } #composer { padding-inline: 8px; } }
 /* Landscape phone: the keyboard leaves almost no vertical room, so the chrome gives some

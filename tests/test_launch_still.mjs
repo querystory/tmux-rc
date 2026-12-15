@@ -129,6 +129,7 @@ for (const [engine, browse] of Object.entries(engines)) test(`${engine}: New ses
       await page.fill("#teleport-id", "session_01ExampleOtherPlanner");
       assert.deepEqual(await line(page), ["Could not load the agents.", true]);
       held.go(); await answered(page);
+      assert.equal(await page.locator(".acct-pick").count(), 0);
       assert.deepEqual(sent, []);
     });
 
@@ -174,8 +175,8 @@ for (const [engine, browse] of Object.entries(engines)) test(`${engine}: New ses
     await step("none: the form for a new one", state((s) => { s.panes = []; }), async (page) => {
       await page.click("#new-window");
       assert.equal(await picked(page), "New session…");
-      assert.equal(await page.locator("#launch-new").isVisible(), true);
       await agent(page, "Claude").waitFor();
+      assert.equal(await page.locator("#launch-new").isVisible(), true);
     });
     const heron = gate("**/api/launchers?machine=heron");
     await step("another machine's agents are its own, and while they load another can be picked", both(state((s) => {
