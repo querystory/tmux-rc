@@ -1495,7 +1495,7 @@ class Watcher:
                 idle_since = s.get("state_since") if s.get("activity") == "idle" else None
                 key = (fp, idle_since, valid, s.get("parsed_at"), s.get("events_seq"),
                        (s.get("summary") or {}).get("text"), s.get("session_summary"),
-                       s.get("bootstrap_title"),
+                       s.get("bootstrap_title"), (self._boot.get(p.id) or {}).get("seq"),
                        tuple((q["repo"], q["number"], q.get("state"), q.get("draft"))
                              for q in self._prs.get(p.id) or []))
                 held = self._checkpointed.get(p.id, ())

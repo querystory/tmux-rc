@@ -172,6 +172,10 @@ def test_a_restart_keeps_a_summary_refresh_that_is_still_owed(monkeypatch, tmp_p
         monkeypatch.setattr(W.time, "time", lambda later=later: 10_200.0 + later)
         w._tick()
         assert calls == ["bootstrap"], "owed once, and not again once read"
+    w, calls = daemon(monkeypatch, db, screen="› new work", now=11_000.0)
+    monkeypatch.setattr(W.time, "time", lambda: 11_000.0 + W.SUMMARY_REFRESH_SECONDS)
+    w._tick()
+    assert calls == [], "a reread that changed no words still counts after a restart"
 
 
 def test_database_failure_falls_back(monkeypatch, tmp_path):
