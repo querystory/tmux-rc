@@ -686,13 +686,15 @@ def _reply_rows(text: str, reply: str) -> str | None:
     screen's), or None when no ● row, or more than one in the capture, history included,
     reads as its start. Notices and housekeeping printed below that message are rows
     after it, never its start. The whole message must read on from that row: a notice
-    whose words merely open the message (the message not drawn yet) is not it."""
+    whose words merely open the message (the message not drawn yet) is not it, nor are
+    several notices whose rows only read as it joined: it must end before the next ● row."""
     view = _below_turn(_AGENT_LIST_RE.sub("", _ask_view(text)), 0)
     said = _letters(reply)
     starts = _opening_rows(view, said)
     above = _opening_rows(_visible(text.rpartition(VISIBLE_SCREEN)[0]), said)
     rows = view[starts[0]:] if len(starts) == 1 and not above else None
-    return rows if rows and _letters(rows).startswith(said) else None
+    own = rows and rows[:next(iter(_bullet_rows(rows)[1:]), (None,))[0]]
+    return rows if own and _letters(own).startswith(said) else None
 
 
 def _superseded_ask(question, text: str, reply: str | None) -> str | None:
