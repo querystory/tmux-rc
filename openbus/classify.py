@@ -1247,18 +1247,28 @@ _COPY_CHARS = 12_000  # all a card's copyables together: they ride every state p
 _COPY_MAX = 20
 
 
-def _label(lead: list[str]) -> str:
-    """What introduces a block, from the lines above it: the sentence its last paragraph
-    opens with, or the one it ends on when that hands over to the block ("Tighter:"). A
-    paragraph opening in bold has its title there ("**Dana:** shorter, as you asked:")."""
-    text = next((p for p in reversed("\n".join(lead).split("\n\n"))
-                 if len(p.split()) > 1 or (p.strip() and "://" not in p)), "")  # no lone URL
-    text = " ".join(text.split())
-    titled = text.lstrip("#-+0123456789.) ").startswith("**")
-    text = text.replace("**", "").replace("`", "").lstrip("# ")
-    text = re.sub(r"^(?:[-*+]|\d+[.)])\s+", "", text)  # a list item's marker
-    said = re.split(r"(?<=[.:!?])\s", text)
-    return said[0 if titled or not text.endswith(":") else -1].rstrip(":").strip("-_* ")
+def _heading(lead: list[str]) -> str:
+    """The heading right above a block, from the lines before it: a Markdown one, or the bold
+    a paragraph opens with ("**Dana:** shorter, as you asked:"). Any other line is a running
+    sentence, which says what the agent did rather than what the text is."""
+    above = next((p for p in reversed("\n".join(lead).split("\n\n"))
+                  if len(p.split()) > 1 or (p.strip() and "://" not in p)), "")  # no lone URL
+    rows = above.strip().split("\n")
+    if rows[-1].startswith("#"):
+        return rows[-1].strip("# ").replace("**", "").replace("`", "")
+    row = rows[0].lstrip()
+    if _list_item(row):
+        row = row.partition(" ")[2].lstrip()
+    bold = row.split("**")[1] if row.startswith("**") else ""
+    if _list_item(bold):
+        bold = bold.partition(" ")[2]
+    return bold.replace("`", "").strip(" :.")
+
+
+def _first_words(text: str, kind: str = "Text") -> str:
+    """A copyable's label when nothing names it: what it is and how it opens."""
+    opening = " ".join(_LINK_TARGET_RE.sub(r"\1", text).replace("**", "").replace("`", "").split())
+    return f"{kind}: {opening[:40].rstrip()}{'…' if len(opening) > 40 else ''}"
 
 
 def _list_item(row: str) -> bool:
@@ -1275,9 +1285,9 @@ def _opens_block(row: str) -> bool:
 
 def _set_apart(reply: str | None) -> list[dict]:
     """What a Markdown reply sets apart for reuse, in its order: each fenced block and each
-    block quote, as written, labelled by what introduces it. A quote is every line marked
+    block quote, as written, with its heading, if any. A quote is every line marked
     ">" and, as Markdown has it, the unmarked ones its last paragraph runs on into."""
-    lines, found, lead, label, i = (reply or "").split("\n"), [], [], "", 0
+    lines, found, lead, i = (reply or "").split("\n"), [], [], 0
     while i < len(lines):
         body = lines[i].lstrip()
         indent, start = len(lines[i]) - len(body), i
@@ -1297,18 +1307,17 @@ def _set_apart(reply: str | None) -> list[dict]:
             while i < len(lines) and (
                     (row := lines[i].lstrip()).startswith(">")
                     or (row and rows[-1].strip() and not _opens_block(row)
-                        and not rows[-1].lstrip().startswith(("```", "~~~", "# ", "## ")))):
+                        and (_list_item(last := rows[-1].lstrip()) or not _opens_block(last)))):
                 rows.append(row[1:].removeprefix(" ") if row.startswith(">") else row)
                 i += 1
         else:
             lead.append(lines[i])
             i += 1
             continue
-        # A second block under one heading (the next option) goes by the first one's label.
-        label = _label(lead) or label or (fence and info.split(" ")[0]) or (
-            "Code" if fence else "Quote")
         text = "\n".join(rows)
-        found.append({"label": label, "code": bool(fence),
+        found.append({"label": _heading(lead), "code": bool(fence),
+                      "kind": "Code" if fence and info else "Text",
+                      "next": not "".join(lead).strip(),  # straight after another
                       "text": text.rstrip("\n") if fence else text.strip("\n")})
         lead = []
     return found
@@ -1323,14 +1332,19 @@ def _letters(text: str) -> str:
 def _ends_on(screen: str, said: str) -> bool:
     """Whether the screen shows the end of `said`, Markdown as the agent wrote it: its last
     letters, with a link read as its label (Claude Code) or with its target (Codex). A few
-    letters are in any text by chance, so a short one's lines have to be whole rows."""
+    letters are in any text by chance, so a short one's rows have to stand there whole."""
     for fold in (lambda t: _LINK_TARGET_RE.sub(r"\1", t), lambda t: t.replace("](", "] (")):
-        end, shown = _letters(fold(said))[-80:], fold(screen)
+        end = _letters(fold(said))[-80:]
         if len(end) >= 20:
-            if end in _letters(shown):
+            if end in _letters(fold(screen)):
                 return True
-        elif end and {*map(_letters, fold(said).split("\n"))} <= {
-                "", *map(_letters, shown.split("\n"))}:
+            continue
+        want, shown = ("\n".join(["", *(r for row in fold(t).split("\n")
+                                        if not row.lstrip().startswith(("```", "~~~"))
+                                        and (r := row.strip().lstrip("●•▎│┃❯›$>#- "))), ""])
+                       for t in (said.replace("**", "").replace("`", ""),
+                                 _FRAME_BARS_RE.sub("", screen)))
+        if want.strip() and want in shown:
             return True
     return False
 
@@ -1875,25 +1889,38 @@ def classify(  # noqa: PLR0913
 
     def _shown(text):
         """The pick as it is to be pasted, and whether that is a message's own spelling; or
-        None. Copy whole displayed rows, or what the
-        agent put in code marks or quotation marks, not invented summaries or fragments cut
-        out of a longer prose paragraph. Permit terminal wraps, and line continuations kept
-        as shown or joined (both sides drop them alike). What a message has is taken from
-        it, spacing and all."""
+        None. Copy whole displayed rows, or what the agent put in code marks or quotation
+        marks, not invented summaries or fragments cut out of a longer prose paragraph.
+        Permit terminal wraps, and line continuations kept as shown or joined (both sides
+        drop them alike). What a message has is taken from it, spacing and all."""
         words = r"\s+".join(map(_word, text.replace("\\\n", "").split()))
+        # A pick with its own quotation marks is delimited by them.
+        itself = "|" if text[0] + text[-1] in ('""', "“”") else ""
         found = re.compile(r"(?m)(?:^[ \t]*(?:(?:[-*+•●›❯$]|\d+[.)])[ \t]+)?"
-                           r"|(?P<code>`)|(?P<mark>[\"“]))"
-                           rf"(?P<text>{words})(?(code)`|(?(mark)[\"”]|[ \t]*$))")
-        for m in messages:
-            if hits := [*found.finditer(m)]:
-                exact = next((h for h in hits if h["text"] == text), hits[0])
-                # Under a list item's marker, its width of indent is markup.
-                column = exact.start("text") - m.rfind("\n", 0, exact.start("text")) - 1
-                column = 0 if exact["code"] or exact["mark"] else column
-                first, *rest = exact["text"].split("\n")
-                return "\n".join([first, *(r[min(column, len(r) - len(r.lstrip())):]
-                                           for r in rest)]), True
+                           rf"|(?P<code>`)|(?P<mark>[\"“]{itself}))"
+                           rf"(?P<text>{words})(?(code)`|(?(mark)(?:[\"”]{itself})|[ \t]*$))")
+        hits = [(m, hit) for m in messages for hit in found.finditer(m)]
+        if hits:
+            m, hit = next(((m, h) for m, h in hits if h["text"] == text), hits[0])
+            # Under a list item's marker, its width of indent is markup.
+            column = hit.start("text") - m.rfind("\n", 0, hit.start("text")) - 1
+            column = column if hit["code"] is hit["mark"] is None else 0
+            first, *rest = hit["text"].split("\n")
+            return "\n".join([first, *(r[min(column, len(r) - len(r.lstrip())):]
+                                       for r in rest)]), True
         return (text, False) if any(map(found.search, copy_sources)) else None
+
+    bare = lambda t: " ".join(t.replace("\\\n", "").split())  # noqa: E731
+    cps = result.get("copyables")
+    picks = [(str(c.get("label") or ""), text) for c in (cps if isinstance(cps, list) else [])
+             if isinstance(c, dict) and isinstance(c.get("text"), str)
+             and (text := c["text"].strip()) and len(text) <= _COPY_CHARS]
+
+    def _same(text, block):
+        """Whether a pick is this block: marked up or not, or with the heading over it."""
+        pick = f" {bare(text)} "
+        return any(len(pick) < 2 * len(b) and f" {b} " in pick for b in map(bare, (
+            block, _LINK_TARGET_RE.sub(r"\1", block.replace("**", "").replace("`", "")))))
 
     room, good = _COPY_CHARS, []
 
@@ -1907,36 +1934,31 @@ def classify(  # noqa: PLR0913
 
     # What the agent set apart in a message is exact, so it is offered whole even where its
     # top, or all of it, has scrolled off. The last message's blocks also count while only
-    # they are in view.
+    # they are in view. Its heading names it, else the model's label for the same text, else
+    # the heading of the block it follows straight on (the next option).
     for m in dict.fromkeys((reply, *messages)):
+        above = ""
         for c in _set_apart(m):
+            above = c["label"] or (above if c["next"] else "")
             if m in messages or _ends_on(visible, c["text"]):
-                _offer(c["label"], c["text"], code=c["code"])
+                _offer(c["label"] or next((n for n, t in picks if n and _same(t, c["text"])), "")
+                       or above or _first_words(c["text"], c["kind"]), c["text"], code=c["code"])
     # The model's picks add what the agent left in running text or a shell printed: each has
-    # to be on screen or in a message, and not in a block already here, marked up or not.
-    bare = lambda t: " ".join(t.replace("\\\n", "").split())  # noqa: E731
-    held = [form for c in good for form in (
-        c["text"], _LINK_TARGET_RE.sub(r"\1", c["text"].replace("**", "").replace("`", "")))]
-    cps = result.get("copyables")
-    for c in cps if isinstance(cps, list) else []:
-        if (not isinstance(c, dict) or not isinstance(c.get("text"), str)
-                or not (text := c["text"].strip()) or len(text) > _COPY_CHARS):
-            continue
-        # Quotation marks around one of the agent's listed options ('2. "Love this"') are not
-        # part of it; anywhere else they may be data.
+    # to be on screen or in a message, and not in a block already here.
+    blocks = [c["text"] for c in good]
+    for label, text in picks:
+        # A listed option that is all one quotation ('2. "Love this"') is what it quotes;
+        # anywhere else the marks may be data.
         inner = text[1:-1].strip() if text[0] + text[-1] in ('""', "“”") else ""
-        if not {*inner} & {text[0], text[-1]} and any(
-                _list_item(row.lstrip()) and row.rstrip().endswith(text)
-                for m in messages for row in m.split("\n")):
-            text, inner = inner or text, ""
-        if not (shown := _shown(text) or (inner and _shown(inner) and (text, True))):
-            logger.info("%s: copyable %r is not on screen, dropped", pane.id, c.get("label"))
+        option = inner and any(_list_item(r := row.strip()) and r.partition(" ")[2].strip() == text
+                               for m in messages for row in m.split("\n"))
+        if not (shown := _shown(inner if option else text)):
+            logger.info("%s: copyable %r is not on screen, dropped", pane.id, label)
             continue
-        text, exact = shown
-        fold = str if exact else bare  # one read off the screen has its wraps
-        key = fold(text)
-        if not any(key in h or (h in key and 2 * len(h) > len(key)) for h in map(fold, held)):
-            _offer(str(c.get("label") or ""), text, code=True)  # else a block has it
+        text, exact = shown  # noqa: PLW2901
+        if not any(f"\n{text}\n" in f"\n{b}\n" if exact
+                   else _same(text, b) or f" {bare(text)} " in f" {bare(b)} " for b in blocks):
+            _offer(label or _first_words(text), text, code=True)
     question = result.get("question")
     if good and isinstance(question, dict) and question.get("answer_style") in ("menu", "cursor"):
         # A held selection expects a key, not a pasted command. Keep the payload as

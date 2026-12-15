@@ -820,7 +820,7 @@ def test_copyables_reemitted_minimally():
     )
     assert r["copyables"] == [
         {"label": "L" * 200, "text": "paste me"},
-        {"label": "", "text": "no label at all"},
+        {"label": "Text: no label at all", "text": "no label at all"},
     ]
 
 
@@ -1763,10 +1763,11 @@ def test_a_draft_with_a_hyperlink_is_copyable_as_shown():
     screen = _auto_screen(f"Here's a message for Ana:\n\n{quoted}\n\n✻ Waiting for 1 agent")
     def copies(text):
         read = {"copyables": [{"label": "", "text": text}]}
-        return classify(_pane("claude"), screen, _llm(read)).get("copyables")
+        copied = classify(_pane("claude"), screen, _llm(read)).get("copyables")
+        return copied and [c["text"] for c in copied]
 
     for text in (draft, captured):  # as shown, or with its real targets
-        assert copies(text) == [{"label": "", "text": text}]
+        assert copies(text) == [text]
     assert copies(captured.replace("example.com/42", "example.com/99")) is None
     assert copies(f"{captured}\n{draft}") is None  # each form must be on screen alone
 
@@ -1921,15 +1922,15 @@ def test_transcript_code_blocks_beat_the_models_retyping():
     shown = "  cat /tmp/report.txt"
     tail = "    uname -a\n    lpstat -t\n  } 2>&1 | tee /tmp/report.txt\n"  # "{" scrolled off
     result = classify(_pane("node"), tail + shown, _llm(retyped), reply=reply)
-    assert result["copyables"] == [  # in the reply's order, labelled by its lead-in
-        {"label": "Run this on the desktop.",
+    assert result["copyables"] == [  # in the reply's order, named by their first words
+        {"label": "Code: { uname -a lpstat -t } 2>&1 | tee /tmp/r…",
          "text": "{\n  uname -a\n  lpstat -t\n} 2>&1 | tee /tmp/report.txt"},
-        {"label": "Then", "text": "cat /tmp/report.txt"},
+        {"label": "Text: cat /tmp/report.txt", "text": "cat /tmp/report.txt"},
     ]
     # A list item's fence indent is markup; indentation inside the code is kept.
     nested = "1. Add:\n\n   ```\n       return x\n   ```\n"
     assert classify(_pane(), "       return x", _llm({}), reply=nested)["copyables"] == [
-        {"label": "Add", "text": "    return x"}]
+        {"label": "Text: return x", "text": "    return x"}]
     # Continued lines count as one, as the screen side joins them.
     cont = "```\nsudo grep -n x \\\n  /etc/a \\\n  /etc/b\necho done\n```"
     assert classify(_pane(), "sudo grep -n x \\\n    /etc/a \\\n    /etc/b\necho done",
@@ -1940,7 +1941,7 @@ def test_transcript_code_blocks_beat_the_models_retyping():
     # A reply whose blocks aren't on screen is stale; the model's picks stand in.
     result = classify(_pane(), "git status", _llm({"copyables": [{"text": "git status"}]}),
                       reply=reply)
-    assert result["copyables"] == [{"label": "", "text": "git status"}]
+    assert result["copyables"] == [{"label": "Text: git status", "text": "git status"}]
 
 
 @pytest.mark.parametrize(("sample", "tool", "style", "kept"), [

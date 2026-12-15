@@ -85,64 +85,77 @@ CASES = {
         [("Comment (pick one)", text) for text in OPTIONS]),
     "an email with blank lines and a list": (
         f"That works. Here's a note to Noor:\n\n{_quote(EMAIL)}\n\nWant it warmer?", [],
-        [("Here's a note to Noor", EMAIL)]),
+        [("Text: Hi Noor, Thanks for lending us the green…", EMAIL)]),
     "a commit message": (
-        f"Commit message:\n\n```\n{COMMIT}\n```", [], [("Commit message", COMMIT)]),
+        f"**Commit message**\n\n```\n{COMMIT}\n```", [], [("Commit message", COMMIT)]),
     "a command with a wrapped URL": (
         f"Run this on the garden box. It is safe to repeat.\n\n```bash\n{COMMAND}\n```", [],
-        [("Run this on the garden box.", COMMAND)]),
+        [("Code: curl -fsSL https://example.com/releases/…", COMMAND)]),
     "a command over several rows, which the model joined": (
-        "Run:\n\n```\nenv BED=north \\\n  ROW=2 \\\n  make seeds\n```",
+        "**Run**\n\n```\nenv BED=north \\\n  ROW=2 \\\n  make seeds\n```",
         ["env BED=north ROW=2 make seeds"],
         [("Run", "env BED=north \\\n  ROW=2 \\\n  make seeds")]),
     "a link between the heading and the block": (
-        "The post, also on a page:\n\nhttps://example.com/kettle\n\n> Tune it.", [],
-        [("The post, also on a page", "Tune it.")]),
+        "## Post\n\nhttps://example.com/kettle\n\n> Tune it.", [], [("Post", "Tune it.")]),
+    "a running sentence above, and the model's name for the same text": (
+        f"It's on the page. The draft now reads:\n\n{_quote(POST)}", [POST],
+        [("Picked", POST)]),
+    "a running sentence above, and no name": (
+        "It's on the page. The draft now reads:\n\n> Tune it.", [],
+        [("Text: Tune it.", "Tune it.")]),
     "a quote with a link": (
-        ("For the forum:\n\n> Plans are [on the wiki](https://example.com/wiki_(old)), and so is "
-        "the `reed.stl` file.\n\nThat's all."), [],
+        ("**For the forum**\n\n> Plans are [on the wiki](https://example.com/wiki_(old)), and so "
+         "is the `reed.stl` file.\n\nThat's all."), [],
         [("For the forum", ("Plans are [on the wiki](https://example.com/wiki_(old)), and so is "
                            "the `reed.stl` file."))]),
     "a quoted list in a list item": (
-        "1. Post this:\n\n   > - beans\n   >   - dwarf\n   > - peas\n\n2. Then rest.", [],
+        "1. **Post this**\n\n   > - beans\n   >   - dwarf\n   > - peas\n\n2. Then rest.", [],
         [("Post this", "- beans\n  - dwarf\n- peas")]),
     "a long text whose top has scrolled away": (
-        f"The catalogue page:\n\n{_quote(LONG)}", [], [("The catalogue page", LONG)]),
+        f"**The catalogue page**\n\n{_quote(LONG)}", [], [("The catalogue page", LONG)]),
     "a block scrolled off above the end of its message": (
-        f"Reply for Noor:\n\n> See you Saturday.\n\nWhy this works:\n\n{LONG}", [],
+        f"**Reply for Noor**\n\n> See you Saturday.\n\nWhy this works:\n\n{LONG}", [],
         [("Reply for Noor", "See you Saturday.")]),
-    "code and quotes mixed, in order, quoted code whole": (
-        ("Post this:\n\n> Two steps:\n> ```\n> make seeds\n> ```\n> Then wait.\n\nThen run it:\n\n"
-        "```sh\n> /tmp/empty.log\nmake seeds\n```"), [],
+    "code and quotes mixed, in order": (
+        ("**Post this**\n\n> Two steps:\n> ```\n> make seeds\n> ```\n> Then wait.\n\n"
+         "**Then run it**\n\n```sh\n> /tmp/empty.log\nmake seeds\n```"), [],
         [("Post this", "Two steps:\n```\nmake seeds\n```\nThen wait."),
          ("Then run it", "> /tmp/empty.log\nmake seeds")]),
     "a quote whose last paragraph runs on unmarked": (
-        "For the sign:\n\n> Opened in\n2031 by the cat.\n\nThat's all.", [],
+        "**For the sign**\n\n> Opened in\n2031 by the cat.\n\nThat's all.", [],
         [("For the sign", "Opened in\n2031 by the cat.")]),
     "a quote ending in code, straight above prose": (
-        "For the sign:\n\n> Run:\n> ```\n> make seeds\n> ```\nThat's all.", [],
-        [("For the sign", "Run:\n```\nmake seeds\n```")]),
+        "**For the sign**\n\n> **Run**\n> ```\n> make seeds\n> ```\nThat's all.", [],
+        [("For the sign", "**Run**\n```\nmake seeds\n```")]),
+    "a quote ending in a heading, straight above prose": (
+        "**For the sign**\n\n> ### Pickup\nOutside.", [], [("For the sign", "### Pickup")]),
+    "a quoted value ending a listed instruction keeps its quotes": (
+        '1. Set this value: "01234"\n2. Rest.', ['"01234"'], [("Picked", '"01234"')]),
+    "quotes the message doesn't have": ("Set `01234` there.", ['"01234"'], []),
+    "a command that begins like the block's": (
+        "**Run**\n\n```\nmake seeds\n```\n\nor just `make seed`.", ["make seed"],
+        [("Run", "make seeds"), ("Picked", "make seed")]),
     "a quoted list whose item runs on unmarked": (
-        "For the sign:\n\n> - Pick the beans\nand the peas.\n\nThat's all.", [],
+        "**For the sign**\n\n> - Pick the beans\nand the peas.\n\nThat's all.", [],
         [("For the sign", "- Pick the beans\nand the peas.")]),
     "nested settings written without a fence": (
         "Add this:\n\nbed:\n  side: north\n\nThen restart.", ["bed:\n  side: north"],
         [("Picked", "bed:\n  side: north")]),
     "a command like the block's but for a space": (
-        'Run:\n\n```\ngrep "a b" beds.txt\n```\n\nor `grep "a  b" beds.txt`.',
+        '**Run**\n\n```\ngrep "a b" beds.txt\n```\n\nor `grep "a  b" beds.txt`.',
         ['grep "a  b" beds.txt'],
         [("Run", 'grep "a b" beds.txt'), ("Picked", 'grep "a  b" beds.txt')]),
     "a quoted value mid-sentence keeps its quotes": (
         'Set the id to "01234" in the form.', ['"01234"'], [("Picked", '"01234"')]),
     "a quote straight above the next list item": (
-        "1. Post this:\n   > Beans are late.\n2. Then rest.", [],
+        "1. **Post this**\n   > Beans are late.\n2. Then rest.", [],
         [("Post this", "Beans are late.")]),
     "hard breaks and a blank first line are payload": (
-        "Sign:\n\n> North bed  \n> South bed\n\nFile:\n\n```\n\n[beds]\n```", [],
+        "**Sign**\n\n> North bed  \n> South bed\n\n**File**\n\n```\n\n[beds]\n```", [],
         [("Sign", "North bed  \nSouth bed"), ("File", "\n[beds]")]),
     "a tilde fence whose note has a backtick": (
-        "Run:\n\n~~~ sh `seeds`\n> /tmp/empty.log\n~~~", [], [("Run", "> /tmp/empty.log")]),
-    "a block with no heading": ("> Back at noon.", [], [("Quote", "Back at noon.")]),
+        "**Run**\n\n~~~ sh `seeds`\n> /tmp/empty.log\n~~~", [], [("Run", "> /tmp/empty.log")]),
+    "a block with no heading": ("> Back at noon.", [], [("Text: Back at noon.", "Back at noon.")]),
     # What it left in running text: the model picks, the message vouches.
     "a command in code marks mid-sentence": (
         "It was the pump. To see its log, run `journalctl --user -u pump` on the box.",
@@ -155,22 +168,22 @@ CASES = {
         [("Picked", "cut -d'\t' -f2 beds.tsv")]),
     "a piece cut out of a command": ('Set `BED="north east"` first.', ["BED="], []),
     "a pick that a draft has without its space": (
-        "Post this:\n\n> Beds a b are dry.\n\nThe tag is `ab`.", ["ab"],
+        "**Post this**\n\n> Beds a b are dry.\n\nThe tag is `ab`.", ["ab"],
         [("Post this", "Beds a b are dry."), ("Picked", "ab")]),
     "a quoted string on its own row keeps its quotes": (
         'Set exactly this value:\n\n"01234"', ['"01234"'], [("Picked", '"01234"')]),
     "flags that differ by case": (
-        "Run:\n\n```\nsow -i beds\n```\n\nOr all of them, with `sow -I beds`.", ["sow -I beds"],
+        "**Run**\n\n```\nsow -i beds\n```\n\nOr all of them, with `sow -I beds`.", ["sow -I beds"],
         [("Run", "sow -i beds"), ("Picked", "sow -I beds")]),
     "a quoted string in code marks keeps its quotes": (
         'Set the id to `"01234"` in the form.', ['"01234"'], [("Picked", '"01234"')]),
     "options in a numbered list": (
         "**Comment (pick one)**\n\n" + "\n\n".join(
             f'{n}. {"(drier) " * (n == 3)}"{text}"' for n, text in enumerate(OPTIONS, 1)),
-        [OPTIONS[0], *(f'"{text}"' for text in OPTIONS[1:])],
+        [*(f'"{text}"' for text in OPTIONS[:2]), OPTIONS[2]],
         [("Picked", text) for text in OPTIONS]),
     "a pick beside a block, and one repeating the block": (
-        f"Post this:\n\n{_quote(POST)}\n\nIts file is `/srv/kettle/reed.stl`.",
+        f"**Post this**\n\n{_quote(POST)}\n\nIts file is `/srv/kettle/reed.stl`.",
         [POST, POST.replace("\n\n", " "), "/srv/kettle/reed.stl"],
         [("Post this", POST), ("Picked", "/srv/kettle/reed.stl")]),
     # No button.
@@ -185,7 +198,7 @@ CASES = {
         "Merge #12 first, then #13.", ["git merge 12 && git merge 13"], []),
     "a command altered from the one written": (
         "Run `make seeds BED=north` now.", ["make seeds BED=south"], []),
-    "an unfinished fence": ("Run:\n\n```\nmake seeds", [], []),
+    "an unfinished fence": ("**Run**\n\n```\nmake seeds", [], []),
 }
 
 
@@ -198,8 +211,8 @@ def test_copies(case, width):
 
 def test_the_latest_command_shows_beside_an_earlier_draft():
     """The latest message's end is out of view, its command is not."""
-    draft = "Post this:\n\n> Beans are late, and the peas are later still this year."
-    last = "Then run:\n\n```\nmake greenhouse\n```\n\nIt takes an hour, so start it before lunch."
+    draft = "**Post this**\n\n> Beans are late, and the peas are later still this year."
+    last = "**Then run**\n\n```\nmake greenhouse\n```\n\nIt takes an hour, so start before lunch."
     screen = _draw(f"{draft}\n\nThen run:\n\n```\nmake greenhouse\n```", 110, 60)
     assert [text for _, text in _copies(last, screen=screen, earlier=(draft,))[0]] == [
         "make greenhouse", "Beans are late, and the peas are later still this year."]
@@ -210,13 +223,20 @@ def test_a_short_link_shows_as_its_label():
     reply = ("> [North bed](https://example.com/north).\n\nThat goes on the sign by the gate, and "
              "the wording is yours to change before it is painted on the board.")
     assert _copies(reply, screen=f"{VISIBLE_SCREEN}\n● ▎ North bed.\n\n❯ ")[0] == [
-        ("Quote", "[North bed](https://example.com/north).")]
+        ("Text: North bed.", "[North bed](https://example.com/north).")]
 
 
 def test_a_pick_is_one_messages_text():
     earlier, last = "beds-old.txt\n\nThat was it.", "Now the new one.\n\nbeds-new.txt"
     screen = _draw(f"{earlier}\n\n{last}", 110, 60)
     assert _copies(last, ["beds-new.txt\nbeds-old.txt"], screen=screen, earlier=(earlier,))[0] == []
+
+
+def test_a_pick_takes_the_message_that_spells_it_so():
+    earlier, last = 'Try `grep "a  b" beds.txt` first.', 'Or else `grep "a b" beds.txt` there.'
+    screen = _draw(f"{earlier}\n\n{last}", 110, 60)
+    assert _copies(last, ['grep "a  b" beds.txt'], screen=screen, earlier=(earlier,))[0] == [
+        ("Picked", 'grep "a  b" beds.txt')]
 
 
 def test_a_shells_quotes_are_data():
@@ -227,7 +247,7 @@ def test_a_shells_quotes_are_data():
 
 def test_a_message_not_on_screen_gives_no_button():
     """The agent has gone on to other work, or another view covers the pane."""
-    reply = f"Post this:\n\n{_quote(POST)}"
+    reply = f"**Post this**\n\n{_quote(POST)}"
     other = f"{VISIBLE_SCREEN}\n● Reading the moisture probe\n  ⎿  41%\n{RULE}\n❯ \n{RULE}"
     assert _copies(reply, screen=other)[0] == []
     assert _copies("Run `make seeds` now.", ["make seeds"], screen=other)[0] == []
@@ -236,27 +256,30 @@ def test_a_message_not_on_screen_gives_no_button():
     assert _copies("End it:\n\n```\nfi\n```", screen=other)[0] == []
     other = f"{VISIBLE_SCREEN}\n● Next:\n\n  make\n{RULE}\n❯ \n{RULE}"
     assert _copies("Build it:\n\n```\ncd bed\nmake\n```", screen=other)[0] == []
+    assert _copies("Build it:\n\n```\nMake\n```", screen=other)[0] == []
+    other = f"{VISIBLE_SCREEN}\n● Next:\n\n  make\n  cd bed\n{RULE}\n❯ \n{RULE}"
+    assert _copies("Build it:\n\n```\ncd bed\nmake\n```", screen=other)[0] == []
 
 
 def test_a_draft_stays_when_the_agent_says_one_thing_more():
     """A background agent's notice starts another message under the draft; a message of the
     turn that has left the screen gives nothing."""
-    gone, draft = "Old draft:\n\n> Beans are late.", f"Post this:\n\n{_quote(POST)}"
+    gone, draft = "Old draft:\n\n> Beans are late.", f"**Post this**\n\n{_quote(POST)}"
     last = "The probe check is still running."
     screen = _draw(f"{draft}\n\n{last}", 110, 60)
     assert _copies(last, screen=screen, earlier=(gone, draft))[0] == [("Post this", POST)]
 
 
 def test_a_codex_screen_shows_a_links_target():
-    reply = "Post this:\n\n> Plans are [on the wiki](https://example.com/wiki)."
-    screen = (f"{VISIBLE_SCREEN}\n• Post this:\n\n"
+    reply = "**Post this**\n\n> Plans are [on the wiki](https://example.com/wiki)."
+    screen = (f"{VISIBLE_SCREEN}\n• **Post this**\n\n"
               "  > Plans are on the wiki (https://example.com/wiki).\n\n› ")
     assert _copies(reply, screen=screen)[0] == [
         ("Post this", "Plans are [on the wiki](https://example.com/wiki).")]
 
 
 def test_a_held_menu_keeps_the_draft_but_not_the_command_it_asks_about():
-    reply = f"The post:\n\n{_quote(POST)}\n\nThe command:\n\n```\nmake post\n```"
+    reply = f"**The post**\n\n{_quote(POST)}\n\nThe command:\n\n```\nmake post\n```"
     menu = "\nRun make post?\n❯ 1. Yes\n  2. No\n"
     copies, card = _copies(reply, screen=_draw(reply, 110, 60) + menu, activity="waiting",
                            question={"prompt": "Run make post?", "answer_style": "cursor",
@@ -266,7 +289,7 @@ def test_a_held_menu_keeps_the_draft_but_not_the_command_it_asks_about():
 
 
 def test_a_quoted_command_awaiting_approval_is_not_for_copying():
-    reply = f"May I run this?\n\n> make post\n\nThe post:\n\n{_quote(POST)}"
+    reply = f"May I run this?\n\n> make post\n\n**The post**\n\n{_quote(POST)}"
     menu = "\nRun make post?\n❯ 1. Yes\n  2. No\n"
     copies, _ = _copies(reply, screen=_draw(reply, 110, 60) + menu, activity="waiting",
                         question={"prompt": "Run make post?", "answer_style": "cursor",
