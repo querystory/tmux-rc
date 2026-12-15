@@ -167,11 +167,10 @@ def test_folders_of_one_name_are_searched_for_apart(tmp_path, monkeypatch):
     archived.mkdir()
     _folder(archived, "tides", now - 100)
     _folder(live, "tides", now)
-    with scratch._LOCK:  # both queued while a search runs
-        for root in (archived, live):
-            scratch.resolve(scratch.items(root), [], [])
-    _searched()
-    assert sorted(len(due) for due in searches) == [1, 1]
+    queued = {scratch._key(i): i for root in (archived, live) for i in scratch.items(root)}
+    monkeypatch.setattr(scratch, "_queued", queued)  # both came while a search ran
+    scratch._work()
+    assert [len(due) for due in searches] == [1, 1]
     assert [json.loads((root / "tides" / "meta.json").read_text())["agent_session"]
             for root in (archived, live)] == ["old", "new"]
 
@@ -386,9 +385,10 @@ def test_an_empty_gallery_says_how_agents_publish_there(tmp_path):
     assert '<section id="empty" hidden>' in scratch.page(tmp_path, [], [], STYLE)
 
 
-def test_the_tag_changes_with_what_the_open_gallery_shows(tmp_path):
+def test_the_tag_changes_with_what_the_open_gallery_shows(tmp_path, monkeypatch):
     """The open gallery reloads when its tag changes: a folder coming, its page or
     thumbnail landing, a folder archived. Nothing else, or it would reload for nothing."""
+    monkeypatch.setattr(scratch, "_writers", lambda _todo, **_: set())
     tag = lambda: scratch.tag(scratch.items(tmp_path))  # noqa: E731
     _folder(tmp_path, "one", 1000)
     before = tag()
