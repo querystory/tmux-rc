@@ -20,9 +20,11 @@ test("each copy button copies its own text, exactly", { skip: !demo && "no Playw
       const page = await api.open(size, "light", "#pane=%251", undefined, async (page) => {
         await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
         await page.route((url) => url.pathname === "/api/state" && !url.search.includes("v="), async (route) => { // not the long poll after it
-          const response = await route.fetch(), state = await response.json();
+          const response = await route.fetch().catch(() => null); // the page closed meanwhile
+          if (!response) return;
+          const state = await response.json();
           for (const pane of state.panes || []) if (pane.pane_id === "%1") pane.copyables = COPYABLES;
-          await route.fulfill({ response, json: state });
+          await route.fulfill({ response, json: state }).catch(() => {});
         });
       });
       await page.waitForFunction((n) => document.querySelectorAll("#copyables .copyable").length === n, COPYABLES.length);
