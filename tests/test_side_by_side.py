@@ -316,7 +316,8 @@ def test_facts_count_uncommitted_and_new_files_and_leave_git_alone(client, repo)
     before = git(tree, "status", "--porcelain"), git(repo, "count-objects")
     facts = client.post(f"/api/side-by-side/{run['id']}/1", json={}).json()
     assert facts == {"commits": 0, "elsewhere": 0, "uncommitted": 1,  # run.log is ignored
-                     "submodules": False, "pushable": False, "on": run["entries"][1]["branch"]}
+                     "submodules": False, "overlooked": False, "pushable": False,
+                     "on": run["entries"][1]["branch"]}
     assert (git(tree, "status", "--porcelain"), git(repo, "count-objects")) == before
 
 
@@ -326,7 +327,7 @@ def test_an_agent_that_changed_nothing_shows_nothing(client, repo, monkeypatch):
     run = start(client, repo, ("Codex", None), ("Claude", None)).json()
     assert client.post(f"/api/side-by-side/{run['id']}/0", json={}).json() == {
         "commits": 0, "elsewhere": 0, "uncommitted": 0, "submodules": False,
-        "pushable": False, "on": run["entries"][0]["branch"]}
+        "overlooked": False, "pushable": False, "on": run["entries"][0]["branch"]}
 
 
 def test_discard_closes_only_its_own_pane_and_keeps_the_branch(client, repo):
@@ -599,6 +600,22 @@ def test_a_pane_tmux_keeps_after_its_agent_left_is_not_open(client, repo):
     got = carry_on(client, run).json()
     assert got["how"] == "started"
     assert got["pane"] != e["pane"]
+
+
+def test_a_continued_agent_that_exits_at_once_says_why(client, repo, monkeypatch):
+    run = closed(client, repo)
+    real = sbs._window
+
+    def failing(*args):  # over before its window is on record, in a pane tmux keeps
+        T.run("set-option", "-g", "remain-on-exit", "on")
+        opened = real(*args)
+        assert until(lambda: T.pane_dead(opened["pane"]))
+        return opened
+    monkeypatch.setattr(sbs, "_window", failing)
+    monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps([agent("codex", "echo no flour; exit 3")]))
+    card = carry_on(client, run).json()["run"]["entries"][0]
+    assert card["exit"]["code"] == 3
+    assert "no flour" in card["exit"]["output"]
 
 
 def test_a_resumed_codex_threads_new_rollout_is_the_one_read(client, repo, tmp_path):
@@ -1105,6 +1122,17 @@ def test_a_submodule_is_said_to_be_unread(client, repo):
     assert sbs.facts(run, 1)["submodules"] is True
     sbs.shutil.rmtree(tree / "oven")  # nothing of it here: nothing unread
     assert sbs.facts(run, 1)["submodules"] is False
+
+
+@pytest.mark.parametrize("flag", ["--assume-unchanged", "--skip-worktree"])
+def test_an_edit_git_is_told_to_overlook_is_said_to_be_unread(client, repo, flag):
+    run, tree = saved(client, repo)
+    git(tree, "update-index", flag, "loaf.txt")
+    (tree / "loaf.txt").write_text("burnt\n")
+    facts = sbs.facts(run, 1)
+    assert (facts["uncommitted"], facts["overlooked"]) == (0, True)
+    (tree / "loaf.txt").unlink()  # as a sparse checkout leaves it: nothing here to read
+    assert sbs.facts(run, 1)["overlooked"] is (flag == "--assume-unchanged")
 
 
 def test_windows_are_told_apart(client, repo, monkeypatch):

@@ -268,6 +268,37 @@ func TestReconcileIndexesCodex(t *testing.T) {
 	}
 }
 
+// A session copied to another account stays in both; each account is reconciled alone.
+func TestReconcileKeepsTheNewestAccountsCopy(t *testing.T) {
+	t.Setenv("AGENT_HISTORY_DIR", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	source := func() string {
+		e, err := ReadEntry(indexPath("codex", "", codexID))
+		must(t, err)
+		return e.Source
+	}
+	last := map[string]string{}
+	write := func(age time.Duration) string {
+		writeCodex(t)
+		files := sessionsOf(t)[0]
+		for _, f := range files {
+			at := time.Now().Add(-age)
+			must(t, os.Chtimes(f, at, at))
+		}
+		last[codexDir()] = files[len(files)-1]
+		return codexDir()
+	}
+	older, newer := write(2*time.Hour), write(time.Hour)
+	for _, home := range []string{older, newer, older} {
+		t.Setenv("CODEX_HOME", home)
+		reconcileAll(false)
+	}
+	check(t, "source", source(), last[newer])
+	must(t, os.Remove(last[newer])) // gone from there: the copy left is the one to resume
+	reconcileAll(false)
+	check(t, "source once the newer is gone", source(), last[older])
+}
+
 func sessionsOf(t *testing.T) [][]string {
 	t.Helper()
 	sessions, err := codexSessions()

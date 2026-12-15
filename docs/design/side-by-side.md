@@ -83,7 +83,8 @@ permission can exit saying it succeeded with nothing changed, so its card says "
 Looking only counts commits and uncommitted files, so it disturbs neither the agent nor the
 repository. The view asks by itself, so this look runs no program
 the repository configures: its fsmonitor, hooks and content filters are off, and an initialized
-submodule, which has a configuration of its own, is named as not checked. Filters of the user's own
+submodule, which has a configuration of its own, is named as not checked. So are files git
+was told to overlook (assume-unchanged, skip-worktree), whose edits it does not report. Filters of the user's own
 (Git LFS) still run, so it is a POST, which another site's page cannot send. A file behind a filter
 that is off (git-crypt's, say) may then count as changed when it is not, which errs toward the warning. Model and cost are what the agent's own screen shows, and left out otherwise. tmux-rc
 runs no tests and says so.
@@ -92,7 +93,8 @@ runs no tests and says so.
 folder named after its branch, following the user's own scratch instructions, so a run whose task
 makes no page still has pages to compare. An idle agent with no page (a run from before this, or
 one that ignored it) gets an **Ask for a report** button, which types the same request into its
-pane. Without scratch the request is left out. A report is the agent's word, so the pick's
+pane. It is typed only onto the very screen that was read as idle, since its Enter would
+answer a dialog that opened after. Without scratch the request is left out. A report is the agent's word, so the pick's
 warnings about the branch still come from git.
 
 **A run goes by a name, not its prompt.** A prompt often starts with "Read" and a path, so a list

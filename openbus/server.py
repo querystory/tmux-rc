@@ -114,7 +114,14 @@ from .host_security import TrustedHostMiddleware  # noqa: E402
 from .llm import clear_trace, last_error, usage_totals  # noqa: E402
 from .peers import Fleet, PeerProxy  # noqa: E402
 from .plan_usage import ENV, PlanUsage, canonical  # noqa: E402
-from .push import ONE_KEY, PushManager, claim_question, contract, pane_input  # noqa: E402
+from .push import (  # noqa: E402
+    ONE_KEY,
+    PushManager,
+    claim_idle,
+    claim_question,
+    contract,
+    pane_input,
+)
 from .watcher import Watcher, _fingerprint  # noqa: E402
 from .worktrees import Worktrees  # noqa: E402
 
@@ -214,6 +221,7 @@ class SendBody(BaseModel):
     enter: bool = True
     literal: bool = True  # False ⇒ keys is a tmux key-name (Escape, Up, C-c)
     question: str | None = None  # a menu answer's question fingerprint (its `fp`)
+    idle: str | None = None  # a pane's `birth`: sent only while that very program is idle
     # A cursor walk's step: the picker digest of the frame it was computed from (classify's
     # `picker`) and the prompt that locates that picker. Sent only to that very screen.
     picker: str | None = None
@@ -1276,14 +1284,19 @@ def send(pane_id: str, body: SendBody, request: Request):
     # A menu digit (or a key-style key) means nothing on its own: the "1" that said Yes to
     # one ask says Yes to whatever replaced it. So a one-key answer names its question,
     # claimed under the send lock exactly as a push action is.
+    # Text meant for an agent at rest claims that likewise.
     w, fp = app.state.watcher, body.question
-    birth = w.pane_birth(pane.id) if fp else None  # the incarnation the question names
+    claims = bool(fp or body.idle)
+    birth = body.idle or (w.pane_birth(pane.id) if fp else None)  # the incarnation it names
 
     shown = []  # the screen a menu answer lands on, read under the send lock
 
     def claim() -> None:
-        digest, generation, frame = fp.split(":")  # a malformed token: ValueError, 409
-        claim_question(w, pane.id, digest, int(generation), frame)
+        if body.idle:
+            claim_idle(w, pane.id, body.idle)
+        else:
+            digest, generation, frame = fp.split(":")  # a malformed token: ValueError, 409
+            claim_question(w, pane.id, digest, int(generation), frame)
         shown.append(_screen(pane.id))
 
     def same_picker() -> None:
@@ -1305,10 +1318,10 @@ def send(pane_id: str, body: SendBody, request: Request):
             raise tmux.PaneChangedError(msg)
 
     try:
-        with _pane_input(pane.id, invalidate=not fp):  # a menu answer's claim bumps it
+        with _pane_input(pane.id, invalidate=not claims):  # a claim bumps it
             tmux.send_keys(pane.id, body.keys, enter=body.enter, literal=body.literal,
                            expected_pid=birth,
-                           guard=claim if fp else None if body.picker is None else same_picker)
+                           guard=claim if claims else None if body.picker is None else same_picker)
     except Exception as e:
         # Keys refused at a password prompt are probably the password: never recorded.
         keys = None if isinstance(e, tmux.PasswordPromptError) else body.keys

@@ -49,6 +49,29 @@ test("compare mode adds the tapped agents to one run", { skip }, async () => {
   } finally { await api.close(); }
 });
 
+test("a launcher may be named as any word, and an archived page only leaves its card", { skip }, async () => {
+  const api = await demo.startDemo();
+  try {
+    const page = await api.open(demo.PHONE, "light");
+    await page.route("**/api/launchers", async (r) => { const d = await (await r.fetch()).json(); d.launchers.find((x) => x.label === "OpenCode").label = "constructor"; await r.fulfill({ json: d }); });
+    await page.route("**/api/launchers/models", (r) => r.fulfill({ json: { models: ["example/large-2"] } }));
+    await page.click("#new-window"); await page.waitForSelector('#launch-choices button:has-text("constructor")');
+    await page.click("#launch-several");
+    for (const dir of ["/work/shop-api", "/work/docs-site"]) {
+      await page.fill("#compare-dir", dir); await page.locator("#compare-dir").blur();
+      if (dir === "/work/shop-api") await page.click('#launch-choices button:has-text("constructor")');
+      await page.selectOption('[data-model="0"]', "example/large-2");
+    }
+    const left = await page.evaluate(async () => {
+      const post = await fetch("/api/scratch", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "archive", names: ["csv-edge-cases"] }) });
+      if (!post.ok) throw new Error(await post.text());
+      const list = await fetch("/api/side-by-side");
+      return list.ok ? (await list.json()).runs.map((r) => r.entries.map((e) => e.pages.length)) : list.status;
+    });
+    assert.deepEqual(left[0], [1, 1, 0]);
+  } finally { await api.close(); }
+});
+
 test("compare mode leaves a pending account step, and Start waits for a new folder's answer", { skip }, async () => {
   const api = await demo.startDemo(undefined, { TMUXRC_DEMO_ACCOUNTS: "2" });
   try {
@@ -290,18 +313,24 @@ test("an idle agent never asked for a report is asked on a tap, through its pane
   try {
     const sent = [];
     const page = await api.open(demo.PHONE, "light", "", undefined, async (page) => {
-      await page.route("**/api/panes/*/send", (r) => { sent.push([r.request().url().split("/").at(-2), r.request().postDataJSON().keys]); return r.fulfill({ json: { ok: true } }); });
+      await page.route("**/api/panes/*/send", (r) => { const { keys, idle } = r.request().postDataJSON(); sent.push([r.request().url().split("/").at(-2), keys, idle]); return r.fulfill(sent.length > 1 ? { json: { ok: true } } : { status: 409, json: { detail: "the agent is no longer idle" } }); });
+      await withRun((_run, d) => { d.runs[1].entries[0].birth = "4242"; })(page);
+      await page.route("**/api/state*", async (r) => { if (r.request().url().includes("?v=")) return; const d = await (await r.fetch()).json(); d.panes.find((p) => p.pane_id === "%22").birth = "4242"; await r.fulfill({ json: d }); });
     });
     await page.click("#side-by-side:not([hidden])");
     await page.waitForSelector(".sbs-entry"); // the one run waiting opens at once
     assert.equal(await page.locator("[data-request]").count(), 0); // reports in, or still working
     await page.click('[data-act="runs"]');
     await page.click('.sbs-run:has-text("reference pages")');
+    await page.click("[data-request]"); // a dialog opened since the last reading
+    await page.waitForFunction(() => /Nothing was sent/.test(document.body.textContent));
     await page.click("[data-request]");
     await page.waitForFunction(() => /Asked for a report/.test(document.body.textContent));
-    assert.equal(sent.length, 1);
+    assert.equal(sent.length, 2);
+    assert.equal(sent[0][2], "4242"); // only to that agent, and only while it is idle
     assert.equal(decodeURIComponent(sent[0][0]), "%22"); // its own pane
     assert.match(sent[0][1], /^When you finish, write a short report .*\/side-by-side-8a41f2c7-1-opencode\/\./);
+    await page.unrouteAll({ behavior: "ignoreErrors" }); // a state still being read
   } finally { await api.close(); }
 });
 
@@ -314,6 +343,18 @@ test("an idle agent whose subagents still work is not asked for a report", { ski
     });
     await page.waitForFunction(() => /Open pane/.test(document.querySelector(".sbs-entry")?.textContent));
     assert.equal(await page.locator("[data-request]").count(), 0);
+  } finally { await api.close(); }
+});
+
+test("edits git is told to overlook are said to be unread, never that nothing changed", { skip }, async () => {
+  const api = await demo.startDemo();
+  try {
+    const page = await api.open(demo.PHONE, "light", "#view=compare", undefined, withRun((run) => { run.pick = 0; }, [{ overlooked: true }, { overlooked: true }, {}]));
+    const card = (n) => page.locator(".sbs-entry").nth(n);
+    await page.waitForFunction(() => /No files changed/.test(document.querySelector(".sbs-grid")?.textContent));
+    for (const n of [0, 1]) assert.match(await card(n).textContent(), /Some files not checked/);
+    for (const n of [0, 1]) assert.doesNotMatch(await card(n).textContent(), /No files changed|It changed no files/);
+    assert.match(await card(0).textContent(), /git was told to overlook/);
   } finally { await api.close(); }
 });
 

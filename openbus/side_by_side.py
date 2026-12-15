@@ -154,6 +154,13 @@ def _exit_file(entry: dict) -> Path:
     return folder.with_name(folder.name.rsplit("-", 2)[1] + ".exit")
 
 
+def _ended(entry: dict) -> int | None:
+    """Which exit capture it has now, if any: a later agent in its folder writes another."""
+    with contextlib.suppress(OSError):
+        return _exit_file(entry).stat().st_mtime_ns
+    return None
+
+
 def _find(listed: list[dict], run_id: str) -> dict:
     run = next((r for r in listed if r["id"] == run_id), None)
     if run is None:
@@ -419,6 +426,7 @@ async def carry_on(run_id: str, n: int, launchers: list[dict], watcher) -> tuple
             return pane.id, "open"
         if not os.path.isdir(e["worktree"]):
             raise ValueError("Its folder is gone, so there is nothing to continue in.")
+        last = await asyncio.to_thread(_ended, e)
         if e.get("session") and e["icon"] in agent_history.RESUMABLE:
             # Freehand keeps no list of what runs: whether anything does in its folder says.
             alone = e["icon"] == "freehand"
@@ -450,7 +458,8 @@ async def carry_on(run_id: str, n: int, launchers: list[dict], watcher) -> tuple
                 tmux.kill_pane(opened["pane"], opened["birth"])
                 raise ValueError("It is no longer the pick.")
             r["entries"][n].update(opened)
-            _exit_file(e).unlink(missing_ok=True)  # how the last one ended
+            if _ended(e) == last:  # how the last one did, not the one just opened
+                _exit_file(e).unlink(missing_ok=True)
         await asyncio.to_thread(change, run_id, tie)
         return opened["pane"], how
 
@@ -470,6 +479,8 @@ def facts(run: dict, n: int) -> dict:
     if here and not os.path.samefile(_git(at, "rev-parse", "--show-toplevel").strip(), at):
         raise ValueError("its folder is no longer a worktree")  # git found one above it
     inert = _inert(at)
+    rows = [x.partition("\t") for x in _git(at, "ls-files", "-svz", env=inert).split("\0")
+            ] if here else []
     def since(ref: str) -> int:
         return int(_git(at, "rev-list", "--count", *ref.split(), f"^{run['base']}"))
     # Its branch is what a merge takes: work not committed, or committed elsewhere, is not on it.
@@ -477,9 +488,12 @@ def facts(run: dict, n: int) -> dict:
             "uncommitted": len(_changed(at, "normal", "--ignore-submodules=dirty",
                                         env=inert)) if here else 0,
             # Never read: git would run what each one's own configuration names.
-            "submodules": here and any(
-                x.startswith("160000") and os.path.exists(f"{at}/{x.partition(chr(9))[2]}/.git")
-                for x in _git(at, "ls-files", "-sz", env=inert).split("\0")),
+            "submodules": any(tag[2:].startswith("160000") and os.path.exists(f"{at}/{x}/.git")
+                              for tag, _, x in rows),
+            # assume-unchanged (a small letter) and skip-worktree (S) hide edits from it. One a
+            # sparse checkout left out is not here to be edited.
+            "overlooked": any(tag[:1].islower() or (tag[:1] == "S" and os.path.lexists(f"{at}/{x}"))
+                              for tag, _, x in rows),
             # Somewhere to push its branch to, where it is not yet.
             "pushable": bool(_git(run["git"], "remote").strip()) and not _git(
                 run["git"], "for-each-ref", "--count=1", f"refs/remotes/*/{e['branch']}").strip(),

@@ -42,7 +42,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   function entry(run, e, n) {
     const f = facts[`${run.id}/${n}`], p = paneOf(e), picked = run.pick === n, dis = busy ? " disabled" : "";
     const says = state(e, f), working = p && isRunning(p), now = p ? paneHeadline(p) : e.said, key = `${run.id}/${n}/reply`;
-    const about = [e.ran !== e.model && e.ran, e.cost, f && (f.error || (f.submodules ? "Submodules not checked" : !changed(f) && "No files changed"))].filter(Boolean).map((x) => ` · ${esc(x)}`).join("");
+    const about = [e.ran !== e.model && e.ran, e.cost, f && (f.error || (f.submodules ? "Submodules not checked" : f.overlooked ? "Some files not checked" : !changed(f) && "No files changed"))].filter(Boolean).map((x) => ` · ${esc(x)}`).join("");
     // What it produced leads: its scratch pages, else its closing message, else the headline
     // its pane shows, or last showed. An idle agent with no page can be asked for a report.
     const listed = e.pages?.length ? `<div class="link-group sbs-pages" data-pages="${n}"></div>` : "";
@@ -106,7 +106,8 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     if (f.on && f.on !== e.branch && (f.uncommitted || f.elsewhere)) return `<div class="sbs-where"><p>${licon("alert", 16)}<span><b>Not on its branch.</b> ${folder} is on ${f.on === "HEAD" ? "no branch" : `<code>${esc(f.on)}</code>`} now, with ${[f.elsewhere && some(f.elsewhere, "commit"), f.uncommitted && some(f.uncommitted, "uncommitted change")].filter(Boolean).join(" and ")} that ${branch} does not have.</span></p></div>`;
     if (f.uncommitted) return `<div class="sbs-where"><p>${licon("alert", 16)}<span><b>Not on its branch yet.</b> ${some(f.uncommitted, "change")} ${f.uncommitted === 1 ? "is" : "are"} only in ${folder}, so merging ${branch} would ${f.commits ? "leave them out" : "bring nothing"}.</span></p>
       <button type="button" data-commit="${n}" aria-disabled="${!!busy || !!(p && isRunning(p))}" data-why="${busy ? "Still working on the last tap." : "Its agent is still working. Commit once it stops."}">${licon("check", 16)}${busy === "commit" ? "Committing..." : "Commit to its branch"}</button></div>`;
-    return f.submodules || !f.commits ? `<p>${f.commits ? "" : "It changed no files. "}${f.submodules ? "Submodules in its folder were not checked." : ""}</p>` : "";
+    const unread = [f.submodules && "Submodules in its folder were not checked.", f.overlooked && "Some of its files git was told to overlook, so changes in them do not show."].filter(Boolean).join(" ");
+    return unread || !f.commits ? `<p>${f.commits || f.overlooked ? "" : "It changed no files. "}${unread}</p>` : "";
   }
   const waiting = () => runs.filter((r) => r.pick == null);
   // The run on screen: the one tapped, else the only one waiting (or the only one at all).
@@ -216,7 +217,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     if (b.act === "cancel") { asking = null; render(); }
     if (b.discard) act("discard", { entry: +b.discard, delete: b.delete || null });
     if (b.commit) act("commit", { entry: +b.commit });
-    if (b.request) { const e = current().entries[b.request]; if (askable(e)) ask(paneOf(e).pane_id, e.ask).then((sent) => sent && notice("Asked for a report.", 4000)); else render(); }
+    if (b.request) { const e = current().entries[b.request]; if (askable(e)) ask(paneOf(e), e.ask).then((sent) => sent && notice("Asked for a report.", 4000)); else render(); }
     if (b.act === "refresh") load().then(read);
   });
   const show = () => { at = null; const ready = load(); open(); ready.then(read); };
@@ -226,7 +227,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   const top = document.createElement("div"), foot = document.createElement("div");
   let picks = [], src = null, asked = 0, opens = 0, // the sheet, as opened this time
      starting = false, repos = [];
-  let catalogs = {}; // launcher label -> its models for this folder, once asked
+  let catalogs = Object.create(null); // launcher label, any word -> its models for this folder, once asked
   top.id = "compare-top"; foot.id = "compare-foot";
   top.innerHTML = `<label for="compare-dir">Repository</label><input id="compare-dir" list="launch-dirs" autocomplete="off" autocapitalize="off" spellcheck="false"><p id="compare-src" class="muted" role="status"></p><div id="compare-repos" role="group" aria-label="Repositories"></div>
     <label for="compare-prompt">Prompt for all of them</label><textarea id="compare-prompt" rows="4" placeholder="A self-contained task"></textarea><div id="compare-picks"></div><p class="sbs-hint">Tap an agent to add it. Add one twice to compare two of its models.</p>`;
@@ -260,7 +261,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   async function look(same = false) {
     const mine = ++asked, cwd = q("#compare-dir").value.trim();
     src = null;
-    if (same !== true) { catalogs = {}; picks.forEach((p) => { p.model = null; catalog(p.label); }); }
+    if (same !== true) { catalogs = Object.create(null); picks.forEach((p) => { p.model = null; catalog(p.label); }); }
     paint(); // Start waits for this folder's answer, never runs on the last one's
     if (cwd) {
       const got = await request("/api/side-by-side/source", JSON_POST({ cwd })).catch((e) => ({ error: e.detail || "That folder could not be read." }));

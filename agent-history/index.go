@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -144,6 +145,7 @@ func indexFile(h harness, files []string, force bool) error {
 	if mtime.IsZero() {
 		return nil
 	}
+	written := mtime
 	id, parent := h.identity(files[0])
 	// Both come from transcript data and name index paths, so they must be plain names.
 	if !validID.MatchString(id) || (parent != "" && !validID.MatchString(parent)) {
@@ -159,8 +161,17 @@ func indexFile(h harness, files []string, force bool) error {
 		}
 	}
 	dst := indexPath(h.name, parent, id)
-	if idx, err := os.Stat(dst); !force && err == nil && idx.ModTime().Equal(mtime) {
-		return nil
+	if idx, err := os.Stat(dst); !force && err == nil {
+		if idx.ModTime().Equal(mtime) {
+			return nil
+		}
+		// Each Codex account is scanned alone, so a copy in another is not among files: the
+		// entry stays with it while it is the one written last (see latestCopies).
+		if e, err := ReadEntry(dst); err == nil && !slices.Contains(files, e.Source) {
+			if other, err := newestMtime([]string{e.Source}); err == nil && other.After(written) {
+				return nil
+			}
+		}
 	}
 	s, err := h.read(files)
 	if errors.Is(err, errNotIndexed) {

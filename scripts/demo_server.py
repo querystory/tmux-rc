@@ -187,11 +187,11 @@ def install() -> None:
         server.stale.memory = lambda: demo.MEMORY
         server.stale.stopped = lambda: demo.STOPPED
         server.stale.read = lambda sid, n, _path=None: demo.stale_read(sid, n, FLEET.values())
+    inodes = {}  # of the fleet's pages as seeded: one archived or deleted since is no error
     if hasattr(server, "side_by_side"):  # the fleet's one run; its repositories are invented
         server.side_by_side.runs = lambda: [
             r | {"entries": [e | {"server": tmux.server_uid(), "made": {
-                n: (Path(os.environ["TMUXRC_SCRATCH_DIR"]) / n).stat().st_ino
-                for n in e.get("made", ())}} for e in r["entries"]]}
+                n: inodes[n] for n in e.get("made", ())}} for e in r["entries"]]}
             for r in demo.side_by_side_runs()]
         server.side_by_side.facts = lambda _run, n: demo.side_by_side_facts(n)
         server.side_by_side.source = lambda _cwd: {"repo": "/work/shop-api", "base": "7be41c09d2",
@@ -209,7 +209,8 @@ def install() -> None:
     # the socket itself is dropped (the screenshot browser stubs it), so no provider is called.
     server.DOCS_MOUNTED = True  # the Docs link shows as on a real deploy, built or not
     if hasattr(demo, "seed_scratch") and hasattr(server, "scratch"):  # the fleet's previews
-        demo.seed_scratch(Path(os.environ["TMUXRC_SCRATCH_DIR"]))
+        demo.seed_scratch(made := Path(os.environ["TMUXRC_SCRATCH_DIR"]))
+        inodes |= {p.name: p.stat().st_ino for p in made.iterdir()}
         server.scratch.agent_history = SimpleNamespace(
             writers=lambda _pattern, due: {n: demo.SCRATCH_WRITERS[n] for n in due
                                            if n in demo.SCRATCH_WRITERS},

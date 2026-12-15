@@ -387,12 +387,17 @@ def _pane_key(pane: dict) -> str:
     return f"{pane['pane_id']}:{pane.get('birth')}"
 
 
+def _held(watcher, pane_id: str) -> dict | None:
+    """The pane's latest reading, refused while the watcher has none it can vouch for."""
+    if watcher.is_stale() or not watcher.pane_parse_valid(pane_id):
+        raise ValueError("pane state is temporarily unavailable")
+    return next((dict(s) for s in watcher.states if s.get("pane_id") == pane_id), None)
+
+
 def held_question(watcher, pane_id: str, fingerprint: str) -> tuple[dict, str]:
     """The pane's held question and birth, only while it is still the one `fingerprint`
     (contract's digest) names: an answer tapped on one ask must never land on the next."""
-    if watcher.is_stale() or not watcher.pane_parse_valid(pane_id):
-        raise ValueError("pane state is temporarily unavailable")
-    pane = next((dict(s) for s in watcher.states if s.get("pane_id") == pane_id), None)
+    pane = _held(watcher, pane_id)
     birth = watcher.pane_birth(pane_id)
     if pane is None or contract(pane, birth)[0] != fingerprint:
         raise ValueError("the pending question has changed")
@@ -419,6 +424,22 @@ def claim_question(watcher, pane_id: str, fingerprint: str, generation: int, fra
     if watcher.pane_input_generation(pane_id) != generation:
         raise ValueError("the pane received newer input")
     question, _ = held_question(watcher, pane_id, fingerprint)
+    _claim_frame(watcher, pane_id, frame, question)
+
+
+def claim_idle(watcher, pane_id: str, birth: str) -> None:
+    """claim_question for text an agent at rest is sent, with Enter: refuse unless the
+    pane's latest reading is of that same program idle, with no input since, and is of the
+    frame still on screen. A dialog that opened after it would take the Enter as its answer."""
+    pane = _held(watcher, pane_id)
+    if pane is None or watcher.pane_birth(pane_id) != birth or pane.get("activity") != "idle":
+        raise ValueError("the agent is no longer idle")
+    if watcher.pane_input_generation(pane_id) != pane.get("input_generation", 0):
+        raise ValueError("the pane received newer input")
+    _claim_frame(watcher, pane_id, pane.get("frame", ""), pane.get("question"))
+
+
+def _claim_frame(watcher, pane_id: str, frame: str, question: dict | None) -> None:
     # The frame hashes the normalized screen plus the question's own rows verbatim, so
     # neither animation nor "sleep 10s" becoming "sleep 20s" fools it.
     try:
@@ -426,7 +447,7 @@ def claim_question(watcher, pane_id: str, fingerprint: str, generation: int, fra
     except subprocess.CalledProcessError as e:  # closed or timed out: nothing was sent
         raise ValueError("the pane has changed") from e
     if watcher.frame_fp(text, question) != frame:
-        raise ValueError("the pending question has changed")
+        raise ValueError("the pane's screen has changed")
     watcher.consume_answer(pane_id, watcher.frame_fp(text), frame)
 
 
