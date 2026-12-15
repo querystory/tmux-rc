@@ -117,7 +117,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   }
   // What each made is what tells two runs apart, or its words where it made no page, over what
   // sets the entries themselves apart: the model, and how long and how much it took.
-  const plain = (md) => { const d = document.createElement("div"); d.innerHTML = renderChatMarkdown(md); return d.textContent; };
+  const plain = (md) => { const d = document.createElement("div"); d.innerHTML = renderChatMarkdown(md); return d.textContent.trim(); };
   const tile = (r) => (e, n) => {
     const p = paneOf(e), now = state(e), busy = p && isRunning(p), page = e.pages?.find((x) => x.thumb);
     const words = busy ? paneHeadline(p) : e.reply ? plain(e.reply) : p ? paneHeadline(p) : e.said;

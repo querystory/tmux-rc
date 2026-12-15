@@ -105,16 +105,37 @@ work. For windows that closed before a name was noted, the card kept across rest
 no name, a page's own title serves as it is, and last the prompt's first line. Nothing is worked out
 from the words of a prompt. The prompt itself is folded under the name.
 
-**The list shows what came out.** A row is the name, one line saying where the run stands (who needs
-the user, how many still work, ready to compare, or what was picked) and each entry's first page as
-a thumbnail with its agent's icon: results are told apart faster by sight than by any sentence, also
-two runs of one prompt. The repository is named only when the runs differ in it.
+**The list shows what came out, and of whom.** A row is the name, one line saying where the run
+stands (who needs the user, how many still work, ready to compare, or what was picked) and a tile
+for each entry: its first page as a thumbnail with its agent's icon, over its model, time and
+tokens. Results are told apart faster by sight than by any sentence, also two runs of one prompt,
+and the entries are what is being compared, so what sets them apart is said without opening the
+run. An entry with no page has its words in a tile of the same size: what it is doing, its closing
+message, or its last headline. A wide screen also has the summary the daemon already writes of the
+session the name came from; at a phone's width only its opening words fit, and they say nothing. The
+repository is named only when the runs differ in it.
 
 **A picked run waits for nothing.** It is listed under Picked and leaves the count.
 
-**No times.** A first version timed each agent's first turn from its pane's state. That state is
-read seconds late, by more or less, and in a real run a 9-second turn read as 4. A wrong time in a
-comparison is worse than none.
+**Time and tokens come from the agent's own records, never its pane.** A first version timed each
+agent's first turn from its pane's state. That state is read seconds late, by more or less, and in
+a real run a 9-second turn read as 4. A wrong time in a comparison is worse than none, so there
+were none. Claude, Codex, Freehand and Antigravity each record, with times, the prompts they got
+and every model call, and that gives one measure for all four: from the moment the first prompt
+arrived to the agent's closing message before the next one. Not from when its window opened, which
+adds up to a minute of startup and moves when a pick is resumed. Not to its last message, as a
+later request is not the task. Work a background job wakes it for still counts. Antigravity's
+times are whole seconds and mark when a step began, so its last message is a few seconds short.
+
+Tokens are what the model read anew plus what it wrote. Input read again from the cache is left
+out: it is most of any total and grows with the number of calls, not the work, and each agent
+reports it its own way. An agent that hands work to helpers of its own has no count, since theirs
+are recorded elsewhere and a total without them would flatter it. Cost is not in the list: only
+Claude's screen says one, and it covers the whole session, later requests included.
+
+What a record does not say is left out, never shown as a dash or a zero: an agent that keeps none
+(omp, OpenCode, Gemini), a turn the user cut short. The figures are read once the agent rests and
+kept with the entry, and a record is read again only when it changes.
 
 **An agent that exits leaves its reason.** A window closes with its agent and takes the
 error along, so each is started by a small shell line that records the exit code and the last

@@ -774,11 +774,35 @@ def test_a_run_is_called_what_a_session_is_then_a_page_then_its_prompt(
     history = History(tmp_path / "history" / "history.sqlite3")
     history.save_checkpoints([
         {"uid": f"{e['server']}:{e['pane']}:{e['birth']}", "server": e["server"], "fp": "x",
-         "last_activity_at": 1, "idle_since": None, "card": {"state": {"bootstrap_title": title}}}
+         "last_activity_at": 1, "idle_since": None, "card": {"state": {
+             "bootstrap_title": title, "session_summary": f"{title}: done."}}}
         for e, title in ((codex, "Loaf seasoning"), (claude, "Not this one"))])
-    sbs.observe([], sbs._kept_names(history))
+    sbs.observe([], sbs.kept_cards(history))
     assert [e["name"] for e in cards(client)] == ["Loaf seasoning", "Salt the loaf"]
-    assert sbs._kept_names(None) == {}
+    assert client.get("/api/side-by-side").json()["runs"][0]["about"] == "Loaf seasoning: done."
+    assert sbs.kept_cards(None) == {}
+
+
+def test_how_long_it_took_is_read_once_it_rests_and_kept(client, repo, tmp_path):
+    run = started(client, repo, ("Codex", None), ("Claude", None))
+    e, source = run["entries"][1], tmp_path / "claude.jsonl"
+    usage = {"input_tokens": 40, "output_tokens": 2}
+    rows = [{"type": "user", "promptSource": "sdk", "timestamp": "2026-01-02T03:00:00Z"},
+            {"type": "assistant", "timestamp": "2026-01-02T03:06:00Z",
+             "message": {"id": "a", "stop_reason": "end_turn", "usage": usage}}]
+    source.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    sbs.change(run["id"], lambda r: r["entries"][1].update(session="s", source=str(source)))
+    pane = {"pane_id": e["pane"], "birth": e["birth"]}
+    sbs.observe([pane | {"activity": "running"}])
+    assert cards(client)[1]["took"] is None
+    sbs.observe([pane | {"activity": "idle"}])
+    assert (cards(client)[1]["took"], cards(client)[1]["tokens"]) == (360, 42)
+    stamp = sbs.stamp()
+    sbs.observe([pane | {"activity": "idle"}])
+    assert sbs.stamp() == stamp  # nothing new: not read, not written
+    source.unlink()
+    sbs.observe([])
+    assert cards(client)[1]["took"] == 360
 
 
 def test_a_prompt_that_starts_with_a_dash_is_not_an_option(client, repo):

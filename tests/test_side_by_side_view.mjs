@@ -260,13 +260,17 @@ const withRun = (edit, facts) => async (page) => {
 test("several runs waiting are listed, and a run's cards lead with their pages, or the pane's headline until then", { skip }, async () => {
   const api = await demo.startDemo();
   try {
-    const page = await api.open(demo.PHONE, "light", "", undefined, withRun((_run, d) => { d.runs[1].pick = null; }));
+    const page = await api.open(demo.PHONE, "light", "", undefined, withRun((_run, d) => { d.runs[1].pick = null; d.runs[1].entries[0].reply = "**Done.** Every heading has an anchor."; d.runs[1].entries[1].pane = "%901"; }));
     await page.waitForFunction(() => /2 to compare/.test(document.getElementById("side-by-side").textContent));
     await page.click("#side-by-side");
     await page.waitForSelector(".sbs-run");
     assert.equal(await page.locator(".sbs-run").count(), 2);
-    assert.match(await page.textContent(".sbs-run"), /^Empty CSV import fix1 of 3 working · shop-api · 25m ago$/);
-    assert.equal(await page.locator(".sbs-run").first().locator(".sbs-shot").count(), 2); // the third has no page yet
+    const tiles = page.locator(".sbs-run").first().locator(".sbs-tile"), words = page.locator(".sbs-run").nth(1).locator(".sbs-tile");
+    assert.match(await page.textContent(".sbs-what"), /^Empty CSV import fixMakes an empty CSV .*1 of 3 working · shop-api · 25m ago$/);
+    assert.deepEqual(await tiles.allTextContents(), ["Large 26m · 118k tokens", "Small 24m · 64k tokens", "Checking 3 major upgrades against the changelogs.GPT ExampleWorking"]);
+    assert.equal(await tiles.locator("img[src^='/scratch/']").count(), 2); // the third has no page yet
+    assert.deepEqual(await words.allTextContents(), ["Done. Every heading has an anchor.Large 2", "No page or messageSmall 2"]); // what is not known is not said
+    assert.ok(await page.evaluate(() => document.querySelector(".sbs-card").scrollWidth <= innerWidth));
     await page.click(".sbs-run");
     await page.waitForSelector(".sbs-pages img:not([hidden])");
     const card = (n) => page.locator(".sbs-entry").nth(n);
@@ -274,7 +278,7 @@ test("several runs waiting are listed, and a run's cards lead with their pages, 
     assert.equal(await card(0).locator(".sbs-pages small").textContent(), "The parser drops blank lines; a new test covers an empty file.");
     assert.match(await card(0).locator(".sbs-pages a").getAttribute("href"), /\/scratch\/side-by-side-3c9e51d0-1-opencode\/$/);
     assert.deepEqual(await card(1).locator(".sbs-pages span").allTextContents(), ["Empty CSV now imports nothing", "CSV edge cases, before and after"]);
-    assert.match(await card(1).locator("small").first().textContent(), /Small 2 · \$0\.04$/);
+    assert.match(await card(1).locator("small").first().textContent(), /Small 2 · 4m · 64k tokens · \$0\.04$/);
     assert.doesNotMatch(await page.textContent(".sbs-grid"), /\+\d|csv\.ts/); // no line counts, no file names
     assert.equal(await card(2).locator(".sbs-pages").count(), 0);
     assert.match(await card(2).locator(".sbs-now").textContent(), /major upgrades/);
@@ -308,7 +312,7 @@ test("a picked run is not waiting for a comparison: listed under Picked, and the
     await done.evaluate(() => { location.hash = "#view=compare"; });
     await done.waitForSelector(".sbs-run");
     assert.deepEqual(await done.locator(".sbs-card > h3").allTextContents(), ["Picked"]);
-    assert.equal(await done.locator(".sbs-shot.picked").count(), 1);
+    assert.equal(await done.locator(".sbs-tile.picked").count(), 2);
     for (const p of [page, done]) await p.unrouteAll({ behavior: "ignoreErrors" }); // a list still being read
   } finally { await api.close(); }
 });

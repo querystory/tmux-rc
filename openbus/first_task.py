@@ -109,5 +109,5 @@ def read(icon: str, path: Path) -> dict:
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {}  # half written, or not as known: read again once it changes
     known = {"seconds": round(end - start), "tokens": None if helped else sum(calls.values())
-             } if start and end else {}
+             } if None not in (start, end) else {}
     return {k: v for k, v in known.items() if v} | ({"done": True} if done else {})
