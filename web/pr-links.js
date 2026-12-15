@@ -53,10 +53,11 @@ function groups(pane, pages) {
   return { prs, kept, transient };
 }
 
-// The pull requests a question is about: the one it links, and any of the pane's it names.
+// The pull requests a question is about: the one it links, then each of the pane's it names.
 export function askPrs(pane) {
   const q = pane?.question || {}, link = askLink(pane)?.href.toLowerCase(), said = `${q.prompt || ""} ${q.ask || ""}`;
-  return groups(pane, []).prs.filter((pr) => pr.href.toLowerCase() === link || new RegExp(`#${pr.href.split("/").pop()}(?!\\d)`).test(said)).slice(0, 3);
+  const linked = (pr) => pr.href.toLowerCase() === link;
+  return groups(pane, []).prs.filter((pr) => linked(pr) || new RegExp(`#${pr.href.split("/").pop()}(?!\\d)`).test(said)).toSorted((a, b) => linked(b) - linked(a)).slice(0, 8);
 }
 
 // The link a question asks the user to open (a sign-in or device-login URL): the screen

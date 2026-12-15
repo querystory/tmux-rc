@@ -1733,8 +1733,14 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 .pr-entry a { color: var(--accent); }
 #overview .pr-entry .pr-name { white-space: normal; }
 #ask-link > .pr-entry { margin-top: 14px; padding: 0 14px; border: 1px solid var(--amber); border-radius: 6px; }
-.sb-prs { padding: 0 10px; } .sb-prs > .pr-entry { margin-bottom: 8px; padding: 0 8px; border: 1px solid var(--amber); border-radius: 6px; }
-.pane-card .sb-prs { padding: 0 16px; }
+/* On a card in the list, under its question: one line each until opened, and a state only when it needs a fix. */
+.sb-prs:not(:empty) { padding: 0 10px 8px; } .pane-card .sb-prs:not(:empty) { padding: 0 16px 12px; }
+.sb-prs > .pr-entry { border-top: 1px solid color-mix(in oklab, var(--amber) 30%, transparent); }
+.sb-prs .pr-row:has([aria-expanded="false"]) { min-height: 40px; padding: 0; }
+.sb-prs .pr-row:has([aria-expanded="false"]) > .pr-meta { grid-area: 1 / 2; }
+.sb-prs .pr-row:has([aria-expanded="false"]) > .pr-do { grid-row: 1; }
+.sb-prs .pr-row:has([aria-expanded="false"]) :is(.pr-s:not(.bad), .pr-wait, .pr-chips, .pr-thumb) { display: none; }
+:is(.sb-prs, #ask-link) .pr-s { background: var(--surface); } /* amber on amber has no edge */
 .pr-fresh, .pr-n, .pr-row .muted, .pr-from { color: var(--muted); font-size: 12.5px; }
 .pr-fresh.late { color: var(--amber); }
 .pr-s { padding: 0 7px; border-radius: 9px; font-size: 11.5px; line-height: 18px; font-weight: 600; background: var(--raised); color: var(--muted); }

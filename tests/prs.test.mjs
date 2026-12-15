@@ -40,5 +40,6 @@ test("a question is about the PR it links and those it names by number", () => {
   const about = (question, links = []) => askPrs({ prs, question, links }).map((l) => l.href);
   assert.deepEqual(about({ prompt: "Merge #413 and #414?" }), [href(413), href(414)]); // not #41
   assert.deepEqual(about({ prompt: "Merge it?", link: href(41) }, [{ href: href(41), text: "PR" }]), [href(41)]);
+  assert.deepEqual(about({ prompt: "Approve #41 and #413, then merge #414", link: href(414) }, [{ href: href(414), text: "PR" }]), [href(414), href(41), href(413)]); // the linked one first
   assert.deepEqual(about({ prompt: "Which colour?" }), []);
 });
