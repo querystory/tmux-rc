@@ -41,6 +41,7 @@ jobs:
       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
     # Public repos get their own runner account: a public review must not see a private checkout.
     runs-on: [self-hosted, "${{ github.event.repository.private && 'qs-review' || 'qs-review-public' }}"]
+    environment: qs-review  # holds QS_REVIEW_APP_KEY for runs on main only, not for any branch a writer pushes
     timeout-minutes: 20  # a review takes 2-5 minutes; a hang must not hold the one runner for hours
     concurrency: qs-review-${{ github.repository }}-${{ inputs.pr || github.event.issue.number }}
     permissions:
@@ -78,10 +79,7 @@ jobs:
         if: steps.pr.outputs.ok == 'true'
         env:
           QS_REVIEW_APP_KEY: ${{ secrets.QS_REVIEW_APP_KEY }}
-          OPENAI_API_KEY: ${{ secrets.QS_REVIEW_OPENAI_API_KEY }}
-        run: |
-          if [ -n "$OPENAI_API_KEY" ]; then  # fallback: metered API key in a throwaway home, not the seat
-            export CODEX_HOME="$RUNNER_TEMP/codex-home" QS_REVIEW_API_KEY=1
-            mkdir -p "$CODEX_HOME" && printenv OPENAI_API_KEY | codex login --with-api-key
-          fi
-          qs-review --pr "$PR" || [ $? -eq 1 ]  # findings are a review, not a failure; ERROR (2) fails
+        run: qs-review --pr "$PR" || [ $? -eq 1 ]  # findings are a review, not a failure; ERROR (2) fails
+      - name: Delete the review's session log
+        if: always() && steps.pr.outputs.ok == 'true'  # also after a timeout or a cancelled run
+        run: rm -rf "${CODEX_HOME:?set it in the .env of the runner}/sessions"
