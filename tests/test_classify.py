@@ -778,14 +778,14 @@ def test_copyables_capped_and_malformed_dropped():
     # rather than repairing it — a clipped paste is worse than no paste.
     r = classify(
         _pane(),
-        "fix: unwrap the thing\npast the malformed ones",
+        f"fix: unwrap the thing\n{'x' * 12_001}\npast the malformed ones",
         _llm(
             {
                 "activity": "idle",
                 "copyables": [
                     {"label": "Commit message", "text": "fix: unwrap the thing"},
                     {"label": "no text field"},
-                    {"label": "too long", "text": "x" * 4001},
+                    {"label": "too long", "text": "x" * 12_001},
                     {"label": "empty", "text": ""},
                     {"label": "blank", "text": "   \n  "},
                     "not a dict",
@@ -795,7 +795,7 @@ def test_copyables_capped_and_malformed_dropped():
         ),
     )
     # Only the two well-formed entries survive. The trailing one is KEPT: validation runs
-    # before the 3-item cap, so the malformed entries above it don't consume slots.
+    # before the cap, so the malformed entries above it don't consume slots.
     assert r["copyables"] == [
         {"label": "Commit message", "text": "fix: unwrap the thing"},
         {"label": "fourth", "text": "past the malformed ones"},
@@ -825,7 +825,7 @@ def test_copyables_reemitted_minimally():
 
 
 def test_copyables_validated_before_capping():
-    # Malformed entries must not burn one of the 3 slots: the prompt orders copyables
+    # Malformed entries must not burn one of the slots: the prompt orders copyables
     # most-pasteable-first, so capping the raw list would drop a good trailing entry.
     r = classify(
         _pane(),
@@ -1921,10 +1921,10 @@ def test_transcript_code_blocks_beat_the_models_retyping():
     shown = "  cat /tmp/report.txt"
     tail = "    uname -a\n    lpstat -t\n  } 2>&1 | tee /tmp/report.txt\n"  # "{" scrolled off
     result = classify(_pane("node"), tail + shown, _llm(retyped), reply=reply)
-    assert result["copyables"] == [  # newest first, labelled by its lead-in
-        {"label": "Then", "text": "cat /tmp/report.txt"},
+    assert result["copyables"] == [  # in the reply's order, labelled by its lead-in
         {"label": "Run this on the desktop.",
          "text": "{\n  uname -a\n  lpstat -t\n} 2>&1 | tee /tmp/report.txt"},
+        {"label": "Then", "text": "cat /tmp/report.txt"},
     ]
     # A list item's fence indent is markup; indentation inside the code is kept.
     nested = "1. Add:\n\n   ```\n       return x\n   ```\n"

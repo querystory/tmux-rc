@@ -1,0 +1,180 @@
+"""What gets a copy button, and exactly what it copies: one table over the shapes agents
+write. Each case is an invented reply, drawn on a phone's and a desktop's width as Claude
+Code draws Markdown (_draw), with what the model picked off that screen."""
+
+import re
+import textwrap
+
+import pytest
+
+from openbus.classify import VISIBLE_SCREEN, classify
+from openbus.tmux import Pane
+
+RULE = "─" * 40
+PANE = Pane(id="%0", session="garden", window_index="0", window_name="main", pane_index="0",
+            current_command="claude", title="")
+
+
+def _draw(reply: str, width: int, rows: int) -> str:
+    """The reply on Claude Code's screen: headings, bold and code marks gone, a bar down
+    each row of a quote, long lines broken (a long word too), all but the last `rows`
+    scrolled off. A link stays "[label](url)", as a capture spells a terminal hyperlink."""
+    out, fenced = [], False
+    for line in reply.split("\n"):
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+            continue
+        bar = line.lstrip().startswith(">") and not fenced
+        text = line.lstrip()[1:].strip() if bar else line
+        if not fenced:
+            text = re.sub(r"^#+ ", "", text).replace("**", "").replace("`", "")
+        gap = " " * (len(text) - len(text.lstrip())) + ("" if fenced else "  ")
+        wrapped = textwrap.wrap(text, width, subsequent_indent=gap if not bar else "",
+                                break_on_hyphens=False) or [""]
+        out += [f"⟪dim⟫▎ ⟪/dim⟫{row}" if bar else row for row in wrapped]
+    above, shown = out[:-rows], out[-rows:]
+    return "\n".join([*above, VISIBLE_SCREEN, *(f"  {row}" for row in shown), "",
+                      "✻ Baked for 16s", RULE, "❯ ", RULE, "  ⏵⏵ auto mode on"])
+
+
+def _copies(reply, picks=(), *, width=110, rows=60, screen=None, **read):
+    read = {"tool": "claude", "activity": "idle",
+            "copyables": [{"label": "Picked", "text": p} for p in picks], **read}
+    card = classify(PANE, screen or _draw(reply, width, rows), lambda _s, _t, **_k: dict(read),
+                    reply=reply)
+    return [(c["label"], c["text"]) for c in card.get("copyables", [])], card
+
+
+def _quote(text: str) -> str:
+    return "\n".join(f"> {row}".rstrip() for row in text.split("\n"))
+
+
+POST = ("Teach a kettle to whistle in tune.\n\nFree plans, CC0: https://example.com/kettle\n\n"
+        "The bracket is printed flat in forty minutes and the reed is cut from an old can, so "
+        "nothing here needs a workshop.")
+EMAIL = ("Hi Noor,\n\nThanks for lending us the greenhouse. Two things before spring:\n\n"
+         "1. The **north vent** sticks.\n2. We owe you a hose.\n\nBest,\nTam")
+COMMIT = ("Water beds by soil moisture, not by the clock\n\nThe timer ran through two wet "
+          "weeks.\n\n- read the probe every hour\n- skip a bed above 40%")
+COMMAND = ("curl -fsSL https://example.com/releases/2031/seed-sorter/installers/linux-arm64.sh"
+           " | sh -s -- --bed north")
+OPTIONS = ["The squash that ate the fence is my favourite character this year.",
+           "Forty kilos from one plant is absurd. What did you feed it?",
+           "Next year the fence gets its own label."]
+LONG = "\n\n".join(f"Paragraph {n} of the seed catalogue, long enough to wrap on a phone and to "
+                   f"push the ones above it off the top of the screen." for n in range(1, 30))
+
+CASES = {
+    # The shapes an agent marks itself: no pick of the model's is needed.
+    "title and description quotes": (
+        ("Go ahead and post it.\n\n## Title\n\n> Your kettle is flat. Tune it. #shorts\n\n"
+        f"**Description**\n\n{_quote(POST)}\n\nGive it one watch first."), [],
+        [("Title", "Your kettle is flat. Tune it. #shorts"), ("Description", POST)]),
+    "title, description, tags and a first comment": (
+        (f"**Title**\n> Kettle in C\n\n**Description**\n{_quote(POST)}\n\n**Tags**\n> kettle, "
+        "reeds\n\n**First comment**\n> Plans are in the description."), [],
+        [("Title", "Kettle in C"), ("Description", POST), ("Tags", "kettle, reeds"),
+         ("First comment", "Plans are in the description.")]),
+    "three replies, each under its own name": (
+        "Pick one:\n\n" + "\n\n".join(f"**{n}. {name}:** use it as is.\n\n> {text}" for
+                                      n, name, text in zip((1, 2, 3), ("Dry", "Curious", "Short"),
+                                                           OPTIONS, strict=True)), [],
+        list(zip(("Dry", "Curious", "Short"), OPTIONS, strict=True))),
+    "three replies under one heading": (
+        "**Comment (pick one)**\n\n" + "\n\n".join(f"> {text}" for text in OPTIONS), [],
+        [("Comment (pick one)", text) for text in OPTIONS]),
+    "an email with blank lines and a list": (
+        f"That works. Here's a note to Noor:\n\n{_quote(EMAIL)}\n\nWant it warmer?", [],
+        [("Here's a note to Noor", EMAIL)]),
+    "a commit message": (
+        f"Commit message:\n\n```\n{COMMIT}\n```", [], [("Commit message", COMMIT)]),
+    "a command with a wrapped URL": (
+        f"Run this on the garden box. It is safe to repeat.\n\n```bash\n{COMMAND}\n```", [],
+        [("Run this on the garden box.", COMMAND)]),
+    "a quote with a link": (
+        ("For the forum:\n\n> Plans are [on the wiki](https://example.com/wiki_(old)), and so is "
+        "the `reed.stl` file.\n\nThat's all."), [],
+        [("For the forum", ("Plans are [on the wiki](https://example.com/wiki_(old)), and so is "
+                           "the `reed.stl` file."))]),
+    "a quoted list in a list item": (
+        "1. Post this:\n\n   > - beans\n   >   - dwarf\n   > - peas\n\n2. Then rest.", [],
+        [("Post this", "- beans\n  - dwarf\n- peas")]),
+    "a long text whose top has scrolled away": (
+        f"The catalogue page:\n\n{_quote(LONG)}", [], [("The catalogue page", LONG)]),
+    "a block scrolled off above the end of its message": (
+        f"Reply for Noor:\n\n> See you Saturday.\n\nWhy this works:\n\n{LONG}", [],
+        [("Reply for Noor", "See you Saturday.")]),
+    "code and quotes mixed, in order, quoted code whole": (
+        ("Post this:\n\n> Two steps:\n> ```\n> make seeds\n> ```\n> Then wait.\n\nThen run it:\n\n"
+        "```sh\n> /tmp/empty.log\nmake seeds\n```"), [],
+        [("Post this", "Two steps:\n```\nmake seeds\n```\nThen wait."),
+         ("Then run it", "> /tmp/empty.log\nmake seeds")]),
+    "a block with no heading": ("> Back at noon.", [], [("Quote", "Back at noon.")]),
+    # What it left in running text: the model picks, the message vouches.
+    "a command in code marks mid-sentence": (
+        "It was the pump. To see its log, run `journalctl --user -u pump` on the box.",
+        ["journalctl --user -u pump"], [("Picked", "journalctl --user -u pump")]),
+    "options in a numbered list": (
+        "**Comment (pick one)**\n\n" + "\n\n".join(
+            f'{n}. {"(drier) " * (n == 3)}"{text}"' for n, text in enumerate(OPTIONS, 1)),
+        [OPTIONS[0], *(f'"{text}"' for text in OPTIONS[1:])],
+        [("Picked", text) for text in OPTIONS]),
+    "a pick beside a block, and one repeating the block": (
+        f"Post this:\n\n{_quote(POST)}\n\nIts file is `/srv/kettle/reed.stl`.",
+        [POST, POST.replace("\n\n", " "), "/srv/kettle/reed.stl"],
+        [("Post this", POST), ("Picked", "/srv/kettle/reed.stl")]),
+    # No button.
+    "prose": ("The pump is fixed and the beds are dry. Nothing else is waiting on you.", [], []),
+    "a summary the model wrote": (
+        "The pump is fixed.\n\n- **Flow:** up 12%\n- **Noise:** gone",
+        ["Pump fixed, flow up 12%, noise gone"], []),
+    "a sentence cut out of prose": (
+        "The pump is fixed. The beds are dry again. Nothing else is waiting on you.",
+        ["The beds are dry again."], []),
+    "a command the model made up": (
+        "Merge #12 first, then #13.", ["git merge 12 && git merge 13"], []),
+    "a command altered from the one written": (
+        "Run `make seeds BED=north` now.", ["make seeds BED=south"], []),
+    "an unfinished fence": ("Run:\n\n```\nmake seeds", [], []),
+}
+
+
+@pytest.mark.parametrize("width", [38, 110])
+@pytest.mark.parametrize("case", CASES)
+def test_copies(case, width):
+    reply, picks, expected = CASES[case]
+    assert _copies(reply, picks, width=width)[0] == expected
+
+
+def test_a_message_not_on_screen_gives_no_button():
+    """The agent has gone on to other work, or another view covers the pane."""
+    reply = f"Post this:\n\n{_quote(POST)}"
+    other = f"{VISIBLE_SCREEN}\n● Reading the moisture probe\n  ⎿  41%\n{RULE}\n❯ \n{RULE}"
+    assert _copies(reply, screen=other)[0] == []
+
+
+def test_a_codex_screen_shows_a_links_target():
+    reply = "Post this:\n\n> Plans are [on the wiki](https://example.com/wiki)."
+    screen = (f"{VISIBLE_SCREEN}\n• Post this:\n\n"
+              "  > Plans are on the wiki (https://example.com/wiki).\n\n› ")
+    assert _copies(reply, screen=screen)[0] == [
+        ("Post this", "Plans are [on the wiki](https://example.com/wiki).")]
+
+
+def test_a_held_menu_keeps_the_draft_but_not_the_command_it_asks_about():
+    reply = f"The post:\n\n{_quote(POST)}\n\nThe command:\n\n```\nmake post\n```"
+    menu = "\nRun make post?\n❯ 1. Yes\n  2. No\n"
+    copies, card = _copies(reply, screen=_draw(reply, 110, 60) + menu, activity="waiting",
+                           question={"prompt": "Run make post?", "answer_style": "cursor",
+                                     "options": ["Yes", "No"]})
+    assert copies == [("The post", POST)]
+    assert [t["rows"] for t in card["tables"]] == [[["make post"]]]
+
+
+def test_what_rides_every_poll_is_bounded():
+    """Whole blocks, the first ones that fit: never a clipped one, never a giant card."""
+    many = "\n\n".join(f"**Part {n}**\n> Text {n}" for n in range(20))
+    assert [label for label, _ in _copies(many)[0]] == [f"Part {n}" for n in range(10)]
+    big = "seed " * 2000
+    assert [label for label, _ in _copies(
+        f"**One**\n> {big}\n\n**Two**\n> {big}\n\n**Three**\n> small")[0]] == ["One", "Three"]
