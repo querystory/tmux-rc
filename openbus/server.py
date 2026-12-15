@@ -600,6 +600,7 @@ async def lifespan(app: FastAPI):
         logger.warning("Pane history unavailable; recording disabled", exc_info=True)
         app.state.history = None
     app.state.watcher = Watcher(target=target, use_llm=use_llm, history=app.state.history)
+    kept = side_by_side.kept_cards(app.state.history)
     app.state.watcher.start()
     _advertise_scratch()
     app.state.push = PushManager(app.state.watcher, scratch=_scratch_dir and Path(_scratch_dir),
@@ -612,7 +613,7 @@ async def lifespan(app: FastAPI):
     app.state.fleet = Fleet.from_env()  # other machines' daemons, shown beside this one's panes
     tasks = [asyncio.create_task(app.state.usage.run(app.state.watcher)),
              asyncio.create_task(app.state.worktrees.run(app.state.watcher)),
-             asyncio.create_task(side_by_side.run(app.state.watcher))]
+             asyncio.create_task(side_by_side.run(app.state.watcher, kept))]
     if app.state.fleet:
         tasks.append(asyncio.create_task(app.state.fleet.run()))
     # Opt-in, and not in single-pane mode, which could not show the windows it opens.

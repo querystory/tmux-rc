@@ -22,6 +22,7 @@ from urllib.parse import quote
 from . import (
     accounts,
     agent_history,
+    first_task,
     live,
     mentions,
     plan_usage,
@@ -115,11 +116,14 @@ def listing(states: list[dict] = (), shoot=lambda _pages: None) -> list[dict]:
             e["pages"] = [scratch.thumbed(p) | {"description": p["description"]} for p in found]
             source = e.pop("source", None)  # a path the client has no use for
             e["resumes"] = bool(e.pop("session", None))
+            work = e.pop("work", {})
+            e |= {"took": work.get("seconds"), "tokens": work.get("tokens")}
             if all(p["pending"] for p in found):
                 e["reply"] = source and transcript.reply(Path(source))
             if folder and not found:  # what the card sends an idle agent, on a tap
                 e["ask"] = REPORT.strip().format(folder=folder)
-        r["name"] = _name(r)
+        r |= {"name": _name(r), "about": next((e["about"] for e in r["entries"] if e.get("about")),
+                                              None)}
     return listed
 
 
@@ -756,14 +760,13 @@ def _made(e: dict, begun: float, pages: list[dict], taken: set[tuple]) -> dict[s
             and any(f"/scratch/{name}/" in told for name in (p["name"], quote(p["name"])))}
 
 
-def observe(states: list[dict], names: dict[str, str | None] | None = None) -> None:
+def observe(states: list[dict], kept: dict[str, dict] | None = None) -> None:
     """Note, for each entry, the model and cost its own status line gives, and the pane's
-    headline and session name: they go with the pane, and the card still shows them after. The
-    name stands once there is a pick, as that session may go on to other work; `names`, those
-    of panes gone by now (_kept_names), serve an entry that never had one noted. Not how long it
-    took: a pane's state is read a few seconds late, by more or less, which is a large part
-    of a short turn, and a wrong time is worse than none. And its transcript and the scratch
-    pages it made, which outlast the pane: what the card shows of what it produced."""
+    headline, session name and summary: they go with the pane, and the card still shows them
+    after. Name and summary stand once there is a pick, as that session may go on to other
+    work; `kept`, those of panes gone by now (kept_cards), serve an entry that has none noted.
+    And its transcript and the scratch pages it made, which outlast the pane: what the card
+    shows of what it produced, and how long it took (first_task), read while it is not at work."""
     by_pane = {(s.get("pane_id"), s.get("birth")): s for s in states}
     listed, server, top = runs(), tmux.server_uid(), scratch.configured()
     opened = [e for r in listed for e in r["entries"] if e.get("birth")]
@@ -782,9 +785,10 @@ def observe(states: list[dict], names: dict[str, str | None] | None = None) -> N
             if s and not e.get("discarded"):
                 new |= {"ran": s.get("model"), "cost": s.get("cost"), "said":
                         s.get("headline") or s.get("status_line") or s.get("session_summary")}
-            if not e.get("name") or (s and run["pick"] is None):
-                new["name"] = s.get("bootstrap_title") if s else (names or {}).get(
-                    f"{e['server']}:{e['pane']}:{e['birth']}")
+            card = s or (kept or {}).get(f"{e['server']}:{e['pane']}:{e['birth']}", {})
+            new |= {k: card.get(of) for k, of in (("name", "bootstrap_title"),
+                                                  ("about", "session_summary"))
+                    if not e.get(k) or (s and run["pick"] is None)}
             # Also once its pane is gone: a resumed turn may have ended before this look.
             if e["icon"] == "codex" and e.get("session") and e.get("source"):
                 new["source"] = str(transcript.latest(Path(e["source"]), e["session"]))
@@ -793,6 +797,8 @@ def observe(states: list[dict], names: dict[str, str | None] | None = None) -> N
                 old, made = e.get("made", {}), _made(had, run["created"], pages, taken)
                 # A link names a page, not which folder: another that took the name stays out.
                 new["made"] = made | old if e["icon"] == "codex" else old | made
+            if not (s and s.get("activity") == "running"):
+                new["work"] = _work(e | {k: v for k, v in new.items() if v})
             new = {k: v for k, v in new.items() if v and e.get(k) != v}
             if new:
                 noted.append((run["id"], n, new))
@@ -800,20 +806,36 @@ def observe(states: list[dict], names: dict[str, str | None] | None = None) -> N
         change(run_id, lambda r, n=n, new=new: r["entries"][n].update(new))
 
 
-def _kept_names(history) -> dict[str, str | None]:
-    """{pane uid: its session's name} from the cards kept across restarts, which outlast a
-    tmux server: what a run whose windows closed before names were noted is called."""
+def _work(e: dict) -> dict | None:
+    """What first_task reads of the entry's record, with the state of the file it was read
+    from: read again only once that changes, and never once it is done."""
+    had = e.get("work") or {}
+    if had.get("done") or not e.get("session"):
+        return None
+    try:
+        path = first_task.record(e["icon"], e["session"], e.get("source"))
+        stat = path and path.stat()
+    except OSError:
+        return None
+    at = stat and [stat.st_mtime_ns, stat.st_size]
+    return first_task.read(e["icon"], path) | {"at": at} if at and had.get("at") != at else None
+
+
+def kept_cards(history) -> dict[str, dict]:
+    """{pane uid: its last state} as kept across restarts, some longer than their tmux server:
+    what a run whose windows closed before it was noted is called. Read before the watcher
+    starts, as its first look drops those of panes that closed while the daemon was down."""
     with contextlib.suppress(OSError, ValueError, sqlite3.Error):
-        return {uid: ((row["card"] or {}).get("state") or {}).get("bootstrap_title")
-                for uid, row in history.load_checkpoints().items()} if history else {}
+        return {uid: (row["card"] or {}).get("state") or {}
+                for uid, row in history.load_checkpoints().items()} if history and runs() else {}
     return {}
 
 
-async def run(watcher) -> None:
-    seen, names = 0, await asyncio.to_thread(_kept_names, watcher.history)
+async def run(watcher, kept: dict[str, dict]) -> None:
+    seen = 0
     while True:
         seen = await watcher.wait_for_state_change(seen, 60)
         try:
-            await asyncio.to_thread(observe, list(watcher.states), names)
+            await asyncio.to_thread(observe, list(watcher.states), kept)
         except Exception:  # one bad look must not end the loop
             logger.warning("side-by-side watch failed", exc_info=True)

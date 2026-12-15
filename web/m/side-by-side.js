@@ -11,6 +11,11 @@ const JSON_POST = (body) => ({ method: "POST", headers: { "Content-Type": "appli
 const REFRESH_MS = 15000, OPENING_S = 30; // how long a pane just opened may take to reach /api/state
 export const settled = (run) => run.pick != null && run.entries.every((e, n) => n === run.pick || e.discarded);
 export const named = (e) => [e.label, e.model].filter(Boolean).join(" · ");
+const modelOf = (e) => e.ran || e.model?.split("/").pop() || e.label;
+const count = (n) => n < 1e3 ? `${n}` : n < 999500 ? `${Math.round(n / 1e3)}k` : `${(n / 1e6).toFixed(1)}M`;
+const span = (s) => { const m = Math.round(s / 60); return s < 60 ? `${s}s` : m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`; };
+// Its first prompt's work (openbus/first_task.py), as far as its own records say.
+const spent = (e) => [e.took && span(e.took), e.tokens && `${count(e.tokens)} tokens`].filter(Boolean);
 const changed = (f) => f.commits + f.elsewhere + f.uncommitted > 0;
 const some = (n, what) => `${n} ${what}${n === 1 ? "" : "s"}`;
 export function warning(n, src) {
@@ -42,7 +47,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   function entry(run, e, n) {
     const f = facts[`${run.id}/${n}`], p = paneOf(e), picked = run.pick === n, dis = busy ? " disabled" : "";
     const says = state(e, f), working = p && isRunning(p), now = p ? paneHeadline(p) : e.said, key = `${run.id}/${n}/reply`;
-    const about = [e.ran !== e.model && e.ran, e.cost, f && (f.error || (f.submodules ? "Submodules not checked" : f.overlooked ? "Some files not checked" : !changed(f) && "No files changed"))].filter(Boolean).map((x) => ` · ${esc(x)}`).join("");
+    const about = [e.ran !== e.model && e.ran, ...spent(e), e.cost, f && (f.error || (f.submodules ? "Submodules not checked" : f.overlooked ? "Some files not checked" : !changed(f) && "No files changed"))].filter(Boolean).map((x) => ` · ${esc(x)}`).join("");
     // What it produced leads: its scratch pages, else its closing message, else the headline
     // its pane shows, or last showed. An idle agent with no page can be asked for a report.
     const listed = e.pages?.length ? `<div class="link-group sbs-pages" data-pages="${n}"></div>` : "";
@@ -123,10 +128,17 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     const ask = r.entries.filter((e) => needsYou(paneOf(e) || {})), on = r.entries.filter((e) => isRunning(paneOf(e) || {}) || state(e) === "Starting").length;
     return ask.length ? `<span class="sbs-need">${licon("alert", 12)}${ask.length > 1 ? `${ask.length} need you` : `${esc(ask[0].label)} needs you`}</span>` : on ? `${on} of ${r.entries.length} working` : panes ? "Ready to compare" : "";
   }
-  // What each made, as its card leads with it, is what tells two runs apart.
-  const shot = (r) => (e, n) => { const p = e.pages?.find((x) => x.thumb); return `<span class="${p ? "sbs-shot" : ""}${r.pick === n ? " picked" : ""}">${p ? `<img src="/scratch/${esc(p.thumb)}" alt="">` : ""}${logo(e.icon, p ? 16 : 20)}</span>`; };
+  // What each made is what tells two runs apart, or its words where it made no page, over what
+  // sets the entries themselves apart: the model, and how long and how much it took.
+  const plain = (md) => { const d = document.createElement("div"); d.innerHTML = renderChatMarkdown(md); return d.textContent; };
+  const tile = (r) => (e, n) => {
+    const p = paneOf(e), now = state(e), busy = p && isRunning(p), page = e.pages?.find((x) => x.thumb);
+    const words = busy ? paneHeadline(p) : e.reply ? plain(e.reply) : p ? paneHeadline(p) : e.said;
+    const says = p && needsYou(p) && !e.discarded ? `<span class="sbs-need">${esc(now)}</span>` : busy || now === "Starting" || e.error ? esc(now) : spent(e).map((x, i) => `<span>${i ? " · " : ""}${esc(x)}</span>`).join("");
+    return `<span class="sbs-tile${page ? "" : " wordy"}${r.pick === n ? " picked" : ""}"><span class="sbs-shot">${page ? `<img src="/scratch/${esc(page.thumb)}" alt="">` : `<span>${esc(words || (e.exit ? `Exited with code ${e.exit.code}` : "No page or message"))}</span>`}${logo(e.icon, 16)}</span><b>${esc(modelOf(e))}</b><small>${says}</small></span>`;
+  };
   const repoOf = (r) => r.repo.split("/").pop();
-  const listed = (r) => `<button type="button" class="sbs-run" data-run="${esc(r.id)}"><span><b>${esc(r.name)}</b><small>${[stands(r), runs.some((x) => repoOf(x) !== repoOf(r)) && esc(repoOf(r)), `${esc(since({ state_since: r.created }))} ago`].filter(Boolean).join(" · ")}</small></span>${licon("chevron", 16)}<span class="sbs-shots">${r.entries.map(shot(r)).join("")}</span></button>`;
+  const listed = (r) => `<button type="button" class="sbs-run" data-run="${esc(r.id)}"><span class="sbs-what"><b>${esc(r.name)}</b>${r.about ? `<span>${esc(r.about)}</span>` : ""}<small>${[stands(r), runs.some((x) => repoOf(x) !== repoOf(r)) && esc(repoOf(r)), `${esc(since({ state_since: r.created }))} ago`].filter(Boolean).join(" · ")}</small></span>${licon("chevron", 16)}<span class="sbs-tiles">${r.entries.map(tile(r)).join("")}</span></button>`;
   function render() {
     const open = waiting(), todo = open.length ? `${open.length} to compare` : "Some left to discard";
     row.hidden = runs.every(settled);
