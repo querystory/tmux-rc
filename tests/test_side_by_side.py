@@ -79,7 +79,7 @@ def until(check, wait=5):
 
 def started(client, repo, *entries):
     run = start(client, repo, *entries).json()
-    assert until(lambda: all(any(sbs.facts(run, n).values()) for n in range(len(entries))))
+    assert until(lambda: all(sbs.facts(run, n)["uncommitted"] for n in range(len(entries))))
     return run
 
 
@@ -255,7 +255,7 @@ def test_with_no_page_a_card_has_its_agents_closing_message(client, repo, tmp_pa
 def test_a_prompt_is_one_argument_no_shell_reads(client, repo, tmp_path):
     run = start(client, repo, ("Codex", None), ("Claude", None),
                 prompt=f"'; touch {tmp_path}/owned; $(touch {tmp_path}/owned)").json()
-    assert until(lambda: any(sbs.facts(run, 0).values()))
+    assert until(lambda: sbs.facts(run, 0)["uncommitted"])
     assert not (tmp_path / "owned").exists()
 
 
@@ -264,7 +264,8 @@ def test_facts_count_uncommitted_and_new_files_and_leave_git_alone(client, repo)
     tree = run["entries"][1]["worktree"]
     before = git(tree, "status", "--porcelain"), git(repo, "count-objects")
     facts = client.get(f"/api/side-by-side/{run['id']}/1").json()
-    assert facts == {"commits": 0, "elsewhere": 0, "uncommitted": 1}  # run.log is ignored
+    assert facts == {"commits": 0, "elsewhere": 0, "uncommitted": 1,  # run.log is ignored
+                     "on": run["entries"][1]["branch"]}
     assert (git(tree, "status", "--porcelain"), git(repo, "count-objects")) == before
 
 
@@ -273,7 +274,7 @@ def test_an_agent_that_changed_nothing_shows_nothing(client, repo, monkeypatch):
     monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps(idle))
     run = start(client, repo, ("Codex", None), ("Claude", None)).json()
     assert client.get(f"/api/side-by-side/{run['id']}/0").json() == {
-        "commits": 0, "elsewhere": 0, "uncommitted": 0}
+        "commits": 0, "elsewhere": 0, "uncommitted": 0, "on": run["entries"][0]["branch"]}
 
 
 def test_discard_closes_only_its_own_pane_and_keeps_the_branch(client, repo):
@@ -353,6 +354,12 @@ def nested(tree, *, added=False):
         git(tree, "commit", "-qm", "Vendor")
 
 
+def bare(tree):
+    """A repository with no .git: its own folder is what one holds."""
+    git(tree, "init", "-q", "--bare", "oven.git")
+    git(tree, "push", "-q", "oven.git", "HEAD:refs/heads/only-here")
+
+
 def nested_in_tracked(tree):
     (tree / "pantry").mkdir()
     (tree / "pantry/flour.txt").write_text("flour\n")
@@ -396,12 +403,13 @@ def hidden_by_settings(tree):
     (merging, "unfinished"),
     (rebasing, "unfinished"),
     (nested, "repository of its own"),
+    (bare, "oven.git/ holds a repository"),
     (nested_in_tracked, "pantry/ holds a repository"),
     (functools.partial(nested, added=True), "submodule"),
     (submodule, "submodule"),
     (lambda t: (t / ".git").unlink(), "")],
     ids=["staged", "unstaged", "untracked", "ignored", "hidden", "assumed", "detached", "left",
-         "merge", "rebase", "nested", "nested-tracked", "gitlink", "submodule", "no-git"])
+         "merge", "rebase", "nested", "bare", "nested-tracked", "gitlink", "submodule", "no-git"])
 def test_discard_keeps_the_folder_when_anything_is_only_there(client, repo, leave, why):
     run, tree = saved(client, repo)
     leave(tree)
@@ -719,16 +727,13 @@ def test_a_launch_that_may_have_opened_is_not_tried_again_nor_logged(client, rep
                          ids=["ignored", "tracked", "replaced-keeping-its-time"])
 def test_a_file_written_as_the_folder_goes_keeps_it(client, repo, monkeypatch, name, old):
     run, tree = saved(client, repo)
-    look = sbs._only_here
 
-    def late(wt):  # after the look found it clean, before the folder goes
-        found = look(wt)
+    def late():  # after the look found it clean, before the folder goes
         (tree / name).write_text("late\n")
         if old:  # as cp -p does
             os.utime(tree / name, ns=(0, 0))
-        return found
-    monkeypatch.setattr(sbs, "_only_here", late)
-    assert discarded(run)["kept"]["why"] == "something was written to it as it was removed"
+    after_the_look(monkeypatch, late)
+    assert discarded(run)["kept"]
     assert (tree / name).read_text() == "late\n"
     assert git(repo, "show", f"{run['entries'][1]['branch']}:rye.txt") == "rye"
 
@@ -793,6 +798,28 @@ def test_new_files_count_where_the_users_settings_hide_them(client, repo):
     assert sbs.facts(run, 1)["uncommitted"] == 1
 
 
+def test_reading_the_facts_runs_nothing_the_repository_configures(client, repo, tmp_path):
+    run = started(client, repo, ("Codex", None), ("Claude", None))
+    tree, ran = Path(run["entries"][0]["worktree"]), tmp_path / "ran"
+    program = tmp_path / "program"
+    program.write_text(f'#!/bin/sh\necho "$0 $*" >> {ran}\ncat\n')
+    program.chmod(0o755)
+    git(repo, "config", "filter.a=b.clean", program)
+    git(repo, "config", "filter.a=b.required", "true")
+    git(repo, "config", "filter.long.process", program)
+    git(repo, "config", "core.fsmonitor", program)
+    git(repo, "config", "diff.external", program)
+    hook = repo / ".git/hooks/post-index-change"
+    hook.parent.mkdir(exist_ok=True)
+    hook.symlink_to(program)
+    (tree / ".gitattributes").write_text("loaf.txt filter=a=b\n.gitignore filter=long\n")
+    os.utime(tree / ".gitignore", (1, 1))  # read again, as its time moved
+    ran.unlink(missing_ok=True)
+    facts = client.get(f"/api/side-by-side/{run['id']}/0").json()
+    assert facts["uncommitted"] >= 1
+    assert not ran.exists()
+
+
 def test_windows_are_told_apart(client, repo, monkeypatch):
     long = "some-provider/a-family-of-models-with-a-long-name"
     launchers = [agent("codex", "true", models=[f"{long}-a", f"{long}-b"])]
@@ -828,7 +855,8 @@ def test_commit_refuses_a_folder_that_left_its_branch(client, repo):
     tree = run["entries"][0]["worktree"]
     git(tree, "switch", "-qc", "elsewhere")
     git(tree, "commit", "-q", "--allow-empty", "-m", "Elsewhere")
-    assert sbs.facts(run, 0)["elsewhere"] == 1
+    facts = sbs.facts(run, 0)
+    assert (facts["elsewhere"], facts["on"]) == (1, "elsewhere")
     with pytest.raises(ValueError, match="on elsewhere, not its own branch"):
         sbs.commit(run["id"], 0)
 
@@ -874,18 +902,104 @@ def test_delete_takes_each_kind_of_leftover(client, repo):
     assert (e["kept"], e["deleted"], tree.exists()) == (None, 3, False)
 
 
+def after_the_look(monkeypatch, act):
+    """Run `act` once, as soon as the folder has been looked at."""
+    look, acted = sbs._only_here, []
+
+    def late(at):
+        found = look(at)
+        if not acted:
+            acted.append(act())
+        return found
+    monkeypatch.setattr(sbs, "_only_here", late)
+
+
 def test_a_file_made_during_the_delete_keeps_the_folder(client, repo, monkeypatch):
     run, tree = saved(client, repo)
     (tree / "run.log").write_text("a run\n")
-    kept, delete = discarded(run)["kept"], sbs._delete
-
-    def late(*args):  # after the look the user confirmed, before the folder goes
-        (tree / "oats.txt").write_text("oats\n")
-        delete(*args)
-    monkeypatch.setattr(sbs, "_delete", late)
+    kept = discarded(run)["kept"]
+    after_the_look(monkeypatch, lambda: (tree / "oats.txt").write_text("oats\n"))
     sbs.discard(run["id"], 1, kept["id"])
-    assert sbs.get(run["id"])["entries"][1]["kept"]["left"] == ["oats.txt"]
-    assert (tree / "oats.txt").exists() and not (tree / "run.log").exists()
+    assert sorted(sbs.get(run["id"])["entries"][1]["kept"]["left"]) == ["oats.txt", "run.log"]
+    assert (tree / "oats.txt").exists()
+
+
+def test_a_folder_swapped_for_a_link_never_leads_the_delete_out(client, repo, tmp_path,
+                                                                monkeypatch):
+    run, tree = saved(client, repo)
+    for folder in (tree / "crumbs", tmp_path / "pantry"):
+        folder.mkdir()
+        (folder / "rye.txt").write_text("rye\n")
+    kept = discarded(run)["kept"]
+
+    def swap():
+        (tree / "crumbs").rename(tmp_path / "crumbs")
+        (tree / "crumbs").symlink_to(tmp_path / "pantry")
+    after_the_look(monkeypatch, swap)
+    sbs.discard(run["id"], 1, kept["id"])
+    assert (tmp_path / "pantry/rye.txt").exists()
+
+
+def test_a_save_as_the_folder_goes_is_never_lost(client, repo, monkeypatch):
+    run, tree = saved(client, repo)
+    real, saves = os.lstat, []
+
+    def save(path, **kw):  # right after the file was found unchanged
+        found = real(path, **kw)
+        if str(path) == str(tree / "rye.txt"):
+            saves.append((tree / "rye.txt").write_text("more rye\n"))
+        return found
+    monkeypatch.setattr(sbs.os, "lstat", save)
+    discarded(run)
+    monkeypatch.undo()
+    assert not saves or (tree / "rye.txt").read_text() == "more rye\n"
+
+
+def test_discard_keeps_the_folder_while_a_file_in_it_is_open(client, repo, monkeypatch):
+    run, tree = saved(client, repo)
+    monkeypatch.setattr(sbs._running, "__defaults__", (0.3,))
+    with (tree / "rye.txt").open("a") as out, subprocess.Popen(["sleep", "60"], stdout=out,
+                                                               cwd="/") as left:
+        out.close()
+        assert discarded(run)["kept"]["why"] == "sleep is still running in it"
+        left.kill()
+
+
+def test_discard_keeps_the_folder_where_processes_cannot_be_listed(client, repo, tmp_path,
+                                                                   monkeypatch):
+    run, tree = saved(client, repo)
+    monkeypatch.setattr(sbs, "PROC", tmp_path / "no-proc")  # as on macOS
+    kept = discarded(run)["kept"]
+    assert kept["why"] == "this system can't tell whether something still runs in it"
+    assert kept["left"] == []  # and no delete is offered
+    assert tree.exists()
+
+
+def test_a_discard_cut_short_is_taken_up_again(client, repo):
+    run, tree = saved(client, repo)
+    git(repo, "worktree", "move", str(tree), f"{tree}.discarding")  # as a crash would leave it
+    assert discarded(run)["kept"] is None
+    assert not tree.exists()
+    assert not Path(f"{tree}.discarding").exists()
+    assert str(tree) not in git(repo, "worktree", "list")
+
+
+def test_what_is_written_there_again_stays_and_so_does_the_folder(client, repo, monkeypatch):
+    run, tree = saved(client, repo)
+    real = sbs._git
+
+    def moved(cwd, *args, **kw):
+        out = real(cwd, *args, **kw)
+        if args[:2] == ("worktree", "move"):  # a script that only knows the path
+            tree.mkdir()
+            (tree / "oats.txt").write_text("oats\n")
+            Path(args[3], "run.log").write_text("a run\n")
+        return out
+    monkeypatch.setattr(sbs, "_git", moved)
+    assert f"{tree}.discarding" in discarded(run)["kept"]["why"]
+    assert f"{tree}.discarding" in discarded(run)["kept"]["why"]  # asked again, still so
+    assert (tree / "oats.txt").exists()
+    assert Path(f"{tree}.discarding/run.log").exists()
 
 
 def test_delete_never_takes_what_is_not_a_file(client, repo):

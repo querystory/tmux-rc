@@ -25,6 +25,7 @@ MOST = 4  # entries in a run: each is a full agent on the user's own plan, and a
 NONE = -1  # the pick that keeps no entry: an answer too, and what lets every one be discarded
 PROMPT_BYTES = 12_000  # tmux refuses a command over 16 KB, and the prompt travels in one
 MODELS_TTL = 600
+PROC = Path("/proc")
 RETRY, YOUNG = 60, 86400  # seconds between looks for an entry's transcript, and until when
 # How each agent takes an opening prompt and stays interactive (the flags before it), and
 # the arguments that make it list its own models. Every one of them takes `--model`.
@@ -203,11 +204,12 @@ def source(cwd: str) -> dict:
             "ignored": sorted(ignored, key=lambda p: not Path(p).name.startswith(".env"))[:3]}
 
 
-def _changed(top: str | Path, untracked: str = "normal") -> list[str]:
+def _changed(top: str | Path, untracked: str = "normal", *more: str,
+             env: dict | None = None) -> list[str]:
     """Each changed or untracked file, also where the user's settings hide the untracked. No
     optional locks: an agent may be using git there."""
     return _git(top, "--no-optional-locks", "status", "--porcelain",
-                f"--untracked-files={untracked}").splitlines()
+                f"--untracked-files={untracked}", *more, env=env).splitlines()
 
 
 def models(entry: dict, cwd: str) -> list[str]:
@@ -388,7 +390,25 @@ def facts(run: dict, n: int) -> dict:
         return int(_git(at, "rev-list", "--count", *ref.split(), f"^{run['base']}"))
     # Its branch is what a merge takes: work not committed, or committed elsewhere, is not on it.
     return {"commits": since(branch), "elsewhere": since(f"HEAD ^{branch}") if here else 0,
-            "uncommitted": len(_changed(at)) if here else 0}
+            "uncommitted": len(_changed(at, "normal", "--ignore-submodules=dirty",
+                                        env=_inert(at))) if here else 0,
+            "on": _git(at, "rev-parse", "--abbrev-ref", "HEAD").strip() if here else None}
+
+
+def _inert(wt: str) -> dict[str, str]:
+    """What keeps git from running a program the repository configures, for a look any page
+    can ask for: its fsmonitor, hooks and content filters (git has no switch for all of
+    those). The user's own, such as Git LFS's, are theirs and still run."""
+    listed = _git(wt, "config", "--includes", "--show-scope", "--name-only", "--list", "-z")
+    fields = listed.split("\0")[:-1]
+    off = {"core.fsmonitor": "false", "core.hooksPath": os.devnull}
+    for scope, key in zip(fields[::2], fields[1::2], strict=True):
+        if scope in ("local", "worktree") and key.startswith("filter."):
+            off[key] = "false" if key.endswith(".required") else ""
+    had = int(tmux.safe_env().get("GIT_CONFIG_COUNT") or 0)
+    return {"GIT_CONFIG_COUNT": str(had + len(off)), "GIT_NO_LAZY_FETCH": "1",
+            **{f"GIT_CONFIG_{part}_{n}": text for n, pair in enumerate(off.items(), had)
+               for part, text in zip(("KEY", "VALUE"), pair, strict=True)}}
 
 
 def _ours(entry: dict) -> tmux.Pane | None:
@@ -405,30 +425,29 @@ UNFINISHED = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "se
               "rebase-merge", "rebase-apply")
 
 
-def _only_here(wt: str) -> tuple[str | None, list[str], str, list[str]]:
+def _only_here(wt: str) -> tuple[str | None, list[str], str]:
     """Why removing the worktree would lose something, or None. It asks whether anything at
     all exists only there, and saves nothing itself: each kind of state saved is one more to
     get wrong. Branches, tags and stashes are the repository's, so what is on them is safe.
     When files are all it would lose, those too, for the user to decide on, and an id that
-    changes with any name in them, also inside a folder git shows as one name. Last, what is
-    inside those folders, a folder before its contents."""
+    changes with any name in them, also inside a folder git shows as one name."""
     top, own = _git(wt, "rev-parse", "--path-format=absolute", "--show-toplevel",
                     "--git-dir").splitlines()
     if not os.path.samefile(top, wt):  # its .git is gone, and git found a repository above it
-        return "it is no longer a worktree", [], "", []
+        return "it is no longer a worktree", [], ""
     if _unfinished(own):
-        return "a merge, rebase or the like is unfinished", [], "", []
+        return "a merge, rebase or the like is unfinished", [], ""
     if os.path.exists(f"{own}/locked"):  # git worktree lock: git itself wants it forced twice
-        return "it is locked", [], "", []
+        return "it is locked", [], ""
     if any(not x.startswith("H ") for x in _git(wt, "ls-files", "-v").splitlines()):
         # assume-unchanged hides edits
-        return "some files are marked for git to overlook", [], "", []
+        return "some files are marked for git to overlook", [], ""
     # Every commit HEAD has been at here: that log goes with the folder.
     been = {"HEAD", *_git(wt, "log", "-g", "--format=%H", "HEAD").split()}
     if int(_git(wt, "rev-list", "--count", *been, "--not", "--branches", "--tags")):
-        return "it has commits that are on no branch", [], "", []
+        return "it has commits that are on no branch", [], ""
     if any(x.startswith("160000") for x in _git(wt, "ls-files", "-s").splitlines()):
-        return "it has a submodule", [], "", []
+        return "it has a submodule", [], ""
     # Every option spelled out: the user's own settings may hide untracked files or submodules.
     left = _git(wt, "--no-optional-locks", "status", "--porcelain", "-z",
                 "--ignored", "--no-renames", "--untracked-files=normal",
@@ -436,58 +455,53 @@ def _only_here(wt: str) -> tuple[str | None, list[str], str, list[str]]:
     names = [x[3:] for x in left]
     folders, inside = tuple(f"{wt}/{x}" for x in names if x.endswith("/")), []
     for at, dirs, files in os.walk(wt):  # a repository in a tracked folder is not in status
-        if at != wt and ".git" in [*dirs, *files]:
-            return f"{os.path.relpath(at, wt)}/ holds a repository of its own", [], "", []
+        # A bare one has no .git: its own folder is what one holds.
+        here = {*dirs, *files}
+        if at != wt and (".git" in here or here >= {"HEAD", "objects", "refs"}):
+            return f"{os.path.relpath(at, wt)}/ holds a repository of its own", [], ""
         if f"{at}/".startswith(folders):
-            inside += (f"{at}/{x}" for x in dirs + files)
+            inside += (os.path.relpath(f"{at}/{x}", wt) for x in dirs + files)
     which = hashlib.sha256("\0".join(names + inside).encode()).hexdigest()[:16]
     if not left:
-        return None, [], which, []
+        return None, [], which
     return ("it holds files git ignores" if all(x.startswith("!!") for x in left)
-            else "it has uncommitted changes"), left, which, inside
+            else "it has uncommitted changes"), left, which
 
 
-def _delete(wt: str, left: list[str], inside: list[str]) -> None:
-    """Delete the files the user was shown, one by one, and nothing that came since: a file
-    made after the look keeps its folder, so the look after this one finds it."""
-    if tracked := [x[3:] for x in left if x[0] not in "?!"]:
-        _git(wt, "--literal-pathspecs", "restore", "--source=HEAD", "--staged", "--worktree",
-             "--", *tracked)
-    loose = [f"{wt}/{x[3:]}" for x in left if x[0] in "?!"]
-    for path in [*reversed(inside), *loose]:  # a folder after its contents
-        try:
-            if os.path.isdir(path) and not os.path.islink(path):
-                os.rmdir(path)
-            else:
-                os.unlink(path)
-        except OSError:  # gone already, or something new is in it
-            continue
-
-
-def _remove(wt: str, looked: int) -> bool:
-    """Remove a worktree found clean one tracked file at a time, never recursively: anything
-    written there since the look at `looked` (ns), a save to a tracked file or an ignored
-    file git's own remove would take, keeps the folder, still a worktree. Whether it is gone."""
-    own = _git(wt, "rev-parse", "--path-format=absolute", "--git-dir").strip()
-    for name in _git(wt, "ls-files", "-z").split("\0")[:-1]:
-        with contextlib.suppress(FileNotFoundError):
-            if os.lstat(f"{wt}/{name}").st_ctime_ns < looked:  # ctime: no tool sets it back
-                os.unlink(f"{wt}/{name}")
-    for at, _, _ in os.walk(wt, topdown=False):
-        with contextlib.suppress(OSError):  # not empty: something new is in it
-            if at != wt:
-                os.rmdir(at)
-    if os.listdir(wt) != [".git"]:
-        return False
-    pointer = Path(f"{wt}/.git").read_bytes()
-    os.unlink(f"{wt}/.git")
+def _remove(repo: str, wt: str, delete: str | None) -> tuple[dict | None, int]:
+    """Remove a worktree nothing is only in, or only the files `delete` names (an id the user
+    was shown them with): why it stays, or None, and how many files went. It is looked at, moved
+    aside, then looked at again: nothing can be written to it under its new name, as no process
+    has anything in it open, so what that look finds is all the removal can take."""
+    aside = f"{wt}.discarding"
+    both = {"why": f"its files are in {aside}, as something was written to its old place"}
+    if os.path.isdir(aside):  # it was not finished with, or the daemon stopped in between
+        if os.path.lexists(wt):
+            return both, 0
+        _git(repo, "worktree", "move", aside, wt)
+    if not os.path.isdir(wt):
+        return None, 0
+    for at in (wt, aside):
+        if at == aside:
+            _git(repo, "worktree", "move", wt, aside)
+        why, left, which = _running(at), [], ""
+        if not why:
+            why, left, which = _only_here(at)
+        if why and not (left and delete == which):
+            if at == aside:
+                if os.path.lexists(wt):
+                    return both, 0
+                _git(repo, "worktree", "move", aside, wt)
+            # Every name: `delete` removes all of them, so the user sees all.
+            names = [x[3:] for x in left]
+            return {"why": why, "left": names, "count": len(names), "id": which}, 0
     try:
-        os.rmdir(wt)
-    except OSError:  # written to just now: it stays a worktree
-        Path(f"{wt}/.git").write_bytes(pointer)
-        return False
-    shutil.rmtree(own)  # its record in the repository, as `git worktree remove` does
-    return True
+        shutil.rmtree(aside)
+    except OSError as e:
+        return {"why": f"not all of it could be deleted ({e.strerror or e}), in {aside}"}, 0
+    _git(repo, "worktree", "remove", "--force", aside)  # its record
+    return ({"why": "something was written to it as it was removed"} if os.path.lexists(wt)
+            else None), len(left)
 
 
 def _unfinished(own: str) -> bool:
@@ -536,45 +550,33 @@ def discard(run_id: str, n: int, delete: str | None = None) -> str | None:
                              else "that is the one you picked")
         pane = _ours(e)
         closed = pane.id if pane and tmux.kill_pane(pane.id, pane.pid) else None
-        kept, deleted = None, 0
-        if os.path.isdir(e["worktree"]):
-            try:
-                looked = time.time_ns()
-                why, left, which = _running(e["worktree"]), [], ""
-                if not why:
-                    why, left, which, inside = _only_here(e["worktree"])
-                if left and delete == which:
-                    _delete(e["worktree"], left, inside)
-                    deleted = len(left)
-                    looked = time.time_ns()
-                    why, left, which, _ = _only_here(e["worktree"])  # what came since stays
-                if why:  # every name: `delete` removes all of them, so the user sees all
-                    names = [x[3:] for x in left]
-                    kept = {"why": why, "left": names, "count": len(names), "id": which}
-                elif not _remove(e["worktree"], looked):
-                    kept = {"why": "something was written to it as it was removed"}
-            except ValueError as no:
-                kept = {"why": f"git would not remove it ({no})"}
+        try:
+            kept, deleted = _remove(run["git"], e["worktree"], delete)
+        except ValueError as no:
+            kept, deleted = {"why": f"git would not remove it ({no})"}, 0
         change(run_id, lambda r: r["entries"][n].update(
             discarded=time.time(), kept=kept, deleted=deleted or e.get("deleted", 0)))
         return closed
 
 
 def _working_in(folder: str) -> list[str]:
-    """The processes whose directory is in `folder`, by name."""
+    """The processes whose directory, or a file they hold open, is in `folder`, by name."""
     found = []
-    for proc in Path("/proc").glob("[0-9]*"):
-        try:
-            if Path(os.readlink(proc / "cwd")).is_relative_to(folder):
-                found.append((proc / "comm").read_text().strip())
-        except OSError:  # ended since the listing, or another user's
-            continue
+    for proc in PROC.glob("[0-9]*"):
+        with contextlib.suppress(OSError):  # ended since the listing, or another user's
+            for link in (proc / "cwd", *(proc / "fd").iterdir()):
+                with contextlib.suppress(OSError):
+                    if Path(os.readlink(link)).is_relative_to(folder):
+                        found.append((proc / "comm").read_text().strip())
+                        break
     return found
 
 
 def _running(folder: str, wait: float = 5) -> str | None:
     """What still runs in the worktree once the closed agent has had time to end: it could
     write there after the look at what it holds."""
+    if not (PROC / "self").exists():  # macOS
+        return "this system can't tell whether something still runs in it"
     until = time.monotonic() + wait
     while (names := _working_in(os.path.realpath(folder))) and time.monotonic() < until:
         time.sleep(0.05)
@@ -597,7 +599,7 @@ def _sources(entries: list[dict]) -> dict[str, str]:
         return {}
     _looked.update(dict.fromkeys(due, now))
     # Codex has no hook that indexes a session as it goes, and each account has its own.
-    for home in accounts.codex_homes() if "codex" in due.values() else [None]:
+    for home in (accounts.codex_homes() if "codex" in due.values() else []) or [None]:
         agent_history.reconcile(home)
     return {cwd: s["source"] for cwd, s in agent_history.first_in(due).items() if s.get("source")}
 

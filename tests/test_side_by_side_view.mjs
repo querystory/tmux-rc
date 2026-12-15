@@ -311,7 +311,7 @@ test("a pick says where the work is, and a tap commits it", { skip }, async () =
   const api = await demo.startDemo();
   try {
     let pick = 0, uncommitted = 2;
-    const facts = [{ get uncommitted() { return uncommitted; }, get commits() { return uncommitted ? 0 : 1; } }, { commits: 1 }, { elsewhere: 1 }], sent = [];
+    const facts = [{ get uncommitted() { return uncommitted; }, get commits() { return uncommitted ? 0 : 1; } }, { commits: 1 }, { elsewhere: 1, uncommitted: 2, on: "try-again" }], sent = [];
     const page = await api.open(demo.PHONE, "light", "#view=compare", undefined, async (page) => {
       await withRun((run) => { run.pick = pick; }, facts)(page);
       await page.route("**/api/side-by-side/*/commit", async (r) => { sent.push(r.request().postDataJSON()); uncommitted = 0;
@@ -324,7 +324,7 @@ test("a pick says where the work is, and a tap commits it", { skip }, async () =
     await says("Its work is committed on");
     assert.deepEqual(sent, [{ entry: 0 }]);
     await again(1); await says("Its work is committed on");
-    await again(2); await says("Not on its branch. 1 commit is on another branch");
+    await again(2); await says("Not on its branch. .* is on try-again now, with 1 commit and 2 uncommitted changes that .* does not have"); // which Commit would refuse
     assert.equal(await page.locator("[data-commit]").count(), 0);
     await page.unrouteAll({ behavior: "ignoreErrors" });
   } finally { await api.close(); }

@@ -81,7 +81,9 @@ Another agent's card falls back to the headline.
 **Where the work is comes from git, never from the agent.** An agent that ran into a refused
 permission can exit saying it succeeded with nothing changed, so its card says "No files changed".
 Looking only counts commits and uncommitted files, so it disturbs neither the agent nor the
-repository. Model and cost are what the agent's own screen shows, and left out otherwise. tmux-rc
+repository. Any web page can trigger a GET, so this one runs no program the repository configures:
+its fsmonitor, hooks and content filters are off. A file behind such a filter (git-crypt's, say) may
+then count as changed when it is not, which errs toward the warning. Model and cost are what the agent's own screen shows, and left out otherwise. tmux-rc
 runs no tests and says so.
 
 **Each agent is asked for a report.** Its prompt asks for a short one as a scratch page, in a
@@ -108,24 +110,26 @@ folder and the window stay, and merging is the user's: a one-tap merge would be 
 repository takes changes. But only what is on the branch can be merged, and some agents cannot put
 it there: Codex's sandbox may not write to a worktree's git directory, so its branch stays where it
 began. The card says so, and offers to commit the work to the branch. That runs only on the tap, as
-the user: their identity, their hooks and the PATH their shells have.
+the user: their identity, their hooks and the PATH their shells have. A folder its agent left on another
+branch gets no such offer, as a commit there would not land on its branch; the card says where it is.
 
 **Discarding never deletes what is only there.** It is offered only after a pick, asked for
 twice, and never for the pick itself. It closes the agent's pane, never others the user put in
 its window, and only while it holds the process this run started, because tmux reuses pane ids.
 The folder is then removed only if nothing exists there alone; otherwise it stays, and the card
 says where and why. Uncommitted or ignored files, commits on no branch, an unfinished merge or
-rebase, a repository inside it or a process still running each keep it. Branches and stashes
-belong to the repository, so what is on them is safe. The removal is never recursive: it
-deletes the tracked files not saved since the look and then only empty folders, because git's
-own unforced remove would still take an ignored file written after it. A locked worktree stays.
+rebase, a repository inside it (a bare one too) or a process still running each keep it, and so
+does a system that cannot list its processes, such as macOS. Branches and stashes belong to the
+repository, so what is on them is safe. A locked worktree stays. When files are all that keeps a
+folder, the card names them and offers to delete them with it, and does so only while that list is
+still what is there.
 
-An earlier version saved whatever it found onto the branch and then forced the removal. Each
-review found another state it missed: submodules, then content staged and edited again. Asking
-whether anything is there is one question; saving every kind of it is an open list. When files are all that keeps a
-folder, the card names them and offers to delete them with it, and does so only while that list
-is still what is there. It deletes those files one by one and then removes the folder the same way, so
-a file made in between keeps the folder. Nothing else can be deleted from here.
+A look and a removal are two moments, and work saved between them must not go. So the folder is
+looked at, moved aside, and looked at again before it is removed. No process has a file or a
+directory open in it by then, and none knows its new name, so nothing can change what the second
+look found. Two earlier ways fell short: saving whatever was found onto the branch before forcing
+the removal (each review found another state it missed), and checking each file's time just before
+deleting it, which a save in between, or a folder swapped for a link, still got past.
 
 **The record is local and is kept.** Prompt, commit, entries, times and pick are in one file in the
 state directory. A run settled months ago is still a fair comparison, and enough of them are

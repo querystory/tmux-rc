@@ -70,9 +70,10 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   function where(e, f, p, n) {
     if (!f || f.error) return "";
     const branch = `<code>${esc(e.branch)}</code>`, folder = `<code>${esc(home(e.worktree))}</code>`;
+    // A commit there would not land on its branch either.
+    if (f.on && f.on !== e.branch && (f.uncommitted || f.elsewhere)) return `<div class="sbs-where"><p>${licon("alert", 16)}<span><b>Not on its branch.</b> ${folder} is on ${f.on === "HEAD" ? "no branch" : `<code>${esc(f.on)}</code>`} now, with ${[f.elsewhere && some(f.elsewhere, "commit"), f.uncommitted && some(f.uncommitted, "uncommitted change")].filter(Boolean).join(" and ")} that ${branch} does not have.</span></p></div>`;
     if (f.uncommitted) return `<div class="sbs-where"><p>${licon("alert", 16)}<span><b>Not on its branch yet.</b> ${some(f.uncommitted, "change")} ${f.uncommitted === 1 ? "is" : "are"} only in ${folder}, so merging ${branch} would ${f.commits ? "leave them out" : "bring nothing"}.</span></p>
       <button type="button" class="primary" data-commit="${n}" aria-disabled="${!!busy || !!(p && isRunning(p))}" data-why="${busy ? "Still working on the last tap." : "Its agent is still working. Commit once it stops."}">${licon("check", 16)}${busy === "commit" ? "Committing..." : "Commit to its branch"}</button></div>`;
-    if (f.elsewhere) return `<div class="sbs-where"><p>${licon("alert", 16)}<span><b>Not on its branch.</b> ${some(f.elsewhere, "commit")} ${f.elsewhere === 1 ? "is" : "are"} on another branch, or none, in ${folder}.</span></p></div>`;
     return `<p class="sbs-next">${f.commits ? `Its work is committed on ${branch}. Merging it is yours.` : "It changed nothing, so there is nothing to merge."}</p>`;
   }
   // The run on screen: the one tapped, else the only one waiting (or the only one at all).
@@ -259,7 +260,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
       runs = [run, ...runs];
       if (mine()) { q("#compare-prompt").value = ""; dialog.close(); show(); at = run.id; render(); } // known before the view draws, or it opens an older one
       else { render(); past(); notice("The comparison started. It is under Side by side.", 6000); } // the sheet holds a newer draft, or was left
-    } catch (err) { say(err.detail || "Starting could not be confirmed. Check the list before trying again."); load().then(past); look(true); } // the repository may be what changed
+    } catch (err) { (dialog.open ? say : notice)(err.detail || "Starting could not be confirmed. Check the list before trying again."); load().then(past); look(true); } // the repository may be what changed
     starting = false; paint();
   };
 
