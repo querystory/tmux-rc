@@ -10,7 +10,12 @@ before(async () => { api = await demo?.startDemo(); });
 after(() => api?.close());
 
 const open = (hash = "#pane=%259", { size = demo.PHONE, ...rest } = {}) => api.open(size, "light", hash, rest.socket, rest.prepare);
-const goto = (page, pane) => page.evaluate((id) => { location.hash = `pane=${encodeURIComponent(id)}`; }, pane);
+// Each pane's title differs, so a new one says its composer is the one on screen.
+const goto = async (page, pane) => {
+  const was = await page.locator("#pane-title").textContent();
+  await page.evaluate((id) => { location.hash = `pane=${encodeURIComponent(id)}`; }, pane);
+  await page.waitForFunction((t) => ![t, "Loading pane"].includes(document.getElementById("pane-title").textContent), was);
+};
 const type = async (page, text, box = "#reply") => { await page.locator(box).click(); await page.keyboard.type(text); };
 const attach = async (page) => {
   const picker = page.waitForEvent("filechooser");
@@ -97,7 +102,6 @@ test("drafts and attached files, by pane", opts, async () => {
   const first = await name();
   await type(page, "try it headed");
   await goto(page, "%9");
-  await page.waitForFunction((was) => document.getElementById("pane-title").textContent !== was, first);
   const second = await name();
   assert.equal(await reload(page), `You’ll lose a draft for “${first}”.`);
   await page.click("#expunge-cancel");
@@ -107,11 +111,7 @@ test("drafts and attached files, by pane", opts, async () => {
   await type(page, "see this");
   assert.equal(await reload(page), `You’ll lose a draft for “${first}” and a draft for “${second}” with 1 attached file.`);
   await page.click("#expunge-cancel");
-  for (const pane of ["%2", "%3", "%4"]) {
-    await goto(page, pane);
-    await page.waitForFunction((id) => location.hash.includes(encodeURIComponent(id)) && !document.getElementById("reply").textContent, pane);
-    await type(page, "later");
-  }
+  for (const pane of ["%2", "%3", "%4"]) { await goto(page, pane); await type(page, "later"); }
   assert.match(await reload(page), /^You’ll lose a draft for “.*”, .* and 2 more\.$/);
   await confirm(page);
 });
@@ -177,21 +177,17 @@ test("no false drafts: blank, sent, or for a pane that has closed", opts, async 
   }) });
   await type(page, "   "); await page.keyboard.press("Shift+Enter");
   await goto(page, "%2");
-  await page.waitForFunction(() => document.getElementById("reply").innerHTML === "");
   await page.locator("#reply").evaluate((box) => { box.innerHTML = "<div><br></div><div><br></div>"; }); // as iOS leaves one
   await goto(page, "%3");
-  await page.waitForFunction(() => document.getElementById("reply").innerHTML === "");
   await type(page, "go on"); await page.click("#send");
   await page.waitForFunction(() => document.getElementById("draft-status").textContent === "Sent");
   await goto(page, "%4");
-  await page.waitForFunction(() => document.getElementById("draft-status").textContent !== "Sent");
   await type(page, "never mind");
   await goto(page, "%9");
-  await page.waitForFunction(() => document.getElementById("reply").innerHTML === "");
   assert.match(await reload(page), /^You’ll lose a draft for “[^”]*”\.$/);
   await page.click("#expunge-cancel");
   closed = "%4";
-  await page.waitForTimeout(1500);
+  for (let polls = 0; polls < 3; polls++) await page.waitForResponse("**/api/state*"); // the third is asked for once the second, without it, is in
   assert.equal(await reload(page), "");
 });
 
