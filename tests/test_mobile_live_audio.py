@@ -1020,6 +1020,7 @@ process.once('beforeExit', () => assert.ok(completed, 'playback test left a pend
   say({type: 'audio', data: Buffer.from(onset.buffer).toString('base64'), sample_rate: 16000,
        continuous: true});
   assert.equal(ctx.played.length, count + 1);
+  assert.equal(ctx.played.at(-1).buffer.getChannelData(0)[1500], -5000 / 0x8000);
   say({type: 'interrupted'});
   assert.ok(ctx.played.filter((s) => s.at + 0.1 > ctx.currentTime).every((s) => s.stopped));
   stream(5000); assert.equal(ctx.played.at(-1).at, ctx.currentTime);
