@@ -55,7 +55,8 @@ def stop():
         subprocess.run(["tmux", "-L", os.environ["TMUXRC_TMUX_SOCKET"], "kill-pane", "-t", pane],
                        check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     deadline = time.time() + 5
-    while R.alive(server) and time.time() < deadline:
+    while R.alive(server):
+        assert time.time() < deadline, "the test's tmux server never exited, or nothing reaped it"
         time.sleep(0.05)
 
 
