@@ -1155,7 +1155,7 @@ async def live_frame(
             # changed ⇒ send the new colored frame; else unchanged, client re-holds. Every
             # answer says whether the app is full screen, so the view's Auto fit follows one
             # coming and going (openbus/fit.py), even when that leaves the text unchanged.
-            alt = await asyncio.to_thread(fit.alternate, pane_id)
+            alt = "a" in screen.partition(".")[0]  # the capture says (tmux.capture_rows)
             new = {"text": text, "top": top, "screen": screen} if changed else {}
             return {"frame": h, "alt": alt, **new}
         await asyncio.sleep(LIVE_CHECK_SECONDS)
@@ -1568,11 +1568,18 @@ def _single_pane(refuse, what: str):
         refuse(409, f"single-pane mode (TMUXRC_TARGET) cannot show {what}")
 
 
-@app.get("/api/accounts")
-def get_accounts():
-    """The agent accounts (accounts.py), the panes on each, and sessions' defaults."""
+def _local_accounts() -> dict:
     watcher = app.state.watcher
     return accounts.report(list(watcher.states), watcher.pane_birth)
+
+
+_accounts_answer = Shared(_local_accounts)  # every open tab asks as a pane opens or closes
+
+
+@app.get("/api/accounts")
+async def get_accounts():
+    """The agent accounts (accounts.py), the panes on each, and sessions' defaults."""
+    return await _accounts_answer()
 
 
 @app.post("/api/accounts")

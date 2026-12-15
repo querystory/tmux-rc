@@ -15,7 +15,7 @@ import socket
 import sqlite3
 import time
 from contextlib import contextmanager
-from functools import partial
+from functools import lru_cache, partial
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -101,6 +101,17 @@ def grouped(panes: list[dict]) -> tuple[list[int], list[dict]]:
         for key in ("foreground", "background"):
             group[key] = sum_counts(members, key)
     return counts, list(groups.values())
+
+
+NOTHING = {"n": None, "groups": [], "foreground": None, "background": None}
+
+
+def counted_in(panes: list[dict], *, versioned: bool = False) -> dict:
+    """What one chart sample says of an inventory. An unversioned empty one measured nothing."""
+    counts, groups = grouped(panes)
+    return {"n": counts, "groups": groups,
+            **{key: sum_counts(groups, key) if panes or versioned else None
+               for key in ("foreground", "background")}}
 
 
 def pane_key(server: str, pane_id: str, birth: str | None) -> str:
@@ -264,6 +275,9 @@ class History:
             if host != socket.gethostname():
                 raise ValueError("History database belongs to another host")
         path.chmod(0o600)
+        # A recorded inventory is never rewritten, and the charts ask for the same past ones
+        # again and again: decoding a big fleet's held the interpreter for most of a second.
+        self._inventory = lru_cache(maxsize=2048)(self._read_inventory)
         self._last = None
         self._written = 0.0
         self._failed = 0.0
@@ -428,6 +442,13 @@ class History:
             if goal is not None:
                 db.execute("INSERT INTO metadata VALUES (?, ?)", (GOAL_KEY, str(goal)))
 
+    def _read_inventory(self, payload_id: int) -> dict:
+        with self.connect() as db:
+            payload = json.loads(db.execute(
+                "SELECT panes FROM inventory_payloads WHERE id=?", (payload_id,)).fetchone()[0])
+        versioned = isinstance(payload, dict) and payload.get("version") == 2
+        return counted_in(payload["panes"] if versioned else payload, versioned=versioned)
+
     def query(self, window: str = "24h", now: float | None = None, lead: str | None = None) -> dict:
         """`window` sets the bucket size; `lead` adds that much earlier history at the same
         bucket size, so a client can average over a window that starts before the chart."""
@@ -459,14 +480,12 @@ class History:
             for bucket in range(int(start), int(now) + 1, step):
                 at = min(bucket + step - 0.001, now)
                 live = db.execute(
-                    "SELECT last_seen, panes FROM snapshots WHERE t<=? ORDER BY t DESC LIMIT 1",
-                    (at,),
+                    "SELECT last_seen, payload_id FROM snapshot_intervals WHERE t<=? "
+                    "ORDER BY t DESC LIMIT 1", (at,),
                 ).fetchone()
-                source, panes, versioned = "gap", None, False
+                source, counted = "gap", NOTHING
                 if live and at - live[0] <= COVERAGE:
-                    source, payload = "daemon", json.loads(live[1])
-                    versioned = isinstance(payload, dict) and payload.get("version") == 2
-                    panes = payload["panes"] if versioned else payload
+                    source, counted = "daemon", self._inventory(live[1])
                 elif live_start is None or at < live_start:
                     while cursor < len(records) and records[cursor][0] <= at:
                         t, uid, tool, state, valid_until = records[cursor]
@@ -476,13 +495,8 @@ class History:
                         cursor += 1
                     panes = [p for p in known.values()
                              if at - p["t"] <= BACKFILL_TTL and at < p["valid_until"]]
-                    if panes: source = "logs"
-                    else: panes = None
-                counts, groups = grouped(panes) if panes is not None else (None, [])
-                samples.append({"t": bucket * 1000, "n": counts,
-                                "groups": groups, "source": source,
-                                **{key: sum_counts(groups, key) if panes or versioned else None
-                                   for key in ("foreground", "background")}})
+                    if panes: source, counted = "logs", counted_in(panes)
+                samples.append({"t": bucket * 1000, "source": source, **counted})
         return {"samples": samples, "step": step * 1000, "first": first * 1000, "now": now * 1000,
                 "goal": int(goal[0]) if goal else None,
                 "states": STATES, "backfill_ttl": BACKFILL_TTL,

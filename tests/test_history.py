@@ -513,3 +513,16 @@ def test_lead_cannot_outgrow_the_bucket_budget(tmp_path):
     now = 100 * 86400
     assert len(h.query("1h", now=now, lead="90d")["samples"]) <= LEAD_BUCKETS + 1
     assert h.query("24h", now=now, lead="7d")["step"] == h.query("24h", now=now)["step"]
+
+
+def test_a_past_inventory_is_decoded_once_and_a_new_one_still_shows(tmp_path, monkeypatch):
+    h = History(tmp_path / "h.db")
+    h.record([pane()], "server", 600)
+    first = h.query(now=700)["samples"]
+    decoded, loads = [], json.loads
+    monkeypatch.setattr(json, "loads", lambda text: decoded.append(1) or loads(text))
+    assert h.query(now=700)["samples"] == first
+    assert not decoded
+    h.record([pane(), pane("%2")], "server", 720)
+    assert sum(h.query(now=790)["samples"][-1]["n"]) == 2
+    assert len(decoded) == 1  # the new one alone
