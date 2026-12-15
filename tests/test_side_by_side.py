@@ -608,6 +608,10 @@ def test_commit_refuses_to_lose_a_staged_version(client, repo):
     with pytest.raises(ValueError, match="staged, then changed again"):
         sbs.commit(run["id"], 1)
     assert git(tree, "show", ":rye.txt") == "staged"
+    git(tree, "restore", "--staged", "rye.txt")
+    git(tree, "rm", "-q", "--cached", "loaf.txt")  # a deletion staged, the file made again
+    with pytest.raises(ValueError, match="staged, then changed again"):
+        sbs.commit(run["id"], 1)
 
 
 def test_an_exit_capture_changes_the_stamp(client, repo):
@@ -615,6 +619,18 @@ def test_an_exit_capture_changes_the_stamp(client, repo):
     before = sbs.stamp()
     time.sleep(0.01)
     sbs._exit_file(run["entries"][0], 0).write_text("0\ndone\n")
+    assert sbs.stamp() != before
+
+
+def test_a_report_landing_changes_the_stamp(client, repo, tmp_path, monkeypatch):
+    (tmp_path / "scratch").mkdir()
+    monkeypatch.setenv("TMUXRC_SCRATCH_DIR", str(tmp_path / "scratch"))
+    run = started(client, repo, ("Codex", None), ("Claude", None))
+    before = sbs.stamp()
+    time.sleep(0.01)
+    folder = sbs.report(run["entries"][0])
+    folder.mkdir()
+    (folder / "thumb.webp").write_bytes(b"")  # late, with no pane changing
     assert sbs.stamp() != before
 
 

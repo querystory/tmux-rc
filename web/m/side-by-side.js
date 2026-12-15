@@ -31,6 +31,8 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
 
   // --- The view ---
   const paneOf = (e) => e.pane && e.server === server && panes?.find((p) => p.pane_id === e.pane && String(p.birth) === String(e.birth));
+  // An agent at its prompt with no report, never one at a dialog that Enter would answer.
+  const askable = (e) => { const p = paneOf(e); return !!(e.ask && p && !e.exit && !e.discarded && p.activity === "idle" && !needsYou(p) && !panePending(p)); };
   function state(e, f) {
     if (e.error) return "Did not start";
     if (e.discarded) return "Discarded";
@@ -56,7 +58,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     // one seen, once the pane is gone), and an agent never asked for one can be, once idle.
     // What git measured folds away below, for the pick.
     const report = e.report ? `<div class="link-group sbs-report" data-report="${n}"></div>` : "", now = (!e.report || e.report.pending) && (p ? paneHeadline(p) : e.said);
-    const asks = e.ask && p && !isRunning(p) && !e.discarded ? `<button type="button" class="sbs-ask-report" data-request="${n}"${dis}>${licon("fileText", 16)}Ask for a report</button>` : "";
+    const asks = askable(e) ? `<button type="button" class="sbs-ask-report" data-request="${n}"${dis}>${licon("fileText", 16)}Ask for a report</button>` : "";
     // An agent that went at once leaves nothing else to say why.
     const exit = e.exit ? `<div class="sbs-exit"><p>Exited with code ${e.exit.code}.${e.exit.output ? " The last it showed:" : ""}</p>${e.exit.output ? `<pre>${esc(e.exit.output)}</pre>` : ""}</div>` : "";
     // The delete button removes every one of them, so every name is there to read.
@@ -173,7 +175,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     if (b.act === "cancel") { asking = null; render(); }
     if (b.discard) act("discard", { entry: +b.discard, delete: b.delete || null });
     if (b.commit) act("commit", { entry: +b.commit });
-    if (b.request) { const e = current().entries[b.request], p = paneOf(e); if (p) ask(p.pane_id, e.ask).then((sent) => sent && notice("Asked for a report.", 4000)); }
+    if (b.request) { const e = current().entries[b.request]; if (askable(e)) ask(paneOf(e).pane_id, e.ask).then((sent) => sent && notice("Asked for a report.", 4000)); else render(); }
     if (b.act === "refresh") load().then(read);
   });
   const show = () => { at = null; const ready = load(); open(); ready.then(read); };

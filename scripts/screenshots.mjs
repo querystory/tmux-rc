@@ -119,7 +119,7 @@ const SHOTS = [
   // list, the runs waiting on a pick, and one of them with two reports in.
   ["mobile-compare-new", PHONE, "light", "", composeRun],
   ["mobile-compare-list", PHONE, "light", ""],
-  ["mobile-compare-runs", PHONE, "light", "#view=compare", (page) => page.waitForSelector(".sbs-run")],
+  ["mobile-compare-runs", PHONE, "light", "#view=compare", async (page) => { await page.click('[data-act="runs"]'); await page.waitForSelector(".sbs-run"); }],
   ["mobile-compare", PHONE, "light", "#view=compare", compareRun],
   ["wide-compare", WIDE, "light", "#view=compare", compareRun],
   ["mobile-attach", PHONE, "light", "#pane=%259", attachFile],
@@ -151,8 +151,7 @@ async function composeRun(page) {
   await page.locator("#compare-prompt").blur();
 }
 async function compareRun(page) {
-  await page.click(".sbs-run");
-  await page.waitForSelector(".sbs-report img:not([hidden])");
+  await page.waitForSelector(".sbs-report img:not([hidden])"); // the one run waiting opens at once
 }
 // A small invented file picked through the composer's Attach button (its chooser).
 async function attachFile(page) {

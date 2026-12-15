@@ -74,8 +74,12 @@ def runs() -> list[dict]:
 
 def stamp() -> str:
     """Changes with the record, so a client elsewhere knows to read it again."""
-    with contextlib.suppress(OSError):  # an exit capture changes what listing() says
-        return str(max(p.stat().st_mtime_ns for p in [store(), *root().glob("*/*.exit")]))
+    # An exit capture, a report or its thumbnail changes what listing() says.
+    reports = [f for r in runs() for e in r["entries"] if (d := report(e)) and d.is_dir()
+               for f in d.iterdir()]
+    with contextlib.suppress(OSError):
+        return str(max(p.stat().st_mtime_ns
+                       for p in [store(), *root().glob("*/*.exit"), *reports]))
     return ""
 
 
@@ -285,7 +289,7 @@ def _open(launcher: dict, model: str | None, entry: dict, n: int, prompt: str, r
     # went and what the window last showed are written to $0. In a subshell, as a launcher may
     # `exec` its agent.
     script = ("( " + launcher["command"] + ' "$@" ); code=$?; { echo "$code"; '
-              'tmux capture-pane -p -S -200 -t "$TMUX_PANE"; } > "$0"')
+              'tmux capture-pane -p -S -200 -t "$TMUX_PANE"; } > "$0"; exit "$code"')
     command = ["sh", "-c", script, str(_exit_file(entry, n)),
                *(["--model", model] if model else []), *AGENTS[launcher["icon"]][0],
                PROMPT.format(prompt=prompt)
@@ -507,7 +511,10 @@ def commit(run_id: str, n: int) -> dict:
                          + ", not its own branch. Open the pane to sort that out.")
     if _unfinished(_git(wt, "rev-parse", "--path-format=absolute", "--git-dir").strip()):
         raise ValueError("A merge, rebase or the like is unfinished there. Open the pane.")
-    if any(x[0] not in " ?" and x[1] != " " for x in _changed(wt)):
+    rows = _changed(wt)
+    # A staged file changed again, or a staged deletion made again (git lists it twice).
+    if any(x[0] not in " ?" and x[1] != " " for x in rows) or (
+            {x[3:] for x in rows if x[0] == "D"} & {x[3:] for x in rows if x[:2] == "??"}):
         raise ValueError("Some files were staged, then changed again: committing would lose "
                          "the staged version. Open the pane to sort that out.")
     _git(wt, "add", "-A")
