@@ -98,6 +98,7 @@ from . import (  # noqa: E402
     mentions,
     plan_usage,
     pr_notes,
+    pr_titles,
     pull_requests,
     report,
     restore,
@@ -934,6 +935,18 @@ def get_pr_shot(name: str):
     if name not in {f.name for f in folder.glob("*")}:
         raise HTTPException(404, "no such image")
     return FileResponse(folder / name, headers={"X-Content-Type-Options": "nosniff"})
+
+
+@app.get("/api/prs/files")
+def get_pr_files(repo: str, number: int):
+    """A listed PR's changed files: lines added and removed, and the start of each diff."""
+    if not any((f["repo"], f["number"]) == (repo, number)
+               for f in app.state.watcher.open_prs()["prs"]):
+        raise HTTPException(404, "no such pull request here")
+    files = pr_titles.read_files(repo, number)
+    if files is None:
+        raise HTTPException(502, "GitHub didn't answer")
+    return {"files": files}
 
 
 @app.post("/api/prs/resume")

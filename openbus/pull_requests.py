@@ -27,14 +27,14 @@ def status(f: dict, under: int | None = None) -> tuple[str, str, str, str]:
     it is stacked on. What its session can fix comes first: no one else's move helps until
     then. A PR whose only next step is to ask for a review is no decision, so it waits in a
     group of its own: counted as the user's call, it buried the real ones."""
-    def fix(why): return "fix", why, "session", "progress"
-    def wait(why, who): return "wait", why, who, "progress"
+    def fix(why): return "fix", why, "session", "fix"
+    def wait(why, who, group="wait"): return "wait", why, who, group
     people, base = f["people"], f["base"]
     approved = [who for who, said in people.items() if said == "APPROVED"]
     blocked = [who for who, said in people.items()
                if said == "CHANGES_REQUESTED" and who not in f["asked"]]
     if f["draft"]:
-        return wait("draft: its session is still building it", "session")
+        return wait("draft: its session is still building it", "session", "drafts")
     if f["conflicts"]:
         return fix(f"conflicts with {base}: merge {base} in")
     if f["ci"] == "red":
@@ -91,7 +91,7 @@ def _cells(f: dict) -> dict:
     approved = f["decision"] == "APPROVED" or (not asked and any(
         said == "APPROVED" and who in f["stands"] for who, said in people.items()))
     review = "changes requested" if blocked else "approved" if approved \
-        else "waiting" if asked else "none"
+        else "to be reviewed" if asked else "none"
     return {
         "ci": f["ci"],
         "copilot": f"{n} open" if n else "waiting" if f["copilot_asked"]
@@ -177,12 +177,15 @@ def report(read: dict, states: list[dict], pane_of, noise=frozenset(), notes=Non
         else:
             state, why, who, group = status(f, heads.get((f["repo"], f["base"]))) \
                 if ref not in read["reviews"] \
-                else ("call", f"{f['author']} asked for your review", "you", "reviews")
+                else ("call", f"review asked by {f['author']}", "you", "reviews")
             card |= {"state": state, "why": why, "who": who, "opened_at": f["opened_at"],
                      # Ready is the user's to act on, however long it has waited.
                      "group": group if touched > now - PARKED or group == "ready" else "parked",
-                     "opener": by["opener"], "size": f["size"], "lines": f["lines"],
-                     "files": f["files"], **_cells(f)}
+                     "opener": by["opener"], **{k: f[k] for k in (
+                         "size", "files", "counted", "areas", "flags")}, **_cells(f),
+                     # Irreversible changes, and effects on cost and speed: no path proves
+                     # one, so a reviewer's word on them goes here. Nothing writes it yet.
+                     "effects": None}
         out.append(card)
     if notes:
         notes.add(out, prs)

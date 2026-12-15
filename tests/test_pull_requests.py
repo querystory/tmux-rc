@@ -36,7 +36,7 @@ def node(number=1, ci="SUCCESS", threads=(), reviews=(ROUND,), asked=(), failed=
             "body": "", "url": f"https://github.com/{REPO}/pull/{number}", "viewerDidAuthor": True,
             "headRefName": f"bed-{number}", "baseRefName": "main", "mergedAt": None,
             "createdAt": "2026-06-01T00:00:00Z", "updatedAt": f"2026-06-03T00:00:{number:02}Z",
-            "isInMergeQueue": False, "additions": 7, "deletions": 2, "changedFiles": 2,
+            "isInMergeQueue": False, "headRefOid": commits[-1], "changedFiles": 2,
             "repository": {"nameWithOwner": REPO}, "author": ME,
             "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "reviewDecision": None,
             "files": {"nodes": [{"path": "beds/plan.py", "additions": 5, "deletions": 2},
@@ -62,21 +62,21 @@ REQUIRED = {"reviewDecision": "REVIEW_REQUIRED"}
 
 
 @pytest.mark.parametrize(("pr", "state", "why", "group"), [
-    (node(isDraft=True, ci="FAILURE"), "wait", "draft", "progress"),
-    (node(mergeable="CONFLICTING", ci="PENDING"), "fix", "conflicts with main", "progress"),
-    (node(ci="FAILURE", failed=["unit", "lint", "e2e"]), "fix", "CI red: unit, lint", "progress"),
-    (node(threads=[thread(), thread(PERSON)]), "fix", "findings: 1 from ana", "progress"),
-    (node(threads=[thread(), thread()]), "fix", "findings: 2 from Copilot", "progress"),
+    (node(isDraft=True, ci="FAILURE"), "wait", "draft", "drafts"),
+    (node(mergeable="CONFLICTING", ci="PENDING"), "fix", "conflicts with main", "fix"),
+    (node(ci="FAILURE", failed=["unit", "lint", "e2e"]), "fix", "CI red: unit, lint", "fix"),
+    (node(threads=[thread(), thread(PERSON)]), "fix", "findings: 1 from ana", "fix"),
+    (node(threads=[thread(), thread()]), "fix", "findings: 2 from Copilot", "fix"),
     # qs-review may post as the author: a thread nobody answered still waits for an answer.
-    (node(threads=[thread(ME)]), "fix", "findings: 1 from qs-review", "progress"),
+    (node(threads=[thread(ME)]), "fix", "findings: 1 from qs-review", "fix"),
     (node(reviews=[review("CHANGES_REQUESTED")], reviewDecision="CHANGES_REQUESTED"),
-     "fix", "changes requested by ana", "progress"),
+     "fix", "changes requested by ana", "fix"),
     (node(reviews=[review("CHANGES_REQUESTED")], asked=[PERSON], **REQUIRED),  # asked again
-     "wait", "review by ana", "progress"),
-    (node(ci="PENDING"), "wait", "CI running", "progress"),
-    (node(asked=[COPILOT]), "wait", "Copilot reviewing", "progress"),
-    (node(isInMergeQueue=True), "wait", "in the merge queue", "progress"),
-    (node(mergeStateStatus="UNKNOWN"), "wait", "testing the merge", "progress"),
+     "wait", "review by ana", "wait"),
+    (node(ci="PENDING"), "wait", "CI running", "wait"),
+    (node(asked=[COPILOT]), "wait", "Copilot reviewing", "wait"),
+    (node(isInMergeQueue=True), "wait", "in the merge queue", "wait"),
+    (node(mergeStateStatus="UNKNOWN"), "wait", "testing the merge", "wait"),
     (node(reviews=[review("APPROVED")], reviewDecision="APPROVED"),
      "ready", "approved by ana", "ready"),
     (node(reviews=[review("APPROVED")], reviewDecision="APPROVED", mergeStateStatus="BEHIND"),
@@ -140,11 +140,31 @@ def test_a_persons_last_decisive_review_counts():
     assert facts(node(reviews=[*later, review("DISMISSED")]))["people"] == {"ana": "DISMISSED"}
 
 
-def test_a_changed_files_kind():
-    kinds = {p: pr_titles.kind(p) for p in (
-        "src/beds.py", "tests/plan.py", "web/app.test.js", "src/test_plan.py", "docs/a.html",
-        "README.md", "src/latest.py")}
-    assert list(kinds.values()) == ["code", "tests", "tests", "tests", "docs", "docs", "code"]
+@pytest.mark.parametrize(("path", "kind"), [
+    ("src/beds.py", "code"), ("src/latest.py", "code"), ("tests/plan.py", "tests"),
+    ("web/app.test.js", "tests"), ("src/test_plan.py", "tests"), ("docs/a.html", "docs"),
+    ("README.md", "docs"), ("src/plan_prompt.txt", "code"), ("uv.lock", "unread"),
+    ("web/package-lock.json", "unread"), ("docs/img/bed.png", "unread"),
+    ("api/beds_pb2.py", "unread")])
+def test_a_changed_files_kind(path, kind):
+    assert pr_titles.kind(path) == kind
+
+
+def test_flags_are_what_the_files_prove():
+    flags = pr_titles.flags
+    assert flags(["src/Prompts/bed.txt", "uv.lock", ".github/workflows/ci.yml"]) == [
+        "Prompt or model changed", "Dependencies changed", "Workflow changed"]
+    # A manifest may change in any other way; a test of a prompt is none; nor is a path a cost.
+    assert flags(["pyproject.toml", "package.json", "tests/test_prompt.py", "docs/prompts.md",
+                  "migrations/001_drop.sql"]) == []
+
+
+def test_size_is_by_kind_and_areas_by_lines():
+    files = [("web/a.js", 5, 40), ("openbus/b.py", 3, 0), ("uv.lock", 900, 900), ("Makefile", 1, 0)]
+    f = facts(node(files={"nodes": [{"path": p, "additions": a, "deletions": d}
+                                    for p, a, d in files]}))
+    assert f["size"] == {"code": [9, 40], "unread": [900, 900]}
+    assert f["areas"] == ["the top folder", "web", "openbus"] and f["counted"] == 4
 
 
 class GitHub:
@@ -257,7 +277,7 @@ def test_a_review_asked_of_the_user_is_theirs_to_give(world, monkeypatch):
         got = world.read()[1]
         return {p["number"]: (p["group"], p["why"])
                 for p in pull_requests.report(got, [], None)["prs"]}
-    assert groups()[9] == ("reviews", "ana asked for your review")
+    assert groups()[9] == ("reviews", "review asked by ana")
     world.github.reviews = []
     assert 9 not in groups()
 
@@ -346,7 +366,7 @@ def test_an_untouched_pr_is_parked_but_never_a_ready_one(monkeypatch):
         "complete": True, "failed": False}, [], None)["prs"]
     # Ready first, the one that has waited longest at the top; the rest newest first.
     assert [(p["number"], p["group"]) for p in got] == [
-        (2, "ready"), (1, "ready"), (4, "progress"), (3, "parked")]
+        (2, "ready"), (1, "ready"), (4, "drafts"), (3, "parked")]
 
 
 def test_resume_opens_the_session_or_says_why_not(monkeypatch):

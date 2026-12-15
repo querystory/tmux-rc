@@ -25,19 +25,20 @@ from .pr_titles import PAGE, read_prs
 from .stale import _path, _save
 
 logger = logging.getLogger(__name__)
-SAID = 320  # characters of the opening, or of the test line, at most
+SAID = 200  # characters of the opening, or of the test line, at most
 RETRY = 900  # seconds before what failed is tried again
-SHOTS, SHOT_BYTES = 6, 12_000_000  # images kept of a PR, and the largest
+SHOTS, SHOT_BYTES = 4, 12_000_000  # screenshots kept of a PR, and the largest image
+CI_SHOTS = "<!-- screenshots-diff -->"  # heads the comment of the CI run that shot the app twice
+COMMENTS = "comments(last: 40) { nodes { author { __typename } body } }"
 SHOT_WIDTH = 900  # as shown opened in place; a screenshot is often several times that
 ROLL_UP = 20  # a scratch page naming more PRs than this is a list of them, about none
-NO_CHECK = "Nothing to check by hand: covered by tests."
 # A Test line with one of these is a command or a suite: not something to do on a phone.
 COMMANDS = {"make", "pytest", "npm", "pnpm", "yarn", "npx", "ruff", "mypy", "tsc", "eslint", "ci",
             "lint", "cargo", "terraform", "mkdocs", "asserts"}
 SUITES = ("uv run", "go test", "unit test", "test suite", "tests pass", "test pass", "tests/",
           "test_", "_test.", ".test.")
 BOOKKEEPING = ("stacked on", "depends on", "closes ", "fixes #", "part of #", "builds on #",
-               "follow-up to #", "supersedes #", "generated with", "test:", "screenshots")
+               "follow-up to #", "supersedes #", "generated with", "test:", "screenshots", "[!")
 TEST_HEADS = ("how to test", "test plan", "testing plan", "testing", "to test", "tests", "test",
               "verification", "verify", "verified")
 
@@ -61,7 +62,11 @@ def _unlinked(text: str) -> str:
     return (out + text).strip()
 
 
-def _cut(text: str) -> str:
+def _sentence(text: str) -> str:
+    """The first sentence, cut at SAID characters."""
+    ends = (at for at in range(1, len(text) - 1) if text[at] == " " and text[at - 1] in ".?!"
+            and not text[at + 1].islower())  # "e.g. a bed" goes on
+    text = text[:next(ends, None)]
     return text if len(text) <= SAID else text[:SAID - 3].rsplit(" ", 1)[0] + "…"
 
 
@@ -84,15 +89,12 @@ def opening(body: str, title: str) -> str:
             said.append(_unlinked(_plain(line)))
         elif said:
             break
-    text = " ".join(said)
-    ends = (at for at in range(1, len(text) - 1) if text[at] == " " and text[at - 1] in ".?!"
-            and not text[at + 1].islower())  # "e.g. a bed" goes on
-    return _cut(text[:next(ends, None)]) or title
+    return _sentence(" ".join(said)) or title
 
 
 def test_line(body: str) -> str:
-    """What to check by hand: the body's "Test:" line, or the first paragraph of its test
-    section; NO_CHECK when that is only a command or a suite, "" when it has neither."""
+    """What to check by hand, in a sentence: the body's "Test:" line, or the opening of its test
+    section; "" when it has neither, or that is only a command or a suite."""
     lines = [x for x in body.splitlines() if "Generated with" not in x]
     for i, line in enumerate(lines):
         text = _plain(line)
@@ -111,11 +113,8 @@ def test_line(body: str) -> str:
             said.append(_plain(more))
         text = " ".join(said)
         words = {w.strip("`.,;:()").lower() for w in text.split()}
-        if not text:
-            return ""
-        if words & COMMANDS or any(s in text.lower() for s in SUITES):
-            return NO_CHECK
-        return _cut(_unlinked(text))
+        by_hand = not words & COMMANDS and not any(s in text.lower() for s in SUITES)
+        return _sentence(_unlinked(text)) if by_hand else ""
     return ""
 
 
@@ -152,6 +151,26 @@ def _bytes(src: str) -> bytes | None:
         return None
 
 
+def moved(comment: str) -> list[dict]:
+    """The screenshots a CI comment (scripts/screenshots_diff.py) says the PR moved, largest
+    change first: {name, change, and the links of its images: before, after, diff}."""
+    found, images = [], {}
+    for line in comment.splitlines():
+        name, *cells = (c.strip() for c in line.strip().strip("|").split("|"))
+        if len(cells) == 1 and "---" not in name and name != "shot":
+            change, _, noise = cells[0].partition("% ")
+            share = change.rstrip("%")
+            number = float(share) if share.replace(".", "", 1).isdigit() else 100.0
+            if number and not noise:
+                word = f"{share}% changed" if number < 100 else change.partition(" ")[0]
+                found.append((number, {"name": name, "change": word.replace("size", "resized")}))
+        elif len(cells) == 3 and "<img" in line:
+            images[name] = [c.partition('src="')[2].partition('"')[0] for c in cells]
+    found.sort(key=lambda shot: -shot[0])
+    return [{**shot, **dict(zip(("before", "after", "diff"), images.get(shot["name"], ("",) * 3),
+                                strict=True))} for _, shot in found]
+
+
 def named(text: str) -> set[str]:
     """The PRs a page links, as "owner/name#8", lowercase."""
     out = set()
@@ -186,20 +205,23 @@ class Notes:
         self._pool.shutdown(wait=False, cancel_futures=True)
 
     def add(self, cards: list[dict], prs: dict) -> None:
-        """Each open card's `what`, `test`, `shots` and `pages`, from `prs`' bodies."""
+        """Each open card's `what`, `test`, `shots`, `pages`, from `prs`' bodies and what is
+        kept. `shots` are {by: ci or author, count, images}, None when neither shows any:
+        `by` ci with no image means it ran and nothing moved."""
         todo = []
         for card in cards:
             if card["state"] == "merged":
                 continue
             key = f"{card['repo']}#{card['number']}".lower()
             f = prs[card["repo"].lower(), card["number"]]
-            digest = hashlib.sha256(f["body"].encode()).hexdigest()
             kept = self._kept.get(key) or {}
             card.update({"what": opening(f["body"], f["title"]), "test": test_line(f["body"]),
-                         "shots": kept.get("shots", []), "pages": self._pages.get(key, [])})
-            if ("<img" in f["body"] or "![" in f["body"] or kept) and kept.get("key") != digest \
-                    and card["group"] != "parked" and time.time() >= self._later.get(key, 0):
-                todo.append((key, digest, f))
+                         "shots": kept.get("shots"), "pages": self._pages.get(key, [])})
+            # CI comments as its checks end, and again on each push.
+            at = [hashlib.sha256(f["body"].encode()).hexdigest(), f["head"], f["ci"]]
+            if kept.get("at") != at and card["group"] != "parked" \
+                    and time.time() >= self._later.get(key, 0):
+                todo.append((key, at, f))
         if self._working is None or self._working.done():
             try:
                 self._working = self._pool.submit(self._work, todo, {
@@ -210,14 +232,19 @@ class Notes:
     def _work(self, todo: list[tuple], known: set[str]) -> None:
         try:
             self._find_pages()
-            for key, digest, f in todo:
-                if self._stopping.is_set():
-                    return
-                shots = self._images(f)
-                if shots is None:
-                    self._later[key] = time.time() + RETRY
-                else:
-                    self._keep(key, {"key": digest, "shots": shots}, known)
+            for at in range(0, len(todo), PAGE):
+                batch = todo[at:at + PAGE]
+                said = read_prs([(f["repo"], f["number"]) for _, _, f in batch], COMMENTS, PAGE,
+                                self._stopping)
+                for key, stamp, f in batch:
+                    if self._stopping.is_set():
+                        return
+                    pr = said.get((f["repo"], f["number"]))
+                    shots = pr and self._shots(f, pr["comments"]["nodes"])
+                    if shots is None:
+                        self._later[key] = time.time() + RETRY
+                    else:
+                        self._keep(key, {"at": stamp, "shots": shots or None}, known)
         except Exception:
             logger.warning("pull request notes failed", exc_info=True)
 
@@ -225,33 +252,49 @@ class Notes:
         """Keep a note, dropping those of PRs finished since and the images nothing shows."""
         self._kept = {**{k: n for k, n in self._kept.items() if k in known}, key: note}
         _save("pr-notes.json", self._kept)
-        used = {name for n in self._kept.values() for name in n["shots"]}
+        used = {image.get(side) for n in self._kept.values() for image in (
+            n["shots"] or {"images": ()})["images"] for side in ("before", "after", "diff")}
         for file in self.shots.glob("*"):
             if file.name not in used:
                 file.unlink(missing_ok=True)
 
-    def _images(self, f: dict) -> list[str] | None:
-        """The file names of the body's images, fetched; None when GitHub can't be read.
-        GitHub signs a private one's link for minutes only, so each is kept, not linked."""
-        ref = (f["repo"], f["number"])
+    def _shots(self, f: dict, comments: list[dict]) -> dict | None:
+        """The PR's screenshots: those CI says moved, else the ones its author put in the body;
+        {} for neither, None when GitHub can't be read. Anyone can write the marker, so only a
+        bot's comment is CI's."""
+        ci = [c["body"] for c in comments if c["body"].startswith(CI_SHOTS)
+              and (c["author"] or {}).get("__typename") == "Bot"]
+        if ci:
+            found = moved(ci[-1])
+            images = [{**shot, **{side: self._image(shot[side])
+                                  for side in ("before", "after", "diff")}}
+                      for shot in found[:SHOTS]]
+            return {"by": "ci", "count": len(found),
+                    "images": [i for i in images if i["after"] or i["before"]]}
+        if "<img" not in f["body"] and "![" not in f["body"]:
+            return {}
+        ref = (f["repo"], f["number"])  # GitHub signs a private image's link for minutes only
         html = read_prs([ref], "bodyHTML", PAGE, self._stopping).get(ref)
         if html is None:
             return None
-        parser, names = _Images(), []
+        parser = _Images()
         parser.feed(html["bodyHTML"])
-        for src in parser.found[:SHOTS]:
-            data, drawn = _bytes(src) or b"", io.BytesIO()
-            try:
-                with Image.open(io.BytesIO(data if len(data) <= SHOT_BYTES else b"")) as image:
-                    image.thumbnail((SHOT_WIDTH, 20 * SHOT_WIDTH))
-                    image.convert("RGBA").save(drawn, "WEBP", quality=80)
-            except (OSError, ValueError, Image.DecompressionBombError):
-                continue  # gone, too large, or no image
-            name = hashlib.sha256(drawn.getvalue()).hexdigest()[:20] + ".webp"
-            self.shots.mkdir(parents=True, exist_ok=True, mode=0o700)
-            (self.shots / name).write_bytes(drawn.getvalue())
-            names.append(name)
-        return names
+        images = [{"after": name} for src in parser.found[:SHOTS] if (name := self._image(src))]
+        return {"by": "author", "count": len(images), "images": images} if images else {}
+
+    def _image(self, src: str) -> str | None:
+        """Fetch an image and keep it, as wide as the page shows it; its file name."""
+        data, drawn = (src and _bytes(src)) or b"", io.BytesIO()
+        try:
+            with Image.open(io.BytesIO(data if len(data) <= SHOT_BYTES else b"")) as image:
+                image.thumbnail((SHOT_WIDTH, 20 * SHOT_WIDTH))
+                image.convert("RGBA").save(drawn, "WEBP", quality=80)
+        except (OSError, ValueError, Image.DecompressionBombError):
+            return None  # gone, too large, or no image
+        name = hashlib.sha256(drawn.getvalue()).hexdigest()[:20] + ".webp"
+        self.shots.mkdir(parents=True, exist_ok=True, mode=0o700)
+        (self.shots / name).write_bytes(drawn.getvalue())
+        return name
 
     def _find_pages(self) -> None:
         """The scratch pages about each PR, newest first; a page is read again once it changes."""

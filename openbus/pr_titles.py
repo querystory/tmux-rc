@@ -8,6 +8,7 @@ import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
+from fnmatch import fnmatchcase
 from threading import Event, Lock
 
 from . import agent_history
@@ -17,10 +18,11 @@ FINISHED = ("MERGED", "CLOSED")
 # Reading a few hundred open PRs takes GitHub over a minute, in pages of 15 as it refuses a
 # query past ten seconds. So that is a sweep's; the reads between ask for what changed.
 SWEEP, CHANGES, PAGE = 900, 25, 15
+DIFF_LINES = 400  # shown of one file's diff
 LATE = 120  # seconds of updates asked for again: GitHub's search index lags the PRs
 LANDED = 48 * 3600  # how long a merged PR is still news
 STATUS = """number title url state isDraft createdAt updatedAt mergedAt viewerDidAuthor body
-isInMergeQueue headRefName baseRefName additions deletions changedFiles
+isInMergeQueue headRefName headRefOid baseRefName changedFiles
 repository { nameWithOwner } author { login } mergeable mergeStateStatus reviewDecision
 files(first: 100) { nodes { path additions deletions } }
 reviewRequests(first: 10) { nodes { requestedReviewer {
@@ -120,18 +122,61 @@ def read_prs(refs: list[tuple[str, int]], fields: str, size: int = 50,
     return found
 
 
+def read_files(repo: str, number: int) -> list[dict] | None:
+    """A PR's changed files, a hundred at most, each with its diff's first lines; None when
+    GitHub doesn't answer. One nobody reads line by line has no diff."""
+    try:
+        files = json.loads(run_gh(["api", f"repos/{repo}/pulls/{number}/files?per_page=100"], 20)
+                           or "")
+        return [{"path": f["filename"], "added": f["additions"], "removed": f["deletions"],
+                 "diff": "\n".join(lines[:DIFF_LINES]), "more": max(0, len(lines) - DIFF_LINES)}
+                for f in files for lines in [(f.get("patch") or "").splitlines()
+                                             if kind(f["filename"]) != "unread" else []]]
+    except (ValueError, LookupError, TypeError):
+        return None
+
+
 def _when(stamp: str | None) -> float:
     return datetime.fromisoformat(stamp).timestamp() if stamp else 0.0
 
 
+LOCKS = ("*.lock", "*-lock.json", "*-lock.yaml", "go.sum")
+# Nobody wrote or reads these lines: they are no measure of a change.
+UNREAD = (*LOCKS, "*.png", "*.jpg", "*.jpeg", "*.gif", "*.webp", "*.svg", "*.ico", "*.pdf",
+          "*.woff*", "*.min.js", "*.min.css", "*.map", "*.snap", "*.pb.go", "*_pb2.py", "*.gen.*",
+          "*generated*")
+# What the changed files alone prove, by their paths: a lock file moves only with what it
+# locks, where a manifest may have changed in any other way.
+FLAGS = {
+    "Prompt or model changed": ("*prompt*",),
+    "Dependencies changed": (*LOCKS, "go.mod", "requirements*.txt"),
+    "Workflow changed": (".github/workflows/*", ".github/actions/*", ".gitlab-ci.yml",
+                         ".circleci/*", "cloudbuild*.yaml", "jenkinsfile")}
+
+
+def _like(path: str, globs: tuple[str, ...]) -> bool:
+    """Whether a path, or its file name, matches one of the globs (which are lowercase)."""
+    path = path.lower()
+    return any(fnmatchcase(path, g) or fnmatchcase(path.rpartition("/")[2], g) for g in globs)
+
+
 def kind(path: str) -> str:
-    """Whether a changed file is tests, docs or code."""
+    """Whether a changed file is tests, docs, code, or one nobody reads line by line."""
     *dirs, name = path.lower().split("/")
+    if _like(path, UNREAD):
+        return "unread"
     if {"test", "tests", "e2e", "__tests__"} & set(dirs) or name.startswith("test_") \
             or any(mark in name for mark in ("_test.", ".test.", ".spec.")):
         return "tests"
     return "docs" if {"doc", "docs"} & set(dirs) \
-        or name.endswith((".md", ".mdx", ".rst", ".txt")) else "code"
+        or (name.endswith((".md", ".mdx", ".rst", ".txt")) and not _like(path, FLAGS[
+            "Prompt or model changed"])) else "code"
+
+
+def flags(paths: list[str]) -> list[str]:
+    """The FLAGS these changed files raise. A test or a document about a prompt is no prompt."""
+    return [flag for flag, globs in FLAGS.items() if any(
+        _like(p, globs) and kind(p) not in ("tests", "docs") for p in paths)]
 
 
 def _all_threads(pr: dict) -> list[dict]:
@@ -189,11 +234,13 @@ def facts(pr: dict) -> dict:
     copilot = [r for r in reviews if (r["author"] or {}).get("login") == COPILOT]
     rounds = [r for r in reviews if QS_REVIEW in r["body"]]
     asked = [a for n in pr["reviewRequests"]["nodes"] if (a := n["requestedReviewer"])]
-    size = {}
-    for f in pr["files"]["nodes"]:
+    changed, size, areas = pr["files"]["nodes"], {}, {}
+    for f in changed:
         was = size.setdefault(kind(f["path"]), [0, 0])
         was[0] += f["additions"]
         was[1] += f["deletions"]
+        area = f["path"].partition("/")[0] if "/" in f["path"] else "the top folder"
+        areas[area] = areas.get(area, 0) + f["additions"] + f["deletions"]
     return {
         "repo": pr["repository"]["nameWithOwner"], "number": pr["number"], "title": pr["title"],
         "url": pr["url"], "state": pr["state"], "author": author, "mine": pr["viewerDidAuthor"],
@@ -220,7 +267,10 @@ def facts(pr: dict) -> dict:
         "copilot_asked": any(a.get("login") == COPILOT for a in asked),
         "asked": [a.get("login") or a.get("name") for a in asked if a["__typename"] != "Bot"],
         "people": people, "stands": sorted(stands), "decision": pr["reviewDecision"],
-        "size": size, "lines": [pr["additions"], pr["deletions"]], "files": pr["changedFiles"],
+        "head": pr["headRefOid"], "size": size, "files": pr["changedFiles"],
+        # GitHub lists a hundred of them: past that, size and areas are of those alone.
+        "counted": len(changed), "areas": sorted(areas, key=areas.get, reverse=True),
+        "flags": flags([f["path"] for f in changed]),
     }
 
 

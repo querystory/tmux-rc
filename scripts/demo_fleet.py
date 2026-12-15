@@ -19,6 +19,8 @@ from contextlib import nullcontext
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
+from PIL import Image, ImageChops
+
 from openbus.history import COVERAGE, History
 
 NOW = datetime(2026, 6, 16, 15, 30, tzinfo=UTC).timestamp()  # a Tuesday afternoon
@@ -461,11 +463,13 @@ STOPPED_TURNS = [
 PULLS = [
     ({"number": 413, "repo": "shop-api", "title": "Retry refunds the payment provider dropped",
       "people": {"mara": "APPROVED"}, "decision": "APPROVED", "rounds": 3,
+      "flags": ["Dependencies changed"],
       "size": {"code": [64, 12], "tests": [90, 0]}}, 0.3, "%48",
      "A refund the provider drops is tried again by itself, so you stop chasing it by hand.",
      "Refund a test order with the provider paused: it lands once the provider is back.", ""),
     ({"number": 412, "repo": "shop-web", "title": "Checkout on one page", "copilot": True,
-      "rounds": 2, "size": {"code": [310, 188], "tests": [74, 20], "docs": [12, 0]}}, 1.1, "%5",
+      "rounds": 2, "files": 11, "counted": 11, "areas": ["web", "tests", "docs"],
+      "size": {"code": [188, 310], "tests": [74, 20], "docs": [12, 0]}}, 1.1, "%5",
      "You check out on a single page: address, shipping and payment in one scroll.",
      "Open the preview on a phone and place an order without leaving the page.",
      "checkout-variants"),
@@ -478,11 +482,13 @@ PULLS = [
       "open": {"bots": {"Copilot": 2}, "people": {}}, "threads": 2, "copilot": True,
       "decision": "REVIEW_REQUIRED", "size": {"code": [126, 48], "tests": [57, 9]}}, 0.1, "%47",
      "Webhooks answer at once, because reserving stock no longer holds them up.",
-     "Nothing to check by hand: covered by tests.", ""),
+     "", ""),
     ({"number": 219, "repo": "infra", "title": "Resize the build pool to 6 nodes",
-      "ci": "red", "failed": ["plan (staging)"], "size": {"code": [9, 9]}}, 0.6, "%31",
+      "ci": "red", "failed": ["plan (staging)"], "flags": ["Workflow changed"],
+      "files": 2, "counted": 2, "areas": ["pools", ".github"], "size": {"code": [9, 9]}}, 0.6,
+     "%31",
      "Builds wait less at busy times: two more machines take them.",
-     "Nothing to check by hand: covered by tests.", ""),
+     "", ""),
     ({"number": 414, "repo": "shop-api", "title": "Show the refund's bank reference",
       "asked": ["mara"], "decision": "REVIEW_REQUIRED", "rounds": 1,
       "size": {"code": [22, 3], "tests": [18, 0]}}, 0.4, "%48",
@@ -508,6 +514,33 @@ PULLS = [
 ]
 
 
+CHECKOUT_SHOTS = {"by": "ci", "count": 3, "images": [
+    {"name": "mobile-checkout", "change": "31.40% changed", "before": "before.webp",
+     "after": "after.webp", "diff": "diff.webp"},
+    {"name": "wide-checkout", "change": "12.06% changed", "before": "before.webp",
+     "after": "after.webp", "diff": "diff.webp"}]}
+PULL_FILES = [
+    {"path": "web/checkout.js", "added": 96, "removed": 241, "more": 0, "diff": (
+        "@@ -12,7 +12,4 @@ export function checkout(order) {\n-  const steps = [address, shipping, "
+        "payment];\n-  return wizard(steps, order);\n+  return page([address, shipping, payment], "
+        "order);\n }")},
+    {"path": "web/checkout.css", "added": 92, "removed": 69, "diff": "", "more": 0},
+    {"path": "tests/checkout.test.js", "added": 74, "removed": 20, "diff": "", "more": 0}]
+
+
+def pull_shots(folder, page) -> None:
+    """The checkout PR's screenshots, from its scratch page's: after, before it was one page,
+    and what changed."""
+    after = Image.open(page).convert("RGB")
+    left = (0, 0, after.width // 2, after.height)
+    before = Image.new("RGB", after.size, "white")
+    before.paste(after.crop((after.width // 2, 0, after.width, after.height)), left[:2])
+    diff = Image.blend(after, Image.new("RGB", after.size, "white"), 0.7)
+    diff.paste((220, 0, 0), mask=ImageChops.difference(before, after).convert("L"))
+    for name, image in (("before", before), ("after", after), ("diff", diff)):
+        image.save(folder / f"{name}.webp")
+
+
 def pull_requests() -> tuple[dict, dict, dict]:
     """PULLS as the daemon holds them: what PRTitles.open_prs answers, the index's word on who
     touched each (agent_history.on_prs), and each card's notes."""
@@ -522,15 +555,17 @@ def pull_requests() -> tuple[dict, dict, dict]:
              "rounds_stand": bool(pr.get("rounds")), "copilot_stands": bool(pr.get("copilot")),
              "stands": ["mara"],
              "copilot_asked": False, "asked": [], "people": {}, "decision": None, "size": {},
-             "lines": [0, 0], "files": 4, **pr, "repo": f"example-org/{pr['repo']}"}
+             "files": 4, "counted": 4, "areas": ["src", "tests"], "flags": [], **pr,
+             "repo": f"example-org/{pr['repo']}"}
         f["url"] = f"https://{ORG}/{pr['repo']}/pull/{f['number']}"
         read.append(f)
         if who:
             entry = {"session_id": f"demo-pr-{who}", "title": who, "harness": "claude",
                      "resume_argv": ["claude"], "pane": who if who.startswith("%") else None}
             index[f["url"]] = {"touched": [(at, entry)], "opener": entry}
+        ran = {"by": "ci", "count": 0, "images": []} if pr["repo"] == "shop-api" else None
         notes[f["repo"], f["number"]] = {
-            "what": what, "test": test, "shots": ["checkout.webp"] if page else [],
+            "what": what, "test": test, "shots": CHECKOUT_SHOTS if page else ran,
             "pages": [{"at": at, "title": "Checkout flow, two variants",
                        "href": f"/scratch/{page}/"}] if page else []}
     # One opened by a session that ended, and carried on by another.

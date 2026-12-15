@@ -133,8 +133,8 @@ class DemoNotes:
     def __init__(self):
         self.shots = RUN / "pr-shots"
         self.shots.mkdir(exist_ok=True)
-        shutil.copy(Path(os.environ["TMUXRC_SCRATCH_DIR"]) / "checkout-variants/thumb.webp",
-                    self.shots / "checkout.webp")
+        demo.pull_shots(self.shots, Path(
+            os.environ["TMUXRC_SCRATCH_DIR"]) / "checkout-variants/thumb.webp")
 
     def add(self, cards, _prs):
         notes = demo.pull_requests()[2]
@@ -209,6 +209,7 @@ def install() -> None:
         server.report.build = lambda _s, _files, worked: (
             demo.REPORT if worked[0]["pane_id"] == "%8" else demo.NO_PR_REPORT)
     if hasattr(server, "pull_requests"):
+        server.pr_titles.read_files = lambda *_: demo.PULL_FILES
         server.pull_requests.time = SimpleNamespace(time=lambda: demo.NOW)
         server.pull_requests.agent_history = SimpleNamespace(
             on_prs=lambda *_: demo.pull_requests()[1], get_many=lambda _ids: {})

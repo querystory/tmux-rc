@@ -5,17 +5,17 @@ import json
 import pytest
 from PIL import Image
 
-from openbus import pr_notes
+from openbus import pr_notes, pr_titles
 
 KEY = ("example-org/garden", 8)
 
 
 @pytest.mark.parametrize(("body", "line"), [
     ("Adds a bed.\n\nTest: open the plan and drag one.\n\nMore.", "open the plan and drag one."),
-    ("**Test:** open the plan,\nthen drag a bed.", "open the plan, then drag a bed."),
+    ("**Test:** open the plan,\nthen drag a bed. Then more.", "open the plan, then drag a bed."),
     ("## How to test\n\n- [ ] Open the plan on a phone\n- Drag", "Open the plan on a phone"),
-    ("## Test plan\n\n```\nmake test\n```\n", pr_notes.NO_CHECK),
-    ("### Testing\n12 unit tests pass.", pr_notes.NO_CHECK),
+    ("## Test plan\n\n```\nmake test\n```\n", ""),
+    ("### Testing\n12 unit tests pass.", ""),
     ("## Testing the waters\n\nProse.\n", ""),
     ("The test: none of this matters", ""),
     ("No such section.", ""),
@@ -29,6 +29,7 @@ def test_the_line_to_check_by_hand(body, line):
     (("<!-- fill\nthis in -->\n# Beds\n**Stacked on #7.**\n\nShows [the plan](x), e.g. a bed,\n"
       "as a map.\n\nMore."), "Shows the plan, e.g. a bed, as a map."),
     ("![shot](x)\n```\nmake beds\n```\n- Draws beds", "Draws beds"),
+    ("> [!WARNING]\n> Drops every bed once.", "Drops every bed once."),
     ("| a | b |\n---\nCloses #3", "Beds"),
     ("", "Beds"),
 ])
@@ -42,22 +43,55 @@ def test_the_prs_a_page_names():
     assert pr_notes.named(text) == {"example-org/garden#8", "example-org/shed#12"}
 
 
+COMMENT = f"""{pr_notes.CI_SHOTS}
+### Screenshot diff
+
+| shot | changed vs `abc` |
+| --- | --- |
+| hero | 0.00% |
+| jitter | 0.02% (noise) |
+| mobile-beds | 3.10% |
+| mobile-plan | 21.50% |
+| wide-plan | size (780, 900) -> (780, 940) |
+| mobile-new | new |
+
+| changed | base | head | diff |
+| --- | --- | --- | --- |
+| mobile-beds | <img src="https://x/base/b.png" width="280"> | <img src="https://x/head/b.png" \
+width="280"> | <img src="https://x/diff/b.png" width="280"> |
+| mobile-new | - | <img src="https://x/head/n.png" width="280"> | - |
+""".replace("\\\n", "")
+BOT, PERSON = {"__typename": "Bot"}, {"__typename": "User"}
+
+
+def test_the_shots_ci_says_moved_largest_change_first():
+    got = pr_notes.moved(COMMENT)
+    assert [(s["name"], s["change"]) for s in got] == [
+        ("wide-plan", "resized"), ("mobile-new", "new"), ("mobile-plan", "21.50% changed"),
+        ("mobile-beds", "3.10% changed")]
+    assert got[-1]["before"] == "https://x/base/b.png" and got[-1]["diff"].endswith("diff/b.png")
+    assert got[1]["before"] == "" and got[1]["after"] == "https://x/head/n.png"
+    assert pr_notes.moved(f"{pr_notes.CI_SHOTS}\n| shot | changed |\n| hero | 0.00% |") == []
+
+
 @pytest.fixture
 def world(tmp_path, monkeypatch):
     """Notes over a scratch folder and a fake GitHub."""
     class World:
-        read, html = [], '<p><img src="https://camo.githubusercontent.com/a"></p>'
+        asked, html, comments = [], '<p><img src="https://camo.githubusercontent.com/a"></p>', []
+        head, down = "c1", False
 
         def card(self, body, group="ready"):
             card = {"repo": KEY[0], "number": KEY[1], "state": "ready", "group": group}
             self.notes.add([card], {KEY: {"repo": KEY[0], "number": KEY[1], "title": "Beds",
-                                          "body": body}})
+                                          "body": body, "head": self.head, "ci": "green"}})
             self.notes._working.result()
             return card
 
-        def github(self, refs, *_):
-            self.read.append(refs)
-            return {refs[0]: {"bodyHTML": self.html}} if self.html else {}
+        def github(self, refs, fields, *_):
+            self.asked.append("html" if fields == "bodyHTML" else "comments")
+            return {} if self.down else {r: {"bodyHTML": self.html, "comments": {"nodes": [
+                {"author": who, "body": said} for who, said in self.comments]}} for r in refs}
 
     w = World()
     png = io.BytesIO()
@@ -77,29 +111,51 @@ def world(tmp_path, monkeypatch):
     w.notes.close()
 
 
-def test_images_are_fetched_once_and_kept_until_the_body_changes(world):
+def test_the_authors_images_show_where_ci_shot_nothing(world):
     body = "Drag a bed. ![shot](x)"
-    assert world.card(body)["shots"] == []  # shown without, until they are fetched
+    assert world.card(body)["shots"] is None  # shown without, until they are fetched
     card = world.card(body)
-    assert card["what"] == "Drag a bed." and len(world.read) == 1
+    assert card["what"] == "Drag a bed." and world.asked == ["comments", "html"]
     assert [p["title"] for p in card["pages"]] == ["Two ways to lay a bed"]  # not the roll-up
-    with Image.open(world.notes.shots / card["shots"][0]) as shot:
+    assert (card["shots"]["by"], card["shots"]["count"]) == ("author", 1)
+    with Image.open(world.notes.shots / card["shots"]["images"][0]["after"]) as shot:
         assert shot.width == pr_notes.SHOT_WIDTH
     assert pr_notes.Notes()._kept == world.notes._kept  # a restart fetches nothing again
-    world.html = "<p>Drag a bed.</p>"
     world.card("Drag a bed.")
-    assert world.card("Drag a bed.")["shots"] == []
-    assert len(world.read) == 2 and not list(world.notes.shots.glob("*"))
+    assert world.card("Drag a bed.")["shots"] is None  # nothing shown, and nothing claimed
+    assert not list(world.notes.shots.glob("*"))
+
+
+def test_cis_shots_come_first_and_again_on_a_push(world):
+    world.comments = [(BOT, COMMENT), (PERSON, f"{pr_notes.CI_SHOTS}\nforged")]
+    world.card("![shot](x)")
+    shots = world.card("![shot](x)")["shots"]
+    assert (shots["by"], shots["count"]) == ("ci", 4)
+    assert [i["name"] for i in shots["images"]] == ["mobile-new", "mobile-beds"]  # the pictured
+    world.comments, world.head = [(BOT, f"{pr_notes.CI_SHOTS}\n| hero | 0.00% |")], "c2"
+    world.card("![shot](x)")
+    assert world.card("![shot](x)")["shots"] == {"by": "ci", "count": 0, "images": []}
 
 
 def test_nothing_is_fetched_for_a_parked_pr_and_a_failure_waits(world):
     world.card("![shot](x)", group="parked")
-    world.card("No image.")
-    assert not world.read
-    world.html = None
+    assert not world.asked
+    world.down = True
     world.card("![shot](x)")
     world.card("![shot](x)")
-    assert len(world.read) == 1
+    assert world.asked == ["comments"]
+
+
+def test_a_changed_files_list_leaves_out_the_diffs_nobody_reads(monkeypatch):
+    files = [{"filename": "a.py", "additions": 1, "deletions": 0, "patch": "+x\n" * 500},
+             {"filename": "uv.lock", "additions": 9, "deletions": 9, "patch": "+y"},
+             {"filename": "b.bin", "additions": 0, "deletions": 0}]
+    monkeypatch.setattr(pr_titles, "run_gh", lambda *_: json.dumps(files))
+    got = pr_titles.read_files(KEY[0], 8)
+    assert [(f["path"], bool(f["diff"]), f["more"]) for f in got] == [
+        ("a.py", True, 500 - pr_titles.DIFF_LINES), ("uv.lock", False, 0), ("b.bin", False, 0)]
+    monkeypatch.setattr(pr_titles, "run_gh", lambda *_: None)
+    assert pr_titles.read_files(KEY[0], 8) is None
 
 
 def test_images_come_from_github_alone(monkeypatch):
