@@ -159,6 +159,34 @@ def test_the_gallery_never_waits_for_the_author_search(tmp_path, monkeypatch):
     assert scratch.tag(scratch.items(tmp_path), states) != before  # the open gallery reloads
 
 
+def test_folders_of_one_name_are_searched_for_apart(tmp_path, monkeypatch):
+    now, searches = time.time(), []
+    monkeypatch.setattr(agent_history, "writers", lambda _p, due: searches.append(due) or {
+        n: {"session_id": "old" if at < now - 50 else "new"} for n, at in due.items()})
+    archived, live = tmp_path / ".archive", tmp_path
+    archived.mkdir()
+    _folder(archived, "tides", now - 100)
+    _folder(live, "tides", now)
+    with scratch._LOCK:  # both queued while a search runs
+        for root in (archived, live):
+            scratch.resolve(scratch.items(root), [], [])
+    _searched()
+    assert sorted(len(due) for due in searches) == [1, 1]
+    assert [json.loads((root / "tides" / "meta.json").read_text())["agent_session"]
+            for root in (archived, live)] == ["old", "new"]
+
+
+def test_a_search_that_ends_as_the_page_is_drawn_still_reloads_it(tmp_path, monkeypatch):
+    monkeypatch.setattr(agent_history, "writers", lambda *_: {})
+    _folder(tmp_path, "tides", time.time(), {"pane": "%6"})
+    states = [{"pane_id": "%6", "tool": "codex", "session": "s", "window_name": "first"}]
+    resolve = scratch.resolve
+    monkeypatch.setattr(scratch, "resolve", lambda *a, **k: (resolve(*a, **k), _searched()))
+    page = scratch.page(tmp_path, states, [], STYLE)
+    assert "s:first" not in page
+    assert f"seen={scratch.tag(scratch.items(tmp_path), states)}" not in page
+
+
 def test_a_page_being_made_has_not_stopped_while_its_writer_is_searched_for(tmp_path,
                                                                           monkeypatch):
     monkeypatch.setattr(agent_history, "writers", lambda *_: {})

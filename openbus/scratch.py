@@ -411,7 +411,7 @@ def tag(listed: list[dict], states: list[dict] = ()) -> str:
                         i["since"]) == "stopped"
     return str(hash((*sorted((i["name"], i["href"], i["updated"], i["pending"], i["thumb"],
                               i["title"], i["description"], i["updating"], i["publish"],
-                              i["publish_failed"], i["session_id"] or _key(i) in _missed)
+                              i["publish_failed"], i["session_id"] or i["missed"])
                              for i in listed),
                      json.dumps(load(BINDINGS, {}), sort_keys=True),
                      # and its meta.json rewritten (another agent took it over) or its pane back
@@ -486,6 +486,7 @@ def _due(todo: list[dict]) -> list[dict]:
     now = time.time()
     for i in todo:
         i["session_id"] = i["session_id"] or _found.get(_key(i))
+        i["missed"] = _key(i) in _missed  # as the card is drawn, for tag: a search may end since
     return [i for i in todo if not i["session_id"] and (
         (key := _key(i)) not in _missed
         or (now - _missed[key] > _RETRY and now - i["since"] < _FRESH))]
@@ -512,10 +513,12 @@ def _writers(todo: list[dict], *, wait: bool) -> set[str]:
 
 
 def _work() -> None:
-    """Search for the folders queued, those that came meanwhile together in the next search."""
+    """Search for the folders queued, those that came meanwhile together in the next search.
+    One of a name at a time: an archived folder and a new one can share theirs, and a search
+    answers by name."""
     while True:
         with _QUEUE:
-            todo = dict(_queued)
+            todo = dict({i["name"]: (key, i) for key, i in _queued.items()}.values())
         try:
             _search(list(todo.values()))
         except Exception:  # the next load asks again
