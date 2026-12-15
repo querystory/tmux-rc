@@ -154,10 +154,11 @@ def test_needs_you_list_is_every_ask_and_current():
     assert ' "publish x' in long and "x … x" in long and long.endswith(' --now"')
     many = [{**w.digest()[1], "pane_id": f"%{i}"} for i in range(80)]
     assert len(L._needs_you(many)) < 2 * L.ASK_BUDGET_CHARS  # shared, not each
-    for line in L._needs_you([{**d, "context": '"\\' * L.ASK_BUDGET_CHARS}
-                              for d in many]).splitlines()[1:]:
-        quoted = line.split("proceed? ")[1]  # whole as a string, and within its share
-        assert " … " in json.loads(quoted) and len(quoted) <= L.ASK_BUDGET_CHARS // len(many)
+    for lead in ("", "echo "):  # either side of an escape
+        widget = lead + '"\\' * L.ASK_BUDGET_CHARS
+        for line in L._needs_you([{**d, "context": widget} for d in many]).splitlines()[1:]:
+            quoted = line.split("proceed? ")[1]  # whole as a string, and within its share
+            assert " … " in json.loads(quoted) and len(quoted) <= L.ASK_BUDGET_CHARS // len(many)
     restated = [{**d, "ask": "Publish?"} for d in many[1:]]  # these take none of it
     assert L._needs_you([many[0], *restated]).count("x") > L.ASK_BUDGET_CHARS // 2
     w.states = [{**ask, "activity": "idle"}]
