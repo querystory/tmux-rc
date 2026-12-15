@@ -143,7 +143,9 @@ def test_an_unchanged_screen_is_read_once_and_a_huge_one_is_not_kept(monkeypatch
     for _ in range(3):
         assert split_side_panel(raw, 61) == raw
     assert read.count("kept once") == 1
-    huge = raw + "x" * tmux.SCREEN_MAX
-    for _ in range(2):
-        split_side_panel(huge, 61)
-    assert len([r for r in read if r.startswith("kept oncex")]) == 2
+    # Too much to keep, the second only as the emoji makes each of its characters take four bytes.
+    for huge in (raw + "x" * tmux.SCREEN_MAX, raw + "x" * (tmux.SCREEN_MAX // 2) + "🍐"):
+        read.clear()
+        for _ in range(2):
+            split_side_panel(huge, 61)
+        assert len([r for r in read if r.startswith("kept oncex")]) == 2

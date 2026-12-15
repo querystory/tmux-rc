@@ -78,7 +78,7 @@ def _started(pid: int) -> str | None:
     return fields[19] if len(fields) > 19 else None
 
 
-@lru_cache(maxsize=1024)
+@lru_cache(maxsize=4096)  # more than an account leaves behind: a look goes through them all
 def _registration(path: str, _stat: tuple) -> tuple[dict, int, frozenset[int]] | None:
     """Claude registers each running process in sessions/<pid>.json: one registration, its
     pid and the processes above it. All as the file stands, since the next Claude to get
@@ -161,7 +161,8 @@ def claude_session(pane: Pane) -> dict | None:
         live = [reg for f in files if f.name.endswith(".json")
                 and (found := _registration(f.path, _stamp(f)))
                 for reg, pid, above in [found]
-                if under in above and _started(pid) == str(reg.get("procStart"))]
+                if under in above and _started(pid) == str(reg.get("procStart"))
+                and under in tmux.ancestors(pid)]  # still: its launcher may have exited
     if len(live) != 1:
         return None
     path = _claude_transcript(claude, live[0]["sessionId"])

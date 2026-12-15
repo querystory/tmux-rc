@@ -17,6 +17,7 @@ import shlex
 import shutil
 import socket
 import subprocess
+import sys
 import termios
 import threading
 import time
@@ -779,7 +780,7 @@ _TRAILING_BLANK = re.compile(r"[ \t]+(?=(?:" + _SGR.pattern + r"|[ \t])*$)")
 # More of them than a big fleet has panes, or the oldest would go just before its turn; only
 # of a tick's captures, since the 800 rows a first summary reads would add up, read once.
 SCREENS_KEPT = 256
-SCREEN_MAX = 1 << 16
+SCREEN_MAX = 1 << 16  # bytes it holds: one emoji makes every character take four
 
 
 def kept(read: Callable[..., str]) -> Callable[..., str]:
@@ -787,7 +788,7 @@ def kept(read: Callable[..., str]) -> Callable[..., str]:
 
     @wraps(read)
     def look(screen: str, *args: int) -> str:
-        return (cached if len(screen) <= SCREEN_MAX else read)(screen, *args)
+        return (cached if sys.getsizeof(screen) <= SCREEN_MAX else read)(screen, *args)
     return look
 
 

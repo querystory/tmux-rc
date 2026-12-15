@@ -124,10 +124,15 @@ def test_a_reused_pids_claude_is_the_new_panes(homes, monkeypatch):
     pid, above = os.getpid(), [70]
     file = homes / f"claude/sessions/{pid}.json"
     _write(file, [{**_registration(), "pid": str(pid)}])  # the pid as text reads the same
-    monkeypatch.setattr(transcript.tmux, "ancestors", lambda p: [p, *above])
+
+    def ancestors(p):
+        assert p == pid  # a number, as tmux.ancestors compares it
+        return [p, *above]
+    monkeypatch.setattr(transcript.tmux, "ancestors", ancestors)
     assert transcript.claude_session(_pane("70"))
     assert transcript.claude_session(_pane("80")) is None
     above[:] = [80]
+    assert transcript.claude_session(_pane("70")) is None  # moved out, its file untouched
     file.write_text(json.dumps({**_registration(), "status": "busy"}))
     assert transcript.claude_session(_pane("80"))["pid"] == pid
     assert transcript.claude_session(_pane("70")) is None
