@@ -412,9 +412,8 @@ async def carry_on(run_id: str, n: int, launchers: list[dict], watcher) -> tuple
         if e.get("session") and e["icon"] in agent_history.RESUMABLE:
             # Freehand keeps no list of what runs: whether anything does in its folder says.
             alone = e["icon"] == "freehand"
-            if alone and (names := await asyncio.to_thread(_working_in,
-                                                           os.path.realpath(e["worktree"]))):
-                raise ValueError(f"{names[0]} is still running in its folder.")
+            if alone and (why := await asyncio.to_thread(_running, e["worktree"], 0)):
+                raise ValueError(f"Not resumed: {why}.")
             got = await live.resume(e["session"], watcher, {}, near=run["repo"],
                                     home=home(run["repo"]), model=e["model"], alone=alone)
             if not got.get("pane_id"):
