@@ -558,29 +558,41 @@ def commit(run_id: str, n: int) -> dict:
     return change(run_id, lambda r: r["entries"][n].update(committed=time.time()))
 
 
-def _working_in(folder: str) -> list[str]:
+def _working_in(folder: str) -> tuple[list[str], list[str]]:
     """The processes whose directory, or a file they hold open or mapped, is in `folder`, by
-    name. A mapping outlives its descriptor, and is written through without one."""
-    found = []
+    name (a mapping outlives its descriptor), and those that can't be looked into and may be
+    an agent: the user's own, at a terminal. Every login has some with none (ssh-agent)."""
+    found, hidden = [], []
+
+    def inside(link: Path) -> bool:
+        with contextlib.suppress(FileNotFoundError):  # closed since it was listed
+            return Path(os.readlink(link)).is_relative_to(folder)
+        return False
+
     for proc in PROC.glob("[0-9]*"):
-        with contextlib.suppress(OSError):  # ended since the listing, or another user's
-            for link in (proc / "cwd", *(proc / "fd").iterdir()):
-                with contextlib.suppress(OSError):
-                    if Path(os.readlink(link)).is_relative_to(folder):
-                        break
-            else:
-                if os.fsencode(f"{folder}/") not in (proc / "maps").read_bytes():
-                    continue
-            found.append((proc / "comm").read_text().strip())
-    return found
+        with contextlib.suppress(OSError):  # ended since the listing
+            name = (proc / "comm").read_text().strip()
+            try:
+                if (inside(proc / "cwd") or any(map(inside, (proc / "fd").iterdir()))
+                        or os.fsencode(f"{folder}/") in (proc / "maps").read_bytes()):
+                    found.append(name)
+            except PermissionError:  # its files are root's then, so its status says whose it is
+                uids = (proc / "status").read_text().partition("\nUid:")[2].split()
+                terminal = (proc / "stat").read_text().rpartition(")")[2].split()[4]
+                if int(uids[1]) == os.geteuid() and terminal != "0":
+                    hidden.append(name)
+    return found, hidden
 
 
 def _running(folder: str) -> str | None:
-    """What runs in the worktree, if anything does."""
+    """What runs in the worktree, if anything does, or may."""
     if not (PROC / "self").exists():  # macOS
         return "this system can't tell whether something still runs in it"
-    names = _working_in(os.path.realpath(folder))
-    return f"{names[0]} is still running in it" if names else None
+    found, hidden = _working_in(os.path.realpath(folder))
+    if found:
+        return f"{found[0]} is still running in it"
+    return (f"{hidden[0]} can't be looked into, so it may still be running this session"
+            if hidden else None)
 
 
 _looked: dict[str, float] = {}  # worktree -> when its session was last looked for
