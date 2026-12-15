@@ -362,13 +362,16 @@ def _handle(d: dict, digest: list[dict]) -> str:
 def _needs_you(digest: list[dict]) -> str:
     """Every pane that needs the user, fleet-wide, ahead of the panes: on a big fleet the model
     otherwise has to pick these out of a hundred blocks, and missed most of them. A question
-    nobody restated ("Do you want to proceed?") brings its widget, quoted as drawn; a long one keeps both ends."""
+    nobody restated ("Do you want to proceed?") brings its widget, quoted as drawn; a long
+    one keeps both ends."""
     needs = [d for d in digest if d.get("needs_you")]
-    end = ASK_BUDGET_CHARS // 2 // max(1, len(needs))
+    widgets = {d["pane_id"]: str(d["context"]) for d in needs
+               if d.get("context") and not d.get("ask")}
+    end = ASK_BUDGET_CHARS // 2 // max(1, len(widgets))
 
     def line(d: dict) -> str:
         says = _flat(d.get("ask") or d.get("question") or d.get("headline") or "see its screen")
-        if (widget := str(d.get("context") or "")) and not d.get("ask"):
+        if widget := widgets.get(d["pane_id"]):
             if len(widget) > 2 * end:
                 widget = f"{widget[:end]} … {widget[-end:]}"
             says += f" {json.dumps(widget, ensure_ascii=False)}"

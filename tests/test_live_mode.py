@@ -139,12 +139,17 @@ def test_needs_you_list_is_every_ask_and_current():
     assert L._pane_context(w, screens="none").startswith(
         'Needs you (1):\n- "harbour map · claude" (id=%2): Waiting for the tiles to render\n\n')
     # Not restated: the widget says what is approved, spacing kept, both ends if it is long.
-    w.states = [{**ask, "question": {"prompt": "Do you want to proceed?", "context": c}}
-                for c in ('cp "ferry  times.txt"\n  pier/', "publish " + "x" * 9000 + " --now")]
+    raw = {"%1": 'cp "ferry  times.txt"\n  pier/',
+           "%4": "publish " + "x" * 2 * L.ASK_BUDGET_CHARS + " --now"}
+    w.states = [{**ask, "pane_id": p, "question": {"prompt": "Do you want to proceed?",
+                                                   "context": c}} for p, c in raw.items()]
     short, long = L._needs_you(w.digest()).splitlines()[1:]
     assert short.endswith(r'proceed? "cp \"ferry  times.txt\"\n  pier/"')
     assert ' "publish x' in long and "x … x" in long and long.endswith(' --now"')
-    assert len(L._needs_you(w.digest()[1:] * 80)) < 2 * L.ASK_BUDGET_CHARS  # shared, not each
+    many = [{**w.digest()[1], "pane_id": f"%{i}"} for i in range(80)]
+    assert len(L._needs_you(many)) < 2 * L.ASK_BUDGET_CHARS  # shared, not each
+    restated = [{**d, "ask": "Publish?"} for d in many[1:]]  # these take none of it
+    assert L._needs_you([many[0], *restated]).count("x") > L.ASK_BUDGET_CHARS // 2
     w.states = [{**ask, "activity": "idle"}]
     assert L._pane_context(w, screens="none").startswith("Needs you (0):\n\n")
     w.states = []  # the last pane closed: an explicit zero replaces an earlier list
