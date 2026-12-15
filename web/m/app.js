@@ -2819,7 +2819,7 @@ const LAST_DIR = "tmuxrc-last-dir";
 let launchPick = null, launchLoad = 0; // the account picker (accounts.js), with several accounts; the newest load
 let launchTap = 0; // the newest pick: one still waiting for the accounts is dropped by another, or by a change to the form
 const loadingAgents = () => launchBody.classList.contains("waiting");
-$("launch-dialog").addEventListener("input", () => { if (!launching) { launchTap++; if (!listSaid) launchSay(""); } });
+$("launch-dialog").addEventListener("input", () => { launchTap++; if (!launching) launchSay(...listSaid); });
 // The launchers, by machine, as last answered: asked for ahead (warmAgents) so the sheet opens
 // with them. An open sheet keeps the list it drew; a newer one shows the next time it opens,
 // since a row that moved or changed could be under a finger.
@@ -2835,15 +2835,16 @@ const LAST_SESSION = "tmuxrc-last-session";
 let lastSession = ""; // this tab's; "" with no pane in view, so coming back to one counts again
 const keepSession = (session) => { if (session !== lastSession && (lastSession = session)) store(LAST_SESSION, session); };
 const UNPICKED = ":"; // the dropdown before a choice; tmux allows no session name with a colon
-let listSaid = false; // what it says is the list's (`list`), which a change to the form leaves true
-const launchSay = (line, bad = false, list = false) => { listSaid = list; text($("launch-error"), line); $("launch-error").classList.toggle("bad", bad); };
+const launchSay = (line, bad = false) => { text($("launch-error"), line); $("launch-error").classList.toggle("bad", bad); };
+let listSaid = [""]; // how the list stands, shown again once a pick has nothing left to say
+const listSay = (...said) => launchSay(...listSaid = said);
 // Until a machine's list is in, blank rows and what is going on, and nothing else to tap. The
 // body keeps that size after, so the × stays put too.
 const holdHeight = () => { launchBody.style.height ||= `${launchBody.offsetHeight}px`; };
 function launchWait(machine) {
   const rows = (agentLists.get(machine) || agentLists.get(""))?.length || Object.keys(LAUNCH_DESC).length;
   $("launch-choices").replaceChildren(...Array.from({ length: rows }, () => Object.assign(document.createElement("div"), { className: "wait" })));
-  launchSay("Loading agents...", false, true); launchBody.classList.add("waiting");
+  listSay("Loading agents..."); launchBody.classList.add("waiting");
   holdHeight();
 }
 const LAUNCH_DESC = { claude: "Claude Code", codex: "OpenAI Codex CLI", gemini: "Google Gemini CLI", antigravity: "Google Antigravity CLI", opencode: "OpenCode CLI", omp: "omp agent", freehand: "Microsoft Freehand CLI", shell: "A plain shell in the session's folder" };
@@ -2877,7 +2878,7 @@ async function loadLaunch(switched = false) {
   launchPick?.remove(); launchPick = null;
   const load = ++launchLoad, machine = launchOn = launchMachine(); // a second open, or a close, while this one loads makes it stale
   const mine = () => load === launchLoad && $("launch-dialog").open;
-  launchSay(""); $("launch-dirs").replaceChildren();
+  listSay(""); $("launch-dirs").replaceChildren();
   // Suggestions only (open panes' and past agent sessions' directories); any path works.
   // Only this load's: a slower answer from the machine picked before must not land.
   request(onMachine("/api/sessions/dirs", machine)).then((d) => { if (mine()) $("launch-dirs").replaceChildren(...d.dirs.map((dir) => new Option(dir))); }, () => {});
@@ -2888,7 +2889,7 @@ async function loadLaunch(switched = false) {
       await asked;
       if (!mine()) return;
     } else asked.catch(() => {});
-    launchBody.classList.remove("waiting"); launchSay("");
+    launchBody.classList.remove("waiting"); listSay("");
     $("launch-choices").replaceChildren(...agentLists.get(machine).map((launcher) => {
       const button = document.createElement("button");
       const logo = document.createElement("img");
@@ -2918,7 +2919,7 @@ async function loadLaunch(switched = false) {
     if (!mine()) return;
     const again = document.createElement("button");
     again.textContent = "Try again"; again.onclick = () => loadLaunch(switched);
-    $("launch-choices").replaceChildren(again); launchSay("Could not load the agents.", true, true);
+    $("launch-choices").replaceChildren(again); listSay("Could not load the agents.", true);
     launchBody.classList.remove("waiting");
   }
 }
@@ -2936,7 +2937,7 @@ async function withAccount(provider, start, must) {
     const fresh = await accounts.ready();
     if (tap !== launchTap || load !== launchLoad || !$("launch-dialog").open) return;
     if (!fresh && must) return launchSay("The accounts could not be loaded. Try again.", true);
-    launchSay("");
+    launchSay(...listSaid);
   }
   launchPick?.remove(); launchPick = accounts.picker($("launch-choices"), $("launch-session")); // drawn from the accounts as they are now
   launchPick.pick(provider, start);

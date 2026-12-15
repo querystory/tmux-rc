@@ -119,6 +119,19 @@ for (const [engine, browse] of Object.entries(engines)) test(`${engine}: New ses
       assert.deepEqual(await labels(), ["Shell", "Claude"]);
     });
 
+    const held = gate("**/api/accounts");
+    await step("a teleport dropped after a failed load leaves the failure said", both(held.hold, launchers((route) => route.fulfill({ status: 500, json: {} }))), async (page) => {
+      await page.click("#new-window");
+      await agent(page, "Try again").waitFor();
+      await page.fill("#teleport-id", "session_01ExampleSeedPlanner"); await page.press("#teleport-id", "Enter");
+      assert.deepEqual(await line(page), ["Checking the accounts...", false]);
+      const sent = posts(page);
+      await page.fill("#teleport-id", "session_01ExampleOtherPlanner");
+      assert.deepEqual(await line(page), ["Could not load the agents.", true]);
+      held.go(); await answered(page);
+      assert.deepEqual(sent, []);
+    });
+
     let down = true;
     await step("a failed load says so and can be tried again", launchers((route) => down ? route.fulfill({ status: 500, json: {} }) : route.fulfill(agents("Claude", "Shell"))), async (page) => {
       await page.click("#new-window");

@@ -138,7 +138,7 @@ on another machine's, picked in the sheet, the session and machine stay, to swit
 each change was rejected as the main fix: it guesses at how long a person takes, and a still
 sheet needs no guess. What remains, a press that slides or a double tap that reaches something
 new, is told by what was under it. The dropdown opens on the session on screen, else the one
-last there; with several and neither known it asks, since a window in the wrong session costs
+the list is filtered to, else the one last there; with several and neither known it asks, since a window in the wrong session costs
 more than a tap.
 
 Its top row picks Session, Chat or Voice, so starting something is one place whatever it is.
