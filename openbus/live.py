@@ -372,9 +372,9 @@ def _needs_you(digest: list[dict]) -> str:
     def line(d: dict) -> str:
         says = _flat(d.get("ask") or d.get("question") or d.get("headline") or "see its screen")
         if widget := widgets.get(d["pane_id"]):
-            if len(widget) > 2 * end:
-                widget = f"{widget[:end]} … {widget[-end:]}"
-            says += f" {json.dumps(widget, ensure_ascii=False)}"
+            quoted = json.dumps(widget, ensure_ascii=False)
+            says += " " + (quoted if len(quoted) <= 2 * end
+                           else f"{quoted[:end]} … {quoted[-end:]}")
         return f"- {_handle(d, digest)}: {says}"
     return "\n".join([f"Needs you ({len(needs)}):", *map(line, needs)])
 
@@ -1464,15 +1464,18 @@ async def _send_ambient(session, text: str) -> None:
         await session.send_context(text)
 
 
-async def _catch_up(session, watcher, version: int) -> int:
+async def _catch_up(session, watcher, version: int, tries: int = 1) -> int:
     """Send the pane state if the deck moved past `version`; the version the model now has.
     A new session does this before it takes questions (connecting takes seconds, and a pane
-    that asked meanwhile is not in the prompt), and a failure there is a failed connect."""
-    now = watcher.state_version()
-    if now != version:
+    that asked meanwhile is not in the prompt), and a failure there is a failed connect. Its
+    `tries` cover a deck that moves again during the send, and end on one that never rests."""
+    for _ in range(tries):
+        if (now := watcher.state_version()) == version:
+            break
         await session.send_context(
             f"[tmux update] current pane state:\n\n{_pane_context(watcher, screens='active')}")
-    return now
+        version = now
+    return version
 
 
 async def _context_updater(session, watcher, version: int) -> None:
@@ -1788,7 +1791,7 @@ async def _run_session(websocket: WebSocket, watcher, meter: _Meter) -> None:
                     "[live] session up (model=%s via %s, actor=%s)",
                     model.model, model.backend, meter.actor,
                 )
-                version = await _catch_up(session, watcher, version)
+                version = await _catch_up(session, watcher, version, tries=3)
                 await websocket.send_json({"type": "status", "status": "listening"})
                 side = [
                     asyncio.create_task(

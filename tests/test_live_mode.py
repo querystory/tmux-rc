@@ -154,6 +154,8 @@ def test_needs_you_list_is_every_ask_and_current():
     assert ' "publish x' in long and "x … x" in long and long.endswith(' --now"')
     many = [{**w.digest()[1], "pane_id": f"%{i}"} for i in range(80)]
     assert len(L._needs_you(many)) < 2 * L.ASK_BUDGET_CHARS  # shared, not each
+    quotes = [{**d, "context": '"' * L.ASK_BUDGET_CHARS} for d in many]
+    assert len(L._needs_you(quotes)) == len(L._needs_you(many))  # as quoted, not as typed
     restated = [{**d, "ask": "Publish?"} for d in many[1:]]  # these take none of it
     assert L._needs_you([many[0], *restated]).count("x") > L.ASK_BUDGET_CHARS // 2
     w.states = [{**ask, "activity": "idle"}]
@@ -958,6 +960,19 @@ def test_a_failed_update_is_resent_and_a_failed_first_one_is_a_failed_connect(mo
     assert flaky.tries == 2
     with pytest.raises(RuntimeError, match="hiccup"):  # before "listening": the reconnect's
         _run(L._catch_up(Flaky(), _Watcher(), 0))
+
+
+@pytest.mark.parametrize(("moves", "sends"), [(0, 1), (1, 2), (99, 3)])
+def test_catching_up_covers_a_deck_that_moves_during_the_send(moves, sends):
+    w, sent = _Watcher(), []
+    w.state_version = lambda: 1 + min(len(sent), moves)
+
+    class Session:
+        async def send_context(self, text):
+            sent.append(text)
+
+    assert _run(L._catch_up(Session(), w, 0, tries=3)) == sends
+    assert len(sent) == sends  # a deck that never rests ends at three: the updater goes on
 
 
 @pytest.mark.parametrize("voice", [False, True])

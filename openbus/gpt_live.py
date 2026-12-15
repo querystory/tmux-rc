@@ -544,7 +544,7 @@ async def run_session(browser, watcher, meter):
                 raise RuntimeError("GPT-Live session startup failed")
         tasks = []
         try:
-            version = await live._catch_up(session, watcher, version)  # noqa: SLF001 - shared Live adapter internals
+            version = await live._catch_up(session, watcher, version, tries=3)  # noqa: SLF001 - shared Live adapter internals
             await browser.send_json(
                 {"type": "status", "status": "listening", "frame_ms": 40}
             )
