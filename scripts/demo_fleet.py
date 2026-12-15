@@ -463,8 +463,6 @@ def stale_read(session_id: str, n: int, panes) -> dict:
     return {"turns": said[-n:], "more": len(said) > n}
 
 
-# The session report (openbus/report.py) on the pane its screenshots open, a closed PR
-# replaced by another among its work; every other pane's is a Codex benchmark with no PR.
 # The files some pull requests change, and what one of them opens on (openbus/pr_lines.py).
 PR_FILES = {412: [["src/cart/coupon.ts", 18, 6], ["tests/e2e/coupon.spec.ts", 31, 12]],
             413: [["payments/refunds.py", 96, 11], ["payments/ledger.py", 14, 3],
@@ -484,6 +482,8 @@ def pr_lines(prs):
         "head": "demo", "files": PR_FILES[pr["number"]]} for pr in prs if pr["number"] in PR_FILES}
 
 
+# The session report (openbus/report.py) on the pane its screenshots open, a closed PR
+# replaced by another among its work; every other pane's is a Codex benchmark with no PR.
 REPORT = {
     "started": "2026-06-12T09:10:00Z", "stepped_in": 11,
     "left": {"asked": "You asked it to find the end-to-end tests that fail at random, quarantine "

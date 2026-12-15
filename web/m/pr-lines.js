@@ -14,6 +14,7 @@ export function setupPrLines({ request, html, licon, repaint, url }) {
   // What is open, and each file's lines, kept apart from the rows: a redraw can make a row anew.
   const open = new Set(), diffs = new Map();
   const chevron = licon("chevronDown", 16);
+  const keep = (d) => d.dataset.k && open[d.open ? "add" : "delete"](d.dataset.k);
   function build(row) {
     const node = document.createElement("details");
     node.className = "pr-line"; row.insertAdjacentHTML("beforeend", chevron);
@@ -22,6 +23,7 @@ export function setupPrLines({ request, html, licon, repaint, url }) {
   }
   function paint(node, { href, text, detail }, { head, files }) {
     const [row, body] = node.children, [, repo, number] = href.match(/github\.com\/(.+)\/pull\/(\d+)$/);
+    for (const d of [node, ...body.querySelectorAll("details")]) keep(d); // a tap whose toggle event is still to come
     node.dataset.k = href;
     html(row.querySelector("span"), detail ? `<i>#${number}</i> ${esc(text)}` : esc(text));
     html(row.querySelector("small"), lines(count(files, 1), count(files, 2)));
@@ -34,8 +36,8 @@ export function setupPrLines({ request, html, licon, repaint, url }) {
   }
   document.addEventListener("toggle", async ({ target: d }) => {
     if (!d.matches?.(".pr-line, .pr-line details")) return;
-    const { k, at, q } = d.dataset;
-    open[d.open ? "add" : "delete"](k);
+    const { at, q } = d.dataset;
+    keep(d);
     if (!d.open && diffs.get(at) === FAILED) diffs.delete(at);
     if (!d.open || !at || diffs.has(at)) return;
     diffs.set(at, note("Reading its changes…")); repaint();
