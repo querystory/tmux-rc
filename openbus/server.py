@@ -1059,10 +1059,10 @@ def pane_prs(pane_id: str):
 
 
 @app.get("/api/panes/{pane_id}/prs/diff")
-def pane_pr_diff(pane_id: str, repo: str, number: int, path: str):
+def pane_pr_diff(pane_id: str, repo: str, number: int, at: str, path: str):
     """The changed lines of a file of one of them."""
     diff = (repo, number) in ((pr["repo"], pr["number"]) for pr in _prs(pane_id)) \
-        and app.state.pr_lines.diff(repo, number, path)
+        and app.state.pr_lines.diff(repo, number, at, path)
     if not diff:
         raise HTTPException(404, "no such file in a pull request of this pane")
     return diff

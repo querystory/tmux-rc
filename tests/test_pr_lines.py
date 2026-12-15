@@ -1,6 +1,7 @@
 """The lines a pull request changes (openbus/pr_lines.py), over a real clone and its origin."""
 import subprocess
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -15,8 +16,8 @@ LINK = f"https://github.com/{REPO}/pull/"
 
 @pytest.fixture
 def garden(tmp_path, monkeypatch):
-    """An origin with PR 7 into main, PR 8 stacked on it, and PR 9, whose test merge is of an
-    older commit; and a clone of its main."""
+    """An origin with PR 7 into main, PR 8 stacked on it, PR 9, whose test merge is of an older
+    commit, and PR 6, which moves a file and makes another a folder; and a clone of its main."""
     origin, clone = tmp_path / "origin", tmp_path / "clone"
     origin.mkdir()
 
@@ -28,7 +29,8 @@ def garden(tmp_path, monkeypatch):
     def pr(number, base, files):
         git("checkout", "-q", "-B", f"pr{number}", base)
         for path, text in files.items():
-            (origin / path).write_bytes(text)
+            (origin / path).parent.mkdir(exist_ok=True)
+            (origin / path).write_bytes(text) if text else (origin / path).unlink()
         git("add", "-A")
         git("commit", "-q", "-m", "x")
         git("update-ref", f"refs/pull/{number}/head", "HEAD")
@@ -38,16 +40,25 @@ def garden(tmp_path, monkeypatch):
 
     git("init", "-q", "-b", "main")
     (origin / "bed.py").write_text("one\ntwo\n")
+    (origin / "old.py").write_text("row\n" * 20)
+    (origin / "pot").write_text("clay\n")
     git("add", "-A")
     git("commit", "-q", "-m", "x")
     subprocess.run(["git", "clone", "-q", str(origin), str(clone)], check=True)
     pr(7, "main", {"bed.py": b"one\n2\n", "é [a].py": b"x\n" * 500, "leaf.png": b"\0\1"})
     pr(8, "pr7", {"top.py": b"top\n"})
     pr(9, "main", {"late.py": b"late\n"})
+    pr(6, "main", {"old.py": None, "new.py": b"row\n" * 20, "pot": None, "pot/a.py": b"a\n"})
+    git("checkout", "-q", "pr9")
     git("commit", "-q", "--allow-empty", "-m", "newer")
     git("update-ref", "refs/pull/9/head", "HEAD")
     monkeypatch.setattr(pr_lines, "github_repository", lambda _path: REPO)
     return [{"key": str(clone / ".git"), "path": str(clone)}]
+
+
+def _diff(held, number, path):
+    return held.diff(REPO, number, held.read([{"repo": REPO, "number": number}], [])["prs"].get(
+        f"{LINK}{number}", {}).get("at"), path)
 
 
 def _read(held, rows, *numbers):
@@ -67,12 +78,36 @@ def test_each_pr_against_the_branch_it_goes_into(garden):
     assert got.keys() == {LINK + "7", LINK + "8"}
     assert got[LINK + "7"]["files"] == [["bed.py", 1, 1], ["leaf.png", 0, 0], ["é [a].py", 500, 0]]
     assert got[LINK + "8"]["files"] == [["top.py", 1, 0]]
-    assert held.diff(REPO, 7, "bed.py") == {
+    assert _diff(held, 7, "bed.py") == {
         "lines": ["@@ -1,2 +1,2 @@", " one", "-two", "+2"], "more": 0}
-    long = held.diff(REPO, 7, "é [a].py")
+    long = _diff(held, 7, "é [a].py")
     assert (len(long["lines"]), long["more"]) == (400, 101)
-    assert held.diff(REPO, 7, "leaf.png") == {"lines": [], "more": 0}
-    assert held.diff(REPO, 7, "top.py") is held.diff(REPO, 9, "late.py") is None
+    assert _diff(held, 7, "leaf.png") == {"lines": [], "more": 0}
+    assert _diff(held, 7, "top.py") is _diff(held, 9, "late.py") is None
+    assert held.diff(REPO, 7, "other...commits", "bed.py") is None
+
+
+def test_a_moved_file_and_one_that_became_a_folder(garden):
+    held = PrLines()
+    assert _read(held, garden, 6)[LINK + "6"]["files"] == [
+        ["new.py", 0, 0, "old.py"], ["pot", 0, 1], ["pot/a.py", 1, 0]]
+    assert _diff(held, 6, "new.py") == {"lines": [], "more": 0}
+    assert _diff(held, 6, "pot")["lines"] == ["@@ -1 +0,0 @@", "-clay"]
+
+
+@pytest.mark.parametrize("gone", ["a withdrawn test merge", "a failed fetch"])
+def test_numbers_go_when_they_can_no_longer_be_known(garden, gone):
+    held, origin = PrLines(), Path(garden[0]["path"]).with_name("origin")
+    assert _read(held, garden, 7)
+    if gone == "a failed fetch":
+        origin.rename(origin.with_name("away"))
+    else:
+        subprocess.run(["git", "-C", origin, "update-ref", "-d", "refs/pull/7/merge"], check=True)
+    held._due.clear()
+    held.read([{"repo": REPO, "number": 7}], garden)
+    while (got := held.read([{"repo": REPO, "number": 7}], []))["pending"]:
+        time.sleep(0.02)
+    assert got["prs"] == {}
 
 
 def test_no_clone_or_no_fetch_leaves_a_plain_link(garden, monkeypatch):
@@ -89,7 +124,7 @@ def test_a_clones_own_diff_programs_never_run(garden, tmp_path):
     (tmp_path / "clone/.git/info/attributes").write_text("* diff=x\n")
     held = PrLines()
     _read(held, garden, 7)
-    assert held.diff(REPO, 7, "bed.py")["lines"]
+    assert _diff(held, 7, "bed.py")["lines"]
     assert not ran.exists()
 
 
@@ -100,9 +135,11 @@ def test_the_route_serves_only_what_a_pr_of_the_pane_changes(garden, monkeypatch
     _read(held, garden, 7, 8)
     monkeypatch.setattr(server.app.state, "watcher", watcher, raising=False)
     monkeypatch.setattr(server.app.state, "pr_lines", held, raising=False)
-    assert server.pane_pr_diff("%1", REPO, 7, "bed.py")["lines"]
+    prs = held.read([{"repo": REPO, "number": n} for n in (7, 8)], [])["prs"]
+    at = {n: prs[f"{LINK}{n}"]["at"] for n in (7, 8)}
+    assert server.pane_pr_diff("%1", REPO, 7, at[7], "bed.py")["lines"]
     for asked in [("%1", REPO, 7, "top.py"), ("%1", REPO, 7, "../../etc/passwd"),
                   ("%1", REPO, 8, "top.py"), ("%2", REPO, 7, "bed.py"), ("%3", REPO, 7, "bed.py")]:
         with pytest.raises(HTTPException) as refused:
-            server.pane_pr_diff(*asked)
+            server.pane_pr_diff(*asked[:3], at[asked[2]], asked[3])
         assert refused.value.status_code == 404

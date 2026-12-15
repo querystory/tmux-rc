@@ -479,7 +479,7 @@ PR_DIFF = {"more": 0, "lines": [
 
 def pr_lines(prs):
     return {f"https://github.com/{pr['repo']}/pull/{pr['number']}": {
-        "head": "demo", "files": PR_FILES[pr["number"]]} for pr in prs if pr["number"] in PR_FILES}
+        "at": "demo", "files": PR_FILES[pr["number"]]} for pr in prs if pr["number"] in PR_FILES}
 
 
 # The session report (openbus/report.py) on the pane its screenshots open, a closed PR

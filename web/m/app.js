@@ -1438,7 +1438,7 @@ function paneAsk(path, shape) {
   const kept = new Map();
   return (pane) => {
     const id = pane?.pane_id, key = paneKey(id), had = kept.get(key); // a reused id is another pane
-    if (id && overviewVisible() && !(had?.at > Date.now() - 60000)) {
+    if (id && overviewVisible() && !document.hidden && !(overviewFolded && effectiveLayout() === "side") && !(had?.at > Date.now() - 60000)) {
       kept.set(key, { at: Date.now(), value: had?.value });
       request(paneUrl(id, path)).then((answer) => {
         kept.set(key, { at: Date.now() - (answer.pending ? 58000 : 0), value: shape(answer) });
