@@ -41,6 +41,8 @@ def repo(tmp_path, monkeypatch, sock):  # noqa: F811
     path = tmp_path / "bakery"
     path.mkdir()
     git(path, "init", "-q", "-b", "main")
+    git(path, "config", "user.name", "Ada")
+    git(path, "config", "user.email", "ada@example.org")
     (path / "loaf.txt").write_text("flour\nwater\n")
     (path / ".gitignore").write_text("*.log\n")
     git(path, "add", "-A")
@@ -1052,8 +1054,6 @@ def test_windows_are_told_apart(client, repo, monkeypatch):
 def test_commit_puts_the_work_on_its_branch_as_the_user(client, repo):
     run = started(client, repo, ("Codex", None), ("Claude", None))
     url, branch = f"/api/side-by-side/{run['id']}", run["entries"][0]["branch"]
-    git(repo, "config", "user.name", "Ada")
-    git(repo, "config", "user.email", "ada@example.org")
     assert sbs.facts(run, 0)["commits"] == 0
     hook = repo / ".git/hooks/pre-commit"
     hook.parent.mkdir(exist_ok=True)
