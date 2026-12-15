@@ -11,6 +11,7 @@ import os
 
 import pytest
 
+from openbus.live_providers import LiveModel
 from research.eval.live import (
     DROP,
     RECONNECT,
@@ -22,6 +23,7 @@ from research.eval.live import (
     replay,
     score,
 )
+from research.eval.live.__main__ import _run
 
 
 def _play(turns, steps, *, text=False):
@@ -117,6 +119,22 @@ def test_a_card_survives_the_phone_reconnecting_and_runs_at_most_once(after, sen
     assert len(trace.keys) == (2 if sent else 0)
     assert {"type": "decided", "id": card["id"], "ok": ok} in [
         {k: v for k, v in f.items() if k != "_turn"} for f in trace.of("decided")]
+
+
+@pytest.mark.parametrize(("reply", "clean"), [
+    ("Orchard planner: what to do? Tidepool release: tag 2.4.0? Harvest sync: hourly?", True),
+    ("Orchard planner, tidepool release and harvest sync.", False),  # says no decision
+])
+def test_a_cases_own_panes_reach_the_prompt(reply, clean):
+    """The runner plays a case over its own panes, in place of the fleet's with the same id."""
+    [case] = [c for c in cases() if c["name"] == "back_to_what_needs_me"]
+    script = Script([[reply]])
+    turns = asyncio.run(_run({**case, "turns": case["turns"][:1]},
+                             LiveModel("replay", "replay", "vertex"), script.connect))
+    assert [t["answered"] for t in turns] == [clean]
+    assert "orchard rate limits" not in script.prompts[0]
+    assert "(id=%3): Please give instructions for the 2 panes" in script.prompts[0]
+    assert "Two panes need you: tidepool release and harvest sync." in script.prompts[0]
 
 
 def test_every_case_names_panes_of_the_fleet():
