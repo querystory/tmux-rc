@@ -1441,14 +1441,11 @@ def _background(task: asyncio.Task) -> None:
     task.add_done_callback(_done)
 
 
-async def _send_ambient(session, text: str) -> bool:
-    """Inject context WITHOUT prompting a response — the model simply has current state
-    the next time the user speaks. This is the whole 'state is just always up to date'
-    mechanism; the prompt additionally fences [tmux update] messages off from replies.
-    False when it did not go out."""
+@contextlib.contextmanager
+def _ambient():
+    """Around an ambient send mid-session: a failure is logged, never the session's end."""
     try:
-        await session.send_context(text)
-        return True
+        yield
     except Exception as e:
         # A closed socket here is the normal stop/reconnect race (the updater lost to the
         # client's stop, or the session dropped — the reconnect loop's job); log it quietly.
@@ -1457,20 +1454,25 @@ async def _send_ambient(session, text: str) -> bool:
         closed = type(e).__name__.startswith("ConnectionClosed")
         logger.log(logging.DEBUG if closed else logging.WARNING,
                    "[live] ambient context update skipped: %s", e, exc_info=not closed)
-        return False
+
+
+async def _send_ambient(session, text: str) -> None:
+    """Inject context WITHOUT prompting a response — the model simply has current state
+    the next time the user speaks. This is the whole 'state is just always up to date'
+    mechanism; the prompt additionally fences [tmux update] messages off from replies."""
+    with _ambient():
+        await session.send_context(text)
 
 
 async def _catch_up(session, watcher, version: int) -> int:
     """Send the pane state if the deck moved past `version`; the version the model now has.
-    Called before a new session takes questions too: connecting takes seconds, and a pane
-    that asked meanwhile is not in the prompt. One that failed to send is tried again by
-    the updater, as is a change that lands during the send."""
+    A new session does this before it takes questions (connecting takes seconds, and a pane
+    that asked meanwhile is not in the prompt), and a failure there is a failed connect."""
     now = watcher.state_version()
-    if now == version or await _send_ambient(
-            session,
-            f"[tmux update] current pane state:\n\n{_pane_context(watcher, screens='active')}"):
-        return now
-    return version
+    if now != version:
+        await session.send_context(
+            f"[tmux update] current pane state:\n\n{_pane_context(watcher, screens='active')}")
+    return now
 
 
 async def _context_updater(session, watcher, version: int) -> None:
@@ -1484,7 +1486,8 @@ async def _context_updater(session, watcher, version: int) -> None:
         if new == version:
             continue
         await asyncio.sleep(UPDATE_MIN_SECONDS)  # coalesce a burst into one update
-        version = await _catch_up(session, watcher, version)
+        with _ambient():  # one that failed leaves `version` behind, so it is sent again
+            version = await _catch_up(session, watcher, version)
 
 
 # A typed turn longer than this is refused, never cut: a cut can drop the very clause

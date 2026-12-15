@@ -935,17 +935,28 @@ def test_context_updater_skips_timeouts(monkeypatch):
     assert len(sent) == 1 and "[tmux update]" in sent[0]
 
 
-def test_an_update_that_failed_to_send_is_not_counted_as_known():
-    class Broken:
-        async def send_context(self, _text):
-            raise RuntimeError("provider hiccup")
+def test_a_failed_update_is_resent_and_a_failed_first_one_is_a_failed_connect(monkeypatch):
+    class Flaky:
+        tries = 0
 
-    class Fine:
         async def send_context(self, _text):
-            pass
+            self.tries += 1
+            if self.tries == 1:
+                raise RuntimeError("provider hiccup")
 
-    assert _run(L._catch_up(Broken(), _Watcher(), 0)) == 0  # still behind: the updater retries
-    assert _run(L._catch_up(Fine(), _Watcher(), 0)) == 1
+    class Moved(_Watcher):
+        async def wait_for_state_change(self, since, timeout):
+            if since == 1:
+                await asyncio.Event().wait()
+            return 1
+
+    monkeypatch.setattr(L, "UPDATE_MIN_SECONDS", 0)
+    flaky = Flaky()
+    with pytest.raises(TimeoutError):  # it runs on, caught up after the second try
+        _run(asyncio.wait_for(L._context_updater(flaky, Moved(), 0), 0.05))
+    assert flaky.tries == 2
+    with pytest.raises(RuntimeError, match="hiccup"):  # before "listening": the reconnect's
+        _run(L._catch_up(Flaky(), _Watcher(), 0))
 
 
 @pytest.mark.parametrize("voice", [False, True])
