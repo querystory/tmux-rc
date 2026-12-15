@@ -250,7 +250,13 @@ on a worker thread, and every tab it woke is sent those bytes (`openbus/shared.p
 A request only joins an answer whose snapshot has not been taken yet. A cache with a short
 lifetime would be simpler still, but could hand a tab a card from before the change that
 woke it, and the tab would then ask again at once. Answers are made one at a time for the
-same reason: tabs that ask while one is being made share the next.
+same reason: tabs that ask while one is being made share the next. The accounts are shared
+the same way, since every tab asks for them when a pane opens or closes.
+
+What is left is the watcher, which looks at every pane every tick. An unchanged pane should
+cost it a capture and little else, so anything it derives from a screen or a file is kept
+until that screen or file changes, and it looks up only the pane's own processes, never
+every session the account has.
 
 ## Rejected alternatives
 

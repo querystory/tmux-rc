@@ -26,7 +26,7 @@ from collections import Counter
 from collections.abc import Callable, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
-from functools import cached_property
+from functools import cached_property, lru_cache
 
 logger = logging.getLogger(__name__)
 
@@ -774,6 +774,9 @@ _CELL_RE = re.compile(_ANSI.pattern + "|.")
 _TRAILING_BLANK = re.compile(r"[ \t]+(?=(?:" + _SGR.pattern + r"|[ \t])*$)")
 
 
+SCREENS_KEPT = 256  # screens whose reading is cached, see split_side_panel
+
+
 def _cell_width(ch: str) -> int:
     if unicodedata.category(ch) in ("Mn", "Me", "Cf"):  # marks, selectors, joiners
         return 0
@@ -809,6 +812,10 @@ def _panel_halves(rows: list[str], bars, width: int, col: int) -> dict[int, tupl
     return halves if any(lefts) and any(rights) and not closed else None
 
 
+# Cached, as _bottom_viewport and watcher._fingerprint are: the watcher captures every pane
+# every tick, nearly all of them unchanged, and these walk the screen a character at a time.
+# More entries than a big fleet has panes, or the oldest would go just before its turn.
+@lru_cache(maxsize=SCREENS_KEPT)
 def split_side_panel(text: str, width: int) -> str:
     """Move a side panel out of the raw viewport rows into a SIDE_PANEL block above it,
     trying each column of bars, most common first (a gutter may tie with the panel's).
@@ -926,6 +933,7 @@ def _mark_dim(text: str) -> str:
 VIEWPORT_ROWS = 150
 
 
+@lru_cache(maxsize=SCREENS_KEPT)
 def _bottom_viewport(out: str, width: int) -> str:
     """Move the VISIBLE_SCREEN boundary down to VIEWPORT_ROWS inked rows above the last,
     counted in the physical rows a -J-joined line wrapped across at `width` cells."""

@@ -18,7 +18,7 @@ import subprocess
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from functools import partial
+from functools import lru_cache, partial
 
 from . import fit, stale, tmux, transcript
 from .classify import (
@@ -213,6 +213,7 @@ _SPARKLE_RADIUS = 2
 _WS_RUN_RE = re.compile(r"[ \t]+")
 
 
+@lru_cache(maxsize=tmux.SCREENS_KEPT)
 def _fingerprint(text: str) -> str:
     """Content signature of a pane, ignoring volatile timer/spinner churn.
 
