@@ -21,7 +21,7 @@ def _draw(reply: str, width: int, rows: int) -> str:
     scrolled off. A link stays "[label](url)", as a capture spells a terminal hyperlink."""
     out, fenced = [], False
     for line in reply.split("\n"):
-        if line.lstrip().startswith("```"):
+        if line.lstrip().startswith(("```", "~~~")):
             fenced = not fenced
             continue
         bar = line.lstrip().startswith(">") and not fenced
@@ -91,6 +91,13 @@ CASES = {
     "a command with a wrapped URL": (
         f"Run this on the garden box. It is safe to repeat.\n\n```bash\n{COMMAND}\n```", [],
         [("Run this on the garden box.", COMMAND)]),
+    "a command over several rows, which the model joined": (
+        "Run:\n\n```\nenv BED=north \\\n  ROW=2 \\\n  make seeds\n```",
+        ["env BED=north ROW=2 make seeds"],
+        [("Run", "env BED=north \\\n  ROW=2 \\\n  make seeds")]),
+    "a link between the heading and the block": (
+        "The post, also on a page:\n\nhttps://example.com/kettle\n\n> Tune it.", [],
+        [("The post, also on a page", "Tune it.")]),
     "a quote with a link": (
         ("For the forum:\n\n> Plans are [on the wiki](https://example.com/wiki_(old)), and so is "
         "the `reed.stl` file.\n\nThat's all."), [],
@@ -109,11 +116,30 @@ CASES = {
         "```sh\n> /tmp/empty.log\nmake seeds\n```"), [],
         [("Post this", "Two steps:\n```\nmake seeds\n```\nThen wait."),
          ("Then run it", "> /tmp/empty.log\nmake seeds")]),
+    "a quote whose last paragraph runs on unmarked": (
+        "For the sign:\n\n> Mind the step,\nand the cat.\n\nThat's all.", [],
+        [("For the sign", "Mind the step,\nand the cat.")]),
+    "a quote straight above the next list item": (
+        "1. Post this:\n   > Beans are late.\n2. Then rest.", [],
+        [("Post this", "Beans are late.")]),
+    "hard breaks and a blank first line are payload": (
+        "Sign:\n\n> North bed  \n> South bed\n\nFile:\n\n```\n\n[beds]\n```", [],
+        [("Sign", "North bed  \nSouth bed"), ("File", "\n[beds]")]),
+    "a tilde fence whose note has a backtick": (
+        "Run:\n\n~~~ sh `seeds`\n> /tmp/empty.log\n~~~", [], [("Run", "> /tmp/empty.log")]),
     "a block with no heading": ("> Back at noon.", [], [("Quote", "Back at noon.")]),
     # What it left in running text: the model picks, the message vouches.
     "a command in code marks mid-sentence": (
         "It was the pump. To see its log, run `journalctl --user -u pump` on the box.",
         ["journalctl --user -u pump"], [("Picked", "journalctl --user -u pump")]),
+    "two spaces inside a command, which the model closed up": (
+        'Search with `grep "a  b" beds.txt` there.', ['grep "a b" beds.txt'],
+        [("Picked", 'grep "a  b" beds.txt')]),
+    "flags that differ by case": (
+        "Run:\n\n```\nsow -i beds\n```\n\nOr all of them, with `sow -I beds`.", ["sow -I beds"],
+        [("Run", "sow -i beds"), ("Picked", "sow -I beds")]),
+    "a quoted string in code marks keeps its quotes": (
+        'Set the id to `"01234"` in the form.', ['"01234"'], [("Picked", '"01234"')]),
     "options in a numbered list": (
         "**Comment (pick one)**\n\n" + "\n\n".join(
             f'{n}. {"(drier) " * (n == 3)}"{text}"' for n, text in enumerate(OPTIONS, 1)),
@@ -146,11 +172,30 @@ def test_copies(case, width):
     assert _copies(reply, picks, width=width)[0] == expected
 
 
+def test_the_latest_command_shows_beside_an_earlier_draft():
+    """The latest message's end is out of view, its command is not."""
+    draft = "Post this:\n\n> Beans are late, and the peas are later still this year."
+    last = "Then run:\n\n```\nmake greenhouse\n```\n\nIt takes an hour, so start it before lunch."
+    screen = _draw(f"{draft}\n\nThen run:\n\n```\nmake greenhouse\n```", 110, 60)
+    assert [text for _, text in _copies(last, screen=screen, earlier=(draft,))[0]] == [
+        "make greenhouse", "Beans are late, and the peas are later still this year."]
+
+
+def test_a_shells_quotes_are_data():
+    card = classify(PANE, f'{VISIBLE_SCREEN}\n"01234"\n$ ', lambda _s, _t, **_k: {
+        "tool": "shell", "activity": "idle", "copyables": [{"label": "Id", "text": '"01234"'}]})
+    assert [c["text"] for c in card["copyables"]] == ['"01234"']
+
+
 def test_a_message_not_on_screen_gives_no_button():
     """The agent has gone on to other work, or another view covers the pane."""
     reply = f"Post this:\n\n{_quote(POST)}"
     other = f"{VISIBLE_SCREEN}\n● Reading the moisture probe\n  ⎿  41%\n{RULE}\n❯ \n{RULE}"
     assert _copies(reply, screen=other)[0] == []
+    assert _copies("Run `make seeds` now.", ["make seeds"], screen=other)[0] == []
+    # A short block's letters inside other words are no sign of it.
+    other = f"{VISIBLE_SCREEN}\n● File search returned no results\n{RULE}\n❯ \n{RULE}"
+    assert _copies("End it:\n\n```\nfi\n```", screen=other)[0] == []
 
 
 def test_a_draft_stays_when_the_agent_says_one_thing_more():
@@ -180,6 +225,15 @@ def test_a_held_menu_keeps_the_draft_but_not_the_command_it_asks_about():
     assert [t["rows"] for t in card["tables"]] == [[["make post"]]]
 
 
+def test_a_quoted_command_awaiting_approval_is_not_for_copying():
+    reply = f"May I run this?\n\n> make post\n\nThe post:\n\n{_quote(POST)}"
+    menu = "\nRun make post?\n❯ 1. Yes\n  2. No\n"
+    copies, _ = _copies(reply, screen=_draw(reply, 110, 60) + menu, activity="waiting",
+                        question={"prompt": "Run make post?", "answer_style": "cursor",
+                                  "options": ["Yes", "No"]})
+    assert copies == [("The post", POST)]
+
+
 def test_what_rides_every_poll_is_bounded():
     """Whole blocks, the first ones that fit: never a clipped one, never a giant card."""
     many = "\n\n".join(f"**Part {n}**\n> Text {n}" for n in range(25))
@@ -187,3 +241,5 @@ def test_what_rides_every_poll_is_bounded():
     big = "seed " * 2000
     assert [label for label, _ in _copies(
         f"**One**\n> {big}\n\n**Two**\n> {big}\n\n**Three**\n> small")[0]] == ["One", "Three"]
+    giants = "\n\n".join(f"**Giant {n}**\n> {big}{big}" for n in range(21))
+    assert [label for label, _ in _copies(f"{giants}\n\n**Last**\n> small")[0]] == ["Last"]

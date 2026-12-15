@@ -7,10 +7,10 @@
     "tool": "claude",
     "activity": "idle",
     "copyables": true,
-    "copyables_include": [
+    "headline": "Drafted two comment options for the squash post",
+    "copyable_texts": [
       "The squash that ate the fence is my favourite character this year, and I hope it gets a sequel.",
       "Forty kilos from one plant is absurd. What did you feed it, and can I have some before spring?"
-    ],
-    "headline": "Drafted two comment options for the squash post"
+    ]
   }
 }

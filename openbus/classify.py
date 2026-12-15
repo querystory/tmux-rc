@@ -15,6 +15,7 @@ minimal dict (idle vs running) so the pipe never breaks.
 from __future__ import annotations
 
 import hashlib
+import inspect
 import logging
 import re
 import subprocess
@@ -1251,7 +1252,9 @@ def _label(lead: list[str]) -> str:
     """What introduces a block, from the lines above it: the sentence its last paragraph
     opens with, or the one it ends on when that hands over to the block ("Tighter:"). A
     paragraph opening in bold has its title there ("**Dana:** shorter, as you asked:")."""
-    text = " ".join("\n".join(lead).strip().rsplit("\n\n", 1)[-1].split())
+    text = next((p for p in reversed("\n".join(lead).split("\n\n"))
+                 if len(p.split()) > 1 or (p.strip() and "://" not in p)), "")  # no lone URL
+    text = " ".join(text.split())
     titled = text.lstrip("#-+0123456789.) ").startswith("**")
     text = text.replace("**", "").replace("`", "").lstrip("# ")
     text = re.sub(r"^(?:[-*+]|\d+[.)])\s+", "", text)  # a list item's marker
@@ -1259,17 +1262,25 @@ def _label(lead: list[str]) -> str:
     return said[0 if titled or not text.endswith(":") else -1].rstrip(":").strip("-_* ")
 
 
+def _opens_block(row: str) -> bool:
+    """Whether a Markdown line starts a block of its own (a heading, list item, fence, table
+    or rule) rather than running on from the line above."""
+    first = row.split(" ", 1)[0]
+    return (first in ("-", "*", "+") or not first.strip("#") or first[:-1].isdigit()
+            or row.startswith(("```", "~~~", "|", "---", "***")))
+
+
 def _set_apart(reply: str | None) -> list[dict]:
     """What a Markdown reply sets apart for reuse, in its order: each fenced block and each
     block quote, as written, labelled by what introduces it. A quote is every line marked
-    ">", so blank rows and links inside stay and whatever follows it does not."""
+    ">" and, as Markdown has it, the unmarked ones its last paragraph runs on into."""
     lines, found, lead, label, i = (reply or "").split("\n"), [], [], "", 0
     while i < len(lines):
         body = lines[i].lstrip()
         indent, start = len(lines[i]) - len(body), i
         fence = body[:len(body) - len(body.lstrip(body[0]))] if body[:1] in ("`", "~") else ""
         info = body[len(fence):].strip()
-        if len(fence) >= 3 and "`" not in info:
+        if len(fence) >= 3 and (fence[0] == "~" or "`" not in info):
             i = next((n for n in range(i + 1, len(lines)) if lines[n].strip().startswith(fence)
                       and not lines[n].strip().strip(fence[0])), 0)
             if not i:  # never closed: not whole
@@ -1279,10 +1290,12 @@ def _set_apart(reply: str | None) -> list[dict]:
             rows = [r[min(indent, len(r) - len(r.lstrip())):] for r in lines[start + 1:i]]
             i += 1
         elif body.startswith(">"):
-            while i < len(lines) and lines[i].lstrip().startswith(">"):
+            rows, fence = [], ""
+            while i < len(lines) and (
+                    (row := lines[i].lstrip()).startswith(">")
+                    or (row and rows[-1].strip() and not _opens_block(row))):
+                rows.append(row[1:].removeprefix(" ") if row.startswith(">") else row)
                 i += 1
-            rows = [r.lstrip()[1:].removeprefix(" ").rstrip() for r in lines[start:i]]
-            fence = ""
         else:
             lead.append(lines[i])
             i += 1
@@ -1290,7 +1303,9 @@ def _set_apart(reply: str | None) -> list[dict]:
         # A second block under one heading (the next option) goes by the first one's label.
         label = _label(lead) or label or (fence and info.split(" ")[0]) or (
             "Code" if fence else "Quote")
-        found.append({"label": label, "text": "\n".join(rows).strip("\n"), "code": bool(fence)})
+        text = "\n".join(rows)
+        found.append({"label": label, "code": bool(fence),
+                      "text": text.rstrip("\n") if fence else text.strip("\n")})
         lead = []
     return found
 
@@ -1303,9 +1318,20 @@ def _letters(text: str) -> str:
 
 def _ends_on(screen: str, said: str) -> bool:
     """Whether the screen shows the end of `said`, Markdown as the agent wrote it: its last
-    letters, with a link read as its label (Claude Code) or with its target (Codex)."""
-    return any((end := _letters(fold(said))[-40:]) and end in _letters(fold(screen))
-               for fold in (str, lambda t: t.replace("](", "] (")))
+    letters, with a link read as its label (Claude Code) or with its target (Codex). A few
+    letters are in any text by chance, so a short one has to stand there as whole words."""
+    for fold in (str, lambda t: t.replace("](", "] (")):
+        said_, screen_ = fold(said), fold(screen)
+        end = _letters(said_)[-80:]
+        if len(end) >= 20:
+            if end in _letters(screen_):
+                return True
+            continue
+        words, shown = (" ".join("".join(c if c.isalnum() else " " for c in t).split())
+                        for t in (said_, screen_))
+        if words and f" {words} " in f" {shown} ":
+            return True
+    return False
 
 
 def _from_reply(offer: str, reply: str | None) -> str:
@@ -1830,11 +1856,11 @@ def classify(  # noqa: PLR0913
                 ).split()))
             table_text.update(" ".join(" ".join(row).split()) for row in rows)
     # A message counts while the screen shows its end; its top may have scrolled off.
-    messages = [m for m in (reply, *reversed(earlier)) if m and _ends_on(visible, m)]
+    messages = [m for m in dict.fromkeys((reply, *reversed(earlier))) if m and _ends_on(visible, m)]
     # A hyperlink shows only its label, so a copy may quote the screen as captured (each
     # target intact) or as shown. It may also quote the agent's own message, as written or
     # with its bold and code marks off: the screen has scrolled, wrapped or drawn it since.
-    said = "\n".join(messages or [reply or ""])
+    said = "\n".join(messages)
     as_is = [s.replace("\\\n", "") for s in (
         _FRAME_BARS_RE.sub("", visible), said, said.replace("**", "").replace("`", ""))]
     copy_sources = {*as_is, *(_LINK_TARGET_RE.sub(r"\1", s) for s in as_is)}
@@ -1847,54 +1873,67 @@ def classify(  # noqa: PLR0913
         return wrap.join(map(re.escape, word))
 
     def _shown(text):
-        # Copy whole displayed rows, or what the agent put in code marks or quotation
-        # marks, not invented summaries or fragments cut out of a longer prose paragraph.
-        # Permit terminal wraps, and line continuations kept as shown or joined (both
-        # sides drop them alike).
+        """The pick as it is to be pasted, or None. Copy whole displayed rows, or what the
+        agent put in code marks or quotation marks, not invented summaries or fragments cut
+        out of a longer prose paragraph. Permit terminal wraps, and line continuations kept
+        as shown or joined (both sides drop them alike). What a message has is taken from
+        it, spacing and all."""
         words = r"\s+".join(map(_word, text.replace("\\\n", "").split()))
         found = re.compile(r"(?m)(?:^[ \t]*(?:(?:[-*+•●›❯$]|\d+[.)])[ \t]+)?|(?P<mark>[`\"“]))"
-                           + words + r"(?(mark)[`\"”]|[ \t]*$)")
-        return any(map(found.search, copy_sources))
+                           rf"(?P<text>{words})(?(mark)[`\"”]|[ \t]*$)")
+        if exact := found.search(said):
+            return inspect.cleandoc(exact["text"])
+        return text if any(map(found.search, copy_sources)) else None
 
-    def _usable(c):
-        stripped = c["text"].strip()  # whitespace alone is nothing to paste
-        return (stripped and stripped not in hrefs
-                and " ".join(stripped.split()) not in table_text)
+    room, good = _COPY_CHARS, []
+
+    def _offer(label, text, *, code):
+        nonlocal room
+        stripped = text.strip()  # whitespace alone is nothing to paste
+        if (stripped and stripped not in hrefs and " ".join(stripped.split()) not in table_text
+                and len(text) <= room and len(good) < _COPY_MAX):
+            room -= len(text)
+            good.append({"label": label[:200], "text": text, "code": code})
 
     # What the agent set apart in a message is exact, so it is offered whole even where its
     # top, or all of it, has scrolled off. The last message's blocks also count while only
-    # they are in view. The model's picks add what the agent left in running text or a shell
-    # printed; each has to be on screen or in a message, and not in a block.
-    good = [c for m in messages for c in _set_apart(m) if _usable(c)] or [
-        c for c in _set_apart(reply) if _usable(c) and _ends_on(visible, c["text"])]
-    held = [_letters(c["text"]) for c in good]
+    # they are in view.
+    for m in dict.fromkeys((reply, *messages)):
+        for c in _set_apart(m):
+            if m in messages or _ends_on(visible, c["text"]):
+                _offer(c["label"], c["text"], code=c["code"])
+    # The model's picks add what the agent left in running text or a shell printed: each has
+    # to be on screen or in a message, and not in a block already here, marked up or not.
+    bare = lambda t: "".join(t.replace("\\\n", "").split())  # noqa: E731
+    held = [bare(form) for c in good for form in (
+        c["text"], _LINK_TARGET_RE.sub(r"\1", c["text"].replace("**", "").replace("`", "")))]
     cps = result.get("copyables")
     for c in cps if isinstance(cps, list) else []:
-        if not isinstance(c, dict) or not isinstance(c.get("text"), str) or not _usable(c):
+        if (not isinstance(c, dict) or not isinstance(c.get("text"), str)
+                or not (text := c["text"].strip()) or len(text) > _COPY_CHARS):
             continue
-        text = c["text"].strip()
-        if text[0] + text[-1] in ('""', "“”", "``") and not {text[0], text[-1]} & {*text[1:-1]}:
-            text = text[1:-1]  # marks around a whole text set it apart: they are not pasted
-        key = _letters(text)
-        if not text or len(text) > _COPY_CHARS or any(  # in a block, or a block and its heading
-                key in h or (h in key and 2 * len(h) > len(key)) for h in held):
-            continue
-        if _shown(text):
-            good.append({"label": str(c.get("label") or ""), "text": text, "code": True})
+        # Marks the agent's own prose puts around a text set it apart; they are not part of
+        # it. In a shell's output, or inside code marks, they are data.
+        if (text[0] + text[-1] in ('""', "“”") and text in said and f"`{text}`" not in said
+                and not {text[0], text[-1]} & {*text[1:-1]}):
+            text = text[1:-1].strip()
+        key = bare(text)
+        if not key or any(key in h or (h in key and 2 * len(h) > len(key)) for h in held):
+            continue  # in a block, or a block and its heading
+        if shown := _shown(text):
+            _offer(str(c.get("label") or ""), shown, code=True)
         else:
             logger.info("%s: copyable %r is not on screen, dropped", pane.id, c.get("label"))
-    room, kept = _COPY_CHARS, []
-    for c in good[:_COPY_MAX]:
-        if len(c["text"]) <= room:
-            room -= len(c["text"])
-            kept.append(c)
-    good = kept
     question = result.get("question")
     if good and isinstance(question, dict) and question.get("answer_style") in ("menu", "cursor"):
         # A held selection expects a key, not a pasted command. Keep the payload as
         # supporting question context instead of offering the wrong input affordance,
         # unless the question already carries its widget's own rows, which show it once.
-        # A quoted draft is for elsewhere ("Post it?" asked under the post), so it stays.
+        # A quoted draft is for elsewhere ("Post it?" asked under the post), so it stays,
+        # unless it is what the question names: that awaits the answer.
+        asked = bare(" ".join(map(str, question.values())))
+        for c in good:
+            c["code"] |= bare(c["text"]) in asked
         if not question.get("context") and (code := [c for c in good if c["code"]]):
             result["tables"] = (tables if isinstance(tables, list) else []) + [
                 {"title": c["label"], "headers": ["Context"], "rows": [[c["text"]]]}

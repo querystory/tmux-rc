@@ -195,7 +195,7 @@ def earlier_replies(pane: Pane, text: str) -> tuple[str, ...]:
     """The few messages before last_reply in the same turn: a draft is still on screen when
     a background agent's notice has had the agent say one thing more."""
     path = _path(pane, text)
-    return _replies(path, _stamp(path))[-5:-1] if path else ()
+    return _replies(path, _stamp(path))[:-1] if path else ()
 
 
 def turn(pane: Pane, text: str) -> str | None:
@@ -300,7 +300,7 @@ def _reply(path: Path, _stat: tuple) -> str | None:
 
 @lru_cache(maxsize=256)
 def _replies(path: Path, _stat: tuple) -> tuple[str, ...]:
-    """The agent's messages since the user's last one, oldest first."""
+    """The agent's latest few messages since the user's last one, oldest first."""
     said: list[str] = []
     for e in _entries(path, _stat):
         who, content = _spoken(e)
@@ -308,7 +308,7 @@ def _replies(path: Path, _stat: tuple) -> tuple[str, ...]:
             said += filter(None, [_words(content)])
         elif who == "user":
             said = []
-    return tuple(said)
+    return tuple(said[-5:])  # all a caller reads, and each revision of the file is cached
 
 
 # Codex has written both {item_completed, item: {type: AgentMessage, content}} and the older
