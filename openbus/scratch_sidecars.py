@@ -227,6 +227,13 @@ def _isolated(exe: str, profile: str, url: str) -> list[str]:
             f"--proxy-bypass-list=<-loopback>;{urlsplit(url).netloc}"]
 
 
+def _no_bus() -> dict[str, str]:
+    """The shell's environment, cut off from the session bus it has no use for: each launch
+    asks the desktop portal for the network status, and some portals (xdg-desktop-portal
+    before 1.21.1) keep a little state for every caller, forever."""
+    return {**os.environ, "DBUS_SESSION_BUS_ADDRESS": "disabled:"}
+
+
 def _served(url: str, timeout: float = 10) -> bool:
     """Served, or the shot would be of the browser's error page (a 404 raises too)."""
     try:
@@ -246,7 +253,8 @@ def render(url: str) -> bytes | None:
             run = subprocess.run([*_isolated(exe, profile, url),
                                   "--window-size={},{}".format(*VIEWPORT),
                                   "--virtual-time-budget=3000", f"--screenshot={png}", url],
-                                 capture_output=True, text=True, timeout=60, check=False)
+                                 capture_output=True, text=True, timeout=60, check=False,
+                                 env=_no_bus())
         except (OSError, subprocess.TimeoutExpired):
             return None
         if png.is_file():
@@ -292,7 +300,7 @@ def whole(url: str, size: tuple[int, int], scale: int, *, dark: bool,
         try:
             proc = subprocess.Popen([*_isolated(exe, profile, url), "--remote-debugging-port=0",
                                      "about:blank"], stdout=subprocess.DEVNULL,
-                                    stderr=subprocess.DEVNULL, start_new_session=True)
+                                    stderr=subprocess.DEVNULL, start_new_session=True, env=_no_bus())
             port = Path(profile) / "DevToolsActivePort"  # the shell writes it once listening
             while not port.is_file() or len(port.read_text().split()) < 2:
                 if time.monotonic() > deadline or proc.poll() is not None:  # or it died

@@ -149,8 +149,9 @@ def test_a_shot_runs_the_bundled_shell_in_a_throwaway_profile(tmp_path, monkeypa
     monkeypatch.setattr(S, "urlopen", lambda url, timeout: open(os.devnull))  # noqa: SIM115
     runs = []
 
-    def run(argv, **_):
+    def run(argv, env, **_):
         runs.append(argv)
+        assert env["DBUS_SESSION_BUS_ADDRESS"] == "disabled:"  # no session bus (_no_bus)
         profile = Path(next(a for a in argv if a.startswith("--user-data-dir="))[16:])
         assert profile.is_dir() and not list(profile.iterdir())  # fresh and empty
         Image.new("RGB", (1280, 800), "red").save(next(a for a in argv

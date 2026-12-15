@@ -99,9 +99,11 @@ async function waitUp(url, server) {
 // than every other render of the same page. Unhinted metrics and grayscale antialiasing
 // leave nothing for that answer to change. Subpixel glyph positioning flips on and off while
 // a page loads, which moved words in the dashboard's word cloud (it lays out by text pixels).
-// The fake media flags give Live Mode's voice a synthetic microphone, with no prompt.
+// The fake media flags give Live Mode's voice a synthetic microphone, with no prompt. No
+// session bus: every launch would ask the desktop portal for the network status, and some
+// portals keep state for every caller forever (openbus/scratch_sidecars.py, _no_bus).
 export const launch = () => chromium.launch({ args: ["--disable-lcd-text", "--font-render-hinting=none", "--disable-font-subpixel-positioning",
-  "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] });
+  "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"], env: { ...process.env, DBUS_SESSION_BUS_ADDRESS: "disabled:" } });
 
 // A new context per page, so nothing (storage, routes, the clock) leaks between shots. A
 // viewport under 700px wide is a phone: mobile, with touch.
