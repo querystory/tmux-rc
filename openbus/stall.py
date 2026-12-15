@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import faulthandler
+import gc
 import logging
 import tempfile
 import time
@@ -34,23 +35,41 @@ def _busy(dump: str) -> str:
     return " | ".join(out)
 
 
+def _collecting(limit: float):
+    """A gc callback that logs a collection this long: it stops every thread, and the stacks
+    above would only show whoever happened to set it off."""
+    began = [0.0]
+
+    def note(phase: str, info: dict) -> None:
+        if phase == "start":
+            began[0] = time.monotonic()
+        elif (took := time.monotonic() - began[0]) >= limit:
+            logger.warning("garbage collection stopped every thread for %.2fs (generation %s)",
+                           took, info["generation"])
+    return note
+
+
 async def watch(limit: float = LIMIT) -> None:
     """Run on the event loop: while it turns, the timer is put off and never fires. Only a
     diagnostic: one that fails says so and ends, and nothing else notices."""
+    gc.callbacks.append(note := _collecting(limit / 5))
     try:
         with tempfile.TemporaryFile("w+") as dump:
-            while True:
-                since = time.monotonic()
-                faulthandler.dump_traceback_later(limit, file=dump)
-                await asyncio.sleep(limit / 4)
-                faulthandler.cancel_dump_traceback_later()  # waits out a dump being written
-                dump.seek(0)
-                if was := dump.read():
-                    logger.warning("event loop blocked for %.1fs; running meanwhile: %s",
-                                   time.monotonic() - since, _busy(was))
+            try:
+                while True:
+                    since = time.monotonic()
+                    faulthandler.dump_traceback_later(limit, file=dump)
+                    await asyncio.sleep(limit / 4)
+                    faulthandler.cancel_dump_traceback_later()  # waits out one being written
                     dump.seek(0)
-                    dump.truncate()
+                    if was := dump.read():
+                        logger.warning("event loop blocked for %.1fs; running meanwhile: %s",
+                                       time.monotonic() - since, _busy(was))
+                        dump.seek(0)
+                        dump.truncate()
+            finally:  # before its file closes
+                faulthandler.cancel_dump_traceback_later()
     except Exception:  # no temporary folder to write to, say
         logger.warning("the event loop is not watched for stalls", exc_info=True)
     finally:
-        faulthandler.cancel_dump_traceback_later()
+        gc.callbacks.remove(note)

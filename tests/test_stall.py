@@ -67,3 +67,11 @@ def test_a_watch_that_cannot_run_says_so_and_ends(caplog, monkeypatch):
     monkeypatch.setattr(stall.tempfile, "TemporaryFile", full)
     asyncio.run(stall.watch())  # shutdown awaits it: never its error
     assert _said(caplog) == ["the event loop is not watched for stalls"]
+
+
+def test_a_long_garbage_collection_is_logged(caplog):
+    note = stall._collecting(0)
+    with caplog.at_level(logging.WARNING):
+        for phase in ("start", "stop"):
+            note(phase, {"generation": 2})
+    assert _said(caplog)[0].startswith("garbage collection stopped every thread for 0.0")

@@ -11,6 +11,7 @@ Endpoints:
 from __future__ import annotations
 
 import asyncio
+import gc
 import hashlib
 import io
 import itertools
@@ -33,6 +34,7 @@ import time
 import urllib.error
 from collections.abc import Callable
 from contextlib import asynccontextmanager, suppress
+from copy import copy
 from dataclasses import replace
 from functools import partial
 from gzip import compress
@@ -548,6 +550,15 @@ def _audit(
     telemetry.audit(action, pane_id, telemetry.actor(request, via=True), detail, keys, outcome)
 
 
+async def _settle_heap(watcher) -> None:
+    """Once the first tick is done, leave what the daemon keeps for good out of every later
+    garbage collection: each full one stops every thread while it walks all it must."""
+    while not watcher.booted():
+        await watcher.wait_for_state_change(watcher.state_version(), 30)
+    gc.collect()
+    gc.freeze()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     target = os.environ.get("TMUXRC_TARGET")
@@ -577,7 +588,8 @@ async def lifespan(app: FastAPI):
         store = accounts.store_path().with_name("mentions.json")
         tasks.append(asyncio.create_task(
             mentions.Mentions(folder, store, _launchers).run(app.state.watcher)))
-    tasks.append(asyncio.create_task(stall.watch()))
+    tasks += [asyncio.create_task(stall.watch()),
+              asyncio.create_task(_settle_heap(app.state.watcher))]
     try:
         yield
     finally:
@@ -878,8 +890,7 @@ def dismiss_restore(body: RestoreBody, request: Request):
 
 def _encoded(data) -> bytes:
     """The JSON of a big answer, made on the thread that calls this. FastAPI walks what a
-    handler returns on the event loop, in Python: for a chart's half a million numbers that
-    stopped every request, and a voice call's audio, until it was done."""
+    handler returns on the event loop, in Python, and every other request waits for that."""
     return json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":"),
                       default=jsonable_encoder).encode()
 
@@ -892,8 +903,7 @@ def get_history(window: str = "24h", lead: str | None = None, before: float | No
         raise HTTPException(400, "before is a finite, non-negative time in epoch milliseconds")
     now = None if before is None else min(before / 1000, time.time())  # a future cutoff is now
     try:
-        return Response(_encoded(history.query(window, lead=lead, now=now)),
-                        media_type="application/json")
+        return Response(history.chart(window, lead=lead, now=now), media_type="application/json")
     except ValueError:
         raise HTTPException(400, "window and lead are all, or a count of hours or days "
                                  "(24h, 7d) up to 90 days") from None
@@ -965,6 +975,10 @@ def _state() -> dict:
     # worst sent twice, and shallow-copy each pane dict so the worker thread's in-place
     # updates (the fast tmux_active flip) can't mutate objects mid-encode.
     version = w.state_version() + (fleet.seq if fleet else 0)
+    if fleet:  # each peer as it stands now: one that came back between two looks, online but
+        # with no panes, would read as all its panes closed
+        fleet = copy(fleet)
+        fleet.peers = {name: replace(peer) for name, peer in fleet.peers.items()}
     panes = [dict(s) for s in w.states]
     if held := getattr(app.state, "worktrees", None):  # the Fleet graph's Repo and Worktree lenses
         places = {t["path"]: t for t in held.rows}

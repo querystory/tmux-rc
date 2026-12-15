@@ -515,10 +515,7 @@ def test_lead_cannot_outgrow_the_bucket_budget(tmp_path):
     assert h.query("24h", now=now, lead="7d")["step"] == h.query("24h", now=now)["step"]
 
 
-def test_the_chart_is_encoded_off_the_event_loop(tmp_path, monkeypatch):
-    """Encoding a big fleet's chart on the loop stopped every other request while it ran."""
-    import threading
-
+def test_the_chart_is_worked_out_in_a_process_of_its_own(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
     from openbus import server
@@ -526,12 +523,9 @@ def test_the_chart_is_encoded_off_the_event_loop(tmp_path, monkeypatch):
     h = History(tmp_path / "h.db")
     h.record([pane()], "server", 600)
     monkeypatch.setattr(server.app.state, "history", h, raising=False)
-    on, encode = [], server._encoded
-    monkeypatch.setattr(server, "_encoded", lambda data: on.append(
-        threading.current_thread().name) or encode(data))
-    monkeypatch.setattr("fastapi.routing.serialize_response",
-                        lambda **_: pytest.fail("encoded on the loop"))
-    r = TestClient(server.app, base_url="http://127.0.0.1").get("/api/history?window=24h")
-    assert r.json()["samples"]
-    assert len(on) == 1
-    assert "AnyIO worker" in on[0]
+    client = TestClient(server.app, base_url="http://127.0.0.1")
+    expected = h.query("24h", now=700, lead="1d")
+    monkeypatch.setattr(h, "query", lambda *a, **k: pytest.fail("read in the daemon"))
+    assert client.get("/api/history?window=24h&lead=1d&before=700000").json() == \
+        json.loads(json.dumps(expected))
+    assert client.get("/api/history?window=soon").status_code == 400

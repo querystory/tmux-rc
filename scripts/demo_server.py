@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import atexit
+import json
 import os
 import shutil
 import subprocess
@@ -131,6 +132,9 @@ class DemoHistory(demo.History):
         now = kwargs.get("now")  # a `before` pages back from NOW
         now = demo.NOW if now is None else min(now, demo.NOW)
         return super().query(*args, **{**kwargs, "now": now})
+
+    def chart(self, *args, **kwargs):
+        return json.dumps(self.query(*args, **kwargs)).encode()
 
 
 def _expunge_demo(root: Path):
