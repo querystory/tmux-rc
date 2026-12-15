@@ -529,3 +529,13 @@ def test_the_chart_is_worked_out_in_a_process_of_its_own(tmp_path, monkeypatch):
     assert client.get("/api/history?window=24h&lead=1d&before=700000").json() == \
         json.loads(json.dumps(expected))
     assert client.get("/api/history?window=soon").status_code == 400
+
+
+def test_a_chart_whose_process_fails_says_why_and_is_never_empty(tmp_path, monkeypatch):
+    h = History(tmp_path / "h.db")
+    h.path = tmp_path / "gone" / "h.db"
+    with pytest.raises(RuntimeError, match="unable to open database file"):
+        h.chart("24h")
+    monkeypatch.setattr("openbus.history.sys.executable", "true")  # answers nothing
+    with pytest.raises(RuntimeError, match="failed"):
+        h.chart("24h")

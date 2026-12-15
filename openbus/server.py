@@ -551,8 +551,10 @@ def _audit(
 
 
 async def _settle_heap(watcher) -> None:
-    """Once the first tick is done, leave what the daemon keeps for good out of every later
-    garbage collection: each full one stops every thread while it walks all it must."""
+    """Leave what the daemon keeps for good out of every later garbage collection: each full
+    one stops every thread while it walks all it must. As soon as the panes are listed, not
+    after the first tick, which can read them for minutes: this stops every thread too, and
+    best while a page that just came back is still loading. Most of what stays is code."""
     while not watcher.booted():
         await watcher.wait_for_state_change(watcher.state_version(), 30)
     gc.collect()

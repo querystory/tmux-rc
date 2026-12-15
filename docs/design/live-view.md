@@ -258,7 +258,7 @@ A chart's history held everything up twice over: FastAPI turned it into JSON on 
 and reading it decoded hundreds of inventories, whose garbage set off a collection that stops
 every thread. A worker thread cures only the first, so it is worked out in a process of its
 own. Caching its past buckets instead would be faster, but one long window outgrows any modest
-cache. What the daemon keeps for good is left out of later collections once it has started.
+cache. What the daemon holds once it has listed the panes is left out of later collections.
 Whatever still blocks the loop for a second, or collects for a fifth of one, is named in the
 log (`openbus/stall.py`).
 

@@ -441,7 +441,9 @@ class History:
                               capture_output=True, timeout=30, check=False)
         if done.returncode == BAD_RANGE:
             raise ValueError(args)
-        done.check_returncode()
+        if done.returncode or not done.stdout:  # empty: a checkout whose module answers nothing
+            raise RuntimeError(f"the chart's process failed ({done.returncode}): "
+                               + done.stderr.decode(errors="replace")[-2000:])
         return done.stdout
 
     def query(self, window: str = "24h", now: float | None = None, lead: str | None = None) -> dict:
