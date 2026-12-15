@@ -348,8 +348,9 @@ Two layers share it:
   no relay), and, where a case sets `carries` or `omits`, whether each relay holds the
   request and leaves out the words that picked the window or corrected the assistant. A
   misheard window name relayed whole sends the agent looking for a pane that doesn't
-  exist. There is no judge model: the scores are counts and substrings, so a run is cheap
-  to repeat.
+  exist. `whole` holds a relay
+  to exact wordings, punctuation and case aside. There is no judge model: the scores are
+  counts, substrings and word lists, so a run is cheap to repeat.
 
 The default model is GPT-Live's reasoning backend (`gpt_live.BACKEND`, low effort), driven
 directly over the Responses API with the instructions, tools and effort the live session
