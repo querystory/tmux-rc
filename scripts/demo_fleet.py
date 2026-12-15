@@ -314,7 +314,7 @@ DETAIL = {
                     "elapsed": "2m", "tokens": "9.1k"},
                    {"label": "Search for other networkidle waits", "state": "done",
                     "elapsed": "1m", "tokens": "4.0k"}],
-        "agents": 1, "chrome_rows": 7,
+        "agents": 1, "chrome_rows": 6,
         "prs": [{"repo": "example-org/shop-web", "number": 412,
               "title": "Stabilize checkout.spec under slow iframes"}],
         "links": [{"href": f"https://{ORG}/shop-web/actions/runs/1029384756", "text": "CI run"}]},

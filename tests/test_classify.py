@@ -2306,3 +2306,14 @@ def test_chrome_rows_leave_a_row_above_them(count, kept):
     result = {"chrome_rows": count}
     classify_mod._ground_chrome_rows(result, "\nhistory row\n> typed\nstatus\n\n")
     assert result.get("chrome_rows") == kept
+
+
+@pytest.mark.parametrize(("extra", "kept"), [
+    ({"question": {"prompt": "Run it?", "options": ["Yes", "No"], "answer_style": "menu"}}, None),
+    ({"rewind": {"entries": []}}, None),
+    ({"question": {"prompt": "Run it?", "answer_style": "text"}}, 1)])
+def test_chrome_rows_never_hide_a_menu(extra, kept):
+    """A count reported beside a menu would put the menu itself below the fold."""
+    result = {"chrome_rows": 1, **extra}
+    classify_mod._ground_chrome_rows(result, "Run it?\n1. Yes\n2. No")
+    assert result.get("chrome_rows") == kept
