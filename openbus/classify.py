@@ -1827,13 +1827,13 @@ def classify(  # noqa: PLR0913
                     value for row in [headers, *rows] for value in row
                 ).split()))
             table_text.update(" ".join(" ".join(row).split()) for row in rows)
-    copy_source = _FRAME_BARS_RE.sub("", visible)
     # A hyperlink shows only its label, so a copy may quote the screen as captured (each
     # target intact) or as shown. It may also quote the agent's own message, as written or
     # with its bold and code marks off: the screen has scrolled, wrapped or drawn it since.
-    copy_sources = {src for s in (copy_source, *((reply, reply.replace("**", "").replace("`", ""))
-                                                 if reply else ()))
-                    for src in (t := s.replace("\\\n", ""), _LINK_TARGET_RE.sub(r"\1", t))}
+    said = reply or ""
+    as_is = [s.replace("\\\n", "") for s in (
+        _FRAME_BARS_RE.sub("", visible), said, said.replace("**", "").replace("`", ""))]
+    copy_sources = {*as_is, *(_LINK_TARGET_RE.sub(r"\1", s) for s in as_is)}
 
     def _word(word):
         # A narrow pane's program hard-breaks a long URL or path with its own newline,
