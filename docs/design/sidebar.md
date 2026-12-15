@@ -126,8 +126,10 @@ have no menu of their own, so Pin is not offered there; a new gesture for it was
   [reboot restore](reboot-restore.md), and a pin uses that same record: it follows the
   conversation to whichever pane resumes it, leaves the list when that pane closes, and returns
   with it. The tap itself looks up the conversation the pane holds then, as Expunge does; the record
-  is taken once a minute, so a resumed session can take that long to come back to the group. A `/clear` starts another conversation, so the pin stays with the old one. Pins
-  that followed the pane instead were rejected: they would end up on unrelated work.
+  is taken once a minute, so a resumed session can take that long to come back to the group
+  (and a Codex conversation reopened with `/resume` inside a plain `codex` can't be told yet).
+  A `/clear` starts another conversation, so the pin stays with the old one. Pins that followed
+  the pane instead were rejected: they would end up on unrelated work.
 - **The pane's, when there is no session to know.** A shell's pin is kept by the pane's
   identity (its tmux server, id and process, as checkpoints are), so a pane that reuses its id
   never gets it, and it ends with the pane. The same holds for an agent whose live sessions

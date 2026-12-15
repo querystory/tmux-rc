@@ -118,6 +118,20 @@ def test_unpin_from_the_card_of_a_pane_its_session_has_left(pins):
     assert shown(pins, [A, B], {("%1", "10"): "s-new", ("%2", "20"): "s-a"}) == ["%1"]
 
 
+def test_pinning_a_shell_never_takes_the_agent_suspended_behind_it():
+    shell, pins = pane("%1", "10", tool="shell"), SessionPins()
+    pins.pin(shell.uid, shell.card, "s-suspended")
+    assert shown(pins, [shell, B], {("%2", "20"): "s-suspended"}) == ["%1"]
+
+
+def test_a_session_pinned_again_where_it_was_just_resumed_has_one_pin(pins):
+    assert shown(pins, [B], sampled=1) == []  # resumed in B, not sampled there yet
+    pins.pin(B.uid, B.card, "s-a")
+    assert shown(pins, [B], {("%2", "20"): "s-a"}) == ["%2"]
+    pins.unpin(B.uid, B.card, pins.at(B.card))
+    assert shown(pins, [B], {("%2", "20"): "s-a"}) == []
+
+
 def test_unpin_clears_a_shell_pinned_under_the_session_resumed_in_it(pins):
     pins.pin(B.uid, {**B.card, "tool": "shell"}, None)
     assert shown(pins, [B], {("%2", "20"): "s-a"}) == ["%2"]

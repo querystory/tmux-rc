@@ -41,21 +41,26 @@ class SessionPins:
         return self._shown.get((card.get("pane_id"), card.get("birth")))
 
     def pin(self, uid: str, card: dict, session: str | None) -> None:
-        """Pin the pane on `card`, or the `session` it holds now if that can be told."""
+        """Pin the pane on `card`, or the `session` it holds now if that can be told: not one
+        suspended behind the shell on screen. A session has one pin, this one if it had another
+        (closed, and resumed here a moment ago)."""
         with self._lock:
             if self.at(card):
                 return
-            now = time.time()
-            scratch.save(store(), [*_load(), {"pane": uid, "session": session, "at": now,
-                                              "agent": card.get("tool") in RESUMABLE}])
+            now, agent = time.time(), card.get("tool") in RESUMABLE
+            held = session if agent else None
+            others = [p for p in _load() if not held or p["session"] != held]
+            scratch.save(store(), [*others, {"pane": uid, "session": held, "agent": agent,
+                                             "at": now}])
             self._shown = {**self._shown, (card["pane_id"], card["birth"]): now}
 
     def unpin(self, uid: str, card: dict, at: float) -> None:
         """Drop the pin made `at`, wherever its session is now. While the card still shows that
-        one, any other on its pane goes too (a session resumed in a pinned shell)."""
+        one, its pane's own pin goes too (a session resumed in a pinned shell)."""
         with self._lock:
             pane = uid if self.at(card) == at else ""
-            scratch.save(store(), [p for p in _load() if p["at"] != at and p["pane"] != pane])
+            scratch.save(store(), [p for p in _load() if p["at"] != at
+                                   and (p["session"] or p["pane"] != pane)])
             self._shown = {k: v for k, v in self._shown.items() if v != at}
 
     def resolve(self, server: str, panes: list, sessions: dict[tuple, str],
