@@ -1,0 +1,114 @@
+"""The footer of an open terminal (docs/design/live-view.md, "Resting at the input"): how
+many status rows an agent draws below the line the user types on. A model reads it off the
+screen, for a pane whose terminal someone has open, and nothing ever waits for it."""
+from __future__ import annotations
+
+import subprocess
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+
+from . import llm
+from .classify import _load_prompt
+from .tmux import _ANSI, _run
+
+ROWS, WIDTH = 24, 100  # what the model sees: a long agent list fits, and a row's start tells it
+# Seconds between two reads of one pane: the first while answers change or none of the
+# footer read last is left on screen, doubling up to the last while they repeat.
+GAP, MAX_GAP = 5.0, 60.0
+AWAY = 5.0  # unwatched this long, a footer no longer on screen is not assumed
+KEPT = 200  # panes remembered
+_LOCK = threading.Lock()
+_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="footer")
+
+
+@dataclass
+class _Read:
+    """What was last read for a pane, and off which rows."""
+
+    rows: list[str] = field(default_factory=list)
+    count: int = 0
+    last: float = float("-inf")  # when a read last came back
+    gap: float = GAP
+    seen: float = 0.0
+    busy: bool = False
+
+
+_reads: dict[str, _Read] = {}
+
+
+def last_rows(text: str) -> list[str]:
+    return [row.rstrip() for row in _ANSI.sub("", text).split("\n")[-ROWS:]]
+
+
+def ask(rows: list[str], command: str) -> str:
+    """What the model is given. It reads a number off a row far better than it counts rows,
+    and only the process tells a live agent from what one left on the screen as it exited."""
+    return f"[foreground process: {command}]\n" + "\n".join(
+        f"{len(rows) - i}: {row[:WIDTH]}" for i, row in enumerate(rows))
+
+
+def read(rows: list[str], command: str, pane_id: str = "") -> int | None:
+    """How many rows there are from the first status row under the input, as the model points
+    at both: 0 with no input or no status, None for an answer that does not add up."""
+    out = llm.classify_text(_load_prompt("footer_prompt.txt"), ask(rows, command),
+                            pane_uid=pane_id, kind="footer")
+    if not isinstance(out, dict) or "prompt" not in out:
+        return None
+    prompt, status = out["prompt"], out.get("status") or 0
+    if prompt is None:
+        return 0
+    if type(prompt) is not int or type(status) is not int:
+        return None
+    return status if 0 <= status < prompt <= len(rows) else None
+
+
+def _standing(was: _Read, rows: list[str]) -> int | None:
+    """Where the footer read last begins on these rows, or None when none of it is left. Its
+    first row still on screen places it, so a list growing or a timer ticking under it
+    needs no new read to be right."""
+    for i, row in enumerate(was.rows[-was.count:] if was.count else []):
+        if row and row in rows:
+            return min(rows[::-1].index(row) + 1 + i, len(rows) - 1)
+    return None
+
+
+def count(pane_id: str, text: str, now: float | None = None) -> int:
+    """The footer's rows on a frame just captured for a viewer, from the last read; starts
+    the next one if this frame calls for it. Output above the footer never does: with a
+    footer its own rows have to change, without one any of the last rows, and either way a
+    pane is read at most once per gap. Never blocks: a frame goes out with what is known."""
+    now, rows = time.monotonic() if now is None else now, last_rows(text)
+    with _LOCK:
+        if len(_reads) > KEPT:
+            _reads.clear()
+        was = _reads.setdefault(pane_id, _Read())
+        at = _standing(was, rows)
+        gone = was.count and at is None
+        if gone and now - was.seen > AWAY:
+            was.count = 0
+        was.seen = now
+        same = rows[-was.count:] == was.rows[-was.count:] if was.count else rows == was.rows
+        if not same and not was.busy and now >= was.last + (GAP if gone else was.gap):
+            was.busy = True
+            _pool.submit(_refresh, was, pane_id, rows)
+        return was.count if at is None else at
+
+
+def _refresh(was: _Read, pane_id: str, rows: list[str]) -> None:
+    new = None
+    try:
+        command = _run(["display-message", "-p", "-t", pane_id, "#{pane_current_command}"])
+        new = read(rows, command.strip(), pane_id)
+    except subprocess.CalledProcessError:
+        pass  # the pane is gone
+    finally:
+        with _LOCK:
+            kept = _standing(was, rows)
+            was.gap = min(was.gap * 2, MAX_GAP) if new in (was.count, None) else GAP
+            was.last, was.busy = time.monotonic(), False
+            if new is not None:
+                was.rows, was.count = rows, new
+            elif kept is None:
+                was.count = 0  # unread, and the old footer is gone: the plain bottom

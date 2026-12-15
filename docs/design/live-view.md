@@ -116,6 +116,37 @@ viewer of a known SGR subset; adopt xterm.js the moment we need true interactivi
 raw stream, or find ourselves chasing emulator-grade fidelity bugs.** Until one of those,
 the 170 lines are cheaper than the dependency.
 
+## Resting at the input
+
+An agent draws its own status under the line you type on: the mode, a status line, its
+background agents. The app already shows all of that in its chips and card, and on a phone it
+can take a third of the screen. So the open terminal rests with the input at its bottom
+edge, and keeps those rows just below the fold, a scroll away. Scrolled down to them, the
+view stays there.
+
+**A model finds the input.** Agents redraw their interfaces at any time, so a pattern for
+the box or its wording would break without a word. Asked to count rows, a small model comes
+up short; asked to point at numbered ones, it is right. It names the prompt row, the box's
+closing border and the first status row, and says there is no prompt on a shell, a log, an
+editor or a menu. tmux supplies the foreground process, the one thing the rows can't tell: an
+agent that exited leaves its last screen behind.
+
+**Its own call, not a field of the pane read.** That was tried first. The extra field and
+rows changed how the pane read judged unrelated screens, such as a finished turn read as
+running. A scroll position is not worth a wrong card.
+
+**When it is read.** Only for a pane whose terminal is open, off the frames already being
+captured for it. Output above the footer never causes a read, since only the footer's own
+rows are compared. When some of those rows change, the first one still on screen places the
+footer without a read, so a ticking timer or a shrinking list stays right, and a read
+confirms it at a gap that doubles from 5 to 60 seconds while the answer repeats. When none
+of them is left, usually because a menu took their place, it is read at once. A pane with no
+footer is compared on all the rows the model sees, at the same doubling gap.
+
+**Nothing waits for it.** A frame goes out with the last good count, or with none, which is
+the plain bottom: so is a failed read once the old footer is gone. The cost is one move of
+the view shortly after a pane is first opened, when the first read lands.
+
 ## Scrolling past the top: into the app's own history
 
 The live frame is the screen plus up to 200 lines of tmux scrollback. That is all of an

@@ -294,6 +294,9 @@ CAPTURES = {
         f"{grn('dev@ops')}$ sudo ./verify-snapshots.sh", "[sudo] password for dev: "]),
 }
 
+# Status rows each screen draws under its input, as openbus/footer.py would read them.
+FOOTER = {"e2e triage": 6, "preview deploy": 2}
+
 # Extra card fields for the panes the screenshots open, so every section has something.
 DETAIL = {
     # A sudo prompt: its tty stopped echoing, so the composer is a password field.
@@ -314,7 +317,7 @@ DETAIL = {
                     "elapsed": "2m", "tokens": "9.1k"},
                    {"label": "Search for other networkidle waits", "state": "done",
                     "elapsed": "1m", "tokens": "4.0k"}],
-        "agents": 1, "chrome_rows": 6,
+        "agents": 1,
         "prs": [{"repo": "example-org/shop-web", "number": 412,
               "title": "Stabilize checkout.spec under slow iframes"}],
         "links": [{"href": f"https://{ORG}/shop-web/actions/runs/1029384756", "text": "CI run"}]},

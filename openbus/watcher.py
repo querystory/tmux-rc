@@ -74,7 +74,7 @@ DEAD_SERVER_RETENTION = 30 * 86400
 # Bump when classification or the fingerprint changes meaning: stored cards then miss
 # their hash once and every pane is re-read, instead of restoring an older parser's card.
 # Its clocks stand while its screen does.
-CARD_VERSION = 201
+CARD_VERSION = 189
 # LLM parse cadence. We capture every tick (cheap, for the snapshot buffer) but only
 # PARSE when the content fingerprint CHANGED vs. the last parse (or on a forced reparse).
 # `changed` compares against _prev_fp, which is written only on a SUCCESSFUL parse — so a
@@ -1871,8 +1871,7 @@ class Watcher:
             # rejected, yet the URLs it read off the screen still stand, and a login
             # link printed in that turn would otherwise never reach the card. Offers are the
             # other: buttons that send, held to this screen alone (classify.screen_offers),
-            # never the last card's, which the user may have answered since. Nor does the last
-            # screen's count of status rows hold: a menu may stand where they were.
+            # never the last card's, which the user may have answered since.
             offers = state.get("offers")
             replacement_tool = state.get("identity_tool")
             previous_tool = previous.get("identity_tool", previous.get("tool"))
@@ -1882,7 +1881,6 @@ class Watcher:
             )
             state = {**previous, "links": state.get("links") or previous.get("links")}
             state.pop("offers", None)
-            state.pop("chrome_rows", None)
             if offers:
                 state["offers"] = offers
             if known_replacement:

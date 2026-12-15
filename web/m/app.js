@@ -1644,9 +1644,9 @@ $("tall-rows").onchange = (e) => {
   e.target.value = tallRows; store("tmuxrc-tall-rows", tallRows); refitNow();
 };
 
-function clearCapture() { $("capture").replaceChildren(); captureLines = []; captureDirty = false; latestFrame = paintedFrame = ""; latestGeometry = [0, ""]; shownTop = 0; resetEarlier(); }
-// The tail is where the user types: the status rows the parser counts under it
-// (chrome_rows) are on the chips and card already, so they stay a scroll below. The count
+function clearCapture() { $("capture").replaceChildren(); captureLines = []; captureDirty = false; latestFrame = paintedFrame = ""; latestGeometry = [0, ""]; shownTop = footerRows = 0; resetEarlier(); }
+// The tail is where the user types: the status rows the daemon finds under it (`footer`, with
+// each frame) are on the chips and card already, so they stay a scroll below. The count
 // comes late, and goes while a menu is up, so the one the view was last put by (tailRows)
 // is kept: at either count's tail it is at the input.
 //
@@ -1655,23 +1655,22 @@ function clearCapture() { $("capture").replaceChildren(); captureLines = []; cap
 // settled at (termHeight), which a resize (the session chips landing after the frame)
 // leaves behind until the observer sees it. A box that grew (the keyboard closing) may have
 // had its position clamped by then, so the last one scrolled to (termTop) stands in.
-let termHeight = 0, termTop = 0, tailRows = 0;
-const chromeRows = () => panes.find((p) => p.pane_id === active)?.chrome_rows ?? 0;
+let termHeight = 0, termTop = 0, tailRows = 0, footerRows = 0;
 function tailTop(rows, height) {
-  const s = $("terminal-scroll"), row = rows > 0 && rows < captureLines.length && captureLines[captureLines.length - rows];
+  const s = $("terminal-scroll"), row = rows > 0 && captureLines[shown.kept.findIndex((i) => i >= shown.count - rows)];
   return (row ? s.scrollTop + row.getBoundingClientRect().top - s.getBoundingClientRect().top : s.scrollHeight) - height;
 }
 // "input", or reading the rows below it: "end" at the last one, "rows" on the way there.
 // "" further up, where the user is reading and the view is left alone.
 function following(top = $("terminal-scroll").scrollTop) {
-  const s = $("terminal-scroll"), height = termHeight || s.clientHeight, tops = [tailTop(chromeRows(), height), tailTop(tailRows, height)];
+  const s = $("terminal-scroll"), height = termHeight || s.clientHeight, tops = [tailTop(footerRows, height), tailTop(tailRows, height)];
   if (top < Math.min(...tops) - FOLLOW_SLACK_PX) return "";
   if (top <= Math.max(...tops) + 1) return "input";
   return top + height >= s.scrollHeight - 1 ? "end" : "rows";
 }
 function toTail(at = "input") {
   const s = $("terminal-scroll");
-  if (at === "input") { tailRows = chromeRows(); s.scrollTop = tailTop(tailRows, s.clientHeight); }
+  if (at === "input") { tailRows = footerRows; s.scrollTop = tailTop(tailRows, s.clientHeight); }
   else if (at === "end") s.scrollTop = s.scrollHeight;
   termHeight = s.clientHeight;
 }
@@ -1866,7 +1865,7 @@ async function streamTerminal(id, signal) {
     try {
       // An unknown screen (loadEarlier met another numbering) asks for the whole frame again,
       // since only a full answer says how rows are numbered now.
-      const query = new URLSearchParams({ frame: latestGeometry[1] ? frame : "" });
+      const query = new URLSearchParams({ frame: latestGeometry[1] ? frame : "", footer: footerRows });
       if (liveSession) query.set("session", liveSession);
       const data = await request(`${paneUrl(id, "live")}?${query}`, { signal }, LONG_POLL_TIMEOUT_MS);
       if (signal.aborted) return;
@@ -1876,7 +1875,10 @@ async function streamTerminal(id, signal) {
       // left. Queued, not left to fitDue: a reply already in flight would mark it done.
       // Before the frame: a full-screen app's is drawn squeezed (frameLines).
       if ("alt" in data && data.alt !== fitAlt) { if (fitMode(id) === "auto") refitNow(); fitAlt = data.alt; }
-      if (typeof data.text === "string") { latestCapture = data.text; latestFrame = frame; latestGeometry = [data.top, data.screen]; paintCapture(); }
+      const moved = (data.footer ?? 0) !== footerRows;
+      footerRows = data.footer ?? 0;
+      if (typeof data.text !== "string") { if (moved) holdView(() => {}); }
+      else { latestCapture = data.text; latestFrame = frame; latestGeometry = [data.top, data.screen]; paintCapture(); }
       fitDue();
       text($("terminal-status"), "Live terminal");
       await pause(100, signal);

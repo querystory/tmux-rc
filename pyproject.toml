@@ -55,6 +55,7 @@ packages = ["openbus"]
 "openbus/live_prompt.txt" = "openbus/live_prompt.txt"
 "openbus/bootstrap_prompt.txt" = "openbus/bootstrap_prompt.txt"
 "openbus/stale_prompt.txt" = "openbus/stale_prompt.txt"
+"openbus/footer_prompt.txt" = "openbus/footer_prompt.txt"
 "openbus/report_prompt.txt" = "openbus/report_prompt.txt"
 "openbus/replaced_prompt.txt" = "openbus/replaced_prompt.txt"
 # The phone UI lives at the repo root (web/) so the dev flow serves it in place, but the

@@ -2296,25 +2296,3 @@ def test_a_startup_banner_with_no_turn_under_it_is_fresh():
                 r = classify(_pane(tool), f"{VISIBLE_SCREEN}\n{shown}",
                              _llm({"tool": tool, "activity": "idle", **said}))
                 assert (r.get("fresh"), r.get("resumable")) == want, (tool, said, shown)
-
-
-@pytest.mark.parametrize(("count", "kept"),
-                         [(2, 2), (9, 2), (0, None), (-1, None), ("2", None), (True, None)])
-def test_chrome_rows_leave_a_row_above_them(count, kept):
-    """The model's count of rows under the input line is clamped to leave one row above
-    it; anything but a positive int is dropped."""
-    result = {"chrome_rows": count}
-    classify_mod._ground_chrome_rows(result, "\nhistory row\n> typed\nstatus\n\n")
-    assert result.get("chrome_rows") == kept
-
-
-@pytest.mark.parametrize(("extra", "kept"), [
-    ({"question": {"prompt": "Run it?", "options": ["Yes", "No"], "answer_style": "menu"}}, None),
-    ({"rewind": {"entries": []}}, None),
-    ({"question": {"prompt": "Run it?"}}, 1),
-    ({"question": {"prompt": "Run it?", "answer_style": "text"}}, 1)])
-def test_chrome_rows_never_hide_a_menu(extra, kept):
-    """A count reported beside a menu would put the menu itself below the fold."""
-    result = {"chrome_rows": 1, **extra}
-    classify_mod._ground_chrome_rows(result, "Run it?\n1. Yes\n2. No")
-    assert result.get("chrome_rows") == kept

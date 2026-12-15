@@ -1141,10 +1141,6 @@ def claude_mode(visible: str) -> str | None:
     return m and m[1]
 
 
-# Rows under an input line: a long agent list fits, and a row is told by how it starts.
-NUMBERED_ROWS, NUMBERED_WIDTH = 24, 48
-
-
 def _auto_mode_trailer(visible: str) -> str:
     """Said after the screen, where a tall one has not pushed it out of reach of the read:
     on the main payload and on the viewport re-read of a rejected ask alike."""
@@ -1159,14 +1155,6 @@ def _auto_mode_trailer(visible: str) -> str:
             'command it wrote without the "!" and asks the user to run here is offered as '
             '"! " then the command on one line, its wrapped rows joined; words meant for '
             "another pane or tool are no offer]")
-
-
-def _numbered_rows(visible: str) -> str:
-    """The screen's last rows again, each with its number up from the bottom: a model reads
-    a number off a row far better than it counts rows, which is what chrome_rows asks."""
-    rows = visible.strip("\n").split("\n")[-NUMBERED_ROWS:]
-    return "\n\n[the current frame's last rows, numbered up from the bottom one]\n" + "\n".join(
-        f"row {len(rows) - i}: {row[:NUMBERED_WIDTH]}" for i, row in enumerate(rows))
 
 
 def _parser_context(pane: Pane, repository: str | None, host_tool: str | None,
@@ -1381,17 +1369,6 @@ _TURN_LEFT_RE = {"codex": re.compile(r"^• ", re.MULTILINE),
                  "gemini": re.compile(r"^[ \t]*(?:✦|> \S)", re.MULTILINE)}
 
 
-def _ground_chrome_rows(result: dict, visible: str) -> None:
-    """Keep the model's count of status rows under the input, clamped to leave at least one
-    of the screen's rows above them. The terminal view rests there, with those rows below
-    the fold, so a menu the user picks from keeps none: its rows are what they came for."""
-    count, rows = result.pop("chrome_rows", None), len(visible.strip("\n").split("\n"))
-    question = result.get("question")
-    picking = result.get("rewind") or (question and question.get("answer_style", "text") != "text")
-    if type(count) is int and count > 0 and rows > 1 and not picking:
-        result["chrome_rows"] = min(count, rows - 1)
-
-
 def _ground_fresh(result: dict, text: str, visible: str) -> None:
     """Keep the model's "fresh" (an agent at its welcome screen, no conversation yet), or
     read it off a startup banner (_BANNER_RE), only where nothing on screen contradicts
@@ -1455,7 +1432,7 @@ def classify(  # noqa: PLR0913
     # pane. Anchors tool identity when screen CONTENT mentions agents/models (a server
     # log printing gemini-… lines is not the Gemini CLI).
     payload = (f"{_parser_context(pane, repository, process_tool, visible, known)}\n\n{payload}"
-               f"{_numbered_rows(visible)}{_auto_mode_trailer(visible)}")
+               f"{_auto_mode_trailer(visible)}")
     result = None
     prompt = ""
     if llm_fn:
@@ -1894,7 +1871,6 @@ def classify(  # noqa: PLR0913
     else:
         result.pop("working_prs", None)
     _ground_fresh(result, text, visible)
-    _ground_chrome_rows(result, visible)
     result["pane_id"] = pane.id
     # Prefer the agent's own session name (read from the pane by the LLM, e.g.
     # "tmux-rc-dev") over the tmux-derived label — it's what the user recognizes.

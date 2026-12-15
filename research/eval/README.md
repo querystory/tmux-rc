@@ -66,8 +66,6 @@ strictness is correct:
 - `parse_ok`, `model`, `cost`, `mode` — opt-in checks for accepted classifications and
   status-row readouts (model preservation, cost normalized to dollars, the permission mode).
   An omitted `parse_ok` means success, matching the watcher.
-- `chrome_rows` — opt-in exact count of the status rows under the input, which the terminal
-  view keeps below the fold; `null` pins a screen that has none, or a menu.
 - `agents` and `subagent_states` — opt-in worker checks. When supplied, compare the busy
   background count and the sorted multiset of worker states (including duplicates).
 - `status_entries_exclude` — opt-in list of status readouts that must not come back as
