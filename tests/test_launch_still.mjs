@@ -7,9 +7,17 @@ import { test } from "node:test";
 
 const demo = await import("../scripts/demo_browser.mjs").catch(() => null);
 const engines = { chromium: undefined, webkit: () => process.env.PLAYWRIGHT_WEBKIT_WS ? demo.webkit.connect(process.env.PLAYWRIGHT_WEBKIT_WS) : demo.webkit.launch() };
-const MOVING = { reducedMotion: "no-preference" };
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-const late = (url, ms) => (page) => page.route(url, async (route) => { await wait(ms); await route.continue().catch(() => {}); });
+// Answers held back until let go, so no case turns on how fast the machine is.
+function gate(url) {
+  let go;
+  const open = new Promise((r) => { go = r; });
+  return { go, hold: (page) => page.route(url, async (route) => { await open; await route.fallback().catch(() => {}); }) };
+}
+// The app's own motion, which the demo turns off for its shots.
+const move = async (page) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.evaluate(() => [...document.querySelectorAll("style")].filter((s) => s.textContent.includes("demo-still")).forEach((s) => s.remove()));
+};
 const both = (...prepares) => async (page) => { for (const p of prepares) await p(page); };
 const launchers = (answer) => (page) => page.route("**/api/launchers*", (route) => answer(route));
 const agents = (...labels) => ({ json: { launchers: labels.map((label) => ({ label, icon: label.toLowerCase(), provider: ["Claude", "Codex"].includes(label) ? label.toLowerCase() : "" })) } });
@@ -17,10 +25,14 @@ const agents = (...labels) => ({ json: { launchers: labels.map((label) => ({ lab
 // From before the sheet opens, every frame: where each control that a tap would reach is
 // (a control under the fold or the animation is not one), and when the first agent was.
 const watch = (page) => page.evaluate(() => {
-  const seen = window.seen = { at: null, agents: null, moved: [], first: {} };
+  const seen = window.seen = { at: null, agents: null, moved: [], through: 0, first: {} };
   document.getElementById("new-window").addEventListener("click", () => { seen.at = performance.now(); }, true);
   const frame = () => {
     const sheet = document.getElementById("launch-dialog");
+    if (sheet.open) {
+      const r = sheet.getBoundingClientRect(); // its heading: a click there never reaches what is behind
+      if (!sheet.contains(document.elementFromPoint(r.x + r.width / 2, r.y + 30))) seen.through++;
+    }
     for (const el of sheet.open ? sheet.querySelectorAll("button, select, input") : []) {
       const r = el.getBoundingClientRect(), hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
       if (!r.width || !el.contains(hit)) continue;
@@ -54,42 +66,50 @@ for (const [engine, browse] of Object.entries(engines)) test(`${engine}: New ses
     try { await run(page); } finally { await page.context().close(); }
   });
   try {
-    for (const [size, viewport] of [["phone", demo.PHONE], ["wide", demo.WIDE]])
-      await step(`${size}: the agents don't wait for the accounts, and nothing moves`, late("**/api/accounts", 3000), async (page) => {
-        await page.emulateMedia(MOVING);
-        await watch(page);
+    for (const [size, viewport] of [["phone", demo.PHONE], ["wide", demo.WIDE]]) {
+      const accounts = gate("**/api/accounts");
+      await step(`${size}: the agents don't wait for the accounts, and nothing moves`, accounts.hold, async (page) => {
+        await move(page); await watch(page);
         await page.click("#new-window");
-        await page.waitForTimeout(4500);
-        const { agents, moved } = await seen(page);
-        t.diagnostic(`${engine} ${size}: first agent after ${agents} ms`);
-        assert.ok(agents !== null && agents < 1000, `first agent after ${agents} ms`);
-        assert.deepEqual(moved, []);
-      }, { viewport });
-
-    await step("lists not in yet: nothing to tap but the close button, then everything at once, in place",
-      both(late("**/api/launchers*", 1500), late("**/api/accounts", 3000)), async (page) => {
-        await watch(page);
-        await page.click("#new-window");
-        await page.waitForTimeout(300);
-        assert.deepEqual(await line(page), ["Loading agents...", false]);
-        assert.deepEqual(Object.keys((await seen(page)).first), ["close-launch"]);
         await agent(page, "Claude").waitFor();
-        await page.waitForTimeout(3000);
-        assert.deepEqual((await seen(page)).moved, []);
-        assert.deepEqual(await line(page), ["", false]);
-      });
+        await page.waitForTimeout(500);
+        accounts.go();
+        await page.waitForTimeout(1000);
+        const { agents, moved, through } = await seen(page);
+        t.diagnostic(`${engine} ${size}: first agent after ${agents} ms`);
+        assert.deepEqual([moved, through], [[], 0]);
+      }, { viewport });
+    }
 
-    let asked = 0;
-    await step("a refresh that changes the list leaves an open sheet alone", both(launchers(async (route) => {
-      const first = !asked++;
-      await wait(first ? 0 : 600);
-      await route.fulfill(first ? agents("Claude", "Codex", "Shell") : agents("Shell", "Claude"));
-    })), async (page) => {
+    const list = gate("**/api/launchers*");
+    await step("lists not in yet: nothing to tap but the close button, then everything at once, in place", list.hold, async (page) => {
+      await move(page); await watch(page);
+      await page.click("#new-window");
+      await page.waitForTimeout(500);
+      assert.deepEqual(await line(page), ["Loading agents...", false]);
+      assert.deepEqual(Object.keys((await seen(page)).first), ["close-launch"]);
+      list.go();
+      await agent(page, "Claude").waitFor();
+      await page.waitForTimeout(500);
+      assert.deepEqual((await seen(page)).moved, []);
+      assert.deepEqual(await line(page), ["", false]);
+    });
+
+    let newer;
+    await step("a refresh that changes the list leaves an open sheet alone", launchers(async (route) => {
+      if (newer) await newer;
+      await route.fulfill(newer ? agents("Shell", "Claude") : agents("Claude", "Codex", "Shell"));
+    }), async (page) => {
       const labels = () => page.locator("#launch-choices strong").allTextContents();
-      await page.waitForTimeout(200);
+      await page.waitForTimeout(500);
+      let go;
+      newer = new Promise((r) => { go = r; });
       await page.click("#new-window");
       const before = await labels();
-      await page.waitForTimeout(1200);
+      assert.equal(before.length, 3);
+      const answered = page.waitForResponse("**/api/launchers");
+      go(); await answered;
+      await page.waitForTimeout(200);
       assert.deepEqual(await labels(), before);
       await page.click("#close-launch"); await page.click("#new-window");
       assert.deepEqual(await labels(), ["Shell", "Claude"]);
@@ -137,13 +157,20 @@ for (const [engine, browse] of Object.entries(engines)) test(`${engine}: New ses
       assert.equal(await page.locator("#launch-new").isVisible(), true);
       await agent(page, "Claude").waitFor();
     });
-    await step("another machine's agents are its own", both(state((s) => {
+    const heron = gate("**/api/launchers?machine=heron");
+    await step("another machine's agents are its own, and while they load another can be picked", both(state((s) => {
       s.machines = [{ name: "kestrel", online: true }, { name: "heron", online: true }];
       s.panes.push({ ...s.panes[0], pane_id: "heron:%1", session: "heron:docs" });
-    }), launchers((route) => route.fulfill(route.request().url().includes("heron") ? agents("OpenCode") : agents("Claude", "Shell")))), async (page) => {
+    }), launchers((route) => route.fulfill(route.request().url().includes("heron") ? agents("OpenCode") : agents("Claude", "Shell"))), heron.hold), async (page) => {
       await page.waitForTimeout(500);
       await page.click("#new-window");
       await page.selectOption("#launch-session", "heron:docs");
+      assert.deepEqual(await line(page), ["Loading agents...", false]);
+      await page.selectOption("#launch-session", "shop-api");
+      assert.equal(await agent(page, "Claude").isVisible(), true);
+      await page.selectOption("#launch-session", "heron:docs");
+      heron.go();
+      await agent(page, "OpenCode").waitFor();
       assert.deepEqual(await page.locator("#launch-choices strong").allTextContents(), ["OpenCode"]);
       const sent = posts(page);
       await agent(page, "OpenCode").click();
@@ -151,11 +178,16 @@ for (const [engine, browse] of Object.entries(engines)) test(`${engine}: New ses
       assert.equal(sent[0].session, "heron:docs");
     });
 
-    await step("Claude picked before the accounts are in asks for one, and opens nothing", late("**/api/accounts", 3000), async (page) => {
+    const slow = gate("**/api/accounts");
+    await step("Claude picked before the accounts are in asks for one, and opens nothing", slow.hold, async (page) => {
       const sent = posts(page);
       await page.click("#new-window");
       await agent(page, "Claude").click();
       assert.deepEqual(await line(page), ["Checking the accounts...", false]);
+      await page.selectOption("#launch-session", "ci"); // the form changed: the pick is dropped
+      assert.deepEqual(await line(page), ["", false]);
+      await agent(page, "Claude").click();
+      slow.go();
       await page.waitForSelector(".acct-pick");
       assert.deepEqual(sent, []);
     });

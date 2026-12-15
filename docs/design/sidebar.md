@@ -132,8 +132,8 @@ The sheet holds still. Its agents used to land in the middle seconds after it op
 accounts had loaded, and a tap meant for the session dropdown started an agent in whichever
 session came first. So the agents are asked for ahead and drawn as it opens; a newer list
 waits for the next time it opens, since no update is worth moving a row under a finger; and
-only a pick that needs the accounts waits for them. Until the lists have ever come there is
-nothing to tap but the ×, over blank rows of the same size. Ignoring taps for a moment after
+only a pick that needs the accounts waits for them. Until a machine's
+list has ever come there is nothing to tap but the ×, over blank rows of the same size. Ignoring taps for a moment after
 each change was rejected as the main fix: it guesses at how long a person takes, and a still
 sheet needs no guess. What remains, a press that slides or a double tap that reaches something
 new, is told by what was under it. The dropdown opens on the session on screen, else the one

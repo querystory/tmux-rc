@@ -459,7 +459,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
   // An omp pane can be on several (plan_usage.py): it matches any of them.
   function matches(pane) { const on = active(); return !on.length || on.some((p) => p.panes.includes(pane.pane_id)); }
   return {
-    refresh, known: () => known, ready: async () => known || await newest || refresh(), // ready: once known, joining a request already out
+    refresh, known: () => known, ready: async () => await newest || refresh(), // ready: what the last request says, or a new one if it failed
     usage, strip, groups, picker, pill, paintFilter, any, filter: filterGroup, on: () => active().map((p) => p.name), // the accounts filtered on, by name
     // Settings' list: each account, who it is and where, its sheet a click away.
     rows: () => profiles.map((p) => `<div class="set-row">${p.signed_in ? dot(p) : '<i class="acct-dot none"></i>'}<span><b>${esc(p.name)}</b><small>${who(p)}</small></span></div>`).join(""),

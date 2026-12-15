@@ -1226,7 +1226,7 @@ function paintTab() {
 function render() {
   paintViewerForm(); // its pane may have closed, or a send started or ended
   const pane = panes.find((p) => p.pane_id === active);
-  if (pane?.session) keepSession(pane.session);
+  keepSession(document.hidden ? "" : pane?.session || "");
   const inPane = !!active;
   // Another machine's pane carries its own tmux prefix (peers.py). Absent: can't know it's C-b, so show Ctrl-B.
   $("ctrl-b").hidden = keyPrefix() === "C-b";
@@ -1945,7 +1945,7 @@ async function pollState(signal) {
       if (ids !== paneIds || Date.now() - accountsAt > 20000) { paneIds = ids; accountsAt = Date.now(); accounts.refresh(); }
       const wasRunning = loaded ? tmuxRunning : null; // null: the first answer always asks
       scratchNews(data.scratch); statePanes = data.panes || []; showPanes(); loaded = true; booted = data.booted !== false; tmuxRunning = data.tmux_running !== false; prefix = data.prefix; host = data.host || ""; machines = data.machines || [];
-      if (wasRunning === null) { stateCame(); if (machines.length > 1) warmAgents(); }
+      if (wasRunning === null && machines.length > 1) warmAgents(); // the other machines' too
       const gone = machines.filter((m) => !m.online).map((m) => m.name).join(", ");
       if (gone && gone !== offline) notice(`Can't reach ${gone}: its panes are back when it answers.`, 10000); // the badge's title keeps saying so
       offline = gone;
@@ -2798,7 +2798,7 @@ const launchMode = () => {
 // for a new session the Machine picked (shown with more than one).
 const launchMachine = () => $("launch-session").value ? machineOf($("launch-session").value) : $("launch-machine").value;
 let launchOn = null; // the machine the sheet's launchers came from
-const relaunch = () => { launchTap++; if (launchMachine() !== launchOn) loadLaunch(); };
+const relaunch = () => { if (launchMachine() !== launchOn) loadLaunch(true); };
 $("launch-session").onchange = () => { launchMode(); relaunch(); };
 $("launch-machine").onchange = relaunch;
 // The name defaults to the directory's basename, shown as the placeholder so typing a
@@ -2816,26 +2816,28 @@ const foldOnScroll = (scroller, button, last = 0) => scroller.addEventListener("
 foldOnScroll($("sessions"), $("new-window"));
 const LAST_DIR = "tmuxrc-last-dir";
 let launchPick = null, launchLoad = 0; // the account picker (accounts.js), with several accounts; the newest load
-let launchTap = 0; // the newest pick: one still waiting for the accounts when another is made is dropped
+let launchTap = 0; // the newest pick: one still waiting for the accounts is dropped by another, or by a change to the form
+$("launch-dialog").addEventListener("input", () => { if (!launching) { launchTap++; launchSay(""); } });
 // The launchers, by machine, as last answered: asked for ahead (warmAgents) so the sheet opens
 // with them. An open sheet keeps the list it drew; a newer one shows the next time it opens,
 // since a row that moved or changed could be under a finger.
-const agentLists = {};
-const fetchAgents = (machine) => request(onMachine("/api/launchers", machine)).then((d) => { agentLists[machine] = d.launchers; });
+const agentLists = new Map(), asking = new Map(); // asking: the request out for each, which a second ask joins
+function fetchAgents(machine) {
+  if (!asking.has(machine)) asking.set(machine, request(onMachine("/api/launchers", machine)).then((d) => { agentLists.set(machine, d.launchers); }).finally(() => asking.delete(machine)));
+  return asking.get(machine);
+}
 const warmAgents = () => ["", ...machines.slice(1).filter((m) => m.online).map((m) => m.name)].forEach((m) => fetchAgents(m).catch(() => {}));
-let stateCame;
-const firstState = new Promise((done) => { stateCame = done; }); // until then the tmux sessions are unknown
 // The session whose pane was last on screen, which a launch's own pane is too: what the sheet
 // opens on from the list. Kept across reloads.
 const LAST_SESSION = "tmuxrc-last-session";
-let lastSession = "";
-const keepSession = (session) => { if (session !== lastSession) store(LAST_SESSION, lastSession = session); };
+let lastSession = ""; // this tab's; "" with no pane in view, so coming back to one counts again
+const keepSession = (session) => { if (session !== lastSession && (lastSession = session)) store(LAST_SESSION, session); };
 const UNPICKED = ":"; // the dropdown before a choice; tmux allows no session name with a colon
 const launchSay = (line, bad = false) => { text($("launch-error"), line); $("launch-error").classList.toggle("bad", bad); };
-// Nothing to tap until the lists are in: only blank rows and what is going on. The body keeps
-// that size once they are, so the × stays put too.
+// Until a machine's list is in, blank rows and what is going on, and nothing else to tap. The
+// body keeps that size after, so the × stays put too.
 function launchWait(machine) {
-  const rows = (agentLists[machine] || agentLists[""])?.length || Object.keys(LAUNCH_DESC).length;
+  const rows = (agentLists.get(machine) || agentLists.get(""))?.length || Object.keys(LAUNCH_DESC).length;
   $("launch-choices").replaceChildren(...Array.from({ length: rows }, () => Object.assign(document.createElement("div"), { className: "wait" })));
   launchSay("Loading agents..."); launchBody.classList.add("waiting");
   launchBody.style.height ||= `${launchBody.offsetHeight}px`;
@@ -2846,19 +2848,16 @@ function openLaunch(fresh, opener, kind) {
   $("launch-name").value = ""; // the placeholder (the directory's name) is the default
   $("launch-dir").value = stored(LAST_DIR) || "~";
   $("launch-dir").oninput();
-  const setup = () => {
-    const sessions = [...new Set(panes.map((p) => p.session).filter(Boolean))];
-    $("launch-session").replaceChildren(...sessions.map((s) => new Option(s, s)), new Option("New session…", ""));
-    // The session on screen, else the one last there. With neither, and several, none is
-    // picked: a window in the wrong session is worse than one more tap.
-    const at = [panes.find((p) => p.pane_id === active)?.session, scope.session, stored(LAST_SESSION)].find((s) => sessions.includes(s)) || (sessions.length > 1 ? UNPICKED : sessions[0]);
-    if (at === UNPICKED) $("launch-session").prepend(Object.assign(new Option("Choose a session", UNPICKED), { disabled: true, hidden: true }));
-    $("launch-session").value = fresh || !at ? "" : at;
-    const online = machines.filter((m) => m.online);
-    $("launch-machine").replaceChildren(...online.map((m, i) => new Option(m.name, i ? m.name : "")));
-    show("launch-machine-row", online.length > 1);
-  };
-  if (loaded) setup();
+  const sessions = [...new Set(panes.map((p) => p.session).filter(Boolean))];
+  $("launch-session").replaceChildren(...sessions.map((s) => new Option(s, s)), new Option("New session…", ""));
+  // The session on screen, else the one last there. With neither, and several, none is
+  // picked: a window in the wrong session is worse than one more tap.
+  const at = [panes.find((p) => p.pane_id === active)?.session, scope.session, stored(LAST_SESSION)].find((s) => sessions.includes(s)) || (sessions.length > 1 ? UNPICKED : sessions[0]);
+  if (at === UNPICKED) $("launch-session").prepend(Object.assign(new Option("Choose a session", UNPICKED), { disabled: true, hidden: true }));
+  $("launch-session").value = fresh || !at ? "" : at;
+  const online = machines.filter((m) => m.online);
+  $("launch-machine").replaceChildren(...online.map((m, i) => new Option(m.name, i ? m.name : "")));
+  show("launch-machine-row", online.length > 1);
   launchMode();
   // Chat and Voice start as their own buttons do; greyed, the line under them says why.
   kindHome(); // the Start row may still sit in a docked Chat panel (its pick moves it there)
@@ -2866,10 +2865,11 @@ function openLaunch(fresh, opener, kind) {
   kinds.forEach((b) => { b.dataset.why = live.why(b.dataset.start === "chat"); });
   show("launch-kind", kinds.some((b) => !b.dataset.why)); text($("launch-sub"), "Start an agent or shell in a new tmux window.");
   if (kind) kindRow.querySelector(`[data-start=${kind}]`).click(); // the top bar's Chat or Voice
-  return loadLaunch(loaded ? null : setup);
+  accounts.refresh(); // for the account step, and a teleport waits for it
+  return loadLaunch();
 }
-// `setup`: the form still to fill in, when the sheet opened before the first state came.
-async function loadLaunch(setup) {
+// `switched`: to another machine, in an open sheet. Its session and machine stay, to switch back.
+async function loadLaunch(switched = false) {
   launchPick?.remove(); launchPick = null;
   const load = ++launchLoad, machine = launchOn = launchMachine(); // a second open, or a close, while this one loads makes it stale
   const mine = () => load === launchLoad && $("launch-dialog").open;
@@ -2879,18 +2879,13 @@ async function loadLaunch(setup) {
   request(onMachine("/api/sessions/dirs", machine)).then((d) => { if (mine()) $("launch-dirs").replaceChildren(...d.dirs.map((dir) => new Option(dir))); }, () => {});
   const asked = fetchAgents(machine);
   try {
-    if (setup || !agentLists[machine]) {
-      launchWait(machine);
-      await Promise.all([asked, firstState]);
+    if (!agentLists.has(machine)) {
+      launchWait(machine); launchBody.classList.toggle("switched", switched);
+      await asked;
       if (!mine()) return;
-      if (setup) {
-        const { height } = launchBody.style;
-        setup(); launchMode(); launchBody.style.height = height;
-        return loadLaunch(); // the session picked may be another machine's
-      }
     } else asked.catch(() => {});
     launchBody.classList.remove("waiting"); launchSay("");
-    $("launch-choices").replaceChildren(...agentLists[machine].map((launcher) => {
+    $("launch-choices").replaceChildren(...agentLists.get(machine).map((launcher) => {
       const button = document.createElement("button");
       const logo = document.createElement("img");
       logo.src = Object.prototype.hasOwnProperty.call(LOGOS, launcher.icon) ? LOGOS[launcher.icon] : launcher.icon || "/tmux-logomark.svg"; logo.alt = "";
@@ -2918,24 +2913,25 @@ async function loadLaunch(setup) {
   } catch {
     if (!mine()) return;
     const again = document.createElement("button");
-    again.textContent = "Try again"; again.onclick = () => loadLaunch(setup);
+    again.textContent = "Try again"; again.onclick = () => loadLaunch(switched);
     $("launch-choices").replaceChildren(again); launchSay("Could not load the agents.", true);
-    launchBody.classList.toggle("waiting", !!setup); // the rest works, once it is filled in
+    launchBody.classList.remove("waiting");
   }
 }
 // An agent or a teleport was picked: with several accounts the account step comes first. The
 // accounts can take seconds, so the sheet doesn't wait for them: only a pick they matter to,
 // made before they ever came, does. Accounts are this machine's (accounts.js): another
-// machine's agents start on its default. `must`: not without them, or the wrong one is asked.
+// machine's agents start on its default. `must`: only with this open's answer, or the wrong one
+// is asked.
 async function withAccount(provider, start, must) {
   const tap = ++launchTap, load = launchLoad;
   if ($("launch-session").value === UNPICKED) return launchSay("Choose a session first.", true);
   if (launchOn) return start();
-  if (accounts.profiled(provider) && !accounts.known()) {
+  if (must || accounts.profiled(provider) && !accounts.known()) {
     launchSay("Checking the accounts...");
-    const known = await accounts.ready();
+    const fresh = await accounts.ready();
     if (tap !== launchTap || load !== launchLoad || !$("launch-dialog").open) return;
-    if (!known && must) return launchSay("The accounts could not be loaded. Try again.", true);
+    if (!fresh && must) return launchSay("The accounts could not be loaded. Try again.", true);
     launchSay("");
   }
   launchPick?.remove(); launchPick = accounts.picker($("launch-choices"), $("launch-session")); // drawn from the accounts as they are now

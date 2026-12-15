@@ -99,3 +99,5 @@ jobs:
           else
             gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/comment.md"
           fi
+      # Here for its browser: the suite's own job has none, and skips this.
+      - run: node --test tests/test_launch_still.mjs
