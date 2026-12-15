@@ -1,0 +1,22 @@
+# A pull request's changed lines, in the pane
+
+A pane's overview lists its pull requests. Each row says how many lines the PR adds and
+removes, and opens in place on its files, each of which opens on its changed lines, so the
+size and content of a change can be judged without leaving the app.
+
+**Local git, not GitHub's API.** The numbers come from the clone the pane already sits in. An
+ordinary `git fetch` of the PR's refs uses the login the clone has and costs no API quota. Each
+PR is fetched at most every five minutes, only while a pane that lists it is open, and on a
+thread: the row is a plain link until the numbers are there.
+
+**The base is GitHub's test merge.** `refs/pull/N/merge` merges the PR into whatever branch it
+targets, so its first parent is the right base even for a PR stacked on another. Comparing with
+the default branch instead would count the other PR's lines too. GitHub makes no test merge
+while a PR conflicts with its base; the last one is then of older commits, and the row shows no
+numbers rather than wrong ones.
+
+**A row that can't know stays a link.** With no clone here, a failed fetch, or a conflict, it is
+the link it always was. The link to GitHub is the first thing inside a row that opens.
+
+The server answers only for a PR on that pane's list and a file that PR changes, and runs no
+diff program or text filter that a clone's configuration names.

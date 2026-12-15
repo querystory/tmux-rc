@@ -20,6 +20,7 @@ import { setupAccounts, bareNames } from "/m/accounts.js";
 import { setupRestore } from "/m/restore.js";
 import { setupStale } from "/m/stale.js";
 import { setupReport } from "/m/report.js";
+import { setupPrLines } from "/m/pr-lines.js";
 import { renderGraphView, renderGraphCard, idleWithin, IDLE_PICKS } from "/m/graph.js";
 
 const refreshViewPicker = headerPicker(document.getElementById("review-layout"));
@@ -1408,19 +1409,22 @@ function copyHere(el, value, icon) {
 
 // One tappable link row: the Links list's, and the one leading a question's card (with a
 // chevron). A tap opens it; a long press gives the system's own link menu (Copy Link, Open).
-// A page's row leads with its thumbnail; a PR's or a page's ends with its state.
-function renderLinks(el, links, chevron = false) {
-  reconcile(el, links, (link) => link.href, () => {
-    const anchor = document.createElement("a");
-    anchor.target = "_blank"; anchor.rel = "noopener noreferrer";
+// A page's row leads with its thumbnail; a PR's or a page's ends with its state. A PR in
+// `changes` (prChanges) opens in place instead (pr-lines.js).
+const prLines = setupPrLines({ request, html, licon, repaint: () => renderRichContent(panes.find((p) => p.pane_id === active)), url: (query) => paneUrl(active, `prs/diff?${query}`) });
+function renderLinks(el, links, chevron = false, changes = {}) {
+  reconcile(el, links, (link) => (changes[link.href] ? "pr:" : "") + link.href, (link) => {
+    const anchor = document.createElement(changes[link.href] ? "summary" : "a");
+    anchor.className = "link-row"; anchor.target = "_blank"; anchor.rel = "noopener noreferrer";
     // The title stays first: a scratch row opens in the viewer under it (viewLink).
     anchor.innerHTML = '<span></span><small></small><img alt="" loading="lazy" hidden><b class="link-state" hidden></b>' + (chevron ? licon("chevron", 16) : "");
-    return anchor;
-  }, (anchor, link) => {
+    return changes[link.href] ? prLines.build(anchor) : anchor;
+  }, (node, link) => {
+    const change = changes[link.href], anchor = change ? node.firstChild : node;
     const host = new URL(link.href).host, img = anchor.querySelector("img"), state = anchor.querySelector(".link-state");
-    anchor.href = link.href;
-    text(anchor.querySelector("span"), Array.from(String(link.text || host).replace(/[\u202A-\u202E\u2066-\u2069]/g, "")).slice(0, 160).join(""));
-    text(anchor.querySelector("small"), link.detail || host);
+    const title = Array.from(String(link.text || host).replace(/[\u202A-\u202E\u2066-\u2069]/g, "")).slice(0, 160).join("");
+    if (change) prLines.paint(node, { ...link, text: title }, change);
+    else { anchor.href = link.href; text(anchor.querySelector("span"), title); text(anchor.querySelector("small"), link.detail || host); }
     img.hidden = !link.thumb;
     if (link.thumb && img.getAttribute("src") !== link.thumb) img.src = link.thumb;
     text(state, link.state || ""); state.hidden = !link.state; state.dataset.state = link.state || "";
@@ -1428,23 +1432,29 @@ function renderLinks(el, links, chevron = false) {
   });
 }
 
-// The scratch pages a pane's session made (GET /api/panes/{id}/scratch), asked again at
-// most once a minute while its overview shows: they stay in Links as long as they exist.
-const scratchPages = new Map();
-function pageLinks(pane) {
-  if (onPeer(pane)) return [];
-  const id = pane?.pane_id, key = paneKey(id), had = scratchPages.get(key); // a reused id is another pane
-  if (id && overviewVisible() && !(had?.at > Date.now() - 60000)) {
-    scratchPages.set(key, { at: Date.now(), links: had?.links || [] });
-    request(`/api/panes/${encodeURIComponent(id)}/scratch`).then((pages) => {
-      scratchPages.set(key, { at: Date.now(), links: pages.map((p) => ({ href: new URL(`/scratch/${p.href}`, location.href).href, text: p.title, pending: p.pending,
-        detail: `${since({ state_since: p.at })} ago`, state: p.pending ? "In progress" : "",
-        thumb: p.thumb && new URL(`/scratch/${p.thumb}`, location.href).href })) });
-      if (paneKey(active) === key) renderRichContent(panes.find((p) => p.pane_id === active));
-    }, () => {});
-  }
-  return had?.links || [];
+// What GET /api/panes/{id}/`path` says, as `shape` has it, asked again at most once a minute
+// while the pane's overview shows, or soon if the answer says more is `pending`.
+function paneAsk(path, shape) {
+  const kept = new Map();
+  return (pane) => {
+    const id = pane?.pane_id, key = paneKey(id), had = kept.get(key); // a reused id is another pane
+    if (id && overviewVisible() && !(had?.at > Date.now() - 60000)) {
+      kept.set(key, { at: Date.now(), value: had?.value });
+      request(paneUrl(id, path)).then((answer) => {
+        kept.set(key, { at: Date.now() - (answer.pending ? 58000 : 0), value: shape(answer) });
+        const repaint = () => { if (paneKey(active) === key) renderRichContent(panes.find((p) => p.pane_id === active)); };
+        repaint(); if (answer.pending) setTimeout(repaint, 2100);
+      }, () => {});
+    }
+    return had?.value;
+  };
 }
+// The scratch pages a pane's session made: they stay in Links as long as they exist.
+const scratchPages = paneAsk("scratch", (pages) => pages.map((p) => ({ href: new URL(`/scratch/${p.href}`, location.href).href, text: p.title, pending: p.pending,
+  detail: `${since({ state_since: p.at })} ago`, state: p.pending ? "In progress" : "",
+  thumb: p.thumb && new URL(`/scratch/${p.thumb}`, location.href).href })));
+const pageLinks = (pane) => (!onPeer(pane) && scratchPages(pane)) || [];
+const prChanges = paneAsk("prs", (answer) => answer.prs); // the lines its pull requests change, by link
 
 function renderRichContent(pane) {
   accounts.paneCard(pane, $("signin-section"));
@@ -1456,8 +1466,9 @@ function renderRichContent(pane) {
   for (const [id, list] of [["screen-group", links], ["pr-group", prs], ["page-group", pages]]) { show(id, !!list.length); text($(id).querySelector(".count"), list.length); }
   // Three of each kind; the header unfolds the rest of the PRs, or opens all the pages.
   renderLinks($("links"), links);
-  renderLinks($("pr-links"), prs.slice(0, 3));
-  renderLinks($("pr-more"), prs.slice(3));
+  const changes = prs.length ? prChanges(pane) : {};
+  renderLinks($("pr-links"), prs.slice(0, 3), false, changes);
+  renderLinks($("pr-more"), prs.slice(3), false, changes);
   show("more-prs", prs.length > 3); text($("more-prs").firstChild, `${prs.length - 3} more`);
   renderLinks($("page-links"), pages.slice(0, 3));
   text($("more-pages").firstChild, `See all ${all.pages.length}`); // the question's page too

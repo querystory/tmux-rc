@@ -163,6 +163,9 @@ async def lifespan(app):
         if Worktrees:
             app.state.worktrees = Worktrees()
             app.state.worktrees.rows = demo.worktrees()
+        app.state.pr_lines = SimpleNamespace(
+            read=lambda prs, _rows: {"pending": False, "prs": demo.pr_lines(prs)},
+            diff=lambda *_: demo.PR_DIFF)
         if restore and hasattr(demo, "seed_restore"):
             demo.seed_restore(app.state.history)
         yield
