@@ -299,8 +299,8 @@ def whole(url: str, size: tuple[int, int], scale: int, *, dark: bool,
         proc = None
         try:
             proc = subprocess.Popen([*_isolated(exe, profile, url), "--remote-debugging-port=0",
-                                     "about:blank"], stdout=subprocess.DEVNULL,
-                                    stderr=subprocess.DEVNULL, start_new_session=True, env=_no_bus())
+                                     "about:blank"], stdout=subprocess.DEVNULL, env=_no_bus(),
+                                    stderr=subprocess.DEVNULL, start_new_session=True)
             port = Path(profile) / "DevToolsActivePort"  # the shell writes it once listening
             while not port.is_file() or len(port.read_text().split()) < 2:
                 if time.monotonic() > deadline or proc.poll() is not None:  # or it died
