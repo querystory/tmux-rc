@@ -1736,7 +1736,7 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 /* The prompt, two lines until tapped open. */
 .sbs-prompt { margin: 8px 0 4px; font-size: 15px; } .sbs-prompt summary { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; list-style: none; cursor: pointer; }
 .sbs-prompt summary::-webkit-details-marker { display: none; } .sbs-prompt[open] summary { display: block; }
-.sbs-now { margin: 4px 0 12px; font-size: 14px; } /* A report's row, its thumbnail the width of the card: the pages are what is compared. */
+.sbs-now { margin: 4px 0 12px; font-size: 14px; } .sbs-ask-report { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; margin: 0 0 12px; padding: 0 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--fg); } /* A report's row, its thumbnail the width of the card: the pages are what is compared. */
 .sbs-report { margin: 0 0 8px; } #dash-page .sbs-report a { grid-template-columns: minmax(0, 1fr) auto; border-top: 0; }
 #dash-page .sbs-report a img { grid-area: 1 / 1 / 2 / 3; width: 100%; height: auto; aspect-ratio: 2 / 1; margin: 0 0 8px; }
 #dash-page .sbs-report a :is(span, small) { grid-column: 1; } #dash-page .sbs-report a :is(.link-state, svg) { grid-row: 2 / 4; grid-column: 2; }

@@ -103,7 +103,9 @@ def test_each_agent_is_asked_for_a_report_its_card_then_shows(client, repo, tmp_
     assert folder.name == run["entries"][0]["branch"]  # one per run and entry
     sent = (Path(run["entries"][0]["worktree"]) / "args.txt").read_text()
     assert f"scratch page in {folder}/." in sent
-    assert "report" not in client.get("/api/side-by-side").json()["runs"][0]["entries"][0]
+    listed = client.get("/api/side-by-side").json()["runs"][0]["entries"][0]
+    assert "report" not in listed
+    assert listed["ask"] == sbs.REPORT.strip().format(folder=folder)  # for an agent never asked
     folder.mkdir()
     (folder / "meta.json").write_text(json.dumps({"title": "Salted", "pane": "%1"}))
     (folder / "index.md").write_text("# Salted\n")
@@ -504,16 +506,17 @@ def test_models_include_those_the_repository_configures(repo, tmp_path):
         assert sbs.models(entry, str(folder)) == listed
 
 
-def test_the_model_and_cost_an_agent_shows_are_noted(client, repo):
+def test_the_model_cost_and_headline_an_agent_shows_are_noted(client, repo):
     run = started(client, repo, ("Codex", None), ("Claude", None))
     e = run["entries"][0]
     pane = {"pane_id": e["pane"], "birth": e["birth"], "activity": "running"}
     sbs.change(run["id"], lambda r: r["entries"][1].update(server="an earlier one"))
     other = pane | {k: run["entries"][1][v] for k, v in (("pane_id", "pane"), ("birth", "birth"))}
-    sbs.observe([pane | {"model": "Large 2", "cost": "$0.12"}, other | {"model": "Not its own"}])
+    sbs.observe([pane | {"model": "Large 2", "cost": "$0.12", "headline": "Salted the loaf"},
+                 other | {"model": "Not its own"}])
     sbs.observe([pane])  # a screen that shows neither takes nothing back
     noted, wrong = sbs.get(run["id"])["entries"]
-    assert (noted["ran"], noted["cost"]) == ("Large 2", "$0.12")
+    assert (noted["ran"], noted["cost"], noted["said"]) == ("Large 2", "$0.12", "Salted the loaf")
     assert "ran" not in wrong
 
 

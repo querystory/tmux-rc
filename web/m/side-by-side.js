@@ -22,7 +22,7 @@ export function warning(n, src) {
     lack.length ? `The copies start from the last commit, without your ${lack.join(", ").replace(/, (?=[^,()]*(\([^)]*\))?$)/, " and ")}.` : ""].filter(Boolean);
 }
 
-export function setupSideBySide({ row, dialog, choices, toggle, request, slow, licon, logos, states, notice, open, link, pages }) {
+export function setupSideBySide({ row, dialog, choices, toggle, request, slow, licon, logos, states, notice, open, link, pages, ask }) {
   let runs = [], most = 4, longest = Infinity, stamp = null, server = null, seen = "", panes = null, reads = 0, lists = 0, loading = false, at = null, facts = {}, loaded = 0, readFor = null, drawn = "", busy = false, asking = null;
   const opened = new Set(), card = document.createElement("div");
   card.className = "restore-card sbs-card";
@@ -52,9 +52,11 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     const fold = (key, summary, body) => `<details data-file="${esc(key)}"${opened.has(key) ? " open" : ""}><summary>${summary}</summary>${body}</details>`;
     const files = e.error ? "" : (f?.files || []).map((x, i) => fold(`${run.id}/${n}/${x.path}`, `<span>${esc(x.path)}</span>${x.added == null ? "binary" : `${plus(x.added, "+")} ${plus(x.removed, "-")}`}`,
       `<pre>${parts[i] ? parts[i].trimEnd().split("\n").map(line).join("") : "Past the end of the diff shown here."}</pre>`)).join("");
-    // What it did: its report once it lands, its pane's own headline until then. What git
-    // measured folds away below, for the pick.
-    const report = e.report ? `<div class="link-group sbs-report" data-report="${n}"></div>` : "", now = (!e.report || e.report.pending) && p && paneHeadline(p);
+    // What it did: its report once it lands, its pane's own headline until then (the last
+    // one seen, once the pane is gone), and an agent never asked for one can be, once idle.
+    // What git measured folds away below, for the pick.
+    const report = e.report ? `<div class="link-group sbs-report" data-report="${n}"></div>` : "", now = (!e.report || e.report.pending) && (p ? paneHeadline(p) : e.said);
+    const asks = e.ask && p && !isRunning(p) && !e.discarded ? `<button type="button" class="sbs-ask-report" data-request="${n}"${dis}>${licon("fileText", 16)}Ask for a report</button>` : "";
     // An agent that went at once leaves nothing else to say why.
     const exit = e.exit ? `<div class="sbs-exit"><p>Exited with code ${e.exit.code}.${e.exit.output ? " The last it showed:" : ""}</p>${e.exit.output ? `<pre>${esc(e.exit.output)}</pre>` : ""}</div>` : "";
     // The delete button removes every one of them, so every name is there to read.
@@ -67,7 +69,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
       : `<div class="stale-acts">${p ? `<a data-go="${esc(p.pane_id)}">${licon("terminal", 16)}Open pane</a>` : ""}${picked ? `<button type="button" data-pick="null"${dis}>${licon("x", 16)}Undo pick</button>`
         : run.pick != null ? `<button type="button" data-ask="${n}"${dis}>${licon("trash", 16)}Discard</button>` : ""}${!picked && !e.error ? `<button type="button" class="${run.pick == null ? "primary" : ""}" data-pick="${n}"${dis}>${licon("check", 16)}Pick</button>` : ""}</div>`;
     return `<section class="sbs-entry${picked ? " picked" : ""}" aria-label="${esc(named(e))}"><div class="stale-head">${logo(e.icon, 20)}<div><h3>${esc(named(e))}</h3><small${p && needsYou(p) && !e.discarded ? ` class="sbs-need">${licon("alert", 12)}` : ">"}${esc(state(e, f))}</small></div>${picked ? `<span class="stale-chip done">${licon("circleCheck", 12)}Picked</span>` : ""}</div>
-      ${e.error ? `<p>${esc(e.error)}</p>` : `${report}${now ? `<p class="sbs-now">${esc(now)}</p>` : ""}`}${exit}${picked ? where(e, f, p, n) : ""}${acts}
+      ${e.error ? `<p>${esc(e.error)}</p>` : `${report}${now ? `<p class="sbs-now">${esc(now)}</p>` : ""}${asks}`}${exit}${picked ? where(e, f, p, n) : ""}${acts}
       ${e.error ? "" : fold(`${run.id}/${n}`, "<span>Changes and details</span>", `<dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>${files}${f?.cut ? '<p class="muted">The diff is cut at 200 KB. Open the pane for the rest.</p>' : ""}`)}</section>`;
   }
   // Where a picked entry's work is: only what is committed to its branch is there to merge,
@@ -171,6 +173,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     if (b.act === "cancel") { asking = null; render(); }
     if (b.discard) act("discard", { entry: +b.discard, delete: b.delete || null });
     if (b.commit) act("commit", { entry: +b.commit });
+    if (b.request) { const e = current().entries[b.request], p = paneOf(e); if (p) ask(p.pane_id, e.ask).then((sent) => sent && notice("Asked for a report.", 4000)); }
     if (b.act === "refresh") load().then(read);
   });
   const show = () => { at = null; const ready = load(); open(); ready.then(read); };

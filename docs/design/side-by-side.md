@@ -69,8 +69,11 @@ does. The agent is the one that knows that, so its prompt asks it to write a sho
 scratch folder named after its branch, one per run and entry, following the user's own scratch
 instructions. The card shows that page's thumbnail and title, opening in the scratch viewer, so
 the comparison is the pages side by side. Until the page lands the card shows the pane's own
-headline, the line the session list already has, so no model is asked anything new. Without
-scratch the request is left out of the prompt. A report is the agent's word, so the measured
+headline, the line the session list already has, so no model is asked anything new; the last
+one seen is kept with the entry, so a closed pane's card still says what it was doing. An idle
+agent that was never asked (a run from before this, or one that ignored it) gets an **Ask for a
+report** button, which types the same request into its pane. Without scratch the request is
+left out. A report is the agent's word, so the measured
 facts stay one tap away, folded under it, and the pick's warnings about the branch still come
 from git.
 

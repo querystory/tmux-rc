@@ -81,7 +81,8 @@ def stamp() -> str:
 
 def listing() -> list[dict]:
     """Every run, newest first, each entry whose agent has exited with how that went, and
-    each with its report's card once that folder is in scratch."""
+    each with its report's card once that folder is in scratch, else the words that ask
+    for one."""
     listed = runs()[::-1]
     for r in listed:
         for n, e in enumerate(r["entries"]):
@@ -91,6 +92,8 @@ def listing() -> list[dict]:
                 e["exit"] = {"code": int(code), "output": "\n".join(lines[-20:])[-2000:]}
             if (folder := report(e)) and (page := scratch.read(folder.parent, folder)):
                 e["report"] = scratch.thumbed(page)
+            elif folder:  # what the card sends an agent that was never asked, on a tap
+                e["ask"] = REPORT.strip().format(folder=folder)
     return listed
 
 
@@ -574,9 +577,10 @@ def _running(folder: str, wait: float = 5) -> str | None:
 
 
 def observe(states: list[dict]) -> None:
-    """Note, for each entry, the model and cost its own status line gives: they go with the
-    pane. Not how long it took: a pane's state is read a few seconds late, by more or less,
-    which is a large part of a short turn, and a wrong time is worse than none."""
+    """Note, for each entry, the model and cost its own status line gives, and the pane's
+    headline: they go with the pane, and the card still shows them after. Not how long it
+    took: a pane's state is read a few seconds late, by more or less, which is a large part
+    of a short turn, and a wrong time is worse than none."""
     by_pane = {(s.get("pane_id"), s.get("birth")): s for s in states}
     noted, server = [], tmux.server_uid()
     for run in runs():
@@ -584,7 +588,9 @@ def observe(states: list[dict]) -> None:
             s = by_pane.get((e.get("pane"), e.get("birth")))
             if not s or e.get("discarded") or e["server"] != server:
                 continue
-            new = {k: v for k, v in (("ran", s.get("model")), ("cost", s.get("cost"))) if v}
+            said = s.get("headline") or s.get("status_line") or s.get("session_summary")
+            new = {k: v for k, v in (("ran", s.get("model")), ("cost", s.get("cost")),
+                                     ("said", said)) if v}
             if any(e.get(k) != v for k, v in new.items()):
                 noted.append((run["id"], n, new))
     for run_id, n, new in noted:

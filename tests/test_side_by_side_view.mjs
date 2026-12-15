@@ -230,6 +230,26 @@ test("several runs waiting are listed, and a run's cards show each report, or it
   } finally { await api.close(); }
 });
 
+test("an idle agent never asked for a report is asked on a tap, through its pane's send", { skip }, async () => {
+  const api = await demo.startDemo();
+  try {
+    const sent = [];
+    const page = await api.open(demo.PHONE, "light", "", undefined, async (page) => {
+      await page.route("**/api/panes/*/send", (r) => { sent.push([r.request().url().split("/").at(-2), r.request().postDataJSON().keys]); return r.fulfill({ json: { ok: true } }); });
+    });
+    await page.click("#side-by-side:not([hidden])");
+    await page.waitForSelector(".sbs-entry"); // the one run waiting opens at once
+    assert.equal(await page.locator("[data-request]").count(), 0); // reports in, or still working
+    await page.click('[data-act="runs"]');
+    await page.click('.sbs-run:has-text("reference pages")');
+    await page.click("[data-request]");
+    await page.waitForFunction(() => /Asked for a report/.test(document.body.textContent));
+    assert.equal(sent.length, 1);
+    assert.equal(decodeURIComponent(sent[0][0]), "%22"); // its own pane
+    assert.match(sent[0][1], /^When you finish, write a short report .*\/side-by-side-8a41f2c7-1-opencode\/\./);
+  } finally { await api.close(); }
+});
+
 test("a pick says where the work is, and a tap commits it", { skip }, async () => {
   const api = await demo.startDemo();
   try {
