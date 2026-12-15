@@ -78,6 +78,7 @@ const LUCIDE = {
   menu: '<path d="M4 5h16M4 12h16M4 19h16"/>',
   play: '<polygon points="6 3 20 12 6 21 6 3"/>',
   power: '<path d="M12 2v10M18.4 6.6a9 9 0 1 1-12.77.04"/>',
+  refresh: '<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>',
   trash: '<path d="M10 11v6M14 11v6M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
   bell: '<path d="M10.3 21h3.4M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/>',
   mic: '<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/>',
@@ -3113,7 +3114,7 @@ async function killWindow(pane, birth) {
   try { await endPane(pane, `close?birth=${encodeURIComponent(birth ?? "")}`, "Closing…"); } catch (error) { if (error.status !== 404) notice(`Could not kill this window: ${error.detail || error.message}`, 6000); }
 }
 // Confirmed in the app's own sheet, like Expunge, rather than a native confirm().
-$("kill-pane").onclick = () => { closePaneMenu(); const pane = active, birth = panes.find((p) => p.pane_id === pane)?.birth; expungeSheet("Kill this tmux window? Whatever is running in it will end.", () => killWindow(pane, birth), true); };
+$("kill-pane").onclick = () => { closePaneMenu(); const pane = active, birth = panes.find((p) => p.pane_id === pane)?.birth; expungeSheet("Kill this tmux window? Whatever is running in it will end.", () => killWindow(pane, birth), KILL); };
 // Export all: the parts the server offers (openbus/export.py PARTS), sized once measured.
 let exportParts = [];
 const bytes = (n) => n < 1e6 ? `${Math.ceil(n / 1e3)} kB` : n < 1e9 ? `${Math.round(n / 1e6)} MB` : `${(n / 1e9).toFixed(1)} GB`;
@@ -3142,13 +3143,15 @@ const busy = () => sending || launching || [...ending.values()].some((e) => !e.d
 const items = (n) => `${n} local file${n === 1 ? " or folder" : "s or folders"}`;
 $("close-expunge").onclick = $("expunge-cancel").onclick = () => $("expunge-dialog").close();
 // The sheet says what Expunge would delete, why it can't, or (a window with no saved
-// conversation, like a sign-in) offers to close the window instead. `act` is its one action.
-const expungeSheet = (what, act, kill) => {
-  text($("expunge-title"), kill ? "Kill window" : "Expunge session");
+// conversation, like a sign-in) offers to close the window instead. `act` is its one action,
+// and `other` names one that is not Expunge: its [label, icon].
+const KILL = ["Kill window", "power"];
+const expungeSheet = (what, act, other) => {
+  text($("expunge-title"), other ? other[0] : "Expunge session");
   text($("expunge-what"), what);
-  $("expunge-caveat").hidden = !act || kill;
+  $("expunge-caveat").hidden = !act || !!other;
   $("expunge-confirm").hidden = !act;
-  html($("expunge-confirm"), kill ? `${licon("power", 18)}<span>Kill window</span>` : `${licon("trash", 18)}<span>Expunge permanently</span>`);
+  html($("expunge-confirm"), other ? `${licon(other[1], 18)}<span>${other[0]}</span>` : `${licon("trash", 18)}<span>Expunge permanently</span>`);
   $("expunge-confirm").onclick = () => { $("expunge-dialog").close(); act(); };
   $("expunge-dialog").showModal();
 };
@@ -3159,7 +3162,7 @@ $("expunge-pane").onclick = async () => {
   if (!pane) return;
   let plan;
   try { plan = await request(`${paneUrl(pane, "expunge")}?birth=${encodeURIComponent(birth ?? "")}`); } catch (error) { return expungeSheet(`Could not expunge this window: ${error.detail || error.message}`); }
-  if (plan.nothing) return expungeSheet("This window has no saved conversation to expunge. Close the window instead?", () => killWindow(pane, birth), true);
+  if (plan.nothing) return expungeSheet("This window has no saved conversation to expunge. Close the window instead?", () => killWindow(pane, birth), KILL);
   const harness = plan.harness === "codex" ? "Codex" : "Claude Code", n = plan.files.length;
   expungeSheet(`This kills the tmux window of “${title}”, ending everything running in it, and permanently deletes its ${harness} session ${plan.session_id.slice(0, 8)}: ${items(n)}${plan.shared.length ? `, plus its entries in ${plan.shared.join(", ")}` : ""}.${plan.harness === "codex" ? " Codex's own databases keep their copy of the thread." : ""}`, async () => {
     try {
@@ -3296,8 +3299,19 @@ for (const [id, kind] of [["chat", "chat"], ["live-mode", "voice"]]) {
 }
 document.documentElement.classList.add("booted"); // icons in, chrome placed: unveil (style.css)
 let assetVersion = loadedAssetVersion(import.meta.url);
-function hasDrafts() {
-  return !!shared || [...drafts.values(), ...renderSidebar.drafts.values(), ...viewerDrafts.values()].some((value) => value.files.size || value.editor.textContent.length);
+// What a reload would lose, in the user's words. Not a closed pane's draft, which nothing can
+// open any more; a pane missing while a machine's list is still unknown may only be late. A
+// scratch page's draft always counts: its page outlives the pane.
+function unsaved() {
+  const known = loaded && booted && machines.every((m) => m.booted !== false);
+  const to = (p) => p ? ` for “${paneName(p)}”` : "";
+  return [shared && "the link you shared",
+    ...[...drafts, ...renderSidebar.drafts].map(([id, value]) => {
+      const p = panes.find((q) => q.pane_id === id);
+      return (p || !known || id === active || id === launched?.id) && value.unsent(to(p));
+    }),
+    ...[...viewerDrafts].map(([key, value]) => value.unsent(`${to(panes.find((p) => viewerKey(p) === key))} on a scratch page`)),
+    ...live.unsaved()].filter(Boolean);
 }
 function observeVersion(version) {
   if (typeof version !== "string" || !version) return;
@@ -3306,11 +3320,14 @@ function observeVersion(version) {
   show("update-notice", changed);
   $("reload-update").disabled = busy();
   // A deploy must not eat another pane's draft, an in-flight action, or a voice session.
-  if (changed && !document.hidden && !busy() && !hasDrafts() && !live.isActive() && !document.querySelector("dialog[open]")) location.reload();
+  if (changed && !document.hidden && !busy() && !unsaved().length && !live.isActive() && !document.querySelector("dialog[open]")) location.reload();
 }
 $("reload-update").onclick = () => {
   if (busy()) return;
-  if ((hasDrafts() || live.isActive()) && !confirm("Reload now? Unsent drafts will be discarded and Live Mode will end.")) return;
-  location.reload();
+  const lost = unsaved(), named = lost.slice(0, 3), more = lost.length - named.length;
+  if (more) named.push(`${more} more`);
+  const last = named.pop(), list = named.length ? `${named.join(", ")} and ${last}` : last;
+  const asks = [last && `You’ll lose ${list}.`, live.kind() === "voice" && "This ends your voice call."].filter(Boolean);
+  if (asks.length) expungeSheet(asks.join(" "), () => location.reload(), ["Reload", "refresh"]); else location.reload();
 };
 setInterval(() => { if (!document.hidden) live.refresh(); }, VERSION_POLL_MS);

@@ -28,7 +28,7 @@ async function imagePart(file) {
 // Fills `form` with the pane composer's editor (paste and the attach button add images in
 // line, with the same types and size limit), an attach button and Send. Enter sends.
 // send(frame, thumbnails) gets the socket's text frame and each image's thumbnail URL; it
-// returns false (not connected) to keep the draft. session() names the current
+// returns false (not connected) to keep the draft. Returns its Composer. session() names the current
 // conversation, so a turn is never sent into a different one than it was written in.
 export function chatComposer(form, { licon, send, error, session, busy = () => {} }) {
   const composer = new Composer(() => {}, error, { id: "chat-input", label: "Message the assistant", max: CHAT_IMAGES, images: true });
@@ -71,6 +71,7 @@ export function chatComposer(form, { licon, send, error, session, busy = () => {
     if (send(frame, images.map((image) => image.url)) !== false) composer.replace([]);
   };
   form.append(attach, composer.editor, submit, picker);
+  return composer;
 }
 
 // A pasted image as it appears on the user's turn in the transcript.

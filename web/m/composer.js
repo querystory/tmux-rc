@@ -163,6 +163,13 @@ export class Composer {
     walk(this.editor); text += "\n".repeat(pending); flush();
     return segments;
   }
+  // What is lost if this draft goes unsent, for a person to read, or "": blank lines are nothing.
+  unsent(where) {
+    const segments = this.segments(), files = segments.filter((s) => s.file).length;
+    const attached = `${files} attached file${files === 1 ? "" : "s"}`;
+    if (!segments.some((s) => s.text?.trim())) return files ? attached + where : "";
+    return `a draft${where}${files ? ` with ${attached}` : ""}`;
+  }
   replace(segments) {
     this.editor.replaceChildren(...segments.flatMap((s) => s.chip ? [s.chip, spacer()] : [document.createTextNode(s.text)]));
     this.edited();

@@ -31,7 +31,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   $("live-mode").innerHTML = $("voice-mute").innerHTML = mic;
   $("voice-end").innerHTML = licon("x");
   $("chat").innerHTML = licon("message");
-  let run = null, enabled = false, sequence = 0, fetching = false, modelSignature = null, menu = [], unread = false, composing = false;
+  let run = null, last = null, enabled = false, sequence = 0, fetching = false, modelSignature = null, menu = [], unread = false, composing = false;
   // Voice comes from the mic button, through the model picker. Chat (typed turns and
   // written replies, no mic and no playback) comes from the chat button, straight in.
   let mode = "voice";
@@ -115,7 +115,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     if (run) run.scroll = { top: log.scrollTop, follow: following() };
   }
   const hide = () => { minimize(); dialog.close(); };
-  chatComposer($("voice-compose"), {
+  const typed = chatComposer($("voice-compose"), {
     session: () => run,
     licon, error: (message) => add("error", message),
     busy: (value) => { composing = value; paintStarters(); },
@@ -582,7 +582,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   async function start() {
     const token = ++sequence;
     const current = { model: $("voice-model").value, text: mode === "text", proposals: new Map(), sending: new Map(), delivered: new Map(), thumbs: [], pending: [], turns: 0, nodes: [], queued: new Set(), playAt: 0, tries: 0, up: false, listening: false, muted: false };
-    run = current; dialog.classList.remove("beside"); log.replaceChildren(); heard.clear(); status(current.text ? "Connecting..." : "Connecting microphone..."); paint();
+    run = last = current; dialog.classList.remove("beside"); log.replaceChildren(); heard.clear(); status(current.text ? "Connecting..." : "Connecting microphone..."); paint();
     if (current.text) {
       $("voice-switch").value = current.model;
       try { localStorage.setItem(CHAT_MODEL_KEY, current.model); } catch {}
@@ -639,7 +639,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   function openChat(now = true) {
     const models = chatModels(), model = models.find((entry) => entry.label === saved(CHAT_MODEL_KEY)) || models[0];
     show(); // first, so a new chat's handshake says it opened in view
-    if (!run && model) { mode = "text"; $("voice-model").value = model.label; if (now) start(); else { log.replaceChildren(); status(""); paint(); } } // not an ended chat's
+    if (!run && model) { mode = "text"; $("voice-model").value = model.label; if (now) start(); else { last = null; log.replaceChildren(); status(""); paint(); } } // not an ended chat's
   }
   $("live-mode").onclick = voice;
   $("chat").onclick = () => docked() ? hide() : openChat(); // a docked panel toggles: nothing covers the button
@@ -735,6 +735,13 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   });
   window.addEventListener("focus", pullTaps);
   paint(); capabilities(); pullTaps();
+  // What a reload would lose (app.js words a voice call itself). A conversation lives in this
+  // page alone, so one with a turn in it goes for good; so does one that ended with its log
+  // still on screen (`last`).
+  function unsaved() {
+    const chat = run || (dialog.open && last), doing = run?.proposals.size ? " (waiting for your OK)" : run?.turns ? " (still answering)" : "";
+    return [chat?.text && (chat.hasTurn || chat.pending.length) && `your chat with the assistant${doing}`, typed.unsent(" for the assistant")];
+  }
   // kind: the mode a running conversation is in (open[] of the other one only brings it back).
-  return { isActive: () => !!run, kind: () => run && (run.text ? "chat" : "voice"), refresh: capabilities, ask, why, open: { chat: openChat, voice } };
+  return { isActive: () => !!run, unsaved, kind: () => run && (run.text ? "chat" : "voice"), refresh: capabilities, ask, why, open: { chat: openChat, voice } };
 }

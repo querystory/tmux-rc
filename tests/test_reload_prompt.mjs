@@ -1,0 +1,174 @@
+// Tapping Reload asks only when a reload loses something, and names exactly that. Needs the
+// Makefile's Playwright (make screenshots installs it); skipped without it.
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+
+const demo = await import("../scripts/demo_browser.mjs").catch(() => null);
+const opts = { skip: !demo && "no Playwright" };
+let api;
+before(async () => { api = await demo?.startDemo(); });
+after(() => api?.close());
+
+const open = (hash = "#pane=%259", { size = demo.PHONE, ...rest } = {}) => api.open(size, "light", hash, rest.socket, rest.prepare);
+const goto = (page, pane) => page.evaluate((id) => { location.hash = `pane=${encodeURIComponent(id)}`; }, pane);
+const type = async (page, text, box = "#reply") => { await page.locator(box).click(); await page.keyboard.type(text); };
+const attach = async (page) => {
+  const picker = page.waitForEvent("filechooser");
+  await page.click("#attach");
+  await (await picker).setFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("x") });
+};
+// /api/version, its answer changed by `edit`.
+const version = (edit) => (page) => page.route("**/api/version", async (route) => {
+  const response = await route.fetch(), body = await response.json();
+  await route.fulfill({ response, json: { ...body, ...edit(body) } });
+});
+// The pane's Chat button starts one at once; its minus leaves it as the floating button.
+const chat = async (page, ask) => {
+  await page.click("#chat");
+  await page.waitForFunction(() => document.getElementById("voice-status").textContent === "Connected");
+  if (ask) { await type(page, ask, "#chat-input"); await page.keyboard.press("Enter"); }
+};
+const minimize = async (page) => { await page.click("#voice-close"); await page.locator(".chat-bubble").waitFor(); };
+// Tap Reload: what the app asks, or "" when it reloads at once. The button itself, whatever
+// the version: with nothing open, an update would have reloaded the page already.
+async function reload(page) {
+  await page.evaluate(() => { window.before = true; document.getElementById("reload-update").click(); });
+  await page.waitForFunction(() => !window.before || document.getElementById("expunge-dialog").open, null, { timeout: 4000 });
+  return page.evaluate(() => window.before ? document.getElementById("expunge-what").textContent : "").catch(() => "");
+}
+const confirm = async (page) => { await page.click("#expunge-confirm"); await page.waitForFunction(() => !window.before); };
+
+test("nothing open: no prompt", opts, async () => {
+  assert.equal(await reload(await open()), "");
+});
+
+test("an idle minimised chat: an update waits for the tap, which then asks nothing", opts, async () => {
+  let update = {};
+  const page = await open(undefined, { prepare: version(() => update) });
+  await chat(page); await minimize(page);
+  await page.evaluate(() => { window.before = true; });
+  update = { version: "next" };
+  await page.locator("#update-notice").waitFor({ timeout: 15000 });
+  await page.waitForTimeout(6000); // past another version poll
+  assert.equal(await page.evaluate(() => window.before), true); // never on its own over an open chat
+  update = {}; // the page that loads next is current
+  assert.equal(await reload(page), "");
+});
+
+test("a chat with a turn in it is gone after a reload, so it is named", opts, async () => {
+  const sockets = [], frames = [];
+  const page = await open(undefined, { socket: (ws) => {
+    sockets.push(new URL(ws.url()).searchParams.get("session"));
+    ws.send(JSON.stringify({ type: "status", status: "listening" }));
+    ws.onMessage((raw) => {
+      const frame = JSON.parse(raw); frames.push(frame.action);
+      if (frame.action === "text") ws.send(JSON.stringify({ type: "transcript", role: "user", text: frame.text }));
+      if (frame.text === "finish") ws.send('{"type":"turn_complete"}'), ws.send('{"type":"turn_complete"}');
+    });
+  } });
+  await chat(page, "what is running?");
+  await minimize(page);
+  assert.equal(await reload(page), "You’ll lose your chat with the assistant (still answering).");
+  await page.click("#expunge-cancel");
+  await page.click(".chat-bubble");
+  await type(page, "finish", "#chat-input"); await page.keyboard.press("Enter");
+  await page.waitForFunction(() => !document.querySelector(".chat-dots"));
+  await type(page, "and then", "#chat-input");
+  await minimize(page);
+  assert.equal(await reload(page), "You’ll lose your chat with the assistant and a draft for the assistant.");
+  await confirm(page);
+  await page.waitForLoadState();
+  assert.equal(await page.locator(".chat-bubble").isVisible(), false);
+  frames.length = 0;
+  await chat(page);
+  assert.equal(await page.locator("#voice-log .voice-entry").count(), 0); // another session, with none of it
+  assert.equal(await page.locator("#chat-input").textContent(), "");
+  assert.notEqual(sockets.at(-1), sockets[0]);
+  assert.ok(!frames.includes("resume"));
+});
+
+test("drafts and attached files, by pane", opts, async () => {
+  const page = await open("#pane=%251");
+  const name = () => page.locator("#pane-title").textContent();
+  await page.waitForFunction(() => !/Loading/.test(document.getElementById("pane-title").textContent));
+  const first = await name();
+  await type(page, "try it headed");
+  await goto(page, "%9");
+  await page.waitForFunction((was) => document.getElementById("pane-title").textContent !== was, first);
+  const second = await name();
+  assert.equal(await reload(page), `You’ll lose a draft for “${first}”.`);
+  await page.click("#expunge-cancel");
+  await attach(page);
+  assert.equal(await reload(page), `You’ll lose a draft for “${first}” and 1 attached file for “${second}”.`);
+  await page.click("#expunge-cancel");
+  await type(page, "see this");
+  assert.equal(await reload(page), `You’ll lose a draft for “${first}” and a draft for “${second}” with 1 attached file.`);
+  await page.click("#expunge-cancel");
+  for (const pane of ["%2", "%3", "%4"]) {
+    await goto(page, pane);
+    await page.waitForFunction((id) => location.hash.includes(encodeURIComponent(id)) && !document.getElementById("reply").textContent, pane);
+    await type(page, "later");
+  }
+  assert.match(await reload(page), /^You’ll lose a draft for “.*”, .* and 2 more\.$/);
+  await confirm(page);
+});
+
+test("a message typed under a scratch page", opts, async () => {
+  const page = await open("#view=scratch&open=/scratch/checkout-variants/");
+  await page.locator("#viewer-reply").waitFor();
+  const name = (await page.locator("#viewer-move option:checked").textContent()).split(":").pop();
+  await type(page, "use the second", "#viewer-reply");
+  assert.equal(await reload(page), `You’ll lose a draft for “${name}” on a scratch page.`);
+});
+
+test("a sidebar Reply", opts, async () => {
+  const page = await open("", { size: demo.WIDE });
+  await page.locator("#panes button, .sb-card button").filter({ hasText: /^Reply/ }).first().click();
+  await type(page, "both", "#side-reply");
+  assert.match(await reload(page), /^You’ll lose a draft for “[^”]+”\.$/);
+});
+
+test("a voice call", opts, async () => {
+  const page = await open(undefined, { prepare: version((v) => ({ live_models: [...v.live_models, { label: "Demo voice" }] })) });
+  await page.click("#live-mode");
+  await page.click("#voice-models button");
+  await page.locator("#voice-mute").waitFor();
+  await minimize(page);
+  assert.equal(await reload(page), "This ends your voice call.");
+});
+
+test("no false drafts: blank, sent, or for a pane that has closed", opts, async () => {
+  let closed = "", seq = 0;
+  const page = await open("#pane=%251", { prepare: (p) => p.route("**/api/state*", async (route) => {
+    if (seq) await new Promise((r) => setTimeout(r, 300));
+    const url = new URL(route.request().url()); url.search = "";
+    const response = await route.fetch({ url: url.href }), body = await response.json();
+    await route.fulfill({ response, json: { ...body, version: ++seq, panes: body.panes.filter((q) => q.pane_id !== closed) } });
+  }) });
+  await type(page, "   "); await page.keyboard.press("Shift+Enter");
+  await goto(page, "%2");
+  await page.waitForFunction(() => document.getElementById("reply").innerHTML === "");
+  await page.locator("#reply").evaluate((box) => { box.innerHTML = "<div><br></div><div><br></div>"; }); // as iOS leaves one
+  await goto(page, "%3");
+  await page.waitForFunction(() => document.getElementById("reply").innerHTML === "");
+  await type(page, "go on"); await page.click("#send");
+  await page.waitForFunction(() => document.getElementById("draft-status").textContent === "Sent");
+  await goto(page, "%4");
+  await page.waitForFunction(() => document.getElementById("draft-status").textContent !== "Sent");
+  await type(page, "never mind");
+  await goto(page, "%9");
+  await page.waitForFunction(() => document.getElementById("reply").innerHTML === "");
+  assert.match(await reload(page), /^You’ll lose a draft for “[^”]*”\.$/);
+  await page.click("#expunge-cancel");
+  closed = "%4";
+  await page.waitForTimeout(1500);
+  assert.equal(await reload(page), "");
+});
+
+test("a shared link waiting for a pane, until its notice is cancelled", opts, async () => {
+  const page = await open("?url=https://example.org/a");
+  assert.equal(await reload(page), "You’ll lose the link you shared.");
+  await page.click("#expunge-cancel");
+  await page.locator("#notice button").click();
+  assert.equal(await reload(page), "");
+});
