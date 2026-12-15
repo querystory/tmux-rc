@@ -117,8 +117,11 @@ CASES = {
         [("Post this", "Two steps:\n```\nmake seeds\n```\nThen wait."),
          ("Then run it", "> /tmp/empty.log\nmake seeds")]),
     "a quote whose last paragraph runs on unmarked": (
-        "For the sign:\n\n> Mind the step,\nand the cat.\n\nThat's all.", [],
-        [("For the sign", "Mind the step,\nand the cat.")]),
+        "For the sign:\n\n> Opened in\n2031 by the cat.\n\nThat's all.", [],
+        [("For the sign", "Opened in\n2031 by the cat.")]),
+    "a quote ending in code, straight above prose": (
+        "For the sign:\n\n> Run:\n> ```\n> make seeds\n> ```\nThat's all.", [],
+        [("For the sign", "Run:\n```\nmake seeds\n```")]),
     "a quote straight above the next list item": (
         "1. Post this:\n   > Beans are late.\n2. Then rest.", [],
         [("Post this", "Beans are late.")]),
@@ -135,6 +138,15 @@ CASES = {
     "two spaces inside a command, which the model closed up": (
         'Search with `grep "a  b" beds.txt` there.', ['grep "a b" beds.txt'],
         [("Picked", 'grep "a  b" beds.txt')]),
+    "a tab inside a command": (
+        "Cut it with `cut -d'\t' -f2 beds.tsv` there.", ["cut -d'\t' -f2 beds.tsv"],
+        [("Picked", "cut -d'\t' -f2 beds.tsv")]),
+    "a piece cut out of a command": ('Set `BED="north east"` first.', ["BED="], []),
+    "a pick that a draft has without its space": (
+        "Post this:\n\n> Beds a b are dry.\n\nThe tag is `ab`.", ["ab"],
+        [("Post this", "Beds a b are dry."), ("Picked", "ab")]),
+    "a quoted string on its own row keeps its quotes": (
+        'Set exactly this value:\n\n"01234"', ['"01234"'], [("Picked", '"01234"')]),
     "flags that differ by case": (
         "Run:\n\n```\nsow -i beds\n```\n\nOr all of them, with `sow -I beds`.", ["sow -I beds"],
         [("Run", "sow -i beds"), ("Picked", "sow -I beds")]),
@@ -181,6 +193,20 @@ def test_the_latest_command_shows_beside_an_earlier_draft():
         "make greenhouse", "Beans are late, and the peas are later still this year."]
 
 
+def test_a_short_link_shows_as_its_label():
+    """Its block is all that is in view of the last message."""
+    reply = ("> [North bed](https://example.com/north).\n\nThat goes on the sign by the gate, and "
+             "the wording is yours to change before it is painted on the board.")
+    assert _copies(reply, screen=f"{VISIBLE_SCREEN}\n● ▎ North bed.\n\n❯ ")[0] == [
+        ("Quote", "[North bed](https://example.com/north).")]
+
+
+def test_a_pick_is_one_messages_text():
+    earlier, last = "beds-old.txt\n\nThat was it.", "Now the new one.\n\nbeds-new.txt"
+    screen = _draw(f"{earlier}\n\n{last}", 110, 60)
+    assert _copies(last, ["beds-new.txt\nbeds-old.txt"], screen=screen, earlier=(earlier,))[0] == []
+
+
 def test_a_shells_quotes_are_data():
     card = classify(PANE, f'{VISIBLE_SCREEN}\n"01234"\n$ ', lambda _s, _t, **_k: {
         "tool": "shell", "activity": "idle", "copyables": [{"label": "Id", "text": '"01234"'}]})
@@ -194,7 +220,7 @@ def test_a_message_not_on_screen_gives_no_button():
     assert _copies(reply, screen=other)[0] == []
     assert _copies("Run `make seeds` now.", ["make seeds"], screen=other)[0] == []
     # A short block's letters inside other words are no sign of it.
-    other = f"{VISIBLE_SCREEN}\n● File search returned no results\n{RULE}\n❯ \n{RULE}"
+    other = f"{VISIBLE_SCREEN}\n● File search, then fi, returned no results\n{RULE}\n❯ \n{RULE}"
     assert _copies("End it:\n\n```\nfi\n```", screen=other)[0] == []
 
 

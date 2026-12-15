@@ -15,7 +15,6 @@ minimal dict (idle vs running) so the pipe never breaks.
 from __future__ import annotations
 
 import hashlib
-import inspect
 import logging
 import re
 import subprocess
@@ -1266,7 +1265,8 @@ def _opens_block(row: str) -> bool:
     """Whether a Markdown line starts a block of its own (a heading, list item, fence, table
     or rule) rather than running on from the line above."""
     first = row.split(" ", 1)[0]
-    return (first in ("-", "*", "+") or not first.strip("#") or first[:-1].isdigit()
+    return (first in ("-", "*", "+") or not first.strip("#")
+            or (first[-1:] in (".", ")") and first[:-1].isdigit())
             or row.startswith(("```", "~~~", "|", "---", "***")))
 
 
@@ -1293,7 +1293,8 @@ def _set_apart(reply: str | None) -> list[dict]:
             rows, fence = [], ""
             while i < len(lines) and (
                     (row := lines[i].lstrip()).startswith(">")
-                    or (row and rows[-1].strip() and not _opens_block(row))):
+                    or (row and rows[-1].strip() and not _opens_block(row)
+                        and not _opens_block(rows[-1].lstrip()[:3]))):  # a fence's end
                 rows.append(row[1:].removeprefix(" ") if row.startswith(">") else row)
                 i += 1
         else:
@@ -1319,17 +1320,14 @@ def _letters(text: str) -> str:
 def _ends_on(screen: str, said: str) -> bool:
     """Whether the screen shows the end of `said`, Markdown as the agent wrote it: its last
     letters, with a link read as its label (Claude Code) or with its target (Codex). A few
-    letters are in any text by chance, so a short one has to stand there as whole words."""
-    for fold in (str, lambda t: t.replace("](", "] (")):
-        said_, screen_ = fold(said), fold(screen)
-        end = _letters(said_)[-80:]
+    letters are in any text by chance, so a short one's last line has to be a whole row."""
+    for fold in (lambda t: _LINK_TARGET_RE.sub(r"\1", t), lambda t: t.replace("](", "] (")):
+        end, shown = _letters(fold(said))[-80:], fold(screen)
         if len(end) >= 20:
-            if end in _letters(screen_):
+            if end in _letters(shown):
                 return True
-            continue
-        words, shown = (" ".join("".join(c if c.isalnum() else " " for c in t).split())
-                        for t in (said_, screen_))
-        if words and f" {words} " in f" {shown} ":
+        elif end and next(filter(None, map(_letters, reversed(fold(said).split("\n"))))) in map(
+                _letters, shown.split("\n")):
             return True
     return False
 
@@ -1860,9 +1858,9 @@ def classify(  # noqa: PLR0913
     # A hyperlink shows only its label, so a copy may quote the screen as captured (each
     # target intact) or as shown. It may also quote the agent's own message, as written or
     # with its bold and code marks off: the screen has scrolled, wrapped or drawn it since.
-    said = "\n".join(messages)
     as_is = [s.replace("\\\n", "") for s in (
-        _FRAME_BARS_RE.sub("", visible), said, said.replace("**", "").replace("`", ""))]
+        _FRAME_BARS_RE.sub("", visible), *messages,
+        *(m.replace("**", "").replace("`", "") for m in messages))]
     copy_sources = {*as_is, *(_LINK_TARGET_RE.sub(r"\1", s) for s in as_is)}
 
     def _word(word):
@@ -1879,10 +1877,12 @@ def classify(  # noqa: PLR0913
         as shown or joined (both sides drop them alike). What a message has is taken from
         it, spacing and all."""
         words = r"\s+".join(map(_word, text.replace("\\\n", "").split()))
-        found = re.compile(r"(?m)(?:^[ \t]*(?:(?:[-*+•●›❯$]|\d+[.)])[ \t]+)?|(?P<mark>[`\"“]))"
-                           rf"(?P<text>{words})(?(mark)[`\"”]|[ \t]*$)")
-        if exact := found.search(said):
-            return inspect.cleandoc(exact["text"])
+        found = re.compile(r"(?m)(?:^[ \t]*(?:(?:[-*+•●›❯$]|\d+[.)])[ \t]+)?"
+                           r"|(?P<code>`)|(?P<mark>[\"“]))"
+                           rf"(?P<text>{words})(?(code)`|(?(mark)[\"”]|[ \t]*$))")
+        for exact in filter(None, map(found.search, messages)):
+            first, newline, rest = exact["text"].partition("\n")
+            return first + newline + textwrap.dedent(rest)  # a list item's indent is markup
         return text if any(map(found.search, copy_sources)) else None
 
     room, good = _COPY_CHARS, []
@@ -1904,7 +1904,7 @@ def classify(  # noqa: PLR0913
                 _offer(c["label"], c["text"], code=c["code"])
     # The model's picks add what the agent left in running text or a shell printed: each has
     # to be on screen or in a message, and not in a block already here, marked up or not.
-    bare = lambda t: "".join(t.replace("\\\n", "").split())  # noqa: E731
+    bare = lambda t: " ".join(t.replace("\\\n", "").split())  # noqa: E731
     held = [bare(form) for c in good for form in (
         c["text"], _LINK_TARGET_RE.sub(r"\1", c["text"].replace("**", "").replace("`", "")))]
     cps = result.get("copyables")
@@ -1913,8 +1913,10 @@ def classify(  # noqa: PLR0913
                 or not (text := c["text"].strip()) or len(text) > _COPY_CHARS):
             continue
         # Marks the agent's own prose puts around a text set it apart; they are not part of
-        # it. In a shell's output, or inside code marks, they are data.
-        if (text[0] + text[-1] in ('""', "“”") and text in said and f"`{text}`" not in said
+        # it. In a shell's output, inside code marks or on a row of their own, they are data.
+        if (text[0] + text[-1] in ('""', "“”") and any(
+                text in m and f"`{text}`" not in m
+                and text not in map(str.strip, m.split("\n")) for m in messages)
                 and not {text[0], text[-1]} & {*text[1:-1]}):
             text = text[1:-1].strip()
         key = bare(text)
