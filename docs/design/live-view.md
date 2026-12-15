@@ -263,7 +263,8 @@ What is left is the watcher, which looks at every pane every tick. An unchanged 
 cost it a capture and little else, so anything it derives from a screen or a file is kept
 until that screen or file changes. Which Claude runs in a pane still takes a look at every
 registration the account has, on each lookup, to see whether any changed; only one that did
-is read again, with the processes above it.
+is read again. The processes above the pane's own Claude are walked each time, since it can
+outlive its launcher and leave the pane without a word in that file.
 
 ## Rejected alternatives
 

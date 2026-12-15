@@ -23,27 +23,34 @@ def _busy(dump: str) -> str:
     out = []
     for thread in dump.split("Thread 0x")[1:]:
         # `  File "/a/b.py", line 7 in name`, innermost first
-        at = [line.split('"') for line in thread.splitlines() if line.startswith('  File "')]
-        frames = [(path.rpartition("/")[2], *rest.removeprefix(", line ").split(" in ", 1))
-                  for _, path, rest in at]
+        frames = []
+        for line in thread.splitlines():
+            if line.startswith('  File "'):
+                path, _, rest = line.rpartition('", line ')
+                number, _, name = rest.partition(" in ")
+                frames.append((path.rpartition("/")[2], number, name))
         if frames and (frames[0][0], frames[0][2]) not in _IDLE:
             out.append(" < ".join(f"{fn} ({file}:{line})" for file, line, fn in frames[:6]))
     return " | ".join(out)
 
 
 async def watch(limit: float = LIMIT) -> None:
-    """Run on the event loop: while it turns, the timer is put off and never fires."""
-    with tempfile.TemporaryFile("w+") as dump:
-        try:
+    """Run on the event loop: while it turns, the timer is put off and never fires. Only a
+    diagnostic: one that fails says so and ends, and nothing else notices."""
+    try:
+        with tempfile.TemporaryFile("w+") as dump:
             while True:
                 since = time.monotonic()
                 faulthandler.dump_traceback_later(limit, file=dump)
                 await asyncio.sleep(limit / 4)
+                faulthandler.cancel_dump_traceback_later()  # waits out a dump being written
                 dump.seek(0)
                 if was := dump.read():
                     logger.warning("event loop blocked for %.1fs; running meanwhile: %s",
                                    time.monotonic() - since, _busy(was))
                     dump.seek(0)
                     dump.truncate()
-        finally:
-            faulthandler.cancel_dump_traceback_later()
+    except Exception:  # no temporary folder to write to, say
+        logger.warning("the event loop is not watched for stalls", exc_info=True)
+    finally:
+        faulthandler.cancel_dump_traceback_later()
