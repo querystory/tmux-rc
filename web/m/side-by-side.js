@@ -49,7 +49,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     const words = e.pages?.some((x) => !x.pending) ? ""
       : e.reply && !working ? `<details class="sbs-reply" data-file="${key}"${opened.has(key) ? " open" : ""}><summary><div class="chat-markdown">${renderChatMarkdown(e.reply)}</div></summary></details>`
       : now ? `<p class="sbs-now">${esc(now)}</p>`
-      : listed || working || e.exit || e.discarded || says === "Starting" || says === "Loading" ? "" : `<p class="muted">It left no page and no closing message.</p>`;
+      : listed || working || e.exit || e.discarded || says === "Starting" || says === "Loading" ? "" : `<p class="sbs-now muted">It left no page and no closing message.</p>`;
     const asks = askable(e) ? `<button type="button" class="sbs-ask-report" data-request="${n}"${dis}>${licon("fileText", 16)}Ask for a report</button>` : "";
     // An agent that went at once leaves nothing else to say why.
     const exit = e.exit ? `<div class="sbs-exit"><p>Exited with code ${e.exit.code}.${e.exit.output ? " The last it showed:" : ""}</p>${e.exit.output ? `<pre>${esc(e.exit.output)}</pre>` : ""}</div>` : "";
