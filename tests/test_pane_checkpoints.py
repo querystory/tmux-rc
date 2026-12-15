@@ -33,8 +33,8 @@ def daemon(monkeypatch, db, *, screen=SCREEN, pid="101", now=10_000.0, activity=
         calls.append("parse")
         return {"pane_id": pane.id, "activity": "idle", "tool": "codex",
                 "headline": "Fixed the flaky test", "working_prs": [],
-                "parse_ok": "unreadable" not in text, **copy.deepcopy(parsed or {}),
-                "events": [{"text": "ran the suite"}]}
+                "events": [{"text": "ran the suite"}],
+                "parse_ok": "unreadable" not in text, **copy.deepcopy(parsed or {})}
 
     def boot(*_args, **_kwargs):
         calls.append("bootstrap")
@@ -159,6 +159,19 @@ def test_a_restart_keeps_the_sessions_name_over_a_failed_parse(monkeypatch, tmp_
     assert w.events_log["%1"][0]["text"] == "found the race"
     assert w._prs["%1"] == [{"repo": "acme/demo", "number": 212}]
     assert card(w)["events_seq"] > seen, "a counter the phone already saw hides new events"
+
+
+def test_a_restart_keeps_a_summary_refresh_that_is_still_owed(monkeypatch, tmp_path):
+    db = tmp_path / "h.db"
+    daemon(monkeypatch, db)
+    daemon(monkeypatch, db, screen="› new work", now=10_100.0,
+           parsed={"events": [{"text": "opened the pull request"}]})  # since the deep read
+    w, calls = daemon(monkeypatch, db, screen="› new work", now=10_200.0)
+    assert calls == []
+    for later in (W.SUMMARY_REFRESH_SECONDS, 2 * W.SUMMARY_REFRESH_SECONDS):
+        monkeypatch.setattr(W.time, "time", lambda later=later: 10_200.0 + later)
+        w._tick()
+        assert calls == ["bootstrap"], "owed once, and not again once read"
 
 
 def test_database_failure_falls_back(monkeypatch, tmp_path):

@@ -1474,8 +1474,9 @@ class Watcher:
                                              (card.get("state") or {}).get("events_seq", 0))
             self._recent_events[pid] = [(e["text"], e["ts"]) for e in card["events"][-30:]]
         if card.get("boot"):
-            self._boot[pid] = {**card["boot"], "events": [], "ts": now,
-                               "seq": self._events_seq[pid]}
+            # Its own seq, so a refresh still owed at the restart is still owed after it.
+            self._boot[pid] = {"seq": self._events_seq[pid], **card["boot"], "events": [],
+                               "ts": now}
         return row if same else None
 
     def _checkpoint(self, states: list[dict], panes) -> None:
@@ -1515,7 +1516,7 @@ class Watcher:
                         "events": self.events_log.get(p.id, [])[-CHECKPOINT_EVENTS:],
                         "events_seq": s.get("events_seq", 0),
                         "prs": self._prs.get(p.id),  # finished ones too, with their states
-                        "boot": boot and {k: boot.get(k) for k in ("summary", "name", "tool")},
+                        "boot": boot and {k: boot.get(k) for k in ("summary", "name", "tool", "seq")},
                     },
                 })
                 keys[p.id] = key
