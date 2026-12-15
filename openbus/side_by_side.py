@@ -371,7 +371,7 @@ def _window(launcher: dict, model: str | None, entry: dict, n: int, repo: str,
     except Exception as e:  # noqa: BLE001 - the others still start, and this card says why
         # Not the exception itself: tmux's carries the command line, and so the prompt.
         logger.warning("side-by-side window failed: %s", type(e).__name__)
-        return {"error": f"Its window did not open: {type(e).__name__}"}
+        return {"error": f"Its window did not open: {type(e).__name__}", **capture}
 
 
 def _update(edit) -> None:

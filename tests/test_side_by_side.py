@@ -871,6 +871,17 @@ def test_an_agent_that_exits_at_once_says_what_it_showed(client, repo, monkeypat
     assert sbs._ours(run["entries"][1])
 
 
+def test_an_agent_gone_before_its_window_was_looked_at_still_says_why(client, repo, monkeypatch):
+    def gone(_pane):
+        raise subprocess.CalledProcessError(1, "tmux")
+    monkeypatch.setattr(T, "pane_pid", gone)
+    monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps([
+        agent("codex", "echo no such model; exit 3"), agent("claude", "true")]))
+    start(client, repo, ("Codex", None), ("Claude", None))
+    assert until(lambda: "exit" in cards(client)[0])
+    assert cards(client)[0]["exit"]["output"] == "no such model"
+
+
 def test_a_server_gone_with_the_first_agent_is_started_for_the_second(client, repo, monkeypatch):
     real, opened = sbs.live.open_window, []
 
