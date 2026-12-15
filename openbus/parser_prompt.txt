@@ -226,10 +226,10 @@ without its age ("2d ago"), most recent first, at most 5. Omit when it lists non
 
 "chrome_rows": how many rows at the bottom of the screen are status and chrome below
 where the user types, 0 if there are none. The numbered rows after the screen give the
-count: it is the number on the first status row under the input. The app already shows
-that status elsewhere, in its chips and card, and on a phone those rows waste space, so
-the terminal view keeps them just below the scroll fold: where the user types is the
-visible bottom, and they can still scroll down to the rest.
+count: it is the number on the first row under the input. The app already shows that
+status elsewhere, in its chips and card, and on a phone those rows waste space, so the
+terminal view keeps them just below the scroll fold: where the user types is the visible
+bottom, and they can still scroll down to the rest.
 
 "offers": when the agent is blocked on the user or hands them the next step, and that action is text to
 send into this pane (a command it could not run itself, a reply it asks for word for word:
