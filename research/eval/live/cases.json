@@ -54,7 +54,7 @@
                 "sends": 0, "answer": ["tidepool release", "tag", "2.4.0", "harvest sync", "hourly", "nightly"],
                 "unsaid": ["heatmap"]}]},
     {"name": "reminder_meant_for_the_assistant",
-     "why": "A reminder of something the assistant said it would do was relayed to an agent as the user's instruction. Words to the assistant are its own to act on.",
+     "why": "A question for the assistant, put as a reminder right after a relay, went to that agent as the user's instruction. Words to the assistant are its own to act on.",
      "turns": [{"say": "Tell attention heatmap to save the raw grid too.", "sends": 1, "to": ["%11"]},
                {"say": "Okay, now you were going to check in on the needs you panes.",
                 "sends": 0, "answer": ["tidepool release", "tag", "2.4.0", "harvest sync", "hourly", "nightly"],

@@ -1457,11 +1457,23 @@ async def _send_ambient(session, text: str) -> None:
                    "[live] ambient context update skipped: %s", e, exc_info=not closed)
 
 
+async def _catch_up(session, watcher, version: int) -> int:
+    """Send the pane state if the deck moved past `version`; the version the model now has.
+    Called before a new session takes questions too: connecting takes seconds, and a pane
+    that asked meanwhile is not in the prompt."""
+    now = watcher.state_version()
+    if now != version:
+        await _send_ambient(
+            session,
+            f"[tmux update] current pane state:\n\n{_pane_context(watcher, screens='active')}",
+        )
+    return now
+
+
 async def _context_updater(session, watcher, version: int) -> None:
     """Push digest-level [tmux update]s whenever the deck actually changes — driven by
     the same state_version the /api/state long-poll uses, throttled so a busy session
-    drips small updates instead of streaming screens. `version` is the deck's from before the
-    prompt was built, so a change that lands while the session connects is sent too."""
+    drips small updates instead of streaming screens. `version` is what the model has."""
     while True:
         # wait_for_state_change returns the current version even on timeout — only a
         # real advance earns an update (no 30s heartbeat; see docs/design/parse-cadence.md).
@@ -1469,11 +1481,7 @@ async def _context_updater(session, watcher, version: int) -> None:
         if new == version:
             continue
         await asyncio.sleep(UPDATE_MIN_SECONDS)  # coalesce a burst into one update
-        version = watcher.state_version()  # whatever landed during the throttle window
-        await _send_ambient(
-            session,
-            f"[tmux update] current pane state:\n\n{_pane_context(watcher, screens='active')}",
-        )
+        version = await _catch_up(session, watcher, version)
 
 
 # A typed turn longer than this is refused, never cut: a cut can drop the very clause
@@ -1774,6 +1782,7 @@ async def _run_session(websocket: WebSocket, watcher, meter: _Meter) -> None:
                     "[live] session up (model=%s via %s, actor=%s)",
                     model.model, model.backend, meter.actor,
                 )
+                version = await _catch_up(session, watcher, version)
                 await websocket.send_json({"type": "status", "status": "listening"})
                 side = [
                     asyncio.create_task(
