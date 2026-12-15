@@ -48,12 +48,14 @@ def tmux(*args):
 
 
 def stop():
-    """End the current test server the way a crash would leave it: gone."""
+    """End the current test server the way a crash would leave it: gone, process and all
+    (it stops answering a moment before it exits, and restore judges the process)."""
+    server = R.identity()
     for pane in tmux("list-panes", "-a", "-F", "#{pane_id}").split():
         subprocess.run(["tmux", "-L", os.environ["TMUXRC_TMUX_SOCKET"], "kill-pane", "-t", pane],
                        check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     deadline = time.time() + 5
-    while T.server_running() and time.time() < deadline:
+    while R.alive(server) and time.time() < deadline:
         time.sleep(0.05)
 
 
