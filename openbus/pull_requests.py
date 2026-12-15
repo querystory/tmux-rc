@@ -76,7 +76,15 @@ def unlisted(repo: str, number: int, title: str | None = None) -> dict:
 
 
 def status(f: dict) -> tuple[str, str]:
-    """(state, why) of a PR (facts). What its session can fix comes first: no one else's move
+    """(state, why) of a PR (facts): the one open question is the user's to settle."""
+    state, why = _status(f)
+    if state == "ready" and f["threads"] is None:
+        return "call", "over 100 review threads; can't tell if all are resolved"
+    return state, why
+
+
+def _status(f: dict) -> tuple[str, str]:
+    """status(), but for threads that can't be counted. What its session can fix comes first: no one else's move
     helps until then. One whose only next step is to ask for a review is no decision, so it
     waits: counted as one, it buried the real ones."""
     people = f["people"]
@@ -89,7 +97,7 @@ def status(f: dict) -> tuple[str, str]:
         return "wait", "draft: its session is still building it"
     if f["conflicts"]:
         return "fix", f"conflicts with {f['base']}"
-    if f["threads"] > 0:
+    if (f["threads"] or 0) > 0:
         return "fix", f"{f['threads']} unresolved thread{'s' * (f['threads'] != 1)}"
     if blocked:
         return "fix", f"changes requested by {', '.join(blocked)}"
@@ -269,7 +277,7 @@ def report(read: dict, states: list[dict]) -> dict:
                     "moved": None if f["moved"] is None else len(f["moved"]),
                     "changed": f["files"][:60] if key in on_panes else [],
                     "state": state, "why": why, "group": place(state, key in on_panes),
-                    "people": list(f["people"]),
+                    "people": list(f["people"]), "threads": f.get("threads", 0),
                     # Not before the index was read: a lister would pass for its session.
                     **(whose(f, read["openers"].get(key), panes, on_panes.get(key, (None,))[0])
                        if read["complete"] else {"pane": None, "session_id": None,

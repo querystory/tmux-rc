@@ -54,6 +54,10 @@ REQUIRED = {"decision": "REVIEW_REQUIRED"}
     # However many rounds it had: the newest commits are what would merge.
     (row(reviews=[ROUND] * 3), clone(wrote_at=300.0), "wait", "new commits have not been reviewed"),
     (row(), None, "wait", "in no clone here"),
+    # Too many threads to have been counted: no fault, and not clean either.
+    (row(threads=None), clone(), "call", "can't tell if all are resolved"),
+    (row(threads=None, draft=True), clone(), "wait", "draft"),
+    (row(threads=None), clone(wrote_at=300.0), "wait", "new commits have not been reviewed"),
     (row(reviews=[review("COMMENTED")], **REQUIRED), clone(), "call", "ana reviewed an earlier"),
     (row(**REQUIRED), clone(), "wait", "not sent for human review"),
     (row(reviews=[]), clone(), "wait", "no review yet"),
@@ -398,3 +402,14 @@ def test_what_a_review_and_ci_say_of_a_pr_is_on_its_line(world):
     assert world.client.get("/api/prs/shot", params=asked).headers["content-type"] == "image/webp"
     for other in ({"number": 2}, {"repo": "else/where"}, {"side": "../x"}):
         assert world.client.get("/api/prs/shot", params=asked | other).status_code == 404
+
+
+def test_a_resolved_count_left_blank_is_not_none_resolved(world):
+    world.prs = [exported(1, pr_review_thread_count=153, pr_resolved_thread_count=""),
+                 exported(2, pr_review_thread_count=5, pr_resolved_thread_count=3),
+                 exported(3, pr_review_thread_count=0, pr_resolved_thread_count="")]
+    world.write()
+    world.pane(1, 2, 3)
+    got = world.look()
+    assert [(got[n]["state"], got[n]["threads"]) for n in (1, 2, 3)] == [
+        ("call", None), ("fix", 2), ("ready", 0)]

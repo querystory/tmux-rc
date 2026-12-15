@@ -184,6 +184,7 @@ def _read(folder: Path, refs: set[tuple[str, int]]) -> dict[tuple[str, int], dic
             repo = "/".join(r["pr_url"].split("/")[3:5])
             if (repo.lower(), int(r["pr_number"])) not in refs:
                 continue
+            total, resolved = r["pr_review_thread_count"], r["pr_resolved_thread_count"]
             prs[repo.lower(), int(r["pr_number"])] = {
                 "repo": repo, "number": int(r["pr_number"]), "title": r["pr_title"],
                 "url": r["pr_url"], "state": r["pr_state"],
@@ -191,8 +192,9 @@ def _read(folder: Path, refs: set[tuple[str, int]]) -> dict[tuple[str, int], dic
                 "branch": r["pr_head_branch"], "base": r["pr_base_branch"],
                 "opened_at": when(r["pr_created_at"]),
                 "lines": [int(r["pr_additions"] or 0), int(r["pr_deletions"] or 0)],
-                "threads": int(r["pr_review_thread_count"] or 0)
-                - int(r["pr_resolved_thread_count"] or 0),
+                # Unresolved ones. The export leaves the resolved blank past a hundred threads.
+                "threads": None if int(total or 0) and not resolved
+                else int(total or 0) - int(resolved or 0),
                 "asked": json.loads(r["pr_requested_reviewers"] or "[]"),
                 "decision": r["pr_review_decision"] or None, "reviews": [], "moved": None}
     by_name = {(repo.rpartition("/")[2], str(number)): pr for (repo, number), pr in prs.items()}

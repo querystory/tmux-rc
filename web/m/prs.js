@@ -36,7 +36,7 @@ export function setupPrs({ request, post, notice, html, text, pane, paneName, pa
   let data = null, timer, asking = false, failed = false;
 
   // The user's one move, whoever is known to make it: each drafts a line in the send sheet.
-  const move = (p) => p.state === "ready" ? ["Merge", `merge ${p.url}`] : p.state === "call" ? ["Ask again", `ask ${p.people.join(" and ")} to review ${p.url} again`] : null;
+  const move = (p) => p.state === "ready" ? ["Merge", `merge ${p.url}`] : p.state !== "call" ? null : p.threads === null ? ["Check threads", `check whether every review thread of ${p.url} is resolved, and tell me`] : ["Ask again", `ask ${p.people.join(" and ")} to review ${p.url} again`];
   const img = (p, side, name, wide) => `<img src="/api/prs/shot?${esc(new URLSearchParams({ repo: p.repo, number: p.number, side, name, ...wide && { wide } }))}" alt="${{ base: "Before", head: "After", diff: "Changed pixels" }[side]}" loading="lazy">`;
   const pair = ([, sides]) => ["base", "head"].filter((side) => sides.includes(side));
   function effects({ impact }) {
