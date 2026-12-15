@@ -1195,6 +1195,10 @@ def test_an_ask_the_agent_wrote_past_is_history():
     sweep = 'Task "Sweep" completed'
     calls, result = _rereads(_kiln_screen(ask, sweep), ask, f"{sweep}. {green}")
     assert len(calls) == 1 and result["activity"] == "waiting"
+    # Nor when two notices' rows only read as that message joined across their bullets.
+    glaze = 'Task "Glaze" completed'
+    calls, result = _rereads(_kiln_screen(ask, sweep, glaze), ask, f"{sweep}. {glaze}.")
+    assert len(calls) == 1 and result["activity"] == "waiting"
 
 
 def test_a_reread_repeating_the_superseded_ask_is_not_a_question():
