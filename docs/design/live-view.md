@@ -128,11 +128,18 @@ view stays there.
 
 **A model finds the input.** Agents redraw their interfaces at any time, so a pattern for
 the box or its wording would break without a word. Asked to count rows, a small model comes
-up short; asked to point at numbered ones, it is right. It names the prompt row, the box's
-closing border and the first status row, and says there is no prompt on a shell, a log, an
-editor or a menu. So the pane's last 24 rows go to the configured classifier, as the whole screen already does
-for its card. tmux supplies the foreground process, the one thing the rows can't tell: an
-agent that exited leaves its last screen behind.
+up short; asked to point at numbered ones, it does well. It says what the keyboard does
+here (type to the agent, pick from a menu, something else), and for typing, the prompt row,
+the line that closes the input and the first status row. So the pane's last 40 rows go to
+the configured classifier, as the whole screen already does for its card. tmux supplies the
+foreground process, the one thing the rows can't tell: an agent that exited leaves its last
+screen behind.
+
+**A miss should show too much, never too little.** Where the closing line and the status
+row disagree, the fewer rows go below the fold, and an answer that makes no sense counts as
+none. `research/footer_rows.py` keeps invented screens for every agent, laid out as the real
+ones were when last looked at. The commonest miss is a draft written as a numbered list,
+which can't be told from a menu.
 
 **Its own call, not a field of the pane read.** That was tried first. The extra field and
 rows changed how the pane read judged unrelated screens, such as a finished turn read as

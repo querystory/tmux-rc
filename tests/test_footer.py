@@ -102,11 +102,17 @@ def test_a_log_with_no_input_is_read_at_most_once_a_minute_in_the_end(pane):
     assert len(pane.asked) < 16
 
 
+def types(prompt, border, status):
+    return {"keyboard": "types", "prompt": prompt, "border": border, "status": status}
+
+
 @pytest.mark.parametrize(("answer", "count"), [
-    ({"prompt": 4, "border": 3, "status": 2}, 2), ({"prompt": None, "status": 2}, 0),
-    ({"prompt": 2, "border": 1, "status": None}, 0), ({"prompt": 2, "status": 2}, None),
-    ({"prompt": 40, "status": 2}, None), ({"prompt": "4", "status": 2}, None),
-    ({"prompt": 5, "border": 2, "status": 3}, None), ({}, None), (None, None)])
+    (types(4, 3, 2), 2), (types(3, None, 2), 2), (types(2, 1, 0), 0), (types(1, None, None), 0),
+    (types(4, 2, 3), 1), (types(5, 4, 1), 1),  # the two differ: the fewer rows
+    ({"keyboard": "picks", "prompt": None, "border": 3, "status": 2}, 0),
+    ({"keyboard": "other"}, 0), (types(1, None, 2), 0),  # status above the input is none below
+    (types(2, 4, 1), None), (types(40, 3, 2), None), (types("4", 3, 2), None),
+    ({}, None), (None, None)])
 def test_only_an_answer_that_adds_up_is_used(monkeypatch, answer, count):
     monkeypatch.setattr(footer.llm, "classify_text", lambda *_a, **_kw: answer)
     assert footer.read(["a", "b", "c", "d", "e"], "claude") == count

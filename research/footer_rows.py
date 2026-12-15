@@ -32,6 +32,22 @@ CODEX = ["› move the tulip bed north", "", "• Moved it two rows north in src
          "• Ran npm test: 18 passed.", ""]
 CODEX_STATUS = "  gpt-5.5 high · 82% context left · ~/src/bed-plan"
 
+
+def drafted(mark: str) -> list[str]:
+    return [RULE, f"{mark} for the beds:", "  - tulips to the north", "  - beans by the fence",
+            RULE]
+
+
+CODEX_FOOT = ["  Move the tulip bed · GPT-5.5 high · ~/src/bed-plan",
+              "  ← for agents · ? for shortcuts"]
+BEDS = ["  " + "─" * 50, *(f"   {i:>3}   {plant}, {i} days old" for i, plant in enumerate(
+    ["tulips", "beans", "peas"] * 6)), ""]
+AGY = "auto · Gemini 3 Pro · high"
+FREEHAND = "  gpt-5.5 · high   ? for shortcuts            2% context"
+OPENCODE = ["  ┃", "  ┃  water the tulips twice a week", "  ┃", "  ┃  Build · Opus 5 · high",
+            "  ╹" + "▀" * 60]
+OMP = " π > ◒ GPT-5.5 > 🗑 ~/src/bed-plan ▶─4%─────────┃272K─"
+
 SCREENS: dict[str, tuple[list[str], int]] = {
     "claude mode line only": ([*TALK, *BOX, MODE], 1),
     "claude status and mode": ([*TALK, *BOX, *STATUS, MODE], 3),
@@ -97,11 +113,88 @@ SCREENS: dict[str, tuple[list[str], int]] = {
                         for i in range(12)], "F1Help  F3Search  F9Kill  F10Quit"], 0),
     "test run": ([f"tests/test_beds.py::test_row_{i} PASSED" for i in range(12)]
                  + ["", "===== 12 passed in 0.31s =====", "dev@garden:~/beds$ "], 0),
+    # Each agent's screen as it is laid out today, and the kinds of screen that were misread.
+    "claude long footer": ([*TALK, *BOX, STATUS[0], *BEDS, MODE], 22),
+    "claude long footer, draft": ([*TALK, *drafted("❯"), STATUS[0], *BEDS, MODE], 22),
+    "claude command list": ([*TALK, "  ❯ /prune             Cut back a bed",
+                             "    /plant             Add a row to the plan", RULE, "❯ /", RULE,
+                             *STATUS, MODE], 3),
+    "claude suggested reply": ([*TALK[:5], "● I can also run it in the background.", "",
+                                "✻ Worked for 6s", "", RULE,
+                                "❯ run it in the background", RULE, *STATUS, MODE], 3),
+    "codex ruled": ([*CODEX, RULE, "› Ask Codex to do anything", RULE, *CODEX_FOOT], 2),
+    "codex ruled, draft": ([*CODEX, *drafted("›"), *CODEX_FOOT], 2),
+    "codex ruled, working": ([*CODEX[:4], "• Running npm run plant", "",
+                              "Working (13s • esc to interrupt)", "", RULE,
+                              "› Ask Codex to do anything", RULE, *CODEX_FOOT], 2),
+    "codex command list": ([*CODEX, "› /prune         cut back a bed",
+                            "  /plant         add a row to the plan",
+                            "  /water         set how often a bed is", "                 watered",
+                            RULE, "› /", RULE, *CODEX_FOOT], 2),
+    "codex picker": ([*CODEX, "  Select Bed", "", "", "› 1. North (current)", "  2. South",
+                      "  3. By the fence", "", "  enter select · esc back"], 0),
+    "codex draft is a list": ([*CODEX, RULE, "› 1. gravel path", "  2. brick path", "  3. both",
+                               RULE, *CODEX_FOOT], 2),
+    "antigravity": (["● Ran (npm test) (ctrl+o to expand)", "", "  All 18 tests pass.", "", RULE,
+                     ">", RULE, "? for shortcuts      " + AGY], 1),
+    "antigravity wide draft": (["  All 18 tests pass.", "", "─" * 150,
+                                "> water the tulips twice a week", "─" * 150, " " * 120 + AGY], 1),
+    "antigravity working": (["● Running (npm run plant) (ctrl+o to expand)", "", RULE, ">", RULE,
+                             "  ● [10:14:08] npm run plant running", RULE,
+                             "esc to cancel        " + AGY], 3),
+    "antigravity command list": (["  All 18 tests pass.", "", RULE, "> /", RULE,
+                                  "> /prune               Cut back a bed",
+                                  "  /plant               Add a row to the plan",
+                                  "  /water               Set how often", "   ↓ 12 more", "",
+                                  "  ↑/↓ Navigate · enter Select · tab Complete",
+                                  "esc to cancel"], 0),
+    "antigravity trust": (["Accessing workspace:", "", "~/src/bed-plan", "",
+                           "Do you trust the contents of this project?", "",
+                           "> Yes, I trust this folder", "  No, exit", "",
+                           "  ↑/↓ Navigate · enter Confirm", " " * 21 + AGY], 0),
+    "freehand": ([" ├─ Moved the bed two rows north.", " ╰─ ✓ Worked for 6s", "", "", RULE,
+                  "› Ask anything · / commands · @ files", RULE, FREEHAND], 1),
+    "freehand working, draft": ([" ● Running…  13s · ↓ 12 tokens", " │  $ npm run plant · 9s", "",
+                                 *drafted("›"), FREEHAND], 1),
+    "freehand command list": ([" ╰─ ✓ Worked for 6s", "", RULE, "› /", RULE,
+                               " ❯ /prune                cut back a bed",
+                               "   /plant                add a row to the plan",
+                               "   /water                set how often",
+                               "   1 of 12 · ↑↓ for more"], 0),
+    "freehand picker": ([" Bed", " Used for this plan and new ones", "", " ❯ north  current",
+                         "   south", "   by the fence", "",
+                         " ↑↓ move · enter select · esc cancel"], 0),
+    "opencode start": (["     █▀▀█ █▀▀█ █▀▀█ █▀▀▄", "", *OPENCODE,
+                        "                   tab agents  ctrl+p commands", *[""] * 12,
+                        "  ~/src/bed-plan                      1.18.0"], 14),
+    "opencode draft": (["     ▣  Build · Opus 5 · 6.1s", "", *OPENCODE,
+                        "   ~/src/bed-plan    22.1K (2%)  ctrl+p commands"], 1),
+    "opencode working": (["  ┃  move the tulip bed north", "", "     Reading the plan.", "",
+                          *OPENCODE, "   ⬝⬝⬝■■■■■  esc       tab agents  ctrl+p",
+                          "             interrupt          commands"], 2),
+    "opencode permission": (["     Writing the plan.", "", "  ┃", "  ┃  △ Permission required",
+                             "  ┃    # Shell command", "  ┃", "  ┃  $ npm run plant", "  ┃", "  ┃",
+                             "  ┃   Allow once   Allow always   Reject", "  ┃",
+                             "  ┃  ctrl+f fullscreen  ⇆ select  enter confirm", "  ┃"], 0),
+    "omp": ([" The bed is two rows further north.", "", OMP, "╰─"], 0),
+    "omp draft": ([" The bed is two rows further north.", "", OMP, "╰─ for the beds:",
+                   "   - tulips to the north", "   - beans by the fence"], 0),
+    "omp working": ([" move the tulip bed north", "", "╭" + "─" * 60 + "╮",
+                     "│ $ npm run plant" + " " * 44 + "│", "╰" + "─" * 60 + "╯", "",
+                     "  ⎋ Running the planting script", OMP.replace("π", "⠼ 12s"), "╰─"], 0),
+    "omp command list": ([" The bed is two rows further north.", "", OMP, "╰─ /",
+                          "❯ ✏  prune             Cut back a bed",
+                          "  🛡  plant             Add a row to the plan",
+                          "  🎛  water             Set how often"], 0),
+    "gemini login": (["Please visit the following URL to sign in:", "",
+                      "https://accounts.example.org/signin?code=1234", "",
+                      "Enter the authorization code:"], 0),
 }
 
 
 # The foreground process tmux reports, by the first word of the screen's name.
-COMMANDS = {"claude": "claude", "codex": "codex", "gemini": "node", "server": "uvicorn",
+COMMANDS = {"claude": "claude", "codex": "codex", "gemini": "node", "antigravity": "agy",
+            "freehand": "python", "opencode": "opencode", "omp": "bun", "server": "uvicorn",
             "vim": "vim", "pager": "less", "python": "python3", "system": "htop"}
 
 
@@ -117,7 +210,7 @@ def main() -> int:
                for name, (rows, _) in SCREENS.items()}
     for name, (_, want) in SCREENS.items():
         miss = "" if set(got[name]) == {want} else "  <"
-        print(f"{name:<26} want {want:>2}  got {got[name]}{miss}")
+        print(f"{name:<28} want {want:>2}  got {got[name]}{miss}")
     right = sum(n == SCREENS[name][1] for name, ns in got.items() for n in ns)
     print(f"{right}/{runs * len(SCREENS)} exact")
     return right != runs * len(SCREENS)

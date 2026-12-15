@@ -13,7 +13,7 @@ from . import llm
 from .classify import _load_prompt
 from .tmux import _ANSI, _run
 
-ROWS, WIDTH = 24, 100  # what the model sees: a long agent list fits, and a row's start tells it
+ROWS, WIDTH = 40, 100  # what the model sees: a long footer fits, and a row's start tells it
 # Seconds between two reads of one pane: the first while answers change or none of the
 # footer read last is left on screen, doubling up to the last while they repeat.
 GAP, MAX_GAP = 5.0, 60.0
@@ -50,20 +50,23 @@ def ask(rows: list[str], command: str) -> str:
 
 
 def read(rows: list[str], command: str, pane_id: str = "") -> int | None:
-    """How many rows there are from the first status row under the input, as the model points
-    at both: 0 with no input or no status, None for an answer that does not add up."""
+    """How many rows are under the input, as the model points at it: 0 where the user is not
+    typing to an agent, None for an answer that does not add up. It points at the line that
+    closes the input and at the first status row; where they differ, the fewer rows count,
+    since a row too many below the fold hides what the user came for."""
     out = llm.classify_text(_load_prompt("footer_prompt.txt"), ask(rows, command),
                             pane_uid=pane_id, kind="footer")
-    if not isinstance(out, dict) or "prompt" not in out:
+    if not isinstance(out, dict) or "keyboard" not in out:
         return None
-    prompt, status = out["prompt"], out.get("status") or 0
-    if prompt is None:
+    if out["keyboard"] != "types":
         return 0
-    if type(prompt) is not int or type(status) is not int:
+    prompt, border, status = (n if type(n := out.get(k)) is int else 0
+                              for k in ("prompt", "border", "status"))
+    if not 0 < prompt <= len(rows) or border > prompt:
         return None
-    border = out.get("border")
-    boxed = type(border) is int and status > 0 and status >= border
-    return status if 0 <= status < prompt <= len(rows) and not boxed else None
+    if 0 < border < prompt:
+        return min(border - 1, status)
+    return status if 0 < status < prompt else 0
 
 
 def _standing(was: _Read, rows: list[str]) -> int | None:
