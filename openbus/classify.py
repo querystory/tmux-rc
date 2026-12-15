@@ -1291,6 +1291,29 @@ def _opens_block(row: str) -> bool:
             or row.startswith(("```", "~~~", "|")))
 
 
+def _fence(row: str) -> str:
+    """The run of backticks or tildes a fence line opens with, else ""."""
+    body = row.lstrip()
+    run = body[:len(body) - len(body.lstrip(body[0]))] if body[:1] in ("`", "~") else ""
+    return run if len(run) >= 3 and (run[0] == "~" or "`" not in body[len(run):]) else ""
+
+
+def _closes(row: str, fence: str) -> bool:
+    return row.strip().startswith(fence) and not row.strip().strip(fence[0])
+
+
+def _drawn(reply: str) -> str:
+    """A Markdown message without its fence lines, which no screen shows, language and all."""
+    rows, fence = [], ""
+    for row in reply.split("\n"):
+        body = row.lstrip("> ")
+        if fence and _closes(body, fence):
+            fence = ""
+        elif fence or not (fence := _fence(body)):
+            rows.append(row)
+    return "\n".join(rows)
+
+
 def _set_apart(reply: str | None) -> list[dict]:
     """What a Markdown reply sets apart for reuse, in its order: each fenced block and each
     block quote, as written, with its heading, if any. A quote is every line marked
@@ -1299,11 +1322,10 @@ def _set_apart(reply: str | None) -> list[dict]:
     while i < len(lines):
         body = lines[i].lstrip()
         indent, start = len(lines[i]) - len(body), i
-        fence = body[:len(body) - len(body.lstrip(body[0]))] if body[:1] in ("`", "~") else ""
+        fence = _fence(body)
         info = body[len(fence):].strip()
-        if len(fence) >= 3 and (fence[0] == "~" or "`" not in info):
-            i = next((n for n in range(i + 1, len(lines)) if lines[n].strip().startswith(fence)
-                      and not lines[n].strip().strip(fence[0])), 0)
+        if fence:
+            i = next((n for n in range(i + 1, len(lines)) if _closes(lines[n], fence)), 0)
             if not i:  # never closed: not whole
                 break
             # Only the fence's own indent (a block inside a list item) is markup; any
@@ -1315,7 +1337,8 @@ def _set_apart(reply: str | None) -> list[dict]:
             while i < len(lines) and (
                     (row := lines[i].lstrip()).startswith(">")
                     or (row and rows[-1].strip() and not _opens_block(row)
-                        and (_list_item(last := rows[-1].lstrip()) or not _opens_block(last)))):
+                        and (_list_item(last := rows[-1].lstrip()) or not _opens_block(last)
+                             or rows[-1].startswith("    ")))):  # text, so far in
                 rows.append(row[1:].removeprefix(" ") if row.startswith(">") else row)
                 i += 1
         else:
@@ -1341,10 +1364,6 @@ def _ends_on(screen: str, said: str) -> bool:
     """Whether the screen shows the end of `said`, Markdown as the agent wrote it: its last
     letters, with a link read as its label (Claude Code) or with its target (Codex). A few
     letters are in any text by chance, so a short one's rows have to stand there whole."""
-    # A fence, its language too, isn't drawn; one quoted as text is, so neither side counts it.
-    said, screen = ("\n".join(row for row in t.split("\n")
-                              if not row.lstrip().startswith(("```", "~~~")))
-                    for t in (said, screen))
     for fold in (lambda t: _LINK_TARGET_RE.sub(r"\1", t), lambda t: t.replace("](", "] (")):
         end = _letters(fold(said))[-80:]
         if len(end) >= 20:
@@ -1883,7 +1902,8 @@ def classify(  # noqa: PLR0913
                 ).split()))
             table_text.update(" ".join(" ".join(row).split()) for row in rows)
     # A message counts while the screen shows its end; its top may have scrolled off.
-    messages = [m for m in dict.fromkeys((reply, *reversed(earlier))) if m and _ends_on(visible, m)]
+    messages = [m for m in dict.fromkeys((reply, *reversed(earlier)))
+                if m and _ends_on(visible, _drawn(m))]
     # A hyperlink shows only its label, so a copy may quote the screen as captured (each
     # target intact) or as shown. It may also quote the agent's own message, as written or
     # with its bold and code marks off: the screen has scrolled, wrapped or drawn it since.
@@ -1906,9 +1926,10 @@ def classify(  # noqa: PLR0913
         Permit terminal wraps, and line continuations kept as shown or joined (both sides
         drop them alike). What a message has is taken from it, spacing and all."""
         words = r"\s+".join(map(_word, text.replace("\\\n", "").split()))
-        # A pick with its own quotation marks is delimited by them.
+        # A value after "Name: " reaches to the end of its row (a sign-in code's). A pick with
+        # its own quotation marks is delimited by them.
         itself = "|" if text[0] + text[-1] in ('""', "“”") else ""
-        found = re.compile(r"(?m)(?:^[ \t]*(?:(?:[-*+•●›❯$]|\d+[.)])[ \t]+)?"
+        found = re.compile(r"(?m)(?:^[ \t]*(?:(?:[-*+•●›❯$]|\d+[.)])[ \t]+)?|(?<=: )"
                            rf"|(?P<code>`)|(?P<mark>[\"“]{itself}))"
                            rf"(?P<text>{words})(?(code)`|(?(mark)(?:[\"”]{itself})|[ \t]*$))")
         hits = [(m, hit) for m in messages for hit in found.finditer(m)]

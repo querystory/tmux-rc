@@ -134,6 +134,9 @@ CASES = {
         [("Run", "make seeds"), ("Picked", "make water")]),
     "a quote ending in a spaced rule, straight above prose": (
         "**Post this**\n\n> Beans.\n>\n> * * *\nOutside.", [], [("Post this", "Beans.\n\n* * *")]),
+    "a quote with a deep row of stars that runs on unmarked": (
+        "**Post this**\n\n> Bring gloves.\n>     * * *\nMeet at noon.", [],
+        [("Post this", "Bring gloves.\n    * * *\nMeet at noon.")]),
     "a quote opening in bold italics that runs on unmarked": (
         "## C#\n\n> ***Important***: bring gloves.\nMeet at the north gate.", [],
         [("C#", "***Important***: bring gloves.\nMeet at the north gate.")]),
@@ -185,6 +188,14 @@ CASES = {
         [("Run", "sow -i beds"), ("Picked", "sow -I beds")]),
     "a quoted string in code marks keeps its quotes": (
         'Set the id to `"01234"` in the form.', ['"01234"'], [("Picked", '"01234"')]),
+    "a sign-in code after its name": (
+        "Open the link and approve it within five minutes.\n\nCode: KELP-4821\n\nThen say done.",
+        ["KELP-4821"], [("Picked", "KELP-4821")]),
+    "a sign-in code after its name in bold": (
+        "Approve it soon.\n\n- **Code:** KELP-4821\n- **Account:** garden", ["KELP-4821"],
+        [("Picked", "KELP-4821")]),
+    "advice cut out after a colon": (
+        "How I'd do it: water the north bed first. Then rest.", ["water the north bed first."], []),
     "options in a numbered list": (
         "**Comment (pick one)**\n\n" + "\n\n".join(
             f'{n}. {"(drier) " * (n == 3)}"{text}"' for n, text in enumerate(OPTIONS, 1)),
