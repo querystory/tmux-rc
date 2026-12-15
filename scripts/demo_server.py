@@ -117,6 +117,7 @@ class DemoWatcher:
     def session_prs(self, pane_id, sid): return [{"session": sid, "pane_id": pane_id}]
     def snapshot_text(self, *_): return None
     def note_live_poll(self, *_): pass
+    def note_deck_poll(self): pass
     def label_for(self, pane_id): return pane_id
     def tool_for(self, _pane_id): return None
 

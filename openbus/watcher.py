@@ -117,6 +117,10 @@ BOOTSTRAP_RETRY_SECONDS = 60
 # gated on NEW events since the last read (an idle pane never re-reads). Refreshes take
 # only summary/name — events seed once, a re-seed would duplicate the log.
 SUMMARY_REFRESH_SECONDS = 300
+# The same cadence while nobody is looking. Summaries only: parses never slow down, since an
+# unviewed pane that starts to wait is the one whose push matters most.
+SUMMARY_UNVIEWED_SECONDS = max(
+    SUMMARY_REFRESH_SECONDS, float(os.environ.get("TMUXRC_SUMMARY_UNVIEWED_S") or 0))
 EVENTS_LOG_MAX = 300  # per-pane activity-log cache served to the UI (~45KB/pane worst case)
 PRIOR_FRAMES = 2  # recent captures sent alongside the current one, for continuity
 # When a pane has been idle this long with accumulated events, summarize the recent
@@ -384,6 +388,7 @@ class Watcher:
         self._live_seen: dict[
             str, float
         ] = {}  # pane_id -> monotonic ts of last live poll; drives has_live_viewer
+        self._deck_seen = float("-inf")  # monotonic ts of the last visible app's poll
         self._state: dict[
             str, dict
         ] = {}  # pane_id -> last parsed dict (reused between parses)
@@ -1132,8 +1137,10 @@ class Watcher:
         for p in panes:
             boot = self._boot.get(p.id)
             if boot is not None:
+                refresh = (SUMMARY_REFRESH_SECONDS if self.has_viewer(p.id)
+                           else SUMMARY_UNVIEWED_SECONDS)
                 if (
-                    now - boot["ts"] < SUMMARY_REFRESH_SECONDS
+                    now - boot["ts"] < refresh
                     or self._events_seq.get(p.id, 0) == boot["seq"]
                 ):
                     continue
@@ -1215,6 +1222,13 @@ class Watcher:
     def has_live_viewer(self, pane_id: str) -> bool:
         seen = self._live_seen.get(pane_id)
         return seen is not None and (time.monotonic() - seen) < self.LIVE_PRESENCE_WINDOW
+
+    def note_deck_poll(self) -> None:
+        self._deck_seen = time.monotonic()
+
+    def has_viewer(self, pane_id: str) -> bool:
+        return (self.has_live_viewer(pane_id)
+                or time.monotonic() - self._deck_seen < self.LIVE_PRESENCE_WINDOW)
 
     def tool_for(self, pane_id: str) -> str | None:
         """Last-known agent tool for a pane
@@ -1460,8 +1474,9 @@ class Watcher:
                                              (card.get("state") or {}).get("events_seq", 0))
             self._recent_events[pid] = [(e["text"], e["ts"]) for e in card["events"][-30:]]
         if card.get("boot"):
-            self._boot[pid] = {**card["boot"], "events": [], "ts": now,
-                               "seq": self._events_seq[pid]}
+            # Its own seq, so a refresh still owed at the restart is still owed after it.
+            self._boot[pid] = {"seq": self._events_seq[pid], **card["boot"], "events": [],
+                               "ts": now}
         return row if same else None
 
     def _checkpoint(self, states: list[dict], panes) -> None:
@@ -1480,7 +1495,7 @@ class Watcher:
                 idle_since = s.get("state_since") if s.get("activity") == "idle" else None
                 key = (fp, idle_since, valid, s.get("parsed_at"), s.get("events_seq"),
                        (s.get("summary") or {}).get("text"), s.get("session_summary"),
-                       s.get("bootstrap_title"),
+                       s.get("bootstrap_title"), (self._boot.get(p.id) or {}).get("seq"),
                        tuple((q["repo"], q["number"], q.get("state"), q.get("draft"))
                              for q in self._prs.get(p.id) or []))
                 held = self._checkpointed.get(p.id, ())
@@ -1501,7 +1516,8 @@ class Watcher:
                         "events": self.events_log.get(p.id, [])[-CHECKPOINT_EVENTS:],
                         "events_seq": s.get("events_seq", 0),
                         "prs": self._prs.get(p.id),  # finished ones too, with their states
-                        "boot": boot and {k: boot.get(k) for k in ("summary", "name", "tool")},
+                        "boot": boot and {k: boot.get(k)
+                                          for k in ("summary", "name", "tool", "seq")},
                     },
                 })
                 keys[p.id] = key

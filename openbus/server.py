@@ -945,14 +945,17 @@ def get_usage(past: float = 0):
 
 
 @app.get("/api/state")
-async def get_state(v: int | None = None):
+async def get_state(v: int | None = None, bg: int | None = None):
     """Deck state for the phone. With `?v=<version>` this LONG-POLLS: it holds until the
     watcher's state_version passes `v` (a pane switch, add/remove, label/activity change,
     or new events on any pane) or ~25s elapses, then returns the fresh state plus the new
     `version`. The client immediately re-holds with that version, so a pane switch shows
     up within the fast-poll cadence instead of a fixed 2s interval. Omitting `v` returns
-    immediately (unchanged legacy behavior)."""
+    immediately (unchanged legacy behavior). `bg=1` is a hidden tab's poll, kept up for its
+    icon: nobody is looking, so it does not count as a viewer."""
     w = app.state.watcher
+    if not bg:
+        w.note_deck_poll()
     push = getattr(app.state, "push", None)
     # With other machines (peers.py) the version adds their changes to this watcher's, so
     # either one ends the hold. Both only grow, and so does the sum.

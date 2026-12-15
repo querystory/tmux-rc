@@ -7,7 +7,9 @@ WITHOUT re-seeding events (a re-seed would duplicate the log); an idle pane neve
 re-reads."""
 
 import pytest
+from fastapi.testclient import TestClient
 
+import openbus.server as S
 import openbus.watcher as W
 from openbus.watcher import SUMMARY_REFRESH_SECONDS, Watcher, _append_events
 
@@ -76,6 +78,41 @@ def test_idle_pane_never_rereads(monkeypatch):
     w._boot["%1"]["ts"] -= SUMMARY_REFRESH_SECONDS * 10
     w._maybe_bootstrap([p])
     assert calls["n"] == 1
+
+
+def test_unviewed_summary_waits_longer_and_catches_up(monkeypatch):
+    w, calls = _watcher(monkeypatch, [{"summary": s, "name": None, "events": []}
+                                      for s in ("first", "unviewed", "viewed")])
+    monkeypatch.setattr(W, "SUMMARY_UNVIEWED_SECONDS", 1800)
+    p = _Pane()
+    w._maybe_bootstrap([p])
+    for age, reads in ((SUMMARY_REFRESH_SECONDS + 1, 1), (1800, 2)):
+        w._events_seq["%1"] += 1
+        w._boot["%1"]["ts"] -= age
+        w._maybe_bootstrap([p])
+        assert calls["n"] == reads
+    w._events_seq["%1"] += 1
+    w._boot["%1"]["ts"] -= SUMMARY_REFRESH_SECONDS + 1
+    w.note_deck_poll()
+    w._maybe_bootstrap([p])
+    assert w._boot["%1"]["summary"] == "viewed"
+
+
+def test_only_a_visible_app_counts_as_a_viewer(monkeypatch):
+    clock = [10.0]  # a machine just booted: nobody has looked yet
+    monkeypatch.setattr(W.time, "monotonic", lambda: clock[0])
+    w = Watcher(target=None, use_llm=False)
+    monkeypatch.setattr(S.app.state, "watcher", w, raising=False)
+    monkeypatch.setattr(S.tmux, "prefix_key", lambda: "C-b")
+    monkeypatch.setattr(S.stale, "memory", lambda: None)
+    monkeypatch.setattr(S.stale, "stopped", list)
+    client = TestClient(S.app)
+    assert client.get("/api/state?bg=1").status_code == 200
+    assert not w.has_viewer("%1")
+    assert client.get("/api/state").status_code == 200
+    assert w.has_viewer("%1")
+    clock[0] += w.LIVE_PRESENCE_WINDOW
+    assert not w.has_viewer("%1")
 
 
 def test_refresh_does_not_reseed_events(monkeypatch):
