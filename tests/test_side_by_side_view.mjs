@@ -135,16 +135,17 @@ test("a run that starts late leaves a newer draft in the sheet alone", { skip },
     assert.ok(await page.evaluate(() => document.getElementById("launch-dialog").open));
 
     let lists = 0; // once more, its run in the list, and further on, by the time Start answers
-    const fresh = { ...old, id: "0ddba11", pick: 0 };
+    const fresh = { ...old, id: "0ddba11", pick: 0 }, held = new Promise(() => {}); // what is read after Start answers never comes
     answer = null;
     await page.click("#compare-go");
     while (!answer) await page.waitForTimeout(50);
-    await page.route("**/api/side-by-side", async (r) => { if (r.request().method() !== "GET") return r.fallback(); lists++; return r.fulfill({ json: { runs: [{ ...fresh, name: "Further on by now" }, { ...fresh, id: "another" }], most: 4 } }); });
+    await page.route("**/api/side-by-side", async (r) => { if (r.request().method() !== "GET") return r.fallback(); if (++lists > 1) await held; return r.fulfill({ json: { runs: [{ ...fresh, name: "Further on by now" }, { ...fresh, id: "another" }], most: 4 } }); });
     await page.click("#launch-several"); await page.click("#launch-several"); // opened again: the list is read
     while (!lists) await page.waitForTimeout(50);
     await page.waitForFunction(() => /Past comparisons \(2\)/.test(document.getElementById("compare-past").textContent));
     await sent.fulfill({ json: { ...fresh, name: "As it was at the start", pick: null } });
-    while (lists < 2) await page.waitForTimeout(50); // and read once more
+    for (let i = 0; i < 200 && lists < 2; i++) await page.waitForTimeout(50);
+    assert.ok(lists > 1); // it was asked for
     await page.evaluate(() => document.getElementById("compare-past").click());
     await page.waitForSelector(".sbs-run");
     assert.deepEqual(await page.locator(".sbs-run b:first-child").first().textContent(), "Further on by now");
