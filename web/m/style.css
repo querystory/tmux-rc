@@ -286,7 +286,8 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
 .link-group .count { color: var(--muted); font-weight: 400; }
 /* Its hover box hugs the label and chevron evenly (the chevron draws its own inset at the right); the negative margin keeps them flush with the rows' right edge. */
 .link-act { display: inline-flex; align-items: center; gap: 2px; min-height: 0; margin: 0 -3px 0 auto; padding: 3px 3px 3px 6px; border: 0; color: var(--accent); font: inherit; font-size: 12px; line-height: 18px; font-weight: 600; cursor: pointer; }
-#more-prs[aria-expanded="true"] svg { transform: rotate(180deg); }
+.link-act[aria-expanded="true"] svg { transform: rotate(180deg); }
+#see-pages { display: flex; min-height: 40px; }
 /* A link row: a long press opens the system's link menu, not a selection of its words. A
    page's thumbnail leads it, a PR's or page's state ends it. */
 :is(.link-group, #ask-link) a { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; min-height: 52px; padding: 8px 0; text-decoration: none; user-select: none; -webkit-user-select: none; }

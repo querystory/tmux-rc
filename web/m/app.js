@@ -443,7 +443,7 @@ function route() {
   if (changed) {
     if (active) $("reply").replaceWith(draft().editor);
     $("secret").value = ""; // a password is for the pane it was typed at
-    foldPrs(false); // another pane's PRs start folded
+    foldLinks("pr", false); foldLinks("page", false); // another pane's start folded
     $("overview").scrollTop = 0;
     text($("draft-status"), "");
     show("keys", false);
@@ -1454,13 +1454,13 @@ function renderRichContent(pane) {
   renderLinks($("ask-link"), ask ? [ask] : [], true);
   show("link-section", !!(links.length || prs.length || pages.length));
   for (const [id, list] of [["screen-group", links], ["pr-group", prs], ["page-group", pages]]) { show(id, !!list.length); text($(id).querySelector(".count"), list.length); }
-  // Three of each kind; the header unfolds the rest of the PRs, or opens all the pages.
+  // Three of each kind; its header unfolds the rest under them.
   renderLinks($("links"), links);
-  renderLinks($("pr-links"), prs.slice(0, 3));
-  renderLinks($("pr-more"), prs.slice(3));
-  show("more-prs", prs.length > 3); text($("more-prs").firstChild, `${prs.length - 3} more`);
-  renderLinks($("page-links"), pages.slice(0, 3));
-  text($("more-pages").firstChild, `See all ${all.pages.length}`); // the question's page too
+  for (const [kind, list] of [["pr", prs], ["page", pages]]) {
+    renderLinks($(`${kind}-links`), list.slice(0, 3));
+    renderLinks($(`${kind}-more`), list.slice(3));
+    show(`more-${kind}s`, list.length > 3); text($(`more-${kind}s`).firstChild, `${list.length - 3} more`);
+  }
   const tables = (Array.isArray(pane?.tables) ? pane.tables : []).filter((table) => table && Array.isArray(table.rows));
   show("table-section", !!tables.length);
   // Reconcile inside stable scroll containers so a poll never resets a table's position.
@@ -1482,11 +1482,15 @@ function renderRichContent(pane) {
   });
 }
 
-// The rest of the Links: this pane's pages open in Scratch, filtered to it; its PRs unfold here.
-$("more-pages").onclick = () => { scratchFrom = active; openPage("scratch"); };
-$("more-prs").onclick = () => foldPrs($("more-prs").getAttribute("aria-expanded") !== "true");
-function foldPrs(open) { $("more-prs").setAttribute("aria-expanded", String(open)); show("pr-more", open); }
-for (const id of ["more-pages", "more-prs"]) $(id).insertAdjacentHTML("beforeend", licon(id === "more-prs" ? "chevronDown" : "chevron", 14));
+// The rest of the Links unfold in place; this pane's pages also open in Scratch, filtered to it.
+function foldLinks(kind, open) { $(`more-${kind}s`).setAttribute("aria-expanded", String(open)); show(`${kind}-more`, open); }
+for (const kind of ["pr", "page"]) {
+  const more = $(`more-${kind}s`);
+  more.insertAdjacentHTML("beforeend", licon("chevronDown", 14));
+  more.onclick = () => foldLinks(kind, more.getAttribute("aria-expanded") !== "true");
+}
+$("see-pages").insertAdjacentHTML("beforeend", licon("chevron", 14));
+$("see-pages").onclick = () => { scratchFrom = active; openPage("scratch"); };
 for (const [id, name] of [["screen-group", "external"], ["pr-group", "pullRequest"], ["page-group", "images"]]) $(id).firstChild.insertAdjacentHTML("afterbegin", licon(name, 15));
 
 function renderTasks(pane) {
