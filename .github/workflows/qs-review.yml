@@ -1,0 +1,74 @@
+name: qs-review
+
+# Codex review of a PR, posted by the qs-review GitHub App: when the PR is marked ready, on a
+# `/qs-review` comment from a member, or by hand. It runs on a self-hosted runner where codex is
+# logged in as the bot's ChatGPT seat. Every repo that enables it carries this same file: a public
+# repo cannot call a reusable workflow kept in a private one.
+#
+# A pull_request run executes the PR's own copy of this file, so it only dispatches a run of the
+# copy on main. The runner group accepts jobs from this file on main only, and fork PR workflows
+# need approval, so a fork that edits the file still cannot reach the runner.
+
+on:
+  pull_request:
+    types: [ready_for_review]
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: PR number
+        required: true
+
+permissions: {}
+
+jobs:
+  dispatch:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - run: gh workflow run qs-review.yml -R "$GITHUB_REPOSITORY" -f pr="$PR"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+
+  review:
+    if: >-
+      github.event_name == 'workflow_dispatch' || (github.event.issue.pull_request &&
+      contains(github.event.comment.body, '/qs-review') &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
+    runs-on: [self-hosted, qs-review]
+    concurrency: qs-review-${{ github.repository }}-${{ inputs.pr || github.event.issue.number }}
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      PR: ${{ inputs.pr || github.event.issue.number }}
+      GH_TOKEN: ${{ github.token }}
+      CODEX_VERSION: 0.177.4
+    steps:
+      - name: Skip drafts and fork PRs
+        run: |
+          gh pr view "$PR" -R "$GITHUB_REPOSITORY" --json isDraft,isCrossRepository \
+            --jq 'if .isDraft or .isCrossRepository then "draft or fork PR: not reviewed\n" | halt_error(1) else empty end'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: refs/pull/${{ env.PR }}/head
+          fetch-depth: 0
+      - name: Pin the Codex CLI
+        run: |
+          d="$RUNNER_TOOL_CACHE/codex-$CODEX_VERSION"
+          [ -x "$d/node_modules/.bin/codex" ] || npm install --prefix "$d" "@openai/codex@$CODEX_VERSION"
+          echo "$d/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: qs-review
+        env:
+          QS_REVIEW_APP_KEY: ${{ secrets.QS_REVIEW_APP_KEY }}
+          OPENAI_API_KEY: ${{ secrets.QS_REVIEW_OPENAI_API_KEY }}
+        run: |
+          if [ -n "$OPENAI_API_KEY" ]; then  # fallback: metered API key in a throwaway home, not the seat
+            export CODEX_HOME="$RUNNER_TEMP/codex-home" QS_REVIEW_API_KEY=1
+            mkdir -p "$CODEX_HOME" && printenv OPENAI_API_KEY | codex login --with-api-key
+          fi
+          qs-review --pr "$PR" || [ $? -eq 1 ]  # findings are a review, not a failure; ERROR (2) fails
