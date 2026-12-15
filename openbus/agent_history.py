@@ -234,17 +234,35 @@ def _root(e: dict, by_id: dict) -> dict:
     return e
 
 
-def openers(urls: set[str]) -> dict[str, list[dict]]:
-    """{PR link: the top-level sessions that opened it}, for those of `urls` (lowercase) the
-    index knows: several when a session was copied (Move), each copy keeping its past."""
+def on_prs(branches: dict[str, str], noise: frozenset[str] = frozenset()) -> dict[str, dict]:
+    """Who worked on each PR of `branches` (its link, lowercase -> its head branch), as top-level
+    sessions: `touched`, (when last, session) for each that pushed to its branch or linked it,
+    and `opener`, the first to link it. A link to one of `noise` is no touch: Claude Code
+    links the PR of the branch it starts on, so one checked out where sessions start is
+    linked by all of them. An entry written before links had times counts as long ago."""
+    heads: dict[str, list[str]] = {}
+    for url, branch in branches.items():
+        heads.setdefault(branch, []).append(url)
     entries = list(_entries())
     by_id = {e.get("session_id"): e for e in entries}
-    found: dict[str, dict[str, dict]] = {}
+    touched: dict[str, list[tuple[float, dict]]] = {}
+    first: dict[str, tuple[float, dict]] = {}
     for e in entries:
-        for url in {u.lower() for u in e.get("prs") or []} & urls:
-            root = _root(e, by_id)
-            found.setdefault(url, {})[root["session_id"]] = root
-    return {url: list(by.values()) for url, by in found.items()}
+        links = {**{u: (e.get("started"), None) for u in e.get("prs") or []},
+                 **(e.get("pr_links") or {})}
+        for link, (began, last) in links.items():
+            if (url := link.lower()) not in branches:
+                continue
+            root, start = _root(e, by_id), _when(began)
+            if url not in first or start < first[url][0]:
+                first[url] = (start, root)
+            if url not in noise:
+                touched.setdefault(url, []).append((_when(last), root))
+        for branch, (_, last) in (e.get("pushes") or {}).items():
+            for url in heads.get(branch, ()):
+                touched.setdefault(url, []).append((_when(last), _root(e, by_id)))
+    return {url: {"touched": touched.get(url, []), "opener": first.get(url, (0, None))[1]}
+            for url in touched.keys() | first.keys()}
 
 
 def writers(pattern: str, due: dict[str, float], slack: float = 600) -> dict:

@@ -1,0 +1,244 @@
+"""What a Pull requests card says beyond the PR's state: what it does (a model's summary of the
+body), how to check it by hand, its screenshots, and the scratch pages about it. Made on one
+background thread when a page asks, kept on disk until the PR's title or body changes."""
+from __future__ import annotations
+
+import hashlib
+import io
+import itertools
+import json
+import logging
+import subprocess
+import threading
+import time
+import urllib.error
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from html.parser import HTMLParser
+from pathlib import Path
+from urllib.parse import quote, unquote, urlsplit
+
+from PIL import Image
+
+from . import llm, scratch
+from .classify import _load_prompt
+from .pr_titles import PAGE, read_prs
+from .stale import _path, _save
+
+logger = logging.getLogger(__name__)
+WORDS = 60  # the summary's cut: the prompt asks for 45
+BODY = 8000  # characters of a body the model reads
+RETRY = 900  # seconds before what failed is tried again
+SHOTS, SHOT_BYTES = 6, 12_000_000  # images kept of a PR, and the largest
+SHOT_WIDTH = 900  # as shown opened in place; a screenshot is often several times that
+ROLL_UP = 20  # a scratch page naming more PRs than this is a list of them, about none
+NO_CHECK = "Nothing to check by hand: covered by tests."
+# A Test line with one of these is a command or a suite: not something to do on a phone.
+COMMANDS = {"make", "pytest", "npm", "pnpm", "yarn", "npx", "ruff", "mypy", "tsc", "eslint", "ci",
+            "lint", "cargo", "terraform", "mkdocs", "asserts"}
+SUITES = ("uv run", "go test", "unit test", "test suite", "tests pass", "test pass", "tests/",
+          "test_", "_test.", ".test.")
+TEST_HEADS = ("how to test", "test plan", "testing plan", "testing", "to test", "tests", "test",
+              "verification", "verify", "verified")
+
+
+def _plain(line: str) -> str:
+    """A Markdown line without its list, heading and emphasis marks."""
+    line = line.strip().lstrip("#>*-+ ").replace("**", "").replace("__", "")
+    for box in ("[ ] ", "[x] ", "[X] "):
+        line = line.removeprefix(box)
+    return line.strip()
+
+
+def test_line(body: str) -> str:
+    """What to check by hand: the body's "Test:" line, or the first paragraph of its test
+    section; NO_CHECK when that is only a command or a suite, "" when it has neither."""
+    lines = [x for x in body.splitlines() if "Generated with" not in x]
+    for i, line in enumerate(lines):
+        text = _plain(line)
+        head = next((h for h in TEST_HEADS if text.lower().startswith(h)), None)
+        rest = text[len(head):].lstrip() if head else ""
+        heading = line.lstrip().startswith("#") and bool(head) and not rest[:1].isalpha()
+        if not head or not (heading or rest.startswith(":")):
+            continue
+        said = [rest[1:].strip()] if rest.startswith(":") and rest[1:].strip() else []
+        after = itertools.dropwhile(lambda x: not x.strip() or x.lstrip().startswith("```"),
+                                    lines[i + 1:]) if not said else iter(lines[i + 1:])
+        for more in after:
+            listed = more.lstrip().startswith(("- ", "* ", "+ ", "#", "```", "|"))
+            if not more.strip() or (said and listed):
+                break
+            said.append(_plain(more))
+        text = " ".join(said)
+        words = {w.strip("`.,;:()").lower() for w in text.split()}
+        if not text:
+            return ""
+        if words & COMMANDS or any(s in text.lower() for s in SUITES):
+            return NO_CHECK
+        return text if len(text) <= 320 else text[:317].rsplit(" ", 1)[0] + "…"
+    return ""
+
+
+class _Images(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.found = []
+
+    def handle_starttag(self, tag, attrs):
+        src = dict(attrs).get("src") if tag == "img" else None
+        if src and src not in self.found:
+            self.found.append(src)
+
+
+def _bytes(src: str) -> bytes | None:
+    """An image a PR body shows, as GitHub renders it: from GitHub's own hosts and nowhere
+    else (it proxies the rest). A file in a private repository comes through its API."""
+    url = urlsplit(src)
+    host = url.hostname or ""
+    if url.scheme != "https" or not (host == "github.com" or host.endswith(
+            ".githubusercontent.com")):
+        return None
+    _, *parts = unquote(url.path).split("/")
+    try:
+        if host == "github.com" and parts[2:3] in (["raw"], ["blob"]) and len(parts) > 4:
+            at = f"repos/{parts[0]}/{parts[1]}/contents/{quote('/'.join(parts[4:]))}"
+            return subprocess.run(
+                ["gh", "api", f"{at}?ref={quote(parts[3], safe='')}",
+                 "-H", "Accept: application/vnd.github.raw"],
+                capture_output=True, timeout=30, check=True).stdout
+        with urllib.request.urlopen(src, timeout=20) as got:
+            return got.read(SHOT_BYTES + 1)
+    except (OSError, ValueError, subprocess.SubprocessError, urllib.error.URLError):
+        return None
+
+
+def named(text: str) -> set[str]:
+    """The PRs a page links, as "owner/name#8", lowercase."""
+    out = set()
+    for at in text.split("https://github.com/")[1:]:
+        owner, _, rest = at[:200].partition("/")
+        repo, _, rest = rest.partition("/")
+        digits = "".join(itertools.takewhile(str.isdecimal, rest.removeprefix("pull/")))
+        if rest.startswith("pull/") and digits:
+            out.add(f"{owner}/{repo}#{digits}".lower())
+    return out
+
+
+class Notes:
+    """add() only reads what is kept and queues what is missing."""
+
+    def __init__(self, root: Path | None = None):
+        self.root = root  # scratch's folder
+        self.shots = _path("pr-shots")
+        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pr-notes")
+        self._working = None
+        self._stopping = threading.Event()
+        self._later: dict[str, float] = {}  # PR -> when to try again, after a failure
+        self._read: dict[Path, tuple[float, set[str]]] = {}  # scratch page -> (mtime, its PRs)
+        self._pages: dict[str, list[dict]] = {}  # PR -> the pages about it
+        try:
+            self._kept = json.loads(_path("pr-notes.json").read_text())
+        except (OSError, ValueError):
+            self._kept = {}
+
+    def close(self) -> None:
+        self._stopping.set()
+        self._pool.shutdown(wait=False, cancel_futures=True)
+
+    def add(self, cards: list[dict], prs: dict) -> None:
+        """Each open card's `what`, `test`, `shots` and `pages`, from `prs`' bodies."""
+        todo = []
+        for card in cards:
+            if card["state"] == "merged":
+                continue
+            key = f"{card['repo']}#{card['number']}".lower()
+            f = prs[card["repo"].lower(), card["number"]]
+            prompt = _load_prompt("pr_what_prompt.txt")
+            text = f"TITLE: {f['title']}\n\nDESCRIPTION:\n{f['body'][:BODY]}"
+            digest = hashlib.sha256(f"{prompt}\0{text}\0{f['body'][BODY:]}".encode()).hexdigest()
+            kept = self._kept.get(key) or {}
+            card.update({"what": kept.get("what", ""), "shots": kept.get("shots", []),
+                     "test": test_line(f["body"]), "pages": self._pages.get(key, [])})
+            if kept.get("key") != digest and card["group"] != "parked" \
+                    and time.time() >= self._later.get(key, 0):
+                todo.append((key, digest, prompt, text, f))
+        if self._working is None or self._working.done():
+            try:
+                self._working = self._pool.submit(self._work, todo, {
+                    f"{f['repo']}#{f['number']}".lower() for f in prs.values()})
+            except RuntimeError:  # shut down
+                pass
+
+    def _work(self, todo: list[tuple], known: set[str]) -> None:
+        try:
+            self._find_pages()
+            for key, digest, prompt, text, f in todo:
+                if self._stopping.is_set():
+                    return
+                out = llm.classify_text(prompt, text, kind="pr")
+                what = out.get("what") if isinstance(out, dict) else None
+                shots = self._images(f)
+                if not isinstance(what, str) or shots is None:
+                    self._later[key] = time.time() + RETRY
+                    continue
+                words = what.split()
+                self._keep(key, {"key": digest, "shots": shots, "what": " ".join(
+                    words[:WORDS]) + "…" * (len(words) > WORDS)}, known)
+        except Exception:
+            logger.warning("pull request notes failed", exc_info=True)
+
+    def _keep(self, key: str, note: dict, known: set[str]) -> None:
+        """Keep a note, dropping those of PRs finished since and the images nothing shows."""
+        self._kept = {**{k: n for k, n in self._kept.items() if k in known}, key: note}
+        _save("pr-notes.json", self._kept)
+        used = {name for n in self._kept.values() for name in n["shots"]}
+        for file in self.shots.glob("*"):
+            if file.name not in used:
+                file.unlink(missing_ok=True)
+
+    def _images(self, f: dict) -> list[str] | None:
+        """The file names of the body's images, fetched; None when GitHub can't be read.
+        GitHub signs a private one's link for minutes only, so each is kept, not linked."""
+        if "<img" not in f["body"] and "![" not in f["body"]:
+            return []
+        ref = (f["repo"], f["number"])
+        html = read_prs([ref], "bodyHTML", PAGE, self._stopping).get(ref)
+        if html is None:
+            return None
+        parser, names = _Images(), []
+        parser.feed(html["bodyHTML"])
+        for src in parser.found[:SHOTS]:
+            data, drawn = _bytes(src) or b"", io.BytesIO()
+            try:
+                with Image.open(io.BytesIO(data if len(data) <= SHOT_BYTES else b"")) as image:
+                    image.thumbnail((SHOT_WIDTH, 20 * SHOT_WIDTH))
+                    image.convert("RGBA").save(drawn, "WEBP", quality=80)
+            except (OSError, ValueError, Image.DecompressionBombError):
+                continue  # gone, too large, or no image
+            name = hashlib.sha256(drawn.getvalue()).hexdigest()[:20] + ".webp"
+            self.shots.mkdir(parents=True, exist_ok=True, mode=0o700)
+            (self.shots / name).write_bytes(drawn.getvalue())
+            names.append(name)
+        return names
+
+    def _find_pages(self) -> None:
+        """The scratch pages about each PR, newest first; a page is read again once it changes."""
+        found, read = {}, {}
+        for page in self.root.glob("*/index.*") if self.root else ():
+            if page.suffix not in (".html", ".md") or not scratch.inside(page, page.parent):
+                continue
+            try:
+                at = page.stat().st_mtime
+                was = self._read.get(page)
+                read[page] = was if was and was[0] == at else (
+                    at, named(page.read_text(errors="replace")))
+            except OSError:
+                continue
+            if len(read[page][1]) <= ROLL_UP:
+                for key in read[page][1]:
+                    found.setdefault(key, []).append((at, page.parent))
+        self._read = read
+        self._pages = {key: [{"at": at, "title": scratch.title(folder),
+                              "href": f"/scratch/{quote(folder.name)}/"}
+                             for at, folder in sorted(on, reverse=True)]
+                       for key, on in found.items()}

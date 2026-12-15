@@ -1,92 +1,178 @@
-"""Open PRs for GET /api/prs: whose turn each one is, and the agent session it belongs to.
+"""The Pull requests page's data (GET /api/prs): each open PR's
+state, whose move it is and why, and the agent session that touched it last.
 
-A PR belongs to a session rather than a pane: most open PRs outlive the pane they were
-opened in, and the index still says which conversation that was, so it can be resumed. Both
-parts are facts (GitHub's fields, the index, a process's pane), never a model's reading."""
+A PR belongs to a session rather than a pane: most outlive the pane they were opened in, and
+the index still says which conversation that was, so it can be resumed. All of it is facts
+(GitHub's fields, the index, a process's pane); the one thing a model writes is the card's
+"What it does" (pr_notes.py)."""
 from __future__ import annotations
 
+import time
 from collections import defaultdict
 from functools import cache
 
 from . import agent_history
 
+PARKED = 21 * 86400  # untouched this long, a PR folds away
+# The page's groups, in order, and the states each holds. One word per state, everywhere.
+STATES = {"call": "Your call", "ready": "Ready", "fix": "Needs a fix", "wait": "Waiting",
+          "merged": "Merged"}
 
-def turn(f: dict, under: int | None = None) -> tuple[str, str]:
-    """Whose move a PR (pr_titles.facts) is, and why: you, agent, reviewer, ci, or none for
-    one held on purpose or waiting for `under`, the open PR it is stacked on. What an agent
-    can fix comes first: no one else's move helps until then. Where the repository asks for
-    no approval, a review round stands in for one, so a PR nobody reviewed never looks ready."""
+
+def _names(found: dict[str, int]) -> str:
+    return ", ".join(f"{n} from {who}" for who, n in found.items())
+
+
+def status(f: dict, under: int | None = None) -> tuple[str, str, str, str]:
+    """(state, why, whose move it is, group) of a PR (pr_titles.facts); `under` is the open PR
+    it is stacked on. What its session can fix comes first: no one else's move helps until
+    then. A PR whose only next step is to ask for a review is no decision, so it waits in a
+    group of its own: counted as the user's call, it buried the real ones."""
+    def fix(why): return "fix", why, "session", "progress"
+    def wait(why, who): return "wait", why, who, "progress"
+    people, base = f["people"], f["base"]
+    approved = [who for who, said in people.items() if said == "APPROVED"]
+    blocked = [who for who, said in people.items()
+               if said == "CHANGES_REQUESTED" and who not in f["asked"]]
     if f["draft"]:
-        return "none", "draft"
-    if f["queued"]:
-        return "ci", "in the merge queue"
-    fix = [why for why, on in (
-        ("conflicts with its base", f["conflicts"]), ("checks failing", f["ci"] == "fail"),
-        (f"{f['threads']} unresolved thread{'s' * (f['threads'] != 1)}", f["threads"]),
-        (f"changes requested by {', '.join(f['refused_by'])}", f["refused"])) if on]
-    if fix:
-        return "agent", ", ".join(fix)
+        return wait("draft: its session is still building it", "session")
+    if f["conflicts"]:
+        return fix(f"conflicts with {base}: merge {base} in")
+    if f["ci"] == "red":
+        return fix(f"CI red: {', '.join(f['failed'][:2]) or 'see GitHub'}")
+    if f["open"] is None:  # GitHub didn't say whose they are
+        return fix(f"{f['threads']} unresolved thread{'s' * (f['threads'] != 1)}")
+    if found := f["open"]["people"] or f["open"]["bots"]:
+        return fix(f"unanswered findings: {_names(found)}")
+    if blocked:
+        return fix(f"changes requested by {', '.join(blocked)}")
     if f["ci"] == "running":
-        return "ci", "checks running"
+        return wait("CI running", "CI")
+    if f["copilot_asked"]:
+        return wait("Copilot reviewing", "Copilot")
+    if f["queued"]:
+        return wait("in the merge queue", "GitHub")
     if f["merge"] == "UNKNOWN":
-        return "ci", "GitHub is still testing the merge"
-    if f["refused_by"]:
-        return "reviewer", f"changes made, {', '.join(f['refused_by'])} to look again"
-    if f["needs_approval"]:
-        return "reviewer", "approval missing" + ("" if f["asked"] else ", nobody asked")
-    if not (f["approved"] or f["rounds"]):
-        return "agent", "not reviewed yet"
+        return wait("GitHub is testing the merge", "GitHub")
     if under:  # GitHub asks no approval to merge into a feature branch, so it looks ready
-        return "none", f"waits for #{under} to merge"
-    if f["merge"] == "BLOCKED":
-        return "you", "a branch rule blocks the merge"
-    return "you", "approved and green" if f["approved"] else "reviewed and green"
+        return wait(f"stacked on #{under}: that one merges first", f"#{under}")
+    behind = f" (behind {base}: update it first)" * (f["merge"] == "BEHIND")
+    if f["decision"] == "APPROVED" or (f["decision"] is None and approved and not f["asked"]):
+        if f["merge"] == "BLOCKED":
+            return "call", "approved, but a branch rule blocks the merge", "you", "call"
+        return ("ready", f"approved by {', '.join(approved) or 'review'}: merge on your word"
+                + behind, "you", "ready")
+    if f["asked"]:
+        who = ", ".join(f["asked"])
+        return wait(f"review by {who}", who)
+    if people:
+        who = ", ".join(approved or people)
+        did = "approved" if approved else "reviewed"
+        return ("call", f"{did} by {who} in an earlier round, no request out: re-request review?",
+                "you", "call")
+    if f["decision"] is None and (f["rounds"] or f["copilot"]):
+        return ("ready", "reviewed and clean, no approval needed: merge on your word" + behind,
+                "you", "ready")
+    return ("wait", "not sent for human review" if f["rounds"] or f["copilot"]
+            else "no review yet", "you", "unsent")
 
 
-def report(read: dict, states: list[dict], pane_of) -> dict:
-    """What GET /api/prs answers: `read` (PRTitles.open_prs) with each PR's turn and session,
-    last updated first. `pane_of` says which pane an agent-history entry is running in."""
+def _cells(f: dict) -> dict:
+    """The card's columns, in the words each uses: CI, Copilot, qs-review and human review."""
+    found = f["open"] or {"bots": {}, "people": {}}
+    n, q = found["bots"].get("Copilot"), found["bots"].get("qs-review")
+    asked, people = f["asked"], f["people"]
+    blocked = any(said == "CHANGES_REQUESTED" and who not in asked for who, said in people.items())
+    approved = f["decision"] == "APPROVED" or ("APPROVED" in people.values() and not asked)
+    review = "changes requested" if blocked else "approved" if approved \
+        else "waiting" if asked else "none"
+    return {
+        "ci": f["ci"],
+        "copilot": f"{n} open" if n else "waiting" if f["copilot_asked"]
+        else "clean" if f["copilot"] else "none",
+        "qs": f"{q} open" if q else "clean" if f["rounds"] else "none", "round": f["rounds"],
+        "review": review, "reviewers": [] if review == "none" else asked or list(people)}
+
+
+def _sessions(prs: dict, states: list[dict], noise: frozenset[str], pane_of) -> dict:
+    """{PR: {"touched_at", "session", "opener"}} for each with a session: the one that touched
+    it last, by a push to its branch, a link to it or a pane now working on it, and the one
+    that opened it when that is another."""
     panes = {s["pane_id"]: s for s in states}
-    worked = defaultdict(list)  # PR -> (pane, the session seen on it there, None if unknown)
+    index = agent_history.on_prs({f["url"].lower(): f["branch"] for f in prs.values()}, noise)
+    worked = defaultdict(list)  # PR -> (when, pane, the session seen on it there, if known)
     for s in states:
+        current = {(q["repo"].lower(), q["number"]) for q in s.get("working_prs") or []}
         for q in s.get("prs") or []:
-            worked[q["repo"].lower(), q["number"]].append((s["pane_id"], q.get("session")))
-    refs = {(f["repo"].lower(), f["number"]): f for f in read["prs"]}
-    opened = agent_history.openers({f["url"].lower() for f in refs.values()})
-    entries = {e["session_id"]: e for es in opened.values() for e in es}
-    ids = entries.keys() | {sid for ref in refs for _, sid in worked[ref] if sid}
+            ref = (q["repo"].lower(), q["number"])
+            # Only what its last read works on has a time; the rest it worked on at some point.
+            at = float(s.get("last_activity_at") or 0) if ref in current else 0.0
+            if ref in prs:
+                worked[ref].append((at, s["pane_id"], q.get("session")))
+    entries = {e["session_id"]: e for found in index.values()
+               for e in [*(e for _, e in found["touched"]), found["opener"]] if e}
+    ids = entries.keys() | {sid for on in worked.values() for _, _, sid in on if sid}
     entries |= agent_history.get_many(sorted(ids)) or {}  # and which are running, and where
 
     @cache  # asks tmux: once a session
-    def open_in(sid):
-        return pane_of(entries[sid])
+    def open_in(sid: str) -> str | None:
+        pane = pane_of(entries[sid])
+        return pane if pane in panes else None
 
-    def link(ref, url):
-        found = []
-        for pane, sid in worked[ref]:
-            # The pane it was seen in stands where nobody can say what that session runs in.
-            e = entries.get(sid) or {"running_unknown": True}
-            found.append(("pane", pane if e.get("running_unknown") else open_in(sid), sid))
-        found += [("opened", open_in(e["session_id"]), e["session_id"])
-                  for e in opened.get(url, [])]
-        if not found:
-            return {"state": "unknown"}
+    def named(sid: str | None, pane: str | None) -> dict:
+        e = entries.get(sid) or {}
+        return {"pane": pane, "session_id": sid, "title": e.get("title"),
+                "harness": e.get("harness"),
+                "resumable": bool(e.get("resume_argv")) and not e.get("source_missing")}
 
-        def rank(candidate):  # open, then worked on it, then at work, then the latest
-            via, pane, sid = candidate
-            return (pane in panes, via == "pane",
-                    pane in panes and panes[pane].get("activity") == "running",
-                    str(entries.get(sid, {}).get("last_active") or ""))
-        via, pane, sid = max(found, key=rank)
-        e, live = entries.get(sid, {}), pane in panes
-        return {"state": "live" if live else "ended", "via": via, "pane": pane if live else None,
-                "session_id": sid, **{k: e.get(k) for k in ("harness", "title", "last_active")}}
+    out = {}
+    for ref, f in prs.items():
+        found = index.get(f["url"].lower()) or {"touched": [], "opener": None}
+        # The pane it was seen in stands where nobody can say what that session runs in.
+        seen = [(at, sid, open_in(sid) if sid in entries
+                 and not entries[sid].get("running_unknown") else pane)
+                for at, pane, sid in worked[ref]]
+        seen += [(at, e["session_id"], open_in(e["session_id"])) for at, e in found["touched"]]
+        opener = found["opener"]
+        if not seen and opener:
+            seen = [(0.0, opener["session_id"], open_in(opener["session_id"]))]
+        if not seen:
+            continue
+        # The newest; with no times to go by, one still open.
+        at, sid, pane = max(seen, key=lambda c: (c[0], bool(c[2])))
+        other = opener and opener["session_id"] != sid and named(
+            opener["session_id"], open_in(opener["session_id"]))
+        out[ref] = {"at": at, "session": named(sid, pane), "opener": other or None}
+    return out
 
-    heads = {(f["repo"], f["branch"]): f["number"] for f in refs.values()}
+
+def report(read: dict, states: list[dict], pane_of, noise=frozenset(), notes=None) -> dict:
+    """What GET /api/prs answers, from `read` (PRTitles.open_prs): a card for each PR, last
+    touched first within its group. `pane_of` says which pane an agent-history entry runs in,
+    `noise` the (repository, branch) pairs checked out where sessions start, `notes` what
+    pr_notes.py knows of a PR."""
+    now = time.time()
+    prs = {(f["repo"].lower(), f["number"]): f for f in read["prs"] + read["landed"]}
+    heads = {(f["repo"], f["branch"]): f["number"] for f in read["prs"]}
+    roots = frozenset(f["url"].lower() for f in prs.values()
+                      if (f["repo"].rpartition("/")[2], f["branch"]) in noise)
+    sessions = _sessions(prs, states, roots, pane_of)
     out = []
-    for ref, f in refs.items():
-        whose, why = turn(f, heads.get((f["repo"], f["base"])))
-        out.append({**{k: f[k] for k in ("repo", "number", "title", "url", "author", "mine",
-                                         "draft", "updated_at", "ci", "threads", "rounds")},
-                    "turn": whose, "reason": why, "session": link(ref, f["url"].lower())})
-    return {**read, "prs": sorted(out, key=lambda p: p["updated_at"], reverse=True)}
+    for ref, f in prs.items():
+        by = sessions.get(ref) or {"at": 0, "session": None, "opener": None}
+        touched = max(f["touched_at"], by["at"])
+        card = {k: f[k] for k in ("repo", "number", "title", "url", "author", "mine", "branch")}
+        card |= {"session": by["session"], "touched_at": touched}
+        if f["merged_at"]:
+            card |= {"state": "merged", "group": "landed", "merged_at": f["merged_at"]}
+        else:
+            state, why, who, group = status(f, heads.get((f["repo"], f["base"])))
+            card |= {"state": state, "why": why, "who": who, "opened_at": f["opened_at"],
+                     "group": group if touched > now - PARKED else "parked",
+                     "opener": by["opener"], "size": f["size"], "lines": f["lines"],
+                     "files": f["files"], **_cells(f)}
+        out.append(card)
+    if notes:
+        notes.add(out, prs)
+    return {"prs": sorted(out, key=lambda p: -p["touched_at"]), "states": STATES,
+            **{k: read[k] for k in ("read_at", "complete", "failed")}}

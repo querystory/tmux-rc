@@ -37,7 +37,8 @@ Each entry is front matter of `key: value` lines whose values are JSON, which ke
 valid YAML and one greppable line per field: `harness`, `session_id`, `parent_session`,
 `source`, `source_missing`, `cwd`, `branches`, `entrypoint` (the harness's own word:
 Claude's `sdk-cli` and Codex's `exec` are headless), `title` (the user's name for the session over the generated one),
-`started`, `last_active`, `prs`, `resume_argv` (the command to run in `cwd`, for programs,
+`started`, `last_active`, `prs`, `pr_links` and `pushes` (each PR, and each branch a `git push`
+named, with when the session was first and last on it: who touched a PR last), `resume_argv` (the command to run in `cwd`, for programs,
 which must never go through a shell), `resume` (the same as a quoted line to paste), `messages`. Empty fields are omitted. The body
 is the human's messages, one `## <timestamp> · <how it was sent>` section each; a
 subagent's body is the task its parent gave it.

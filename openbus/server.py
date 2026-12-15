@@ -14,6 +14,7 @@ import asyncio
 import hashlib
 import io
 import itertools
+import json
 import logging
 import math
 import mimetypes
@@ -75,6 +76,7 @@ if os.environ.get("TMUXRC_PREFER_IPV4", "1") != "0":
 
 from fastapi import FastAPI, HTTPException, Query, Request, UploadFile  # noqa: E402
 from fastapi.responses import (  # noqa: E402
+    FileResponse,
     HTMLResponse,
     PlainTextResponse,
     RedirectResponse,
@@ -95,6 +97,7 @@ from . import (  # noqa: E402
     google_quota,
     mentions,
     plan_usage,
+    pr_notes,
     pull_requests,
     report,
     restore,
@@ -563,6 +566,7 @@ async def lifespan(app: FastAPI):
     app.state.usage = PlanUsage(app.state.history, profiles=accounts.metered,
                                 google=google_quota.GoogleQuota())
     app.state.worktrees = Worktrees()
+    app.state.pr_notes = pr_notes.Notes(_scratch_dir and Path(_scratch_dir))
     app.state.fleet = Fleet.from_env()  # other machines' daemons, shown beside this one's panes
     tasks = [asyncio.create_task(app.state.usage.run(app.state.watcher)),
              asyncio.create_task(app.state.worktrees.run(app.state.watcher))]
@@ -580,6 +584,7 @@ async def lifespan(app: FastAPI):
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
+        app.state.pr_notes.close()
         await app.state.push.stop()
         await app.state.watcher.stop()
         if app.state.fleet:
@@ -906,12 +911,41 @@ def get_usage(past: float = 0):
 
 
 @app.get("/api/prs")
-def get_prs():
-    """Every open PR the user has, and those the panes work on: whose turn each is, and the
-    agent session it belongs to (pull_requests.py). Answers at once with what was last read;
-    asking is what keeps it fresh."""
-    w = app.state.watcher
-    return pull_requests.report(w.open_prs(), w.states, lambda e: live.running_pane(e, w))
+def get_prs(v: str | None = None):
+    """The Pull requests page (pull_requests.py): every open PR the user has, and those the
+    panes work on. Answers at once with what was last read; asking is what keeps it fresh.
+    `v`, the version last answered, spares an unchanged list its body."""
+    w, held = app.state.watcher, getattr(app.state, "worktrees", None)
+    # A repository's own checkout, where sessions start: not the worktrees cut from it.
+    roots = frozenset((r["repo"], r["branch"]) for r in (held.rows if held else ())
+                      if r["path"] == os.path.dirname(r["key"]))
+    got = pull_requests.report(w.open_prs(), w.states, lambda e: live.running_pane(e, w), roots,
+                               getattr(app.state, "pr_notes", None))
+    version = hashlib.sha256(json.dumps(got["prs"]).encode()).hexdigest()[:16]
+    if v == version:
+        del got["prs"]
+    return {**got, "version": version}
+
+
+@app.get("/api/prs/shots/{name}")
+def get_pr_shot(name: str):
+    """One of a PR body's images, as kept (pr_notes.py): named by what it holds."""
+    folder = app.state.pr_notes.shots
+    if name not in {f.name for f in folder.glob("*")}:
+        raise HTTPException(404, "no such image")
+    return FileResponse(folder / name, headers={"X-Content-Type-Options": "nosniff"})
+
+
+@app.post("/api/prs/resume")
+async def resume_pr_session(body: StaleBody, request: Request):
+    """Resume the ended session that last touched a PR, in a new window, as Chat does."""
+    rec: dict = {}
+    result = await live.resume(body.session_id, app.state.watcher, rec)
+    detail = f"session={body.session_id[:64]}"
+    if not result.get("pane_id"):
+        _refuse(request, "pr_resume", detail, 409, result["reason"])
+    _audit(request, "pr_resume", result["pane_id"], detail)
+    return _opened(result["pane_id"])
 
 
 @app.get("/api/state")

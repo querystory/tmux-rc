@@ -1293,8 +1293,10 @@ async def _resume_session(websocket, args: dict, watcher, rec: dict) -> dict:
     rec["session_id"] = str(sid)[:80]
     if set(args) - {"session_id"} or not isinstance(sid, str) or not sid.strip():
         return {"status": "rejected", "reason": "malformed call"}
-    async with _resume_lock:
-        result = await _resume_locked(websocket, sid.strip(), watcher, rec)
+    result = await resume(sid.strip(), watcher, rec)
+    if result["status"] == "opened":
+        await _delivered(websocket, {"pane_id": result["pane_id"], "label": result["window"],
+                                     "text": f"[resumed {rec.pop('title')}]", "submitted": True})
     # Tapping Send on the card asked to go there, so take them; voice has no card, and a
     # model's own open_pane only offers a button.
     if rec.get("consent") == "approved" and result.get("pane_id"):
@@ -1303,7 +1305,14 @@ async def _resume_session(websocket, args: dict, watcher, rec: dict) -> dict:
     return result
 
 
-async def _resume_locked(websocket, sid: str, watcher, rec: dict) -> dict:
+async def resume(sid: str, watcher, rec: dict) -> dict:
+    """Open a session of the index in a new window, unless it is running: one at a time, so
+    two asks never start two processes on one transcript. `rec` is the caller's audit."""
+    async with _resume_lock:
+        return await _resume_locked(sid, watcher, rec)
+
+
+async def _resume_locked(sid: str, watcher, rec: dict) -> dict:
     if sid in _resumed:
         pane, pid, launched = _resumed[sid]
         # Held while that same process lives in the pane (tmux reuses pane ids).
@@ -1352,9 +1361,8 @@ async def _resume_locked(websocket, sid: str, watcher, rec: dict) -> dict:
     if pid is None:  # the window closed at once: the command failed to start
         return {"status": "error", "reason": "the resumed session exited immediately"}
     _resumed[sid] = (pane_id, pid, dict(rec))
+    rec["title"] = title
     watcher.request_reparse(pane_id)  # wakes a full tick, so the new pane is addressable
-    await _delivered(websocket, {"pane_id": pane_id, "label": name,
-                                 "text": f"[resumed {title}]", "submitted": True})
     return {"status": "opened", "pane_id": pane_id, "window": name}
 
 

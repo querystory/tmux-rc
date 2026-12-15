@@ -455,6 +455,85 @@ STOPPED_TURNS = [
 ]
 
 
+# The Pull requests page (openbus/pull_requests.py): what GitHub says of each PR, over the
+# defaults in pull_requests(); hours since it was touched; who touched it last, a pane or an
+# ended session; and its card's notes (what it does, the test line, the scratch page about it).
+PULLS = [
+    ({"number": 413, "repo": "shop-api", "title": "Retry refunds the payment provider dropped",
+      "people": {"mara": "APPROVED"}, "decision": "APPROVED", "rounds": 3,
+      "size": {"code": [64, 12], "tests": [90, 0]}}, 0.3, "%48",
+     "A refund the provider drops is tried again by itself, so you stop chasing it by hand.",
+     "Refund a test order with the provider paused: it lands once the provider is back.", ""),
+    ({"number": 412, "repo": "shop-web", "title": "Checkout on one page", "copilot": True,
+      "rounds": 2, "size": {"code": [310, 188], "tests": [74, 20], "docs": [12, 0]}}, 1.1, "%5",
+     "You check out on a single page: address, shipping and payment in one scroll.",
+     "Open the preview on a phone and place an order without leaving the page.",
+     "checkout-variants"),
+    ({"number": 398, "repo": "shop-api", "title": "Ask for a reason when an order is cancelled",
+      "people": {"mara": "COMMENTED"}, "decision": "REVIEW_REQUIRED", "copilot": True,
+      "size": {"code": [41, 6], "tests": [38, 0]}}, 5, "Cancellation reasons",
+     "Cancelling an order asks why, and the answer shows in the order's history.",
+     "Cancel a test order: its history shows the reason you picked.", ""),
+    ({"number": 409, "repo": "shop-api", "title": "Move stock reservation to a background job",
+      "open": {"bots": {"Copilot": 2}, "people": {}}, "threads": 2, "copilot": True,
+      "decision": "REVIEW_REQUIRED", "size": {"code": [126, 48], "tests": [57, 9]}}, 0.1, "%47",
+     "Webhooks answer at once, because reserving stock no longer holds them up.",
+     "Nothing to check by hand: covered by tests.", ""),
+    ({"number": 219, "repo": "infra", "title": "Resize the build pool to 6 nodes",
+      "ci": "red", "failed": ["plan (staging)"], "size": {"code": [9, 9]}}, 0.6, "%31",
+     "Builds wait less at busy times: two more machines take them.",
+     "Nothing to check by hand: covered by tests.", ""),
+    ({"number": 414, "repo": "shop-api", "title": "Show the refund's bank reference",
+      "asked": ["mara"], "decision": "REVIEW_REQUIRED", "rounds": 1,
+      "size": {"code": [22, 3], "tests": [18, 0]}}, 0.4, "%48",
+     "A refund shows the bank's reference, so support can trace it.",
+     "Open a refunded order: the reference is under the amount.", ""),
+    ({"number": 77, "repo": "docs", "title": "Reference pages for the v3 endpoints",
+      "ci": "running", "size": {"docs": [420, 35]}}, 0.2, "%21",
+     "The v3 endpoints have reference pages, with an example for each.",
+     "Open the preview and follow the first example.", ""),
+    ({"number": 401, "repo": "shop-web", "title": "Remember the shipping address",
+      "copilot": True, "decision": "REVIEW_REQUIRED", "size": {"code": [58, 4]}}, 30,
+     "Saved addresses", "Checkout fills in the address you used last time.",
+     "Place two orders: the second starts with the first one's address.", ""),
+    ({"number": 340, "repo": "shop-web", "title": "Try a darker product gallery",
+      "draft": True, "size": {"code": [88, 70]}}, 40 * 24, "",
+     "Product photos sit on a dark background.", "", ""),
+    ({"number": 407, "repo": "shop-api", "title": "Round totals the way the receipt does",
+      "state": "MERGED"}, 9, "%47", "", "", ""),
+]
+
+
+def pull_requests() -> tuple[dict, dict, dict]:
+    """PULLS as the daemon holds them: what PRTitles.open_prs answers, the index's word on who
+    touched each (agent_history.on_prs), and each card's notes."""
+    read, index, notes = [], {}, {}
+    for pr, hours, who, what, test, page in PULLS:
+        at = NOW - hours * 3600
+        f = {"author": "sam", "mine": True, "state": "OPEN", "body": "", "base": "main",
+             "branch": f"work-{pr['number']}", "opened_at": at - 2 * 86400, "touched_at": at,
+             "merged_at": at if pr.get("state") == "MERGED" else 0, "draft": False,
+             "queued": False, "conflicts": False, "merge": "CLEAN", "ci": "green", "failed": [],
+             "threads": 0, "open": {"bots": {}, "people": {}}, "rounds": 0, "copilot": False,
+             "copilot_asked": False, "asked": [], "people": {}, "decision": None, "size": {},
+             "lines": [0, 0], "files": 4, **pr, "repo": f"example-org/{pr['repo']}"}
+        f["url"] = f"https://{ORG}/{pr['repo']}/pull/{f['number']}"
+        read.append(f)
+        if who:
+            entry = {"session_id": f"demo-pr-{who}", "title": who, "harness": "claude",
+                     "resume_argv": ["claude"], "pane": who if who.startswith("%") else None}
+            index[f["url"]] = {"touched": [(at, entry)], "opener": entry}
+        notes[f["repo"], f["number"]] = {
+            "what": what, "test": test, "shots": ["checkout.webp"] if page else [],
+            "pages": [{"at": at, "title": "Checkout flow, two variants",
+                       "href": f"/scratch/{page}/"}] if page else []}
+    # One opened by a session that ended, and carried on by another.
+    index[read[0]["url"]]["opener"] = index[read[2]["url"]]["opener"]
+    return ({"prs": [f for f in read if f["state"] == "OPEN"],
+             "landed": [f for f in read if f["state"] == "MERGED"],
+             "read_at": NOW - 12, "complete": True, "failed": False}, index, notes)
+
+
 def stale_read(session_id: str, n: int, panes) -> dict:
     """stale.read over the fleet: no transcript is read."""
     pane = next((p for p in panes if (p.get("stale") or {}).get("session_id") == session_id), None)

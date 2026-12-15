@@ -138,6 +138,11 @@ def _meta(folder: Path) -> dict | None:
     return {k: v.strip() for k, v in meta.items() if isinstance(v, str) and v.strip()}
 
 
+def title(folder: Path) -> str:
+    """The page's title as its meta.json gives it, else its folder's name."""
+    return (_meta(folder) or {}).get("title") or folder.name
+
+
 def _when(stamp: str | None) -> float | None:
     try:
         return datetime.fromisoformat(stamp).timestamp() if stamp else None
