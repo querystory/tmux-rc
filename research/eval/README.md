@@ -387,7 +387,10 @@ The relay cases (`misheard_window_name`, `correction_carries_a_request`) came fr
 production prompt against the `live-relay-request` candidate ("the words that pick the
 window or correct you are for you; deliver the request they carry, in the user's words"):
 `misheard_window_name` 2/3 to 3/3, `correction_carries_a_request` 1/3 to 3/3, every other
-case unchanged (26/33 to 29/33 in all).
+case unchanged (26/33 to 29/33 in all). `venting_in_a_correction` extends that rule to
+frustration at the assistant, which rode along with a correction (Dec 15 session): 4/8 to
+12/13, with strong words the user aims at the agent still delivered whole. A word list in
+code was not considered: whom a word is meant for is the model's to read.
 
 ## Session report (`research/eval/report/`)
 
