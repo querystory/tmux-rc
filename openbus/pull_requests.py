@@ -2,9 +2,8 @@
 state, whose move it is and why, and the agent session that touched it last.
 
 A PR belongs to a session rather than a pane: most outlive the pane they were opened in, and
-the index still says which conversation that was, so it can be resumed. All of it is facts
-(GitHub's fields, the index, a process's pane); the one thing a model writes is the card's
-"What it does" (pr_notes.py)."""
+the index still says which conversation that was, so it can be resumed. All of it is facts:
+GitHub's fields, the index, a process's pane. No model is asked."""
 from __future__ import annotations
 
 import time
@@ -57,7 +56,10 @@ def status(f: dict, under: int | None = None) -> tuple[str, str, str, str]:
     if under:  # GitHub asks no approval to merge into a feature branch, so it looks ready
         return wait(f"stacked on #{under}: that one merges first", f"#{under}")
     behind = f" (behind {base}: update it first)" * (f["merge"] == "BEHIND")
-    if f["decision"] == "APPROVED" or (f["decision"] is None and approved and not f["asked"]):
+    # GitHub's own decision settles whether an approval still stands; where it makes none,
+    # one given before the latest commits does not.
+    standing = [who for who in approved if who in f["stands"]]
+    if f["decision"] == "APPROVED" or (f["decision"] is None and standing and not f["asked"]):
         if f["merge"] == "BLOCKED":
             return "call", "approved, but a branch rule blocks the merge", "you", "call"
         return ("ready", f"approved by {', '.join(approved) or 'review'}: merge on your word"
@@ -65,14 +67,17 @@ def status(f: dict, under: int | None = None) -> tuple[str, str, str, str]:
     if f["asked"]:
         who = ", ".join(f["asked"])
         return wait(f"review by {who}", who)
+    reviewed = f["rounds_stand"] or f["copilot_stands"]
+    if f["decision"] is None and reviewed and not approved:
+        return ("ready", "reviewed and clean, no approval needed: merge on your word" + behind,
+                "you", "ready")
     if people:
         who = ", ".join(approved or people)
         did = "approved" if approved else "reviewed"
         return ("call", f"{did} by {who} in an earlier round, no request out: re-request review?",
                 "you", "call")
     if f["decision"] is None and (f["rounds"] or f["copilot"]):
-        return ("ready", "reviewed and clean, no approval needed: merge on your word" + behind,
-                "you", "ready")
+        return wait("new commits have not been reviewed", "session")
     return ("wait", "not sent for human review" if f["rounds"] or f["copilot"]
             else "no review yet", "you", "unsent")
 
@@ -83,14 +88,18 @@ def _cells(f: dict) -> dict:
     n, q = found["bots"].get("Copilot"), found["bots"].get("qs-review")
     asked, people = f["asked"], f["people"]
     blocked = any(said == "CHANGES_REQUESTED" and who not in asked for who, said in people.items())
-    approved = f["decision"] == "APPROVED" or ("APPROVED" in people.values() and not asked)
+    approved = f["decision"] == "APPROVED" or (not asked and any(
+        said == "APPROVED" and who in f["stands"] for who, said in people.items()))
     review = "changes requested" if blocked else "approved" if approved \
         else "waiting" if asked else "none"
     return {
         "ci": f["ci"],
         "copilot": f"{n} open" if n else "waiting" if f["copilot_asked"]
-        else "clean" if f["copilot"] else "none",
-        "qs": f"{q} open" if q else "clean" if f["rounds"] else "none", "round": f["rounds"],
+        else "clean" if f["copilot_stands"] else "none",
+        "qs": f"{q} open" if q else "clean" if f["rounds_stand"] else "none",
+        "round": f["rounds"],
+        "stale": [bot for bot, stands in (("copilot", "copilot_stands"), ("qs", "rounds_stand"))
+                  if f["copilot" if bot == "copilot" else "rounds"] and not f[stands]],
         "review": review, "reviewers": [] if review == "none" else asked or list(people)}
 
 
@@ -148,9 +157,9 @@ def _sessions(prs: dict, states: list[dict], noise: frozenset[str], pane_of) -> 
 
 def report(read: dict, states: list[dict], pane_of, noise=frozenset(), notes=None) -> dict:
     """What GET /api/prs answers, from `read` (PRTitles.open_prs): a card for each PR, last
-    touched first within its group. `pane_of` says which pane an agent-history entry runs in,
-    `noise` the (repository, branch) pairs checked out where sessions start, `notes` what
-    pr_notes.py knows of a PR."""
+    touched first, but the Ready ones by how long they have waited, longest first. `pane_of`
+    says which pane an agent-history entry runs in, `noise` the (repository, branch) pairs
+    checked out where sessions start, `notes` what pr_notes.py knows of a PR."""
     now = time.time()
     prs = {(f["repo"].lower(), f["number"]): f for f in read["prs"] + read["landed"]}
     heads = {(f["repo"], f["branch"]): f["number"] for f in read["prs"]}
@@ -170,11 +179,16 @@ def report(read: dict, states: list[dict], pane_of, noise=frozenset(), notes=Non
                 if ref not in read["reviews"] \
                 else ("call", f"{f['author']} asked for your review", "you", "reviews")
             card |= {"state": state, "why": why, "who": who, "opened_at": f["opened_at"],
-                     "group": group if touched > now - PARKED else "parked",
+                     # Ready is the user's to act on, however long it has waited.
+                     "group": group if touched > now - PARKED or group == "ready" else "parked",
                      "opener": by["opener"], "size": f["size"], "lines": f["lines"],
                      "files": f["files"], **_cells(f)}
         out.append(card)
     if notes:
         notes.add(out, prs)
-    return {"prs": sorted(out, key=lambda p: -p["touched_at"]), "states": STATES,
+    def order(p):  # since GitHub last saw anything happen to it: a session's look is no news
+        ready = p["group"] == "ready"
+        return not ready, prs[p["repo"].lower(), p["number"]]["touched_at"] if ready \
+            else -p["touched_at"]
+    return {"prs": sorted(out, key=order), "states": STATES,
             **{k: read[k] for k in ("read_at", "complete", "failed")}}

@@ -519,6 +519,8 @@ def pull_requests() -> tuple[dict, dict, dict]:
              "merged_at": at if pr.get("state") == "MERGED" else 0, "draft": False,
              "queued": False, "conflicts": False, "merge": "CLEAN", "ci": "green", "failed": [],
              "threads": 0, "open": {"bots": {}, "people": {}}, "rounds": 0, "copilot": False,
+             "rounds_stand": bool(pr.get("rounds")), "copilot_stands": bool(pr.get("copilot")),
+             "stands": ["mara"],
              "copilot_asked": False, "asked": [], "people": {}, "decision": None, "size": {},
              "lines": [0, 0], "files": 4, **pr, "repo": f"example-org/{pr['repo']}"}
         f["url"] = f"https://{ORG}/{pr['repo']}/pull/{f['number']}"

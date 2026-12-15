@@ -1,6 +1,6 @@
-"""What a Pull requests card says beyond the PR's state: what it does (a model's summary of the
-body), how to check it by hand, its screenshots, and the scratch pages about it. Made on one
-background thread when a page asks, kept on disk until the PR's title or body changes."""
+"""What a Pull requests card says beyond the PR's state: the opening of its body, how to check
+it by hand, its screenshots, and the scratch pages about it. Images are fetched and pages read
+on one background thread when a page asks; the images stay on disk until the body changes."""
 from __future__ import annotations
 
 import hashlib
@@ -20,14 +20,12 @@ from urllib.parse import quote, unquote, urlsplit
 
 from PIL import Image
 
-from . import llm, scratch
-from .classify import _load_prompt
+from . import scratch
 from .pr_titles import PAGE, read_prs
 from .stale import _path, _save
 
 logger = logging.getLogger(__name__)
-WORDS = 60  # the summary's cut: the prompt asks for 45
-BODY = 8000  # characters of a body the model reads
+SAID = 320  # characters of the opening, or of the test line, at most
 RETRY = 900  # seconds before what failed is tried again
 SHOTS, SHOT_BYTES = 6, 12_000_000  # images kept of a PR, and the largest
 SHOT_WIDTH = 900  # as shown opened in place; a screenshot is often several times that
@@ -38,6 +36,8 @@ COMMANDS = {"make", "pytest", "npm", "pnpm", "yarn", "npx", "ruff", "mypy", "tsc
             "lint", "cargo", "terraform", "mkdocs", "asserts"}
 SUITES = ("uv run", "go test", "unit test", "test suite", "tests pass", "test pass", "tests/",
           "test_", "_test.", ".test.")
+BOOKKEEPING = ("stacked on", "depends on", "closes ", "fixes #", "part of #", "builds on #",
+               "follow-up to #", "supersedes #", "generated with", "test:", "screenshots")
 TEST_HEADS = ("how to test", "test plan", "testing plan", "testing", "to test", "tests", "test",
               "verification", "verify", "verified")
 
@@ -48,6 +48,46 @@ def _plain(line: str) -> str:
     for box in ("[ ] ", "[x] ", "[X] "):
         line = line.removeprefix(box)
     return line.strip()
+
+
+def _unlinked(text: str) -> str:
+    """Markdown links as their words, and images gone."""
+    out = ""
+    while (at := text.find("](")) >= 0 and (end := text.find(")", at)) >= 0 \
+            and (start := text.rfind("[", 0, at)) >= 0:
+        image = text[start - 1:start] == "!"
+        out += text[:start - 1] if image else text[:start] + text[start + 1:at]
+        text = text[end + 1:]
+    return (out + text).strip()
+
+
+def _cut(text: str) -> str:
+    return text if len(text) <= SAID else text[:SAID - 3].rsplit(" ", 1)[0] + "…"
+
+
+def opening(body: str, title: str) -> str:
+    """The first sentence the body says for itself: past headings, comments, images, tables,
+    code, and lines of template or bookkeeping ("Stacked on #7"). The title when it has none."""
+    said, skipping = [], ""
+    for raw in body.splitlines():
+        line = raw.strip()
+        if skipping:
+            skipping = "" if skipping in line else skipping
+            continue
+        if line.startswith("```"):
+            skipping = "```"
+        elif line.startswith("<!--") and "-->" not in line:
+            skipping = "-->"
+        prose = line and line[0] not in "#<|!`" and set(line) - set("-=* ") \
+            and not _plain(line).lower().startswith(BOOKKEEPING)
+        if prose:
+            said.append(_unlinked(_plain(line)))
+        elif said:
+            break
+    text = " ".join(said)
+    ends = (at for at in range(1, len(text) - 1) if text[at] == " " and text[at - 1] in ".?!"
+            and not text[at + 1].islower())  # "e.g. a bed" goes on
+    return _cut(text[:next(ends, None)]) or title
 
 
 def test_line(body: str) -> str:
@@ -75,7 +115,7 @@ def test_line(body: str) -> str:
             return ""
         if words & COMMANDS or any(s in text.lower() for s in SUITES):
             return NO_CHECK
-        return text if len(text) <= 320 else text[:317].rsplit(" ", 1)[0] + "…"
+        return _cut(_unlinked(text))
     return ""
 
 
@@ -153,15 +193,13 @@ class Notes:
                 continue
             key = f"{card['repo']}#{card['number']}".lower()
             f = prs[card["repo"].lower(), card["number"]]
-            prompt = _load_prompt("pr_what_prompt.txt")
-            text = f"TITLE: {f['title']}\n\nDESCRIPTION:\n{f['body'][:BODY]}"
-            digest = hashlib.sha256(f"{prompt}\0{text}\0{f['body'][BODY:]}".encode()).hexdigest()
+            digest = hashlib.sha256(f["body"].encode()).hexdigest()
             kept = self._kept.get(key) or {}
-            card.update({"what": kept.get("what", ""), "shots": kept.get("shots", []),
-                     "test": test_line(f["body"]), "pages": self._pages.get(key, [])})
-            if kept.get("key") != digest and card["group"] != "parked" \
-                    and time.time() >= self._later.get(key, 0):
-                todo.append((key, digest, prompt, text, f))
+            card.update({"what": opening(f["body"], f["title"]), "test": test_line(f["body"]),
+                         "shots": kept.get("shots", []), "pages": self._pages.get(key, [])})
+            if ("<img" in f["body"] or "![" in f["body"] or kept) and kept.get("key") != digest \
+                    and card["group"] != "parked" and time.time() >= self._later.get(key, 0):
+                todo.append((key, digest, f))
         if self._working is None or self._working.done():
             try:
                 self._working = self._pool.submit(self._work, todo, {
@@ -172,18 +210,14 @@ class Notes:
     def _work(self, todo: list[tuple], known: set[str]) -> None:
         try:
             self._find_pages()
-            for key, digest, prompt, text, f in todo:
+            for key, digest, f in todo:
                 if self._stopping.is_set():
                     return
-                out = llm.classify_text(prompt, text, kind="pr")
-                what = out.get("what") if isinstance(out, dict) else None
                 shots = self._images(f)
-                if not isinstance(what, str) or shots is None:
+                if shots is None:
                     self._later[key] = time.time() + RETRY
-                    continue
-                words = what.split()
-                self._keep(key, {"key": digest, "shots": shots, "what": " ".join(
-                    words[:WORDS]) + "…" * (len(words) > WORDS)}, known)
+                else:
+                    self._keep(key, {"key": digest, "shots": shots}, known)
         except Exception:
             logger.warning("pull request notes failed", exc_info=True)
 
@@ -199,8 +233,6 @@ class Notes:
     def _images(self, f: dict) -> list[str] | None:
         """The file names of the body's images, fetched; None when GitHub can't be read.
         GitHub signs a private one's link for minutes only, so each is kept, not linked."""
-        if "<img" not in f["body"] and "![" not in f["body"]:
-            return []
         ref = (f["repo"], f["number"])
         html = read_prs([ref], "bodyHTML", PAGE, self._stopping).get(ref)
         if html is None:

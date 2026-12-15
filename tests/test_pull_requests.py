@@ -16,8 +16,9 @@ ME = {"__typename": "User", "login": "me"}
 COPILOT = {"__typename": "Bot", "login": pr_titles.COPILOT}
 
 
-def review(state, author=PERSON, body=""):
-    return {"author": author, "state": state, "submittedAt": "2026-06-02T00:00:00Z", "body": body}
+def review(state, author=PERSON, body="", of="c1"):
+    return {"author": author, "state": state, "submittedAt": "2026-06-02T00:00:00Z", "body": body,
+            "commit": {"oid": of}}
 
 
 ROUND = review("COMMENTED", ME, f"{pr_titles.QS_REVIEW}\n### round 1")
@@ -29,7 +30,8 @@ def thread(opener=COPILOT, last=None, comments=1, resolved=False):
             "last": {"nodes": [{"author": last or opener}]}}
 
 
-def node(number=1, ci="SUCCESS", threads=(), reviews=(ROUND,), asked=(), failed=(), **over):
+def node(number=1, ci="SUCCESS", threads=(), reviews=(ROUND,), asked=(), failed=(),
+         commits=("c1",), **over):
     return {"number": number, "title": f"Bed {number}", "state": "OPEN", "isDraft": False,
             "body": "", "url": f"https://github.com/{REPO}/pull/{number}", "viewerDidAuthor": True,
             "headRefName": f"bed-{number}", "baseRefName": "main", "mergedAt": None,
@@ -43,6 +45,8 @@ def node(number=1, ci="SUCCESS", threads=(), reviews=(ROUND,), asked=(), failed=
             "reviews": {"nodes": list(reviews)},
             "reviewThreads": {"totalCount": len(threads), "nodes": list(threads)[-100:]},
             "older": {"nodes": list(threads)[:100]},
+            "recent": {"nodes": [{"commit": {"oid": oid, "parents": {
+                "totalCount": 2 if oid.startswith("merge") else 1}}} for oid in commits]},
             "commits": {"nodes": [{"commit": {
                 "committedDate": "2026-06-01T00:00:00Z",
                 "statusCheckRollup": ci and {"state": ci, "contexts": {"nodes": [
@@ -91,6 +95,36 @@ REQUIRED = {"reviewDecision": "REVIEW_REQUIRED"}
 def test_a_prs_state_and_next_move(pr, state, why, group):
     got = pull_requests.status(read(pr))
     assert (got[0], got[3]) == (state, group) and why in got[1]
+
+
+@pytest.mark.parametrize(("commits", "reviews", "state", "why"), [
+    (["c0", "c1"], [ROUND], "ready", "reviewed and clean"),
+    (["c1", "c2"], [ROUND], "wait", "new commits have not been reviewed"),
+    (["c1", "c2"], [review("COMMENTED", COPILOT)], "wait", "new commits have not been reviewed"),
+    (["c1", "c2"], [ROUND, review("COMMENTED", COPILOT, of="c2")], "ready", "reviewed and clean"),
+    # A head that only merged main in has nothing new of the PR's own.
+    (["c1", "merge1", "merge2"], [ROUND], "ready", "reviewed and clean"),
+    (["c1", "c2", "merge1"], [ROUND], "wait", "new commits have not been reviewed"),
+    # At its cap the loop ends with the last findings fixed and not read again, by design.
+    (["c1", "c2"], [ROUND] * 3, "ready", "reviewed and clean"),
+    (["c9"], [ROUND], "wait", "new commits have not been reviewed"),  # rewritten history
+    (["c1"], [review("APPROVED")], "ready", "approved by ana"),
+    (["c1", "c2"], [review("APPROVED")], "call", "approved by ana in an earlier round"),
+])
+def test_clean_means_the_commits_that_would_merge(commits, reviews, state, why):
+    got = pull_requests.status(read(node(commits=commits, reviews=reviews)))
+    assert got[0] == state and why in got[1]
+
+
+def test_github_settles_an_approval_where_it_decides():
+    approved = node(commits=["c1", "c2"], reviews=[review("APPROVED")], reviewDecision="APPROVED")
+    assert pull_requests.status(read(approved))[0] == "ready"
+
+
+def test_the_card_says_whose_review_is_of_an_older_commit():
+    card = pull_requests._cells(read(node(commits=["c1", "c2"], reviews=[
+        ROUND, review("COMMENTED", COPILOT, of="c2")])))
+    assert card["copilot"] == "clean" and card["qs"] == "none" and card["stale"] == ["qs"]
 
 
 def test_a_stacked_pr_waits_for_the_one_under_it():
@@ -300,18 +334,19 @@ def test_a_pr_leads_to_the_session_that_touched_it_last(tmp_path, monkeypatch):
     assert "prs" not in again and again["read_at"] == 1.0
 
 
-def test_an_untouched_pr_is_parked_whatever_its_state(monkeypatch):
+def test_an_untouched_pr_is_parked_but_never_a_ready_one(monkeypatch):
     monkeypatch.setattr(agent_history, "on_prs", lambda *_: {})
     monkeypatch.setattr(agent_history, "get_many", lambda _ids: {})
-    def group(now):
-        monkeypatch.setattr(pull_requests.time, "time", lambda: now)
-        prs = {"prs": [read(node())], "landed": [], "reviews": set(), "read_at": 1,
-               "complete": True, "failed": False}
-        (card,) = pull_requests.report(prs, [], None)["prs"]
-        return card["group"], card["state"]
-    touched = facts(node())["touched_at"]
-    assert group(touched + 86400) == ("ready", "ready")
-    assert group(touched + 22 * 86400) == ("parked", "ready")
+    fresh = "2026-07-01T00:00:00Z"
+    newer = {"createdAt": fresh}
+    prs = [node(1, **newer), node(2), node(3, isDraft=True), node(4, isDraft=True, **newer)]
+    monkeypatch.setattr(pull_requests.time, "time", lambda: pr_titles._when(fresh) + 60)
+    got = pull_requests.report({
+        "prs": [read(p) for p in prs], "landed": [], "reviews": set(), "read_at": 1,
+        "complete": True, "failed": False}, [], None)["prs"]
+    # Ready first, the one that has waited longest at the top; the rest newest first.
+    assert [(p["number"], p["group"]) for p in got] == [
+        (2, "ready"), (1, "ready"), (4, "progress"), (3, "parked")]
 
 
 def test_resume_opens_the_session_or_says_why_not(monkeypatch):

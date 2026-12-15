@@ -27,7 +27,8 @@ reviewRequests(first: 10) { nodes { requestedReviewer {
   __typename ... on User { login } ... on Team { name } ... on Bot { login } } } }
 reviewThreads(last: 100) { totalCount nodes { isResolved } }
 older: reviewThreads(first: 100) { nodes { isResolved } }
-reviews(last: 100) { nodes { author { __typename login } state submittedAt body } }
+reviews(last: 100) { nodes { author { __typename login } state submittedAt body commit { oid } } }
+recent: commits(last: 4) { nodes { commit { oid parents(first: 1) { totalCount } } } }
 commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state
   contexts(first: 60) { nodes { ... on CheckRun { name conclusion } ... on StatusContext {
     context state } } } } } } }"""
@@ -40,6 +41,7 @@ _THREAD = """nodes { isResolved opener: comments(first: 1) { totalCount nodes {
   author { __typename login } } } last: comments(last: 1) { nodes { author { login } } } }"""
 THREADS = (f"reviewThreads(last: 100) {{ totalCount {_THREAD} }} "
            f"older: reviewThreads(first: 100) {{ {_THREAD} }}")
+CAP = 3  # qs-review's last round: its findings are fixed and answered, not reviewed again
 QS_REVIEW = "<!-- qs-review -->"  # heads each round qs-review posts, as its app or as the user
 COPILOT = "copilot-pull-request-reviewer"
 BOTS = {COPILOT: "Copilot"}  # a reviewer's login, as the page names it
@@ -156,19 +158,36 @@ def unanswered(pr: dict, author: str | None) -> dict[str, dict[str, int]]:
     return out
 
 
+def _current(pr: dict) -> set[str]:
+    """The commits a review of which still stands: the head, and behind a head that only
+    merged another branch in (two parents), the commit it did that to. GitHub gives no
+    cheaper word on what such a merge changed, so one that resolved a conflict passes too."""
+    out = set()
+    for n in reversed(pr["recent"]["nodes"]):
+        out.add(n["commit"]["oid"])
+        if n["commit"]["parents"]["totalCount"] < 2:
+            break
+    return out
+
+
 def facts(pr: dict) -> dict:
     """What a PR's card (pull_requests.py) is built from, out of its STATUS fields."""
     reviews, threads = pr["reviews"]["nodes"], _all_threads(pr)
     commit = (pr["commits"]["nodes"] or [{}])[0].get("commit") or {}
     roll = commit.get("statusCheckRollup") or {}
     author = (pr["author"] or {}).get("login")
-    people = {}  # each other person's last decisive review, else their last comment
+    current = _current(pr)
+    def covers(r: dict) -> bool: return (r["commit"] or {}).get("oid") in current
+    people, stands = {}, set()  # each other person's last decisive review, else their last
     for r in reviews:
         who = r["author"] or {}
         if who.get("__typename") == "User" and who["login"] != author and (
                 r["state"] in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED")
                 or who["login"] not in people):
-            people[who["login"]] = r["state"]
+            people[who["login"]] = r["state"]  # comment; and whose covers the head
+            (stands.add if covers(r) else stands.discard)(who["login"])
+    copilot = [r for r in reviews if (r["author"] or {}).get("login") == COPILOT]
+    rounds = [r for r in reviews if QS_REVIEW in r["body"]]
     asked = [a for n in pr["reviewRequests"]["nodes"] if (a := n["requestedReviewer"])]
     size = {}
     for f in pr["files"]["nodes"]:
@@ -194,11 +213,13 @@ def facts(pr: dict) -> dict:
         # Past the 200 one read covers, the rest count as open: never clean unseen.
         "threads": pr["reviewThreads"]["totalCount"] - sum(t["isResolved"] for t in threads),
         "open": None,  # of those, the unanswered ones, once read (unanswered)
-        "rounds": sum(QS_REVIEW in r["body"] for r in reviews),
-        "copilot": any((r["author"] or {}).get("login") == COPILOT for r in reviews),
+        "rounds": len(rounds), "copilot": bool(copilot),
+        # Whether each one's last review still stands for what would merge.
+        "rounds_stand": bool(rounds) and (covers(rounds[-1]) or len(rounds) >= CAP),
+        "copilot_stands": bool(copilot) and covers(copilot[-1]),
         "copilot_asked": any(a.get("login") == COPILOT for a in asked),
         "asked": [a.get("login") or a.get("name") for a in asked if a["__typename"] != "Bot"],
-        "people": people, "decision": pr["reviewDecision"],
+        "people": people, "stands": sorted(stands), "decision": pr["reviewDecision"],
         "size": size, "lines": [pr["additions"], pr["deletions"]], "files": pr["changedFiles"],
     }
 

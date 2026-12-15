@@ -23,6 +23,7 @@ const ref = (p) => `${p.repo.split("/")[1]}#${p.number}`;
 const time = (at, how = "") => `<time data-at="${at}" data-how="${how}"></time>`;
 const word = (w) => w === "none" ? '<span class="muted">none</span>' : `<span class="pr-s ${TONES[w] || (w.endsWith(" open") ? "bad" : "")}">${esc(w)}</span>`;
 const cell = (name, value, more = "") => `<div class="pr-cell"><span class="pr-k">${name}</span>${word(value)}${more && `<small>${esc(more)}</small>`}</div>`;
+const older = (p, bot) => p.stale.includes(bot) ? "older commit" : ""; // its last review is not of what would merge
 const code = (s) => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>");
 const lines = ([added, gone]) => `<b class="pr-add">+${added}</b> <b class="pr-del">−${gone}</b>`;
 
@@ -59,12 +60,11 @@ export function setupPrs({ request, post, licon, notice, html, text, pane, paneN
       : `<span>${esc(s.title || "Untitled session")} (ended)</span>${s.resumable ? `<button type="button" data-act="resume">${licon("history", 14)}Resume</button>` : ""}`;
     return `<p class="pr-who">${who}${opener ? `<span class="pr-opener">opened by ${esc(opener)}</span>` : ""}${time(p.touched_at, "touched")}</p>`;
   }
-  // Merge goes to the session that touched the PR last; with none open, the user merges on GitHub.
+  // The send sheet names who it goes to and lets the user change it (app.js, askSend).
   function action(p) {
     if (p.group === "reviews") return `<a class="pr-merge" href="${esc(p.url)}/files" target="_blank" rel="noopener">${licon("external", 14)}Review</a>`;
     if (p.state !== "ready") return `<button type="button" class="pr-merge" data-act="why" aria-disabled="true">Merge</button><small>${esc(p.why.split(":")[0])}</small>`;
-    return p.session?.pane && pane(p.session.pane) ? `<button type="button" class="pr-merge primary" data-act="merge">Merge…</button>`
-      : `<a class="pr-merge" href="${esc(p.url)}" target="_blank" rel="noopener">${licon("external", 14)}Merge on GitHub</a>`;
+    return `<button type="button" class="pr-merge primary" data-act="merge">Merge…</button>`;
   }
   function draw(p) {
     const title = `<a class="pr-ref" href="${esc(p.url)}" target="_blank" rel="noopener">${esc(ref(p))}</a> <b class="pr-title">${esc(p.title)}</b>`;
@@ -75,8 +75,8 @@ export function setupPrs({ request, post, licon, notice, html, text, pane, paneN
     const pages = p.pages.slice(0, 3).map((g) => `<a href="#view=scratch&open=${encodeURI(g.href)}">${licon("images", 14)}${esc(g.title)}${time(g.at)}</a>`).join("");
     const next = `<p class="pr-next"><b>${p.state === "call" ? "Ask" : p.state === "fix" ? "For its session" : "Next"}:</b> ${esc(p.why[0].toUpperCase() + p.why.slice(1))}</p>`;
     return `${head}<div class="pr-top">${next}${session(p)}</div><a class="pr-cell pr-size" href="${esc(p.url)}/files" target="_blank" rel="noopener" title="${p.files} file${p.files === 1 ? "" : "s"} changed">${size || lines(p.lines)}</a>
-      ${cell("CI", p.ci)}${cell("Copilot", p.copilot)}${cell("qs-review", p.qs, p.round ? `round ${p.round}` : "")}${cell("Review", p.review, p.reviewers.join(", "))}
-      <div class="pr-notes">${p.what ? `<p><b>What it does:</b> ${code(p.what)}</p>` : ""}${p.test ? `<p><b>Test:</b> ${code(p.test)}</p>` : ""}
+      ${cell("CI", p.ci)}${cell("Copilot", p.copilot, older(p, "copilot"))}${cell("qs-review", p.qs, [p.round && `round ${p.round}`, older(p, "qs")].filter(Boolean).join(", "))}${cell("Review", p.review, p.reviewers.join(", "))}
+      <div class="pr-notes">${p.what && p.what !== p.title ? `<p><b>What it does:</b> ${code(p.what)}</p>` : ""}${p.test ? `<p><b>Test:</b> ${code(p.test)}</p>` : ""}
       ${shots ? `<div class="pr-shots">${shots}</div>` : ""}${pages ? `<p class="pr-pages">${pages}${p.pages.length > 3 ? `<span class="muted">${p.pages.length - 3} older</span>` : ""}</p>` : ""}</div><div class="pr-act">${action(p)}</div>`;
   }
 
@@ -139,7 +139,7 @@ export function setupPrs({ request, post, licon, notice, html, text, pane, paneN
     if (act === "state") pick({ state: filter().state === button.dataset.state ? null : button.dataset.state });
     if (act === "shot") { const open = big.has(button.dataset.name); big[open ? "delete" : "add"](button.dataset.name); button.setAttribute("aria-expanded", !open); }
     if (act === "why") notice(`${ref(p)} can't merge yet: ${p.why}.`, 6000);
-    if (act === "merge") send(p.session.pane, `merge ${p.url}`);
+    if (act === "merge") send(p.session?.pane, `merge ${p.url}`, p.repo);
     if (act !== "resume" || button.disabled) return;
     button.disabled = true;
     try { opened((await post("/api/prs/resume", { session_id: p.session.session_id }, 30000)).pane_id); }

@@ -24,6 +24,18 @@ def test_the_line_to_check_by_hand(body, line):
     assert pr_notes.test_line(body) == line
 
 
+@pytest.mark.parametrize(("body", "said"), [
+    ("## Why\n\nBeds get lost. A plan finds them.\n", "Beds get lost."),
+    (("<!-- fill\nthis in -->\n# Beds\n**Stacked on #7.**\n\nShows [the plan](x), e.g. a bed,\n"
+      "as a map.\n\nMore."), "Shows the plan, e.g. a bed, as a map."),
+    ("![shot](x)\n```\nmake beds\n```\n- Draws beds", "Draws beds"),
+    ("| a | b |\n---\nCloses #3", "Beds"),
+    ("", "Beds"),
+])
+def test_what_the_body_says_first(body, said):
+    assert pr_notes.opening(body, "Beds") == said
+
+
 def test_the_prs_a_page_names():
     text = """<a href="https://github.com/Example-Org/garden/pull/8/files">8</a>
     https://github.com/example-org/shed/pull/12. https://github.com/example-org/shed/issues/3"""
@@ -32,9 +44,9 @@ def test_the_prs_a_page_names():
 
 @pytest.fixture
 def world(tmp_path, monkeypatch):
-    """Notes over a scratch folder, a fake model and a fake GitHub."""
+    """Notes over a scratch folder and a fake GitHub."""
     class World:
-        asked, bodies, html = [], {}, '<p><img src="https://camo.githubusercontent.com/a"></p>'
+        read, html = [], '<p><img src="https://camo.githubusercontent.com/a"></p>'
 
         def card(self, body, group="ready"):
             card = {"repo": KEY[0], "number": KEY[1], "state": "ready", "group": group}
@@ -43,15 +55,17 @@ def world(tmp_path, monkeypatch):
             self.notes._working.result()
             return card
 
+        def github(self, refs, *_):
+            self.read.append(refs)
+            return {refs[0]: {"bodyHTML": self.html}} if self.html else {}
+
     w = World()
     png = io.BytesIO()
     Image.new("RGB", (1800, 600), "green").save(png, "PNG")
     monkeypatch.setattr(pr_notes, "_path", lambda name: tmp_path / name)
     monkeypatch.setattr(pr_notes, "_save",
                         lambda name, data: (tmp_path / name).write_text(json.dumps(data)))
-    monkeypatch.setattr(pr_notes.llm, "classify_text", lambda _system, text, kind: (
-        w.asked.append((kind, text)) or {"what": "You can drag a bed."}))
-    monkeypatch.setattr(pr_notes, "read_prs", lambda refs, *_: {refs[0]: {"bodyHTML": w.html}})
+    monkeypatch.setattr(pr_notes, "read_prs", w.github)
     monkeypatch.setattr(pr_notes, "_bytes", lambda _src: png.getvalue())
     for name, prs in (("beds", 1), ("roll-up", 40)):
         (tmp_path / "scratch" / name).mkdir(parents=True)
@@ -63,28 +77,29 @@ def world(tmp_path, monkeypatch):
     w.notes.close()
 
 
-def test_a_note_is_made_once_and_kept_until_the_body_changes(world):
+def test_images_are_fetched_once_and_kept_until_the_body_changes(world):
     body = "Drag a bed. ![shot](x)"
-    assert world.card(body)["what"] == ""  # shown without it, until it is made
+    assert world.card(body)["shots"] == []  # shown without, until they are fetched
     card = world.card(body)
-    assert card["what"] == "You can drag a bed." and [k for k, _ in world.asked] == ["pr"]
+    assert card["what"] == "Drag a bed." and len(world.read) == 1
     assert [p["title"] for p in card["pages"]] == ["Two ways to lay a bed"]  # not the roll-up
     with Image.open(world.notes.shots / card["shots"][0]) as shot:
         assert shot.width == pr_notes.SHOT_WIDTH
-    assert pr_notes.Notes()._kept == world.notes._kept  # a restart asks nothing again
-    world.card("Drag a bed, or drop it.")
-    assert len(world.asked) == 2
-    assert not list(world.notes.shots.glob("*"))  # the new body shows no image
+    assert pr_notes.Notes()._kept == world.notes._kept  # a restart fetches nothing again
+    world.html = "<p>Drag a bed.</p>"
+    world.card("Drag a bed.")
+    assert world.card("Drag a bed.")["shots"] == []
+    assert len(world.read) == 2 and not list(world.notes.shots.glob("*"))
 
 
-def test_a_parked_pr_costs_no_call_and_a_failed_one_waits(world, monkeypatch):
-    world.card("x", group="parked")
-    assert not world.asked
-    monkeypatch.setattr(pr_notes.llm, "classify_text",
-                        lambda *_a, **_k: world.asked.append(1))  # None: the call failed
-    world.card("x")
-    world.card("x")
-    assert len(world.asked) == 1
+def test_nothing_is_fetched_for_a_parked_pr_and_a_failure_waits(world):
+    world.card("![shot](x)", group="parked")
+    world.card("No image.")
+    assert not world.read
+    world.html = None
+    world.card("![shot](x)")
+    world.card("![shot](x)")
+    assert len(world.read) == 1
 
 
 def test_images_come_from_github_alone(monkeypatch):

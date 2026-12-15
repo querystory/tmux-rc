@@ -967,6 +967,11 @@ dialog.beside .dialog-heading { min-height: var(--bar); }
 #expunge-confirm, #expunge-cancel, #send-go, #send-edit, #send-cancel { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 48px; margin-top: 16px; border: 1px solid var(--red); border-radius: 6px; font-weight: 600; }
 #send-go { border-color: var(--accent); color: var(--accent); }
 #send-where { color: var(--muted); font-size: 13px; }
+/* Who it goes to, where the app offers the choice: the list opens in the sheet, not over it. */
+#send-to-picker { margin: 4px 0 12px; }
+#send-to-picker summary { min-height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px; }
+#send-to-picker summary span::before { content: "To: "; color: var(--muted); }
+#send-to-picker .header-picker-menu { position: static; max-height: 40vh; margin-top: 4px; overflow-y: auto; box-shadow: none; }
 #expunge-cancel, #send-edit, #send-cancel { margin-top: 8px; border-color: var(--line); font-weight: 400; }
 .header-picker-menu input { accent-color: var(--accent); }
 
