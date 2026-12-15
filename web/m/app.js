@@ -1182,17 +1182,18 @@ function askSend(ask, by = new URL($("viewer-out").href).pathname, picked = null
   if (!ask) return;
   const { text: line } = ask, go = $("send-go"), to = $("send-to");
   let pane, name;
-  const aim = (p) => {
-    pane = p; name = paneName(p);
-    text($("send-what"), `Send "${line}" to ${name}?`);
-    text($("send-where"), `${p.tool} in ${p.session}, window ${p.window_index}. Asked by ${by}.`);
-    go.disabled = true; clearTimeout(sendReady); sendReady = setTimeout(() => { go.disabled = false; }, 500);
+  const aim = (p) => { // at nobody yet, when `picked` is to say who
+    pane = p; name = p && paneName(p);
+    text($("send-what"), p ? `Send "${line}" to ${name}?` : `Send "${line}" to which session?`);
+    text($("send-where"), `${p ? `${p.tool} in ${p.session}, window ${p.window_index}. ` : ""}Asked by ${by}.`);
+    $("send-edit").disabled = !p;
+    go.disabled = true; clearTimeout(sendReady); if (p) sendReady = setTimeout(() => { go.disabled = false; }, 500);
   };
   aim(ask.pane);
   $("send-to-picker").hidden = !picked;
   if (picked) {
-    html(to, panes.filter((p) => AGENT_TOOLS.has(p.tool)).sort(newestFirst).map((p) => `<option value="${esc(viewerKey(p))}">${esc(paneWhere(p))}</option>`).join(""));
-    to.value = viewerKey(pane); paintSendTo();
+    html(to, (pane ? "" : '<option value="">Choose a session</option>') + panes.filter((p) => AGENT_TOOLS.has(p.tool)).sort(newestFirst).map((p) => `<option value="${esc(viewerKey(p))}">${esc(paneWhere(p))}</option>`).join(""));
+    to.value = pane ? viewerKey(pane) : ""; paintSendTo();
     to.onchange = () => { const p = panes.find((q) => viewerKey(q) === to.value); if (p) { picked(p); aim(p); } };
   }
   go.onclick = async () => { // still the same agent pane it named (the feed moved on meanwhile), and bound to it

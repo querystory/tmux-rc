@@ -201,7 +201,8 @@ class Board:
                 self._failed = "the export can't be read"
         on_panes, found, here = _refs(states), {}, self._running.result()
         self.clones.find(rows, {repo for repo, _ in tracked})
-        on_branch = {(at["key"], at["branch"]): s["pane_id"] for s in states
+        on_branch = {(at["key"], at["branch"]): s["pane_id"] for s in sorted(
+                         states, key=lambda s: float(s.get("last_activity_at") or 0))
                      if s.get("tool") in AGENT_TOOLS and (at := holding(rows, s.get("cwd")))}
         for repo in sorted({repo for repo, _ in tracked}):
             if self._stopping.is_set():
@@ -238,11 +239,11 @@ class Board:
 
 def whose(f: dict, opener: tuple[str, float] | None, panes: dict[str, str],
           lister: str | None) -> dict:
-    """Who a PR leads to: the session that opened it, where it is open or else the pane on its
-    branch; one that ended is resumed. Only with no opener known is it a pane that lists it,
+    """Who a PR leads to: the pane on its branch, as who last worked on it, else the session that
+    opened it; one that ended can be resumed. Only with no opener known is it a pane that lists it,
     and the page says so: a coordinator's screen is full of PRs it never worked on."""
     sid = opener[0] if opener and opener[1] <= f.get("opened_at", opener[1]) else None
-    if (pane := panes.get(sid) or f.get("on_branch")) or sid:
+    if (pane := f.get("on_branch") or panes.get(sid)) or sid:
         return {"pane": pane, "session_id": sid, "listed": False}
     return {"pane": lister or panes.get(f.get("kept")), "session_id": f.get("kept"), "listed": True}
 

@@ -242,6 +242,8 @@ def test_a_line_leads_to_who_opened_it_not_to_a_pane_that_lists_it(world, tmp_pa
     assert who() == ("%4", "top", False)
     world.live = {"top": {"tmux_pane": "%2"}}
     world.states += [{"pane_id": "%2"}]
+    assert who() == ("%4", "top", False)  # on its branch: at work on it since
+    world.states[-2]["cwd"] = str(world.copy)
     assert who() == ("%2", "top", False)
 
 
