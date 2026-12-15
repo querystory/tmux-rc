@@ -122,6 +122,18 @@ CASES = {
     "a quote ending in code, straight above prose": (
         "For the sign:\n\n> Run:\n> ```\n> make seeds\n> ```\nThat's all.", [],
         [("For the sign", "Run:\n```\nmake seeds\n```")]),
+    "a quoted list whose item runs on unmarked": (
+        "For the sign:\n\n> - Pick the beans\nand the peas.\n\nThat's all.", [],
+        [("For the sign", "- Pick the beans\nand the peas.")]),
+    "nested settings written without a fence": (
+        "Add this:\n\nbed:\n  side: north\n\nThen restart.", ["bed:\n  side: north"],
+        [("Picked", "bed:\n  side: north")]),
+    "a command like the block's but for a space": (
+        'Run:\n\n```\ngrep "a b" beds.txt\n```\n\nor `grep "a  b" beds.txt`.',
+        ['grep "a  b" beds.txt'],
+        [("Run", 'grep "a b" beds.txt'), ("Picked", 'grep "a  b" beds.txt')]),
+    "a quoted value mid-sentence keeps its quotes": (
+        'Set the id to "01234" in the form.', ['"01234"'], [("Picked", '"01234"')]),
     "a quote straight above the next list item": (
         "1. Post this:\n   > Beans are late.\n2. Then rest.", [],
         [("Post this", "Beans are late.")]),
@@ -222,6 +234,8 @@ def test_a_message_not_on_screen_gives_no_button():
     # A short block's letters inside other words are no sign of it.
     other = f"{VISIBLE_SCREEN}\n● File search, then fi, returned no results\n{RULE}\n❯ \n{RULE}"
     assert _copies("End it:\n\n```\nfi\n```", screen=other)[0] == []
+    other = f"{VISIBLE_SCREEN}\n● Next:\n\n  make\n{RULE}\n❯ \n{RULE}"
+    assert _copies("Build it:\n\n```\ncd bed\nmake\n```", screen=other)[0] == []
 
 
 def test_a_draft_stays_when_the_agent_says_one_thing_more():
