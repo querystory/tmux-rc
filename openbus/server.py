@@ -14,6 +14,7 @@ import asyncio
 import hashlib
 import io
 import itertools
+import json
 import logging
 import math
 import mimetypes
@@ -34,6 +35,7 @@ from collections.abc import Callable
 from contextlib import asynccontextmanager, suppress
 from dataclasses import replace
 from functools import partial
+from gzip import compress
 from http import HTTPStatus
 from pathlib import Path
 from typing import Annotated, Literal
@@ -74,6 +76,7 @@ if os.environ.get("TMUXRC_PREFER_IPV4", "1") != "0":
     )
 
 from fastapi import FastAPI, HTTPException, Query, Request, UploadFile  # noqa: E402
+from fastapi.encoders import jsonable_encoder  # noqa: E402
 from fastapi.responses import (  # noqa: E402
     HTMLResponse,
     PlainTextResponse,
@@ -114,8 +117,9 @@ from .llm import clear_trace, last_error, usage_totals  # noqa: E402
 from .peers import Fleet, PeerProxy  # noqa: E402
 from .plan_usage import ENV, PlanUsage, canonical  # noqa: E402
 from .push import ONE_KEY, PushManager, claim_question, contract, pane_input  # noqa: E402
+from .shared import Shared  # noqa: E402
 from .watcher import Watcher, _fingerprint  # noqa: E402
-from .worktrees import Worktrees  # noqa: E402
+from .worktrees import Worktrees, holding  # noqa: E402
 
 # One standard, human-readable log format for ALL loggers (uvicorn included — main()
 # passes log_config=None so its loggers propagate here instead of using its own):
@@ -905,7 +909,7 @@ def get_usage(past: float = 0):
 
 
 @app.get("/api/state")
-async def get_state(v: int | None = None, bg: int | None = None):
+async def get_state(request: Request, v: int | None = None, bg: int | None = None):
     """Deck state for the phone. With `?v=<version>` this LONG-POLLS: it holds until the
     watcher's state_version passes `v` (a pane switch, add/remove, label/activity change,
     or new events on any pane) or ~25s elapses, then returns the fresh state plus the new
@@ -916,7 +920,6 @@ async def get_state(v: int | None = None, bg: int | None = None):
     w = app.state.watcher
     if not bg:
         w.note_deck_poll()
-    push = getattr(app.state, "push", None)
     # With other machines (peers.py) the version adds their changes to this watcher's, so
     # either one ends the hold. Both only grow, and so does the sum.
     fleet = getattr(app.state, "fleet", None)
@@ -927,14 +930,36 @@ async def get_state(v: int | None = None, bg: int | None = None):
     if v is not None and v == version + (fleet.seq if fleet else 0) and version > 0:
         wait = w.wait_for_state_change(version, STATE_HOLD_SECONDS)
         await (fleet.hold(wait) if fleet else wait)
-    # Snapshot version and panes together, AFTER any wait: re-read the version so the echo
-    # matches what we're about to serialize, and shallow-copy each pane dict so the worker
-    # thread's in-place updates (the fast tmux_active flip) can't mutate objects mid-encode.
-    version = w.state_version()
+    # AFTER any wait. A change wakes every open tab at once; they share one answer.
+    body, packed = await _state_answer()
+    zipped = "gzip" in request.headers.get("accept-encoding", "")
+    return Response(packed if zipped else body, media_type="application/json", headers={
+        "Vary": "Accept-Encoding", **({"Content-Encoding": "gzip"} if zipped else {})})
+
+
+def _encoded_state() -> tuple[bytes, bytes]:
+    """The /api/state answer, plain and gzipped, made on a worker thread: for a big fleet
+    that takes long enough that on the event loop every other request waited behind it."""
+    body = json.dumps(_state(), ensure_ascii=False, allow_nan=False, separators=(",", ":"),
+                      default=jsonable_encoder).encode()
+    return body, compress(body, 5)
+
+
+_state_answer = Shared(_encoded_state)
+
+
+def _state() -> dict:
+    w = app.state.watcher
+    push, fleet = getattr(app.state, "push", None), getattr(app.state, "fleet", None)
+    # Snapshot the versions BEFORE what they count, so a change landing in between is at
+    # worst sent twice, and shallow-copy each pane dict so the worker thread's in-place
+    # updates (the fast tmux_active flip) can't mutate objects mid-encode.
+    version = w.state_version() + (fleet.seq if fleet else 0)
     panes = [dict(s) for s in w.states]
     if held := getattr(app.state, "worktrees", None):  # the Fleet graph's Repo and Worktree lenses
+        places = {t["path"]: t for t in held.rows}
         for s in panes:
-            s["worktree"] = held.where(s.get("cwd"))
+            s["worktree"] = holding(places, s.get("cwd"))
     # Each question carries what a push nonce binds: its contract digest and the input
     # generation its parse captured, plus that parse's frame. A menu answer names all
     # three, and /send refuses it once the pane holds a different ask, has taken input
@@ -952,7 +977,7 @@ async def get_state(v: int | None = None, bg: int | None = None):
     if fleet:  # every pane says whose it is; a peer's arrive prefixed, fp and all
         panes = [{**s, "machine": host} for s in panes] + fleet.panes()
     return {
-        "version": version + (fleet.seq if fleet else 0),  # echo: the client re-holds on it
+        "version": version,  # echo: the client re-holds on it
         # This machine first, then each peer and whether it answers; one machine: none.
         "machines": fleet.machines(host) if fleet else [],
         "stale": w.is_stale(),
