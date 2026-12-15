@@ -9,9 +9,10 @@ import { renderChatMarkdown } from "/chat-markdown.js";
 
 const JSON_POST = (body) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 const REFRESH_MS = 15000, OPENING_S = 30; // how long a pane just opened may take to reach /api/state
-// A model as its agent's screen names it, unless it says the same of two that this agent was given.
+// A model as its agent's screen names it, unless it says the same of two that this agent was given:
+// then as they were chosen.
 const ran = (e) => e.ran || e.model?.split("/").pop();
-const modelOf = (run, e) => { const all = run.entries.filter((x) => x.label === e.label); return (all.some((x) => all.some((y) => ran(x) === ran(y) && x.model !== y.model)) && e.model) || ran(e); };
+const modelOf = (run, e) => { const all = run.entries.filter((x) => x.label === e.label); return all.some((x) => all.some((y) => ran(x) === ran(y) && x.model !== y.model)) ? e.model || "Default model" : ran(e); };
 const named = (run, e) => [e.label, modelOf(run, e)].filter(Boolean).join(" · ");
 const count = (n) => n < 1e3 ? `${n}` : n < 999500 ? `${Math.round(n / 1e3)}k` : `${(n / 1e6).toFixed(1)}M`;
 const span = (s) => { const m = Math.round(s / 60); return s < 60 ? `${s}s` : m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`; };

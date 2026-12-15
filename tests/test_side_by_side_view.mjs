@@ -598,7 +598,7 @@ test("a run opens at its name, Back returns to the list where it was left, and f
   try {
     const page = await api.open(demo.PHONE, "light", "#view=compare", undefined, withRun((run, d) => {
       run.entries.push({ ...run.entries[0], model: "other/large-2" }); // its screen says the same of both
-      Object.assign(run.entries[1], { ran: "example/large-2" }); // and of this one what would tell them apart
+      Object.assign(run.entries[1], { model: null, ran: "example/large-2" }); // and of this one what would tell them apart
       d.runs = [...d.runs, ...Array.from({ length: 8 }, (_, i) => ({ ...run, id: `copy${i}` }))];
     }));
     const landing = (top) => page.evaluate((y) => { const l = document.getElementById("landing"); if (y != null) l.scrollTop = y; return l.scrollTop; }, top);
@@ -608,7 +608,7 @@ test("a run opens at its name, Back returns to the list where it was left, and f
     await page.evaluate(() => document.querySelectorAll(".sbs-run")[3].click());
     await page.waitForSelector(".sbs-entry");
     assert.equal(await landing(), 0);
-    assert.deepEqual(await page.locator(".sbs-entry h3").allTextContents(), ["OpenCode · example/large-2", "OpenCode · example/small-2", "Codex · GPT Example", "OpenCode · other/large-2"]);
+    assert.deepEqual(await page.locator(".sbs-entry h3").allTextContents(), ["OpenCode · example/large-2", "OpenCode · Default model", "Codex · GPT Example", "OpenCode · other/large-2"]);
     const rows = async (width) => { await page.setViewportSize({ width, height: 900 }); // how many cards each row has, its buttons in line
       const at = await page.evaluate(() => [...document.querySelectorAll(".sbs-entry")].map((x) => [x.getBoundingClientRect().top, x.querySelector("[data-pick]").getBoundingClientRect().bottom].map(Math.round).join()));
       return [...new Set(at)].map((r) => at.filter((x) => x === r).length); };
