@@ -26,7 +26,7 @@ from collections import Counter
 from collections.abc import Callable, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
-from functools import cached_property, lru_cache
+from functools import cached_property, lru_cache, wraps
 
 logger = logging.getLogger(__name__)
 
@@ -774,6 +774,23 @@ _CELL_RE = re.compile(_ANSI.pattern + "|.")
 _TRAILING_BLANK = re.compile(r"[ \t]+(?=(?:" + _SGR.pattern + r"|[ \t])*$)")
 
 
+# The watcher captures every pane every tick, nearly all unchanged, and reading a screen (here
+# and in watcher._fingerprint) walks it a character at a time: so the last readings are kept.
+# More of them than a big fleet has panes, or the oldest would go just before its turn; only
+# of a tick's captures, since the 800 rows a first summary reads would add up, read once.
+SCREENS_KEPT = 256
+SCREEN_MAX = 1 << 16
+
+
+def _kept(read: Callable[[str, int], str]) -> Callable[[str, int], str]:
+    cached = lru_cache(maxsize=SCREENS_KEPT)(read)
+
+    @wraps(read)
+    def kept(out: str, width: int) -> str:
+        return (cached if len(out) <= SCREEN_MAX else read)(out, width)
+    return kept
+
+
 def _cell_width(ch: str) -> int:
     if unicodedata.category(ch) in ("Mn", "Me", "Cf"):  # marks, selectors, joiners
         return 0
@@ -809,6 +826,7 @@ def _panel_halves(rows: list[str], bars, width: int, col: int) -> dict[int, tupl
     return halves if any(lefts) and any(rights) and not closed else None
 
 
+@_kept
 def split_side_panel(text: str, width: int) -> str:
     """Move a side panel out of the raw viewport rows into a SIDE_PANEL block above it,
     trying each column of bars, most common first (a gutter may tie with the panel's).
@@ -926,6 +944,7 @@ def _mark_dim(text: str) -> str:
 VIEWPORT_ROWS = 150
 
 
+@_kept
 def _bottom_viewport(out: str, width: int) -> str:
     """Move the VISIBLE_SCREEN boundary down to VIEWPORT_ROWS inked rows above the last,
     counted in the physical rows a -J-joined line wrapped across at `width` cells."""
@@ -939,24 +958,6 @@ def _bottom_viewport(out: str, width: int) -> str:
     if not mark or cut < 2:
         return out
     return "\n".join([head + "\n".join(rows[1:cut]), mark, *rows[cut:]])
-
-
-# The watcher captures every pane every tick, nearly all unchanged, and reading a screen (here
-# and in watcher._fingerprint) walks it a character at a time: so the last readings are kept.
-# More of them than a big fleet has panes, or the oldest would go just before its turn; only
-# of a tick's captures, since the 800 rows a first summary reads would add up, read once.
-SCREENS_KEPT = 256
-SCREEN_MAX = 1 << 16
-
-
-@lru_cache(maxsize=SCREENS_KEPT)
-def _kept_viewport(out: str, width: int) -> str:
-    return split_side_panel(_bottom_viewport(out, width), width)
-
-
-def _viewport(out: str, width: int) -> str:
-    """The screen's boundary and side panel set where the classifier reads them."""
-    return (_kept_viewport if len(out) <= SCREEN_MAX else _kept_viewport.__wrapped__)(out, width)
 
 
 def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False) -> str:
@@ -992,7 +993,7 @@ def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False) -
         out, cursor = out.rstrip("\n").rsplit("\n", 1)  # its row minus the height, the width
         cursor, width, *alt = cursor.split()  # and whether the alternate screen is up
         # Both add or move rows above the viewport only: the cursor's offset still holds.
-        out = _viewport(out, int(width))
+        out = split_side_panel(_bottom_viewport(out, int(width)), int(width))
         tail = "\n" * (not _ANSI.sub("", "".join(out.split("\n")[int(cursor):])).strip())
         out = _mark_placeholder(_mark_dim(_materialize_links(out)))
     else:
