@@ -25,6 +25,16 @@ def _fresh_cache(monkeypatch):
     monkeypatch.setattr(agent_history, "get_many", lambda _ids: {})
     monkeypatch.setattr(agent_history, "reconcile", lambda: None)  # never this machine's index
     monkeypatch.setattr(scratch, "daemon_panes", set)  # nor this machine's Codex daemons
+    yield
+    _searched()  # none outlives its test's stubs
+
+
+def _searched():
+    """Wait for the author searches under way."""
+    for t in threading.enumerate():
+        if t.name == scratch.SEARCHER:
+            t.join(10)
+            assert not t.is_alive()
 
 
 def _folder(root, name, at, meta=None, page="<title>Its own title</title>"):
@@ -119,28 +129,42 @@ def test_a_closed_pane_falls_back_to_the_transcript_once(tmp_path, monkeypatch):
 
 
 def test_the_gallery_never_waits_for_the_author_search(tmp_path, monkeypatch):
-    asked, answer = threading.Event(), threading.Event()
-    searches = []
+    asked, answer, searches = threading.Event(), threading.Event(), []
 
     def writers(_pattern, due):
         searches.append(set(due))
         asked.set()
         assert answer.wait(10)
-        return {"gone": {"session_id": "s1"}}
+        return {n: {"session_id": f"s-{n}"} for n in due}
 
     monkeypatch.setattr(agent_history, "writers", writers)
-    _folder(tmp_path, "gone", 1000)
+    # Named by Codex's shared daemon, so %6 may not be its writer's: no card says so yet.
+    _folder(tmp_path, "tides", time.time(), {"pane": "%6"})
+    states = [{"pane_id": "%6", "tool": "codex", "session": "s", "window_name": "first"}]
     try:
-        for _ in range(3):  # answered while the search runs, and one search for them all
-            assert "Its own title" in scratch.page(tmp_path, [], [], STYLE)
-            assert asked.wait(10)
-        assert searches == [{"gone"}]
+        page = scratch.page(tmp_path, states, [], STYLE)  # answered while the search runs
+        assert asked.wait(10)
+        assert "tides" in page and "s:first" not in page
+        _folder(tmp_path, "late", time.time())  # landed meanwhile: searched for after
+        scratch.page(tmp_path, states, [], STYLE)
+        before = scratch.tag(scratch.items(tmp_path), states)
     finally:
         answer.set()
-    for t in threading.enumerate():
-        if t.name == "scratch-writers":
-            t.join(10)
-    assert json.loads((tmp_path / "gone" / "meta.json").read_text())["agent_session"] == "s1"
+    _searched()
+    assert searches == [{"tides"}, {"late"}]
+    assert json.loads((tmp_path / "late" / "meta.json").read_text())["agent_session"] == "s-late"
+    assert scratch.tag(scratch.items(tmp_path), states) != before  # the open gallery reloads
+
+
+def test_a_page_being_made_has_not_stopped_while_its_writer_is_searched_for(tmp_path,
+                                                                          monkeypatch):
+    monkeypatch.setattr(agent_history, "writers", lambda *_: {})
+    (tmp_path / "wip").mkdir()
+    (tmp_path / "wip" / "meta.json").write_text(json.dumps({"pane": "%6"}))
+    listed = scratch.items(tmp_path)
+    states = [{"pane_id": "%6", "tool": "codex", "session": "s", "activity": "running"}]
+    scratch.resolve(listed, states, [])
+    assert (listed[0]["pane"], listed[0]["sure"], listed[0]["state"]) == (None, False, "working")
 
 
 def test_a_codex_panes_meta_json_is_checked_against_the_transcript(tmp_path, monkeypatch):

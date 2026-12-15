@@ -132,12 +132,13 @@ const root = document.documentElement, archived = root.classList.contains("archi
 // Live: while it is seen, the gallery asks whether its listing changed (a folder came, went or
 // changed, a thumbnail landed) and reloads to show it, unless a filter is being typed or
 // cards are being selected. An image, which loads only on a change: the sandbox allows no fetch.
-// One ask at a time (or a minute on): stacked on a slow daemon, they kept it slow.
-let asked = 0;
-const check = () => { if (document.visibilityState !== "visible" || Date.now() - asked < 60000) return;
-  const img = new Image(); asked = Date.now();
-  img.onerror = () => { asked = 0; };
-  img.onload = () => { asked = 0; box.value || document.activeElement === box || root.classList.contains("selecting") || location.reload(); };
+// One ask at a time, given up on after a minute: stacked on a slow daemon, they kept it slow.
+let asking = null, asked = 0;
+const check = () => { if (document.visibilityState !== "visible" || asking && Date.now() - asked < 60000) return;
+  const img = asking = new Image(); asked = Date.now();
+  const answered = () => asking === img && !(asking = null);
+  img.onerror = answered;
+  img.onload = () => answered() && (box.value || document.activeElement === box || root.classList.contains("selecting") || location.reload());
   img.src = `./?${archived ? "archived&" : ""}seen=LISTING_TAG&t=${Date.now()}`; };
 setInterval(check, 5000);
 document.addEventListener("visibilitychange", check);

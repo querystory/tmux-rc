@@ -42,6 +42,7 @@ _MENTION = r"(scratch|SCRATCH_[A-Z_]+)/[^]/\"'\\<>()[{}`,;:*|?#[:space:]]+"
 _RETRY = 600
 _FRESH = 86400  # a miss is retried while its folder is this young: after that, never found
 _LOCK = threading.Lock()
+SEARCHER = "scratch-writers"  # the author search's threads
 _ACT = threading.Lock()  # one Archive, Restore or Delete batch at a time
 _BIND = threading.Lock()  # one bind() read-merge-replace at a time
 _META = threading.Lock()  # one meta.json read-merge-replace at a time (authors, descriptions)
@@ -393,8 +394,8 @@ def listing(root: Path, *, archived: bool = False) -> list[dict]:
 def tag(listed: list[dict], states: list[dict] = ()) -> str:
     """What the open gallery compares to see that it changed: a folder came, went or
     changed (its page too, say renamed to its index), its thumbnail, title or description
-    landed, an update began or ended, a page was moved to a pane (bind), or a page in
-    progress or being updated stopped (by `states`, the panes: its agent's pane closed or
+    landed, its author was found, an update began or ended, a page was moved to a pane
+    (bind), or a page in progress or being updated stopped (by `states`, the panes: its agent's pane closed or
     went quiet, or it got too old), or may have started again. Only that: working and quiet
     look the same. In no particular order, as the gallery sorts after listing."""
     panes = {s.get("pane_id"): s for s in states}
@@ -407,7 +408,7 @@ def tag(listed: list[dict], states: list[dict] = ()) -> str:
                         i["since"]) == "stopped"
     return str(hash((*sorted((i["name"], i["href"], i["updated"], i["pending"], i["thumb"],
                               i["title"], i["description"], i["updating"], i["publish"],
-                              i["publish_failed"]) for i in listed),
+                              i["publish_failed"], i["session_id"]) for i in listed),
                      json.dumps(load(BINDINGS, {}), sort_keys=True),
                      # and its meta.json rewritten (another agent took it over) or its pane back
                      *sorted((i["name"], i["named"], stopped(i), bool(_open(i, panes)))
@@ -419,8 +420,10 @@ def items(root: Path) -> list[dict]:
     if not root.is_dir():  # an archive not made yet
         return []
     files = _files(root, root)
-    return sorted(filter(None, (read(root, f, files[f.name]) for f in root.iterdir())),
-                  key=lambda i: -i["updated"])
+    listed = sorted(filter(None, (read(root, f, files[f.name]) for f in root.iterdir())),
+                    key=lambda i: -i["updated"])
+    _due(listed)  # the authors found, for tag
+    return listed
 
 
 def opened(root: Path, visits: list[tuple[str, float]], n: int,
@@ -484,17 +487,22 @@ def _due(todo: list[dict]) -> list[dict]:
         or (now - _missed[key] > _RETRY and now - i["since"] < _FRESH))]
 
 
-def _writers(todo: list[dict], *, wait: bool) -> None:
+def _writers(todo: list[dict], *, wait: bool) -> set[str]:
     """Fill in each item's missing `session_id`, searching the transcripts for it: in the
     background unless `wait`, for a later load to show. The search takes seconds on an idle
-    machine and a minute on a busy one, and a page held for it was blank that long."""
+    machine and a minute on a busy one, and a page held for it was blank that long. Returns
+    the names nothing is known of yet, their first search still to answer."""
     if not (due := _due(todo)):
-        return
+        return set()
     if wait:
         _search(due)
-    elif not _LOCK.locked():  # copies: the caller goes on reading its own
-        threading.Thread(target=_search, args=([dict(i) for i in due],), daemon=True,
-                         name="scratch-writers").start()
+        return set()
+    first = {i["name"] for i in due if _key(i) not in _missed}
+    # Copies: the caller goes on reading its own. One thread a load: it waits for the search
+    # under way, then looks only for what that one did not.
+    threading.Thread(target=_search, args=([dict(i) for i in due],), daemon=True,
+                     name=SEARCHER).start()
+    return first
 
 
 def _search(todo: list[dict]) -> None:
@@ -728,7 +736,7 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     sure = {p for p, s in panes.items() if s.get("tool") != "codex" and p not in daemons}
     account = {p: a for a in profiles for p in a.get("panes", [])}
     todo = [i for i in listed if i["pane"] not in sure]
-    _writers(todo, wait=wait)
+    searching = _writers(todo, wait=wait)
     ids = sorted({i["session_id"] for i in todo if i["session_id"]})
     running = agent_history.get_many(ids) or {} if ids else {}
     open_in = {sid: pane_of(e) for sid, e in running.items()}  # asks tmux: once a session
@@ -743,13 +751,15 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
         # found but gone from every pane has stopped, however recent the folder; one alive
         # that no pane shows (Codex without `session-id` in its status bar) works on by time.
         # A daemon's pane never stands for a writer found: it names whoever started Codex.
-        stand = None if s and i["pane"] in daemons else i["pane"]
+        # Nor does an unsure pane while its writer is first searched for: it may be another's.
+        unknown = i["name"] in searching and i["pane"] not in sure
+        stand = None if unknown or (s and i["pane"] in daemons) else i["pane"]
         at = stand if s.get("running_unknown") else open_in.get(s.get("session_id"), stand)
         i["sure"] = i["pane"] in sure or (bool(at) and at == open_in.get(s.get("session_id")))
         if moved := bound.get(i["name"]):
             at, i["sure"] = moved, True
         if at != i["pane"]:
-            named = at or (None if s.get("running") else i["pane"])
+            named = at or (None if unknown or s.get("running") else i["pane"])
             i["pane"] = at
             _read(i, panes, at, named)
         if (pane := panes.get(i["pane"])) is not None:

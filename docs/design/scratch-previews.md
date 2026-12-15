@@ -37,8 +37,10 @@ the first visit after each restart take seconds. A miss is remembered in memory 
 retried after ten minutes, because agent-history indexes a session some time after it
 starts, but only for a day: a folder still unclaimed by then never will be, and retrying
 it grepped weeks of transcripts for seconds every ten minutes. No page waits for the
-search: it runs in the background and the next load shows the author, since on a busy
-machine it held a blank gallery for a minute to label a few cards. Only the viewer's
+search: it runs in the background and the open gallery reloads once it finds an author,
+since on a busy machine it held a blank gallery for a minute to label a few cards. Until
+then a pane that may not be the writer's (Codex's shared daemon names one) is not shown
+as if it were. Only the viewer's
 message box waits, because a message sent to the wrong agent costs more than the wait. The
 page stays under the scratch sandbox like every other `/scratch/` response: one policy
 for the whole prefix is easier to trust than an exception for one path. That costs it the
