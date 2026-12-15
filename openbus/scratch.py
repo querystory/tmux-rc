@@ -43,6 +43,7 @@ _RETRY = 600
 _FRESH = 86400  # a miss is retried while its folder is this young: after that, never found
 _LOCK = threading.Lock()
 SEARCHER = "scratch-writers"  # the author search's threads
+_queued: set[tuple] = set()  # the folders (_key) they are searching for, or will
 _ACT = threading.Lock()  # one Archive, Restore or Delete batch at a time
 _BIND = threading.Lock()  # one bind() read-merge-replace at a time
 _META = threading.Lock()  # one meta.json read-merge-replace at a time (authors, descriptions)
@@ -394,7 +395,7 @@ def listing(root: Path, *, archived: bool = False) -> list[dict]:
 def tag(listed: list[dict], states: list[dict] = ()) -> str:
     """What the open gallery compares to see that it changed: a folder came, went or
     changed (its page too, say renamed to its index), its thumbnail, title or description
-    landed, its author was found, an update began or ended, a page was moved to a pane
+    landed, its author was found or not, an update began or ended, a page was moved to a pane
     (bind), or a page in progress or being updated stopped (by `states`, the panes: its agent's
     pane closed or went quiet, or it got too old), or may have started again. Only that:
     working and quiet look the same. In no particular order, as the gallery sorts after
@@ -409,7 +410,8 @@ def tag(listed: list[dict], states: list[dict] = ()) -> str:
                         i["since"]) == "stopped"
     return str(hash((*sorted((i["name"], i["href"], i["updated"], i["pending"], i["thumb"],
                               i["title"], i["description"], i["updating"], i["publish"],
-                              i["publish_failed"], i["session_id"]) for i in listed),
+                              i["publish_failed"], i["session_id"] or _key(i) in _missed)
+                             for i in listed),
                      json.dumps(load(BINDINGS, {}), sort_keys=True),
                      # and its meta.json rewritten (another agent took it over) or its pane back
                      *sorted((i["name"], i["named"], stopped(i), bool(_open(i, panes)))
@@ -499,10 +501,16 @@ def _writers(todo: list[dict], *, wait: bool) -> set[str]:
         _search(due)
         return set()
     first = {i["name"] for i in due if _key(i) not in _missed}
-    # Copies: the caller goes on reading its own. One thread a load: it waits for the search
-    # under way, then looks only for what that one did not.
-    threading.Thread(target=_search, args=([dict(i) for i in due],), daemon=True,
-                     name=SEARCHER).start()
+    # Copies: the caller goes on reading its own. A folder already queued starts no thread.
+    if new := {_key(i): dict(i) for i in due if _key(i) not in _queued}:
+        _queued.update(new)
+
+        def work() -> None:
+            try:
+                _search(list(new.values()))
+            finally:
+                _queued.difference_update(new)
+        threading.Thread(target=work, daemon=True, name=SEARCHER).start()
     return first
 
 
@@ -759,7 +767,7 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
         i["sure"] = i["pane"] in sure or (bool(at) and at == open_in.get(s.get("session_id")))
         if moved := bound.get(i["name"]):
             at, i["sure"] = moved, True
-        if at != i["pane"]:
+        if at != i["pane"] or unknown:  # unknown: not stopped because the pane named closed
             named = at or (None if unknown or s.get("running") else i["pane"])
             i["pane"] = at
             _read(i, panes, at, named)
@@ -784,7 +792,7 @@ def made_by(root: Path, pane: str, *who) -> list[dict]:
     long as they exist: matched as the gallery's cards are (resolve, `who` as for it), so
     one made before a restore still finds the session in its new pane."""
     listed = items(root)
-    resolve(listed, *who)
+    resolve(listed, *who, wait=True)  # the app keeps this list a minute: whole, or not yet
     # Each with its thumbnail, if one shows this page (a pending folder's is an earlier
     # page's, as on its card), named by when it was shot so a new shot is fetched anew.
     return [{**_link(i, i["updated"]), "thumb": f'{quote(i["name"])}/thumb.webp?v={int(i["thumb"])}'

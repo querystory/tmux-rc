@@ -147,7 +147,9 @@ def test_the_gallery_never_waits_for_the_author_search(tmp_path, monkeypatch):
         assert asked.wait(10)
         assert "tides" in page and "s:first" not in page
         _folder(tmp_path, "late", time.time())  # landed meanwhile: searched for after
-        scratch.page(tmp_path, states, [], STYLE)
+        for _ in range(5):  # one thread for each folder queued, however many loads
+            scratch.page(tmp_path, states, [], STYLE)
+        assert sum(t.name == scratch.SEARCHER for t in threading.enumerate()) == 2
         before = scratch.tag(scratch.items(tmp_path), states)
     finally:
         answer.set()
@@ -166,6 +168,14 @@ def test_a_page_being_made_has_not_stopped_while_its_writer_is_searched_for(tmp_
     states = [{"pane_id": "%6", "tool": "codex", "session": "s", "activity": "running"}]
     scratch.resolve(listed, states, [])
     assert (listed[0]["pane"], listed[0]["sure"], listed[0]["state"]) == (None, False, "working")
+    _searched()
+    scratch._missed.clear()
+    listed = scratch.items(tmp_path)
+    before = scratch.tag(listed)
+    scratch.resolve(listed, [], [])  # the pane it names closed: its writer may be in another
+    assert listed[0]["state"] == "working"
+    _searched()
+    assert scratch.tag(scratch.items(tmp_path)) != before  # nobody found: the card says so
 
 
 def test_a_codex_panes_meta_json_is_checked_against_the_transcript(tmp_path, monkeypatch):
