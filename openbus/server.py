@@ -92,8 +92,10 @@ from . import (  # noqa: E402
     export,
     expunge,
     fit,
+    google_quota,
     mentions,
     plan_usage,
+    report,
     restore,
     scratch,
     scratch_markdown,
@@ -108,7 +110,8 @@ from .browser_security import BrowserOriginMiddleware  # noqa: E402
 from .classify import picker_digest, picker_read, prompt_gone  # noqa: E402
 from .history import History, default_path, pane_key  # noqa: E402
 from .host_security import TrustedHostMiddleware  # noqa: E402
-from .llm import last_error, usage_totals  # noqa: E402
+from .llm import clear_trace, last_error, usage_totals  # noqa: E402
+from .peers import Fleet, PeerProxy  # noqa: E402
 from .plan_usage import ENV, PlanUsage, canonical  # noqa: E402
 from .push import ONE_KEY, PushManager, claim_question, contract, pane_input  # noqa: E402
 from .watcher import Watcher, _fingerprint  # noqa: E402
@@ -556,10 +559,14 @@ async def lifespan(app: FastAPI):
                                  shoot=lambda item: _sidecars([item]),
                                  settled=lambda item: _republish(item))  # defined below
     app.state.push.start()
-    app.state.usage = PlanUsage(app.state.history, profiles=accounts.metered)
+    app.state.usage = PlanUsage(app.state.history, profiles=accounts.metered,
+                                google=google_quota.GoogleQuota())
     app.state.worktrees = Worktrees()
+    app.state.fleet = Fleet.from_env()  # other machines' daemons, shown beside this one's panes
     tasks = [asyncio.create_task(app.state.usage.run(app.state.watcher)),
              asyncio.create_task(app.state.worktrees.run(app.state.watcher))]
+    if app.state.fleet:
+        tasks.append(asyncio.create_task(app.state.fleet.run()))
     # Opt-in, and not in single-pane mode, which could not show the windows it opens.
     if (folder := os.environ.get("TMUXRC_MENTIONS_DIR")) and not target:
         store = accounts.store_path().with_name("mentions.json")
@@ -574,6 +581,8 @@ async def lifespan(app: FastAPI):
                 await task
         await app.state.push.stop()
         await app.state.watcher.stop()
+        if app.state.fleet:
+            await app.state.fleet.close()
 
 
 # FastAPI's interactive docs load third-party JavaScript on the terminal-control
@@ -595,6 +604,9 @@ app = FastAPI(
 # busy pane's ~100KB/s into ~22KB/s. minimum_size skips tiny replies (no-change frames).
 from starlette.middleware import gzip  # noqa: E402
 
+# Innermost, so a request for another machine (peers.py) passes the hub's Host and Origin
+# checks first, and its reply still gets the hub's compression and cache headers.
+app.add_middleware(PeerProxy)
 app.add_middleware(gzip.GZipMiddleware, minimum_size=512)
 app.add_middleware(BrowserOriginMiddleware)
 # Video and audio come compressed already, and gzip over a 206 garbles its Content-Range.
@@ -885,8 +897,9 @@ def put_goal(body: GoalBody, request: Request):
 
 @app.get("/api/usage")
 def get_usage(past: float = 0):
-    """Each Claude and Codex account's plan windows, trend and projection; with ?past=<days>,
-    the windows that ended in those days too (the usage view's sawtooth)."""
+    """Each Claude, Codex, Antigravity and Gemini CLI account's plan windows, trend and
+    projection; with ?past=<days>, the windows that ended in those days too (the usage
+    view's sawtooth)."""
     usage = getattr(app.state, "usage", None)
     return {"accounts": usage.report(past=past) if usage else []}
 
@@ -905,12 +918,16 @@ async def get_state(v: int | None = None, bg: int | None = None):
         if note_deck_poll is not None:
             note_deck_poll()
     push = getattr(app.state, "push", None)
+    # With other machines (peers.py) the version adds their changes to this watcher's, so
+    # either one ends the hold. Both only grow, and so does the sum.
+    fleet = getattr(app.state, "fleet", None)
     version = w.state_version()
     # Only long-poll once the watcher has produced an initial state (version > 0).
     # A client that sends ?v=0 before the deck has ever ticked (daemon startup, or the
     # legacy first-load behavior) must get the current state now, not hold for ~25s.
-    if v is not None and v == version and version > 0:
-        version = await w.wait_for_state_change(v, STATE_HOLD_SECONDS)
+    if v is not None and v == version + (fleet.seq if fleet else 0) and version > 0:
+        wait = w.wait_for_state_change(version, STATE_HOLD_SECONDS)
+        await (fleet.hold(wait) if fleet else wait)
     # Snapshot version and panes together, AFTER any wait: re-read the version so the echo
     # matches what we're about to serialize, and shallow-copy each pane dict so the worker
     # thread's in-place updates (the fast tmux_active flip) can't mutate objects mid-encode.
@@ -931,8 +948,14 @@ async def get_state(v: int | None = None, bg: int | None = None):
             fp = ":".join((contract(s, s.get("birth"))[0],
                            str(s.get("input_generation", 0)), s.get("frame", "")))
             s["question"] = {**s["question"], "fp": fp}
+    # The machine's name for the app's tab titles (docs/design/tab-icons.md): zero setup.
+    host = os.environ.get("TMUXRC_HOST_NAME") or socket.gethostname().split(".")[0]
+    if fleet:  # every pane says whose it is; a peer's arrive prefixed, fp and all
+        panes = [{**s, "machine": host} for s in panes] + fleet.panes()
     return {
-        "version": version,  # echo so the client re-holds on the next value
+        "version": version + (fleet.seq if fleet else 0),  # echo: the client re-holds on it
+        # This machine first, then each peer and whether it answers; one machine: none.
+        "machines": fleet.machines(host) if fleet else [],
         "stale": w.is_stale(),
         # False until the first tick finishes: an empty `panes` then means "still loading
         # the initial parses," not "no panes" — the UI shows a spinner vs. the empty message.
@@ -943,8 +966,7 @@ async def get_state(v: int | None = None, bg: int | None = None):
         "usage": usage_totals(),  # running tokens/cost/calls/errors for the top-bar readout
         "prefix": tmux.prefix_key(),  # auto-detected tmux prefix, so the phone button matches
         "tmux_running": w.tmux_running,  # False = no server at all (e.g. after a reboot)
-        # The machine's name for the app's tab titles (docs/design/tab-icons.md): zero setup.
-        "host": os.environ.get("TMUXRC_HOST_NAME") or socket.gethostname().split(".")[0],
+        "host": host,
         "scratch": list(push.news) if push else [],  # the pages that landed last (push.py)
         "memory": stale.memory(),  # the dashboard warns while it is tight
         "stopped": stale.stopped(),  # stale sessions stopped here, each with a Resume
@@ -1939,6 +1961,21 @@ def expunge_preview(pane_id: str, birth: str):
             "size": sum(p.stat().st_size for p in own if p.suffix == ".jsonl" and p.is_file())}
 
 
+@app.get("/api/panes/{pane_id}/report")
+def session_report(pane_id: str, birth: str) -> dict:
+    """The report on the pane's Claude or Codex session (openbus/report.py), written when the
+    phone opens it; 409 says why the pane's session can't be told."""
+    pane, s, (own, _) = _pane_session(pane_id, birth)
+    files = sorted(p for p in own if p.suffix == ".jsonl")
+    if not files:  # only agent-history's entry outlived the transcript's retention
+        raise HTTPException(409, "its transcript is gone")
+    if s.harness == "claude":  # one file; a second is a copy in another project dir
+        files = [max(files, key=lambda p: p.stat().st_mtime)]
+    # Only PRs known to be this conversation's: an untagged one may be the pane's last one's.
+    worked = [q for q in app.state.watcher.session_prs(pane.id, s.session_id) if q.get("session")]
+    return report.build(s, files, worked)
+
+
 @app.post("/api/panes/{pane_id}/expunge")
 def expunge_session(pane_id: str, body: ExpungeBody, request: Request):
     """Kill the window, then delete its agent session's local files. The window goes first
@@ -1970,8 +2007,12 @@ def expunge_session(pane_id: str, body: ExpungeBody, request: Request):
         _audit(request, "expunge", pane_id, detail, outcome="error: agent still running")
         raise HTTPException(500, "the window closed, but the agent is still running: "
                                  "nothing was deleted")
+    trace_cleared = clear_trace()  # first, so a failure below can't leave its text behind
     try:
-        result = expunge.expunge(s)
+        try:
+            result = expunge.expunge(s)
+        finally:  # the window is closed, so a failed step gets no second try to reach this
+            stale.expunged(s.session_id)
     except (OSError, expunge.Refused) as e:
         # Only the error's type: its message can carry a path (a project's name).
         _audit(request, "expunge", pane_id, detail, outcome=f"error: {type(e).__name__}")
@@ -1980,6 +2021,10 @@ def expunge_session(pane_id: str, body: ExpungeBody, request: Request):
         _audit(request, "expunge", pane_id, detail, outcome="error: checkpoint kept")
         raise HTTPException(500, "the session's files are deleted, but tmux-rc could not "
                                  "delete its own stored card for the pane yet")
+    if not trace_cleared:
+        _audit(request, "expunge", pane_id, detail, outcome="error: trace log kept")
+        raise HTTPException(500, "the session's files are deleted, but the model trace log "
+                                 "(TMUXRC_LLM_LOG) could not be cleared: delete it yourself")
     _audit(request, "expunge", pane_id, detail)
     return {"ok": True, **result, "killed": killed}
 
@@ -2140,6 +2185,22 @@ def resume_stale(body: StaleBody, request: Request):
         _refuse(request, "stale_resume", detail, 409, str(e) or type(e).__name__)
     _audit(request, "stale_resume", pane_id, detail)
     return _opened(pane_id)
+
+
+@app.get("/api/stale/turns")
+def stale_turns(session_id: str, n: Annotated[int, Query(ge=1, le=200)] = 6,
+                transcript: str | None = None):
+    """The Old sessions reader's last `n` turns of a session in that view: one stale here
+    or stopped from it, never any other transcript. `transcript` names the row's own copy."""
+    listed = [*stale.stopped(), *((s.get("stale") or {}) for s in app.state.watcher.states)]
+    rows = [f for f in listed if f.get("session_id") == session_id
+            and (not transcript or f.get("transcript") == transcript)]
+    if not rows:
+        raise HTTPException(404, "not an old session")
+    try:  # the path the row holds, never the one asked with
+        return stale.read(session_id, n, rows[0].get("transcript"))
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from e
 
 
 @app.post("/api/stale/forget")

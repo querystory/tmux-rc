@@ -407,7 +407,8 @@ EVENTS = {
 _UNITS = {"m": 60, "h": 3600, "d": 86400}
 # Stale sessions (openbus/stale.py): idle Claude panes nobody has used for days, days idle and
 # MB held each; one already stopped; and the memory reading the dashboard warns on.
-STALE_PANES = {"paper notes": (9, 412), "k8s upgrade notes": (12, 338), "rss digest": (8, 296)}
+STALE_PANES = {"paper notes": (9, 412), "k8s upgrade notes": (12, 338), "rss digest": (8, 296),
+               "dns cleanup": (10, 367), "launch email": (15, 321)}
 # The model's verdict on each (stale.verdict), and the PRs each worked on with their states.
 VERDICTS = {
     "k8s upgrade notes": ({"verdict": "done", "reason": "Checklist merged; you said thanks",
@@ -424,9 +425,66 @@ VERDICTS = {
                      "about": "Notes on a paper about queueing in web services.",
                      "ask": "Summarise sections 3 and 4.",
                      "answer": "Summarised both and offered to do section 5 next."}, []),
+    "dns cleanup": ({"verdict": "done", "reason": "Records removed; PR merged",
+                     "about": "Removing DNS records that pointed at retired hosts.",
+                     "ask": "Remove the ones nothing resolves any more.",
+                     "answer": "Removed 9 records; the change was merged."},
+                    [{"repo": "example-org/infra", "number": 207, "state": "MERGED",
+                      "title": "Remove 9 stale DNS records"}]),
+    "launch email": ({"verdict": "done", "reason": "Copy sent; you said it went out",
+                      "about": "The announcement email for the 0.15 launch.",
+                      "ask": "Send the final copy for review.",
+                      "answer": "Sent. You replied that it went out on Tuesday."}, []),
 }
 STOPPED = [{"session_id": "5e1f0c2a-7b3d-4c8e-9a6f-2d4b8e1c7a90", "cwd": "/work/notes",
-            "title": "reading list", "stopped_at": NOW - 2 * 3600, "rss": 287_000_000}]
+            "title": "reading list", "stopped_at": NOW - 2 * 3600, "rss": 287_000_000,
+            "headline": "Saved reading-list.md with 14 articles in 4 groups.", "prs": [],
+            "verdict": {"verdict": "done", "reason": "List saved; nothing open",
+                        "about": "Sorting a backlog of saved articles into a reading list."}}]
+# The Old sessions reader's turns (stale.read): the stopped one's, a stale pane's its verdict's.
+STOPPED_TURNS = [
+    ("user", "Group these by topic and drop the duplicates."),
+    ("assistant", ("> Read saved/articles.md\n\nFound 3 duplicates. Grouped the other 14 "
+                   "by topic:\n\n- **Databases**: 5\n- **Queues**: 4\n"
+                   "- **Testing** and **writing**: 5")),
+    ("user", "Put it in a file I can keep."),
+    ("assistant", "> Write reading-list.md\n\nSaved `reading-list.md`, one heading per group."),
+    ("user", "Good, that's all for now."),
+    ("assistant", "Done. The list is in reading-list.md whenever you want it."),
+    ("user", "Thanks."),
+]
+
+
+def stale_read(session_id: str, n: int, panes) -> dict:
+    """stale.read over the fleet: no transcript is read."""
+    pane = next((p for p in panes if (p.get("stale") or {}).get("session_id") == session_id), None)
+    v = pane["stale"]["verdict"] if pane else None
+    said = [("user", v["ask"]), ("assistant", v["answer"])] if v else STOPPED_TURNS
+    return {"turns": said[-n:], "more": len(said) > n}
+
+
+# The session report (openbus/report.py) on the pane its screenshots open, a closed PR
+# replaced by another among its work; every other pane's is a Codex benchmark with no PR.
+REPORT = {
+    "started": "2026-06-12T09:10:00Z", "stepped_in": 11,
+    "left": {"asked": "You asked it to find the end-to-end tests that fail at random, quarantine "
+                      "them and fix the worst one.",
+             "left": "Two tests were quarantined with an issue each. The fix for the coupon test "
+                     "was in review.", "state": "loose"},
+    "prs": [{"repo": "example-org/shop-web", "number": 418, "state": "OPEN", "draft": True,
+             "title": "Report the ten slowest end-to-end tests"},
+            {"repo": "example-org/shop-web", "number": 405, "state": "CLOSED", "draft": False,
+             "title": "Retry the coupon test three times",
+             "by": {"repo": "example-org/shop-web", "number": 411, "state": "MERGED",
+                    "title": "Wait for the coupon frame before typing", "draft": False}},
+            {"repo": "example-org/shop-web", "number": 407, "state": "MERGED", "draft": False,
+             "title": "Quarantine two flaky end-to-end tests"}]}
+NO_PR_REPORT = {
+    "started": "2026-06-08T14:00:00Z", "stepped_in": 2, "prs": [],
+    "left": {"asked": "You asked it to measure the new tokenizer against the old one on long "
+                      "inputs.",
+             "left": "The benchmark finished: the new one is 1.8 times faster. Nothing was "
+                     "waiting.", "state": "done"}}
 MEMORY = {"swap_pct": 82, "pressure": 3.4, "high": True}
 
 

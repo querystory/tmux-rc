@@ -17,6 +17,7 @@ class _Pane:
     cwd = "/repo/worktree"
     label = "work:0"
     display_title = "Address review"
+    title = ""
     session = "work"
     window_index = "0"
     window_name = "codex"
@@ -49,7 +50,7 @@ def test_working_prs_accumulate_but_a_visible_pr_list_adds_nothing(monkeypatch):
 
     first = w._tick_pane(pane)
     assert first["prs"] == [{"repo": "example-org/example-app", "number": 4955}]
-    assert "working_prs" not in first
+    assert first["working_prs"] == first["prs"]  # what this read works on (pr_titles.shown)
 
     listed = w._tick_pane(pane)
     assert listed["prs"] == first["prs"]
@@ -171,12 +172,23 @@ def test_repository_cache_retries_failures_and_refreshes_changed_origins(monkeyp
     assert w._repository_for(pane) == "org/renamed"
 
 
+def test_known_repositories_are_the_fleets_checkouts(monkeypatch):
+    repos = {"/a": "example-org/widgets", "/b": None, "/c": "example-org/gears"}
+    monkeypatch.setattr(W, "github_repository", repos.get)
+    w = Watcher(None)
+    for i, cwd in enumerate([*repos, "/a"]):
+        pane = _Pane()
+        pane.id, pane.cwd = f"%{i}", cwd
+        w._repository_for(pane)
+    assert w._known_repositories() == ("example-org/gears", "example-org/widgets")
+
+
 def test_scrollback_bootstrap_rehydrates_pr_associations(monkeypatch):
     monkeypatch.setattr(W, "backing_off", lambda: False)
     monkeypatch.setattr(W.tmux, "capture_pane", lambda *args, **kwargs: "scrollback")
     monkeypatch.setattr(W.tmux, "pane_uid", lambda pane: "server:%1")
 
-    def bootstrap(pane, text, llm_fn, repository=None):
+    def bootstrap(pane, text, llm_fn, repository=None, known=()):
         assert repository == "example-org/example-app"
         return {
             "summary": "Addressed review feedback",

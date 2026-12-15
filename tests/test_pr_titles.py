@@ -74,6 +74,9 @@ def test_title_change_publishes_idle_pane():
     before = Watcher._deck_fp([pane])
     pane["prs"][0]["draft"] = True  # and a draft marked ready, or back
     assert Watcher._deck_fp([pane]) != before
+    before = Watcher._deck_fp([pane])
+    pane["prs"][0]["state"] = "MERGED"  # and one merged while its pane still works on it
+    assert Watcher._deck_fp([pane]) != before
 
 
 def test_shutdown_between_closed_check_and_submit_is_safe():
@@ -140,10 +143,16 @@ def _gh(monkeypatch, out):
     monkeypatch.setattr(subprocess, "Popen", Done)
 
 
+def _reply(pull_request, *errors):
+    import json
+    return json.dumps({"data": {"repository": {"pullRequest": pull_request}},
+                       **({"errors": list(errors)} if errors else {})})
+
+
 def test_fetch_reads_title_and_state(monkeypatch):
-    _gh(monkeypatch, '{"title": " T ", "state": "MERGED"}')
+    _gh(monkeypatch, _reply({"title": " T ", "state": "MERGED"}))
     assert fetch_pr("o/r", 1) == {"title": "T", "state": "MERGED", "draft": False}
-    _gh(monkeypatch, '{"title": "T", "state": "OPEN", "isDraft": true}')
+    _gh(monkeypatch, _reply({"title": "T", "state": "OPEN", "isDraft": True}))
     assert fetch_pr("o/r", 1)["draft"] is True
 
 
@@ -155,6 +164,34 @@ def test_a_draft_says_so_until_it_is_marked_ready():
     assert pr["draft"] is True
     cache._cache[("o/r", 1)] = (float("inf"), {"title": "t", "state": "OPEN", "draft": False})
     assert cache.enrich([pr])[0]["draft"] is False  # the watcher keeps what enrich returned
+
+
+def test_only_githubs_not_found_marks_a_pr_missing(monkeypatch):
+    path = ["repository", "pullRequest"]
+    _gh(monkeypatch, _reply(None, {"type": "NOT_FOUND", "path": path}))
+    assert fetch_pr("example-org/widgets", 9041) == {"title": None, "state": "MISSING"}
+    for transient in (
+        "",  # gh printed nothing: no network, not logged in
+        '{"message": "Bad credentials"}',
+        '{"data": null, "errors": [{"type": "RATE_LIMITED"}]}',
+        '{"data": {"repository": null}, "errors": [{"type": "NOT_FOUND", "path": ["repository"]}]}',
+        _reply(None),
+        _reply(None, {"type": "SERVICE_UNAVAILABLE", "path": path}),
+    ):
+        _gh(monkeypatch, transient)
+        assert fetch_pr("example-org/widgets", 9041) is None
+
+
+def test_a_missing_pr_is_dropped_and_a_failed_lookup_keeps_the_link():
+    cache = PRTitles()
+    cache.close()
+    prs = [{"repo": "example-org/widgets", "number": n} for n in (9041, 9042)]
+    for pr, result in zip(prs, ({"title": None, "state": "MISSING"}, None), strict=True):
+        future = Future()
+        future.set_result(result)
+        cache._pending[(pr["repo"], pr["number"])] = future
+    assert cache.enrich(prs) == prs[1:]
+    assert cache.enrich(prs) == prs[1:]  # the model naming it again does not bring it back
 
 
 def test_merged_and_closed_prs_keep_their_state_unread_and_are_not_shown():
@@ -174,3 +211,9 @@ def test_merged_and_closed_prs_keep_their_state_unread_and_are_not_shown():
     assert [p["number"] for p in shown(cache.enrich(prs))] == [3, 4]
     cache._cache.clear()  # a merged PR is never read again: its state rides on it
     assert [p.get("state") for p in cache.enrich(known)][:1] == ["MERGED"]
+
+
+def test_a_finished_pr_the_latest_read_works_on_stays_shown():
+    """An ask about a PR merged meanwhile still links it, in any case of its repo."""
+    prs = [{"repo": "example-org/example-app", "number": n, "state": "MERGED"} for n in (7, 8)]
+    assert shown(prs, [{"repo": "Example-Org/Example-App", "number": 8}]) == prs[1:]

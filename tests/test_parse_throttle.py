@@ -327,7 +327,7 @@ def test_maybe_bootstrap_stretches_refresh_when_unviewed_and_catches_up_on_viewe
     ]
     calls = {"n": 0}
 
-    def fake_bootstrap(pane, text, llm_fn, repository=None):
+    def fake_bootstrap(pane, text, llm_fn, repository=None, known=()):
         calls["n"] += 1
         return reads.pop(0)
 

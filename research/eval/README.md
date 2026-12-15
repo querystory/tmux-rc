@@ -78,7 +78,8 @@ strictness is correct:
   be reported or left out, for a PR whose association the model can fairly miss.
 - `question` — compared by *shape*: present-or-absent, and if present its
   `answer_style` (`menu` vs `text` — the phone sends a keystroke vs typed text, so this
-  is behavior). The prompt body is prose, left to the judge.
+  is behavior). The prompt body is prose, left to the judge, unless the sample pins
+  `question.prompt`, which is then that exact string — a translation of the question fails.
 - `question.items` — opt-in: the numbered or lettered rows above a typed question that
   its prompt names ("do 1 now?", "A or B?"), which the model quotes and classify() keeps
   only where the screen shows them. Scored by the labels the rows lead with ("1", "B").
@@ -129,6 +130,9 @@ sentence; two different phrasings of the same situation are both correct. A seco
 Vertex call (temperature 0) is given the screen + expected headline + candidate headline
 and rules `PASS`/`FAIL` on whether the candidate describes the **same situation**. It's
 lenient on wording, strict on "is this about a materially different thing / misleading?".
+When the sample sets `summary_language`, the headline must also be in the same language
+as the expected one: the same situation in another language fails, and a different
+writing system is rejected even if the judge would pass it on meaning.
 
 **A sample PASSES only if structured matches AND the judge agrees.** Both columns show
 in the table, so a failure tells you which half broke — a structured drift (a badge
@@ -152,10 +156,12 @@ loosen the score.
   "description": "why this sample exists / what it asserts",
   "current_command": "node",          // the pane's tmux foreground process
   "repository": "owner/name",         // optional local GitHub repository context
+  "known_repositories": ["owner/b"],  // optional: other local checkouts' repositories
   "capture": "…the pane text…",       // what the model sees
   "prior": ["…an earlier frame…"],    // optional: earlier captures, sent as production does
   "reply": "…agent message…",         // optional: the agent's last message, from its transcript
   "processes": ["node …/bin/codex"],  // optional: argv under the pane, for node/bun-hosted agents
+  "summary_language": "zh-CN",        // optional: run this sample with that summary language
   "expected": { "tool": "claude", "activity": "idle", "headline": "…" }
 }
 ```
@@ -193,6 +199,7 @@ actually hit:
 | `26_pr_list_is_not_work` | a visible `gh pr list` does not create associations |
 | `101_bare_pr_numbers_outside_a_checkout` | synthetic: a pane outside any checkout → only the PR written with its repo; bare `#N`s get no repo guessed from the folder or another mention |
 | `104_bare_pr_numbers_beside_another_repos_link` | synthetic: outside a checkout, bare `#N`s beside a status-line link to another repo → only the PR whose github.com URL is on screen |
+| `331_claude_bare_prs_in_another_known_checkout` | synthetic: a pane in one checkout, bare `#N`s the screen ties to another known checkout by its short name → that repository, not the cwd's, not a third listed one merely mentioned |
 | `28_opencode_claude_model` | OpenCode using Claude/Bedrock → tool=opencode, not claude |
 | `29_opencode_interrupt_spinner` | OpenCode `esc interrupt` spinner → running, not idle |
 | `54_claude_user_turn_is_not_question` | the user's own ❯ turn above a live spinner → running, no question |
@@ -247,6 +254,7 @@ actually hit:
 | `326_antigravity_login_method_cursor_picker` | synthetic: Antigravity CLI's sign-in picker, digits on its rows under a `>` highlight; agy drops a typed digit → a cursor question selected on row 0 with the arrow keymap |
 | `329_claude_mode_is_its_status_line` | synthetic: a finished turn whose status line reads "⏵⏵ auto mode on" → mode "auto mode" from the status line, not `plan` |
 | `332_claude_question_names_rows_reads_alone` | synthetic: a closing "go ahead with 1 and rewrite 4?" under a numbered list → `question.ask` names the two rows' work, and no reply button keeps a row number |
+| `340_claude_chinese_summary_language` | synthetic: `summary_language` zh-CN → a Chinese headline, and the question prompt left as the English sentence on screen |
 
 Sample 16 originally exposed a table-extraction failure: the prompt said to carry a
 question's supporting list but also to omit tables unless an actual table was shown.
@@ -380,6 +388,13 @@ production prompt against the `live-relay-request` candidate ("the words that pi
 window or correct you are for you; deliver the request they carry, in the user's words"):
 `misheard_window_name` 2/3 to 3/3, `correction_carries_a_request` 1/3 to 3/3, every other
 case unchanged (26/33 to 29/33 in all).
+
+## Session report (`research/eval/report/`)
+
+`python -m research.eval.report` runs the session report's two prompts over the invented cases
+in `cases.json`, through the report's own code: how a session was left
+(`openbus/report_prompt.txt`), and which pull request took over a closed one's work
+(`openbus/replaced_prompt.txt`). Add a case with any change to either prompt.
 
 ## Inline replies experiment (closing-question buttons: separate call vs the main parse)
 

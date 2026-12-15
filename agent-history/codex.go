@@ -30,8 +30,11 @@ type codexRecord struct {
 		} `json:"git"`
 		Message json.RawMessage `json:"message"` // user_message, in older rollouts
 		Item    struct {
-			Type    string          `json:"type"`
-			Content json.RawMessage `json:"content"`
+			Type     string          `json:"type"`
+			Content  json.RawMessage `json:"content"`
+			Command  []string        `json:"command"` // CommandExecution's argv and what it printed
+			ExitCode int             `json:"exit_code"`
+			Output   string          `json:"aggregated_output"`
 		} `json:"item"`
 	} `json:"payload"`
 }
@@ -39,6 +42,25 @@ type codexRecord struct {
 // Rollouts are mostly model and tool traffic. Only lines carrying one of these are
 // decoded; quotes inside a JSON string are escaped, so message text can't match.
 var codexKept = [][]byte{[]byte(`"type":"session_meta"`), []byte(`"type":"user_message"`), []byte(`"type":"UserMessage"`)}
+
+// creates is a command line that could open a PR: its commands can be huge, so the rest
+// are skipped undecoded too. However it is quoted or split, it holds the word.
+func creates(line []byte) bool {
+	return bytes.Contains(line, []byte(`"type":"CommandExecution"`)) && bytes.Contains(line, []byte("create"))
+}
+
+// Codex writes no record of the PRs it opens, as Claude's pr-link is, so one is read off
+// the command that opened it (its argv joined, with any flags such as -R): it prints the new PR's URL on a line of its own.
+// Quoted text is dropped first and gh must then start a command (the argv, a shell's -c
+// script, or after ; & | or a newline), so a create inside a commit message is not one.
+// Any other command's URLs are PRs it looked at, not its work, and output with more URLs
+// than creates can't say which is which, so it links none; nor does a create with a fallback
+// (||), whose URL may be the fallback's.
+var (
+	prCreate = regexp.MustCompile(`(?:^|[;&|(\n]|\s-l?c)\s*gh(?:\s+-\S+(?:\s+[^\s-]\S*)?)*\s+pr(?:\s+-\S+(?:\s+[^\s-]\S*)?)*\s+create\b`)
+	quoted   = regexp.MustCompile(`'[^']*'|"(?:\\.|[^"\\])*"`)
+	prURL    = regexp.MustCompile(`(?m)^https://github\.com/[\w.-]+/[\w.-]+/pull/\d+\s*$`)
+)
 
 // errNotIndexed marks a transcript that is deliberately left out of the index.
 var errNotIndexed = errors.New("not indexed")
@@ -62,7 +84,7 @@ func ReadCodex(files []string) (Session, error) {
 	// The source is the latest file, the one retention deletes last.
 	s := Session{Harness: "codex", Source: files[len(files)-1]}
 	s.ID = codexThreadID(files[0])
-	lastActive := ""
+	lastActive, kind := "", "user"
 	for _, f := range files {
 		err := scanLines(f, func(line []byte) error {
 			// Every line starts with its timestamp; reading it there spares decoding the
@@ -73,7 +95,7 @@ func ReadCodex(files []string) (Session, error) {
 				}
 			}
 			var rec codexRecord
-			if !slices.ContainsFunc(codexKept, func(k []byte) bool { return bytes.Contains(line, k) }) ||
+			if !creates(line) && !slices.ContainsFunc(codexKept, func(k []byte) bool { return bytes.Contains(line, k) }) ||
 				json.Unmarshal(line, &rec) != nil {
 				return nil
 			}
@@ -90,10 +112,27 @@ func ReadCodex(files []string) (Session, error) {
 				s.Parent = p.Parent
 				s.seen(rec.Timestamp, p.Cwd, p.Git.Branch)
 				json.Unmarshal(p.Source, &s.Entrypoint)
+				kind = "user"
+				if s.Entrypoint == "exec" { // a headless run (codex exec, resumed or not) sends the prompts
+					kind = "exec"
+				}
 			case p.Type == "user_message":
-				s.said(rec.Timestamp, "user", p.Message)
+				s.said(rec.Timestamp, kind, p.Message)
 			case p.Item.Type == "UserMessage":
-				s.said(rec.Timestamp, "user", p.Item.Content)
+				s.said(rec.Timestamp, kind, p.Item.Content)
+			case p.Item.Type == "CommandExecution" && p.Item.ExitCode == 0:
+				made := prCreate.FindAllString(quoted.ReplaceAllString(strings.Join(p.Item.Command, " "), ""), -1)
+				var urls []string
+				for _, url := range prURL.FindAllString(p.Item.Output, -1) {
+					if url = strings.TrimSpace(url); !slices.Contains(urls, url) {
+						urls = append(urls, url)
+					}
+				}
+				if len(urls) <= len(made) && !strings.Contains(strings.Join(p.Item.Command, " "), "||") {
+					for _, url := range urls {
+						s.opened(url)
+					}
+				}
 			}
 			return nil
 		})
@@ -183,7 +222,10 @@ func codexRenamed(id string) (time.Time, error) {
 
 // codexSessions groups the rollout files by thread, oldest first. find lists
 // directories in name order and rollouts are named by start time, so a thread's
-// continuations always follow its first file.
+// continuations always follow its first file. A subagent of a deleted thread is left out:
+// tmux-rc's Expunge removes the thread and every entry under it, but not its subagents'
+// rollouts, and indexing those again would undo it. Codex's own retention keeps the
+// thread's entry, so its subagents stay.
 func codexSessions() ([][]string, error) {
 	files, err := find(codexSessionsDir(), ".jsonl", 4)
 	var out [][]string
@@ -197,7 +239,46 @@ func codexSessions() ([][]string, error) {
 		at[id] = len(out)
 		out = append(out, []string{f})
 	}
-	return out, err
+	parents := make(map[string]string, len(out))
+	for _, files := range out {
+		id, parent := codexIdentity(files[0])
+		parents[id] = parent
+	}
+	return slices.DeleteFunc(out, func(files []string) bool {
+		id := codexThreadID(files[0])
+		for range out { // at most one step up per thread, however the parents loop
+			if parents[id] == "" {
+				break
+			}
+			id = parents[id]
+		}
+		if _, there := parents[id]; there {
+			return false
+		}
+		entry, _ := find(filepath.Join(Root(), "index", "codex"), id+".md", 1, 2)
+		return len(entry) == 0
+	}), err
+}
+
+// IndexCodex indexes one thread under CODEX_HOME now, and the work it delegated.
+func IndexCodex(id string) error {
+	sessions, err := codexSessions()
+	errs := []error{err}
+	family := map[string]bool{id: true}
+	for grew := true; grew; { // a subagent's own subagents follow it
+		grew = false
+		for _, files := range sessions {
+			if sid, parent := codexIdentity(files[0]); family[parent] && !family[sid] {
+				family[sid], grew = true, true
+			}
+		}
+	}
+	for _, files := range sessions {
+		if family[codexThreadID(files[0])] {
+			errs = append(errs, indexFile(codex, files, recordedFormat() != Format))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // RunningCodex lists live Codex threads by ID. Codex keeps no registry, but a thread
