@@ -191,6 +191,12 @@ CASES = {
     "a sign-in code after its name": (
         "Open the link and approve it within five minutes.\n\nCode: KELP-4821\n\nThen say done.",
         ["KELP-4821"], [("Picked", "KELP-4821")]),
+    "a sign-in code in a padded column": (
+        "Approve it soon.\n\nCode:     KELP-4821\nAccount:  garden", ["KELP-4821"],
+        [("Picked", "KELP-4821")]),
+    "settings that start after a name": (
+        "Add this: bed:\n  side: north", ["bed:\n  side: north"],
+        [("Picked", "bed:\n  side: north")]),
     "a sign-in code after its name in bold": (
         "Approve it soon.\n\n- **Code:** KELP-4821\n- **Account:** garden", ["KELP-4821"],
         [("Picked", "KELP-4821")]),
@@ -272,6 +278,20 @@ def test_a_fence_shown_as_text_is_seen():
     reply = f"An example:\n\n````\n{example}\n````\n\nEach bed takes one of these, in its own file."
     screen = f"{VISIBLE_SCREEN}\n" + "\n".join(f"  {row}" for row in example.split("\n")) + "\n\n❯ "
     assert [text for _, text in _copies(reply, screen=screen)[0]] == [example]
+
+
+def test_a_quote_is_seen_as_it_is_drawn():
+    """Only the quote is in view; its fence is never on a screen."""
+    reply = "> ```sh\n> make seeds\n> ```\n\nThat goes on the sign by the gate, as it stands now."
+    copies, _ = _copies(reply, screen=f"{VISIBLE_SCREEN}\n  ▎ make seeds\n\n❯ ")
+    assert [text for _, text in copies] == ["```sh\nmake seeds\n```"]
+
+
+def test_one_command_in_two_messages_is_one_button():
+    earlier, last = (f"{lead}:\n\n```sh\nmake seeds\n```" for lead in ("Run", "Or again"))
+    screen = _draw(f"{earlier}\n\n{last}", 110, 60)
+    copies, _ = _copies(last, screen=screen, earlier=(earlier,))
+    assert copies == [("Code: make seeds", "make seeds")]
 
 
 def test_a_short_command_that_wraps_is_seen():

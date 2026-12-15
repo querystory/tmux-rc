@@ -1372,8 +1372,8 @@ def _ends_on(screen: str, said: str) -> bool:
             continue
         want, shown = ("\n".join(["", *(r for row in fold(t).split("\n")
                                         if (r := row.strip().lstrip("●•▎│┃❯›$>#- "))), ""])
-                       for t in (said.replace("**", "").replace("`", ""),
-                                 _FRAME_BARS_RE.sub("", screen)))
+                       for t in (s.replace("**", "").replace("`", "")
+                                 for s in (said, _FRAME_BARS_RE.sub("", screen))))
         if want.strip() and want in shown:
             return True
     end, shown = ("".join(t.split()) for t in (said, _FRAME_BARS_RE.sub("", screen)))
@@ -1929,7 +1929,7 @@ def classify(  # noqa: PLR0913
         # A value after "Name: " reaches to the end of its row (a sign-in code's). A pick with
         # its own quotation marks is delimited by them.
         itself = "|" if text[0] + text[-1] in ('""', "“”") else ""
-        found = re.compile(r"(?m)(?:^[ \t]*(?:(?:[-*+•●›❯$]|\d+[.)])[ \t]+)?|(?<=: )"
+        found = re.compile(r"(?m)(?:^[ \t]*(?:(?:[-*+•●›❯$]|\d+[.)])[ \t]+)?|(?P<name>:[ \t]+)"
                            rf"|(?P<code>`)|(?P<mark>[\"“]{itself}))"
                            rf"(?P<text>{words})(?(code)`|(?(mark)(?:[\"”]{itself})|[ \t]*$))")
         hits = [(m, hit) for m in messages for hit in found.finditer(m)]
@@ -1937,7 +1937,7 @@ def classify(  # noqa: PLR0913
             m, hit = next(((m, h) for m, h in hits if h["text"] == text), hits[0])
             # Under a list item's marker, its width of indent is markup.
             column = hit.start("text") - m.rfind("\n", 0, hit.start("text")) - 1
-            column = column if hit["code"] is hit["mark"] is None else 0
+            column = column if hit["code"] is hit["mark"] is hit["name"] is None else 0
             first, *rest = hit["text"].split("\n")
             return "\n".join([first, *(r[min(column, len(r) - len(r.lstrip())):]
                                        for r in rest)]), True
@@ -1961,7 +1961,8 @@ def classify(  # noqa: PLR0913
         nonlocal room
         stripped = text.strip()  # whitespace alone is nothing to paste
         if (stripped and stripped not in hrefs and " ".join(stripped.split()) not in table_text
-                and len(text) <= room and len(good) < _COPY_MAX):
+                and len(text) <= room and len(good) < _COPY_MAX
+                and text not in (c["text"] for c in good)):
             room -= len(text)
             good.append({"label": label[:200], "text": text, "code": code})
 
@@ -1973,7 +1974,8 @@ def classify(  # noqa: PLR0913
         above = ""
         for c in _set_apart(m):
             above = c["label"] or (above if c["next"] else "")
-            if m in messages or _ends_on(visible, c["text"]):
+            if m in messages or _ends_on(
+                    visible, c["text"] if c["code"] else _drawn(c["text"])):
                 named = next((n for n, t in picks if n and _same(t, "", c["text"])), "")
                 _offer(c["label"] or named or above or _first_words(c["text"], c["kind"]),
                        c["text"], code=c["code"])
