@@ -132,6 +132,8 @@ CASES = {
     "a short reply, its fence's language not on screen": (
         "**Run**\n\n```sh\nmake seeds\n```\n\nOr `make water`.", ["make water"],
         [("Run", "make seeds"), ("Picked", "make water")]),
+    "a quote ending in a spaced rule, straight above prose": (
+        "**Post this**\n\n> Beans.\n>\n> * * *\nOutside.", [], [("Post this", "Beans.\n\n* * *")]),
     "a quote opening in bold italics that runs on unmarked": (
         "## C#\n\n> ***Important***: bring gloves.\nMeet at the north gate.", [],
         [("C#", "***Important***: bring gloves.\nMeet at the north gate.")]),
@@ -251,6 +253,14 @@ def test_a_screen_command_longer_than_the_blocks_is_its_own():
         screen = f"{VISIBLE_SCREEN}\n$ {other}\n● Run:\n\n  make seeds\n\n❯ "
         assert _copies(reply, [other], screen=screen)[0] == [
             ("Code: make seeds", "make seeds"), ("Picked", other)]
+
+
+def test_a_fence_shown_as_text_is_seen():
+    """Only the example is in view, and it holds a fence of its own."""
+    example = "Write it so:\n```bash\nmake seeds BED=north ROW=2\n```"
+    reply = f"An example:\n\n````\n{example}\n````\n\nEach bed takes one of these, in its own file."
+    screen = f"{VISIBLE_SCREEN}\n" + "\n".join(f"  {row}" for row in example.split("\n")) + "\n\n❯ "
+    assert [text for _, text in _copies(reply, screen=screen)[0]] == [example]
 
 
 def test_a_short_command_that_wraps_is_seen():

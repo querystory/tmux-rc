@@ -1275,17 +1275,20 @@ def _first_words(text: str, kind: str = "Text") -> str:
 
 
 def _list_item(row: str) -> bool:
-    first = row.split(" ", 1)[0]
+    first = row.split(" ", 1)[0] if not _rule(row) else ""  # "* * *" is no list
     return first in ("-", "*", "+") or (first[-1:] in (".", ")") and first[:-1].isdigit())
+
+
+def _rule(row: str) -> bool:
+    mark = "".join(row.split())
+    return len(mark) > 2 and mark[0] in "-*_" and not mark.strip(mark[0])
 
 
 def _opens_block(row: str) -> bool:
     """Whether a Markdown line starts a block of its own (a list item, heading, fence, table
     or rule) rather than running on from the line above."""
-    return (_list_item(row) or not row.split(" ", 1)[0].strip("#")
-            or row.startswith(("```", "~~~", "|"))
-            or (len(mark := "".join(row.split())) > 2 and mark[0] in "-*_"
-                and not mark.strip(mark[0])))
+    return (_list_item(row) or _rule(row) or not row.split(" ", 1)[0].strip("#")
+            or row.startswith(("```", "~~~", "|")))
 
 
 def _set_apart(reply: str | None) -> list[dict]:
@@ -1338,8 +1341,10 @@ def _ends_on(screen: str, said: str) -> bool:
     """Whether the screen shows the end of `said`, Markdown as the agent wrote it: its last
     letters, with a link read as its label (Claude Code) or with its target (Codex). A few
     letters are in any text by chance, so a short one's rows have to stand there whole."""
-    said = "\n".join(row for row in said.split("\n")  # a fence, its language too, isn't drawn
-                     if not row.lstrip().startswith(("```", "~~~")))
+    # A fence, its language too, isn't drawn; one quoted as text is, so neither side counts it.
+    said, screen = ("\n".join(row for row in t.split("\n")
+                              if not row.lstrip().startswith(("```", "~~~")))
+                    for t in (said, screen))
     for fold in (lambda t: _LINK_TARGET_RE.sub(r"\1", t), lambda t: t.replace("](", "] (")):
         end = _letters(fold(said))[-80:]
         if len(end) >= 20:
