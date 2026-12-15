@@ -203,10 +203,10 @@ test("no false drafts: blank, sent, or for a pane that has closed", opts, async 
 });
 
 test("another machine's pane: its draft goes by that machine's list, not this one's", opts, async () => {
-  let here = true, lab = true, listed = true, polls = 0;
+  let here = true, lab = true, online = true, listed = true, polls = 0;
   const page = await open("#pane=lab%3A%254", { prepare: answer("**/api/state*", async ({ panes }) => {
     if (polls) await new Promise((r) => setTimeout(r, 300));
-    return { version: ++polls, booted: here, machines: [{ name: "kestrel", online: true, booted: here }, { name: "lab", online: true, booted: lab }],
+    return { version: ++polls, booted: here, machines: [{ name: "kestrel", online: true, booted: here }, { name: "lab", online, booted: lab }],
       panes: panes.filter((p) => listed || p.pane_id !== "%4").map((p) => p.pane_id === "%4" ? { ...p, pane_id: "lab:%4" } : p) };
   }) });
   await type(page, "later");
@@ -214,9 +214,12 @@ test("another machine's pane: its draft goes by that machine's list, not this on
   assert.match(await reload(page), /^You’ll lose a draft for “[^”]+”\.$/);
   await page.click("#expunge-cancel");
   const polled = async () => { for (let i = 0; i < 3; i++) await page.waitForResponse("**/api/state*"); };
-  lab = listed = false; await polled(); // it answers, but its list is still loading
-  assert.equal(await reload(page), "You’ll lose a draft.");
-  await page.click("#expunge-cancel");
+  lab = listed = false;
+  for (online of [false, true]) { // unreachable, then answering with its list still loading
+    await polled();
+    assert.equal(await reload(page), "You’ll lose a draft.");
+    await page.click("#expunge-cancel");
+  }
   lab = true; here = false; await polled(); // back without it, while this machine's list loads
   assert.equal(await reload(page), "");
 });
