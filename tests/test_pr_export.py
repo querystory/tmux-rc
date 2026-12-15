@@ -73,7 +73,7 @@ M = pr_export.QS_REVIEW
 
 @pytest.mark.parametrize(("text", "is_"), [
     (f"{M}\n### Codex review, round 2\n\n3 findings (P0 0, P1 1, P2 2, P3 0).", True),
-    (f"### Round 5: 1 to fix\n\n<sub>Codex review, round 5: P0 0, P1 0, P2 1, P3 0</sub>\n{M}", True),
+    (f"### Round 5: 1 to fix\n\n<sub>Codex review, round 5: P0 0, P1 0, P2 1</sub>\n{M}", True),
     (f"> <sub>Codex review, round 5: P0 0</sub>\n> {M}\n\nFixed in abc1234.", False),
     (f"Fixed.\n{M}", False),  # another of its comments
     ("Codex review, round 5 was right.", False)])

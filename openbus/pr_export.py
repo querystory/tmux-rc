@@ -22,7 +22,7 @@ from . import accounts
 logger = logging.getLogger(__name__)
 FILES = ("github_prs.csv", "activity.csv")
 CHECK = 900  # seconds between looks at a bucket: its files are large, and change every few minutes
-QS_REVIEW = "<!-- qs-review -->"  # on a line of each round qs-review posts, as its app or the author
+QS_REVIEW = "<!-- qs-review -->"  # on a line of each qs-review round, its app's or the author's
 COPILOT = "copilot-pull-request-reviewer"
 BOTS = {COPILOT, "qs-review", "github-actions", "github-advanced-security"}
 csv.field_size_limit(16_000_000)  # a description or a comment is one field
