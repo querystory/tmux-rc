@@ -3304,7 +3304,7 @@ let assetVersion = loadedAssetVersion(import.meta.url);
 // open any more; a pane missing while its machine's list is still unknown may only be late. A
 // scratch page's draft always counts: its page outlives the pane.
 function unsaved() {
-  const known = (id) => loaded && booted && !machines.some((m) => m.booted === false && m.name === machineOf(id));
+  const known = (id) => loaded && (machineOf(id) ? machines.slice(1).find((m) => m.name === machineOf(id)).booted : booted);
   const to = (p) => p ? ` for “${paneName(p)}”` : "";
   return [shared && "the link you shared",
     ...[...drafts, ...renderSidebar.drafts].map(([id, value]) => {

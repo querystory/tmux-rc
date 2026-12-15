@@ -137,9 +137,19 @@ test("a slow Expunge preview leaves the open Reload sheet alone", opts, async ()
     await route.continue();
   }) });
   await type(page, "one more");
+  await page.evaluate(() => {
+    const json = Response.prototype.json;
+    Response.prototype.json = async function () {
+      const body = await json.call(this);
+      if (this.url.includes("/expunge?")) setTimeout(() => { window.previewed = true; }); // once the app has acted on it
+      return body;
+    };
+  });
+  const sent = page.waitForRequest("**/expunge?*");
   await page.evaluate(() => document.getElementById("expunge-pane").click());
-  const asked = await reload(page), answered = page.waitForResponse("**/expunge?*");
-  preview(); await answered; await page.waitForTimeout(500);
+  await sent;
+  const asked = await reload(page);
+  preview(); await page.waitForFunction(() => window.previewed);
   assert.equal(await page.locator("#expunge-what").textContent(), asked);
   assert.equal(await page.locator("#expunge-confirm").textContent(), "Reload");
 });
@@ -188,6 +198,22 @@ test("no false drafts: blank, sent, or for a pane that has closed", opts, async 
   await page.click("#expunge-cancel");
   closed = "%4";
   for (let polls = 0; polls < 3; polls++) await page.waitForResponse("**/api/state*"); // the third is asked for once the second, without it, is in
+  assert.equal(await reload(page), "");
+});
+
+test("another machine's closed pane, while this one's list is still loading", opts, async () => {
+  let up = true, polls = 0;
+  const page = await open("#pane=lab%3A%254", { prepare: answer("**/api/state*", async ({ panes }) => {
+    if (polls) await new Promise((r) => setTimeout(r, 300));
+    return { version: ++polls, booted: up, machines: [{ name: "kestrel", online: true, booted: up }, { name: "lab", online: true, booted: true }],
+      panes: panes.filter((p) => up || p.pane_id !== "%4").map((p) => p.pane_id === "%4" ? { ...p, pane_id: "lab:%4" } : p) };
+  }) });
+  await type(page, "later");
+  await goto(page, "%9");
+  assert.match(await reload(page), /^You’ll lose a draft for “[^”]+”\.$/);
+  await page.click("#expunge-cancel");
+  up = false;
+  for (let i = 0; i < 3; i++) await page.waitForResponse("**/api/state*");
   assert.equal(await reload(page), "");
 });
 
