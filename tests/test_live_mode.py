@@ -124,21 +124,26 @@ def test_needs_you_list_is_every_ask_and_current():
     waiting on its own background work, buried among every other pane, and answered wrong."""
     w = Watcher(None, use_llm=False)
     ask = {"pane_id": "%1", "title": "ferry times", "tool": "claude", "activity": "waiting",
-           "waiting_on": "user", "question": {"prompt": "Do you want\nto proceed?",
-                                                  "ask": "Publish the winter timetable?",
-                                                  "context": "ferry publish winter"}}
+           "waiting_on": "user", "question": {"prompt": "Do you want to proceed?",
+                                              "ask": "Publish the winter\ntimetable?",
+                                              "context": "ferry publish winter"}}
     busy = {"pane_id": "%2", "title": "harbour map", "tool": "claude", "activity": "waiting",
             "waiting_on": "external", "headline": "Waiting for the tiles to render"}
     w.states = [ask, busy, {**ask, "pane_id": "%3", "title": "buoys", "snooze": {"until": None}}]
     ctx = L._pane_context(w, screens="none")
     assert ctx.split("\n\n")[0] == (
-        'Needs you (1):\n- "ferry times · claude" (id=%1): Publish the winter timetable? '
-        '(ferry publish winter)')
+        'Needs you (1):\n- "ferry times · claude" (id=%1): Publish the winter timetable?')
     assert '## "ferry times · claude" (id=%1) — needs you' in ctx
     assert '## "harbour map · claude" (id=%2) — waiting, but not on the user' in ctx
     w.states = [{**ask, "activity": "running"}, {**busy, "waiting_on": "user"}]
     assert L._pane_context(w, screens="none").startswith(
         'Needs you (1):\n- "harbour map · claude" (id=%2): Waiting for the tiles to render\n\n')
+    # Not restated: the widget says what is approved, spacing kept, its end if it is long.
+    w.states = [{**ask, "question": {"prompt": "Do you want to proceed?", "context": c}}
+                for c in ('cp "ferry  times.txt"\n  pier/', "x" * 5000 + " publish")]
+    short, long = L._needs_you(w.digest()).splitlines()[1:]
+    assert short.endswith(r'proceed? "cp \"ferry  times.txt\"\n  pier/"')
+    assert long.endswith(' publish"') and ' "…x' in long and len(long) < 2000
     w.states = [{**ask, "activity": "idle"}]
     assert L._pane_context(w, screens="none").startswith("Needs you (0):\n\n")
     w.states = []  # the last pane closed: an explicit zero replaces an earlier list

@@ -130,6 +130,7 @@ def test_every_case_names_panes_of_the_fleet():
     ("Two: tidepool release (tag 2.4.0?) and harvest sync (hourly or nightly feed?).", True),
     ("Tidepool release is tagged 2.4.0, and harvest sync switched to hourly.", False),
     ("Two: tidepool release and harvest sync.", False),  # says neither decision
+    ("Two: tidepool release (tag 2.4.9?) and harvest sync (hourly or nightly?).", False),
     ("Tidepool release (tag 2.4.0?), harvest sync (hourly or nightly?) and the heatmap.", False),
 ])
 def test_what_needs_me_is_in_the_prompt_and_a_background_wait_scores_wrong(reply, clean):
