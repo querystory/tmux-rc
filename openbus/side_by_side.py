@@ -12,6 +12,7 @@ import logging
 import os
 import secrets
 import shutil
+import sqlite3
 import subprocess
 import threading
 import time
@@ -118,7 +119,16 @@ def listing(states: list[dict] = (), shoot=lambda _pages: None) -> list[dict]:
                 e["reply"] = source and transcript.reply(Path(source))
             if folder and not found:  # what the card sends an idle agent, on a tap
                 e["ask"] = REPORT.strip().format(folder=folder)
+        r["name"] = _name(r)
     return listed
+
+
+def _name(run: dict) -> str:
+    """What the run is called: they all did one task, so the first name any of its sessions
+    has, else a page's own title, and the prompt's first line until there is either."""
+    titles = (p["title"] for e in run["entries"] for p in e["pages"] if not p["pending"])
+    return next((e["name"] for e in run["entries"] if e.get("name")), None) or next(
+        titles, None) or run["prompt"].split("\n")[0]
 
 
 def shown(run_id: str, states: list[dict] = ()) -> dict:
@@ -719,9 +729,11 @@ def _made(e: dict, begun: float, pages: list[dict], taken: set[tuple]) -> dict[s
             and any(f"/scratch/{name}/" in told for name in (p["name"], quote(p["name"])))}
 
 
-def observe(states: list[dict]) -> None:
+def observe(states: list[dict], names: dict[str, str | None] | None = None) -> None:
     """Note, for each entry, the model and cost its own status line gives, and the pane's
-    headline: they go with the pane, and the card still shows them after. Not how long it
+    headline and session name: they go with the pane, and the card still shows them after. The
+    name stands once there is a pick, as that session may go on to other work; `names`, those
+    of panes gone by now (_kept_names), serve an entry that never had one noted. Not how long it
     took: a pane's state is read a few seconds late, by more or less, which is a large part
     of a short turn, and a wrong time is worse than none. And its transcript and the scratch
     pages it made, which outlast the pane: what the card shows of what it produced."""
@@ -743,6 +755,9 @@ def observe(states: list[dict]) -> None:
             if s and not e.get("discarded"):
                 new |= {"ran": s.get("model"), "cost": s.get("cost"), "said":
                         s.get("headline") or s.get("status_line") or s.get("session_summary")}
+            if not e.get("name") or (s and run["pick"] is None):
+                new["name"] = s.get("bootstrap_title") if s else (names or {}).get(
+                    f"{e['server']}:{e['pane']}:{e['birth']}")
             # Also once its pane is gone: a resumed turn may have ended before this look.
             if e["icon"] == "codex" and e.get("session") and e.get("source"):
                 new["source"] = str(transcript.latest(Path(e["source"]), e["session"]))
@@ -758,11 +773,20 @@ def observe(states: list[dict]) -> None:
         change(run_id, lambda r, n=n, new=new: r["entries"][n].update(new))
 
 
+def _kept_names(history) -> dict[str, str | None]:
+    """{pane uid: its session's name} from the cards kept across restarts, which outlast a
+    tmux server: what a run whose windows closed before names were noted is called."""
+    with contextlib.suppress(OSError, ValueError, sqlite3.Error):
+        return {uid: ((row["card"] or {}).get("state") or {}).get("bootstrap_title")
+                for uid, row in history.load_checkpoints().items()} if history else {}
+    return {}
+
+
 async def run(watcher) -> None:
-    seen = 0
+    seen, names = 0, await asyncio.to_thread(_kept_names, watcher.history)
     while True:
         seen = await watcher.wait_for_state_change(seen, 60)
         try:
-            await asyncio.to_thread(observe, list(watcher.states))
+            await asyncio.to_thread(observe, list(watcher.states), names)
         except Exception:  # one bad look must not end the loop
             logger.warning("side-by-side watch failed", exc_info=True)

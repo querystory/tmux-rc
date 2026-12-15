@@ -108,21 +108,30 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
       <button type="button" data-commit="${n}" aria-disabled="${!!busy || !!(p && isRunning(p))}" data-why="${busy ? "Still working on the last tap." : "Its agent is still working. Commit once it stops."}">${licon("check", 16)}${busy === "commit" ? "Committing..." : "Commit to its branch"}</button></div>`;
     return f.submodules || !f.commits ? `<p>${f.commits ? "" : "It changed no files. "}${f.submodules ? "Submodules in its folder were not checked." : ""}</p>` : "";
   }
+  const waiting = () => runs.filter((r) => r.pick == null);
   // The run on screen: the one tapped, else the only one waiting (or the only one at all).
   // Several, and the view lists them; `at` "" is that list, asked for.
   function current() {
-    const waiting = runs.filter((r) => !settled(r));
-    return runs.find((r) => r.id === at) || (at == null && (waiting.length === 1 ? waiting[0] : runs.length === 1 ? runs[0] : null)) || null;
+    const open = waiting(), due = open.length ? open : runs.filter((r) => !settled(r));
+    return runs.find((r) => r.id === at) || (at == null && (due.length === 1 ? due[0] : runs.length === 1 ? runs[0] : null)) || null;
   }
-  const working = (r) => r.entries.filter((e) => isRunning(paneOf(e) || {})).length;
-  const listed = (r) => `<button type="button" class="sbs-run" data-run="${esc(r.id)}"><span class="sbs-logos">${r.entries.map((e) => logo(e.icon, 18)).join("")}</span><span><b>${esc(r.prompt.split("\n")[0])}</b>
-    <small>${r.entries.length - working(r)} finished, ${working(r)} ${states.working.toLowerCase()} · ${esc(home(r.repo))} · ${esc(since({ state_since: r.created }))} ago</small></span>${licon("chevron", 16)}</button>`;
+  // Where a run stands, in one phrase: the pick, else who waits on the user, else who still works.
+  function stands(r) {
+    if (r.pick != null) return r.pick < 0 ? "None picked" : `Picked ${esc(r.entries[r.pick].label)}`;
+    if (r.entries.every((e) => e.error)) return "None started";
+    const ask = r.entries.filter((e) => needsYou(paneOf(e) || {})), on = r.entries.filter((e) => isRunning(paneOf(e) || {}) || state(e) === "Starting").length;
+    return ask.length ? `<span class="sbs-need">${licon("alert", 12)}${ask.length > 1 ? `${ask.length} need you` : `${esc(ask[0].label)} needs you`}</span>` : on ? `${on} of ${r.entries.length} working` : panes ? "Ready to compare" : "";
+  }
+  // What each made, as its card leads with it, is what tells two runs apart.
+  const shot = (r) => (e, n) => { const p = e.pages?.find((x) => x.thumb); return `<span class="${p ? "sbs-shot" : ""}${r.pick === n ? " picked" : ""}">${p ? `<img src="/scratch/${esc(p.thumb)}" alt="">` : ""}${logo(e.icon, p ? 16 : 20)}</span>`; };
+  const repoOf = (r) => r.repo.split("/").pop();
+  const listed = (r) => `<button type="button" class="sbs-run" data-run="${esc(r.id)}"><span><b>${esc(r.name)}</b><small>${[stands(r), runs.some((x) => repoOf(x) !== repoOf(r)) && esc(repoOf(r)), `${esc(since({ state_since: r.created }))} ago`].filter(Boolean).join(" · ")}</small></span>${licon("chevron", 16)}<span class="sbs-shots">${r.entries.map(shot(r)).join("")}</span></button>`;
   function render() {
-    const waiting = runs.filter((r) => !settled(r));
-    row.hidden = !waiting.length;
-    row.innerHTML = `${licon("columns", 18)}<span><strong>Side by side</strong><small>${waiting.length} to compare</small></span>${licon("chevron", 16)}`;
+    const open = waiting(), todo = open.length ? `${open.length} to compare` : "Some left to discard";
+    row.hidden = runs.every(settled);
+    row.innerHTML = `${licon("columns", 18)}<span><strong>Side by side</strong><small>${todo}</small></span>${licon("chevron", 16)}`;
     // The folded rail hides the text, so the name rides on the button itself.
-    row.title = `Side by side: ${waiting.length} to compare`;
+    row.title = `Side by side: ${todo}`;
     row.setAttribute("aria-label", row.title);
     const run = current();
     if (run) at = run.id;
@@ -130,17 +139,17 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     if (key === drawn) return;
     drawn = key;
     if (!run) {
-      const done = runs.filter(settled);
+      const done = runs.filter((r) => r.pick != null);
       card.innerHTML = `<div class="landing-head"><h2 tabindex="-1">Side by side</h2></div>${!runs.length ? `<p class="muted">${panes && !loading ? "No comparisons yet. Start one from New session." : "Reading the comparisons..."}</p>`
-        : `${waiting.length ? `<h3>${waiting.length} to compare</h3>${waiting.map(listed).join("")}` : ""}${done.length ? `<h3>Picked</h3>${done.map(listed).join("")}` : ""}`}`;
+        : `${open.length ? `<h3>${todo}</h3>${open.map(listed).join("")}` : ""}${done.length ? `<h3>Picked</h3>${done.map(listed).join("")}` : ""}`}`;
       return;
     }
     // A repaint keeps the keyboard's place, or the heading when its control is gone.
     const on = card.contains(document.activeElement) ? document.activeElement : null, data = on && Object.entries(on.closest("[data-file]")?.dataset || on.dataset)[0];
     const prompt = `${run.id}/prompt`;
-    card.innerHTML = `<div class="landing-head">${runs.length > 1 ? `<button type="button" class="icon-button" data-act="runs" aria-label="All comparisons">${licon("back", 18)}</button>` : ""}<h2 tabindex="-1">Side by side</h2></div>
-      <details class="sbs-prompt" data-file="${esc(prompt)}"${opened.has(prompt) ? " open" : ""}><summary>${esc(run.prompt)}</summary></details>
-      <p class="muted" title="${esc(run.repo)}">${esc(run.repo.split("/").pop())} · ${esc(run.from)} <code>${esc(run.base.slice(0, 7))}</code> · ${esc(since({ state_since: run.created }))} ago</p>
+    card.innerHTML = `<div class="landing-head">${runs.length > 1 ? `<button type="button" class="icon-button" data-act="runs" aria-label="All comparisons">${licon("back", 18)}</button>` : ""}<h2 tabindex="-1">${esc(run.name)}</h2></div>
+      <details class="sbs-prompt" data-file="${esc(prompt)}"${opened.has(prompt) ? " open" : ""}><summary>Prompt</summary><p>${esc(run.prompt)}</p></details>
+      <p class="muted" title="${esc(run.repo)}">${esc(repoOf(run))} · ${esc(run.from)} <code>${esc(run.base.slice(0, 7))}</code> · ${esc(since({ state_since: run.created }))} ago</p>
       <div class="sbs-grid">${run.entries.map((e, n) => [n !== run.pick, entry(run, e, n)]).sort((a, b) => a[0] - b[0]).map((x) => x[1]).join("")}</div>
       <div class="restore-actions">${run.pick == null ? `<button type="button" data-pick="-1"${busy ? " disabled" : ""}>Pick none of them</button>` : run.pick < 0 ? `<button type="button" data-pick="null"${busy ? " disabled" : ""}>Undo: none picked</button>` : ""}<button type="button" data-act="refresh">Refresh</button></div>
       <p class="muted">Pages and messages are the agents' own words, and no tests are run here. Model and cost are what each agent's screen says, when it says.</p>`;

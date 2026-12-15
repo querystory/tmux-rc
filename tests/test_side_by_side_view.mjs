@@ -86,7 +86,7 @@ test("a run just started is the one shown, not an older one", { skip }, async ()
     await page.evaluate(() => { const b = document.getElementById("compare-go"); b.click(); b.click(); });
     await page.waitForSelector(".sbs-entry");
     assert.equal(made, 1); // a double tap starts one run
-    assert.equal(await page.textContent(".sbs-prompt"), "Sort the rows");
+    assert.equal(await page.textContent(".sbs-prompt p"), "Sort the rows");
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector(".sbs-card").scrollWidth <= innerWidth));
   } finally { await api.close(); }
 });
@@ -240,6 +240,8 @@ test("several runs waiting are listed, and a run's cards lead with their pages, 
     await page.click("#side-by-side");
     await page.waitForSelector(".sbs-run");
     assert.equal(await page.locator(".sbs-run").count(), 2);
+    assert.match(await page.textContent(".sbs-run"), /^Empty CSV import fix1 of 3 working · shop-api · 25m ago$/);
+    assert.equal(await page.locator(".sbs-run").first().locator(".sbs-shot").count(), 2); // the third has no page yet
     await page.click(".sbs-run");
     await page.waitForSelector(".sbs-pages img:not([hidden])");
     const card = (n) => page.locator(".sbs-entry").nth(n);
@@ -253,6 +255,33 @@ test("several runs waiting are listed, and a run's cards lead with their pages, 
     assert.match(await card(2).locator(".sbs-now").textContent(), /major upgrades/);
     await page.click('[data-act="runs"]');
     await page.waitForSelector(".sbs-run");
+  } finally { await api.close(); }
+});
+
+test("a picked run is not waiting for a comparison: listed under Picked, and the row counts the rest", { skip }, async () => {
+  const api = await demo.startDemo();
+  try {
+    const more = (pick) => withRun((run, d) => { // the others of each pick are not discarded
+      run.pick = pick; Object.assign(d.runs[1].entries[1], { discarded: null });
+    });
+    const page = await api.open(demo.PHONE, "light", "", undefined, more(null)), row = page.locator("#side-by-side:not([hidden])");
+    await row.waitFor();
+    assert.match(await row.textContent(), /1 to compare/);
+    await row.click();
+    await page.waitForSelector(".sbs-entry"); // the one waiting opens at once
+    assert.equal(await page.textContent(".sbs-card h2"), "Empty CSV import fix");
+    await page.click('[data-act="runs"]');
+    assert.deepEqual(await page.locator(".sbs-card > h3").allTextContents(), ["1 to compare", "Picked"]);
+    assert.match(await page.locator(".sbs-run").nth(1).textContent(), /linkable\.Picked OpenCode · docs-site/);
+
+    const done = await api.open(demo.PHONE, "light", "", undefined, more(1)), left = done.locator("#side-by-side:not([hidden])");
+    await left.waitFor(); // still the way to what is not discarded
+    assert.match(await left.textContent(), /Some left to discard/);
+    await left.click();
+    await done.waitForSelector(".sbs-run");
+    assert.deepEqual(await done.locator(".sbs-card > h3").allTextContents(), ["Picked"]);
+    assert.equal(await done.locator(".sbs-shot.picked").count(), 1);
+    for (const p of [page, done]) await p.unrouteAll({ behavior: "ignoreErrors" }); // a list still being read
   } finally { await api.close(); }
 });
 

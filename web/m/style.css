@@ -1733,9 +1733,7 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 #compare-warn p { display: flex; gap: 8px; margin: 10px 0 0; padding: 10px; border-radius: 9px; background: var(--amber-bg); font-size: 13.5px; } #compare-warn svg { flex: none; color: var(--amber); }
 #compare-go { width: 100%; min-height: 44px; margin-top: 12px; border-radius: 8px; } #compare-go[aria-disabled="true"] { opacity: .45; }
 #compare-why { min-height: 1.4em; margin: 6px 0; color: var(--red); font-size: 13.5px; }
-/* The prompt, two lines until tapped open. */
-.sbs-prompt { margin: 8px 0 4px; font-size: 15px; } .sbs-prompt summary { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; list-style: none; cursor: pointer; }
-.sbs-prompt summary::-webkit-details-marker { display: none; } .sbs-prompt[open] summary { display: block; }
+.sbs-prompt { margin: 0 0 4px; font-size: 14px; } .sbs-prompt summary { min-height: 36px; align-content: center; color: var(--muted); cursor: pointer; } .sbs-prompt p { margin: 0 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .sbs-now { margin: 4px 0 12px; font-size: 14px; } .sbs-ask-report { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; margin: 0 0 12px; padding: 0 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--fg); }
 /* Its first page's thumbnail is the width of the card and whole, as the pages are what is compared. Any more are rows. */
 .sbs-pages { margin: 0 0 10px; } #dash-page .sbs-pages a:first-child { grid-template-columns: minmax(0, 1fr) auto; padding-top: 0; border-top: 0; } .sbs-pages a span { font-weight: 600; } #dash-page .sbs-pages a small { font-size: 13px; }
@@ -1745,9 +1743,13 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 .sbs-reply { margin: 0 0 12px; } .sbs-reply summary { display: block; list-style: none; font-size: 14px; cursor: pointer; } .sbs-reply summary::-webkit-details-marker { display: none; }
 .sbs-reply:not([open]) .chat-markdown { max-height: 180px; overflow: hidden; mask-image: linear-gradient(#000 130px, transparent 180px); } .sbs-reply .chat-markdown { overflow-wrap: anywhere; }
 .sbs-card > h3 { margin: 16px 0 4px; font-size: 13px; color: var(--muted); }
-.sbs-run { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 56px; padding: 8px 0; border: 0; border-top: 1px solid var(--line); background: none; color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
-.sbs-run > span:nth-child(2) { flex: 1; min-width: 0; } .sbs-run b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; } .sbs-run small { color: var(--muted); font-size: 12px; } .sbs-run > svg { flex: none; color: var(--muted); }
-.sbs-logos { display: flex; flex: none; gap: 2px; }
+.sbs-run { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; width: 100%; padding: 12px 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
+.sbs-run > span:first-child { flex: 1; min-width: 0; } .sbs-run b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-weight: 600; } .sbs-run small { color: var(--muted); font-size: 13px; } .sbs-run > svg { flex: none; color: var(--muted); }
+.sbs-shots { display: flex; flex: 0 0 100%; align-items: center; gap: 6px; } .sbs-shots img { display: block; border-radius: 4px; }
+/* Cut to the middle of the page, where its content is: whole, it is too small to tell. */
+.sbs-shot { position: relative; flex: 0 0 calc(25% - 4.5px); box-sizing: border-box; aspect-ratio: 6 / 5; border: 1px solid var(--line); border-radius: 6px; background: var(--raised); overflow: hidden; } .sbs-shot.picked { border: 2px solid var(--accent); }
+.sbs-shot img:first-child { width: 100%; height: 100%; object-fit: cover; object-position: top; } .sbs-shot img:last-child { position: absolute; left: 3px; bottom: 3px; padding: 2px; background: var(--surface); }
+@media (min-width: 700px) { .sbs-run { flex-wrap: nowrap; max-width: 760px; } .sbs-shots { flex: none; } .sbs-shot { flex: 0 0 84px; } .sbs-run > svg { order: 1; } }
 .sbs-next { padding: 10px 12px; border-radius: 9px; background: var(--accent-bg); overflow-wrap: anywhere; }
 .sbs-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 12px; align-items: start; margin: 12px 0; }
 .sbs-entry { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); } .sbs-entry.picked { border-color: var(--accent); }

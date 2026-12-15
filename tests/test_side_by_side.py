@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 import openbus.server as S
 import openbus.tmux as T
 from openbus import side_by_side as sbs
+from openbus.history import History
 from tests.test_new_session import audits, pytestmark, sock  # noqa: F401  (fixtures, no-tmux skip)
 
 WHO = ["-c", "user.name=Ada", "-c", "user.email=ada@example.org"]
@@ -901,6 +902,36 @@ def test_the_model_cost_and_headline_an_agent_shows_are_noted(client, repo):
     noted, wrong = sbs.get(run["id"])["entries"]
     assert (noted["ran"], noted["cost"], noted["said"]) == ("Large 2", "$0.12", "Salted the loaf")
     assert "ran" not in wrong
+
+
+def test_a_run_is_called_what_a_session_is_then_a_page_then_its_prompt(
+        client, repo, scratch_dir, tmp_path):
+    run = started(client, repo, ("Codex", None), ("Claude", None))
+    codex, claude = run["entries"]
+
+    def name():
+        return client.get("/api/side-by-side").json()["runs"][0]["name"]
+    assert name() == "Add salt"
+    page(scratch_dir / claude["branch"], title="Rye, salted")
+    assert name() == "Rye, salted"
+    pane = {"pane_id": claude["pane"], "birth": claude["birth"]}
+    sbs.observe([pane | {"bootstrap_title": "Salt the loaf"}])
+    assert name() == "Salt the loaf"
+    sbs.observe([pane])  # one that shows none takes nothing back
+    sbs.pick(run["id"], 1)
+    sbs.observe([pane | {"bootstrap_title": "Open a pull request"}])  # what it went on to
+    assert name() == "Salt the loaf"
+
+    # Codex's window closed before its name was noted: its kept card has it, once.
+    (tmp_path / "history").mkdir(mode=0o700)
+    history = History(tmp_path / "history" / "history.sqlite3")
+    history.save_checkpoints([
+        {"uid": f"{e['server']}:{e['pane']}:{e['birth']}", "server": e["server"], "fp": "x",
+         "last_activity_at": 1, "idle_since": None, "card": {"state": {"bootstrap_title": title}}}
+        for e, title in ((codex, "Loaf seasoning"), (claude, "Not this one"))])
+    sbs.observe([], sbs._kept_names(history))
+    assert [e["name"] for e in cards(client)] == ["Loaf seasoning", "Salt the loaf"]
+    assert sbs._kept_names(None) == {}
 
 
 def test_a_prompt_that_starts_with_a_dash_is_not_an_option(client, repo):

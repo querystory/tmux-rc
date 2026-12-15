@@ -494,7 +494,7 @@ def side_by_side_runs() -> list[dict]:
              "repo": "/work/shop-api", "base": "7be41c09d2", "from": "main", "uncommitted": 0,
              "created": NOW - 1500, "pick": None, "entries": [
                  entry(1, "opencode", "OpenCode", "example/large-2", "Large 2", "log triage",
-                       "$0.31"),
+                       "$0.31") | {"name": "Empty CSV import fix"},
                  entry(2, "opencode", "OpenCode", "example/small-2", "Small 2",
                        "invoice parser", "$0.04") | {"made": {"csv-edge-cases": 0}},
                  entry(3, "codex", "Codex", None, "GPT Example", "dependency audit")]}]

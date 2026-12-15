@@ -95,8 +95,21 @@ one that ignored it) gets an **Ask for a report** button, which types the same r
 pane. Without scratch the request is left out. A report is the agent's word, so the pick's
 warnings about the branch still come from git.
 
-**The prompt folds to two lines.** It is the user's own text and was the first screenful of every
-card before; one tap shows it whole.
+**A run goes by a name, not its prompt.** A prompt often starts with "Read" and a path, so a list
+of first lines says nothing. The daemon already writes a short name for what each session is about,
+so it is kept with the entry like the closing headline, and the run takes the first one any entry
+has: they all did the same task. It stands once there is a pick, as that session may go on to other
+work. For windows that closed before a name was noted, the card kept across restarts has it. With
+no name, a page's own title serves as it is, and last the prompt's first line. Nothing is worked out
+from the words of a prompt. The prompt itself is folded under the name.
+
+**The list shows what came out.** A row is the name, one line saying where the run stands (who needs
+the user, how many still work, ready to compare, or what was picked) and each entry's first page as
+a thumbnail with its agent's icon: results are told apart faster by sight than by any sentence, also
+two runs of one prompt. The repository is named only when the runs differ in it.
+
+**A picked run waits for nothing.** It is listed under Picked and leaves the count. While some of
+its other entries are not discarded the way in stays, and says that is what is left.
 
 **No times.** A first version timed each agent's first turn from its pane's state. That state is
 read seconds late, by more or less, and in a real run a 9-second turn read as 4. A wrong time in a
