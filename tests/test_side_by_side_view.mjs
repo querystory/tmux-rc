@@ -250,6 +250,8 @@ test("a repaint keeps the keyboard's place, and a slow reading never replaces a 
 });
 
 // The demo's run, changed by `edit`, and what `facts` says of each entry.
+// Its only one where a pick is looked at: of several, none waiting, the view lists them.
+const only = (run, d) => { d.runs = [run]; };
 const withRun = (edit, facts) => async (page) => {
   await page.route("**/api/side-by-side", async (r) => { const res = await r.fetch(), d = await res.json(); edit(d.runs[0], d); await r.fulfill({ json: d }); });
   if (facts) await page.route(/side-by-side\/\w+\/\d$/, (r) => r.fulfill({ json: { commits: 0, elsewhere: 0, uncommitted: 0, ...facts[+r.request().url().slice(-1)] } }));
@@ -352,7 +354,7 @@ test("an idle agent whose subagents still work is not asked for a report", { ski
 test("edits git is told to overlook are said to be unread, never that nothing changed", { skip }, async () => {
   const api = await demo.startDemo();
   try {
-    const page = await api.open(demo.PHONE, "light", "#view=compare", undefined, withRun((run) => { run.pick = 0; }, [{ overlooked: true }, { overlooked: true }, {}]));
+    const page = await api.open(demo.PHONE, "light", "#view=compare", undefined, withRun((run, d) => { run.pick = 0; only(run, d); }, [{ overlooked: true }, { overlooked: true }, {}]));
     const card = (n) => page.locator(".sbs-entry").nth(n);
     await page.waitForFunction(() => /No files changed/.test(document.querySelector(".sbs-grid")?.textContent));
     for (const n of [0, 1]) assert.match(await card(n).textContent(), /Some files not checked/);
@@ -387,7 +389,7 @@ test("a pick says where the work is, and a tap commits it", { skip }, async () =
     let pick = 0, uncommitted = 2;
     const facts = [{ get uncommitted() { return uncommitted; }, get commits() { return uncommitted ? 0 : 1; } }, { commits: 1 }, { elsewhere: 1, uncommitted: 2, on: "try-again" }], sent = [];
     const page = await api.open(demo.PHONE, "light", "#view=compare", undefined, async (page) => {
-      await withRun((run) => { run.pick = pick; }, facts)(page);
+      await withRun((run, d) => { run.pick = pick; only(run, d); }, facts)(page);
       await page.route("**/api/side-by-side/*/commit", async (r) => { sent.push(r.request().postDataJSON()); uncommitted = 0;
         const d = await page.evaluate(() => fetch("/api/side-by-side").then((x) => x.json())); d.runs[0].entries[0].committed = 1; await r.fulfill({ json: d.runs[0] }); });
     });
@@ -407,7 +409,7 @@ test("a pick says where the work is, and a tap commits it", { skip }, async () =
 // The demo's run with its second picked, what it changed, and what Continue answers.
 const picked = async (api, edit, fact, answer) => {
   const sent = [], page = await api.open(demo.PHONE, "light", "#view=compare", undefined, async (page) => {
-    await withRun((run) => { run.pick = 1; edit(run.entries[1]); }, [{}, { commits: 1, pushable: true, on: "b", ...fact }, {}])(page);
+    await withRun((run, d) => { run.pick = 1; edit(run.entries[1]); only(run, d); }, [{}, { commits: 1, pushable: true, on: "b", ...fact }, {}])(page);
     await page.route("**/api/side-by-side/*/continue", async (r) => { sent.push(r.request().postDataJSON());
       const { runs } = await page.evaluate(() => fetch("/api/side-by-side").then((x) => x.json()));
       await r.fulfill(answer.detail ? { status: 409, json: answer } : { json: { ...answer, run: runs[0] } }); });

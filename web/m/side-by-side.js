@@ -209,7 +209,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     if (b.request) { const e = current().entries[b.request]; if (askable(e)) ask(paneOf(e), e.ask).then((sent) => sent && notice("Asked for a report.", 4000)); else render(); }
     if (b.act === "refresh") load().then(read);
   });
-  const show = () => { at = null; const ready = load(); open(); ready.then(read); };
+  const show = () => { at = null; render(); const ready = load(); open(); ready.then(read); };
   row.onclick = show;
 
   // --- New session's compare mode: the agents below are then added to a list, not started. ---
