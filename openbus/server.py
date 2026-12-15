@@ -568,8 +568,7 @@ async def lifespan(app: FastAPI):
                                 google=google_quota.GoogleQuota())
     app.state.worktrees = Worktrees()
     app.state.fleet = Fleet.from_env()  # other machines' daemons, shown beside this one's panes
-    tasks = [asyncio.create_task(stall.watch()),
-             asyncio.create_task(app.state.usage.run(app.state.watcher)),
+    tasks = [asyncio.create_task(app.state.usage.run(app.state.watcher)),
              asyncio.create_task(app.state.worktrees.run(app.state.watcher))]
     if app.state.fleet:
         tasks.append(asyncio.create_task(app.state.fleet.run()))
@@ -578,6 +577,7 @@ async def lifespan(app: FastAPI):
         store = accounts.store_path().with_name("mentions.json")
         tasks.append(asyncio.create_task(
             mentions.Mentions(folder, store, _launchers).run(app.state.watcher)))
+    tasks.append(asyncio.create_task(stall.watch()))
     try:
         yield
     finally:
