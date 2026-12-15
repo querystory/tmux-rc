@@ -5,6 +5,7 @@ import json
 import threading
 from types import SimpleNamespace
 
+import httpx
 from fastapi.testclient import TestClient
 
 from openbus import server
@@ -69,3 +70,34 @@ def test_state_is_made_off_the_event_loop_and_sent_as_the_client_takes_it(monkey
         assert r.headers["content-encoding"] == "gzip"
         assert gzip.decompress(b"".join(r.iter_raw())) == plain.content
     assert all(t.name.startswith("asyncio_") for t in made)
+
+
+def test_every_tab_a_change_wakes_gets_the_one_answer(monkeypatch):
+    changed, version, made = asyncio.Event(), [3], []
+
+    async def wait(_since, _timeout):
+        await changed.wait()
+
+    def encode():
+        made.append(version[0])
+        return b'{"version":%d}' % version[0], b""
+
+    monkeypatch.setattr(server, "_state_answer", Shared(encode))
+    monkeypatch.setattr(server.app.state, "watcher", SimpleNamespace(
+        note_deck_poll=lambda: None, state_version=lambda: version[0],
+        wait_for_state_change=wait), raising=False)
+
+    async def main():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(server.app),
+                                     base_url="http://127.0.0.1",
+                                     headers={"accept-encoding": "identity"}) as client:
+            tabs = [asyncio.create_task(client.get("/api/state?v=3")) for _ in range(12)]
+            while len(changed._waiters) < len(tabs):
+                await asyncio.sleep(0)
+            assert not made  # all held
+            version[0] = 4
+            changed.set()
+            return [r.json() for r in await asyncio.gather(*tabs)]
+
+    assert asyncio.run(main()) == [{"version": 4}] * 12
+    assert made == [4]

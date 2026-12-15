@@ -243,9 +243,10 @@ event loop or the interpreter, which the frame shares with everything else the d
 
 Most of it was `/api/state`. Every open tab holds that poll, hidden ones included, so one
 change on a busy fleet wakes all of them in the same instant. Each used to match the panes
-to their worktrees, encode a few hundred KB and gzip them on the event loop, one tab after
-another, and a frame asked for meanwhile came after the last. Now a change makes one answer,
-on a worker thread, and every tab it woke is sent those bytes (`openbus/shared.py`).
+to their worktrees and encode a few hundred KB on the event loop, one tab after another, then
+compress its own copy, and a frame asked for meanwhile came after the last. Now a change
+makes one answer, encoded and compressed on a worker thread, and every tab it woke is sent
+those bytes (`openbus/shared.py`).
 
 A request only joins an answer whose snapshot has not been taken yet. A cache with a short
 lifetime would be simpler still, but could hand a tab a card from before the change that
@@ -255,8 +256,9 @@ the same way, since every tab asks for them when a pane opens or closes.
 
 What is left is the watcher, which looks at every pane every tick. An unchanged pane should
 cost it a capture and little else, so anything it derives from a screen or a file is kept
-until that screen or file changes, and it looks up only the pane's own processes, never
-every session the account has.
+until that screen or file changes. Which Claude runs in a pane still takes a listing of the
+account's registrations on each lookup, but only the pane's own is read, and the processes
+above each are walked again only when a registration comes or goes.
 
 ## Rejected alternatives
 

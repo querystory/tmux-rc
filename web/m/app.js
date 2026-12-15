@@ -175,11 +175,15 @@ try { overviewFolded = localStorage.getItem("tmuxrc-overview-folded") === "on"; 
 const focusChoice = () => ["summary", "terminal"].includes(reviewLayout);
 // The tab a pane opens on when its URL names none: the chosen one, so it survives pane switches.
 const defaultView = () => WIDE.matches && reviewLayout === "terminal" ? "terminal" : "summary";
+// The detail's size, measured once a pass: render() asks for the layout a dozen times between
+// its writes, and each measuring made the browser lay the whole page out again.
+let detailRect = null;
+const detailSize = () => { if (!detailRect) { detailRect = $("detail").getBoundingClientRect(); queueMicrotask(() => { detailRect = null; }); } return detailRect; };
 function effectiveLayout() {
   if (!WIDE.matches || focusChoice()) return "focus";
   if (reviewLayout !== "auto") return reviewLayout;
   if (view === "terminal") return "focus"; // Honor an explicit terminal deep link.
-  const { width, height } = document.getElementById("detail").getBoundingClientRect();
+  const { width, height } = detailSize();
   if (width >= 900 && height >= 480) return "side";
   if (width >= 480 && height >= 720) return "stack";
   return "focus";
@@ -735,7 +739,7 @@ try {
 const reviewDivider = $("review-divider");
 function sizeReview(persist = false, requested = reviewSizes[effectiveLayout()]) {
   if (!reviewing()) return;
-  const mode = effectiveLayout(), side = mode === "side", rect = $("detail").getBoundingClientRect();
+  const mode = effectiveLayout(), side = mode === "side", rect = detailSize();
   const min = side ? 240 : 120;
   const max = Math.max(min, Math.floor(side ? rect.width * .45 : rect.height * .5));
   const size = Math.round(Math.max(min, Math.min(max, requested)));
@@ -1256,6 +1260,7 @@ function render() {
   show("landing", dashboardVisible()); show("landing-main", !page); show("dash-page", !!page);
   show("graph-card", panes.length > 0); show("graph-nav", panes.length > 0); // and its ☰ row with it, wherever the app is
   show("divider", wide); show("fleet", wide); show("fleet-handle", wide);
+  detailRect = null; // shown or hidden just now
   renderList();
   if (!inPane) { if (dashboardVisible()) renderLanding(); return; }
   // The pane you were looking at is gone (you sent Ctrl-D, or it closed on the host).

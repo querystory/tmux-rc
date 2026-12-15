@@ -121,6 +121,19 @@ def test_a_pane_reads_no_other_panes_registration_and_finds_its_transcript_once(
     assert transcript._claude_file(pane) == moved
 
 
+def test_a_reused_pids_claude_is_never_the_old_panes(homes, monkeypatch):
+    """A crash leaves the file; a new Claude under that pid, in another pane, writes over it
+    without the folder's own stamp moving."""
+    pid, above = os.getpid(), {"old": 70, "new": 80}
+    _write(homes / f"claude/sessions/{pid}.json", [_registration()])
+    at = "old"
+    monkeypatch.setattr(transcript.tmux, "ancestors", lambda p: [p, above[at]])
+    assert transcript.claude_session(_pane("70"))["pid"] == pid
+    at = "new"
+    assert transcript.claude_session(_pane("70")) is None
+    assert transcript.claude_session(_pane("80"))["pid"] == pid
+
+
 def test_a_claude_started_off_its_launchers_main_thread_is_still_the_panes(homes):
     """Linux lists a child under the thread that started it: a launcher written in Rust or
     Go has its Claude in no list of the main thread's children."""

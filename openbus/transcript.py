@@ -105,7 +105,10 @@ def _claude_transcript(claude: Path, sid: str) -> Path | None:
     path = _transcripts.get((claude, sid))
     if path is None or not path.exists():
         path = next((claude / "projects").glob(f"*/{sid}.jsonl"), None)
+        _transcripts.pop((claude, sid), None)
         if path:
+            if len(_transcripts) >= 1024:  # sessions long over: those still asked about come back
+                _transcripts.clear()
             _transcripts[claude, sid] = path
     return path
 
@@ -168,6 +171,11 @@ def claude_session(pane: Pane) -> dict | None:
              if pane.pid and int(pane.pid) in above]
     live = [reg for f in files if (reg := _registration(f, _stamp(f)))
             and _started(reg["pid"]) == str(reg["procStart"])]
+    # A crashed Claude's pid, taken by one in another pane that wrote over its file, leaves
+    # the folder looking unchanged: what is above a match is read afresh, and all if wrong.
+    if any(int(pane.pid) not in tmux.ancestors(reg["pid"]) for reg in live):
+        _above.cache_clear()
+        return None
     if len(live) != 1:
         return None
     path = _claude_transcript(claude, live[0]["sessionId"])
