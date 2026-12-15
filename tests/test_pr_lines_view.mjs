@@ -23,8 +23,7 @@ test("a pull request opens on its files, and a file being read stays open when t
     for (let i = 0; i < 2; i++) await file.locator("summary").click();
     await file.locator(".pr-diff").waitFor();
     assert.equal(asked.length, 2);
-    const wants = new URL(asked[1]).searchParams;
-    assert.deepEqual([wants.get("number"), wants.get("path")], ["412", "src/cart/coupon.ts"]);
+    assert.match(await file.locator(".pr-diff").textContent(), /# src\/cart\/coupon\.ts$/);
     await page.evaluate(() => { location.hash = "#pane=%2548"; }); // another pane's list, then back: the row is made anew
     await page.waitForFunction(() => !document.querySelector("#pr-links").textContent.includes("#412"));
     await page.evaluate(() => { location.hash = "#pane=%259"; });

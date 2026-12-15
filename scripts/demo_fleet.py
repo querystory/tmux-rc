@@ -468,13 +468,17 @@ PR_FILES = {412: [["src/cart/coupon.ts", 18, 6], ["tests/e2e/coupon.spec.ts", 31
             413: [["payments/refunds.py", 96, 11], ["payments/ledger.py", 14, 3],
                   ["tests/test_refunds.py", 71, 0]],
             414: [["src/orders/RefundButton.tsx", 54, 0], ["src/orders/OrderPage.tsx", 9, 2]]}
-PR_DIFF = {"more": 0, "lines": [
+PR_DIFF = [
     "@@ -40,5 +40,6 @@ def refund(order, amount):", "     paid = ledger.total(order)",
     "-    if amount != paid:", '-        raise ValueError("only full refunds")',
     "+    if amount > paid - ledger.refunded(order):",
     '+        raise ValueError("more than is left to refund")',
     "+    ledger.record(order, -amount)",
-    "     return gateway.refund(order.charge, amount)"]}
+    "     return gateway.refund(order.charge, amount)"]
+
+
+def pr_diff(path):
+    return {"more": 0, "lines": [*PR_DIFF, f"+# {path}"]}
 
 
 def pr_lines(prs):

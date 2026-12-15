@@ -36,13 +36,13 @@ export function setupPrLines({ request, html, licon, repaint, url }) {
   }
   document.addEventListener("toggle", async ({ target: d }) => {
     if (!d.matches?.(".pr-line, .pr-line details")) return;
-    const { at, q } = d.dataset;
+    const { k, at, q } = d.dataset;
     keep(d);
     if (!d.open && diffs.get(at) === FAILED) diffs.delete(at);
     if (!d.open || !at || diffs.has(at)) return;
     diffs.set(at, note("Reading its changes…")); repaint();
     const got = await request(url(q)).then(diff, () => FAILED);
-    if (got === FAILED && !d.open) diffs.delete(at); else diffs.set(at, got); // shut meanwhile: opening it asks again
+    if (got === FAILED && !open.has(k)) diffs.delete(at); else diffs.set(at, got); // shut meanwhile: opening it asks again
     repaint();
   }, true); // it doesn't bubble
   return { build, paint };

@@ -21,11 +21,12 @@ _DIFF = ("--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "-M",
 def _git(clone: str, *args: str, timeout: float = 30) -> str | None:
     """git's output; None when it fails. It never asks for a password (a session of its own has
     no terminal for ssh to ask on), and takes no optional lock an agent in the clone could hit."""
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0"}
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0",
+           "SSH_ASKPASS_REQUIRE": "never"}
     try:
         return subprocess.run(["git", "--git-dir", clone, *args], capture_output=True, env=env,
                               timeout=timeout, check=True, text=True, errors="replace",
-                              start_new_session=True).stdout
+                              stdin=subprocess.DEVNULL, start_new_session=True).stdout
     except (OSError, subprocess.SubprocessError):
         return None
 
@@ -76,6 +77,7 @@ class PrLines:
         try:
             paths = {w["key"]: w["path"] for w in worktrees}
             clones = {(github_repository(path) or "").lower(): key for key, path in paths.items()}
+            self._found |= {ref: None for ref in due if ref[0] not in clones}
             for repo in {repo for repo, _ in due} & clones.keys():
                 numbers = [n for r, n in due if r == repo]
                 # As patterns: a ref named outright that isn't there fails them all.
@@ -83,8 +85,8 @@ class PrLines:
                 refs = [f"+refs/pull/{n}/*:{REFS}{n}/*" for n in numbers]
                 got = _git(clones[repo], "-c", "gc.auto=0", "-c", "fetch.pruneTags=false",
                            "-c", "remote.origin.pruneTags=false", "fetch", "--quiet", "--prune",
-                           "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules",
-                           "origin", *refs, timeout=120) is not None
+                           "--refmap=", "--no-tags", "--no-write-fetch-head",
+                           "--no-recurse-submodules", "origin", *refs, timeout=120) is not None
                 self._found |= {(repo, n): _changes(clones[repo], n) if got else None
                                 for n in numbers}
         finally:

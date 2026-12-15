@@ -63,7 +63,7 @@ def _diff(held, number, path):
 
 def _read(held, rows, *numbers):
     prs = [{"repo": REPO, "number": n} for n in numbers]
-    assert held.read(prs, rows)["prs"] == {}  # it waits for nothing
+    held.read(prs, rows)
     for _ in range(500):
         if not (got := held.read(prs, rows))["pending"]:
             return got["prs"]
@@ -72,8 +72,11 @@ def _read(held, rows, *numbers):
 
 
 def test_each_pr_against_the_branch_it_goes_into(garden):
-    held = PrLines()
+    held, mine = PrLines(), ["git", "--git-dir", garden[0]["key"], "config", "--add"]
+    subprocess.run([*mine, "remote.origin.fetch", "+refs/pull/*:refs/mine/*"], check=True)
+    assert held.read([{"repo": REPO, "number": 7}], garden)["prs"] == {}  # it waits for nothing
     got = _read(held, garden, 7, 8, 9, 10)
+    assert not (Path(garden[0]["key"]) / "refs/mine").exists()  # the clone's own refs are left be
     # Not one whose base isn't known, nor one that isn't there.
     assert got.keys() == {LINK + "7", LINK + "8"}
     assert got[LINK + "7"]["files"] == [["bed.py", 1, 1], ["leaf.png", 0, 0], ["é [a].py", 500, 0]]
@@ -95,19 +98,18 @@ def test_a_moved_file_and_one_that_became_a_folder(garden):
     assert _diff(held, 6, "pot")["lines"] == ["@@ -1 +0,0 @@", "-clay"]
 
 
-@pytest.mark.parametrize("gone", ["a withdrawn test merge", "a failed fetch"])
+@pytest.mark.parametrize("gone", ["a withdrawn test merge", "a failed fetch", "no clone"])
 def test_numbers_go_when_they_can_no_longer_be_known(garden, gone):
     held, origin = PrLines(), Path(garden[0]["path"]).with_name("origin")
     assert _read(held, garden, 7)
     if gone == "a failed fetch":
         origin.rename(origin.with_name("away"))
+    elif gone == "no clone":
+        garden[0]["key"], pr_lines.github_repository = "", lambda _path: "example-org/other"
     else:
         subprocess.run(["git", "-C", origin, "update-ref", "-d", "refs/pull/7/merge"], check=True)
     held._due.clear()
-    held.read([{"repo": REPO, "number": 7}], garden)
-    while (got := held.read([{"repo": REPO, "number": 7}], []))["pending"]:
-        time.sleep(0.02)
-    assert got["prs"] == {}
+    assert _read(held, garden, 7) == {}
 
 
 def test_no_clone_or_no_fetch_leaves_a_plain_link(garden, monkeypatch):
