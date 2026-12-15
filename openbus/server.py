@@ -911,12 +911,11 @@ async def get_state(v: int | None = None, bg: int | None = None):
     or new events on any pane) or ~25s elapses, then returns the fresh state plus the new
     `version`. The client immediately re-holds with that version, so a pane switch shows
     up within the fast-poll cadence instead of a fixed 2s interval. Omitting `v` returns
-    immediately (unchanged legacy behavior)."""
+    immediately (unchanged legacy behavior). `bg=1` is a hidden tab's poll, kept up for its
+    icon: nobody is looking, so it does not count as a viewer."""
     w = app.state.watcher
     if not bg:
-        note_deck_poll = getattr(w, "note_deck_poll", None)
-        if note_deck_poll is not None:
-            note_deck_poll()
+        w.note_deck_poll()
     push = getattr(app.state, "push", None)
     # With other machines (peers.py) the version adds their changes to this watcher's, so
     # either one ends the hold. Both only grow, and so does the sum.
