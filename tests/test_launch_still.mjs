@@ -46,6 +46,11 @@ const watch = (page) => page.evaluate(() => {
   frame();
 });
 const seen = (page) => page.evaluate(() => ({ ...window.seen, moved: [...new Set(window.seen.moved)] }));
+// Every request out has been answered, and the app has had the answer.
+async function answered(page) {
+  do await page.waitForTimeout(100); while (Number.isNaN(page.network()));
+  await page.waitForTimeout(100);
+}
 const agent = (page, label) => page.locator("#launch-choices button", { hasText: label }).first();
 const line = (page) => page.evaluate(() => { const el = document.getElementById("launch-error"); return [el.textContent, el.classList.contains("bad")]; });
 const picked = (page) => page.evaluate(() => document.getElementById("launch-session").selectedOptions[0].textContent);
@@ -101,14 +106,13 @@ for (const [engine, browse] of Object.entries(engines)) test(`${engine}: New ses
     }), async (page) => {
       const labels = () => page.locator("#launch-choices strong").allTextContents();
       await page.click("#new-window"); await agent(page, "Codex").waitFor(); await page.click("#close-launch");
+      await answered(page);
       let go;
       newer = new Promise((r) => { go = r; });
       await page.click("#new-window");
       const before = await labels();
       assert.equal(before.length, 3);
-      const answered = page.waitForResponse("**/api/launchers");
-      go(); await answered;
-      await page.waitForTimeout(200);
+      go(); await answered(page);
       assert.deepEqual(await labels(), before);
       await page.click("#close-launch"); await page.click("#new-window");
       assert.deepEqual(await labels(), ["Shell", "Claude"]);
@@ -118,6 +122,8 @@ for (const [engine, browse] of Object.entries(engines)) test(`${engine}: New ses
     await step("a failed load says so and can be tried again", launchers((route) => down ? route.fulfill({ status: 500, json: {} }) : route.fulfill(agents("Claude", "Shell"))), async (page) => {
       await page.click("#new-window");
       await agent(page, "Try again").waitFor();
+      assert.deepEqual(await line(page), ["Could not load the agents.", true]);
+      await page.selectOption("#launch-session", "ci");
       assert.deepEqual(await line(page), ["Could not load the agents.", true]);
       down = false;
       await agent(page, "Try again").click();
@@ -151,7 +157,7 @@ for (const [engine, browse] of Object.entries(engines)) test(`${engine}: New ses
       assert.equal(await page.locator("#launch-new").isVisible(), false);
     });
     await step("none: the form for a new one", state((s) => { s.panes = []; }), async (page) => {
-      await page.evaluate(() => document.getElementById("new-window").click());
+      await page.click("#new-window");
       assert.equal(await picked(page), "New session…");
       assert.equal(await page.locator("#launch-new").isVisible(), true);
       await agent(page, "Claude").waitFor();
@@ -189,9 +195,7 @@ for (const [engine, browse] of Object.entries(engines)) test(`${engine}: New ses
       await agent(page, "Claude").click();
       await page.selectOption("#launch-session", "ci");
       assert.deepEqual(await line(page), ["", false]);
-      const answered = page.waitForResponse("**/api/accounts");
-      dropped.go(); await answered;
-      await page.waitForTimeout(300);
+      dropped.go(); await answered(page);
       assert.equal(await page.locator(".acct-pick").count(), 0);
       assert.deepEqual(sent, []);
     });

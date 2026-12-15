@@ -2819,7 +2819,9 @@ const LAST_DIR = "tmuxrc-last-dir";
 let launchPick = null, launchLoad = 0; // the account picker (accounts.js), with several accounts; the newest load
 let launchTap = 0; // the newest pick: one still waiting for the accounts is dropped by another, or by a change to the form
 const loadingAgents = () => launchBody.classList.contains("waiting");
-$("launch-dialog").addEventListener("input", () => { if (!launching && !loadingAgents()) { launchTap++; launchSay(""); } });
+$("launch-dialog").addEventListener("input", () => { // what the sheet says is a pick's only once there are agents to pick
+  if (!launching && $("launch-choices").querySelector("[data-provider]")) { launchTap++; launchSay(""); }
+});
 // The launchers, by machine, as last answered: asked for ahead (warmAgents) so the sheet opens
 // with them. An open sheet keeps the list it drew; a newer one shows the next time it opens,
 // since a row that moved or changed could be under a finger.
