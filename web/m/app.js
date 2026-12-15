@@ -1651,18 +1651,26 @@ function clearCapture() { $("capture").replaceChildren(); captureLines = []; cap
 // shrink the observer has yet to see still counts as following.
 let termHeight = 0;
 // The tail is where the user types: the status rows the parser counts under it
-// (chrome_rows) are on the chips and card already, so they stay a scroll below. A view
-// scrolled down to them, at the end (at the height last seen too), stays there.
-const tailEnd = (s) => {
-  const n = panes.find((p) => p.pane_id === active)?.chrome_rows, row = n < captureLines.length && captureLines[captureLines.length - n];
-  return row ? s.scrollTop + row.getBoundingClientRect().top - s.getBoundingClientRect().top : s.scrollHeight;
-};
+// (chrome_rows) are on the chips and card already, so they stay a scroll below. The count
+// comes late, and goes while a menu is up, so the one the view was last put by (tailRows)
+// is kept: at either count's tail it is following, and only a view scrolled further down
+// than both is reading those rows, and left there.
+let tailRows = 0;
+const chromeRows = () => panes.find((p) => p.pane_id === active)?.chrome_rows ?? 0;
+function tailTop(rows, height) {
+  const s = $("terminal-scroll"), row = rows > 0 && rows < captureLines.length && captureLines[captureLines.length - rows];
+  return (row ? s.scrollTop + row.getBoundingClientRect().top - s.getBoundingClientRect().top : s.scrollHeight) - height;
+}
 const toTail = () => {
-  const s = $("terminal-scroll"), rest = tailEnd(s) - s.clientHeight;
-  s.scrollTop = s.scrollTop > rest + 1 && s.scrollTop + Math.max(s.clientHeight, termHeight) >= s.scrollHeight - 1 ? s.scrollHeight : rest;
-  termHeight = s.clientHeight;
+  const s = $("terminal-scroll"), height = s.clientHeight, rows = chromeRows(), top = tailTop(rows, height);
+  if (s.scrollTop <= Math.max(top, tailTop(tailRows, height)) + 1) { s.scrollTop = top; tailRows = rows; }
+  else if (s.scrollTop + Math.max(height, termHeight) >= s.scrollHeight - 1) s.scrollTop = s.scrollHeight;
+  termHeight = height;
 };
-const following = () => { const s = $("terminal-scroll"); return s.scrollTop + Math.max(s.clientHeight, termHeight) >= tailEnd(s) - FOLLOW_SLACK_PX; };
+const following = () => {
+  const s = $("terminal-scroll"), height = Math.max(s.clientHeight, termHeight);
+  return s.scrollTop >= Math.min(tailTop(chromeRows(), height), tailTop(tailRows, height)) - FOLLOW_SLACK_PX;
+};
 // One <span> per screen line, each ending in its own "\n" (except the last), so inside the
 // <pre>'s `white-space: pre` the layout and copied text are exactly what one innerHTML of
 // the whole frame gave — no extra CSS, and no block children to lose the newlines. The
@@ -2635,7 +2643,7 @@ for (const d of document.querySelectorAll("dialog:not(#drawer)")) { // the drawe
 WIDE.addEventListener?.("change", () => [$("settings"), $("launch-dialog"), $("drawer")].forEach((d) => d.close()));
 function zoom(delta) { fontSize = Math.max(9, Math.min(22, fontSize + delta)); $("terminal-scroll").style.setProperty("--term-font", `${fontSize}px`); text($("font-size"), fontSize); $("zoom-out").disabled = fontSize === 9; $("zoom-in").disabled = fontSize === 22; refit(); }
 $("zoom-in").onclick = () => zoom(1); $("zoom-out").onclick = () => zoom(-1);
-$("tail").onclick = () => { toTail(); wheelHome(active); };
+$("tail").onclick = () => { tailRows = 0; toTail(); wheelHome(active); };
 // Overscroll past the top of the live view scrolls the pane's own app (overscroll.js). Only
 // tools whose fullscreen mode takes the wheel: Codex, omp and shells write their history
 // into tmux, which the view already shows, and the daemon refuses anything else that has
