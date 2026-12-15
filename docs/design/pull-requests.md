@@ -35,11 +35,21 @@ that matters:
   requests on a pane's list that moved something, and no others. Where CI compared and nothing
   moved the page says so; without a comment it says nothing, as it can't know.
 
-## Who a merge goes to
+## The session a line leads to
 
-The session that made the pull request, unless the user picks another in the send sheet: one who
-coordinates a repository's merges, say. The pick is remembered per repository on that device,
-while that pane lives.
+It is where Merge goes, so it has to be one that knows the work. In order:
+
+1. **The session that opened the pull request**, by the agent-history index, a subagent's counted
+   as its parent's. The index links one to every session that touched it, so this is the first
+   of them to have started, and none if even that began after the pull request did.
+2. **A pane on its branch**, where that session is not open.
+3. **Resume**, where it ended and no pane is on the branch.
+4. **A pane that lists it**, only with no opener known. The line then says "listed in": a session
+   that surveys pull requests has them all on screen and wrote none of them.
+
+Until the index has been read, no session is named. The user can pick another in the send sheet:
+one who coordinates a repository's merges, say. The pick is remembered per repository on that
+device, while that pane lives.
 
 ## Where it looks
 

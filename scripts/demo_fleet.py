@@ -506,7 +506,7 @@ def pull_requests(states: dict, impact: dict) -> dict:
         "url": f"https://{ORG}/{repo}/pull/{n}", "size": size, "files": 3 * len(size),
         "areas": ["src", "tests", "docs"][:len(size)], "since": NOW - hours * 3600,
         "group": state if state in ("call", "ready") and pane else "more", "people": ["mara"],
-        "pane": pane, "session_id": f"demo-{n}", "changed": [],
+        "pane": pane, "session_id": f"demo-{n}", "listed": n == 81, "changed": [],
         "flags": ["Workflow changed"] if n == 388 else [],
         "impact": {"older": False, "lines": [
             {"name": name, "word": word, "why": why.strip("-")}

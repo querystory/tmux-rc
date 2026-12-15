@@ -173,7 +173,8 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path / "history"))
     monkeypatch.setattr(agent_history, "reconcile", lambda: None)
     monkeypatch.setattr(agent_history, "live", lambda: {"sessions": w.live})
-    monkeypatch.setattr(tmux, "running_pane", lambda pane: pane)
+    monkeypatch.setattr(tmux, "rows", lambda *_: [])
+    monkeypatch.setattr(tmux, "running_pane", lambda run, _birth: run["tmux_pane"])
     monkeypatch.setattr(server.app.state, "pr_board", None, raising=False)
     monkeypatch.setattr(server.app.state, "watcher", w, raising=False)
     monkeypatch.setattr(server.app.state, "worktrees", SimpleNamespace(rows=[
@@ -211,17 +212,50 @@ def test_the_panes_prs_are_there_at_once_then_filled_in(world):
 def test_only_what_comes_from_the_panes_is_shown(world, tmp_path):
     """The export lists three open PRs; the third was opened by a session in no pane."""
     world.pane(1)
-    world.live = {"opener": "%2"}
+    world.live = {"opener": {"tmux_pane": "%2"}}
     world.states.append({"pane_id": "%2"})
-    index(tmp_path, "gone", started="2026-01-01T00:00:00Z", prs=[link(3)])
-    index(tmp_path, "opener", started="2026-01-02T00:00:00Z", prs=[link(2), link(3)])
+    index(tmp_path, "gone", started="2019-01-01T00:00:00Z", prs=[link(3)])
+    index(tmp_path, "opener", started="2019-01-02T00:00:00Z", prs=[link(2), link(3)])
     got = world.look()
     assert {n: p["group"] for n, p in got.items()} == {1: "ready", 2: "more"}
     assert got[2]["state"] == "ready"  # folded, and still said to be ready
     assert got[2]["pane"] == "%2"
 
 
-def test_a_line_leads_to_the_pane_at_work_on_it(world):
+def test_a_line_leads_to_who_opened_it_not_to_a_pane_that_lists_it(world, tmp_path):
+    """Whoever surveys pull requests has them all on screen."""
+    def who(): return tuple(world.look()[1][k] for k in ("pane", "session_id", "listed"))
+    world.pane(1, pane="%9", cwd=str(world.copy))
+    world.states[0]["prs"][0]["session"] = "survey"
+    index(tmp_path, "survey", started="2021-01-01T00:00:00Z", prs=[link(1)])
+    assert who() == ("%9", "survey", True)  # it began after the PR was opened
+    index(tmp_path, "top", started="2018-01-01T00:00:00Z")
+    index(tmp_path, "sub", started="2019-01-01T00:00:00Z", prs=[link(1)], parent_session="top")
+    assert who() == (None, "top", False)  # ended: to be resumed, not swapped for the lister
+    tree = tmp_path / "tree"
+    world.git("worktree", "add", "-q", str(tree), "bed-1")
+    server.app.state.worktrees.rows.append(
+        {"key": str(world.copy / ".git"), "repo": "garden", "path": str(tree), "branch": "bed-1"})
+    world.states += [{"pane_id": "%3", "cwd": str(tree), "tool": "shell"}]
+    assert who()[0] is None  # a shell takes no message
+    world.states += [{"pane_id": "%4", "cwd": str(tree / "beds"), "tool": "codex"}]
+    assert who() == ("%4", "top", False)
+    world.live = {"top": {"tmux_pane": "%2"}}
+    world.states += [{"pane_id": "%2"}]
+    assert who() == ("%2", "top", False)
+
+
+def test_no_session_is_named_before_it_is_known_what_runs(world, monkeypatch):
+    def fails(*_): raise subprocess.CalledProcessError(1, "tmux")
+    world.pane(1)
+    monkeypatch.setattr(tmux, "rows", fails)
+    card = world.look()[1]
+    assert (card["pane"], card["session_id"], card["listed"]) == (None, None, False)
+    monkeypatch.setattr(tmux, "rows", lambda *_: [])
+    assert world.look()[1]["pane"] == "%1"
+
+
+def test_a_line_whose_opener_is_unknown_leads_to_the_pane_at_work_on_it(world):
     world.pane(1, pane="%1", last_activity_at=10)
     world.pane(1, pane="%2", last_activity_at=30)
     assert world.look()[1]["pane"] == "%2"  # the last to be active

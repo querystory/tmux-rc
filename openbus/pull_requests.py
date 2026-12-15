@@ -14,9 +14,11 @@ from pathlib import Path
 from threading import Event
 
 from . import agent_history, tmux
+from .history import AGENT_TOOLS
 from .pr_export import COPILOT, Export, bot
 from .pr_git import Clones, running
 from .scratch import load, save
+from .worktrees import holding
 
 logger = logging.getLogger(__name__)
 EVERY = 25  # seconds between two looks at the export and the branches, while the page is open
@@ -131,6 +133,7 @@ class Board:
         self._looking, self._next, self._indexed = None, 0.0, 0.0
         self._found: dict[tuple[str, int], dict] = {}
         self._panes: dict[str, str] = {}  # session -> the pane it is open in
+        self._openers: dict[tuple[str, int], tuple[str, float]] = {}  # agent_history.opened's
         self._failed, self._complete, self._finished = "", False, set()
 
     def close(self) -> None:
@@ -147,7 +150,8 @@ class Board:
         named = {} if self._complete else {
             key: unlisted(q["repo"], q["number"], q.get("title"))
             for key, q in _refs(states).items() if key not in self._finished}
-        return {"prs": {**named, **self._found}, "panes": self._panes, "read_at": self.export.at,
+        return {"prs": {**named, **self._found}, "panes": self._panes,
+                "openers": self._openers, "read_at": self.export.at,
                 "complete": self._complete, "failed": self._failed,
                 "configured": bool(self.export.source)}
 
@@ -161,8 +165,10 @@ class Board:
             self._fill(tracked, rows, states)
             # Last, as it takes longest and only fills the folded line.
             if time.time() - self._indexed >= INDEX:
+                self._index()
                 self._indexed = time.time()
-                if opened := {k: sid for k, sid in self._opened().items() if k not in tracked}:
+                if opened := {k: sid for k, (sid, _) in self._openers.items()
+                              if sid in self._panes and k not in tracked}:
                     self._fill({**opened, **tracked}, rows, states)
             self._complete = True
         except Exception:
@@ -170,17 +176,19 @@ class Board:
             self._failed = "the pull requests can't be read"
         self._next = time.time() + EVERY
 
-    def _opened(self) -> dict[tuple[str, int], str]:
-        """The PRs a session open in a pane opened."""
+    def _index(self) -> None:
+        """Which session opened each PR, and which are open in a pane."""
         agent_history.reconcile()  # who opened what since: Codex has no hook for it
         live = (agent_history.live() or {}).get("sessions") or {}
-        self._panes = {sid: pane for sid, run in live.items() if (pane := tmux.running_pane(run))}
+        pids = dict(tmux.rows("list-panes", "#{pane_id}\t#{pane_pid}"))
+        self._panes = {sid: pane for sid, run in live.items()
+                       if (pane := tmux.running_pane(run, pids.get(run.get("tmux_pane"))))}
         out = {}
-        for link, sid in agent_history.opened(set(self._panes)).items():
+        for link, opener in agent_history.opened().items():
             repo, _, number = link.removeprefix("https://github.com/").partition("/pull/")
             if repo.count("/") == 1 and number.isdigit():
-                out[repo.lower(), int(number)] = sid
-        return out
+                out[repo.lower(), int(number)] = opener
+        self._openers = out
 
     def _fill(self, tracked: dict[tuple[str, int], str | None], rows: list[dict],
               states: list[dict]) -> None:
@@ -193,12 +201,14 @@ class Board:
                 self._failed = "the export can't be read"
         on_panes, found, here = _refs(states), {}, self._running.result()
         self.clones.find(rows, {repo for repo, _ in tracked})
+        on_branch = {(at["key"], at["branch"]): s["pane_id"] for s in states
+                     if s.get("tool") in AGENT_TOOLS and (at := holding(rows, s.get("cwd")))}
         for repo in sorted({repo for repo, _ in tracked}):
             if self._stopping.is_set():
                 return
             shot = {k[1] for k, row in self.export.prs.items() if k[0] == repo and k in on_panes
                     and row["moved"] and row["state"] == "OPEN"}
-            self.clones.look(repo, shot)
+            clone = self.clones.look(repo, shot)
             for key in (k for k in tracked if k[0] == repo):
                 if row := self.export.prs.get(key):
                     found[key] = facts(row, self.clones.facts(repo, row["base"], row["branch"])
@@ -209,8 +219,10 @@ class Board:
                     has = self.clones.shots(*key) if key[1] in shot else {}
                     found[key]["shots"] = [[name, has[name]] for name in found[key]["moved"] or ()
                                            if name in has][:SHOTS]
-                    found[key] |= {"kept": tracked[key], "live": not here or here[0] != repo
-                                   or found[key]["head"] in here[1]}
+                    found[key] |= {
+                        "kept": tracked[key],
+                        "on_branch": on_branch.get((clone, found[key].get("branch"))),
+                        "live": not here or here[0] != repo or found[key]["head"] in here[1]}
             if not self._complete:  # a first look shows as it goes
                 self._finished |= {k for k, f in found.items() if f["state"] != "OPEN"}
                 self._found |= {k: f for k, f in found.items() if f["state"] == "OPEN"}
@@ -224,10 +236,22 @@ class Board:
             save(self.store, keep)
 
 
+def whose(f: dict, opener: tuple[str, float] | None, panes: dict[str, str],
+          lister: str | None) -> dict:
+    """Who a PR leads to: the session that opened it, where it is open or else the pane on its
+    branch; one that ended is resumed. Only with no opener known is it a pane that lists it,
+    and the page says so: a coordinator's screen is full of PRs it never worked on."""
+    sid = opener[0] if opener and opener[1] <= f.get("opened_at", opener[1]) else None
+    if (pane := panes.get(sid) or f.get("on_branch")) or sid:
+        return {"pane": pane, "session_id": sid, "listed": False}
+    return {"pane": lister or panes.get(f.get("kept")), "session_id": f.get("kept"), "listed": True}
+
+
 def report(read: dict, states: list[dict]) -> dict:
     """What GET /api/prs answers, from `read` (Board.read) and the panes' `states`: those the
     user can decide on first, by how long they have waited."""
-    on_panes, panes = {}, {s["pane_id"] for s in states}
+    on_panes, here = {}, {s["pane_id"] for s in states}
+    panes = {sid: pane for sid, pane in read["panes"].items() if pane in here}
     for s in sorted(states, key=lambda s: float(s.get("last_activity_at") or 0)):
         now = _refs([{"prs": s.get("working_prs")}])
         for key in _refs([s]):  # the pane on it now, else the last to be active
@@ -238,16 +262,17 @@ def report(read: dict, states: list[dict]) -> dict:
         state, why = status(f)
         if state == "ready" and not f["live"]:
             state, why = "notlive", "ready, but its latest commit is not in the running copy"
-        sid, pane = f.get("kept"), on_panes.get(key, (None,))[0]
-        if not pane and read["panes"].get(sid) in panes:
-            pane = read["panes"][sid]
         out.append({**{k: f[k] for k in ("repo", "number", "title", "url", "size", "areas", "since",
                                          "flags", "impact")},
                     "files": len(f["files"]), "shots": f.get("shots", []),
                     "moved": None if f["moved"] is None else len(f["moved"]),
                     "changed": f["files"][:60] if key in on_panes else [],
                     "state": state, "why": why, "group": place(state, key in on_panes),
-                    "people": list(f["people"]), "pane": pane, "session_id": sid})
+                    "people": list(f["people"]),
+                    # Not before the index was read: a lister would pass for its session.
+                    **(whose(f, read["openers"].get(key), panes, on_panes.get(key, (None,))[0])
+                       if read["complete"] else {"pane": None, "session_id": None,
+                                                 "listed": False})})
     # The longest wait first where the user decides; then what moved last.
     out.sort(key=lambda p: (p["group"] == "more", p["state"] not in DECIDE,
                             p["since"] if p["state"] in DECIDE else -p["since"]))

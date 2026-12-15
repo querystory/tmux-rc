@@ -76,12 +76,13 @@ class Clones:
             self._at[repo] = next((str(at / ".git") for at in tried if (at / ".git").is_dir()
                                    and (github_repository(str(at)) or "").lower() == repo), None)
 
-    def look(self, repo: str, shots: set[int]) -> None:
+    def look(self, repo: str, shots: set[int]) -> str | None:
         """Read the clone's branches afresh, for the facts() that follow, after an ordinary fetch
-        when the last is old, with the screenshots CI pushed for the PRs of `shots`."""
+        when the last is old, with the screenshots CI pushed for the PRs of `shots`. Returns
+        the clone's git folder, if it has one here."""
         self._heads[repo] = {}
         if not (at := self._at.get(repo)):
-            return
+            return None
         if time.time() - self._fetched.get(at, 0) >= FETCH:
             self._fetched[at] = time.time()
             _git(at, "-c", "gc.auto=0", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head",
@@ -93,6 +94,7 @@ class Clones:
                           "%(symref:lstrip=3)", "refs/remotes/origin") or "").splitlines():
             oid, name, main = line.split(" ")
             self._heads[repo][name] = main or oid  # origin/HEAD names the default branch
+        return at
 
     def facts(self, repo: str, base: str, branch: str) -> dict | None:
         """What the branch changes over its base; None where no clone has both."""
