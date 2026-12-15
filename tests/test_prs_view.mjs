@@ -64,6 +64,11 @@ test("a question's pull request opens where it is asked, and reads a file's chan
     await page.locator("#pr-links .pr-entry", { hasText: "#412" }).waitFor();
     await page.evaluate(() => { location.hash = "#pane=%2548"; });
     await entry.waitFor();
+    await entry.locator(".pr-diff").waitFor(); // drawn anew, the file being read is still open
+    assert.equal(diffs.length, 1);
+    await file.locator("summary").click();
+    await page.evaluate(() => { document.querySelector("#ask-link .pr-entry")._paint(); });
+    assert.equal(await file.evaluate((d) => d.open), false); // and one shut stays shut
     assert.equal(asked.filter((url) => url.includes("413")).length, 1); // a minute's answer, however often it is opened
   } finally { await demo.close(); }
 });

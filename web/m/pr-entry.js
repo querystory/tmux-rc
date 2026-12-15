@@ -35,7 +35,7 @@ export const diffLines = ({ lines, more }) => !lines.length ? '<p class="muted">
   : `<div class="pr-diff">${lines.map((l) => `<span class="${{ "+": "diff-add", "-": "diff-del", "@": "diff-at" }[l[0]] || ""}">${esc(l) || " "}</span>`).join("")}</div>${more ? `<p class="muted">${more} more lines, not shown here</p>` : ""}`;
 
 export function setupPrEntries({ request, html, text, repaint }) {
-  const open = new Set(), diffs = new Map(), known = new Map();
+  const open = new Set(), unfolded = new Set(), diffs = new Map(), known = new Map();
   let words = {}, asking = null;
 
   const diffKey = (p, path) => `${p.url} ${p.head} ${path}`;
@@ -56,14 +56,17 @@ export function setupPrEntries({ request, html, text, repaint }) {
     return `${row}<div class="pr-body"><p>${[["Code", code || all], ["Tests", tests], ["Docs", docs]].filter(([, n]) => n).map(([kind, n]) => `${kind} ${lines(n)}`).join(" · ")}</p>${effects(p)}${screens(p)}${files(p)}
       <p class="muted"><b>${esc(words[p.state])}:</b> ${esc(p.why)} · CI: not in this data · <a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.repo)}#${p.number} on GitHub</a></p>${own.foot || ""}</div>`;
   }
-  // Draw `p` into `node`. `place` keeps the same PR opened in one place shut in another. What was
-  // unfolded inside stays so when the markup changes.
+  // Whether each thing inside an entry is unfolded, kept apart from its node: a list that draws
+  // anew makes another, and must not shut the file being read.
+  const foldKey = (node, d) => `${node._key} ${d.dataset.k}`;
+  const keep = (node, d) => unfolded[d.open ? "add" : "delete"](foldKey(node, d));
+  // Draw `p` into `node`. `place` keeps the same PR opened in one place shut in another.
   function paint(node, p, place, own = {}) {
-    const unfolded = [...node.querySelectorAll("details[open]")].map((d) => d.dataset.k);
+    for (const d of node.querySelectorAll("details")) keep(node, d);
     node._pr = p; node._paint = () => paint(node, p, place, own); node._key = `${place} ${p.url}`;
     node.classList.add("pr-entry");
     html(node, draw(p, open.has(node._key), own));
-    for (const d of node.querySelectorAll("details")) if (unfolded.includes(d.dataset.k)) d.open = true;
+    for (const d of node.querySelectorAll("details")) if (unfolded.has(foldKey(node, d))) d.open = true;
     text(node.querySelector(".pr-wait"), p.since ? span(Date.now() / 1000 - p.since) : "");
     own.after?.(node);
   }
@@ -72,8 +75,10 @@ export function setupPrEntries({ request, html, text, repaint }) {
     if (node) { open.delete(node._key) || open.add(node._key); node._paint(); }
   });
   document.addEventListener("toggle", async ({ target }) => { // a file opened: its lines are read now, and once
-    const node = target.open && target.dataset.path && target.closest(".pr-entry"), p = node?._pr, key = p && diffKey(p, target.dataset.path);
-    if (!p || diffs.has(key)) return;
+    const node = target.closest?.(".pr-entry"), p = node?._pr;
+    if (p) keep(node, target);
+    const key = p && target.open && target.dataset.path && diffKey(p, target.dataset.path);
+    if (!key || diffs.has(key)) return;
     diffs.set(key, '<p class="muted">Reading its changes…</p>'); node._paint();
     try { diffs.set(key, diffLines(await request(`/api/prs/diff?${new URLSearchParams({ repo: p.repo, number: p.number, path: target.dataset.path })}`))); node._paint(); }
     catch { diffs.set(key, '<p class="muted">Its changes couldn\'t be read. Close it and open it again.</p>'); node._paint(); diffs.delete(key); }
