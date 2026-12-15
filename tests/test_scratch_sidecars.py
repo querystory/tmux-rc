@@ -179,7 +179,11 @@ def test_a_browser_that_hangs_or_cannot_start_draws_nothing(tmp_path, monkeypatc
     for error in (OSError("cannot start"), S.subprocess.TimeoutExpired("shell", 20)):
         monkeypatch.setattr(S.subprocess, "run", fail(error))
         assert S.render("http://127.0.0.1:1/scratch/p/") is None
-    monkeypatch.setattr(S.subprocess, "Popen", fail(OSError("cannot start")))
+
+    def popen(*_, env, **__):
+        assert env["DBUS_SESSION_BUS_ADDRESS"] == "disabled:"  # no session bus here either
+        raise OSError("cannot start")
+    monkeypatch.setattr(S.subprocess, "Popen", popen)
     assert S.whole("http://127.0.0.1:1/scratch/p/", (390, 844), 2, dark=False) is None
     shell = tmp_path / "shell"  # starts, then dies at once (a missing library, say)
     shell.write_text("#!/bin/sh\necho 'FATAL: No usable sandbox!' >&2\nexit 1\n")
