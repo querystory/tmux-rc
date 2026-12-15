@@ -13,7 +13,8 @@ from openbus.expunge import Session
 
 SID = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
 REPO = "example-org/garden"
-LEFT = {"asked": "Plan the beds.", "left": "The plan was in review.", "state": "loose"}
+LEFT = {"asked": "Plan the beds.", "left": "The plan was in review.", "state": "loose",
+        "title": "Garden bed plan"}
 
 
 def entry(root, name, messages=(), **meta):
@@ -107,6 +108,20 @@ def test_the_model_is_asked_again_only_when_what_it_reads_changes(world):
 def test_a_failed_or_partial_answer_is_no_reading(world):
     world.answers = [None, {"asked": "Plan the beds."}, LEFT]
     assert [world.build()["left"] for _ in range(3)] == [None, None, LEFT]  # neither is kept
+
+
+@pytest.mark.parametrize(("said", "title"), [
+    (" Garden\nbed\tplan ", "Garden bed plan"), ("Beds\x1b[A\u202e\x7f", "Beds[A"),
+    ("Fix @types and $HOME", "Fix types and HOME"),  # either opens a Codex completion
+    ("bed " * 40, ("bed " * 15).strip()), ("", None), ("\n", None), (None, None), (["x"], None)])
+def test_the_title_is_one_line_safe_to_type_and_never_costs_the_rest(world, said, title):
+    world.answers = [{**LEFT, "title": said}]
+    assert world.build()["left"] == {**LEFT, "title": title}
+
+
+def test_an_answer_without_a_title_keeps_the_rest(world):
+    world.answers = [{k: v for k, v in LEFT.items() if k != "title"}]
+    assert world.build()["left"] == {**LEFT, "title": None}
 
 
 def test_an_answer_wrapped_in_a_list_is_still_the_answer(world):

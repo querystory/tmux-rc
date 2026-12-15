@@ -1324,13 +1324,15 @@ def _empty_composer(text: str, tool: str) -> bool:
         if row is None or typed[row].strip(" \t\xa0│").lstrip(PROMPT_GLYPHS).strip(" \t\xa0│"):
             return False
         # Every row a draft could reach, blank-led ones included: Claude's down to its box's
-        # bottom rule (none found, not proven), Codex's to the screen's end bar its footer.
+        # bottom rule (none found, not proven), a boxless Codex's to the screen's end bar
+        # its footer.
         rows = range(row + 1, len(shown))
-        if tool == "claude":
+        # Newer Codex draws the same box as Claude: a rule right above the row too.
+        if tool == "claude" or (row and _RULE_LINE_RE.match(shown[row - 1])):
             end = next((i for i in rows if _RULE_LINE_RE.match(shown[i])), None)
             return end is not None and not any(
                 typed[i].strip(" \t\xa0│") for i in range(row + 1, end))
-        # Codex's footer is one row, after a blank one: a draft's words that read like it
+        # The boxless one's footer is one row, after a blank one: a draft's words that read like it
         # ("how context used is calculated") have no percentage, and a second row is text.
         text = [i for i in rows if typed[i].strip(" \t\xa0│")]
         return not text or (len(text) == 1 and text[0] > row + 1

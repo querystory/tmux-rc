@@ -18,6 +18,26 @@ every Claude and Codex pane.
 A part with no evidence says "Can't tell" and why. A session with no pull request is the
 common case: its work may have been used or dropped, and nothing here knows.
 
+## A suggested title, set by the agent's own `/rename`
+
+A session keeps the name its first message gave it, and the work moves on. The report has just
+read what the session became, so the same model call also suggests a title, with no second call.
+The button types `/rename <title>` into the agent instead of naming the tmux pane, because the
+agent's name follows the session: it is there on resume and in the agent's own lists. A name
+set by hand in tmux-rc still wins in the header, so there the new title shows only once that
+name is cleared.
+
+Claude Code and Codex both take the command, idle or mid-turn, and apply it at once, so a working
+session can be renamed. What is unsafe is everything else that may hold the keyboard: after a
+draft the command would be sent as part of it, and in a menu its Enter would pick a row. So the
+button is greyed while the pane needs an answer. A text question is included, though its
+composer is free, since a command under it would read as your reply. The daemon then checks the
+screen again as it types: only an input box proven empty, in a pane still running that agent,
+takes the command. A draft typed at the desk is caught there, and the page says nothing was sent.
+
+The title is reduced to one printable line without `@` and `$`, which open Codex's file and
+skill lists: the Enter would pick from the list instead of sending.
+
 ## Why the ending and the outcome are kept apart
 
 A session often stops before its work lands: the review finishes later, another session merges

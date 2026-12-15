@@ -152,6 +152,30 @@ def test_plain_send_identity_failure_is_not_reported_as_success(client, monkeypa
     assert response.status_code == 409
 
 
+RULE = "─" * 12
+BOX = f"● Planted.\n{RULE}\n❯ {{}}\n{RULE}\n  auto mode on"
+
+
+@pytest.mark.parametrize(("screen", "command", "birth", "status"), [
+    (BOX.format(""), "claude", "1234", 200),
+    (BOX.format("half a thought"), "claude", "1234", 409),  # would go out with the draft
+    ("Which bed?\n❯ 1. North\n  2. South", "claude", "1234", 409),  # the Enter would answer it
+    (BOX.format(""), "bash", "1234", 409),  # the agent has exited
+    (BOX.format(""), "claude", "999", 409), (BOX.format(""), "claude", "", 409),
+])
+def test_a_command_sent_alone_needs_its_own_agents_empty_input_box(
+        client, monkeypatch, screen, command, birth, status):
+    pane = tmux.Pane("work", "0", command, "0", "%1", command, "t", "/src", pid="1234")
+    calls = []
+    monkeypatch.setattr(tmux, "find_pane", lambda target: pane)
+    monkeypatch.setattr(tmux, "pane_pid", lambda p: "1234")
+    monkeypatch.setattr(tmux, "at_password_prompt", lambda p: False)
+    monkeypatch.setattr(tmux, "capture_pane", lambda *a, **k: f"{tmux.VISIBLE_SCREEN}\n{screen}")
+    monkeypatch.setattr(tmux, "_run", typed(calls.append))
+    response = client.post("/api/panes/%1/send", json={"keys": "/rename Beds", "alone": birth})
+    assert (response.status_code, calls) == (status, ["/rename Beds", "Enter"] * (status == 200))
+
+
 def test_concurrent_sender_cannot_split_a_composer(monkeypatch):
     events = []
     image_started, release_image, contender_started = (threading.Event() for _ in range(3))

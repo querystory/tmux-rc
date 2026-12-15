@@ -17,6 +17,7 @@ from .classify import _load_prompt
 from .pr_titles import read_prs
 
 TURNS = 6  # the last turns the model reads, as stale.py's verdict does
+TITLE = 60  # its longest suggested title; the prompt asks for less
 SAMPLE, CHARS = 10, 400  # what it reads of the person's messages: how many, how much of each
 CLOSED = 40  # the most recent closed PRs whose replacement is looked for
 FIELDS = "title state isDraft"
@@ -102,7 +103,16 @@ def _left(files: list[Path], typed: list[str], sid: str) -> dict | None:
     if not out:
         return None
     state = out.get("state") if out.get("state") in stale.VERDICTS else "unclear"
-    return {"asked": str(out["asked"])[:240], "left": str(out["left"])[:280], "state": state}
+    return {"asked": str(out["asked"])[:240], "left": str(out["left"])[:280], "state": state,
+            "title": _title(out.get("title"))}
+
+
+def _title(said: object) -> str | None:
+    """The suggested title as one printable line, since the page types it into the agent
+    after /rename. Without "@" and "$", which open Codex's completions: the Enter would pick
+    a file or skill instead of sending."""
+    line = " ".join(said.split()) if isinstance(said, str) else ""
+    return "".join(c for c in line if c.isprintable() and c not in "@$")[:TITLE].strip() or None
 
 
 def became(refs: list[tuple[str, int]], sid: str) -> list[dict]:

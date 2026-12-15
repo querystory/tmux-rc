@@ -39,13 +39,25 @@ test("a working session is not given an ending", () => {
   assert.doesNotMatch(text, /Loose end|Where it ended/);
 });
 
-function view(answers) {
+const titled = (more) => report({ left: { asked: "Plan the beds.", left: "Planted.", state: "done", title: "Garden bed plan" }, ...more });
+
+test("a suggested title has a button, unless it is missing or already the name", () => {
+  const html = (names) => reportHtml(titled(), { licon, names });
+  assert.match(html(["misc"]), /Garden bed plan<\/b><button[^>]*data-retitle aria-disabled="false"/);
+  assert.match(html(["misc", "Garden bed plan"]), /Already its name/); // the tmux title, or the agent's own
+  assert.doesNotMatch(html(["misc", "Garden bed plan"]), /data-retitle/);
+  assert.doesNotMatch(said(report()), /Suggested title/);
+  assert.match(reportHtml(titled(), { licon, why: 'Say "yes" first.' }), /aria-disabled="true" data-why="Say &#34;yes&#34; first\."/);
+});
+
+function view(answers, { blocked = () => "", rename = async () => true } = {}) {
   const node = () => ({ kids: [], html: "", attrs: {}, listeners: {}, append(...k) { this.kids = k; }, setAttribute(k, v) { this.attrs[k] = v; },
     addEventListener(t, fn) { this.listeners[t] = fn; }, set innerHTML(v) { this.html = v; } });
   globalThis.document = { createElement: node };
   const asked = [], mount = node();
-  const update = setupReport({ mount, licon, slow: 0, request: async (url) => { asked.push(url); const a = answers.shift(); if (a instanceof Error) throw a; return a; } });
-  return { update, asked, mount, open: () => mount.kids[0].onclick(), body: () => mount.kids[1].html };
+  const update = setupReport({ mount, licon, blocked, rename, slow: 0, request: async (url) => { asked.push(url); const a = answers.shift(); if (a instanceof Error) throw a; return a; } });
+  return { update, asked, mount, open: () => mount.kids[0].onclick(), body: () => mount.kids[1].html,
+    tap: (what) => mount.kids[1].listeners.click({ target: { closest: (s) => s === what } }) };
 }
 const pane = (more = {}) => ({ pane_id: "%4", birth: "100", tool: "claude", activity: "idle", state_since: 1, ...more });
 const settle = () => new Promise((r) => setTimeout(r));
@@ -103,4 +115,20 @@ test("a reopening keeps its own answer, though the first one's arrives later", a
   first(report({ stepped_in: 1 }));
   await settle();
   assert.match(v.body(), /4 messages/);
+});
+
+test("the button renames the pane on screen, and stays when nothing went out or it may not", async () => {
+  const went = []; let why = "Answer its question first.", sent = false;
+  const v = view([titled()], { blocked: () => why, rename: async (p, title) => { went.push([p.pane_id, title]); return sent; } });
+  v.update(pane()); v.open(); await settle();
+  await v.tap("[data-retitle]");
+  assert.deepEqual(went, []);
+  why = ""; v.update(pane());
+  await v.tap("[data-retitle]");
+  assert.match(v.body(), /data-retitle aria-disabled="false"/);
+  sent = true; await v.tap("[data-retitle]");
+  assert.deepEqual(went, [["%4", "Garden bed plan"], ["%4", "Garden bed plan"]]);
+  assert.match(v.body(), /Sent/);
+  v.update(pane({ title: "Garden bed plan" }));
+  assert.match(v.body(), /Already its name/);
 });

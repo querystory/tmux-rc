@@ -314,7 +314,9 @@ const restore = setupRestore({ mount: $("restore"), request, slow: NO_TIMEOUT, l
   open: () => openPage("restore"),
   opened: () => { if (!active && !page && !dashboard) navigate(null, "restore", { mode: "replace" }); },
   closed: () => { if (page === "restore") closePage(); } });
-const report = setupReport({ mount: $("report-section"), request, slow: NO_TIMEOUT, licon });
+const report = setupReport({ mount: $("report-section"), request, slow: NO_TIMEOUT, licon,
+  blocked: (p) => sendBlock({ sending, available: paneDeliverable(panes, p.pane_id, launched, Date.now(), staleFor(p.pane_id)), online: online() }) || (needsYou(p) ? "Answer its question first." : ""),
+  rename: (p, title) => sendKeys({ keys: `/rename ${title}`, alone: p.birth ?? "" }, p.pane_id) });
 const stale = setupStale({ mount: $("stale"), warning: $("memory-warning"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, notice: (...a) => notice(...a), open: () => openPage("stale"), link: (...a) => paneLink(...a) }); // paneLink is defined below
 // shared: a link shared to the app (boot, below), pending while its notice asks for a pane.
 // Any other notice replaces that ask, and so drops the link: nothing pending goes unseen.
@@ -2049,6 +2051,7 @@ async function sendKeys(body, id = active) {
     if ("picker" in body && error.status === 409) delivered = STALE;
     // 409 on a menu answer: the pane holds a different question now, and nothing was sent.
     else if (body.question && error.status === 409) { notice("This question changed — check the pane"); startState(); }
+    else if (body.alone && error.status === 409) notice(error.detail, 6000);
     else notice("Delivery could not be confirmed. Check the terminal before retrying.");
   } finally { sending = false; render(); }
   return delivered;
