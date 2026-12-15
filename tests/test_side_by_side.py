@@ -5,6 +5,7 @@ import functools
 import json
 import os
 import subprocess
+import sys
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -1142,8 +1143,46 @@ def test_a_file_new_in_a_listed_folder_needs_a_fresh_look(client, repo):
     assert (tree / "crumbs/oats.txt").exists()
 
 
+@pytest.mark.parametrize("save", [
+    lambda tree: (tree / "run.log").write_text("b run\n"),
+    lambda tree: (tree / "crumbs/rye.txt").write_text("oat\n"),
+    lambda tree: git(tree, "update-index", "--cacheinfo", "100644,"
+                     + git(tree, "rev-parse", "HEAD:rye.txt") + ",new.txt"),
+], ids=["file", "in a folder", "staged"])
+@pytest.mark.parametrize("late", [False, True], ids=["before the tap", "during the delete"])
+def test_a_leftover_saved_again_needs_a_fresh_look(client, repo, monkeypatch, save, late):
+    run, tree = saved(client, repo)
+    (tree / "run.log").write_text("a run\n")
+    (tree / "crumbs").mkdir()
+    (tree / "crumbs/rye.txt").write_text("rye\n")
+    (tree / "new.txt").write_text("staged\n")
+    git(tree, "add", "new.txt")
+    (tree / "new.txt").write_text("edited\n")
+    kept = discarded(run)["kept"]
+    if late:
+        after_the_look(monkeypatch, lambda: save(tree))
+    else:
+        save(tree)
+    sbs.discard(run["id"], 1, kept["id"])
+    now = sbs.get(run["id"])["entries"][1]["kept"]
+    assert tree.exists()
+    assert now["left"] == kept["left"]
+    assert now["id"] != kept["id"]
+    sbs.discard(run["id"], 1, now["id"])  # looked at again, they go
+    assert not tree.exists()
+
+
+def test_a_leftover_whose_name_is_not_text_is_never_deleted(client, repo):
+    run, tree = saved(client, repo)
+    odd = os.fsencode(tree) + b"/rye-\xff.txt"
+    Path(os.fsdecode(odd)).write_text("rye\n")
+    sbs.discard(run["id"], 1, (discarded(run)["kept"] or {}).get("id"))
+    assert os.path.exists(odd)
+
+
 def test_delete_takes_each_kind_of_leftover(client, repo):
     run, tree = saved(client, repo)
+    (tree / "loaf.txt").unlink()
     (tree / "rye.txt").write_text("stale\n")  # tracked and edited
     (tree / "new [1].txt").write_text("staged\n")
     git(tree, "add", "new [1].txt")
@@ -1151,10 +1190,10 @@ def test_delete_takes_each_kind_of_leftover(client, repo):
     (tree / "crumbs/deep/oats.txt").write_text("oats\n")
     (tree / "crumbs/link").symlink_to("deep")
     kept = discarded(run)["kept"]
-    assert sorted(kept["left"]) == ["crumbs/", "new [1].txt", "rye.txt"]
+    assert sorted(kept["left"]) == ["crumbs/", "loaf.txt", "new [1].txt", "rye.txt"]
     sbs.discard(run["id"], 1, kept["id"])
     e = sbs.get(run["id"])["entries"][1]
-    assert (e["kept"], e["deleted"], tree.exists()) == (None, 3, False)
+    assert (e["kept"], e["deleted"], tree.exists()) == (None, 4, False)
 
 
 def after_the_look(monkeypatch, act):
@@ -1218,6 +1257,22 @@ def test_discard_keeps_the_folder_while_a_file_in_it_is_open(client, repo, monke
         out.close()
         assert discarded(run)["kept"]["why"] == "sleep is still running in it"
         left.kill()
+
+
+def test_discard_keeps_the_folder_while_a_file_in_it_is_mapped(client, repo, monkeypatch):
+    run, tree = saved(client, repo)
+    monkeypatch.setattr(sbs._running, "__defaults__", (0.3,))
+    # Python's mmap keeps a descriptor of its own, so every one is closed.
+    script = ("import mmap, os, sys; m = mmap.mmap(os.open(sys.argv[1], os.O_RDWR), 0); "
+              "os.closerange(3, 64); print(flush=True); sys.stdin.read()")
+    with subprocess.Popen([sys.executable, "-c", script, str(tree / "rye.txt")], cwd="/",
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as left:
+        left.stdout.readline()
+        assert not any(str(tree) in os.readlink(f) for f in Path(f"/proc/{left.pid}/fd").iterdir())
+        why = (discarded(run)["kept"] or {}).get("why", "")
+        left.stdin.close()
+    assert why.endswith(" is still running in it")
+    assert tree.exists()
 
 
 def test_discard_keeps_the_folder_where_processes_cannot_be_listed(client, repo, tmp_path,

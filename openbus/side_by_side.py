@@ -511,7 +511,8 @@ def _only_here(wt: str) -> tuple[str | None, list[str], str]:
     all exists only there, and saves nothing itself: each kind of state saved is one more to
     get wrong. Branches, tags and stashes are the repository's, so what is on them is safe.
     When files are all it would lose, those too, for the user to decide on, and an id that
-    changes with any name in them, also inside a folder git shows as one name."""
+    changes with any name in them, also inside a folder git shows as one name, and with any
+    save of one or staged version."""
     top, own = _git(wt, "rev-parse", "--path-format=absolute", "--show-toplevel",
                     "--git-dir").splitlines()
     if not os.path.samefile(top, wt):  # its .git is gone, and git found a repository above it
@@ -527,7 +528,8 @@ def _only_here(wt: str) -> tuple[str | None, list[str], str]:
     been = {"HEAD", *_git(wt, "log", "-g", "--format=%H", "HEAD").split()}
     if int(_git(wt, "rev-list", "--count", *been, "--not", "--branches", "--tags")):
         return "it has commits that are on no branch", [], ""
-    if any(x.startswith("160000") for x in _git(wt, "ls-files", "-s").splitlines()):
+    staged = _git(wt, "ls-files", "-s")
+    if any(x.startswith("160000") for x in staged.splitlines()):
         return "it has a submodule", [], ""
     # Every option spelled out: the user's own settings may hide untracked files or submodules.
     left = _git(wt, "--no-optional-locks", "status", "--porcelain", "-z",
@@ -542,7 +544,14 @@ def _only_here(wt: str) -> tuple[str | None, list[str], str]:
             return f"{os.path.relpath(at, wt)}/ holds a repository of its own", [], ""
         if f"{at}/".startswith(folders):
             inside += (os.path.relpath(f"{at}/{x}", wt) for x in dirs + files)
-    which = hashlib.sha256("\0".join(names + inside).encode()).hexdigest()[:16]
+    seen, deleted = [staged], {x[3:] for x in left if "D" in x[:2]}
+    for x in names + inside:
+        seen.append(x)
+        # Any other missing one raises: its name was not read right, so nor would a save be seen.
+        if x not in deleted or os.path.lexists(f"{wt}/{x}"):
+            at = os.lstat(f"{wt}/{x}")  # ctime: any write moves it, and nothing sets it back
+            seen.append(f"{at.st_ino} {at.st_ctime_ns}")
+    which = hashlib.sha256("\0".join(seen).encode()).hexdigest()[:16]
     if not left:
         return None, [], which
     return ("it holds files git ignores" if all(x.startswith("!!") for x in left)
@@ -650,15 +659,19 @@ def discard(run_id: str, n: int, delete: str | None = None) -> str | None:
 
 
 def _working_in(folder: str) -> list[str]:
-    """The processes whose directory, or a file they hold open, is in `folder`, by name."""
+    """The processes whose directory, or a file they hold open or mapped, is in `folder`, by
+    name. A mapping outlives its descriptor, and is written through without one."""
     found = []
     for proc in PROC.glob("[0-9]*"):
         with contextlib.suppress(OSError):  # ended since the listing, or another user's
             for link in (proc / "cwd", *(proc / "fd").iterdir()):
                 with contextlib.suppress(OSError):
                     if Path(os.readlink(link)).is_relative_to(folder):
-                        found.append((proc / "comm").read_text().strip())
                         break
+            else:
+                if os.fsencode(f"{folder}/") not in (proc / "maps").read_bytes():
+                    continue
+            found.append((proc / "comm").read_text().strip())
     return found
 
 
