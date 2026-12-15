@@ -413,10 +413,10 @@ function leaveMissingPane(id) {
 // A password prompt hides the composer (and pruneDrafts would empty it): the notice only shows it.
 function offerDraft(id, value, replace = false) {
   if (active !== id) return;
-  const composer = draft(id), offer = `A link offered a draft: "${value}".`;
+  const composer = draft(id), offer = `Draft ready: "${value}".`;
   if (panes.find((p) => p.pane_id === id)?.secret) notice(`${offer} This pane is at a password prompt.`);
-  else if (composer.segments().length && !replace) notice(`${offer} Yours is kept.`, 0, ["Use the link's", () => offerDraft(id, value, true)]);
-  else { composer.replace([{ text: value }]); requestAnimationFrame(() => composer.editor.focus()); notice("Draft from a link: check it, then Send."); }
+  else if (composer.segments().length && !replace) notice(`${offer} Yours is kept.`, 0, ["Use this one", () => offerDraft(id, value, true)]);
+  else { composer.replace([{ text: value }]); requestAnimationFrame(() => composer.editor.focus()); notice("Draft ready: check it, then Send."); }
 }
 
 function route() {

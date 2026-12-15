@@ -1293,11 +1293,7 @@ async def _resume_session(websocket, args: dict, watcher, rec: dict) -> dict:
     rec["session_id"] = str(sid)[:80]
     if set(args) - {"session_id"} or not isinstance(sid, str) or not sid.strip():
         return {"status": "rejected", "reason": "malformed call"}
-    result = await resume(sid.strip(), watcher, rec)
-    title = result.pop("title", None)
-    if result["status"] == "opened":
-        await _delivered(websocket, {"pane_id": result["pane_id"], "label": result["window"],
-                                     "text": f"[resumed {title}]", "submitted": True})
+    result = await resume(sid.strip(), watcher, rec, websocket)
     # Tapping Send on the card asked to go there, so take them; voice has no card, and a
     # model's own open_pane only offers a button.
     if rec.get("consent") == "approved" and result.get("pane_id"):
@@ -1306,14 +1302,16 @@ async def _resume_session(websocket, args: dict, watcher, rec: dict) -> dict:
     return result
 
 
-async def resume(sid: str, watcher, rec: dict, **how) -> dict:
-    """Open a past session in a new window, unless it is open already: then, which pane."""
+async def resume(sid: str, watcher, rec: dict, websocket=None, **how) -> dict:
+    """Open session `sid` in a new window, or find the pane it already runs in. Shown to the
+    chat on `websocket`; a page (a scratch page's maker, a comparison's pick) has none. `how`
+    is _resume_locked's: where the window opens, and on what."""
     async with _resume_lock:
-        return await _resume_locked(sid, watcher, rec, **how)
+        return await _resume_locked(sid, watcher, rec, websocket, **how)
 
 
-async def _resume_locked(sid: str, watcher, rec: dict, *, near: str = "", home: str = "",
-                         model: str | None = None, alone: bool = False) -> dict:
+async def _resume_locked(sid: str, watcher, rec: dict, websocket, *, near: str = "",
+                         home: str = "", model: str | None = None, alone: bool = False) -> dict:
     """`near` and `home` are open_window's, `model` what the session ran on, and `alone` a
     caller's word that nothing has it open, where its harness can't tell."""
     if sid in _resumed:
@@ -1367,7 +1365,10 @@ async def _resume_locked(sid: str, watcher, rec: dict, *, near: str = "", home: 
         return {"status": "error", "reason": "the resumed session exited immediately"}
     _resumed[sid] = (pane_id, pid, dict(rec))
     watcher.request_reparse(pane_id)  # wakes a full tick, so the new pane is addressable
-    return {"status": "opened", "pane_id": pane_id, "window": name, "title": title}
+    if websocket:
+        await _delivered(websocket, {"pane_id": pane_id, "label": name,
+                                     "text": f"[resumed {title}]", "submitted": True})
+    return {"status": "opened", "pane_id": pane_id, "window": name}
 
 
 _LAUNCH_PID_RETRY_S = 0.1
