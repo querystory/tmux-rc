@@ -1321,35 +1321,30 @@ def _last_row(rows: list[str], pattern: re.Pattern) -> int | None:
 
 
 def _composer_text(text: str, tool: str) -> str | None:
-    """All that is typed in Claude Code's or Codex's composer, without its spaces (it wraps
-    where it likes); None when the composer can't be found whole. A menu's highlighted row
-    reads as text."""
+    """All that is typed in Claude Code's or Codex's composer, as one line; None when the
+    composer can't be found whole. Both draw its prompt and rules from the first column and
+    indent every further row of a draft, so a prompt or a divider pasted into one is told
+    from the real ones by its indent. A menu indents its highlighted row or numbers it."""
     shown, typed = _composer_rows(text)
-    if (row := _last_row(shown, _PROMPT_LINE_RE)) is None:
+    row = _last_row(shown, _PROMPT_LINE_RE)
+    if row is None or shown[row][0].isspace():
         return None
+    rule = lambda i: _RULE_LINE_RE.match(shown[i]) and not shown[i][0].isspace()  # noqa: E731
     # Every row a draft could reach, blank-led ones included: to its box's bottom rule (none
-    # found, not proven). Newer Codex draws a box too, whose bottom rule is its top one
-    # again at the full width, which a divider pasted into the indented draft never is.
+    # found, not proven), or in an older Codex, which draws no box, to the screen's end.
     rows = range(row + 1, len(shown))
-    box = row and _RULE_LINE_RE.match(shown[row - 1]) and shown[row - 1].rstrip()
-    if tool == "claude" or box:
-        end = next((i for i in rows if _RULE_LINE_RE.match(shown[i])
-                    and (tool == "claude" or shown[i].rstrip() == box)), None)
-        if end is None:
+    if tool == "claude" or (row and rule(row - 1)):
+        if (end := next(filter(rule, rows), None)) is None:
             return None
     else:
-        # A boxless Codex's runs to the screen's end bar its footer, one row after a blank
-        # one: a draft's words that read like it ("how context used is calculated") have no
-        # percentage, and a draft's row that names a model has the real footer under it.
-        blank = lambda i: not typed[i].strip(" \t\xa0│")  # noqa: E731
-        end = max((i for i in rows if not blank(i)), default=row)
-        last = not "".join(shown[end + 1:]).strip()
-        if not (end > row + 1 and blank(end - 1) and (
-                _CODEX_FOOTER_RE.search(shown[end])
-                or (last and _codex_model_segments(shown[end])))):
+        # Bar its footer, the last row and after a blank one: a draft's words that read like
+        # it ("how context used is calculated") have no percentage.
+        end = max((i for i in rows if shown[i].strip()), default=len(shown))
+        if not (end < len(shown) and end > row + 1 and not shown[end - 1].strip()
+                and _CODEX_FOOTER_RE.search(shown[end])):
             end = len(shown)
     first = typed[row].strip(" \t\xa0│").lstrip(PROMPT_GLYPHS)
-    return "".join("".join([first, *(r.strip(" \t\xa0│") for r in typed[row + 1:end])]).split())
+    return " ".join(" ".join([first, *(r.strip(" \t\xa0│") for r in typed[row + 1:end])]).split())
 
 
 def _empty_composer(text: str, tool: str) -> bool:

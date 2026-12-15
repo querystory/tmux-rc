@@ -165,9 +165,12 @@ CODEX_BOX = f"{RULE}\n› {{}}\n{RULE}\n  a name · Ready"
     ("codex", CODEX_BOX, "", "/rename Garden\n  beds", ["/rename Garden beds", "Enter"]),  # wrapped
     ("claude", BOX, "half a thought", "", []),  # would go out with the draft
     ("claude", MENU, "", "", []),  # the Enter would answer it
-    ("codex", CODEX_BOX, f"\n  {RULE[2:]}\n  water the beds", "", []),  # a divider in a draft
+    *((harness, box, f"\n  {pasted}\n  water the beds", "", [])  # in a draft
+      for harness, box in (("claude", BOX), ("codex", CODEX_BOX)) for pasted in (RULE, "❯")),
+    ("claude", BOX, "water the beds\n  ❯", "", []),  # a prompt pasted last
     ("claude", BOX, "", None, ["/rename Garden beds"]),  # a menu opened as it was typed: no Enter
     ("claude", BOX, "", "/rename Garden\n  beds too", ["/rename Garden beds"]),  # typed over
+    ("claude", BOX, "", "/rename Gardenbeds", ["/rename Garden beds"]),
 ])
 def test_a_title_goes_out_alone_in_its_own_sessions_empty_box(
         client, monkeypatch, harness, box, before, after, sent):
@@ -185,6 +188,20 @@ def test_a_title_goes_out_alone_in_its_own_sessions_empty_box(
         "keys": "/rename Garden beds", "birth": "1234", "session": "s1"})
     assert (response.status_code, calls) == (200 if "Enter" in sent else 409, sent)
     assert asked == [("%1", "1234", "s1")]  # it, not the session on screen now, was reported on
+
+
+def test_an_agent_stopped_as_the_title_is_typed_gets_no_enter(client, monkeypatch):
+    calls = []
+    session = SimpleNamespace(harness="claude", session_id="s1", root=None, pid=5)
+    monkeypatch.setattr(server, "_pane_session", lambda *a: (None, session, None))
+    monkeypatch.setattr(tmux, "proc_stat", lambda p: [*"S1711", "8" if calls else "7"])
+    monkeypatch.setattr(tmux, "pane_pid", lambda p: "1234")
+    monkeypatch.setattr(tmux, "at_password_prompt", lambda p: False)
+    monkeypatch.setattr(tmux, "capture_pane", lambda *a, **k: BOX.format(*calls or [""]))
+    monkeypatch.setattr(tmux, "_run", typed(calls.append))
+    response = client.post("/api/panes/%1/send", json={
+        "keys": "/rename Garden beds", "birth": "1234", "session": "s1"})
+    assert (response.status_code, calls) == (409, ["/rename Garden beds"])
 
 
 @pytest.mark.parametrize(("group", "names", "why"), [

@@ -2236,11 +2236,9 @@ def test_resume_is_offered_only_over_an_empty_composer():
              ("codex", "  Recent: Sort the seed list\n› \n  second line\n\n  ? for shortcuts", "",
               False),  # a multi-line draft whose first row is empty
              ("codex", "  Recent: Sort the seed list\n› \n\n  ? for shortcuts", "", True),
-             # A compact footer names the model; a draft's row like it has the dim footer under it.
-             ("codex", ("  Recent: Sort the seed list\n› \n\n  gpt-6-codex high · ~/src · Ready"),
-              "", True),
-             ("codex", ("  Recent: Sort the seed list\n› \n\n  gpt-6-codex high · ~/src · Ready\n\n"
-                        + dim("  gpt-6-codex high · ~/src · Ready")), "", False),
+             # A draft's row like a footer, over the real one, which is dim.
+             ("codex", ("  Recent: Sort the seed list\n› \n\n  Why is it at Context 100% left?\n\n"
+                        + dim("  100% context left")), "", False),
              # Newer Codex: a box between two rules, any footer under it.
              *(("codex", ("  Recent: Sort the seed list\n────────────\n› {}\n────────────\n"
                           "  a name · Context 2% used\n  ? for shortcuts"), draft, empty)

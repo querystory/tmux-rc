@@ -109,7 +109,6 @@ from . import (  # noqa: E402
 from .browser_security import BrowserOriginMiddleware  # noqa: E402
 from .classify import (  # noqa: E402
     _composer_text,
-    _empty_composer,
     picker_digest,
     picker_read,
     prompt_gone,
@@ -1255,16 +1254,19 @@ def send(pane_id: str, body: SendBody, request: Request):
         claim_question(w, pane.id, digest, int(generation), frame)
         shown.append(_screen(pane.id))
 
-    harness = []  # the agent free() found, for typed()
+    session = []  # the one free() found, for typed()
+
+    def box() -> str | None:
+        # Read now, under the send lock: a draft typed at the desk or a menu that just opened
+        # may not be in the state the phone's button was drawn from. And only from the agent
+        # in front: one stopped by ^Z leaves its box above a shell prompt.
+        s = session[-1]
+        return (_composer_text(_screen(pane.id, mark_dim=True) or "", s.harness)
+                if expunge.in_front(s) else None)
 
     def free() -> None:
-        # Read now, under the send lock: a draft typed at the desk or a menu that just opened
-        # may not be in the state the phone's button was drawn from.
-        s = _pane_session(pane.id, body.birth, body.session)[1]
-        harness.append(s.harness)
-        stat = tmux.proc_stat(s.pid)  # its process group must be the terminal's foreground
-        if stat[2:3] != stat[5:6] or not _empty_composer(  # one (not stopped by ^Z)
-                _screen(pane.id, mark_dim=True) or "", s.harness):
+        session.append(s := _pane_session(pane.id, body.birth, body.session)[1])
+        if box() != "":
             msg = "Its input box has unsent text or a menu open, so nothing was sent."
             raise tmux.PaneChangedError(msg)
         # A Codex pane is told apart by its thread's name unless its status line has the id.
@@ -1277,8 +1279,7 @@ def send(pane_id: str, body: SendBody, request: Request):
     def typed() -> None:
         # Last before the Enter, after the wait it needs: a menu may have opened meanwhile.
         tmux._settle_before_return(pane.id)  # noqa: SLF001
-        box = _composer_text(_screen(pane.id, mark_dim=True) or "", *harness)
-        if box != "".join(body.keys.split()):
+        if box() != body.keys:
             msg = "Something opened as the title was typed, so it was not entered. Check the pane."
             raise tmux.PaneChangedError(msg)
 
