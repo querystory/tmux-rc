@@ -73,9 +73,12 @@ def test_state_is_made_off_the_event_loop_and_sent_as_the_client_takes_it(monkey
 
 
 def test_every_tab_a_change_wakes_gets_the_one_answer(monkeypatch):
-    changed, version, made = asyncio.Event(), [3], []
+    changed, all_held, version, held, made = asyncio.Event(), asyncio.Event(), [3], [], []
 
     async def wait(_since, _timeout):
+        held.append(1)
+        if len(held) == 12:
+            all_held.set()
         await changed.wait()
 
     def encode():
@@ -92,9 +95,8 @@ def test_every_tab_a_change_wakes_gets_the_one_answer(monkeypatch):
                                      base_url="http://127.0.0.1",
                                      headers={"accept-encoding": "identity"}) as client:
             tabs = [asyncio.create_task(client.get("/api/state?v=3")) for _ in range(12)]
-            while len(changed._waiters) < len(tabs):
-                await asyncio.sleep(0)
-            assert not made  # all held
+            await all_held.wait()
+            assert not made
             version[0] = 4
             changed.set()
             return [r.json() for r in await asyncio.gather(*tabs)]
