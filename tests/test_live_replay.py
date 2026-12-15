@@ -122,7 +122,9 @@ def test_a_card_survives_the_phone_reconnecting_and_runs_at_most_once(after, sen
 
 
 @pytest.mark.parametrize(("reply", "clean"), [
-    ("Orchard planner: what to do? Tidepool release: tag 2.4.0? Harvest sync: hourly?", True),
+    (("Orchard planner: what to do? Tidepool release: tag 2.4.0? "
+     "Harvest sync: hourly or nightly?"), True),
+    ("Orchard planner waits, tidepool release is on 2.4.0, harvest sync is hourly.", False),
     ("Orchard planner, tidepool release and harvest sync.", False),  # says no decision
 ])
 def test_a_cases_own_panes_reach_the_prompt(reply, clean):

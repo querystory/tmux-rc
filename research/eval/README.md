@@ -400,7 +400,7 @@ this small fleet the old prompt answers wrong rather than sending).
 is the case those two missed: asked again, with a coordinating pane on screen that asks about
 the same panes, the model typed the request into it. Saying only that the list is current did
 not help (9/18); saying in the targeting rules that going back to those panes is the
-assistant's own did, 2/6 to 17/18 runs (one repeat ask in 54 still went there).
+assistant's own did, 2/6 to 25/28 runs (two repeat asks in 84 still went there).
 `misheard_window_name` varies from run to run with or without the change (3/10 on the
 old code): when it misses, it asks which window was meant and sends nothing.
 
