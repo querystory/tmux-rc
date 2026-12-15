@@ -1755,7 +1755,7 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 .sbs-entry { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); } .sbs-entry.picked { border-color: var(--accent); }
 .sbs-card { max-width: none; } .sbs-entry > .stale-acts:last-child { margin-bottom: 0; }
 .sbs-entry h3 { margin: 0; font-size: 15px; color: var(--fg); text-transform: none; letter-spacing: 0; overflow-wrap: anywhere; } .sbs-entry .stale-head > div { flex: 1; min-width: 0; } .sbs-entry code { overflow-wrap: anywhere; font-size: 12px; }
-.sbs-need { display: inline-flex; align-items: center; gap: 4px; color: var(--amber) !important; font-weight: 600; }
+.sbs-need { display: inline-flex; vertical-align: bottom; align-items: center; gap: 4px; color: var(--amber) !important; font-weight: 600; }
 .sbs-next p { margin: 0 0 6px; } .sbs-next { margin: 0 0 12px; }
 .sbs-where { margin-bottom: 12px; padding: 10px 12px; border-radius: 9px; background: var(--amber-bg); font-size: 14px; } .sbs-where p { display: flex; gap: 8px; margin: 0; } .sbs-where svg { flex: none; } .sbs-where p svg { color: var(--amber); }
 .sbs-where button { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: 42px; margin-top: 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); } .sbs-where button[aria-disabled="true"] { opacity: .45; }
