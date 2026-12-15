@@ -10,7 +10,7 @@ const PANE = "#pane=%255", GALLERY = "#view=scratch", LINK = '#overview a[href$=
 
 for (const [engine, browse] of Object.entries(demo?.ENGINES || { chromium: null }))
 test(`${engine}: leaving a scratch page returns to where it was opened`, { skip: !demo && "no Playwright" }, async (t) => {
-  const api = await demo.startDemo(undefined, {}, browse).catch((e) => engine === "chromium" ? Promise.reject(e) : t.skip(`no ${engine}`));
+  const api = await demo.startDemo(undefined, {}, browse).catch((e) => engine === "chromium" || process.env.PLAYWRIGHT_WEBKIT_WS ? Promise.reject(e) : t.skip(`no ${engine}`));
   if (!api) return;
   const at = (page) => page.evaluate(() => ({ hash: location.hash, reading: document.getElementById("scratch-viewer").open, top: document.getElementById("overview").scrollTop }));
   const open = (hash, prepare) => api.open(demo.PHONE, "light", hash, undefined, async (page) => {

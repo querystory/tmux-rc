@@ -10,7 +10,7 @@ const SANDBOX = "sandbox allow-scripts allow-popups allow-popups-to-escape-sandb
 
 for (const [engine, browse] of Object.entries(demo?.ENGINES || { chromium: null }))
 test(`${engine}: a page the viewer's page navigates to can't ask in its name`, { skip: !demo && "no Playwright" }, async (t) => {
-  const api = await demo.startDemo(undefined, {}, browse).catch((e) => engine === "chromium" ? Promise.reject(e) : t.skip(`no ${engine}`));
+  const api = await demo.startDemo(undefined, {}, browse).catch((e) => engine === "chromium" || process.env.PLAYWRIGHT_WEBKIT_WS ? Promise.reject(e) : t.skip(`no ${engine}`));
   if (!api) return;
   try {
     const ask = (token) => `parent.postMessage({ intent: "send", pane: "%1", text: "merge #12", token: ${token} }, "*")`; // the demo fleet's first claude pane
