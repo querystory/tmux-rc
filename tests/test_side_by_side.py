@@ -384,6 +384,42 @@ def test_what_runs_in_a_folder_is_found_before_freehand_resumes_there(tmp_path, 
     assert "can't tell" in sbs._running(str(tmp_path))
 
 
+@pytest.mark.parametrize("terminal", [True, False], ids=["at a terminal", "a daemon"])
+def test_freehand_is_not_resumed_where_a_process_cannot_be_looked_into(client, repo, monkeypatch,
+                                                                       terminal):
+    monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps([
+        agent("freehand", "echo rye > rye.txt"), agent("claude", "echo rye > rye.txt")]))
+    run = started(client, repo, ("Freehand", None), ("Claude", None))
+    e = run["entries"][0]
+    sbs.pick(run["id"], 0)
+    T.kill_pane(e["pane"], e["birth"])
+    assert until(lambda: sbs._running(e["worktree"]) is None)
+    sbs.change(run["id"], lambda r: r["entries"][0].update(session="s-1"))
+
+    async def resume(*_args, **_kw):
+        return {"status": "already_running", "pane_id": run["entries"][1]["pane"]}
+    monkeypatch.setattr(sbs.live, "resume", resume)
+    # As ssh-agent does, and it has no terminal: those never stop a Continue.
+    hide = ("import ctypes, fcntl, sys, termios; ctypes.CDLL(None).prctl(4, 0, 0, 0, 0); "
+            "sys.argv[1:] and fcntl.ioctl(0, termios.TIOCSCTTY, 0); "
+            "print(flush=True); sys.stdin.read()")
+    ours, theirs = os.openpty()
+    with subprocess.Popen([sys.executable, "-c", hide, *(["tty"] if terminal else [])],
+                          stdin=theirs, stdout=subprocess.PIPE, start_new_session=True,
+                          cwd=e["worktree"]) as left:
+        left.stdout.readline()
+        with pytest.raises(PermissionError):
+            os.readlink(f"/proc/{left.pid}/cwd")
+        name = Path(f"/proc/{left.pid}/comm").read_text().strip()
+        answer = carry_on(client, run)
+        left.kill()
+    os.close(ours)
+    os.close(theirs)
+    assert answer.json().get("detail") == (
+        f"Not resumed: {name} can't be looked into, so it may still be running this session."
+        if terminal else None)
+
+
 def test_a_run_never_touches_a_folder_that_was_there(client, repo, monkeypatch):
     run = started(client, repo, ("Codex", None), ("Claude", None))
     monkeypatch.setattr(sbs.secrets, "token_hex", lambda _n: run["id"])
