@@ -43,26 +43,36 @@ jobs:
     concurrency: qs-review-${{ github.repository }}-${{ inputs.pr || github.event.issue.number }}
     permissions:
       contents: read
-      pull-requests: write
+      pull-requests: read  # the review is posted with the App's token, never this one
     env:
       PR: ${{ inputs.pr || github.event.issue.number }}
       GH_TOKEN: ${{ github.token }}
       CODEX_VERSION: 0.177.4
+      # git authenticates through gh from GH_TOKEN, which qs-review keeps away from Codex; nothing on disk
+      GIT_CONFIG_COUNT: 1
+      GIT_CONFIG_KEY_0: credential.helper
+      GIT_CONFIG_VALUE_0: "!gh auth git-credential"
     steps:
       - name: Skip drafts and fork PRs
+        id: pr
         run: |
-          gh pr view "$PR" -R "$GITHUB_REPOSITORY" --json isDraft,isCrossRepository \
-            --jq 'if .isDraft or .isCrossRepository then "draft or fork PR: not reviewed\n" | halt_error(1) else empty end'
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+          ok=$(gh pr view "$PR" -R "$GITHUB_REPOSITORY" --json isDraft,isCrossRepository --jq '(.isDraft or .isCrossRepository) | not')
+          echo "ok=$ok" >> "$GITHUB_OUTPUT"
+          [ "$ok" = true ] || echo "::notice::PR #$PR is a draft or from a fork: not reviewed"
+      - if: steps.pr.outputs.ok == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: refs/pull/${{ env.PR }}/head
           fetch-depth: 0
+          persist-credentials: false
       - name: Pin the Codex CLI
+        if: steps.pr.outputs.ok == 'true'
         run: |
           d="$RUNNER_TOOL_CACHE/codex-$CODEX_VERSION"
           [ -x "$d/node_modules/.bin/codex" ] || npm install --prefix "$d" "@openai/codex@$CODEX_VERSION"
           echo "$d/node_modules/.bin" >> "$GITHUB_PATH"
       - name: qs-review
+        if: steps.pr.outputs.ok == 'true'
         env:
           QS_REVIEW_APP_KEY: ${{ secrets.QS_REVIEW_APP_KEY }}
           OPENAI_API_KEY: ${{ secrets.QS_REVIEW_OPENAI_API_KEY }}
