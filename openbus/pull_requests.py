@@ -21,7 +21,6 @@ from .scratch import load, save
 logger = logging.getLogger(__name__)
 EVERY = 25  # seconds between two looks at the export and the branches, while the page is open
 INDEX = 300  # and at what the open sessions opened
-CAP = 3  # qs-review's last round: its findings are fixed and answered, not reviewed again
 # One word per state, everywhere.
 STATES = {"call": "Your call", "ready": "Ready", "notlive": "Not live", "fix": "Needs a fix",
           "wait": "Waiting"}
@@ -52,7 +51,7 @@ def facts(row: dict, git: dict | None) -> dict:
     bots = rounds + [r for r in reviews if r["who"] == COPILOT]
     return {
         **row, "people": people, "stands": stands, "reviewed": bool(bots),
-        "clean": len(rounds) >= CAP or any(covers(r) for r in bots),
+        "clean": any(covers(r) for r in bots),
         # How long the user has been waited on: since anyone wrote or reviewed.
         "since": max([row["opened_at"], git["wrote_at"] if git else 0]
                      + [r["at"] for r in reviews]),

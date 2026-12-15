@@ -21,7 +21,7 @@ from . import accounts
 
 logger = logging.getLogger(__name__)
 FILES = ("github_prs.csv", "activity.csv")
-CHECK = 300  # seconds between looks at a bucket
+CHECK = 900  # seconds between looks at a bucket: its files are large, and change every few minutes
 QS_REVIEW = "<!-- qs-review -->"  # heads each round qs-review posts, as its app or as the author
 COPILOT = "copilot-pull-request-reviewer"
 BOTS = {COPILOT, "qs-review", "github-actions", "github-advanced-security"}

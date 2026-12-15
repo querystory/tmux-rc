@@ -49,8 +49,8 @@ REQUIRED = {"decision": "REVIEW_REQUIRED"}
     (row(reviews=[review("APPROVED")]), clone(wrote_at=300.0), "call", "ana reviewed an earlier"),
     (row(reviews=[review("APPROVED")], decision="APPROVED"), clone(wrote_at=300.0),
      "ready", "approved by ana"),
-    # At its cap a qs-review loop ends with the last findings fixed, not read again, by design.
-    (row(reviews=[ROUND] * 3), clone(wrote_at=300.0), "ready", "no approval needed"),
+    # However many rounds it had: the newest commits are what would merge.
+    (row(reviews=[ROUND] * 3), clone(wrote_at=300.0), "wait", "new commits have not been reviewed"),
     (row(), None, "wait", "in no clone here"),
     (row(reviews=[review("COMMENTED")], **REQUIRED), clone(), "call", "ana reviewed an earlier"),
     (row(**REQUIRED), clone(), "wait", "not sent for human review"),

@@ -26,7 +26,7 @@ Not GitHub's API, whose quota a page that refreshes would keep drawing on. Inste
 - **An export** (`TMUXRC_PR_EXPORT`): two CSV files some job keeps fresh, `github_prs.csv` with a
   row for each pull request and `activity.csv` with one for each review. It is a lookup by
   repository and number for what the panes brought, never a source of pull requests. A folder
-  is read when its files change; a bucket is looked at every five minutes at most, and copied
+  is read when its files change; a bucket is looked at every fifteen minutes at most, and copied
   when its files are new. The watcher's own lookup of titles reads the same export.
 - **Local git**, in the clones the panes work in or beside them: sizes, conflicts, and when the
   branch was last written to, after one ordinary fetch every five minutes at most.
