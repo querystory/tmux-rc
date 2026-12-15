@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+import threading
 import time
 from html import unescape
 
@@ -20,6 +21,7 @@ DAEMON_PANES = scratch.daemon_panes  # the real one: the fixture stubs it for ev
 @pytest.fixture(autouse=True)
 def _fresh_cache(monkeypatch):
     monkeypatch.setattr(scratch, "_missed", {})
+    monkeypatch.setattr(scratch, "_found", {})
     monkeypatch.setattr(agent_history, "get_many", lambda _ids: {})
     monkeypatch.setattr(agent_history, "reconcile", lambda: None)  # never this machine's index
     monkeypatch.setattr(scratch, "daemon_panes", set)  # nor this machine's Codex daemons
@@ -38,7 +40,7 @@ def _folder(root, name, at, meta=None, page="<title>Its own title</title>"):
 
 def _resolved(root, states=(), profiles=(), pane_of=lambda _entry: None):
     listed = scratch.items(root)
-    scratch.resolve(listed, list(states), list(profiles), pane_of)
+    scratch.resolve(listed, list(states), list(profiles), pane_of, wait=True)
     return {i["name"]: i for i in listed}, [i["name"] for i in listed]
 
 
@@ -114,6 +116,31 @@ def test_a_closed_pane_falls_back_to_the_transcript_once(tmp_path, monkeypatch):
     monkeypatch.setattr(scratch.time, "time", lambda: later)
     _resolved(tmp_path)
     assert calls == [{"gone": 1000, "nobody": 2000}]  # nor ever again: a day old, never found
+
+
+def test_the_gallery_never_waits_for_the_author_search(tmp_path, monkeypatch):
+    asked, answer = threading.Event(), threading.Event()
+    searches = []
+
+    def writers(_pattern, due):
+        searches.append(set(due))
+        asked.set()
+        assert answer.wait(10)
+        return {"gone": {"session_id": "s1"}}
+
+    monkeypatch.setattr(agent_history, "writers", writers)
+    _folder(tmp_path, "gone", 1000)
+    try:
+        for _ in range(3):  # answered while the search runs, and one search for them all
+            assert "Its own title" in scratch.page(tmp_path, [], [], STYLE)
+            assert asked.wait(10)
+        assert searches == [{"gone"}]
+    finally:
+        answer.set()
+    for t in threading.enumerate():
+        if t.name == "scratch-writers":
+            t.join(10)
+    assert json.loads((tmp_path / "gone" / "meta.json").read_text())["agent_session"] == "s1"
 
 
 def test_a_codex_panes_meta_json_is_checked_against_the_transcript(tmp_path, monkeypatch):
@@ -342,6 +369,7 @@ def test_a_page_whose_writer_moved_changes_the_tag_when_that_writer_stops(tmp_pa
         "session_id": "t", "harness": "codex", "running": {"thread": "t"}}})
     _folder(tmp_path, "wip", time.time() - 60, {"updating": "more", "pane": "%6"})
     writer = [{"pane_id": "%44", "tool": "codex", "activity": "running", "birth": "1"}]
+    _resolved(tmp_path)  # its search, answered
     page = scratch.page(tmp_path, writer, [], STYLE, pane_of=lambda _e: "%44")  # %6 closed
     monkeypatch.setattr(agent_history, "writers", lambda *_: pytest.fail("no search"))
     tag = lambda states: scratch.tag(scratch.items(tmp_path), states)  # noqa: E731

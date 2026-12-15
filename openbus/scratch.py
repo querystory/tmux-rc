@@ -454,7 +454,8 @@ def maker(root: Path, name: str, states: list[dict],
     that is sure, never a Codex meta.json's pane that no transcript confirms."""
     if not (item := named(root, name)):
         return None
-    panes = resolve([item], states, [], pane_of)
+    # waits for the author's search: a message must not go to the wrong agent
+    panes = resolve([item], states, [], pane_of, wait=True)
     return panes.get(item["pane"]) if item["sure"] else None
 
 
@@ -467,32 +468,54 @@ def about(root: Path, name: str) -> str | None:
     return f"Re scratch {name}: "
 
 
-def _writers(todo: list[dict]) -> None:
-    """Fill in each item's missing `session_id` from the transcripts, saving the author found
-    (an update's reviser is searched for from its mark, and kept only in memory)."""
+def _key(i: dict) -> tuple:
+    return i["name"], i["inode"], i["updating"] and i["since"]
+
+
+def _due(todo: list[dict]) -> list[dict]:
+    """Those of `todo` whose author is still to be searched for, the authors already found
+    filled in. Searched once, then again only while young: an old miss's retry grepped weeks
+    of transcripts for seconds, every _RETRY."""
     now = time.time()
-    keys = {i["name"]: (i["name"], i["inode"], i["updating"] and i["since"]) for i in todo}
-    with _LOCK:  # a second request waits for the first's search instead of repeating it
-        for i in todo:
-            i["session_id"] = i["session_id"] or _found.get(keys[i["name"]])
-        # Searched once, then again only while young: an old miss's retry grepped weeks of
-        # transcripts for seconds, every _RETRY, holding up the gallery's every load.
-        due = {i["name"]: i["since"] for i in todo if not i["session_id"] and (
-            (key := keys[i["name"]]) not in _missed
-            or (now - _missed[key] > _RETRY and now - i["since"] < _FRESH))}
-        if due and now - _reconciled[0] > _RETRY:  # a running session's entry can be days old
+    for i in todo:
+        i["session_id"] = i["session_id"] or _found.get(_key(i))
+    return [i for i in todo if not i["session_id"] and (
+        (key := _key(i)) not in _missed
+        or (now - _missed[key] > _RETRY and now - i["since"] < _FRESH))]
+
+
+def _writers(todo: list[dict], *, wait: bool) -> None:
+    """Fill in each item's missing `session_id`, searching the transcripts for it: in the
+    background unless `wait`, for a later load to show. The search takes seconds on an idle
+    machine and a minute on a busy one, and a page held for it was blank that long."""
+    if not (due := _due(todo)):
+        return
+    if wait:
+        _search(due)
+    elif not _LOCK.locked():  # copies: the caller goes on reading its own
+        threading.Thread(target=_search, args=([dict(i) for i in due],), daemon=True,
+                         name="scratch-writers").start()
+
+
+def _search(todo: list[dict]) -> None:
+    """Search the transcripts for each item's author, saving the one found (an update's
+    reviser is searched for from its mark, and kept only in memory)."""
+    with _LOCK:  # a second search waits for the first's answers instead of repeating it
+        if not (due := _due(todo)):
+            return
+        now = time.time()
+        if now - _reconciled[0] > _RETRY:  # a running session's entry can be days old
             agent_history.reconcile()
             _reconciled[0] = now
-        hits = agent_history.writers(_MENTION, due) if due else {}
-        for i in todo:
+        hits = agent_history.writers(_MENTION, {i["name"]: i["since"] for i in due})
+        for i in due:
             if hit := hits.get(i["name"]):
-                i["session_id"] = hit["session_id"]
-                _found[keys[i["name"]]] = i["session_id"]
+                i["session_id"] = _found[_key(i)] = hit["session_id"]
                 if not i["updating"]:  # not into a folder rebuilt during the search
                     annotate(i["folder"] / "meta.json", i["folder"].parent, "agent_session",
                              i["session_id"], i["inode"])
-            elif i["name"] in due:
-                _missed[keys[i["name"]]] = now
+            else:
+                _missed[_key(i)] = now
 
 
 def replace(path: Path, root: Path, write, *, exclusive: bool = False) -> None:
@@ -688,11 +711,12 @@ def _read(i: dict, panes: dict, pane: str | None, named: str | None) -> None:
 
 
 def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
-            pane_of=lambda _entry: None) -> dict:
+            pane_of=lambda _entry: None, *, wait: bool = False) -> dict:
     """Who made each item: `who` (agent and account), `where` (session:pane name, or the
     agent session's title), `pane` when that pane is still open (the one it was moved to,
     bind), whether that pane is `sure`, and `state` (progress), which only a pending one
-    shows. Returns the panes by id."""
+    shows. Returns the panes by id. An author not known yet is searched for in the
+    background, for the next load, unless `wait` (_writers)."""
     panes = _progress(listed, states)
     # Codex runs every session's tool calls through one app-server daemon, forked by the
     # first Codex pane with its TMUX_PANE, so a meta.json Codex wrote names that pane
@@ -704,7 +728,7 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     sure = {p for p, s in panes.items() if s.get("tool") != "codex" and p not in daemons}
     account = {p: a for a in profiles for p in a.get("panes", [])}
     todo = [i for i in listed if i["pane"] not in sure]
-    _writers(todo)
+    _writers(todo, wait=wait)
     ids = sorted({i["session_id"] for i in todo if i["session_id"]})
     running = agent_history.get_many(ids) or {} if ids else {}
     open_in = {sid: pane_of(e) for sid, e in running.items()}  # asks tmux: once a session
