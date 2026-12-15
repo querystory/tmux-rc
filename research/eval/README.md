@@ -257,6 +257,7 @@ actually hit:
 | `340_claude_chinese_summary_language` | synthetic: `summary_language` zh-CN → a Chinese headline, and the question prompt left as the English sentence on screen |
 | `360_codex_boxed_new_session_offers_resume` | synthetic: a just-launched Codex whose composer sits between two rules over a two-row footer → fresh, and its box proven empty (`resumable`), so Resume is offered |
 | `361_codex_compact_footer_new_session_offers_resume` | synthetic: the same launch unboxed, over a status line with no context readout → fresh and `resumable`: the line is the footer, not a draft |
+| `362_codex_draft_like_a_status_line_blocks_resume` | synthetic: the same launch with a blank-led draft whose row reads like a status line, over the real dim one → not `resumable` |
 
 Sample 16 originally exposed a table-extraction failure: the prompt said to carry a
 question's supporting list but also to omit tables unless an actual table was shown.
