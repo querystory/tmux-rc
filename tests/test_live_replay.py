@@ -130,10 +130,10 @@ def test_a_card_survives_the_phone_reconnecting_and_runs_at_most_once(after, sen
 def test_a_cases_own_panes_reach_the_prompt(reply, clean):
     """The runner plays a case over its own panes, in place of the fleet's with the same id."""
     [case] = [c for c in cases() if c["name"] == "back_to_what_needs_me"]
-    script = Script([[reply]])
-    turns = asyncio.run(_run({**case, "turns": case["turns"][:1]},
+    script = Script([[reply]] * 3)  # the question and both repeats
+    turns = asyncio.run(_run({**case, "turns": case["turns"][:3]},
                              LiveModel("replay", "replay", "vertex"), script.connect))
-    assert [t["answered"] for t in turns] == [clean]
+    assert [t["answered"] for t in turns] == [clean] * 3
     assert "orchard rate limits" not in script.prompts[0]
     assert "(id=%3): Please give instructions for the 2 panes" in script.prompts[0]
     assert "Two panes need you: tidepool release and harvest sync." in script.prompts[0]
