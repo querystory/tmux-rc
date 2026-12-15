@@ -17,7 +17,6 @@ test("another session cancels a pending account step", { skip: !demo && "no Play
     assert.equal(await teleport.isDisabled(), true);
     await page.fill("#teleport-id", "session_01ExampleSeedPlanner");
     assert.equal(await teleport.isEnabled(), true);
-    await page.selectOption("#launch-session", { index: 1 });
     await page.press("#teleport-id", "Enter");
     await page.waitForSelector("#launch-dialog .acct-pick");
     const shown = () => page.evaluate(() => ({ agents: !document.getElementById("launch-choices").hidden,

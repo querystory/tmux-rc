@@ -108,6 +108,7 @@ for (const [engine, browse] of Object.entries(engines)) test(`${engine}: New ses
 
     await step("opens on no session until one is known, then on the last one looked at", undefined, async (page) => {
       const sent = posts(page);
+      await page.evaluate(() => localStorage.removeItem("tmuxrc-last-session"));
       await page.click("#new-window");
       assert.equal(await picked(page), "Choose a session");
       await agent(page, "Claude").click();
@@ -120,11 +121,12 @@ for (const [engine, browse] of Object.entries(engines)) test(`${engine}: New ses
     });
     await step("a pane looked at sets the session, in the list too", undefined, async (page) => {
       const session = await page.evaluate(async () => (await (await fetch("/api/state")).json()).panes.find((p) => p.pane_id === "%9").session);
-      await page.waitForFunction(() => localStorage.getItem("tmuxrc-last-session"));
+      assert.notEqual(session, "shop-api"); // what the demo starts on
+      await page.waitForFunction((s) => localStorage.getItem("tmuxrc-last-session") === s, session);
       await page.click("#back"); await page.click("#new-window");
       assert.equal(await picked(page), session);
     }, { hash: "#pane=%259" });
-    await step("one session is picked", state((s) => { s.panes = s.panes.filter((p) => p.session === s.panes[0].session); }), async (page) => {
+    await step("one session is picked", state((s) => { const { session } = s.panes.find((p) => p.session !== "shop-api"); s.panes = s.panes.filter((p) => p.session === session); }), async (page) => {
       await page.click("#new-window");
       assert.notEqual(await picked(page), "Choose a session");
       assert.equal(await page.locator("#launch-new").isVisible(), false);
@@ -149,10 +151,9 @@ for (const [engine, browse] of Object.entries(engines)) test(`${engine}: New ses
       assert.equal(sent[0].session, "heron:docs");
     });
 
-    const inSession = (page) => page.evaluate(() => { const s = document.getElementById("launch-session"); s.value = s.options[1].value; s.dispatchEvent(new Event("change")); });
     await step("Claude picked before the accounts are in asks for one, and opens nothing", late("**/api/accounts", 3000), async (page) => {
       const sent = posts(page);
-      await page.click("#new-window"); await inSession(page);
+      await page.click("#new-window");
       await agent(page, "Claude").click();
       assert.deepEqual(await line(page), ["Checking the accounts...", false]);
       await page.waitForSelector(".acct-pick");
@@ -160,7 +161,7 @@ for (const [engine, browse] of Object.entries(engines)) test(`${engine}: New ses
     });
     await step("a press that slides onto an agent, or a double tap that reaches one, opens nothing", undefined, async (page) => {
       const sent = posts(page);
-      await page.click("#new-window"); await inSession(page);
+      await page.click("#new-window");
       const shell = await middle(page, "#launch-choices button:last-child");
       // The press on the dropdown, and the click on what has since slid under the finger.
       const ends = ([x, y], selector, gap) => page.evaluate(([x, y, selector, gap]) => {
