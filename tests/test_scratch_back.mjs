@@ -63,7 +63,9 @@ test(`${engine}: leaving a scratch page returns to where it was opened`, { skip:
       panes = (all) => all.filter((p) => p.pane_id !== "%5"); await refresh(page);
       await page.waitForFunction(() => !location.hash.includes("pane="));
       assert.equal((await at(page)).reading, true);
+      await page.waitForSelector('#sessions a[href="#pane=%255"]', { state: "detached" });
       panes = (all) => all.map((p) => p.pane_id === "%5" ? { ...p, birth: 1 } : p); await refresh(page); // another pane, its id reused
+      await page.waitForSelector('#sessions a[href="#pane=%255"]');
       await page.tap("#close-viewer"); await left(page, "");
       await page.context().close();
     });
