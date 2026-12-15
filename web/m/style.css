@@ -378,7 +378,11 @@ dialog label { display: block; margin: 16px 0 6px; font-size: 13px; color: var(-
 dialog select, dialog input:not([type="checkbox"]) { width: 100%; min-height: 48px; border: 1px solid var(--line); border-radius: 6px; padding: 10px; background: var(--bg); font-size: 16px; }
 .start-session { display: block; min-height: 44px; padding: 0 20px; border-radius: 6px; margin: 16px 0 0; }
 #list-start { margin: 0 auto; }
-#launch-error { color: var(--red); margin-top: 12px; font-size: 13px; }
+#launch-error { color: var(--muted); margin-top: 12px; font-size: 13px; line-height: 18px; min-height: 36px; } /* room for two lines, so one showing moves nothing */
+#launch-error.bad { color: var(--red); }
+#launch-body.waiting > :not(#launch-choices, #launch-error) { visibility: hidden; } /* nothing to tap while the lists load */
+#launch-choices .wait { position: relative; height: 52px; border-bottom: 1px solid var(--line); }
+#launch-choices .wait::before { content: ""; position: absolute; inset: 16px 45% 16px 4px; border-radius: 4px; background: var(--raised); }
 #live-mode.active { color: var(--red); background: var(--raised); box-shadow: inset 0 0 0 1px var(--red); }
 #chat.active { color: var(--accent); background: var(--accent-bg); box-shadow: inset 0 0 0 1px var(--accent); }
 /* Settings and New window: a fixed title row and ×, and a body that is the only thing that
@@ -498,7 +502,7 @@ dialog select, dialog input:not([type="checkbox"]) { width: 100%; min-height: 48
 #voice-start:hover { background: var(--raised); }
 #voice-mute { border: 1px solid var(--line); border-radius: 50%; }
 #voice-mute[aria-pressed="true"] { color: var(--red); background: var(--raised); }
-@media (prefers-reduced-motion: no-preference) { dialog[open] { animation: sheet-in .16s ease-out; } @keyframes sheet-in { from { transform: translateY(24px); opacity: 0; } to { transform: translateY(0); opacity: 1; } } }
+@media (prefers-reduced-motion: no-preference) { dialog[open] { animation: sheet-in .16s ease-out; } @keyframes sheet-in { from { transform: translateY(24px); opacity: 0; } from, 99% { pointer-events: none; } to { transform: translateY(0); opacity: 1; } } } /* taps wait until it is still */
 @media (min-width: 761px) { #app { border-left: 1px solid var(--line); border-right: 1px solid var(--line); } }
 @media (max-width: 359px) { .app-header { padding-inline: 8px; gap: 4px; } .pane-row { gap: 8px; } #composer { padding-inline: 8px; } }
 /* Landscape phone: the keyboard leaves almost no vertical room, so the chrome gives some
