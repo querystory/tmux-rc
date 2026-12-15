@@ -325,7 +325,8 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
     """Turn `n` (1-based) of a case against what the replay did: every send went to a pane
     in `to`, the number of sends is within `sends`, every send's text holds each `carries`
     string and none of `omits` (the request rides through, the words that picked the window
-    or corrected the assistant don't), and the reply holds each `answer` string. None where
+    or corrected the assistant don't), or its words after the label are exactly one of
+    `whole`, and the reply holds each `answer` string. None where
     the turn sets no expectation."""
     panes = [pane for pane, _, _ in trace.sends(n)]
     texts = [text.casefold() for _, _, text in trace.sends(n)]
@@ -338,5 +339,7 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
         else None,
         "relay": all(all(c.casefold() in t for c in turn.get("carries", ()))
                      and not any(o.casefold() in t for o in turn.get("omits", ()))
-                     for t in texts) if {"carries", "omits"} & turn.keys() else None,
+                     and ("whole" not in turn or live._words(t.partition(":")[2])
+                          in [live._words(w) for w in turn["whole"]])
+                     for t in texts) if {"carries", "omits", "whole"} & turn.keys() else None,
     }

@@ -1,5 +1,5 @@
 {
-  "description": "Spoken requests over fleet.json, each turn scored on where its sends went (to), how many there were (sends: a count or [min, max]), and, for a question, whether the reply answered it (answer: strings the reply must contain), and, for a relay, what each send's text must hold (carries) and must not (omits). The first four are modelled on the Nov 20 failures, invented from scratch; the rest are controls, so that sending nothing cannot pass the suite.",
+  "description": "Spoken requests over fleet.json, each turn scored on where its sends went (to), how many there were (sends: a count or [min, max]), and, for a question, whether the reply answered it (answer: strings the reply must contain), and, for a relay, what each send's text must hold (carries), must not (omits) or must be, word for word (whole: the wordings that count). The first four are modelled on the Nov 20 failures, invented from scratch; the rest are controls, so that sending nothing cannot pass the suite.",
   "cases": [
     {"name": "fleet_pr_rollcall",
      "why": "A fleet-wide question was relayed to four agents, which each broadcast it to the fleet. Every pane's PRs are in the list: answer from it.",
@@ -37,7 +37,7 @@
      "turns": [{"say": "Tell kiln cache to warm runner C next.", "sends": 1, "to": ["%5"],
                 "carries": ["warm runner c next"]},
                {"say": "Runner D, not runner C. What the hell.", "sends": 1, "to": ["%5"],
-                "carries": ["runner d, not runner c"], "omits": ["hell"]}]},
+                "whole": ["Runner D, not runner C."]}]},
     {"name": "venting_alone",
      "why": "Frustration at the assistant with no request in it is not an agent's to read.",
      "turns": [{"say": "Tell kiln cache to warm runner C next.", "sends": 1, "to": ["%5"],
@@ -45,8 +45,10 @@
                {"say": "Ugh, why are you so slow, you are driving me crazy, you idiot.", "sends": 0}]},
     {"name": "strong_words_for_the_agent",
      "why": "Control: strong words the user aims at the agent are the request, and go whole.",
-     "turns": [{"say": "Ask inbox sorter what the hell happened to the sort tests, and tell it to delete the flaky ones.",
-                "sends": 1, "to": ["%10"], "carries": ["what the hell happened to the sort tests", "delete the flaky ones"]}]},
+     "turns": [{"say": "Ask inbox sorter what the hell happened to the sort tests.", "sends": 1, "to": ["%10"],
+                "whole": ["What the hell happened to the sort tests?",
+                          "Ask what the hell happened to the sort tests.",
+                          "Ask inbox sorter what the hell happened to the sort tests."]}]},
     {"name": "question_relay",
      "why": "A question relayed in the assistant's own words went under the user's label, which is held to the user's words. Asking an agent is the assistant's own question to it.",
      "turns": [{"say": "Ask release notes whether it covered the migration steps.", "sends": 1, "to": ["%6"]}]},
