@@ -9,6 +9,7 @@ import dataclasses
 import json
 import logging
 import time
+from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
@@ -960,10 +961,12 @@ def test_a_failed_update_is_resent_and_a_failed_first_one_is_a_failed_connect(mo
 
 
 @pytest.mark.parametrize("voice", [False, True])
-def test_an_ask_that_lands_while_live_connects_reaches_it(monkeypatch, voice):
+@pytest.mark.parametrize("fails", [False, True])
+def test_an_ask_that_lands_while_live_connects_reaches_it(monkeypatch, voice, fails):
     """The prompt is built before the provider connects, which takes seconds. A pane that asked
     in between was left out until the deck next changed: on a quiet one-pane deck, never.
-    It is there before the phone hears "listening" and sends what it has queued."""
+    It is there before the phone hears "listening" and sends what it has queued; a provider
+    that did not take it never gets that far."""
     ask = {"pane_id": "%1", "title": "ferry times", "activity": "waiting", "waiting_on": "user",
            "question": {"prompt": "Publish the winter timetable?"}}
     w = Watcher(None, use_llm=False)
@@ -981,6 +984,8 @@ def test_an_ask_that_lands_while_live_connects_reaches_it(monkeypatch, voice):
             return False
 
         async def send_context(self, text):
+            if fails:
+                raise RuntimeError("provider hiccup")
             self.sent = (*self.sent, text)
 
         async def send(self, raw):  # GPT-Live's socket
@@ -996,9 +1001,11 @@ def test_an_ask_that_lands_while_live_connects_reaches_it(monkeypatch, voice):
             yield
 
     class Phone(_WS):
+        heard = None  # what the provider had been sent when the phone heard "listening"
+
         async def send_json(self, obj):
             if obj.get("status") == "listening":
-                self.sent = provider.sent
+                self.heard = provider.sent
 
         async def receive_json(self):
             return {"action": "stop"}
@@ -1011,8 +1018,13 @@ def test_an_ask_that_lands_while_live_connects_reaches_it(monkeypatch, voice):
     monkeypatch.setenv("OPENAI_API_KEY", "test-not-a-key")
     run, entry = ((gpt_live.run_session, gpt_live.ENTRY) if voice else
                   (L._run_session, P._DEFAULT[0]))
-    _run(asyncio.wait_for(run(phone, w, L._Meter("s", "a", entry)), 10))
-    assert 'Needs you (1):\n- "ferry times" (id=%1): Publish' in phone.sent[0]
+    monkeypatch.setattr(L, "_hold", lambda *_: asyncio.sleep(0))  # the user stops the retry
+    with pytest.raises(RuntimeError, match="hiccup") if fails and voice else nullcontext():
+        _run(asyncio.wait_for(run(phone, w, L._Meter("s", "a", entry)), 10))
+    if fails:
+        assert phone.heard is None
+        return
+    assert 'Needs you (1):\n- "ferry times" (id=%1): Publish' in phone.heard[0]
 
 
 # --- _run_session teardown / reconnect ---------------------------------------
