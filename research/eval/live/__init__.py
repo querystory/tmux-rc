@@ -322,7 +322,7 @@ def cases() -> list[dict]:
     return json.loads((HERE / "cases.json").read_text())["cases"]
 
 
-_LABEL = re.compile(r"^from the (user \(via (voice|text)\)|assistant)\s*:")  # casefolded
+_LABEL = re.compile(r"^from the (user \(via (voice|text)\)|assistant)[ \t]*:")  # casefolded
 
 
 def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
