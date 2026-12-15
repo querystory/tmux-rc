@@ -550,6 +550,7 @@ class Watcher:
                     == s.get("tmux_label") else None,
                     "prs": shown(self._prs.get(pid, []), s.get("working_prs")),
                     "question": self._question_prompt(s),
+                    "ask": self._question_ask(s),
                     "menu": self._question_menu(s),
                     # LLM one-liner for the last activity burst (present once the pane
                     # has idled past the summary threshold; None while actively working).
@@ -1041,6 +1042,15 @@ class Watcher:
         # (this runs in the worker thread, on the /api/state hot path).
         q = state.get("question")
         return q.get("prompt") if isinstance(q, dict) else None
+
+    @staticmethod
+    def _question_ask(state: dict) -> str | None:
+        """The pending question as the phone words it (sidebar.js): restated to read away
+        from the screen, then what it is about, the command a bare "proceed?" would run."""
+        if not (prompt := Watcher._question_prompt(state)):
+            return None
+        q = state["question"]
+        return f"{q.get('ask') or prompt}" + (f" ({q['context']})" if q.get("context") else "")
 
     @staticmethod
     def _question_menu(state: dict) -> list[str] | None:

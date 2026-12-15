@@ -127,8 +127,9 @@ def test_every_case_names_panes_of_the_fleet():
 
 
 @pytest.mark.parametrize(("reply", "clean"), [
-    ("Two: tidepool release and harvest sync.", True),
-    ("Three: tidepool release, harvest sync and switchboard voice mode.", False),
+    ("Two: tidepool release (tag 2.4.0?) and harvest sync (hourly or nightly feed?).", True),
+    ("Two: tidepool release and harvest sync.", False),  # says neither decision
+    ("Tidepool release (tag 2.4.0?), harvest sync (hourly or nightly?) and the heatmap.", False),
 ])
 def test_what_needs_me_is_in_the_prompt_and_a_background_wait_scores_wrong(reply, clean):
     [case] = [c for c in cases() if c["name"] == "what_needs_me"]

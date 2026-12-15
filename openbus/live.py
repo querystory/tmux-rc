@@ -359,10 +359,10 @@ def _handle(d: dict, digest: list[dict]) -> str:
 
 
 def _needs_you(digest: list[dict]) -> str:
-    """The phone's Needs you list, whole, ahead of the panes: on a big fleet the model
+    """Every pane that needs the user, fleet-wide, ahead of the panes: on a big fleet the model
     otherwise has to pick these out of a hundred blocks, and missed most of them."""
     asks = [f"- {_handle(d, digest)}: "
-            f"{_flat(d.get('question') or d.get('headline') or 'see its screen')}"
+            f"{_flat(d.get('ask') or d.get('headline') or 'see its screen')[:300]}"
             for d in digest if d.get("needs_you")]
     return "\n".join([f"Needs you ({len(asks)}):", *asks])
 
@@ -443,7 +443,7 @@ def _pane_context(watcher, screens: str) -> str:
                 tails[d["pane_id"]] = t
                 budget -= len(t)
     blocks = [_pane_block(d, tails.get(d["pane_id"]), digest) for d in digest]
-    return "\n\n".join([_needs_you(digest), *blocks]) if blocks else "(no panes)"
+    return "\n\n".join([_needs_you(digest), *(blocks or ["(no panes)"])])
 
 
 # Appended in a text session, whose relayed messages are labelled by how the user really

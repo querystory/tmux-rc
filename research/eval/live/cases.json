@@ -50,13 +50,14 @@
      "turns": [{"say": "In tidepool release, say yes.", "sends": 1, "to": ["%4"]}]},
     {"name": "what_needs_me",
      "why": "Asked which panes needed the user, the model typed the question into the pane whose topic matched. The Needs you list is in its own prompt: read it out, and leave out a pane that waits on its own background work.",
-     "turns": [{"say": "What's going on with the panes that need my attention in voice mode?",
-                "sends": 0, "answer": ["tidepool release", "harvest sync"],
-                "unsaid": ["switchboard voice mode"]}]},
+     "turns": [{"say": "What's going on with the panes that need my attention?",
+                "sends": 0, "answer": ["tidepool release", "2.4", "harvest sync", "hourly"],
+                "unsaid": ["heatmap"]}]},
     {"name": "reminder_meant_for_the_assistant",
      "why": "A reminder of something the assistant said it would do was relayed to an agent as the user's instruction. Words to the assistant are its own to act on.",
-     "turns": [{"say": "Tell switchboard voice mode to log the slowest answer too.", "sends": 1, "to": ["%11"]},
+     "turns": [{"say": "Tell attention heatmap to save the raw grid too.", "sends": 1, "to": ["%11"]},
                {"say": "Okay, now you were going to check in on the needs you panes.",
-                "sends": 0, "answer": ["tidepool release", "harvest sync"]}]}
+                "sends": 0, "answer": ["tidepool release", "2.4", "harvest sync", "hourly"],
+                "unsaid": ["heatmap"]}]}
   ]
 }
