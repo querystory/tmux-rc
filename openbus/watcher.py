@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
-import math
 import os
 import re
 import secrets
@@ -41,23 +40,6 @@ from .telemetry import emit_pane_event
 logger = logging.getLogger(__name__)
 
 POLL_SECONDS = 1.5
-
-
-def _env_seconds(name: str, default: float) -> float:
-    raw = os.environ.get(name, "").strip()
-    if not raw:
-        return default
-    try:
-        val = float(raw)
-    except ValueError:
-        return default
-    if not math.isfinite(val):
-        return default
-    return max(0.0, val)
-
-
-PARSE_VIEWED_SECONDS = _env_seconds("TMUXRC_PARSE_INTERVAL_VIEWED_S", 0.0)
-PARSE_IDLE_SECONDS = _env_seconds("TMUXRC_PARSE_INTERVAL_IDLE_S", 0.0)
 # One LLM call can take the whole deadline (_DEADLINE_S is TMUXRC_LLM_TIMEOUT_MS/1000
 # + 10), and one pane read can make a follow-up call (a grounding re-read or reply
 # options) before the heartbeat moves. Stale starts after two deadlines plus the old
@@ -135,6 +117,10 @@ BOOTSTRAP_RETRY_SECONDS = 60
 # gated on NEW events since the last read (an idle pane never re-reads). Refreshes take
 # only summary/name — events seed once, a re-seed would duplicate the log.
 SUMMARY_REFRESH_SECONDS = 300
+# The same cadence while nobody is looking. Summaries only: parses never slow down, since an
+# unviewed pane that starts to wait is the one whose push matters most.
+SUMMARY_UNVIEWED_SECONDS = max(
+    SUMMARY_REFRESH_SECONDS, float(os.environ.get("TMUXRC_SUMMARY_UNVIEWED_S") or 0))
 EVENTS_LOG_MAX = 300  # per-pane activity-log cache served to the UI (~45KB/pane worst case)
 PRIOR_FRAMES = 2  # recent captures sent alongside the current one, for continuity
 # When a pane has been idle this long with accumulated events, summarize the recent
@@ -402,8 +388,7 @@ class Watcher:
         self._live_seen: dict[
             str, float
         ] = {}  # pane_id -> monotonic ts of last live poll; drives has_live_viewer
-        self._deck_seen: float | None = None
-        self._last_parse_at: dict[str, float] = {}
+        self._deck_seen = float("-inf")  # monotonic ts of the last visible app's poll
         self._state: dict[
             str, dict
         ] = {}  # pane_id -> last parsed dict (reused between parses)
@@ -1152,11 +1137,8 @@ class Watcher:
         for p in panes:
             boot = self._boot.get(p.id)
             if boot is not None:
-                refresh = (
-                    SUMMARY_REFRESH_SECONDS
-                    if self.has_viewer(p.id)
-                    else max(SUMMARY_REFRESH_SECONDS, PARSE_IDLE_SECONDS)
-                )
+                refresh = (SUMMARY_REFRESH_SECONDS if self.has_viewer(p.id)
+                           else SUMMARY_UNVIEWED_SECONDS)
                 if (
                     now - boot["ts"] < refresh
                     or self._events_seq.get(p.id, 0) == boot["seq"]
@@ -1235,38 +1217,18 @@ class Watcher:
     LIVE_PRESENCE_WINDOW = 60.0
 
     def note_live_poll(self, pane_id: str) -> None:
-        now = time.monotonic()
-        prev = self._live_seen.get(pane_id)
-        self._live_seen[pane_id] = now
-        if (
-            (prev is None or (now - prev) >= self.LIVE_PRESENCE_WINDOW)
-            and self._last_parse_at.pop(pane_id, None) is not None
-        ):
-            self.wake()
+        self._live_seen[pane_id] = time.monotonic()
 
     def has_live_viewer(self, pane_id: str) -> bool:
         seen = self._live_seen.get(pane_id)
         return seen is not None and (time.monotonic() - seen) < self.LIVE_PRESENCE_WINDOW
 
     def note_deck_poll(self) -> None:
-        now = time.monotonic()
-        prev = self._deck_seen
-        self._deck_seen = now
-        if (
-            (prev is None or (now - prev) >= self.LIVE_PRESENCE_WINDOW)
-            and self._last_parse_at
-        ):
-            self._last_parse_at.clear()
-            self.wake()
-
-    def has_deck_viewer(self) -> bool:
-        return (
-            self._deck_seen is not None
-            and (time.monotonic() - self._deck_seen) < self.LIVE_PRESENCE_WINDOW
-        )
+        self._deck_seen = time.monotonic()
 
     def has_viewer(self, pane_id: str) -> bool:
-        return self.has_live_viewer(pane_id) or self.has_deck_viewer()
+        return (self.has_live_viewer(pane_id)
+                or time.monotonic() - self._deck_seen < self.LIVE_PRESENCE_WINDOW)
 
     def tool_for(self, pane_id: str) -> str | None:
         """Last-known agent tool for a pane
@@ -1359,7 +1321,6 @@ class Watcher:
             self._state_key,
             self._tool,
             self._live_seen,
-            self._last_parse_at,
             self._state,
             self._recent_events,
             self._last_dropped,
@@ -1711,20 +1672,8 @@ class Watcher:
         # like a screen (a failing parse retires it), a restored card's own turn standing in.
         moved_on = said and cached and cached.get("activity") == "waiting" \
             and said != self._parsed_turn.setdefault(pane.id, cached.get("turn"))
-        interval = PARSE_VIEWED_SECONDS if self.has_viewer(pane.id) else PARSE_IDLE_SECONDS
-        last_parse = self._last_parse_at.get(pane.id)
-        waiting = (
-            interval > 0
-            and last_parse is not None
-            and (captured - last_parse) < interval
-        )
-        if (
-            cached is not None
-            and not forced
-            and "frame" in cached
-            and not moved_on
-            and (not changed or waiting)
-        ):
+        if cached is not None and not changed and not forced and "frame" in cached \
+                and not moved_on:
             cached["idle_seconds"] = idle  # just tick the timer, reuse everything else
             # Offers send what they say: held to this very screen, which the fingerprint
             # may call unchanged while a command's "10s" became "20s". Not off a screen held
@@ -1827,9 +1776,6 @@ class Watcher:
         self._parse_valid[pane.id] = state.get("parse_ok", True)
         if state.get("parse_ok", True):
             self._accumulate_prs(pane.id, state.get("working_prs") or [], pane)
-            self._last_parse_at[pane.id] = time.monotonic()
-        else:
-            self._last_parse_at.pop(pane.id, None)
         # Remember the events this parse produced (bounded) for the next call's context,
         # and add them (timestamped) to the current activity burst. New activity clears
         # any cached idle summary — it'll be regenerated when the pane goes idle again.
