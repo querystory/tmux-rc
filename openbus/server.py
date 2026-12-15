@@ -11,6 +11,7 @@ Endpoints:
 from __future__ import annotations
 
 import asyncio
+import copy
 import gc
 import hashlib
 import io
@@ -34,7 +35,6 @@ import time
 import urllib.error
 from collections.abc import Callable
 from contextlib import asynccontextmanager, suppress
-from copy import copy
 from dataclasses import replace
 from functools import partial
 from gzip import compress
@@ -977,7 +977,7 @@ def _state() -> dict:
     version = w.state_version() + (fleet.seq if fleet else 0)
     if fleet:  # each peer as it stands now: one that came back between two looks, online but
         # with no panes, would read as all its panes closed
-        fleet = copy(fleet)
+        fleet = copy.copy(fleet)
         fleet.peers = {name: replace(peer) for name, peer in fleet.peers.items()}
     panes = [dict(s) for s in w.states]
     if held := getattr(app.state, "worktrees", None):  # the Fleet graph's Repo and Worktree lenses
