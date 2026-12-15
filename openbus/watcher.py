@@ -1516,7 +1516,8 @@ class Watcher:
                         "events": self.events_log.get(p.id, [])[-CHECKPOINT_EVENTS:],
                         "events_seq": s.get("events_seq", 0),
                         "prs": self._prs.get(p.id),  # finished ones too, with their states
-                        "boot": boot and {k: boot.get(k) for k in ("summary", "name", "tool", "seq")},
+                        "boot": boot and {k: boot.get(k)
+                                          for k in ("summary", "name", "tool", "seq")},
                     },
                 })
                 keys[p.id] = key
