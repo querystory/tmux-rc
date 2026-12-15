@@ -152,6 +152,7 @@ test("a slow Expunge preview leaves the open Reload sheet alone", opts, async ()
   preview(); await page.waitForFunction(() => window.previewed);
   assert.equal(await page.locator("#expunge-what").textContent(), asked);
   assert.equal(await page.locator("#expunge-confirm").textContent(), "Reload");
+  await confirm(page); // and it reloads
 });
 
 test("a message typed under a scratch page", opts, async () => {
@@ -201,19 +202,22 @@ test("no false drafts: blank, sent, or for a pane that has closed", opts, async 
   assert.equal(await reload(page), "");
 });
 
-test("another machine's closed pane, while this one's list is still loading", opts, async () => {
-  let up = true, polls = 0;
+test("another machine's pane: its draft goes by that machine's list, not this one's", opts, async () => {
+  let here = true, lab = true, listed = true, polls = 0;
   const page = await open("#pane=lab%3A%254", { prepare: answer("**/api/state*", async ({ panes }) => {
     if (polls) await new Promise((r) => setTimeout(r, 300));
-    return { version: ++polls, booted: up, machines: [{ name: "kestrel", online: true, booted: up }, { name: "lab", online: true, booted: true }],
-      panes: panes.filter((p) => up || p.pane_id !== "%4").map((p) => p.pane_id === "%4" ? { ...p, pane_id: "lab:%4" } : p) };
+    return { version: ++polls, booted: here, machines: [{ name: "kestrel", online: true, booted: here }, { name: "lab", online: lab, booted: lab }],
+      panes: panes.filter((p) => listed || p.pane_id !== "%4").map((p) => p.pane_id === "%4" ? { ...p, pane_id: "lab:%4" } : p) };
   }) });
   await type(page, "later");
   await goto(page, "%9");
   assert.match(await reload(page), /^You’ll lose a draft for “[^”]+”\.$/);
   await page.click("#expunge-cancel");
-  up = false;
-  for (let i = 0; i < 3; i++) await page.waitForResponse("**/api/state*");
+  const polled = async () => { for (let i = 0; i < 3; i++) await page.waitForResponse("**/api/state*"); };
+  lab = listed = false; await polled(); // unreachable: the pane may well be there still
+  assert.equal(await reload(page), "You’ll lose a draft.");
+  await page.click("#expunge-cancel");
+  lab = true; here = false; await polled(); // back without it, while this machine's list loads
   assert.equal(await reload(page), "");
 });
 
