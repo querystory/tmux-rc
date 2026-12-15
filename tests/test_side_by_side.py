@@ -602,17 +602,19 @@ def test_a_pane_tmux_keeps_after_its_agent_left_is_not_open(client, repo):
     assert got["pane"] != e["pane"]
 
 
-def test_a_continued_agent_that_exits_at_once_says_why(client, repo, monkeypatch):
+def test_a_continued_agent_that_exits_at_once_says_why(client, repo, tmp_path, monkeypatch):
     run = closed(client, repo)
-    real = sbs._window
+    real, go = sbs._window, tmp_path / "go"
 
     def failing(*args):  # over before its window is on record, in a pane tmux keeps
         T.run("set-option", "-g", "remain-on-exit", "on")
         opened = real(*args)
+        go.touch()  # not sooner: a dead pane has no pid to be known by
         assert until(lambda: T.pane_dead(opened["pane"]))
         return opened
     monkeypatch.setattr(sbs, "_window", failing)
-    monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps([agent("codex", "echo no flour; exit 3")]))
+    monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps([agent(
+        "codex", f"until [ -e {go} ]; do sleep 0.05; done; echo no flour; exit 3")]))
     card = carry_on(client, run).json()["run"]["entries"][0]
     assert card["exit"]["code"] == 3
     assert "no flour" in card["exit"]["output"]
