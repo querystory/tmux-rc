@@ -380,12 +380,15 @@ def test_chat_completions_leaves_a_json_fence_unparsed(endpoint, http):
     assert not llm.backing_off()
 
 
-def test_traces_and_debug_telemetry_keep_the_parse(endpoint, http, monkeypatch, caplog):
+def test_traces_and_debug_telemetry_keep_the_parse(
+    endpoint, http, monkeypatch, caplog, tmp_path,
+):
     emitted = []
     monkeypatch.setattr(telemetry, "QSDEBUG", True)
     monkeypatch.setattr(telemetry, "_emit_record", lambda body, attrs: emitted.append(attrs))
-    for logger in (llm._metrics, llm._trace):
-        monkeypatch.setattr(logger, "handlers", [caplog.handler])
+    monkeypatch.setattr(llm._metrics, "handlers", [caplog.handler])
+    trace = tmp_path / "trace.log"
+    monkeypatch.setattr(llm, "_TRACE_LOG", str(trace))
     monkeypatch.setenv("TMUXRC_LLM_API_KEY", "fake-secret-marker")
     http.responses.extend([
         (200, _chat('{"activity": "model-marker"} trailing-marker')),
@@ -410,11 +413,12 @@ def test_traces_and_debug_telemetry_keep_the_parse(endpoint, http, monkeypatch, 
     assert failed["pane_text"] == "pane-marker"
     assert "output_json" not in failed and "activity" not in failed
     assert "HTTP 401" in failed["error"]
-    assert "IN [" in caplog.text and "OUT:" in caplog.text and "ERROR on IN" in caplog.text
-    assert "pane-marker" in caplog.text and "model-marker" in caplog.text
-    assert "trailing-marker" in caplog.text and "label-marker" in caplog.text
-    assert "fake-secret-marker" not in caplog.text + repr(emitted)
-    assert "error-body-marker" not in caplog.text + repr(emitted)
+    logged = caplog.text + trace.read_text()
+    assert "IN [" in logged and "OUT:" in logged and "ERROR on IN" in logged
+    assert "pane-marker" in logged and "model-marker" in logged
+    assert "trailing-marker" in logged and "label-marker" in logged
+    assert "fake-secret-marker" not in logged + repr(emitted)
+    assert "error-body-marker" not in logged + repr(emitted)
 
 
 def test_parse_record_omits_content_unless_debug(endpoint, http, monkeypatch):
