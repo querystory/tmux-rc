@@ -1,4 +1,4 @@
-"""One run of slow work for everyone who asks for it at once (docs/design/state-fanout.md)."""
+"""One run of slow work for everyone who asks for it at once (docs/design/live-view.md, "What a first frame waits behind")."""
 from __future__ import annotations
 
 import asyncio
