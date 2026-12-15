@@ -2787,9 +2787,10 @@ $("capture").onclick = (event) => {
 
 // One dialog for both: the session <select> ends in "New session…" (value ""), which swaps
 // in directory + name fields and posts /api/sessions instead of /api/windows.
+const launchBody = $("launch-dialog").querySelector(".panel-body");
 const launchMode = () => {
   const fresh = !$("launch-session").value;
-  $("launch-body").style.height = ""; // another form, another size
+  launchBody.style.height = ""; // another form, another size
   show("launch-new", fresh); text($("launch-title"), "New session");
   show("launch-teleport", !fresh); // a teleport opens a window in a session that exists
 };
@@ -2834,10 +2835,10 @@ const launchSay = (line, bad = false) => { text($("launch-error"), line); $("lau
 // Nothing to tap until the lists are in: only blank rows and what is going on. The body keeps
 // that size once they are, so the × stays put too.
 function launchWait(machine) {
-  const body = $("launch-body"), rows = (agentLists[machine] || agentLists[""])?.length || Object.keys(LAUNCH_DESC).length;
+  const rows = (agentLists[machine] || agentLists[""])?.length || Object.keys(LAUNCH_DESC).length;
   $("launch-choices").replaceChildren(...Array.from({ length: rows }, () => Object.assign(document.createElement("div"), { className: "wait" })));
-  launchSay("Loading agents..."); body.classList.add("waiting");
-  body.style.height ||= `${body.offsetHeight}px`;
+  launchSay("Loading agents..."); launchBody.classList.add("waiting");
+  launchBody.style.height ||= `${launchBody.offsetHeight}px`;
 }
 const LAUNCH_DESC = { claude: "Claude Code", codex: "OpenAI Codex CLI", gemini: "Google Gemini CLI", antigravity: "Google Antigravity CLI", opencode: "OpenCode CLI", omp: "omp agent", freehand: "Microsoft Freehand CLI", shell: "A plain shell in the session's folder" };
 function openLaunch(fresh, opener, kind) {
@@ -2883,12 +2884,12 @@ async function loadLaunch(setup) {
       await Promise.all([asked, firstState]);
       if (!mine()) return;
       if (setup) {
-        const { height } = $("launch-body").style;
-        setup(); launchMode(); $("launch-body").style.height = height;
+        const { height } = launchBody.style;
+        setup(); launchMode(); launchBody.style.height = height;
         return loadLaunch(); // the session picked may be another machine's
       }
     } else asked.catch(() => {});
-    $("launch-body").classList.remove("waiting"); launchSay("");
+    launchBody.classList.remove("waiting"); launchSay("");
     $("launch-choices").replaceChildren(...agentLists[machine].map((launcher) => {
       const button = document.createElement("button");
       const logo = document.createElement("img");
@@ -2919,7 +2920,7 @@ async function loadLaunch(setup) {
     const again = document.createElement("button");
     again.textContent = "Try again"; again.onclick = () => loadLaunch(setup);
     $("launch-choices").replaceChildren(again); launchSay("Could not load the agents.", true);
-    $("launch-body").classList.toggle("waiting", !!setup); // the rest works, once it is filled in
+    launchBody.classList.toggle("waiting", !!setup); // the rest works, once it is filled in
   }
 }
 // An agent or a teleport was picked: with several accounts the account step comes first. The
