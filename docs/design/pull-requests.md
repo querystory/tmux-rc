@@ -14,6 +14,9 @@ the longest wait first. The rest are behind one folded line that counts them, fi
 first, so nothing done is out of sight as a number. That rule is one function (`place`), as it
 is the part most likely to change.
 
+A search looks through all of them, the folded ones too, as a number is what people have in hand
+and it may be on any. It searches what the panes brought here, not GitHub.
+
 Each is one line that compares at a glance: lines added and removed, how long it has waited, the
 session to go back to, and the one move it needs. That drafts a line for the session, and only
 the user's tap in the send sheet sends it: the daemon merges nothing. A sentence opens under the

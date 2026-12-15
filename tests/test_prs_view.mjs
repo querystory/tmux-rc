@@ -34,6 +34,22 @@ test("a ready PR with no session open sends nothing until one is chosen, which i
   } finally { await demo.close(); }
 });
 
+test("a search finds a folded pull request by its number, and clearing it puts the page back", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
+  const demo = await browser.startDemo();
+  try {
+    const page = await demo.open(browser.PHONE, "light", "#view=prs"), box = page.getByLabel("Find a pull request");
+    const lines = page.locator(".prs-view .pr-entry:visible");
+    await lines.first().waitFor();
+    const before = await lines.count();
+    await box.fill("#401"); // no pane has it: it is in the folded line
+    assert.deepEqual([await lines.count(), /#401/.test(await lines.first().textContent())], [1, true]);
+    await box.fill("zzz");
+    assert.match(await page.locator(".pr-none").textContent(), /^Nothing matches "zzz"/);
+    await page.click(".prs-view .search-clear");
+    assert.equal(await lines.count(), before);
+  } finally { await demo.close(); }
+});
+
 test("a question's pull request opens where it is asked, and reads a file's changes only on a tap", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
   const demo = await browser.startDemo();
   try {

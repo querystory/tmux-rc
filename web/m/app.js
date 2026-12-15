@@ -373,7 +373,7 @@ function navigate(id = null, nextView = "summary", { mode, acct = accounts.key()
 }
 
 const prEntries = setupPrEntries({ request, html, text, repaint: () => { renderRichContent(panes.find((p) => p.pane_id === active)); renderList(); } });
-const prs = setupPrs({ entries: prEntries, request, post, text, paneName, paneLink, notice: (...a) => notice(...a), opened: (id) => openLaunched(id),
+const prs = setupPrs({ licon, entries: prEntries, request, post, text, paneName, paneLink, notice: (...a) => notice(...a), opened: (id) => openLaunched(id),
   pane: (id) => panes.find((p) => p.pane_id === id && AGENT_TOOLS.has(p.tool)), send: (pane, line, repo) => askSend({ pane: mergeTo(repo) || pane, text: line }, "the Pull requests page",
     (p) => { mergeTos[repo] = viewerKey(p); try { localStorage.setItem(MERGE_KEY, JSON.stringify(mergeTos)); } catch {} }) });
 // Who a repository's merges go to, once picked in the sheet: one coordinator, say. It holds while

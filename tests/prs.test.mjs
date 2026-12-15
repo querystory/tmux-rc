@@ -7,7 +7,7 @@ const inline = (code) => `data:text/javascript,${encodeURIComponent(code)}`;
 const read = (name) => readFileSync(new URL(`../web/${name}`, import.meta.url), "utf8").replace('"/m/pane-model.js"', '"data:text/javascript,export const esc = (s) => String(s).replaceAll(`<`, `%26lt;`);"');
 const entry = inline(read("m/pr-entry.js"));
 const { span, footprint, chips, diffLines } = await import(entry);
-const { within } = await import(inline(read("m/prs.js").replace('"/m/pr-entry.js"', JSON.stringify(entry))));
+const { find, within } = await import(inline(read("m/prs.js").replace('"/m/pr-entry.js"', JSON.stringify(entry))));
 const { askPrs } = await import("../web/pr-links.js");
 
 test("the folded line counts what it holds, finished work first", () => {
@@ -33,6 +33,17 @@ test("a diff is text, and says what it leaves out", () => {
   assert.match(html, /<span class="diff-del">-&lt;b>a<\/span><span class="diff-add">\+b<\/span>/);
   assert.match(html, /7 more lines/);
   assert.match(diffLines({ lines: [], more: 0 }), /No lines to show/);
+});
+
+test("a search is by number, or by words in what the line says", () => {
+  const prs = [[682, "Drop 82 lines"], [820, "Scratch publish"], [82, "Old one"]].map(([number, title]) => ({ number, title, repo: "example-org/shop-api", url: `https://github.com/example-org/shop-api/pull/${number}` }));
+  const found = (query) => find(prs, query, (p) => p.number === 820 ? "hosted pages" : "").map((p) => p.number);
+  assert.deepEqual(found("82"), [82, 820]);
+  assert.deepEqual(found("#820"), [820]);
+  assert.deepEqual(found(prs[0].url), [682]);
+  assert.deepEqual(found(" PUBLISH hosted "), [820]);
+  assert.deepEqual(found("nothing"), []);
+  assert.deepEqual(found(" "), [682, 820, 82]);
 });
 
 test("a question is about the PR it links and those it names by number", () => {
