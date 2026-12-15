@@ -661,7 +661,7 @@ dialog select, dialog input:not([type="checkbox"]) { width: 100%; min-height: 48
 .sb-group { display: flex; align-items: center; gap: 2px; margin: 4px 6px 0; }
 .sb-fold { flex: 1; min-width: 0; min-height: 32px; display: flex; align-items: center; gap: 6px; padding: 0 8px; text-align: left; font-size: 12.5px; font-weight: 600; }
 .sb-fold > svg { color: var(--muted); }
-.sb-fold > svg + svg { color: var(--amber); }
+.sb-fold:has([data-s="need"]) > svg + svg { color: var(--amber); } /* Pinned's stays muted: amber is Needs you */
 .sb-fold .l { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sb-fold .c { margin-left: auto; font-variant-numeric: tabular-nums; } /* a pill in its state's colour, as the filter chips */
 .sb-fold .c i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
