@@ -68,7 +68,7 @@ test("Pin in the pane's menu puts it in the list's Pinned group, a filter still 
   try {
     const sent = [], pins = new Map(), serve = (page) => demo.servePins(page, pins, sent);
     const page = await api.open(demo.PHONE, "light", "#pane=%256", undefined, serve);
-    const tap = async (label) => { await page.click("#pane-menu-button"); assert.equal(await page.locator("#pin-pane").innerText(), label); await page.click("#pin-pane"); };
+    const tap = async (label) => { await page.waitForFunction(() => document.getElementById("pane-title").textContent.includes("shop-api")); await page.click("#pane-menu-button"); assert.equal(await page.locator("#pin-pane").innerText(), label); await page.click("#pin-pane"); };
     const top = () => page.evaluate(() => [...document.querySelectorAll("#pane-list > *")].slice(0, 3).map((n) => n._p?.pane_id || n.textContent));
     await tap("Pin");
     await page.click("#back");
@@ -82,7 +82,6 @@ test("Pin in the pane's menu puts it in the list's Pinned group, a filter still 
     await wide.locator("#side-list .sb-group", { hasText: "Pinned" }).waitFor();
     assert.deepEqual(await wide.evaluate(() => [...document.querySelectorAll("#side-list .sb-group .l")].slice(0, 2).map((n) => n.textContent)), ["Needs you", "Pinned"]);
     await page.goto(`${api.base}/m/#pane=%256`);
-    await page.waitForFunction(() => document.querySelector("#pane-title")?.textContent);
     await tap("Unpin");
     await wide.locator("#side-list .sb-group", { hasText: "Pinned" }).waitFor({ state: "detached" });
     assert.deepEqual(sent, [["%6", true], ["%6", false]]);

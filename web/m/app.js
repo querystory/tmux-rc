@@ -1288,6 +1288,8 @@ function render() {
   const settled = booted && peerOf(active)?.booted !== false && !awaitingLaunch(launched, active, Date.now(), staleFor(active));
   if (settled && loaded && !pane) { leaveMissingPane(active); return; }
   text($("pane-title"), (pane && paneName(pane)) || (settled ? "Pane unavailable" : "Loading pane"));
+  show("pin-pane", !!pane);
+  html($("pin-pane"), `${licon("pin", 18)}<span>${pane?.pinned ? "Unpin" : "Pin"}</span>`);
   // Expunge is offered only where it can work: a Claude Code or Codex pane (the server refuses the rest anyway).
   for (const id of ["expunge-rule", "expunge-pane"]) show(id, ["claude", "codex"].includes(pane?.tool));
   // Which account it runs on, when that needs saying: first on a phone, which ellipsizes the end.
@@ -1640,7 +1642,7 @@ $("pane-menu").addEventListener("toggle", () => {
   // The fit is the terminal's, and a choice is filed under the pane's incarnation, which
   // only state knows: offered on the terminal once the pane is in state.
   show("fit-row", terminalVisible() && panes.some((p) => p.pane_id === active));
-  if ($("pane-menu").open) { paintFit(); paintPin(); }
+  if ($("pane-menu").open) paintFit();
 });
 const setFitDefault = (v) => { fitDefault = v; store("tmuxrc-fit-default", v); paintSettings(); refitNow(); };
 $("tall-rows").onchange = (e) => {
@@ -3078,18 +3080,11 @@ const closePaneMenu = () => { const keyed = document.activeElement?.matches(":fo
 // The Layout picker's trigger: one fixed layout glyph (a grid, as Meet's "Adjust view"); its value says which layout is on.
 $("review-layout-picker").querySelector("summary").insertAdjacentHTML("afterbegin", licon("dashboard", 18));
 html($("kill-pane"), `${licon("power", 18)}<span>Kill window</span>`);
-// Pin: the pane's session to the top of the list, on every device (openbus/session_pins.py; not
-// the scratch pages' pins above). The tap does what the item said when the menu opened, to the
-// pane it was drawn for.
-let pinning;
-function paintPin() {
-  pinning = panes.find((p) => p.pane_id === active);
-  show("pin-pane", !!pinning);
-  html($("pin-pane"), `${licon("pin", 18)}<span>${pinning?.pinned ? "Unpin" : "Pin"}</span>`);
-}
+// Pin or Unpin, as render() labels it: the pane's session to the top of the list, on every device
+// (openbus/session_pins.py; not the scratch pages' pins above).
 $("pin-pane").onclick = async () => {
   closePaneMenu();
-  const { pane_id, birth, pinned } = pinning;
+  const { pane_id, birth, pinned } = panes.find((p) => p.pane_id === active);
   try { await post(paneUrl(pane_id, "pin"), { birth: birth ?? "", pinned: !pinned }); } // the state poll brings the list
   catch (e) { notice(`Could not ${pinned ? "unpin" : "pin"} this session: ${e.detail || e.message}`, 6000); }
 };
