@@ -133,14 +133,22 @@ test("a run that starts late leaves a newer draft in the sheet alone", { skip },
     assert.equal(await page.inputValue("#compare-prompt"), "Sort the rows");
     assert.equal(await page.inputValue('[data-model="0"]'), "example/small-2");
     assert.ok(await page.evaluate(() => document.getElementById("launch-dialog").open));
-    answer = null; // once more, its run in the list by the time Start answers
+
+    let lists = 0; // once more, its run in the list, and further on, by the time Start answers
+    const fresh = { ...old, id: "0ddba11", pick: 0 };
+    answer = null;
     await page.click("#compare-go");
     while (!answer) await page.waitForTimeout(50);
-    await page.route("**/api/side-by-side", (r) => r.abort()); // nothing puts it right after
-    await page.evaluate(() => { document.getElementById("launch-dialog").close(); location.hash = "#view=compare"; });
-    await sent.fulfill({ json: { ...old, name: "As it was at the start" } });
-    await page.waitForTimeout(1000);
-    assert.doesNotMatch(await page.textContent("body"), /As it was at the start/);
+    await page.route("**/api/side-by-side", async (r) => { if (r.request().method() !== "GET") return r.fallback(); lists++; return r.fulfill({ json: { runs: [{ ...fresh, name: "Further on by now" }, { ...fresh, id: "another" }], most: 4 } }); });
+    await page.click("#launch-several"); await page.click("#launch-several"); // opened again: the list is read
+    while (!lists) await page.waitForTimeout(50);
+    await page.waitForFunction(() => /Past comparisons \(2\)/.test(document.getElementById("compare-past").textContent));
+    await sent.fulfill({ json: { ...fresh, name: "As it was at the start", pick: null } });
+    while (lists < 2) await page.waitForTimeout(50); // and read once more
+    await page.evaluate(() => document.getElementById("compare-past").click());
+    await page.waitForSelector(".sbs-run");
+    assert.deepEqual(await page.locator(".sbs-run b:first-child").first().textContent(), "Further on by now");
+    assert.equal(await page.locator(".sbs-run").count(), 2);
     await page.unrouteAll({ behavior: "ignoreErrors" });
   } finally { await api.close(); }
 });
@@ -305,7 +313,8 @@ test("a picked run is not waiting for a comparison: listed under Picked, and the
   const api = await demo.startDemo();
   try {
     const more = (pick) => withRun((run, d) => { // and a run stored when an entry could be discarded
-      run.pick = pick; run.entries[0].pages[0].thumb = null; run.entries[2].pages = [{ title: "First", description: "Its first report", href: "first/", at: 1, thumb: null }, run.entries[1].pages[0]]; // of an agent at work Object.assign(d.runs[1].entries[1], { pane: "%901", discarded: 1, kept: { why: "it is locked", left: [], count: 0, id: "" } });
+      run.pick = pick; run.entries[0].pages[0].thumb = null; run.entries[2].pages = [{ title: "First", description: "Its first report", href: "first/", at: 1, thumb: null }, run.entries[1].pages[0]]; // of an agent at work
+      Object.assign(d.runs[1].entries[1], { pane: "%901", discarded: 1, kept: { why: "it is locked", left: [], count: 0, id: "" } });
     });
     const page = await api.open(demo.PHONE, "light", "", undefined, more(null)), row = page.locator("#side-by-side:not([hidden])");
     await row.waitFor();
@@ -588,6 +597,7 @@ test("a run opens at its name, Back returns to the list where it was left, and f
   try {
     const page = await api.open(demo.PHONE, "light", "#view=compare", undefined, withRun((run, d) => {
       run.entries.push({ ...run.entries[0], model: "other/large-2" }); // its screen says the same of both
+      Object.assign(run.entries[1], { ran: "example/large-2" }); // and of this one what would tell them apart
       d.runs = [...d.runs, ...Array.from({ length: 8 }, (_, i) => ({ ...run, id: `copy${i}` }))];
     }));
     const landing = (top) => page.evaluate((y) => { const l = document.getElementById("landing"); if (y != null) l.scrollTop = y; return l.scrollTop; }, top);
@@ -597,7 +607,7 @@ test("a run opens at its name, Back returns to the list where it was left, and f
     await page.evaluate(() => document.querySelectorAll(".sbs-run")[3].click());
     await page.waitForSelector(".sbs-entry");
     assert.equal(await landing(), 0);
-    assert.deepEqual(await page.locator(".sbs-entry h3").allTextContents(), ["OpenCode · example/large-2", "OpenCode · Small 2", "Codex · GPT Example", "OpenCode · other/large-2"]);
+    assert.deepEqual(await page.locator(".sbs-entry h3").allTextContents(), ["OpenCode · example/large-2", "OpenCode · example/small-2", "Codex · GPT Example", "OpenCode · other/large-2"]);
     const rows = async (width) => { await page.setViewportSize({ width, height: 900 }); // how many cards each row has, its buttons in line
       const at = await page.evaluate(() => [...document.querySelectorAll(".sbs-entry")].map((x) => [x.getBoundingClientRect().top, x.querySelector("[data-pick]").getBoundingClientRect().bottom].map(Math.round).join()));
       return [...new Set(at)].map((r) => at.filter((x) => x === r).length); };

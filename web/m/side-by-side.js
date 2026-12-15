@@ -9,9 +9,9 @@ import { renderChatMarkdown } from "/chat-markdown.js";
 
 const JSON_POST = (body) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 const REFRESH_MS = 15000, OPENING_S = 30; // how long a pane just opened may take to reach /api/state
-// A model as its agent's screen names it, unless another entry's shows the same for a different one.
+// A model as its agent's screen names it, unless it says the same of two that this agent was given.
 const ran = (e) => e.ran || e.model?.split("/").pop();
-const modelOf = (run, e) => (run.entries.some((x) => x.label === e.label && ran(x) === ran(e) && x.model !== e.model) && e.model) || ran(e);
+const modelOf = (run, e) => { const all = run.entries.filter((x) => x.label === e.label), kinds = (of) => new Set(all.map(of)).size; return (kinds(ran) < kinds((x) => x.model) && e.model) || ran(e); };
 const named = (run, e) => [e.label, modelOf(run, e)].filter(Boolean).join(" · ");
 const count = (n) => n < 1e3 ? `${n}` : n < 999500 ? `${Math.round(n / 1e3)}k` : `${(n / 1e6).toFixed(1)}M`;
 const span = (s) => { const m = Math.round(s / 60); return s < 60 ? `${s}s` : m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`; };
@@ -305,10 +305,10 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     starting = true; say(""); paint();
     try {
       const run = await request("/api/side-by-side", JSON_POST({ cwd: q("#compare-dir").value.trim(), prompt: q("#compare-prompt").value.trim(), entries: picks.map((p) => ({ launcher: p.label, model: p.model })), seen: [src.base, src.uncommitted] }), slow);
-      lists++; loading = false; stamp = null;
+      lists++; loading = false;
       if (!runs.some((r) => r.id === run.id)) runs = [run, ...runs]; // listed already, it may say more by now
       if (mine()) { q("#compare-prompt").value = ""; dialog.close(); show(); at = run.id; render(); } // known before the view draws, or it opens an older one
-      else { render(); past(); notice("The comparison started. It is under Side by side.", 6000); } // the sheet holds a newer draft, or was left
+      else { render(); load().then(past); notice("The comparison started. It is under Side by side.", 6000); } // the sheet holds a newer draft, or was left
     } catch (err) { (dialog.open ? say : notice)(err.detail || "Starting could not be confirmed. Check the list before trying again."); load().then(past); look(true); } // the repository may be what changed
     starting = false; paint();
   };
