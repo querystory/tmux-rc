@@ -91,6 +91,27 @@ test("a run just started is the one shown, not an older one", { skip }, async ()
   } finally { await api.close(); }
 });
 
+test("a run that starts late leaves a newer draft in the sheet alone", { skip }, async () => {
+  const api = await demo.startDemo();
+  try {
+    const page = await api.open(demo.PHONE, "light");
+    const old = (await page.evaluate(() => fetch("/api/side-by-side").then((r) => r.json()))).runs[0];
+    let answer;
+    await page.route("**/api/side-by-side", (r) => { if (r.request().method() === "GET") return r.fallback(); answer = () => r.fulfill({ json: { ...old, id: "f00dcafe" } }); });
+    await page.click("#new-window"); await page.waitForSelector("#launch-choices button"); await page.click("#launch-several");
+    await page.fill("#compare-dir", "/work/shop-api"); await page.fill("#compare-prompt", "Sort the rows");
+    for (let i = 0; i < 2; i++) await page.click('#launch-choices button:has-text("OpenCode")');
+    await page.waitForSelector('#compare-go[aria-disabled="false"]');
+    await page.click("#compare-go");
+    while (!answer) await page.waitForTimeout(50);
+    await page.fill("#compare-prompt", "Sort the columns");
+    answer();
+    await page.waitForFunction(() => /The comparison started/.test(document.body.textContent));
+    assert.equal(await page.inputValue("#compare-prompt"), "Sort the columns");
+    assert.ok(await page.evaluate(() => document.getElementById("launch-dialog").open));
+  } finally { await api.close(); }
+});
+
 test("a later turn's changes show, however quick, and only on the server that opened the pane", { skip }, async () => {
   const api = await demo.startDemo();
   try {
@@ -251,6 +272,18 @@ test("an idle agent never asked for a report is asked on a tap, through its pane
     assert.equal(sent.length, 1);
     assert.equal(decodeURIComponent(sent[0][0]), "%22"); // its own pane
     assert.match(sent[0][1], /^When you finish, write a short report .*\/side-by-side-8a41f2c7-1-opencode\/\./);
+  } finally { await api.close(); }
+});
+
+test("an idle agent whose subagents still work is not asked for a report", { skip }, async () => {
+  const api = await demo.startDemo();
+  try {
+    const page = await api.open(demo.PHONE, "light", "#view=compare", undefined, async (page) => {
+      await withRun((run, d) => { const asked = d.runs[1].entries[0]; Object.assign(run.entries[0], { pane: asked.pane, pages: [], ask: asked.ask }); })(page);
+      await page.route("**/api/state*", async (r) => { if (r.request().url().includes("?v=")) return; const d = await (await r.fetch()).json(); d.panes.find((p) => p.pane_id === "%22").agents = 2; await r.fulfill({ json: d }); });
+    });
+    await page.waitForFunction(() => /Open pane/.test(document.querySelector(".sbs-entry")?.textContent));
+    assert.equal(await page.locator("[data-request]").count(), 0);
   } finally { await api.close(); }
 });
 

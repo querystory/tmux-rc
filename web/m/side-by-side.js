@@ -28,7 +28,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   // --- The view ---
   const paneOf = (e) => e.pane && e.server === server && panes?.find((p) => p.pane_id === e.pane && String(p.birth) === String(e.birth));
   // An agent at its prompt with no page, never one at a dialog that Enter would answer.
-  const askable = (e) => { const p = paneOf(e); return !!(e.ask && p && !e.exit && !e.discarded && p.activity === "idle" && !needsYou(p) && !panePending(p)); };
+  const askable = (e) => { const p = paneOf(e); return !!(e.ask && p && !e.exit && !e.discarded && p.activity === "idle" && !isRunning(p) && !needsYou(p) && !panePending(p)); };
   function state(e, f) {
     if (e.error) return "Did not start";
     if (e.discarded) return "Discarded";
@@ -174,7 +174,8 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
 
   // --- New session's compare mode: the agents below are then added to a list, not started. ---
   const top = document.createElement("div"), foot = document.createElement("div");
-  let picks = [], src = null, asked = 0, starting = false, repos = [];
+  let picks = [], src = null, asked = 0, opens = 0, // the sheet, as opened this time
+     starting = false, repos = [];
   let catalogs = {}; // launcher label -> its models for this folder, once asked
   top.id = "compare-top"; foot.id = "compare-foot";
   top.innerHTML = `<label for="compare-dir">Repository</label><input id="compare-dir" list="launch-dirs" autocomplete="off" autocapitalize="off" spellcheck="false"><p id="compare-src" class="muted" role="status"></p><div id="compare-repos" role="group" aria-label="Repositories"></div>
@@ -219,6 +220,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     paint();
   }
   function compare(on, dir) {
+    opens++;
     dialog.classList.toggle("comparing", on);
     toggle.innerHTML = on ? `${licon("back", 16)}Start one agent instead` : `${licon("columns", 16)}Compare several agents`;
     q("#launch-title").textContent = on ? "Compare agents" : "New session";
@@ -249,12 +251,14 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   q("#compare-picks").addEventListener("change", (e) => { const i = e.target.dataset.model; if (i) { picks[i].model = e.target.value || null; paint(); q(`[data-model="${i}"]`).focus(); } });
   q("#compare-picks").addEventListener("click", (e) => { const i = e.target.closest("button")?.dataset.drop; if (i) { picks.splice(i, 1); say(""); paint(); } });
   q("#compare-go").onclick = async () => {
+    const sheet = opens, prompt = q("#compare-prompt").value, mine = () => sheet === opens && dialog.open && q("#compare-prompt").value === prompt;
     starting = true; say(""); paint();
     try {
-      const run = await request("/api/side-by-side", JSON_POST({ cwd: q("#compare-dir").value.trim(), prompt: q("#compare-prompt").value.trim(), entries: picks.map((p) => ({ launcher: p.label, model: p.model })), seen: [src.base, src.uncommitted] }), slow);
+      const run = await request("/api/side-by-side", JSON_POST({ cwd: q("#compare-dir").value.trim(), prompt: prompt.trim(), entries: picks.map((p) => ({ launcher: p.label, model: p.model })), seen: [src.base, src.uncommitted] }), slow);
       lists++; loading = false;
-      runs = [run, ...runs]; q("#compare-prompt").value = "";
-      dialog.close(); show(); at = run.id; render(); // known before the view draws, or it opens an older one
+      runs = [run, ...runs];
+      if (mine()) { q("#compare-prompt").value = ""; dialog.close(); show(); at = run.id; render(); } // known before the view draws, or it opens an older one
+      else { render(); past(); notice("The comparison started. It is under Side by side.", 6000); } // the sheet holds a newer draft, or was left
     } catch (err) { say(err.detail || "Starting could not be confirmed. Check the list before trying again."); load().then(past); look(true); } // the repository may be what changed
     starting = false; paint();
   };

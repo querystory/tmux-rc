@@ -16,6 +16,7 @@ import subprocess
 import threading
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 from . import accounts, agent_history, live, mentions, scratch, tmux, transcript
 
@@ -76,16 +77,18 @@ def stamp() -> str:
     # An exit capture, a page or its thumbnail changes what listing() says.
     pages = [f for r in runs() for e in r["entries"] for d in _folders(e) if d.is_dir()
              for f in d.iterdir()]
-    with contextlib.suppress(OSError):
-        return str(max(p.stat().st_mtime_ns
-                       for p in [store(), *root().glob("*/*.exit"), *pages]))
-    return ""
+    seen = []
+    for p in [store(), *root().glob("*/*.exit"), *pages]:
+        with contextlib.suppress(OSError):
+            seen.append((str(p), p.stat().st_mtime_ns))
+    return str(hash(tuple(sorted(seen))))  # not the newest time: one gone is a change too
 
 
-def listing() -> list[dict]:
+def listing(states: list[dict] = ()) -> list[dict]:
     """Every run, newest first, each entry whose agent has exited with how that went, and
     each with what it produced: the cards of its scratch pages, its report first and then the
-    newest; with none, its agent's latest message and the words that ask for a report."""
+    newest; with none ready, its agent's latest message, and with none at all the words that
+    ask for a report. `states`, the panes, say whether a page in progress is still coming."""
     listed = runs()[::-1]
     for r in listed:
         for n, e in enumerate(r["entries"]):
@@ -93,21 +96,24 @@ def listing() -> list[dict]:
                 code, _, said = _exit_file(e, n).read_text(errors="replace").partition("\n")
                 lines = [x for x in said.splitlines() if x.strip()]
                 e["exit"] = {"code": int(code), "output": "\n".join(lines[-20:])[-2000:]}
-            asked, *more = [scratch.read(d.parent, d) for d in _folders(e)] or [None]
-            more = sorted(filter(None, more), key=lambda p: -p["updated"])
-            e["pages"] = [scratch.thumbed(p) | {"description": p["description"]}
-                          for p in [asked, *more] if p]
+            folder, made = report(e), e.pop("made", {})
+            found = [p for d in _folders(e | {"made": made}) if (p := scratch.read(d.parent, d))
+                     # a name taken since by another folder is not what this agent made
+                     and (d == folder or made[d.name] == p["inode"])
+                     and not scratch.stopped(p, states)]
+            found.sort(key=lambda p: (p["folder"] != folder, -p["updated"]))
+            e["pages"] = [scratch.thumbed(p) | {"description": p["description"]} for p in found]
             source = e.pop("source", None)  # a path the client has no use for
-            if not e["pages"]:
+            if all(p["pending"] for p in found):
                 e["reply"] = source and transcript.reply(Path(source))
-                if folder := report(e):  # what the card sends an idle agent, on a tap
-                    e["ask"] = REPORT.strip().format(folder=folder)
+            if folder and not found:  # what the card sends an idle agent, on a tap
+                e["ask"] = REPORT.strip().format(folder=folder)
     return listed
 
 
-def shown(run_id: str) -> dict:
+def shown(run_id: str, states: list[dict] = ()) -> dict:
     """One run as listing() has it: what a change to it answers."""
-    return _find(listing(), run_id)
+    return _find(listing(states), run_id)
 
 
 def report(entry: dict) -> Path | None:
@@ -120,7 +126,7 @@ def _folders(entry: dict) -> list[Path]:
     """Its scratch folders, written yet or not: its report's, then each page noted as its own."""
     if not (asked := report(entry)):
         return []
-    return list(dict.fromkeys([asked, *(asked.parent / name for name in entry.get("pages", ()))]))
+    return list(dict.fromkeys([asked, *(asked.parent / name for name in entry.get("made", ()))]))
 
 
 def _exit_file(entry: dict, n: int) -> Path:
@@ -197,11 +203,11 @@ def source(cwd: str) -> dict:
             "ignored": sorted(ignored, key=lambda p: not Path(p).name.startswith(".env"))[:3]}
 
 
-def _changed(top: str | Path) -> list[str]:
+def _changed(top: str | Path, untracked: str = "normal") -> list[str]:
     """Each changed or untracked file, also where the user's settings hide the untracked. No
     optional locks: an agent may be using git there."""
     return _git(top, "--no-optional-locks", "status", "--porcelain",
-                "--untracked-files=normal").splitlines()
+                f"--untracked-files={untracked}").splitlines()
 
 
 def models(entry: dict, cwd: str) -> list[str]:
@@ -503,7 +509,7 @@ def commit(run_id: str, n: int) -> dict:
                          + ", not its own branch. Open the pane to sort that out.")
     if _unfinished(_git(wt, "rev-parse", "--path-format=absolute", "--git-dir").strip()):
         raise ValueError("A merge, rebase or the like is unfinished there. Open the pane.")
-    rows = _changed(wt)
+    rows = _changed(wt, "all")  # inside an untracked folder too
     # A staged file changed again, or a staged deletion made again (git lists it twice).
     if any(x[0] not in " ?" and x[1] != " " for x in rows) or (
             {x[3:] for x in rows if x[0] == "D"} & {x[3:] for x in rows if x[:2] == "??"}):
@@ -590,21 +596,25 @@ def _sources(entries: list[dict]) -> dict[str, str]:
     if not due:
         return {}
     _looked.update(dict.fromkeys(due, now))
-    agent_history.reconcile()  # Codex has no hook that indexes a session as it goes
+    # Codex has no hook that indexes a session as it goes, and each account has its own.
+    for home in accounts.codex_homes() if "codex" in due.values() else [None]:
+        agent_history.reconcile(home)
     return {cwd: s["source"] for cwd, s in agent_history.first_in(due).items() if s.get("source")}
 
 
-def _made(e: dict, pages: list[dict], taken: set[tuple]) -> list[str]:
-    """The scratch pages this entry's agent made since it started: those whose meta.json names
-    its pane, under its tmux server, which never uses an id twice. Every Codex session's pages
-    name the pane that started Codex's daemon (scratch.resolve), so there it is the pages its
-    agent gave the user a link to, but those of another entry's pane (`taken`)."""
-    since = [p for p in pages if (p["created"] or 0) >= e["started"] - 60]
+def _made(e: dict, begun: float, pages: list[dict], taken: set[tuple]) -> dict[str, int]:
+    """The scratch pages this entry's agent made since its run began, {name: inode}: those
+    whose meta.json names its pane, under its tmux server, which never uses an id twice (an
+    agent may round the time it writes, so a minute's slack there). Every Codex session's
+    pages name the pane that started Codex's daemon (scratch.resolve), so there it is the
+    pages its agent gave the user a link to, but those of another entry's pane (`taken`)."""
     if e["icon"] != "codex":
-        return [p["name"] for p in since if p["by"] == (e["server"], e["pane"])]
+        return {p["name"]: p["inode"] for p in pages if p["by"] == (e["server"], e["pane"])
+                and (p["created"] or 0) >= begun - 60}
     told = transcript.told(Path(e["source"])) if e.get("source") else ""
-    return [p["name"] for p in since if p["by"] not in taken
-            and f"/scratch/{p['name']}/" in told]
+    return {p["name"]: p["inode"] for p in pages if (p["created"] or 0) >= begun
+            and p["by"] not in taken
+            and any(f"/scratch/{name}/" in told for name in (p["name"], quote(p["name"])))}
 
 
 def observe(states: list[dict]) -> None:
@@ -632,9 +642,8 @@ def observe(states: list[dict]) -> None:
                 new |= {"ran": s.get("model"), "cost": s.get("cost"), "said":
                         s.get("headline") or s.get("status_line") or s.get("session_summary")}
             if not (s and e["icon"] == "codex" and s.get("activity") == "running"):  # at turn's end
-                had = e.get("pages", [])
-                new["pages"] = had + [p for p in _made(
-                    e | {k: v for k, v in new.items() if v}, pages, taken) if p not in had]
+                had = e | {k: v for k, v in new.items() if v}
+                new["made"] = e.get("made", {}) | _made(had, run["created"], pages, taken)
             new = {k: v for k, v in new.items() if v and e.get(k) != v}
             if new:
                 noted.append((run["id"], n, new))

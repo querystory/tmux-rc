@@ -72,7 +72,8 @@ started it. There the evidence is the agent's own words: a page made since the r
 gave the user a link to. Its transcript is the first session agent-history has in the entry's
 worktree, a folder no other agent was started in. Titles and folder names are never matched, since
 a wrong page on a card could decide the pick. What is found is kept with the entry, as a pane and
-its server do not outlast a reboot.
+its server do not outlast a reboot, and kept as that very folder, so another agent taking its
+name later does not take its place.
 
 **Closing messages are read for Claude and Codex only,** whose transcripts tmux-rc already reads.
 Another agent's card falls back to the headline.

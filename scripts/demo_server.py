@@ -188,7 +188,9 @@ def install() -> None:
         server.stale.read = lambda sid, n, _path=None: demo.stale_read(sid, n, FLEET.values())
     if hasattr(server, "side_by_side"):  # the fleet's one run; its repositories are invented
         server.side_by_side.runs = lambda: [
-            r | {"entries": [e | {"server": tmux.server_uid()} for e in r["entries"]]}
+            r | {"entries": [e | {"server": tmux.server_uid(), "made": {
+                n: (Path(os.environ["TMUXRC_SCRATCH_DIR"]) / n).stat().st_ino
+                for n in e.get("made", ())}} for e in r["entries"]]}
             for r in demo.side_by_side_runs()]
         server.side_by_side.facts = lambda _run, n: demo.side_by_side_facts(n)
         server.side_by_side.source = lambda _cwd: {"repo": "/work/shop-api", "base": "7be41c09d2",

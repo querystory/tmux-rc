@@ -496,7 +496,7 @@ def side_by_side_runs() -> list[dict]:
                  entry(1, "opencode", "OpenCode", "example/large-2", "Large 2", "log triage",
                        "$0.31"),
                  entry(2, "opencode", "OpenCode", "example/small-2", "Small 2",
-                       "invoice parser", "$0.04") | {"pages": ["csv-edge-cases"]},
+                       "invoice parser", "$0.04") | {"made": {"csv-edge-cases": 0}},
                  entry(3, "codex", "Codex", None, "GPT Example", "dependency audit")]}]
 
 

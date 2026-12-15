@@ -188,14 +188,58 @@ def test_a_codex_agents_pages_are_those_it_links_to(client, repo, scratch_dir, t
     page(scratch_dir / "salt-2", 4, pane="%77")
     page(scratch_dir / "salt-3", 4, pane=codex["pane"])  # another session's
     page(scratch_dir / "rye", 4, pane=claude["pane"])
+    page(scratch_dir / "salt notes", 4, pane="%77")
+    page(scratch_dir / "kitchen-rules", -30, pane="%77")  # it only cites this one
     link = "[See it](https://host.example/scratch/{}/)"
     spoke(tmp_path, codex, link.format("salt"),
-          f"{link.format('salt-2')} next to {link.format('rye')}")
+          f"{link.format('salt-2')} next to {link.format('rye')}, "
+          f"{link.format('salt%20notes')} and {link.format('kitchen-rules')}")
     sbs.observe([{"pane_id": codex["pane"], "birth": codex["birth"], "activity": "running"}])
     assert cards(client)[0]["pages"] == []  # read once its turn ends
     sbs.observe([])
-    assert {p["title"] for p in cards(client)[0]["pages"]} == {"salt", "salt-2"}
+    assert {p["title"] for p in cards(client)[0]["pages"]} == {"salt", "salt-2", "salt notes"}
     assert [p["title"] for p in cards(client)[1]["pages"]] == ["rye"]
+
+
+def test_a_name_another_folder_took_is_not_the_agents_page(client, repo, scratch_dir):
+    run = started(client, repo, ("Codex", None), ("Claude", None))
+    for name in ("rye", "rolls"):
+        page(scratch_dir / name, 2, pane=run["entries"][1]["pane"])
+    sbs.observe([])
+    assert len(cards(client)[1]["pages"]) == 2
+    before = sbs.stamp()
+    (scratch_dir / "rye").rename(scratch_dir.parent / "archived")
+    assert sbs.stamp() != before  # gone, though no newest time moved
+    page(scratch_dir / "rye", 4, pane="%999")
+    assert [p["title"] for p in cards(client)[1]["pages"]] == ["rolls"]
+
+
+def test_a_report_its_agent_never_finished_gives_way_to_its_message(client, repo, scratch_dir,
+                                                                    tmp_path):
+    run = started(client, repo, ("Codex", None), ("Claude", None))
+    spoke(tmp_path, run["entries"][1], "The rye is in.")
+    folder = sbs.report(run["entries"][1])
+    page(folder, pane=run["entries"][1]["pane"], title="Rye, reported")
+    (folder / "index.md").unlink()
+    sbs.observe([])
+    S.app.state.watcher.states = [{"pane_id": run["entries"][1]["pane"], "activity": "running",
+                                   "birth": run["entries"][1]["birth"]}]
+    coming = cards(client)[1]
+    assert (coming["pages"][0]["pending"], coming["reply"]) == (True, "The rye is in.")
+    S.app.state.watcher.states = []  # its window closed with the page unwritten
+    left = cards(client)[1]
+    assert (left["pages"], left["reply"]) == ([], "The rye is in.")
+    assert left["ask"]
+
+
+def test_a_codex_session_is_looked_for_in_every_account(client, repo, monkeypatch):
+    homes = []
+    monkeypatch.setattr(sbs.accounts, "codex_homes", lambda: ["/home-a", "/home-b"])
+    monkeypatch.setattr(sbs.agent_history, "reconcile", homes.append)
+    started(client, repo, ("Codex", None), ("Claude", None))
+    sbs.observe([])
+    sbs.observe([])  # not again at once
+    assert homes == ["/home-a", "/home-b"]
 
 
 def test_with_no_page_a_card_has_its_agents_closing_message(client, repo, tmp_path):
@@ -704,6 +748,14 @@ def test_commit_refuses_to_lose_a_staged_version(client, repo):
     assert git(tree, "show", ":rye.txt") == "staged"
     git(tree, "restore", "--staged", "rye.txt")
     git(tree, "rm", "-q", "--cached", "loaf.txt")  # a deletion staged, the file made again
+    with pytest.raises(ValueError, match="staged, then changed again"):
+        sbs.commit(run["id"], 1)
+    git(tree, "add", "loaf.txt")
+    (tree / "oven").mkdir()
+    (tree / "oven/heat.txt").write_text("220\n")
+    git(tree, "add", "oven")
+    git(tree, "commit", "-qm", "Oven")
+    git(tree, "rm", "-q", "--cached", "oven/heat.txt")  # the same, with nothing else in its folder
     with pytest.raises(ValueError, match="staged, then changed again"):
         sbs.commit(run["id"], 1)
 

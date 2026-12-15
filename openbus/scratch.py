@@ -752,13 +752,21 @@ def _claims(folder: str, _mtime: int) -> dict:
             "created": _when(meta.get("created"))}
 
 
+def stopped(i: dict, states: list[dict]) -> bool:
+    """Whether a page in progress never will land, by the panes as they are (progress)."""
+    if i["pending"]:
+        _progress([i], states)
+    return i.get("state") == "stopped"
+
+
 def makers(root: Path) -> list[dict]:
     """Every folder with what its meta.json says made it, each read again only once rewritten:
     for a look at all of them as often as a pane's state changes."""
     found = []
     for d in os.scandir(root):
         with suppress(OSError):
-            found.append(_claims(d.path, os.stat(f"{d.path}/meta.json").st_mtime_ns))
+            found.append(_claims(d.path, os.stat(f"{d.path}/meta.json").st_mtime_ns)
+                         | {"inode": d.inode()})
     return found
 
 

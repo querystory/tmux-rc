@@ -98,14 +98,16 @@ def indexed(session_ids: list[str]) -> dict[str, dict]:
     return {e["session_id"]: e for e in _entries() if e.get("session_id") in session_ids}
 
 
-def reconcile() -> None:
-    """Bring the index up to date with every transcript: about a second cold, a fraction
-    warm. Without Claude Code's hook installed, nothing else refreshes it for hours, and a
-    restore judged on it saw sessions from that morning as days idle, or not at all."""
+def reconcile(codex_home: str | None = None) -> None:
+    """Bring the index up to date with every transcript (of Codex's, those of one account):
+    about a second cold, a fraction warm. Without Claude Code's hook installed, nothing else
+    refreshes it for hours, and a restore judged on it saw sessions from that morning as days
+    idle, or not at all."""
     exe = binary()
     if exe:
         try:  # a stale index judges worse, but must not fail the offer
-            subprocess.run([exe, "reconcile"], capture_output=True, timeout=60, check=False)
+            subprocess.run([exe, "reconcile"], capture_output=True, timeout=60, check=False,
+                           env={**os.environ, "CODEX_HOME": codex_home} if codex_home else None)
         except (subprocess.SubprocessError, OSError):
             pass
 
