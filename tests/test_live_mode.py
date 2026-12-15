@@ -138,12 +138,13 @@ def test_needs_you_list_is_every_ask_and_current():
     w.states = [{**ask, "activity": "running"}, {**busy, "waiting_on": "user"}]
     assert L._pane_context(w, screens="none").startswith(
         'Needs you (1):\n- "harbour map · claude" (id=%2): Waiting for the tiles to render\n\n')
-    # Not restated: the widget says what is approved, spacing kept, its end if it is long.
+    # Not restated: the widget says what is approved, spacing kept, both ends if it is long.
     w.states = [{**ask, "question": {"prompt": "Do you want to proceed?", "context": c}}
-                for c in ('cp "ferry  times.txt"\n  pier/', "x" * 5000 + " publish")]
+                for c in ('cp "ferry  times.txt"\n  pier/', "publish " + "x" * 9000 + " --now")]
     short, long = L._needs_you(w.digest()).splitlines()[1:]
     assert short.endswith(r'proceed? "cp \"ferry  times.txt\"\n  pier/"')
-    assert long.endswith(' publish"') and ' "…x' in long and len(long) < 2000
+    assert ' "publish x' in long and "x … x" in long and long.endswith(' --now"')
+    assert len(L._needs_you(w.digest()[1:] * 80)) < 2 * L.ASK_BUDGET_CHARS  # shared, not each
     w.states = [{**ask, "activity": "idle"}]
     assert L._pane_context(w, screens="none").startswith("Needs you (0):\n\n")
     w.states = []  # the last pane closed: an explicit zero replaces an earlier list

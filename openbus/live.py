@@ -81,7 +81,7 @@ SCREEN_TAIL_CHARS = 4000
 # summary, pending question) and loses only its screen text. ~24k chars ≈ 7k tokens
 # leaves the rest of the window for the conversation itself.
 SCREEN_BUDGET_CHARS = 24_000
-ASK_CONTEXT_CHARS = 1500  # of an approval widget in the Needs you list: its end, "…" if cut
+ASK_BUDGET_CHARS = 12_000  # of approval widgets in the Needs you list, shared by its panes
 # After typing, wait this long before sending the acted-on pane's fresh screen — the
 # pane's app needs a beat to react before a capture shows anything new.
 POST_TYPE_REFRESH_SECONDS = 1.5
@@ -362,15 +362,18 @@ def _handle(d: dict, digest: list[dict]) -> str:
 def _needs_you(digest: list[dict]) -> str:
     """Every pane that needs the user, fleet-wide, ahead of the panes: on a big fleet the model
     otherwise has to pick these out of a hundred blocks, and missed most of them. A question
-    nobody restated ("Do you want to proceed?") brings the end of its widget, quoted as drawn."""
+    nobody restated ("Do you want to proceed?") brings its widget, quoted as drawn; a long one keeps both ends."""
+    needs = [d for d in digest if d.get("needs_you")]
+    end = ASK_BUDGET_CHARS // 2 // max(1, len(needs))
+
     def line(d: dict) -> str:
         says = _flat(d.get("ask") or d.get("question") or d.get("headline") or "see its screen")
         if (widget := str(d.get("context") or "")) and not d.get("ask"):
-            cut = "…" if len(widget) > ASK_CONTEXT_CHARS else ""
-            says += f" {json.dumps(cut + widget[-ASK_CONTEXT_CHARS:], ensure_ascii=False)}"
+            if len(widget) > 2 * end:
+                widget = f"{widget[:end]} … {widget[-end:]}"
+            says += f" {json.dumps(widget, ensure_ascii=False)}"
         return f"- {_handle(d, digest)}: {says}"
-    asks = [line(d) for d in digest if d.get("needs_you")]
-    return "\n".join([f"Needs you ({len(asks)}):", *asks])
+    return "\n".join([f"Needs you ({len(needs)}):", *map(line, needs)])
 
 
 def _pane_block(d: dict, screen: str | None, digest: list[dict] = ()) -> str:
