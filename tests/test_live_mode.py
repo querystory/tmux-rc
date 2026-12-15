@@ -154,8 +154,10 @@ def test_needs_you_list_is_every_ask_and_current():
     assert ' "publish x' in long and "x … x" in long and long.endswith(' --now"')
     many = [{**w.digest()[1], "pane_id": f"%{i}"} for i in range(80)]
     assert len(L._needs_you(many)) < 2 * L.ASK_BUDGET_CHARS  # shared, not each
-    quotes = [{**d, "context": '"' * L.ASK_BUDGET_CHARS} for d in many]
-    assert len(L._needs_you(quotes)) == len(L._needs_you(many))  # as quoted, not as typed
+    for line in L._needs_you([{**d, "context": '"\\' * L.ASK_BUDGET_CHARS}
+                              for d in many]).splitlines()[1:]:
+        quoted = line.split("proceed? ")[1]  # whole as a string, and within its share
+        assert " … " in json.loads(quoted) and len(quoted) <= L.ASK_BUDGET_CHARS // len(many)
     restated = [{**d, "ask": "Publish?"} for d in many[1:]]  # these take none of it
     assert L._needs_you([many[0], *restated]).count("x") > L.ASK_BUDGET_CHARS // 2
     w.states = [{**ask, "activity": "idle"}]
@@ -1002,6 +1004,9 @@ def test_an_ask_that_lands_while_live_connects_reaches_it(monkeypatch, voice, fa
             if fails:
                 raise RuntimeError("provider hiccup")
             self.sent = (*self.sent, text)
+            if len(self.sent) == 1:  # a second pane asks during the first update
+                w.states = [ask, {**ask, "pane_id": "%2", "title": "buoys"}]
+                w.nudge()
 
         async def send(self, raw):  # GPT-Live's socket
             if '"session.update"' in raw:
@@ -1040,6 +1045,7 @@ def test_an_ask_that_lands_while_live_connects_reaches_it(monkeypatch, voice, fa
         assert phone.heard is None
         return
     assert 'Needs you (1):\n- "ferry times" (id=%1): Publish' in phone.heard[0]
+    assert "Needs you (2):" in phone.heard[1] and '"buoys" (id=%2)' in phone.heard[1]
 
 
 # --- _run_session teardown / reconnect ---------------------------------------

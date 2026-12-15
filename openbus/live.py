@@ -372,9 +372,11 @@ def _needs_you(digest: list[dict]) -> str:
     def line(d: dict) -> str:
         says = _flat(d.get("ask") or d.get("question") or d.get("headline") or "see its screen")
         if widget := widgets.get(d["pane_id"]):
-            quoted = json.dumps(widget, ensure_ascii=False)
-            says += " " + (quoted if len(quoted) <= 2 * end
-                           else f"{quoted[:end]} … {quoted[-end:]}")
+            quoted, half = json.dumps(widget, ensure_ascii=False), end
+            while len(quoted) > 2 * end and half:  # cut as typed, measured as quoted
+                clipped = f"{widget[:half]} … {widget[-half:]}"
+                quoted, half = json.dumps(clipped, ensure_ascii=False), half * 9 // 10
+            says += f" {quoted}"
         return f"- {_handle(d, digest)}: {says}"
     return "\n".join([f"Needs you ({len(needs)}):", *map(line, needs)])
 
