@@ -2394,6 +2394,8 @@ KILN_URL = "https://kiln.example.com/login?code=Ab-Cd42"
     ("", f"[Sign in]({KILN_URL}.)", False),  # a hidden target is compared whole
     ("", f"[Sign in]({KILN_URL}'0)", False),
     ("", f"[Sign in]({KILN_URL})", True),
+    ("", f"[Sign in](https://redirect.example/?next=({KILN_URL}))", False),  # nested target
+    ("", f"[Sign in](https://redirect.example/?next='{KILN_URL}')", False),
     ("", f"{KILN_URL}.", True),  # a sentence's full stop ends the URL
     (f"Sign in at {KILN_URL}\n", f"{KILN_URL};v=2", False),  # any URL character goes on
     (f"Sign in at {KILN_URL}\n", f"https://x.example/?to={KILN_URL}", False),  # a redirect

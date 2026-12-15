@@ -1048,7 +1048,8 @@ def _quoted(text, visible: str, *, rows: bool = False, url: bool = False) -> int
     `url`: the quote is a whole URL, never part of a longer one (another code, a redirect
     target): a space or an opening bracket or quote starts it, and a space, a closing one,
     or a sentence's last mark ends it. A hyperlink's hidden target ("](url)") is compared
-    whole: a sentence's marks belong to prose, and there they would be part of the URL.
+    whole: a sentence's marks belong to prose, and there they would be part of the URL,
+    and a URL nested inside one (a redirect's "?next=(url)") is no sighting.
     A row break bounds it only where it cannot be a wrap inside a longer URL: before it,
     the row above ends in no URL joint (`/=?&#%`); after it, a blank row or the screen's
     end follows (a URL ending at a row's end may go on below, and the screen cannot tell)."""
@@ -1064,11 +1065,15 @@ def _quoted(text, visible: str, *, rows: bool = False, url: bool = False) -> int
         for part in re.split(r"( +)", text.strip()))
     if rows:
         exact = rf"^[ \t]*{exact}[ \t]*(?:\n[ \t]*$|\Z)"
+    exact = f"({exact})"
     if url:
-        exact = (rf"\]\({exact}(?=\))|"
-                 rf"(?:\A[ \t]*|(?<![/=?&#%])\n[ \t]*|(?<=\S)[ \t]+|(?<!\])\(|[\[<\"'`]){exact}"
+        # A hidden target matches only whole; any other target (its row breaks the terminal's
+        # wraps) is skipped uncounted, so a URL nested in one ("?next=(url)") is no sighting.
+        exact = (rf"\]\({exact}(?=\))|\]\((?:[^()\s]|\([^()\s]*\)|[ \t]*\n[ \t]*)*\)|"
+                 rf"(?:\A[ \t]*|(?<![/=?&#%])\n[ \t]*|(?<=\S)[ \t]+|[(\[<\"'`]){exact}"
                  rf"(?=[.,;:!?]?(?:[ \t)\]>\"'`]|[ \t]*\n[ \t]*$|\Z))")
-    return len(re.findall(exact, _FRAME_BARS_RE.sub("", visible), re.MULTILINE))
+    return sum(bool(m.lastindex)
+               for m in re.finditer(exact, _FRAME_BARS_RE.sub("", visible), re.MULTILINE))
 
 
 def _invited(reply: str, view: str) -> bool:
