@@ -1337,11 +1337,11 @@ def _composer_text(text: str, tool: str) -> str | None:
         if (end := next(filter(rule, rows), None)) is None:
             return None
     else:
-        # Bar its footer, the last row and after a blank one: a draft's words that read like
-        # it ("how context used is calculated") have no percentage.
+        # Bar its footer, the last row and after a blank one. A draft's row that reads like it
+        # has the real one under it.
         end = max((i for i in rows if shown[i].strip()), default=len(shown))
         if not (end < len(shown) and end > row + 1 and not shown[end - 1].strip()
-                and _CODEX_FOOTER_RE.search(shown[end])):
+                and (_CODEX_FOOTER_RE.search(shown[end]) or _codex_model_segments(shown[end]))):
             end = len(shown)
     first = typed[row].strip(" \t\xa0│").lstrip(PROMPT_GLYPHS)
     return " ".join(" ".join([first, *(r.strip(" \t\xa0│") for r in typed[row + 1:end])]).split())
