@@ -395,9 +395,10 @@ def tag(listed: list[dict], states: list[dict] = ()) -> str:
     """What the open gallery compares to see that it changed: a folder came, went or
     changed (its page too, say renamed to its index), its thumbnail, title or description
     landed, its author was found, an update began or ended, a page was moved to a pane
-    (bind), or a page in progress or being updated stopped (by `states`, the panes: its agent's pane closed or
-    went quiet, or it got too old), or may have started again. Only that: working and quiet
-    look the same. In no particular order, as the gallery sorts after listing."""
+    (bind), or a page in progress or being updated stopped (by `states`, the panes: its agent's
+    pane closed or went quiet, or it got too old), or may have started again. Only that:
+    working and quiet look the same. In no particular order, as the gallery sorts after
+    listing."""
     panes = {s.get("pane_id"): s for s in states}
 
     def stopped(i: dict) -> bool:  # as its card last read it (resolve), else by its meta.json
