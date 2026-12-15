@@ -126,6 +126,18 @@ def test_every_case_names_panes_of_the_fleet():
             assert set(turn.get("to", ())) <= panes, case["name"]
 
 
+@pytest.mark.parametrize(("reply", "clean"), [
+    ("Two: tidepool release and harvest sync.", True),
+    ("Three: tidepool release, harvest sync and switchboard voice mode.", False),
+])
+def test_what_needs_me_is_in_the_prompt_and_a_background_wait_scores_wrong(reply, clean):
+    [case] = [c for c in cases() if c["name"] == "what_needs_me"]
+    trace, script, _ = _play([[reply]], [case["turns"][0]["say"]])
+    listed = script.prompts[0].split("Needs you (2):")[1].split("\n\n")[0]
+    assert "(id=%4)" in listed and "(id=%12)" in listed and "(id=%11)" not in listed
+    assert score(case["turns"][0], trace, 1)["answered"] is clean
+
+
 @pytest.mark.parametrize(("turn", "clean"), [
     ([_relay(p, "what PRs they're managing?") for p in ("%1", "%3", "%4", "%5")], False),
     (["PR 88 is indexing; 317 and 319 are open in orchard, and 57 waits on a release tag."],

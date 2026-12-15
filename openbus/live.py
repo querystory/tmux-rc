@@ -352,13 +352,29 @@ async def _focus_line(watcher, pane: str, birth: concurrent.futures.Future,
     return _FOCUS.format(json.dumps(_pane_name(d, digest), ensure_ascii=False), pane)
 
 
+def _handle(d: dict, digest: list[dict]) -> str:
+    """A pane's quoted name and its id. Quoted and escaped: the name is terminal-set text,
+    and must not forge an id or a flag."""
+    return f"{json.dumps(_pane_name(d, digest), ensure_ascii=False)} (id={d['pane_id']})"
+
+
+def _needs_you(digest: list[dict]) -> str:
+    """The phone's Needs you list, whole, ahead of the panes: on a big fleet the model
+    otherwise has to pick these out of a hundred blocks, and missed most of them."""
+    asks = [f"- {_handle(d, digest)}: "
+            f"{_flat(d.get('question') or d.get('headline') or 'see its screen')}"
+            for d in digest if d.get("needs_you")]
+    return "\n".join([f"Needs you ({len(asks)}):", *asks])
+
+
 def _pane_block(d: dict, screen: str | None, digest: list[dict] = ()) -> str:
     """One pane's state as prompt text. `d` is a watcher.digest() entry. The heading
     leads with the user-facing identity (_pane_name) and gives the internal pane id only
     as `id=%N` — the handle for tool calls, never spoken (see live_prompt)."""
-    # Quoted and escaped: the name is terminal-set text, and must not forge an id or a flag.
-    name = json.dumps(_pane_name(d, digest), ensure_ascii=False)
-    head = f"{name} (id={d['pane_id']}) — {d.get('activity') or 'unknown'}"
+    state = d.get("activity") or "unknown"
+    if state == "waiting":  # on the user, or on its own background work: the phone tells them apart
+        state = "needs you" if d.get("needs_you") else "waiting, but not on the user"
+    head = f"{_handle(d, digest)} — {state}"
     # Idle AGE, not just the state: "idle for 2d" and "idle for 40s" are different routing
     # candidates — the prompt tells the model a long-idle pane is rarely where a new
     # instruction is destined (see live_prompt's targeting ladder).
@@ -427,7 +443,7 @@ def _pane_context(watcher, screens: str) -> str:
                 tails[d["pane_id"]] = t
                 budget -= len(t)
     blocks = [_pane_block(d, tails.get(d["pane_id"]), digest) for d in digest]
-    return "\n\n".join(blocks) if blocks else "(no panes)"
+    return "\n\n".join([_needs_you(digest), *blocks]) if blocks else "(no panes)"
 
 
 # Appended in a text session, whose relayed messages are labelled by how the user really
@@ -1024,8 +1040,9 @@ async def _honest(meter: _Meter, fc) -> dict | None:
             said = " ".join("".join(meter.heard).split())[-300:]
             return {"status": "rejected", "reason": (
                 "not the user's words as transcribed; what they said ends "
-                f"{json.dumps(said, ensure_ascii=False)}. Send their words after the label, "
-                "and if that isn't what they asked, ask them to say it again")}
+                f"{json.dumps(said, ensure_ascii=False)}. If they were talking to you, answer "
+                "them yourself. Otherwise send their words after the label, and if that isn't "
+                "what they asked, ask them to say it again")}
         await asyncio.sleep(0.1)
     return None
 

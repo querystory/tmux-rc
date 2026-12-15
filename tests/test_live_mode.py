@@ -14,6 +14,7 @@ import pytest
 
 import openbus.live as L
 import openbus.live_providers as P
+from openbus.watcher import Watcher
 
 
 def _run(coro):
@@ -31,8 +32,8 @@ class _Watcher:
     def digest(self):
         return [
             {"pane_id": "%1", "label": "work", "session": "dev", "window_index": "3",
-             "pane_index": "0", "tool": "claude", "activity": "waiting", "tmux_active": True,
-             "headline": "asking about tests", "summary": "ran the suite",
+             "pane_index": "0", "tool": "claude", "activity": "waiting", "needs_you": True,
+             "tmux_active": True, "headline": "asking about tests", "summary": "ran the suite",
              "prs": [{"repo": "example-org/example-app", "number": 4955}],
              "cwd": "/repo/worktree",
              "question": "Run them? 1) yes 2) no", "history": []},
@@ -103,7 +104,7 @@ def test_pane_context_carries_state_and_screens():
     ctx = L._pane_context(w, screens="all")
     # User-facing identity (name · tool, as the list row shows it) leads; the %id is the
     # tool-call handle. Name falls back to label here (stub has no self-published title).
-    assert '"work · claude in dev" (id=%1) — waiting' in ctx
+    assert '"work · claude in dev" (id=%1) — needs you' in ctx
     assert "ACTIVE" in ctx  # the focused pane is flagged for "here"/"this" resolution
     assert "PENDING QUESTION: Run them? 1) yes 2) no" in ctx
     assert "PRs this pane has worked on: example-org/example-app#4955" in ctx
@@ -116,6 +117,27 @@ def test_pane_context_carries_state_and_screens():
     active = L._pane_context(w, screens="active")
     assert "one\ntwo\nthree" in active  # %1 is tmux_active
     assert "idle-shell-screen" not in active  # %2 is not, so its screen stays out
+
+
+def test_needs_you_list_is_the_phones_and_current():
+    """Asked which panes needed the user, Live had one "waiting" for both an ask and a pane
+    waiting on its own background work, buried among every other pane, and answered wrong."""
+    w = Watcher(None, use_llm=False)
+    ask = {"pane_id": "%1", "title": "ferry times", "tool": "claude", "activity": "waiting",
+           "waiting_on": "user", "question": {"prompt": "Keep\nthe winter timetable?"}}
+    busy = {"pane_id": "%2", "title": "harbour map", "tool": "claude", "activity": "waiting",
+            "waiting_on": "external", "headline": "Waiting for the tiles to render"}
+    w.states = [ask, busy, {**ask, "pane_id": "%3", "title": "buoys", "snooze": {"until": None}}]
+    ctx = L._pane_context(w, screens="none")
+    assert ctx.split("\n\n")[0] == (
+        'Needs you (1):\n- "ferry times · claude" (id=%1): Keep the winter timetable?')
+    assert '## "ferry times · claude" (id=%1) — needs you' in ctx
+    assert '## "harbour map · claude" (id=%2) — waiting, but not on the user' in ctx
+    w.states = [{**ask, "activity": "running"}, {**busy, "waiting_on": "user"}]
+    assert L._pane_context(w, screens="none").startswith(
+        'Needs you (1):\n- "harbour map · claude" (id=%2): Waiting for the tiles to render\n\n')
+    w.states = [{**ask, "activity": "idle"}]
+    assert L._pane_context(w, screens="none").startswith("Needs you (0):\n\n")
 
 
 def test_pane_block_names_window_prefers_title_hides_id_role():
@@ -1523,9 +1545,10 @@ def test_a_relay_labelled_as_the_users_must_carry_their_words(monkeypatch):
         assert bool(typed) is sent, text
         reason = session.responses[0][1].get("reason", "")
         assert sent or reason == ("not the user's words as transcribed; what they said ends "
-                                  '"rebase onto main, then um merge it". Send their words after '
-                                  "the label, and if that isn't what they asked, ask them to "
-                                  "say it again"), text
+                                  '"rebase onto main, then um merge it". If they were talking '
+                                  "to you, answer them yourself. Otherwise send their words "
+                                  "after the label, and if that isn't what they asked, ask "
+                                  "them to say it again"), text
     chat = L._Meter("s1", "tester", P._DEFAULT[0], text=True)
     assert _run(L._honest(chat, _FC(args={"pane_id": "%1", "text": brief}))) is None
 

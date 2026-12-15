@@ -539,6 +539,8 @@ class Watcher:
                     "tool": s.get("tool"),
                     "tmux_active": s.get("tmux_active"),  # the pane tmux has focused
                     "activity": s.get("activity"),
+                    # The phone's Needs you (pane-model.js needsYou), a snoozed ask left out.
+                    "needs_you": self._is_needs_you(s) and not s.get("snooze"),
                     "idle_seconds": s.get("idle_seconds"),
                     "state_since": s.get("state_since"),  # ts state entered; client ticks it
                     "headline": s.get("headline"),
@@ -757,6 +759,10 @@ class Watcher:
         """Record successful push input and schedule a fresh classification."""
         self.invalidate_input_actions(pane_id)
         self.request_reparse(pane_id)
+
+    @staticmethod
+    def _is_needs_you(state: dict) -> bool:
+        return state.get("activity") == "waiting" and state.get("waiting_on") != "external"
 
     def _tick(self) -> None:
         self._delete_forgotten()
