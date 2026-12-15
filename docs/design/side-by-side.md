@@ -80,14 +80,15 @@ name later does not take its place.
 Another agent's card falls back to the headline.
 
 **Where the work is comes from git, never from the agent.** An agent that ran into a refused
-permission can exit saying it succeeded with nothing changed, so its card says "No files changed".
+permission can exit saying it succeeded with nothing changed, so a card with
+no page to show says "No files changed".
 Looking only counts commits and uncommitted files, so it disturbs neither the agent nor the
 repository. The view asks by itself, so this look runs no program
 the repository configures: its fsmonitor, hooks and content filters are off, and an initialized
 submodule, which has a configuration of its own, is named as not checked. So are files git
 was told to overlook (assume-unchanged, skip-worktree), whose edits it does not report. Filters of the user's own
 (Git LFS) still run, so it is a POST, which another site's page cannot send. A file behind a filter
-that is off (git-crypt's, say) may then count as changed when it is not, which errs toward the warning. Model and cost are what the agent's own screen shows, and left out otherwise. tmux-rc
+that is off (git-crypt's, say) may then count as changed when it is not, which errs toward the warning. The model is named as the agent's own screen names it. tmux-rc
 runs no tests and says so.
 
 **Each agent is asked for a report.** Its prompt asks for a short one as a scratch page, in a
@@ -132,8 +133,9 @@ times are whole seconds and mark when a step began, so its last message is a few
 Tokens are what the model read anew plus what it wrote. Input read again from the cache is left
 out: it is most of any total and grows with the number of calls, not the work, and each agent
 reports it its own way. An agent that hands work to helpers of its own has no count, since theirs
-are recorded elsewhere and a total without them would flatter it. Cost is not in the list: only
-Claude's screen says one, and it covers the whole session, later requests included.
+are recorded elsewhere and a total without them would flatter it. Cost is not in the list:
+only Claude's screen says one, and it covers the whole session, so a card has it only while the task
+is all that session did.
 
 What a record does not say is left out, never shown as a dash or a zero: an agent that keeps none
 (omp, OpenCode, Gemini), a turn the user cut short. The figures are read once the agent rests and

@@ -600,6 +600,17 @@ def test_an_antigravity_conversation_is_continued_by_its_folder(client, repo, tm
                  and (Path(e["worktree"]) / "args.txt").read_text()) == "--conversation c-7\n"
 
 
+def test_a_continued_agent_gone_before_it_was_seen_leaves_its_reason(client, repo, monkeypatch):
+    run = closed(client, repo)
+
+    def gone(_pane):
+        raise subprocess.CalledProcessError(1, "tmux")
+    monkeypatch.setattr(T, "pane_pid", gone)
+    monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps([agent("codex", "echo no flour; exit 3")]))
+    assert carry_on(client, run).status_code == 409
+    assert until(lambda: "no flour" in cards(client)[0].get("exit", {}).get("output", ""))
+
+
 def test_what_cannot_be_continued_says_why(client, repo, monkeypatch):
     run = closed(client, repo)
     tree = Path(run["entries"][0]["worktree"])
@@ -829,6 +840,7 @@ def test_how_long_it_took_is_read_once_it_rests_and_kept(client, repo, tmp_path)
     run = started(client, repo, ("Codex", None), ("Claude", None))
     e, source = run["entries"][1], tmp_path / "claude.jsonl"
     usage = {"input_tokens": 40, "output_tokens": 2}
+    asked = {"type": "user", "promptSource": "sdk", "timestamp": "2026-01-02T04:00:00Z"}
     rows = [{"type": "user", "promptSource": "sdk", "timestamp": "2026-01-02T03:00:00Z"},
             {"type": "assistant", "timestamp": "2026-01-02T03:06:00Z",
              "message": {"id": "a", "stop_reason": "end_turn", "usage": usage}}]
@@ -837,11 +849,14 @@ def test_how_long_it_took_is_read_once_it_rests_and_kept(client, repo, tmp_path)
     pane = {"pane_id": e["pane"], "birth": e["birth"]}
     sbs.observe([pane | {"activity": "running"}])
     assert cards(client)[1]["took"] is None
-    sbs.observe([pane | {"activity": "idle"}])
-    assert (cards(client)[1]["took"], cards(client)[1]["tokens"]) == (360, 42)
+    sbs.observe([pane | {"activity": "idle", "cost": "$0.12"}])
+    assert [cards(client)[1][k] for k in ("took", "tokens", "cost")] == [360, 42, "$0.12"]
     stamp = sbs.stamp()
     sbs.observe([pane | {"activity": "idle"}])
     assert sbs.stamp() == stamp  # nothing new: not read, not written
+    source.write_text(source.read_text() + json.dumps(asked) + "\n")
+    sbs.observe([pane | {"activity": "idle", "cost": "$0.50"}])
+    assert cards(client)[1]["cost"] is None  # its session's, which did more than the task by now
     source.unlink()
     sbs.observe([])
     assert cards(client)[1]["took"] == 360

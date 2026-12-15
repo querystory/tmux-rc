@@ -87,7 +87,7 @@ def record(icon: str, session: str, source: str | None) -> Path | None:
 
 def _begun(helper: Path) -> float:
     """When a Claude subagent started, by its own transcript: at once if that can't be read."""
-    with contextlib.suppress(OSError, ValueError, TypeError), helper.open() as f:
+    with contextlib.suppress(OSError, ValueError, TypeError, AttributeError), helper.open() as f:
         for line in f:
             if when := json.loads(line).get("timestamp"):
                 return _at(when)

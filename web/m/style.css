@@ -1758,11 +1758,17 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
   .sbs-shot { position: absolute; top: 0; left: 0; width: 104px; height: 84px; } .sbs-tile > b { margin: 0; font-size: 14px; } .sbs-tile > small > span + span { display: inline; }
   .sbs-made { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; flex: none; overflow: hidden; overflow-wrap: anywhere; color: var(--muted); font-size: 12.5px; line-height: 1.35; }
   .wordy .sbs-shot { width: 32px; height: 32px; border: 0; background: none; } .wordy .sbs-shot > span { display: none; } .wordy .sbs-shot img:last-child { position: static; width: 32px; height: 32px; padding: 0; }
+  /* A page's thumbnail is 480 pixels wide: larger, it blurs. Where there is room its words go beside it. */
+  .sbs-entry { container-type: inline-size; } #dash-page .sbs-pages a:first-child img { max-width: 300px; justify-self: center; }
+  @container (width >= 440px) { #dash-page .sbs-pages a:first-child { grid-template: auto 1fr / auto minmax(0, 1fr) auto; } #dash-page .sbs-pages a:first-child img { grid-area: 1 / 1 / 3 / 2; width: 240px; margin: 0 14px 0 0; justify-self: start; } #dash-page .sbs-pages a:first-child :is(span, small) { grid-column: 2; align-self: start; } #dash-page .sbs-pages a:first-child :is(.link-state, svg) { grid-area: 1 / 3 / 3 / 4; } }
+  .sbs-grid:has(> :nth-child(4)), .sbs-grid:has(> .picked) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sbs-grid:has(> .picked) { grid-template-rows: auto auto 1fr; } .sbs-entry.picked { grid-row: 1 / 4; } /* the others stack beside it */
+  @container (width >= 1000px) { .sbs-grid:has(> :nth-child(4)):not(:has(> .picked)) { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
   @container (width < 960px) { .sbs-tile:is(:first-child:nth-last-child(4), :first-child:nth-last-child(4) ~ *) { flex-basis: 40%; } } /* four: two and two, never three and one */
 }
-.sbs-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 12px; align-items: start; margin: 12px 0; }
-.sbs-entry { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); } .sbs-entry.picked { border-color: var(--accent); }
-.sbs-card { max-width: none; } .sbs-entry > .stale-acts:last-child { margin-bottom: 0; }
+.sbs-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 12px; align-items: stretch; margin: 12px 0; } .sbs-grid:has(> .picked) { align-items: start; }
+.sbs-entry { display: flex; flex-direction: column; min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); } .sbs-entry.picked { border-color: var(--accent); }
+.sbs-card { max-width: none; } .sbs-entry > .stale-acts:last-child { margin-top: auto; margin-bottom: 0; }
 .sbs-entry h3 { margin: 0; font-size: 15px; color: var(--fg); text-transform: none; letter-spacing: 0; overflow-wrap: anywhere; } .sbs-entry .stale-head > div { flex: 1; min-width: 0; } .sbs-entry code { overflow-wrap: anywhere; font-size: 12px; }
 .sbs-need { display: inline-flex; vertical-align: bottom; align-items: center; gap: 4px; color: var(--amber) !important; font-weight: 600; }
 .sbs-where { margin-bottom: 12px; padding: 10px 12px; border-radius: 9px; background: var(--amber-bg); font-size: 14px; } .sbs-where p { display: flex; gap: 8px; margin: 0; } .sbs-where svg { flex: none; } .sbs-where p svg { color: var(--amber); }
@@ -1771,5 +1777,5 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 /* Once one is picked: what to do next leads its card, and the others are a row each. */
 .sbs-go { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 46px; margin: 0 0 8px; border-radius: 6px; font-weight: 600; } .sbs-entry.picked > p { margin: 0 0 6px; } .sbs-entry.picked > .stale-acts > button { min-height: 40px; border: 0; background: none; font-size: 14px; font-weight: 500; white-space: nowrap; }
 .sbs-branch { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 36px; margin: 0 0 8px; padding: 0; border: 0; background: none; color: var(--muted); text-align: left; } .sbs-branch svg { flex: none; }
-.sbs-other { padding: 0 12px; } .sbs-other[open] { padding-bottom: 12px; } .sbs-other summary { align-items: center; min-height: 56px; margin: 0; list-style: none; cursor: pointer; } .sbs-other summary::-webkit-details-marker { display: none; } .sbs-other summary > svg { flex: none; color: var(--muted); } .sbs-other[open] summary > svg { transform: rotate(180deg); }
+.sbs-other { display: block; padding: 0 12px; } .sbs-other[open] { padding-bottom: 12px; } .sbs-other summary { align-items: center; min-height: 56px; margin: 0; list-style: none; cursor: pointer; } .sbs-other summary::-webkit-details-marker { display: none; } .sbs-other summary > svg { flex: none; color: var(--muted); } .sbs-other[open] summary > svg { transform: rotate(180deg); }
 .sbs-exit pre { max-height: 60vh; margin: 0 0 10px; overflow: auto; font: 12px/1.5 var(--mono); }

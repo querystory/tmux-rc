@@ -93,6 +93,8 @@ def test_what_a_record_does_not_say_is_left_out(tmp_path):
     helper.write_text(json.dumps({"type": "user", "timestamp": at(55)}) + "\n")
     whole = {"seconds": 300, "tokens": 334, "done": True}
     assert read(tmp_path, "claude", first + later) == whole  # a later request's helper
+    helper.write_text("null\n")  # unreadable: it may be the task's
+    assert read(tmp_path, "claude", first + later) == {"seconds": 300, "done": True}
     helper.write_text('{"type": "mode"}\n' + json.dumps({"timestamp": at(2)}) + "\n")
     assert read(tmp_path, "claude", first + later) == {"seconds": 300, "done": True}
     helper.unlink()

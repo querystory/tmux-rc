@@ -117,7 +117,9 @@ def listing(states: list[dict] = (), shoot=lambda _pages: None) -> list[dict]:
             e["resumes"] = bool(e.pop("session", None))
             e.pop("capture", None)
             work = e.pop("work", {})
-            e |= {"took": work.get("seconds"), "tokens": work.get("tokens")}
+            e |= {"took": work.get("seconds"), "tokens": work.get("tokens"),
+                  # Its screen's is the whole session's: the task's only while that is all it did.
+                  "cost": e.get("cost") if work.get("seconds") and not work.get("done") else None}
             if all(p["pending"] for p in found):
                 e["reply"] = source and transcript.reply(Path(source))
             if folder and not found:  # what the card sends an idle agent, on a tap
@@ -447,6 +449,9 @@ async def carry_on(run_id: str, n: int, launchers: list[dict], watcher) -> tuple
             opened = await asyncio.to_thread(_window, launcher, e["model"], e, n, run["repo"],
                                              *args)
             if not opened.get("birth"):
+                if "capture" in opened:  # what it last showed says why
+                    await asyncio.to_thread(change, run_id, lambda r: r["entries"][n].update(
+                        capture=opened["capture"]))
                 raise ValueError(opened.get("error") or "Its window closed at once.")
             how = "resumed" if args else "started"
             if not args:  # another agent: how long it takes is not how long the first did

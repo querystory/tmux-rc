@@ -157,7 +157,6 @@ test("a later turn's changes show, however quick, and only on the server that op
     assert.match(await codex.textContent(), /Open pane/);
     changed = true; server = "rebooted"; poll();
     await page.waitForFunction(() => !/No files changed/.test(document.querySelectorAll(".sbs-entry")[2].textContent));
-    assert.match(await codex.textContent(), /Window closed/);
     assert.doesNotMatch(await codex.textContent(), /Open pane/);
   } finally { await api.close(); }
 });
@@ -201,7 +200,7 @@ test("opening the view reads each entry once, and shows no state it does not kno
     await link.route("**/api/state*", async (r) => { await go; await r.fallback(); });
     await link.goto(page.url().replace(/#.*/, "#view=compare"));
     await link.waitForTimeout(1500);
-    assert.doesNotMatch(await link.textContent("body"), /Window closed|No comparisons yet/);
+    assert.doesNotMatch(await link.textContent("body"), /Pick|No comparisons yet/);
     answer();
     await link.waitForFunction(() => /Open pane/.test(document.querySelector(".sbs-grid")?.textContent));
   } finally { await api.close(); }
@@ -223,7 +222,7 @@ test("a pane just opened is starting, not closed", { skip }, async () => {
     await page.waitForFunction(() => /Open pane/.test(document.querySelector(".sbs-grid")?.textContent));
     const state = async (n) => (await page.locator(".sbs-entry .stale-head small").nth(n).textContent()).split(" · ")[0];
     assert.equal(await state(0), "Starting");
-    assert.equal(await state(1), "Window closed");
+    assert.equal(await state(1), "4m"); // done: what it took, not that its window is gone
     assert.equal(await state(2), "Starting"); // idle as it loads, with nothing changed yet: not Just finished
     assert.match(await state(3), /^Quota blocked/); // says why it cannot go on, however young
   } finally { await api.close(); }
@@ -283,7 +282,8 @@ test("several runs waiting are listed, and a run's cards lead with their pages, 
     assert.equal(await card(0).locator(".sbs-pages small").textContent(), "The parser drops blank lines; a new test covers an empty file.");
     assert.match(await card(0).locator(".sbs-pages a").getAttribute("href"), /\/scratch\/side-by-side-3c9e51d0-1-opencode\/$/);
     assert.deepEqual(await card(1).locator(".sbs-pages span").allTextContents(), ["Empty CSV now imports nothing", "CSV edge cases, before and after"]);
-    assert.match(await card(1).locator("small").first().textContent(), /Small 2 · 4m · 64k tokens · \$0\.04$/);
+    assert.match(await card(1).locator("small").first().textContent(), /^4m · 64k tokens · \$0\.04$/);
+    assert.equal(await card(1).locator("h3").textContent(), "OpenCode · Small 2"); // the model once, as the list has it
     assert.doesNotMatch(await page.textContent(".sbs-grid"), /\+\d|csv\.ts/); // no line counts, no file names
     assert.equal(await card(2).locator(".sbs-pages").count(), 0);
     assert.match(await card(2).locator(".sbs-now").textContent(), /major upgrades/);
@@ -310,8 +310,8 @@ test("a picked run is not waiting for a comparison: listed under Picked, and the
     assert.match(await page.locator(".sbs-run").nth(1).textContent(), /linkable\.Picked OpenCode · docs-site/);
 
     await page.click('.sbs-run:has-text("linkable")');
-    await page.waitForFunction(() => /Window closed/.test(document.querySelector(".sbs-other")?.textContent));
-    assert.doesNotMatch(await page.textContent(".sbs-card"), /iscard|locked/);
+    await page.waitForFunction(() => /omp · Small 2/.test(document.querySelector(".sbs-other")?.textContent));
+    assert.doesNotMatch(await page.textContent(".sbs-card"), /iscard|locked|Window closed/);
 
     const done = await api.open(demo.PHONE, "light", "", undefined, more(1));
     assert.equal(await done.locator("#side-by-side").isHidden(), true); // nothing waits
@@ -377,7 +377,7 @@ test("with no page a card has its agent's closing message, and with neither it s
       run.entries[1].said = "Filtered the blank rows";
     }));
     const card = (n) => page.locator(".sbs-entry").nth(n), reply = card(0).locator(".sbs-reply");
-    await page.waitForFunction(() => /Window closed/.test(document.querySelector(".sbs-grid")?.textContent));
+    await page.waitForFunction(() => /Blank rows are dropped/.test(document.querySelector(".sbs-grid")?.textContent));
     assert.equal(await reply.locator("strong").textContent(), "Two");
     assert.equal(await reply.locator("b").count(), 0); // an agent's HTML stays text
     const folded = (await reply.boundingBox()).height;
@@ -570,5 +570,30 @@ test("a repository offered under someone's /home is started from as it is, not a
     await page.route("**/api/side-by-side/repos", (r) => r.fulfill({ json: { repos: ["/home/shared/bakery"] } }));
     await page.click("#new-window"); await page.waitForSelector("#launch-choices button"); await page.click("#launch-several");
     await page.waitForFunction(() => document.getElementById("compare-dir").value === "/home/shared/bakery");
+  } finally { await api.close(); }
+});
+
+test("a run opens at its name, Back returns to the list where it was left, and four stay in even rows", { skip }, async () => {
+  const api = await demo.startDemo();
+  try {
+    const page = await api.open(demo.PHONE, "light", "#view=compare", undefined, withRun((run, d) => {
+      run.entries.push({ ...run.entries[0], model: "example/large-3" }); // its screen says the same of both
+      d.runs = [...d.runs, ...Array.from({ length: 8 }, (_, i) => ({ ...run, id: `copy${i}` }))];
+    }));
+    const landing = (top) => page.evaluate((y) => { const l = document.getElementById("landing"); if (y != null) l.scrollTop = y; return l.scrollTop; }, top);
+    await page.waitForSelector(".sbs-run");
+    const left = await landing(500);
+    assert.ok(left > 0);
+    await page.evaluate(() => document.querySelectorAll(".sbs-run")[3].click());
+    await page.waitForSelector(".sbs-entry");
+    assert.equal(await landing(), 0);
+    assert.deepEqual(await page.locator(".sbs-entry h3").allTextContents(), ["OpenCode · large-2", "OpenCode · Small 2", "Codex · GPT Example", "OpenCode · large-3"]);
+    const rows = async (width) => { await page.setViewportSize({ width, height: 900 }); // how many cards each row has, its buttons in line
+      const at = await page.evaluate(() => [...document.querySelectorAll(".sbs-entry")].map((x) => [x.getBoundingClientRect().top, x.querySelector("[data-pick]").getBoundingClientRect().bottom].map(Math.round).join()));
+      return [...new Set(at)].map((r) => at.filter((x) => x === r).length); };
+    assert.deepEqual([await rows(1480), await rows(1100)], [[4], [2, 2]]);
+    await page.setViewportSize(demo.PHONE);
+    await page.click('[data-act="runs"]');
+    assert.equal(await landing(), left);
   } finally { await api.close(); }
 });
