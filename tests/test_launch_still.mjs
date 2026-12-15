@@ -71,8 +71,7 @@ for (const [engine, browse] of Object.entries(engines)) test(`${engine}: New ses
       await step(`${size}: the agents don't wait for the accounts, and nothing moves`, accounts.hold, async (page) => {
         await move(page); await watch(page);
         await page.click("#new-window");
-        await agent(page, "Claude").waitFor();
-        await page.waitForTimeout(500);
+        await page.waitForFunction(() => window.seen.agents !== null, null, { timeout: 6000 }); // under the app's own 8 s on the accounts
         accounts.go();
         await page.waitForTimeout(1000);
         const { agents, moved, through } = await seen(page);
@@ -101,7 +100,7 @@ for (const [engine, browse] of Object.entries(engines)) test(`${engine}: New ses
       await route.fulfill(newer ? agents("Shell", "Claude") : agents("Claude", "Codex", "Shell"));
     }), async (page) => {
       const labels = () => page.locator("#launch-choices strong").allTextContents();
-      await page.waitForTimeout(500);
+      await page.click("#new-window"); await agent(page, "Codex").waitFor(); await page.click("#close-launch");
       let go;
       newer = new Promise((r) => { go = r; });
       await page.click("#new-window");
@@ -160,7 +159,7 @@ for (const [engine, browse] of Object.entries(engines)) test(`${engine}: New ses
     const heron = gate("**/api/launchers?machine=heron");
     await step("another machine's agents are its own, and while they load another can be picked", both(state((s) => {
       s.machines = [{ name: "kestrel", online: true }, { name: "heron", online: true }];
-      s.panes.push({ ...s.panes[0], pane_id: "heron:%1", session: "heron:docs" });
+      s.panes.push({ ...s.panes[0], pane_id: "heron:%1", session: "heron:docs" }, { ...s.panes[0], pane_id: "heron:%2", session: "heron:site" });
     }), launchers((route) => route.fulfill(route.request().url().includes("heron") ? agents("OpenCode") : agents("Claude", "Shell"))), heron.hold), async (page) => {
       await page.waitForTimeout(500);
       await page.click("#new-window");
@@ -168,9 +167,14 @@ for (const [engine, browse] of Object.entries(engines)) test(`${engine}: New ses
       assert.deepEqual(await line(page), ["Loading agents...", false]);
       await page.selectOption("#launch-session", "shop-api");
       assert.equal(await agent(page, "Claude").isVisible(), true);
+      const at = async () => (await page.locator("#launch-session").boundingBox()).y;
+      await page.selectOption("#launch-session", "heron:site");
+      const y = await at();
       await page.selectOption("#launch-session", "heron:docs");
+      assert.deepEqual(await line(page), ["Loading agents...", false]);
       heron.go();
       await agent(page, "OpenCode").waitFor();
+      assert.equal(await at(), y);
       assert.deepEqual(await page.locator("#launch-choices strong").allTextContents(), ["OpenCode"]);
       const sent = posts(page);
       await agent(page, "OpenCode").click();
@@ -178,15 +182,25 @@ for (const [engine, browse] of Object.entries(engines)) test(`${engine}: New ses
       assert.equal(sent[0].session, "heron:docs");
     });
 
+    const dropped = gate("**/api/accounts");
+    await step("a pick still waiting for the accounts is dropped when the form changes", dropped.hold, async (page) => {
+      const sent = posts(page);
+      await page.click("#new-window");
+      await agent(page, "Claude").click();
+      await page.selectOption("#launch-session", "ci");
+      assert.deepEqual(await line(page), ["", false]);
+      const answered = page.waitForResponse("**/api/accounts");
+      dropped.go(); await answered;
+      await page.waitForTimeout(300);
+      assert.equal(await page.locator(".acct-pick").count(), 0);
+      assert.deepEqual(sent, []);
+    });
     const slow = gate("**/api/accounts");
     await step("Claude picked before the accounts are in asks for one, and opens nothing", slow.hold, async (page) => {
       const sent = posts(page);
       await page.click("#new-window");
       await agent(page, "Claude").click();
       assert.deepEqual(await line(page), ["Checking the accounts...", false]);
-      await page.selectOption("#launch-session", "ci"); // the form changed: the pick is dropped
-      assert.deepEqual(await line(page), ["", false]);
-      await agent(page, "Claude").click();
       slow.go();
       await page.waitForSelector(".acct-pick");
       assert.deepEqual(sent, []);

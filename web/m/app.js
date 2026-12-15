@@ -2790,9 +2790,10 @@ $("capture").onclick = (event) => {
 const launchBody = $("launch-dialog").querySelector(".panel-body");
 const launchMode = () => {
   const fresh = !$("launch-session").value;
-  launchBody.style.height = ""; // another form, another size
   show("launch-new", fresh); text($("launch-title"), "New session");
   show("launch-teleport", !fresh); // a teleport opens a window in a session that exists
+  launchBody.style.height = ""; // another form, another size
+  if (loadingAgents()) holdHeight();
 };
 // The launchers and folders are the machine's the new window opens on: another session's, or
 // for a new session the Machine picked (shown with more than one).
@@ -2817,7 +2818,8 @@ foldOnScroll($("sessions"), $("new-window"));
 const LAST_DIR = "tmuxrc-last-dir";
 let launchPick = null, launchLoad = 0; // the account picker (accounts.js), with several accounts; the newest load
 let launchTap = 0; // the newest pick: one still waiting for the accounts is dropped by another, or by a change to the form
-$("launch-dialog").addEventListener("input", () => { if (!launching) { launchTap++; launchSay(""); } });
+const loadingAgents = () => launchBody.classList.contains("waiting");
+$("launch-dialog").addEventListener("input", () => { if (!launching && !loadingAgents()) { launchTap++; launchSay(""); } });
 // The launchers, by machine, as last answered: asked for ahead (warmAgents) so the sheet opens
 // with them. An open sheet keeps the list it drew; a newer one shows the next time it opens,
 // since a row that moved or changed could be under a finger.
@@ -2836,11 +2838,12 @@ const UNPICKED = ":"; // the dropdown before a choice; tmux allows no session na
 const launchSay = (line, bad = false) => { text($("launch-error"), line); $("launch-error").classList.toggle("bad", bad); };
 // Until a machine's list is in, blank rows and what is going on, and nothing else to tap. The
 // body keeps that size after, so the × stays put too.
+const holdHeight = () => { launchBody.style.height ||= `${launchBody.offsetHeight}px`; };
 function launchWait(machine) {
   const rows = (agentLists.get(machine) || agentLists.get(""))?.length || Object.keys(LAUNCH_DESC).length;
   $("launch-choices").replaceChildren(...Array.from({ length: rows }, () => Object.assign(document.createElement("div"), { className: "wait" })));
   launchSay("Loading agents..."); launchBody.classList.add("waiting");
-  launchBody.style.height ||= `${launchBody.offsetHeight}px`;
+  holdHeight();
 }
 const LAUNCH_DESC = { claude: "Claude Code", codex: "OpenAI Codex CLI", gemini: "Google Gemini CLI", antigravity: "Google Antigravity CLI", opencode: "OpenCode CLI", omp: "omp agent", freehand: "Microsoft Freehand CLI", shell: "A plain shell in the session's folder" };
 function openLaunch(fresh, opener, kind) {
@@ -2858,7 +2861,7 @@ function openLaunch(fresh, opener, kind) {
   const online = machines.filter((m) => m.online);
   $("launch-machine").replaceChildren(...online.map((m, i) => new Option(m.name, i ? m.name : "")));
   show("launch-machine-row", online.length > 1);
-  launchMode();
+  launchBody.classList.remove("waiting"); launchMode();
   // Chat and Voice start as their own buttons do; greyed, the line under them says why.
   kindHome(); // the Start row may still sit in a docked Chat panel (its pick moves it there)
   const kinds = [...$("launch-kind").querySelectorAll("[data-start]")];

@@ -9,7 +9,7 @@ on:
     # The Makefile holds the Playwright pin and the shot targets: a bump there re-shoots too,
     # as does a change to this workflow.
     paths: ["web/**", "scripts/demo_*", "scripts/screenshots*", "openbus/server.py", "Makefile",
-      ".github/workflows/screenshots.yml"]
+      "tests/test_launch_still.mjs", ".github/workflows/screenshots.yml"]
 
 concurrency:
   group: screenshots-${{ github.event.pull_request.number }}
