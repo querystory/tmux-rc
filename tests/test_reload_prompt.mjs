@@ -17,10 +17,13 @@ const attach = async (page) => {
   await page.click("#attach");
   await (await picker).setFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("x") });
 };
-// /api/version, its answer changed by `edit`.
-const version = (edit) => (page) => page.route("**/api/version", async (route) => {
-  const response = await route.fetch(), body = await response.json();
-  await route.fulfill({ response, json: { ...body, ...edit(body) } });
+// The GETs at `url`, each answer changed by `edit`.
+const answer = (url, edit) => (page) => page.route(url, async (route) => {
+  try {
+    const to = new URL(route.request().url()); to.search = ""; // no long poll
+    const response = await route.fetch({ url: to.href }), body = await response.json();
+    await route.fulfill({ response, json: { ...body, ...await edit(body) } });
+  } catch { /* the page went meanwhile */ }
 });
 // The pane's Chat button starts one at once; its minus leaves it as the floating button.
 const chat = async (page, ask) => {
@@ -44,7 +47,7 @@ test("nothing open: no prompt", opts, async () => {
 
 test("an idle minimised chat: an update waits for the tap, which then asks nothing", opts, async () => {
   let update = {};
-  const page = await open(undefined, { prepare: version(() => update) });
+  const page = await open(undefined, { prepare: answer("**/api/version", () => update) });
   await chat(page); await minimize(page);
   await page.evaluate(() => { window.before = true; });
   update = { version: "next" };
@@ -129,7 +132,7 @@ test("a sidebar Reply", opts, async () => {
 });
 
 test("a voice call", opts, async () => {
-  const page = await open(undefined, { prepare: version((v) => ({ live_models: [...v.live_models, { label: "Demo voice" }] })) });
+  const page = await open(undefined, { prepare: answer("**/api/version", (v) => ({ live_models: [...v.live_models, { label: "Demo voice" }] })) });
   await page.click("#live-mode");
   await page.click("#voice-models button");
   await page.locator("#voice-mute").waitFor();
@@ -139,11 +142,9 @@ test("a voice call", opts, async () => {
 
 test("no false drafts: blank, sent, or for a pane that has closed", opts, async () => {
   let closed = "", seq = 0;
-  const page = await open("#pane=%251", { prepare: (p) => p.route("**/api/state*", async (route) => {
+  const page = await open("#pane=%251", { prepare: answer("**/api/state*", async ({ panes }) => {
     if (seq) await new Promise((r) => setTimeout(r, 300));
-    const url = new URL(route.request().url()); url.search = "";
-    const response = await route.fetch({ url: url.href }), body = await response.json();
-    await route.fulfill({ response, json: { ...body, version: ++seq, panes: body.panes.filter((q) => q.pane_id !== closed) } });
+    return { version: ++seq, panes: panes.filter((q) => q.pane_id !== closed) };
   }) });
   await type(page, "   "); await page.keyboard.press("Shift+Enter");
   await goto(page, "%2");
