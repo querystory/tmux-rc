@@ -318,7 +318,8 @@ const restore = setupRestore({ mount: $("restore"), request, slow: NO_TIMEOUT, l
   closed: () => { if (page === "restore") closePage(); } });
 const report = setupReport({ mount: $("report-section"), request, slow: NO_TIMEOUT, licon });
 const stale = setupStale({ mount: $("stale"), warning: $("memory-warning"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, notice: (...a) => notice(...a), open: () => openPage("stale"), link: (...a) => paneLink(...a) }); // paneLink is defined below
-const sideBySide = setupSideBySide({ row: $("side-by-side"), dialog: $("launch-dialog"), choices: $("launch-choices"), toggle: $("launch-several"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, states: SHOW, notice: (...a) => notice(...a), open: () => openPage("compare"), link: (...a) => paneLink(...a), pages: (el, list) => renderLinks(el, list.map((p) => ({ ...pageLink(p), ...(p.description && { detail: p.description }) }))), ask: (id, keys) => sendKeys({ keys }, id) });
+const sideBySide = setupSideBySide({ row: $("side-by-side"), dialog: $("launch-dialog"), choices: $("launch-choices"), toggle: $("launch-several"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, states: SHOW, notice: (...a) => notice(...a), open: () => openPage("compare"), link: (...a) => paneLink(...a), pages: (el, list) => renderLinks(el, list.map((p) => ({ ...pageLink(p), ...(p.description && { detail: p.description }) }))), ask: (id, keys) => sendKeys({ keys }, id),
+  copy: (el, value) => copyHere(el, value, "copy"), go: (id, draft) => { openLaunched(id, Date.now(), draft || undefined); if (!draft) requestAnimationFrame(() => $("reply").focus()); } });
 // shared: a link shared to the app (boot, below), pending while its notice asks for a pane.
 // Any other notice replaces that ask, and so drops the link: nothing pending goes unseen.
 let shared = null;
@@ -2916,7 +2917,7 @@ let launching = false, launched = null;
 // navigating to it: startState only *starts* a fetch, so the hashchange this triggers
 // reaches render() while `panes` is still the previous poll's, without the pane that was
 // created a moment ago. See awaitingLaunch. `at` is when the daemon reported it.
-function openLaunched(id, at = Date.now()) {
+function openLaunched(id, at = Date.now(), draft) {
   launched = { id, at };
   // The exemption expires on a clock, but only a render can act on it, and renders are
   // driven by /api/state — which may be parked on a 25s long poll. One scheduled render
@@ -2924,7 +2925,7 @@ function openLaunched(id, at = Date.now()) {
   // extra render is idempotent, and both the pane-appeared and user-moved-on cases are
   // already handled (by the pane being found, and by leaveMissingPane's stillOnPane).
   setTimeout(render, at + LAUNCH_GRACE_MS - Date.now());
-  startState(); navigate(id);
+  startState(); navigate(id, "summary", { draft });
 }
 async function launchWindow(launcher, button) {
   const session = $("launch-session").value, name = $("launch-name").value.trim() || $("launch-name").placeholder;

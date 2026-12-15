@@ -54,6 +54,7 @@ def client(repo, tmp_path, monkeypatch):
         def nudge(self): self.nudges += 1
         def request_reparse(self, _pane): pass
         def drop_panes(self, panes): self.dropped |= panes
+        def digest(self): return []
     monkeypatch.setattr(S.app.state, "watcher", Watcher(), raising=False)
     monkeypatch.setenv("TMUXRC_AGENT_HISTORY", "/nonexistent")  # never this machine's sessions
     monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path / "agent-history"))
@@ -292,7 +293,7 @@ def test_facts_count_uncommitted_and_new_files_and_leave_git_alone(client, repo)
     before = git(tree, "status", "--porcelain"), git(repo, "count-objects")
     facts = client.post(f"/api/side-by-side/{run['id']}/1", json={}).json()
     assert facts == {"commits": 0, "elsewhere": 0, "uncommitted": 1,  # run.log is ignored
-                     "submodules": False, "on": run["entries"][1]["branch"]}
+                     "submodules": False, "pushable": False, "on": run["entries"][1]["branch"]}
     assert (git(tree, "status", "--porcelain"), git(repo, "count-objects")) == before
 
 
@@ -302,7 +303,7 @@ def test_an_agent_that_changed_nothing_shows_nothing(client, repo, monkeypatch):
     run = start(client, repo, ("Codex", None), ("Claude", None)).json()
     assert client.post(f"/api/side-by-side/{run['id']}/0", json={}).json() == {
         "commits": 0, "elsewhere": 0, "uncommitted": 0, "submodules": False,
-        "on": run["entries"][0]["branch"]}
+        "pushable": False, "on": run["entries"][0]["branch"]}
 
 
 def test_discard_closes_only_its_own_pane_and_keeps_the_branch(client, repo):
@@ -480,6 +481,119 @@ def test_discard_keeps_the_folder_while_something_runs_in_it(client, repo, monke
     assert tree.exists()
     assert discarded(run)["kept"] is None  # asked again, it goes
     assert not tree.exists()
+
+
+def closed(client, repo, picked=0):
+    """A run with one picked whose window has closed."""
+    run = started(client, repo, ("Codex", "small"), ("Claude", None))
+    sbs.pick(run["id"], picked)
+    T.kill_pane(run["entries"][picked]["pane"], run["entries"][picked]["birth"])
+    sbs._exit_file(run["entries"][picked], picked).write_text("0\nbye\n")
+    return run
+
+
+def carry_on(client, run, n=0):
+    return client.post(f"/api/side-by-side/{run['id']}/continue", json={"entry": n})
+
+
+def shell(pane):
+    """What the pane runs, and where."""
+    return T.run("display-message", "-p", "-t", pane,
+                 "#{pane_start_command}|#{pane_current_path}|#{session_name}")
+
+
+def test_continuing_with_an_open_pick_is_its_own_pane(client, repo, audits):  # noqa: F811
+    run = started(client, repo, ("Codex", None), ("Claude", None))
+    assert carry_on(client, run).json()["detail"] == "Pick it first."
+    sbs.pick(run["id"], 0)
+    got = carry_on(client, run).json()
+    assert (got["pane"], got["how"]) == (run["entries"][0]["pane"], "open")
+    assert len(T.list_panes()) == 2
+    assert [x for x in audits if x[0] == "side_by_side_continue"] == [
+        ("side_by_side_continue", "-", "rejected: Pick it first."),
+        ("side_by_side_continue", got["pane"], "ok")]
+
+
+def test_a_closed_pick_is_resumed_where_it_worked_and_is_the_entrys_again(client, repo,
+                                                                          monkeypatch):
+    run = closed(client, repo)
+    e = run["entries"][0]
+    sbs.change(run["id"], lambda r: r["entries"][0].update(session="s-1"))
+    monkeypatch.setattr(sbs.live, "_resumed", {})
+    monkeypatch.setattr(sbs.agent_history, "get", lambda sid: {
+        "session_id": sid, "harness": "codex", "cwd": e["worktree"], "title": "Salt",
+        "resume_argv": ["codex", "resume", sid]})
+    monkeypatch.setattr(sbs.live.accounts, "resume_command",  # a stub, never a real agent
+                        lambda entry: ["sh", "-c", "sleep 60", *entry["resume_argv"]])
+    assert cards(client)[0]["resumes"] is True
+    got = carry_on(client, run).json()
+    assert got["how"] == "resumed"
+    command, where, session = shell(got["pane"]).split("|")
+    assert command == 'sh -c "sleep 60" codex resume s-1 --model small'  # the model it was given
+    assert (where, session) == (e["worktree"], "bakery")
+    card = got["run"]["entries"][0]
+    assert (card["pane"], card["birth"]) == (got["pane"], T.pane_pid(got["pane"]))
+    assert "exit" not in card
+    assert carry_on(client, run).json()["pane"] == got["pane"]  # a second tap goes there
+    assert len(T.list_panes()) == 2
+
+
+def test_a_pick_with_no_session_gets_a_fresh_agent_in_its_folder(client, repo):
+    run = closed(client, repo)
+    tree = Path(run["entries"][0]["worktree"])
+    (tree / "args.txt").unlink()
+    assert cards(client)[0]["resumes"] is False
+    got = carry_on(client, run).json()
+    assert got["how"] == "started"
+    assert until(lambda: (tree / "args.txt").exists()
+                 and (tree / "args.txt").read_text()) == "--model small\n"  # and no prompt
+    assert sbs.get(run["id"])["entries"][0]["pane"] == got["pane"]
+
+
+def test_an_antigravity_conversation_is_continued_by_its_folder(client, repo, tmp_path,
+                                                                monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps([
+        agent("antigravity", 'echo "$@" > args.txt'), agent("claude", "echo rye > rye.txt")]))
+    run = started(client, repo, ("Antigravity", None), ("Claude", None))
+    e = run["entries"][0]
+    kept = tmp_path / ".gemini/antigravity-cli/cache/last_conversations.json"
+    kept.parent.mkdir(parents=True)
+    kept.write_text(json.dumps({e["worktree"]: "c-7", "/elsewhere": "c-8"}))
+    sbs.observe([])
+    sbs.pick(run["id"], 0)
+    T.kill_pane(e["pane"], e["birth"])
+    (Path(e["worktree"]) / "args.txt").unlink()
+    assert carry_on(client, run).json()["how"] == "resumed"
+    assert until(lambda: (Path(e["worktree"]) / "args.txt").exists()
+                 and (Path(e["worktree"]) / "args.txt").read_text()) == "--conversation c-7\n"
+
+
+def test_what_cannot_be_continued_says_why(client, repo, monkeypatch):
+    run = closed(client, repo)
+    tree = Path(run["entries"][0]["worktree"])
+    sbs.change(run["id"], lambda r: r["entries"][0].update(session="s-1"))
+    monkeypatch.setattr(sbs.live, "_resumed", {})
+    monkeypatch.setattr(sbs.agent_history, "get", lambda _sid: {
+        "session_id": "s-1", "running_unknown": True, "cwd": str(tree),
+        "resume_argv": ["codex", "resume", "s-1"]})
+    answer = carry_on(client, run)
+    assert (answer.status_code, answer.json()["detail"]) == (
+        409, "Its session could not be resumed: can't tell whether it's already running.")
+    tree.rename(tree.with_name("gone"))
+    assert "folder is gone" in carry_on(client, run).json()["detail"]
+    assert len(T.list_panes()) == 1
+    assert carry_on(client, run, 5).status_code == 404
+
+
+def test_a_branch_is_pushable_where_there_is_a_remote_it_is_not_on(client, repo, tmp_path):
+    run, _ = saved(client, repo)
+    assert sbs.facts(run, 1)["pushable"] is False
+    git(repo, "init", "-q", "--bare", str(tmp_path / "far"))
+    git(repo, "remote", "add", "origin", str(tmp_path / "far"))
+    assert sbs.facts(run, 1)["pushable"] is True
+    git(repo, "push", "-q", "origin", run["entries"][1]["branch"])
+    assert sbs.facts(run, 1)["pushable"] is False
 
 
 def test_hooks_never_see_the_daemons_keys(client, repo, tmp_path, monkeypatch):

@@ -322,11 +322,98 @@ test("a pick says where the work is, and a tap commits it", { skip }, async () =
     const again = async (n) => { pick = n; await page.click('[data-act="refresh"]'); };
     await says("Not on its branch yet. 2 changes are only in .* would bring nothing");
     await page.click("[data-commit]");
-    await says("Its work is committed on");
+    await page.waitForFunction(() => !document.querySelector("[data-commit]"));
     assert.deepEqual(sent, [{ entry: 0 }]);
-    await again(1); await says("Its work is committed on");
+    await again(1); await says("Small 2.*Picked. Nothing was merged");
     await again(2); await says("Not on its branch. .* is on try-again now, with 1 commit and 2 uncommitted changes that .* does not have"); // which Commit would refuse
     assert.equal(await page.locator("[data-commit]").count(), 0);
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+  } finally { await api.close(); }
+});
+
+// The demo's run with its second picked, what it changed, and what Continue answers.
+const picked = async (api, edit, fact, answer) => {
+  const sent = [], page = await api.open(demo.PHONE, "light", "#view=compare", undefined, async (page) => {
+    await withRun((run) => { run.pick = 1; edit(run.entries[1]); }, [{}, { commits: 1, pushable: true, on: "b", ...fact }, {}])(page);
+    await page.route("**/api/side-by-side/*/continue", async (r) => { sent.push(r.request().postDataJSON());
+      const { runs } = await page.evaluate(() => fetch("/api/side-by-side").then((x) => x.json()));
+      await r.fulfill(answer.detail ? { status: 409, json: answer } : { json: { ...answer, run: runs[0] } }); });
+  });
+  await page.waitForSelector(".sbs-entry.picked");
+  await page.waitForFunction(() => !/undefined/.test(document.querySelector(".sbs-grid").textContent));
+  return { page, sent, go: page.locator(".sbs-go") };
+};
+
+test("a pick leads to its agent, with the pull request ready to ask for and nothing sent", { skip }, async () => {
+  const api = await demo.startDemo();
+  try {
+    const { page, sent, go } = await picked(api, () => {}, {}, { pane: "%44", how: "open" });
+    let typed = 0;
+    await page.route("**/api/panes/*/{send,compose}", (r) => { typed++; return r.fulfill({ json: { ok: true } }); });
+    await page.waitForFunction(() => /open a pull request/.test(document.querySelector(".sbs-entry.picked").textContent));
+    const first = page.locator(".sbs-entry").first(); // the picked one, and its next step on the first screen
+    assert.match(await first.getAttribute("class"), /picked/);
+    const box = await go.boundingBox();
+    assert.ok(box.y + box.height < demo.PHONE.height - 80);
+    assert.equal(await page.locator(".sbs-other:not([open])").count(), 2);
+    assert.doesNotMatch(await page.textContent(".sbs-card"), /Merging it is yours/);
+    assert.equal(await go.textContent(), "Continue with OpenCode");
+    await go.click();
+    await page.waitForFunction(() => /pane=%2544/.test(location.hash) && /I picked your version/.test(document.getElementById("reply").textContent));
+    assert.equal(await page.textContent("#reply"), "I picked your version. Push its branch and open a draft pull request for it.");
+    await page.waitForFunction(() => document.activeElement?.id === "reply");
+    assert.deepEqual(sent, [{ entry: 1 }]);
+    assert.equal(typed, 0);
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+  } finally { await api.close(); }
+});
+
+test("with nothing to push the composer opens empty", { skip }, async () => {
+  const api = await demo.startDemo();
+  try {
+    const { page, go } = await picked(api, () => {}, { pushable: false }, { pane: "%44", how: "open" });
+    await go.click();
+    await page.waitForFunction(() => /pane=%2544/.test(location.hash) && document.activeElement?.id === "reply");
+    assert.equal((await page.textContent("#reply")).trim(), "");
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+  } finally { await api.close(); }
+});
+
+test("a closed pick says whether it resumes or starts afresh, and why it could not", { skip }, async () => {
+  const api = await demo.startDemo();
+  try {
+    let shut = (e) => Object.assign(e, { pane: "%901", started: 1, resumes: true });
+    const resumes = await picked(api, shut, {}, { detail: "Its session could not be resumed: can't tell whether it's already running." });
+    assert.equal(await resumes.go.textContent(), "Continue with OpenCode");
+    await resumes.go.click();
+    await resumes.page.waitForFunction(() => /could not be resumed/.test(document.body.textContent));
+    shut = (e) => Object.assign(e, { pane: "%901", started: 1, resumes: false });
+    const fresh = await picked(api, shut, {}, { pane: "%44", how: "started" });
+    assert.equal(await fresh.go.textContent(), "Start OpenCode on this work");
+    await fresh.go.click();
+    await fresh.page.waitForFunction(() => /^I picked the work on this branch\. Read what changed since 7be41c0,/.test(document.getElementById("reply").textContent));
+    const gone = await picked(api, shut, { on: null }, {});
+    await gone.page.waitForFunction(() => /its folder is gone/.test(document.querySelector(".sbs-entry.picked").textContent));
+    assert.equal(await gone.go.count(), 0);
+    for (const { page } of [resumes, fresh, gone]) await page.unrouteAll({ behavior: "ignoreErrors" });
+  } finally { await api.close(); }
+});
+
+test("the others are discarded together, after one question", { skip }, async () => {
+  const api = await demo.startDemo();
+  try {
+    const { page } = await picked(api, () => {}, {}, {}), sent = [];
+    const run = (await page.evaluate(() => fetch("/api/side-by-side").then((r) => r.json()))).runs[0];
+    await page.route("**/api/side-by-side/*/discard", (r) => { const { entry } = r.request().postDataJSON(); sent.push(entry);
+      Object.assign(run.entries[entry], { discarded: 1, kept: entry ? { why: "it has uncommitted changes", left: ["notes.txt"], count: 1, id: "abc" } : null }); return r.fulfill({ json: run }); });
+    await page.click('[data-act="ask-others"]');
+    assert.match(await page.textContent(".sbs-ask"), /Discard OpenCode · example\/large-2, Codex\? Their panes close, stopping work in progress\./);
+    assert.deepEqual(sent, []);
+    await page.click('[data-act="discard-others"]');
+    await page.waitForFunction(() => document.querySelectorAll(".sbs-other").length === 2 && [...document.querySelectorAll(".sbs-other")].every((x) => /Discarded/.test(x.textContent)));
+    assert.deepEqual(sent, [0, 2]);
+    assert.match(await page.locator(".sbs-other").nth(1).locator("summary").textContent(), /Folder kept/);
+    assert.equal(await page.locator('[data-act="ask-others"]').count(), 0);
     await page.unrouteAll({ behavior: "ignoreErrors" });
   } finally { await api.close(); }
 });
@@ -441,6 +528,7 @@ test("a discard waits for a pick and a second tap", { skip }, async () => {
     assert.equal(await page.locator("[data-ask]").count(), 0); // nothing picked: nothing to discard
     await card(0).locator("[data-pick]").click();
     await page.waitForSelector(".sbs-entry.picked");
+    await card(1).locator("summary").first().click(); // a row now
     await card(1).locator("[data-ask]").click();
     assert.deepEqual(sent, [["pick", 0]]);
     assert.match(await card(1).locator(".sbs-ask").textContent(), /not committed, the folder stays and you are shown what/);

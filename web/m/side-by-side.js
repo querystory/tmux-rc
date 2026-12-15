@@ -19,7 +19,7 @@ export function warning(n, src) {
     lack.length ? `The copies start from the last commit, without your ${lack.join(", ").replace(/, (?=[^,()]*(\([^)]*\))?$)/, " and ")}.` : ""].filter(Boolean);
 }
 
-export function setupSideBySide({ row, dialog, choices, toggle, request, slow, licon, logos, states, notice, open, link, pages, ask }) {
+export function setupSideBySide({ row, dialog, choices, toggle, request, slow, licon, logos, states, notice, open, link, pages, ask, copy, go }) {
   let runs = [], most = 4, longest = Infinity, stamp = null, server = null, seen = "", panes = null, reads = 0, lists = 0, loading = false, at = null, facts = {}, loaded = 0, readFor = null, drawn = "", busy = false, asking = null;
   const opened = new Set(), card = document.createElement("div");
   card.className = "restore-card sbs-card";
@@ -60,10 +60,42 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
         : `<p class="muted">${e.deleted ? `Its folder was deleted with ${some(e.deleted, "item")} that had not been committed. Its branch stays.` : "Nothing was only in its folder, so the folder is gone. Its branch stays."}</p>`)
       : asking === n ? `<div class="sbs-ask" role="alert"><p>Discard ${esc(named(e))}? ${p ? `Its pane closes${isRunning(p) ? ", stopping it mid-task," : ""}. ` : ""}If anything in its folder is not committed, the folder stays and you are shown what. Its branch stays either way.</p>
           <button type="button" class="sbs-danger" data-discard="${n}"${dis}>${licon("trash", 16)}Discard</button><button type="button" data-act="cancel">Cancel</button></div>`
-      : `<div class="stale-acts">${p ? `<a data-go="${esc(p.pane_id)}">${licon("terminal", 16)}Open pane</a>` : ""}${picked ? `<button type="button" data-pick="null"${dis}>${licon("x", 16)}Undo pick</button>`
-        : run.pick != null ? `<button type="button" data-ask="${n}"${dis}>${licon("trash", 16)}Discard</button>` : ""}${!picked && !e.error ? `<button type="button" class="${run.pick == null ? "primary" : ""}" data-pick="${n}"${dis}>${licon("check", 16)}Pick</button>` : ""}</div>`;
-    return `<section class="sbs-entry${picked ? " picked" : ""}" aria-label="${esc(named(e))}"><div class="stale-head">${logo(e.icon, 20)}<div><h3>${esc(named(e))}</h3><small>${p && needsYou(p) && !e.discarded ? `<span class="sbs-need">${licon("alert", 12)}${esc(says)}</span>` : esc(says)}${about}</small></div>${picked ? `<span class="stale-chip done">${licon("circleCheck", 12)}Picked</span>` : ""}</div>
-      ${e.error ? `<p>${esc(e.error)}</p>` : `${listed}${words}${asks}`}${exit}${picked ? where(e, f, p, n) : ""}${acts}</section>`;
+      : picked ? next(run, e, f, p, n)
+      : `<div class="stale-acts">${p ? `<a data-go="${esc(p.pane_id)}">${licon("terminal", 16)}Open pane</a>` : ""}${run.pick != null ? `<button type="button" data-ask="${n}"${dis}>${licon("trash", 16)}Discard</button>` : ""}${!e.error ? `<button type="button" class="${run.pick == null ? "primary" : ""}" data-pick="${n}"${dis}>${licon("check", 16)}Pick</button>` : ""}</div>`;
+    const head = `${logo(e.icon, 20)}<div><h3>${esc(named(e))}</h3><small>${p && needsYou(p) && !e.discarded ? `<span class="sbs-need">${licon("alert", 12)}${esc(says)}</span>` : esc(says)}${about}${e.kept ? " · Folder kept" : ""}</small></div>${picked ? `<span class="stale-chip done">${licon("circleCheck", 12)}Picked</span>` : ""}`;
+    const made = `${e.error ? `<p>${esc(e.error)}</p>` : `${listed}${words}${asks}`}${exit}`, body = picked ? acts + where(e, f, p, n) + made : made + acts, fold = `${run.id}/${n}/other`;
+    // Once one is picked the others are a row each, so what comes next is on the screen.
+    return run.pick >= 0 && run.pick != null && !picked
+      ? `<details class="sbs-entry sbs-other" data-file="${fold}" aria-label="${esc(named(e))}"${opened.has(fold) || asking === n ? " open" : ""}><summary class="stale-head">${head}${licon("chevronDown", 16)}</summary>${body}</details>`
+      : `<section class="sbs-entry${picked ? " picked" : ""}" aria-label="${esc(named(e))}"><div class="stale-head">${head}</div>${body}</section>`;
+  }
+  // What a pick leads to: going on with that agent, which lost its place when its window
+  // closed, and clearing the others away.
+  const others = (run) => run.entries.flatMap((e, n) => (n === run.pick || e.discarded ? [] : [n]));
+  function next(run, e, f, p, n) {
+    const dis = busy ? " disabled" : "", gone = f?.on === null, rest = others(run), open = p && !e.exit, fresh = !open && !e.resumes;
+    const verb = fresh ? `Start ${e.label} on this work` : `Continue with ${e.label}`;
+    return `<p>${gone ? "Picked. Nothing was merged, and its folder is gone, so its branch is what is left." : `Picked. Nothing was merged: ${fresh ? `start ${esc(e.label)} on it` : "continue"} to change it${f?.pushable && f.commits ? " or open a pull request" : ""}.`}</p>
+      <button type="button" class="sbs-branch" data-copy="${esc(e.branch)}" aria-label="Copy the branch name"><code>${esc(e.branch)}</code>${licon("copy", 16)}</button>
+      ${gone ? "" : `<button type="button" class="primary sbs-go" data-continue="${n}"${dis}>${licon(fresh ? "plus" : "terminal", 16)}${esc(busy === "continue" ? "Opening..." : verb)}</button>`}
+      ${asking === "others" ? `<div class="sbs-ask" role="alert"><p>Discard ${rest.map((i) => esc(named(run.entries[i]))).join(", ")}? ${rest.length > 1 ? "Their panes close" : "Its pane closes"}${rest.some((i) => isRunning(paneOf(run.entries[i]) || {})) ? ", stopping work in progress" : " if open"}. A folder with anything not committed stays, and you are shown what. Branches stay either way.</p>
+          <button type="button" class="sbs-danger" data-act="discard-others"${dis}>${licon("trash", 16)}Discard</button><button type="button" data-act="cancel">Cancel</button></div>`
+      : `<div class="stale-acts">${rest.length ? `<button type="button" data-act="ask-others"${dis}>${licon("trash", 16)}Discard the other${rest.length > 1 ? "s" : ""}</button>` : ""}<button type="button" data-pick="null"${dis}>${licon("x", 16)}Undo pick</button></div>`}`;
+  }
+  // Its prompt told it not to push or open a pull request, so the words that lift that are
+  // ready in its composer, to edit and send. Only where there is something to push.
+  const draftFor = (run, e, f, how) => (!f?.pushable || !f.commits ? "" : how === "started"
+    ? `I picked the work on this branch. Read what changed since ${run.base.slice(0, 7)}, then push the branch and open a draft pull request for it.`
+    : "I picked your version. Push its branch and open a draft pull request for it.");
+  async function carryOn(n) {
+    const run = current(), e = run.entries[n], f = facts[`${run.id}/${n}`];
+    busy = "continue"; render();
+    try {
+      const got = await request(`/api/side-by-side/${run.id}/continue`, JSON_POST({ entry: n }), slow);
+      lists++; loading = false; stamp = null; busy = false;
+      runs = runs.map((r) => (r.id === run.id ? got.run : r));
+      go(got.pane, draftFor(run, e, f, got.how));
+    } catch (err) { busy = false; notice(err.detail || err.message, 10000); render(); }
   }
   // Where a picked entry's work is: only what is committed to its branch is there to merge,
   // and some agents' sandboxes cannot commit in a worktree.
@@ -73,8 +105,8 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     // A commit there would not land on its branch either.
     if (f.on && f.on !== e.branch && (f.uncommitted || f.elsewhere)) return `<div class="sbs-where"><p>${licon("alert", 16)}<span><b>Not on its branch.</b> ${folder} is on ${f.on === "HEAD" ? "no branch" : `<code>${esc(f.on)}</code>`} now, with ${[f.elsewhere && some(f.elsewhere, "commit"), f.uncommitted && some(f.uncommitted, "uncommitted change")].filter(Boolean).join(" and ")} that ${branch} does not have.</span></p></div>`;
     if (f.uncommitted) return `<div class="sbs-where"><p>${licon("alert", 16)}<span><b>Not on its branch yet.</b> ${some(f.uncommitted, "change")} ${f.uncommitted === 1 ? "is" : "are"} only in ${folder}, so merging ${branch} would ${f.commits ? "leave them out" : "bring nothing"}.</span></p>
-      <button type="button" class="primary" data-commit="${n}" aria-disabled="${!!busy || !!(p && isRunning(p))}" data-why="${busy ? "Still working on the last tap." : "Its agent is still working. Commit once it stops."}">${licon("check", 16)}${busy === "commit" ? "Committing..." : "Commit to its branch"}</button></div>`;
-    return `<p class="sbs-next">${f.commits ? `Its work is committed on ${branch}. Merging it is yours.` : "It changed nothing, so there is nothing to merge."}${f.submodules ? " Submodules in its folder were not checked." : ""}</p>`;
+      <button type="button" data-commit="${n}" aria-disabled="${!!busy || !!(p && isRunning(p))}" data-why="${busy ? "Still working on the last tap." : "Its agent is still working. Commit once it stops."}">${licon("check", 16)}${busy === "commit" ? "Committing..." : "Commit to its branch"}</button></div>`;
+    return f.submodules || !f.commits ? `<p>${f.commits ? "" : "It changed no files. "}${f.submodules ? "Submodules in its folder were not checked." : ""}</p>` : "";
   }
   // The run on screen: the one tapped, else the only one waiting (or the only one at all).
   // Several, and the view lists them; `at` "" is that list, asked for.
@@ -109,7 +141,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     card.innerHTML = `<div class="landing-head">${runs.length > 1 ? `<button type="button" class="icon-button" data-act="runs" aria-label="All comparisons">${licon("back", 18)}</button>` : ""}<h2 tabindex="-1">Side by side</h2></div>
       <details class="sbs-prompt" data-file="${esc(prompt)}"${opened.has(prompt) ? " open" : ""}><summary>${esc(run.prompt)}</summary></details>
       <p class="muted" title="${esc(run.repo)}">${esc(run.repo.split("/").pop())} · ${esc(run.from)} <code>${esc(run.base.slice(0, 7))}</code> · ${esc(since({ state_since: run.created }))} ago</p>
-      <div class="sbs-grid">${run.entries.map((e, n) => entry(run, e, n)).join("")}</div>
+      <div class="sbs-grid">${run.entries.map((e, n) => [n !== run.pick, entry(run, e, n)]).sort((a, b) => a[0] - b[0]).map((x) => x[1]).join("")}</div>
       <div class="restore-actions">${run.pick == null ? `<button type="button" data-pick="-1"${busy ? " disabled" : ""}>Pick none of them</button>` : run.pick < 0 ? `<button type="button" data-pick="null"${busy ? " disabled" : ""}>Undo: none picked</button>` : ""}<button type="button" data-act="refresh">Refresh</button></div>
       <p class="muted">Pages and messages are the agents' own words, and no tests are run here. Model and cost are what each agent's screen says, when it says.</p>`;
     card.querySelectorAll("[data-go]").forEach((a) => link(a, a.dataset.go));
@@ -157,6 +189,9 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     } catch (err) { notice(err.detail || err.message, path === "commit" ? 20000 : 6000); } // a hook's reason takes reading
     busy = false; render(); read();
   }
+  async function discardOthers() { // one at a time, each as its own Discard would
+    for (const n of others(current())) await act("discard", { entry: n, delete: null });
+  }
   card.addEventListener("toggle", (e) => { const k = e.target.dataset?.file; if (k) { if (e.target.open) opened.add(k); else opened.delete(k); } }, true);
   card.addEventListener("click", (e) => {
     const b = e.target.closest("button")?.dataset;
@@ -164,6 +199,10 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     if (b.run || b.act === "runs") { at = b.run || ""; asking = null; render(); card.querySelector("h2").focus({ preventScroll: true }); if (b.run) read(); }
     if (b.pick) act("pick", { entry: JSON.parse(b.pick) });
     if (b.ask) { asking = +b.ask; render(); card.querySelector(".sbs-ask button")?.focus(); }
+    if (b.copy) copy(e.target.closest("button"), b.copy);
+    if (b.continue) carryOn(+b.continue);
+    if (b.act === "ask-others") { asking = "others"; render(); card.querySelector(".sbs-ask button")?.focus(); }
+    if (b.act === "discard-others") discardOthers();
     if (b.act === "cancel") { asking = null; render(); }
     if (b.discard) act("discard", { entry: +b.discard, delete: b.delete || null });
     if (b.commit) act("commit", { entry: +b.commit });

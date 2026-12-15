@@ -113,6 +113,7 @@ def listing(states: list[dict] = ()) -> list[dict]:
             found.sort(key=lambda p: (p["folder"] != folder, -p["updated"]))
             e["pages"] = [scratch.thumbed(p) | {"description": p["description"]} for p in found]
             source = e.pop("source", None)  # a path the client has no use for
+            e["resumes"] = bool(e.pop("session", None))
             if all(p["pending"] for p in found):
                 e["reply"] = source and transcript.reply(Path(source))
             if folder and not found:  # what the card sends an idle agent, on a tap
@@ -318,15 +319,20 @@ def create(cwd: str, prompt: str, picks: list[tuple[dict, str | None]],
 
 
 def _open(launcher: dict, model: str | None, entry: dict, n: int, prompt: str, repo: str) -> dict:
+    return _window(launcher, model, entry, n, repo, *AGENTS[launcher["icon"]][0],
+                   PROMPT.format(prompt=prompt)
+                   + (REPORT.format(folder=folder) if (folder := report(entry)) else ""))
+
+
+def _window(launcher: dict, model: str | None, entry: dict, n: int, repo: str,
+            *args: str) -> dict:
     # A window closes with its agent, taking the reason along: so as the agent exits, how it
     # went and what the window last showed are written to $0. In a subshell, as a launcher may
     # `exec` its agent.
     script = ("( " + launcher["command"] + ' "$@" ); code=$?; { echo "$code"; '
               'tmux capture-pane -p -S -200 -t "$TMUX_PANE"; } > "$0"; exit "$code"')
     command = ["sh", "-c", script, str(_exit_file(entry, n)),
-               *(["--model", model] if model else []), *AGENTS[launcher["icon"]][0],
-               PROMPT.format(prompt=prompt)
-               + (REPORT.format(folder=folder) if (folder := report(entry)) else "")]
+               *(["--model", model] if model else []), *args]
     # Numbered, and the model without its provider: a long one is cut where they differ.
     short = model.split("/")[-1] if model else ""
     name = f"{n + 1} {launcher['label']} {short}".strip()[:40]
@@ -380,6 +386,52 @@ def pick(run_id: str, n: int | None) -> dict:
     return change(run_id, edit)
 
 
+_carrying = asyncio.Lock()  # a second tap finds the window the first one opened
+
+
+async def carry_on(run_id: str, n: int, launchers: list[dict], watcher) -> tuple[str, str]:
+    """Go on with the pick: its pane while that is open, else its session resumed in its
+    worktree, in a new window that is then the entry's, else a fresh agent of its kind and model
+    there. The pane, and which of the three. Only ever the user's tap, and nothing is sent."""
+    async with _carrying:
+        run = get(run_id)
+        e = _entry(run, n)
+        if run["pick"] != n:
+            raise ValueError("Pick it first.")
+        # Not one tmux was told to keep after its agent left.
+        if (pane := await asyncio.to_thread(_ours, e)) and not _exit_file(e, n).exists():
+            return pane.id, "open"
+        if not os.path.isdir(e["worktree"]):
+            raise ValueError("Its folder is gone, so there is nothing to continue in.")
+        if e.get("session") and e["icon"] in agent_history.RESUMABLE:
+            # Freehand keeps no list of what runs: whether anything does in its folder says.
+            alone = e["icon"] == "freehand"
+            if alone and (names := await asyncio.to_thread(_working_in,
+                                                           os.path.realpath(e["worktree"]))):
+                raise ValueError(f"{names[0]} is still running in its folder.")
+            got = await live.resume(e["session"], watcher, {}, near=run["repo"],
+                                    home=home(run["repo"]), model=e["model"], alone=alone)
+            if not got.get("pane_id"):
+                raise ValueError(f"Its session could not be resumed: {got['reason']}.")
+            pane_id, how = got["pane_id"], "resumed"
+            opened = await asyncio.to_thread(lambda: {
+                "pane": pane_id, "birth": tmux.pane_pid(pane_id), "server": tmux.server_uid(),
+                "started": time.time()})
+        else:
+            launcher = next((x for x in launchers if x["label"] == e["label"]), None)
+            if not launcher:
+                raise ValueError(f"{e['label']} is no longer in the New session list.")
+            args = ["--conversation", e["session"]] if e.get("session") else []  # Antigravity's
+            opened = await asyncio.to_thread(_window, launcher, e["model"], e, n, run["repo"],
+                                             *args)
+            if not opened.get("birth"):
+                raise ValueError(opened.get("error") or "Its window closed at once.")
+            how = "resumed" if args else "started"
+        _exit_file(e, n).unlink(missing_ok=True)  # how the last one ended
+        await asyncio.to_thread(change, run_id, lambda r: r["entries"][n].update(opened))
+        return opened["pane"], how
+
+
 def facts(run: dict, n: int) -> dict:
     """Where an entry's work is since the run's commit, measured with git, never taken from
     what the agent says it did: all three zero when it changed nothing."""
@@ -405,6 +457,9 @@ def facts(run: dict, n: int) -> dict:
             "submodules": here and any(
                 x.startswith("160000") and os.path.exists(f"{at}/{x.partition(chr(9))[2]}/.git")
                 for x in _git(at, "ls-files", "-sz", env=inert).split("\0")),
+            # Somewhere to push its branch to, where it is not yet.
+            "pushable": bool(_git(run["git"], "remote").strip()) and not _git(
+                run["git"], "for-each-ref", "--count=1", f"refs/remotes/*/{e['branch']}").strip(),
             "on": _git(at, "rev-parse", "--abbrev-ref", "HEAD").strip() if here else None}
 
 
@@ -608,13 +663,14 @@ def _running(folder: str, wait: float = 5) -> str | None:
 _looked: dict[str, float] = {}  # worktree -> when its session was last looked for
 
 
-def _sources(entries: list[dict]) -> dict[str, str]:
-    """The transcripts now found, by worktree, for entries without one whose agent's
-    transcript can be read here. Asked of agent-history's index: only that agent ever worked in
-    its worktree, so the first session there is its own."""
+def _sessions(entries: list[dict]) -> dict[str, dict]:
+    """The session and transcript now found, by worktree, for entries without one. Asked of
+    agent-history's index: only that agent ever worked in its worktree, so the first session
+    there is its own. Antigravity is not in the index but keeps each folder's conversation."""
     now = time.time()
     due = {e["worktree"]: e["icon"] for e in entries
-           if e["icon"] in ("claude", "codex") and e.get("birth") and not e.get("source")
+           if e["icon"] in {*agent_history.RESUMABLE, "antigravity"} and e.get("birth")
+           and not e.get("session")
            and ((at := _looked.get(e["worktree"])) is None
                 or (now - at > RETRY and now - e["started"] < YOUNG))}
     if not due:
@@ -625,7 +681,13 @@ def _sources(entries: list[dict]) -> dict[str, str]:
                for e in entries if due.get(e["worktree"]) == "codex"]
     for home in dict.fromkeys(live_in and [*live_in, *accounts.codex_homes()]) or [None]:
         agent_history.reconcile(home)
-    return {cwd: s["source"] for cwd, s in agent_history.first_in(due).items() if s.get("source")}
+    found = {cwd: {"session": s["session_id"], "source": s.get("source")}
+             for cwd, s in agent_history.first_in(due).items()}
+    if "antigravity" in due.values():
+        kept = Path.home() / ".gemini/antigravity-cli/cache/last_conversations.json"
+        ids = scratch.load(kept, {})
+        found |= {cwd: {"session": ids[cwd]} for cwd in due if isinstance(ids.get(cwd), str)}
+    return found
 
 
 def _made(e: dict, begun: float, pages: list[dict], taken: set[tuple]) -> dict[str, int]:
@@ -652,7 +714,7 @@ def observe(states: list[dict]) -> None:
     by_pane = {(s.get("pane_id"), s.get("birth")): s for s in states}
     listed, server, top = runs(), tmux.server_uid(), scratch.configured()
     opened = [e for r in listed for e in r["entries"] if e.get("birth")]
-    sources = _sources(opened)
+    sessions = _sessions(opened)
     # The server as _open notes it, without its start; a page with none noted yet is of now's.
     pages = [p | {"by": ((p["server"] or "").rpartition(":")[0] or server, p["pane"])}
              for p in (scratch.makers(Path(top)) if top and opened else ())]
@@ -663,7 +725,7 @@ def observe(states: list[dict]) -> None:
             if not e.get("birth"):
                 continue
             s = by_pane.get((e["pane"], e["birth"])) if e["server"] == server else None
-            new = {"source": sources.get(e["worktree"])}
+            new = {**sessions.get(e["worktree"], {})}
             if s and not e.get("discarded"):
                 new |= {"ran": s.get("model"), "cost": s.get("cost"), "said":
                         s.get("headline") or s.get("status_line") or s.get("session_summary")}

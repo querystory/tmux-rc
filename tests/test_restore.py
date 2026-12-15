@@ -467,6 +467,10 @@ def test_resume_is_pinned_to_the_recorded_account():
         "env", "-u", "CLAUDE_CONFIG_DIR", "claude", "--resume", "s1"]
     assert R.accounts.resume_command({"resume_argv": ["codex", "resume", "s2"]},
                                      "/x/.codex-b")[:2] == ["env", "CODEX_HOME=/x/.codex-b"]
+    rollout = "/x/.codex-b/sessions/2026/01/02/rollout-s2.jsonl"  # no account given: its own
+    assert R.accounts.resume_command({"resume_argv": ["codex", "resume", "s2"],
+                                      "source": rollout}) == [
+        "env", "CODEX_HOME=/x/.codex-b", "codex", "resume", "s2"]
     assert R.accounts.resume_command({"resume_argv": ["omp", "--resume", "s3"]}, "/x") == [
         "omp", "--resume", "s3"]
 

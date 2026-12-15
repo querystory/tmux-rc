@@ -1293,8 +1293,11 @@ async def _resume_session(websocket, args: dict, watcher, rec: dict) -> dict:
     rec["session_id"] = str(sid)[:80]
     if set(args) - {"session_id"} or not isinstance(sid, str) or not sid.strip():
         return {"status": "rejected", "reason": "malformed call"}
-    async with _resume_lock:
-        result = await _resume_locked(websocket, sid.strip(), watcher, rec)
+    result = await resume(sid.strip(), watcher, rec)
+    title = result.pop("title", None)
+    if result["status"] == "opened":
+        await _delivered(websocket, {"pane_id": result["pane_id"], "label": result["window"],
+                                     "text": f"[resumed {title}]", "submitted": True})
     # Tapping Send on the card asked to go there, so take them; voice has no card, and a
     # model's own open_pane only offers a button.
     if rec.get("consent") == "approved" and result.get("pane_id"):
@@ -1303,7 +1306,16 @@ async def _resume_session(websocket, args: dict, watcher, rec: dict) -> dict:
     return result
 
 
-async def _resume_locked(websocket, sid: str, watcher, rec: dict) -> dict:
+async def resume(sid: str, watcher, rec: dict, **how) -> dict:
+    """Open a past session in a new window, unless it is open already: then, which pane."""
+    async with _resume_lock:
+        return await _resume_locked(sid, watcher, rec, **how)
+
+
+async def _resume_locked(sid: str, watcher, rec: dict, *, near: str = "", home: str = "",
+                         model: str | None = None, alone: bool = False) -> dict:
+    """`near` and `home` are open_window's, `model` what the session ran on, and `alone` a
+    caller's word that nothing has it open, where its harness can't tell."""
     if sid in _resumed:
         pane, pid, launched = _resumed[sid]
         # Held while that same process lives in the pane (tmux reuses pane ids).
@@ -1319,7 +1331,7 @@ async def _resume_locked(websocket, sid: str, watcher, rec: dict) -> dict:
 
     # Never start a second process on a live session's transcript — including when
     # agent-history couldn't tell whether one is running.
-    if entry.get("running_unknown"):
+    if entry.get("running_unknown") and not alone:
         return {"status": "error", "reason": "can't tell whether it's already running"}
     running = entry.get("running")
     if running:
@@ -1338,11 +1350,11 @@ async def _resume_locked(websocket, sid: str, watcher, rec: dict) -> dict:
     if not os.path.isdir(cwd):
         return {"status": "rejected", "reason": "session directory is gone"}
 
-    argv = accounts.resume_command(entry)
+    argv = [*accounts.resume_command(entry), *(["--model", model] if model else [])]
     title = entry.get("title") or entry["session_id"][:8]
     name = title[:24]
     try:  # tmux can fail here too; report, don't kill the session
-        pane_id, target = await asyncio.to_thread(open_window, name, argv, cwd)
+        pane_id, target = await asyncio.to_thread(open_window, name, argv, cwd, near, home)
     except Exception as e:
         logger.warning("[live] resume_session failed for %s", entry["session_id"], exc_info=True)
         rec["detail"] = (getattr(e, "stderr", None) or str(e)).strip()[:120]
@@ -1353,9 +1365,7 @@ async def _resume_locked(websocket, sid: str, watcher, rec: dict) -> dict:
         return {"status": "error", "reason": "the resumed session exited immediately"}
     _resumed[sid] = (pane_id, pid, dict(rec))
     watcher.request_reparse(pane_id)  # wakes a full tick, so the new pane is addressable
-    await _delivered(websocket, {"pane_id": pane_id, "label": name,
-                                 "text": f"[resumed {title}]", "submitted": True})
-    return {"status": "opened", "pane_id": pane_id, "window": name}
+    return {"status": "opened", "pane_id": pane_id, "window": name, "title": title}
 
 
 _LAUNCH_PID_RETRY_S = 0.1

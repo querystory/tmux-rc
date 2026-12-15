@@ -107,16 +107,36 @@ error along, so each is started by a small shell line that records the exit code
 screen. The prompt is sent after a word of ours for the same reason: a bullet list begins with a
 dash, which every agent tried read as an option, and quit.
 
-**Picking changes nothing, and says where the work is.** It records the choice. The branch, the
+**Picking merges nothing, and leads to the next step.** It records the choice. The branch, the
 folder and the window stay, and merging is the user's: a one-tap merge would be deciding how their
-repository takes changes. But only what is on the branch can be merged, and some agents cannot put
-it there: Codex's sandbox may not write to a worktree's git directory, so its branch stays where it
-began. The card says so, and offers to commit the work to the branch. That runs only on the tap, as
-the user: their identity, their hooks and the PATH their shells have. A folder its agent left on another
-branch gets no such offer, as a commit there would not land on its branch; the card says where it is.
+repository takes changes. But a record alone was a dead end: someone who has chosen a winner wants
+to go on with it and be rid of the rest. So the picked card comes first, says in a sentence what
+picking did, and offers one main action, **Continue with** that agent, while the others shrink to
+a row each. The branch is there to copy, small.
+
+**Continuing is the same conversation wherever it can be.** With its pane open, it goes there. With
+its window closed, its session is resumed in its worktree, in a new window that is then the
+entry's, on the account its transcript is in and the model it was given. Claude, Codex, omp and
+Freehand are resumed by the id agent-history has for the worktree, Antigravity by the conversation
+it keeps for that folder. Any other agent, or a session that was not found, gets a fresh agent of
+the same kind and model in the worktree, and the button says so before the tap ("Start ... on this
+work"), since that one has read nothing. A session that may be running elsewhere is never opened
+twice, and a worktree that is gone is said to be gone.
+
+**It arrives with words ready, never sent.** The run's prompt told each agent not to push or open a
+pull request, so the first thing to say after a pick is that it may. Where the branch has commits
+and a remote that does not have it yet, the composer holds that request as an editable draft;
+otherwise it is empty. Sending stays the user's tap.
+
+**Only what is on the branch can be merged,** and some agents cannot put it there: Codex's sandbox
+may not write to a worktree's git directory, so its branch stays where it began. The card says so,
+and offers to commit the work to the branch. That runs only on the tap, as the user: their
+identity, their hooks and the PATH their shells have. A folder its agent left on another branch gets
+no such offer, as a commit there would not land on its branch; the card says where it is.
 
 **Discarding never deletes what is only there.** It is offered only after a pick, asked for
-twice, and never for the pick itself. It closes the agent's pane, never others the user put in
+twice, and never for the pick itself. **Discard the others** asks once for all of them, then does
+the same to each. It closes the agent's pane, never others the user put in
 its window, and only while it holds the process this run started, because tmux reuses pane ids.
 The folder is then removed only if nothing exists there alone; otherwise it stays, and the card
 says where and why. Uncommitted or ignored files, commits on no branch, an unfinished merge or

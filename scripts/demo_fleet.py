@@ -501,8 +501,9 @@ def side_by_side_runs() -> list[dict]:
 
 
 def side_by_side_facts(n: int) -> dict:
-    """What each entry changed: the first two their files, uncommitted, the third nothing."""
-    return {"commits": 0, "elsewhere": 0, "uncommitted": [2, 1, 0][n]}
+    """What each entry changed: the first is committed, the second is not, the third nothing."""
+    return {"commits": int(n == 0), "elsewhere": 0, "uncommitted": int(n == 1), "pushable": True,
+            "submodules": False}
 
 
 # The session report (openbus/report.py) on the pane its screenshots open, a closed PR

@@ -1613,6 +1613,26 @@ def side_by_side_pick(run_id: str, body: SideBySidePick, request: Request):
     return side_by_side.shown(run["id"], list(app.state.watcher.states))
 
 
+@app.post("/api/side-by-side/{run_id}/continue")
+async def side_by_side_continue(run_id: str, body: SideBySideEntryBody, request: Request):
+    """Go on with the pick, on the user's tap: its pane, its session resumed in a new window,
+    or a fresh agent in its folder."""
+    detail = f"run={run_id[:20]} entry={body.entry}"
+    refuse = partial(_refuse, request, "side_by_side_continue", detail)
+    _single_pane(refuse, "a new window")
+    try:
+        pane, how = await side_by_side.carry_on(run_id, body.entry, _launchers(),
+                                                app.state.watcher)
+    except LookupError as e:
+        refuse(404, str(e))
+    except (ValueError, OSError) as e:
+        refuse(409, str(e))
+    _audit(request, "side_by_side_continue", pane, f"{detail} {how}")
+    _opened(pane)
+    return {"pane": pane, "how": how, "run": await asyncio.to_thread(
+        side_by_side.shown, run_id, list(app.state.watcher.states))}
+
+
 @app.post("/api/side-by-side/{run_id}/commit")
 def side_by_side_commit(run_id: str, body: SideBySideEntryBody, request: Request):
     """Commit an entry's uncommitted work to its branch, as the user, on their tap."""

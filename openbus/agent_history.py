@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 # Harnesses whose resume command the daemon will start. resume_argv comes from the
 # index, but it is still data from disk, so argv[0] must be a known agent.
-RESUMABLE = frozenset({"claude", "codex", "omp"})
+RESUMABLE = frozenset({"claude", "codex", "omp", "freehand"})
 
 
 def binary() -> str | None:
