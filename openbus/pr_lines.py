@@ -1,4 +1,4 @@
-"""The lines a pane's pull requests change, by file, out of the clone a pane already sits in
+"""The lines a pane's pull requests change, by file, out of a clone some pane sits in
 (docs/design/pr-lines.md). A PR that can't be read this way is absent, and stays a plain link."""
 from __future__ import annotations
 

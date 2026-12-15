@@ -25,7 +25,7 @@ test("a pull request opens on its files, and a file being read stays open when t
     assert.equal(asked.length, 2);
     assert.match(await file.locator(".pr-diff").textContent(), /applyCoupon/);
     await entry.locator("details").nth(1).locator("summary").click();
-    await entry.locator(".pr-diff", { hasText: "ledger.refunded" }).waitFor(); // another file, its own lines
+    await entry.locator(".pr-diff", { hasText: "SPRING" }).waitFor(); // another file, its own lines
     assert.equal(asked.length, 3);
     await page.evaluate(() => { location.hash = "#pane=%2548"; }); // another pane's list, then back: the row is made anew
     await page.waitForFunction(() => !document.querySelector("#pr-links").textContent.includes("#412"));

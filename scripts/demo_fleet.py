@@ -473,7 +473,11 @@ PR_DIFFS = {"src/cart/coupon.ts": [
     "   const frame = paymentFrame();", "-  await frame.load();",
     "+  await frame.ready({ timeout: SLOW_FRAME_MS });",
     "+  if (!frame.open) throw new FrameClosed(code);",
-    "   return frame.post({ coupon: code });"]}
+    "   return frame.post({ coupon: code });"], "tests/e2e/coupon.spec.ts": [
+    '@@ -8,3 +8,3 @@ test("applies a coupon before payment", async ({ page }) => {',
+    '-  await page.waitForLoadState("networkidle");',
+    '+  await page.frameLocator("#payment").waitFor();',
+    '   await page.fill("#coupon", "SPRING");']}
 PR_DIFF = [
     "@@ -40,5 +40,6 @@ def refund(order, amount):", "     paid = ledger.total(order)",
     "-    if amount != paid:", '-        raise ValueError("only full refunds")',
