@@ -58,21 +58,21 @@ export function setupPrEntries({ request, html, text, repaint }) {
   }
   // Whether each thing inside an entry is unfolded, kept apart from its node: a list that draws
   // anew makes another, and must not shut the file being read.
-  const foldKey = (node, d) => `${node._key} ${d.dataset.k}`;
+  const foldKey = (node, d) => `${node._fold} ${d.dataset.k}`;
   const keep = (node, d) => unfolded[d.open ? "add" : "delete"](foldKey(node, d));
-  // Draw `p` into `node`. `place` keeps the same PR opened in one place shut in another.
+  // Draw `p` into `node`, whose _key is its list's own (reconcile). `place` keeps the same PR opened in one place shut in another.
   function paint(node, p, place, own = {}) {
     for (const d of node.querySelectorAll("details")) keep(node, d);
-    node._pr = p; node._paint = () => paint(node, p, place, own); node._key = `${place} ${p.url}`;
+    node._pr = p; node._paint = () => paint(node, p, place, own); node._fold = `${place} ${p.url}`;
     node.classList.add("pr-entry");
-    html(node, draw(p, open.has(node._key), own));
+    html(node, draw(p, open.has(node._fold), own));
     for (const d of node.querySelectorAll("details")) if (unfolded.has(foldKey(node, d))) d.open = true;
     text(node.querySelector(".pr-wait"), p.since ? span(Date.now() / 1000 - p.since) : "");
     own.after?.(node);
   }
   document.addEventListener("click", (e) => {
     const node = e.target.closest("[data-pr-open]")?.closest(".pr-entry");
-    if (node) { open.delete(node._key) || open.add(node._key); node._paint(); }
+    if (node) { open.delete(node._fold) || open.add(node._fold); node._paint(); }
   });
   document.addEventListener("toggle", async ({ target }) => { // a file opened: its lines are read now, and once
     const node = target.closest?.(".pr-entry"), p = node?._pr;
