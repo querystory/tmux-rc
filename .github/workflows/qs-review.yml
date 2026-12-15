@@ -39,7 +39,8 @@ jobs:
       github.event_name == 'workflow_dispatch' || (github.event.issue.pull_request &&
       contains(github.event.comment.body, '/qs-review') &&
       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
-    runs-on: [self-hosted, qs-review]
+    # Public repos get their own runner account: a public review must not see a private checkout.
+    runs-on: [self-hosted, "${{ github.event.repository.private && 'qs-review' || 'qs-review-public' }}"]
     timeout-minutes: 20  # a review takes 2-5 minutes; a hang must not hold the one runner for hours
     concurrency: qs-review-${{ github.repository }}-${{ inputs.pr || github.event.issue.number }}
     permissions:
