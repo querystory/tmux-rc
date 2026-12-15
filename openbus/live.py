@@ -1246,8 +1246,8 @@ def running_pane(entry: dict, watcher) -> str | None:
     """The pane a running agent-history session is in, in THIS tmux server, or None.
     Blocking (it may ask tmux): the scratch gallery shares it. A Codex thread is in the pane
     showing it even when no process holds it (another CODEX_HOME's app-server has exited)."""
-    running = entry.get("running")
-    pane = running and tmux.running_pane(running)
+    running = entry.get("running") or {}
+    pane = (at := running.get("tmux_pane")) and tmux.running_pane(running, watcher.pane_birth(at))
     if not pane and entry.get("harness") == "codex":
         pane = _codex_pane(watcher, entry)
     return pane or None

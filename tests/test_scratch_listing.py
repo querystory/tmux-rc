@@ -8,6 +8,7 @@ import shutil
 import threading
 import time
 from html import unescape
+from pathlib import Path
 
 import pytest
 
@@ -283,6 +284,17 @@ def _entry(index, harness, sid, source, started, last, parent=None):
               "source": str(source), "title": sid, "started": started, "last_active": last}
     path.write_text("---\n" + "".join(f"{k}: {json.dumps(v)}\n" for k, v in fields.items() if v)
                     + "---\n\n# body\n")
+
+
+def test_indexed_opens_only_the_entries_asked_for(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path))
+    when = "2026-01-01T10:00:00Z"
+    for sid, parent in (("a", None), ("sub", "a"), ("other", None)):
+        _entry(tmp_path / "index", "claude", sid, "/none", when, when, parent)
+    real, opened = Path.open, []
+    monkeypatch.setattr(Path, "open", lambda p, *a: opened.append(p.stem) or real(p, *a))
+    assert set(agent_history.indexed(["a", "sub", "gone"])) == {"a", "sub"}
+    assert sorted(opened) == ["a", "sub"]
 
 
 def test_writers_finds_the_session_that_named_the_folder(tmp_path, monkeypatch):
