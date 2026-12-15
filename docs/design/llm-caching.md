@@ -1,6 +1,7 @@
 # Design: prompt caching — where the classifier bill actually goes, and how to cut it
 
-Status: **measured + direction chosen**, implementation pending. Companion to
+Status: **option 1 built, off by default** (`TMUXRC_PROMPT_CACHE=1`); the billing A/B that
+would turn it on is still to run. Companion to
 [parse-cadence.md](parse-cadence.md), which decides *when* we call the LLM; this doc
 decides *what each call should cost*. Everything here is grounded in live probes run
 against the production model (Vertex `gemini-3.1-flash-lite`, 2026-08-15) and the fleet
@@ -50,6 +51,30 @@ against the flag-off fleet in telemetry.
 One trust caveat, hence the flag and the A/B: there is an unresolved mid-2026 report of
 this exact model reporting cached tokens in usage metadata while billing full price.
 The scoreboard for the A/B is the **GCP billing export**, not usage metadata.
+
+How it behaves, and why:
+
+- **Only the bare parser prompt is cached.** A request that names a cache cannot carry its
+  own system instruction, and `classify()` appends a hint to the prompt for a few screens
+  (Antigravity, Freehand, background terminals, the review tab). Moving those hints into
+  the user turn changed what the model answered, so hinted reads go out uncached, as before.
+- **A read never waits for the cache.** It is made, adopted and renewed on a background
+  thread, one attempt at a time; until it is ready, reads are uncached. If Vertex refuses a
+  cached read (400, 403, 404), the same read is sent again uncached, the cache is dropped,
+  and the next attempt is minutes away. A 429 or a timeout is the service, not the cache,
+  so it is not retried and takes the shared backoff.
+- **The name is the hash of model and prompt**, so a restart adopts the cache it left and a
+  prompt edit gets a new one. Use renews the one-hour TTL at its half; nothing deletes a
+  cache, an unused one expires.
+- **Same tokens, not always the same answer.** The total eval score is level with the flag
+  on, but not sample by sample: at temperature 0 an uncached read repeats its reply, while a
+  cached one can alternate between two. Borderline screens then flip, some for the better
+  and some for the worse (`220_claude_api_error_stops_the_turn` sometimes loses its
+  question, and its card reads "unknown"). This corrects "no behavior change" above, and is
+  the second reason, with billing, to A/B before turning it on.
+- **Storage is not in the cost readout.** Per-call cost prices cached tokens at the cached
+  rate, but the hourly storage and the one-time write belong to no call. Read them off the
+  billing export.
 
 ### 2. Conversation-shaped calls (append-only transcript per pane) — deferred
 

@@ -45,7 +45,7 @@ def _vertex_caller(model: str):
     from google.genai import types
 
     def call(system: str, text: str) -> dict | None:
-        resp = llm._client().models.generate_content(
+        resp = llm.generate(
             model=model,
             contents=[text],
             config=types.GenerateContentConfig(

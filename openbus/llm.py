@@ -22,7 +22,7 @@ from contextlib import suppress
 from functools import cache, partial
 from http.client import HTTPException
 
-from . import llm_compatible
+from . import classify, llm_compatible
 from .telemetry import emit_parse
 
 # config sorts above telemetry, on lines the compatible-endpoint client also fills in.
@@ -193,8 +193,8 @@ _slots = threading.BoundedSemaphore(_MAX_CALLS)
 
 
 def _generate(**kwargs):
-    """generate_content under the overall deadline (see _DEADLINE_S)."""
-    return _with_deadline(lambda: _client().models.generate_content(**kwargs), "vertex")
+    """generate() under the overall deadline (see _DEADLINE_S)."""
+    return _with_deadline(partial(generate, **kwargs), "vertex")
 
 
 def _with_deadline(request, backend: str):
@@ -286,6 +286,78 @@ def _build_client():
             "re-check TMUXRC_LLM_TIMEOUT_MS is still milliseconds"
         )
     return genai.Client(**where, http_options=types.HttpOptions(**http))
+
+
+# Explicit prompt cache (docs/design/llm-caching.md), off unless TMUXRC_PROMPT_CACHE=1: the
+# bare parser prompt sits in a Vertex CachedContent, named by its hash so a restart or
+# another daemon on the project finds it. It is only ever an optimization: a read never waits
+# for it, and one it fails goes out again uncached. Unused, it expires on its own.
+_CACHE_TTL_S = 3600
+_CACHE_RETRY_S = 300  # between attempts while the cache can't be made or used
+_caches: dict[str, dict] = {}  # display name -> {name, until, next}
+_caches_lock = threading.Lock()
+
+
+def _cached_prompt(model: str, system: str | None) -> str | None:
+    """The live cache holding `system`, or None to send it as is. Starts the work of
+    making or renewing one in the background, one attempt at a time."""
+    if (os.environ.get("TMUXRC_PROMPT_CACHE") != "1" or provider() != "vertex"
+            or system != classify.parser_prompt()):  # a prompt with a hint appended, say
+        return None
+    label = "tmux-rc-" + hashlib.sha256(f"{model}\n{system}".encode()).hexdigest()[:32]
+    now = time.time()
+    with _caches_lock:
+        entry = _caches.setdefault(label, {"name": None, "until": 0.0, "next": 0.0})
+        live = entry["name"] if now < entry["until"] else None
+        if now < entry["next"]:
+            return live
+        entry["next"] = now + _CACHE_RETRY_S
+    with suppress(RuntimeError):  # no thread to spare: the next attempt is as good
+        threading.Thread(target=_refresh_cache, args=(entry, live, label, model, system),
+                         daemon=True, name="prompt-cache").start()
+    return live
+
+
+def _refresh_cache(entry: dict, live: str | None, label: str, model: str, system: str) -> None:
+    """Renew the `live` cache, else adopt the one already on the project, else make it."""
+    t0, ttl = time.time(), f"{_CACHE_TTL_S}s"
+    fresh = {"name": None, "until": 0.0}
+    try:
+        caches = _client().caches
+        name = live or next(
+            (c.name for c in caches.list() if c.display_name == label), None)
+        if name:
+            caches.update(name=name, config={"ttl": ttl})
+        else:
+            name = caches.create(model=model, config={
+                "display_name": label, "system_instruction": system, "ttl": ttl}).name
+        # Counted from before the request, less a minute, so it is never used past its end.
+        fresh = {"name": name, "until": t0 + _CACHE_TTL_S - 60, "next": t0 + _CACHE_TTL_S / 2}
+    except Exception as e:  # noqa: BLE001 - reads go on uncached
+        logger.warning("Prompt cache unavailable, retrying in %ds: %s", _CACHE_RETRY_S, e)
+    with _caches_lock:
+        entry.update(fresh)
+
+
+def generate(*, model: str, contents: list, config):
+    """generate_content, with the parser prompt read from its cache when there is one."""
+    send = partial(_client().models.generate_content, model=model, contents=contents)
+    cached = _cached_prompt(model, config.system_instruction)
+    if not cached:
+        return send(config=config)
+    try:
+        return send(config=config.model_copy(
+            update={"system_instruction": None, "cached_content": cached}))
+    except Exception as e:
+        if getattr(e, "code", None) not in (400, 403, 404):  # not about the cache
+            raise
+        resp = send(config=config)  # raises if the request itself was at fault
+        logger.warning("Prompt cache refused, dropping it: %s", e)
+    with _caches_lock:
+        for entry in _caches.values():
+            if entry["name"] == cached:  # not one made since
+                entry.update(name=None, until=0.0, next=time.time() + _CACHE_RETRY_S)
+    return resp
 
 
 # Shared backoff for OPERATIONAL failures. Vertex quota errors come in bursts; without a
