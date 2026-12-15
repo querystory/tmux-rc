@@ -1256,7 +1256,7 @@ def _heading(lead: list[str]) -> str:
     rows = above.strip().split("\n")
     if rows[-1].startswith("#"):
         title = rows[-1].lstrip("#").strip()
-        if (closed := title.rstrip("#")).endswith(" "):  # "## Title ##", not "## C#"
+        if (closed := title.rstrip("#")).endswith((" ", "\t")):  # "## Title ##", not "## C#"
             title = closed.strip()
         return title.replace("**", "").replace("`", "")
     row = rows[0].lstrip()
@@ -1284,7 +1284,8 @@ def _opens_block(row: str) -> bool:
     or rule) rather than running on from the line above."""
     return (_list_item(row) or not row.split(" ", 1)[0].strip("#")
             or row.startswith(("```", "~~~", "|"))
-            or (row[:1] in "-*_" and len(row) > 2 and not "".join(row.split()).strip(row[:1])))
+            or (len(mark := "".join(row.split())) > 2 and mark[0] in "-*_"
+                and not mark.strip(mark[0])))
 
 
 def _set_apart(reply: str | None) -> list[dict]:
@@ -1337,6 +1338,8 @@ def _ends_on(screen: str, said: str) -> bool:
     """Whether the screen shows the end of `said`, Markdown as the agent wrote it: its last
     letters, with a link read as its label (Claude Code) or with its target (Codex). A few
     letters are in any text by chance, so a short one's rows have to stand there whole."""
+    said = "\n".join(row for row in said.split("\n")  # a fence, its language too, isn't drawn
+                     if not row.lstrip().startswith(("```", "~~~")))
     for fold in (lambda t: _LINK_TARGET_RE.sub(r"\1", t), lambda t: t.replace("](", "] (")):
         end = _letters(fold(said))[-80:]
         if len(end) >= 20:
@@ -1344,8 +1347,7 @@ def _ends_on(screen: str, said: str) -> bool:
                 return True
             continue
         want, shown = ("\n".join(["", *(r for row in fold(t).split("\n")
-                                        if not row.lstrip().startswith(("```", "~~~"))
-                                        and (r := row.strip().lstrip("●•▎│┃❯›$>#- "))), ""])
+                                        if (r := row.strip().lstrip("●•▎│┃❯›$>#- "))), ""])
                        for t in (said.replace("**", "").replace("`", ""),
                                  _FRAME_BARS_RE.sub("", screen)))
         if want.strip() and want in shown:
@@ -1963,7 +1965,7 @@ def classify(  # noqa: PLR0913
             continue
         text, exact = shown  # noqa: PLW2901
         if not any(f"\n{text}\n" in f"\n{b}\n" if exact
-                   else _same(text, h, b) or f" {bare(text)} " in f" {bare(b)} "
+                   else _same(text, h, b) or bare(text) in map(bare, b.split("\n"))
                    for h, b in blocks):
             _offer(label or _first_words(text), text, code=True)
     question = result.get("question")

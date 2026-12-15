@@ -129,6 +129,9 @@ CASES = {
         [("For the sign", "**Run**\n```\nmake seeds\n```")]),
     "a quote ending in a heading, straight above prose": (
         "**For the sign**\n\n> ### Pickup\nOutside.", [], [("For the sign", "### Pickup")]),
+    "a short reply, its fence's language not on screen": (
+        "**Run**\n\n```sh\nmake seeds\n```\n\nOr `make water`.", ["make water"],
+        [("Run", "make seeds"), ("Picked", "make water")]),
     "a quote opening in bold italics that runs on unmarked": (
         "## C#\n\n> ***Important***: bring gloves.\nMeet at the north gate.", [],
         [("C#", "***Important***: bring gloves.\nMeet at the north gate.")]),
@@ -244,9 +247,10 @@ def test_a_pick_takes_the_message_that_spells_it_so():
 
 def test_a_screen_command_longer_than_the_blocks_is_its_own():
     reply = "Run:\n\n```sh\nmake seeds\n```"
-    screen = f"{VISIBLE_SCREEN}\n$ make seeds north\n● Run:\n\n  make seeds\n\n❯ "
-    assert _copies(reply, ["make seeds north"], screen=screen)[0] == [
-        ("Code: make seeds", "make seeds"), ("Picked", "make seeds north")]
+    for other in ("make seeds north", "make"):  # nor is a shorter one a part of it
+        screen = f"{VISIBLE_SCREEN}\n$ {other}\n● Run:\n\n  make seeds\n\n❯ "
+        assert _copies(reply, [other], screen=screen)[0] == [
+            ("Code: make seeds", "make seeds"), ("Picked", other)]
 
 
 def test_a_short_command_that_wraps_is_seen():
