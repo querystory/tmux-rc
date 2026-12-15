@@ -1934,9 +1934,16 @@ def pin_session(pane_id: str, body: PinBody, request: Request) -> dict:
     detail = f"unpin={body.unpin}"
     session = None
     if not body.unpin:
-        # None that can be told: the pane is pinned.
-        with suppress(HTTPException, OSError, subprocess.CalledProcessError):
-            session = _pane_session(pane_id, body.birth)[1].session_id
+        try:
+            pane, s, _ = _pane_session(pane_id, body.birth)
+            # Not one suspended behind the shell in front, which restore doesn't count either.
+            if tmux.proc_stat(s.pid)[2:3] == tmux.proc_stat(pane.pid)[5:6]:
+                session = s.session_id
+        except HTTPException as e:
+            if not isinstance(e.__cause__, expunge.Refused):  # the pane is gone, or another's
+                _refuse(request, "pin_session", detail, e.status_code, e.detail)
+        except (OSError, subprocess.CalledProcessError):
+            pass  # no session that can be told: the pane is pinned
     try:
         found = app.state.watcher.pin(pane_id, body.birth, session, body.unpin)
     except OSError as e:

@@ -111,11 +111,10 @@ def test_a_sample_from_before_the_pin_is_not_its_session():
     assert shown(pins, [B], {("%2", "20"): "s-a"}) == ["%2"]
 
 
-def test_a_shells_pin_ends_with_it_not_with_an_agent_suspended_behind():
-    shell, pins = pane("%1", "10", tool="shell"), SessionPins()
-    pins.pin(shell.uid, shell.card, "s-suspended")
-    assert shown(pins, [shell]) == ["%1"]
-    assert shown(pins, [B], {("%2", "20"): "s-suspended"}) == []
+def test_a_session_sampled_just_before_its_pane_closed_is_the_one_waited_for(pins):
+    cleared = {("%1", "10"): "s-cleared"}
+    assert shown(pins, [B], cleared) == []
+    assert shown(pins, [B, C], {("%2", "20"): "s-a", ("%3", "30"): "s-cleared"}) == ["%3"]
 
 
 def test_unpin_from_the_card_of_a_pane_the_pin_has_left(pins):
@@ -224,14 +223,26 @@ def test_an_input_driven_read_keeps_the_pin(agents, tmp_path):
     assert pinned(w) == [keep]
 
 
-def test_the_tap_binds_the_session_held_then_with_no_history_database(
-        agents, tmp_path, monkeypatch):
+@pytest.mark.parametrize(("front", "bound"), [(True, "s"), (False, None)])
+def test_the_tap_binds_the_session_in_front_with_no_history_database(
+        agents, tmp_path, monkeypatch, front, bound):
     agents.serve()
     keep = agents.open("s-keep")
     w = daemon(tmp_path, history=False)
-    monkeypatch.setattr(S, "_pane_session", lambda *_a: (None, SimpleNamespace(session_id="s"), ()))
+    birth = w.pane_birth(keep)
+    found = SimpleNamespace(session_id="s", pid=int(birth) if front else 1)  # 1: suspended
+    monkeypatch.setattr(S, "_pane_session", lambda *_a: (tmux.find_pane(keep), found, ()))
+    r = TestClient(S.app).post(f"/api/panes/{keep.replace('%', '%25')}/pin", json={"birth": birth})
+    assert r.status_code == 200
+    assert json.loads(session_pins.store().read_text())[0]["session"] == bound
+    assert pinned(w) == pinned(daemon(tmp_path, history=False)) == [keep]
+
+
+def test_a_pane_closed_since_the_last_tick_is_refused(agents, tmp_path):
+    agents.serve()
+    keep, _other = agents.open("s-keep"), agents.open("s-other")
+    w = daemon(tmp_path)
+    tmux._run(["kill-pane", "-t", keep])
     r = TestClient(S.app).post(f"/api/panes/{keep.replace('%', '%25')}/pin",
                                json={"birth": w.pane_birth(keep)})
-    assert r.status_code == 200
-    assert json.loads(session_pins.store().read_text())[0]["session"] == "s"
-    assert pinned(w) == pinned(daemon(tmp_path, history=False)) == [keep]
+    assert r.status_code == 404 and not session_pins.store().exists()

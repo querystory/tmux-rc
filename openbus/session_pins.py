@@ -39,15 +39,12 @@ class SessionPins:
         return self._shown.get((card.get("pane_id"), card.get("birth")))
 
     def pin(self, uid: str, card: dict, session: str | None) -> None:
-        """Pin the pane on `card`, holding `session` if that can be told: not one suspended
-        behind the shell on screen."""
+        """Pin the pane on `card`, holding `session` if that can be told."""
         with self._lock:
             if self.at(card):
                 return
             now = time.time()
-            scratch.save(store(), [*_load(), {
-                "pane": uid, "session": None if card.get("tool") == "shell" else session,
-                "at": now}])
+            scratch.save(store(), [*_load(), {"pane": uid, "session": session, "at": now}])
             self._shown = {**self._shown, (card["pane_id"], card["birth"]): now}
 
     def unpin(self, at: float) -> None:
@@ -65,14 +62,14 @@ class SessionPins:
         with self._lock:
             saved = _load()
             here = {pane_key(server, p.id, p.pid): (p.id, p.pid) for p in panes}
-            homes = {sessions[key]: uid for uid, key in here.items() if key in sessions}
+            held = {pane_key(server, *key): session for key, session in sessions.items()}
+            homes = {session: uid for uid, session in held.items() if uid in here}
             taken, pins = {p["pane"] for p in saved} & here.keys(), []
             for pin in saved:
                 uid, session = pin["pane"], pin["session"]
-                if uid in here:
-                    if sampled >= pin["at"]:
-                        session = sessions.get(here[uid], session)
-                elif home := homes.get(session):
+                if sampled >= pin["at"]:  # a pane closed since the sample, too
+                    session = held.get(uid, session)
+                if uid not in here and (home := homes.get(session)):
                     if home in taken:
                         continue
                     taken.add(uid := home)
