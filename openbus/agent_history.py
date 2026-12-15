@@ -234,6 +234,19 @@ def _root(e: dict, by_id: dict) -> dict:
     return e
 
 
+def openers(urls: set[str]) -> dict[str, list[dict]]:
+    """{PR link: the top-level sessions that opened it}, for those of `urls` (lowercase) the
+    index knows: several when a session was copied (Move), each copy keeping its past."""
+    entries = list(_entries())
+    by_id = {e.get("session_id"): e for e in entries}
+    found: dict[str, dict[str, dict]] = {}
+    for e in entries:
+        for url in {u.lower() for u in e.get("prs") or []} & urls:
+            root = _root(e, by_id)
+            found.setdefault(url, {})[root["session_id"]] = root
+    return {url: list(by.values()) for url, by in found.items()}
+
+
 def writers(pattern: str, due: dict[str, float], slack: float = 600) -> dict:
     """{name: the top-level session that wrote it} for each name in `due` (name -> when it
     appeared): the latest-started session active around that time whose transcript has a

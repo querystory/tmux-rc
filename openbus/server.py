@@ -95,6 +95,7 @@ from . import (  # noqa: E402
     google_quota,
     mentions,
     plan_usage,
+    pull_requests,
     report,
     restore,
     scratch,
@@ -902,6 +903,15 @@ def get_usage(past: float = 0):
     view's sawtooth)."""
     usage = getattr(app.state, "usage", None)
     return {"accounts": usage.report(past=past) if usage else []}
+
+
+@app.get("/api/prs")
+def get_prs():
+    """Every open PR the user has, and those the panes work on: whose turn each is, and the
+    agent session it belongs to (pull_requests.py). Answers at once with what was last read;
+    asking is what keeps it fresh."""
+    w = app.state.watcher
+    return pull_requests.report(w.open_prs(), w.states, lambda e: live.running_pane(e, w))
 
 
 @app.get("/api/state")

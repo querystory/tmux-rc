@@ -31,6 +31,7 @@ shaped for the phone and carries only the events new since the last parse.
 | `GET /api/panes/{id}/history` | Colored scrollback rows above a live frame (`?before=&lines=`) |
 | `GET /api/history` | Fleet activity over time; `?before=<epoch ms>` pages back |
 | `GET /api/usage` | Each Claude and Codex account's plan windows, trend and projection ([design](design/plan-usage.md)) |
+| `GET /api/prs` | Your open PRs and the panes': whose turn each is, and the agent session it belongs to |
 | `GET /api/recent` | Panes and scratch pages last opened |
 | `GET /api/version` | Web-asset hash plus feature flags the client gates on (`live_enabled`, `docs`, `scratch`) |
 

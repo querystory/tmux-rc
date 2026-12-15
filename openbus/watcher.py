@@ -1268,6 +1268,11 @@ class Watcher:
                 indexed[key] = {**(previous or pr), **({"session": sid} if sid else {})}
             self._prs[pane_id] = list(indexed.values())[-MAX_PRS_PER_PANE:]
 
+    def open_prs(self) -> dict:
+        """The user's open PRs and the panes' (PRTitles.open_prs)."""
+        return self._pr_titles.open_prs({(q["repo"].lower(), q["number"]) for s in self.states
+                                         for q in s.get("prs") or []})
+
     def session_prs(self, pane_id: str, session_id: str) -> list[dict]:
         """The PRs the pane's session worked on, finished ones too. An untagged one (an older
         card's, or Codex's, which this can't tell apart) may be its, so it counts."""
