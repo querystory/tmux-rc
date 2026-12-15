@@ -1584,7 +1584,7 @@ def side_by_side_start(body: SideBySideBody, request: Request):
         if e.get("pane"):
             _opened(e["pane"])
     app.state.watcher.nudge()  # the runs are no pane's: the other clients read them now
-    return run
+    return side_by_side.shown(run["id"])
 
 
 def _side_by_side(request: Request | None, act: Callable, *args):
@@ -1609,7 +1609,7 @@ def side_by_side_pick(run_id: str, body: SideBySidePick, request: Request):
     run = _side_by_side(request, side_by_side.pick, run_id, body.entry)
     _audit(request, "side_by_side_pick", "-", f"run={run['id']} entry={body.entry}")
     app.state.watcher.nudge()
-    return run
+    return side_by_side.shown(run["id"])
 
 
 @app.post("/api/side-by-side/{run_id}/commit")
@@ -1618,7 +1618,7 @@ def side_by_side_commit(run_id: str, body: SideBySideEntryBody, request: Request
     run = _side_by_side(request, side_by_side.commit, run_id, body.entry)
     _audit(request, "side_by_side_commit", "-", f"run={run['id']} entry={body.entry}")
     app.state.watcher.nudge()
-    return run
+    return side_by_side.shown(run["id"])
 
 
 @app.post("/api/side-by-side/{run_id}/discard")
@@ -1631,7 +1631,7 @@ def side_by_side_discard(run_id: str, body: SideBySideDiscard, request: Request)
     _audit(request, "side_by_side_discard", closed or "-",
            f"run={run_id[:20]} entry={body.entry}" + (" delete" if body.delete else ""))
     app.state.watcher.nudge()
-    return side_by_side.get(run_id)
+    return side_by_side.shown(run_id)
 
 
 @app.post("/api/teleport")

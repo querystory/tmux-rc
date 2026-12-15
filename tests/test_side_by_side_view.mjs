@@ -100,7 +100,7 @@ test("a later turn's changes show, however quick, and only on the server that op
       await page.route("**/api/side-by-side", async (r) => { const res = await r.fetch(), d = await res.json();
         d.runs[0].entries.forEach((e) => { e.server = "demo"; }); d.runs[0].entries[2].pane = "%31"; // idle: read at its turn's end
         d.server = server; await r.fulfill({ json: d }); });
-      await page.route("**/api/side-by-side/*/2", (r) => r.fulfill({ json: { files: changed ? [{ path: "late.ts", added: 1, removed: 0 }] : [], diff: "", cut: false, commits: 0, uncommitted: 0 } }));
+      await page.route("**/api/side-by-side/*/2", (r) => r.fulfill({ json: { commits: 0, elsewhere: 0, uncommitted: +changed } }));
       // A first poll as it is; a long one only once told to, its idle panes read again after a
       // turn, their state_since kept as the watcher keeps it.
       await page.route("**/api/state*", async (r) => { try { if (r.request().url().includes("?v=")) await (told ? new Promise(() => {}) : turn);
@@ -108,10 +108,10 @@ test("a later turn's changes show, however quick, and only on the server that op
         d.version = version++; if (changed) { told = true; d.panes.forEach((p) => { p.parsed_at += 5; }); } await r.fulfill({ json: d }); } catch (e) { if (!/closed/.test(e.message)) throw e; } });
     });
     const codex = page.locator(".sbs-entry").nth(2);
-    await page.waitForFunction(() => /No changes/.test(document.querySelectorAll(".sbs-entry")[2]?.textContent));
+    await page.waitForFunction(() => /No files changed/.test(document.querySelectorAll(".sbs-entry")[2]?.textContent));
     assert.match(await codex.textContent(), /Open pane/);
     changed = true; server = "rebooted"; poll();
-    await page.waitForFunction(() => /late\.ts/.test(document.querySelectorAll(".sbs-entry")[2].textContent));
+    await page.waitForFunction(() => !/No files changed/.test(document.querySelectorAll(".sbs-entry")[2].textContent));
     assert.match(await codex.textContent(), /Window closed/);
     assert.doesNotMatch(await codex.textContent(), /Open pane/);
   } finally { await api.close(); }
@@ -127,14 +127,14 @@ test("an agent that exits unseen has its changes read again with its exit", { sk
         d.runs[0].entries.forEach((e) => { e.server = "gone"; }); // no pane, so no turn to see
         if (exited) d.runs[0].entries[2].exit = { code: 0, output: "done" };
         await r.fulfill({ json: d }); });
-      await page.route("**/api/side-by-side/*/2", (r) => r.fulfill({ json: { files: exited ? [{ path: "late.ts", added: 1, removed: 0 }] : [], diff: "", cut: false, commits: 0, uncommitted: 0 } }));
+      await page.route("**/api/side-by-side/*/2", (r) => r.fulfill({ json: { commits: 0, elsewhere: 0, uncommitted: +exited } }));
       await page.route("**/api/state*", async (r) => { try { if (r.request().url().includes("?v=")) await (told ? new Promise(() => {}) : turn);
         const res = await r.fetch({ url: r.request().url().replace(/\?.*/, ""), timeout: 0 }), d = await res.json();
         if (exited) { d.side_by_side = "exited"; told = true; } await r.fulfill({ json: d }); } catch (e) { if (!/closed/.test(e.message)) throw e; } });
     });
-    await page.waitForFunction(() => /No changes/.test(document.querySelectorAll(".sbs-entry")[2]?.textContent));
+    await page.waitForFunction(() => /No files changed/.test(document.querySelectorAll(".sbs-entry")[2]?.textContent));
     exited = true; poll();
-    await page.waitForFunction(() => /late\.ts/.test(document.querySelectorAll(".sbs-entry")[2].textContent));
+    await page.waitForFunction(() => !/No files changed/.test(document.querySelectorAll(".sbs-entry")[2].textContent));
   } finally { await api.close(); }
 });
 
@@ -148,7 +148,7 @@ test("opening the view reads each entry once, and shows no state it does not kno
       await page.route("**/api/side-by-side/*/*", (r) => { asked.push(r.request().url().slice(-1)); return r.fallback(); });
     });
     await page.click("#side-by-side");
-    await page.waitForSelector(".sbs-entry details");
+    await page.waitForSelector(".sbs-entry .sbs-pages");
     await page.waitForTimeout(500);
     assert.deepEqual(asked.sort(), ["0", "1", "2"]);
 
@@ -176,7 +176,7 @@ test("a pane just opened is starting, not closed", { skip }, async () => {
         await r.fulfill({ json: d }); });
     });
     await page.waitForFunction(() => /Open pane/.test(document.querySelector(".sbs-grid")?.textContent));
-    const state = (n) => page.locator(".sbs-entry .stale-head small").nth(n).textContent();
+    const state = async (n) => (await page.locator(".sbs-entry .stale-head small").nth(n).textContent()).split(" · ")[0];
     assert.equal(await state(0), "Starting");
     assert.equal(await state(1), "Window closed");
     assert.equal(await state(2), "Starting"); // idle as it loads, with nothing changed yet: not Just finished
@@ -189,28 +189,28 @@ test("a repaint keeps the keyboard's place, and a slow reading never replaces a 
   try {
     let reads = 0;
     const page = await api.open(demo.PHONE, "light", "#view=compare");
-    await page.waitForSelector(".sbs-entry details");
+    await page.waitForSelector(".sbs-entry .sbs-pages");
     const held = [];
     await page.route("**/api/side-by-side/*/2", async (r) => { const n = ++reads; if (n === 1) await new Promise((go) => held.push(go));
-      await r.fulfill({ json: { files: [{ path: `read-${n}.ts`, added: 1, removed: 0 }], diff: "", cut: false, commits: 0, uncommitted: 0 } }); });
+      await r.fulfill({ status: 409, json: { detail: `Reading ${n}` } }); });
     const refresh = () => page.evaluate(() => document.querySelector('.sbs-card [data-act="refresh"]').click());
     await page.focus('.sbs-entry [data-pick="1"]');
     await refresh(); await page.waitForFunction(() => true); while (!held.length) await page.waitForTimeout(50);
     await refresh();
-    await page.waitForFunction(() => /read-2\.ts/.test(document.querySelector(".sbs-grid").textContent));
+    await page.waitForFunction(() => /Reading 2/.test(document.querySelector(".sbs-grid").textContent));
     assert.equal(await page.evaluate(() => document.activeElement.dataset.pick), "1");
     held[0](); await page.waitForTimeout(500);
-    assert.match(await page.textContent(".sbs-grid"), /read-2\.ts/);
+    assert.match(await page.textContent(".sbs-grid"), /Reading 2/);
   } finally { await api.close(); }
 });
 
 // The demo's run, changed by `edit`, and what `facts` says of each entry.
 const withRun = (edit, facts) => async (page) => {
   await page.route("**/api/side-by-side", async (r) => { const res = await r.fetch(), d = await res.json(); edit(d.runs[0], d); await r.fulfill({ json: d }); });
-  if (facts) await page.route(/side-by-side\/\w+\/\d$/, (r) => r.fulfill({ json: { files: [{ path: "a.ts", added: 1, removed: 0 }], diff: "", cut: false, commits: 0, elsewhere: 0, uncommitted: 0, ...facts[+r.request().url().slice(-1)] } }));
+  if (facts) await page.route(/side-by-side\/\w+\/\d$/, (r) => r.fulfill({ json: { commits: 0, elsewhere: 0, uncommitted: 0, ...facts[+r.request().url().slice(-1)] } }));
 };
 
-test("several runs waiting are listed, and a run's cards show each report, or its pane's headline until then", { skip }, async () => {
+test("several runs waiting are listed, and a run's cards lead with their pages, or the pane's headline until then", { skip }, async () => {
   const api = await demo.startDemo();
   try {
     const page = await api.open(demo.PHONE, "light", "", undefined, withRun((_run, d) => { d.runs[1].pick = null; }));
@@ -219,11 +219,15 @@ test("several runs waiting are listed, and a run's cards show each report, or it
     await page.waitForSelector(".sbs-run");
     assert.equal(await page.locator(".sbs-run").count(), 2);
     await page.click(".sbs-run");
-    await page.waitForSelector(".sbs-report img:not([hidden])");
+    await page.waitForSelector(".sbs-pages img:not([hidden])");
     const card = (n) => page.locator(".sbs-entry").nth(n);
-    assert.equal(await card(0).locator(".sbs-report span").textContent(), "Empty CSV: zero rows, with a test");
-    assert.match(await card(0).locator(".sbs-report a").getAttribute("href"), /\/scratch\/side-by-side-3c9e51d0-1-opencode\/$/);
-    assert.equal(await card(2).locator(".sbs-report").count(), 0);
+    assert.equal(await card(0).locator(".sbs-pages span").textContent(), "Empty CSV: zero rows, with a test");
+    assert.equal(await card(0).locator(".sbs-pages small").textContent(), "The parser drops blank lines; a new test covers an empty file.");
+    assert.match(await card(0).locator(".sbs-pages a").getAttribute("href"), /\/scratch\/side-by-side-3c9e51d0-1-opencode\/$/);
+    assert.deepEqual(await card(1).locator(".sbs-pages span").allTextContents(), ["Empty CSV now imports nothing", "CSV edge cases, before and after"]);
+    assert.match(await card(1).locator("small").first().textContent(), /Small 2 · \$0\.04$/);
+    assert.doesNotMatch(await page.textContent(".sbs-grid"), /\+\d|csv\.ts/); // no line counts, no file names
+    assert.equal(await card(2).locator(".sbs-pages").count(), 0);
     assert.match(await card(2).locator(".sbs-now").textContent(), /major upgrades/);
     await page.click('[data-act="runs"]');
     await page.waitForSelector(".sbs-run");
@@ -247,6 +251,26 @@ test("an idle agent never asked for a report is asked on a tap, through its pane
     assert.equal(sent.length, 1);
     assert.equal(decodeURIComponent(sent[0][0]), "%22"); // its own pane
     assert.match(sent[0][1], /^When you finish, write a short report .*\/side-by-side-8a41f2c7-1-opencode\/\./);
+  } finally { await api.close(); }
+});
+
+test("with no page a card has its agent's closing message, and with neither it says so", { skip }, async () => {
+  const api = await demo.startDemo();
+  try {
+    const page = await api.open(demo.PHONE, "light", "#view=compare", undefined, withRun((run) => {
+      run.entries.forEach((e) => Object.assign(e, { pages: [], pane: "%901", started: 1 }));
+      run.entries[0].reply = "Blank rows are dropped.\n\n- **Two** files, <b>one</b> test\n" + "- And another\n".repeat(20);
+      run.entries[1].said = "Filtered the blank rows";
+    }));
+    const card = (n) => page.locator(".sbs-entry").nth(n), reply = card(0).locator(".sbs-reply");
+    await page.waitForFunction(() => /Window closed/.test(document.querySelector(".sbs-grid")?.textContent));
+    assert.equal(await reply.locator("strong").textContent(), "Two");
+    assert.equal(await reply.locator("b").count(), 0); // an agent's HTML stays text
+    const folded = (await reply.boundingBox()).height;
+    await reply.locator("summary").click();
+    assert.ok((await reply.boundingBox()).height > folded);
+    assert.equal(await card(1).locator(".sbs-now").textContent(), "Filtered the blank rows");
+    assert.match(await card(2).textContent(), /It left no page and no closing message\./);
   } finally { await api.close(); }
 });
 
@@ -278,17 +302,16 @@ test("a card says when its agent needs you, or has exited", { skip }, async () =
   try {
     const page = await api.open(demo.PHONE, "light", "#view=compare", undefined, withRun((run) => {
       Object.assign(run.entries[0], { pane: "%48", ask: "When you finish, write a report." }); // the demo's pane that asks
-      delete run.entries[0].report;
+      run.entries[0].pages = [];
       Object.assign(run.entries[1], { pane: "%901", started: 1, exit: { code: 1, output: "error: no such model <x>" } });
       run.entries[2].exit = { code: 2, output: "" }; // its pane is still there, as remain-on-exit leaves it
-    }, [{ diff: "diff --git a/a.ts b/a.ts\nold mode 100644\nnew mode 100755\nindex 1..2\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1,2 @@\n one\n+two\n" }]));
+    }));
     const card = (n) => page.locator(".sbs-entry").nth(n);
     await page.waitForFunction(() => document.querySelector(".sbs-entry .sbs-need"));
     assert.match(await card(0).locator(".sbs-need").textContent(), /^Needs you$/);
     assert.equal(await card(0).locator("[data-request]").count(), 0); // Enter would answer its question
     assert.match(await card(1).textContent(), /Exited.*Exited with code 1\. The last it showed:error: no such model <x>/s);
     assert.match(await card(2).textContent(), /Exited.*Exited with code 2\./s);
-    assert.equal(await card(0).locator("details pre").textContent(), "old mode 100644new mode 100755@@ -1 +1,2 @@ one+two");
   } finally { await api.close(); }
 });
 
@@ -379,7 +402,7 @@ test("a discard waits for a pick and a second tap", { skip }, async () => {
       if (act === "pick") run.pick = entry; else Object.assign(run.entries[entry], sent.length > 2 ? { deleted: 22, kept: null } : { discarded: 1, kept: { why: "it has uncommitted changes", left: ["__pycache__/", "notes.txt", ...Array.from({ length: 20 }, (_, i) => `f${i}.txt`)], count: 22, id: "abc" } });
       return r.fulfill({ json: run });
     });
-    await page.waitForFunction(() => /No changes/.test(document.querySelectorAll(".sbs-entry")[2]?.textContent));
+    await page.waitForFunction(() => /No files changed/.test(document.querySelectorAll(".sbs-entry")[2]?.textContent));
     const card = (n) => page.locator(".sbs-entry").nth(n);
     assert.equal(await page.locator("[data-ask]").count(), 0); // nothing picked: nothing to discard
     await card(0).locator("[data-pick]").click();

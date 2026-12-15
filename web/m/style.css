@@ -1736,10 +1736,14 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 /* The prompt, two lines until tapped open. */
 .sbs-prompt { margin: 8px 0 4px; font-size: 15px; } .sbs-prompt summary { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; list-style: none; cursor: pointer; }
 .sbs-prompt summary::-webkit-details-marker { display: none; } .sbs-prompt[open] summary { display: block; }
-.sbs-now { margin: 4px 0 12px; font-size: 14px; } .sbs-ask-report { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; margin: 0 0 12px; padding: 0 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--fg); } /* A report's row, its thumbnail the width of the card: the pages are what is compared. */
-.sbs-report { margin: 0 0 8px; } #dash-page .sbs-report a { grid-template-columns: minmax(0, 1fr) auto; border-top: 0; }
-#dash-page .sbs-report a img { grid-area: 1 / 1 / 2 / 3; width: 100%; height: auto; aspect-ratio: 2 / 1; margin: 0 0 8px; }
-#dash-page .sbs-report a :is(span, small) { grid-column: 1; } #dash-page .sbs-report a :is(.link-state, svg) { grid-row: 2 / 4; grid-column: 2; }
+.sbs-now { margin: 4px 0 12px; font-size: 14px; } .sbs-ask-report { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; margin: 0 0 12px; padding: 0 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--fg); }
+/* Its first page's thumbnail is the width of the card and whole, as the pages are what is compared. Any more are rows. */
+.sbs-pages { margin: 0 0 10px; } #dash-page .sbs-pages a:first-child { grid-template-columns: minmax(0, 1fr) auto; padding-top: 0; border-top: 0; } .sbs-pages a span { font-weight: 600; } #dash-page .sbs-pages a small { font-size: 13px; }
+#dash-page .sbs-pages a:first-child img { grid-area: 1 / 1 / 2 / 3; width: 100%; height: auto; aspect-ratio: 8 / 5; margin: 0 0 8px; }
+#dash-page .sbs-pages a:first-child :is(span, small) { grid-column: 1; } #dash-page .sbs-pages a:first-child :is(.link-state, svg) { grid-row: 2 / 4; grid-column: 2; }
+/* Its closing message, its first lines until tapped open. */
+.sbs-reply { margin: 0 0 12px; } .sbs-reply summary { display: block; list-style: none; font-size: 14px; cursor: pointer; } .sbs-reply summary::-webkit-details-marker { display: none; }
+.sbs-reply:not([open]) .chat-markdown { max-height: 180px; overflow: hidden; mask-image: linear-gradient(#000 130px, transparent 180px); } .sbs-reply .chat-markdown { overflow-wrap: anywhere; }
 .sbs-card > h3 { margin: 16px 0 4px; font-size: 13px; color: var(--muted); }
 .sbs-run { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 56px; padding: 8px 0; border: 0; border-top: 1px solid var(--line); background: none; color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
 .sbs-run > span:nth-child(2) { flex: 1; min-width: 0; } .sbs-run b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; } .sbs-run small { color: var(--muted); font-size: 12px; } .sbs-run > svg { flex: none; color: var(--muted); }
@@ -1747,16 +1751,13 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 .sbs-next { padding: 10px 12px; border-radius: 9px; background: var(--accent-bg); overflow-wrap: anywhere; }
 .sbs-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 12px; align-items: start; margin: 12px 0; }
 .sbs-entry { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); } .sbs-entry.picked { border-color: var(--accent); }
-.sbs-card { max-width: none; }
+.sbs-card { max-width: none; } .sbs-entry > .stale-acts:last-child { margin-bottom: 0; }
 .sbs-entry h3 { margin: 0; font-size: 15px; color: var(--fg); text-transform: none; letter-spacing: 0; overflow-wrap: anywhere; } .sbs-entry .stale-head > div { flex: 1; min-width: 0; } .sbs-entry code { overflow-wrap: anywhere; font-size: 12px; }
-.sbs-entry dl { display: grid; grid-template-columns: 70px minmax(0, 1fr); gap: 5px 8px; margin: 0 0 12px; font-size: 13.5px; } .sbs-entry dt { color: var(--muted); } .sbs-entry dd { margin: 0; } .sbs-entry dd small { display: block; color: var(--amber); }
 .sbs-need { display: inline-flex; align-items: center; gap: 4px; color: var(--amber) !important; font-weight: 600; }
 .sbs-next p { margin: 0 0 6px; } .sbs-next { margin: 0 0 12px; }
 .sbs-where { margin-bottom: 12px; padding: 10px 12px; border-radius: 9px; background: var(--amber-bg); font-size: 14px; } .sbs-where p { display: flex; gap: 8px; margin: 0; } .sbs-where svg { flex: none; } .sbs-where p svg { color: var(--amber); }
 .sbs-where button { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: 42px; margin-top: 10px; border-radius: 6px; } .sbs-where button[aria-disabled="true"] { opacity: .45; }
 .sbs-exit p { margin: 0 0 6px; color: var(--red); } .sbs-entry .sbs-exit pre { padding: 8px; border-radius: 6px; background: var(--raised); white-space: pre-wrap; overflow-wrap: anywhere; }
 .stale-acts .sbs-danger { color: var(--red); }
-.sbs-none { color: var(--amber); } .sbs-add { color: var(--accent); } .sbs-del { color: var(--red); } .sbs-at { color: var(--muted); }
-.sbs-entry details { border-top: 1px solid var(--line); } .sbs-entry summary { display: flex; gap: 8px; align-items: center; min-height: 40px; font-size: 13px; } .sbs-entry summary > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.sbs-entry pre { max-height: 60vh; margin: 0 0 10px; overflow: auto; font: 12px/1.5 var(--mono); } .sbs-entry pre span { display: block; width: max-content; min-width: 100%; white-space: pre; }
+.sbs-next summary { min-height: 40px; align-content: center; font-size: 13px; } .sbs-exit pre { max-height: 60vh; margin: 0 0 10px; overflow: auto; font: 12px/1.5 var(--mono); }
 .sbs-ask { margin-bottom: 12px; padding: 10px; border-radius: 9px; background: var(--amber-bg); font-size: 13.5px; } .sbs-ask p { margin: 0 0 8px; } .sbs-ask button { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; margin-right: 8px; padding: 0 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); } .sbs-ask .sbs-danger { color: var(--red); border-color: var(--red); }

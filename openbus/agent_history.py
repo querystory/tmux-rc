@@ -203,6 +203,16 @@ def _when(stamp) -> float:
         return 0.0
 
 
+def first_in(dirs: dict[str, str]) -> dict[str, dict]:
+    """{dir: the first top-level session started there} for each dir of `dirs` (dir -> the
+    harness) that has one."""
+    found: dict[str, dict] = {}
+    for e in sorted(_entries(), key=lambda e: _when(e.get("started"))):
+        if not e.get("parent_session") and e.get("harness") == dirs.get(e.get("cwd"), ""):
+            found.setdefault(e["cwd"], e)
+    return found
+
+
 def recent_dirs(limit: int = 30) -> list[str]:
     """Directories past agent sessions ran in, most recently active first, that still
     exist. Only top-level entries: a subagent runs in its parent's directory."""

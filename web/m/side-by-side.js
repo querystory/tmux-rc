@@ -5,16 +5,13 @@
 // `row` is the list's way in, shown while a run still waits on a pick or a discard.
 import { esc, home, isRunning, needsYou, paneHeadline, panePending, since, FILTERS } from "/m/pane-model.js";
 import { block } from "/m/composer.js";
+import { renderChatMarkdown } from "/chat-markdown.js";
 
 const JSON_POST = (body) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 const REFRESH_MS = 15000, OPENING_S = 30; // how long a pane just opened may take to reach /api/state
 export const settled = (run) => run.pick != null && run.entries.every((e, n) => n === run.pick || e.discarded);
 export const named = (e) => [e.label, e.model].filter(Boolean).join(" · ");
-// The diff's text by file, in the order its list of files has (git sorts both by path),
-// without the header lines that only repeat the name: what else it says (a mode, a rename)
-// is a change too. One without hunks keeps it all.
-export const byFile = (diff) => diff.split(/^(?=diff --git )/m).filter(Boolean).map((d) => { const at = d.search(/^@@ /m);
-  return at < 0 ? d : d.slice(0, at).split("\n").filter((l) => l && !/^(diff --git|index|---|\+\+\+) /.test(l)).map((l) => l + "\n").join("") + d.slice(at); });
+const changed = (f) => f.commits + f.elsewhere + f.uncommitted > 0;
 const some = (n, what) => `${n} ${what}${n === 1 ? "" : "s"}`;
 export function warning(n, src) {
   const times = { 2: "twice", 3: "three times", 4: "four times" }[n], lack = src ? [src.uncommitted && some(src.uncommitted, "uncommitted change"), src.submodules && "submodules", src.ignored?.length && `files git ignores (${src.ignored.join(", ")}${src.ignored.length > 2 ? "..." : ""})`].filter(Boolean) : [];
@@ -27,11 +24,10 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   const opened = new Set(), card = document.createElement("div");
   card.className = "restore-card sbs-card";
   const logo = (icon, size) => `<img src="${esc(logos[icon] || "/tmux-logomark.svg")}" alt="" width="${size}" height="${size}">`;
-  const plus = (n, sign) => (n ? `<span class="sbs-${sign === "+" ? "add" : "del"}">${sign}${n}</span>` : "");
 
   // --- The view ---
   const paneOf = (e) => e.pane && e.server === server && panes?.find((p) => p.pane_id === e.pane && String(p.birth) === String(e.birth));
-  // An agent at its prompt with no report, never one at a dialog that Enter would answer.
+  // An agent at its prompt with no page, never one at a dialog that Enter would answer.
   const askable = (e) => { const p = paneOf(e); return !!(e.ask && p && !e.exit && !e.discarded && p.activity === "idle" && !needsYou(p) && !panePending(p)); };
   function state(e, f) {
     if (e.error) return "Did not start";
@@ -39,25 +35,21 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     const p = paneOf(e), young = Math.abs(Date.now() / 1000 - e.started) < OPENING_S;
     // An agent sits idle while it loads, which the list calls Just finished.
     if (e.exit) return "Exited"; // before its pane: tmux can be told to keep an exited one
-    if (p && (panePending(p) || (young && !needsYou(p) && p.activity === "idle" && !f?.files?.length))) return "Starting";
+    if (p && (panePending(p) || (young && !needsYou(p) && p.activity === "idle" && !(f && changed(f))))) return "Starting";
     if (p) return states[Object.keys(FILTERS).find((f) => FILTERS[f](p))] || "Idle";
     return !panes ? "Loading" : e.server === server && young ? "Starting" : "Window closed";
   }
   function entry(run, e, n) {
     const f = facts[`${run.id}/${n}`], p = paneOf(e), picked = run.pick === n, dis = busy ? " disabled" : "";
-    const changed = !f ? "Reading its changes..." : f.error ? esc(f.error) : !f.files.length ? `<b class="sbs-none">No changes</b>`
-      : `${f.files.length} file${f.files.length > 1 ? "s" : ""} ${plus(f.files.reduce((a, x) => a + (x.added || 0), 0), "+")} ${plus(f.files.reduce((a, x) => a + (x.removed || 0), 0), "-")}`;
-    const rows = [["Changed", changed], ["Model", esc(e.ran || (e.model ? `${e.model} (asked for)` : "Not reported"))], ["Cost", esc(e.cost || "Not reported")],
-      ["Branch", `<code>${esc(e.branch)}</code>${f?.uncommitted ? `<small>${some(f.uncommitted, "change")} not committed to it</small>` : ""}`]];
-    const parts = f?.diff ? byFile(f.diff) : [];
-    const line = (l) => `<span class="${l[0] === "+" ? "sbs-add" : l[0] === "-" ? "sbs-del" : l[0] === "@" ? "sbs-at" : ""}">${esc(l) || " "}</span>`;
-    const fold = (key, summary, body) => `<details data-file="${esc(key)}"${opened.has(key) ? " open" : ""}><summary>${summary}</summary>${body}</details>`;
-    const files = e.error ? "" : (f?.files || []).map((x, i) => fold(`${run.id}/${n}/${x.path}`, `<span>${esc(x.path)}</span>${x.added == null ? "binary" : `${plus(x.added, "+")} ${plus(x.removed, "-")}`}`,
-      `<pre>${parts[i] ? parts[i].trimEnd().split("\n").map(line).join("") : "Past the end of the diff shown here."}</pre>`)).join("");
-    // What it did: its report once it lands, its pane's own headline until then (the last
-    // one seen, once the pane is gone), and an agent never asked for one can be, once idle.
-    // What git measured folds away below, for the pick.
-    const report = e.report ? `<div class="link-group sbs-report" data-report="${n}"></div>` : "", now = (!e.report || e.report.pending) && (p ? paneHeadline(p) : e.said);
+    const says = state(e, f), working = p && isRunning(p), now = p ? paneHeadline(p) : e.said, key = `${run.id}/${n}/reply`;
+    const about = [e.ran !== e.model && e.ran, e.cost, f && (f.error || (!changed(f) && "No files changed"))].filter(Boolean).map((x) => ` · ${esc(x)}`).join("");
+    // What it produced leads: its scratch pages, else its closing message, else the headline
+    // its pane shows, or last showed. An idle agent with no page can be asked for a report.
+    const listed = e.pages?.length ? `<div class="link-group sbs-pages" data-pages="${n}"></div>` : "";
+    const words = e.pages?.some((x) => !x.pending) ? ""
+      : e.reply && !working ? `<details class="sbs-reply" data-file="${key}"${opened.has(key) ? " open" : ""}><summary><div class="chat-markdown">${renderChatMarkdown(e.reply)}</div></summary></details>`
+      : now ? `<p class="sbs-now">${esc(now)}</p>`
+      : listed || working || e.exit || e.discarded || says === "Starting" || says === "Loading" ? "" : `<p class="muted">It left no page and no closing message.</p>`;
     const asks = askable(e) ? `<button type="button" class="sbs-ask-report" data-request="${n}"${dis}>${licon("fileText", 16)}Ask for a report</button>` : "";
     // An agent that went at once leaves nothing else to say why.
     const exit = e.exit ? `<div class="sbs-exit"><p>Exited with code ${e.exit.code}.${e.exit.output ? " The last it showed:" : ""}</p>${e.exit.output ? `<pre>${esc(e.exit.output)}</pre>` : ""}</div>` : "";
@@ -70,9 +62,8 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
           <button type="button" class="sbs-danger" data-discard="${n}"${dis}>${licon("trash", 16)}Discard</button><button type="button" data-act="cancel">Cancel</button></div>`
       : `<div class="stale-acts">${p ? `<a data-go="${esc(p.pane_id)}">${licon("terminal", 16)}Open pane</a>` : ""}${picked ? `<button type="button" data-pick="null"${dis}>${licon("x", 16)}Undo pick</button>`
         : run.pick != null ? `<button type="button" data-ask="${n}"${dis}>${licon("trash", 16)}Discard</button>` : ""}${!picked && !e.error ? `<button type="button" class="${run.pick == null ? "primary" : ""}" data-pick="${n}"${dis}>${licon("check", 16)}Pick</button>` : ""}</div>`;
-    return `<section class="sbs-entry${picked ? " picked" : ""}" aria-label="${esc(named(e))}"><div class="stale-head">${logo(e.icon, 20)}<div><h3>${esc(named(e))}</h3><small${p && needsYou(p) && !e.discarded ? ` class="sbs-need">${licon("alert", 12)}` : ">"}${esc(state(e, f))}</small></div>${picked ? `<span class="stale-chip done">${licon("circleCheck", 12)}Picked</span>` : ""}</div>
-      ${e.error ? `<p>${esc(e.error)}</p>` : `${report}${now ? `<p class="sbs-now">${esc(now)}</p>` : ""}${asks}`}${exit}${picked ? where(e, f, p, n) : ""}${acts}
-      ${e.error ? "" : fold(`${run.id}/${n}`, "<span>Changes and details</span>", `<dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>${files}${f?.cut ? '<p class="muted">The diff is cut at 200 KB. Open the pane for the rest.</p>' : ""}`)}</section>`;
+    return `<section class="sbs-entry${picked ? " picked" : ""}" aria-label="${esc(named(e))}"><div class="stale-head">${logo(e.icon, 20)}<div><h3>${esc(named(e))}</h3><small>${p && needsYou(p) && !e.discarded ? `<span class="sbs-need">${licon("alert", 12)}${esc(says)}</span>` : esc(says)}${about}</small></div>${picked ? `<span class="stale-chip done">${licon("circleCheck", 12)}Picked</span>` : ""}</div>
+      ${e.error ? `<p>${esc(e.error)}</p>` : `${listed}${words}${asks}`}${exit}${picked ? where(e, f, p, n) : ""}${acts}</section>`;
   }
   // Where a picked entry's work is: only what is committed to its branch is there to merge,
   // and some agents' sandboxes cannot commit in a worktree.
@@ -116,12 +107,12 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     const prompt = `${run.id}/prompt`;
     card.innerHTML = `<div class="landing-head">${runs.length > 1 ? `<button type="button" class="icon-button" data-act="runs" aria-label="All comparisons">${licon("back", 18)}</button>` : ""}<h2 tabindex="-1">Side by side</h2></div>
       <details class="sbs-prompt" data-file="${esc(prompt)}"${opened.has(prompt) ? " open" : ""}><summary>${esc(run.prompt)}</summary></details>
-      <p class="muted">${esc(home(run.repo))} · ${esc(run.from)} <code>${esc(run.base.slice(0, 7))}</code> · ${esc(since({ state_since: run.created }))} ago</p>
+      <p class="muted" title="${esc(run.repo)}">${esc(run.repo.split("/").pop())} · ${esc(run.from)} <code>${esc(run.base.slice(0, 7))}</code> · ${esc(since({ state_since: run.created }))} ago</p>
       <div class="sbs-grid">${run.entries.map((e, n) => entry(run, e, n)).join("")}</div>
       <div class="restore-actions">${run.pick == null ? `<button type="button" data-pick="-1"${busy ? " disabled" : ""}>Pick none of them</button>` : run.pick < 0 ? `<button type="button" data-pick="null"${busy ? " disabled" : ""}>Undo: none picked</button>` : ""}<button type="button" data-act="refresh">Refresh</button></div>
-      <p class="muted">Changes are measured with git. No tests are run here: open a pane to see what its agent ran. Model and cost are what the agent's own screen says.</p>`;
+      <p class="muted">Pages and messages are the agents' own words, and no tests are run here. Model and cost are what each agent's screen says, when it says.</p>`;
     card.querySelectorAll("[data-go]").forEach((a) => link(a, a.dataset.go));
-    card.querySelectorAll("[data-report]").forEach((el) => pages(el, [run.entries[el.dataset.report].report]));
+    card.querySelectorAll("[data-pages]").forEach((el) => pages(el, run.entries[el.dataset.pages].pages));
     const same = data ? card.querySelector(`[data-${data[0]}="${CSS.escape(data[1])}"]`) : on && card.querySelector(on.tagName);
     if (on) (same?.querySelector("summary") || same || card.querySelector("h2")).focus({ preventScroll: true });
   }
@@ -136,7 +127,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     loaded = Date.now(); readFor = run.id; seen = turns(run);
     await Promise.all(run.entries.map(async (e, n) => {
       if (e.error) return;
-      try { got[`${run.id}/${n}`] = await request(`/api/side-by-side/${run.id}/${n}`, {}, slow); } catch (err) { got[`${run.id}/${n}`] = { files: [], error: err.detail || err.message }; }
+      try { got[`${run.id}/${n}`] = await request(`/api/side-by-side/${run.id}/${n}`, {}, slow); } catch (err) { got[`${run.id}/${n}`] = { error: err.detail || err.message }; }
     }));
     if (mine !== reads) return; // a later reading is out, or in: this one is older
     facts = { ...facts, ...got };
@@ -160,7 +151,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     try {
       const run = await request(`/api/side-by-side/${at}/${path}`, JSON_POST(body), slow);
       lists++; loading = false; stamp = null; // a list asked for before this tap knows nothing of it: the next state lists again
-      runs = runs.map((r) => (r.id === run.id ? { ...run, entries: run.entries.map((e, n) => ({ exit: r.entries[n]?.exit, ...e })) } : r)); // exits come only with a list
+      runs = runs.map((r) => (r.id === run.id ? run : r));
       asking = null;
     } catch (err) { notice(err.detail || err.message, path === "commit" ? 20000 : 6000); } // a hook's reason takes reading
     busy = false; render(); read();

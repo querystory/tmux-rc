@@ -13,19 +13,18 @@ import os
 import secrets
 import shutil
 import subprocess
-import tempfile
 import threading
 import time
 from pathlib import Path
 
-from . import accounts, live, mentions, scratch, tmux
+from . import accounts, agent_history, live, mentions, scratch, tmux, transcript
 
 logger = logging.getLogger(__name__)
 MOST = 4  # entries in a run: each is a full agent on the user's own plan, and a card on a phone
 NONE = -1  # the pick that keeps no entry: an answer too, and what lets every one be discarded
 PROMPT_BYTES = 12_000  # tmux refuses a command over 16 KB, and the prompt travels in one
-DIFF_CHARS = 200_000
 MODELS_TTL = 600
+RETRY, YOUNG = 60, 86400  # seconds between looks for an entry's transcript, and until when
 # How each agent takes an opening prompt and stays interactive (the flags before it), and
 # the arguments that make it list its own models. Every one of them takes `--model`.
 AGENTS = {
@@ -74,19 +73,19 @@ def runs() -> list[dict]:
 
 def stamp() -> str:
     """Changes with the record, so a client elsewhere knows to read it again."""
-    # An exit capture, a report or its thumbnail changes what listing() says.
-    reports = [f for r in runs() for e in r["entries"] if (d := report(e)) and d.is_dir()
-               for f in d.iterdir()]
+    # An exit capture, a page or its thumbnail changes what listing() says.
+    pages = [f for r in runs() for e in r["entries"] for d in _folders(e) if d.is_dir()
+             for f in d.iterdir()]
     with contextlib.suppress(OSError):
         return str(max(p.stat().st_mtime_ns
-                       for p in [store(), *root().glob("*/*.exit"), *reports]))
+                       for p in [store(), *root().glob("*/*.exit"), *pages]))
     return ""
 
 
 def listing() -> list[dict]:
     """Every run, newest first, each entry whose agent has exited with how that went, and
-    each with its report's card once that folder is in scratch, else the words that ask
-    for one."""
+    each with what it produced: the cards of its scratch pages, its report first and then the
+    newest; with none, its agent's latest message and the words that ask for a report."""
     listed = runs()[::-1]
     for r in listed:
         for n, e in enumerate(r["entries"]):
@@ -94,16 +93,34 @@ def listing() -> list[dict]:
                 code, _, said = _exit_file(e, n).read_text(errors="replace").partition("\n")
                 lines = [x for x in said.splitlines() if x.strip()]
                 e["exit"] = {"code": int(code), "output": "\n".join(lines[-20:])[-2000:]}
-            if (folder := report(e)) and (page := scratch.read(folder.parent, folder)):
-                e["report"] = scratch.thumbed(page)
-            elif folder:  # what the card sends an agent that was never asked, on a tap
-                e["ask"] = REPORT.strip().format(folder=folder)
+            asked, *more = [scratch.read(d.parent, d) for d in _folders(e)] or [None]
+            more = sorted(filter(None, more), key=lambda p: -p["updated"])
+            e["pages"] = [scratch.thumbed(p) | {"description": p["description"]}
+                          for p in [asked, *more] if p]
+            source = e.pop("source", None)  # a path the client has no use for
+            if not e["pages"]:
+                e["reply"] = source and transcript.reply(Path(source))
+                if folder := report(e):  # what the card sends an idle agent, on a tap
+                    e["ask"] = REPORT.strip().format(folder=folder)
     return listed
+
+
+def shown(run_id: str) -> dict:
+    """One run as listing() has it: what a change to it answers."""
+    return _find(listing(), run_id)
 
 
 def report(entry: dict) -> Path | None:
     """The scratch folder its agent is asked to report in, while scratch is served."""
-    return Path(top) / entry["branch"] if (top := scratch.configured()) else None
+    top = scratch.configured()  # flat, as scratch is: an older run's branch holds slashes
+    return Path(top) / entry["branch"].replace("/", "-") if top else None
+
+
+def _folders(entry: dict) -> list[Path]:
+    """Its scratch folders, written yet or not: its report's, then each page noted as its own."""
+    if not (asked := report(entry)):
+        return []
+    return list(dict.fromkeys([asked, *(asked.parent / name for name in entry.get("pages", ()))]))
 
 
 def _exit_file(entry: dict, n: int) -> Path:
@@ -347,24 +364,9 @@ def pick(run_id: str, n: int | None) -> dict:
     return change(run_id, edit)
 
 
-def _tree(wt: str, objects: str) -> str:
-    """The worktree's files as a git tree, uncommitted and untracked ones included, by way
-    of a copy of its index and with new blobs going to `objects`, so a look changes neither
-    the agent's index nor the repository."""
-    top, index, shared = _git(wt, "rev-parse", "--path-format=absolute", "--show-toplevel",
-                              "--git-path", "index", "--git-path", "objects").splitlines()
-    if not os.path.samefile(top, wt):  # its .git is gone, and git found a repository above it
-        raise ValueError("its folder is no longer a worktree")
-    with tempfile.TemporaryDirectory() as tmp:
-        env = {"GIT_INDEX_FILE": shutil.copy(index, tmp), "GIT_OBJECT_DIRECTORY": objects,
-               "GIT_ALTERNATE_OBJECT_DIRECTORIES": shared}
-        _git(wt, "add", "-A", env=env)
-        return _git(wt, "write-tree", env=env).strip()
-
-
 def facts(run: dict, n: int) -> dict:
-    """What an entry changed since the run's commit, measured with git, never taken from
-    what the agent says it did."""
+    """Where an entry's work is since the run's commit, measured with git, never taken from
+    what the agent says it did: all three zero when it changed nothing."""
     e = _entry(run, n)
     here, branch = os.path.isdir(e["worktree"]), f"refs/heads/{e['branch']}"
     try:
@@ -374,22 +376,12 @@ def facts(run: dict, n: int) -> dict:
             raise ValueError("Its branch was deleted, so there is nothing left to show.") from None
         branch = run["base"]
     at = e["worktree"] if here else run["git"]
-    with tempfile.TemporaryDirectory() as objects:
-        now = _tree(at, objects) if here else branch
-        diff = functools.partial(_git, at, "diff", "--no-color", "--no-ext-diff", "--no-textconv",
-                                 "--no-renames", env={"GIT_ALTERNATE_OBJECT_DIRECTORIES": objects})
-        files = []
-        for row in filter(None, diff("--numstat", "-z", run["base"], now).split("\0")):
-            added, removed, path = row.split("\t", 2)
-            files.append({"path": path, "added": None if added == "-" else int(added),
-                          "removed": None if removed == "-" else int(removed)})
-        text = diff(run["base"], now)
+    if here and not os.path.samefile(_git(at, "rev-parse", "--show-toplevel").strip(), at):
+        raise ValueError("its folder is no longer a worktree")  # git found one above it
     def since(ref: str) -> int:
         return int(_git(at, "rev-list", "--count", *ref.split(), f"^{run['base']}"))
-    return {"files": files, "diff": text[:DIFF_CHARS], "cut": len(text) > DIFF_CHARS,
-            # Its branch is what a merge takes: work not committed, or committed elsewhere, is
-            # not on it.
-            "commits": since(branch), "elsewhere": since(f"HEAD ^{branch}") if here else 0,
+    # Its branch is what a merge takes: work not committed, or committed elsewhere, is not on it.
+    return {"commits": since(branch), "elsewhere": since(f"HEAD ^{branch}") if here else 0,
             "uncommitted": len(_changed(at)) if here else 0}
 
 
@@ -583,22 +575,68 @@ def _running(folder: str, wait: float = 5) -> str | None:
     return f"{names[0]} is still running in it" if names else None
 
 
+_looked: dict[str, float] = {}  # worktree -> when its session was last looked for
+
+
+def _sources(entries: list[dict]) -> dict[str, str]:
+    """The transcripts now found, by worktree, for entries without one whose agent's
+    transcript can be read here. Asked of agent-history's index: only that agent ever worked in
+    its worktree, so the first session there is its own."""
+    now = time.time()
+    due = {e["worktree"]: e["icon"] for e in entries
+           if e["icon"] in ("claude", "codex") and e.get("birth") and not e.get("source")
+           and ((at := _looked.get(e["worktree"])) is None
+                or (now - at > RETRY and now - e["started"] < YOUNG))}
+    if not due:
+        return {}
+    _looked.update(dict.fromkeys(due, now))
+    agent_history.reconcile()  # Codex has no hook that indexes a session as it goes
+    return {cwd: s["source"] for cwd, s in agent_history.first_in(due).items() if s.get("source")}
+
+
+def _made(e: dict, pages: list[dict], taken: set[tuple]) -> list[str]:
+    """The scratch pages this entry's agent made since it started: those whose meta.json names
+    its pane, under its tmux server, which never uses an id twice. Every Codex session's pages
+    name the pane that started Codex's daemon (scratch.resolve), so there it is the pages its
+    agent gave the user a link to, but those of another entry's pane (`taken`)."""
+    since = [p for p in pages if (p["created"] or 0) >= e["started"] - 60]
+    if e["icon"] != "codex":
+        return [p["name"] for p in since if p["by"] == (e["server"], e["pane"])]
+    told = transcript.told(Path(e["source"])) if e.get("source") else ""
+    return [p["name"] for p in since if p["by"] not in taken
+            and f"/scratch/{p['name']}/" in told]
+
+
 def observe(states: list[dict]) -> None:
     """Note, for each entry, the model and cost its own status line gives, and the pane's
     headline: they go with the pane, and the card still shows them after. Not how long it
     took: a pane's state is read a few seconds late, by more or less, which is a large part
-    of a short turn, and a wrong time is worse than none."""
+    of a short turn, and a wrong time is worse than none. And its transcript and the scratch
+    pages it made, which outlast the pane: what the card shows of what it produced."""
     by_pane = {(s.get("pane_id"), s.get("birth")): s for s in states}
-    noted, server = [], tmux.server_uid()
-    for run in runs():
+    listed, server, top = runs(), tmux.server_uid(), scratch.configured()
+    opened = [e for r in listed for e in r["entries"] if e.get("birth")]
+    sources = _sources(opened)
+    # The server as _open notes it, without its start; a page with none noted yet is of now's.
+    pages = [p | {"by": ((p["server"] or "").rpartition(":")[0] or server, p["pane"])}
+             for p in (scratch.makers(Path(top)) if top and opened else ())]
+    taken = {(e["server"], e["pane"]) for e in opened if e["icon"] != "codex"}
+    noted = []
+    for run in listed:
         for n, e in enumerate(run["entries"]):
-            s = by_pane.get((e.get("pane"), e.get("birth")))
-            if not s or e.get("discarded") or e["server"] != server:
+            if not e.get("birth"):
                 continue
-            said = s.get("headline") or s.get("status_line") or s.get("session_summary")
-            new = {k: v for k, v in (("ran", s.get("model")), ("cost", s.get("cost")),
-                                     ("said", said)) if v}
-            if any(e.get(k) != v for k, v in new.items()):
+            s = by_pane.get((e["pane"], e["birth"])) if e["server"] == server else None
+            new = {"source": sources.get(e["worktree"])}
+            if s and not e.get("discarded"):
+                new |= {"ran": s.get("model"), "cost": s.get("cost"), "said":
+                        s.get("headline") or s.get("status_line") or s.get("session_summary")}
+            if not (s and e["icon"] == "codex" and s.get("activity") == "running"):  # at turn's end
+                had = e.get("pages", [])
+                new["pages"] = had + [p for p in _made(
+                    e | {k: v for k, v in new.items() if v}, pages, taken) if p not in had]
+            new = {k: v for k, v in new.items() if v and e.get(k) != v}
+            if new:
                 noted.append((run["id"], n, new))
     for run_id, n, new in noted:
         change(run_id, lambda r, n=n, new=new: r["entries"][n].update(new))

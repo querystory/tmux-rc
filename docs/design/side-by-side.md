@@ -21,7 +21,7 @@ New session, the sheet that starts one agent, gains one line: Compare several ag
 it is tapped nothing else in the sheet is different, so starting a single agent is what it
 always was. Tapped, the same list of agents adds to a run instead of starting one, and an
 agent added twice can be given two models. The view then shows one card for each: its state
-and the report its agent wrote, with what git measured folded away under it. The user picks
+and what its agent produced. The user picks
 one, or none. With several runs waiting, the view opens on a list of them.
 
 ## Decisions
@@ -57,25 +57,38 @@ not to. That is an instruction and not a guarantee. Enforcing it would take a sa
 withheld credentials, and overriding the permissions the user set for their agents is not
 this feature's business in either direction.
 
-**Facts come from git, never from the agent.** An agent that ran into a refused permission
-can exit saying it succeeded with nothing changed, so a card with no changes says "No
-changes". The comparison reads each worktree through a copy of its index and a throwaway
-object store, so looking disturbs neither the agent nor the repository. Model and cost are what
-the agent's own screen shows, and "Not reported" otherwise. tmux-rc runs no tests and says so.
+**What an agent produced leads its card.** The choice is between results, and a count of lines or
+a list of file names says nothing about one, so neither is shown. A card's first thing is the
+scratch pages its agent made, thumbnail, title and description: the pages are often the result
+itself, and always the quickest look at it. The report below comes first and the rest newest
+first, the first page at full width so the cards compare at a glance. With no page the card has the
+agent's own closing message, and with neither, its pane's last headline, or a sentence saying it
+left nothing. The daemon asks no model for any of this.
 
-**Each agent reports on a scratch page, and the card shows it.** On a phone, a file list with
-line counts says almost nothing about which result to keep: what was done, and how to see it,
-does. The agent is the one that knows that, so its prompt asks it to write a short report to a
-scratch folder named after its branch, one per run and entry, following the user's own scratch
-instructions. The card shows that page's thumbnail and title, opening in the scratch viewer, so
-the comparison is the pages side by side. Until the page lands the card shows the pane's own
-headline, the line the session list already has, so no model is asked anything new; the last
-one seen is kept with the entry, so a closed pane's card still says what it was doing. An idle
-agent that was never asked (a run from before this, or one that ignored it) gets an **Ask for a
-report** button, which types the same request into its pane. Without scratch the request is
-left out. A report is the agent's word, so the measured
-facts stay one tap away, folded under it, and the pick's warnings about the branch still come
-from git.
+**A page is an entry's only on evidence.** Its `meta.json` names the pane that made it, but tmux
+servers repeat pane ids, so the server must match too and the page must date from the run. Codex
+is different: one daemon runs every session's commands, so all their pages name the pane that
+started it. There the evidence is the agent's own words: a page made since the run started that it
+gave the user a link to. Its transcript is the first session agent-history has in the entry's
+worktree, a folder no other agent was started in. Titles and folder names are never matched, since
+a wrong page on a card could decide the pick. What is found is kept with the entry, as a pane and
+its server do not outlast a reboot.
+
+**Closing messages are read for Claude and Codex only,** whose transcripts tmux-rc already reads.
+Another agent's card falls back to the headline.
+
+**Where the work is comes from git, never from the agent.** An agent that ran into a refused
+permission can exit saying it succeeded with nothing changed, so its card says "No files changed".
+Looking only counts commits and uncommitted files, so it disturbs neither the agent nor the
+repository. Model and cost are what the agent's own screen shows, and left out otherwise. tmux-rc
+runs no tests and says so.
+
+**Each agent is asked for a report.** Its prompt asks for a short one as a scratch page, in a
+folder named after its branch, following the user's own scratch instructions, so a run whose task
+makes no page still has pages to compare. An idle agent with no page (a run from before this, or
+one that ignored it) gets an **Ask for a report** button, which types the same request into its
+pane. Without scratch the request is left out. A report is the agent's word, so the pick's
+warnings about the branch still come from git.
 
 **The prompt folds to two lines.** It is the user's own text and was the first screenful of every
 card before; one tap shows it whole.

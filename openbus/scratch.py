@@ -14,6 +14,7 @@ import contextlib
 import ctypes
 import errno
 import fcntl
+import functools
 import json
 import logging
 import os
@@ -742,6 +743,23 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     # Noted only now, as each card reads: a _progress alone (opened's) knows less.
     _BASIS.update({(i["name"], i["inode"]): i["basis"] for i in listed})
     return panes
+
+
+@functools.lru_cache(maxsize=4096)
+def _claims(folder: str, _mtime: int) -> dict:
+    meta = _meta(Path(folder)) or {}
+    return {"name": Path(folder).name, "pane": meta.get("pane"), "server": meta.get("server"),
+            "created": _when(meta.get("created"))}
+
+
+def makers(root: Path) -> list[dict]:
+    """Every folder with what its meta.json says made it, each read again only once rewritten:
+    for a look at all of them as often as a pane's state changes."""
+    found = []
+    for d in os.scandir(root):
+        with suppress(OSError):
+            found.append(_claims(d.path, os.stat(f"{d.path}/meta.json").st_mtime_ns))
+    return found
 
 
 def made_by(root: Path, pane: str, *who) -> list[dict]:

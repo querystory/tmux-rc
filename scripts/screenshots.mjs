@@ -151,7 +151,7 @@ async function composeRun(page) {
   await page.locator("#compare-prompt").blur();
 }
 async function compareRun(page) {
-  await page.waitForSelector(".sbs-report img:not([hidden])"); // the one run waiting opens at once
+  await page.waitForSelector(".sbs-pages img:not([hidden])"); // the one run waiting opens at once
 }
 // A small invented file picked through the composer's Attach button (its chooser).
 async function attachFile(page) {

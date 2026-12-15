@@ -188,7 +188,22 @@ def last_reply(pane: Pane, text: str) -> str | None:
     """The agent's latest message in its current turn: a new user message clears it, so
     a reply from an earlier turn is never mistaken for what is on screen now."""
     path = _path(pane, text)
-    return path and _reply(path, _stamp(path))
+    return path and reply(path)
+
+
+def reply(path: Path) -> str | None:
+    """The same, of a transcript: the agent's closing message once it has finished."""
+    return _reply(path, _stamp(path))
+
+
+def told(path: Path) -> str:
+    """What the agent told the user in all its turns, the end of each."""
+    return _told(path, _stamp(path))
+
+
+@lru_cache(maxsize=1024)
+def _told(path: Path, _stat: tuple) -> str:
+    return "\n".join(said for who, said in turns(path, 50, reader=True) if who == "assistant")
 
 
 def turn(pane: Pane, text: str) -> str | None:

@@ -466,17 +466,6 @@ def stale_read(session_id: str, n: int, panes) -> dict:
 # Side-by-side runs (openbus/side_by_side.py): one harness on two models, and another one,
 # two of them done with their reports in scratch (SCRATCH) and one still at work; and an
 # older run, so the view lists them.
-RUN_DIFFS = {
-    "src/import/csv.ts": [("@@ -12,4 +12,6 @@ export function parse(text) {",
-                           "   const lines = text.split('\\n');",
-                           "-  return lines.map(row);", "+  const rows = lines.filter(Boolean);",
-                           "+  if (!rows.length) return [];", "+  return rows.map(row);"),
-                          ("@@ -14,1 +14,1 @@ export function parse(text) {",
-                           "-  return lines.map(row);",
-                           "+  return lines.map(row).filter(Boolean);")],
-    "test/csv.test.ts": [("@@ -20,0 +21,3 @@", "+test('an empty file has no rows', () => {",
-                          "+  expect(parse('')).toEqual([]);", "+});")],
-}
 _RUN = "3c9e51d0"
 
 
@@ -507,21 +496,13 @@ def side_by_side_runs() -> list[dict]:
                  entry(1, "opencode", "OpenCode", "example/large-2", "Large 2", "log triage",
                        "$0.31"),
                  entry(2, "opencode", "OpenCode", "example/small-2", "Small 2",
-                       "invoice parser", "$0.04"),
+                       "invoice parser", "$0.04") | {"pages": ["csv-edge-cases"]},
                  entry(3, "codex", "Codex", None, "GPT Example", "dependency audit")]}]
 
 
 def side_by_side_facts(n: int) -> dict:
-    """What each entry changed: the first fixes and tests it, the second only fixes it, the
-    third changed nothing."""
-    chosen = [{p: d[0] for p, d in RUN_DIFFS.items()},
-              {"src/import/csv.ts": RUN_DIFFS["src/import/csv.ts"][1]}, {}][n]
-    files = [{"path": p, "added": sum(x[0] == "+" for x in d),
-              "removed": sum(x[0] == "-" for x in d)} for p, d in chosen.items()]
-    text = "".join(f"diff --git a/{p} b/{p}\n--- a/{p}\n+++ b/{p}\n" + "\n".join(d) + "\n"
-                   for p, d in chosen.items())
-    return {"files": files, "diff": text, "cut": False, "commits": 0, "elsewhere": 0,
-            "uncommitted": len(files)}
+    """What each entry changed: the first two their files, uncommitted, the third nothing."""
+    return {"commits": 0, "elsewhere": 0, "uncommitted": [2, 1, 0][n]}
 
 
 # The session report (openbus/report.py) on the pane its screenshots open, a closed PR
@@ -795,7 +776,8 @@ latency-heatmap|4400,4300|%18|-|p50 and p99 by endpoint over the long-input benc
 side-by-side-3c9e51d0-1-opencode|8,6|%26|Empty CSV: zero rows, with a test|The parser drops \
 blank lines; a new test covers an empty file.
 side-by-side-3c9e51d0-2-opencode|12,11|%44|Empty CSV now imports nothing|Blank rows are \
-filtered after the split. No test added."""
+filtered after the split. No test added.
+csv-edge-cases|14,13|%44|CSV edge cases, before and after|Six odd files and what each imports."""
 # Published copies (scratch_publish): one served, one whose last copy failed.
 SCRATCH_PUBLISHED = {
     "cost-breakdown": {"publish": "https://example-org.github.io/scratch/cost-breakdown/"},
@@ -832,6 +814,16 @@ PAGES = {"side-by-side-3c9e51d0-1-opencode": ("index.md", _REPORT.format(
         title="Empty CSV now imports nothing",
         did="Blank rows are filtered out after the split, so an empty file imports zero rows.",
         then="No test was added; the existing 14 still pass.")),
+    "csv-edge-cases": ("index.md", """\
+# CSV edge cases, before and after
+
+| File | Before | After |
+|---|---|---|
+| Empty | Throws | 0 rows |
+| One blank line | Throws | 0 rows |
+| Header only | 0 rows | 0 rows |
+| Blank line at the end | 1 extra row | Right |
+"""),
     "checkout-variants": ("index.html", """\
 <!doctype html><title>Checkout flow, two variants</title>
 <style>body{font:15px/1.5 system-ui,sans-serif;margin:32px auto;max-width:760px;color:#1f2a24}

@@ -7,6 +7,7 @@ import os
 import subprocess
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -47,13 +48,15 @@ def repo(tmp_path, monkeypatch, sock):  # noqa: F811
 
 
 @pytest.fixture
-def client(repo, monkeypatch):
+def client(repo, tmp_path, monkeypatch):
     class Watcher:
         states, dropped, nudges = [], set(), 0
         def nudge(self): self.nudges += 1
         def request_reparse(self, _pane): pass
         def drop_panes(self, panes): self.dropped |= panes
     monkeypatch.setattr(S.app.state, "watcher", Watcher(), raising=False)
+    monkeypatch.setenv("TMUXRC_AGENT_HISTORY", "/nonexistent")  # never this machine's sessions
+    monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path / "agent-history"))
     monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps([
         agent("codex", 'echo "$@" > args.txt; echo salt >> loaf.txt', models=["small", "large"]),
         agent("claude", "echo rye > rye.txt; echo noise > run.log"),
@@ -76,7 +79,7 @@ def until(check, wait=5):
 
 def started(client, repo, *entries):
     run = start(client, repo, *entries).json()
-    assert until(lambda: all(sbs.facts(run, n)["files"] for n in range(len(entries))))
+    assert until(lambda: all(any(sbs.facts(run, n).values()) for n in range(len(entries))))
     return run
 
 
@@ -94,29 +97,121 @@ def test_one_harness_twice_with_two_models_each_in_its_own_worktree(client, repo
     assert sbs.get(run["id"])["prompt"] == "Add salt"  # from disk, as a restart reads it
 
 
-def test_each_agent_is_asked_for_a_report_its_card_then_shows(client, repo, tmp_path,
-                                                              monkeypatch):
+@pytest.fixture
+def scratch_dir(tmp_path, monkeypatch):
     (tmp_path / "scratch").mkdir()
     monkeypatch.setenv("TMUXRC_SCRATCH_DIR", str(tmp_path / "scratch"))
+    return tmp_path / "scratch"
+
+
+def page(folder, at=0, **meta):
+    """A scratch page made `at` seconds from now, its time written with an offset."""
+    folder.mkdir()
+    made = datetime.now(timezone(timedelta(hours=-8))) + timedelta(seconds=at)
+    (folder / "meta.json").write_text(json.dumps({"created": made.isoformat(), **meta}))
+    (folder / "index.md").write_text(f"# {folder.name}\n")
+
+
+def cards(client):
+    return client.get("/api/side-by-side").json()["runs"][0]["entries"]
+
+
+def spoke(tmp_path, entry, *said):
+    """A transcript of this entry's agent, indexed as agent-history indexes one."""
+    source = tmp_path / f"{entry['icon']}.jsonl"
+    source.write_text("".join(json.dumps(
+        {"type": "event_msg", "payload": {"type": who, "message": text}}) + "\n"
+        for text in said for who in ("user_message", "agent_message")))
+    index = tmp_path / "agent-history" / "index" / entry["icon"]
+    index.mkdir(parents=True)
+    for n, start in enumerate(("2026-01-02T03:04:05Z", "2026-01-03T03:04:05Z")):
+        (index / f"{n}.md").write_text("---\n" + "".join(
+            f"{k}: {json.dumps(v)}\n" for k, v in {
+                "harness": entry["icon"], "session_id": str(n), "cwd": entry["worktree"],
+                "source": str(source) if n == 0 else "/a/later/one", "started": start}.items())
+            + "---\n")
+
+
+def test_each_agent_is_asked_for_a_report_its_card_then_shows(client, repo, scratch_dir):
     run = started(client, repo, ("Codex", None), ("Claude", None))
     folder = sbs.report(run["entries"][0])
     assert folder.name == run["entries"][0]["branch"]  # one per run and entry
     sent = (Path(run["entries"][0]["worktree"]) / "args.txt").read_text()
     assert f"scratch page in {folder}/." in sent
-    listed = client.get("/api/side-by-side").json()["runs"][0]["entries"][0]
-    assert "report" not in listed
+    listed = cards(client)[0]
+    assert listed["pages"] == []
     assert listed["ask"] == sbs.REPORT.strip().format(folder=folder)  # for an agent never asked
-    folder.mkdir()
-    (folder / "meta.json").write_text(json.dumps({"title": "Salted", "pane": "%1"}))
-    (folder / "index.md").write_text("# Salted\n")
-    card = client.get("/api/side-by-side").json()["runs"][0]["entries"][0]["report"]
+    page(folder, title="Salted", pane="%1")
+    card, = cards(client)[0]["pages"]
     assert (card["title"], card["href"], card["pending"]) == ("Salted", f"{folder.name}/", False)
+
+
+def test_an_older_runs_report_folder_is_one_scratch_serves(scratch_dir):
+    assert sbs.report({"branch": "side-by-side/1a2b/1-codex"}) == (
+        scratch_dir / "side-by-side-1a2b-1-codex")
+
+
+def test_a_card_shows_every_page_its_pane_made_and_no_other(client, repo, scratch_dir,
+                                                            monkeypatch):
+    run = started(client, repo, ("Codex", None), ("Claude", None))
+    e = run["entries"][1]
+    here = f"{e['server']}:99"  # as a gallery notes it: the server, and when it started
+    page(scratch_dir / "rye-tasting", 5, pane=e["pane"], server=here, title="Tasting",
+         description="Four loaves, side by side.")
+    page(scratch_dir / "rye-draft", 3, pane=e["pane"])  # no server noted yet: today's
+    page(scratch_dir / "oats", -3600, pane=e["pane"], server=here)  # before the run
+    page(scratch_dir / "barley", 5, pane=e["pane"], server="another:1:2")  # its id, elsewhere
+    page(scratch_dir / "spelt", 5, pane="%999", server=here)
+    os.utime(scratch_dir / "rye-draft" / "index.md", (1, 1))
+    before = sbs.stamp()
+    sbs.observe([])
+    assert sbs.stamp() != before
+    page(sbs.report(e), pane=e["pane"], title="Report")
+    codex, claude = cards(client)
+    assert [p["title"] for p in claude["pages"]] == ["Report", "Tasting", "rye-draft"]
+    assert claude["pages"][1]["description"] == "Four loaves, side by side."
+    assert codex["pages"] == []
+    # The next server hands out the same ids: what was made is kept, and nothing new is its.
+    monkeypatch.setattr(T, "server_uid", lambda **_: "next:1")
+    page(scratch_dir / "millet", 9, pane=e["pane"])
+    sbs.observe([])
+    assert len(cards(client)[1]["pages"]) == 3
+    picked = client.post(f"/api/side-by-side/{run['id']}/pick", json={"entry": 1}).json()
+    assert picked["entries"] == cards(client)  # a tap's answer is drawn as the list is
+
+
+def test_a_codex_agents_pages_are_those_it_links_to(client, repo, scratch_dir, tmp_path):
+    # Every Codex session's pages name one pane, so its own is no evidence.
+    run = started(client, repo, ("Codex", None), ("Claude", None))
+    codex, claude = run["entries"]
+    page(scratch_dir / "salt", 2, pane="%77")
+    page(scratch_dir / "salt-2", 4, pane="%77")
+    page(scratch_dir / "salt-3", 4, pane=codex["pane"])  # another session's
+    page(scratch_dir / "rye", 4, pane=claude["pane"])
+    link = "[See it](https://host.example/scratch/{}/)"
+    spoke(tmp_path, codex, link.format("salt"),
+          f"{link.format('salt-2')} next to {link.format('rye')}")
+    sbs.observe([{"pane_id": codex["pane"], "birth": codex["birth"], "activity": "running"}])
+    assert cards(client)[0]["pages"] == []  # read once its turn ends
+    sbs.observe([])
+    assert {p["title"] for p in cards(client)[0]["pages"]} == {"salt", "salt-2"}
+    assert [p["title"] for p in cards(client)[1]["pages"]] == ["rye"]
+
+
+def test_with_no_page_a_card_has_its_agents_closing_message(client, repo, tmp_path):
+    run = started(client, repo, ("Codex", None), ("Claude", None))
+    spoke(tmp_path, run["entries"][0], "Looking at the dough.", "Salt is in. It tastes **right**.")
+    sbs.observe([])
+    codex, claude = cards(client)
+    assert codex["reply"] == "Salt is in. It tastes **right**."
+    assert "source" not in codex
+    assert claude["reply"] is None
 
 
 def test_a_prompt_is_one_argument_no_shell_reads(client, repo, tmp_path):
     run = start(client, repo, ("Codex", None), ("Claude", None),
                 prompt=f"'; touch {tmp_path}/owned; $(touch {tmp_path}/owned)").json()
-    assert until(lambda: sbs.facts(run, 0)["files"])
+    assert until(lambda: any(sbs.facts(run, 0).values()))
     assert not (tmp_path / "owned").exists()
 
 
@@ -125,9 +220,7 @@ def test_facts_count_uncommitted_and_new_files_and_leave_git_alone(client, repo)
     tree = run["entries"][1]["worktree"]
     before = git(tree, "status", "--porcelain"), git(repo, "count-objects")
     facts = client.get(f"/api/side-by-side/{run['id']}/1").json()
-    assert facts["files"] == [{"path": "rye.txt", "added": 1, "removed": 0}]  # run.log is ignored
-    assert "+rye" in facts["diff"]
-    assert (facts["commits"], facts["elsewhere"], facts["uncommitted"]) == (0, 0, 1)
+    assert facts == {"commits": 0, "elsewhere": 0, "uncommitted": 1}  # run.log is ignored
     assert (git(tree, "status", "--porcelain"), git(repo, "count-objects")) == before
 
 
@@ -135,7 +228,8 @@ def test_an_agent_that_changed_nothing_shows_nothing(client, repo, monkeypatch):
     idle = [agent("codex", "true"), agent("claude", "true")]
     monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps(idle))
     run = start(client, repo, ("Codex", None), ("Claude", None)).json()
-    assert client.get(f"/api/side-by-side/{run['id']}/0").json()["files"] == []
+    assert client.get(f"/api/side-by-side/{run['id']}/0").json() == {
+        "commits": 0, "elsewhere": 0, "uncommitted": 0}
 
 
 def test_discard_closes_only_its_own_pane_and_keeps_the_branch(client, repo):
@@ -153,7 +247,7 @@ def test_discard_closes_only_its_own_pane_and_keeps_the_branch(client, repo):
     assert git(repo, "show", f"{gone['branch']}:rye.txt") == "rye"
     assert (Path(kept["worktree"]) / "args.txt").exists()
     facts = client.get(f"{url}/1").json()  # still readable, from the branch
-    assert [f["path"] for f in facts["files"]] == ["rye.txt"]
+    assert facts["commits"] == 1
     assert client.post(f"{url}/pick", json={"entry": 1}).status_code == 409
     assert client.post(f"{url}/discard", json={"entry": 1}).status_code == 200  # a second tap
 
@@ -364,7 +458,7 @@ def test_a_run_outlives_the_worktree_it_started_from(client, repo, tmp_path):
     git(repo, "worktree", "remove", str(linked))
     sbs.pick(run["id"], 0)
     sbs.discard(run["id"], 1)
-    assert [f["path"] for f in sbs.facts(sbs.get(run["id"]), 1)["files"]] == ["rye.txt"]
+    assert sbs.facts(sbs.get(run["id"]), 1)["uncommitted"] == 1  # its folder kept, still read
 
 
 def test_only_the_user_can_read_the_record_and_the_copies(client, repo):
@@ -622,9 +716,7 @@ def test_an_exit_capture_changes_the_stamp(client, repo):
     assert sbs.stamp() != before
 
 
-def test_a_report_landing_changes_the_stamp(client, repo, tmp_path, monkeypatch):
-    (tmp_path / "scratch").mkdir()
-    monkeypatch.setenv("TMUXRC_SCRATCH_DIR", str(tmp_path / "scratch"))
+def test_a_report_landing_changes_the_stamp(client, repo, scratch_dir):
     run = started(client, repo, ("Codex", None), ("Claude", None))
     before = sbs.stamp()
     time.sleep(0.01)
