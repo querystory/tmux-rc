@@ -14,8 +14,8 @@ function gate(url) {
   return { go, hold: (page) => page.route(url, async (route) => { await open; await route.fallback().catch(() => {}); }) };
 }
 // The app's own motion, which the demo turns off for its shots.
-const move = async (page) => {
-  await page.emulateMedia({ reducedMotion: "no-preference" });
+const move = async (page, reducedMotion = "no-preference") => {
+  await page.emulateMedia({ reducedMotion });
   await page.evaluate(() => [...document.querySelectorAll("style")].filter((s) => s.textContent.includes("demo-still")).forEach((s) => s.remove()));
 };
 const both = (...prepares) => async (page) => { for (const p of prepares) await p(page); };
@@ -117,6 +117,16 @@ for (const [engine, browse] of Object.entries(engines)) test(`${engine}: New ses
       assert.deepEqual(await labels(), before);
       await page.click("#close-launch"); await page.click("#new-window");
       assert.deepEqual(await labels(), ["Shell", "Claude"]);
+    });
+
+    await step("with motion reduced, a tap counts at once", undefined, async (page) => {
+      await move(page, "reduce");
+      await page.click("#new-window"); await agent(page, "Claude").waitFor(); await page.click("#close-launch"); // the list is in
+      assert.ok(await page.evaluate(() => {
+        document.getElementById("new-window").click();
+        const el = document.querySelector("#launch-choices button"), r = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+      }));
     });
 
     const held = gate("**/api/accounts");
