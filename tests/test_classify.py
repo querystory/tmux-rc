@@ -2391,6 +2391,9 @@ KILN_URL = "https://kiln.example.com/login?code=Ab-Cd42"
     (f"Sign in at {KILN_URL}\n", KILN_URL.replace("Ab-Cd", "ab-cd"), False),  # other code
     (f"Sign in at {KILN_URL}\n", f"{KILN_URL}0", False),  # a longer code, same start
     ("", f"[Sign in]({KILN_URL}0)", False),  # nor as a hidden target
+    ("", f"[Sign in]({KILN_URL}.)", False),  # a hidden target is compared whole
+    ("", f"[Sign in]({KILN_URL}'0)", False),
+    ("", f"[Sign in]({KILN_URL})", True),
     ("", f"{KILN_URL}.", True),  # a sentence's full stop ends the URL
     (f"Sign in at {KILN_URL}\n", f"{KILN_URL};v=2", False),  # any URL character goes on
     (f"Sign in at {KILN_URL}\n", f"https://x.example/?to={KILN_URL}", False),  # a redirect
@@ -2413,3 +2416,21 @@ def test_superseded_ask_keeps_its_link_only_on_screen(history, shown, kept):
     result = classify(_pane("claude"), capture, lambda *_: next(replies), reply=newest)
     assert result["question"]["prompt"] == newest
     assert result.get("links") == ([{"text": "Sign in", "href": KILN_URL}] if kept else None)
+
+
+@pytest.mark.parametrize("links", [3, True, "Sign in"])
+def test_superseded_ask_survives_malformed_first_read_links(links):
+    """Only the outer reply is validated: a first read's links that are no list are dropped,
+    and the re-read still applies."""
+    ask = "Open the sign-in link and paste the code here?"
+    newest = "Still waiting on the code from the link above."
+    replies = iter([
+        {"tool": "claude", "activity": "waiting", "waiting_on": "user",
+         "question": {"prompt": ask}, "links": links},
+        {"tool": "claude", "activity": "waiting", "waiting_on": "user",
+         "question": {"prompt": newest}},
+    ])
+    capture = _kiln_screen(ask, newest)
+    result = classify(_pane("claude"), capture, lambda *_: next(replies), reply=newest)
+    assert result["question"]["prompt"] == newest
+    assert "links" not in result

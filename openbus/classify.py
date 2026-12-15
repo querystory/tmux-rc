@@ -830,9 +830,9 @@ def _ground_visible_fields(
         # exactly (a login code differs by case or a dash), as a hidden target or as text
         # the terminal wrapped: a superseded re-read starts at the last message, below a
         # link that message still points to.
-        links = (retry or {}).get("links")
+        links, first = (retry or {}).get("links"), result.get("links")
         result["links"] = links if isinstance(links, list) and links else [
-            link for link in result.get("links") or []
+            link for link in (first if isinstance(first, list) else [])
             if isinstance(link, dict) and _quoted(link.get("href"), visible, url=True)]
         if not result["links"]:
             result.pop("links")
@@ -1047,10 +1047,11 @@ def _quoted(text, visible: str, *, rows: bool = False, url: bool = False) -> int
     and a blank row (or the screen's end) follows, so no wrapped remainder was left out.
     `url`: the quote is a whole URL, never part of a longer one (another code, a redirect
     target): a space or an opening bracket or quote starts it, and a space, a closing one,
-    or a sentence's last mark ends it. A row break bounds it only where it cannot be a
-    wrap inside a longer URL: before it, the row above ends in no URL joint (`/=?&#%`);
-    after it, a blank row or the screen's end follows (a URL ending at a row's end may
-    go on below, and the screen cannot tell)."""
+    or a sentence's last mark ends it. A hyperlink's hidden target ("](url)") is compared
+    whole: a sentence's marks belong to prose, and there they would be part of the URL.
+    A row break bounds it only where it cannot be a wrap inside a longer URL: before it,
+    the row above ends in no URL joint (`/=?&#%`); after it, a blank row or the screen's
+    end follows (a URL ending at a row's end may go on below, and the screen cannot tell)."""
     if not isinstance(text, str) or not text.strip():
         return 0
     # One row break at most between two characters, never a blank row: a word may wrap
@@ -1064,7 +1065,8 @@ def _quoted(text, visible: str, *, rows: bool = False, url: bool = False) -> int
     if rows:
         exact = rf"^[ \t]*{exact}[ \t]*(?:\n[ \t]*$|\Z)"
     if url:
-        exact = (rf"(?:\A[ \t]*|(?<![/=?&#%])\n[ \t]*|(?<=\S)[ \t]+|[(\[<\"'`]){exact}"
+        exact = (rf"\]\({exact}(?=\))|"
+                 rf"(?:\A[ \t]*|(?<![/=?&#%])\n[ \t]*|(?<=\S)[ \t]+|(?<!\])\(|[\[<\"'`]){exact}"
                  rf"(?=[.,;:!?]?(?:[ \t)\]>\"'`]|[ \t]*\n[ \t]*$|\Z))")
     return len(re.findall(exact, _FRAME_BARS_RE.sub("", visible), re.MULTILINE))
 
