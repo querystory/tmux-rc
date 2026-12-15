@@ -87,6 +87,15 @@ def test_what_a_record_does_not_say_is_left_out(tmp_path):
     assert read(tmp_path, "claude", [*first[:4], *later]) == {"done": True}  # cut short
     assert read(tmp_path, "claude", [*first, claude(sub=True)[0][2]]) == {"seconds": 300}
     assert read(tmp_path, "codex", codex(helper=True)[0]) == {"seconds": 300, "done": True}
+    helpers = tmp_path / "record/subagents/workflows/w"
+    helpers.mkdir(parents=True)
+    helper = helpers / "agent-1.jsonl"
+    helper.write_text(json.dumps({"type": "user", "timestamp": at(55)}) + "\n")
+    whole = {"seconds": 300, "tokens": 334, "done": True}
+    assert read(tmp_path, "claude", first + later) == whole  # a later request's helper
+    helper.write_text('{"type": "mode"}\n' + json.dumps({"timestamp": at(2)}) + "\n")
+    assert read(tmp_path, "claude", first + later) == {"seconds": 300, "done": True}
+    helper.unlink()
     cut = [x for x in codex()[0] if (x["payload"].get("type") != "task_complete")]
     cut.append({"type": "event_msg", "timestamp": at(6), "payload": {"type": "turn_aborted"}})
     assert read(tmp_path, "codex", cut) == {"done": True}

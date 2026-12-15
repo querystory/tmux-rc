@@ -63,7 +63,8 @@ scratch pages its agent made, thumbnail, title and description: the pages are of
 itself, and always the quickest look at it. The report below comes first and the rest newest
 first, the first page at full width so the cards compare at a glance. With no page the card has the
 agent's own closing message, and with neither, its pane's last headline, or a sentence saying it
-left nothing. The daemon asks no model for any of this.
+left nothing. No model is asked for any of this, but for the description of a page whose author
+wrote none, where the scratch gallery would ask for one too.
 
 **A page is an entry's only on evidence.** Its `meta.json` names the pane that made it, but tmux
 servers repeat pane ids, so the server must match too and the page must date from the run. Codex
@@ -92,9 +93,9 @@ runs no tests and says so.
 **Each agent is asked for a report.** Its prompt asks for a short one as a scratch page, in a
 folder named after its branch, following the user's own scratch instructions, so a run whose task
 makes no page still has pages to compare. An idle agent with no page (a run from before this, or
-one that ignored it) gets an **Ask for a report** button, which types the same request into its
-pane. It is typed only onto the very screen that was read as idle, since its Enter would
-answer a dialog that opened after. Without scratch the request is left out. A report is the agent's word, so the pick's
+one that ignored it) gets an **Ask for a report** button, which opens its
+pane with the same request as a draft: text sent from here could land on a dialog the agent had
+just opened. Without scratch the request is left out. A report is the agent's word, so the pick's
 warnings about the branch still come from git.
 
 **A run goes by a name, not its prompt.** A prompt often starts with "Read" and a path, so a list
@@ -108,7 +109,7 @@ from the words of a prompt. The prompt itself is folded under the name.
 **The list shows what came out, and of whom.** A row is the name, one line saying where the run
 stands (who needs the user, how many still work, ready to compare, or what was picked) and a tile
 for each entry: its first page as a thumbnail with its agent's icon, over its model, time and
-tokens. Results are told apart faster by sight than by any sentence, also two runs of one prompt,
+tokens (a phone has room for the time only). Results are told apart faster by sight than by any sentence, also two runs of one prompt,
 and the entries are what is being compared, so what sets them apart is said without opening the
 run. With no page, an entry's words take its place: what it is
 doing, its closing message, or its last headline. Given the room, each also says what its agent

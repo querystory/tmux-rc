@@ -799,46 +799,6 @@ def test_send_refuses_a_menu_answer_tapped_on_a_different_question(monkeypatch, 
     assert sent == ["1"]
 
 
-def test_text_for_an_idle_agent_is_typed_only_while_it_is(monkeypatch, _screen):
-    """Enter after it would answer a dialog that opened since the card was drawn."""
-    from fastapi.testclient import TestClient
-
-    from openbus import server
-
-    at_rest = {**waiting(None, "Salted.\n❯ "), "activity": "idle", "question": None}
-    asking = waiting(held("sleep 10s"), box("sleep 10s"))
-    watcher = Watcher()
-    _, _, sent = _send_app(monkeypatch, watcher)
-
-    def deliver(_pane, keys, *, expected_pid=None, guard=None, **_kw):
-        if expected_pid not in (None, "123"):
-            raise push.tmux.PaneChangedError
-        if guard:
-            guard()
-        sent.append(keys)
-    monkeypatch.setattr(push.tmux, "send_keys", deliver)
-
-    def ask(state, screen, birth="123", **now):
-        vars(watcher).update({"states": [state], "parse_valid": True, "input_generations": {},
-                              **now})
-        _screen[0] = screen
-        return TestClient(server.app).post("/api/panes/%1/send",
-                                           json={"keys": "Report", "idle": birth}).status_code
-    rest, dialog = "Salted.\n❯ ", box("sleep 10s")
-    assert ask(at_rest, dialog) == 409  # on screen, not read yet
-    assert ask(asking, dialog) == 409
-    # Read, but the reading failed: the last one, idle, stands in for it.
-    failed = {**at_rest, "frame": watcher.frame_fp(dialog)}
-    assert ask(failed, dialog, parse_valid=False) == 409
-    assert ask(at_rest, rest, input_generations={"%1": 1}) == 409  # typed in since
-    assert ask(at_rest, rest, birth="99") == 409  # another program, under its id
-    assert sent == []
-    assert ask(at_rest, rest) == 200
-    assert TestClient(server.app).post(  # a second tap, before it is read again
-        "/api/panes/%1/send", json={"keys": "Report", "idle": "123"}).status_code == 409
-    assert sent == ["Report"]
-
-
 def test_only_a_menu_question_carries_an_answer_token(monkeypatch, _screen):
     """No other answer sends one, and a token that changed on each reparse would re-enable
     an answered text card's buttons (app.js pendingAnswers) before its reply has landed."""

@@ -23,7 +23,7 @@ export function warning(n, src) {
     lack.length ? `The copies start from the last commit, without your ${lack.join(", ").replace(/, (?=[^,()]*(\([^)]*\))?$)/, " and ")}.` : ""].filter(Boolean);
 }
 
-export function setupSideBySide({ row, dialog, choices, toggle, request, slow, licon, logos, states, notice, open, link, pages, ask, copy, go }) {
+export function setupSideBySide({ row, dialog, choices, toggle, request, slow, licon, logos, states, notice, open, link, pages, copy, go }) {
   let runs = [], most = 4, longest = Infinity, stamp = null, server = null, seen = "", panes = null, reads = 0, lists = 0, loading = false, at = null, facts = {}, loaded = 0, readFor = null, drawn = "", busy = false;
   const opened = new Set(), card = document.createElement("div");
   card.className = "restore-card sbs-card";
@@ -99,7 +99,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     if (f.uncommitted) return `<div class="sbs-where"><p>${licon("alert", 16)}<span><b>Not on its branch yet.</b> ${some(f.uncommitted, "change")} ${f.uncommitted === 1 ? "is" : "are"} only in ${folder}, so merging ${branch} would ${f.commits ? "leave them out" : "bring nothing"}.</span></p>
       <button type="button" data-commit="${n}" aria-disabled="${!!busy || !!(p && isRunning(p))}" data-why="${busy ? "Still working on the last tap." : "Its agent is still working. Commit once it stops."}">${licon("check", 16)}${busy === "commit" ? "Committing..." : "Commit to its branch"}</button></div>`;
     const unread = [f.submodules && "Submodules in its folder were not checked.", f.overlooked && "Some of its files git was told to overlook, so changes in them do not show."].filter(Boolean).join(" ");
-    return unread || !f.commits ? `<p>${f.commits || f.overlooked ? "" : "It changed no files. "}${unread}</p>` : "";
+    return unread || !f.commits ? `<p>${f.commits || unread ? "" : "It changed no files. "}${unread}</p>` : "";
   }
   const waiting = () => runs.filter((r) => r.pick == null);
   // The run on screen: the one tapped, else the only one waiting (or the only one at all).
@@ -119,10 +119,10 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   // sets the entries themselves apart: the model, and how long and how much it took.
   const plain = (md) => { const d = document.createElement("div"); d.innerHTML = renderChatMarkdown(md); return d.textContent.trim(); };
   const tile = (r) => (e, n) => {
-    const p = paneOf(e), now = state(e), busy = p && isRunning(p), page = e.pages?.find((x) => x.thumb);
-    const words = (busy ? paneHeadline(p) : e.reply ? plain(e.reply) : p ? paneHeadline(p) : e.said) || (e.exit ? `Exited with code ${e.exit.code}` : "No page or message");
+    const p = paneOf(e), now = state(e), busy = p && isRunning(p), page = e.pages?.find((x) => x.thumb), made = page || e.pages?.find((x) => !x.pending);
+    const words = (busy ? paneHeadline(p) : made ? made.description || made.title : e.reply ? plain(e.reply) : p ? paneHeadline(p) : e.said) || (e.exit ? `Exited with code ${e.exit.code}` : "No page or message");
     const says = p && needsYou(p) ? `<span class="sbs-need">${esc(now)}</span>` : busy || now === "Starting" || e.error ? esc(now) : spent(e).map((x, i) => `<span>${i ? " · " : ""}${esc(x)}</span>`).join("");
-    return `<span class="sbs-tile${page ? "" : " wordy"}${r.pick === n ? " picked" : ""}"><span class="sbs-shot">${page ? `<img src="/scratch/${esc(page.thumb)}" alt="">` : `<span>${esc(words)}</span>`}${logo(e.icon, 16)}</span><b>${esc(modelOf(e))}</b><small>${says}</small><span class="sbs-made">${esc(page ? page.description || page.title : words)}</span></span>`;
+    return `<span class="sbs-tile${page ? "" : " wordy"}${r.pick === n ? " picked" : ""}"><span class="sbs-shot">${page ? `<img src="/scratch/${esc(page.thumb)}" alt="">` : `<span>${esc(words)}</span>`}${logo(e.icon, 16)}</span><b>${esc(modelOf(e))}</b><small>${says}</small><span class="sbs-made">${esc(words)}</span></span>`;
   };
   const repoOf = (r) => r.repo.split("/").pop();
   const listed = (r) => `<button type="button" class="sbs-run" data-run="${esc(r.id)}"><span class="sbs-what"><b>${esc(r.name)}</b><small>${[stands(r), runs.some((x) => repoOf(x) !== repoOf(r)) && esc(repoOf(r)), `${esc(since({ state_since: r.created }))} ago`].filter(Boolean).join(" · ")}</small></span>${licon("chevron", 16)}<span class="sbs-tiles">${r.entries.map(tile(r)).join("")}</span></button>`;
@@ -206,7 +206,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     if (b.copy) copy(e.target.closest("button"), b.copy);
     if (b.continue) carryOn(+b.continue);
     if (b.commit) act("commit", { entry: +b.commit });
-    if (b.request) { const e = current().entries[b.request]; if (askable(e)) ask(paneOf(e), e.ask).then((sent) => sent && notice("Asked for a report.", 4000)); else render(); }
+    if (b.request) { const e = current().entries[b.request]; if (askable(e)) go(paneOf(e).pane_id, e.ask); else render(); } // a draft: sending is the user's
     if (b.act === "refresh") load().then(read);
   });
   const show = () => { at = null; render(); const ready = load(); open(); ready.then(read); };

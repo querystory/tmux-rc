@@ -6,6 +6,7 @@ message before another one, as later requests are not the task. Nothing where a 
 not say: a turn cut short, a format not known, an agent that keeps none."""
 from __future__ import annotations
 
+import contextlib
 import json
 from datetime import datetime
 from pathlib import Path
@@ -84,12 +85,20 @@ def record(icon: str, session: str, source: str | None) -> Path | None:
     return path.parent / "log/journal.jsonl" if icon == "freehand" else path
 
 
+def _begun(helper: Path) -> float:
+    """When a Claude subagent started, by its own transcript: at once if that can't be read."""
+    with contextlib.suppress(OSError, ValueError, TypeError), helper.open() as f:
+        for line in f:
+            if when := json.loads(line).get("timestamp"):
+                return _at(when)
+    return 0
+
+
 def read(icon: str, path: Path) -> dict:
     """{seconds, tokens} as far as they are known, and `done` once nothing can change them."""
     start = end = None
     calls: dict = {}
-    helped = icon == "claude" and any(path.with_suffix("").glob("subagents/*.jsonl"))
-    done = False
+    helped = done = False
     try:
         with path.open(errors="replace") as f:  # a line at a time: some hold 100 MB of images
             for line in f:
@@ -108,6 +117,8 @@ def read(icon: str, path: Path) -> dict:
                     break
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {}  # half written, or not as known: read again once it changes
+    helped = helped or (icon == "claude" and end is not None and any(
+        _begun(f) <= end for f in path.with_suffix("").glob("subagents/**/*.jsonl")))
     known = {"seconds": round(end - start), "tokens": None if helped else sum(calls.values())
              } if None not in (start, end) else {}
     return {k: v for k, v in known.items() if v} | ({"done": True} if done else {})

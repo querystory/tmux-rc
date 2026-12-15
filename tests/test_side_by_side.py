@@ -433,7 +433,7 @@ def closed(client, repo, picked=0):
     run = started(client, repo, ("Codex", "small"), ("Claude", None))
     sbs.pick(run["id"], picked)
     T.kill_pane(run["entries"][picked]["pane"], run["entries"][picked]["birth"])
-    sbs._exit_file(run["entries"][picked]).write_text("0\nbye\n")
+    sbs._exit_file(sbs.get(run["id"])["entries"][picked]).write_text("0\nbye\n")
     return run
 
 
@@ -561,7 +561,7 @@ def test_a_state_dir_that_cannot_be_used_leaves_the_panes_alone(client, tmp_path
     assert sbs.runs() == []
 
 
-def test_a_pick_with_no_session_gets_a_fresh_agent_in_its_folder(client, repo):
+def test_a_pick_with_no_session_gets_a_fresh_agent_in_its_folder(client, repo, tmp_path):
     run = closed(client, repo)
     tree = Path(run["entries"][0]["worktree"])
     (tree / "args.txt").unlink()
@@ -570,7 +570,15 @@ def test_a_pick_with_no_session_gets_a_fresh_agent_in_its_folder(client, repo):
     assert got["how"] == "started"
     assert until(lambda: (tree / "args.txt").exists()
                  and (tree / "args.txt").read_text()) == "--model small\n"  # and no prompt
-    assert sbs.get(run["id"])["entries"][0]["pane"] == got["pane"]
+    mine = sbs.get(run["id"])["entries"][0]
+    assert mine["pane"] == got["pane"]
+    assert "exit" not in cards(client)[0]  # the last window's is not this one's
+    source = tmp_path / "later.jsonl"  # its work is not the task's
+    source.write_text(json.dumps({"type": "event_msg", "timestamp": "2026-01-02T03:00:00Z",
+                                  "payload": {"type": "task_started"}}) + "\n")
+    sbs.change(run["id"], lambda r: r["entries"][0].update(session="s", source=str(source)))
+    sbs.observe([])
+    assert sbs.get(run["id"])["entries"][0]["work"] == {"done": True}
 
 
 def test_an_antigravity_conversation_is_continued_by_its_folder(client, repo, tmp_path,

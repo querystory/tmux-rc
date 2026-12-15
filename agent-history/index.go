@@ -162,12 +162,16 @@ func indexFile(h harness, files []string, force bool) error {
 	}
 	dst := indexPath(h.name, parent, id)
 	if idx, err := os.Stat(dst); !force && err == nil {
-		if idx.ModTime().Equal(mtime) {
+		same := idx.ModTime().Equal(mtime)
+		if same && mtime.Equal(written) {
 			return nil
 		}
 		// Each Codex account is scanned alone, so a copy in another is not among files: the
-		// entry stays with it while it is the one written last (see latestCopies).
-		if e, err := ReadEntry(dst); err == nil && !slices.Contains(files, e.Source) {
+		// entry stays with it while it is the one written last (see latestCopies). A rename
+		// later than both gives either copy's entry the same time, so that says nothing.
+		if e, err := ReadEntry(dst); err == nil && same && slices.Contains(files, e.Source) {
+			return nil
+		} else if err == nil && !slices.Contains(files, e.Source) {
 			if other, err := newestMtime([]string{e.Source}); err == nil && other.After(written) {
 				return nil
 			}

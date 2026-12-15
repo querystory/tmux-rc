@@ -115,6 +115,7 @@ def listing(states: list[dict] = (), shoot=lambda _pages: None) -> list[dict]:
             e["pages"] = [scratch.thumbed(p) | {"description": p["description"]} for p in found]
             source = e.pop("source", None)  # a path the client has no use for
             e["resumes"] = bool(e.pop("session", None))
+            e.pop("capture", None)
             work = e.pop("work", {})
             e |= {"took": work.get("seconds"), "tokens": work.get("tokens")}
             if all(p["pending"] for p in found):
@@ -153,14 +154,8 @@ def _folders(entry: dict) -> list[Path]:
 
 def _exit_file(entry: dict) -> Path:
     folder = Path(entry["worktree"])  # ends in the entry's number and its agent
-    return folder.with_name(folder.name.rsplit("-", 2)[1] + ".exit")
-
-
-def _ended(entry: dict) -> int | None:
-    """Which exit capture it has now, if any: a later agent in its folder writes another."""
-    with contextlib.suppress(OSError):
-        return _exit_file(entry).stat().st_mtime_ns
-    return None
+    # One a window, so none is taken for another's; unnamed in a run from before that.
+    return folder.with_name(entry.get("capture") or folder.name.rsplit("-", 2)[1] + ".exit")
 
 
 def _find(listed: list[dict], run_id: str) -> dict:
@@ -352,7 +347,8 @@ def _window(launcher: dict, model: str | None, entry: dict, n: int, repo: str,
     # `exec` its agent.
     script = ("( " + launcher["command"] + ' "$@" ); code=$?; { echo "$code"; '
               'tmux capture-pane -p -S -200 -t "$TMUX_PANE"; } > "$0"; exit "$code"')
-    command = ["sh", "-c", script, str(_exit_file(entry)),
+    capture = {"capture": f"{n + 1}-{secrets.token_hex(3)}.exit"}
+    command = ["sh", "-c", script, str(_exit_file(entry | capture)),
                *(["--model", model] if model else []), *args]
     # Numbered, and the model without its provider: a long one is cut where they differ.
     short = model.split("/")[-1] if model else ""
@@ -371,7 +367,7 @@ def _window(launcher: dict, model: str | None, entry: dict, n: int, repo: str,
         account = {"home": str(plan_usage.home("codex", {**tmux.show_env(), **tmux.show_env(at)}))
                    } if launcher["icon"] == "codex" else {}
         return {"pane": pane, "birth": tmux.pane_pid(pane), "server": tmux.server_uid(),
-                "started": time.time(), **account}
+                "started": time.time(), **capture, **account}
     except Exception as e:  # noqa: BLE001 - the others still start, and this card says why
         # Not the exception itself: tmux's carries the command line, and so the prompt.
         logger.warning("side-by-side window failed: %s", type(e).__name__)
@@ -428,7 +424,6 @@ async def carry_on(run_id: str, n: int, launchers: list[dict], watcher) -> tuple
             return pane.id, "open"
         if not os.path.isdir(e["worktree"]):
             raise ValueError("Its folder is gone, so there is nothing to continue in.")
-        last = await asyncio.to_thread(_ended, e)
         if e.get("session") and e["icon"] in agent_history.RESUMABLE:
             # Freehand keeps no list of what runs: whether anything does in its folder says.
             alone = e["icon"] == "freehand"
@@ -443,7 +438,7 @@ async def carry_on(run_id: str, n: int, launchers: list[dict], watcher) -> tuple
                 return pane_id, "open"
             opened = await asyncio.to_thread(lambda: {
                 "pane": pane_id, "birth": tmux.pane_pid(pane_id), "server": tmux.server_uid(),
-                "started": time.time()})
+                "started": time.time(), "capture": "none.exit"})  # its window writes none
         else:
             launcher = next((x for x in launchers if x["label"] == e["label"]), None)
             if not launcher:
@@ -454,12 +449,11 @@ async def carry_on(run_id: str, n: int, launchers: list[dict], watcher) -> tuple
             if not opened.get("birth"):
                 raise ValueError(opened.get("error") or "Its window closed at once.")
             how = "resumed" if args else "started"
-
-        def tie(r: dict) -> None:
-            r["entries"][n].update(opened)
-            if _ended(e) == last:  # how the last one did, not the one just opened
-                _exit_file(e).unlink(missing_ok=True)
-        await asyncio.to_thread(change, run_id, tie)
+            if not args:  # another agent: how long it takes is not how long the first did
+                opened["work"] = {"done": True}
+        # Also if the pick moved on meanwhile: the window is this entry's agent all the same,
+        # and unrecorded, the next Continue would open a second one.
+        await asyncio.to_thread(change, run_id, lambda r: r["entries"][n].update(opened))
         return opened["pane"], how
 
 

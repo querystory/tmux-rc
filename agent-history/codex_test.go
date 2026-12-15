@@ -289,11 +289,24 @@ func TestReconcileKeepsTheNewestAccountsCopy(t *testing.T) {
 		return codexDir()
 	}
 	older, newer := write(2*time.Hour), write(time.Hour)
+	renamed := time.Now().Format(time.RFC3339Nano)
 	for _, home := range []string{older, newer, older} {
 		t.Setenv("CODEX_HOME", home)
 		reconcileAll(false)
 	}
 	check(t, "source", source(), last[newer])
+	// Renamed in both since: that time is the same for either copy, and decides nothing.
+	t.Setenv("AGENT_HISTORY_DIR", t.TempDir())
+	for _, home := range []string{older, newer, older} {
+		name := fmt.Sprintf(`{"id":%q,"thread_name":"renamed","updated_at":%q}`+"\n", codexID, renamed)
+		must(t, os.WriteFile(filepath.Join(home, "session_index.jsonl"), []byte(name), 0o600))
+		t.Setenv("CODEX_HOME", home)
+		reconcileAll(false)
+		if home == newer {
+			check(t, "source once renamed", source(), last[newer])
+		}
+	}
+	check(t, "source after the older is scanned again", source(), last[newer])
 	must(t, os.Remove(last[newer])) // gone from there: the copy left is the one to resume
 	reconcileAll(false)
 	check(t, "source once the newer is gone", source(), last[older])
