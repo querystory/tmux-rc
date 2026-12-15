@@ -30,3 +30,13 @@ def test_live_in_a_custom_config_dir_scans_that_dir(monkeypatch):
     agent_history.live()
     assert seen[0]["CLAUDE_CONFIG_DIR"] == "/work/claude-config"
     assert "CLAUDE_CONFIG_DIR" not in seen[1]  # every account, not the inherited one
+
+
+def test_a_codex_session_its_own_account_cannot_answer_for_is_unknown(monkeypatch):
+    """Another CODEX_HOME's threads never show as open, so "not running" there is no answer."""
+    entry = {"session_id": "s-1", "harness": "codex",
+             "source": "/work/codex/sessions/2026/01/02/rollout.jsonl"}
+    monkeypatch.setattr(agent_history, "_run", lambda *_, env=None: None if env else entry)
+    assert agent_history.get("s-1") == {**entry, "running_unknown": True}
+    monkeypatch.setattr(agent_history, "_run", lambda *_, env=None: entry)
+    assert agent_history.get("s-1") == entry

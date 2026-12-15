@@ -156,14 +156,14 @@ says where and why. Uncommitted or ignored files, commits on no branch, an unfin
 rebase, a repository inside it (a bare one too) or a process still running each keep it, and so
 does a system that cannot list its processes, such as macOS. Branches and stashes belong to the
 repository, so what is on them is safe. A locked worktree stays. When files are all that keeps a
-folder, the card names them and offers to delete them with it, and does so only while that list is
-still what is there.
+folder, the card names them and offers to delete them with it, and does so only while those
+files are still as they were when it named them: one added or saved since needs a fresh look.
 
 A look and a removal are two moments, and work saved between them must not go. So the folder is
-looked at, moved aside, and looked at again before it is removed. No process has a file or a
-directory open in it by then, and its new name is on no record, git's list of worktrees included, so
-nothing changes what the second look found. Two earlier ways fell short: saving whatever was found onto the branch before forcing
-the removal (each review found another state it missed), and checking each file's time just before
+looked at, moved aside, and looked at again before it is removed. By then no process has a file or
+a directory open in it, or a file of it mapped, and its new name is on no record, git's list of
+worktrees included, so nothing changes what the second look found. Two earlier ways fell short:
+saving whatever was found onto the branch before forcing the removal (each review found another state it missed), and checking each file's time just before
 deleting it, which a save in between, or a folder swapped for a link, still got past.
 
 **The record is local and is kept.** Prompt, commit, entries, times and pick are in one file in the
