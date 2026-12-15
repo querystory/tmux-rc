@@ -25,7 +25,9 @@ def left(case: dict) -> str:
                            "eval") or {}
     ok = out.get("state") in case["state"] \
         and all(w in out["asked"].lower() for w in case.get("asked_has", [])) \
-        and not any(w in out["left"].lower() for w in case.get("left_lacks", []))
+        and not any(w in out["left"].lower() for w in case.get("left_lacks", [])) \
+        and bool(out["title"]) and len(out["title"]) <= 40 \
+        and all(w in out["title"].lower() for w in case.get("title_has", []))
     return "" if ok else f"{out}"
 
 

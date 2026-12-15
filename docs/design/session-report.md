@@ -31,9 +31,12 @@ Claude Code and Codex both take the command, idle or mid-turn, and apply it at o
 session can be renamed. What is unsafe is everything else that may hold the keyboard: after a
 draft the command would be sent as part of it, and in a menu its Enter would pick a row. So the
 button is greyed while the pane needs an answer. A text question is included, though its
-composer is free, since a command under it would read as your reply. The daemon then checks the
-screen again as it types: only an input box proven empty, in a pane still running that agent,
-takes the command. A draft typed at the desk is caught there, and the page says nothing was sent.
+composer is free, since a command under it would read as your reply. The daemon then checks for
+itself as it types: the pane must still run the session the report read, its input box must be
+proven empty, and the command must still be what the box holds when the Enter goes, since a
+working agent can open a menu in between. Where a check fails the page says so. A title another
+Codex session already has is refused too: a Codex pane without its session id on the status line
+is told apart by that name alone, and a shared one would cost it its report.
 
 The title is reduced to one printable line without `@` and `$`, which open Codex's file and
 skill lists: the Enter would pick from the list instead of sending.

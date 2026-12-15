@@ -41,8 +41,8 @@ export function reportHtml(r, { licon, working = false, all = false, ...naming }
     ${cell("You stepped in", r.stepped_in == null ? unknown("your messages to this session aren't indexed.") : r.stepped_in ? `${plural(r.stepped_in, "message")} after your first${since && `,${since}`}` : "Not once after your first message")}</div>`;
 }
 
-// `blocked(pane)` is why nothing can be sent to it now, or ""; `rename(pane, title)` resolves
-// to whether the command went out.
+// `blocked(pane)` is why nothing can be sent to it now, or ""; `rename(pane, title, session)`
+// resolves to whether the command went out to that session.
 export function setupReport({ mount, request, slow, licon, blocked, rename }) {
   let pane = null, key = "", open = false, all = false, got = null, error = "", asked = "", drawn = "", sent = "", loads = 0;
   const [button, body] = ["button", "div"].map((t) => document.createElement(t));
@@ -76,7 +76,7 @@ export function setupReport({ mount, request, slow, licon, blocked, rename }) {
     if (e.target.closest("[data-all]")) { all = !all; render(); }
     if (!e.target.closest("[data-retitle]") || blocked(pane)) return;
     const { title } = got.left, at = key;
-    if (await rename(pane, title) && key === at) { sent = title; render(); }
+    if (await rename(pane, title, got.session_id) && key === at) { sent = title; render(); }
   });
 
   // Each render of the pane on screen; `fresh`, one with no conversation to report on yet.

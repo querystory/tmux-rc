@@ -119,7 +119,7 @@ test("a reopening keeps its own answer, though the first one's arrives later", a
 
 test("the button renames the pane on screen, and stays when nothing went out or it may not", async () => {
   const went = []; let why = "Answer its question first.", sent = false;
-  const v = view([titled()], { blocked: () => why, rename: async (p, title) => { went.push([p.pane_id, title]); return sent; } });
+  const v = view([titled({ session_id: "s1" })], { blocked: () => why, rename: async (p, title, sid) => { went.push([p.pane_id, title, sid]); return sent; } });
   v.update(pane()); v.open(); await settle();
   await v.tap("[data-retitle]");
   assert.deepEqual(went, []);
@@ -127,7 +127,7 @@ test("the button renames the pane on screen, and stays when nothing went out or 
   await v.tap("[data-retitle]");
   assert.match(v.body(), /data-retitle aria-disabled="false"/);
   sent = true; await v.tap("[data-retitle]");
-  assert.deepEqual(went, [["%4", "Garden bed plan"], ["%4", "Garden bed plan"]]);
+  assert.deepEqual(went, Array(2).fill(["%4", "Garden bed plan", "s1"]));
   assert.match(v.body(), /Sent/);
   v.update(pane({ title: "Garden bed plan" }));
   assert.match(v.body(), /Already its name/);

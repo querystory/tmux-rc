@@ -156,24 +156,46 @@ RULE = "─" * 12
 BOX = f"● Planted.\n{RULE}\n❯ {{}}\n{RULE}\n  auto mode on"
 
 
-@pytest.mark.parametrize(("screen", "command", "birth", "status"), [
-    (BOX.format(""), "claude", "1234", 200),
-    (BOX.format("half a thought"), "claude", "1234", 409),  # would go out with the draft
-    ("Which bed?\n❯ 1. North\n  2. South", "claude", "1234", 409),  # the Enter would answer it
-    (BOX.format(""), "bash", "1234", 409),  # the agent has exited
-    (BOX.format(""), "claude", "999", 409), (BOX.format(""), "claude", "", 409),
+MENU = "Which bed?\n❯ 1. North\n  2. South"
+CODEX_BOX = f"{RULE}\n› {{}}\n{RULE}\n  a name · Ready"
+
+
+@pytest.mark.parametrize(("harness", "box", "before", "after", "sent"), [
+    ("claude", BOX, "", "/rename Garden beds", ["/rename Garden beds", "Enter"]),
+    ("codex", CODEX_BOX, "", "/rename Garden\n  beds", ["/rename Garden beds", "Enter"]),  # wrapped
+    ("claude", BOX, "half a thought", "", []),  # would go out with the draft
+    ("claude", MENU, "", "", []),  # the Enter would answer it
+    ("codex", CODEX_BOX, f"\n  {RULE[2:]}\n  water the beds", "", []),  # a divider in a draft
+    ("claude", BOX, "", None, ["/rename Garden beds"]),  # a menu opened as it was typed: no Enter
 ])
-def test_a_command_sent_alone_needs_its_own_agents_empty_input_box(
-        client, monkeypatch, screen, command, birth, status):
-    pane = tmux.Pane("work", "0", command, "0", "%1", command, "t", "/src", pid="1234")
-    calls = []
-    monkeypatch.setattr(tmux, "find_pane", lambda target: pane)
+def test_a_title_goes_out_alone_in_its_own_sessions_empty_box(
+        client, monkeypatch, harness, box, before, after, sent):
+    calls, asked = [], []
+    session = SimpleNamespace(harness=harness, session_id="s1", root=None)
+    monkeypatch.setattr(server, "_pane_session", lambda *a: (asked.append(a), session, None))
+    monkeypatch.setattr(server.expunge, "codex_names", lambda root: {"s1": "Garden beds"})
     monkeypatch.setattr(tmux, "pane_pid", lambda p: "1234")
     monkeypatch.setattr(tmux, "at_password_prompt", lambda p: False)
-    monkeypatch.setattr(tmux, "capture_pane", lambda *a, **k: f"{tmux.VISIBLE_SCREEN}\n{screen}")
+    monkeypatch.setattr(tmux, "capture_pane", lambda *a, **k: f"{tmux.VISIBLE_SCREEN}\n" + (
+        box.format(before) if not calls else MENU if after is None else box.format(after)))
     monkeypatch.setattr(tmux, "_run", typed(calls.append))
-    response = client.post("/api/panes/%1/send", json={"keys": "/rename Beds", "alone": birth})
-    assert (response.status_code, calls) == (status, ["/rename Beds", "Enter"] * (status == 200))
+    response = client.post("/api/panes/%1/send", json={
+        "keys": "/rename Garden beds", "birth": "1234", "session": "s1"})
+    assert (response.status_code, calls) == (200 if "Enter" in sent else 409, sent)
+    assert asked == [("%1", "1234", "s1")]  # it, not the session on screen now, was reported on
+
+
+def test_a_codex_title_another_session_has_is_refused(client, monkeypatch):
+    session = SimpleNamespace(harness="codex", session_id="s1", root=None)
+    monkeypatch.setattr(server, "_pane_session", lambda *a: (None, session, None))
+    monkeypatch.setattr(server.expunge, "codex_names", lambda root: {"s2": "Garden beds"})
+    monkeypatch.setattr(tmux, "pane_pid", lambda p: "1234")
+    monkeypatch.setattr(tmux, "at_password_prompt", lambda p: False)
+    monkeypatch.setattr(tmux, "capture_pane", lambda *a, **k: CODEX_BOX.format(""))
+    monkeypatch.setattr(tmux, "_run", lambda *a: pytest.fail("typed into the pane"))
+    response = client.post("/api/panes/%1/send", json={
+        "keys": "/rename Garden beds", "birth": "1234", "session": "s1"})
+    assert (response.status_code, response.json()["detail"][:21]) == (409, "Another Codex session")
 
 
 def test_concurrent_sender_cannot_split_a_composer(monkeypatch):

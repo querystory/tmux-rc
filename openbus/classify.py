@@ -1327,16 +1327,20 @@ def _empty_composer(text: str, tool: str) -> bool:
         # bottom rule (none found, not proven), a boxless Codex's to the screen's end bar
         # its footer.
         rows = range(row + 1, len(shown))
-        # Newer Codex draws the same box as Claude: a rule right above the row too.
-        if tool == "claude" or (row and _RULE_LINE_RE.match(shown[row - 1])):
-            end = next((i for i in rows if _RULE_LINE_RE.match(shown[i])), None)
+        # Newer Codex draws a box too. Its bottom rule is its top one again, at the full
+        # width, which a divider pasted into the indented draft never is.
+        box = row and _RULE_LINE_RE.match(shown[row - 1]) and shown[row - 1].rstrip()
+        if tool == "claude" or box:
+            end = next((i for i in rows if _RULE_LINE_RE.match(shown[i])
+                        and (tool == "claude" or shown[i].rstrip() == box)), None)
             return end is not None and not any(
                 typed[i].strip(" \t\xa0│") for i in range(row + 1, end))
         # The boxless one's footer is one row, after a blank one: a draft's words that read like it
         # ("how context used is calculated") have no percentage, and a second row is text.
         text = [i for i in rows if typed[i].strip(" \t\xa0│")]
         return not text or (len(text) == 1 and text[0] > row + 1
-                            and bool(_CODEX_FOOTER_RE.search(shown[text[0]])))
+                            and bool(_CODEX_FOOTER_RE.search(shown[text[0]])
+                                     or _codex_model_segments(shown[text[0]])))
     if tool in ("gemini", "antigravity"):
         row = last(shown, _GEMINI_INPUT_RE)
         # In vim mode's NORMAL a typed "/resume" is keystrokes for the editor, not text.
@@ -1359,6 +1363,14 @@ def _empty_composer(text: str, tool: str) -> bool:
             return False
         return not any(typed[i].strip(" \t┃") for i in range(start, end - 1))  # last: footer
     return False
+
+
+def _composer_holds(text: str, command: str) -> bool:
+    """Whether the last prompt row shows `command`, or its start where the box wraps it: a
+    menu that opened over the composer has its own row there."""
+    rows = [r for r in text.split("\n") if _PROMPT_LINE_RE.match(r)]
+    shown = " ".join(rows[-1].strip(" \t\xa0│").lstrip(PROMPT_GLYPHS).split()) if rows else ""
+    return bool(shown) and command.startswith(shown)
 
 
 # Startup banners the model misses as a welcome screen (Codex's bare header, Gemini CLI's

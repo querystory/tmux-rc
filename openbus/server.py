@@ -108,8 +108,8 @@ from . import (  # noqa: E402
 )
 from .browser_security import BrowserOriginMiddleware  # noqa: E402
 from .classify import (  # noqa: E402
+    _composer_holds,
     _empty_composer,
-    _host_tool,
     picker_digest,
     picker_read,
     prompt_gone,
@@ -223,9 +223,10 @@ class SendBody(BaseModel):
     # `picker`) and the prompt that locates that picker. Sent only to that very screen.
     picker: str | None = None
     prompt: str = ""
-    # A command that must go out alone (the report's /rename): the pane's birth. Sent only to
-    # that incarnation, and only into an agent's input box proven empty.
-    alone: str | None = None
+    # The report's "/rename <title>": the pane's birth and the session the title was read
+    # from. Sent only while that session runs there, and alone in its empty input box.
+    birth: str = ""
+    session: str | None = None
 
 
 class PushKeysBody(BaseModel):
@@ -1245,7 +1246,7 @@ def send(pane_id: str, body: SendBody, request: Request):
     # one ask says Yes to whatever replaced it. So a one-key answer names its question,
     # claimed under the send lock exactly as a push action is.
     w, fp = app.state.watcher, body.question
-    birth = w.pane_birth(pane.id) if fp else body.alone  # the incarnation it is meant for
+    birth = w.pane_birth(pane.id) if fp else body.birth or None  # the incarnation meant
 
     shown = []  # the screen a menu answer lands on, read under the send lock
 
@@ -1254,11 +1255,25 @@ def send(pane_id: str, body: SendBody, request: Request):
         claim_question(w, pane.id, digest, int(generation), frame)
         shown.append(_screen(pane.id))
 
-    def empty() -> None:
+    def free() -> None:
         # Read now, under the send lock: a draft typed at the desk or a menu that just opened
         # may not be in the state the phone's button was drawn from.
-        if not _empty_composer(_screen(pane.id, mark_dim=True) or "", _host_tool(pane) or ""):
+        s = _pane_session(pane.id, body.birth, body.session)[1]
+        if not _empty_composer(_screen(pane.id, mark_dim=True) or "", s.harness):
             msg = "Its input box has unsent text or a menu open, so nothing was sent."
+            raise tmux.PaneChangedError(msg)
+        # A Codex pane is told apart by its thread's name unless its status line has the id.
+        title = body.keys.removeprefix("/rename ")
+        if s.harness == "codex" and any(name == title and sid != s.session_id for sid, name
+                                        in expunge.codex_names(s.root).items()):
+            msg = "Another Codex session already has this name, so nothing was sent."
+            raise tmux.PaneChangedError(msg)
+
+    def typed() -> None:
+        # Last before the Enter, after the wait it needs: a menu may have opened meanwhile.
+        tmux._settle_before_return(pane.id)  # noqa: SLF001
+        if not _composer_holds(_screen(pane.id) or "", body.keys):
+            msg = "Something opened as the title was typed, so it was not entered. Check the pane."
             raise tmux.PaneChangedError(msg)
 
     def same_picker() -> None:
@@ -1281,10 +1296,14 @@ def send(pane_id: str, body: SendBody, request: Request):
 
     try:
         with _pane_input(pane.id, invalidate=not fp):  # a menu answer's claim bumps it
-            tmux.send_keys(pane.id, body.keys, enter=body.enter, literal=body.literal,
-                           expected_pid=birth,
-                           guard=claim if fp else empty if body.alone is not None else
-                           None if body.picker is None else same_picker)
+            if body.session:
+                with tmux.send_transaction(pane.id):
+                    tmux.send_keys(pane.id, body.keys, enter=False, expected_pid=birth, guard=free)
+                    tmux.send_keys(pane.id, "", expected_pid=birth, guard=typed)
+            else:
+                tmux.send_keys(pane.id, body.keys, enter=body.enter, literal=body.literal,
+                               expected_pid=birth,
+                               guard=claim if fp else None if body.picker is None else same_picker)
     except Exception as e:
         # Keys refused at a password prompt are probably the password: never recorded.
         keys = None if isinstance(e, tmux.PasswordPromptError) else body.keys
