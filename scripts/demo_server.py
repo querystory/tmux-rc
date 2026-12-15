@@ -235,9 +235,11 @@ def install() -> None:
                                  "codex": False, "device": False, "session": SIGN_IN["session"],
                                  "url": "", "code": "", "others": []})
         # Scratch's Archive and Delete really run: its dir is the demo's own temp copy.
-        # Models and source only read (both stubbed above), so a POST asks them.
-        if request.method in ("GET", "HEAD") or request.url.path in (
-                "/api/scratch", "/api/launchers/models", "/api/side-by-side/source"):
+        # Models, source and an entry's facts only read (all stubbed above), so a POST asks them.
+        path = request.url.path
+        if request.method in ("GET", "HEAD") or path in (
+                "/api/scratch", "/api/launchers/models", "/api/side-by-side/source") or (
+                path.startswith("/api/side-by-side/") and path[-1].isdigit()):
             return await call_next(request)
         if request.url.path == "/api/accounts" and request.method == "POST":  # the add flow
             return JSONResponse({"dir": (await request.json())["dir"], "existed": False})

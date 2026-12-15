@@ -1599,8 +1599,9 @@ def _side_by_side(request: Request | None, act: Callable, *args):
         raise HTTPException(status, why) from e
 
 
-@app.get("/api/side-by-side/{run_id}/{entry}")
+@app.post("/api/side-by-side/{run_id}/{entry:int}")
 def side_by_side_facts(run_id: str, entry: int):
+    """A POST, as another site's page can't send one: git may run the user's own filters."""
     return _side_by_side(None, lambda: side_by_side.facts(side_by_side.get(run_id), entry))
 
 

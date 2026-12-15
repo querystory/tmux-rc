@@ -81,9 +81,11 @@ Another agent's card falls back to the headline.
 **Where the work is comes from git, never from the agent.** An agent that ran into a refused
 permission can exit saying it succeeded with nothing changed, so its card says "No files changed".
 Looking only counts commits and uncommitted files, so it disturbs neither the agent nor the
-repository. Any web page can trigger a GET, so this one runs no program the repository configures:
-its fsmonitor, hooks and content filters are off. A file behind such a filter (git-crypt's, say) may
-then count as changed when it is not, which errs toward the warning. Model and cost are what the agent's own screen shows, and left out otherwise. tmux-rc
+repository. The view asks by itself, so this look runs no program
+the repository configures: its fsmonitor, hooks and content filters are off, and an initialized
+submodule, which has a configuration of its own, is named as not checked. Filters of the user's own
+(Git LFS) still run, so it is a POST, which another site's page cannot send. A file behind a filter
+that is off (git-crypt's, say) may then count as changed when it is not, which errs toward the warning. Model and cost are what the agent's own screen shows, and left out otherwise. tmux-rc
 runs no tests and says so.
 
 **Each agent is asked for a report.** Its prompt asks for a short one as a scratch page, in a
@@ -126,8 +128,8 @@ still what is there.
 
 A look and a removal are two moments, and work saved between them must not go. So the folder is
 looked at, moved aside, and looked at again before it is removed. No process has a file or a
-directory open in it by then, and none knows its new name, so nothing can change what the second
-look found. Two earlier ways fell short: saving whatever was found onto the branch before forcing
+directory open in it by then, and its new name is on no record, git's list of worktrees included, so
+nothing changes what the second look found. Two earlier ways fell short: saving whatever was found onto the branch before forcing
 the removal (each review found another state it missed), and checking each file's time just before
 deleting it, which a save in between, or a folder swapped for a link, still got past.
 

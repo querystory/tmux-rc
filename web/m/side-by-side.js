@@ -42,7 +42,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   function entry(run, e, n) {
     const f = facts[`${run.id}/${n}`], p = paneOf(e), picked = run.pick === n, dis = busy ? " disabled" : "";
     const says = state(e, f), working = p && isRunning(p), now = p ? paneHeadline(p) : e.said, key = `${run.id}/${n}/reply`;
-    const about = [e.ran !== e.model && e.ran, e.cost, f && (f.error || (!changed(f) && "No files changed"))].filter(Boolean).map((x) => ` · ${esc(x)}`).join("");
+    const about = [e.ran !== e.model && e.ran, e.cost, f && (f.error || (f.submodules ? "Submodules not checked" : !changed(f) && "No files changed"))].filter(Boolean).map((x) => ` · ${esc(x)}`).join("");
     // What it produced leads: its scratch pages, else its closing message, else the headline
     // its pane shows, or last showed. An idle agent with no page can be asked for a report.
     const listed = e.pages?.length ? `<div class="link-group sbs-pages" data-pages="${n}"></div>` : "";
@@ -74,7 +74,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     if (f.on && f.on !== e.branch && (f.uncommitted || f.elsewhere)) return `<div class="sbs-where"><p>${licon("alert", 16)}<span><b>Not on its branch.</b> ${folder} is on ${f.on === "HEAD" ? "no branch" : `<code>${esc(f.on)}</code>`} now, with ${[f.elsewhere && some(f.elsewhere, "commit"), f.uncommitted && some(f.uncommitted, "uncommitted change")].filter(Boolean).join(" and ")} that ${branch} does not have.</span></p></div>`;
     if (f.uncommitted) return `<div class="sbs-where"><p>${licon("alert", 16)}<span><b>Not on its branch yet.</b> ${some(f.uncommitted, "change")} ${f.uncommitted === 1 ? "is" : "are"} only in ${folder}, so merging ${branch} would ${f.commits ? "leave them out" : "bring nothing"}.</span></p>
       <button type="button" class="primary" data-commit="${n}" aria-disabled="${!!busy || !!(p && isRunning(p))}" data-why="${busy ? "Still working on the last tap." : "Its agent is still working. Commit once it stops."}">${licon("check", 16)}${busy === "commit" ? "Committing..." : "Commit to its branch"}</button></div>`;
-    return `<p class="sbs-next">${f.commits ? `Its work is committed on ${branch}. Merging it is yours.` : "It changed nothing, so there is nothing to merge."}</p>`;
+    return `<p class="sbs-next">${f.commits ? `Its work is committed on ${branch}. Merging it is yours.` : "It changed nothing, so there is nothing to merge."}${f.submodules ? " Submodules in its folder were not checked." : ""}</p>`;
   }
   // The run on screen: the one tapped, else the only one waiting (or the only one at all).
   // Several, and the view lists them; `at` "" is that list, asked for.
@@ -128,7 +128,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     loaded = Date.now(); readFor = run.id; seen = turns(run);
     await Promise.all(run.entries.map(async (e, n) => {
       if (e.error) return;
-      try { got[`${run.id}/${n}`] = await request(`/api/side-by-side/${run.id}/${n}`, {}, slow); } catch (err) { got[`${run.id}/${n}`] = { error: err.detail || err.message }; }
+      try { got[`${run.id}/${n}`] = await request(`/api/side-by-side/${run.id}/${n}`, JSON_POST({}), slow); } catch (err) { got[`${run.id}/${n}`] = { error: err.detail || err.message }; }
     }));
     if (mine !== reads) return; // a later reading is out, or in: this one is older
     facts = { ...facts, ...got };
@@ -252,10 +252,10 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   q("#compare-picks").addEventListener("change", (e) => { const i = e.target.dataset.model; if (i) { picks[i].model = e.target.value || null; paint(); q(`[data-model="${i}"]`).focus(); } });
   q("#compare-picks").addEventListener("click", (e) => { const i = e.target.closest("button")?.dataset.drop; if (i) { picks.splice(i, 1); say(""); paint(); } });
   q("#compare-go").onclick = async () => {
-    const sheet = opens, prompt = q("#compare-prompt").value, mine = () => sheet === opens && dialog.open && q("#compare-prompt").value === prompt;
+    const draft = () => JSON.stringify([opens, q("#compare-dir").value, q("#compare-prompt").value, picks]), sent = draft(), mine = () => dialog.open && draft() === sent;
     starting = true; say(""); paint();
     try {
-      const run = await request("/api/side-by-side", JSON_POST({ cwd: q("#compare-dir").value.trim(), prompt: prompt.trim(), entries: picks.map((p) => ({ launcher: p.label, model: p.model })), seen: [src.base, src.uncommitted] }), slow);
+      const run = await request("/api/side-by-side", JSON_POST({ cwd: q("#compare-dir").value.trim(), prompt: q("#compare-prompt").value.trim(), entries: picks.map((p) => ({ launcher: p.label, model: p.model })), seen: [src.base, src.uncommitted] }), slow);
       lists++; loading = false;
       runs = [run, ...runs];
       if (mine()) { q("#compare-prompt").value = ""; dialog.close(); show(); at = run.id; render(); } // known before the view draws, or it opens an older one

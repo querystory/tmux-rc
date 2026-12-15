@@ -104,10 +104,11 @@ test("a run that starts late leaves a newer draft in the sheet alone", { skip },
     await page.waitForSelector('#compare-go[aria-disabled="false"]');
     await page.click("#compare-go");
     while (!answer) await page.waitForTimeout(50);
-    await page.fill("#compare-prompt", "Sort the columns");
+    await page.selectOption('[data-model="0"]', "example/small-2"); // the prompt untouched: still a newer draft
     answer();
     await page.waitForFunction(() => /The comparison started/.test(document.body.textContent));
-    assert.equal(await page.inputValue("#compare-prompt"), "Sort the columns");
+    assert.equal(await page.inputValue("#compare-prompt"), "Sort the rows");
+    assert.equal(await page.inputValue('[data-model="0"]'), "example/small-2");
     assert.ok(await page.evaluate(() => document.getElementById("launch-dialog").open));
   } finally { await api.close(); }
 });

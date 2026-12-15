@@ -211,7 +211,32 @@ def test_a_name_another_folder_took_is_not_the_agents_page(client, repo, scratch
     (scratch_dir / "rye").rename(scratch_dir.parent / "archived")
     assert sbs.stamp() != before  # gone, though no newest time moved
     page(scratch_dir / "rye", 4, pane="%999")
+    sbs.observe([])
     assert [p["title"] for p in cards(client)[1]["pages"]] == ["rolls"]
+
+
+def test_a_codex_link_never_credits_a_later_page_of_that_name(client, repo, scratch_dir, tmp_path):
+    run = started(client, repo, ("Codex", None), ("Claude", None))
+    page(scratch_dir / "salt", 2, pane="%77")
+    spoke(tmp_path, run["entries"][0], "[See it](https://host.example/scratch/salt/)")
+    sbs.observe([])
+    assert len(cards(client)[0]["pages"]) == 1
+    (scratch_dir / "salt").rename(scratch_dir.parent / "archived")
+    page(scratch_dir / "salt", 9, pane="%77")  # another session's
+    sbs.observe([])
+    assert cards(client)[0]["pages"] == []
+
+
+def test_a_report_that_cannot_be_read_stops_nothing_else(client, repo, scratch_dir):
+    run = started(client, repo, ("Codex", None), ("Claude", None))
+    folder = sbs.report(run["entries"][0])
+    page(folder, title="Salted")
+    before = sbs.stamp()
+    folder.chmod(0)
+    try:
+        assert sbs.stamp() not in ("", before)
+    finally:
+        folder.chmod(0o700)
 
 
 def test_a_report_its_agent_never_finished_gives_way_to_its_message(client, repo, scratch_dir,
@@ -236,10 +261,12 @@ def test_a_codex_session_is_looked_for_in_every_account(client, repo, monkeypatc
     homes = []
     monkeypatch.setattr(sbs.accounts, "codex_homes", lambda: ["/home-a", "/home-b"])
     monkeypatch.setattr(sbs.agent_history, "reconcile", homes.append)
+    # The account it was launched on, which need not be one that is listed.
+    monkeypatch.setattr(sbs.plan_usage, "pane_env", lambda _pid, _tool: {"CODEX_HOME": "/its-own"})
     started(client, repo, ("Codex", None), ("Claude", None))
     sbs.observe([])
     sbs.observe([])  # not again at once
-    assert homes == ["/home-a", "/home-b"]
+    assert homes == ["/its-own", "/home-a", "/home-b"]
 
 
 def test_with_no_page_a_card_has_its_agents_closing_message(client, repo, tmp_path):
@@ -263,9 +290,9 @@ def test_facts_count_uncommitted_and_new_files_and_leave_git_alone(client, repo)
     run = started(client, repo, ("Codex", None), ("Claude", None))
     tree = run["entries"][1]["worktree"]
     before = git(tree, "status", "--porcelain"), git(repo, "count-objects")
-    facts = client.get(f"/api/side-by-side/{run['id']}/1").json()
+    facts = client.post(f"/api/side-by-side/{run['id']}/1", json={}).json()
     assert facts == {"commits": 0, "elsewhere": 0, "uncommitted": 1,  # run.log is ignored
-                     "on": run["entries"][1]["branch"]}
+                     "submodules": False, "on": run["entries"][1]["branch"]}
     assert (git(tree, "status", "--porcelain"), git(repo, "count-objects")) == before
 
 
@@ -273,8 +300,9 @@ def test_an_agent_that_changed_nothing_shows_nothing(client, repo, monkeypatch):
     idle = [agent("codex", "true"), agent("claude", "true")]
     monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps(idle))
     run = start(client, repo, ("Codex", None), ("Claude", None)).json()
-    assert client.get(f"/api/side-by-side/{run['id']}/0").json() == {
-        "commits": 0, "elsewhere": 0, "uncommitted": 0, "on": run["entries"][0]["branch"]}
+    assert client.post(f"/api/side-by-side/{run['id']}/0", json={}).json() == {
+        "commits": 0, "elsewhere": 0, "uncommitted": 0, "submodules": False,
+        "on": run["entries"][0]["branch"]}
 
 
 def test_discard_closes_only_its_own_pane_and_keeps_the_branch(client, repo):
@@ -291,7 +319,7 @@ def test_discard_closes_only_its_own_pane_and_keeps_the_branch(client, repo):
     assert not Path(gone["worktree"]).exists()
     assert git(repo, "show", f"{gone['branch']}:rye.txt") == "rye"
     assert (Path(kept["worktree"]) / "args.txt").exists()
-    facts = client.get(f"{url}/1").json()  # still readable, from the branch
+    facts = client.post(f"{url}/1", json={}).json()  # still readable, from the branch
     assert facts["commits"] == 1
     assert client.post(f"{url}/pick", json={"entry": 1}).status_code == 409
     assert client.post(f"{url}/discard", json={"entry": 1}).status_code == 200  # a second tap
@@ -815,9 +843,22 @@ def test_reading_the_facts_runs_nothing_the_repository_configures(client, repo, 
     (tree / ".gitattributes").write_text("loaf.txt filter=a=b\n.gitignore filter=long\n")
     os.utime(tree / ".gitignore", (1, 1))  # read again, as its time moved
     ran.unlink(missing_ok=True)
-    facts = client.get(f"/api/side-by-side/{run['id']}/0").json()
+    facts = client.post(f"/api/side-by-side/{run['id']}/0", json={}).json()
     assert facts["uncommitted"] >= 1
     assert not ran.exists()
+    foreign = client.post(f"/api/side-by-side/{run['id']}/0", json={},
+                          headers={"Origin": "https://evil.example"})
+    assert foreign.status_code == 403
+    assert not client.get(f"/api/side-by-side/{run['id']}/0").is_success
+
+
+def test_a_submodule_is_said_to_be_unread(client, repo):
+    run, tree = saved(client, repo)
+    submodule(tree)
+    (tree / "oven/loaf.txt").write_text("burnt\n")
+    assert sbs.facts(run, 1)["submodules"] is True
+    sbs.shutil.rmtree(tree / "oven")  # nothing of it here: nothing unread
+    assert sbs.facts(run, 1)["submodules"] is False
 
 
 def test_windows_are_told_apart(client, repo, monkeypatch):
@@ -977,7 +1018,7 @@ def test_discard_keeps_the_folder_where_processes_cannot_be_listed(client, repo,
 
 def test_a_discard_cut_short_is_taken_up_again(client, repo):
     run, tree = saved(client, repo)
-    git(repo, "worktree", "move", str(tree), f"{tree}.discarding")  # as a crash would leave it
+    tree.rename(f"{tree}.discarding")  # as a crash would leave it
     assert discarded(run)["kept"] is None
     assert not tree.exists()
     assert not Path(f"{tree}.discarding").exists()
@@ -986,20 +1027,60 @@ def test_a_discard_cut_short_is_taken_up_again(client, repo):
 
 def test_what_is_written_there_again_stays_and_so_does_the_folder(client, repo, monkeypatch):
     run, tree = saved(client, repo)
-    real = sbs._git
+    real = os.rename
 
-    def moved(cwd, *args, **kw):
-        out = real(cwd, *args, **kw)
-        if args[:2] == ("worktree", "move"):  # a script that only knows the path
-            tree.mkdir()
-            (tree / "oats.txt").write_text("oats\n")
-            Path(args[3], "run.log").write_text("a run\n")
-        return out
-    monkeypatch.setattr(sbs, "_git", moved)
-    assert f"{tree}.discarding" in discarded(run)["kept"]["why"]
-    assert f"{tree}.discarding" in discarded(run)["kept"]["why"]  # asked again, still so
+    def moved(src, dst):
+        real(src, dst)  # then a script that only knows the old path, and a file that was late
+        tree.mkdir()
+        (tree / "oats.txt").write_text("oats\n")
+        Path(dst, "run.log").write_text("a run\n")
+    monkeypatch.setattr(sbs.os, "rename", moved)
+    for _ in range(2):  # asked again, still so
+        assert f"{tree}.discarding" in discarded(run)["kept"]["why"]
     assert (tree / "oats.txt").exists()
     assert Path(f"{tree}.discarding/run.log").exists()
+
+
+def test_the_name_it_is_removed_under_is_on_no_record(client, repo, monkeypatch):
+    run, tree = saved(client, repo)
+    own = git(tree, "rev-parse", "--path-format=absolute", "--git-dir")
+    os.utime(f"{own}/gitdir", (1, 1))  # so old that git, run in the folder, would note a move
+    look, lists = sbs._only_here, []
+
+    def watched(at):
+        found = look(at)
+        lists.append(git(repo, "worktree", "list", "--porcelain"))
+        return found
+    monkeypatch.setattr(sbs, "_only_here", watched)
+    assert discarded(run)["kept"] is None
+    assert len(lists) == 2
+    assert not any("discarding" in x for x in lists)
+    assert str(tree) not in git(repo, "worktree", "list")
+
+
+def test_a_removal_cut_short_leaves_a_worktree_to_look_at_again(client, repo, monkeypatch):
+    run, tree = saved(client, repo)
+    real = sbs.shutil.rmtree
+
+    def stuck(path, **kw):
+        if str(path).endswith(".discarding"):
+            os.unlink(f"{path}/.git")
+            raise OSError(39, "Directory not empty")
+        real(path, **kw)
+    monkeypatch.setattr(sbs.shutil, "rmtree", stuck)
+    assert "Directory not empty" in discarded(run)["kept"]["why"]
+    assert git(tree, "status", "--porcelain") == ""
+    monkeypatch.setattr(sbs.shutil, "rmtree", real)
+    assert discarded(run)["kept"] is None
+
+
+def test_a_folder_whose_git_file_is_anothers_stays(client, repo):
+    run, tree = saved(client, repo)
+    (tree / ".git").write_bytes((Path(run["entries"][0]["worktree"]) / ".git").read_bytes())
+    git(tree, "checkout", "-qf", "HEAD")
+    git(tree, "clean", "-qfdx")
+    assert discarded(run)["kept"]["why"] == "it is no longer a worktree"
+    assert tree.exists()
 
 
 def test_delete_never_takes_what_is_not_a_file(client, repo):
@@ -1015,7 +1096,7 @@ def test_a_deleted_branch_is_said_plainly(client, repo):
     run, _ = saved(client, repo)
     discarded(run)
     git(repo, "branch", "-D", run["entries"][1]["branch"])
-    answer = client.get(f"/api/side-by-side/{run['id']}/1")
+    answer = client.post(f"/api/side-by-side/{run['id']}/1", json={})
     assert answer.json()["detail"] == "Its branch was deleted, so there is nothing left to show."
 
 

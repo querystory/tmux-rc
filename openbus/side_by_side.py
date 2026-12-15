@@ -18,7 +18,16 @@ import time
 from pathlib import Path
 from urllib.parse import quote
 
-from . import accounts, agent_history, live, mentions, scratch, tmux, transcript
+from . import (
+    accounts,
+    agent_history,
+    live,
+    mentions,
+    plan_usage,
+    scratch,
+    tmux,
+    transcript,
+)
 
 logger = logging.getLogger(__name__)
 MOST = 4  # entries in a run: each is a full agent on the user's own plan, and a card on a phone
@@ -76,12 +85,11 @@ def runs() -> list[dict]:
 def stamp() -> str:
     """Changes with the record, so a client elsewhere knows to read it again."""
     # An exit capture, a page or its thumbnail changes what listing() says.
-    pages = [f for r in runs() for e in r["entries"] for d in _folders(e) if d.is_dir()
-             for f in d.iterdir()]
-    seen = []
+    seen, pages = [], [d for r in runs() for e in r["entries"] for d in _folders(e)]
     for p in [store(), *root().glob("*/*.exit"), *pages]:
-        with contextlib.suppress(OSError):
-            seen.append((str(p), p.stat().st_mtime_ns))
+        with contextlib.suppress(OSError):  # gone as it is read, or not readable
+            seen += [(str(f), f.stat().st_mtime_ns) for f in ([p, *p.iterdir()] if p in pages
+                                                              else [p])]
     return str(hash(tuple(sorted(seen))))  # not the newest time: one gone is a change too
 
 
@@ -386,18 +394,23 @@ def facts(run: dict, n: int) -> dict:
     at = e["worktree"] if here else run["git"]
     if here and not os.path.samefile(_git(at, "rev-parse", "--show-toplevel").strip(), at):
         raise ValueError("its folder is no longer a worktree")  # git found one above it
+    inert = _inert(at)
     def since(ref: str) -> int:
         return int(_git(at, "rev-list", "--count", *ref.split(), f"^{run['base']}"))
     # Its branch is what a merge takes: work not committed, or committed elsewhere, is not on it.
     return {"commits": since(branch), "elsewhere": since(f"HEAD ^{branch}") if here else 0,
             "uncommitted": len(_changed(at, "normal", "--ignore-submodules=dirty",
-                                        env=_inert(at))) if here else 0,
+                                        env=inert)) if here else 0,
+            # Never read: git would run what each one's own configuration names.
+            "submodules": here and any(
+                x.startswith("160000") and os.path.exists(f"{at}/{x.partition(chr(9))[2]}/.git")
+                for x in _git(at, "ls-files", "-sz", env=inert).split("\0")),
             "on": _git(at, "rev-parse", "--abbrev-ref", "HEAD").strip() if here else None}
 
 
 def _inert(wt: str) -> dict[str, str]:
-    """What keeps git from running a program the repository configures, for a look any page
-    can ask for: its fsmonitor, hooks and content filters (git has no switch for all of
+    """What keeps git from running a program the repository configures, for a look made
+    without the user asking: its fsmonitor, hooks and content filters (git has no switch for all of
     those). The user's own, such as Git LFS's, are theirs and still run."""
     listed = _git(wt, "config", "--includes", "--show-scope", "--name-only", "--list", "-z")
     fields = listed.split("\0")[:-1]
@@ -468,22 +481,28 @@ def _only_here(wt: str) -> tuple[str | None, list[str], str]:
             else "it has uncommitted changes"), left, which
 
 
-def _remove(repo: str, wt: str, delete: str | None) -> tuple[dict | None, int]:
+def _remove(wt: str, delete: str | None) -> tuple[dict | None, int]:
     """Remove a worktree nothing is only in, or only the files `delete` names (an id the user
-    was shown them with): why it stays, or None, and how many files went. It is looked at, moved
-    aside, then looked at again: nothing can be written to it under its new name, as no process
-    has anything in it open, so what that look finds is all the removal can take."""
+    was shown them with): why it stays, or None, and how many files went. It is looked at,
+    renamed, then looked at again. By then no process has anything in it open, and the new name
+    is on no record of git's, so nothing writes there and that look is what the removal takes."""
     aside = f"{wt}.discarding"
     both = {"why": f"its files are in {aside}, as something was written to its old place"}
     if os.path.isdir(aside):  # it was not finished with, or the daemon stopped in between
         if os.path.lexists(wt):
             return both, 0
-        _git(repo, "worktree", "move", aside, wt)
+        os.rename(aside, wt)
     if not os.path.isdir(wt):
         return None, 0
     for at in (wt, aside):
         if at == aside:
-            _git(repo, "worktree", "move", wt, aside)
+            own = _git(wt, "rev-parse", "--path-format=absolute", "--git-dir").strip()
+            pointer, record = Path(f"{wt}/.git").read_bytes(), os.path.join(own, "gitdir")
+            listed = os.path.join(own, Path(record).read_text().strip())
+            if os.path.islink(wt) or os.path.realpath(listed) != os.path.realpath(f"{wt}/.git"):
+                return {"why": "it is no longer a worktree"}, 0  # its .git is another's
+            os.utime(record)  # or git, run in a renamed one, notes the new name after a day
+            os.rename(wt, aside)
         why, left, which = _running(at), [], ""
         if not why:
             why, left, which = _only_here(at)
@@ -491,15 +510,18 @@ def _remove(repo: str, wt: str, delete: str | None) -> tuple[dict | None, int]:
             if at == aside:
                 if os.path.lexists(wt):
                     return both, 0
-                _git(repo, "worktree", "move", aside, wt)
+                os.rename(aside, wt)
             # Every name: `delete` removes all of them, so the user sees all.
             names = [x[3:] for x in left]
             return {"why": why, "left": names, "count": len(names), "id": which}, 0
     try:
         shutil.rmtree(aside)
-    except OSError as e:
-        return {"why": f"not all of it could be deleted ({e.strerror or e}), in {aside}"}, 0
-    _git(repo, "worktree", "remove", "--force", aside)  # its record
+    except OSError as e:  # what is left is still a worktree, to look at again
+        Path(f"{aside}/.git").write_bytes(pointer)
+        if not os.path.lexists(wt):
+            os.rename(aside, wt)
+        return {"why": f"not all of it could be deleted ({e.strerror or e})"}, 0
+    shutil.rmtree(own)  # its record in the repository, as `git worktree remove` does
     return ({"why": "something was written to it as it was removed"} if os.path.lexists(wt)
             else None), len(left)
 
@@ -551,9 +573,9 @@ def discard(run_id: str, n: int, delete: str | None = None) -> str | None:
         pane = _ours(e)
         closed = pane.id if pane and tmux.kill_pane(pane.id, pane.pid) else None
         try:
-            kept, deleted = _remove(run["git"], e["worktree"], delete)
-        except ValueError as no:
-            kept, deleted = {"why": f"git would not remove it ({no})"}, 0
+            kept, deleted = _remove(e["worktree"], delete)
+        except (ValueError, OSError) as no:
+            kept, deleted = {"why": f"it could not be removed ({no})"}, 0
         change(run_id, lambda r: r["entries"][n].update(
             discarded=time.time(), kept=kept, deleted=deleted or e.get("deleted", 0)))
         return closed
@@ -599,7 +621,9 @@ def _sources(entries: list[dict]) -> dict[str, str]:
         return {}
     _looked.update(dict.fromkeys(due, now))
     # Codex has no hook that indexes a session as it goes, and each account has its own.
-    for home in (accounts.codex_homes() if "codex" in due.values() else []) or [None]:
+    live_in = [str(plan_usage.home("codex", plan_usage.pane_env(e["birth"], "codex")))
+               for e in entries if due.get(e["worktree"]) == "codex"]
+    for home in dict.fromkeys(live_in and [*live_in, *accounts.codex_homes()]) or [None]:
         agent_history.reconcile(home)
     return {cwd: s["source"] for cwd, s in agent_history.first_in(due).items() if s.get("source")}
 
@@ -645,7 +669,9 @@ def observe(states: list[dict]) -> None:
                         s.get("headline") or s.get("status_line") or s.get("session_summary")}
             if not (s and e["icon"] == "codex" and s.get("activity") == "running"):  # at turn's end
                 had = e | {k: v for k, v in new.items() if v}
-                new["made"] = e.get("made", {}) | _made(had, run["created"], pages, taken)
+                old, made = e.get("made", {}), _made(had, run["created"], pages, taken)
+                # A link names a page, not which folder: another that took the name stays out.
+                new["made"] = made | old if e["icon"] == "codex" else old | made
             new = {k: v for k, v in new.items() if v and e.get(k) != v}
             if new:
                 noted.append((run["id"], n, new))
