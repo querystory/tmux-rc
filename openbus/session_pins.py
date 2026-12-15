@@ -50,10 +50,12 @@ class SessionPins:
                                               "agent": card.get("tool") in RESUMABLE}])
             self._shown = {**self._shown, (card["pane_id"], card["birth"]): now}
 
-    def unpin(self, uid: str, at: float) -> None:
-        """Drop the pin made `at`, wherever its session is now, and any other on that pane."""
+    def unpin(self, uid: str, card: dict, at: float) -> None:
+        """Drop the pin made `at`, wherever its session is now. While the card still shows that
+        one, any other on its pane goes too (a session resumed in a pinned shell)."""
         with self._lock:
-            scratch.save(store(), [p for p in _load() if p["at"] != at and p["pane"] != uid])
+            pane = uid if self.at(card) == at else ""
+            scratch.save(store(), [p for p in _load() if p["at"] != at and p["pane"] != pane])
             self._shown = {k: v for k, v in self._shown.items() if v != at}
 
     def resolve(self, server: str, panes: list, sessions: dict[tuple, str],

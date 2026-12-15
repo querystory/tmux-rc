@@ -42,9 +42,9 @@ test("a pinned pane keeps its place as its state changes, and no group shows wit
   assert.ok(!sidebar("state", fleet.map((p) => ({ ...p, pinned: null }))).some((g) => g.startsWith("Pinned")));
 });
 
-function phone(panes, { sort = "updated", filter = [], shared = null, one = false } = {}) {
+function phone(panes, { sort = "updated", filter = [], shared = null, one = false, outside = [] } = {}) {
   let rows;
-  const box = vm.createContext({ needsYou, newestFirst, pinnedOf, sort, filter, shared, oneSession: () => one, $: () => null, reconcile: (_el, list) => { rows = list; } });
+  const box = vm.createContext({ needsYou, newestFirst, pinnedOf, outside: new Set(outside), sort, filter, shared, oneSession: () => one, $: () => null, reconcile: (_el, list) => { rows = list; } });
   vm.runInContext(`${cut(read("app.js"), "function renderPhoneList(", "\n}\n")}; renderPhoneList`, box)([...panes], "");
   return rows.map((r) => r.heading ? `[${r.heading}]` : r.pane_id).join(" ");
 }
@@ -55,6 +55,10 @@ test("the phone's list leads with the pinned, one that needs you in its place th
   assert.equal(phone(fleet, { sort: "session", one: true }), "[Pinned] %4 %2 %5 [Other sessions] %1 %3 %6");
   assert.equal(phone(without("%2").filter((p) => p.pinned)), "[Pinned] %4 %5"); // a filter left nothing else
   assert.equal(phone(fleet.map((p) => ({ ...p, pinned: null }))), "%1 %4 %6 %3 %5 %2");
+});
+
+test("a pinned pane shown only because it needs you, outside the filter, is not promoted", () => {
+  assert.equal(phone(fleet.filter((p) => p.pinned), { outside: ["%5"] }), "[Pinned] %4 %2 [Other sessions] %5");
 });
 
 test("the Needs you tab and a shared link's list have no Pinned group", () => {

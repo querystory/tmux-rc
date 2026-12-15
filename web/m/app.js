@@ -587,8 +587,8 @@ function renderList() {
 // pinned, and one that starts asking becomes a card in its place there. Only a list that is about
 // who needs you (their tab, a shared link's) has no such group.
 function renderPhoneList(subset, query) {
-  const pinned = shared || String(filter) === "attention" ? [] : pinnedOf(subset);
-  if (pinned.length) subset = subset.filter((p) => !p.pinned);
+  const pinned = shared || String(filter) === "attention" ? [] : pinnedOf(subset.filter((p) => !outside.has(p.pane_id))); // a pin brings none past the filter
+  subset = subset.filter((p) => !pinned.includes(p));
   const rest = sort === "updated" || shared ? subset.sort((a, b) => (shared ? needsYou(b) - needsYou(a) : 0) || newestFirst(a, b)) : oneSession() ? subset
     // Sessions as the watcher lists them: tmux's own order.
     : [...new Set(subset.map((p) => p.session))].flatMap((session) => [{ heading: session || "Session", key: `session:${session}` }, ...subset.filter((p) => p.session === session)]);

@@ -718,7 +718,7 @@ class Watcher:
                 return False
             uid = pane_key(self._server, pane_id, birth)
             if unpin:
-                self.pins.unpin(uid, unpin)
+                self.pins.unpin(uid, card, unpin)
             else:
                 self.pins.pin(uid, card, session)
             self.states = [{**s, "pinned": self.pins.at(s)} for s in self.states]

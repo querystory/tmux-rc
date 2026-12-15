@@ -53,7 +53,7 @@ def test_pins_keep_the_order_pinned_and_unpin():
     for p in (C, A, B, C):  # a second Pin of one changes nothing
         pins.pin(p.uid, p.card, None)
     assert shown(pins, [A, B, C]) == ["%3", "%1", "%2"]
-    pins.unpin(A.uid, pins.at(A.card))
+    pins.unpin(A.uid, A.card, pins.at(A.card))
     assert pins.at(A.card) is None
     assert shown(pins, [A, B, C]) == ["%3", "%2"]
 
@@ -112,9 +112,17 @@ def test_a_pin_with_no_session_to_tell_stays_the_panes(tool):
 def test_unpin_from_the_card_of_a_pane_its_session_has_left(pins):
     at = pins.at(A.card)
     assert shown(pins, [A, B], {("%2", "20"): "s-a"}) == ["%2"]
-    pins.unpin(A.uid, at)
+    pins.pin(A.uid, A.card, "s-new")  # what the pane holds since is pinned in its own right
+    pins.unpin(A.uid, A.card, at)
     assert pins.at(B.card) is None
-    assert shown(pins, [A, B], {("%2", "20"): "s-a"}) == []
+    assert shown(pins, [A, B], {("%1", "10"): "s-new", ("%2", "20"): "s-a"}) == ["%1"]
+
+
+def test_unpin_clears_a_shell_pinned_under_the_session_resumed_in_it(pins):
+    pins.pin(B.uid, {**B.card, "tool": "shell"}, None)
+    assert shown(pins, [B], {("%2", "20"): "s-a"}) == ["%2"]
+    pins.unpin(B.uid, B.card, pins.at(B.card))
+    assert shown(pins, [B], {("%2", "20"): "s-a"}) == []
 
 
 @pytest.mark.parametrize("damage", [

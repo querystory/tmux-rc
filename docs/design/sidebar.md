@@ -120,7 +120,8 @@ have no menu of their own, so Pin is not offered there; a new gesture for it was
   the pinned ones, a phone sorted by activity heads the rest "Other sessions"; with nothing
   pinned neither heading is drawn.
 - **Not past a filter.** A pin orders the list and never adds to it: search and the filters
-  leave a pinned pane out as they would any other.
+  leave a pinned pane out as they would any other. One the list shows only because it needs you,
+  outside the filter, stays with the other sessions.
 - **The session's, not the pane's.** The daemon records which conversation each pane holds for
   [reboot restore](reboot-restore.md), and a pin uses that same record: it follows the
   conversation to whichever pane resumes it, leaves the list when that pane closes, and returns
@@ -130,7 +131,8 @@ have no menu of their own, so Pin is not offered there; a new gesture for it was
 - **The pane's, when there is no session to know.** A shell's pin is kept by the pane's
   identity (its tmux server, id and process, as checkpoints are), so a pane that reuses its id
   never gets it, and it ends with the pane. The same holds for an agent whose live sessions
-  agent-history can't list (opencode, Freehand), and for every agent where it isn't installed.
+  agent-history can't list (opencode, Freehand). Where agent-history isn't installed, or the
+  history database can't open, no record is taken, so every pin stays with its pane.
 - **On every device.** The daemon keeps the pins, in `session_pins.json` in its state folder
   (`pins.json` there is the scratch pages'). Another machine's panes are pinned by that machine's
   own daemon, like every call that names one, so a hub shows them among its own.
