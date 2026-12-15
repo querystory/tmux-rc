@@ -22,10 +22,17 @@ from . import accounts
 logger = logging.getLogger(__name__)
 FILES = ("github_prs.csv", "activity.csv")
 CHECK = 900  # seconds between looks at a bucket: its files are large, and change every few minutes
-QS_REVIEW = "<!-- qs-review -->"  # heads each round qs-review posts, as its app or as the author
+QS_REVIEW = "<!-- qs-review -->"  # on a line of each round qs-review posts, as its app or the author
 COPILOT = "copilot-pull-request-reviewer"
 BOTS = {COPILOT, "qs-review", "github-actions", "github-advanced-security"}
 csv.field_size_limit(16_000_000)  # a description or a comment is one field
+
+
+def is_round(text: str) -> bool:
+    """Whether a review is one of qs-review's rounds: its marker and its name for itself, each
+    on a line of the review's own. A reply that quotes one has them behind a ">"."""
+    own = [line.strip() for line in text.splitlines() if not line.lstrip().startswith(">")]
+    return QS_REVIEW in own and any("Codex review, round " in line for line in own)
 
 
 def bot(login: str) -> bool:
@@ -163,7 +170,7 @@ def _read(folder: Path, refs: set[tuple[str, int]]) -> dict[tuple[str, int], dic
             if r[event] == "reviewed" and r[kind] == "pr" \
                     and (pr := by_name.get((r[repo].lower(), r[number]))):
                 pr["reviews"].append({"who": r[actor], "said": r[detail], "at": when(r[stamp]),
-                                      "round": r[text].startswith(QS_REVIEW)})
+                                      "round": is_round(r[text])})
     for pr in prs.values():
         pr["reviews"].sort(key=lambda r: r["at"])
     return prs

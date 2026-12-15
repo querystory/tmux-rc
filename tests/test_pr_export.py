@@ -68,6 +68,20 @@ def test_a_bucket_is_copied_only_when_its_files_are_new(bucket):
     assert len(bucket.copied) == 4
 
 
+M = pr_export.QS_REVIEW
+
+
+@pytest.mark.parametrize(("text", "is_"), [
+    (f"{M}\n### Codex review, round 2\n\n3 findings (P0 0, P1 1, P2 2, P3 0).", True),
+    ("### Round 5: 1 to fix, 3 minor\n\nA bed can be planted twice.\n\n<sub>Codex review, round 5: "
+     f"P0 0, P1 0, P2 1, P3 3</sub>\n{M}", True),
+    (f"> <sub>Codex review, round 5: P0 0</sub>\n> {M}\n\nFixed in abc1234.", False),
+    (f"Fixed.\n{M}", False),  # another of its comments
+    ("Codex review, round 5 was right.", False)])
+def test_a_round_of_qs_review(text, is_):
+    assert pr_export.is_round(text) is is_
+
+
 def test_a_panes_pr_links_take_their_titles_from_it(bucket, monkeypatch):
     """The watcher's title lookup (pr_titles.py), which asks GitHub where no export is set."""
     def no(*_, **__): raise AssertionError("asked GitHub")

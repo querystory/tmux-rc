@@ -89,7 +89,7 @@ def exported(number, repo=REPO, **over):
             "pr_additions": 5, "pr_deletions": 1, "pr_requested_reviewers": "[]", **over}
 
 
-def event(number, actor="qs-review", text=pr_export.QS_REVIEW, at="2036-01-01T00:00:00Z", **over):
+def event(number, actor="qs-review", text=f"{pr_export.QS_REVIEW}\n### Codex review, round 1", at="2036-01-01T00:00:00Z", **over):
     return {"repo_name": "garden", "parent_type": "pr", "parent_number": number,
             "event_type": "reviewed", "actor": actor, "event_at": at, "detail": "COMMENTED",
             "text": text, **over}
