@@ -103,6 +103,10 @@ async function waitUp(url, server) {
 export const launch = () => chromium.launch({ args: ["--disable-lcd-text", "--font-render-hinting=none", "--disable-font-subpixel-positioning",
   "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] });
 
+// Each engine's launch, for a test to run in both. WebKit (Safari, the phone's browser) also by
+// PLAYWRIGHT_WEBKIT_WS (a `playwright run-server`), for a host it can't run on.
+export const ENGINES = { chromium: launch, webkit: () => process.env.PLAYWRIGHT_WEBKIT_WS ? webkit.connect(process.env.PLAYWRIGHT_WEBKIT_WS) : webkit.launch() };
+
 // A new context per page, so nothing (storage, routes, the clock) leaks between shots. A
 // viewport under 700px wide is a phone: mobile, with touch.
 export async function newPage(browser, viewport, colorScheme, now, options) {

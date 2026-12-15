@@ -35,7 +35,7 @@ test("unknown fields and bad values are ignored", () => {
   assert.equal(parseHash("#view=scratch&open=%2Fscratch%2Fwip%2F").open, "/scratch/wip/");
   assert.equal(formatHash(parseHash("#view=scratch&open=%2Fscratch%2Fwip%2F")), "view=scratch&open=/scratch/wip/");
   assert.equal(parseHash("#" + formatHash({ dashboard: true, page: "scratch", open: "/scratch/.archive/a b/x.html?k=1&j=2#s" })).open, "/scratch/.archive/a b/x.html?k=1&j=2#s");
-  assert.equal(formatHash({ dashboard: true, page: "usage", open: "/scratch/wip/" }), "view=usage");
+  assert.equal(formatHash({ dashboard: true, page: "usage", open: "/scratch/wip/" }), "view=usage&open=/scratch/wip/"); // over any view
   assert.equal(historyMode("#view=scratch", "#view=scratch&open=/scratch/wip/"), "push");
   assert.equal(historyMode("#view=scratch&open=%2Fscratch%2Fwip%2F", "#view=scratch&open=/scratch/wip/"), "replace");
   assert.equal(parseHash("").pane, null);

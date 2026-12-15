@@ -1,17 +1,14 @@
 // The viewer's send sheet names the page the viewer opened, so only that document may ask.
 // Page A hands whatever it holds (once, a token) to page B in a link's fragment, and B posts
 // it back before its own load: no sheet may open in A's name. Needs the Makefile's Playwright
-// (make screenshots installs it); skipped without it. In WebKit too (Safari, the phone's browser)
-// where it launches, or at PLAYWRIGHT_WEBKIT_WS (a `playwright run-server`, for a host WebKit
-// can't run on).
+// (make screenshots installs it); skipped without it. In WebKit too where it runs (ENGINES).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
 const demo = await import("../scripts/demo_browser.mjs").catch(() => null);
 const SANDBOX = "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox; form-action 'none'; connect-src 'none'"; // openbus/scratch.py
 
-const engines = { chromium: undefined, webkit: () => process.env.PLAYWRIGHT_WEBKIT_WS ? demo.webkit.connect(process.env.PLAYWRIGHT_WEBKIT_WS) : demo.webkit.launch() };
-for (const [engine, browse] of Object.entries(engines))
+for (const [engine, browse] of Object.entries(demo?.ENGINES || { chromium: null }))
 test(`${engine}: a page the viewer's page navigates to can't ask in its name`, { skip: !demo && "no Playwright" }, async (t) => {
   const api = await demo.startDemo(undefined, {}, browse).catch((e) => engine === "chromium" ? Promise.reject(e) : t.skip(`no ${engine}`));
   if (!api) return;
