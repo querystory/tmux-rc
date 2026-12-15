@@ -1319,7 +1319,9 @@ async def _resume_locked(sid: str, watcher, rec: dict, *, near: str = "", home: 
     if sid in _resumed:
         pane, pid, launched = _resumed[sid]
         # Held while that same process lives in the pane (tmux reuses pane ids).
-        if await asyncio.to_thread(tmux.pane_pid, pane) == pid:
+        # A pane tmux keeps after its program left still reports the old pid.
+        if await asyncio.to_thread(tmux.pane_pid, pane) == pid and not (
+                await asyncio.to_thread(tmux.pane_dead, pane)):
             rec.update({**launched, **rec}, detail="resumed moments ago")  # this call's id
             return {"status": "already_running", "pane_id": pane}
         _resumed.pop(sid)  # that pane is gone; fall through to the registry

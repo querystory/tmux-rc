@@ -68,8 +68,18 @@ def resolve(query: str) -> list[dict] | None:
 
 
 def get(session_id: str) -> dict | None:
-    """One session by id, with `running` when a process has it open; None if unknown."""
-    return _run("get", session_id)
+    """One session by id, with `running` when a process has it open; None if unknown. Only
+    the threads of one CODEX_HOME are seen open, so a Codex one is asked after in its own."""
+    found = _run("get", session_id)
+    home = codex_home(found or {})
+    return (home and _run("get", session_id, env={**os.environ, "CODEX_HOME": home})) or found
+
+
+def codex_home(entry: dict) -> str | None:
+    """The config dir a Codex session was written in: <home>/sessions/<y>/<m>/<d>/<rollout>."""
+    up = Path(entry.get("source") or "/").parents
+    return str(up[4]) if entry.get("harness") == "codex" and len(up) > 4 \
+        and up[3].name == "sessions" else None
 
 
 def get_many(session_ids: list[str]) -> dict[str, dict] | None:

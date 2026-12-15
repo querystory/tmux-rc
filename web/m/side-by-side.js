@@ -179,10 +179,10 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   }
   // Opened by a link or a reload, the view has its first reading once the runs and panes are in.
   const first = () => { if (panes && !loading && card.isConnected && current() && readFor !== current().id) read(); };
-  async function act(path, body) {
+  async function act(path, body, id = at) {
     busy = path; render();
     try {
-      const run = await request(`/api/side-by-side/${at}/${path}`, JSON_POST(body), slow);
+      const run = await request(`/api/side-by-side/${id}/${path}`, JSON_POST(body), slow);
       lists++; loading = false; stamp = null; // a list asked for before this tap knows nothing of it: the next state lists again
       runs = runs.map((r) => (r.id === run.id ? run : r));
       asking = null;
@@ -190,7 +190,8 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     busy = false; render(); read();
   }
   async function discardOthers() { // one at a time, each as its own Discard would
-    for (const n of others(current())) await act("discard", { entry: n, delete: null });
+    const run = current(); // the one confirmed, wherever the view goes meanwhile
+    for (const n of others(run)) await act("discard", { entry: n, delete: null }, run.id);
   }
   card.addEventListener("toggle", (e) => { const k = e.target.dataset?.file; if (k) { if (e.target.open) opened.add(k); else opened.delete(k); } }, true);
   card.addEventListener("click", (e) => {

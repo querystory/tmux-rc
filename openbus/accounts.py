@@ -22,7 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import plan_usage, tmux
+from . import agent_history, plan_usage, tmux
 from .expunge import _FILES, Refused, Session, _home, _registration
 from .plan_usage import ENV
 from .plan_usage import canonical as _canonical
@@ -310,8 +310,8 @@ def resume_command(entry: dict, config: str | None = None) -> list[str]:
         return command(argv[0], config, argv)
     if argv[:1] == ["claude"] and source.parent.parent.name == "projects":
         return command("claude", str(source.parents[2]), argv)
-    if argv[:1] == ["codex"] and len(source.parents) > 4 and source.parents[3].name == "sessions":
-        return command("codex", str(source.parents[4]), argv)  # sessions/<y>/<m>/<d>/<rollout>
+    if argv[:1] == ["codex"] and (home := agent_history.codex_home({"harness": "codex", **entry})):
+        return command("codex", home, argv)
     return argv
 
 

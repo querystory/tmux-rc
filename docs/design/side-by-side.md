@@ -116,9 +116,9 @@ a row each. The branch is there to copy, small.
 
 **Continuing is the same conversation wherever it can be.** With its pane open, it goes there. With
 its window closed, its session is resumed in its worktree, in a new window that is then the
-entry's, on the account its transcript is in and the model it was given. Claude, Codex, omp and
-Freehand are resumed by the id agent-history has for the worktree, Antigravity by the conversation
-it keeps for that folder. Any other agent, or a session that was not found, gets a fresh agent of
+entry's, on the account its transcript is in and the model it was given. Claude, Codex, omp and,
+where agent-history lists its sessions, Freehand are resumed by the id it has for the worktree,
+Antigravity by the conversation it keeps for that folder. Any other agent, or a session that was not found, gets a fresh agent of
 the same kind and model in the worktree, and the button says so before the tap ("Start ... on this
 work"), since that one has read nothing. A session that may be running elsewhere is never opened
 twice, and a worktree that is gone is said to be gone.

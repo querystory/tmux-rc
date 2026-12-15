@@ -69,9 +69,7 @@ _LOCK = threading.RLock()  # the store's read-modify-write, and one discard at a
 def root() -> Path:
     """The folder holding the record and every worktree: the user's alone, since both carry
     what a private repository and its prompts say."""
-    folder = accounts.store_path().with_name("side-by-side")
-    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    return folder
+    return accounts.store_path().with_name("side-by-side")
 
 
 def store() -> Path:
@@ -100,9 +98,9 @@ def listing(states: list[dict] = ()) -> list[dict]:
     ask for a report. `states`, the panes, say whether a page in progress is still coming."""
     listed = runs()[::-1]
     for r in listed:
-        for n, e in enumerate(r["entries"]):
+        for e in r["entries"]:
             with contextlib.suppress(OSError, ValueError):
-                code, _, said = _exit_file(e, n).read_text(errors="replace").partition("\n")
+                code, _, said = _exit_file(e).read_text(errors="replace").partition("\n")
                 lines = [x for x in said.splitlines() if x.strip()]
                 e["exit"] = {"code": int(code), "output": "\n".join(lines[-20:])[-2000:]}
             folder, made = report(e), e.pop("made", {})
@@ -139,8 +137,9 @@ def _folders(entry: dict) -> list[Path]:
     return list(dict.fromkeys([asked, *(asked.parent / name for name in entry.get("made", ()))]))
 
 
-def _exit_file(entry: dict, n: int) -> Path:
-    return Path(entry["worktree"]).parent / f"{n + 1}.exit"
+def _exit_file(entry: dict) -> Path:
+    folder = Path(entry["worktree"])  # ends in the entry's number and its agent
+    return folder.with_name(folder.name.rsplit("-", 2)[1] + ".exit")
 
 
 def _find(listed: list[dict], run_id: str) -> dict:
@@ -293,6 +292,7 @@ def create(cwd: str, prompt: str, picks: list[tuple[dict, str | None]],
     # Held until each window is on record: a discard in between could not find its pane.
     with _LOCK:
         made = []
+        root().mkdir(mode=0o700, parents=True, exist_ok=True)
         folder.mkdir()  # outside the undo: if it exists it is another run's
         try:
             for e in entries:
@@ -331,23 +331,26 @@ def _window(launcher: dict, model: str | None, entry: dict, n: int, repo: str,
     # `exec` its agent.
     script = ("( " + launcher["command"] + ' "$@" ); code=$?; { echo "$code"; '
               'tmux capture-pane -p -S -200 -t "$TMUX_PANE"; } > "$0"; exit "$code"')
-    command = ["sh", "-c", script, str(_exit_file(entry, n)),
+    command = ["sh", "-c", script, str(_exit_file(entry)),
                *(["--model", model] if model else []), *args]
     # Numbered, and the model without its provider: a long one is cut where they differ.
     short = model.split("/")[-1] if model else ""
     name = f"{n + 1} {launcher['label']} {short}".strip()[:40]
     try:
         try:
-            pane, _ = live.open_window(name, command, entry["worktree"], repo, home(repo))
+            pane, at = live.open_window(name, command, entry["worktree"], repo, home(repo))
         except subprocess.CalledProcessError as e:
             # An agent before it quit at once, and tmux, with no other window, went with it:
             # asked again, this starts the server. Not if it still runs: a timeout may have
             # opened the window all the same.
             if e.returncode == 124 or tmux.server_running():  # 124: tmux timed out
                 raise
-            pane, _ = live.open_window(name, command, entry["worktree"], repo, home(repo))
+            pane, at = live.open_window(name, command, entry["worktree"], repo, home(repo))
+        # The account its tmux session gives a Codex: its transcript is in there.
+        account = {"home": str(plan_usage.home("codex", {**tmux.show_env(), **tmux.show_env(at)}))
+                   } if launcher["icon"] == "codex" else {}
         return {"pane": pane, "birth": tmux.pane_pid(pane), "server": tmux.server_uid(),
-                "started": time.time()}
+                "started": time.time(), **account}
     except Exception as e:  # noqa: BLE001 - the others still start, and this card says why
         # Not the exception itself: tmux's carries the command line, and so the prompt.
         logger.warning("side-by-side window failed: %s", type(e).__name__)
@@ -399,7 +402,8 @@ async def carry_on(run_id: str, n: int, launchers: list[dict], watcher) -> tuple
         if run["pick"] != n:
             raise ValueError("Pick it first.")
         # Not one tmux was told to keep after its agent left.
-        if (pane := await asyncio.to_thread(_ours, e)) and not _exit_file(e, n).exists():
+        if (pane := await asyncio.to_thread(_ours, e)) and not await asyncio.to_thread(
+                tmux.pane_dead, pane.id):
             return pane.id, "open"
         if not os.path.isdir(e["worktree"]):
             raise ValueError("Its folder is gone, so there is nothing to continue in.")
@@ -413,7 +417,8 @@ async def carry_on(run_id: str, n: int, launchers: list[dict], watcher) -> tuple
                                     home=home(run["repo"]), model=e["model"], alone=alone)
             if not got.get("pane_id"):
                 raise ValueError(f"Its session could not be resumed: {got['reason']}.")
-            pane_id, how = got["pane_id"], "resumed"
+            # Open already, by hand say: that pane is shown, and is not this run's to close.
+            pane_id, how = got["pane_id"], ("resumed" if got["status"] == "opened" else "open")
             opened = await asyncio.to_thread(lambda: {
                 "pane": pane_id, "birth": tmux.pane_pid(pane_id), "server": tmux.server_uid(),
                 "started": time.time()})
@@ -427,8 +432,15 @@ async def carry_on(run_id: str, n: int, launchers: list[dict], watcher) -> tuple
             if not opened.get("birth"):
                 raise ValueError(opened.get("error") or "Its window closed at once.")
             how = "resumed" if args else "started"
-        _exit_file(e, n).unlink(missing_ok=True)  # how the last one ended
-        await asyncio.to_thread(change, run_id, lambda r: r["entries"][n].update(opened))
+
+        def tie(r: dict) -> None:  # unless the pick moved on while its window opened
+            if r["pick"] != n or r["entries"][n].get("discarded"):
+                if how != "open":
+                    tmux.kill_pane(opened["pane"], opened["birth"])
+                raise ValueError("It is no longer the pick.")
+            r["entries"][n].update(opened)
+            _exit_file(e).unlink(missing_ok=True)  # how the last one ended
+        await asyncio.to_thread(change, run_id, tie)
         return opened["pane"], how
 
 
@@ -600,7 +612,7 @@ def commit(run_id: str, n: int) -> dict:
                          + ", not its own branch. Open the pane to sort that out.")
     if _unfinished(_git(wt, "rev-parse", "--path-format=absolute", "--git-dir").strip()):
         raise ValueError("A merge, rebase or the like is unfinished there. Open the pane.")
-    rows = _changed(wt, "all")  # inside an untracked folder too
+    rows = _changed(wt, "all", "--no-renames")  # inside an untracked folder too
     # A staged file changed again, or a staged deletion made again (git lists it twice).
     if any(x[0] not in " ?" and x[1] != " " for x in rows) or (
             {x[3:] for x in rows if x[0] == "D"} & {x[3:] for x in rows if x[:2] == "??"}):
@@ -677,8 +689,9 @@ def _sessions(entries: list[dict]) -> dict[str, dict]:
         return {}
     _looked.update(dict.fromkeys(due, now))
     # Codex has no hook that indexes a session as it goes, and each account has its own.
-    live_in = [str(plan_usage.home("codex", plan_usage.pane_env(e["birth"], "codex")))
-               for e in entries if due.get(e["worktree"]) == "codex"]
+    live_in = [h for e in entries if due.get(e["worktree"]) == "codex" for h in (
+        str(plan_usage.home("codex", plan_usage.pane_env(e["birth"], "codex"))), e.get("home"))
+        if h]
     for home in dict.fromkeys(live_in and [*live_in, *accounts.codex_homes()]) or [None]:
         agent_history.reconcile(home)
     found = {cwd: {"session": s["session_id"], "source": s.get("source")}
@@ -729,6 +742,8 @@ def observe(states: list[dict]) -> None:
             if s and not e.get("discarded"):
                 new |= {"ran": s.get("model"), "cost": s.get("cost"), "said":
                         s.get("headline") or s.get("status_line") or s.get("session_summary")}
+                if e["icon"] == "codex" and e.get("session") and e.get("source"):
+                    new["source"] = str(transcript.latest(Path(e["source"]), e["session"]))
             if not (s and e["icon"] == "codex" and s.get("activity") == "running"):  # at turn's end
                 had = e | {k: v for k, v in new.items() if v}
                 old, made = e.get("made", {}), _made(had, run["created"], pages, taken)

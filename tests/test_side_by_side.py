@@ -262,12 +262,14 @@ def test_a_codex_session_is_looked_for_in_every_account(client, repo, monkeypatc
     homes = []
     monkeypatch.setattr(sbs.accounts, "codex_homes", lambda: ["/home-a", "/home-b"])
     monkeypatch.setattr(sbs.agent_history, "reconcile", homes.append)
+    monkeypatch.setattr(sbs.tmux, "show_env", lambda *at: {"CODEX_HOME": "/its-session's"}
+                        if at else {})
     # The account it was launched on, which need not be one that is listed.
     monkeypatch.setattr(sbs.plan_usage, "pane_env", lambda _pid, _tool: {"CODEX_HOME": "/its-own"})
     started(client, repo, ("Codex", None), ("Claude", None))
     sbs.observe([])
     sbs.observe([])  # not again at once
-    assert homes == ["/its-own", "/home-a", "/home-b"]
+    assert homes == ["/its-own", "/its-session's", "/home-a", "/home-b"]
 
 
 def test_with_no_page_a_card_has_its_agents_closing_message(client, repo, tmp_path):
@@ -488,7 +490,7 @@ def closed(client, repo, picked=0):
     run = started(client, repo, ("Codex", "small"), ("Claude", None))
     sbs.pick(run["id"], picked)
     T.kill_pane(run["entries"][picked]["pane"], run["entries"][picked]["birth"])
-    sbs._exit_file(run["entries"][picked], picked).write_text("0\nbye\n")
+    sbs._exit_file(run["entries"][picked]).write_text("0\nbye\n")
     return run
 
 
@@ -536,6 +538,53 @@ def test_a_closed_pick_is_resumed_where_it_worked_and_is_the_entrys_again(client
     assert "exit" not in card
     assert carry_on(client, run).json()["pane"] == got["pane"]  # a second tap goes there
     assert len(T.list_panes()) == 2
+
+
+def test_a_window_opened_as_the_pick_moved_on_is_closed_again(client, repo, monkeypatch):
+    run = closed(client, repo)
+    real = sbs._window
+
+    def meanwhile(*args):  # another phone, as the window opens
+        opened = real(*args)
+        sbs.pick(run["id"], 1)
+        return opened
+    monkeypatch.setattr(sbs, "_window", meanwhile)
+    assert carry_on(client, run).json()["detail"] == "It is no longer the pick."
+    assert [p.id for p in T.list_panes()] == [run["entries"][1]["pane"]]
+    assert sbs.get(run["id"])["entries"][0]["pane"] == run["entries"][0]["pane"]
+
+
+def test_a_pane_tmux_keeps_after_its_agent_left_is_not_open(client, repo):
+    run = started(client, repo, ("Codex", None), ("Claude", None))
+    sbs.pick(run["id"], 0)
+    e = run["entries"][0]
+    T.run("set-option", "-p", "-t", e["pane"], "remain-on-exit", "on")
+    os.kill(int(e["birth"]), 9)
+    assert until(lambda: T.pane_dead(e["pane"]))
+    got = carry_on(client, run).json()
+    assert got["how"] == "started"
+    assert got["pane"] != e["pane"]
+
+
+def test_a_resumed_codex_threads_new_rollout_is_the_one_read(client, repo, tmp_path):
+    run = started(client, repo, ("Codex", None), ("Claude", None))
+    day = tmp_path / "codex/sessions" / time.strftime("%Y/%m/%d")
+    day.mkdir(parents=True)
+    old, new = (day / f"rollout-{n}-t7.jsonl" for n in (1, 2))
+    for file, said in ((old, "Salt is in."), (new, "Less salt now.")):
+        file.write_text(json.dumps({"type": "event_msg", "payload": {
+            "type": "agent_message", "message": said}}) + "\n")
+    e = sbs.change(run["id"], lambda r: r["entries"][0].update(
+        session="t7", source=str(old)))["entries"][0]
+    sbs.observe([{"pane_id": e["pane"], "birth": e["birth"], "activity": "idle"}])
+    assert cards(client)[0]["reply"] == "Less salt now."
+
+
+def test_a_state_dir_that_cannot_be_used_leaves_the_panes_alone(client, tmp_path, monkeypatch):
+    (tmp_path / "file").write_text("")
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "file"))
+    assert sbs.stamp()
+    assert sbs.runs() == []
 
 
 def test_a_pick_with_no_session_gets_a_fresh_agent_in_its_folder(client, repo):
@@ -905,13 +954,18 @@ def test_commit_refuses_to_lose_a_staged_version(client, repo):
     git(tree, "rm", "-q", "--cached", "oven/heat.txt")  # the same, with nothing else in its folder
     with pytest.raises(ValueError, match="staged, then changed again"):
         sbs.commit(run["id"], 1)
+    git(tree, "reset", "-q")
+    git(tree, "mv", "loaf.txt", "roll.txt")  # a rename staged, the old name made again
+    (tree / "loaf.txt").write_text("rye\n")
+    with pytest.raises(ValueError, match="staged, then changed again"):
+        sbs.commit(run["id"], 1)
 
 
 def test_an_exit_capture_changes_the_stamp(client, repo):
     run = started(client, repo, ("Codex", None), ("Claude", None))
     before = sbs.stamp()
     time.sleep(0.01)
-    sbs._exit_file(run["entries"][0], 0).write_text("0\ndone\n")
+    sbs._exit_file(run["entries"][0]).write_text("0\ndone\n")
     assert sbs.stamp() != before
 
 

@@ -128,6 +128,13 @@ def _codex_file(pane: Pane, text: str) -> Path | None:
     return sid and _codex_rollout(home, sid, _stamp(home / "sessions" / time.strftime("%Y/%m/%d")))
 
 
+def latest(rollout: Path, thread: str) -> Path:
+    """Where a Codex thread goes on: resumed, it continues in a new rollout."""
+    home = rollout.parents[4]
+    today = home / "sessions" / time.strftime("%Y/%m/%d")
+    return _codex_rollout(home, thread, _stamp(today)) or rollout
+
+
 def _text(blocks) -> str | None:
     # Claude tags text blocks "text"; Codex has written both "Text" and "text".
     texts = [b["text"] for b in blocks if isinstance(b, dict) and b.get("type") in ("text", "Text")

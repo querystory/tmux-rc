@@ -418,6 +418,26 @@ test("the others are discarded together, after one question", { skip }, async ()
   } finally { await api.close(); }
 });
 
+test("discarding the others stays with the run confirmed, wherever the view goes", { skip }, async () => {
+  const api = await demo.startDemo();
+  try {
+    const { page } = await picked(api, () => {}, {}, {}), sent = [];
+    const run = (await page.evaluate(() => fetch("/api/side-by-side").then((r) => r.json()))).runs[0];
+    let answer;
+    const first = new Promise((go) => { answer = go; });
+    await page.route("**/api/side-by-side/*/discard", async (r) => { sent.push(r.request().url().split("/").at(-2)); if (sent.length === 1) await first; await r.fulfill({ json: run }); });
+    await page.click('[data-act="ask-others"]');
+    await page.click('[data-act="discard-others"]');
+    while (!sent.length) await page.waitForTimeout(50);
+    await page.click('[data-act="runs"]');
+    await page.click('.sbs-run:has-text("reference pages")');
+    answer();
+    while (sent.length < 2) await page.waitForTimeout(50);
+    assert.deepEqual(sent, [run.id, run.id]);
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+  } finally { await api.close(); }
+});
+
 test("a card says when its agent needs you, or has exited", { skip }, async () => {
   const api = await demo.startDemo();
   try {
