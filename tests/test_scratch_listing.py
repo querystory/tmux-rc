@@ -147,14 +147,14 @@ def test_the_gallery_never_waits_for_the_author_search(tmp_path, monkeypatch):
         assert asked.wait(10)
         assert "tides" in page and "s:first" not in page
         _folder(tmp_path, "late", time.time())  # landed meanwhile: searched for after
-        for _ in range(5):  # one thread for each folder queued, however many loads
-            scratch.page(tmp_path, states, [], STYLE)
-        assert sum(t.name == scratch.SEARCHER for t in threading.enumerate()) == 2
+        _folder(tmp_path, "later", time.time())  # and this one, in the same next search
+        scratch.page(tmp_path, states, [], STYLE)
+        assert sum(t.name == scratch.SEARCHER for t in threading.enumerate()) == 1
         before = scratch.tag(scratch.items(tmp_path), states)
     finally:
         answer.set()
     _searched()
-    assert searches == [{"tides"}, {"late"}]
+    assert searches == [{"tides"}, {"late", "later"}]
     assert json.loads((tmp_path / "late" / "meta.json").read_text())["agent_session"] == "s-late"
     assert scratch.tag(scratch.items(tmp_path), states) != before  # the open gallery reloads
 

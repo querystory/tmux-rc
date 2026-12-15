@@ -40,9 +40,10 @@ it grepped weeks of transcripts for seconds every ten minutes. No page waits for
 search: it runs in the background and the open gallery reloads once it finds an author,
 since on a busy machine it held a blank gallery for a minute to label a few cards. Until
 then a pane that may not be the writer's (Codex's shared daemon names one) is not shown
-as if it were. Only the viewer's
-message box waits, because a message sent to the wrong agent costs more than the wait. The
-page stays under the scratch sandbox like every other `/scratch/` response: one policy
+as if it were. What
+cannot take a partial answer still waits: the viewer's message box (a message sent to the
+wrong agent costs more), a pane's Links (kept a minute) and Live (told once a connection).
+The page stays under the scratch sandbox like every other `/scratch/` response: one policy
 for the whole prefix is easier to trust than an exception for one path. That costs it the
 app's saved theme (no `localStorage` in an opaque origin), so it follows the system's, and
 it inlines the app's colour tokens rather than loading the stylesheet with the viewer's

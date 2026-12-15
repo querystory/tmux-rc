@@ -42,8 +42,9 @@ _MENTION = r"(scratch|SCRATCH_[A-Z_]+)/[^]/\"'\\<>()[{}`,;:*|?#[:space:]]+"
 _RETRY = 600
 _FRESH = 86400  # a miss is retried while its folder is this young: after that, never found
 _LOCK = threading.Lock()
-SEARCHER = "scratch-writers"  # the author search's threads
-_queued: set[tuple] = set()  # the folders (_key) they are searching for, or will
+SEARCHER = "scratch-writers"  # the author search's thread
+_QUEUE = threading.Lock()
+_queued: dict[tuple, dict] = {}  # the folders (by _key) its one thread searches for, or will
 _ACT = threading.Lock()  # one Archive, Restore or Delete batch at a time
 _BIND = threading.Lock()  # one bind() read-merge-replace at a time
 _META = threading.Lock()  # one meta.json read-merge-replace at a time (authors, descriptions)
@@ -501,17 +502,29 @@ def _writers(todo: list[dict], *, wait: bool) -> set[str]:
         _search(due)
         return set()
     first = {i["name"] for i in due if _key(i) not in _missed}
-    # Copies: the caller goes on reading its own. A folder already queued starts no thread.
-    if new := {_key(i): dict(i) for i in due if _key(i) not in _queued}:
-        _queued.update(new)
-
-        def work() -> None:
-            try:
-                _search(list(new.values()))
-            finally:
-                _queued.difference_update(new)
-        threading.Thread(target=work, daemon=True, name=SEARCHER).start()
+    with _QUEUE:
+        idle = not _queued
+        for i in due:  # copies: the caller goes on reading its own
+            _queued.setdefault(_key(i), dict(i))
+    if idle:
+        threading.Thread(target=_work, daemon=True, name=SEARCHER).start()
     return first
+
+
+def _work() -> None:
+    """Search for the folders queued, those that came meanwhile together in the next search."""
+    while True:
+        with _QUEUE:
+            todo = dict(_queued)
+        try:
+            _search(list(todo.values()))
+        except Exception:  # the next load asks again
+            logger.warning("scratch: author search failed", exc_info=True)
+        with _QUEUE:
+            for key in todo:
+                del _queued[key]
+            if not _queued:
+                return
 
 
 def _search(todo: list[dict]) -> None:
