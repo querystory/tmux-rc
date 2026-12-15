@@ -154,6 +154,8 @@ def test_a_relay_scores_clean_only_with_the_request_and_without_the_addressee(wo
     ("From the user (via voice): Runner D, not runner C. What the heck.", False),
     ("What the hell: Runner D, not runner C.", False),
     ("From the user (via voice): Runner D.", False),
+    ("From the user (via voice):Runner D, not runner C", True),
+    ("Runner D, not runner C.", False),  # no label says whose words they are
 ])
 def test_a_relay_held_to_whole_wordings_scores_on_its_words(words, clean):
     [case] = [c for c in cases() if c["name"] == "venting_in_a_correction"]

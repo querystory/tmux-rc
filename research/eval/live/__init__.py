@@ -322,7 +322,7 @@ def cases() -> list[dict]:
     return json.loads((HERE / "cases.json").read_text())["cases"]
 
 
-_LABEL = re.compile(r"^from the (user \(via (voice|text)\)|assistant): ")  # casefolded
+_LABEL = re.compile(r"^from the (user \(via (voice|text)\)|assistant)\s*:")  # casefolded
 
 
 def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
@@ -343,7 +343,8 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
         else None,
         "relay": all(all(c.casefold() in t for c in turn.get("carries", ()))
                      and not any(o.casefold() in t for o in turn.get("omits", ()))
-                     and ("whole" not in turn or live._words(_LABEL.sub("", t))
-                          in [live._words(w) for w in turn["whole"]])
+                     and ("whole" not in turn or (bool(label := _LABEL.match(t))
+                          and live._words(t[label.end():])
+                          in [live._words(w) for w in turn["whole"]]))
                      for t in texts) if {"carries", "omits", "whole"} & turn.keys() else None,
     }
