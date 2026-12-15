@@ -1,0 +1,113 @@
+"""What local git says of a pull request's branch: how much it changes, where, whether it merges
+cleanly, and when it was last written to."""
+from __future__ import annotations
+
+import os
+import subprocess
+import time
+from pathlib import Path
+
+from .repository import github_repository
+
+FETCH = 300  # seconds between two fetches of one clone, while the page is open
+
+
+def _git(folder: str, *args: str, timeout: float = 30) -> str | None:
+    """git's output; None when it fails. It never asks for a password, and takes no lock an
+    agent working in the same clone could be waiting for."""
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0",
+           "GIT_SSH_COMMAND": "ssh -o BatchMode=yes -o ConnectTimeout=10"}
+    try:
+        return subprocess.run(["git", "--git-dir", folder, *args], capture_output=True, env=env,
+                              text=True, errors="replace", timeout=timeout, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def kind(path: str) -> str:
+    """Whether a changed file is tests, docs, code, or one nobody reads line by line."""
+    *dirs, name = path.lower().split("/")
+    if name.endswith((".lock", "-lock.json", "-lock.yaml", ".sum", ".png", ".jpg", ".gif", ".webp",
+                      ".svg", ".pdf", ".min.js", ".min.css", ".snap")):
+        return "unread"
+    if {"test", "tests", "e2e", "__tests__"} & set(dirs) or name.startswith("test_") \
+            or any(mark in name for mark in ("_test.", ".test.", ".spec.")):
+        return "tests"
+    return "docs" if "docs" in dirs or name.endswith((".md", ".mdx", ".rst")) else "code"
+
+
+def running(root: Path) -> tuple[str, frozenset[str]] | None:
+    """The repository the daemon runs from and the commits its checkout holds beyond main, where
+    that is an integration branch (open work merged together for testing); None on plain main or
+    an installed package, where no pull request is live before it lands."""
+    repo = github_repository(str(root))
+    listed = _git(str(root / ".git"), "rev-list", "origin/main..HEAD") if repo else None
+    return (repo.lower(), frozenset(listed.split())) if listed else None
+
+
+class Clones:
+    def __init__(self):
+        self._at: dict[str, str | None] = {}  # repository, lowercase -> its clone's git dir
+        self._fetched: dict[str, float] = {}
+        self._heads: dict[str, dict[str, str]] = {}
+        self._facts: dict[tuple[str, str, str], dict] = {}
+
+    def find(self, rows: list[dict], repos: set[str]) -> None:
+        """Place each of `repos` in a clone: one a pane is in (worktrees.scan's `rows`), else the
+        folder of its name beside one of those."""
+        clones = {r["key"]: r["path"] for r in rows}
+        for key, path in clones.items():
+            if (repo := (github_repository(path) or "").lower()) and not self._at.get(repo):
+                self._at[repo] = key
+        beside = {Path(key).parent.parent for key in clones if Path(key).name == ".git"}
+        for repo in repos - {r for r, at in self._at.items() if at}:
+            tried = (folder / repo.rpartition("/")[2] for folder in sorted(beside))
+            self._at[repo] = next((str(at / ".git") for at in tried if (at / ".git").is_dir()
+                                   and (github_repository(str(at)) or "").lower() == repo), None)
+
+    def look(self, repo: str) -> None:
+        """Read the clone's branches afresh, for the facts() that follow, after an ordinary fetch
+        when the last is old."""
+        self._heads[repo] = {}
+        if not (at := self._at.get(repo)):
+            return
+        if time.time() - self._fetched.get(at, 0) >= FETCH:
+            self._fetched[at] = time.time()
+            _git(at, "-c", "gc.auto=0", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head",
+                 "origin", timeout=120)
+        for line in (_git(at, "for-each-ref", "--format=%(objectname) %(refname:lstrip=3) "
+                          "%(symref:lstrip=3)", "refs/remotes/origin") or "").splitlines():
+            oid, name, main = line.split(" ")
+            self._heads[repo][name] = main or oid  # origin/HEAD names the default branch
+
+    def facts(self, repo: str, base: str, branch: str) -> dict | None:
+        """What the branch changes over its base; None where no clone has both."""
+        heads = self._heads.get(repo) or {}
+        ours, head = heads.get(base), heads.get(branch)
+        if not (ours and head):
+            return None
+        if (key := (repo, ours, head)) not in self._facts:
+            self._facts[key] = self._measure(self._at[repo], ours, head)
+        # GitHub asks for no approval to merge into a branch that is no main one.
+        return {**self._facts[key], "stacked": base != heads.get("HEAD", base)}
+
+    @staticmethod
+    def _measure(at: str, base: str, head: str) -> dict:
+        size, areas, files = {}, {}, 0
+        for line in (_git(at, "diff", "--no-renames", "--numstat", f"{base}...{head}")
+                     or "").splitlines():
+            added, removed, path = line.split("\t", 2)
+            lines = [int(n) if n.isdigit() else 0 for n in (added, removed)]  # "-" for a binary
+            was = size.setdefault(kind(path), [0, 0])
+            size[kind(path)] = [was[0] + lines[0], was[1] + lines[1]]
+            area = path.partition("/")[0] if "/" in path else "the top folder"
+            areas[area] = areas.get(area, 0) + sum(lines)
+            files += 1
+        # The last commit that is the branch's own: merging its base in changes nothing of it.
+        wrote = _git(at, "log", "-1", "--no-merges", "--first-parent", "--format=%ct",
+                     f"{base}..{head}") or ""
+        return {"head": head, "wrote_at": float(wrote.strip() or 0), "size": size, "files": files,
+                "areas": sorted(areas, key=areas.get, reverse=True),
+                # It prints a tree either way, and fails when that tree has conflicts in it.
+                "conflicts": _git(at, "merge-tree", "--write-tree", "--no-messages",
+                                  base, head) is None}

@@ -343,12 +343,11 @@ const accounts = setupAccounts({ request, post, licon, notice, repaint: () => { 
   clearChip: (k) => { filter = filter.filter((f) => f !== k); scope.tools = scope.tools.filter((t) => `agent:${t}` !== k); stayPut(); renderSidebar.picker.firstChild.focus(); }, clearAll: clearFilters });
 
 const writeHash = (next, how = "replace", state = history.state) => history[`${how}State`](state, "", next ? `#${next}` : location.pathname + location.search);
-let prsFilter = {}; // the Pull requests view's slice of its list, which the URL keeps
 // The hash a move writes, so a row's or a nav item's href is the view it opens: a middle or
 // modified click (new tab, new window) is the browser's, and lands on the same view.
 const hashFor = (id = null, nextView = "summary", acct = accounts.key()) => {
   const nextPage = PAGES.includes(nextView) ? nextView : null;
-  return formatHash({ pane: id, view: nextView, dashboard: nextView === "dashboard" || !!nextPage, page: nextPage, filter, acct, agent: scope.tools, q: $("search").value, prs: prsFilter });
+  return formatHash({ pane: id, view: nextView, dashboard: nextView === "dashboard" || !!nextPage, page: nextPage, filter, acct, agent: scope.tools, q: $("search").value });
 };
 // Such a link's plain click routes in place instead.
 const plainClick = (e) => !(e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey); // a modified click opens a tab
@@ -372,17 +371,8 @@ function navigate(id = null, nextView = "summary", { mode, acct = accounts.key()
   route();
 }
 
-// The Pull requests view (prs.js).
-const prs = setupPrs({ request, post, licon, html, text, paneName, notice: (...a) => notice(...a), filter: () => prsFilter, pick: (some) => { prsFilter = { ...prsFilter, ...some }; stayPut(); },
-  pane: (id) => panes.find((p) => p.pane_id === id && AGENT_TOOLS.has(p.tool)), paneLink: (...a) => paneLink(...a), opened: (id) => openLaunched(id),
-  send: (id, line, repo) => askSend({ pane: mergeTo(repo) || panes.find((p) => p.pane_id === id && sendable(p)), text: line }, "the Pull requests page", (p) => { mergeTos[repo] = viewerKey(p); try { localStorage.setItem(MERGE_KEY, JSON.stringify(mergeTos)); } catch {} }) });
-// Who a repository's merges go to, once picked in the sheet: one coordinator, say. It holds while
-// that pane runs the process it did; without one a merge goes to the PR's own session.
-const MERGE_KEY = "tmuxrc-merge-to";
-let mergeTos = {};
-try { mergeTos = JSON.parse(localStorage.getItem(MERGE_KEY)) || {}; } catch {}
-const sendable = (p) => AGENT_TOOLS.has(p.tool) && !onPeer(p);
-const mergeTo = (repo) => panes.find((p) => sendable(p) && viewerKey(p) === mergeTos[repo]);
+const prs = setupPrs({ request, post, html, text, paneName, paneLink, notice: (...a) => notice(...a), opened: (id) => openLaunched(id),
+  pane: (id) => panes.find((p) => p.pane_id === id && AGENT_TOOLS.has(p.tool)), send: (pane, line) => askSend({ pane, text: line }, "the Pull requests page") });
 
 // Filters change the list, not the screen: with the sidebar beside an open pane
 // (wide layout) the pane, its tab and a dashboard view must survive them; on a phone a
@@ -443,7 +433,6 @@ function route() {
   linked = state.draft || (changed ? null : linked); // a reroute on the same pane (a resize) keeps it
   ({ dashboard, view, filter, page } = state);
   scope.tools = state.agent;
-  if (page === "prs") prsFilter = state.prs;
   if (state.q !== $("search").value.trim()) $("search").value = state.q; // a reload, a link or Back: typing writes the URL, not this
   if (accounts.follow(state.acct)) paintUsage(); // the strip and meters are filtered too
   if (page !== wasPage) { $("dash-page").replaceChildren(); $("dash-page")._signature = null; } // each view builds afresh
@@ -1180,26 +1169,12 @@ $("close-viewer").onclick = () => viewer.close();
 // half a second, so a tap already in flight when the sheet appears can't land on it. There is
 // no "don't ask again": a silent send is what an injected page would want.
 let sendReady;
-// `picked` offers the choice of pane, the app's own asks only (a page names its one), and is told it.
-const paintSendTo = headerPicker($("send-to"));
-function askSend(ask, by = new URL($("viewer-out").href).pathname, picked = null) {
+function askSend(ask, by = new URL($("viewer-out").href).pathname) {
   if (!ask) return;
-  const { text: line } = ask, go = $("send-go"), to = $("send-to");
-  let pane, name;
-  const aim = (p) => {
-    pane = p; name = p && paneName(p);
-    text($("send-what"), p ? `Send "${line}" to ${name}?` : `Send "${line}" to which session?`);
-    text($("send-where"), `${p ? `${p.tool} in ${p.session}, window ${p.window_index}. ` : ""}Asked by ${by}.`);
-    $("send-edit").disabled = !p;
-    go.disabled = true; clearTimeout(sendReady); if (p) sendReady = setTimeout(() => { go.disabled = false; }, 500);
-  };
-  $("send-to-picker").hidden = !picked;
-  if (picked) {
-    html(to, (ask.pane ? "" : '<option value="">Choose a session</option>') + panes.filter(sendable).sort(newestFirst).map((p) => `<option value="${esc(viewerKey(p))}">${esc(paneWhere(p))}</option>`).join(""));
-    to.value = ask.pane ? viewerKey(ask.pane) : ""; paintSendTo();
-    to.onchange = () => { const p = panes.find((q) => viewerKey(q) === to.value); if (p) picked(p); aim(p); };
-  }
-  aim(ask.pane);
+  const { pane, text: line } = ask, name = paneName(pane), go = $("send-go");
+  text($("send-what"), `Send "${line}" to ${name}?`);
+  text($("send-where"), `${pane.tool} in ${pane.session}, window ${pane.window_index}. Asked by ${by}.`);
+  go.disabled = true; clearTimeout(sendReady); sendReady = setTimeout(() => { go.disabled = false; }, 500);
   go.onclick = async () => { // still the same agent pane it named (the feed moved on meanwhile), and bound to it
     $("send-dialog").close();
     const now = sendIntent({ intent: "send", pane: pane.pane_id, text: line }, panes);

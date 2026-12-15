@@ -43,11 +43,10 @@ type codexRecord struct {
 // decoded; quotes inside a JSON string are escaped, so message text can't match.
 var codexKept = [][]byte{[]byte(`"type":"session_meta"`), []byte(`"type":"user_message"`), []byte(`"type":"UserMessage"`)}
 
-// creates is a command line that could open a PR or push to one: its commands can be huge, so the rest
+// creates is a command line that could open a PR: its commands can be huge, so the rest
 // are skipped undecoded too. However it is quoted or split, it holds the word.
 func creates(line []byte) bool {
-	return bytes.Contains(line, []byte(`"type":"CommandExecution"`)) &&
-		(bytes.Contains(line, []byte("create")) || bytes.Contains(line, []byte("push")))
+	return bytes.Contains(line, []byte(`"type":"CommandExecution"`)) && bytes.Contains(line, []byte("create"))
 }
 
 // Codex writes no record of the PRs it opens, as Claude's pr-link is, so one is read off
@@ -122,7 +121,6 @@ func ReadCodex(files []string) (Session, error) {
 			case p.Item.Type == "UserMessage":
 				s.said(rec.Timestamp, kind, p.Item.Content)
 			case p.Item.Type == "CommandExecution" && p.Item.ExitCode == 0:
-				s.pushed(strings.Join(p.Item.Command, " "), rec.Timestamp)
 				made := prCreate.FindAllString(quoted.ReplaceAllString(strings.Join(p.Item.Command, " "), ""), -1)
 				var urls []string
 				for _, url := range prURL.FindAllString(p.Item.Output, -1) {
@@ -132,7 +130,7 @@ func ReadCodex(files []string) (Session, error) {
 				}
 				if len(urls) <= len(made) && !strings.Contains(strings.Join(p.Item.Command, " "), "||") {
 					for _, url := range urls {
-						s.opened(url, rec.Timestamp)
+						s.opened(url)
 					}
 				}
 			}

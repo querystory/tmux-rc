@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"bytes"
-	"cmp"
 	"encoding/json"
 	"errors"
 	"io"
@@ -28,24 +27,8 @@ type Session struct {
 	Started    string
 	LastActive string
 	PRs        []string
-	PRLinks    map[string]Span // when the session was on each of PRs
-	Pushes     map[string]Span // and pushed to each branch its commands name
-	ResumeArgv []string        // run in Cwd; the structured form tmux-rc builds a pane from
+	ResumeArgv []string // run in Cwd; the structured form tmux-rc builds a pane from
 	Messages   []Message
-}
-
-// Span is when something happened first and last.
-type Span [2]string
-
-func mark(m *map[string]Span, key, at string) {
-	if at == "" {
-		return
-	}
-	if *m == nil {
-		*m = map[string]Span{}
-	}
-	first := (*m)[key][0]
-	(*m)[key] = Span{cmp.Or(first, at), at}
 }
 
 type Message struct {
@@ -152,9 +135,7 @@ func (s *Session) apply(rec record, subagent bool, aiTitle *string) {
 	case "ai-title":
 		*aiTitle = rec.AITitle
 	case "pr-link":
-		s.opened(rec.PRURL, rec.Timestamp)
-	case "assistant":
-		s.pushedBy(rec)
+		s.opened(rec.PRURL)
 	case "user":
 		kind := rec.PromptSource
 		// A headless run's prompt ("sdk") is not marked human, but it is the session's task.
@@ -186,51 +167,8 @@ func (s *Session) seen(timestamp, cwd, branch string) {
 	}
 }
 
-// pushedBy reads the pushes off an assistant line's shell commands.
-func (s *Session) pushedBy(rec record) {
-	if !bytes.Contains(rec.Message.Content, []byte("push")) {
-		return
-	}
-	var parts []struct {
-		Type  string
-		Input struct{ Command string }
-	}
-	json.Unmarshal(rec.Message.Content, &parts)
-	for _, p := range parts {
-		if p.Type == "tool_use" {
-			s.pushed(p.Input.Command, rec.Timestamp)
-		}
-	}
-}
-
-// A push names its remote, then refs: "git -C x push -u origin HEAD:feat/y". One naming
-// no branch is left out: which one it meant depends on a checkout long since moved on.
-var (
-	gitPush    = regexp.MustCompile(`\bgit\b[^\n;&|]*?\spush\b([^\n;&|]*)`)
-	branchName = regexp.MustCompile(`^[\w][\w./-]*$`)
-)
-
-// pushed records the branches a command pushes to.
-func (s *Session) pushed(command, at string) {
-	for _, m := range gitPush.FindAllStringSubmatch(command, -1) {
-		var refs []string
-		for _, word := range strings.Fields(m[1]) {
-			if !strings.HasPrefix(word, "-") {
-				refs = append(refs, strings.Trim(word, `'"`))
-			}
-		}
-		for _, ref := range refs[min(1, len(refs)):] { // past the remote
-			ref = strings.TrimPrefix(ref[strings.LastIndex(ref, ":")+1:], "refs/heads/")
-			if branchName.MatchString(ref) && ref != "HEAD" {
-				mark(&s.Pushes, ref, at)
-			}
-		}
-	}
-}
-
 // opened records a pull request the session's work went into.
-func (s *Session) opened(url, at string) {
-	mark(&s.PRLinks, url, at)
+func (s *Session) opened(url string) {
 	if !slices.Contains(s.PRs, url) {
 		s.PRs = append(s.PRs, url)
 	}

@@ -1,58 +1,49 @@
 # Pull requests
 
-Status: built. Replaces the status pages agents kept writing to scratch, one per repository
-or question, each stale as soon as its builder stopped.
+Status: the list is built. What a change does beyond its size, and deciding on it, come next.
 
-## What it is for
+## What it lists
 
-The user decides on a pull request by its effects, not its code: how much it adds, how
-little it touches, what it looks like before and after, whether it changes a prompt, a
-dependency or a workflow. So a card leads with those, and the files stay closed.
+The pull requests that come from the panes: those on a pane's own list (the watcher's), and
+those a session open in a pane opened (the agent-history index's). One stays after its pane
+closes, until it merges or closes, so work isn't lost when a session ends. It is never a list of
+everything open under the user's name: with many open, old drafts bury the few that matter.
 
-The page opens on what the user can act on. "Your call" and "Ready" are cards; every other
-group is one folded line with its count. A pull request is on the page once. An earlier view
-of open work failed because most of its rows were noise, so two kinds are kept out of the
-way: one that only waits to be sent for review (no decision, though the old pages counted it
-as one), and one untouched for three weeks. A Ready one never parks: it waits for the user,
-so the longest wait comes first.
+The open part is the user's move: a pull request on a pane's list that is Ready or Your call,
+the longest wait first. The rest are behind one folded line that counts them, finished work
+first, so nothing done is out of sight as a number. That rule is one function (`place`), as it
+is the part most likely to change.
 
-## Which session
+Each is one line that compares at a glance: lines added and removed, how long it has waited, the
+session to go back to, and the one move it needs. That drafts a line for the session, and only
+the user's tap in the send sheet sends it: the daemon merges nothing. A sentence opens under the
+line on a tap. Full cards were tried first and read as a wall of text.
 
-A pull request leads to the session that touched it last, not to a pane. Most outlive the
-pane they were opened in, and the agent-history index still knows the conversation, so an
-ended one offers Resume. The index records when each session linked a pull request and which
-branches its `git push` commands named. That is read once, as the transcript is indexed, so
-a refresh never scans one. A link from a session started in a repository's own checkout is
-no evidence when that checkout is on the pull request's branch: every session there has it.
+## Where it looks
+
+Not GitHub's API, whose quota a page that refreshes would keep drawing on. Instead:
+
+- **An export** (`TMUXRC_PR_EXPORT`): two CSV files some job keeps fresh, `github_prs.csv` with a
+  row for each pull request and `activity.csv` with one for each review. It is a lookup by
+  repository and number for what the panes brought, never a source of pull requests. A folder
+  is read when its files change; a bucket is looked at every five minutes at most, and copied
+  when its files are new. The watcher's own lookup of titles reads the same export.
+- **Local git**, in the clones the panes work in or beside them: sizes, conflicts, and when the
+  branch was last written to, after one ordinary fetch every five minutes at most.
+
+Both only while someone looks. The export is minutes old, which the page says, and has no word
+on CI, which it says too rather than guess. The first answer is the panes' list as the watcher
+knows it, at once; the lookups fill it in, and the session index, the slowest, comes last.
 
 ## What "clean" means
 
-A review counts only where it covers what would merge: the head commit, or the commit under
-a head that merely merged another branch in. GitHub says cheaply that a merge has two
-parents, not what it changed, so a merge that resolved a conflict passes too. qs-review is
-the exception: at its last round the findings are fixed and answered and not read again, by
-design, so past it the last fixes stand. Where GitHub makes its own decision on approvals,
-that decision is used as is.
+A review counts only where nothing was written after it, and merging the base in writes nothing
+of the branch's own. The export has no commit for a review, so this goes by time: a commit made
+before a review and pushed after it passes unseen. qs-review is the exception: at its last round
+the findings are fixed and answered and not read again, by design, so past it the last fixes
+stand. GitHub's own decision on approvals, where it makes one, is used as is.
 
-A pull request stacked on another open one waits for it. GitHub asks for no approval to
-merge into a feature branch, so it would otherwise look ready.
-
-## Reading GitHub
-
-A full read of a few hundred pull requests takes GitHub over a minute, so it is a sweep
-every fifteen minutes; in between, a read asks only for what changed, and by name for what
-changes without saying so (checks ending, a merge test). Nothing is read unless a page
-asks, and a failure keeps the last values with their age.
-
-## Not here
-
-- **No model is asked.** "What it does" is the description's opening sentence. Complexity, and
-  irreversible, model-cost and speed effects, take a reviewer that has read the diff: the
-  card shows the block qs-review's summary ends with, and says "not checked" without one.
-  Paths prove none of those. "None" for irreversible reads "none found", as a review can
-  miss one.
-- **The daemon merges nothing.** Merge drafts a line for a session, and only the user's tap
-  in the send sheet sends it. Who gets it can be changed there, and is kept per repository.
-- Workstreams (several pull requests with one explanation and an order), deployments, and
-  other people's pull requests beyond a requested review. A card links the scratch pages
-  that name it, which is where those live today.
+A pull request into a branch that is no main one waits for that one: GitHub asks for no approval
+to merge there, so it would otherwise look ready. Where the daemon runs an integration branch
+(open work merged together for testing), a clean one whose last commit is not in there is **Not
+live**: nobody has run it yet.

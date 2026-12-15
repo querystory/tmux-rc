@@ -316,22 +316,3 @@ func TestASessionInTwoAccountsIsIndexedOnceFromTheNewerCopy(t *testing.T) {
 		}
 	}
 }
-
-// Which session was last on a PR: its links' times, and the pushes to its branch.
-func TestReadClaudeDatesPRsAndPushes(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "p.jsonl")
-	push := func(at, command string) string {
-		quoted, _ := json.Marshal(command)
-		return `{"type":"assistant","timestamp":"` + at + `","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":` + string(quoted) + `}}]}}` + "\n"
-	}
-	must(t, os.WriteFile(path, []byte(
-		`{"type":"pr-link","prUrl":"https://github.com/o/r/pull/1","timestamp":"2026-09-01T10:00:00Z"}`+"\n"+
-			push("2026-09-01T10:01:00Z", "cd /x && git -C /y push -u origin HEAD:refs/heads/feat/a 2>&1 | tail -3")+
-			push("2026-09-01T10:02:00Z", "git push origin feat/a 'fix/b' && git status feat/c")+
-			push("2026-09-01T10:03:00Z", "git push; git push origin HEAD; git commit -m 'push origin feat/d'; echo push origin feat/e")+
-			`{"type":"pr-link","prUrl":"https://github.com/o/r/pull/1","timestamp":"2026-09-01T10:04:00Z"}`+"\n"), 0o600))
-	s, err := ReadClaude(path)
-	must(t, err)
-	check(t, "links (first, last)", quote(s.PRLinks), `{"https://github.com/o/r/pull/1":["2026-09-01T10:00:00Z","2026-09-01T10:04:00Z"]}`)
-	check(t, "pushes", quote(s.Pushes), `{"feat/a":["2026-09-01T10:01:00Z","2026-09-01T10:02:00Z"],"fix/b":["2026-09-01T10:02:00Z","2026-09-01T10:02:00Z"]}`)
-}

@@ -29,7 +29,7 @@ func indexPath(harness, parent, id string) string {
 // Format versions the entry layout. Entries are skipped by mtime alone, so a new
 // layout would otherwise only reach sessions that happen to change; reconcile
 // rebuilds everything once when the recorded format differs.
-const Format = "4" // 2: resume_argv; 3: Codex's prs; 4: pr_links, pushes
+const Format = "3" // 2: resume_argv; 3: Codex's prs
 
 // A harness is one coding agent whose sessions are indexed.
 type harness struct {
@@ -184,8 +184,7 @@ func Render(s Session) []byte {
 		{"harness", s.Harness}, {"session_id", s.ID}, {"parent_session", s.Parent},
 		{"source", s.Source}, {"cwd", s.Cwd}, {"branches", s.Branches},
 		{"entrypoint", s.Entrypoint}, {"title", s.Title}, {"started", s.Started},
-		{"last_active", s.LastActive}, {"prs", s.PRs}, {"pr_links", s.PRLinks},
-		{"pushes", s.Pushes}, {"resume_argv", s.ResumeArgv},
+		{"last_active", s.LastActive}, {"prs", s.PRs}, {"resume_argv", s.ResumeArgv},
 		{"resume", ResumeLine(s.Cwd, s.ResumeArgv)},
 		{"messages", len(s.Messages)},
 	} {

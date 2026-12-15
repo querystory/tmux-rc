@@ -116,7 +116,6 @@ class DemoWatcher:
     def booted(self): return True
     def session_prs(self, pane_id, sid): return [{"session": sid, "pane_id": pane_id}]
     def snapshot_text(self, *_): return None
-    def open_prs(self): return demo.pull_requests()[0]
     def note_live_poll(self, *_): pass
     def note_deck_poll(self): pass
     def label_for(self, pane_id): return pane_id
@@ -125,21 +124,6 @@ class DemoWatcher:
     async def wait_for_state_change(self, since, timeout):  # noqa: ASYNC109 - mirrors Watcher
         await asyncio.sleep(timeout)  # nothing ever changes
         return since
-
-
-class DemoNotes:
-    """openbus.pr_notes.Notes over the fleet's: no model, GitHub or scratch scan."""
-
-    def __init__(self):
-        self.shots = RUN / "pr-shots"
-        self.shots.mkdir(exist_ok=True)
-        demo.pull_shots(self.shots, Path(
-            os.environ["TMUXRC_SCRATCH_DIR"]) / "checkout-variants/thumb.webp")
-
-    def add(self, cards, _prs):
-        notes = demo.pull_requests()[2]
-        for card in cards:
-            card.update(notes.get((card["repo"], card["number"]), {}))
 
 
 class DemoHistory(demo.History):
@@ -173,8 +157,6 @@ async def lifespan(app):
             server._pane_session = _expunge_demo(Path(tmp) / "claude")  # noqa: SLF001
         app.state.history = demo.seed_history(DemoHistory(Path(tmp) / "history.sqlite3"))
         app.state.watcher, app.state.push = DemoWatcher(), None
-        if hasattr(server, "pull_requests"):  # a base tree that predates the page has none
-            app.state.pr_notes = DemoNotes()
         if PlanUsage:
             app.state.usage = demo.seed_usage(PlanUsage(app.state.history), TWO_ACCOUNTS)
             app.state.usage.report = partial(app.state.usage.report, demo.NOW)
@@ -208,11 +190,10 @@ def install() -> None:
     if hasattr(server, "report"):  # no transcript, index or GitHub is read
         server.report.build = lambda _s, _files, worked: (
             demo.REPORT if worked[0]["pane_id"] == "%8" else demo.NO_PR_REPORT)
-    if hasattr(server, "pull_requests"):
-        server.pr_titles.read_files = lambda *_: demo.PULL_FILES
-        server.pull_requests.time = SimpleNamespace(time=lambda: demo.NOW)
-        server.pull_requests.agent_history = SimpleNamespace(
-            on_prs=lambda *_: demo.pull_requests()[1], get_many=lambda _ids: {})
+    if hasattr(server, "pull_requests"):  # no export, clone or index is read
+        server.app.state.pr_board = SimpleNamespace(read=lambda *_: None)
+        states = server.pull_requests.STATES
+        server.pull_requests.report = lambda *_: demo.pull_requests(states)
     # A fixed model menu, so the chat button shows on every machine whatever keys it holds;
     # the socket itself is dropped (the screenshot browser stubs it), so no provider is called.
     server.DOCS_MOUNTED = True  # the Docs link shows as on a real deploy, built or not
@@ -224,8 +205,7 @@ def install() -> None:
             get_many=lambda ids: {e["session_id"]: e for e in demo.SCRATCH_WRITERS.values()
                                   if e["session_id"] in ids}, reconcile=lambda: None)
         server.scratch_sidecars.browser = lambda: None  # thumbnails are seeded, never shot
-        live.running_pane = lambda entry, _watcher: (
-            entry.get("pane") or entry.get("running", {}).get("tmux_pane"))
+        live.running_pane = lambda entry, _watcher: entry.get("running", {}).get("tmux_pane")
     live.enabled = lambda: True
     live.offered = lambda: [live_providers.LiveModel("Demo chat", "demo", "anthropic")]
     live_providers.models = list

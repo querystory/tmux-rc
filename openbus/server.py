@@ -14,7 +14,6 @@ import asyncio
 import hashlib
 import io
 import itertools
-import json
 import logging
 import math
 import mimetypes
@@ -76,7 +75,6 @@ if os.environ.get("TMUXRC_PREFER_IPV4", "1") != "0":
 
 from fastapi import FastAPI, HTTPException, Query, Request, UploadFile  # noqa: E402
 from fastapi.responses import (  # noqa: E402
-    FileResponse,
     HTMLResponse,
     PlainTextResponse,
     RedirectResponse,
@@ -97,8 +95,7 @@ from . import (  # noqa: E402
     google_quota,
     mentions,
     plan_usage,
-    pr_notes,
-    pr_titles,
+    pr_export,
     pull_requests,
     report,
     restore,
@@ -567,7 +564,8 @@ async def lifespan(app: FastAPI):
     app.state.usage = PlanUsage(app.state.history, profiles=accounts.metered,
                                 google=google_quota.GoogleQuota())
     app.state.worktrees = Worktrees()
-    app.state.pr_notes = pr_notes.Notes(_scratch_dir and Path(_scratch_dir))
+    app.state.pr_board = pull_requests.Board(
+        accounts.store_path().with_name("pr-tracked.json"), _REPO_ROOT, pr_export.shared())
     app.state.fleet = Fleet.from_env()  # other machines' daemons, shown beside this one's panes
     tasks = [asyncio.create_task(app.state.usage.run(app.state.watcher)),
              asyncio.create_task(app.state.worktrees.run(app.state.watcher))]
@@ -585,7 +583,7 @@ async def lifespan(app: FastAPI):
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
-        app.state.pr_notes.close()
+        app.state.pr_board.close()
         await app.state.push.stop()
         await app.state.watcher.stop()
         if app.state.fleet:
@@ -912,46 +910,17 @@ def get_usage(past: float = 0):
 
 
 @app.get("/api/prs")
-def get_prs(v: str | None = None):
-    """The Pull requests page (pull_requests.py): every open PR the user has, and those the
-    panes work on. Answers at once with what was last read; asking is what keeps it fresh.
-    `v`, the version last answered, spares an unchanged list its body."""
-    w, held = app.state.watcher, getattr(app.state, "worktrees", None)
-    # A repository's own checkout, where sessions start: not the worktrees cut from it.
-    roots = frozenset((r["repo"], r["branch"]) for r in (held.rows if held else ())
-                      if r["path"] == os.path.dirname(r["key"]))
-    got = pull_requests.report(w.open_prs(), w.states, lambda e: live.running_pane(e, w), roots,
-                               getattr(app.state, "pr_notes", None))
-    version = hashlib.sha256(json.dumps(got["prs"]).encode()).hexdigest()[:16]
-    if v == version:
-        del got["prs"]
-    return {**got, "version": version}
-
-
-@app.get("/api/prs/shots/{name}")
-def get_pr_shot(name: str):
-    """One of a PR body's images, as kept (pr_notes.py): named by what it holds."""
-    folder = app.state.pr_notes.shots
-    if name not in {f.name for f in folder.glob("*")}:
-        raise HTTPException(404, "no such image")
-    return FileResponse(folder / name, headers={"X-Content-Type-Options": "nosniff"})
-
-
-@app.get("/api/prs/files")
-def get_pr_files(repo: str, number: int):
-    """A listed PR's changed files: lines added and removed, and the start of each diff."""
-    if not any((f["repo"], f["number"]) == (repo, number)
-               for f in app.state.watcher.open_prs()["prs"]):
-        raise HTTPException(404, "no such pull request here")
-    files = pr_titles.read_files(repo, number)
-    if files is None:
-        raise HTTPException(502, "GitHub didn't answer")
-    return {"files": files}
+def get_prs():
+    """The Pull requests page (pull_requests.py): the PRs that come from the panes. Answers at
+    once with what was last read; asking is what keeps it fresh."""
+    states, held = app.state.watcher.states, getattr(app.state, "worktrees", None)
+    return pull_requests.report(
+        app.state.pr_board.read(states, held.rows if held else []), states)
 
 
 @app.post("/api/prs/resume")
 async def resume_pr_session(body: StaleBody, request: Request):
-    """Resume the ended session that last touched a PR, in a new window, as Chat does."""
+    """Resume the closed session a PR came from, in a new window, as Chat does."""
     rec: dict = {}
     result = await live.resume(body.session_id, app.state.watcher, rec)
     detail = f"session={body.session_id[:64]}"

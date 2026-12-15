@@ -31,8 +31,8 @@ shaped for the phone and carries only the events new since the last parse.
 | `GET /api/panes/{id}/history` | Colored scrollback rows above a live frame (`?before=&lines=`) |
 | `GET /api/history` | Fleet activity over time; `?before=<epoch ms>` pages back |
 | `GET /api/usage` | Each Claude and Codex account's plan windows, trend and projection ([design](design/plan-usage.md)) |
-| `GET /api/prs` | The Pull requests page: each open PR's state and next move, and the session that touched it last |
-| `POST /api/prs/resume` | Resume the ended session of a PR in a new window |
+| `GET /api/prs` | The pull requests that come from the panes ([design](design/pull-requests.md)) |
+| `POST /api/prs/resume` | Resume the closed session one came from, in a new window |
 | `GET /api/recent` | Panes and scratch pages last opened |
 | `GET /api/version` | Web-asset hash plus feature flags the client gates on (`live_enabled`, `docs`, `scratch`) |
 

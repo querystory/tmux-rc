@@ -204,7 +204,7 @@ def test_codex_turns_are_read_as_claudes_are(tmp_path):
 def test_many_prs_are_read_fifty_a_request_and_a_gap_is_left_out(monkeypatch):
     sent = []
 
-    def gh(args, *_):
+    def gh(args, _timeout):
         sent.append(args[-1])
         return json.dumps({"data": {"p0": {"pullRequest": {"title": "x"}}, "p1": None}}) \
             if len(sent) == 1 else None  # the second request failed

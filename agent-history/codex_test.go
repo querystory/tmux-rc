@@ -89,7 +89,6 @@ func TestReadCodex(t *testing.T) {
 	check(t, "title (last rename wins)", s.Title, "live mode fix")
 	check(t, "branches", strings.Join(s.Branches, ","), "main,feat/x")
 	check(t, "prs (opened, not failed or only viewed)", strings.Join(s.PRs, ","), "https://github.com/o/r/pull/7")
-	check(t, "when it opened it", quote(s.PRLinks), `{"https://github.com/o/r/pull/7":["2026-09-02T09:00:06Z","2026-09-02T09:00:06Z"]}`)
 	check(t, "entrypoint", s.Entrypoint, "cli")
 	check(t, "started", s.Started, "2026-09-01T10:00:00Z")
 	check(t, "last_active", s.LastActive, "2026-09-02T09:00:11Z")

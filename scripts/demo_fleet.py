@@ -19,8 +19,6 @@ from contextlib import nullcontext
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
-from PIL import Image, ImageChops
-
 from openbus.history import COVERAGE, History
 
 NOW = datetime(2026, 6, 16, 15, 30, tzinfo=UTC).timestamp()  # a Tuesday afternoon
@@ -457,129 +455,45 @@ STOPPED_TURNS = [
 ]
 
 
-# The Pull requests page (openbus/pull_requests.py): what GitHub says of each PR, over the
-# defaults in pull_requests(); hours since it was touched; who touched it last, a pane or an
-# ended session; and its card's notes (what it does, the test line, the scratch page about it).
+# The Pull requests page (openbus/pull_requests.py): number, repository, title, state and why,
+# hours waited, the pane it comes from (None: its session has closed), and lines by kind.
 PULLS = [
-    ({"number": 413, "repo": "shop-api", "title": "Retry refunds the payment provider dropped",
-      "people": {"mara": "APPROVED"}, "decision": "APPROVED", "rounds": 3,
-      "flags": ["Dependencies changed"], "impact": {"older": False, "lines": [
-          {"name": "Complexity", "word": "higher", "where": "src/refunds.py:88",
-           "why": "Adds a retry queue beside the one orders already use."},
-          {"name": "Irreversible", "word": "yes", "where": "src/refunds.py:41",
-           "why": "A refund sent twice cannot be taken back; the provider's own key guards it."},
-          {"name": "LLM", "word": "none", "why": "", "where": ""},
-          {"name": "Performance", "word": "none", "why": "", "where": ""}]},
-      "size": {"code": [64, 12], "tests": [90, 0]}}, 0.3, "%48",
-     "A refund the provider drops is tried again by itself, so you stop chasing it by hand.",
-     "Refund a test order with the provider paused: it lands once the provider is back.", ""),
-    ({"number": 412, "repo": "shop-web", "title": "Checkout on one page", "copilot": True,
-      "rounds": 2, "files": 11, "counted": 11, "areas": ["web", "tests", "docs"],
-      "size": {"code": [188, 310], "tests": [74, 20], "docs": [12, 0]}}, 1.1, "%5",
-     "You check out on a single page: address, shipping and payment in one scroll.",
-     "Open the preview on a phone and place an order without leaving the page.",
-     "checkout-variants"),
-    ({"number": 398, "repo": "shop-api", "title": "Ask for a reason when an order is cancelled",
-      "people": {"mara": "COMMENTED"}, "decision": "REVIEW_REQUIRED", "copilot": True,
-      "size": {"code": [41, 6], "tests": [38, 0]}}, 5, "Cancellation reasons",
-     "Cancelling an order asks why, and the answer shows in the order's history.",
-     "Cancel a test order: its history shows the reason you picked.", ""),
-    ({"number": 409, "repo": "shop-api", "title": "Move stock reservation to a background job",
-      "open": {"bots": {"Copilot": 2}, "people": {}}, "threads": 2, "copilot": True,
-      "decision": "REVIEW_REQUIRED", "size": {"code": [126, 48], "tests": [57, 9]}}, 0.1, "%47",
-     "Webhooks answer at once, because reserving stock no longer holds them up.",
-     "", ""),
-    ({"number": 219, "repo": "infra", "title": "Resize the build pool to 6 nodes",
-      "ci": "red", "failed": ["plan (staging)"], "flags": ["Workflow changed"],
-      "files": 2, "counted": 2, "areas": ["pools", ".github"], "size": {"code": [9, 9]}}, 0.6,
-     "%31",
-     "Builds wait less at busy times: two more machines take them.",
-     "", ""),
-    ({"number": 414, "repo": "shop-api", "title": "Show the refund's bank reference",
-      "asked": ["mara"], "decision": "REVIEW_REQUIRED", "rounds": 1,
-      "size": {"code": [22, 3], "tests": [18, 0]}}, 0.4, "%48",
-     "A refund shows the bank's reference, so support can trace it.",
-     "Open a refunded order: the reference is under the amount.", ""),
-    ({"number": 77, "repo": "docs", "title": "Reference pages for the v3 endpoints",
-      "ci": "running", "size": {"docs": [420, 35]}}, 0.2, "%21",
-     "The v3 endpoints have reference pages, with an example for each.",
-     "Open the preview and follow the first example.", ""),
-    ({"number": 401, "repo": "shop-web", "title": "Remember the shipping address",
-      "copilot": True, "decision": "REVIEW_REQUIRED", "size": {"code": [58, 4]}}, 30,
-     "Saved addresses", "Checkout fills in the address you used last time.",
-     "Place two orders: the second starts with the first one's address.", ""),
-    ({"number": 80, "repo": "docs", "title": "Explain the refund states", "author": "mara",
-      "mine": False, "asked": ["sam"], "size": {"docs": [64, 10]}}, 2, "",
-     "The docs say what each refund state means and how long it lasts.",
-     "Read the page for anything support would ask about.", ""),
-    ({"number": 340, "repo": "shop-web", "title": "Try a darker product gallery",
-      "draft": True, "size": {"code": [88, 70]}}, 40 * 24, "",
-     "Product photos sit on a dark background.", "", ""),
-    ({"number": 407, "repo": "shop-api", "title": "Round totals the way the receipt does",
-      "state": "MERGED"}, 9, "%47", "", "", ""),
+    (398, "shop-api", "Ask for a reason when an order is cancelled", "call",
+     "mara reviewed an earlier version", 26, "%8", {"code": [41, 6], "tests": [38, 0]}),
+    (388, "infra", "Keep a week of database snapshots", "ready",
+     "reviewed and clean, no approval needed", 52, "%30", {"code": [14, 3]}),
+    (412, "shop-web", "Checkout on one page", "ready", "reviewed and clean, no approval needed",
+     31, "%9", {"code": [188, 310], "tests": [74, 20], "docs": [12, 0]}),
+    (413, "shop-api", "Retry refunds the payment provider dropped", "ready", "approved by mara",
+     20, "%48", {"code": [64, 12], "tests": [90, 0]}),
+    (81, "docs", "Explain the refund states", "ready", "reviewed and clean, no approval needed",
+     9, "%20", {"docs": [64, 10]}),
+    (377, "shop-web", "Drop the old search box", "ready", "approved by mara", 6, "%36",
+     {"code": [6, 241], "tests": [0, 88]}),
+    (401, "shop-web", "Remember the shipping address", "ready",
+     "reviewed and clean, no approval needed", 30, None, {"code": [58, 4]}),
+    (409, "shop-api", "Move stock reservation to a background job", "fix",
+     "2 unresolved threads", 0.1, "%4", {"code": [126, 48], "tests": [57, 9]}),
+    (77, "docs", "Reference pages for the v3 endpoints", "wait",
+     "draft: its session is still building it", 0.2, "%21", {"docs": [420, 35]}),
+    (414, "shop-api", "Show the refund's bank reference", "wait", "review by mara", 0.4, "%48",
+     {"code": [22, 3], "tests": [18, 0]}),
+    (411, "shop-api", "Stop the stock count going below zero", "notlive",
+     "ready, but its latest commit is not in the running copy", 7, "%47",
+     {"code": [18, 5], "tests": [44, 0]}),
 ]
 
 
-CHECKOUT_SHOTS = {"by": "ci", "count": 3, "images": [
-    {"name": "mobile-checkout", "change": "31.40% changed", "before": "before.webp",
-     "after": "after.webp", "diff": "diff.webp"},
-    {"name": "wide-checkout", "change": "12.06% changed", "before": "before.webp",
-     "after": "after.webp", "diff": "diff.webp"}]}
-PULL_FILES = [
-    {"path": "web/checkout.js", "added": 96, "removed": 241, "more": 0, "diff": (
-        "@@ -12,7 +12,4 @@ export function checkout(order) {\n-  const steps = [address, shipping, "
-        "payment];\n-  return wizard(steps, order);\n+  return page([address, shipping, payment], "
-        "order);\n }")},
-    {"path": "web/checkout.css", "added": 92, "removed": 69, "diff": "", "more": 0},
-    {"path": "tests/checkout.test.js", "added": 74, "removed": 20, "diff": "", "more": 0}]
-
-
-def pull_shots(folder, page) -> None:
-    """The checkout PR's screenshots, from its scratch page's: after, before it was one page,
-    and what changed."""
-    after = Image.open(page).convert("RGB")
-    left = (0, 0, after.width // 2, after.height)
-    before = Image.new("RGB", after.size, "white")
-    before.paste(after.crop((after.width // 2, 0, after.width, after.height)), left[:2])
-    diff = Image.blend(after, Image.new("RGB", after.size, "white"), 0.7)
-    diff.paste((220, 0, 0), mask=ImageChops.difference(before, after).convert("L"))
-    for name, image in (("before", before), ("after", after), ("diff", diff)):
-        image.save(folder / f"{name}.webp")
-
-
-def pull_requests() -> tuple[dict, dict, dict]:
-    """PULLS as the daemon holds them: what PRTitles.open_prs answers, the index's word on who
-    touched each (agent_history.on_prs), and each card's notes."""
-    read, index, notes = [], {}, {}
-    for pr, hours, who, what, test, page in PULLS:
-        at = NOW - hours * 3600
-        f = {"author": "sam", "mine": True, "state": "OPEN", "body": "", "base": "main",
-             "branch": f"work-{pr['number']}", "opened_at": at - 2 * 86400, "touched_at": at,
-             "merged_at": at if pr.get("state") == "MERGED" else 0, "draft": False,
-             "queued": False, "conflicts": False, "merge": "CLEAN", "ci": "green", "failed": [],
-             "threads": 0, "open": {"bots": {}, "people": {}}, "rounds": 0, "copilot": False,
-             "rounds_stand": bool(pr.get("rounds")), "copilot_stands": bool(pr.get("copilot")),
-             "stands": ["mara"],
-             "copilot_asked": False, "asked": [], "people": {}, "decision": None, "size": {},
-             "files": 4, "counted": 4, "areas": ["src", "tests"], "flags": [], "impact": None, **pr,
-             "repo": f"example-org/{pr['repo']}"}
-        f["url"] = f"https://{ORG}/{pr['repo']}/pull/{f['number']}"
-        read.append(f)
-        if who:
-            entry = {"session_id": f"demo-pr-{who}", "title": who, "harness": "claude",
-                     "resume_argv": ["claude"], "pane": who if who.startswith("%") else None}
-            index[f["url"]] = {"touched": [(at, entry)], "opener": entry}
-        ran = {"by": "ci", "count": 0, "images": []} if pr["repo"] == "shop-api" else None
-        notes[f["repo"], f["number"]] = {
-            "what": what, "test": test, "shots": CHECKOUT_SHOTS if page else ran,
-            "pages": [{"at": at, "title": "Checkout flow, two variants",
-                       "href": f"/scratch/{page}/"}] if page else []}
-    # One opened by a session that ended, and carried on by another.
-    index[read[0]["url"]]["opener"] = index[read[2]["url"]]["opener"]
-    return ({"prs": [f for f in read if f["state"] == "OPEN"],
-             "landed": [f for f in read if f["state"] == "MERGED"],
-             "reviews": {(f["repo"], f["number"]) for f in read if not f["mine"]},
-             "read_at": NOW - 12, "complete": True, "failed": False}, index, notes)
+def pull_requests(states: dict) -> dict:
+    """What GET /api/prs answers, with the words its `states` have."""
+    return {"prs": [{
+        "repo": f"example-org/{repo}", "number": n, "title": title, "state": state, "why": why,
+        "url": f"https://{ORG}/{repo}/pull/{n}", "size": size, "files": 3 * len(size),
+        "areas": ["src", "tests", "docs"][:len(size)], "since": NOW - hours * 3600,
+        "group": state if state in ("call", "ready") and pane else "more", "people": ["mara"],
+        "pane": pane, "session_id": f"demo-{n}",
+    } for n, repo, title, state, why, hours, pane, size in PULLS], "states": states,
+        "read_at": NOW - 240, "complete": True, "failed": "", "configured": True}
 
 
 def stale_read(session_id: str, n: int, panes) -> dict:

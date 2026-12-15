@@ -40,7 +40,6 @@ export function parseHash(hash, tab = "summary") {
     q: params.get("q")?.trim() || "", // the list's search box
     compose: params.get("compose") === "1",
     open: params.get("open"),
-    prs: { state: params.get("state"), repo: params.get("repo") }, // the Pull requests view's slice of its list
     draft: linkDraft(params.get("draft")),
   };
 }
@@ -51,13 +50,12 @@ export function parseHash(hash, tab = "summary") {
 export const linkDraft = (s) => [...String(s ?? "").replace(/[\p{Cc}\p{Cf}]/gu, " ")].slice(0, 500).join("").trim() || null;
 
 // Defaults are omitted so the bare list is the bare URL.
-export function formatHash({ pane = null, view = "summary", dashboard = false, page = null, filter = [], acct = [], agent = [], q = "", open = null, prs = {} }) {
+export function formatHash({ pane = null, view = "summary", dashboard = false, page = null, filter = [], acct = [], agent = [], q = "", open = null }) {
   const params = new URLSearchParams();
   if (q.trim()) params.set("q", q.trim());
   if (pane) { params.set("pane", pane); if (view === "terminal") params.set("view", "terminal"); }
   else if (dashboard) params.set("view", page || "dashboard");
   if (page === "scratch" && open) params.set("open", open);
-  if (page === "prs") for (const [k, v] of Object.entries(prs)) if (v) params.set(k, v);
   const lists = Object.entries({ filter, acct, agent }).filter(([, v]) => v.length).map(([k, v]) => `${k}=${v.map(encodeURIComponent).join(",")}`);
   return [...lists, params.toString().replace(/%2F/g, "/")].filter(Boolean).join("&"); // a slash reads as one
 }
