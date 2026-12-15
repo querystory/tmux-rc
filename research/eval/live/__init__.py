@@ -322,7 +322,8 @@ def cases() -> list[dict]:
     return json.loads((HERE / "cases.json").read_text())["cases"]
 
 
-_LABEL = re.compile(r"^from the (user \(via (voice|text)\)|assistant)[ \t]*:")  # casefolded
+# Whose words a relay carries, casefolded; no line break after it, which would submit early.
+_LABEL = re.compile(r"^from the (user \(via (voice|text)\)|assistant)[ \t]*:(?!.*[\r\n])")
 
 
 def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:

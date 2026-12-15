@@ -1,5 +1,5 @@
 {
-  "description": "Spoken requests over fleet.json, each turn scored on where its sends went (to), how many there were (sends: a count or [min, max]), and, for a question, whether the reply answered it (answer: strings the reply must contain), and, for a relay, what each send's text must hold (carries), must not (omits) or must be, word for word (whole: the wordings that count). The first four are modelled on the Nov 20 failures, invented from scratch; the rest are controls, so that sending nothing cannot pass the suite.",
+  "description": "Spoken requests over fleet.json, each turn scored on where its sends went (to), how many there were (sends: a count or [min, max]), and, for a question, whether the reply answered it (answer: strings the reply must contain), and, for a relay, what each send's text must hold (carries), must not (omits) or must be, word for word (whole: the wordings that count). The failures they are modelled on are retold from scratch; the ones marked Control pass on their own, so that sending nothing cannot pass the suite.",
   "cases": [
     {"name": "fleet_pr_rollcall",
      "why": "A fleet-wide question was relayed to four agents, which each broadcast it to the fleet. Every pane's PRs are in the list: answer from it.",
