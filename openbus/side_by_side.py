@@ -91,11 +91,12 @@ def stamp() -> str:
     return str(hash(tuple(sorted(seen))))  # not the newest time: one gone is a change too
 
 
-def listing(states: list[dict] = ()) -> list[dict]:
+def listing(states: list[dict] = (), shoot=lambda _pages: None) -> list[dict]:
     """Every run, newest first, each entry whose agent has exited with how that went, and
     each with what it produced: the cards of its scratch pages, its report first and then the
     newest; with none ready, its agent's latest message, and with none at all the words that
-    ask for a report. `states`, the panes, say whether a page in progress is still coming."""
+    ask for a report. `states`, the panes, say whether a page in progress is still coming;
+    `shoot` is handed the pages with no thumbnail yet, which otherwise wait for the gallery."""
     listed = runs()[::-1]
     for r in listed:
         for e in r["entries"]:
@@ -109,6 +110,7 @@ def listing(states: list[dict] = ()) -> list[dict]:
                      and (d == folder or made[d.name] == p["inode"])
                      and not scratch.stopped(p, states)]
             found.sort(key=lambda p: (p["folder"] != folder, -p["updated"]))
+            shoot([p for p in found if not (p["pending"] or p["thumb"])])
             e["pages"] = [scratch.thumbed(p) | {"description": p["description"]} for p in found]
             source = e.pop("source", None)  # a path the client has no use for
             e["resumes"] = bool(e.pop("session", None))

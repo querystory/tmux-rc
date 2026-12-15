@@ -1532,8 +1532,9 @@ def launcher_models(launcher: str, cwd: str = "~"):
 
 @app.get("/api/side-by-side")
 def side_by_side_runs():
-    return {"runs": side_by_side.listing(list(app.state.watcher.states)), "most": side_by_side.MOST,
-            "longest": side_by_side.LONGEST,
+    shoot = [_sidecars] if _scratch_dir else []  # as the gallery asks for what it lacks
+    return {"runs": side_by_side.listing(list(app.state.watcher.states), *shoot),
+            "most": side_by_side.MOST, "longest": side_by_side.LONGEST,
             "server": tmux.server_uid()}  # an entry opened on another is on none of these panes
 
 

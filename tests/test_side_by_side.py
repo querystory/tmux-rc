@@ -147,6 +147,16 @@ def test_each_agent_is_asked_for_a_report_its_card_then_shows(client, repo, scra
     assert (card["title"], card["href"], card["pending"]) == ("Salted", f"{folder.name}/", False)
 
 
+def test_a_page_with_no_thumbnail_is_handed_over_to_be_shot(client, repo, scratch_dir):
+    run = started(client, repo, ("Codex", None), ("Claude", None))
+    folders, asked = [sbs.report(e) for e in run["entries"]], []
+    for folder in folders:  # landed whole, and dated wrongly: no news to the push scan
+        page(folder, -40000)
+    (folders[1] / "thumb.webp").write_bytes(b"shot")
+    sbs.listing(shoot=lambda pages: asked.extend(p["name"] for p in pages))
+    assert asked == [folders[0].name]
+
+
 def test_an_older_runs_report_folder_is_one_scratch_serves(scratch_dir):
     assert sbs.report({"branch": "side-by-side/1a2b/1-codex"}) == (
         scratch_dir / "side-by-side-1a2b-1-codex")
