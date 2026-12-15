@@ -4,7 +4,8 @@
 
 Every screen is invented. Each is (rows, the count): the rows from the first status row under
 the agent's input to the last, 0 where there is no input or the user answers by picking. A
-blank spacer above the status stays with the input. Calls the model the daemon would.
+blank spacer above the status stays with the input. Calls the model
+the environment names, which needs the variables research.eval does.
 """
 from __future__ import annotations
 

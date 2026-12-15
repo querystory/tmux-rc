@@ -62,7 +62,7 @@ def read(rows: list[str], command: str, pane_id: str = "") -> int | None:
         return 0
     prompt, border, status = (n if type(n := out.get(k)) is int else 0
                               for k in ("prompt", "border", "status"))
-    if not 0 < prompt <= len(rows) or border > prompt:
+    if not 0 < prompt <= len(rows) or border > prompt or min(border, status) < 0:
         return None
     if 0 < border < prompt:
         return min(border - 1, status)
@@ -98,7 +98,8 @@ def count(pane_id: str, text: str, now: float | None = None) -> int:
         if gone and now - was.seen > AWAY:
             was.count = 0
         was.seen = now
-        same = rows[-was.count:] == was.rows[-was.count:] if was.count else rows == was.rows
+        same = not gone and (
+            rows[-was.count:] == was.rows[-was.count:] if was.count else rows == was.rows)
         if not same and not was.busy and now >= was.last + (GAP if gone else was.gap):
             was.busy = True
             _pool.submit(_refresh, was, pane_id, rows)

@@ -1064,6 +1064,14 @@ def _pane_err(e: subprocess.CalledProcessError) -> HTTPException:
     )
 
 
+def _footer_read_for(request: Request | None, pane_id: str) -> bool:
+    """May this viewer's frame go to the model? Not for a foreign page, whose GET reaches here
+    though it can't read the answer, nor for a pane the watcher was not set to read."""
+    states = getattr(getattr(app.state, "watcher", None), "states", ())
+    return not (request is not None and request.scope.get("foreign")) and any(
+        s.get("pane_id") == pane_id for s in states)
+
+
 # Live view (docs/design/live-view.md): long-poll — hold until the screen differs
 # from what the client displays, then send the WHOLE colored frame (v1 is full
 # frames by design: resize/reflow/alt-screen all reduce to "new frame", no delta
@@ -1106,13 +1114,14 @@ async def live_frame(
     deadline = started + LIVE_HOLD_SECONDS
     stamped = False
     while True:
-        if request is not None and await request.is_disconnected():
-            return {}  # nobody to capture for, nor to send the screen to the model for
         try:
             text, top, screen = await asyncio.to_thread(tmux.capture_live, pane_id)
         except subprocess.CalledProcessError as e:
             raise _pane_err(e) from None
-        under = None if footer is None else footers.count(pane_id, text)
+        if request is not None and await request.is_disconnected():
+            return {}  # they left: this screen, maybe printed since, is not read for them
+        under = None if footer is None else (
+            footers.count(pane_id, text) if _footer_read_for(request, pane_id) else 0)
         # Presence ONCE per round, on the FIRST successful capture: a viewer of a live
         # pane counts (even mid-hold), but a 404/wedged pane never flips has_live_viewer
         # true (that would suppress parse-throttling for a phantom viewer). Stamping every

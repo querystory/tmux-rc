@@ -5,8 +5,10 @@ capture / sleep / clock so no real tmux or wall-time is involved."""
 
 import asyncio
 import subprocess
+from types import SimpleNamespace
 
 import pytest
+from fastapi.testclient import TestClient
 
 from openbus import server
 
@@ -28,6 +30,8 @@ def _inline_to_thread(monkeypatch):
     # A changed frame also says whether the app is full screen: never asked of a real tmux.
     monkeypatch.setattr(server.fit, "alternate", lambda pane_id: False)
     monkeypatch.setattr(server.footers, "count", lambda pane_id, text: 2)  # nor of a model
+    monkeypatch.setitem(server.app.state._state, "watcher",
+                        SimpleNamespace(states=[{"pane_id": "%1"}]))
 
 
 def test_changed_frame_returns_immediately(monkeypatch):
@@ -70,13 +74,23 @@ def test_a_page_that_sends_no_count_still_holds(monkeypatch):
     assert server.time.monotonic() - t >= 0.05
 
 
-def test_a_viewer_who_left_is_not_captured_for(monkeypatch):
+def test_a_screen_is_not_read_for_a_viewer_who_left(monkeypatch):
     class Gone:
         async def is_disconnected(self):
             return True
 
-    monkeypatch.setattr(server.tmux, "capture_live", lambda pid: pytest.fail("captured"))
+    monkeypatch.setattr(server.tmux, "capture_live", lambda pid: ("since", 0, "80"))
+    monkeypatch.setattr(server.footers, "count", lambda *_: pytest.fail("read for nobody"))
     assert _run(server.live_frame("%1", request=Gone(), footer=0)) == {}
+
+
+@pytest.mark.parametrize(("pane", "site"), [("%1", "cross-site"), ("%9", "same-origin")])
+def test_a_frame_is_not_read_for_a_foreign_page_or_an_unwatched_pane(monkeypatch, pane, site):
+    monkeypatch.setattr(server.tmux, "capture_live", lambda pid: ("x", 0, "80"))
+    monkeypatch.setattr(server.footers, "count", lambda *_: pytest.fail("read"))
+    out = TestClient(server.app).get(f"/api/panes/{pane.replace('%', '%25')}/live?footer=0",
+                                     headers={"Sec-Fetch-Site": site}).json()
+    assert (out["text"], out["footer"]) == ("x", 0)
 
 
 def test_full_not_truncated_hash(monkeypatch):

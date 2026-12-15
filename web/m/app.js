@@ -1655,23 +1655,25 @@ function clearCapture() { $("capture").replaceChildren(); captureLines = []; cap
 // settled at (termHeight), which a resize (the session chips landing after the frame)
 // leaves behind until the observer sees it. A box that grew (the keyboard closing) may have
 // had its position clamped by then, so the last one scrolled to (termTop) stands in.
-let termHeight = 0, termTop = 0, tailRows = 0, footerRows = 0;
+let termHeight = 0, termTop = 0, tailRows = 0, footerRows = 0, rowsPast = 0;
 function tailTop(rows, height) {
   const s = $("terminal-scroll"), row = rows > 0 && captureLines[shown.kept.findIndex((i) => i >= shown.count - rows)];
-  return (row ? s.scrollTop + row.getBoundingClientRect().top - s.getBoundingClientRect().top : s.scrollHeight) - height;
+  return Math.max(0, (row ? s.scrollTop + row.getBoundingClientRect().top - s.getBoundingClientRect().top : s.scrollHeight) - height);
 }
-// "input", or reading the rows below it: "end" at the last one, "rows" on the way there.
+// "input", or reading the rows below it: "end" at the last one, "rows" on the way there,
+// `rowsPast` px past the input, which a frame or a resize then keeps.
 // "" further up, where the user is reading and the view is left alone.
 function following(top = $("terminal-scroll").scrollTop) {
   const s = $("terminal-scroll"), height = termHeight || s.clientHeight, tops = [tailTop(footerRows, height), tailTop(tailRows, height)];
   if (top < Math.min(...tops) - FOLLOW_SLACK_PX) return "";
   if (top <= Math.max(...tops) + 1) return "input";
+  rowsPast = top - tops[1];
   return top + height >= s.scrollHeight - 1 ? "end" : "rows";
 }
 function toTail(at = "input") {
   const s = $("terminal-scroll");
   if (at === "input") { tailRows = footerRows; s.scrollTop = tailTop(tailRows, s.clientHeight); }
-  else if (at === "end") s.scrollTop = s.scrollHeight;
+  else s.scrollTop = at === "end" ? s.scrollHeight : tailTop(tailRows, s.clientHeight) + rowsPast;
   termHeight = s.clientHeight;
 }
 // One <span> per screen line, each ending in its own "\n" (except the last), so inside the
@@ -1754,7 +1756,7 @@ function holdView(change, ifAbove = false) {
   const y = mark.getBoundingClientRect().top;
   const hold = !ifAbove || !$("earlier").firstChild || y < box.getBoundingClientRect().top; // nothing above: the frame it is
   change();
-  if (tail && tail !== "rows") toTail(tail);
+  if (tail) toTail(tail);
   else if (hold) box.scrollTop += mark.getBoundingClientRect().top - y;
 }
 const backingOff = () => performance.now() - (earlier.failed ?? -Infinity) < 3000; // after a failed request

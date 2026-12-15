@@ -80,6 +80,14 @@ def test_a_menu_in_the_footers_place_is_read_at_once(pane):
     assert len(pane.asked) == 2
 
 
+def test_a_menu_above_the_same_status_rows_is_read(pane):
+    """Its rows are unchanged, but what they were under is not."""
+    pane.answers = [3, 0]
+    pane([*TALK, *BOX, *STATUS])
+    pane([*TALK, *MENU, *STATUS], 30)
+    assert pane([*TALK, *MENU, *STATUS], 0.25) == 0
+
+
 @pytest.mark.parametrize("left", [0, 1])
 def test_no_answer_keeps_a_footer_only_while_some_of_it_is_there(pane, left):
     pane.answers = [3, None]
@@ -111,7 +119,8 @@ def types(prompt, border, status):
     (types(4, 2, 3), 1), (types(5, 4, 1), 1),  # the two differ: the fewer rows
     ({"keyboard": "picks", "prompt": None, "border": 3, "status": 2}, 0),
     ({"keyboard": "other"}, 0), (types(1, None, 2), 0),  # status above the input is none below
-    (types(2, 4, 1), None), (types(40, 3, 2), None), (types("4", 3, 2), None),
+    (types(2, 4, 1), None), (types(4, 3, -100), None), (types(4, -1, 2), None),
+    (types(40, 3, 2), None), (types("4", 3, 2), None),
     ({}, None), (None, None)])
 def test_only_an_answer_that_adds_up_is_used(monkeypatch, answer, count):
     monkeypatch.setattr(footer.llm, "classify_text", lambda *_a, **_kw: answer)
