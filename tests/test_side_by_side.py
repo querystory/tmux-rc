@@ -212,6 +212,15 @@ def test_a_codex_agents_pages_are_those_it_links_to(client, repo, scratch_dir, t
     assert [p["title"] for p in cards(client)[1]["pages"]] == ["rye"]
 
 
+def test_a_link_early_in_a_long_codex_reply_still_counts(client, repo, scratch_dir, tmp_path):
+    run = started(client, repo, ("Codex", None), ("Claude", None))
+    page(scratch_dir / "salt", 2, pane="%77")
+    spoke(tmp_path, run["entries"][0], "[See it](https://host.example/scratch/salt/)"
+          + " and more about salt." * 400)
+    sbs.observe([])
+    assert [p["title"] for p in cards(client)[0]["pages"]] == ["salt"]
+
+
 def test_a_name_another_folder_took_is_not_the_agents_page(client, repo, scratch_dir):
     run = started(client, repo, ("Codex", None), ("Claude", None))
     for name in ("rye", "rolls"):
@@ -550,6 +559,20 @@ def test_a_closed_pick_is_resumed_where_it_worked_and_is_the_entrys_again(client
     assert len(T.list_panes()) == 2
 
 
+def test_a_session_already_open_elsewhere_is_shown_but_never_the_runs(client, repo,
+                                                                      monkeypatch):
+    run = closed(client, repo)
+    mine, theirs = run["entries"][0], run["entries"][1]["pane"]  # a pane the run did not open
+    sbs.change(run["id"], lambda r: r["entries"][0].update(session="s-1"))
+
+    async def resume(*_args, **_kw):
+        return {"status": "already_running", "pane_id": theirs}
+    monkeypatch.setattr(sbs.live, "resume", resume)
+    got = carry_on(client, run).json()
+    assert (got["pane"], got["how"]) == (theirs, "open")
+    assert sbs.get(run["id"])["entries"][0]["pane"] == mine["pane"]  # discarding it spares it
+
+
 def test_a_window_opened_as_the_pick_moved_on_is_closed_again(client, repo, monkeypatch):
     run = closed(client, repo)
     real = sbs._window
@@ -588,6 +611,19 @@ def test_a_resumed_codex_threads_new_rollout_is_the_one_read(client, repo, tmp_p
         session="t7", source=str(old)))["entries"][0]
     sbs.observe([{"pane_id": e["pane"], "birth": e["birth"], "activity": "idle"}])
     assert cards(client)[0]["reply"] == "Less salt now."
+
+
+def test_a_resumed_codex_rollout_is_found_after_its_pane_closed(client, repo, tmp_path):
+    run = started(client, repo, ("Codex", None), ("Claude", None))
+    day = tmp_path / "codex/sessions" / time.strftime("%Y/%m/%d")
+    day.mkdir(parents=True)
+    old, new = (day / f"rollout-{n}-t7.jsonl" for n in (1, 2))
+    for file, said in ((old, "Salt is in."), (new, "Less salt now.")):
+        file.write_text(json.dumps({"type": "event_msg", "payload": {
+            "type": "agent_message", "message": said}}) + "\n")
+    sbs.change(run["id"], lambda r: r["entries"][0].update(session="t7", source=str(old)))
+    sbs.observe([])
+    assert sbs.get(run["id"])["entries"][0]["source"] == str(new)
 
 
 def test_a_state_dir_that_cannot_be_used_leaves_the_panes_alone(client, tmp_path, monkeypatch):

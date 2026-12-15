@@ -419,8 +419,9 @@ async def carry_on(run_id: str, n: int, launchers: list[dict], watcher) -> tuple
                                     home=home(run["repo"]), model=e["model"], alone=alone)
             if not got.get("pane_id"):
                 raise ValueError(f"Its session could not be resumed: {got['reason']}.")
-            # Open already, by hand say: that pane is shown, and is not this run's to close.
-            pane_id, how = got["pane_id"], ("resumed" if got["status"] == "opened" else "open")
+            pane_id, how = got["pane_id"], "resumed"
+            if got["status"] != "opened":  # open already, by hand say: shown, never made ours
+                return pane_id, "open"
             opened = await asyncio.to_thread(lambda: {
                 "pane": pane_id, "birth": tmux.pane_pid(pane_id), "server": tmux.server_uid(),
                 "started": time.time()})
@@ -437,8 +438,7 @@ async def carry_on(run_id: str, n: int, launchers: list[dict], watcher) -> tuple
 
         def tie(r: dict) -> None:  # unless the pick moved on while its window opened
             if r["pick"] != n or r["entries"][n].get("discarded"):
-                if how != "open":
-                    tmux.kill_pane(opened["pane"], opened["birth"])
+                tmux.kill_pane(opened["pane"], opened["birth"])
                 raise ValueError("It is no longer the pick.")
             r["entries"][n].update(opened)
             _exit_file(e).unlink(missing_ok=True)  # how the last one ended
@@ -744,8 +744,9 @@ def observe(states: list[dict]) -> None:
             if s and not e.get("discarded"):
                 new |= {"ran": s.get("model"), "cost": s.get("cost"), "said":
                         s.get("headline") or s.get("status_line") or s.get("session_summary")}
-                if e["icon"] == "codex" and e.get("session") and e.get("source"):
-                    new["source"] = str(transcript.latest(Path(e["source"]), e["session"]))
+            # Also once its pane is gone: a resumed turn may have ended before this look.
+            if e["icon"] == "codex" and e.get("session") and e.get("source"):
+                new["source"] = str(transcript.latest(Path(e["source"]), e["session"]))
             if not (s and e["icon"] == "codex" and s.get("activity") == "running"):  # at turn's end
                 had = e | {k: v for k, v in new.items() if v}
                 old, made = e.get("made", {}), _made(had, run["created"], pages, taken)

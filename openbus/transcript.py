@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 import time
 from datetime import datetime
 from functools import lru_cache
@@ -204,13 +205,14 @@ def reply(path: Path) -> str | None:
 
 
 def told(path: Path) -> str:
-    """What the agent told the user in all its turns, the end of each."""
+    """What the agent told the user in all its turns, whole: links anywhere in one count."""
     return _told(path, _stamp(path))
 
 
 @lru_cache(maxsize=1024)
 def _told(path: Path, _stat: tuple) -> str:
-    return "\n".join(said for who, said in turns(path, 50, reader=True) if who == "assistant")
+    return "\n".join(said for who, said in turns(path, 50, sys.maxsize, reader=True)
+                     if who == "assistant")
 
 
 def turn(pane: Pane, text: str) -> str | None:
