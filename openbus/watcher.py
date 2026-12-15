@@ -716,11 +716,10 @@ class Watcher:
                          if s.get("pane_id") == pane_id and s.get("birth") == birth), None)
             if not (card and self._server):
                 return False
-            uid = pane_key(self._server, pane_id, birth)
             if unpin:
-                self.pins.unpin(uid, card, unpin)
+                self.pins.unpin(unpin)
             else:
-                self.pins.pin(uid, card, session)
+                self.pins.pin(pane_key(self._server, pane_id, birth), card, session)
             self.states = [{**s, "pinned": self.pins.at(s)} for s in self.states]
             self._bump_state_if_changed(self.states)
         if self._recorder:  # follow it from now, not from up to a minute on

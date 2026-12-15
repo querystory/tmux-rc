@@ -122,19 +122,21 @@ have no menu of their own, so Pin is not offered there; a new gesture for it was
 - **Not past a filter.** A pin orders the list and never adds to it: search and the filters
   leave a pinned pane out as they would any other. One the list shows only because it needs you,
   outside the filter, stays with the other sessions.
-- **The session's, not the pane's.** The daemon records which conversation each pane holds for
-  [reboot restore](reboot-restore.md), and a pin uses that same record: it follows the
-  conversation to whichever pane resumes it, leaves the list when that pane closes, and returns
-  with it. The tap itself looks up the conversation the pane holds then, as Expunge does; the record
-  is taken once a minute, so a resumed session can take that long to come back to the group
-  (and a Codex conversation reopened with `/resume` inside a plain `codex` can't be told yet).
-  A `/clear` starts another conversation, so the pin stays with the old one. Pins that followed
-  the pane instead were rejected: they would end up on unrelated work.
-- **The pane's, when there is no session to know.** A shell's pin is kept by the pane's
-  identity (its tmux server, id and process, as checkpoints are), so a pane that reuses its id
-  never gets it, and it ends with the pane. The same holds for an agent whose live sessions
-  agent-history can't list (opencode, Freehand). Where agent-history isn't installed, or the
-  history database can't open, no record is taken, so every pin stays with its pane.
+- **The row you work in.** While its pane is open a pin stays there, through `/clear`, a fresh
+  conversation, or the agent exiting and another starting: to you it is the same row. A pin that
+  belonged to one conversation was tried first, and vanished at every `/clear`. An old
+  conversation resumed elsewhere meanwhile takes nothing with it, so one pin is never two.
+- **Then its latest conversation's.** When the pane closes the pin leaves the list, and returns
+  with that conversation, in whichever pane resumes it or a tmux restore puts it. If that pane is
+  pinned already, the two become one. A pane that only reuses the id gets nothing: a pane is told
+  by its tmux server, id and process, as checkpoints are.
+- **Which conversation** is looked up at the tap, as Expunge does, and then followed with the
+  record [reboot restore](reboot-restore.md) takes once a minute, so a resumed session can take
+  that long to return, and one started within the last minute before a pane closes is missed.
+  A pin ends with its pane where no conversation was ever known: a plain shell, an agent whose
+  live sessions agent-history can't list (opencode, Freehand), or no record at all (agent-history
+  not installed, the history database unopenable). The record can't follow a plain `codex` through
+  `/new` or `/resume` yet, so such a pin waits for the last conversation it knew.
 - **On every device.** The daemon keeps the pins, in `session_pins.json` in its state folder
   (`pins.json` there is the scratch pages'). Another machine's panes are pinned by that machine's
   own daemon, like every call that names one, so a hub shows them among its own.

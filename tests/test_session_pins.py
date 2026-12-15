@@ -1,5 +1,5 @@
-"""Pinned sessions (openbus/session_pins.py): a pin belongs to the agent session, or to the
-pane where there is none, and no other pane ever gets it.
+"""Pinned sessions (openbus/session_pins.py): a pin stays on its pane while that is open, then
+waits for the latest session there, and no other pane ever gets it.
 
 The last tests run a REAL tmux on a private socket (TMUXRC_TMUX_SOCKET), never the developer's
 server, and clean up by closing its panes."""
@@ -53,7 +53,7 @@ def test_pins_keep_the_order_pinned_and_unpin():
     for p in (C, A, B, C):  # a second Pin of one changes nothing
         pins.pin(p.uid, p.card, None)
     assert shown(pins, [A, B, C]) == ["%3", "%1", "%2"]
-    pins.unpin(A.uid, A.card, pins.at(A.card))
+    pins.unpin(pins.at(A.card))
     assert pins.at(A.card) is None
     assert shown(pins, [A, B, C]) == ["%3", "%2"]
 
@@ -75,75 +75,62 @@ def test_a_restored_server_never_gives_the_pin_to_a_reused_id(pins):
     assert shown(SessionPins(), [pane("%1", "11")]) == []  # same server, id reused
 
 
-def test_another_session_in_the_pane_is_not_pinned_nor_is_the_shell_after_it(pins):
-    assert shown(pins, [A, B], {("%1", "10"): "s-new"}) == []  # /clear
-    assert shown(pins, [A, B]) == []
-    assert shown(pins, [A, B], {("%2", "20"): "s-a"}) == ["%2"]
+@pytest.mark.parametrize("tool", ["claude", "shell"])  # a shell's, for the agent started in it
+def test_the_pin_stays_on_its_open_pane_and_takes_its_latest_session(tool):
+    home, pins = pane("%1", "10", tool=tool), SessionPins()
+    pins.pin(home.uid, home.card, None)
+    for session in ("s-a", "s-cleared"):
+        assert shown(pins, [home, B], {("%1", "10"): session}) == ["%1"]
+    assert shown(pins, [home, B]) == ["%1"]  # the agent exits
+    assert shown(pins, [home, B], {("%2", "20"): "s-cleared"}) == ["%1"]  # resumed elsewhere
+    assert shown(pins, [B, C], {("%2", "20"): "s-a"}) == []  # closed: an old one is not its own
+    assert shown(pins, [B, C], {("%3", "30"): "s-cleared"}) == ["%3"]
 
 
-def test_an_agent_that_exits_keeps_the_pin_until_its_session_moves(pins):
-    assert shown(pins, [A, B]) == ["%1"]
-    assert shown(pins, [A, B], {("%2", "20"): "s-a"}) == ["%2"]
-
-
-def test_a_sample_from_before_the_pin_does_not_move_it():
-    pins = SessionPins()
-    pins.pin(A.uid, A.card, "s-a")  # just after a /clear: the sample still has the last one
-    assert shown(pins, [A, B], {("%1", "10"): "s-old", ("%2", "20"): "s-a"}, sampled=1) == ["%1"]
-    assert shown(pins, [A], IN_A) == ["%1"]
-
-
-def test_an_agent_with_no_conversation_yet_waits_for_its_first():
-    pins = SessionPins()
-    pins.pin(A.uid, A.card, None)
-    assert shown(pins, [A]) == shown(pins, [A], IN_A) == ["%1"]
-    assert shown(pins, [B], {("%2", "20"): "s-a"}) == ["%2"]
-
-
-@pytest.mark.parametrize("tool", ["shell", "opencode", "unknown"])
-def test_a_pin_with_no_session_to_tell_stays_the_panes(tool):
-    plain, pins = pane("%1", "10", tool=tool), SessionPins()
-    pins.pin(plain.uid, plain.card, None)
-    for session in ("s-1", "s-2"):
-        assert shown(pins, [plain, B], {("%1", "10"): session}) == ["%1"]
-    assert shown(pins, [B], {("%2", "20"): "s-2"}) == []
-
-
-def test_unpin_from_the_card_of_a_pane_its_session_has_left(pins):
-    at = pins.at(A.card)
-    assert shown(pins, [A, B], {("%2", "20"): "s-a"}) == ["%2"]
-    pins.pin(A.uid, A.card, "s-new")  # what the pane holds since is pinned in its own right
-    pins.unpin(A.uid, A.card, at)
-    assert pins.at(B.card) is None
-    assert shown(pins, [A, B], {("%1", "10"): "s-new", ("%2", "20"): "s-a"}) == ["%1"]
-
-
-def test_pinning_a_shell_never_takes_the_agent_suspended_behind_it():
-    shell, pins = pane("%1", "10", tool="shell"), SessionPins()
-    pins.pin(shell.uid, shell.card, "s-suspended")
-    assert shown(pins, [shell, B], {("%2", "20"): "s-suspended"}) == ["%1"]
-
-
-def test_a_session_pinned_again_where_it_was_just_resumed_has_one_pin(pins):
-    assert shown(pins, [B], sampled=1) == []  # resumed in B, not sampled there yet
-    pins.pin(B.uid, B.card, "s-a")
-    assert shown(pins, [B], {("%2", "20"): "s-a"}) == ["%2"]
-    pins.unpin(B.uid, B.card, pins.at(B.card))
+def test_a_pin_returning_to_a_pinned_pane_becomes_one_with_it(pins):
+    pins.pin(B.uid, B.card, "s-b")
+    at = pins.at(B.card)
+    assert shown(pins, [B], {("%2", "20"): "s-a"}) == ["%2"]  # s-a resumed inside B
+    assert pins.at(B.card) == at  # B keeps its place
+    pins.unpin(at)
     assert shown(pins, [B], {("%2", "20"): "s-a"}) == []
 
 
-def test_unpin_clears_a_shell_pinned_under_the_session_resumed_in_it(pins):
-    pins.pin(B.uid, {**B.card, "tool": "shell"}, None)
+def test_two_pins_waiting_for_one_session_return_as_one(pins):
+    pins.pin(B.uid, B.card, "s-a")
+    assert shown(pins, [C]) == []
+    assert shown(pins, [C], {("%3", "30"): "s-a"}) == ["%3"]
+    pins.unpin(pins.at(C.card))
+    assert shown(pins, [C], {("%3", "30"): "s-a"}) == []
+
+
+def test_a_sample_from_before_the_pin_is_not_its_session():
+    pins = SessionPins()
+    pins.pin(A.uid, A.card, "s-a")  # just after a /clear: the sample still has the last one
+    assert shown(pins, [A], {("%1", "10"): "s-old"}, sampled=1) == ["%1"]
     assert shown(pins, [B], {("%2", "20"): "s-a"}) == ["%2"]
-    pins.unpin(B.uid, B.card, pins.at(B.card))
+
+
+def test_a_shells_pin_ends_with_it_not_with_an_agent_suspended_behind():
+    shell, pins = pane("%1", "10", tool="shell"), SessionPins()
+    pins.pin(shell.uid, shell.card, "s-suspended")
+    assert shown(pins, [shell]) == ["%1"]
+    assert shown(pins, [B], {("%2", "20"): "s-suspended"}) == []
+
+
+def test_unpin_from_the_card_of_a_pane_the_pin_has_left(pins):
+    at = pins.at(A.card)
+    assert shown(pins, [B], {("%2", "20"): "s-a"}) == ["%2"]
+    pins.unpin(at)
+    assert pins.at(B.card) is None
     assert shown(pins, [B], {("%2", "20"): "s-a"}) == []
 
 
 @pytest.mark.parametrize("damage", [
-    3, {"pane": "x"}, {"pane": [], "session": None, "agent": True, "at": 1.0},
-    {"pane": "x", "session": {}, "agent": True, "at": 1.0},
-    {"pane": "x", "session": None, "agent": True, "at": "now"},
-    {"pane": "x", "session": None, "agent": True, "at": float("nan")}])
+    3, {"pane": "x"}, {"pane": [], "session": None, "at": 1.0},
+    {"pane": "x", "session": {}, "at": 1.0},
+    {"pane": "x", "session": None, "at": "now"},
+    {"pane": "x", "session": None, "at": float("nan")}])
 def test_a_damaged_record_pins_nothing_and_is_replaced(damage):
     session_pins.store().write_text(json.dumps([damage]))
     pins = SessionPins()
@@ -211,12 +198,15 @@ def test_a_pin_outlives_the_daemon_and_the_tmux_server(agents, tmp_path, monkeyp
     w._tick()  # samples the session, which the next tick puts on the pin
     w._tick()
     assert pinned(w) == pinned(daemon(tmp_path)) == [keep]
+    agents.live["s-cleared"] = agents.live.pop("s-keep")  # /clear: the same process
+    w = daemon(tmp_path)
+    assert pinned(w) == [keep]
 
     for p in (keep, other):  # the tmux server ends with its last pane
         tmux._run(["kill-pane", "-t", p])
     agents.live.clear()
     agents.serve()  # and the new one hands the same ids to the sessions in another order
-    assert [agents.open("s-other"), agents.open("s-keep")] == [keep, other]
+    assert [agents.open("s-other"), agents.open("s-cleared")] == [keep, other]
     w = daemon(tmp_path)
     assert pinned(w) == [other]
     client.post(f"/api/panes/{other.replace('%', '%25')}/pin",
