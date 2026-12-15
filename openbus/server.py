@@ -555,8 +555,9 @@ async def _settle_heap(watcher) -> None:
     one stops every thread while it walks all it must. As soon as the panes are listed, not
     after the first tick, which can read them for minutes: this stops every thread too, and
     best while a page that just came back is still loading. Most of what stays is code."""
+    version = watcher.state_version()  # read before booted(): no first inventory slips between
     while not watcher.booted():
-        await watcher.wait_for_state_change(watcher.state_version(), 30)
+        version = await watcher.wait_for_state_change(version, 30)
     gc.collect()
     gc.freeze()
 

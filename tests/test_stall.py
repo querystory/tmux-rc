@@ -1,7 +1,6 @@
 """stall.watch: the log line that says what froze the daemon."""
 import asyncio
 import logging
-import re
 import time
 from types import SimpleNamespace
 
@@ -35,17 +34,15 @@ def test_a_blocked_loop_is_named_once_it_is_free(caplog):
 
 
 def test_a_c_call_holding_the_interpreter_names_its_thread(caplog):
-    text = "a" * 26 + "!"
-
-    def backtracking():
-        re.match(r"(a+)+$", text)
+    def one_c_call():
+        sum(range(80_000_000))  # lets go of the interpreter only at its end
 
     async def work():
-        await asyncio.to_thread(backtracking)
+        await asyncio.to_thread(one_c_call)
 
     with caplog.at_level(logging.WARNING):
         _watched(work)
-    assert any("< backtracking (test_stall.py:" in m for m in _said(caplog)), _said(caplog)
+    assert any("one_c_call (test_stall.py:" in m for m in _said(caplog)), _said(caplog)
 
 
 def test_ordinary_waiting_says_nothing(caplog):
