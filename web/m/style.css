@@ -380,7 +380,8 @@ dialog select, dialog input:not([type="checkbox"]) { width: 100%; min-height: 48
 #list-start { margin: 0 auto; }
 #launch-error { color: var(--muted); margin-top: 12px; font-size: 13px; line-height: 18px; min-height: 36px; } /* room for two lines, so one showing moves nothing */
 #launch-error.bad { color: var(--red); }
-#launch-error:not(:empty) { position: sticky; bottom: 0; background: var(--surface); box-shadow: 0 -8px var(--surface), 0 max(20px, env(safe-area-inset-bottom)) var(--surface); } /* in view however tall the list, over what it covers */
+#launch-error:not(:empty) { position: sticky; bottom: 0; } /* in view however tall the list, over what it covers, taps too */
+#launch-error:not(:empty)::before { content: ""; position: absolute; z-index: -1; inset: -8px 0 calc(-1 * max(20px, env(safe-area-inset-bottom))); background: var(--surface); }
 /* Nothing to tap while the lists load (app.js launchWait). */
 #launch-dialog .waiting > :not(#launch-choices, #launch-error) { visibility: hidden; }
 #launch-dialog .waiting.switched > :is(.launch-row, #launch-new) { visibility: visible; }

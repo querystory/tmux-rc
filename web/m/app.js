@@ -2819,9 +2819,7 @@ const LAST_DIR = "tmuxrc-last-dir";
 let launchPick = null, launchLoad = 0; // the account picker (accounts.js), with several accounts; the newest load
 let launchTap = 0; // the newest pick: one still waiting for the accounts is dropped by another, or by a change to the form
 const loadingAgents = () => launchBody.classList.contains("waiting");
-$("launch-dialog").addEventListener("input", () => { // what the sheet says is a pick's only once there are agents to pick
-  if (!launching && $("launch-choices").querySelector("[data-provider]")) { launchTap++; launchSay(""); }
-});
+$("launch-dialog").addEventListener("input", () => { if (!launching) { launchTap++; if (!listSaid) launchSay(""); } });
 // The launchers, by machine, as last answered: asked for ahead (warmAgents) so the sheet opens
 // with them. An open sheet keeps the list it drew; a newer one shows the next time it opens,
 // since a row that moved or changed could be under a finger.
@@ -2837,14 +2835,15 @@ const LAST_SESSION = "tmuxrc-last-session";
 let lastSession = ""; // this tab's; "" with no pane in view, so coming back to one counts again
 const keepSession = (session) => { if (session !== lastSession && (lastSession = session)) store(LAST_SESSION, session); };
 const UNPICKED = ":"; // the dropdown before a choice; tmux allows no session name with a colon
-const launchSay = (line, bad = false) => { text($("launch-error"), line); $("launch-error").classList.toggle("bad", bad); };
+let listSaid = false; // what it says is the list's (`list`), which a change to the form leaves true
+const launchSay = (line, bad = false, list = false) => { listSaid = list; text($("launch-error"), line); $("launch-error").classList.toggle("bad", bad); };
 // Until a machine's list is in, blank rows and what is going on, and nothing else to tap. The
 // body keeps that size after, so the × stays put too.
 const holdHeight = () => { launchBody.style.height ||= `${launchBody.offsetHeight}px`; };
 function launchWait(machine) {
   const rows = (agentLists.get(machine) || agentLists.get(""))?.length || Object.keys(LAUNCH_DESC).length;
   $("launch-choices").replaceChildren(...Array.from({ length: rows }, () => Object.assign(document.createElement("div"), { className: "wait" })));
-  launchSay("Loading agents..."); launchBody.classList.add("waiting");
+  launchSay("Loading agents...", false, true); launchBody.classList.add("waiting");
   holdHeight();
 }
 const LAUNCH_DESC = { claude: "Claude Code", codex: "OpenAI Codex CLI", gemini: "Google Gemini CLI", antigravity: "Google Antigravity CLI", opencode: "OpenCode CLI", omp: "omp agent", freehand: "Microsoft Freehand CLI", shell: "A plain shell in the session's folder" };
@@ -2919,7 +2918,7 @@ async function loadLaunch(switched = false) {
     if (!mine()) return;
     const again = document.createElement("button");
     again.textContent = "Try again"; again.onclick = () => loadLaunch(switched);
-    $("launch-choices").replaceChildren(again); launchSay("Could not load the agents.", true);
+    $("launch-choices").replaceChildren(again); launchSay("Could not load the agents.", true, true);
     launchBody.classList.remove("waiting");
   }
 }

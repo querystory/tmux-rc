@@ -46,10 +46,11 @@ const watch = (page) => page.evaluate(() => {
   frame();
 });
 const seen = (page) => page.evaluate(() => ({ ...window.seen, moved: [...new Set(window.seen.moved)] }));
-// Every request out has been answered, and the app has had the answer.
+// Every request out has been answered, and the app has had the answers: one asked after them,
+// from the page, has come back too.
 async function answered(page) {
   do await page.waitForTimeout(100); while (Number.isNaN(page.network()));
-  await page.waitForTimeout(100);
+  await page.evaluate(async () => { await (await fetch("/api/version")).text(); await new Promise((r) => setTimeout(r)); });
 }
 const agent = (page, label) => page.locator("#launch-choices button", { hasText: label }).first();
 const line = (page) => page.evaluate(() => { const el = document.getElementById("launch-error"); return [el.textContent, el.classList.contains("bad")]; });
@@ -125,6 +126,7 @@ for (const [engine, browse] of Object.entries(engines)) test(`${engine}: New ses
       assert.deepEqual(await line(page), ["Could not load the agents.", true]);
       await page.selectOption("#launch-session", "ci");
       assert.deepEqual(await line(page), ["Could not load the agents.", true]);
+      assert.equal(await page.evaluate(() => { const r = document.getElementById("launch-error").getBoundingClientRect(); return document.elementFromPoint(r.x + 5, r.bottom + 10).id; }), "launch-error"); // nothing under it takes a tap
       down = false;
       await agent(page, "Try again").click();
       await agent(page, "Shell").waitFor();
