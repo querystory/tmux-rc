@@ -1387,7 +1387,7 @@ def _ground_chrome_rows(result: dict, visible: str) -> None:
     the fold, so a menu the user picks from keeps none: its rows are what they came for."""
     count, rows = result.pop("chrome_rows", None), len(visible.strip("\n").split("\n"))
     question = result.get("question")
-    picking = result.get("rewind") or (question and question.get("answer_style") != "text")
+    picking = result.get("rewind") or (question and question.get("answer_style", "text") != "text")
     if type(count) is int and count > 0 and rows > 1 and not picking:
         result["chrome_rows"] = min(count, rows - 1)
 

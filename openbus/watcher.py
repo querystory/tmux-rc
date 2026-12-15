@@ -1871,7 +1871,8 @@ class Watcher:
             # rejected, yet the URLs it read off the screen still stand, and a login
             # link printed in that turn would otherwise never reach the card. Offers are the
             # other: buttons that send, held to this screen alone (classify.screen_offers),
-            # never the last card's, which the user may have answered since.
+            # never the last card's, which the user may have answered since. Nor does the last
+            # screen's count of status rows hold: a menu may stand where they were.
             offers = state.get("offers")
             replacement_tool = state.get("identity_tool")
             previous_tool = previous.get("identity_tool", previous.get("tool"))
@@ -1881,6 +1882,7 @@ class Watcher:
             )
             state = {**previous, "links": state.get("links") or previous.get("links")}
             state.pop("offers", None)
+            state.pop("chrome_rows", None)
             if offers:
                 state["offers"] = offers
             if known_replacement:

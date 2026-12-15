@@ -2311,6 +2311,7 @@ def test_chrome_rows_leave_a_row_above_them(count, kept):
 @pytest.mark.parametrize(("extra", "kept"), [
     ({"question": {"prompt": "Run it?", "options": ["Yes", "No"], "answer_style": "menu"}}, None),
     ({"rewind": {"entries": []}}, None),
+    ({"question": {"prompt": "Run it?"}}, 1),
     ({"question": {"prompt": "Run it?", "answer_style": "text"}}, 1)])
 def test_chrome_rows_never_hide_a_menu(extra, kept):
     """A count reported beside a menu would put the menu itself below the fold."""
