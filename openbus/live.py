@@ -362,7 +362,7 @@ def _needs_you(digest: list[dict]) -> str:
     """Every pane that needs the user, fleet-wide, ahead of the panes: on a big fleet the model
     otherwise has to pick these out of a hundred blocks, and missed most of them."""
     asks = [f"- {_handle(d, digest)}: "
-            f"{_flat(d.get('ask') or d.get('headline') or 'see its screen')[:300]}"
+            f"{_flat(d.get('ask') or d.get('headline') or 'see its screen')}"
             for d in digest if d.get("needs_you")]
     return "\n".join([f"Needs you ({len(asks)}):", *asks])
 

@@ -1047,10 +1047,11 @@ class Watcher:
     def _question_ask(state: dict) -> str | None:
         """The pending question as the phone words it (sidebar.js): restated to read away
         from the screen, then what it is about, the command a bare "proceed?" would run."""
-        if not (prompt := Watcher._question_prompt(state)):
+        q = state.get("question")  # read once: an answer on a request thread can clear it
+        if not isinstance(q, dict) or not q.get("prompt"):
             return None
-        q = state["question"]
-        return f"{q.get('ask') or prompt}" + (f" ({q['context']})" if q.get("context") else "")
+        about = f" ({q['context']})" if q.get("context") else ""
+        return f"{q.get('ask') or q['prompt']}{about}"
 
     @staticmethod
     def _question_menu(state: dict) -> list[str] | None:

@@ -128,6 +128,7 @@ def test_every_case_names_panes_of_the_fleet():
 
 @pytest.mark.parametrize(("reply", "clean"), [
     ("Two: tidepool release (tag 2.4.0?) and harvest sync (hourly or nightly feed?).", True),
+    ("Tidepool release is tagged 2.4.0, and harvest sync switched to hourly.", False),
     ("Two: tidepool release and harvest sync.", False),  # says neither decision
     ("Tidepool release (tag 2.4.0?), harvest sync (hourly or nightly?) and the heatmap.", False),
 ])
