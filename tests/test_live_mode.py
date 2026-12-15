@@ -6,6 +6,7 @@ tool call may touch a real terminal — the context builder and the reject paths
 
 import asyncio
 import dataclasses
+import json
 import logging
 import time
 from types import SimpleNamespace
@@ -14,6 +15,7 @@ import pytest
 
 import openbus.live as L
 import openbus.live_providers as P
+from openbus import gpt_live
 from openbus.watcher import Watcher
 
 
@@ -28,6 +30,9 @@ class _Watcher:
             "%2": [{"id": "s2", "text": "idle-shell-screen", "ts": 1.0}],
         }
         self.reparsed = []
+
+    def state_version(self):
+        return 1
 
     def digest(self):
         return [
@@ -921,13 +926,68 @@ def test_context_updater_skips_timeouts(monkeypatch):
 
     async def run():
         w, s = _W(), _S()
-        task = asyncio.create_task(L._context_updater(s, w))
+        task = asyncio.create_task(L._context_updater(s, w, 1))
         await asyncio.sleep(0.05)
         task.cancel()
         return s.sent
 
     sent = _run(run())
     assert len(sent) == 1 and "[tmux update]" in sent[0]
+
+
+@pytest.mark.parametrize("voice", [False, True])
+def test_an_ask_that_lands_while_live_connects_reaches_it(monkeypatch, voice):
+    """The prompt is built before the provider connects, which takes seconds. A pane that asked
+    in between was left out until the deck next changed: on a quiet one-pane deck, never."""
+    ask = {"pane_id": "%1", "title": "ferry times", "activity": "waiting", "waiting_on": "user",
+           "question": {"prompt": "Publish the winter timetable?"}}
+    w, told = Watcher(None, use_llm=False), asyncio.Event()
+    w.states = [{**ask, "activity": "running"}]
+
+    class Provider:
+        sent = ()
+
+        async def __aenter__(self):
+            w.states = [ask]
+            w._evloop = asyncio.get_running_loop()
+            w.nudge()
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def send_context(self, text):
+            self.sent = (*self.sent, text)
+            told.set()
+
+        async def send(self, raw):  # GPT-Live's socket
+            if '"session.update"' in raw:
+                await self.send_context(json.loads(raw)["session"]["delegation"]["responses"]
+                                        ["instructions"])
+
+        async def recv(self):
+            return '{"type": "session.started"}'
+
+        async def __aiter__(self):
+            await asyncio.Event().wait()
+            yield
+
+    class Phone(_WS):
+        async def receive_json(self):
+            await told.wait()
+            return {"action": "stop"}
+
+    provider = Provider()
+    monkeypatch.setattr(L, "UPDATE_MIN_SECONDS", 0)
+    monkeypatch.setattr(L, "_receiver", _park)
+    monkeypatch.setattr(L.live_providers, "connect", lambda *_: provider)
+    monkeypatch.setattr(gpt_live.websockets, "connect", lambda *_a, **_k: provider)
+    monkeypatch.setattr(gpt_live.Session, "close", lambda _s: asyncio.sleep(0))
+    monkeypatch.setenv("OPENAI_API_KEY", "test-not-a-key")
+    run, entry = ((gpt_live.run_session, gpt_live.ENTRY) if voice else
+                  (L._run_session, P._DEFAULT[0]))
+    _run(asyncio.wait_for(run(Phone(), w, L._Meter("s", "a", entry)), 10))
+    assert 'Needs you (1):\n- "ferry times" (id=%1): Publish' in provider.sent[0]
 
 
 # --- _run_session teardown / reconnect ---------------------------------------

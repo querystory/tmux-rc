@@ -1457,11 +1457,11 @@ async def _send_ambient(session, text: str) -> None:
                    "[live] ambient context update skipped: %s", e, exc_info=not closed)
 
 
-async def _context_updater(session, watcher) -> None:
+async def _context_updater(session, watcher, version: int) -> None:
     """Push digest-level [tmux update]s whenever the deck actually changes — driven by
     the same state_version the /api/state long-poll uses, throttled so a busy session
-    drips small updates instead of streaming screens."""
-    version = watcher.state_version()
+    drips small updates instead of streaming screens. `version` is the deck's from before the
+    prompt was built, so a change that lands while the session connects is sent too."""
     while True:
         # wait_for_state_change returns the current version even on timeout — only a
         # real advance earns an update (no 30s heartbeat; see docs/design/parse-cadence.md).
@@ -1767,6 +1767,7 @@ async def _run_session(websocket: WebSocket, watcher, meter: _Meter) -> None:
             # pane snapshot — the connect snapshot is the only place full screens are sent
             # (ambient [tmux update]s omit them), so reusing a stale one would leave a
             # reconnected session answering/acting on minutes-old screen state.
+            version = watcher.state_version()
             prompt = await asyncio.to_thread(_system_prompt, watcher, text=meter.text)
             async with live_providers.connect(model, prompt) as session:
                 logger.info(
@@ -1779,7 +1780,7 @@ async def _run_session(websocket: WebSocket, watcher, meter: _Meter) -> None:
                         _receiver(websocket, session, watcher, meter), name="live-receiver"
                     ),
                     asyncio.create_task(
-                        _context_updater(session, watcher), name="live-context-updater"
+                        _context_updater(session, watcher, version), name="live-context-updater"
                     ),
                 ]
                 # The mic pump is RACED against the side tasks, not awaited alone. A
