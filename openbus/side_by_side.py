@@ -1,12 +1,11 @@
 """Side-by-side runs (docs/design/side-by-side.md): one prompt sent to several agents, each
 in its own git worktree of one commit, so the user can compare what they did and keep one.
-Nothing here judges, merges or discards by itself: the user picks, and confirms a discard."""
+Nothing here judges or merges, and a pick leaves every window and folder as it is."""
 from __future__ import annotations
 
 import asyncio
 import contextlib
 import functools
-import hashlib
 import json
 import logging
 import os
@@ -33,7 +32,7 @@ from . import (
 
 logger = logging.getLogger(__name__)
 MOST = 4  # entries in a run: each is a full agent on the user's own plan, and a card on a phone
-NONE = -1  # the pick that keeps no entry: an answer too, and what lets every one be discarded
+NONE = -1  # the pick that keeps no entry: an answer too
 PROMPT_BYTES = 12_000  # tmux refuses a command over 16 KB, and the prompt travels in one
 MODELS_TTL = 600
 PROC = Path("/proc")
@@ -65,7 +64,7 @@ REPORT = ("\n\nWhen you finish, write a short report of what you did and how to 
           "house page style.")
 # Of a prompt, in bytes; with room for the report's folder, a path in the user's home.
 LONGEST = PROMPT_BYTES - len((PROMPT + REPORT).encode()) - 512
-_LOCK = threading.RLock()  # the store's read-modify-write, and one discard at a time
+_LOCK = threading.RLock()  # the store's read-modify-write
 
 
 def root() -> Path:
@@ -312,7 +311,7 @@ def create(cwd: str, prompt: str, picks: list[tuple[dict, str | None]],
                         "worktree": str(folder / f"{Path(src['repo']).name}-{name}")})
     run = {"id": run_id, "prompt": prompt, **{k: src[k] for k in ("repo", "base", "git", "from")},
            "created": time.time(), "entries": entries, "pick": None}
-    # Held until each window is on record: a discard in between could not find its pane.
+    # Held until each window is on record, as a pick, and so a Continue, would find no pane.
     with _LOCK:
         made = []
         root().mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -406,8 +405,8 @@ def pick(run_id: str, n: int | None) -> dict:
     """Record the user's choice: an entry, NONE of them, or None to take a choice back. The
     pick's branch, worktree and window all stay as they are, and merging is the user's."""
     def edit(run):
-        if n not in (None, NONE) and _entry(run, n).get("discarded"):
-            raise ValueError("that one was discarded; its branch is kept")
+        if n not in (None, NONE):
+            _entry(run, n)
         run.update(pick=n, picked=time.time() if n is not None else None)
     return change(run_id, edit)
 
@@ -434,7 +433,7 @@ async def carry_on(run_id: str, n: int, launchers: list[dict], watcher) -> tuple
         if e.get("session") and e["icon"] in agent_history.RESUMABLE:
             # Freehand keeps no list of what runs: whether anything does in its folder says.
             alone = e["icon"] == "freehand"
-            if alone and (why := await asyncio.to_thread(_running, e["worktree"], 0)):
+            if alone and (why := await asyncio.to_thread(_running, e["worktree"])):
                 raise ValueError(f"Not resumed: {why}.")
             got = await live.resume(e["session"], watcher, {}, near=run["repo"],
                                     home=home(run["repo"]), model=e["model"], alone=alone)
@@ -457,10 +456,7 @@ async def carry_on(run_id: str, n: int, launchers: list[dict], watcher) -> tuple
                 raise ValueError(opened.get("error") or "Its window closed at once.")
             how = "resumed" if args else "started"
 
-        def tie(r: dict) -> None:  # unless the pick moved on while its window opened
-            if r["pick"] != n or r["entries"][n].get("discarded"):
-                tmux.kill_pane(opened["pane"], opened["birth"])
-                raise ValueError("It is no longer the pick.")
+        def tie(r: dict) -> None:
             r["entries"][n].update(opened)
             if _ended(e) == last:  # how the last one did, not the one just opened
                 _exit_file(e).unlink(missing_ok=True)
@@ -534,103 +530,6 @@ UNFINISHED = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "se
               "rebase-merge", "rebase-apply")
 
 
-def _only_here(wt: str) -> tuple[str | None, list[str], str]:
-    """Why removing the worktree would lose something, or None. It asks whether anything at
-    all exists only there, and saves nothing itself: each kind of state saved is one more to
-    get wrong. Branches, tags and stashes are the repository's, so what is on them is safe.
-    When files are all it would lose, those too, for the user to decide on, and an id that
-    changes with any name in them, also inside a folder git shows as one name, and with any
-    save of one or staged version."""
-    top, own = _git(wt, "rev-parse", "--path-format=absolute", "--show-toplevel",
-                    "--git-dir").splitlines()
-    if not os.path.samefile(top, wt):  # its .git is gone, and git found a repository above it
-        return "it is no longer a worktree", [], ""
-    if _unfinished(own):
-        return "a merge, rebase or the like is unfinished", [], ""
-    if os.path.exists(f"{own}/locked"):  # git worktree lock: git itself wants it forced twice
-        return "it is locked", [], ""
-    if any(not x.startswith("H ") for x in _git(wt, "ls-files", "-v").splitlines()):
-        # assume-unchanged hides edits
-        return "some files are marked for git to overlook", [], ""
-    # Every commit HEAD has been at here: that log goes with the folder.
-    been = {"HEAD", *_git(wt, "log", "-g", "--format=%H", "HEAD").split()}
-    if int(_git(wt, "rev-list", "--count", *been, "--not", "--branches", "--tags")):
-        return "it has commits that are on no branch", [], ""
-    staged = _git(wt, "ls-files", "-s")
-    if any(x.startswith("160000") for x in staged.splitlines()):
-        return "it has a submodule", [], ""
-    # Every option spelled out: the user's own settings may hide untracked files or submodules.
-    left = _git(wt, "--no-optional-locks", "status", "--porcelain", "-z",
-                "--ignored", "--no-renames", "--untracked-files=normal",
-                "--ignore-submodules=none").split("\0")[:-1]
-    names = [x[3:] for x in left]
-    folders, inside = tuple(f"{wt}/{x}" for x in names if x.endswith("/")), []
-    for at, dirs, files in os.walk(wt):  # a repository in a tracked folder is not in status
-        # A bare one has no .git: its own folder is what one holds.
-        here = {*dirs, *files}
-        if at != wt and (".git" in here or here >= {"HEAD", "objects", "refs"}):
-            return f"{os.path.relpath(at, wt)}/ holds a repository of its own", [], ""
-        if f"{at}/".startswith(folders):
-            inside += (os.path.relpath(f"{at}/{x}", wt) for x in dirs + files)
-    seen, deleted = [staged], {x[3:] for x in left if "D" in x[:2]}
-    for x in names + inside:
-        seen.append(x)
-        # Any other missing one raises: its name was not read right, so nor would a save be seen.
-        if x not in deleted or os.path.lexists(f"{wt}/{x}"):
-            at = os.lstat(f"{wt}/{x}")  # ctime: any write moves it, and nothing sets it back
-            seen.append(f"{at.st_ino} {at.st_ctime_ns}")
-    which = hashlib.sha256("\0".join(seen).encode()).hexdigest()[:16]
-    if not left:
-        return None, [], which
-    return ("it holds files git ignores" if all(x.startswith("!!") for x in left)
-            else "it has uncommitted changes"), left, which
-
-
-def _remove(wt: str, delete: str | None) -> tuple[dict | None, int]:
-    """Remove a worktree nothing is only in, or only the files `delete` names (an id the user
-    was shown them with): why it stays, or None, and how many files went. It is looked at,
-    renamed, then looked at again. By then no process has anything in it open, and the new name
-    is on no record of git's, so nothing writes there and that look is what the removal takes."""
-    aside = f"{wt}.discarding"
-    both = {"why": f"its files are in {aside}, as something was written to its old place"}
-    if os.path.isdir(aside):  # it was not finished with, or the daemon stopped in between
-        if os.path.lexists(wt):
-            return both, 0
-        os.rename(aside, wt)
-    if not os.path.isdir(wt):
-        return None, 0
-    for at in (wt, aside):
-        if at == aside:
-            own = _git(wt, "rev-parse", "--path-format=absolute", "--git-dir").strip()
-            pointer, record = Path(f"{wt}/.git").read_bytes(), os.path.join(own, "gitdir")
-            listed = os.path.join(own, Path(record).read_text().strip())
-            if os.path.islink(wt) or os.path.realpath(listed) != os.path.realpath(f"{wt}/.git"):
-                return {"why": "it is no longer a worktree"}, 0  # its .git is another's
-            os.utime(record)  # or git, run in a renamed one, notes the new name after a day
-            os.rename(wt, aside)
-        why, left, which = _running(at), [], ""
-        if not why:
-            why, left, which = _only_here(at)
-        if why and not (left and delete == which):
-            if at == aside:
-                if os.path.lexists(wt):
-                    return both, 0
-                os.rename(aside, wt)
-            # Every name: `delete` removes all of them, so the user sees all.
-            names = [x[3:] for x in left]
-            return {"why": why, "left": names, "count": len(names), "id": which}, 0
-    try:
-        shutil.rmtree(aside)
-    except OSError as e:  # what is left is still a worktree, to look at again
-        Path(f"{aside}/.git").write_bytes(pointer)
-        if not os.path.lexists(wt):
-            os.rename(aside, wt)
-        return {"why": f"not all of it could be deleted ({e.strerror or e})"}, 0
-    shutil.rmtree(own)  # its record in the repository, as `git worktree remove` does
-    return ({"why": "something was written to it as it was removed"} if os.path.lexists(wt)
-            else None), len(left)
-
-
 def _unfinished(own: str) -> bool:
     return any(os.path.lexists(f"{own}/{name}") for name in UNFINISHED)
 
@@ -663,29 +562,6 @@ def commit(run_id: str, n: int) -> dict:
     return change(run_id, lambda r: r["entries"][n].update(committed=time.time()))
 
 
-def discard(run_id: str, n: int, delete: str | None = None) -> str | None:
-    """Close the one pane this entry was given, and remove its worktree if nothing is only
-    there; otherwise the folder stays, with why in `kept`, and discarding again looks again.
-    When files are all that keeps it, `kept` names them, and `delete` naming that very list
-    deletes them with the folder. Its branch stays whatever happens. Returns the pane closed.
-    The user's pick is refused."""
-    with _LOCK:
-        run = get(run_id)
-        e = _entry(run, n)
-        if run["pick"] is None or run["pick"] == n:
-            raise ValueError("pick the one to keep first" if run["pick"] is None
-                             else "that is the one you picked")
-        pane = _ours(e)
-        closed = pane.id if pane and tmux.kill_pane(pane.id, pane.pid) else None
-        try:
-            kept, deleted = _remove(e["worktree"], delete)
-        except (ValueError, OSError) as no:
-            kept, deleted = {"why": f"it could not be removed ({no})"}, 0
-        change(run_id, lambda r: r["entries"][n].update(
-            discarded=time.time(), kept=kept, deleted=deleted or e.get("deleted", 0)))
-        return closed
-
-
 def _working_in(folder: str) -> list[str]:
     """The processes whose directory, or a file they hold open or mapped, is in `folder`, by
     name. A mapping outlives its descriptor, and is written through without one."""
@@ -703,14 +579,11 @@ def _working_in(folder: str) -> list[str]:
     return found
 
 
-def _running(folder: str, wait: float = 5) -> str | None:
-    """What still runs in the worktree once the closed agent has had time to end: it could
-    write there after the look at what it holds."""
+def _running(folder: str) -> str | None:
+    """What runs in the worktree, if anything does."""
     if not (PROC / "self").exists():  # macOS
         return "this system can't tell whether something still runs in it"
-    until = time.monotonic() + wait
-    while (names := _working_in(os.path.realpath(folder))) and time.monotonic() < until:
-        time.sleep(0.05)
+    names = _working_in(os.path.realpath(folder))
     return f"{names[0]} is still running in it" if names else None
 
 
@@ -782,7 +655,7 @@ def observe(states: list[dict], kept: dict[str, dict] | None = None) -> None:
                 continue
             s = by_pane.get((e["pane"], e["birth"])) if e["server"] == server else None
             new = {**sessions.get(e["worktree"], {})}
-            if s and not e.get("discarded"):
+            if s:
                 new |= {"ran": s.get("model"), "cost": s.get("cost"), "said":
                         s.get("headline") or s.get("status_line") or s.get("session_summary")}
             card = s or (kept or {}).get(f"{e['server']}:{e['pane']}:{e['birth']}", {})

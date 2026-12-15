@@ -488,7 +488,7 @@ def side_by_side_runs() -> list[dict]:
                  entry(1, "opencode", "OpenCode", None, "Large 2", "api reference regen", None,
                        "8a41f2c7", "docs-site"),
                  entry(2, "omp", "omp", None, "Small 2", "changelog bot", None, "8a41f2c7",
-                       "docs-site") | {"discarded": NOW - 9000}]},
+                       "docs-site")]},
             {"id": _RUN, "prompt": ("Importing an empty CSV throws. Make it import zero rows, "
                                     "and add a test."),
              "repo": "/work/shop-api", "base": "7be41c09d2", "from": "main", "uncommitted": 0,
