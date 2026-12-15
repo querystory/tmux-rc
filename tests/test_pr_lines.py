@@ -2,6 +2,7 @@
 import subprocess
 import time
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 
 import pytest
@@ -56,8 +57,8 @@ def garden(tmp_path, monkeypatch):
     return [{"key": str(clone / ".git"), "path": str(clone)}]
 
 
-def _diff(held, number, path):
-    return held.diff(REPO, number, held.read([{"repo": REPO, "number": number}], [])["prs"].get(
+def _diff(held, rows, number, path):
+    return held.diff(REPO, number, held.read([{"repo": REPO, "number": number}], rows)["prs"].get(
         f"{LINK}{number}", {}).get("at"), path)
 
 
@@ -71,22 +72,26 @@ def _read(held, rows, *numbers):
     raise AssertionError("still pending")
 
 
-def test_each_pr_against_the_branch_it_goes_into(garden):
+def test_each_pr_against_the_branch_it_goes_into(garden, monkeypatch):
     held, mine = PrLines(), ["git", "--git-dir", garden[0]["key"], "config", "--add"]
     subprocess.run([*mine, "remote.origin.fetch", "+refs/pull/*:refs/mine/*"], check=True)
-    assert held.read([{"repo": REPO, "number": 7}], garden)["prs"] == {}  # it waits for nothing
+    gate = Event()
+    monkeypatch.setattr(pr_lines, "github_repository", lambda _path: gate.wait(10) and REPO)
+    first = held.read([{"repo": REPO, "number": 7}], garden)
+    assert first == {"pending": True, "prs": {}}  # it waits for nothing
+    gate.set()
     got = _read(held, garden, 7, 8, 9, 10)
     assert not (Path(garden[0]["key"]) / "refs/mine").exists()  # the clone's own refs are left be
     # Not one whose base isn't known, nor one that isn't there.
     assert got.keys() == {LINK + "7", LINK + "8"}
     assert got[LINK + "7"]["files"] == [["bed.py", 1, 1], ["leaf.png", 0, 0], ["é [a].py", 500, 0]]
     assert got[LINK + "8"]["files"] == [["top.py", 1, 0]]
-    assert _diff(held, 7, "bed.py") == {
+    assert _diff(held, garden, 7, "bed.py") == {
         "lines": ["@@ -1,2 +1,2 @@", " one", "-two", "+2"], "more": 0}
-    long = _diff(held, 7, "é [a].py")
+    long = _diff(held, garden, 7, "é [a].py")
     assert (len(long["lines"]), long["more"]) == (400, 101)
-    assert _diff(held, 7, "leaf.png") == {"lines": [], "more": 0}
-    assert _diff(held, 7, "top.py") is _diff(held, 9, "late.py") is None
+    assert _diff(held, garden, 7, "leaf.png") == {"lines": [], "more": 0}
+    assert _diff(held, garden, 7, "top.py") is _diff(held, garden, 9, "late.py") is None
     assert held.diff(REPO, 7, "other...commits", "bed.py") is None
 
 
@@ -94,8 +99,8 @@ def test_a_moved_file_and_one_that_became_a_folder(garden):
     held = PrLines()
     assert _read(held, garden, 6)[LINK + "6"]["files"] == [
         ["new.py", 0, 0, "old.py"], ["pot", 0, 1], ["pot/a.py", 1, 0]]
-    assert _diff(held, 6, "new.py") == {"lines": [], "more": 0}
-    assert _diff(held, 6, "pot")["lines"] == ["@@ -1 +0,0 @@", "-clay"]
+    assert _diff(held, garden, 6, "new.py") == {"lines": [], "more": 0}
+    assert _diff(held, garden, 6, "pot")["lines"] == ["@@ -1 +0,0 @@", "-clay"]
 
 
 @pytest.mark.parametrize("gone", ["a withdrawn test merge", "a failed fetch", "no clone"])
@@ -109,6 +114,7 @@ def test_numbers_go_when_they_can_no_longer_be_known(garden, gone):
     else:
         subprocess.run(["git", "-C", origin, "update-ref", "-d", "refs/pull/7/merge"], check=True)
     held._due.clear()
+    assert held.read([{"repo": REPO, "number": 7}], [])["prs"] == {}  # the last clone left
     assert _read(held, garden, 7) == {}
 
 
@@ -126,7 +132,7 @@ def test_a_clones_own_diff_programs_never_run(garden, tmp_path):
     (tmp_path / "clone/.git/info/attributes").write_text("* diff=x\n")
     held = PrLines()
     _read(held, garden, 7)
-    assert _diff(held, 7, "bed.py")["lines"]
+    assert _diff(held, garden, 7, "bed.py")["lines"]
     assert not ran.exists()
 
 
@@ -137,7 +143,7 @@ def test_the_route_serves_only_what_a_pr_of_the_pane_changes(garden, monkeypatch
     _read(held, garden, 7, 8)
     monkeypatch.setattr(server.app.state, "watcher", watcher, raising=False)
     monkeypatch.setattr(server.app.state, "pr_lines", held, raising=False)
-    prs = held.read([{"repo": REPO, "number": n} for n in (7, 8)], [])["prs"]
+    prs = held.read([{"repo": REPO, "number": n} for n in (7, 8)], garden)["prs"]
     at = {n: prs[f"{LINK}{n}"]["at"] for n in (7, 8)}
     assert server.pane_pr_diff("%1", REPO, 7, at[7], "bed.py")["lines"]
     for asked in [("%1", REPO, 7, "top.py"), ("%1", REPO, 7, "../../etc/passwd"),

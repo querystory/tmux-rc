@@ -22,7 +22,7 @@ def _git(clone: str, *args: str, timeout: float = 30) -> str | None:
     """git's output; None when it fails. It never asks for a password (a session of its own has
     no terminal for ssh to ask on), and takes no optional lock an agent in the clone could hit."""
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0",
-           "SSH_ASKPASS_REQUIRE": "never"}
+           "GIT_ASKPASS": "false", "SSH_ASKPASS_REQUIRE": "never"}
     try:
         return subprocess.run(["git", "--git-dir", clone, *args], capture_output=True, env=env,
                               timeout=timeout, check=True, text=True, errors="replace",
@@ -71,7 +71,8 @@ class PrLines:
         return {"pending": not self._looking.isdisjoint(refs), "prs": {
             f"https://github.com/{pr['repo']}/pull/{pr['number']}":
                 {"at": f["at"], "files": f["files"]}
-            for ref, pr in refs.items() if (f := self._found.get(ref)) and f["files"]}}
+            for ref, pr in refs.items()
+            if worktrees and (f := self._found.get(ref)) and f["files"]}}
 
     def _look(self, due: set[tuple[str, int]], worktrees: list[dict]) -> None:
         try:

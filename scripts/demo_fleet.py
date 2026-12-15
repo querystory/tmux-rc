@@ -468,6 +468,12 @@ PR_FILES = {412: [["src/cart/coupon.ts", 18, 6], ["tests/e2e/coupon.spec.ts", 31
             413: [["payments/refunds.py", 96, 11], ["payments/ledger.py", 14, 3],
                   ["tests/test_refunds.py", 71, 0]],
             414: [["src/orders/RefundButton.tsx", 54, 0], ["src/orders/OrderPage.tsx", 9, 2]]}
+PR_DIFFS = {"src/cart/coupon.ts": [
+    "@@ -12,4 +12,5 @@ export async function applyCoupon(code: string) {",
+    "   const frame = paymentFrame();", "-  await frame.load();",
+    "+  await frame.ready({ timeout: SLOW_FRAME_MS });",
+    "+  if (!frame.open) throw new FrameClosed(code);",
+    "   return frame.post({ coupon: code });"]}
 PR_DIFF = [
     "@@ -40,5 +40,6 @@ def refund(order, amount):", "     paid = ledger.total(order)",
     "-    if amount != paid:", '-        raise ValueError("only full refunds")',
@@ -478,7 +484,7 @@ PR_DIFF = [
 
 
 def pr_diff(path):
-    return {"more": 0, "lines": [*PR_DIFF, f"+# {path}"]}
+    return {"more": 0, "lines": PR_DIFFS.get(path, PR_DIFF)}
 
 
 def pr_lines(prs):
