@@ -185,7 +185,7 @@ async def ready(_watcher, pane):
     asked.append(pane)
     if asked[-2] == "s1":  # a page that finds the pane meanwhile (moved to it): no box yet
         server.scratch.bind(server.Path(server._scratch_dir), "also", pane, "77", watcher.states)
-        loading.append(to("also")["pane"])
+        loading.append((to("also")["pane"], to("also")["loading"]))  # Resume joins this wait
     if asked[-2] == "s3":  # its folder deleted and made again by someone else, during the wait
         (server.Path(server._scratch_dir) / "swap" / "meta.json").write_text('{"pane": "%7"}')
     if asked[-2] == "s4":  # replaced outright, and the new one sent to a live pane
@@ -199,7 +199,8 @@ to = lambda name: c.get(f"/api/scratch/{name}/pane").json()
 print(int((to("made")["pane"], to("made")["session"], to("anon")["session"]) == (None, "s1", None)))
 r = c.post("/api/scratch/made/resume")
 now = to("made")
-print(r.status_code, int(asked == ["s1", "%40"] and (loading, to("also")["pane"]) == ([None], "%40")
+print(r.status_code, int(asked == ["s1", "%40"]
+                         and (loading, to("also")["pane"]) == ([(None, "%40")], "%40")
                          and (now["pane"], now["birth"], now["session"]) == ("%40", "77", None)))
 print(c.post("/api/scratch/made/resume").json()["pane"], len(asked))  # a second device: as it is
 for name in ("lost", "anon", "swap", "redone"):

@@ -2687,13 +2687,16 @@ if _scratch_dir:
         watcher = app.state.watcher
         pane, session = scratch.maker(root, name, list(watcher.states),
                                       lambda entry: live.running_pane(entry, watcher))
-        if pane and pane["pane_id"] in _prompts:  # resumed, its agent still loading: no box yet
+        # resumed (or moved to while resuming), its agent still loading: no box yet, and
+        # Resume joins that wait rather than reopening the page's maker
+        loading = pane["pane_id"] if pane and pane["pane_id"] in _prompts else None
+        if loading:
             pane = None
         page = scratch.named(root, name) or scratch.named(scratch.archive(root), name) or {}
         return {"pane": (pane or {}).get("pane_id"), "birth": (pane or {}).get("birth"),
                 # the conversation Resume would reopen, where its window could be shown
                 "session": None if pane or os.environ.get("TMUXRC_TARGET") else session,
-                "about": scratch.about(root, name), "title": page.get("title"),
+                "loading": loading, "about": scratch.about(root, name), "title": page.get("title"),
                 "icon": page.get("icon")}
 
     @app.get("/api/scratch/{name}/version")
@@ -2721,9 +2724,9 @@ if _scratch_dir:
         A pane still being resumed is answered once its agent is ready, as Resume is."""
         to = await asyncio.to_thread(_send_to, request, "scratch_move", name, body.pane,
                                      body.birth)
-        if body.pane not in _prompts:
+        if to["pane"]:
             return to
-        await _prompt(body.pane)
+        await _prompt(body.pane)  # still loading, or ready since `to` was read: read it again
         return await asyncio.to_thread(scratch_maker, name)
 
     def _send_to(request: Request, action: str, name: str, pane: str, birth: str,
@@ -2761,6 +2764,9 @@ if _scratch_dir:
         folder, to = await asyncio.to_thread(asked)
         if to["pane"]:  # another device resumed it meanwhile, and its agent is ready
             return to
+        if to["loading"]:  # its pane is still being resumed: wait for that one instead
+            await _prompt(to["loading"])
+            return await asyncio.to_thread(scratch_maker, name)
         if not to["session"]:
             refuse(409, "no conversation was recorded for this page")
         found = await live.resume(to["session"], watcher, {})
