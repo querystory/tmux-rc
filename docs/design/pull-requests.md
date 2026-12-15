@@ -68,3 +68,21 @@ A pull request into a branch that is no main one waits for that one: GitHub asks
 to merge there, so it would otherwise look ready. Where the daemon runs an integration branch
 (open work merged together for testing), a clean one whose last commit is not in there is **Not
 live**: nobody has run it yet.
+
+## Kept from the first design
+
+An earlier proposal had every pull request owned by a session. What still holds of it:
+
+- **A session that ended** can be resumed from its line. Not built: **Assign** the pull request
+  to a live pane, or **Adopt** it in a new session on its branch.
+- **No roll-call.** Asking every pane "who owns which PRs?" interrupts working agents and returns
+  text nobody can check, when the watcher already knows.
+- **The session that merges** pins the head that was reviewed (`--match-head-commit`), so a later
+  push fails the merge rather than landing unread. With a merge queue it passes no strategy flag,
+  as the queue picks the method. It never deletes a branch before the pull request is merged: a
+  queue merges later, and deleting sooner closes it.
+- **The PR steward** takes which session a pull request belongs to from this page's data instead
+  of working it out again. One engine does the fixing, whoever started it, and it never merges.
+
+Dropped: claims and matching a pane by its checked-out branch, which matched almost none as agents
+work in other worktrees, and reading GitHub's API, for its quota.
