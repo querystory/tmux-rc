@@ -1164,7 +1164,7 @@ function paintViewerForm() {
   $("viewer-move").value = p ? viewerKey(p) : ""; paintMove();
   $("viewer-to").hidden = !p; $("viewer-send").setAttribute("aria-disabled", String(!p));
   const reply = p && viewerDrafts.get(viewerKey(p)), quoted = quoteNode(reply) && reply.quoted;
-  $("viewer-quote").hidden = !(p && !p.secret && (quotable || quoted)); chipLabel($("viewer-quote"), quotable ? `Quote ${quotable}` : `Quoted ${quoted}`, !quotable && "Remove the quote"); $("viewer-resume").hidden = !!p || !viewerTo.session;
+  $("viewer-quote").hidden = !(p && !p.secret && (quotable || quoted)); chipLabel($("viewer-quote"), quotable ? `Quote ${quotable}` : `Quoted ${quoted}`, !quotable && "Remove the quote"); $("viewer-resume").hidden = !!p || !(viewerTo.session || viewerTo.loading); // a loading pane's wait can be joined
   $("viewer-resume").setAttribute("aria-disabled", String(!!moving));
   if (!p) return form.querySelector("#viewer-reply")?.remove(); // no pane found, or it has closed: the chip picks one
   const { editor } = viewerDrafts.get(viewerKey(p)), frame = $("scratch-viewer").querySelector("iframe");

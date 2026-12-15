@@ -2766,7 +2766,13 @@ if _scratch_dir:
             return to
         if to["loading"]:  # its pane is still being resumed: wait for that one instead
             await _prompt(to["loading"])
-            return await asyncio.to_thread(scratch_maker, name)
+
+            def joined() -> dict:  # the same folder still, not one made again meanwhile
+                went = scratch_maker(name)
+                if (scratch.named(root, name) or {}).get("inode") != folder:
+                    refuse(409, "this page was replaced while its conversation resumed")
+                return went
+            return await asyncio.to_thread(joined)
         if not to["session"]:
             refuse(409, "no conversation was recorded for this page")
         found = await live.resume(to["session"], watcher, {})
