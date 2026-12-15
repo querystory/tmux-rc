@@ -106,6 +106,35 @@ search: the button's count and tint say a filter is on, and a narrowed list ends
 "8 Codex panes of 47 · Show all", which clears the state and account filters. The phone's
 dashboard, which has no search row, still names the account filter under its header.
 
+## Pinned sessions
+
+With a hundred panes, the few you care about are never where you left them: the list moves
+every pane as it starts, finishes and goes idle. **Pin**, in the pane's ⋯ menu, keeps one in a
+Pinned group at the top, in the order pinned, whatever its state or the sort. The list's rows
+have no menu of their own, so Pin is not offered there; a new gesture for it was rejected.
+
+- **Once, and under Needs you first.** A pinned pane leaves its other section, so the counts
+  still add up. In the sidebar, one that needs you is under Needs you until it is answered. The
+  phone's list has no such section (its asking panes stay in their sorted place), so there it
+  becomes an answerable card where it is, and the Needs you tab lists it with the others. Below
+  the pinned ones, a phone sorted by activity heads the rest "Other sessions"; with nothing
+  pinned neither heading is drawn.
+- **Not past a filter.** A pin orders the list and never adds to it: search and the filters
+  leave a pinned pane out as they would any other.
+- **The session's, not the pane's.** The daemon records which conversation each pane holds for
+  [reboot restore](reboot-restore.md), and a pin uses that same record: it follows the
+  conversation to whichever pane resumes it, leaves the list when that pane closes, and returns
+  with it. The record is taken once a minute, so a resumed session can take that long to come
+  back to the group. A `/clear` starts another conversation, so the pin stays with the old one. Pins
+  that followed the pane instead were rejected: they would end up on unrelated work.
+- **The pane's, when there is no session to know.** A shell's pin is kept by the pane's
+  identity (its tmux server, id and process, as checkpoints are), so a pane that reuses its id
+  never gets it, and it ends with the pane. The same holds for an agent whose live sessions
+  agent-history can't list (opencode, Freehand), and for every agent where it isn't installed.
+- **On every device.** The daemon keeps the pins, in `session_pins.json` in its state folder
+  (`pins.json` there is the scratch pages'). Another machine's panes are pinned by that machine's
+  own daemon, like every call that names one, so a hub shows them among its own.
+
 ## Panels dock beside the sidebar
 
 Settings and New session open as a panel docked to the sidebar's right edge, over the left of

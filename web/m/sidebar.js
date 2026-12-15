@@ -12,7 +12,7 @@
 import { dismissable } from "/m/header-picker.js";
 import { dragToDismiss } from "/m/drag-dismiss.js";
 import { Composer, enterSubmits, sendBlock, block } from "/m/composer.js";
-import { needsYou, isRunning, isRecent, FILTERS, markWorking, paneName, newestFirst, paneActivity, paneHeadline, markLine, paneMeta, questionItems, since, age, markEnding, records, liveSubagents, subagentCount, sessionOf, oneSession, esc } from "/m/pane-model.js";
+import { needsYou, isRunning, isRecent, FILTERS, markWorking, paneName, newestFirst, pinnedOf, paneActivity, paneHeadline, markLine, paneMeta, questionItems, since, age, markEnding, records, liveSubagents, subagentCount, sessionOf, oneSession, esc } from "/m/pane-model.js";
 import { paneLinks, askLink } from "/pr-links.js";
 
 const KEY = "tmuxrc-sidebar-list";
@@ -27,13 +27,15 @@ export const SORTS = { updated: "Last activity", session: "Session order" }; // 
 const HOVER_MS = 350;
 const bySession = () => prefs.by === "session" && !oneSession(); // one session is one group: by state instead
 
-// Needs you first, then the groups; a group with nothing in it is not drawn.
+// Needs you first, then Pinned (in the order pinned, whatever the sort), then the groups; a
+// group with nothing in it is not drawn.
 const searched = { query: "", fold: {} };
 function groups(subset, query, sort) {
   if (searched.query !== query) Object.assign(searched, { query, fold: {} });
   // Session order is the order the watcher publishes, tmux's own: a stable sort that ties keeps it.
   const order = sort === "session" ? () => 0 : (a, b) => rank(a) - rank(b) || newestFirst(a, b);
-  const rest = subset.filter((p) => !needsYou(p)).sort(order); // in session order, the sessions are too
+  const quiet = subset.filter((p) => !needsYou(p));
+  const rest = quiet.filter((p) => !p.pinned).sort(order); // in session order, the sessions are too
   const list = bySession()
     ? [...new Set(rest.map((p) => p.session))].map((s) => {
       const panes = rest.filter((p) => p.session === s);
@@ -44,9 +46,8 @@ function groups(subset, query, sort) {
       panes.forEach((p) => rest.splice(rest.indexOf(p), 1)); // each pane lands in its first matching state
       return { id, label, panes };
     });
-  list.unshift({ id: "need", label: "Needs you", panes: subset.filter(needsYou), alert: true });
+  list.unshift({ id: "need", label: "Needs you", panes: subset.filter(needsYou).sort(order), icon: "alert" }, { id: "pinned", label: "Pinned", panes: pinnedOf(quiet), icon: "pin" });
   for (const g of list) {
-    g.panes.sort(order);
     g.cards = prefs.cards[g.id] ?? g.id === "need";
     // Open unless folded (only explicit folds are stored). A search opens every section, and a
     // fold tapped during it holds until the search changes.
@@ -174,7 +175,7 @@ export function setupSidebar(ctx) {
     node._g = g;
     const fold = node.firstChild, density = node.lastChild, running = g.panes.filter(isRunning).length;
     fold.setAttribute("aria-expanded", String(g.open));
-    ctx.html(fold, `${licon(g.open ? "chevronDown" : "chevron", 14)}${g.alert ? licon("alert", 13) : ""}<span class="l"></span><span class="c acct-badge">${running && g.id !== "run" ? `<i></i>${running} · ` : ""}${g.panes.length}</span>`);
+    ctx.html(fold, `${licon(g.open ? "chevronDown" : "chevron", 14)}${g.icon ? licon(g.icon, 13) : ""}<span class="l"></span><span class="c acct-badge">${running && g.id !== "run" ? `<i></i>${running} · ` : ""}${g.panes.length}</span>`);
     fold.lastChild.dataset.s = g.id; // its state's colour; set as data, since a session's id holds its name
     text(fold.querySelector(".l"), g.label);
     density.setAttribute("aria-pressed", String(g.cards));
@@ -240,7 +241,7 @@ export function setupSidebar(ctx) {
     markWorking(img, p, ctx.logos);
     // By state the session is context; by session it is the group heading already.
     text(node.querySelector("b"), paneName(p));
-    text(node.querySelector(".s"), (!bySession() || g.id === "need") && sessionOf(p) ? ` · ${sessionOf(p)}` : "");
+    text(node.querySelector(".s"), (!bySession() || g.icon) && sessionOf(p) ? ` · ${sessionOf(p)}` : "");
     ctx.html(node.querySelector(".sb-acct"), ctx.badge(p.pane_id));
     text(node.querySelector(".a"), p.ending || age(p));
     // Needs you is about the question and its answers, so its cards only count sub-agents.

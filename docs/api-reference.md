@@ -46,6 +46,7 @@ shaped for the phone and carries only the events new since the last parse.
 | `POST /api/panes/{id}/fit` | Fit the pane's window width to the phone ([fit width](design/fit-width.md)) |
 | `POST /api/panes/{id}/select` | Record opening the pane and focus it in tmux on the host; `?follow=0` (Settings, Desktop follows phone off) skips the focus, so voice and chat "here" stays tmux's active pane |
 | `POST /api/panes/{id}/rename` | Rename the pane, its session, or both |
+| `POST /api/panes/{id}/pin` | Pin the pane's session to the top of the list, or unpin it (`pinned`); `pinned` in `/api/state` is when it was. Scratch pages have their own, `/api/pins` |
 | `POST /api/panes/{id}/close` | Kill the window that contains the pane |
 | `GET`/`POST /api/panes/{id}/expunge` | Preview, then kill the window and delete the agent session's local files ([design](design/expunge.md)) |
 | `POST /api/panes/{id}/move`, `/exit` | Resume the agent session on another account; type `/exit` into the pane left behind ([design](design/agent-accounts.md)) |

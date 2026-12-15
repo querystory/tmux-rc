@@ -7,7 +7,7 @@
 // could vary on.
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { PHONE, STILL, WIDE, chat, pace, settle, start, startDemo } from "./demo_browser.mjs";
+import { PHONE, STILL, WIDE, chat, pace, servePins, settle, start, startDemo } from "./demo_browser.mjs";
 
 const [out = ".screenshots", tree = process.cwd()] = process.argv.slice(2);
 const HD = { width: 1920, height: 1080 };
@@ -66,6 +66,9 @@ const SHOTS = [
   ["mobile-activity", PHONE, "dark", "#view=dashboard", reach(".atlas-pulse", true)],
   ["mobile-list", PHONE, "light", ""],
   ["mobile-list-dark", PHONE, "dark", ""],
+  // Two sessions pinned (docs/design/sidebar.md): a shell first, whose place its idleness doesn't move.
+  ["mobile-pinned", PHONE, "light", "", twoPinned("#pane-list")],
+  ["wide-pinned", WIDE, "light", "#pane=%259", twoPinned("#side-list")],
   ["mobile-settings", PHONE, "light", "", phoneSettings],
   ["mobile-usage", PHONE, "light", "", (page) => page.click("#usage")],
   ["mobile-usage-detail", PHONE, "dark", "#view=usage"],
@@ -118,6 +121,16 @@ const SHOTS = [
   ["mobile-attach", PHONE, "light", "#pane=%259", attachFile],
   ["mobile-copy-block", PHONE, "light", "#pane=%2510"],
 ];
+
+function twoPinned(list) {
+  return async (page) => {
+    if (!await page.locator("#pin-pane").count()) return; // a base without pins
+    await servePins(page, new Map([["%6", 1], ["%9", 2]]));
+    await page.reload();
+    await page.addStyleTag({ content: STILL });
+    await loud(page.locator(list).getByText("Pinned", { exact: true }).waitFor(), "no Pinned group");
+  };
+}
 
 // The gallery's badge and an updating page's bar spin: STILL again for the daemon's own page,
 // and for the app's frames of them (sandboxed, so the app's copy does not reach them).

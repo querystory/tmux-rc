@@ -6,7 +6,7 @@ import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, bl
 import { answerBody, pickCursorRow, STALE, UNTAKEN } from "/cursor-pick.js";
 import { setupPush } from "/push.js";
 import { linkGroups, askLink } from "/pr-links.js";
-import { needsYou, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, newestFirst, stillOnPane, paneName, AGENT_TOOLS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, loadedAssetVersion } from "/m/pane-model.js";
+import { needsYou, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, newestFirst, pinnedOf, stillOnPane, paneName, AGENT_TOOLS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, loadedAssetVersion } from "/m/pane-model.js";
 import { tabIcon } from "/tab-icon.js";
 import { digestHtml } from "/m/digest.js";
 import { parseHash, formatHash, dropOneShots, historyMode, PAGES, scratchUrl } from "/m/url-state.js";
@@ -498,7 +498,7 @@ function updateRow(button, pane) {
   markLine(button.querySelector(".row-status"), paneActivity(pane), pane);
   const sessionChip = button.querySelector(".session-chip");
   const session = sessionOf(pane);
-  sessionChip.hidden = sort !== "updated" && !shared || !session; // a session label already says it
+  sessionChip.hidden = sort !== "updated" && !shared && !pane.pinned || !session; // a session label already says it
   text(sessionChip, session);
   sessionChip.title = session ? `Session: ${session}` : "";
   html(button.querySelector(".row-acct"), accounts.badge(pane.pane_id));
@@ -583,11 +583,17 @@ function renderList() {
 // Needs-you rows are cards answerable in place (the sidebar's answers and Reply), left in their
 // sorted place: pinning them on top shoved the list around whenever a pane started asking.
 // Picking a pane for a shared link (boot) is the exception: Needs you first, as the sidebar has
-// it, then the newest, whatever the saved sort.
+// it, then the newest, whatever the saved sort. Pinned sessions lead the list, in the order
+// pinned, and one that starts asking becomes a card in its place there. Only a list that is about
+// who needs you (their tab, a shared link's) has no such group.
 function renderPhoneList(subset, query) {
-  const rows = sort === "updated" || shared ? subset.sort((a, b) => (shared ? needsYou(b) - needsYou(a) : 0) || newestFirst(a, b)) : oneSession() ? subset
+  const pinned = shared || String(filter) === "attention" ? [] : pinnedOf(subset);
+  if (pinned.length) subset = subset.filter((p) => !p.pinned);
+  const rest = sort === "updated" || shared ? subset.sort((a, b) => (shared ? needsYou(b) - needsYou(a) : 0) || newestFirst(a, b)) : oneSession() ? subset
     // Sessions as the watcher lists them: tmux's own order.
     : [...new Set(subset.map((p) => p.session))].flatMap((session) => [{ heading: session || "Session", key: `session:${session}` }, ...subset.filter((p) => p.session === session)]);
+  // Headings tell the pinned from the rest, which may have its own (its sessions').
+  const rows = pinned.length ? [{ heading: "Pinned", key: "pinned" }, ...pinned, ...(rest.length && !rest[0].heading ? [{ heading: "Other sessions", key: "others" }] : []), ...rest] : rest;
   // A card for answers to tap: a question's, or a finished turn's offers.
   // Searching, a Needs-you pane the search misses is a row, as in the sidebar.
   const carded = (p) => !(query && outside.has(p.pane_id)) && (needsYou(p) || offersOf(p).length > 0);
@@ -1634,7 +1640,7 @@ $("pane-menu").addEventListener("toggle", () => {
   // The fit is the terminal's, and a choice is filed under the pane's incarnation, which
   // only state knows: offered on the terminal once the pane is in state.
   show("fit-row", terminalVisible() && panes.some((p) => p.pane_id === active));
-  if ($("pane-menu").open) paintFit();
+  if ($("pane-menu").open) { paintFit(); paintPin(); }
 });
 const setFitDefault = (v) => { fitDefault = v; store("tmuxrc-fit-default", v); paintSettings(); refitNow(); };
 $("tall-rows").onchange = (e) => {
@@ -3072,6 +3078,21 @@ const closePaneMenu = () => { const keyed = document.activeElement?.matches(":fo
 // The Layout picker's trigger: one fixed layout glyph (a grid, as Meet's "Adjust view"); its value says which layout is on.
 $("review-layout-picker").querySelector("summary").insertAdjacentHTML("afterbegin", licon("dashboard", 18));
 html($("kill-pane"), `${licon("power", 18)}<span>Kill window</span>`);
+// Pin: the pane's session to the top of the list, on every device (openbus/session_pins.py; not
+// the scratch pages' pins above). The tap does what the item said when the menu opened, to the
+// pane it was drawn for.
+let pinning;
+function paintPin() {
+  pinning = panes.find((p) => p.pane_id === active);
+  show("pin-pane", !!pinning);
+  html($("pin-pane"), `${licon("pin", 18)}<span>${pinning?.pinned ? "Unpin" : "Pin"}</span>`);
+}
+$("pin-pane").onclick = async () => {
+  closePaneMenu();
+  const { pane_id, birth, pinned } = pinning;
+  try { await post(paneUrl(pane_id, "pin"), { birth: birth ?? "", pinned: !pinned }); } // the state poll brings the list
+  catch (e) { notice(`Could not ${pinned ? "unpin" : "pin"} this session: ${e.detail || e.message}`, 6000); }
+};
 // Rename: the pane's own name (kept in tmux; it beats the title its agent sets, and empty
 // gives that back) and its tmux session's, both of which go stale as the work moves on.
 // No "name" in its fields' ids or labels: iOS takes such a field for a person's and offers a contact.

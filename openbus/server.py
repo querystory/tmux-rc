@@ -266,6 +266,11 @@ class WheelBody(BaseModel):
     lines: int = Field(ge=-30, le=30)  # wheel notches, positive = up (see tmux.wheel)
 
 
+class PinBody(BaseModel):
+    pinned: bool
+    birth: str  # the pane incarnation the menu was drawn for
+
+
 class ExpungeBody(BaseModel):
     session_id: str  # the session the confirmation named; refused if the pane's has changed
     birth: str  # the pane incarnation the menu was drawn for (its `birth` in /api/state)
@@ -1919,6 +1924,22 @@ def rename(pane_id: str, body: RenameBody, request: Request):
         _refuse(request, "rename", detail, 409, "the pane changed")
     _audit(request, "rename", pane_id, detail)
     app.state.watcher.wake()  # names aren't on screen: a tick restamps them, no re-parse
+    return {"ok": True}
+
+
+@app.post("/api/panes/{pane_id}/pin")
+def pin_session(pane_id: str, body: PinBody, request: Request) -> dict:
+    """Pin the pane's session to the top of every device's list, or unpin it
+    (openbus/session_pins.py). Scratch's pages have their own pins: /api/pins."""
+    detail = f"pinned={body.pinned}"
+    try:
+        found = app.state.watcher.pin(pane_id, body.birth, body.pinned)
+    except OSError as e:
+        _audit(request, "pin_session", pane_id, detail, outcome=f"error: {type(e).__name__}")
+        raise HTTPException(500, "the pin could not be saved") from e
+    if not found:
+        _refuse(request, "pin_session", detail, 409, "the pane changed")
+    _audit(request, "pin_session", pane_id, detail)
     return {"ok": True}
 
 

@@ -35,6 +35,7 @@ from .llm import _DEADLINE_S, backing_off, classify_text, summarize_events
 from .pr_titles import PRTitles, shown
 from .repository import github_repository
 from .restore import Recorder
+from .session_pins import SessionPins
 from .telemetry import emit_pane_event
 
 logger = logging.getLogger(__name__)
@@ -344,6 +345,7 @@ class Watcher:
         self.target = target
         # A one-pane watch list sees one pane, and must never replace a server's snapshot.
         self._recorder = Recorder(history) if history and not target else None
+        self.pins = SessionPins()
         self.use_llm = use_llm
         self._warned_no_target = False  # warn once, not every poll
         self.states: list[dict] = []  # raw LLM JSON dicts, piped straight to the UI
@@ -687,7 +689,8 @@ class Watcher:
         with self._publish_lock:
             if self._birth.get(pane_id) != pane.pid:  # its id was reused during the read
                 return
-            self.states = [_latest({**s, "tmux_active": x.get("tmux_active")}, x)
+            self.states = [_latest({**s, "tmux_active": x.get("tmux_active"),
+                                    "pinned": x.get("pinned")}, x)
                            if x.get("pane_id") == pane_id else x for x in self.states]
             self._bump_state_if_changed(self.states)
 
@@ -703,6 +706,22 @@ class Watcher:
                 # don't fail the request over a wake we no longer need — a pane id stays
                 # in _force_parse (if forced) for a running loop's next tick.
                 pass
+
+    def pin(self, pane_id: str, birth: str, on: bool) -> bool:
+        """Pin or unpin this pane's session (session_pins), published at once; False if the
+        deck no longer shows this incarnation, or nothing proves which tmux server it is on."""
+        with self._publish_lock:
+            card = next((s for s in self.states
+                         if s.get("pane_id") == pane_id and s.get("birth") == birth), None)
+            if not (card and self._server):
+                return False
+            self.pins.set(pane_key(self._server, pane_id, birth), card, on)
+            self.states = [{**s, "pinned": self.pins.at(s)} for s in self.states]
+            self._bump_state_if_changed(self.states)
+        if self._recorder:  # which session it is, read now
+            self._recorder.due()
+        self.wake()
+        return True
 
     def drop_panes(self, pane_ids: set[str]) -> None:
         """Unpublish panes the daemon just killed, so the next /api/state omits them rather
@@ -820,6 +839,9 @@ class Watcher:
                     self._forget(p.id)  # recycled id: emits pane_removed for the old occupant
                 self._birth[p.id] = p.pid
             self._pane_event("pane_created", pane_id=p.id, label=p.label, tool=None)
+        if history_server:
+            r = self._recorder
+            self.pins.resolve(history_server, panes, r.sessions if r else {}, r.sampled if r else 0)
         # Publish identity BEFORE the slow work whenever a pane the phone has never seen
         # is in this inventory — at startup (every pane is new) and equally when a window
         # is opened mid-session (#176 generalized). Discovery is cheap; making a brand-new
@@ -996,7 +1018,8 @@ class Watcher:
         # not mutate the deck already visible to HTTP handlers between version bumps.
         with self._publish_lock:
             shown = {s.get("pane_id"): s for s in self.states}
-            self.states = [dict(_latest(s, shown.get(s.get("pane_id")))) for s in states]
+            self.states = [{**_latest(s, shown.get(s.get("pane_id"))), "pinned": self.pins.at(s)}
+                           for s in states]
             self._booted = True
             self._bump_state_if_changed(self.states)
         # Progressive UI publication mixes old and newly parsed pane states. Only
@@ -1086,6 +1109,7 @@ class Watcher:
                 s.get("activity"), s.get("tool"), s.get("events_seq"),
                 s.get("model"),  # the transcript's, stamped on an unreparsed screen too
                 s.get("secret"),  # the composer mode: a tty change with an unchanged screen
+                s.get("pinned"),
                 bool(s.get("stale")),  # crossing the line moves the pane to Stale; idle as ever
                 (s.get("stale") or {}).get("verdict"),  # judged off the tick: lands on a later one
                 tuple(tuple(map(p.get, ("repo", "number", "title", "draft", "state")))
