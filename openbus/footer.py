@@ -61,17 +61,23 @@ def read(rows: list[str], command: str, pane_id: str = "") -> int | None:
         return 0
     if type(prompt) is not int or type(status) is not int:
         return None
-    return status if 0 <= status < prompt <= len(rows) else None
+    border = out.get("border")
+    boxed = type(border) is int and status > 0 and status >= border
+    return status if 0 <= status < prompt <= len(rows) and not boxed else None
 
 
 def _standing(was: _Read, rows: list[str]) -> int | None:
-    """Where the footer read last begins on these rows, or None when none of it is left. Its
-    first row still on screen places it, so a list growing or a timer ticking under it
-    needs no new read to be right."""
-    for i, row in enumerate(was.rows[-was.count:] if was.count else []):
-        if row and row in rows:
-            return min(rows[::-1].index(row) + 1 + i, len(rows) - 1)
-    return None
+    """The footer read last, as these rows still show it, or None when they don't vouch for
+    it: the row above it is still right above, and a row of it is in its old place (a timer
+    ticked elsewhere) or its first row is lower down (the list under it shrank). Higher up,
+    something new is below it: more status, or the shell the agent exited to."""
+    if not was.count:
+        return None
+    above, *old = was.rows[-was.count - 1:]
+    at = was.count
+    if not any(a and a == b for a, b in zip(old, rows[-at:], strict=False)):
+        at = rows[::-1].index(old[0]) + 1 if old[0] in rows else len(rows)
+    return at if at <= was.count and rows[-at - 1:][:1] == [above] else None
 
 
 def count(pane_id: str, text: str, now: float | None = None) -> int:

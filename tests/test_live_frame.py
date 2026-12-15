@@ -53,9 +53,30 @@ def test_unchanged_holds_then_replies_no_text(monkeypatch):
 def test_a_new_footer_count_is_answered_without_the_frame(monkeypatch):
     """The count lands after the frame it was read from, on a screen that may not change."""
     monkeypatch.setattr(server.tmux, "capture_live", lambda pid: ("same", 0, "80"))
-    h = server.tmux.frame_id("same", 0, "80")  # the default hold: a wait would time out
+    monkeypatch.setattr(server, "LIVE_CHECK_SECONDS", None)  # sleeping at all would raise
+    h = server.tmux.frame_id("same", 0, "80")
     assert _run(server.live_frame("%1", frame=h, footer=0)) == {
         "frame": h, "alt": False, "footer": 2}
+
+
+def test_a_page_that_sends_no_count_still_holds(monkeypatch):
+    """One loaded before the count existed: answered a count, it would ask again at once."""
+    monkeypatch.setattr(server.tmux, "capture_live", lambda pid: ("same", 0, "80"))
+    monkeypatch.setattr(server.footers, "count", lambda *_: pytest.fail("read for nobody"))
+    monkeypatch.setattr(server, "LIVE_HOLD_SECONDS", 0.05)
+    monkeypatch.setattr(server, "LIVE_CHECK_SECONDS", 0.01)
+    h, t = server.tmux.frame_id("same", 0, "80"), server.time.monotonic()
+    assert _run(server.live_frame("%1", frame=h))["footer"] is None
+    assert server.time.monotonic() - t >= 0.05
+
+
+def test_a_viewer_who_left_is_not_captured_for(monkeypatch):
+    class Gone:
+        async def is_disconnected(self):
+            return True
+
+    monkeypatch.setattr(server.tmux, "capture_live", lambda pid: pytest.fail("captured"))
+    assert _run(server.live_frame("%1", request=Gone(), footer=0)) == {}
 
 
 def test_full_not_truncated_hash(monkeypatch):
@@ -91,4 +112,4 @@ def test_a_full_screen_switch_alone_still_reaches_the_view(monkeypatch):
     monkeypatch.setattr(server.fit, "alternate", lambda pane_id: True)
     monkeypatch.setattr(server, "LIVE_HOLD_SECONDS", 0)
     h = _run(server.live_frame("%1"))["frame"]
-    assert _run(server.live_frame("%1", frame=h)) == {"frame": h, "alt": True, "footer": 2}
+    assert _run(server.live_frame("%1", frame=h)) == {"frame": h, "alt": True, "footer": None}

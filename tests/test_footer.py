@@ -56,11 +56,19 @@ def test_a_ticking_footer_is_read_ever_less_often(pane):
     assert len(pane.asked) < 16
 
 
-def test_a_list_that_shrinks_or_grows_is_placed_by_its_first_row(pane):
-    pane([*TALK, *BOX, *STATUS])
+def test_a_list_that_shrinks_is_placed_by_its_first_row(pane):
     pane([*TALK, *BOX, *STATUS])
     assert pane([*TALK, *BOX, *STATUS[:2]], 0.25) == 2
-    assert pane([*TALK, *BOX, *STATUS, "  agent two 1s"], 0.25) == 4
+
+
+@pytest.mark.parametrize("rows", [
+    [*BOX, *STATUS, "", "Resume with: agent --resume", "dev@garden:~$ "],  # it exited
+    [*BOX, *STATUS[1:]]])  # its first row went: the border is now where that was
+def test_an_old_footer_that_moved_is_read_again_and_dropped_without_an_answer(pane, rows):
+    pane.answers = [3, None]
+    pane([*TALK, *BOX, *STATUS])
+    pane([*TALK, *rows], 30)
+    assert pane([*TALK, *rows], 0.25) == 0
 
 
 def test_a_menu_in_the_footers_place_is_read_at_once(pane):
@@ -76,7 +84,7 @@ def test_a_menu_in_the_footers_place_is_read_at_once(pane):
 def test_no_answer_keeps_a_footer_only_while_some_of_it_is_there(pane, left):
     pane.answers = [3, None]
     pane([*TALK, *BOX, *STATUS])
-    rows = [*TALK, *(STATUS[:1] if left else []), *MENU]
+    rows = [*TALK, *BOX, STATUS[0], "  mode: edit", "  agent one 9s"] if left else [*TALK, *MENU]
     pane(rows, 30)
     assert bool(pane(rows, 0.25)) == bool(left)
 
@@ -98,7 +106,7 @@ def test_a_log_with_no_input_is_read_at_most_once_a_minute_in_the_end(pane):
     ({"prompt": 4, "border": 3, "status": 2}, 2), ({"prompt": None, "status": 2}, 0),
     ({"prompt": 2, "border": 1, "status": None}, 0), ({"prompt": 2, "status": 2}, None),
     ({"prompt": 40, "status": 2}, None), ({"prompt": "4", "status": 2}, None),
-    ({}, None), (None, None)])
+    ({"prompt": 5, "border": 2, "status": 3}, None), ({}, None), (None, None)])
 def test_only_an_answer_that_adds_up_is_used(monkeypatch, answer, count):
     monkeypatch.setattr(footer.llm, "classify_text", lambda *_a, **_kw: answer)
     assert footer.read(["a", "b", "c", "d", "e"], "claude") == count

@@ -19,7 +19,9 @@ and all color was stripped server-side.
    pass-through for a phone-originated WebSocket or SSE today. True end-to-end streaming
    is a future tunnel-protocol change (bundled with the tunnel reliability work).
 2. **The watcher's cadence is for the LLM, not eyes.** Live freshness must not couple to
-   parse ticks and must never add an LLM call. The live path is raw `capture-pane` only.
+   parse ticks, and a frame never waits for an LLM call: it is raw `capture-pane`. One small
+   call can follow from a frame, beside it: where the input is (see
+   [Resting at the input](#resting-at-the-input)).
 3. **tmux is the only terminal emulator in the system.** We consume *composed frames*
    (`capture-pane -e` — finished screens with colors), never a raw pty byte stream, so
    nothing here has to interpret cursor movement. That's a frames-*source* decision; how
@@ -128,7 +130,8 @@ view stays there.
 the box or its wording would break without a word. Asked to count rows, a small model comes
 up short; asked to point at numbered ones, it is right. It names the prompt row, the box's
 closing border and the first status row, and says there is no prompt on a shell, a log, an
-editor or a menu. tmux supplies the foreground process, the one thing the rows can't tell: an
+editor or a menu. So the pane's last 24 rows go to the configured classifier, as the whole screen already does
+for its card. tmux supplies the foreground process, the one thing the rows can't tell: an
 agent that exited leaves its last screen behind.
 
 **Its own call, not a field of the pane read.** That was tried first. The extra field and
@@ -137,10 +140,10 @@ running. A scroll position is not worth a wrong card.
 
 **When it is read.** Only for a pane whose terminal is open, off the frames already being
 captured for it. Output above the footer never causes a read, since only the footer's own
-rows are compared. When some of those rows change, the first one still on screen places the
-footer without a read, so a ticking timer or a shrinking list stays right, and a read
-confirms it at a gap that doubles from 5 to 60 seconds while the answer repeats. When none
-of them is left, usually because a menu took their place, it is read at once. A pane with no
+rows are compared. While some of those rows are still in place (a timer ticked), or the first
+has only moved down (a list shrank), the count stands, and a read confirms it at a gap that
+doubles from 5 to 60 seconds while the answer repeats. Otherwise, as when a menu took their
+place or the agent exited to a shell below them, it is read at once. A pane with no
 footer is compared on all the rows the model sees, at the same doubling gap.
 
 **Nothing waits for it.** A frame goes out with the last good count, or with none, which is

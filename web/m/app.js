@@ -1754,7 +1754,7 @@ function holdView(change, ifAbove = false) {
   const y = mark.getBoundingClientRect().top;
   const hold = !ifAbove || !$("earlier").firstChild || y < box.getBoundingClientRect().top; // nothing above: the frame it is
   change();
-  if (tail) toTail(tail);
+  if (tail && tail !== "rows") toTail(tail);
   else if (hold) box.scrollTop += mark.getBoundingClientRect().top - y;
 }
 const backingOff = () => performance.now() - (earlier.failed ?? -Infinity) < 3000; // after a failed request

@@ -1082,7 +1082,7 @@ async def live_frame(
     request: Request = None,
     frame: str = "",
     session: str = "",
-    footer: int = 0,
+    footer: int | None = None,
 ):
     """One long-poll round: the client sends the hash of the frame it's showing and
     we answer with a newer colored frame, or {frame: same} after ~25s of no change
@@ -1097,6 +1097,7 @@ async def live_frame(
 
     `footer` is how many status rows under the input the client rests above: a new count
     (openbus/footer.py) is answered like a new frame, without the frame if that is the same.
+    A client that sends none (a page from before it existed) gets none, and no read is made.
 
     `session` is the client's per-page-load UUID: the summable spine for live-time /
     usage telemetry (see docs/design/live-telemetry.md). We stamp presence once per
@@ -1105,11 +1106,13 @@ async def live_frame(
     deadline = started + LIVE_HOLD_SECONDS
     stamped = False
     while True:
+        if request is not None and await request.is_disconnected():
+            return {}  # nobody to capture for, nor to send the screen to the model for
         try:
             text, top, screen = await asyncio.to_thread(tmux.capture_live, pane_id)
         except subprocess.CalledProcessError as e:
             raise _pane_err(e) from None
-        under = footers.count(pane_id, text)
+        under = None if footer is None else footers.count(pane_id, text)
         # Presence ONCE per round, on the FIRST successful capture: a viewer of a live
         # pane counts (even mid-hold), but a 404/wedged pane never flips has_live_viewer
         # true (that would suppress parse-throttling for a phantom viewer). Stamping every
