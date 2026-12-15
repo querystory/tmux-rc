@@ -222,6 +222,17 @@ class Context {
   }
   createMediaStreamSource() { return {connect() {}, disconnect() {}}; }
   createGain() { return {gain: {}, connect() {}, disconnect() {}}; }
+  // Playback: each source started, with its time, length and first sample.
+  currentTime = 0; played = [];
+  createBuffer(_, length, rate) {
+    const samples = new Float32Array(length);
+    return {duration: length / rate, getChannelData: () => samples};
+  }
+  createBufferSource() {
+    const source = {connect() {}, stop: () => {source.stopped = true;}, start: (at) =>
+      this.played.push(Object.assign(source, {at, level: source.buffer.getChannelData(0)[0]}))};
+    return source;
+  }
 }
 class Socket {
   static OPEN = 1; static CLOSED = 3;
@@ -258,7 +269,7 @@ const caches = {open: async (name) => ({
 // Whether the recorded tap is still unspent (live.js marks each one it acted on).
 const unspent = () =>
   +!tapped.has(`chat-tap /__spent-tap/${tapped.get('chat-tap /__tapped-chat')?.at}`);
-const sandbox = {document, window, navigator, caches, Response, AudioContext: Context,
+const sandbox = {document, window, navigator, caches, Response, AudioContext: Context, atob,
   WebSocket: Socket, appendChatMarkdown, renderChatText, since, paneName, sessionOf,
   AudioWorkletNode: class { constructor() {this.port = {};} connect() {} disconnect() {} },
   Audio: class {
@@ -963,3 +974,68 @@ def test_a_waiting_card_keeps_the_chat_reconnecting():
   assert.match(status(), /disconnected/);
 })().catch(error => {console.error(error); process.exitCode = 1;});
 """, {"version": "v", "live_enabled": True, "live_models": [{"label": "Sonnet", "text": True}]})
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_a_late_continuous_voice_skips_silence_until_it_has_caught_up():
+    """GPT-Live's stream never pauses, so after a stall only skipped silence can bring
+    playback back to the text; speech, and a reply sent ahead of real time, play whole."""
+    _run_live(r"""
+(async () => {
+  const say = (message) => sockets.at(-1).onmessage({data: JSON.stringify(message)});
+  const open = async () => {
+    await document.getElementById('voice-start').onclick();
+    say({type: 'status', status: 'listening'});
+    return contexts.at(-1);
+  };
+  // 100 ms of one level, in 1/32768ths.
+  const chunk = (level, rate) =>
+    Buffer.from(new Int16Array(rate / 10).fill(level).buffer).toString('base64');
+  const stream = (level) =>
+    say({type: 'audio', data: chunk(level, 16000), sample_rate: 16000, continuous: true});
+  const ctx = await open();
+  const lag = () => Math.max(0, ctx.played.at(-1).at + 0.1 - ctx.currentTime);
+  // Chunk i is due at i / 10 s, each spoken one at its own level. Nothing arrives from
+  // 5 s to 9 s, then all of it at once.
+  const spoken = (i) => i % 30 < 18;
+  const level = (i) => spoken(i) ? 1000 + i : i % 2 ? 60 : 0;
+  const late = [];
+  for (let i = 0; i < 300; i++) {
+    ctx.currentTime = i >= 50 && i < 90 ? 9 : i / 10;
+    stream(level(i)); late[i] = lag();
+  }
+  assert.equal(ctx.played.filter((s) => s.at < 5).length, 50); // on time: silence plays too
+  assert.ok(late[89] > 2, 'the backlog still holds its speech');
+  assert.ok(Math.max(...late.slice(180)) < 0.45, `still ${late.at(-1)} s behind`);
+  const heard = ctx.played.map((s) => Math.round(s.level * 0x8000)).filter((v) => v >= 1000);
+  assert.deepEqual(heard, [...Array(300).keys()].filter(spoken).map(level)); // every word, in order
+  ctx.played.forEach((s, i, all) => assert.ok(!i || s.at > all[i - 1].at + 0.0999)); // no overlap
+  // Speech with no silence in it is never cut, however late; an interruption drops it all.
+  for (let i = 0; i < 40; i++) stream(5000);
+  assert.ok(lag() > 4);
+  say({type: 'interrupted'});
+  assert.ok(ctx.played.filter((s) => s.at + 0.1 > ctx.currentTime).every((s) => s.stopped));
+  stream(5000); assert.equal(ctx.played.at(-1).at, ctx.currentTime);
+  // Nothing piles up behind a suspended context's stopped clock.
+  for (let i = 0; i < 9; i++) stream(5000);
+  const before = ctx.played.length;
+  ctx.denied = true; ctx.state = 'suspended';
+  for (let i = 0; i < 20; i++) stream(5000);
+  assert.equal(ctx.played.length, before);
+  ctx.denied = false; ctx.state = 'running';
+  stream(5000); assert.equal(ctx.played.at(-1).at, ctx.currentTime);
+  // A reconnect's new stream opens silent, which drains what the old one left.
+  for (let i = 0; i < 30; i++) stream(5000);
+  sockets.at(-1).onclose({code: 1006}); [...timers].forEach((fn) => fn());
+  assert.equal(sockets.length, 2); say({type: 'status', status: 'listening'});
+  for (let i = 0; i < 40; i++) { ctx.currentTime += 0.1; stream(0); }
+  assert.ok(lag() < 0.45);
+  document.getElementById('voice-start').onclick();
+  // A 24 kHz reply sent all at once is a queue, not a delay: its pauses play as well.
+  const burst = await open();
+  for (let i = 0; i < 100; i++) say({type: 'audio', data: chunk(i % 5 ? 3000 : 0, 24000)});
+  assert.equal(burst.played.length, 100);
+  assert.ok(Math.abs(burst.played.at(-1).at - 9.9) < 1e-6);
+  document.getElementById('voice-start').onclick();
+})().catch((error) => {console.error(error); process.exitCode = 1;});
+""")

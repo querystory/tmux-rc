@@ -373,7 +373,8 @@ class Session:
                 # brief user backchannels can intentionally overlap model speech.
                 self.meter.rec.model(base64.b64decode(event["delta"]), 16000)
                 await self.browser.send_json(
-                    {"type": "audio", "data": event["delta"], "sample_rate": 16000}
+                    {"type": "audio", "data": event["delta"], "sample_rate": 16000,
+                     "continuous": True}  # silence included: the page may skip that to catch up
                 )
             elif kind in (
                 "session.input_transcript.delta",

@@ -11,6 +11,10 @@ import { downsampler } from "/m/resample.js";
 // what the server expects (see docs/design/live-mode.md).
 const CAPTURE_RATE = 16000; // Wire rate the server expects for mic PCM.
 const PLAYBACK_RATE = 24000; // Rate of the PCM the server streams back.
+// A continuous voice (GPT-Live) sends its silence too, so it never pauses for a late queue
+// to drain: past MAX_LAG_S behind, silent chunks are dropped until it has.
+const MAX_LAG_S = 0.3; // Above ordinary network jitter, so that alone drops nothing.
+const SILENT_PEAK = 100; // Of 32768 (-50 dBFS): no word, and too quiet for a join to click.
 const MIN_FRAME_SAMPLES = 4096; // Batch mic samples so each WebSocket frame is worth its JSON overhead.
 const MAX_SOCKET_BACKLOG = 65536; // Drop mic audio once this much is unsent, instead of piling up latency.
 const CHAR_CHUNK = 0x8000; // fromCharCode argument-count bound.
@@ -448,9 +452,14 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     }
     status(message); paint();
   }
-  function playAudio(current, data, sampleRate = PLAYBACK_RATE) {
+  function playAudio(current, { data, sample_rate: sampleRate = PLAYBACK_RATE, continuous }) {
     const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
     const pcm = new Int16Array(bytes.buffer);
+    if (continuous) {
+      // A stopped context's clock stands still: what it would queue plays late, so drop it.
+      if (current.play.state !== "running") return silence(current);
+      if (current.playAt - current.play.currentTime > MAX_LAG_S && pcm.every((s) => Math.abs(s) < SILENT_PEAK)) return;
+    }
     const buffer = current.play.createBuffer(1, pcm.length, sampleRate);
     const channel = buffer.getChannelData(0);
     for (let i = 0; i < pcm.length; i++) channel[i] = pcm[i] / 0x8000;
@@ -559,7 +568,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       else if (message.type === "expired") settle(current, message.id, "Expired");
       else if (message.type === "decided") settle(current, message.id, message.ok ? "Approved" : message.ok === null ? "Cancelled — you sent a new message" : "Declined");
       else if (message.type === "interrupted") silence(current);
-      else if (message.type === "audio") { try { playAudio(current, message.data, message.sample_rate); } catch { add("error", "Could not play this audio chunk."); } }
+      else if (message.type === "audio") { try { playAudio(current, message); } catch { add("error", "Could not play this audio chunk."); } }
     };
     ws.onclose = (event) => {
       if (run !== current || current.ws !== ws) return;

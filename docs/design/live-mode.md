@@ -46,6 +46,22 @@ silent audio flowing, so the Live clock and backend speech continue. There is no
 commit, response trigger for audio, or invented spoken-turn completion. Transcript
 timestamps provide display-only gap grouping; overlapping fragments never run tools.
 
+GPT-Live's voice is one unbroken stream at real time, its silence sent as audio, so a
+queue that falls behind never drains by itself: one stall anywhere on the path delayed
+every later word, and the text ran ahead for the rest of the session. The daemon marks
+this audio `continuous`, and the page, once playback is more than 0.3 s behind, drops
+silent chunks until it is not. Ordinary arrival jitter takes up to about that much queue
+to absorb, so a smaller margin would trade delay nobody notices for gaps inside words.
+Silent means every sample under 100 of 32768 (-50 dBFS): pauses sit below that and speech
+tens of decibels above, and a join at that level cannot click. Speech is
+never dropped, so through an unbroken passage the delay holds (it does not grow) and goes at
+the next pauses. Playing slightly fast would shorten that, but it raises the pitch unless
+the audio is time-stretched, which is more code than a wait of seconds is worth. While
+the phone has suspended the audio, the stream is dropped, as on a call: it would
+otherwise all play late on return, and its words are on screen. Other providers send a
+reply faster than real time and then stop, so their queue is the reply itself; that audio
+is unmarked and plays whole, pauses included.
+
 Each fleet update replaces the backend's instructions (`session.update`): its prompt is
 rebuilt with the panes as they stand now. Appended to its conversation instead, every
 snapshot stayed there and each later request re-read them all, about 9k tokens apiece on a
