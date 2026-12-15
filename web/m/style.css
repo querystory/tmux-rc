@@ -1772,7 +1772,7 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 .pr-thumb { grid-column: 2; grid-row: 1 / 4; display: flex; gap: 3px; }
 .pr-thumb img { width: 28px; height: 44px; object-fit: cover; object-position: left top; border: 1px solid var(--line); border-radius: 4px; }
 .pr-do { position: relative; z-index: 1; grid-column: 3; grid-row: 1 / 4; }
-.pr-in .pr-do { z-index: auto; } .pr-in .pr-do::after { display: block; }
+.pr-in .pr-do { z-index: auto; display: flex; align-items: center; gap: 10px; } .pr-in .pr-do button { position: relative; z-index: 1; }
 :is(.pr-do, .pr-body) button { min-height: 40px; padding: 0 10px; border: 1px solid var(--accent); border-radius: 6px; font-weight: 600; white-space: nowrap; }
 .pr-body { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 0 0 12px; overflow-wrap: anywhere; }
 .pr-body summary { cursor: pointer; }

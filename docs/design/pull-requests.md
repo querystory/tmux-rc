@@ -44,7 +44,8 @@ The same entry (`pr-entry.js`) is on this page, in a pane's overview among its p
 on the question of a session that asks about one, above the answers, in its pane and on its Needs
 you card. A question is where the decision is made, and a link to GitHub there was all it had to
 go on. The question keeps its own answers: a second Merge beside them would be two ways to say
-one thing. It is about the pull request it links and any of the pane's it names by number.
+one thing. In a pane's overview a ready one has Merge, which asks the pane you are in, as any
+message typed there would go. A question is about the pull request it links and any of the pane's it names by number.
 
 Opened, an entry reads in the order a change is judged: lines, impact, the screen before and
 after, then its files, each opening on its changed lines. Those come out of local git one file at

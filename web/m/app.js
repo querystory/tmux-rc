@@ -374,7 +374,7 @@ function navigate(id = null, nextView = "summary", { mode, acct = accounts.key()
 
 const prEntries = setupPrEntries({ request, html, text, repaint: () => { renderRichContent(panes.find((p) => p.pane_id === active)); renderList(); } });
 const prs = setupPrs({ licon, entries: prEntries, request, post, text, paneName, paneLink, notice: (...a) => notice(...a), opened: (id) => openLaunched(id),
-  pane: (id) => panes.find((p) => p.pane_id === id && AGENT_TOOLS.has(p.tool)), send: (pane, line, repo) => askSend({ pane: mergeTo(repo) || pane, text: line }, "the Pull requests page",
+  pane: (id) => panes.find((p) => p.pane_id === id && AGENT_TOOLS.has(p.tool)), send: (pane, line, repo) => askSend({ pane: mergeTo(repo) || pane, text: line }, "the pull request's button",
     (p) => { mergeTos[repo] = viewerKey(p); try { localStorage.setItem(MERGE_KEY, JSON.stringify(mergeTos)); } catch {} }) });
 // Who a repository's merges go to, once picked in the sheet: one coordinator, say. It holds while
 // that pane lives; after, they go to the PR's own session again.
@@ -1448,7 +1448,7 @@ function renderLinks(el, links, chevron = false) {
     anchor.innerHTML = '<span></span><small></small><img alt="" loading="lazy" hidden><b class="link-state" hidden></b>' + (chevron ? licon("chevron", 16) : "");
     return anchor;
   }, (anchor, link) => {
-    if (facts.get(link)) return prEntries.paint(anchor, facts.get(link), `${el.id} ${active}`);
+    if (facts.get(link)) return prEntries.paint(anchor, facts.get(link), `${el.id} ${active}`, el.id === "ask-link" ? {} : { act: prs.merge(facts.get(link)) }); // a question has its own answers
     const host = new URL(link.href).host, img = anchor.querySelector("img"), state = anchor.querySelector(".link-state");
     anchor.href = link.href;
     text(anchor.querySelector("span"), Array.from(String(link.text || host).replace(/[\u202A-\u202E\u2066-\u2069]/g, "")).slice(0, 160).join(""));
@@ -1519,6 +1519,8 @@ function renderRichContent(pane) {
 // The rest of the Links: this pane's pages open in Scratch, filtered to it; its PRs unfold here.
 $("more-pages").onclick = () => { scratchFrom = active; openPage("scratch"); };
 $("more-prs").onclick = () => foldPrs($("more-prs").getAttribute("aria-expanded") !== "true");
+// Merge, on a PR in a pane's overview, asks the pane you are in.
+$("link-section").addEventListener("click", (e) => { const node = e.target.closest("[data-act]")?.closest(".pr-entry"); if (node) prs.ask(node._pr, panes.find((p) => p.pane_id === active && AGENT_TOOLS.has(p.tool))); });
 function foldPrs(open) { $("more-prs").setAttribute("aria-expanded", String(open)); show("pr-more", open); }
 for (const id of ["more-pages", "more-prs"]) $(id).insertAdjacentHTML("beforeend", licon(id === "more-prs" ? "chevronDown" : "chevron", 14));
 for (const [id, name] of [["screen-group", "external"], ["pr-group", "pullRequest"], ["page-group", "images"]]) $(id).firstChild.insertAdjacentHTML("afterbegin", licon(name, 15));

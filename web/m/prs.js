@@ -33,10 +33,12 @@ export function setupPrs({ licon, entries, request, post, notice, text, pane, pa
 
   // The user's one move, whoever is known to make it: each drafts a line in the send sheet.
   const move = (p) => p.state === "ready" ? ["Merge", `merge ${p.url}`] : p.state !== "call" ? null : p.threads === null ? ["Check threads", `check whether every review thread of ${p.url} is resolved, and tell me`] : ["Ask again", `ask ${p.people.join(" and ")} to review ${p.url} again`];
+  const button = (p) => move(p) ? `<button type="button" class="${p.state === "ready" ? "primary" : ""}" data-act="send">${move(p)[0]}</button>` : "";
+  const ask = (p, to) => send(to, move(p)[1], p.repo);
   function own(p) {
-    const live = pane(p.pane), act = move(p);
+    const live = pane(p.pane);
     return { from: live ? `${p.listed ? "listed in " : ""}<a data-pane="${esc(p.pane)}">${esc(paneName(live))}</a>` : p.session_id ? "closed" : "",
-      act: act ? `<button type="button" class="${p.state === "ready" ? "primary" : ""}" data-act="send">${act[0]}</button>` : "",
+      act: button(p),
       foot: !live && p.session_id ? `<button type="button" data-act="resume">Resume ${p.listed ? "the session that listed it" : "its session"}</button>` : "",
       after: (node) => { for (const a of node.querySelectorAll("a[data-pane]")) paneLink(a, p.pane); } };
   }
@@ -86,11 +88,12 @@ export function setupPrs({ licon, entries, request, post, notice, text, pane, pa
   card.addEventListener("toggle", (e) => data && e.target.matches(".pr-group") && render(), true); // it doesn't bubble
   card.addEventListener("click", async (e) => {
     const button = e.target.closest("[data-act]"), p = button?.closest("article")._pr;
-    if (button?.dataset.act === "send") send(pane(p.pane), move(p)[1], p.repo);
+    if (button?.dataset.act === "send") ask(p, pane(p.pane));
     if (button?.dataset.act !== "resume" || button.disabled) return;
     button.disabled = true;
     try { opened((await post("/api/prs/resume", { session_id: p.session_id }, 30000)).pane_id); }
     catch (error) { button.disabled = false; notice(`Couldn't resume that session: ${error.detail || error.message}`); }
   });
-  return { card, render, refresh };
+  // `merge` is the button on a ready one wherever else it is shown, and `ask` what a tap on it does.
+  return { card, render, refresh, ask, merge: (p) => p.state === "ready" ? button(p) : "" };
 }

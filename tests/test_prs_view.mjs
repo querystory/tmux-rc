@@ -76,6 +76,11 @@ test("a question's pull request opens where it is asked, and reads a file's chan
     await entry.locator(".pr-diff").waitFor();
     assert.equal(diffs.length, 1);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
+    assert.deepEqual(await page.locator("#pr-links .pr-do").allTextContents(), ["Merge"]); // a ready one in the pane's list has it
+    await page.locator("#pr-links").getByRole("button", { name: "Merge" }).click();
+    assert.match(await page.textContent("#send-what"), /^Send "merge https:.*\/413" to refunds\?$/); // the pane you are in
+    await page.click("#send-cancel");
+    assert.equal(await page.locator("#pr-links .pr-body").count(), 0); // and that opened nothing
     await page.evaluate(() => { location.hash = "#pane=%259"; });
     await page.locator("#pr-links .pr-entry", { hasText: "#412" }).waitFor();
     await page.evaluate(() => { location.hash = "#pane=%2548"; });
