@@ -110,8 +110,7 @@ the user, how many still work, ready to compare, or what was picked) and each en
 a thumbnail with its agent's icon: results are told apart faster by sight than by any sentence, also
 two runs of one prompt. The repository is named only when the runs differ in it.
 
-**A picked run waits for nothing.** It is listed under Picked and leaves the count. While some of
-its other entries are not discarded the way in stays, and says that is what is left.
+**A picked run waits for nothing.** It is listed under Picked and leaves the count.
 
 **No times.** A first version timed each agent's first turn from its pane's state. That state is
 read seconds late, by more or less, and in a real run a 9-second turn read as 4. A wrong time in a
@@ -125,9 +124,10 @@ dash, which every agent tried read as an option, and quit.
 **Picking merges nothing, and leads to the next step.** It records the choice. The branch, the
 folder and the window stay, and merging is the user's: a one-tap merge would be deciding how their
 repository takes changes. But a record alone was a dead end: someone who has chosen a winner wants
-to go on with it and be rid of the rest. So the picked card comes first, says in a sentence what
+to go on with it. So the picked card comes first, says in a sentence what
 picking did, and offers one main action, **Continue with** that agent, while the others shrink to
-a row each. The branch is there to copy, small.
+a row each. The branch is there to copy, small. The other windows and folders stay as they are:
+nothing in this view closes a pane or removes a folder.
 
 **Continuing is the same conversation wherever it can be.** With its pane open, it goes there. With
 its window closed, its session is resumed in its worktree, in a new window that is then the
@@ -148,25 +148,6 @@ may not write to a worktree's git directory, so its branch stays where it began.
 and offers to commit the work to the branch. That runs only on the tap, as the user: their
 identity, their hooks and the PATH their shells have. A folder its agent left on another branch gets
 no such offer, as a commit there would not land on its branch; the card says where it is.
-
-**Discarding never deletes what is only there.** It is offered only after a pick, asked for
-twice, and never for the pick itself. **Discard the others** asks once for all of them, then does
-the same to each. It closes the agent's pane, never others the user put in
-its window, and only while it holds the process this run started, because tmux reuses pane ids.
-The folder is then removed only if nothing exists there alone; otherwise it stays, and the card
-says where and why. Uncommitted or ignored files, commits on no branch, an unfinished merge or
-rebase, a repository inside it (a bare one too) or a process still running each keep it, and so
-does a system that cannot list its processes, such as macOS. Branches and stashes belong to the
-repository, so what is on them is safe. A locked worktree stays. When files are all that keeps a
-folder, the card names them and offers to delete them with it, and does so only while those
-files are still as they were when it named them: one added or saved since needs a fresh look.
-
-A look and a removal are two moments, and work saved between them must not go. So the folder is
-looked at, moved aside, and looked at again before it is removed. By then no process has a file or
-a directory open in it, or a file of it mapped, and its new name is on no record, git's list of
-worktrees included, so nothing changes what the second look found. Two earlier ways fell short:
-saving whatever was found onto the branch before forcing the removal (each review found another state it missed), and checking each file's time just before
-deleting it, which a save in between, or a folder swapped for a link, still got past.
 
 **The record is local and is kept.** Prompt, commit, entries, times and pick are in one file in the
 state directory. A run settled months ago is still a fair comparison, and enough of them are

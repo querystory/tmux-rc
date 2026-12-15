@@ -1,5 +1,5 @@
 // Side by side in the browser against the demo fleet: launching one agent is unchanged, the
-// compare mode says what is missing, and a discard is asked for twice. Needs the Makefile's
+// compare mode says what is missing. Needs the Makefile's
 // Playwright; skipped without it.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -284,8 +284,8 @@ test("several runs waiting are listed, and a run's cards lead with their pages, 
 test("a picked run is not waiting for a comparison: listed under Picked, and the row counts the rest", { skip }, async () => {
   const api = await demo.startDemo();
   try {
-    const more = (pick) => withRun((run, d) => { // the others of each pick are not discarded
-      run.pick = pick; Object.assign(d.runs[1].entries[1], { discarded: null });
+    const more = (pick) => withRun((run, d) => { // and a run stored when an entry could be discarded
+      run.pick = pick; Object.assign(d.runs[1].entries[1], { pane: "%901", discarded: 1, kept: { why: "it is locked", left: [], count: 0, id: "" } });
     });
     const page = await api.open(demo.PHONE, "light", "", undefined, more(null)), row = page.locator("#side-by-side:not([hidden])");
     await row.waitFor();
@@ -297,10 +297,13 @@ test("a picked run is not waiting for a comparison: listed under Picked, and the
     assert.deepEqual(await page.locator(".sbs-card > h3").allTextContents(), ["1 to compare", "Picked"]);
     assert.match(await page.locator(".sbs-run").nth(1).textContent(), /linkable\.Picked OpenCode · docs-site/);
 
-    const done = await api.open(demo.PHONE, "light", "", undefined, more(1)), left = done.locator("#side-by-side:not([hidden])");
-    await left.waitFor(); // still the way to what is not discarded
-    assert.match(await left.textContent(), /Some left to discard/);
-    await left.click();
+    await page.click('.sbs-run:has-text("linkable")');
+    await page.waitForFunction(() => /Window closed/.test(document.querySelector(".sbs-other")?.textContent));
+    assert.doesNotMatch(await page.textContent(".sbs-card"), /iscard|locked/);
+
+    const done = await api.open(demo.PHONE, "light", "", undefined, more(1));
+    assert.equal(await done.locator("#side-by-side").isHidden(), true); // nothing waits
+    await done.evaluate(() => { location.hash = "#view=compare"; });
     await done.waitForSelector(".sbs-run");
     assert.deepEqual(await done.locator(".sbs-card > h3").allTextContents(), ["Picked"]);
     assert.equal(await done.locator(".sbs-shot.picked").count(), 1);
@@ -469,45 +472,6 @@ test("a closed pick says whether it resumes or starts afresh, and why it could n
   } finally { await api.close(); }
 });
 
-test("the others are discarded together, after one question", { skip }, async () => {
-  const api = await demo.startDemo();
-  try {
-    const { page } = await picked(api, () => {}, {}, {}), sent = [];
-    const run = (await page.evaluate(() => fetch("/api/side-by-side").then((r) => r.json()))).runs[0];
-    await page.route("**/api/side-by-side/*/discard", (r) => { const { entry } = r.request().postDataJSON(); sent.push(entry);
-      Object.assign(run.entries[entry], { discarded: 1, kept: entry ? { why: "it has uncommitted changes", left: ["notes.txt"], count: 1, id: "abc" } : null }); return r.fulfill({ json: run }); });
-    await page.click('[data-act="ask-others"]');
-    assert.match(await page.textContent(".sbs-ask"), /Discard OpenCode · example\/large-2, Codex\? Their panes close, stopping work in progress\./);
-    assert.deepEqual(sent, []);
-    await page.click('[data-act="discard-others"]');
-    await page.waitForFunction(() => document.querySelectorAll(".sbs-other").length === 2 && [...document.querySelectorAll(".sbs-other")].every((x) => /Discarded/.test(x.textContent)));
-    assert.deepEqual(sent, [0, 2]);
-    assert.match(await page.locator(".sbs-other").nth(1).locator("summary").textContent(), /Folder kept/);
-    assert.equal(await page.locator('[data-act="ask-others"]').count(), 0);
-    await page.unrouteAll({ behavior: "ignoreErrors" });
-  } finally { await api.close(); }
-});
-
-test("discarding the others stays with the run confirmed, wherever the view goes", { skip }, async () => {
-  const api = await demo.startDemo();
-  try {
-    const { page } = await picked(api, () => {}, {}, {}), sent = [];
-    const run = (await page.evaluate(() => fetch("/api/side-by-side").then((r) => r.json()))).runs[0];
-    let answer;
-    const first = new Promise((go) => { answer = go; });
-    await page.route("**/api/side-by-side/*/discard", async (r) => { sent.push(r.request().url().split("/").at(-2)); if (sent.length === 1) await first; await r.fulfill({ json: run }); });
-    await page.click('[data-act="ask-others"]');
-    await page.click('[data-act="discard-others"]');
-    while (!sent.length) await page.waitForTimeout(50);
-    await page.click('[data-act="runs"]');
-    await page.click('.sbs-run:has-text("reference pages")');
-    answer();
-    while (sent.length < 2) await page.waitForTimeout(50);
-    assert.deepEqual(sent, [run.id, run.id]);
-    await page.unrouteAll({ behavior: "ignoreErrors" });
-  } finally { await api.close(); }
-});
-
 test("a card says when its agent needs you, or has exited", { skip }, async () => {
   const api = await demo.startDemo();
   try {
@@ -599,37 +563,5 @@ test("a repository offered under someone's /home is started from as it is, not a
     await page.route("**/api/side-by-side/repos", (r) => r.fulfill({ json: { repos: ["/home/shared/bakery"] } }));
     await page.click("#new-window"); await page.waitForSelector("#launch-choices button"); await page.click("#launch-several");
     await page.waitForFunction(() => document.getElementById("compare-dir").value === "/home/shared/bakery");
-  } finally { await api.close(); }
-});
-
-test("a discard waits for a pick and a second tap", { skip }, async () => {
-  const api = await demo.startDemo();
-  try {
-    const page = await api.open(demo.PHONE, "light", "#view=compare"), sent = [];
-    const run = (await page.evaluate(() => fetch("/api/side-by-side").then((r) => r.json()))).runs[0];
-    await page.route("**/api/side-by-side/*/{pick,discard}", (r) => {
-      const body = r.request().postDataJSON(), { entry } = body, act = r.request().url().split("/").pop();
-      sent.push([act, entry, ...(body.delete ? [body.delete] : [])]);
-      if (act === "pick") run.pick = entry; else Object.assign(run.entries[entry], sent.length > 2 ? { deleted: 22, kept: null } : { discarded: 1, kept: { why: "it has uncommitted changes", left: ["__pycache__/", "notes.txt", ...Array.from({ length: 20 }, (_, i) => `f${i}.txt`)], count: 22, id: "abc" } });
-      return r.fulfill({ json: run });
-    });
-    await page.waitForFunction(() => /No files changed/.test(document.querySelectorAll(".sbs-entry")[2]?.textContent));
-    const card = (n) => page.locator(".sbs-entry").nth(n);
-    assert.equal(await page.locator("[data-ask]").count(), 0); // nothing picked: nothing to discard
-    await card(0).locator("[data-pick]").click();
-    await page.waitForSelector(".sbs-entry.picked");
-    await card(1).locator("summary").first().click(); // a row now
-    await card(1).locator("[data-ask]").click();
-    assert.deepEqual(sent, [["pick", 0]]);
-    assert.match(await card(1).locator(".sbs-ask").textContent(), /not committed, the folder stays and you are shown what/);
-    await card(1).locator("[data-discard]").click();
-    await page.waitForFunction(() => document.querySelectorAll(".sbs-entry")[1].textContent.includes("Discarded"));
-    assert.deepEqual(sent, [["pick", 0], ["discard", 1]]);
-    assert.match(await card(1).textContent(), /Its folder stays, as it has uncommitted changes/);
-    assert.match(await card(1).textContent(), /Only there: __pycache__\/, notes\.txt, f0\.txt.*f17\.txtAnd 2 more/);
-    assert.match(await card(1).locator(".sbs-next details").textContent(), /f18\.txt, f19\.txt/); // every name the delete removes
-    await card(1).locator("[data-delete]").click(); // the files just named, and only those
-    await page.waitForFunction(() => /deleted with 22 items/.test(document.querySelectorAll(".sbs-entry")[1].textContent));
-    assert.deepEqual(sent.at(-1), ["discard", 1, "abc"]);
   } finally { await api.close(); }
 });

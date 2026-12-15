@@ -332,10 +332,6 @@ class SideBySideEntryBody(BaseModel):
     entry: int = Field(ge=0)
 
 
-class SideBySideDiscard(SideBySideEntryBody):
-    delete: str | None = None  # the id of the leftover files the user was shown, to delete them
-
-
 class TeleportBody(BaseModel):
     cloud: str = Field(max_length=400)  # a claude.ai/code session's link, or its id
     session: str
@@ -1657,19 +1653,6 @@ def side_by_side_commit(run_id: str, body: SideBySideEntryBody, request: Request
     _audit(request, "side_by_side_commit", "-", f"run={run['id']} entry={body.entry}")
     app.state.watcher.nudge()
     return side_by_side.shown(run["id"], list(app.state.watcher.states))
-
-
-@app.post("/api/side-by-side/{run_id}/discard")
-def side_by_side_discard(run_id: str, body: SideBySideDiscard, request: Request):
-    """Close one entry's pane, and remove its worktree if nothing is only there, or with the
-    files the user was shown and chose to delete. Only ever the user's confirmed tap."""
-    closed = _side_by_side(request, side_by_side.discard, run_id, body.entry, body.delete)
-    if closed:
-        app.state.watcher.drop_panes({closed})
-    _audit(request, "side_by_side_discard", closed or "-",
-           f"run={run_id[:20]} entry={body.entry}" + (" delete" if body.delete else ""))
-    app.state.watcher.nudge()
-    return side_by_side.shown(run_id, list(app.state.watcher.states))
 
 
 @app.post("/api/teleport")
