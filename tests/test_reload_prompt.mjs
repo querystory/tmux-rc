@@ -42,8 +42,16 @@ const minimize = async (page) => { await page.click("#voice-close"); await page.
 async function reload(page) {
   await page.evaluate(() => { window.before = true; document.getElementById("reload-update").click(); });
   await page.waitForFunction(() => !window.before || document.getElementById("expunge-dialog").open, null, { timeout: 4000 });
-  return page.evaluate(() => window.before ? document.getElementById("expunge-what").textContent : "").catch(() => "");
+  return page.evaluate(() => window.before ? [document.getElementById("expunge-what").textContent, ...[...document.getElementById("expunge-rows").children].map((row) => row.textContent)].join(" | ") : "").catch(() => "");
 }
+// Tap the sheet's row that reads `label`: the sheet goes and nothing reloads.
+const tap = async (page, label) => {
+  const row = page.locator("#expunge-rows button").filter({ hasText: label });
+  assert.ok((await row.boundingBox()).height >= 40);
+  await row.click();
+  assert.equal(await page.evaluate(() => window.before && !document.getElementById("expunge-dialog").open), true);
+};
+const says = (page, box, text) => page.waitForFunction(([b, t]) => { const el = document.querySelector(b); return el?.checkVisibility() && el.textContent.replace(/\u200B/g, "") === t; }, [box, text]);
 const confirm = async (page) => { await page.click("#expunge-confirm"); await page.waitForFunction(() => !window.before); };
 
 test("nothing open: no prompt", opts, async () => {
@@ -76,14 +84,14 @@ test("a chat with a turn in it is gone after a reload, so it is named", opts, as
   } });
   await chat(page, "what is running?");
   await minimize(page);
-  assert.equal(await reload(page), "You’ll lose your chat with the assistant (still answering).");
-  await page.click("#expunge-cancel");
-  await page.click(".chat-bubble");
+  assert.equal(await reload(page), "You’ll lose: | your chat with the assistant (still answering)");
+  await tap(page, "your chat"); // brought back, as its bubble does
+  await page.locator("#voice-log .voice-entry").first().waitFor();
   await type(page, "finish", "#chat-input"); await page.keyboard.press("Enter");
   await page.waitForFunction(() => !document.querySelector(".chat-dots"));
   await type(page, "and then", "#chat-input");
   await minimize(page);
-  assert.equal(await reload(page), "You’ll lose your chat with the assistant and a draft for the assistant.");
+  assert.equal(await reload(page), "You’ll lose: | your chat with the assistant | a draft for the assistant");
   await confirm(page);
   await page.waitForLoadState();
   assert.equal(await page.locator(".chat-bubble").isVisible(), false);
@@ -103,16 +111,24 @@ test("drafts and attached files, by pane", opts, async () => {
   await type(page, "try it headed");
   await goto(page, "%9");
   const second = await name();
-  assert.equal(await reload(page), `You’ll lose a draft for “${first}”.`);
+  assert.equal(await reload(page), `You’ll lose: | a draft for “${first}”`);
   await page.click("#expunge-cancel");
   await attach(page);
-  assert.equal(await reload(page), `You’ll lose a draft for “${first}” and 1 attached file for “${second}”.`);
+  assert.equal(await reload(page), `You’ll lose: | a draft for “${first}” | 1 attached file for “${second}”`);
   await page.click("#expunge-cancel");
   await type(page, "see this");
-  assert.equal(await reload(page), `You’ll lose a draft for “${first}” and a draft for “${second}” with 1 attached file.`);
+  assert.equal(await reload(page), `You’ll lose: | a draft for “${first}” | a draft for “${second}” with 1 attached file`);
   await page.click("#expunge-cancel");
   for (const pane of ["%2", "%3", "%4"]) { await goto(page, pane); await type(page, "later"); }
-  assert.match(await reload(page), /^You’ll lose a draft for “.*”, .* and 2 more\.$/);
+  assert.equal((await reload(page)).split(" | ").length, 6); // every one listed, the last a scroll away
+  assert.ok((await page.locator("#expunge-rows").boundingBox()).height <= demo.PHONE.height * 0.4 + 1);
+  await tap(page, `a draft for “${first}”`);
+  await says(page, "#reply", "try it headed");
+  assert.equal(await name(), first);
+  await page.locator("#reply").fill(""); // emptied there, it is no longer listed
+  const left = await reload(page);
+  assert.equal(left.split(" | ").length, 5);
+  assert.ok(!left.includes(`“${first}”`));
   await confirm(page);
 });
 
@@ -127,7 +143,7 @@ test("an update waits for a draft in another pane, then Reload names it", opts, 
   await page.waitForTimeout(6000); // past another version poll
   assert.equal(await page.evaluate(() => window.before), true);
   await page.click("#reload-update");
-  assert.equal(await page.locator("#expunge-what").textContent(), "You’ll lose a draft for “release notes agent”.");
+  assert.equal(await page.locator("#expunge-rows").textContent(), "a draft for “release notes agent”");
 });
 
 test("a slow Expunge preview leaves the open Reload sheet alone", opts, async () => {
@@ -150,24 +166,87 @@ test("a slow Expunge preview leaves the open Reload sheet alone", opts, async ()
   await sent;
   const asked = await reload(page);
   preview(); await page.waitForFunction(() => window.previewed);
-  assert.equal(await page.locator("#expunge-what").textContent(), asked);
+  assert.equal(`${await page.locator("#expunge-what").textContent()} | ${await page.locator("#expunge-rows").textContent()}`, asked);
   assert.equal(await page.locator("#expunge-confirm").textContent(), "Reload");
   await confirm(page); // and it reloads
 });
 
-test("a message typed under a scratch page", opts, async () => {
-  const page = await open("#view=scratch&open=/scratch/checkout-variants/");
+// A page's box with `text` typed, then back in the gallery.
+const VARIANTS = "/scratch/checkout-variants/", DRAFT = "a draft on the scratch page “Checkout flow, two variants”";
+const typeUnder = async (page, text) => {
+  await page.locator("#viewer-reply").waitFor();
+  await type(page, text, "#viewer-reply");
+  await page.click("#close-viewer");
+  await page.waitForFunction(() => !location.hash.includes("open="));
+};
+
+test("a draft under a scratch page: its page by title, opened with the draft in its box", opts, async () => {
+  const page = await open(`#view=scratch&open=${VARIANTS}`);
   await page.locator("#viewer-reply").waitFor();
   const name = (await page.locator("#viewer-move option:checked").textContent()).split(":").pop();
-  await type(page, "use the second", "#viewer-reply");
-  assert.equal(await reload(page), `You’ll lose a draft for “${name}” on a scratch page.`);
+  await typeUnder(page, "use the second");
+  for (const at of ["gallery", "viewer"]) { // and with the viewer already over the app
+    assert.equal(await reload(page), `You’ll lose: | ${DRAFT} for “${name}”`, at);
+    await tap(page, DRAFT);
+    await says(page, "#viewer-reply", "use the second");
+    assert.equal(await page.locator("#viewer-title").textContent(), "Checkout flow, two variants");
+    assert.match(page.url(), /open=%2Fscratch%2Fcheckout-variants/);
+  }
+  await page.locator("#viewer-reply").fill("");
+  await page.click("#close-viewer");
+  assert.equal(await reload(page), "");
 });
 
-test("a sidebar Reply", opts, async () => {
+test("a scratch draft whose session has closed, or whose page moved or was archived", opts, async () => {
+  let closed = false, seq = 0, to = {};
+  const page = await open(`#view=scratch&open=${VARIANTS}`, { prepare: async (p) => {
+    await answer("**/api/state*", async ({ panes }) => {
+      if (seq) await new Promise((r) => setTimeout(r, 300));
+      return { version: ++seq, panes: panes.filter((q) => !closed || q.pane_id !== "%5") };
+    })(p);
+    await answer("**/api/scratch/checkout-variants/pane", () => to)(p);
+  } });
+  await typeUnder(page, "use the second");
+  closed = true; to = { pane: null, birth: null };
+  for (let polls = 0; polls < 3; polls++) await page.waitForResponse("**/api/state*");
+  assert.equal(await reload(page), `You’ll lose: | ${DRAFT}`);
+  await tap(page, DRAFT);
+  await says(page, "#viewer-reply", "use the second"); // to read or copy with no pane
+  await page.click("#viewer-send");
+  assert.equal(await page.locator("#viewer-status").textContent(), "Choose the pane to send to.");
+  await page.click("#close-viewer");
+
+  to = { about: null, pane: null, birth: null }; // archived or deleted
+  await reload(page); await tap(page, DRAFT);
+  await says(page, "#viewer-reply", "use the second");
+  assert.match(await page.locator("#viewer-status").textContent(), /^This page takes no messages now\./);
+  await page.click("#close-viewer");
+
+  const { pane_id: pane, birth } = (await (await page.request.get(`${api.base}/api/state`)).json()).panes.find((p) => p.pane_id === "%9");
+  to = { pane, birth }; // moved on another device
+  await reload(page); await tap(page, DRAFT);
+  await says(page, "#viewer-reply", "use the second");
+  assert.equal(await page.locator("#viewer-move").inputValue(), `${pane}@${birth}`);
+  assert.equal(await page.locator("#viewer-send").getAttribute("aria-disabled"), "false");
+});
+
+test("a sidebar Reply: its pane opens with the draft", opts, async () => {
   const page = await open("", { size: demo.WIDE });
   await page.locator("#panes button, .sb-card button").filter({ hasText: /^Reply/ }).first().click();
   await type(page, "both", "#side-reply");
-  assert.match(await reload(page), /^You’ll lose a draft for “[^”]+”\.$/);
+  assert.match(await reload(page), /^You’ll lose: \| a draft for “[^”]+”$/);
+  await tap(page, "a draft for");
+  await says(page, "#reply", "both");
+});
+
+test("a draft for the assistant, with no chat running", opts, async () => {
+  const page = await open("", { size: demo.WIDE });
+  await page.click("#chat");
+  await type(page, "which one broke", "#chat-input");
+  await page.locator('#launch-dialog [aria-label="Close"], #close-launch').first().click();
+  assert.equal(await reload(page), "You’ll lose: | a draft for the assistant");
+  await tap(page, "a draft for the assistant");
+  await says(page, "#chat-input", "which one broke");
 });
 
 test("a voice call", opts, async () => {
@@ -195,7 +274,7 @@ test("no false drafts: blank, sent, or for a pane that has closed", opts, async 
   await goto(page, "%4");
   await type(page, "never mind");
   await goto(page, "%9");
-  assert.match(await reload(page), /^You’ll lose a draft for “[^”]*”\.$/);
+  assert.match(await reload(page), /^You’ll lose: \| a draft for “[^”]*”$/);
   await page.click("#expunge-cancel");
   closed = "%4";
   for (let polls = 0; polls < 3; polls++) await page.waitForResponse("**/api/state*"); // the third is asked for once the second, without it, is in
@@ -211,13 +290,13 @@ test("another machine's pane: its draft goes by that machine's list, not this on
   }) });
   await type(page, "later");
   await goto(page, "%9");
-  assert.match(await reload(page), /^You’ll lose a draft for “[^”]+”\.$/);
+  assert.match(await reload(page), /^You’ll lose: \| a draft for “[^”]+”$/);
   await page.click("#expunge-cancel");
   const polled = async () => { for (let i = 0; i < 3; i++) await page.waitForResponse("**/api/state*"); };
   lab = listed = false;
   for (online of [false, true]) { // unreachable, then answering with its list still loading
     await polled();
-    assert.equal(await reload(page), "You’ll lose a draft.");
+    assert.equal(await reload(page), "You’ll lose: | a draft");
     await page.click("#expunge-cancel");
   }
   lab = true; here = false; await polled(); // back without it, while this machine's list loads
@@ -226,8 +305,8 @@ test("another machine's pane: its draft goes by that machine's list, not this on
 
 test("a shared link waiting for a pane, until its notice is cancelled", opts, async () => {
   const page = await open("?url=https://example.org/a");
-  assert.equal(await reload(page), "You’ll lose the link you shared.");
-  await page.click("#expunge-cancel");
+  assert.equal(await reload(page), "You’ll lose: | the link you shared");
+  await tap(page, "the link you shared"); // still there to pick a pane for
   await page.locator("#notice button").click();
   assert.equal(await reload(page), "");
 });

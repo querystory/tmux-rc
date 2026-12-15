@@ -736,13 +736,15 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   });
   window.addEventListener("focus", pullTaps);
   paint(); capabilities(); pullTaps();
-  // What a reload would lose (app.js words a voice call itself). A conversation lives in this
+  // What a reload would lose, each with the way to it (app.js words a voice call itself). A conversation lives in this
   // page alone, so one with a turn in it goes for good; so does one that `ended` with its log
   // still on screen.
   const spoken = (chat) => chat.text && (chat.hasTurn || chat.pending.length > 0);
   function unsaved() {
     const chat = run ? spoken(run) : dialog.open && ended, doing = run?.proposals.size ? " (waiting for your OK)" : run?.turns ? " (still answering)" : "";
-    return [chat && `your chat with the assistant${doing}`, typed.unsent(" for the assistant")];
+    // An ended chat is only brought back: openChat would clear its log. A voice call has no box to type in.
+    return [[chat && `your chat with the assistant${doing}`, show],
+      [typed.unsent(" for the assistant"), run && !run.text ? null : run || chat ? show : () => openChat(false)]];
   }
   // kind: the mode a running conversation is in (open[] of the other one only brings it back).
   return { isActive: () => !!run, unsaved, kind: () => run && (run.text ? "chat" : "voice"), refresh: capabilities, ask, why, open: { chat: openChat, voice } };
