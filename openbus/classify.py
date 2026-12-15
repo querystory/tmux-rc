@@ -1255,7 +1255,10 @@ def _heading(lead: list[str]) -> str:
                   if len(p.split()) > 1 or (p.strip() and "://" not in p)), "")  # no lone URL
     rows = above.strip().split("\n")
     if rows[-1].startswith("#"):
-        return rows[-1].strip("# ").replace("**", "").replace("`", "")
+        title = rows[-1].lstrip("#").strip()
+        if (closed := title.rstrip("#")).endswith(" "):  # "## Title ##", not "## C#"
+            title = closed.strip()
+        return title.replace("**", "").replace("`", "")
     row = rows[0].lstrip()
     if _list_item(row):
         row = row.partition(" ")[2].lstrip()
@@ -1280,7 +1283,8 @@ def _opens_block(row: str) -> bool:
     """Whether a Markdown line starts a block of its own (a list item, heading, fence, table
     or rule) rather than running on from the line above."""
     return (_list_item(row) or not row.split(" ", 1)[0].strip("#")
-            or row.startswith(("```", "~~~", "|", "---", "***")))
+            or row.startswith(("```", "~~~", "|"))
+            or (row[:1] in "-*_" and len(row) > 2 and not "".join(row.split()).strip(row[:1])))
 
 
 def _set_apart(reply: str | None) -> list[dict]:
@@ -1346,7 +1350,8 @@ def _ends_on(screen: str, said: str) -> bool:
                                  _FRAME_BARS_RE.sub("", screen)))
         if want.strip() and want in shown:
             return True
-    return False
+    end, shown = ("".join(t.split()) for t in (said, _FRAME_BARS_RE.sub("", screen)))
+    return len(end) >= 20 and end in shown  # mostly punctuation, and wrapped
 
 
 def _from_reply(offer: str, reply: str | None) -> str:
@@ -1916,11 +1921,11 @@ def classify(  # noqa: PLR0913
              if isinstance(c, dict) and isinstance(c.get("text"), str)
              and (text := c["text"].strip()) and len(text) <= _COPY_CHARS]
 
-    def _same(text, block):
-        """Whether a pick is this block: marked up or not, or with the heading over it."""
-        pick = f" {bare(text)} "
-        return any(len(pick) < 2 * len(b) and f" {b} " in pick for b in map(bare, (
-            block, _LINK_TARGET_RE.sub(r"\1", block.replace("**", "").replace("`", "")))))
+    def _same(text, heading, block):
+        """Whether a pick is this block: marked up or not, with its heading or without."""
+        plain = _LINK_TARGET_RE.sub(r"\1", block.replace("**", "").replace("`", ""))
+        return bare(text) in {bare(h + b) for h in ("", f"{heading} ", f"{heading}: ")
+                              for b in (block, plain)}
 
     room, good = _COPY_CHARS, []
 
@@ -1941,11 +1946,12 @@ def classify(  # noqa: PLR0913
         for c in _set_apart(m):
             above = c["label"] or (above if c["next"] else "")
             if m in messages or _ends_on(visible, c["text"]):
-                _offer(c["label"] or next((n for n, t in picks if n and _same(t, c["text"])), "")
-                       or above or _first_words(c["text"], c["kind"]), c["text"], code=c["code"])
+                named = next((n for n, t in picks if n and _same(t, "", c["text"])), "")
+                _offer(c["label"] or named or above or _first_words(c["text"], c["kind"]),
+                       c["text"], code=c["code"])
     # The model's picks add what the agent left in running text or a shell printed: each has
     # to be on screen or in a message, and not in a block already here.
-    blocks = [c["text"] for c in good]
+    blocks = [(c["label"], c["text"]) for c in good]
     for label, text in picks:
         # A listed option that is all one quotation ('2. "Love this"') is what it quotes;
         # anywhere else the marks may be data.
@@ -1957,7 +1963,8 @@ def classify(  # noqa: PLR0913
             continue
         text, exact = shown  # noqa: PLW2901
         if not any(f"\n{text}\n" in f"\n{b}\n" if exact
-                   else _same(text, b) or f" {bare(text)} " in f" {bare(b)} " for b in blocks):
+                   else _same(text, h, b) or f" {bare(text)} " in f" {bare(b)} "
+                   for h, b in blocks):
             _offer(label or _first_words(text), text, code=True)
     question = result.get("question")
     if good and isinstance(question, dict) and question.get("answer_style") in ("menu", "cursor"):

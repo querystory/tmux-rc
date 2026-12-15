@@ -834,8 +834,7 @@ def test_copyables_validated_before_capping():
             {
                 "activity": "idle",
                 "copyables": [
-                    "junk",
-                    {"label": "no text"},
+                    *["junk", {"label": "no text"}] * 12,  # more than the cap alone
                     {"label": "a", "text": "first"},
                     {"label": "b", "text": "second"},
                     {"label": "c", "text": "third"},

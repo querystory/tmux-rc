@@ -129,6 +129,9 @@ CASES = {
         [("For the sign", "**Run**\n```\nmake seeds\n```")]),
     "a quote ending in a heading, straight above prose": (
         "**For the sign**\n\n> ### Pickup\nOutside.", [], [("For the sign", "### Pickup")]),
+    "a quote opening in bold italics that runs on unmarked": (
+        "## C#\n\n> ***Important***: bring gloves.\nMeet at the north gate.", [],
+        [("C#", "***Important***: bring gloves.\nMeet at the north gate.")]),
     "a quoted value ending a listed instruction keeps its quotes": (
         '1. Set this value: "01234"\n2. Rest.', ['"01234"'], [("Picked", '"01234"')]),
     "quotes the message doesn't have": ("Set `01234` there.", ['"01234"'], []),
@@ -237,6 +240,20 @@ def test_a_pick_takes_the_message_that_spells_it_so():
     screen = _draw(f"{earlier}\n\n{last}", 110, 60)
     assert _copies(last, ['grep "a  b" beds.txt'], screen=screen, earlier=(earlier,))[0] == [
         ("Picked", 'grep "a  b" beds.txt')]
+
+
+def test_a_screen_command_longer_than_the_blocks_is_its_own():
+    reply = "Run:\n\n```sh\nmake seeds\n```"
+    screen = f"{VISIBLE_SCREEN}\n$ make seeds north\n● Run:\n\n  make seeds\n\n❯ "
+    assert _copies(reply, ["make seeds north"], screen=screen)[0] == [
+        ("Code: make seeds", "make seeds"), ("Picked", "make seeds north")]
+
+
+def test_a_short_command_that_wraps_is_seen():
+    command = "printf '------------------------------------------'"
+    reply = f"Run:\n\n```sh\n{command}\n```\n\nIt draws the line under the bed plan, once for each."
+    screen = f"{VISIBLE_SCREEN}\n● Run:\n\n  {command[:30]}\n  {command[30:]}\n\n❯ "
+    assert [text for _, text in _copies(reply, screen=screen)[0]] == [command]
 
 
 def test_a_shells_quotes_are_data():

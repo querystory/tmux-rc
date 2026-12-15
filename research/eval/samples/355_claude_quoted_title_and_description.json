@@ -11,6 +11,10 @@
     "copyable_texts": [
       "Your kettle is flat. Tune it. #shorts",
       "Teach a kettle to whistle in tune.\n\nPlans, CC0: https://example.com/kettle\n\nThe bracket prints flat in forty minutes and the reed is cut from an old can."
+    ],
+    "copyable_labels": [
+      "Title",
+      "Description"
     ]
   }
 }
