@@ -5,7 +5,7 @@ import { setupLiveMode } from "/m/live.js";
 import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, block } from "/m/composer.js";
 import { answerBody, pickCursorRow, STALE, UNTAKEN } from "/cursor-pick.js";
 import { setupPush } from "/push.js";
-import { linkGroups, askLink } from "/pr-links.js";
+import { linkGroups, askLink, askPrs } from "/pr-links.js";
 import { needsYou, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, newestFirst, stillOnPane, paneName, AGENT_TOOLS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, loadedAssetVersion } from "/m/pane-model.js";
 import { tabIcon } from "/tab-icon.js";
 import { digestHtml } from "/m/digest.js";
@@ -21,6 +21,7 @@ import { setupRestore } from "/m/restore.js";
 import { setupStale } from "/m/stale.js";
 import { setupReport } from "/m/report.js";
 import { setupPrs } from "/m/prs.js";
+import { setupPrEntries } from "/m/pr-entry.js";
 import { renderGraphView, renderGraphCard, idleWithin, IDLE_PICKS } from "/m/graph.js";
 
 const refreshViewPicker = headerPicker(document.getElementById("review-layout"));
@@ -371,7 +372,8 @@ function navigate(id = null, nextView = "summary", { mode, acct = accounts.key()
   route();
 }
 
-const prs = setupPrs({ request, post, html, text, paneName, paneLink, notice: (...a) => notice(...a), opened: (id) => openLaunched(id),
+const prEntries = setupPrEntries({ request, html, text, repaint: () => { renderRichContent(panes.find((p) => p.pane_id === active)); renderList(); } });
+const prs = setupPrs({ entries: prEntries, request, post, text, paneName, paneLink, notice: (...a) => notice(...a), opened: (id) => openLaunched(id),
   pane: (id) => panes.find((p) => p.pane_id === id && AGENT_TOOLS.has(p.tool)), send: (pane, line, repo) => askSend({ pane: mergeTo(repo) || pane, text: line }, "the Pull requests page",
     (p) => { mergeTos[repo] = viewerKey(p); try { localStorage.setItem(MERGE_KEY, JSON.stringify(mergeTos)); } catch {} }) });
 // Who a repository's merges go to, once picked in the sheet: one coordinator, say. It holds while
@@ -516,7 +518,7 @@ function updateRow(button, pane) {
   text(button.querySelector(".row-details"), [pane.tool, pane.model, pane.window_index !== "" && pane.window_index != null ? `Window ${pane.window_index}` : ""].filter(Boolean).join(" / "));
 }
 const renderSidebar = setupSidebar({ licon, reconcile, text, html, renderItems, logos: LOGOS, navigate, paneLink, leaveChatFull, notice, badge: accounts.badge,
-  active: () => active, wide: () => WIDE.matches, sending: () => sending, answers: answerOptions, answered: isAnswered, picked, asks, badgeOf, answer, compose, offers: (p) => offersOf(p).filter(isCommand), copy: copyText, linkPair,
+  active: () => active, wide: () => WIDE.matches, sending: () => sending, answers: answerOptions, answered: isAnswered, picked, asks, badgeOf, answer, compose, prEntries, offers: (p) => offersOf(p).filter(isCommand), copy: copyText, linkPair,
   setFilter: (value) => { filter = value; stayPut(); }, setAgents: scope.pick,
   setSession: scope.pickSession, clearAll: clearFilters, outside: (p) => outside.has(p.pane_id), sort: () => sort, setSort, repaint: () => renderList() });
 // The Fleet graph's one option in the filter menu, shown on its page (render()): the card's pick too.
@@ -1435,14 +1437,18 @@ function copyHere(el, value, icon) {
 // One tappable link row: the Links list's, and the one leading a question's card (with a
 // chevron). A tap opens it; a long press gives the system's own link menu (Copy Link, Open).
 // A page's row leads with its thumbnail; a PR's or a page's ends with its state.
+// A PR there is something to open on is its entry instead (pr-entry.js).
 function renderLinks(el, links, chevron = false) {
-  reconcile(el, links, (link) => link.href, () => {
+  const facts = new Map(links.map((link) => [link, /\/pull\/\d+$/.test(link.href) && prEntries.at(link.href)]));
+  reconcile(el, links, (link) => `${facts.get(link) ? "pr:" : ""}${link.href}`, (link) => {
+    if (facts.get(link)) return document.createElement("article");
     const anchor = document.createElement("a");
     anchor.target = "_blank"; anchor.rel = "noopener noreferrer";
     // The title stays first: a scratch row opens in the viewer under it (viewLink).
     anchor.innerHTML = '<span></span><small></small><img alt="" loading="lazy" hidden><b class="link-state" hidden></b>' + (chevron ? licon("chevron", 16) : "");
     return anchor;
   }, (anchor, link) => {
+    if (facts.get(link)) return prEntries.paint(anchor, facts.get(link), `${el.id} ${active}`);
     const host = new URL(link.href).host, img = anchor.querySelector("img"), state = anchor.querySelector(".link-state");
     anchor.href = link.href;
     text(anchor.querySelector("span"), Array.from(String(link.text || host).replace(/[\u202A-\u202E\u2066-\u2069]/g, "")).slice(0, 160).join(""));
@@ -1475,9 +1481,11 @@ function pageLinks(pane) {
 function renderRichContent(pane) {
   accounts.paneCard(pane, $("signin-section"));
   // The link the question asks you to open leads its card instead of waiting in Links.
-  const ask = pane?.question && needsYou(pane) ? askLink(pane) : null;
-  const all = linkGroups(pane, pageLinks(pane)), [links, prs, pages] = [all.screen, all.prs, all.pages].map((list) => list.filter((link) => link.href !== ask?.href));
-  renderLinks($("ask-link"), ask ? [ask] : [], true);
+  const asks = pane?.question && needsYou(pane), ask = asks ? askLink(pane) : null, about = asks ? askPrs(pane) : [];
+  const asked = (link) => about.some((pr) => pr.href === link.href);
+  const all = linkGroups(pane, pageLinks(pane)), [links, pages] = [all.screen, all.pages].map((list) => list.filter((link) => link.href !== ask?.href));
+  const prs = all.prs.toSorted((a, b) => asked(b) - asked(a)); // what the question is about first, so it is in view
+  renderLinks($("ask-link"), [...ask && !asked(ask) ? [ask] : [], ...about], true);
   show("link-section", !!(links.length || prs.length || pages.length));
   for (const [id, list] of [["screen-group", links], ["pr-group", prs], ["page-group", pages]]) { show(id, !!list.length); text($(id).querySelector(".count"), list.length); }
   // Three of each kind; the header unfolds the rest of the PRs, or opens all the pages.

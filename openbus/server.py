@@ -910,12 +910,24 @@ def get_usage(past: float = 0):
 
 
 @app.get("/api/prs")
-def get_prs():
+def get_prs(of: Annotated[list[str] | None, Query(max_length=64)] = None):
     """The Pull requests page (pull_requests.py): the PRs that come from the panes. Answers at
-    once with what was last read; asking is what keeps it fresh."""
+    once with what was last read; asking is what keeps it fresh. `of`, links to a few of them,
+    is for a pane that shows those: it has them looked up again far less often."""
     states, held = app.state.watcher.states, getattr(app.state, "worktrees", None)
+    read = app.state.pr_board.read(states, held.rows if held else [], *(
+        [pull_requests.INDEX] if of else []))
     return pull_requests.report(
-        app.state.pr_board.read(states, held.rows if held else []), states)
+        read, states, {key for link in of if (key := pull_requests.key_of(link))} if of else None)
+
+
+@app.get("/api/prs/diff")
+def get_pr_diff(repo: str, number: int, path: str):
+    """The changed lines of one file of a PR the page has, out of local git."""
+    diff = app.state.pr_board.diff(repo, number, path)
+    if diff is None:
+        raise HTTPException(404, "no such file in a pull request here")
+    return diff
 
 
 @app.get("/api/prs/shot")

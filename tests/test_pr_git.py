@@ -128,3 +128,18 @@ def test_the_fetch_brings_the_shots_of_the_prs_asked_for(clone, tmp_path):
     for asked in ((REPO, 7, "diff", "beds"), (REPO, 7, "head", "../beds"), ("else/where", 7,
                                                                             "head", "beds")):
         assert clones.shot(*asked, 120) is None
+
+
+def test_a_files_changed_lines(clone, monkeypatch):
+    clone("config", "diff.external", "false")  # a clone's own diff program is never run
+    clone("checkout", "-q", "-b", "bed")
+    clone.commit("bed", {"a.py": "1\n2\n3\n4\n", "[a].py": "x\n" * 900, "é b.py": "y" * 900,
+                         "pic.bin": "\0"})
+    clones, got = _facts(clone)
+    assert {"[a].py", "é b.py"} <= {path for path, *_ in got["files"]}
+    def diff(path): return clones.diff(REPO, got["base_at"], got["head"], path)
+    assert diff("a.py") == {"lines": ["@@ -1,3 +1,4 @@", " 1", " 2", " 3", "+4"], "more": 0}
+    long = diff("[a].py")  # the file of that name, not a pattern for a.py
+    assert len(long["lines"]) == pr_git.DIFF and long["more"] == 901 - pr_git.DIFF
+    assert diff("é b.py")["lines"][1] == "+" + "y" * (pr_git.WIDE - 1) + "…"
+    assert diff("pic.bin") == {"lines": [], "more": 0}

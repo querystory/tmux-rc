@@ -1,0 +1,108 @@
+// One pull request, to decide on without leaving the app: a line (state, lines added and removed,
+// what it does in a word) that opens in place on its impact, the screen before and after, and
+// its files, each opening on its changed lines. The same entry on the Pull requests page
+// (prs.js), in a pane's overview (app.js) and on a question that asks about one (sidebar.js).
+import { esc } from "/m/pane-model.js";
+
+const TONES = { call: "call", ready: "ok", fix: "bad", wait: "wait", notlive: "" };
+const FILES = 8; // listed at once, the rest a tap away
+const KEPT_MS = 60000, FIRST_MS = 5000; // between two asks about a PR outside its page
+
+export const span = (s) => s < 3600 ? `${Math.max(1, Math.floor(s / 60))} min` : s < 172800 ? `${Math.floor(s / 3600)} h` : `${Math.floor(s / 86400)} d`;
+const lines = ([added, removed]) => `<b class="pr-add">+${added}</b> <b class="pr-del">−${removed}</b>`;
+// What there is to weigh beyond size: qs-review's words, and what the changed files prove.
+const WORDS = { Complexity: { lower: "Simpler", higher: "More complex" }, Irreversible: { yes: "Can't be undone" },
+  LLM: { cheaper: "AI cost down", costlier: "AI cost up", mixed: "AI cost mixed" }, Performance: { better: "Faster", worse: "Slower", mixed: "Speed mixed" } };
+const GOOD = ["Simpler", "AI cost down", "Faster"];
+export const chips = (p) => [...(p.impact?.lines || []).flatMap((l) => WORDS[l.name]?.[l.word] || []), ...p.flags];
+// How little it touches.
+export function footprint({ files, areas }) {
+  const named = areas.length > 3 ? [...areas.slice(0, 3), `${areas.length - 3} more`] : areas;
+  return `${files} file${files === 1 ? "" : "s"} in ${named.join(", ")}`;
+}
+
+const img = (p, side, name, wide) => `<img src="/api/prs/shot?${esc(new URLSearchParams({ repo: p.repo, number: p.number, side, name, ...wide && { wide } }))}" alt="${{ base: "Before", head: "After", diff: "Changed pixels" }[side]}" loading="lazy">`;
+const pair = ([, sides]) => ["base", "head"].filter((side) => sides.includes(side));
+function effects({ impact }) {
+  if (!impact) return '<p class="muted">Impact: not reported</p>';
+  const quiet = impact.lines.filter((l) => ["none", "same"].includes(l.word));
+  return `${impact.lines.filter((l) => !quiet.includes(l)).map((l) => `<p><b>${esc(l.name)}: ${esc(l.word)}</b> ${esc(l.why)}</p>`).join("")}<p class="muted">${esc([...quiet.map((l) => `${l.name}: ${l.word}${l.name === "Irreversible" ? " found" : ""}`), ...impact.older ? ["judged on an older commit"] : []].join(" · "))}</p>`;
+}
+const screens = (p) => p.moved === 0 ? '<p class="muted">No visual change</p>' : `${p.shots.map((shot) =>
+  `<details class="pr-shot" data-k="${esc(shot[0])}"><summary><span>${pair(shot).map((side) => img(p, side, shot[0], 1)).join("")}</span>${esc(shot[0].replaceAll("-", " "))}</summary>${shot[1].includes("diff") ? img(p, "diff", shot[0], 1) : ""}</details>`).join("")}${p.moved > p.shots.length ? `<p class="muted">${p.moved - p.shots.length} more screenshots changed</p>` : ""}`;
+// A file's changed lines as git prints them, its own markup escaped.
+export const diffLines = ({ lines, more }) => !lines.length ? '<p class="muted">No lines to show: a binary file, or one only renamed or emptied.</p>'
+  : `<div class="pr-diff">${lines.map((l) => `<span class="${{ "+": "diff-add", "-": "diff-del", "@": "diff-at" }[l[0]] || ""}">${esc(l) || " "}</span>`).join("")}</div>${more ? `<p class="muted">${more} more lines, not shown here</p>` : ""}`;
+
+export function setupPrEntries({ request, html, text, repaint }) {
+  const open = new Set(), diffs = new Map(), known = new Map();
+  let words = {}, asking = null;
+
+  const diffKey = (p, path) => `${p.url} ${p.head} ${path}`;
+  function files(p) {
+    if (!p.files) return "";
+    const row = ([path, ...n]) => `<details class="pr-file" data-k="${esc(path)}" data-path="${esc(path)}"><summary><span>${esc(path)}</span> ${lines(n)}</summary>${diffs.get(diffKey(p, path)) || ""}</details>`;
+    const rest = p.changed.slice(FILES), left = p.files - p.changed.length;
+    return `<p class="muted">${esc(footprint(p))}</p>${p.changed.slice(0, FILES).map(row).join("")}${rest.length ? `<details class="pr-rest" data-k="/rest"><summary>${rest.length} more files</summary>${rest.map(row).join("")}</details>` : ""}${left && p.changed.length ? `<p class="muted">${left} more, not listed here</p>` : ""}`;
+  }
+  // `own` is the page's own markup on it: its session (`from`), its button (`act`), and `foot`.
+  function draw(p, isOpen, own) {
+    const { code, tests, docs, all } = p.size;
+    const size = code || all ? lines(code || all) : p.files ? '<span class="muted">no code</span>' : "";
+    const row = `<div class="pr-row"><button type="button" class="pr-name" data-pr-open aria-expanded="${isOpen}"><span class="muted"><span class="pr-wide">${esc(p.repo.split("/")[1])}</span>#${p.number}</span> <b>${esc(p.title)}</b></button>
+      <span class="pr-meta"><span class="pr-s ${TONES[p.state]}">${esc(words[p.state])}</span><span class="pr-code">${size}</span><span class="pr-wide pr-tests">${tests ? lines(tests) : ""}</span><span class="pr-wide pr-docs">${docs ? lines(docs) : ""}</span><span class="pr-wait muted"></span><span class="pr-from">${own.from || ""}</span></span>
+      ${chips(p).length ? `<span class="pr-chips">${chips(p).map((c) => `<span class="${GOOD.includes(c) ? "good" : ""}">${esc(c)}</span>`).join("")}</span>` : ""}${p.shots[0] ? `<span class="pr-thumb">${pair(p.shots[0]).map((side) => img(p, side, p.shots[0][0])).join("")}</span>` : ""}<span class="pr-do">${own.act || ""}</span></div>`;
+    if (!isOpen) return row;
+    return `${row}<div class="pr-body"><p>${[["Code", code || all], ["Tests", tests], ["Docs", docs]].filter(([, n]) => n).map(([kind, n]) => `${kind} ${lines(n)}`).join(" · ")}</p>${effects(p)}${screens(p)}${files(p)}
+      <p class="muted"><b>${esc(words[p.state])}:</b> ${esc(p.why)} · CI: not in this data · <a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.repo)}#${p.number} on GitHub</a></p>${own.foot || ""}</div>`;
+  }
+  // Draw `p` into `node`. `place` keeps the same PR opened in one place shut in another. What was
+  // unfolded inside stays so when the markup changes.
+  function paint(node, p, place, own = {}) {
+    const unfolded = [...node.querySelectorAll("details[open]")].map((d) => d.dataset.k);
+    node._pr = p; node._paint = () => paint(node, p, place, own); node._key = `${place} ${p.url}`;
+    node.classList.add("pr-entry");
+    html(node, draw(p, open.has(node._key), own));
+    for (const d of node.querySelectorAll("details")) if (unfolded.includes(d.dataset.k)) d.open = true;
+    text(node.querySelector(".pr-wait"), p.since ? span(Date.now() / 1000 - p.since) : "");
+    own.after?.(node);
+  }
+  document.addEventListener("click", (e) => {
+    const node = e.target.closest("[data-pr-open]")?.closest(".pr-entry");
+    if (node) { open.delete(node._key) || open.add(node._key); node._paint(); }
+  });
+  document.addEventListener("toggle", async ({ target }) => { // a file opened: its lines are read now, and once
+    const node = target.open && target.dataset.path && target.closest(".pr-entry"), p = node?._pr, key = p && diffKey(p, target.dataset.path);
+    if (!p || diffs.has(key)) return;
+    diffs.set(key, '<p class="muted">Reading its changes…</p>'); node._paint();
+    try { diffs.set(key, diffLines(await request(`/api/prs/diff?${new URLSearchParams({ repo: p.repo, number: p.number, path: target.dataset.path })}`))); node._paint(); }
+    catch { diffs.set(key, '<p class="muted">Its changes couldn\'t be read. Close it and open it again.</p>'); node._paint(); diffs.delete(key); }
+  }, true); // it doesn't bubble
+
+  // What is known now of the PR at `link`, for a place that only shows it: null while it isn't,
+  // or where there is nothing to open (merged, or not in the export). It asks after the fact, all
+  // of a paint's links in one go, and repaints with the answer: nothing waits for it.
+  function at(link) {
+    const key = link.toLowerCase(), had = known.get(key);
+    if (!(had?.until > Date.now()) && !document.hidden) {
+      known.set(key, { p: had?.p, until: Date.now() + KEPT_MS });
+      if (!asking) { asking = []; setTimeout(ask); }
+      asking.push(key);
+    }
+    return had?.p || null;
+  }
+  async function ask() {
+    const links = asking; asking = null;
+    const data = await request(`/api/prs?${links.map((l) => `of=${encodeURIComponent(l)}`).join("&")}`).catch(() => null);
+    if (!data) return;
+    words = data.states;
+    const found = new Map(data.prs.map((p) => [p.url.toLowerCase(), p]));
+    for (const key of links) {
+      const p = found.get(key), full = p && Object.keys(p.size).length ? p : null;
+      known.set(key, { p: full || (data.complete ? null : known.get(key)?.p), until: Date.now() + (data.complete ? KEPT_MS : FIRST_MS) });
+    }
+    repaint();
+    if (!data.complete) setTimeout(repaint, FIRST_MS);
+  }
+  return { paint, at, states: (s) => { words = s; } };
+}

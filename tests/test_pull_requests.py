@@ -153,7 +153,7 @@ def world(tmp_path, monkeypatch):
             server.app.state.pr_board = self.board
 
         def look(self):
-            self.board._next = self.board._indexed = 0.0
+            self.board._looked = self.board._indexed = 0.0
             self.client.get("/api/prs")
             self.board._looking.result()
             return {p["number"]: p for p in self.client.get("/api/prs").json()["prs"]}
@@ -413,3 +413,27 @@ def test_a_resolved_count_left_blank_is_not_none_resolved(world):
     got = world.look()
     assert [(got[n]["state"], got[n]["threads"]) for n in (1, 2, 3)] == [
         ("call", None), ("fix", 2), ("ready", 0)]
+
+
+def test_a_changed_file_opens_and_nothing_else_does(world):
+    world.pane(1)
+    world.look()
+    asked = {"repo": REPO, "number": 1, "path": "beds/plan.py"}
+    def get(**over): return world.client.get("/api/prs/diff", params=asked | over)
+    assert get().json()["lines"][-1] == "+d"
+    for other in ({"number": 2}, {"repo": "else/where"}, {"path": "../../etc/hosts"},
+                  {"path": "beds"}, {"path": "--output=x"}):  # no PR here, or no file of it
+        assert get(**other).status_code == 404
+
+
+def test_a_pane_asks_for_its_own_prs_without_a_look_each_time(world):
+    world.pane(1, 2)
+    world.look()
+    looked, (card,) = world.board._looking, world.client.get(
+        "/api/prs", params={"of": [link(1), link(99), "x"]}).json()["prs"]
+    assert card["number"] == 1 and card["changed"]
+    world.board._looked = time.time() - pull_requests.EVERY - 1
+    world.client.get("/api/prs", params={"of": link(1)})
+    assert world.board._looking is looked
+    world.client.get("/api/prs")  # the page itself is due one
+    assert world.board._looking is not looked

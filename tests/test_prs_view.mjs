@@ -1,0 +1,69 @@
+// A pull request's entry on the demo server: Merge where no session is known to take it, and
+// the same entry in a pane and on its question.
+// Needs the Makefile's Playwright (make screenshots installs it); skipped without it.
+import assert from "node:assert/strict";
+import test from "node:test";
+
+const browser = await import("../scripts/demo_browser.mjs").catch(() => null);
+
+test("a ready PR with no session open sends nothing until one is chosen, which is kept for its repository", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
+  const demo = await browser.startDemo();
+  try {
+    const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, (p) => p.route("**/api/prs", async (route) => {
+      const response = await route.fetch(), data = await response.json();
+      Object.assign(data.prs.find((p) => p.number === 377), { pane: null });
+      await route.fulfill({ json: data });
+    }));
+    const line = (n) => page.locator("article", { hasText: `#${n}` }), what = () => page.textContent("#send-what");
+    await line(377).getByRole("button", { name: "Merge" }).click();
+    await page.waitForTimeout(700); // past the half second Send always waits
+    assert.match(await what(), /to which session\?$/);
+    assert.ok(await page.isDisabled("#send-go") && await page.isDisabled("#send-edit"));
+    await page.click("#send-to-picker summary");
+    await page.locator("#send-to-picker label", { hasText: "eval harness" }).click();
+    assert.match(await what(), /to eval harness\?$/);
+    await page.waitForFunction(() => !document.querySelector("#send-go").disabled);
+    await page.click("#send-cancel");
+    for (const [n, to] of [[412, "eval harness"], [81, "screenshot refresher"]]) { // of its repository, and of another
+      await line(n).getByRole("button", { name: "Merge" }).click();
+      assert.ok((await what()).endsWith(`to ${to}?`), await what());
+      await page.click("#send-cancel");
+    }
+    await line(377).locator('[data-pr-open]').click();
+    assert.equal(await line(377).getByRole("button", { name: "Resume its session" }).count(), 1);
+  } finally { await demo.close(); }
+});
+
+test("a question's pull request opens where it is asked, and reads a file's changes only on a tap", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
+  const demo = await browser.startDemo();
+  try {
+    const asked = [], diffs = [];
+    const page = await demo.open(browser.PHONE, "light", "#pane=%2548", undefined, async (p) => {
+      await p.route("**/api/prs?**", async (route) => { // the export doesn't know #414
+        asked.push(route.request().url());
+        const response = await route.fetch(), data = await response.json();
+        await route.fulfill({ json: { ...data, prs: data.prs.filter((pr) => pr.number !== 414) } });
+      });
+      p.on("request", (r) => r.url().includes("/api/prs/diff") && diffs.push(r.url()));
+    });
+    const entry = page.locator("#ask-link .pr-entry");
+    await entry.waitFor();
+    assert.equal(await entry.count(), 1);
+    assert.match(await page.locator("#ask-link > a").textContent(), /Refund button/); // still its link, with nothing to open
+    assert.match(await page.locator("#pr-links > *").first().textContent(), /Refund button|Partial refunds/);
+    assert.equal(await page.locator("#ask-link .pr-do button").count(), 0); // the question has its own answers
+    await entry.locator("[data-pr-open]").click();
+    assert.equal(await page.locator("#pr-links .pr-body").count(), 0); // open there, not in the list under it
+    assert.equal(diffs.length, 0);
+    const file = entry.locator(".pr-file").first();
+    for (let i = 0; i < 3; i++) await file.locator("summary").click(); // opened, shut, opened
+    await entry.locator(".pr-diff").waitFor();
+    assert.equal(diffs.length, 1);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
+    await page.evaluate(() => { location.hash = "#pane=%259"; });
+    await page.locator("#pr-links .pr-entry", { hasText: "#412" }).waitFor();
+    await page.evaluate(() => { location.hash = "#pane=%2548"; });
+    await entry.waitFor();
+    assert.equal(asked.filter((url) => url.includes("413")).length, 1); // a minute's answer, however often it is opened
+  } finally { await demo.close(); }
+});

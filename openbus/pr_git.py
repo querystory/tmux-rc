@@ -19,6 +19,8 @@ FLAGS = {"Prompt changed": lambda p: kind(p) == "code" and "prompt" in p.rpartit
          "Dependencies changed": lambda p: p.endswith(LOCKS),
          "Workflow changed": lambda p: p.startswith(".github/workflows/")}
 SIDES = ("base", "head", "diff")  # CI's folders of a PR's screenshots
+DIFF = 400  # changed lines of one file that are shown, and the characters of each
+WIDE = 500
 FETCH = 300  # seconds between two fetches of one clone, while the page is open
 
 
@@ -130,11 +132,21 @@ class Clones:
             image.save(out := io.BytesIO(), "WEBP", quality=80)
         return out.getvalue()
 
+    def diff(self, repo: str, base: str, head: str, path: str) -> dict:
+        """One file's changed lines between two commits: the first DIFF, and how many more."""
+        # No program a clone's config or attributes name is run on it, and a path is no pattern.
+        text = _git(self._at.get(repo) or "", "--literal-pathspecs", "diff", "--no-renames",
+                    "--no-ext-diff", "--no-textconv", "--no-color", f"{base}...{head}", "--", path)
+        _, at, hunks = (text or "").partition("\n@@")
+        lines = (at + hunks).strip("\n").split("\n") if at else []
+        return {"lines": [x if len(x) <= WIDE else x[:WIDE] + "…" for x in lines[:DIFF]],
+                "more": max(0, len(lines) - DIFF)}
+
     @staticmethod
     def _measure(at: str, base: str, head: str) -> dict:
         size, areas, files = {}, {}, []
-        for line in (_git(at, "diff", "--no-renames", "--numstat", f"{base}...{head}")
-                     or "").splitlines():
+        for line in (_git(at, "-c", "core.quotePath=false", "diff", "--no-renames",
+                          "--numstat", f"{base}...{head}") or "").splitlines():
             added, removed, path = line.split("\t", 2)
             lines = [int(n) if n.isdigit() else 0 for n in (added, removed)]  # "-" for a binary
             was = size.setdefault(kind(path), [0, 0])
@@ -145,7 +157,8 @@ class Clones:
         # The last commit that is the branch's own: merging its base in changes nothing of it.
         wrote = _git(at, "log", "-1", "--no-merges", "--first-parent", "--format=%ct",
                      f"{base}..{head}") or ""
-        return {"head": head, "wrote_at": float(wrote.strip() or 0), "size": size, "files": files,
+        return {"base_at": base, "head": head, "wrote_at": float(wrote.strip() or 0),
+                "size": size, "files": files,
                 "flags": [flag for flag, has in FLAGS.items() if any(
                     has(path.lower()) for path, *_ in files)],
                 "areas": sorted(areas, key=areas.get, reverse=True),

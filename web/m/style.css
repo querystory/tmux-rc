@@ -288,18 +288,19 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
 .link-act { display: inline-flex; align-items: center; gap: 2px; min-height: 0; margin: 0 -3px 0 auto; padding: 3px 3px 3px 6px; border: 0; color: var(--accent); font: inherit; font-size: 12px; line-height: 18px; font-weight: 600; cursor: pointer; }
 #more-prs[aria-expanded="true"] svg { transform: rotate(180deg); }
 /* A link row: a long press opens the system's link menu, not a selection of its words. A
-   page's thumbnail leads it, a PR's or page's state ends it. */
-:is(.link-group, #ask-link) a { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; min-height: 52px; padding: 8px 0; text-decoration: none; user-select: none; -webkit-user-select: none; }
-.link-group a { border-top: 1px solid var(--line); color: var(--fg); }
-:is(.link-group, #ask-link) a :is(span, small) { grid-column: 2; overflow-wrap: anywhere; }
-:is(.link-group, #ask-link) a small { color: var(--muted); font-size: 12px; }
-.link-group a img { grid-column: 1; grid-row: 1 / 3; width: 60px; height: 38px; margin-right: 12px; object-fit: cover; object-position: top; border: 1px solid var(--line); border-radius: 5px; }
-:is(.link-group, #ask-link) a :is(.link-state, svg) { grid-column: 3; grid-row: 1 / 3; margin-left: 12px; }
+   page's thumbnail leads it, a PR's or page's state ends it. Not a link inside
+   a PR's entry; :where, so the rule weighs no more than it did and others still override it. */
+:is(.link-group, #ask-link) a:where(:not(.pr-entry a)) { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; min-height: 52px; padding: 8px 0; text-decoration: none; user-select: none; -webkit-user-select: none; }
+.link-group a:where(:not(.pr-entry a)) { border-top: 1px solid var(--line); color: var(--fg); }
+:is(.link-group, #ask-link) a:where(:not(.pr-entry a)) :is(span, small) { grid-column: 2; overflow-wrap: anywhere; }
+:is(.link-group, #ask-link) a:where(:not(.pr-entry a)) small { color: var(--muted); font-size: 12px; }
+.link-group a:where(:not(.pr-entry a)) img { grid-column: 1; grid-row: 1 / 3; width: 60px; height: 38px; margin-right: 12px; object-fit: cover; object-position: top; border: 1px solid var(--line); border-radius: 5px; }
+:is(.link-group, #ask-link) a:where(:not(.pr-entry a)) :is(.link-state, svg) { grid-column: 3; grid-row: 1 / 3; margin-left: 12px; }
 .link-state { padding: 0 7px; border-radius: 9px; font-size: 11px; line-height: 18px; white-space: nowrap; color: var(--accent); background: var(--accent-bg); }
 .link-state[data-state="Draft"] { color: var(--muted); background: var(--raised); }
 .link-state.pending { color: var(--amber); background: var(--amber-bg); }
 /* The link a question asks you to open leads its card, framed like its answers. */
-#ask-link a { margin-top: 14px; padding: 8px 14px; border: 1px solid var(--amber); border-radius: 6px; }
+#ask-link > a { margin-top: 14px; padding: 8px 14px; border: 1px solid var(--amber); border-radius: 6px; }
 .pane-table + .pane-table { margin-top: 20px; }
 .pane-table h2 { margin-bottom: 8px; }
 .table-scroll { overflow: auto; max-width: 100%; max-height: 60dvh; overscroll-behavior: contain; }
@@ -1725,9 +1726,15 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 #send-to-picker label { margin: 0; color: var(--fg); font-size: 14px; } #send-to-picker label input { flex: none; width: auto; min-height: 0; }
 /* The Pull requests view (prs.js): a line each, two lines of text on a phone, a table with its
    numbers in columns where there is room; opened, the rest is under it. */
-.prs-view { container: prs / inline-size; font-size: 14px; line-height: 1.45; font-variant-numeric: tabular-nums; }
-.prs-view p { margin: 0; }
-.prs-view a { color: var(--accent); }
+.prs-view { container: prs / inline-size; }
+.pr-in { container: pr-in / inline-size; } /* the same entries in a pane's overview and on a question's card: never the table */
+.prs-view, .pr-entry { font-size: 14px; line-height: 1.45; font-variant-numeric: tabular-nums; }
+:is(.prs-view, .pr-entry) p { margin: 0; }
+.pr-entry a { color: var(--accent); }
+#overview .pr-entry .pr-name { white-space: normal; }
+#ask-link > .pr-entry { margin-top: 14px; padding: 0 14px; border: 1px solid var(--amber); border-radius: 6px; }
+.sb-prs { padding: 0 10px; } .sb-prs > .pr-entry { margin-bottom: 8px; padding: 0 8px; border: 1px solid var(--amber); border-radius: 6px; }
+.pane-card .sb-prs { padding: 0 16px; }
 .pr-fresh, .pr-n, .pr-row .muted, .pr-from { color: var(--muted); font-size: 12.5px; }
 .pr-fresh.late { color: var(--amber); }
 .pr-s { padding: 0 7px; border-radius: 9px; font-size: 11.5px; line-height: 18px; font-weight: 600; background: var(--raised); color: var(--muted); }
@@ -1738,11 +1745,11 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 .pr-add { color: var(--accent); } .pr-del { color: var(--red); }
 .pr-group > summary { display: flex; align-items: center; gap: 8px; min-height: 40px; border-top: 1px solid var(--line); cursor: pointer; list-style: none; }
 .pr-group > summary::-webkit-details-marker { display: none; }
-.pr-group > summary::after { content: ""; width: 6px; height: 6px; margin: 0 6px 0 auto; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); }
-.pr-group[open] > summary::after { transform: rotate(45deg); }
+:is(.pr-group > summary, .pr-file > summary, .pr-in .pr-do)::after { content: ""; width: 6px; height: 6px; margin: 0 6px 0 auto; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); }
+:is(.pr-group[open] > summary, .pr-file[open] > summary, .pr-in .pr-row:has([aria-expanded="true"]) .pr-do)::after { transform: rotate(45deg); }
 .landing-inner .pr-group h3 { margin: 0; font-size: 15px; text-transform: none; letter-spacing: 0; color: var(--fg); }
 .pr-head, .pr-wide { display: none; }
-.prs-view article { border-top: 1px solid var(--line); }
+:is(.prs-view, .link-group) .pr-entry { border-top: 1px solid var(--line); }
 .pr-row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 1px 10px; align-items: center; min-height: 54px; padding: 7px 0; }
 .pr-row .pr-name { display: block; width: 100%; height: auto; min-height: 0; padding: 0; border: 0; background: none; box-shadow: none; color: var(--fg); font-size: 14px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pr-row .pr-name[aria-expanded="true"] { white-space: normal; }
@@ -1754,15 +1761,20 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 .pr-chips { grid-column: 1; display: flex; flex-wrap: wrap; gap: 3px 5px; }
 .pr-chips span { padding: 0 6px; border: 1px solid var(--amber); border-radius: 9px; color: var(--amber); font-size: 11.5px; line-height: 17px; font-weight: 600; white-space: nowrap; }
 .pr-chips .good { border-color: var(--line); color: var(--muted); }
-@container prs (max-width: 320px) { .pr-row .pr-thumb { display: none; } }
+@container (max-width: 320px) { .pr-row .pr-thumb { display: none; } }
 .pr-thumb { grid-column: 2; grid-row: 1 / 4; display: flex; gap: 3px; }
 .pr-thumb img { width: 28px; height: 44px; object-fit: cover; object-position: left top; border: 1px solid var(--line); border-radius: 4px; }
 .pr-do { position: relative; z-index: 1; grid-column: 3; grid-row: 1 / 4; }
+.pr-in .pr-do { z-index: auto; } .pr-in .pr-do::after { display: block; }
 :is(.pr-do, .pr-body) button { min-height: 40px; padding: 0 10px; border: 1px solid var(--accent); border-radius: 6px; font-weight: 600; white-space: nowrap; }
 .pr-body { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 0 0 12px; overflow-wrap: anywhere; }
 .pr-body summary { cursor: pointer; }
 .pr-shot { max-width: 620px; color: var(--muted); font-size: 12.5px; } .pr-shot summary { list-style: none; } .pr-shot summary span { display: flex; align-items: flex-start; gap: 8px; }
 .pr-shot img { min-width: 0; max-width: 100%; border: 1px solid var(--line); border-radius: 6px; } .pr-shot span img { flex: 0 1 50%; width: 50%; max-height: 420px; object-fit: cover; object-position: left top; }
+.pr-file, .pr-rest, .pr-diff { width: 100%; box-sizing: border-box; } .pr-file summary { display: flex; align-items: baseline; gap: 8px; min-height: 36px; align-content: center; list-style: none; font-size: 13px; } .pr-file summary span { flex: 1; min-width: 0; } .pr-file b { flex: none; }
+.pr-diff { max-height: 60vh; overflow-y: auto; padding: 6px 0; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); font: 11.5px/1.5 var(--mono); }
+.pr-diff span { display: block; padding: 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.diff-add { background: color-mix(in oklab, var(--accent) 14%, transparent); } .diff-del { background: color-mix(in oklab, var(--red) 12%, transparent); } .diff-at { color: var(--muted); }
 .pr-none { padding: 24px 0; }
 @container prs (min-width: 900px) {
   .pr-head, .pr-row { display: grid; grid-template-columns: 84px minmax(0, 1fr) 96px 70px 70px 146px 60px 118px 44px 82px; gap: 0 12px; }

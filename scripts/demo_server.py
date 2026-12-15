@@ -191,10 +191,11 @@ def install() -> None:
         server.report.build = lambda _s, _files, worked: (
             demo.REPORT if worked[0]["pane_id"] == "%8" else demo.NO_PR_REPORT)
     if hasattr(server, "pull_requests"):  # no export, clone or index is read
-        server.app.state.pr_board = SimpleNamespace(read=lambda *_: None, clones=SimpleNamespace(
+        server.app.state.pr_board = SimpleNamespace(read=lambda *_: None, diff=lambda *_: {
+            "lines": demo.PULL_DIFF.split("\n"), "more": 0}, clones=SimpleNamespace(
             shot=lambda _repo, _n, *shot: demo.pull_shot(*shot)))
         words = server.pull_requests.STATES, server.pr_export.IMPACT
-        server.pull_requests.report = lambda *_: demo.pull_requests(*words)
+        server.pull_requests.report = lambda _read, _states, of=None: demo.pull_requests(*words, of)
     # A fixed model menu, so the chat button shows on every machine whatever keys it holds;
     # the socket itself is dropped (the screenshot browser stubs it), so no provider is called.
     server.DOCS_MOUNTED = True  # the Docs link shows as on a real deploy, built or not

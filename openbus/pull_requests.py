@@ -84,9 +84,9 @@ def status(f: dict) -> tuple[str, str]:
 
 
 def _status(f: dict) -> tuple[str, str]:
-    """status(), but for threads that can't be counted. What its session can fix comes first: no one else's move
-    helps until then. One whose only next step is to ask for a review is no decision, so it
-    waits: counted as one, it buried the real ones."""
+    """status(), but for threads that can't be counted. What its session can fix comes first:
+    no one else's move helps until then. One whose only next step is to ask for a review is no
+    decision, so it waits: counted as one, it buried the real ones."""
     people = f["people"]
     if f.get("unlisted"):
         return "wait", "not in the export yet"
@@ -127,6 +127,12 @@ def _refs(states: list[dict]) -> dict[tuple[str, int], dict]:
     return {(q["repo"].lower(), q["number"]): q for s in states for q in s.get("prs") or []}
 
 
+def key_of(link: str) -> tuple[str, int] | None:
+    """The PR a GitHub link is to."""
+    repo, _, number = link.removeprefix("https://github.com/").partition("/pull/")
+    return (repo.lower(), int(number)) if repo.count("/") == 1 and number.isdecimal() else None
+
+
 class Board:
     """What the page shows, kept by one thread: read() answers with the last of it and starts
     the next look when one is due, so nothing is read unless someone asks."""
@@ -138,7 +144,7 @@ class Board:
         self._stopping = Event()
         # Now, as the daemon starts: what the checkout moves to later is not what runs.
         self._running = self._pool.submit(running, root)
-        self._looking, self._next, self._indexed = None, 0.0, 0.0
+        self._looking, self._looked, self._indexed = None, 0.0, 0.0
         self._found: dict[tuple[str, int], dict] = {}
         self._panes: dict[str, str] = {}  # session -> the pane it is open in
         self._openers: dict[tuple[str, int], tuple[str, float]] = {}  # agent_history.opened's
@@ -148,11 +154,12 @@ class Board:
         self._stopping.set()
         self._pool.shutdown(wait=False, cancel_futures=True)
 
-    def read(self, states: list[dict], rows: list[dict]) -> dict:
+    def read(self, states: list[dict], rows: list[dict], every: float = EVERY) -> dict:
         """The tracked PRs, from the panes' `states`; `rows` is the worktree scan's. The panes'
         own are there at once, by name, and filled in as they are looked up. `failed` is why
-        the export can't be read, if it can't: what was found last stands."""
-        if time.time() >= self._next and not self._stopping.is_set() \
+        the export can't be read, if it can't: what was found last stands. The next look is due
+        `every` seconds after the last: a place that shows a PR or two can wait longer."""
+        if time.time() >= self._looked + every and not self._stopping.is_set() \
                 and (self._looking is None or self._looking.done()):
             self._looking = self._pool.submit(self._look, states, rows)
         named = {} if self._complete else {
@@ -182,7 +189,14 @@ class Board:
         except Exception:
             logger.warning("pull requests: can't be read", exc_info=True)
             self._failed = "the pull requests can't be read"
-        self._next = time.time() + EVERY
+        self._looked = time.time()
+
+    def diff(self, repo: str, number: int, path: str) -> dict | None:
+        """A file's changed lines (Clones.diff): only of a PR kept here, and a file it changes."""
+        f = self._found.get((repo.lower(), number)) or {}
+        if path not in (p for p, *_ in f.get("files", ())):
+            return None
+        return self.clones.diff(repo.lower(), f["base_at"], f["head"], path)
 
     def _index(self) -> None:
         """Which session opened each PR, and which are open in a pane."""
@@ -193,9 +207,8 @@ class Board:
                        if (pane := tmux.running_pane(run, pids.get(run.get("tmux_pane"))))}
         out = {}
         for link, opener in agent_history.opened().items():
-            repo, _, number = link.removeprefix("https://github.com/").partition("/pull/")
-            if repo.count("/") == 1 and number.isdigit():
-                out[repo.lower(), int(number)] = opener
+            if key := key_of(link):
+                out[key] = opener
         self._openers = out
 
     def _fill(self, tracked: dict[tuple[str, int], str | None], rows: list[dict],
@@ -256,9 +269,9 @@ def whose(f: dict, opener: tuple[str, float] | None, panes: dict[str, str],
     return {"pane": lister or panes.get(f.get("kept")), "session_id": f.get("kept"), "listed": True}
 
 
-def report(read: dict, states: list[dict]) -> dict:
+def report(read: dict, states: list[dict], of: set[tuple[str, int]] | None = None) -> dict:
     """What GET /api/prs answers, from `read` (Board.read) and the panes' `states`: those the
-    user can decide on first, by how long they have waited."""
+    user can decide on first, by how long they have waited. `of` is the PRs wanted, if not all."""
     on_panes, here = {}, {s["pane_id"] for s in states}
     panes = {sid: pane for sid, pane in read["panes"].items() if pane in here}
     for s in sorted(states, key=lambda s: float(s.get("last_activity_at") or 0)):
@@ -268,14 +281,16 @@ def report(read: dict, states: list[dict]) -> dict:
                 on_panes[key] = (s["pane_id"], key in now)
     out = []
     for key, f in read["prs"].items():
+        if of is not None and key not in of:
+            continue
         state, why = status(f)
         if state == "ready" and not f["live"]:
             state, why = "notlive", "ready, but its latest commit is not in the running copy"
         out.append({**{k: f[k] for k in ("repo", "number", "title", "url", "size", "areas", "since",
-                                         "flags", "impact")},
+                                         "flags", "impact", "head")},
                     "files": len(f["files"]), "shots": f.get("shots", []),
                     "moved": None if f["moved"] is None else len(f["moved"]),
-                    "changed": f["files"][:60] if key in on_panes else [],
+                    "changed": f["files"][:60] if of or key in on_panes else [],
                     "state": state, "why": why, "group": place(state, key in on_panes),
                     "people": list(f["people"]), "threads": f.get("threads", 0),
                     # Not before the index was read: a lister would pass for its session.

@@ -35,6 +35,23 @@ that matters:
   requests on a pane's list that moved something, and no others. Where CI compared and nothing
   moved the page says so; without a comment it says nothing, as it can't know.
 
+## Where it opens
+
+The same entry (`pr-entry.js`) is on this page, in a pane's overview among its pull requests, and
+on the question of a session that asks about one, above the answers, in its pane and on its Needs
+you card. A question is where the decision is made, and a link to GitHub there was all it had to
+go on. The question keeps its own answers: a second Merge beside them would be two ways to say
+one thing. It is about the pull request it links and any of the pane's it names by number.
+
+Opened, an entry reads in the order a change is judged: lines, impact, the screen before and
+after, then its files, each opening on its changed lines. Those come out of local git one file at
+a time, on the tap, and only for a file the pull request changes; a long one is cut, and says by
+how much. One that is merged, or that the export has not got, stays the link it was.
+
+A pane waits for none of this: it shows the link, asks for its own few, and draws the entry when
+they come, at most once a minute for each. Such an ask has everything looked up again only every
+five minutes, where the page itself does so every half.
+
 ## The session a line leads to
 
 It is where Merge goes, so it has to be one that knows the work. In order:

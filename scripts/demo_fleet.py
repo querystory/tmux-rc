@@ -467,7 +467,7 @@ PULLS = [
      "reviewed and clean, no approval needed", 52, "%30", {"code": [14, 3]}),
     (412, "shop-web", "Checkout on one page", "ready", "reviewed and clean, no approval needed",
      31, "%9", {"code": [188, 310], "tests": [74, 20], "docs": [12, 0]}),
-    (413, "shop-api", "Retry refunds the payment provider dropped", "ready", "approved by mara",
+    (413, "shop-api", "Partial refunds in the payments service", "ready", "approved by mara",
      20, "%48", {"code": [64, 12], "tests": [90, 0]}),
     (81, "docs", "Explain the refund states", "ready", "reviewed and clean, no approval needed",
      9, "%20", {"docs": [64, 10]}),
@@ -479,7 +479,7 @@ PULLS = [
      "2 unresolved threads", 0.1, "%4", {"code": [126, 48], "tests": [57, 9]}),
     (77, "docs", "Reference pages for the v3 endpoints", "wait",
      "draft: its session is still building it", 0.2, "%21", {"docs": [420, 35]}),
-    (414, "shop-api", "Show the refund's bank reference", "wait", "review by mara", 0.4, "%48",
+    (414, "shop-api", "Refund button on the order page", "ready", "approved by mara", 4, "%48",
      {"code": [22, 3], "tests": [18, 0]}),
     (411, "shop-api", "Stop the stock count going below zero", "notlive",
      "ready, but its latest commit is not in the running copy", 7, "%47",
@@ -494,19 +494,46 @@ PULL_IMPACT = {
           ("none", "-"), ("none", "-")],
     412: [("lower", "One page replaces four, and their shared state is gone."), ("none", "-"),
           ("none", "-"), ("better", "The cart loads once for the whole checkout.")],
-    413: [("higher", "A second queue decides when a refund is tried again."), ("none", "-"),
+    413: [("higher", "A dropped refund is queued and tried again."), ("none", "-"),
           ("none", "-"), ("none", "-")]}
+# The files some of them change, with lines added and removed.
+PULL_FILES = {
+    412: [["src/checkout/CheckoutPage.tsx", 142, 38], ["src/checkout/total.ts", 46, 0],
+          ["src/checkout/steps/AddressStep.tsx", 0, 121],
+          ["src/checkout/steps/PaymentStep.tsx", 0, 151], ["tests/checkout.spec.ts", 74, 20],
+          ["docs/checkout.md", 12, 0]],
+    413: [["src/refunds/retry.py", 52, 4], ["src/refunds/provider.py", 12, 8],
+          ["tests/test_refund_retry.py", 90, 0]],
+    414: [["src/refunds/receipt.py", 22, 3], ["tests/test_receipt.py", 18, 0]]}
+PULL_DIFF = """@@ -12,7 +12,14 @@ from .provider import Provider, ProviderTimeout
+ MAX_TRIES = 3
+
+
+-def refund(order, provider):
+-    return provider.refund(order.payment_id, order.total)
++def refund(order, provider, queue):
++    \"\"\"Send a refund, and queue it again when the payment provider drops the call.\"\"\"
++    try:
++        return provider.refund(order.payment_id, order.total, idempotency_key=f"refund-{order.id}")
++    except ProviderTimeout:
++        if order.refund_tries < MAX_TRIES:
++            queue.later(refund, order, delay=60 * 2 ** order.refund_tries)
++        raise"""
 PULL_SHOTS = {412: ["wide-checkout", "mobile-checkout"], 377: ["mobile-search"]}
 
 
-def pull_requests(states: dict, impact: dict) -> dict:
+def pull_requests(states: dict, impact: dict, of: set | None = None) -> dict:
     """What GET /api/prs answers, with the words its `states` have."""
     return {"prs": [{
         "repo": f"example-org/{repo}", "number": n, "title": title, "state": state, "why": why,
-        "url": f"https://{ORG}/{repo}/pull/{n}", "size": size, "files": 3 * len(size),
+        "url": f"https://{ORG}/{repo}/pull/{n}", "size": size,
+        "files": len(PULL_FILES.get(n, size)),
         "areas": ["src", "tests", "docs"][:len(size)], "since": NOW - hours * 3600,
         "group": state if state in ("call", "ready") and pane else "more", "people": ["mara"],
-        "pane": pane, "session_id": f"demo-{n}", "listed": n == 81, "changed": [],
+        "pane": pane, "session_id": f"demo-{n}", "listed": n == 81,
+        "changed": PULL_FILES.get(n) or [
+            [{"code": "src/app.py", "tests": "tests/test_app.py", "docs": "docs/guide.md"}[kind],
+             *lines] for kind, lines in size.items()], "head": "5e1f", "threads": 0,
         "flags": ["Workflow changed"] if n == 388 else [],
         "impact": {"older": False, "lines": [
             {"name": name, "word": word, "why": why.strip("-")}
@@ -514,7 +541,8 @@ def pull_requests(states: dict, impact: dict) -> dict:
         if n in PULL_IMPACT else None,
         "shots": [[name, ["base", "head", "diff"]] for name in PULL_SHOTS.get(n, ())],
         "moved": len(PULL_SHOTS.get(n, ())) if repo == "shop-web" else None,
-    } for n, repo, title, state, why, hours, pane, size in PULLS], "states": states,
+    } for n, repo, title, state, why, hours, pane, size in PULLS
+        if not of or (f"example-org/{repo}", n) in of], "states": states,
         "read_at": NOW - 240, "complete": True, "failed": "", "configured": True}
 
 
