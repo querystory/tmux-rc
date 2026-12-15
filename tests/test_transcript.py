@@ -4,6 +4,7 @@ Claude or Codex session file located from the pane."""
 import json
 import os
 import subprocess
+import sys
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -118,6 +119,22 @@ def test_a_pane_reads_no_other_panes_registration_and_finds_its_transcript_once(
     moved.parent.mkdir()
     path.rename(moved)
     assert transcript._claude_file(pane) == moved
+
+
+def test_a_claude_started_off_its_launchers_main_thread_is_still_the_panes(homes):
+    """Linux lists a child under the thread that started it: a launcher written in Rust or
+    Go has its Claude in no list of the main thread's children."""
+    code = ("import subprocess, threading, sys\n"
+            "def run():\n p = subprocess.Popen(['sleep', '60']); print(p.pid, flush=True)\n"
+            " sys.stdin.read(); p.kill(); p.wait()\n"
+            "threading.Thread(target=run).start()")
+    with subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, text=True) as launcher:
+        pid = int(launcher.stdout.readline())
+        _write(homes / f"claude/sessions/{pid}.json", [{
+            "pid": pid, "sessionId": SID, "procStart": transcript._started(pid)}])
+        assert (transcript.claude_session(_pane(str(launcher.pid))) or {}).get("pid") == pid
+        launcher.stdin.close()
 
 
 def test_claude_new_user_message_clears_the_reply(homes):

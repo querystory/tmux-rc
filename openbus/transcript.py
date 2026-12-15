@@ -88,6 +88,15 @@ def _registration(path: Path, _stat: tuple) -> dict | None:
         return None
 
 
+@lru_cache(maxsize=8)
+def _above(_sessions: Path, _stat: tuple, names: tuple[str, ...]) -> dict[Path, frozenset[int]]:
+    """The processes above each registered one, worked out again only when a registration
+    comes or goes. Upwards, since a process started off its parent's main thread is in no
+    list of children that tmux.processes reads."""
+    return {_sessions / n: frozenset(tmux.ancestors(int(n.removesuffix(".json"))))
+            for n in names}
+
+
 _transcripts: dict[tuple[Path, str], Path] = {}  # (config dir, session) -> where it was found
 
 
@@ -144,13 +153,19 @@ def claude_session(pane: Pane) -> dict | None:
     pid, sessionId, cwd, status, ...) with its config dir as `home` and its transcript's
     path, None until written, as `transcript`; or None."""
     claude = _home(pane, "claude")
-    # Only the pane's own processes are looked up: every pane asks several times a tick, and
+    sessions = claude / "sessions"
+    try:
+        names = tuple(sorted(n for n in os.listdir(sessions)
+                             if n.endswith(".json") and n.removesuffix(".json").isdecimal()))
+    except OSError:
+        return None
+    # Only the pane's own registrations are read: every pane asks several times a tick, and
     # an account keeps a registration per process and a folder per project, by the hundred.
     # A crashed process leaves its file behind and its pid gets reused, so the process must
     # also have started when the registration says. With several running under the pane (one
     # suspended behind another), which is on screen is unknown.
-    files = [claude / "sessions" / f"{pid}.json"
-             for pid in (tmux.processes(pane.pid) if pane.pid else ())]
+    files = [f for f, above in _above(sessions, _stamp(sessions), names).items()
+             if pane.pid and int(pane.pid) in above]
     live = [reg for f in files if (reg := _registration(f, _stamp(f)))
             and _started(reg["pid"]) == str(reg["procStart"])]
     if len(live) != 1:
