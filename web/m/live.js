@@ -404,7 +404,11 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     });
   }
   function watchAudio(current) {
-    const changed = () => { audioStatus(current); resumeAudio(current); };
+    const changed = () => {
+      // A stopped context's clock stands still: a live stream's queue would play late after it.
+      if (current.continuous && current.capture.state !== "running") silence(current);
+      audioStatus(current); resumeAudio(current);
+    };
     current.capture.onstatechange = changed;
     current.output.onpause = changed;
     current.output.onplaying = changed;
@@ -455,8 +459,8 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   function playAudio(current, { data, sample_rate: sampleRate = PLAYBACK_RATE, continuous }) {
     const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
     const pcm = new Int16Array(bytes.buffer);
+    current.continuous = continuous;
     if (continuous) {
-      // A stopped context's clock stands still: what it would queue plays late, so drop it.
       if (current.play.state !== "running") return silence(current);
       if (current.playAt - current.play.currentTime > MAX_LAG_S && pcm.every((s) => Math.abs(s) < SILENT_PEAK)) return;
     }

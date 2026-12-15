@@ -981,6 +981,8 @@ def test_a_late_continuous_voice_skips_silence_until_it_has_caught_up():
     """GPT-Live's stream never pauses, so after a stall only skipped silence can bring
     playback back to the text; speech, and a reply sent ahead of real time, play whole."""
     _run_live(r"""
+let completed = false;
+process.once('beforeExit', () => assert.ok(completed, 'playback test left a pending promise'));
 (async () => {
   const say = (message) => sockets.at(-1).onmessage({data: JSON.stringify(message)});
   const open = async () => {
@@ -1013,6 +1015,11 @@ def test_a_late_continuous_voice_skips_silence_until_it_has_caught_up():
   // Speech with no silence in it is never cut, however late; an interruption drops it all.
   for (let i = 0; i < 40; i++) stream(5000);
   assert.ok(lag() > 4);
+  const onset = new Int16Array(1600); onset[1500] = -5000; // quiet, then a word begins
+  const count = ctx.played.length;
+  say({type: 'audio', data: Buffer.from(onset.buffer).toString('base64'), sample_rate: 16000,
+       continuous: true});
+  assert.equal(ctx.played.length, count + 1);
   say({type: 'interrupted'});
   assert.ok(ctx.played.filter((s) => s.at + 0.1 > ctx.currentTime).every((s) => s.stopped));
   stream(5000); assert.equal(ctx.played.at(-1).at, ctx.currentTime);
@@ -1023,6 +1030,12 @@ def test_a_late_continuous_voice_skips_silence_until_it_has_caught_up():
   for (let i = 0; i < 20; i++) stream(5000);
   assert.equal(ctx.played.length, before);
   ctx.denied = false; ctx.state = 'running';
+  stream(5000); assert.equal(ctx.played.at(-1).at, ctx.currentTime);
+  // Nor does the queue outlive a suspension in which nothing arrived.
+  for (let i = 0; i < 9; i++) stream(5000);
+  ctx.denied = true; ctx.state = 'suspended'; ctx.onstatechange(); await flush();
+  ctx.denied = false; ctx.state = 'running'; ctx.onstatechange(); await flush();
+  assert.ok(ctx.played.filter((s) => s.at + 0.1 > ctx.currentTime).every((s) => s.stopped));
   stream(5000); assert.equal(ctx.played.at(-1).at, ctx.currentTime);
   // A reconnect's new stream opens silent, which drains what the old one left.
   for (let i = 0; i < 30; i++) stream(5000);
@@ -1037,5 +1050,6 @@ def test_a_late_continuous_voice_skips_silence_until_it_has_caught_up():
   assert.equal(burst.played.length, 100);
   assert.ok(Math.abs(burst.played.at(-1).at - 9.9) < 1e-6);
   document.getElementById('voice-start').onclick();
+  completed = true;
 })().catch((error) => {console.error(error); process.exitCode = 1;});
 """)

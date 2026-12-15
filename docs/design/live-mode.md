@@ -53,12 +53,12 @@ this audio `continuous`, and the page, once playback is more than 0.3 s behind, 
 silent chunks until it is not. Ordinary arrival jitter takes up to about that much queue
 to absorb, so a smaller margin would trade delay nobody notices for gaps inside words.
 Silent means every sample under 100 of 32768 (-50 dBFS): pauses sit below that and speech
-tens of decibels above, and a join at that level cannot click. Speech is
-never dropped, so through an unbroken passage the delay holds (it does not grow) and goes at
+tens of decibels above, and a join at that level cannot click. Catching up
+never drops speech, so through an unbroken passage the delay holds (it does not grow) and goes at
 the next pauses. Playing slightly fast would shorten that, but it raises the pitch unless
 the audio is time-stretched, which is more code than a wait of seconds is worth. While
-the phone has suspended the audio, the stream is dropped, as on a call: it would
-otherwise all play late on return, and its words are on screen. Other providers send a
+the phone has suspended the audio, the stream is dropped, speech and queue included, as on
+a call: it would otherwise all play late on return, and its words are on screen. Other providers send a
 reply faster than real time and then stop, so their queue is the reply itself; that audio
 is unmarked and plays whole, pauses included.
 
