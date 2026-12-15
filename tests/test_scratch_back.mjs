@@ -49,19 +49,39 @@ test(`${engine}: leaving a scratch page returns to where it was opened`, { skip:
       assert.deepEqual(await at(page), before);
       await page.context().close();
     });
-    await t.test("its pane closing under it leaves the page open", async () => {
-      let closed = false;
-      const page = await open(PANE, (p) => p.route("**/api/state*", async (route) => {
-        const response = await route.fetch().catch(() => null), state = await response?.json().catch(() => null);
-        if (!state) return route.abort().catch(() => {});
-        if (closed) state.panes = state.panes.filter((q) => q.pane_id !== "%5");
-        await route.fulfill({ response, json: state }).catch(() => {});
-      }));
+    // /api/state through `edit`, once it is set; `refresh` has the app ask again.
+    const edited = (edit) => (p) => p.route("**/api/state*", async (route) => {
+      const response = await route.fetch().catch(() => null), state = await response?.json().catch(() => null);
+      if (!state) return route.abort().catch(() => {});
+      await route.fulfill({ response, json: edit(state) }).catch(() => {});
+    });
+    const refresh = (page) => page.evaluate(() => dispatchEvent(new Event("online")));
+    await t.test("its pane closing under it leaves the page open, over the list", async () => {
+      let panes = (all) => all;
+      const page = await open(PANE, edited((state) => ({ ...state, panes: panes(state.panes) })));
       await tap(page);
-      closed = true; await page.evaluate(() => dispatchEvent(new Event("online"))); // asks for the state again
+      panes = (all) => all.filter((p) => p.pane_id !== "%5"); await refresh(page);
       await page.waitForFunction(() => !location.hash.includes("pane="));
       assert.equal((await at(page)).reading, true);
-      await page.tap("#close-viewer"); await left(page, ""); // the list: the pane is gone
+      panes = (all) => all.map((p) => p.pane_id === "%5" ? { ...p, birth: 1 } : p); await refresh(page); // another pane, its id reused
+      await page.tap("#close-viewer"); await left(page, "");
+      await page.context().close();
+    });
+    await t.test("a Restore offer spent under it leaves the page open, over the dashboard", async () => {
+      let spent = false;
+      const page = await open("#view=dashboard", async (p) => {
+        await edited((state) => spent ? { ...state, tmux_running: !state.tmux_running } : state)(p);
+        await p.route("**/api/pins", (route) => route.fulfill({ json: [{ name: "checkout-variants", href: "checkout-variants/", title: "Checkout", icon: "" }] }));
+        await p.route("**/api/restore", (route) => spent ? route.fulfill({ json: { candidate: null } }) : route.continue());
+      });
+      await page.waitForSelector("#restore:not([hidden])", { state: "attached" });
+      await page.evaluate(() => document.getElementById("restore").click());
+      await page.waitForFunction(() => location.hash === "#view=restore");
+      await page.evaluate(() => document.getElementById("pin-checkout-variants").click()); await frame(page).waitFor();
+      spent = true; await refresh(page);
+      await page.waitForFunction(() => location.hash.startsWith("#view=dashboard"));
+      assert.equal((await at(page)).reading, true);
+      await page.tap("#close-viewer"); await left(page, "#view=dashboard");
       await page.context().close();
     });
     await t.test("the gallery's page, and a link's, return to the gallery", async () => {

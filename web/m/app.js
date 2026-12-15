@@ -362,12 +362,14 @@ const leaveChatFull = () => $("voice-dialog").classList.contains("max") && $("vo
 function navigate(id = null, nextView = "summary", { mode, acct = accounts.key(), draft } = {}) {
   let next = hashFor(id, nextView, acct) + (typeof draft === "string" ? `&draft=${encodeURIComponent(draft)}` : "");
   const current = location.hash.slice(1);
-  // Replaced, it is the app's move (a pane closed, an offer came): the page being read over it stays open.
-  if (mode === "replace") next = formatHash({ ...parseHash(next), open: parseHash(current).open });
+  // Replaced, it is the app's move (a pane closed, an offer came): the page being read over it stays
+  // open, and closing it shows this view, not the entry it was opened from.
+  const reading = mode === "replace" && parseHash(current).open;
+  if (reading) next = formatHash({ ...parseHash(next), open: reading });
   if (next !== current) {
     // A replaced entry keeps its state (a card's view stays "from its card"); a new screen starts bare.
     const how = mode || historyMode(current, next);
-    writeHash(next, how, how === "replace" ? history.state : null);
+    writeHash(next, how, how === "replace" && !reading ? history.state : null);
   }
   route();
 }
@@ -381,7 +383,7 @@ function navigate(id = null, nextView = "summary", { mode, acct = accounts.key()
 // The dashboard's views with a place of their own: the sidebar's rows and the phone's tabs.
 const PLACES = ["scratch-nav", "graph-nav", "scratch-tab", "usage-tab"];
 const openPage = (name) => { if (page !== name) { navigate(null, name); history.replaceState({ fromCard: true }, ""); } };
-const closePage = () => history.state?.fromCard ? history.back() : navigate(null, "dashboard", { mode: "replace" });
+const closePage = () => history.state?.fromCard && !viewer.open ? history.back() : navigate(null, "dashboard", { mode: "replace" });
 const stayPut = (opts) => navigate(active, active ? view : dashboard ? page || "dashboard" : "summary", opts);
 // Clear all: every filter (the states, the accounts and the search), not the grouping or the
 // sort, which are not filters; focus goes to the search box, else (a phone's dashboard or
