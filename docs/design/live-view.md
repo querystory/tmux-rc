@@ -254,10 +254,13 @@ woke it, and the tab would then ask again at once. Answers are made one at a tim
 same reason: tabs that ask while one is being made share the next. The accounts are shared
 the same way, since every tab asks for them when a pane opens or closes.
 
-A chart's history was the same mistake: FastAPI turns what a handler returns into JSON on the
-event loop, walking it in Python, so a few hundred buckets of many groups stopped everything
-else, a voice call's audio included. A big answer is now encoded where it was read. Whatever
-blocks the loop for a second next time is named in the log (`openbus/stall.py`).
+A chart's history held everything up twice over: FastAPI turned it into JSON on the event loop,
+and reading it decoded hundreds of inventories, whose garbage set off a collection that stops
+every thread. A worker thread cures only the first, so it is worked out in a process of its
+own. Caching its past buckets instead would be faster, but one long window outgrows any modest
+cache. What the daemon keeps for good is left out of later collections once it has started.
+Whatever still blocks the loop for a second, or collects for a fifth of one, is named in the
+log (`openbus/stall.py`).
 
 What is left is the watcher, which looks at every pane every tick. An unchanged pane should
 cost it a capture and little else, so anything it derives from a screen or a file is kept
