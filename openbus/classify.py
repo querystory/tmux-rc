@@ -1068,9 +1068,11 @@ def _quoted(text, visible: str, *, rows: bool = False, url: bool = False) -> int
     exact = f"({exact})"
     if url:
         # A hidden target matches only whole; any other target (its row breaks the terminal's
-        # wraps) is skipped uncounted, so a URL nested in one ("?next=(url)") is no sighting.
-        exact = (rf"\]\({exact}(?=\))|\]\((?:[^()\s]|\([^()\s]*\)|[ \t]*\n[ \t]*)*\)|"
-                 rf"(?:\A[ \t]*|(?<![/=?&#%])\n[ \t]*|(?<=\S)[ \t]+|[(\[<\"'`]){exact}"
+        # wraps, each onto a row with text, so no blank run can split two ways) is skipped
+        # uncounted, so a URL nested in one ("?next=(url)") is no sighting. Brackets and
+        # quotes open a URL only after a space or a row's start: "?to=(url)" nests it.
+        exact = (rf"\]\({exact}(?=\))|\]\((?:[^()\s]|\([^()\s]*\)|[ \t]*\n[ \t]*(?=\S))*\)|"
+                 rf"(?:\A[ \t]*|(?<![/=?&#%])\n[ \t]*|(?<=\S)[ \t]+)[(\[<\"'`]*{exact}"
                  rf"(?=[.,;:!?]?(?:[ \t)\]>\"'`]|[ \t]*\n[ \t]*$|\Z))")
     return sum(bool(m.lastindex)
                for m in re.finditer(exact, _FRAME_BARS_RE.sub("", visible), re.MULTILINE))

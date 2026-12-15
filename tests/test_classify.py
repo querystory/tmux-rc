@@ -2396,6 +2396,9 @@ KILN_URL = "https://kiln.example.com/login?code=Ab-Cd42"
     ("", f"[Sign in]({KILN_URL})", True),
     ("", f"[Sign in](https://redirect.example/?next=({KILN_URL}))", False),  # nested target
     ("", f"[Sign in](https://redirect.example/?next='{KILN_URL}')", False),
+    ("", f"[Sign in](https://redirect.example/?next=(({KILN_URL})))", False),  # nested twice
+    ("", f"https://redirect.example/?next=({KILN_URL})", False),  # bracketed in a bare URL
+    ("", f"(see {KILN_URL})", True),
     ("", f"{KILN_URL}.", True),  # a sentence's full stop ends the URL
     (f"Sign in at {KILN_URL}\n", f"{KILN_URL};v=2", False),  # any URL character goes on
     (f"Sign in at {KILN_URL}\n", f"https://x.example/?to={KILN_URL}", False),  # a redirect
@@ -2436,3 +2439,10 @@ def test_superseded_ask_survives_malformed_first_read_links(links):
     result = classify(_pane("claude"), capture, lambda *_: next(replies), reply=newest)
     assert result["question"]["prompt"] == newest
     assert "links" not in result
+
+
+def test_link_gate_skips_an_unfinished_target_over_blank_rows_quickly():
+    """An unclosed "[label](..." over padded blank rows is no sighting, and costs no
+    backtracking: a wrap inside a hidden target is onto a row with text."""
+    padded = "[Sign in](https://kiln.example.com/x" + "  \n  " * 40 + "\n"
+    assert classify_mod._quoted(KILN_URL, padded, url=True) == 0
