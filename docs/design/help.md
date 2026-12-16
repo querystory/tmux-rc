@@ -1,0 +1,83 @@
+# Help: what needs you, on one page
+
+Status: **implemented** (`openbus/help_session.py`, `openbus/help_page.py`, `openbus/help_prompt.txt`).
+
+Needs you works while two or three sessions wait. Past that it is a pile: cards in the order
+they were asked, each one a question without the facts to answer it. What the person lacks is
+not another list but the shape of it: which answer frees the most, what it frees, what that is
+worth, and what they would want to know before saying yes.
+
+With four or more waiting, a **Help** button stands beside Needs you. A tap has an agent read
+the whole fleet and draw that shape as one scratch page: a map from each decision to the work
+stuck behind it to what the person gets; each decision with its evidence, a recommendation and
+buttons; the pull requests that can merge, opening on their files; the finished sessions that
+still hold something; and how long everything else has been quiet.
+
+## Why an agent, and not a model call
+
+A question on a card can be hours old. The pull request it asks about may have merged, the
+service it waited for may be back. Finding that out means looking: at the screen, at GitHub, at
+another session that did the work meanwhile. A single model call sees what the daemon already
+holds, which is the thing that is out of date. So the maker is an agent, an ordinary session
+the person can open and talk to. Two parts of its data exist for this: questions that settled
+themselves, and what it could not check. Both are printed on the page.
+
+For the same reason the page only suggests. Each button is the scratch viewer's existing ask,
+which shows the line and waits for a tap.
+
+## Why data and a renderer, and not a page the agent writes
+
+The agent writes JSON, and code in this repository draws it. The design took several rounds to
+get right, and an agent writing HTML would reopen it on every run. A fixed shape also lets code
+refuse what would mislead: a button that names a closed pane, a wire to nothing, a pull request
+that has merged, a waiting session left out without a reason. The agent gets that list back and
+fixes its data. And whatever it writes, quoted from screens it read, is escaped in one place.
+
+The line between the two is judgement. What a decision is, what it frees and whether to take it
+come from the agent. Sizes, checks, diffs, names, totals and quiet times are read by the
+renderer, so the agent is never asked for a number it could get wrong.
+
+Quiet times are read from the transcripts. The app's own activity clock starts again when the
+machine restarts, and a fleet that had sat for a month then looks a day old. An agent whose
+transcript can't be read is counted as undated rather than guessed at.
+
+## Starting it
+
+The session opens like any the app starts: the first launcher that takes an opening prompt, as
+side by side uses them, in the folder where most sessions of that agent already sit. That folder
+is one the agent has been let into, so it does not open on a question of its own.
+
+There is one Help session. tmux holds the mark on its pane, so it is found again after the
+daemon restarts. A tap while it works opens the page. A tap once it is idle types one fixed
+line into it, and that is the only pane the route can type into: the mark, the process id and
+the app's own reading of the pane must all agree first. The page has one address, so a pinned or
+shared link always shows the latest; between a tap and the new page the last one stays up,
+marked as updating.
+
+## When a question moves on
+
+Each button carries the question its pane showed when the page was made. If the pane asks
+something else by the time the button is tapped, or nothing, the sheet says so above Send. It
+warns and does not refuse, because the question's wording is the parser's and a fresh reading of
+the same screen can word it differently; refusing would block good answers on a rewording.
+
+## Alternatives rejected
+
+- **A model call in the daemon.** Cheaper, and blind to the one thing that matters here.
+- **Running it on a timer.** It costs a full agent run, and the moment it is wanted is the
+  moment someone falls behind. The button appears then.
+- **Answering the routine questions itself.** That is the [operator](operator.md), which needs
+  a policy on what it may decide. This needs none, as it decides nothing.
+- **A page of everything.** Earlier versions listed every session by name. Past a few dozen
+  that is a wall; a conclusion and a dot for each say more.
+- **A new page each time.** It would leave a trail of stale ones, each with buttons to tap.
+
+## Limits
+
+- Other machines' sessions can be on the page, but their quiet times are read only here, so they
+  count as undated.
+- Claude's and Codex's transcripts can be dated; the other agents' can't yet.
+- GitHub's list of a pull request's files stops at a hundred, and a file's diff on the page at
+  four hundred lines. Both say so and link to the rest.
+- The page's text comes from screens, so a hostile one could steer the agent's advice. It cannot
+  send: that takes the person's tap on a sheet that quotes the line.

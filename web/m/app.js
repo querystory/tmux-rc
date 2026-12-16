@@ -509,7 +509,21 @@ function updateRow(button, pane) {
   html(button.querySelector(".row-acct"), accounts.badge(pane.pane_id));
   text(button.querySelector(".row-details"), [pane.tool, pane.model, pane.window_index !== "" && pane.window_index != null ? `Window ${pane.window_index}` : ""].filter(Boolean).join(" / "));
 }
-const renderSidebar = setupSidebar({ licon, reconcile, text, html, renderItems, logos: LOGOS, navigate, paneLink, leaveChatFull, notice, badge: accounts.badge,
+// Help, beside Needs you once enough waits there: an agent maps it all on one scratch page
+// (docs/design/help.md), which opens at once, as a placeholder the first time.
+const piledUp = () => panes.filter(asks).length >= 4;
+function helpButton(button = document.createElement("button")) {
+  Object.assign(button, { type: "button", className: "help-btn", title: "Map what needs you on one page", innerHTML: `${licon("circleHelp", 14)}Help` });
+  button.onclick = async () => {
+    button.disabled = true;
+    try { const { page } = await post("/api/help"); openPage("scratch"); viewScratch(new URL(page, location.href).href, "What needs you"); }
+    catch (err) { notice(`Help could not start: ${err.detail || err.message}`, 8000); }
+    button.disabled = false;
+  };
+  return button;
+}
+helpButton($("need-head").lastChild);
+const renderSidebar = setupSidebar({ licon, helpButton, piledUp, reconcile, text, html, renderItems, logos: LOGOS, navigate, paneLink, leaveChatFull, notice, badge: accounts.badge,
   active: () => active, wide: () => WIDE.matches, sending: () => sending, answers: answerOptions, answered: isAnswered, picked, asks, badgeOf, answer, compose, offers: (p) => offersOf(p).filter(isCommand), copy: copyText, linkPair,
   setFilter: (value) => { filter = value; stayPut(); }, setAgents: scope.pick,
   setSession: scope.pickSession, clearAll: clearFilters, outside: (p) => outside.has(p.pane_id), sort: () => sort, setSort, repaint: () => renderList() });
@@ -544,6 +558,8 @@ function renderList() {
   if (inline) { draft().append(inline); inline.editor.remove(); renderSidebar.drafts.delete(active); }
   renderSidebar.answers.prune(subset);
   if (WIDE.matches) { renderSidebar(subset, query, filter, more); placeRail(); placePill(); } else { $("app").classList.remove("rail"); placePill(); renderSidebar.marks(filter, more); renderPhoneList(subset, query); } // a folded sidebar's class would hide the chips
+  show("need-head", !WIDE.matches && String(filter) === "attention" && piledUp());
+  text($("need-head").firstChild, `${panes.filter(asks).length} need you`);
   show("empty", !subset.length);
   text($("empty"), emptyMessage(query));
   // Empty, while panes the filter hides need you: say so, a click from them.
@@ -1173,9 +1189,11 @@ $("close-viewer").onclick = () => viewer.close();
 let sendReady;
 function askSend(ask) {
   if (!ask) return;
-  const { pane, text: line } = ask, name = paneName(pane), go = $("send-go");
+  const { pane, text: line, changed } = ask, name = paneName(pane), go = $("send-go");
   text($("send-what"), `Send "${line}" to ${name}?`);
   text($("send-where"), `${pane.tool} in ${pane.session}, window ${pane.window_index}. Asked by ${new URL($("viewer-out").href).pathname}.`);
+  show("send-changed", changed);
+  text($("send-changed"), changed ? `${needsYou(pane) ? "Its question has changed" : "It has stopped asking"} since this page was made. Look at the pane before you send.` : "");
   go.disabled = true; clearTimeout(sendReady); sendReady = setTimeout(() => { go.disabled = false; }, 500);
   go.onclick = async () => { // still the same agent pane it named (the feed moved on meanwhile), and bound to it
     $("send-dialog").close();

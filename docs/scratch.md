@@ -115,7 +115,8 @@ them as any other site), so these are the only ways a page gets a word to an age
 
 The ask is `{intent: "send", pane, text}`, and the app checks it first: one line of at
 most 500 characters, no control characters, and a pane in the feed that runs an agent,
-never a plain shell, where the line would run as a command. The send is bound to the
+never a plain shell, where the line would run as a command. With `asked`, the question that
+pane showed when the page was made, the sheet warns when it asks something else by now. The send is bound to the
 pane's process as it was when asked, so a recycled id gets nothing. Only the page the
 viewer opened can ask: after its first load the app sandboxes the frame for every later
 document, so a page it navigates to runs no script (open such a page from the gallery or

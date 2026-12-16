@@ -168,10 +168,12 @@ export function setupSidebar(ctx) {
     node.innerHTML = '<button class="sb-fold"></button><button class="sb-icon"></button>';
     node.firstChild.onclick = () => { node._g.folds[node._g.id] = node._g.open; rerender(); };
     node.lastChild.onclick = () => { prefs.cards[node._g.id] = !node._g.cards; rerender(); };
+    node.firstChild.after(ctx.helpButton());
     return node;
   }
   function updateHead(node, g) {
     node._g = g;
+    node.children[1].hidden = g.id !== "need" || !ctx.piledUp();
     const fold = node.firstChild, density = node.lastChild, running = g.panes.filter(isRunning).length;
     fold.setAttribute("aria-expanded", String(g.open));
     ctx.html(fold, `${licon(g.open ? "chevronDown" : "chevron", 14)}${g.alert ? licon("alert", 13) : ""}<span class="l"></span><span class="c acct-badge">${running && g.id !== "run" ? `<i></i>${running} · ` : ""}${g.panes.length}</span>`);

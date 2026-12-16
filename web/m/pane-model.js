@@ -7,10 +7,12 @@ export const AGENT_TOOLS = new Set(["claude", "codex", "gemini", "antigravity", 
 // The page is agent-written, so: one line of at most 500 characters with nothing hidden in it
 // (no control or format character: no Enter, escape or bidi override), to a pane in the feed
 // that runs an agent. A plain shell would run the text as a command. Null for anything else.
-export function sendIntent({ intent, pane, text } = {}, panes = []) {
+// `asked`, the question the pane showed when the page was made ("" for none), says whether it
+// asks something else by now: the sheet warns, as the line may answer what is no longer asked.
+export function sendIntent({ intent, pane, text, asked } = {}, panes = []) {
   const target = panes.find((p) => p.pane_id === pane);
   const ok = intent === "send" && typeof text === "string" && text.trim() && [...text].length <= 500 && !/[\p{Cc}\p{Cf}]/u.test(text);
-  return ok && AGENT_TOOLS.has(target?.tool) ? { pane: target, text: text.trim() } : null;
+  return ok && AGENT_TOOLS.has(target?.tool) ? { pane: target, text: text.trim(), changed: typeof asked === "string" && asked !== (target.question?.prompt ?? "") } : null;
 }
 
 // A path under a home directory, as ~/…

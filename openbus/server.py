@@ -93,6 +93,7 @@ from . import (  # noqa: E402
     expunge,
     fit,
     google_quota,
+    help_session,
     mentions,
     plan_usage,
     report,
@@ -1537,6 +1538,32 @@ def _on_account(entry: dict, account: str | None) -> str | list[str] | None:
     return profile and accounts.command(profile["provider"], profile["dir"], entry["command"])
 
 
+@app.post("/api/help")
+def help_start(request: Request):
+    """Have an agent map what needs the user (help_session.py): its page, there at once as a
+    placeholder. The first launcher in the New session list that can be handed a prompt."""
+    refuse = partial(_refuse, request, "help", "")
+    _single_pane(refuse, "the Help session")
+    if not _scratch_dir:
+        refuse(409, "its page goes on Scratch, which is not set up here (TMUXRC_SCRATCH_DIR)")
+    path = tmux.server_path()
+    launcher = next((e for e in _launchers() if not (
+        side_by_side.solo(e) or _unavailable(e["command"], path))), None)
+    if launcher is None:
+        refuse(409, "no agent in the New session list can be started with a request")
+
+    def send(pane: str, pid: str, text: str) -> None:
+        _input_attempt(pane, _deliver_composer, pane, pid, [text])
+    try:
+        pane, how = help_session.start(launcher, Path(_scratch_dir),
+                                       list(app.state.watcher.states), _local_url(), send)
+    except (OSError, subprocess.CalledProcessError, tmux.PaneChangedError) as e:
+        refuse(502, f"its session did not start: {type(e).__name__}")
+    _audit(request, "help", pane, how)
+    _opened(pane)
+    return {"page": f"/scratch/{help_session.PAGE}/", "pane": pane, "how": how}
+
+
 @app.post("/api/launchers/models")
 def launcher_models_route(body: ModelsBody):
     """A POST, as it starts the agent: a foreign page must not (BrowserOriginMiddleware)."""
@@ -2970,6 +2997,13 @@ def _bind() -> tuple[str, int]:
     return os.environ.get("TMUXRC_HOST", "127.0.0.1"), int(os.environ.get("TMUXRC_PORT", "18030"))
 
 
+def _local_url() -> str:
+    """The app's address from this machine, where no login stands in front of it."""
+    host, port = _bind()
+    host = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(host, host)  # a wildcard: loopback
+    return f"http://{f'[{host}]' if ':' in host else host}:{port}"
+
+
 def _advertise_scratch() -> None:
     """Opt-in (TMUXRC_SCRATCH_ADVERTISE=1): export the served scratch dir, its public URL
     when TMUXRC_SCRATCH_URL is set, and a local URL (the public one sits behind the user's
@@ -2978,12 +3012,9 @@ def _advertise_scratch() -> None:
     tmux outlives the daemon, so whatever is no longer configured is removed, not kept."""
     if os.environ.get("TMUXRC_SCRATCH_ADVERTISE") != "1":
         return
-    host, port = _bind()
-    host = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(host, host)  # a wildcard: loopback
-    host = f"[{host}]" if ":" in host else host
     env = {"TMUXRC_SCRATCH_DIR": _scratch_dir,
            "TMUXRC_SCRATCH_URL": os.environ.get("TMUXRC_SCRATCH_URL") or None,  # "" = unset
-           "TMUXRC_SCRATCH_LOCAL_URL": f"http://{host}:{port}/scratch"}
+           "TMUXRC_SCRATCH_LOCAL_URL": f"{_local_url()}/scratch"}
     try:
         for name, value in env.items():
             tmux.set_env(name, value if _scratch_dir else None)

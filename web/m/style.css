@@ -982,7 +982,13 @@ dialog.beside .dialog-heading { min-height: var(--bar); }
 #expunge-caveat { color: var(--muted); font-size: 13px; }
 #expunge-confirm, #expunge-cancel, #send-go, #send-edit, #send-cancel { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 48px; margin-top: 16px; border: 1px solid var(--red); border-radius: 6px; font-weight: 600; }
 #send-go { border-color: var(--accent); color: var(--accent); }
+/* Help, beside Needs you: in the sidebar's group head, or a phone's line above the cards. */
+.help-btn:not([hidden]) { flex: none; display: inline-flex; align-items: center; gap: 5px; min-height: 26px; padding: 0 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--fg); font-size: 12.5px; font-weight: 600; }
+.help-btn:disabled { opacity: .5; }
+#need-head:not([hidden]) { display: flex; align-items: center; justify-content: space-between; padding: 6px 12px 6px 16px; }
+#need-head .help-btn { min-height: 44px; padding: 0 16px; border-radius: 22px; font-size: 14px; }
 #send-where { color: var(--muted); font-size: 13px; }
+#send-changed { color: var(--red); font-size: 14px; }
 #expunge-cancel, #send-edit, #send-cancel { margin-top: 8px; border-color: var(--line); font-weight: 400; }
 .header-picker-menu input { accent-color: var(--accent); }
 

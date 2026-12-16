@@ -1,0 +1,96 @@
+"""Help is one session: a tap starts it, finds it at work, or asks it again, and types into no
+other pane (docs/design/help.md)."""
+
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+from openbus import help_session, live, server, tmux
+from tests.test_new_session import sock  # noqa: F401  (a fixture: a private tmux socket)
+
+LAUNCHER = {"label": "Claude", "icon": "claude", "command": "sleep 30 #"}
+
+
+@pytest.fixture
+def tap(tmp_path, monkeypatch, request):
+    request.getfixturevalue("sock")
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setattr(help_session, "_asked", 0.0)
+    work, scratch, sent = tmp_path / "library", tmp_path / "scratch", []
+    work.mkdir()
+    scratch.mkdir()
+    other = tmux.new_session("library", str(work), "sleep 30")
+    here = {"pane_id": other, "birth": tmux.pane_pid(other), "tool": "claude",
+            "activity": "idle", "cwd": str(work)}
+
+    def go(**state):
+        """One tap, with the Help session (when there is one) reading as `state`."""
+        pane = help_session.session()
+        mine = [{"pane_id": pane[0], "birth": pane[1], "tool": "claude", **state}] if pane else []
+        return help_session.start(LAUNCHER, scratch, [here, *mine], "http://127.0.0.1:1",
+                                  lambda *a: sent.append(a))
+    go.sent, go.other, go.page, go.work = sent, other, scratch / "help", work
+    return go
+
+
+def meta(tap) -> dict:
+    return json.loads((tap.page / "meta.json").read_text())
+
+
+def test_a_tap_starts_one_session_where_its_kind_works_and_announces_the_page(tap):
+    pane, how = tap()
+    assert how == "started"
+    found = next(p for p in tmux.list_panes() if p.id == pane)
+    assert help_session.session() == (pane, found.pid)
+    assert found.cwd == str(tap.work)
+    assert meta(tap)["pane"] == pane
+    assert "updating" not in meta(tap)  # no page yet: a placeholder, not an update
+    command = tmux.run("display-message", "-p", "-t", pane, "#{pane_start_command}")
+    for word in ("help_prompt.txt", "openbus.help_page", str(tap.page), "http://127.0.0.1:1"):
+        assert word in command
+
+
+def test_a_tap_while_it_works_only_opens_the_page(tap):
+    pane, _ = tap()
+    help_session._asked = 0.0
+    for state in ({"activity": "running"}, {"activity": "waiting"}, {},
+                  {"activity": "idle", "agents": 2}, {"activity": "idle", "tool": "shell"}):
+        assert tap(**state) == (pane, "working")
+    assert tap.sent == []
+
+
+def test_a_tap_once_it_is_done_asks_it_again_and_nobody_else(tap):
+    pane, _ = tap()
+    (tap.page / "index.html").write_text("a page")
+    assert tap(activity="idle") == (pane, "working")  # just started: not yet seen at work
+    help_session._asked = 0.0
+    assert tap(activity="idle") == (pane, "again")
+    assert tap(activity="idle") == (pane, "working")  # the second of two quick taps
+    assert tap.sent == [(*help_session.session(), help_session.AGAIN)]
+    assert meta(tap)["updating"]
+
+
+def test_a_closed_session_is_started_anew_over_the_last_page(tap):
+    first, _ = tap()
+    (tap.page / "index.html").write_text("a page")
+    tmux.run("kill-pane", "-t", first)
+    pane, how = tap()
+    assert how == "started"
+    assert pane != first
+    assert meta(tap)["pane"] == pane
+    assert meta(tap)["updating"]
+
+
+def test_the_route_says_why_it_cannot(monkeypatch):
+    monkeypatch.setattr(server.tmux, "server_path", lambda: None)
+    monkeypatch.setattr(live, "open_window", lambda *_a, **_k: pytest.fail("nothing starts"))
+    client = TestClient(server.app, base_url="http://127.0.0.1")
+    monkeypatch.setattr(server, "_scratch_dir", None)
+    got = client.post("/api/help")
+    assert (got.status_code, "Scratch" in got.json()["detail"]) == (409, True)
+    monkeypatch.setattr(server, "_scratch_dir", "/nowhere")
+    monkeypatch.setattr(server, "_launchers",
+                        lambda: [{"label": "Shell", "icon": "shell", "command": "bash"}])
+    got = client.post("/api/help")
+    assert (got.status_code, "no agent" in got.json()["detail"]) == (409, True)

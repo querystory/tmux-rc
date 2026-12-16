@@ -1,0 +1,219 @@
+"""The Help page: the agent's data is checked against the app, everything else is looked up, and
+one renderer draws it (docs/design/help.md). The lending library here is invented."""
+
+import copy
+import io
+import json
+import time
+
+import pytest
+
+from openbus import help_page
+
+DAY = 86400
+NOW = time.time()
+SAMPLE = {
+    "headline": "One approval frees two releases",
+    "since": "The shelf scanner fix merged, and the catalogue import finished.",
+    "decisions": [
+        {"id": "fix", "move": "Merge the date fix", "note": "Approved. It frees two branches.",
+         "question": "Merge the due date fix?", "advice": "Do this first. I'd merge it.",
+         "panes": ["%1"],
+         "facts": [["The fix", "Loans made on the 31st no longer fall due a day late."],
+                   ["After that", "The reminder mail and the kiosk can run their tests."]],
+         "progress": [{"label": "checks passed", "count": 11, "kind": "done"},
+                      {"label": "still running", "count": 1}],
+         "pr": {"ref": "example-org/lending#12", "title": "Due dates at the end of a month",
+                "facts": [["Change", "Adds a month by the calendar, not by 30 days."],
+                          ["Watch out", "Loans already made keep their old due date."]]},
+         "buttons": [{"label": "Merge it", "pane": "%1",
+                      "text": "Merge #12 once its last check passes."}],
+         "links": [{"label": "See the loans", "url": "/scratch/loans/"}]},
+        {"id": "labels", "move": "Sort 60 book covers", "note": "45 of 105 done",
+         "question": "Finish the covers?", "advice": "Only you know the house style.",
+         "panes": ["%2"], "facts": [["It settles", "Which covers the kiosk shows first."]],
+         "progress": [{"label": "done", "count": 45, "kind": "done"},
+                      {"label": "left", "count": 60, "kind": "yours"}],
+         "buttons": [{"label": "Use my first picks", "pane": "%2",
+                      "text": "Use the 45 covers I sorted and leave the rest out."}]}],
+    "others": [{"id": "ana", "title": "Ana approves the poster", "note": "Sent on Monday"}],
+    "stuck": [
+        {"id": "mail", "title": "Reminder mail", "note": "Its tests need the fix", "pane": "%3",
+         "after": ["fix"], "gives": ["late"]},
+        {"id": "kiosk", "title": "Kiosk release", "note": "Waits for dates and covers",
+         "after": ["fix", "labels"], "gives": ["self"]},
+        {"id": "print", "title": "Poster printing", "note": "Booked for Friday",
+         "after": ["ana"], "gives": ["self"]}],
+    "gains": [{"id": "late", "title": "Fewer late books", "note": "A mail two days before"},
+              {"id": "self", "title": "Borrowing without a queue", "note": "At both doors"}],
+    "ready": [{"pr": {"ref": "example-org/lending#15", "title": "Search forgives typos",
+                      "facts": [["Change", "Matches a title one letter off."]]},
+               "pane": "%4", "button": {"label": "Merge after the fix", "pane": "%4",
+                                        "text": "Merge #15 once #12 has landed."}}],
+    "held": [{"heading": "Open risks", "risk": True, "items": [
+        {"title": "The backup has not run since June", "note": "The disk is full.",
+         "pane": "%5"}]},
+        {"heading": "To look at", "items": [
+            {"title": "Poster drafts", "note": "Three to choose from", "pane": "%4",
+             "url": "/scratch/posters/"}]}],
+    "settled": [{"pane": "%6", "why": "It asked for a password that has been set since."}],
+    "areas": {"Lending": ["%1", "%3", "%4"], "Kiosk": ["%2", "%5", "%6", "%7"]},
+    "unchecked": ["Whether the printer confirmed the date."],
+}
+
+
+def pane(n: int, **more) -> dict:
+    return {"pane_id": f"%{n}", "tool": "claude", "activity": "idle", "title": f"session {n}",
+            "headline": f"Did job {n} <b>", **more}
+
+
+PANES = {p["pane_id"]: p for p in [
+    pane(1, activity="waiting", question={"prompt": 'Merge "#12"?'}),
+    pane(2, activity="waiting", question={"prompt": "Which covers?"}), *map(pane, (3, 4, 5)),
+    pane(6, activity="waiting"), pane(7), pane(8)]}
+PR = {"title": "Dates", "state": "OPEN", "isDraft": False, "mergeable": "MERGEABLE",
+      "additions": 9, "deletions": 2, "changedFiles": 3,
+      "files": [{"path": "docs/dates.md", "additions": 1, "deletions": 0},
+                {"path": "tests/test_dates.py", "additions": 4, "deletions": 0},
+                {"path": "lending/dates.py", "additions": 4, "deletions": 2}],
+      "latestReviews": [{"author": {"login": "ana"}, "state": "APPROVED"}],
+      "statusCheckRollup": [{"status": "COMPLETED", "conclusion": "SUCCESS"},
+                            {"status": "IN_PROGRESS", "conclusion": ""}]}
+DIFF = """diff --git a/lending/dates.py b/lending/dates.py
+index 1..2 100644
+--- a/lending/dates.py
++++ b/lending/dates.py
+@@ -7,3 +7,5 @@ def due(day):
+ def due(day):
+-    return day + days(30)
+-
++    # </script><b>a month</b>
++    return add_month(day)
++
++
+ # end
+diff --git a/tests/test_dates.py b/tests/test_dates.py
+--- /dev/null
++++ b/tests/test_dates.py
+@@ -0,0 +1 @@
++assert due(JAN_31) == FEB_28
+"""
+
+
+@pytest.fixture
+def sample():
+    return copy.deepcopy(SAMPLE)
+
+
+def gh(args, _timeout):
+    return json.dumps(PR) if args[1] == "view" else DIFF
+
+
+def draw(data: dict, prs=None) -> str:
+    at = {f"%{n}": NOW - days * DAY for n, days in
+          ((1, .1), (2, .2), (3, 3), (4, 9), (5, 20), (6, 0), (7, 30))}
+    prs = prs or dict.fromkeys(("example-org/lending#12", "example-org/lending#15"))
+    return help_page.Page(help_page.Help(**data), PANES, at, prs, NOW).html()
+
+
+def wrong(data: dict) -> list[str]:
+    return help_page.problems(help_page.Help(**data), PANES)
+
+
+def test_the_sample_is_sound_and_every_part_is_drawn(sample, monkeypatch):
+    monkeypatch.setattr(help_page, "run_gh", gh)
+    assert wrong(sample) == []
+    page = draw(sample, {r: help_page.pull(r) for r in
+                         ("example-org/lending#12", "example-org/lending#15")})
+    for text in ("2 things need a decision from you. Another 2 sessions look finished",
+                 "3 files · 1 check running · approved by ana", "Code 6", "Tests 4", "Docs 1",
+                 "1 of your 8 sessions has been quiet for over a week", "Waiting 2 hours",
+                 "1 session with no date", "Not checked: Whether the printer"):
+        assert text in page, text
+    assert page.count('<i class="done"></i>') == 11 + 2  # a cell a check, and two legends
+    assert 'style="flex:60"' in page  # too many to count: a bar
+
+
+def test_nothing_from_an_agent_or_a_diff_becomes_markup(sample, monkeypatch):
+    monkeypatch.setattr(help_page, "run_gh", gh)
+    sample["decisions"][0]["question"] = '<img src=x onerror="go()">'
+    sample["held"][0]["items"][0]["url"] = 'https://example.org/"><script>'
+    page = draw(sample, {"example-org/lending#12": help_page.pull("example-org/lending#12"),
+                         "example-org/lending#15": None})
+    assert "<img" not in page
+    assert "Did job 5 <b>" not in page
+    assert page.count("<script") == page.count("</script>") == 3  # the page's own
+    assert 'data-asked="Merge &quot;#12&quot;?"' in page
+    assert "could not be read from GitHub" in page
+
+
+def test_names_that_lead_nowhere_are_listed(sample):
+    sample["stuck"][0].update(after=["fxi"], gives=["lat"])
+    sample["decisions"][1]["id"] = "fix"
+    sample["decisions"][0]["buttons"][0]["pane"] = "%99"
+    sample["settled"] = []
+    said = "\n".join(wrong(sample))
+    for text in ("id 'fix' is used twice", "after 'fxi' is no decision", "gives 'lat' is no gain",
+                 "gain late is given by nothing", "%99 is no open pane",
+                 "%6 waits on the person but"):
+        assert text in said, text
+    assert "%6" not in "\n".join(help_page.problems(help_page.Help(**sample), PANES, "%6"))
+
+
+@pytest.mark.parametrize("text", ["two\nlines", "x" * 501, "", "an \x1b escape",
+                                  f"hid{chr(0x202E)}den"])
+def test_a_button_holds_one_plain_line(sample, text):
+    sample["decisions"][0]["buttons"][0]["text"] = text
+    with pytest.raises(ValueError, match=r"decisions\.0\.buttons\.0\.text"):
+        help_page.Help(**sample)
+
+
+def test_a_diff_gives_each_file_its_own_lines():
+    by = help_page.hunks(DIFF + "diff --git a/old.txt b/old.txt\n--- a/old.txt\n+++ /dev/null\n"
+                         "@@ -1 +0,0 @@\n--- a/looks like a header\n")
+    assert by["lending/dates.py"][0] == "@@ -7,3 +7,5 @@ def due(day):"
+    assert by["tests/test_dates.py"] == ["@@ -0,0 +1 @@", "+assert due(JAN_31) == FEB_28"]
+    assert by["old.txt"] == ["@@ -1 +0,0 @@", "--- a/looks like a header"]
+
+
+@pytest.fixture
+def run(tmp_path, monkeypatch, sample):
+    """main() on the sample, with the app and GitHub stood in for."""
+    folder, source = tmp_path / "help", tmp_path / "data.json"
+    monkeypatch.setattr(help_page, "run_gh", gh)
+    monkeypatch.setattr(help_page, "said", lambda _panes: {})
+    monkeypatch.setattr(help_page.urllib.request, "urlopen",
+                        lambda *_a, **_k: io.BytesIO(state.encode()))
+    state = json.dumps({"panes": [*PANES.values(), pane(9, tool="shell")]})
+
+    def go(data=sample):
+        source.write_text(json.dumps(data))
+        return help_page.main([str(source), str(folder)])
+    return folder, go
+
+
+def test_a_run_writes_the_page_and_ends_the_update(run, sample):
+    folder, go = run
+    folder.mkdir()
+    help_page.note(folder, "%6", updating="Reading every session")
+    assert go() is None
+    meta = json.loads((folder / "meta.json").read_text())
+    assert (meta["pane"], meta["description"]) == ("%6", sample["headline"])
+    assert "updating" not in meta
+    assert "One approval frees two releases" in (folder / "index.html").read_text()
+
+
+def test_bad_data_writes_nothing_and_says_where(run, sample):
+    folder, go = run
+    sample["decisions"][0]["colour"] = "red"
+    sample["headline"] = "x" * 80
+    assert "decisions.0.colour: Extra inputs" in go()
+    assert "headline: String should have at most 60" in go()
+    assert not folder.exists()
+
+
+def test_a_pull_request_that_merged_is_no_question(run, monkeypatch):
+    folder, go = run
+    monkeypatch.setitem(PR, "state", "MERGED")
+    assert "example-org/lending#12 is merged now" in go()
+    assert not folder.exists()

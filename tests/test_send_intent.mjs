@@ -6,7 +6,7 @@ const panes = [{ pane_id: "%1", tool: "claude" }, { pane_id: "%2", tool: null },
 const ask = (text, pane = "%1", intent = "send") => sendIntent({ intent, pane, text }, panes);
 
 test("a line to an agent pane is asked, trimmed", () => {
-  assert.deepEqual(ask(" merge #12 "), { pane: panes[0], text: "merge #12" });
+  assert.deepEqual(ask(" merge #12 "), { pane: panes[0], text: "merge #12", changed: false });
   assert.equal(ask("merge #12", "%3").pane, panes[2]);
   assert.equal(ask("é".repeat(500)).text.length, 500);
 });
@@ -18,4 +18,13 @@ test("anything else is dropped", () => {
   for (const bad of ["merge\n#12", "rm -rf /\r", "\u001b[2J", "ok‮", "a\u0000", "é".repeat(501), "  ", 12, null, undefined])
     assert.equal(ask(bad), null, JSON.stringify(bad));
   assert.equal(sendIntent(undefined, panes), null);
+});
+
+test("a page that names the question it was made for learns it is no longer asked", () => {
+  const changed = (asked, prompt) => sendIntent({ intent: "send", pane: "%1", text: "yes", asked }, [{ ...panes[0], question: prompt && { prompt } }]).changed;
+  assert.equal(changed("Merge?", "Merge?"), false);
+  assert.equal(changed("Merge?", "Delete the branch?"), true);
+  assert.equal(changed("Merge?", null), true); // answered since
+  assert.equal(changed("", "Delete the branch?"), true); // asked nothing then
+  assert.equal(changed("", null), false);
 });
