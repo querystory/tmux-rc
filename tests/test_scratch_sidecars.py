@@ -162,6 +162,7 @@ def test_a_shot_runs_the_bundled_shell_in_a_throwaway_profile(tmp_path, monkeypa
     [argv] = runs
     assert argv[0] == str(shell) and "--headless" in argv
     assert "--proxy-bypass-list=<-loopback>;127.0.0.1:1" in argv  # nothing else reachable
+    assert "--password-store=basic" in argv  # nor the desktop's keyring, which may be locked
     profile = next(a for a in argv if a.startswith("--user-data-dir="))[16:]
     assert Path(profile).parent == Path(tempfile.gettempdir()) and not Path(profile).exists()
     # nothing of the home dir, the temp root aside (which may sit in it: TMPDIR=~/.cache/tmp)

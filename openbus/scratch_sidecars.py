@@ -221,8 +221,10 @@ def _description(root: Path, _url: str, item: dict) -> None:
 def _isolated(exe: str, profile: str, url: str) -> list[str]:
     """The headless shell in a fresh, throwaway profile. Every request but `url`'s host
     (serving's) goes to a proxy that isn't there, loopback included: a page could otherwise
-    frame a local or private-network service, which the shot would then publish."""
+    frame a local or private-network service, which the shot would then publish. Nor does it ask
+    the desktop's keyring for a key: one that is locked never answers, and no page loads."""
     return [exe, "--headless", "--no-first-run", "--hide-scrollbars", f"--user-data-dir={profile}",
+            "--password-store=basic",
             "--proxy-server=http://127.0.0.1:9",
             f"--proxy-bypass-list=<-loopback>;{urlsplit(url).netloc}"]
 
