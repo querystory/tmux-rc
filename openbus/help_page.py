@@ -359,8 +359,8 @@ def said(panes: dict[str, dict]) -> dict[str, float]:
 
 
 def ago(seconds: float) -> str:
-    for size, unit in ((DAY, "day"), (3600, "hour")):
-        if seconds >= 2 * size:
+    for least, size, unit in ((2 * DAY, DAY, "day"), (3600, 3600, "hour")):
+        if seconds >= least:
             return _n(int(seconds // size), unit)
     return _n(max(1, int(seconds // 60)), "minute")
 
@@ -457,7 +457,8 @@ class Page:
         if d.image and (src := picture(d.image)):  # else gone since: what it has without one
             return f'<img src="{src}" alt="{escape(d.image_alt)}">'
         parts = d.progress
-        if not parts and d.pr and (got := self.prs[d.pr.ref]):
+        if not parts and d.pr and (got := self.prs[d.pr.ref]) \
+                and got["mergeable"] != "CONFLICTING":  # its checks can't run: old ones say nothing
             parts = [Count(label=f"check{'' if n == 1 else 's'} {how}", count=n, kind=kind)
                      for n, how, kind in zip(checks(got), ("passed", "failed", "running"),
                                              ("done", "failed", "rest"), strict=True) if n]
@@ -570,7 +571,7 @@ class Page:
             lead += (f" Another {_n(k, 'session')} look{'s' if k == 1 else ''} finished but "
                      f"{'is' if k == 1 else 'are'} holding something for you.")
         stamp = datetime.fromtimestamp(self.now).astimezone()
-        parts += [f'<header><p class="date">{stamp:%A %-d %B, %H:%M}</p>'
+        parts += [f'<header><p class="date">{stamp:%A %-d %B, %-I:%M %p}</p>'
                   f'<h1>{escape(d.headline)}</h1><p class="lead">{lead}</p>'
                   + (f'<p class="since">{escape(d.since)}</p>' if d.since else "") + "</header>",
                   self.flow()]

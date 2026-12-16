@@ -5,6 +5,7 @@ import copy
 import io
 import json
 import time
+from datetime import datetime
 
 import pytest
 
@@ -130,6 +131,7 @@ def test_the_sample_is_sound_and_every_part_is_drawn(sample, monkeypatch):
     for text in ("2 things need a decision from you. Another 2 sessions look finished",
                  "3 files · checks pass · approved by ana", "Code 6", "Tests 4", "Docs 1",
                  "1 of your 8 sessions has been quiet for over a week", "Waiting 2 hours",
+                 f"{datetime.fromtimestamp(NOW).astimezone():%-I:%M %p}",
                  "Not drawn: 1 session with no date", "Not checked: Whether the printer"):
         assert text in page, text
     assert page.count('<i class="done"></i>') == 11 + 2  # a cell a check, and two legends
@@ -144,6 +146,18 @@ def test_a_decision_without_counts_shows_its_pull_requests_checks(sample, monkey
                                       help_page.pull("example-org/lending#12")))
     assert "1 check passed" in page
     assert "1 check running</span>" in page
+    monkeypatch.setitem(PR, "mergeable", "CONFLICTING")  # the checks of before the conflict
+    page = draw(sample, dict.fromkeys(("example-org/lending#12", "example-org/lending#15"),
+                                      help_page.pull("example-org/lending#12")))
+    assert "1 check passed" not in page
+    assert "conflicts with its base" in page
+
+
+@pytest.mark.parametrize(("minutes", "words"), [
+    (0, "1 minute"), (59, "59 minutes"), (60, "1 hour"), (114, "1 hour"), (47 * 60, "47 hours"),
+    (48 * 60, "2 days")])
+def test_a_wait_is_told_in_its_largest_unit(minutes, words):
+    assert help_page.ago(minutes * 60) == words
 
 
 def test_nothing_from_an_agent_or_a_diff_becomes_markup(sample, monkeypatch):

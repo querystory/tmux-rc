@@ -10,6 +10,7 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 
 from . import accounts, help_page, live, mentions, side_by_side, tmux
@@ -34,7 +35,25 @@ def session() -> tuple[str, str] | None:
                 None)
 
 
-def start(launcher: dict, root: Path, states: list[dict], app: str,
+def account(launcher: dict, cwd: str, usage: list[dict]) -> str | None:
+    """Another signed-in account (its config dir) when the plan of the one the launcher would
+    start on in `cwd` is used up, as plan usage has it; None to leave that be."""
+    provider = launcher.get("provider")
+    until = {d: max(ends) / 1000 for a in usage if a["provider"] == provider for d in a["dirs"]
+             if (ends := [w["resets_at"] for w in a["windows"]  # "7d Fable" limits one model
+                          if w["pct"] >= 100 and " " not in w["window"]])}
+    if side_by_side.starts_on(cwd).get(provider) not in until:
+        return None
+    names = {p["dir"]: p["name"] for p in accounts.profiles()
+             if p["provider"] == provider and p["signed_in"]}
+    if free := next((d for d in names if d not in until), None):
+        return free
+    raise ValueError("no account has plan left: " + ", ".join(
+        f"{names.get(d, accounts.tilde(d))} is out until "
+        f"{datetime.fromtimestamp(at).astimezone():%A %-I:%M %p}" for d, at in until.items()))
+
+
+def start(launcher: dict, root: Path, states: list[dict], app: str, usage: list[dict],
           send: Callable[[str, str, str], None]) -> tuple[str, str]:
     """The Help session's pane, and what the tap did: "started" it, asked it "again", or found
     it "working". Its page's meta.json is written here, so the link shows something at once.
@@ -47,6 +66,9 @@ def start(launcher: dict, root: Path, states: list[dict], app: str,
         if found := session():
             pane, pid = found
             state = next((s for s in states if (s.get("pane_id"), s.get("birth")) == found), {})
+            if state.get("activity") == "quota_blocked":
+                raise ValueError("its session is out of plan. Close it, and Help starts on an "
+                                 "account that has some left")
             if state.get("tool") not in AGENT_TOOLS or state.get("activity") != "idle" \
                     or state.get("agents") or time.time() - _asked < SETTLE:
                 if folder.exists():
@@ -58,15 +80,18 @@ def start(launcher: dict, root: Path, states: list[dict], app: str,
             # Where most sessions of its kind sit: a folder that agent has already been let into.
             homes = Counter(s["cwd"] for s in states if s.get("tool") == launcher["icon"]
                             and os.path.isdir(s.get("cwd") or ""))
+            cwd = homes.most_common(1)[0][0] if homes else os.path.expanduser("~")
             data = accounts.store_path().with_name("help.json")
             # -P: never an openbus of the folder it runs in.
             prompt = PROMPT.format(
                 brief=Path(__file__).with_name("help_prompt.txt"), app=app, data=data,
                 draw=shlex.join([sys.executable, "-P", "-m", "openbus.help_page", str(data),
                                  str(folder), app]))
-            pane, _ = live.open_window("Help", mentions.argv(
-                launcher["command"], *side_by_side.AGENTS[launcher["icon"]][0], prompt),
-                homes.most_common(1)[0][0] if homes else os.path.expanduser("~"))
+            command = mentions.argv(launcher["command"],
+                                    *side_by_side.AGENTS[launcher["icon"]][0], prompt)
+            if config := account(launcher, cwd, usage):
+                command = accounts.command(launcher["provider"], config, command)
+            pane, _ = live.open_window("Help", command, cwd)
             tmux.run("set-option", "-p", "-t", pane, MARK, "1")
             how = "started"
         if how != "working":  # else its page was deleted meanwhile

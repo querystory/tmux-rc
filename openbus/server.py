@@ -1559,7 +1559,8 @@ def help_start(request: Request):
         _input_attempt(pane, _deliver_composer, pane, pid, [text])
     try:
         pane, how = help_session.start(launcher, Path(_scratch_dir),
-                                       list(app.state.watcher.states), _local_url(), send)
+                                       list(app.state.watcher.states), _local_url(),
+                                       app.state.usage.report(), send)
     except ValueError as e:
         refuse(409, str(e))
     except (OSError, subprocess.CalledProcessError, tmux.PaneChangedError) as e:

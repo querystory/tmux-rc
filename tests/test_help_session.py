@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from openbus import help_session, live, server, tmux
 from tests.test_new_session import sock  # noqa: F401  (a fixture: a private tmux socket)
 
-LAUNCHER = {"label": "Claude", "icon": "claude", "command": "sleep 30 #"}
+LAUNCHER = {"label": "Claude", "icon": "claude", "provider": "claude", "command": "sleep 30 #"}
 
 
 @pytest.fixture
@@ -27,13 +27,15 @@ def tap(tmp_path, monkeypatch, request):
     here = {"pane_id": other, "birth": tmux.pane_pid(other), "tool": "claude",
             "activity": "idle", "cwd": str(work)}
 
+    usage = []
+
     def go(**state):
         """One tap, with the Help session (when there is one) reading as `state`."""
         pane = help_session.session()
         mine = [{"pane_id": pane[0], "birth": pane[1], "tool": "claude", **state}] if pane else []
-        return help_session.start(LAUNCHER, scratch, [here, *mine], "http://127.0.0.1:1",
+        return help_session.start(LAUNCHER, scratch, [here, *mine], "http://127.0.0.1:1", usage,
                                   lambda *a: sent.append(a))
-    go.sent, go.other, go.page, go.work = sent, other, scratch / "help", work
+    go.sent, go.page, go.work, go.usage = sent, scratch / "help", work, usage
     return go
 
 
@@ -72,6 +74,37 @@ def test_a_tap_once_it_is_done_asks_it_again_and_nobody_else(tap):
     assert tap(activity="idle") == (pane, "working")  # the second of two quick taps
     assert tap.sent == [(*help_session.session(), help_session.AGAIN)]
     assert meta(tap)["updating"]
+
+
+def out(config: str, resets: float = 1.8e12, window: str = "7d") -> dict:
+    return {"provider": "claude", "dirs": [config],
+            "windows": [{"window": window, "pct": 100.0, "resets_at": resets}]}
+
+
+def test_it_starts_on_an_account_with_plan_left(tap, monkeypatch):
+    usual = str(tap.work / "usual")
+    listed = [{"dir": d, "name": n, "provider": "claude", "signed_in": True}
+              for d, n in ((usual, "Library"), ("/other", "Museum"))]
+    monkeypatch.setattr(help_session.side_by_side, "starts_on", lambda _cwd: {"claude": usual})
+    monkeypatch.setattr(help_session.accounts, "profiles", lambda: listed)
+    look = help_session.account
+    assert look(LAUNCHER, "/", []) is None
+    assert look(LAUNCHER, "/", [out("/other")]) is None  # not the one it starts on
+    assert look(LAUNCHER, "/", [out(usual, window="7d Opus")]) is None  # one model's limit
+    tap.usage[:] = [out(usual), out("/other")]
+    with pytest.raises(ValueError, match=r"Library is out until \w+ \d+:\d\d [AP]M, Museum is"):
+        tap()
+    assert help_session.session() is None
+    tap.usage.pop()
+    pane, _ = tap()
+    command = tmux.run("display-message", "-p", "-t", pane, "#{pane_start_command}")
+    assert "CLAUDE_CONFIG_DIR=/other" in command
+
+
+def test_a_session_out_of_plan_says_so(tap):
+    tap()
+    with pytest.raises(ValueError, match="out of plan"):
+        tap(activity="quota_blocked")
 
 
 def test_a_closed_session_is_started_anew_over_the_last_page(tap):

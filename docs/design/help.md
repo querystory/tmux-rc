@@ -47,6 +47,10 @@ The session opens like any the app starts: the first launcher that takes an open
 side by side uses them, in the folder where most sessions of that agent already sit. That folder
 is one the agent has been let into, so it does not open on a question of its own.
 
+A session started on an account whose plan is used up would stop at its first word. So when plan
+usage says the account it would start on is out, it starts on the next signed-in account of that
+agent that is not, and with none left the tap says which are out and until when.
+
 There is one Help session. tmux holds the mark on its pane, so it is found again after the
 daemon restarts. A tap while it works opens the page. A tap once it is idle types one fixed
 line into it, and that is the only pane the route can type into: the mark, the process id and
