@@ -2,6 +2,7 @@
 other pane (docs/design/help.md)."""
 
 import json
+import shutil
 
 import pytest
 from fastapi.testclient import TestClient
@@ -14,6 +15,8 @@ LAUNCHER = {"label": "Claude", "icon": "claude", "command": "sleep 30 #"}
 
 @pytest.fixture
 def tap(tmp_path, monkeypatch, request):
+    if not shutil.which("tmux"):
+        pytest.skip("no tmux")
     request.getfixturevalue("sock")
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setattr(help_session, "_asked", 0.0)
@@ -43,7 +46,7 @@ def test_a_tap_starts_one_session_where_its_kind_works_and_announces_the_page(ta
     assert how == "started"
     found = next(p for p in tmux.list_panes() if p.id == pane)
     assert help_session.session() == (pane, found.pid)
-    assert found.cwd == str(tap.work)
+    assert tmux.run("display-message", "-p", "-t", pane, "#{pane_start_path}") == str(tap.work)
     assert meta(tap)["pane"] == pane
     assert "updating" not in meta(tap)  # no page yet: a placeholder, not an update
     command = tmux.run("display-message", "-p", "-t", pane, "#{pane_start_command}")
@@ -80,6 +83,15 @@ def test_a_closed_session_is_started_anew_over_the_last_page(tap):
     assert pane != first
     assert meta(tap)["pane"] == pane
     assert meta(tap)["updating"]
+
+
+def test_a_page_of_the_same_name_that_is_not_its_own_is_left_alone(tap):
+    tap.page.mkdir()
+    (tap.page / "meta.json").write_text('{"title": "How to get help"}')
+    with pytest.raises(ValueError, match="did not make"):
+        tap()
+    assert help_session.session() is None
+    assert meta(tap) == {"title": "How to get help"}
 
 
 def test_the_route_says_why_it_cannot(monkeypatch):

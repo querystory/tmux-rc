@@ -62,6 +62,7 @@ a.node:hover { border-color: var(--ink); }
 .vis img { display: block; width: 340px; height: 190px; object-fit: cover; object-position: top; border: 1px solid var(--line); border-radius: 6px; }
 dl { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 8px 16px; max-width: 640px; margin: 0; }
 dt { color: var(--muted); }
+.frees { display: none; }
 dd { margin: 0; }
 .act { display: flex; flex-direction: column; gap: 8px; }
 .act > :not(.btn:not(.alt)) { align-self: flex-start; min-height: 26px; padding-left: 2px; }
@@ -167,7 +168,7 @@ a.item:hover b { text-decoration: underline; text-underline-offset: 3px; }
   .dec:not(.open) > :not(.head) { display: none; }
   .who { gap: 0; margin: 0; }
   .body { grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 4px 0 24px; }
-  .vis.none { display: none; } .vis img { width: 100%; height: auto; aspect-ratio: 16 / 9; }
+  .frees { display: grid; } .vis.none { display: none; } .vis img { width: 100%; height: auto; aspect-ratio: 16 / 9; }
   .ses, .item { min-height: 44px; } .lane .ses { margin-top: -8px; padding: 0; } .notes .ses { min-height: 0; }
   .btn { min-height: 46px; } :is(.btn.alt, .lnk), .act > :not(.btn:not(.alt)) { min-height: 44px; }
   .pr { display: block; } .prh { gap: 12px; padding: 14px 0 14px 22px; } .pt b { font-size: 16px; } .ln { font-size: 13px; }

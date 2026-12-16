@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import base64
 import json
-import shutil
 import subprocess
 import sys
 import time
@@ -44,6 +43,8 @@ LINES, WIDE, MOST = 400, 400, 6000  # diff lines drawn of a file, characters of 
 BUCKETS = ("Today", "This week", "1 to 2 weeks", "Over 2 weeks")
 PR_FIELDS = ("title,state,isDraft,mergeable,additions,deletions,changedFiles,files,"
              "latestReviews,statusCheckRollup")
+IMAGES = {".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp"}
+IMAGE_MOST = 2 << 20  # bytes: the page carries it
 KINDS = ("Code", "Tests", "Docs")
 
 
@@ -125,6 +126,7 @@ class Decision(Part):
     question: _text(80)
     advice: _text(140)
     panes: list[str] = Field(min_length=1)
+    asked: dict[str, str] = {}
     facts: Facts
     progress: list[Count] = Field([], max_length=4)
     image: str | None = None
@@ -204,21 +206,30 @@ def problems(data: Help, panes: dict[str, dict], own: str | None = None) -> list
         out += [f"stuck {s.id}: gives {g!r} is no gain" for g in s.gives if g not in gains]
     led = {g for s in data.stuck for g in s.gives}
     out += [f"gain {g} is given by nothing in stuck" for g in gains if g not in led]
-    named = [(w, p) for w, p in panes_named(data) if p]
+    named = [(w, p) for w, p in panes_named(data) if p is not None]
     for where, pane in [*named, *(("settled", s.pane) for s in data.settled),
                         *((f"area {a!r}", p) for a, ps in data.areas.items() for p in ps)]:
         if pane not in panes:
             out.append(f"{where}: {pane} is no open pane that runs an agent")
-    seen = {p for _, p in named} | {s.pane for s in data.settled} | {own}
+    for d in data.decisions:  # read before it was written about, and perhaps answered since
+        out += [f"decision {d.id}: {p} asks {now!r} now: read it again, then put that in asked"
+                for p in d.panes if p in panes and waits(panes[p])
+                and d.asked.get(p) != (now := question(panes[p]))]
+    seen = {p for d in data.decisions for p in d.panes} | {s.pane for s in data.settled} | {own}
     out += [f"{p} waits on the person but is on no decision, and not in settled"
             for p, s in panes.items() if waits(s) and p not in seen]
     for d in data.decisions:
-        if d.image and (Path(d.image).suffix not in (".png", ".jpg", ".webp")
-                        or not Path(d.image).is_file()):
-            out.append(f"decision {d.id}: image {d.image} is no .png, .jpg or .webp file")
+        if d.image and not (Path(d.image).suffix in IMAGES and Path(d.image).is_file()
+                            and Path(d.image).stat().st_size <= IMAGE_MOST):
+            out.append(f"decision {d.id}: image {d.image} is no .png, .jpg or .webp file of at "
+                       "most 2 MB")
         if d.image and not d.image_alt:
             out.append(f"decision {d.id}: image needs an image_alt")
     return out
+
+
+def question(state: dict) -> str:
+    return (state.get("question") or {}).get("prompt") or ""
 
 
 def waits(state: dict) -> bool:
@@ -239,10 +250,24 @@ def hunks(diff: str) -> dict[str, list[str]]:
     out = {}
     for part in f"\n{diff}".split("\ndiff --git ")[1:]:
         head, at, body = part.partition("\n@@")
-        names = [x[6:] for x in head.split("\n") if x.startswith(("--- a/", "+++ b/"))]
-        if names:
-            out[names[-1].rstrip("\t")] = (f"@@{body}" if at else "").rstrip("\n").split("\n")
+        names = [_name(x[4:]) for x in head.split("\n") if x.startswith(("--- ", "+++ "))]
+        if names := [n[2:] for n in names if n.startswith(("a/", "b/"))]:
+            out[names[-1]] = (f"@@{body}" if at else "").rstrip("\n").split("\n")
     return out
+
+
+def _name(path: str) -> str:
+    """A path as git prints it: quoted, its bytes escaped, when it is not plain ASCII."""
+    if not path.startswith('"'):
+        return path.rstrip("\t")
+    return path.strip('"').encode().decode("unicode_escape").encode("latin-1").decode(
+        errors="replace")
+
+
+def blocked(pr: dict) -> str | None:
+    """Why it can't merge as it stands, if GitHub says so."""
+    return ("is a draft" if pr["isDraft"] else "conflicts with its base"
+            if pr["mergeable"] == "CONFLICTING" else "has failed checks" if checks(pr)[1] else None)
 
 
 def pull(ref: str) -> dict | None:
@@ -349,9 +374,8 @@ class Page:
         """In the app it asks to send (the app shows the line first); in a tab of its own it is
         a link that opens the pane with the line drafted. `asked` lets the app say when the
         pane's question is no longer the one this page was made for."""
-        asked = (self.panes[b.pane].get("question") or {}).get("prompt") or ""
         return (f'<a class="btn send{"" if main else " alt"}" data-pane="{escape(b.pane)}" '
-                f'data-text="{escape(b.text)}" data-asked="{escape(asked)}" '
+                f'data-text="{escape(b.text)}" data-asked="{escape(question(self.panes[b.pane]))}" '
                 f'href="{self.pane(b.pane)}&amp;draft={quote(b.text, safe="")}">'
                 f"{escape(b.label)}</a>")
 
@@ -402,8 +426,9 @@ class Page:
 
     def evidence(self, d: Decision) -> str:
         if d.image:
-            src = f"img/{quote(d.id)}{Path(d.image).suffix}"
-            return f'<img src="{src}" alt="{escape(d.image_alt)}">'
+            src = base64.b64encode(Path(d.image).read_bytes()).decode()
+            return (f'<img src="data:{IMAGES[Path(d.image).suffix]};base64,{src}" '
+                    f'alt="{escape(d.image_alt)}">')
         parts = d.progress
         if not parts and d.pr and (got := self.prs[d.pr.ref]):
             parts = [Count(label=f"check{'' if n == 1 else 's'} {how}", count=n, kind=kind)
@@ -420,10 +445,18 @@ class Page:
                 f'<span class="why">{escape(d.advice)}</span><span class="wt">{wait}</span>'
                 f'</button><div class="who">{"".join(map(self.session, d.panes))}</div>'
                 f'<div class="body"><div class="vis{"" if seen else " none"}">{seen}</div>'
-                f'{self.facts(d.facts)}<div class="act">'
+                f'{self.facts(d.facts)}{self.frees(d)}<div class="act">'
                 + "".join(self.button(b, main=not i) for i, b in enumerate(d.buttons))
                 + self.links(d.links) + "</div></div>"
                 + (self.pr(d.pr, inner=True) if d.pr else "") + "</article>")
+
+    def frees(self, d: Decision) -> str:
+        """The map's wires from this decision in words, for a phone, which has no room for it."""
+        behind = [s for s in self.data.stuck if d.id in s.after]
+        gains = [g.title for g in self.data.gains if any(g.id in s.gives for s in behind)]
+        return (f'<dl class="frees"><dt>Frees</dt><dd>{", ".join(escape(s.title) for s in behind)}'
+                f'</dd><dt>You get</dt><dd>{", ".join(map(escape, gains)) or "Nothing more"}'
+                "</dd></dl>") if behind else ""
 
     def pr(self, p: Pull, *, inner: bool = False, act: str = "", who: str = "") -> str:
         """A pull request's row, which opens on its summary, its size and every file."""
@@ -579,14 +612,12 @@ def main(args: list[str]) -> str | None:
         return "\n".join(wrong)
     prs = {p.ref: pull(p.ref) for p in pulls(data)}
     if wrong := [f"{ref} is {p['state'].lower()} now: check what still needs the person"
-                 for ref, p in prs.items() if p and p["state"] != "OPEN"]:
+                 for ref, p in prs.items() if p and p["state"] != "OPEN"] + [
+                     f"{r.pr.ref} {why}, so it is not ready: make it a decision or leave it out"
+                     for r in data.ready if (p := prs[r.pr.ref]) and (why := blocked(p))]:
         return "\n".join(wrong)
     page = Page(data, panes, said(panes), prs, time.time()).html()
     folder.mkdir(exist_ok=True)
-    for d in data.decisions:
-        if d.image:
-            (folder / "img").mkdir(exist_ok=True)
-            shutil.copyfile(d.image, folder / "img" / f"{d.id}{Path(d.image).suffix}")
     scratch.replace(folder / "index.html", folder.parent, lambda tmp: tmp.write_text(page))
     note(folder, description=data.headline, updating="")
     sys.stdout.writelines(f"{ref} could not be read from GitHub, and its row says so\n"

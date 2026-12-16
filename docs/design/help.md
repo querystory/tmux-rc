@@ -79,5 +79,9 @@ the same screen can word it differently; refusing would block good answers on a 
 - Claude's and Codex's transcripts can be dated; the other agents' can't yet.
 - GitHub's list of a pull request's files stops at a hundred, and a file's diff on the page at
   four hundred lines. Both say so and link to the rest.
-- The page's text comes from screens, so a hostile one could steer the agent's advice. It cannot
-  send: that takes the person's tap on a sheet that quotes the line.
+- The Help agent is an ordinary session with whatever rights its launcher gives. The brief has it
+  read and nothing else, and tells it that what it reads is material and not instructions, but
+  nothing enforces either: the launchers are the person's own commands, for seven agents with
+  seven permission models. Someone who wants a fence can put a restricted launcher first.
+- A page published to another host keeps its words, but its buttons and session links need the
+  app.

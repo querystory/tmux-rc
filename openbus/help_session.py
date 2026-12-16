@@ -12,7 +12,7 @@ from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 
-from . import accounts, help_page, live, mentions, side_by_side, tmux
+from . import accounts, help_page, live, mentions, scratch, side_by_side, tmux
 from .history import AGENT_TOOLS
 
 PAGE = "help"  # its scratch folder
@@ -34,14 +34,16 @@ def session() -> tuple[str, str] | None:
                 None)
 
 
-def start(launcher: dict, scratch: Path, states: list[dict], app: str,
+def start(launcher: dict, root: Path, states: list[dict], app: str,
           send: Callable[[str, str, str], None]) -> tuple[str, str]:
     """The Help session's pane, and what the tap did: "started" it, asked it "again", or found
     it "working". Its page's meta.json is written here, so the link shows something at once.
     `send(pane, pid, text)` types, and only ever into the session started here."""
     global _asked  # noqa: PLW0603 - one session, so one clock
     with _ONE:
-        folder, how = scratch / PAGE, "working"
+        folder, how = root / PAGE, "working"
+        if folder.exists() and scratch.load(folder / "meta.json", {}).get("made_by") != PAGE:
+            raise ValueError(f"Scratch has a page named {PAGE} that Help did not make. Rename it.")
         if found := session():
             pane, pid = found
             state = next((s for s in states if (s.get("pane_id"), s.get("birth")) == found), {})
@@ -71,7 +73,8 @@ def start(launcher: dict, scratch: Path, states: list[dict], app: str,
             _asked = time.time()
         folder.mkdir(exist_ok=True)
         drawn = (folder / "index.html").exists()
-        help_page.note(folder, pane, updating="Reading every session" if drawn else "",
+        help_page.note(folder, pane, made_by=PAGE,
+                       updating="Reading every session" if drawn else "",
                        **({} if drawn else {"description": "What to decide, what is stuck behind "
                                             "it and what you get. Reading every session now."}))
         return pane, how

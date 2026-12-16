@@ -18,7 +18,7 @@ SAMPLE = {
     "decisions": [
         {"id": "fix", "move": "Merge the date fix", "note": "Approved. It frees two branches.",
          "question": "Merge the due date fix?", "advice": "Do this first. I'd merge it.",
-         "panes": ["%1"],
+         "panes": ["%1"], "asked": {"%1": 'Merge "#12"?'},
          "facts": [["The fix", "Loans made on the 31st no longer fall due a day late."],
                    ["After that", "The reminder mail and the kiosk can run their tests."]],
          "progress": [{"label": "checks passed", "count": 11, "kind": "done"},
@@ -31,7 +31,8 @@ SAMPLE = {
          "links": [{"label": "See the loans", "url": "/scratch/loans/"}]},
         {"id": "labels", "move": "Sort 60 book covers", "note": "45 of 105 done",
          "question": "Finish the covers?", "advice": "Only you know the house style.",
-         "panes": ["%2"], "facts": [["It settles", "Which covers the kiosk shows first."]],
+         "panes": ["%2"], "asked": {"%2": "Which covers?"},
+         "facts": [["It settles", "Which covers the kiosk shows first."]],
          "progress": [{"label": "done", "count": 45, "kind": "done"},
                       {"label": "left", "count": 60, "kind": "yours"}],
          "buttons": [{"label": "Use my first picks", "pane": "%2",
@@ -150,6 +151,7 @@ def test_nothing_from_an_agent_or_a_diff_becomes_markup(sample, monkeypatch):
     page = draw(sample, {"example-org/lending#12": help_page.pull("example-org/lending#12"),
                          "example-org/lending#15": None})
     assert "<img" not in page
+    assert "You get</dt><dd>Fewer late books, Borrowing without a queue" in page  # a phone's map
     assert "Did job 5 <b>" not in page
     assert page.count("<script") == page.count("</script>") == 3  # the page's own
     assert 'data-asked="Merge &quot;#12&quot;?"' in page
@@ -177,11 +179,41 @@ def test_a_button_holds_one_plain_line(sample, text):
         help_page.Help(**sample)
 
 
+def test_a_question_that_moved_on_is_sent_back(sample):
+    sample["decisions"][0]["asked"] = {"%1": "Rebase first?"}
+    sample["decisions"][1]["asked"] = {}
+    said = "\n".join(wrong(sample))
+    assert "decision fix: %1 asks 'Merge \"#12\"?' now" in said
+    assert "decision labels: %2 asks 'Which covers?' now" in said
+
+
+def test_a_waiting_session_is_a_decision_wherever_else_it_is_named(sample):
+    sample["settled"] = []
+    sample["held"][0]["items"][0]["pane"] = "%6"
+    sample["stuck"][1]["pane"] = ""
+    said = "\n".join(wrong(sample))
+    assert "%6 waits on the person but" in said
+    assert "stuck kiosk:  is no open pane" in said
+
+
+def test_a_picture_travels_in_the_page(sample, tmp_path):
+    shot = tmp_path / "shot.png"
+    shot.write_bytes(b"pixels")
+    sample["decisions"][0].update(image=str(shot), image_alt='A "cover"')
+    assert wrong(sample) == []
+    assert '<img src="data:image/png;base64,cGl4ZWxz" alt="A &quot;cover&quot;">' in draw(sample)
+    sample["decisions"][0].update(image=str(tmp_path / "notes.txt"), image_alt=None)
+    assert len(wrong(sample)) == 2  # no picture, and nothing to read out
+
+
 def test_a_diff_gives_each_file_its_own_lines():
     by = help_page.hunks(DIFF + "diff --git a/old.txt b/old.txt\n--- a/old.txt\n+++ /dev/null\n"
                          "@@ -1 +0,0 @@\n--- a/looks like a header\n")
     assert by["lending/dates.py"][0] == "@@ -7,3 +7,5 @@ def due(day):"
     assert by["tests/test_dates.py"] == ["@@ -0,0 +1 @@", "+assert due(JAN_31) == FEB_28"]
+    assert list(help_page.hunks('diff --git "a/b\\303\\251.py" "b/b\\303\\251.py"\n'
+                                '--- "a/b\\303\\251.py"\n+++ "b/b\\303\\251.py"\n@@ -1 +1 @@\n'
+                                )) == ["b\u00e9.py"]
     assert by["old.txt"] == ["@@ -1 +0,0 @@", "--- a/looks like a header"]
 
 
@@ -225,4 +257,17 @@ def test_a_pull_request_that_merged_is_no_question(run, monkeypatch):
     folder, go = run
     monkeypatch.setitem(PR, "state", "MERGED")
     assert "example-org/lending#12 is merged now" in go()
+    assert not folder.exists()
+
+
+@pytest.mark.parametrize(("change", "why"), [
+    ({"isDraft": True}, "is a draft"), ({"mergeable": "CONFLICTING"}, "conflicts with its base"),
+    ({"statusCheckRollup": [{"state": "FAILURE"}]}, "has failed checks")])
+def test_a_pull_request_that_cannot_merge_is_not_ready(run, monkeypatch, change, why):
+    folder, go = run
+    for key, value in change.items():
+        monkeypatch.setitem(PR, key, value)
+    said = go()
+    assert f"example-org/lending#15 {why}, so it is not ready" in said
+    assert "#12" not in said  # a decision's own may be any of these
     assert not folder.exists()

@@ -6,7 +6,7 @@ const panes = [{ pane_id: "%1", tool: "claude" }, { pane_id: "%2", tool: null },
 const ask = (text, pane = "%1", intent = "send") => sendIntent({ intent, pane, text }, panes);
 
 test("a line to an agent pane is asked, trimmed", () => {
-  assert.deepEqual(ask(" merge #12 "), { pane: panes[0], text: "merge #12", changed: false });
+  assert.deepEqual(ask(" merge #12 "), { pane: panes[0], text: "merge #12", asked: undefined, changed: false });
   assert.equal(ask("merge #12", "%3").pane, panes[2]);
   assert.equal(ask("é".repeat(500)).text.length, 500);
 });

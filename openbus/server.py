@@ -1560,6 +1560,8 @@ def help_start(request: Request):
     try:
         pane, how = help_session.start(launcher, Path(_scratch_dir),
                                        list(app.state.watcher.states), _local_url(), send)
+    except ValueError as e:
+        refuse(409, str(e))
     except (OSError, subprocess.CalledProcessError, tmux.PaneChangedError) as e:
         refuse(502, f"its session did not start: {type(e).__name__}")
     _audit(request, "help", pane, how)

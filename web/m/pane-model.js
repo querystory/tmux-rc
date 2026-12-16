@@ -12,7 +12,7 @@ export const AGENT_TOOLS = new Set(["claude", "codex", "gemini", "antigravity", 
 export function sendIntent({ intent, pane, text, asked } = {}, panes = []) {
   const target = panes.find((p) => p.pane_id === pane);
   const ok = intent === "send" && typeof text === "string" && text.trim() && [...text].length <= 500 && !/[\p{Cc}\p{Cf}]/u.test(text);
-  return ok && AGENT_TOOLS.has(target?.tool) ? { pane: target, text: text.trim(), changed: typeof asked === "string" && asked !== (target.question?.prompt ?? "") } : null;
+  return ok && AGENT_TOOLS.has(target?.tool) ? { pane: target, text: text.trim(), asked, changed: typeof asked === "string" && asked !== (target.question?.prompt ?? "") } : null;
 }
 
 // A path under a home directory, as ~/…
