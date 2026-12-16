@@ -74,6 +74,7 @@ dd { margin: 0; }
 i { background: var(--soft); }
 i:is(.done, .Code) { background: var(--ink); }
 i.yours { background: var(--yours); }
+i.failed { background: var(--red); }
 i:is(.quiet, .Tests) { background: var(--quiet); }
 i.Docs { background: #dbe2dd; }
 

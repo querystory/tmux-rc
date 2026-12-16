@@ -103,7 +103,7 @@ class Pull(Part):
 class Count(Part):
     label: _text(40)
     count: int = Field(ge=1)
-    kind: str = Field("rest", pattern="^(done|yours|rest)$")
+    kind: str = Field("rest", pattern="^(done|yours|failed|rest)$")
 
 
 class Node(Part):
@@ -267,18 +267,25 @@ def pull(ref: str) -> dict | None:
     return got
 
 
+def checks(pr: dict) -> list[int]:
+    """How many of its checks passed, failed and still run; one skipped is none of these."""
+    said = [c.get("conclusion") or c.get("state") or c.get("status")
+            for c in pr["statusCheckRollup"] or []]
+    return [sum(c in group for c in said) for group in (
+        ("SUCCESS", "NEUTRAL"), ("FAILURE", "ERROR", "TIMED_OUT", "STARTUP_FAILURE", "CANCELLED",
+                                 "ACTION_REQUIRED", "STALE"),
+        ("IN_PROGRESS", "QUEUED", "PENDING", "EXPECTED", "WAITING", "REQUESTED"))]
+
+
 def standing(pr: dict) -> str:
     """Its size, checks and approvals in one line."""
-    checks = [c.get("conclusion") or c.get("state") or c.get("status")
-              for c in pr["statusCheckRollup"] or []]
-    bad = sum(c in ("FAILURE", "ERROR", "TIMED_OUT", "STARTUP_FAILURE") for c in checks)
-    going = sum(c in ("IN_PROGRESS", "QUEUED", "PENDING", "EXPECTED", "WAITING") for c in checks)
+    passed, bad, going = checks(pr)
     by = [r["author"]["login"] for r in pr["latestReviews"] if r["state"] == "APPROVED"]
     return " · ".join([
         _n(pr["changedFiles"], "file"),
         "conflicts with its base" if pr["mergeable"] == "CONFLICTING" else
         f"{_n(bad, 'check')} failed" if bad else f"{_n(going, 'check')} running" if going else
-        "checks pass" if checks else "no checks",
+        "checks pass" if passed else "no checks",
         f"approved by {' and '.join(by)}" if by else "not approved",
         *(["draft"] if pr["isDraft"] else [])])
 
@@ -361,17 +368,22 @@ class Page:
             at = f' href="{to}"' if to else ""
             return (f'<{tag} class="node {cls}" id="n-{escape(n.id)}"{at} {extra}>'
                     f"<b>{escape(title or n.title)}</b><small>{escape(n.note)}</small></{tag}>")
+        # Each column in the order of the one before it, so few wires cross.
+        moves = [x.id for x in (*d.decisions, *d.others)]
+        behind = sorted(d.stuck, key=lambda s: min(map(moves.index, s.after)))
+        given = [g for s in behind for g in s.gives]
+        gains = sorted(d.gains, key=lambda g: given.index(g.id))
         first = [node(x, "" if i else "big", f"#d-{quote(x.id)}", "data-to", x.move)
                  for i, x in enumerate(d.decisions)] + [node(o, "other") for o in d.others]
         others = {o.id for o in d.others}
         stuck = [node(s, "other" if set(s.after) <= others else "",
                       self.pane(s.pane) if s.pane else "",
-                      f'target="_blank" {self.hover(s.pane)}' if s.pane else "") for s in d.stuck]
-        wires = [[a, s.id, "other" if a in others else "yours"] for s in d.stuck for a in s.after]
+                      f'target="_blank" {self.hover(s.pane)}' if s.pane else "") for s in behind]
+        wires = [[a, s.id, "other" if a in others else "yours"] for s in behind for a in s.after]
         wires += [[s.id, g, "other" if set(s.after) <= others else ""]
-                  for s in d.stuck for g in s.gives]
+                  for s in behind for g in s.gives]
         cols = [("Your move", first), ("Stuck behind it <span>(click to open the session)</span>",
-                                       stuck), ("What you get", [node(g, "out") for g in d.gains])]
+                                       stuck), ("What you get", [node(g, "out") for g in gains])]
         return ('<section class="flow"><svg id="wires" aria-hidden="true"></svg>' + "".join(
             f'<div class="col"><h3>{h}</h3>{"".join(nodes)}</div>' for h, nodes in cols)
             + "</section>" + _json("wiredata", wires)) if d.stuck else ""
@@ -380,7 +392,7 @@ class Page:
         """Cells to count for a few dozen, a split bar for more."""
         total = sum(p.count for p in parts)
         if total <= 40:
-            cols = next((c for c in (10, 9, 8, 7) if not total % c), 10) if total > 10 else total
+            cols = next((c for c in (10, 9, 8, 7) if total > 10 and not total % c), 10)
             drawn = (f'<div class="cells" style="--c:{cols}" aria-hidden="true">' + "".join(
                 f'<i class="{p.kind}"></i>' * p.count for p in parts))
         else:
@@ -392,7 +404,12 @@ class Page:
         if d.image:
             src = f"img/{quote(d.id)}{Path(d.image).suffix}"
             return f'<img src="{src}" alt="{escape(d.image_alt)}">'
-        return self.progress(d.progress) if d.progress else ""
+        parts = d.progress
+        if not parts and d.pr and (got := self.prs[d.pr.ref]):
+            parts = [Count(label=f"check{'' if n == 1 else 's'} {how}", count=n, kind=kind)
+                     for n, how, kind in zip(checks(got), ("passed", "failed", "running"),
+                                             ("done", "failed", "rest"), strict=True) if n]
+        return self.progress(parts) if parts else ""
 
     def decision(self, d: Decision) -> str:
         asked = [self.at[p] for p in d.panes if p in self.at and waits(self.panes[p])]
@@ -474,8 +491,8 @@ class Page:
                 + '<section class="sit"><div class="r hd"><span></span>'
                 + "".join(f"<span>{b}</span>" for b in BUCKETS)
                 + f'<span class="n">Over a week</span></div>{drawn}</section>'
-                + (f'<p class="cap">{_n(undated, "session")} with no date that could be read '
-                   "not drawn.</p>" if undated else ""))
+                + (f'<p class="cap">Not drawn: {_n(undated, "session")} with no date that could be '
+                   "read.</p>" if undated else ""))
 
     def html(self) -> str:
         d, parts = self.data, []

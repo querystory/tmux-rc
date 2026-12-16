@@ -128,10 +128,19 @@ def test_the_sample_is_sound_and_every_part_is_drawn(sample, monkeypatch):
     for text in ("2 things need a decision from you. Another 2 sessions look finished",
                  "3 files · 1 check running · approved by ana", "Code 6", "Tests 4", "Docs 1",
                  "1 of your 8 sessions has been quiet for over a week", "Waiting 2 hours",
-                 "1 session with no date", "Not checked: Whether the printer"):
+                 "Not drawn: 1 session with no date", "Not checked: Whether the printer"):
         assert text in page, text
     assert page.count('<i class="done"></i>') == 11 + 2  # a cell a check, and two legends
     assert 'style="flex:60"' in page  # too many to count: a bar
+
+
+def test_a_decision_without_counts_shows_its_pull_requests_checks(sample, monkeypatch):
+    monkeypatch.setattr(help_page, "run_gh", gh)
+    sample["decisions"][0]["progress"] = []
+    page = draw(sample, dict.fromkeys(("example-org/lending#12", "example-org/lending#15"),
+                                      help_page.pull("example-org/lending#12")))
+    assert "1 check passed" in page
+    assert "1 check running</span>" in page
 
 
 def test_nothing_from_an_agent_or_a_diff_becomes_markup(sample, monkeypatch):
