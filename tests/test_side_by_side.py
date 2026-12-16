@@ -284,7 +284,7 @@ def test_a_codex_session_is_looked_for_in_every_account(client, repo, monkeypatc
     homes = []
     monkeypatch.setattr(sbs.accounts, "codex_homes", lambda: ["/home-a", "/home-b"])
     monkeypatch.setattr(sbs.agent_history, "reconcile", homes.append)
-    monkeypatch.setattr(sbs, "starts_on", lambda _repo: {"codex": "/its-session's"})
+    monkeypatch.setattr(sbs, "session_env", lambda _repo: {"CODEX_HOME": "/its-session's"})
     # The account it was launched on, which need not be one that is listed.
     monkeypatch.setattr(sbs.plan_usage, "pane_env", lambda _pid, _tool: {"CODEX_HOME": "/its-own"})
     started(client, repo, ("Codex", None), ("Claude", None))
@@ -400,6 +400,10 @@ def test_a_default_changed_while_the_folders_are_made_reaches_no_window(client, 
     assert [ran_on(e)[1] for e in run["entries"]] == ["/session", "/session"]
     kept = sbs.get(run["id"])["entries"]
     assert [(e["home"], e.get("account")) for e in kept] == [("/session", None)] * 2
+    # Set to the standard folder is not unset: Claude keeps its login elsewhere then.
+    T.set_env("CLAUDE_CONFIG_DIR", f"{logins}/.claude", "bakery")
+    run = on_accounts(client, repo, ("Claude", None), ("Claude", logins / ".claude")).json()
+    assert [ran_on(e)[0] for e in run["entries"]] == [f"{logins}/.claude", ""]
 
 
 def test_models_are_those_of_the_account_asked_for(client, repo, logins, tmp_path, monkeypatch):

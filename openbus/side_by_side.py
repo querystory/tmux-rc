@@ -250,7 +250,7 @@ def account(label: str, config: str | None, provider: str | None = None) -> str 
     return profile["dir"]
 
 
-def _env(repo: str) -> dict[str, str]:
+def session_env(repo: str) -> dict[str, str]:
     """The environment of the tmux session a run from `repo` opens in."""
     if not tmux.server_running():
         return tmux.server_env()
@@ -258,9 +258,9 @@ def _env(repo: str) -> dict[str, str]:
     return {**tmux.show_env(), **tmux.show_env(there)}
 
 
-def starts_on(repo: str) -> dict[str, str]:
-    """{provider: the config dir of the account an entry gets unless it asks for another}."""
-    env = _env(repo)
+def starts_on(env: dict[str, str]) -> dict[str, str]:
+    """{provider: the config dir of the account an entry gets unless it asks for another}, in
+    the environment (session_env) it opens in."""
     return {provider: str(plan_usage.home(provider, env)) for provider in accounts.ENV}
 
 
@@ -275,7 +275,7 @@ def models(entry: dict, cwd: str, config: str | None = None) -> list[str]:
         return []
     with contextlib.suppress(ValueError):  # no repository: create refuses it anyway
         cwd = _git(cwd, "rev-parse", "--show-toplevel").strip()  # what create opens near
-    env = _env(cwd)
+    env = session_env(cwd)
     if config:
         env.pop(accounts.ENV[entry["provider"]], None)
         env |= plan_usage.env_for(entry["provider"], Path(config))
@@ -339,8 +339,8 @@ def create(cwd: str, prompt: str, picks: list[tuple[dict, str | None, str | None
         for launcher, _, config in picks:  # again: the wait was not short
             account(launcher["label"], config, launcher.get("provider", ""))
         unasked = {launcher.get("provider") for launcher, _, config in picks if not config}
-        default = starts_on(src["repo"])
-        if usual and any(usual.get(p) != at for p, at in default.items() if p in unasked):
+        env = session_env(src["repo"])
+        if usual and any(usual.get(p) != at for p, at in starts_on(env).items() if p in unasked):
             raise ValueError("The default account changed while this was open. Check which account "
                              "each agent is on, then start again.")
         made = []
@@ -361,8 +361,7 @@ def create(cwd: str, prompt: str, picks: list[tuple[dict, str | None, str | None
             raise
         for n, (launcher, model, _) in enumerate(picks):
             # On the default as just checked, whatever the tmux session says by now.
-            on = {"account": default.get(launcher.get("provider")), **entries[n]}
-            started = _open(launcher, model, on, n, prompt, src["repo"])
+            started = _open(launcher, model, entries[n] | {"env": env}, n, prompt, src["repo"])
             try:
                 run = change(run_id, lambda r, n=n, s=started: r["entries"][n].update(s))
             except OSError:  # an agent the record can't name could never be found or closed from it
@@ -388,8 +387,12 @@ def _window(launcher: dict, model: str | None, entry: dict, n: int, repo: str,
     capture = {"capture": f"{n + 1}-{secrets.token_hex(3)}.exit"}
     command = ["sh", "-c", script, str(_exit_file(entry | capture)),
                *(["--model", model] if model else []), *args]
+    provider, env = launcher.get("provider"), entry.get("env")
     if config := entry.get("account"):
-        command = accounts.command(launcher["provider"], config, command)
+        command = accounts.command(provider, config, command)
+    elif env is not None and provider in accounts.ENV:
+        # As it is set: to Claude, ~/.claude named is another login than nothing set.
+        command = accounts.pinned(provider, env.get(accounts.ENV[provider]), command)
     # Numbered, and the model without its provider: a long one is cut where they differ.
     short = model.split("/")[-1] if model else ""
     name = f"{n + 1} {launcher['label']} {short}".strip()[:40]
@@ -404,8 +407,10 @@ def _window(launcher: dict, model: str | None, entry: dict, n: int, repo: str,
                 raise
             pane, at = live.open_window(name, command, entry["worktree"], repo, home(repo))
         # The account a Codex runs on, its own or its tmux session's: its transcript is in there.
-        where = {"home": config or str(plan_usage.home("codex", {
-            **tmux.show_env(), **tmux.show_env(at)}))} if launcher["icon"] == "codex" else {}
+        if env is None:
+            env = {**tmux.show_env(), **tmux.show_env(at)}
+        where = {"home": config or str(plan_usage.home("codex", env))
+                 } if launcher["icon"] == "codex" else {}
         return {"pane": pane, "birth": tmux.pane_pid(pane), "server": tmux.server_uid(),
                 "started": time.time(), **capture, **where}
     except Exception as e:  # noqa: BLE001 - the others still start, and this card says why

@@ -1576,7 +1576,8 @@ def side_by_side_source(body: SourceBody):
         found = side_by_side.source(os.path.expanduser(body.cwd))
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
-    return found | {"accounts": side_by_side.starts_on(found["repo"])}
+    return found | {"accounts": side_by_side.starts_on(
+        side_by_side.session_env(found["repo"]))}
 
 
 @app.get("/api/side-by-side/repos")
