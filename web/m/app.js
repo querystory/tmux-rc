@@ -1206,7 +1206,7 @@ function askSend(ask) {
     if (takesKeys(now.pane) || questionKey(now.pane.question) !== questionKey(pane.question)) return askSend(now); // it moved on while the sheet was up: look again
     if (await compose(pane.pane_id, { segments: () => [{ text: line }], replace() {} }, pane.birth)) notice(`Sent to ${name}.`, 8000, ["Open the pane", () => navigate(pane.pane_id), `#${hashFor(pane.pane_id)}`]);
   };
-  $("send-edit").onclick = () => { $("send-dialog").close(); navigate(pane.pane_id, "summary", picks ? {} : { draft: line }); };
+  $("send-edit").onclick = () => { $("send-dialog").close(); navigate(pane.pane_id, "summary", takesKeys(panes.find((p) => p.pane_id === pane.pane_id) || pane) ? {} : { draft: line }); };
   $("send-dialog").showModal();
 }
 $("send-cancel").onclick = () => $("send-dialog").close();

@@ -236,9 +236,9 @@ def problems(data: Help, panes: dict[str, dict], own: str | None = None) -> list
 
 def picture(path: str) -> str | None:
     """An image file as the page carries it; None for one gone, too large or of another kind."""
-    if not (mime := IMAGES.get(Path(path).suffix)) or not Path(path).is_file():
-        return None
     try:
+        if not (mime := IMAGES.get(Path(path).suffix)) or not Path(path).is_file():
+            return None
         with Path(path).open("rb") as f:
             data = f.read(IMAGE_MOST + 1)
     except OSError:

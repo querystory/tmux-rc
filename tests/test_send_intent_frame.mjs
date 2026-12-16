@@ -42,7 +42,8 @@ test(`${engine}: a page the viewer's page navigates to can't ask in its name`, {
   } finally { await api.close(); }
 });
 
-test("a pane that shows a picker while the sheet is up gets no line", { skip: !demo && "no Playwright" }, async () => {
+for (const button of ["send-go", "send-edit"])
+test(`a pane that shows a picker while the sheet is up gets no line (${button})`, { skip: !demo && "no Playwright" }, async () => {
   const api = await demo.startDemo();
   try {
     let style = "text", version = 100, sent = 0;
@@ -62,12 +63,17 @@ test("a pane that shows a picker while the sheet is up gets no line", { skip: !d
     assert.equal(await warning.isVisible(), false);
     style = "cursor";
     await page.waitForTimeout(1500); // the app reads it behind the sheet
-    await go.click();
+    await page.click(`#${button}`);
+    if (button === "send-edit") { // it opens the pane, with nothing drafted for its Send to paste
+      await page.waitForFunction(() => location.hash.includes("pane=%251"));
+      await page.waitForTimeout(500);
+      assert.equal(await page.locator("#reply").textContent(), "");
+      return;
+    }
     await warning.waitFor();
     assert.match(await warning.textContent(), /choices to pick from/);
     await page.waitForTimeout(700); // past the half second Send waits in any case
     assert.equal(await go.isDisabled(), true);
     assert.equal(sent, 0);
-    await page.unrouteAll({ behavior: "ignoreErrors" });
   } finally { await api.close(); }
 });
