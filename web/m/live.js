@@ -119,10 +119,10 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     session: () => run,
     licon, error: (message) => add("error", message),
     busy: (value) => { composing = value; paintStarters(); },
-    send: sendText,
+    send: sendText, why: () => !run && why(true),
   });
   function sendText(frame, thumbnails = []) {
-    if (!run && mode === "text") { if (why(true)) { status(why(true)); return false; } start(); }
+    if (!run && mode === "text") { if (why(true)) return false; start(); }
     if (run?.text && !run.listening) { run.pending.push([frame, thumbnails]); run.hasTurn = true; paintStarters(); return; } // sent once it is
     if (!run?.listening || run.ws?.readyState !== WebSocket.OPEN) return false;
     run.ws.send(JSON.stringify(frame));

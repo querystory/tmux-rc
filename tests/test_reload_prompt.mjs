@@ -290,6 +290,10 @@ test("two pages of one pane, and a pane that holds a draft of its own", opts, as
   await page.locator("#viewer-reply").fill("use the second"); // typed meanwhile, here
   while (!sent) await page.waitForTimeout(50);
   sent(); await page.waitForFunction(() => document.getElementById("viewer-reply").textContent.startsWith("by region too"));
+  await closeViewer(page);
+  assert.equal(await reload(page), `You’ll lose: | ${DRAFT}`);
+  await page.click("#expunge-cancel");
+  await visit(VARIANTS);
   await page.locator("#viewer-reply").fill("use the second");
   await closeViewer(page);
 
@@ -354,7 +358,8 @@ test("text left from a voice call that ended, with no chat model", opts, async (
   await tap(page, "a draft for the assistant");
   await says(page, "#chat-input", "and then");
   assert.equal(await page.locator("#voice-status").textContent(), "No chat model is set up");
-  await page.keyboard.press("Enter"); // nothing to send it to: kept
+  await page.locator("#chat-input").press("Enter"); // nothing to send it to: it says so, and keeps it
+  await page.locator("#voice-log .voice-entry.error").filter({ hasText: "No chat model is set up; not sent" }).waitFor();
   await says(page, "#chat-input", "and then");
 });
 
