@@ -1,6 +1,7 @@
 """PR associations are semantic classifier evidence accumulated for a pane lifetime."""
 
 import json
+import threading
 from pathlib import Path
 
 import pytest
@@ -277,31 +278,37 @@ def test_a_codex_threads_prs_carry_its_id_and_an_untied_one_gains_it(monkeypatch
     assert _numbers(w._prs["%1"])[-1] == (1, "thread-1")  # an unknown thread unties nothing
 
 
-def test_a_moved_sessions_prs_wait_for_a_pane_the_watcher_has_not_seen(monkeypatch):
+def test_a_moved_sessions_prs_are_in_its_new_pane_at_once_and_outlive_the_tick_under_way(
+        monkeypatch):
     w = Watcher(None, use_llm=False)
-    monkeypatch.setattr(w._pr_titles, "enrich", list)
     pr = {"repo": "example-org/example-app", "number": 1}
     w._prs["%1"] = [{**pr, "session": "old", "state": "MERGED"}, {**pr, "number": 2},
                     {**pr, "number": 3, "session": "another conversation"}]
-    w.carry_prs("%1", "old", "%7", "new")
-    w._gc({"%1"})  # a tick whose inventory predates the new window
-    assert _numbers(w.session_prs("%7", "new")) == [(1, "new"), (2, None)]  # a report meanwhile
-    w._finish({"pane_id": "%7"}, _Pane())
-    assert _numbers(w._prs["%7"]) == [(1, "new"), (2, None)]
-    assert w._prs["%7"][0]["state"] == "MERGED"
+    monkeypatch.setattr(W.tmux, "server_running", lambda: True)
+    monkeypatch.setattr(W.tmux, "list_panes", lambda: [_Pane()])  # from before the move
+    monkeypatch.setattr(W.tmux, "dedupe_grouped", list)
+    monkeypatch.setattr(W.tmux, "active_pane_id", lambda: "%1")
+    monkeypatch.setattr(W.fit, "release_attached", lambda rows: None)
+    monkeypatch.setattr(w._pr_titles, "enrich", list)
+
+    def mid_tick(pane, *_):
+        w._accumulate_prs("%7", [{**pr, "number": 4, "session": "new"}])  # read already
+        with w._pane_lock("%7"):  # a read of the new pane holds its lock: the move goes on
+            mover = threading.Thread(target=w.carry_prs, args=("%1", "old", "%7", "new"))
+            mover.start()
+            mover.join(5)
+            assert not mover.is_alive()
+        return {"pane_id": pane.id}
+
+    monkeypatch.setattr(w, "_tick_pane", mid_tick)
+    w._tick()
+    moved = w.session_prs("%7", "new")
+    assert _numbers(moved) == [(1, "new"), (2, None), (4, "new")]  # its own work last
+    assert moved[0]["state"] == "MERGED"
     assert len(w._prs["%1"]) == 3  # a copy: the source keeps its own
-    w._accumulate_prs("%7", [{**pr, "number": 4}])
-    w._finish({"pane_id": "%7"}, _Pane())
-    assert _numbers(w._prs["%7"]) == [(1, "new"), (2, None), (4, None)]  # carried once
-    w.carry_prs("%1", "old", "%8", "new")
-    w._accumulate_prs("%8", [{**pr, "number": 5}])
-    w._server = "another"  # tmux restarted: its %8 is another pane
-    assert _numbers(w.session_prs("%8", "new")) == [(5, None)]
-    w._finish({"pane_id": "%8"}, _Pane())
-    assert _numbers(w._prs["%8"]) == [(5, None)]
-    w._server = None  # as it was
-    w._finish({"pane_id": "%8"}, _Pane())
-    assert _numbers(w._prs["%8"]) == [(1, "new"), (2, None), (5, None)]  # its own work last
+    monkeypatch.setattr(w, "_tick_pane", lambda pane, *_: {"pane_id": pane.id})
+    w._tick()
+    assert "%7" not in w._prs  # closed before it was ever seen: nothing is left behind
 
 
 @pytest.mark.parametrize("read", ["live", "summary"])

@@ -408,8 +408,7 @@ class Watcher:
             str, tuple[str, str | None, float]
         ] = {}  # pane_id -> (cwd, GitHub owner/name, monotonic expiry)
         self._prs: dict[str, list[dict]] = {}  # pane_id -> accumulated semantic associations
-        # (tmux server, new pane_id) -> PRs a move brings it: another server reuses the ids
-        self._carried: dict[tuple, list[dict]] = {}
+        self._prs_lock = threading.Lock()  # short, so a move never waits on a pane's read
         self._link_seen: dict[str, dict[str, float]] = {}  # pane_id -> screen link -> first shown
         self._pr_titles = PRTitles()
         self._birth: dict[str, str] = {}  # pane_id -> pane pid; detects recycled ids
@@ -805,7 +804,7 @@ class Watcher:
             self._publish_states([], record_history=history_server is not None,
                                  history_server=history_server)
             return
-        alive = {p.id for p in panes}
+        self._gc({p.id for p in panes})  # now: a window a move opens mid-tick isn't in this list
         # Which panes this tick is seeing for the first time — computed BEFORE the birth
         # bookkeeping below updates _birth (a recycled id counts as new: different pid).
         fresh = {p.id for p in panes if self._birth.get(p.id) != p.pid}
@@ -941,7 +940,6 @@ class Watcher:
         self._collection_failed = not collected
         self._publish_states(states, record_history=history_complete and history_server is not None,
                              history_server=history_server, unread=unread)
-        self._gc(alive)
 
     def _first_seen(self, s: dict) -> dict:
         """Stamp each of a read's screen links `seen`, when it first showed on its pane, so
@@ -967,14 +965,11 @@ class Watcher:
         s["stale"] = stale.check(s, p) if self.pane_parse_valid(p.id) else None
         with self._pane_lock(p.id):  # against a read accumulating PRs meanwhile
             s["events_seq"] = self._events_seq.get(s.get("pane_id"), 0)
-            if carried := self._carried.get(moved := (self._server, s.get("pane_id"))):
-                # Older than what the pane shows itself. Popped last, for session_prs.
-                self._add_prs(s["pane_id"], [*carried, *self._prs.get(s["pane_id"], [])])
-                del self._carried[moved]
-            known = self._pr_titles.enrich(self._prs.get(s.get("pane_id"), []))
+            with self._prs_lock:
+                known = self._pr_titles.enrich(self._prs.get(s.get("pane_id"), []))
+                if s.get("pane_id") in self._prs:  # a finished PR keeps its state, never read again
+                    self._prs[s["pane_id"]] = known
             s["prs"] = shown(known, s.get("working_prs"))
-            if s.get("pane_id") in self._prs:  # a finished PR keeps its state, never read again
-                self._prs[s["pane_id"]] = known
             if s["stale"]:  # the Stale view's overview lists them all, and its verdict reads them
                 s["stale"]["prs"] = self.session_prs(p.id, s["stale"]["session_id"])
                 said = {"headline": s.get("headline"),
@@ -1276,16 +1271,19 @@ class Watcher:
 
     def carry_prs(self, pane_id: str, session_id: str, new_id: str, moved_id: str) -> None:
         """A session moved to pane `new_id`, as `moved_id` there: its PRs go with it. One
-        never tied to a session stays untied. The new pane takes them as its card is next
-        built (_finish): a tick already under way doesn't know it yet, and drops its stores."""
-        self._carried[self._server, new_id] = [
-            {**pr, "session": moved_id} if pr.get("session") else pr
-            for pr in self.session_prs(pane_id, session_id)]
+        never tied to a session stays untied."""
+        carried = [{**pr, "session": moved_id} if pr.get("session") else pr
+                   for pr in self.session_prs(pane_id, session_id)]
+        if carried:
+            self._add_prs(new_id, carried, older=True)
 
-    def _add_prs(self, pane_id: str, found: list[dict]) -> None:
-        """Add to the pane's bounded set, most recently evidenced last."""
-        with self._pane_lock(pane_id):  # the bootstrap's and a read's, against _finish
-            prs = self._prs.setdefault(pane_id, [])
+    def _add_prs(self, pane_id: str, found: list[dict], *, older: bool = False) -> None:
+        """Add to the pane's bounded set, most recently evidenced last: `older` finds go
+        behind what the pane already has."""
+        with self._prs_lock:  # the bootstrap's, a read's and a move's, against _finish
+            prs = self._prs.get(pane_id, [])
+            if older:
+                found = [*found, *prs]
             indexed = {(p["repo"].lower(), p["number"]): p for p in prs}
             for pr in found:
                 key = (pr["repo"].lower(), pr["number"])
@@ -1296,11 +1294,7 @@ class Watcher:
     def session_prs(self, pane_id: str, session_id: str) -> list[dict]:
         """The PRs the pane's session worked on, finished ones too. An untagged one (an older
         card's, or a Codex session's whose screen didn't name it) may be its, so it counts."""
-        # Not under the pane's lock, which a read holds through its model call. What a move
-        # carried is read first: _finish adds it to the set before dropping it.
-        carried = self._carried.get((self._server, pane_id), [])
-        return [q for q in [*carried, *self._prs.get(pane_id, [])]
-                if q.get("session") in (None, session_id)]
+        return [q for q in self._prs.get(pane_id, []) if q.get("session") in (None, session_id)]
 
     def label_for(self, pane_id: str) -> str:
         """Last-known human label for a pane (falls back to the id), for out-of-tick
