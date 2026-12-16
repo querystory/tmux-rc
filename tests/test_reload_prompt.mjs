@@ -17,10 +17,10 @@ const goto = async (page, pane) => {
   await page.waitForFunction((t) => ![t, "Loading pane"].includes(document.getElementById("pane-title").textContent), was);
 };
 const type = async (page, text, box = "#reply") => { await page.locator(box).click(); await page.keyboard.type(text); };
-const attach = async (page) => {
+const attach = async (page, button = "#attach", file = { name: "notes.txt", mimeType: "text/plain" }) => {
   const picker = page.waitForEvent("filechooser");
-  await page.click("#attach");
-  await (await picker).setFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("x") });
+  await page.click(button);
+  await (await picker).setFiles({ ...file, buffer: Buffer.from("x") });
 };
 // The GETs at `url`, each answer changed by `edit`.
 const answer = (url, edit) => (page) => page.route(url, async (route) => {
@@ -358,8 +358,11 @@ test("text left from a voice call that ended, with no chat model", opts, async (
   await tap(page, "a draft for the assistant");
   await says(page, "#chat-input", "and then");
   assert.equal(await page.locator("#voice-status").textContent(), "No chat model is set up");
+  await page.evaluate(() => { window.decoded = 0; window.createImageBitmap = async () => { window.decoded++; throw new Error("decoded"); }; });
+  await attach(page, ".chat-attach", { name: "shot.png", mimeType: "image/png" });
   await page.locator("#chat-input").press("Enter"); // nothing to send it to: it says so, and keeps it
   await page.locator("#voice-log .voice-entry.error").filter({ hasText: "No chat model is set up; not sent" }).waitFor();
+  assert.deepEqual(await page.evaluate(() => [window.decoded, document.querySelectorAll("#chat-input .attach-chip").length]), [0, 1]);
   await says(page, "#chat-input", "and then");
 });
 
