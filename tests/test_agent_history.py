@@ -51,3 +51,13 @@ def test_an_inherited_codex_home_in_home_does_not_narrow_the_scan(monkeypatch):
     del seen[:]
     agent_history.get("t1"), agent_history.get_many(["t1"]), agent_history.resolve("x")
     assert len(seen) == 3 and not any("CODEX_HOME" in env for env in seen)
+
+
+def test_a_codex_session_its_own_account_cannot_answer_for_is_unknown(monkeypatch):
+    """Another CODEX_HOME's threads never show as open, so "not running" there is no answer."""
+    entry = {"session_id": "s-1", "harness": "codex",
+             "source": "/work/codex/sessions/2026/01/02/rollout.jsonl"}
+    monkeypatch.setattr(agent_history, "_run", lambda *_, env=None: None if env else entry)
+    assert agent_history.get("s-1") == {**entry, "running_unknown": True}
+    monkeypatch.setattr(agent_history, "_run", lambda *_, env=None: entry)
+    assert agent_history.get("s-1") == entry

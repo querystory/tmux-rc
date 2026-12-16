@@ -218,6 +218,12 @@ def in_home() -> dict[str, str]:
             if d.is_dir() and ".pre-import-" not in d.name}  # not an import's backup
 
 
+def codex_homes() -> list[str]:
+    """Every Codex config dir known here, signed in or not: those in HOME and those added."""
+    added = {config: entry.get("provider") for config, entry in load().items()}
+    return [d for d, provider in (in_home() | added).items() if provider == "codex"]
+
+
 def _profiles(pane_dirs) -> list[dict]:
     store, found = load(), in_home()
     for tool, config in pane_dirs:  # what runs there says the provider, not the dir's name

@@ -48,12 +48,15 @@ def tmux(*args):
 
 
 def stop():
-    """End the current test server the way a crash would leave it: gone."""
+    """End the current test server the way a crash would leave it: gone, process and all
+    (it stops answering a moment before it exits, and restore judges the process)."""
+    server = R.identity()
     for pane in tmux("list-panes", "-a", "-F", "#{pane_id}").split():
         subprocess.run(["tmux", "-L", os.environ["TMUXRC_TMUX_SOCKET"], "kill-pane", "-t", pane],
                        check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     deadline = time.time() + 5
-    while T.server_running() and time.time() < deadline:
+    while R.alive(server):
+        assert time.time() < deadline, "the test's tmux server never exited, or nothing reaped it"
         time.sleep(0.05)
 
 
@@ -467,6 +470,10 @@ def test_resume_is_pinned_to_the_recorded_account():
         "env", "-u", "CLAUDE_CONFIG_DIR", "claude", "--resume", "s1"]
     assert R.accounts.resume_command({"resume_argv": ["codex", "resume", "s2"]},
                                      "/x/.codex-b")[:2] == ["env", "CODEX_HOME=/x/.codex-b"]
+    rollout = "/x/.codex-b/sessions/2026/01/02/rollout-s2.jsonl"  # no account given: its own
+    assert R.accounts.resume_command({"resume_argv": ["codex", "resume", "s2"],
+                                      "source": rollout}) == [
+        "env", "CODEX_HOME=/x/.codex-b", "codex", "resume", "s2"]
     assert R.accounts.resume_command({"resume_argv": ["omp", "--resume", "s3"]}, "/x") == [
         "omp", "--resume", "s3"]
     rollout = f"{Path.home()}/.codex-b/sessions/2026/09/01/rollout-2026-09-01T10-00-00-s2.jsonl"
