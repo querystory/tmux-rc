@@ -517,6 +517,33 @@ def test_a_codex_status_bar_counts_only_on_the_rollouts_account(monkeypatch):
     assert pane("/x/.codex-b") == "%2"  # not ambiguous: %1 is account a's copy
 
 
+def test_a_copied_codex_session_resumes_on_the_account_asked_for(history, monkeypatch):
+    # After Move the index names one copy's rollout, here account b's, whichever is asked for:
+    # going on with account a's must reach its own pane, never b's, which shows the same id.
+    sessions, opened = history
+    sid = "0000aaaa-0000-7000-8000-000000000001"
+    sessions[sid] = {**LIVE, "harness": "codex", "session_id": sid, "running": {"pid": 5},
+                     "resume_argv": ["codex", "resume", sid],
+                     "source": "/x/.codex-b/sessions/2026/01/02/rollout-x.jsonl"}
+    monkeypatch.setattr(L.plan_usage, "pane_env", lambda pid, _tool: {
+        "CODEX_HOME": "/x/.codex-b" if pid == "pid-2" else "/x/.codex-a"})
+    w = _Watcher()
+    w.pane_birth = lambda p: f"pid-{p[1:]}"
+    w.snapshots = {p: [{"id": "s", "ts": 1.0,
+                        "text": f"output\n\n› \n\n  {sid} · gpt-6 medium · /repo"}]
+                   for p in ("%1", "%2")}
+
+    def resume(account, *shown):
+        w.digest = lambda: [{"pane_id": p, "tool": "codex"} for p in shown]
+        return _run(L.resume(sid, w, {}, account=account)).get("pane_id")
+    assert resume("/x/.codex-a", "%1", "%2") == "%1"
+    assert resume("/x/.codex-a", "%1") == "%1"  # only account a's is open
+    assert resume("/x/.codex-a", "%2") is None  # only the copy is
+    assert resume("/x/.codex-b", "%1", "%2") == "%2"
+    assert resume(None, "%1", "%2") == "%2"  # none asked for: the indexed copy's
+    assert opened == []
+
+
 def test_a_codex_session_is_asked_after_in_the_account_it_is_in(monkeypatch):
     asked = []
 

@@ -488,7 +488,7 @@ def test_continuing_stays_on_the_entrys_account(client, repo, logins, monkeypatc
         "source": f"{logins}/.claude/projects/p/{sid}.jsonl",
         "resume_argv": ["claude", "--resume", sid],
         "running": {"tmux_pane": open_in[asked(env)]} if asked(env) in open_in else None})
-    monkeypatch.setattr(sbs.live, "running_pane", lambda entry, _: entry["running"]["tmux_pane"])
+    monkeypatch.setattr(sbs.live, "running_pane", lambda entry, *_: entry["running"]["tmux_pane"])
     (rye / ".claude.json").rename(rye / "signed-out")
     assert carry_on(client, run).json()["detail"] == (
         "Claude: that account is no longer signed in here.")

@@ -1244,29 +1244,31 @@ _resume_lock = asyncio.Lock()
 _resumed: dict[str, tuple[str, str, dict, str | None]] = {}
 
 
-def running_pane(entry: dict, watcher) -> str | None:
+def running_pane(entry: dict, watcher, account: str | None = None) -> str | None:
     """The pane a running agent-history session is in, in THIS tmux server, or None.
     Blocking (it may ask tmux): the scratch gallery shares it. A Codex thread is in the pane
-    showing it even when no process holds it (another CODEX_HOME's app-server has exited)."""
+    showing it even when no process holds it (another CODEX_HOME's app-server has exited).
+    With `account`, the copy in that config dir is meant, whichever the index names."""
     running = entry.get("running") or {}
     pane = (at := running.get("tmux_pane")) and tmux.running_pane(running, watcher.pane_birth(at))
     if not pane and entry.get("harness") == "codex":
-        pane = _codex_pane(watcher, entry)
+        pane = _codex_pane(watcher, entry, account)
     return pane or None
 
 
-def _codex_pane(watcher, entry: dict) -> str | None:
+def _codex_pane(watcher, entry: dict, account: str | None = None) -> str | None:
     """The one watched Codex pane showing this thread: its id on the status bar, else its
     name (expunge.codex_thread). Codex's app-server daemon, not the terminal client, holds
     a thread's rollout, so the process that proves it's running names no pane. Only status
     chrome the parser validates counts, in panes classified as Codex (a shell can print a
-    captured footer). Either counts only in a pane on the CODEX_HOME the rollout is in, where
-    it names one: Move leaves a copy of the thread, same id, in another account's."""
+    captured footer). Either counts only in a pane on `account`, else the CODEX_HOME the
+    rollout is in, where it names one: Move leaves a copy of the thread, same id, in another
+    account's, and the index names only one of them."""
     codex = {d["pane_id"]: d.get("title") or "" for d in watcher.digest()
              if d.get("tool") == "codex"}
     sid = entry["session_id"]
-    home, sep, _ = (entry.get("source") or "").rpartition("/sessions/")
-    home = Path(plan_usage.canonical(home)) if sep else None
+    home = account or (entry.get("source") or "").rpartition("/sessions/")[0]
+    home = Path(plan_usage.canonical(home)) if home else None
     codex = {p: title for p, title in codex.items() if home is None or (
         (pid := watcher.pane_birth(p))
         and plan_usage.home("codex", plan_usage.pane_env(pid, "codex")) == home)}
@@ -1342,7 +1344,7 @@ async def _resume_locked(sid: str, watcher, rec: dict, websocket, *, near: str =
     running = entry.get("running")
     if running:
         # The registry, not the watcher's last tick, is what says which pane it's in.
-        pane = await asyncio.to_thread(running_pane, entry, watcher)
+        pane = await asyncio.to_thread(running_pane, entry, watcher, account)
         if not pane:
             return {"status": "rejected", "reason": "already running outside this tmux"}
         rec["pane_id"] = pane
