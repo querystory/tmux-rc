@@ -163,15 +163,16 @@ func indexFile(h harness, files []string, force bool) error {
 		return nil
 	}
 	dst := indexPath(h.name, parent, id)
-	if idx, err := os.Stat(dst); !force && err == nil {
-		same := idx.ModTime().Equal(mtime)
+	if idx, err := os.Stat(dst); err == nil {
+		same := !force && idx.ModTime().Equal(mtime)
 		if same && mtime.Equal(written) {
 			return nil
 		}
 		// Each Codex account is scanned alone, so a copy in another is not among files: the
-		// entry stays with it while it is the one written last (see latestCopies). A rename
-		// later than both gives either copy's entry the same time, so that says nothing. An
-		// opencode row has no file of its own, and so no copy: its source is the whole database.
+		// entry stays with it while it is the one written last (see latestCopies), also when
+		// forced: its own account's scan rebuilds it. A rename later than both gives either
+		// copy's entry the same time, so that says nothing. An opencode row has no file of its
+		// own, and so no copy: its source is the whole database.
 		own := written.IsZero()
 		if e, err := ReadEntry(dst); err == nil && same && (own || slices.Contains(files, e.Source)) {
 			return nil
