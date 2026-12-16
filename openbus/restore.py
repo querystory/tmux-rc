@@ -65,6 +65,13 @@ class Recorder:
         self._at = 0.0
         self._last: tuple[str, str] | None = None  # (server, payload) last written
         self._bound: dict[str, tuple[tuple, dict]] = {}  # pane id -> ((pid, start), binding)
+        # (pane id, its pid) -> the session it held at `sampled`, for session_pins
+        self.sessions: dict[tuple, str] = {}
+        self.sampled = 0.0
+
+    def due(self) -> None:
+        """Sample on the next tick rather than up to a minute on."""
+        self._at = 0.0
 
     def tick(self, states: list[dict], now: float | None = None,
              screens: dict | None = None) -> None:
@@ -96,7 +103,10 @@ class Recorder:
         sessions: dict[str, dict] = {}
         windows: dict[str, dict] = {}
         rows = tmux.rows("list-panes", _PANES)
-        seen, bound = set(), self._bindings({r[10]: r[13] for r in rows}, screens)
+        pids = {r[10]: r[13] for r in rows}
+        seen, bound = set(), self._bindings(pids, screens)
+        self.sessions = {(p, pids[p]): b["session_id"] for p, b in bound.items()}
+        self.sampled = self._at
         for (name, path, group, wid, windex, current, wname, auto, zoomed, layout,
              pane, index, active, _pid, cwd, command) in rows:
             if name not in sessions:

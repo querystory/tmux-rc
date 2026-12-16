@@ -1,0 +1,248 @@
+"""Pinned sessions (openbus/session_pins.py): a pin stays on its pane while that is open, then
+waits for the latest session there, and no other pane ever gets it.
+
+The last tests run a REAL tmux on a private socket (TMUXRC_TMUX_SOCKET), never the developer's
+server, and clean up by closing its panes."""
+
+import json
+import shutil
+import subprocess
+import time
+import uuid
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+
+import openbus.server as S
+from openbus import agent_history, session_pins, tmux
+from openbus.history import History, pane_key
+from openbus.session_pins import SessionPins
+from openbus.watcher import Watcher
+
+BOOT = "boot:1"
+NEVER = 1e12  # a sample later than any pin
+
+
+def pane(pane_id, pid, server=BOOT, tool="claude"):
+    return SimpleNamespace(id=pane_id, pid=pid, tool=tool, uid=pane_key(server, pane_id, pid),
+                           card={"pane_id": pane_id, "birth": pid, "tool": tool})
+
+
+def shown(pins, panes, sessions=None, server=BOOT, sampled=NEVER):
+    pins.resolve(server, panes, sessions or {}, sampled)
+    return sorted((p.id for p in panes if pins.at(p.card)), key=lambda i: next(
+        pins.at(p.card) for p in panes if p.id == i))
+
+
+A, B, C = pane("%1", "10"), pane("%2", "20"), pane("%3", "30")
+IN_A = {("%1", "10"): "s-a"}
+
+
+@pytest.fixture
+def pins():
+    """Session s-a pinned in pane A."""
+    pins = SessionPins()
+    pins.pin(A.uid, A.card, "s-a")
+    assert shown(pins, [A, B], IN_A) == ["%1"]
+    return pins
+
+
+def test_pins_keep_the_order_pinned_and_unpin():
+    pins = SessionPins()
+    for p in (C, A, B, C):  # a second Pin of one changes nothing
+        pins.pin(p.uid, p.card, None)
+    assert shown(pins, [A, B, C]) == ["%3", "%1", "%2"]
+    pins.unpin(pins.at(A.card))
+    assert pins.at(A.card) is None
+    assert shown(pins, [A, B, C]) == ["%3", "%2"]
+
+
+def test_a_daemon_restart_keeps_the_pin_before_any_session_is_sampled(pins):
+    assert shown(SessionPins(), [A, B], sampled=0) == ["%1"]
+
+
+def test_a_closed_session_leaves_and_returns_in_another_pane(pins):
+    assert shown(pins, [B]) == []
+    assert shown(pins, [B, C], {("%3", "30"): "s-a"}) == ["%3"]
+    assert shown(pins, [B, C]) == ["%3"]  # agent-history went quiet: it stays there
+
+
+def test_a_restored_server_never_gives_the_pin_to_a_reused_id(pins):
+    reused, resumed = pane("%1", "10", "boot:2"), pane("%2", "99", "boot:2")
+    assert shown(pins, [reused, resumed], server="boot:2") == []
+    assert shown(pins, [reused, resumed], {("%2", "99"): "s-a"}, "boot:2") == ["%2"]
+    assert shown(SessionPins(), [pane("%1", "11")]) == []  # same server, id reused
+
+
+@pytest.mark.parametrize("tool", ["claude", "shell"])  # a shell's, for the agent started in it
+def test_the_pin_stays_on_its_open_pane_and_takes_its_latest_session(tool):
+    home, pins = pane("%1", "10", tool=tool), SessionPins()
+    pins.pin(home.uid, home.card, None)
+    for session in ("s-a", "s-cleared"):
+        assert shown(pins, [home, B], {("%1", "10"): session}) == ["%1"]
+    assert shown(pins, [home, B]) == ["%1"]  # the agent exits
+    assert shown(pins, [home, B], {("%2", "20"): "s-cleared"}) == ["%1"]  # resumed elsewhere
+    assert shown(pins, [B, C], {("%2", "20"): "s-a"}) == []  # closed: an old one is not its own
+    assert shown(pins, [B, C], {("%3", "30"): "s-cleared"}) == ["%3"]
+
+
+def test_a_pin_returning_to_a_pinned_pane_becomes_one_with_it(pins):
+    pins.pin(B.uid, B.card, "s-b")
+    at = pins.at(B.card)
+    assert shown(pins, [B], {("%2", "20"): "s-a"}) == ["%2"]  # s-a resumed inside B
+    assert pins.at(B.card) == at  # B keeps its place
+    pins.unpin(at)
+    assert shown(pins, [B], {("%2", "20"): "s-a"}) == []
+
+
+def test_two_pins_waiting_for_one_session_return_as_one(pins):
+    pins.pin(B.uid, B.card, "s-a")
+    assert shown(pins, [C]) == []
+    assert shown(pins, [C], {("%3", "30"): "s-a"}) == ["%3"]
+    pins.unpin(pins.at(C.card))
+    assert shown(pins, [C], {("%3", "30"): "s-a"}) == []
+
+
+def test_a_sample_from_before_the_pin_is_not_its_session():
+    pins = SessionPins()
+    pins.pin(A.uid, A.card, "s-a")  # just after a /clear: the sample still has the last one
+    assert shown(pins, [A], {("%1", "10"): "s-old"}, sampled=1) == ["%1"]
+    assert shown(pins, [B], {("%2", "20"): "s-a"}) == ["%2"]
+
+
+def test_a_session_sampled_just_before_its_pane_closed_is_the_one_waited_for(pins):
+    cleared = {("%1", "10"): "s-cleared"}
+    assert shown(pins, [B], cleared) == []
+    assert shown(pins, [B, C], {("%2", "20"): "s-a", ("%3", "30"): "s-cleared"}) == ["%3"]
+
+
+def test_unpin_from_the_card_of_a_pane_the_pin_has_left(pins):
+    at = pins.at(A.card)
+    assert shown(pins, [B], {("%2", "20"): "s-a"}) == ["%2"]
+    pins.unpin(at)
+    assert pins.at(B.card) is None
+    assert shown(pins, [B], {("%2", "20"): "s-a"}) == []
+
+
+@pytest.mark.parametrize("damage", [
+    3, {"pane": "x"}, {"pane": [], "session": None, "at": 1.0},
+    {"pane": "x", "session": {}, "at": 1.0},
+    {"pane": "x", "session": None, "at": "now"},
+    {"pane": "x", "session": None, "at": float("nan")}])
+def test_a_damaged_record_pins_nothing_and_is_replaced(damage):
+    session_pins.store().write_text(json.dumps([damage]))
+    pins = SessionPins()
+    assert shown(pins, [A]) == []
+    pins.pin(A.uid, A.card, None)
+    assert [p["pane"] for p in json.loads(session_pins.store().read_text())] == [A.uid]
+
+
+@pytest.fixture
+def agents(monkeypatch):
+    """open(session) -> the pane of a new stand-in `claude` that agent-history lists as that
+    session, on a private tmux server; live[session] is its process."""
+    if not shutil.which("tmux"):
+        pytest.skip("tmux is not installed")
+    sockets, live = [], {}
+    monkeypatch.delenv("TMUX", raising=False)
+    monkeypatch.setattr(S, "_audit", lambda *_a, **_k: None)
+    monkeypatch.setattr(agent_history, "live", lambda *_a: {"unknown": [], "sessions": {
+        sid: {"pid": int(pid), "harness": "claude"} for sid, pid in live.items()}})
+
+    def serve():
+        sockets.append(f"pins-test-{uuid.uuid4().hex[:8]}")
+        monkeypatch.setenv("TMUXRC_TMUX_SOCKET", sockets[-1])
+
+    def start(session):
+        pane_id, pid = tmux._run(["new-session", "-d", "-P", "-F", "#{pane_id} #{pane_pid}",
+                                  "exec bash -c \"exec -a claude sh -c 'read _'\""]).split()
+        live[session] = pid
+        return pane_id
+
+    yield SimpleNamespace(serve=serve, open=start, live=live)
+    for name in sockets:
+        listed = subprocess.run(["tmux", "-L", name, "list-panes", "-a", "-F", "#{pane_id}"],
+                                capture_output=True, text=True, check=False).stdout.split()
+        for p in listed:  # no kill-server
+            subprocess.run(["tmux", "-L", name, "kill-pane", "-t", p], check=False)
+
+
+def daemon(tmp_path, history=True):
+    """A daemon started over the same state, as after a restart, its first two ticks run:
+    the first samples the sessions, the next finds the pins by them."""
+    w = Watcher(None, use_llm=False, history=History(tmp_path / "h.db") if history else None)
+    S.app.state.watcher = w
+    w._tick()
+    w._tick()
+    return w
+
+
+def pinned(w):
+    return [s["pane_id"] for s in sorted(w.states, key=lambda s: s["pinned"] or 0) if s["pinned"]]
+
+
+def test_a_pin_outlives_the_daemon_and_the_tmux_server(agents, tmp_path, monkeypatch):
+    monkeypatch.setattr(tmux, "prefix_key", lambda: "C-b")
+    agents.serve()
+    keep, other = agents.open("s-keep"), agents.open("s-other")
+    w = daemon(tmp_path)
+    client, birth = TestClient(S.app), w.pane_birth(keep)
+    version = client.get("/api/state").json()["version"]
+    url = f"/api/panes/{keep.replace('%', '%25')}/pin"
+    assert client.post(url, json={"birth": "1"}).status_code == 409
+    assert client.post(url, json={"birth": birth}).json() == {"ok": True}
+    state = client.get(f"/api/state?v={version}").json()  # at once: the version moved
+    assert [p["pane_id"] for p in state["panes"] if p["pinned"]] == [keep]
+    w._tick()  # samples the session, which the next tick puts on the pin
+    w._tick()
+    assert pinned(w) == pinned(daemon(tmp_path)) == [keep]
+    agents.live["s-cleared"] = agents.live.pop("s-keep")  # /clear: the same process
+    w = daemon(tmp_path)
+    assert pinned(w) == [keep]
+
+    for p in (keep, other):  # the tmux server ends with its last pane
+        tmux._run(["kill-pane", "-t", p])
+    agents.live.clear()
+    agents.serve()  # and the new one hands the same ids to the sessions in another order
+    assert [agents.open("s-other"), agents.open("s-cleared")] == [keep, other]
+    w = daemon(tmp_path)
+    assert pinned(w) == [other]
+    client.post(f"/api/panes/{other.replace('%', '%25')}/pin",
+                json={"birth": w.pane_birth(other), "unpin": w.states[1]["pinned"]})
+    assert pinned(w) == pinned(daemon(tmp_path)) == []
+
+
+def test_an_input_driven_read_keeps_the_pin(agents, tmp_path):
+    agents.serve()
+    keep = agents.open("s-keep")
+    w = daemon(tmp_path)
+    assert w.pin(keep, w.pane_birth(keep), None, None)
+    w._queued[keep] = time.time()
+    w._reparse_now(keep)
+    assert pinned(w) == [keep]
+
+
+@pytest.mark.parametrize(("front", "bound"), [(True, "s"), (False, None)])
+def test_the_tap_binds_the_session_in_front_with_no_history_database(
+        agents, tmp_path, monkeypatch, front, bound):
+    agents.serve()
+    keep = agents.open("s-keep")
+    w = daemon(tmp_path, history=False)
+    birth = w.pane_birth(keep)
+    found = SimpleNamespace(session_id="s", pid=int(birth) if front else 1)  # 1: suspended
+    monkeypatch.setattr(S, "_pane_session", lambda *_a: (tmux.find_pane(keep), found, ()))
+    r = TestClient(S.app).post(f"/api/panes/{keep.replace('%', '%25')}/pin", json={"birth": birth})
+    assert r.status_code == 200
+    assert json.loads(session_pins.store().read_text())[0]["session"] == bound
+    assert pinned(w) == pinned(daemon(tmp_path, history=False)) == [keep]
+
+
+def test_a_pane_closed_since_the_last_tick_is_refused(agents, tmp_path):
+    agents.serve()
+    keep, _other = agents.open("s-keep"), agents.open("s-other")
+    w = daemon(tmp_path)
+    tmux._run(["kill-pane", "-t", keep])
+    r = TestClient(S.app).post(f"/api/panes/{keep.replace('%', '%25')}/pin",
+                               json={"birth": w.pane_birth(keep)})
+    assert r.status_code == 404 and not session_pins.store().exists()

@@ -106,6 +106,41 @@ search: the button's count and tint say a filter is on, and a narrowed list ends
 "8 Codex panes of 47 · Show all", which clears the state and account filters. The phone's
 dashboard, which has no search row, still names the account filter under its header.
 
+## Pinned sessions
+
+With a hundred panes, the few you care about are never where you left them: the list moves
+every pane as it starts, finishes and goes idle. **Pin**, in the pane's ⋯ menu, keeps one in a
+Pinned group at the top, in the order pinned, whatever its state or the sort. The list's rows
+have no menu of their own, so Pin is not offered there; a new gesture for it was rejected.
+
+- **Once, and under Needs you first.** A pinned pane leaves its other section, so the counts
+  still add up. In the sidebar, one that needs you is under Needs you until it is answered. The
+  phone's list has no such section (its asking panes stay in their sorted place), so there it
+  becomes an answerable card where it is, and the Needs you tab lists it with the others. Below
+  the pinned ones, a phone sorted by activity heads the rest "Other sessions"; with nothing
+  pinned neither heading is drawn.
+- **Not past a filter.** A pin orders the list and never adds to it: search and the filters
+  leave a pinned pane out as they would any other. One the list shows only because it needs you,
+  outside the filter, stays with the other sessions.
+- **The row you work in.** While its pane is open a pin stays there, through `/clear`, a fresh
+  conversation, or the agent exiting and another starting: to you it is the same row. A pin that
+  belonged to one conversation was tried first, and vanished at every `/clear`. An old
+  conversation resumed elsewhere meanwhile takes nothing with it, so one pin is never two.
+- **Then its latest conversation's.** When the pane closes the pin leaves the list, and returns
+  with that conversation, in whichever pane resumes it or a tmux restore puts it. If that pane is
+  pinned already, the two become one. A pane that only reuses the id gets nothing: a pane is told
+  by its tmux server, id and process, as checkpoints are.
+- **Which conversation** is looked up at the tap, as Expunge does, and then followed with the
+  record [reboot restore](reboot-restore.md) takes once a minute, so a resumed session can take
+  that long to return, and one started within the last minute before a pane closes is missed.
+  A pin ends with its pane where no conversation was ever known: a plain shell, an agent whose
+  live sessions agent-history can't list (opencode, Freehand), or no record at all (agent-history
+  not installed, the history database unopenable). The record can't follow a plain `codex` through
+  `/new` or `/resume` yet, so such a pin waits for the last conversation it knew.
+- **On every device.** The daemon keeps the pins, in `session_pins.json` in its state folder
+  (`pins.json` there is the scratch pages'). Another machine's panes are pinned by that machine's
+  own daemon, like every call that names one, so a hub shows them among its own.
+
 ## Panels dock beside the sidebar
 
 Settings and New session open as a panel docked to the sidebar's right edge, over the left of
