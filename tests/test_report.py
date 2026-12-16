@@ -351,7 +351,8 @@ def test_a_late_report_comes_without_the_second_answer(world, monkeypatch):
     monkeypatch.setattr(report, "LATE", limit)
     assert world.build()["prs"][0]["by"]["number"] == 8
     monkeypatch.setattr(report, "LATE", 0)
-    assert world.build()["prs"][0]["by"]["number"] == 8  # kept, so it costs no time
+    assert world.build()["prs"][0]["by"]["number"] == 8
+    assert len(world.asked) == 2  # kept, so it costs no call
 
 
 def test_a_slow_report_holds_up_no_other_sessions(world, monkeypatch):
