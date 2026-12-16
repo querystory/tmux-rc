@@ -69,13 +69,29 @@ def resolve(query: str) -> list[dict] | None:
 
 def get(session_id: str) -> dict | None:
     """One session by id, with `running` when a process has it open; None if unknown. Only
-    the threads of one CODEX_HOME are seen open, so a Codex one is asked after in its own, and
-    is `running_unknown` when that fails."""
-    found = _run("get", session_id)
-    if not (home := codex_home(found or {})):
-        return found
-    return _run("get", session_id, env={**os.environ, "CODEX_HOME": home}) or {
+    the threads of one CODEX_HOME are seen open, and of Claude's those of its default dirs, so
+    one elsewhere is asked after in its own, and is `running_unknown` when that fails."""
+    found = _run("get", session_id) or {}
+    own = {"CODEX_HOME": codex_home(found), "CLAUDE_CONFIG_DIR": _claude_home(found)}
+    if not any(own.values()):
+        return found or None
+    return _run("get", session_id, env={**os.environ, **{k: v for k, v in own.items() if v}}) or {
         **found, "running_unknown": True}
+
+
+def _claude_home(entry: dict) -> str | None:
+    """The config dir a Claude session was written in, <home>/projects/<p>/<id>.jsonl, where no
+    default scan looks."""
+    up = Path(entry.get("source") or "/").parents
+    return str(up[2]) if entry.get("harness") == "claude" and len(up) > 2 \
+        and up[1].name == "projects" and not default_claude(up[2]) else None
+
+
+def default_claude(config: str | Path) -> bool:
+    """Whether agent-history looks in this Claude config dir unasked: ~/.claude and each
+    ~/.claude-<name>."""
+    config = Path(config)
+    return config.parent == Path.home() and f"{config.name}-".startswith(".claude-")
 
 
 def codex_home(entry: dict) -> str | None:
@@ -113,15 +129,16 @@ def indexed(session_ids: list[str]) -> dict[str, dict]:
 
 
 def reconcile(codex_home: str | None = None, claude_home: str | None = None) -> None:
-    """Bring the index up to date with every transcript (of Codex's, those of one account;
-    with `claude_home`, of Claude's those of that one, which need not be a ~/.claude-<name>):
+    """Bring the index up to date with every transcript (of Codex's, those of one account),
+    or with Claude's alone in `claude_home`, for a config dir default_claude says is not seen:
     about a second cold, a fraction warm. Without Claude Code's hook installed, nothing else
     refreshes it for hours, and a restore judged on it saw sessions from that morning as days
     idle, or not at all."""
     exe = binary()
     if exe:
         try:  # a stale index judges worse, but must not fail the offer
-            subprocess.run([exe, "reconcile"], capture_output=True, timeout=60, check=False,
+            subprocess.run([exe, "reconcile", *(["claude"] if claude_home else [])],
+                           capture_output=True, timeout=60, check=False,
                            env={**os.environ, **({"CODEX_HOME": codex_home} if codex_home else {}),
                                 **({"CLAUDE_CONFIG_DIR": claude_home} if claude_home else {})})
         except (subprocess.SubprocessError, OSError):

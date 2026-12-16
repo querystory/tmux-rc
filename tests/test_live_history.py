@@ -86,7 +86,7 @@ def test_resume_with_no_tmux_server_starts_one(monkeypatch, tmp_path):
     # A real tmux on a private socket, nobody else's server.
     monkeypatch.setattr(agent_history, "get", lambda sid: {**LIVE, "cwd": str(tmp_path)})
     # A trailing ';' would end the tmux command unescaped: it must reach the program.
-    monkeypatch.setattr(L.accounts, "resume_command", lambda entry: ["sh", "-c", "sleep 30", "a;"])
+    monkeypatch.setattr(L.accounts, "resume_command", lambda *_: ["sh", "-c", "sleep 30", "a;"])
     monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
     r = _call("resume_session", {"session_id": "live-1"})[1]
     assert r["status"] == "opened"

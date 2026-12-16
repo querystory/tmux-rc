@@ -3,6 +3,7 @@ subcommand existed prints "unknown command" on stdout and exits 0; for weeks tha
 every restore snapshot bind no agent to its conversation, with nothing in the log."""
 
 import subprocess
+from pathlib import Path
 
 from openbus import agent_history
 
@@ -30,6 +31,15 @@ def test_live_in_a_custom_config_dir_scans_that_dir(monkeypatch):
     agent_history.live()
     assert seen[0]["CLAUDE_CONFIG_DIR"] == "/work/claude-config"
     assert "CLAUDE_CONFIG_DIR" not in seen[1]  # every account, not the inherited one
+
+
+def test_a_claude_session_outside_the_default_folders_is_asked_after_in_its_own(monkeypatch):
+    for home, own in (("/work/rye", True), (f"{Path.home()}/.claude-rye", False),
+                      (f"{Path.home()}/.claude", False)):
+        entry = {"session_id": "s-1", "harness": "claude", "source": f"{home}/projects/p/s-1.jsonl"}
+        monkeypatch.setattr(agent_history, "_run", lambda *_, env=None, e=entry: {
+            **e, **({"running": env["CLAUDE_CONFIG_DIR"]} if env else {})})
+        assert agent_history.get("s-1").get("running") == (home if own else None)
 
 
 def test_a_codex_session_its_own_account_cannot_answer_for_is_unknown(monkeypatch):

@@ -243,14 +243,15 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   // window's tmux session gives it. One signed out since it was chosen stays, for Start to refuse.
   function onAccount(p, i) {
     const all = accounts().offered(p.provider), usual = all.find((a) => a.dir === src?.accounts?.[p.provider]);
+    if (all.length < 2 && !p.account) return ""; // no choice to make
     const list = all.filter((a) => a !== usual || a.dir === p.account);
     if (p.account && !list.some((a) => a.dir === p.account)) list.push({ dir: p.account, name: "Signed out" });
-    return list.length ? `<select data-account="${i}" aria-label="Account for ${esc(p.label)}"><option value="">Default account${usual ? ` (${esc(usual.name)})` : ""}</option>${list.map((a) => `<option value="${esc(a.dir)}"${a.dir === p.account ? " selected" : ""}>${esc(a.name)}</option>`).join("")}</select>` : "";
+    return `<select data-account="${i}" aria-label="Account for ${esc(p.label)}"><option value="">Default account${usual ? ` (${esc(usual.name)})` : ""}</option>${list.map((a) => `<option value="${esc(a.dir)}"${a.dir === p.account ? " selected" : ""}>${esc(a.name)}</option>`).join("")}</select>`;
   }
-  const why = () => (over() > 0 ? `The prompt is too long, by about ${over()} characters.` : picks.length < 2 ? "Add at least two agents." : !q("#compare-prompt").value.trim() ? "Write the prompt to send." : picks.some((p) => p.model && !catalogs[keyOf(p)]) ? "Reading the models..." : !src?.base ? src?.error || (q("#compare-dir").value.trim() ? "Checking the repository..." : "Choose a git repository.") : "");
+  const why = () => (over() > 0 ? `The prompt is too long, by about ${over()} characters.` : picks.length < 2 ? "Add at least two agents." : !q("#compare-prompt").value.trim() ? "Write the prompt to send." : picks.some((p) => p.model && catalogs[keyOf(p)] == null) ? "Reading the models..." : !src?.base ? src?.error || (q("#compare-dir").value.trim() ? "Checking the repository..." : "Choose a git repository.") : "");
   function paint() {
-    q("#compare-picks").innerHTML = picks.map((p, i) => { const models = catalogs[keyOf(p)];
-      return `<div class="sbs-pick">${logo(p.icon, 20)}<b>${esc(p.label)}</b>${models?.length ? `<select data-model="${i}" aria-label="Model for ${esc(p.label)}"><option value="">Default model</option>${models.map((m) => `<option${m === p.model ? " selected" : ""}>${esc(m)}</option>`).join("")}</select>${p.model?.length > 30 ? `<small class="sbs-full">${esc(p.model)}</small>` : ""}` : `<small>${models ? "Default model" : "Reading its models..."}</small>`}${onAccount(p, i)}<button type="button" class="icon-button" data-drop="${i}" aria-label="Remove ${esc(p.label)}">${licon("x", 16)}</button></div>`; }).join("");
+    q("#compare-picks").innerHTML = picks.map((p, i) => { const read = catalogs[keyOf(p)], models = read?.length || !p.model ? read : [p.model]; // not read: the one chosen stays, for Start to check
+      return `<div class="sbs-pick">${logo(p.icon, 20)}<b>${esc(p.label)}</b>${models?.length ? `<select data-model="${i}" aria-label="Model for ${esc(p.label)}"><option value="">Default model</option>${models.map((m) => `<option${m === p.model ? " selected" : ""}>${esc(m)}</option>`).join("")}</select>${p.model?.length > 30 ? `<small class="sbs-full">${esc(p.model)}</small>` : ""}` : `<small>${read == null ? "Reading its models..." : "Default model"}</small>`}${onAccount(p, i)}<button type="button" class="icon-button" data-drop="${i}" aria-label="Remove ${esc(p.label)}">${licon("x", 16)}</button></div>`; }).join("");
     q("#compare-warn").innerHTML = picks.length > 1 ? warning(picks.length, src).map((w) => `<p>${licon("alert", 16)}<span>${esc(w)}</span></p>`).join("") : "";
     q("#compare-src").textContent = src?.error ? `${src.error}${repos.length ? " Choose one of these, or type its path:" : ""}` : src?.base ? `Starts from ${src.from} at ${src.base.slice(0, 8)}.${src.inside ? ` The agents start at the top of the repository, ${home(src.repo)}, not in ${src.inside}.` : ""}` : "";
     q("#compare-repos").innerHTML = src?.error ? repos.map((r) => `<button type="button" data-repo="${esc(r)}">${esc(home(r))}</button>`).join("") : "";
@@ -270,7 +271,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     if (mine[key] === null) return;
     mine[key] = null;
     request("/api/launchers/models", JSON_POST({ launcher: p.label, cwd: q("#compare-dir").value.trim() || "~", account: p.account }), slow)
-      .then((d) => { mine[key] = d.models; }, () => { mine[key] = []; }).then(() => { fit(); paint(); });
+      .then((d) => { mine[key] = d.models; fit(); }, () => { mine[key] = false; }).then(paint); // false: asked again if it is chosen again
   }
   async function look(same = false) {
     const mine = ++asked, cwd = q("#compare-dir").value.trim();
@@ -292,7 +293,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     picks = []; say("");
     if (!on) return;
     load().then(() => { past(); paint(); });
-    accounts().ready().then(paint);
+    accounts().refresh().then(paint);
     q("#compare-dir").value = dir || "";
     look(); // never the last open's repository and models
     // Home is the sheet's "nowhere in particular": the repository worked in last is a better guess.
@@ -325,7 +326,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     const draft = () => JSON.stringify([opens, q("#compare-dir").value, q("#compare-prompt").value, picks]), sent = draft(), mine = () => dialog.open && draft() === sent;
     starting = true; say(""); paint();
     try {
-      const run = await request("/api/side-by-side", JSON_POST({ cwd: q("#compare-dir").value.trim(), prompt: q("#compare-prompt").value.trim(), entries: picks.map((p) => ({ launcher: p.label, model: p.model, account: p.account || undefined })), seen: [src.base, src.uncommitted] }), slow);
+      const run = await request("/api/side-by-side", JSON_POST({ cwd: q("#compare-dir").value.trim(), prompt: q("#compare-prompt").value.trim(), entries: picks.map((p) => ({ launcher: p.label, model: p.model, account: p.account || undefined })), seen: [src.base, src.uncommitted], usual: src.accounts }), slow);
       lists++; loading = false;
       if (!runs.some((r) => r.id === run.id)) runs = [run, ...runs]; // listed already, it may say more by now
       if (mine()) { q("#compare-prompt").value = ""; dialog.close(); show(); at = run.id; render(); } // known before the view draws, or it opens an older one

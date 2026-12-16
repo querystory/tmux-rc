@@ -356,9 +356,37 @@ def test_an_account_signed_out_meanwhile_is_refused_before_anything_is_made(clie
     for account in (logins / ".codex-rye", logins / ".claude", "/elsewhere"):  # or is not Codex's
         refused = on_accounts(client, repo, ("Claude", None), ("Codex", account))
         assert (refused.status_code, refused.json()["detail"]) == (
-            409, "Codex: that account is no longer signed in here. Choose another.")
+            409, "Codex: that account is no longer signed in here.")
     assert sbs.runs() == []
     assert git(repo, "worktree", "list").count("\n") == 0
+
+
+def test_one_signed_out_while_the_models_are_read_is_refused_too(client, repo, logins,
+                                                                monkeypatch):
+    def models(*_):
+        (logins / "rye/claude/.claude.json").unlink(missing_ok=True)
+        return ["small"]
+    monkeypatch.setattr(sbs, "models", models)
+    refused = client.post("/api/side-by-side", json={
+        "cwd": str(repo), "prompt": "Add salt", "entries": [
+            {"launcher": "Claude", "account": f"{logins}/rye/claude"},
+            {"launcher": "Codex", "model": "small"}]})
+    assert refused.json()["detail"] == "Claude: that account is no longer signed in here."
+    assert sbs.runs() == []
+
+
+def test_a_default_account_changed_since_it_was_shown_is_refused_once(client, repo, logins):
+    shown = client.post("/api/side-by-side/source", json={"cwd": str(repo)}).json()["accounts"]
+    T.set_env("CLAUDE_CONFIG_DIR", "/session-2", "bakery")
+
+    def go(claude, usual):
+        return client.post("/api/side-by-side", json={
+            "cwd": str(repo), "prompt": "Add salt", "usual": usual, "entries": [
+                {"launcher": "Claude", "account": claude}, {"launcher": "Codex"}]})
+    assert go(None, shown).json()["detail"].startswith("The default account changed")
+    assert sbs.runs() == []
+    assert go(f"{logins}/.claude", shown).is_success  # nobody is on Claude's default
+    assert go(None, shown | {"claude": "/session-2"}).is_success
 
 
 def test_models_are_those_of_the_account_asked_for(client, repo, logins, tmp_path, monkeypatch):
@@ -393,7 +421,8 @@ def test_continuing_stays_on_the_entrys_account(client, repo, logins, monkeypatc
     (rye / ".claude.json").rename(rye / "signed-out")
     assert carry_on(client, run).json()["detail"] == (
         "Claude: that account is no longer signed in here.")
-    # Its session found: resumed, by a stub, under the account whose folder its transcript is in.
+    (rye / "signed-out").rename(rye / ".claude.json")
+    # Its session found: resumed, by a stub, there too, though Move left a newer copy elsewhere.
     stub = logins / "bin/claude"
     stub.parent.mkdir()
     stub.write_text('#!/bin/sh\necho "$CLAUDE_CONFIG_DIR|" > on.txt\necho "$@" > args.txt\n'
@@ -404,7 +433,8 @@ def test_continuing_stays_on_the_entrys_account(client, repo, logins, monkeypatc
     monkeypatch.setattr(sbs.live, "_resumed", {})
     monkeypatch.setattr(sbs.agent_history, "get", lambda sid: {
         "session_id": sid, "harness": "claude", "cwd": e["worktree"], "title": "Salt",
-        "source": f"{rye}/projects/p/{sid}.jsonl", "resume_argv": ["claude", "--resume", sid]})
+        "source": f"{logins}/.claude/projects/p/{sid}.jsonl",
+        "resume_argv": ["claude", "--resume", sid]})
     assert carry_on(client, run).json()["how"] == "resumed"
     assert ran_on(e)[0] == str(rye)
     assert (Path(e["worktree"]) / "args.txt").read_text() == "--resume s-1\n"
@@ -599,7 +629,7 @@ def test_a_closed_pick_is_resumed_where_it_worked_and_is_the_entrys_again(client
         "session_id": sid, "harness": "codex", "cwd": e["worktree"], "title": "Salt",
         "resume_argv": ["codex", "resume", sid]})
     monkeypatch.setattr(sbs.live.accounts, "resume_command",  # a stub, never a real agent
-                        lambda entry: ["sh", "-c", "sleep 60", *entry["resume_argv"]])
+                        lambda entry, _on: ["sh", "-c", "sleep 60", *entry["resume_argv"]])
     assert cards(client)[0]["resumes"] is True
     got = carry_on(client, run).json()
     assert got["how"] == "resumed"

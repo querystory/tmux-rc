@@ -238,15 +238,15 @@ def _changed(top: str | Path, untracked: str = "normal", *more: str,
                 f"--untracked-files={untracked}", *more, env=env).splitlines()
 
 
-def account(launcher: dict, config: str | None) -> str | None:
+def account(label: str, config: str | None, provider: str | None = None) -> str | None:
     """The config dir of the account an entry asks for (accounts.py), None for whichever its
-    window's tmux session gives it. Refused once that account is gone or signed out."""
+    window's tmux session gives it. Refused once that account is gone or signed out, or if it
+    is not `provider`'s, when given."""
     if config is None:
         return None
-    provider = launcher.get("provider")
-    profile = accounts.find(config, provider) if provider in accounts.ENV else None
+    profile = accounts.find(config, provider)
     if not (profile and profile["signed_in"]):
-        raise ValueError(f"{launcher['label']}: that account is no longer signed in here.")
+        raise ValueError(f"{label}: that account is no longer signed in here.")
     return profile["dir"]
 
 
@@ -310,11 +310,12 @@ def _listed(command: str, icon: str, cwd: str, env: tuple, _when: int) -> list[s
 
 
 def create(cwd: str, prompt: str, picks: list[tuple[dict, str | None, str | None]],
-           seen: tuple[str, int] | None = None) -> dict:
+           seen: tuple[str, int] | None = None, usual: dict[str, str] | None = None) -> dict:
     """Start a run: one worktree and window per (launcher, model, account). Every worktree exists
     before any agent starts, so a failure there undoes them all with nothing lost; the
     record is saved before the windows open, so none is ever unaccounted for. `seen` is the
-    commit and count of uncommitted changes the user was shown: refused if either moved."""
+    commit and count of uncommitted changes the user was shown, and `usual` the accounts
+    (starts_on): refused if either moved."""
     if (over := len(prompt.encode()) - LONGEST) > 0:
         raise ValueError(f"The prompt is too long, by about {over} characters.")
     src, run_id = source(cwd), secrets.token_hex(4)
@@ -322,6 +323,13 @@ def create(cwd: str, prompt: str, picks: list[tuple[dict, str | None, str | None
         raise ValueError(f"The repository changed while this was open: {src['from']} is now at "
                          f"{src['base'][:8]}, with {src['uncommitted']} uncommitted. Check the "
                          "notes above, then start again.")
+    for launcher, _, config in picks:  # again: listing the models of the others took its time
+        account(launcher["label"], config, launcher.get("provider", ""))
+    unasked = {launcher.get("provider") for launcher, _, config in picks if not config}
+    if usual and any(usual.get(p) != at for p, at in starts_on(src["repo"]).items()
+                     if p in unasked):
+        raise ValueError("The default account changed while this was open. Check which account "
+                         "each agent is on, then start again.")
     folder = root() / run_id
     entries = []
     for n, (launcher, model, config) in enumerate(picks, 1):
@@ -454,13 +462,15 @@ async def carry_on(run_id: str, n: int, launchers: list[dict], watcher) -> tuple
             return pane.id, "open"
         if not os.path.isdir(e["worktree"]):
             raise ValueError("Its folder is gone, so there is nothing to continue in.")
+        await asyncio.to_thread(account, e["label"], e.get("account"))  # or refused
         if e.get("session") and e["icon"] in agent_history.RESUMABLE:
             # Freehand keeps no list of what runs: whether anything does in its folder says.
             alone = e["icon"] == "freehand"
             if alone and (why := await asyncio.to_thread(_running, e["worktree"])):
                 raise ValueError(f"Not resumed: {why}.")
             got = await live.resume(e["session"], watcher, {}, near=run["repo"],
-                                    home=home(run["repo"]), model=e["model"], alone=alone)
+                                    home=home(run["repo"]), model=e["model"], alone=alone,
+                                    account=e.get("account"))
             if not got.get("pane_id"):
                 raise ValueError(f"Its session could not be resumed: {got['reason']}.")
             pane_id, how = got["pane_id"], "resumed"
@@ -473,7 +483,6 @@ async def carry_on(run_id: str, n: int, launchers: list[dict], watcher) -> tuple
             launcher = next((x for x in launchers if x["label"] == e["label"]), None)
             if not launcher:
                 raise ValueError(f"{e['label']} is no longer in the New session list.")
-            await asyncio.to_thread(account, launcher, e.get("account"))  # or refused
             args = ["--conversation", e["session"]] if e.get("session") else []  # Antigravity's
             opened = await asyncio.to_thread(_window, launcher, e["model"], e, n, run["repo"],
                                              *args)
@@ -649,9 +658,8 @@ def _sessions(entries: list[dict]) -> dict[str, dict]:
         if h]
     for home in dict.fromkeys(live_in and [*live_in, *accounts.codex_homes()]) or [None]:
         agent_history.reconcile(home)
-    # A Claude account chosen for an entry may be in a folder no scan of them all looks in.
-    for home in {e["account"] for e in entries
-                 if due.get(e["worktree"]) == "claude" and e.get("account")}:
+    for home in {e["account"] for e in entries if due.get(e["worktree"]) == "claude"
+                 and e.get("account") and not agent_history.default_claude(e["account"])}:
         agent_history.reconcile(claude_home=home)
     found = {cwd: {"session": s["session_id"], "source": s.get("source")}
              for cwd, s in agent_history.first_in(due).items()}

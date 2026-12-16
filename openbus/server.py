@@ -317,6 +317,7 @@ class SideBySideBody(BaseModel):
     prompt: str = Field(min_length=1, max_length=1_000_000)  # create says by how much it is over
     entries: list[SideBySideEntry] = Field(min_length=2, max_length=side_by_side.MOST)
     seen: tuple[str, int] | None = None  # the commit and uncommitted count the sheet showed
+    usual: dict[str, str] | None = None  # and the account of an entry that names none, as shown
 
 
 class SideBySidePick(BaseModel):
@@ -1552,7 +1553,8 @@ def launcher_models(launcher: str, cwd: str = "~", account: str | None = None):
         raise HTTPException(404, "unknown launcher")
     try:
         return {"models": side_by_side.models(entry, os.path.expanduser(cwd),
-                                              side_by_side.account(entry, account))}
+                                              side_by_side.account(
+                                                  launcher, account, entry.get("provider", "")))}
     except (OSError, subprocess.SubprocessError, ValueError, KeyError) as e:
         raise HTTPException(502, f"{launcher} did not list its models") from e
 
@@ -1601,16 +1603,16 @@ def side_by_side_start(body: SideBySideBody, request: Request):
         if why := side_by_side.solo(entry) or _unavailable(entry["command"], path):
             refuse(400, f"{e.launcher}: {why}")
         try:
-            account = side_by_side.account(entry, e.account)
+            account = side_by_side.account(e.launcher, e.account, entry.get("provider", ""))
         except ValueError as gone:
-            refuse(409, f"{gone} Choose another.")
+            refuse(409, str(gone))
         if e.model is not None and e.model not in launcher_models(
                 e.launcher, body.cwd, account)["models"]:
             refuse(422, f"{e.launcher} does not list that model")
         picks.append((entry, e.model, account))
     try:
         run = side_by_side.create(os.path.expanduser(body.cwd), body.prompt.strip(), picks,
-                                  body.seen)
+                                  body.seen, body.usual)
     except (ValueError, OSError) as e:
         refuse(409, str(e))
     for e in run["entries"]:

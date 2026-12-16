@@ -37,7 +37,7 @@ test("compare mode adds the tapped agents to one run", { skip }, async () => {
     assert.match(warned, /happens twice/); assert.match(warned, /2 uncommitted changes/);
     await page.dispatchEvent("#compare-go", "click");
     await page.waitForFunction(() => document.getElementById("compare-why").textContent === "disk full");
-    assert.deepEqual(sent.slice(1), [["many", { cwd: "/work/shop-api", prompt: "Sort the rows", entries: [{ launcher: "Claude", model: "example/large-2" }, { launcher: "Freehand", model: "example/small-2" }], seen: ["7be41c09d2", 2] }]]);
+    assert.deepEqual(sent.slice(1), [["many", { cwd: "/work/shop-api", prompt: "Sort the rows", entries: [{ launcher: "Claude", model: "example/large-2" }, { launcher: "Freehand", model: "example/small-2" }], seen: ["7be41c09d2", 2], usual: { claude: "~/.claude", codex: "~/.codex" } }]]);
 
     await page.click("#compare-past"); // the way to a run the list no longer shows
     await page.waitForSelector(".sbs-entry");
@@ -77,7 +77,7 @@ test("each agent in a comparison can be put on an account of its own", { skip },
   try {
     const sent = [], page = await api.open(demo.PHONE, "light"), pick = (n, what) => page.locator(`[data-${what}="${n}"]`);
     await page.route("**/api/launchers/models", (r) => { const { launcher, account } = r.request().postDataJSON(); return r.fulfill({ json: { models: ["example/large-2", ...(account ? [] : [`example/${launcher.toLowerCase()}-only`])] } }); });
-    await page.route("**/api/side-by-side", (r) => { if (r.request().method() === "GET") return r.fallback(); sent.push(r.request().postDataJSON().entries); return r.fulfill({ status: 409, json: { detail: "Claude: that account is no longer signed in here. Choose another." } }); });
+    await page.route("**/api/side-by-side", (r) => { if (r.request().method() === "GET") return r.fallback(); sent.push(r.request().postDataJSON().entries); return r.fulfill({ status: 409, json: { detail: "Claude: that account is no longer signed in here." } }); });
     await page.click("#new-window"); await page.waitForSelector("#launch-dialog .acct-picker", { state: "attached" });
     await page.click("#launch-several");
     await page.fill("#compare-dir", "/work/shop-api"); await page.fill("#compare-prompt", "Sort the rows");
@@ -93,14 +93,25 @@ test("each agent in a comparison can be put on an account of its own", { skip },
     await page.waitForFunction(() => [0, 1].every((n) => document.querySelector(`[data-model="${n}"]`)?.options.length === 2));
     assert.deepEqual([await pick(0, "model").inputValue(), await pick(1, "model").inputValue()], ["example/large-2", ""]);
     await pick(1, "account").selectOption("");
+    // Not read (a new folder asks again), the model chosen stays, for Start to check.
+    let down = true;
+    await page.route("**/api/launchers/models", (r) => down && r.request().postDataJSON().account ? r.fulfill({ status: 502, json: { detail: "down" } }) : r.fulfill({ json: { models: ["example/large-2"] } }));
+    await page.fill("#compare-dir", "/work/docs-site"); await page.locator("#compare-dir").blur();
+    await page.waitForFunction(() => document.querySelector('[data-model="1"]') && !document.querySelector('[data-model="0"]') && /Default model/.test(document.querySelector(".sbs-pick small").textContent));
+    await pick(0, "account").selectOption(""); await pick(0, "model").selectOption("example/large-2");
+    await pick(0, "account").selectOption({ label: "Personal" });
+    await page.waitForFunction(() => document.querySelector('[data-model="0"]')?.value === "example/large-2" && document.getElementById("compare-go").getAttribute("aria-disabled") === "false");
+    down = false;
     // Signed out by the time Start is tapped: said, and still the account shown.
     await page.route("**/api/accounts", async (r) => { const d = await (await r.fetch()).json(); d.profiles.find((p) => p.name === "Personal").signed_in = false; await r.fulfill({ json: d }); });
     await page.click("#compare-go");
     await page.waitForFunction(() => /Signed out/.test(document.querySelector('[data-account="0"]')?.textContent));
     assert.match(await page.textContent("#compare-why"), /no longer signed in here/);
-    assert.deepEqual(await pick(0, "account").locator("option").allTextContents(), ["Default account", "Signed out"]);
+    assert.deepEqual(await pick(0, "account").locator("option").allTextContents(), ["Default account (Work)", "Signed out"]);
     assert.equal(await pick(0, "account").inputValue(), "~/.claude-personal");
-    assert.equal(await pick(1, "account").count(), 0);
+    assert.equal(await pick(1, "account").count(), 0); // one login left: no choice
+    await pick(0, "account").selectOption(""); // but the way back to it
+    await page.waitForFunction(() => !document.querySelector("[data-account]"));
     assert.deepEqual(sent, [[{ launcher: "Claude", model: "example/large-2", account: "~/.claude-personal" }, { launcher: "Claude", model: null }, { launcher: "Codex", model: null }]]);
   } finally { await api.close(); }
 });

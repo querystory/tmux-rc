@@ -1312,9 +1312,11 @@ async def resume(sid: str, watcher, rec: dict, websocket=None, **how) -> dict:
 
 
 async def _resume_locked(sid: str, watcher, rec: dict, websocket, *, near: str = "",
-                         home: str = "", model: str | None = None, alone: bool = False) -> dict:
-    """`near` and `home` are open_window's, `model` what the session ran on, and `alone` a
-    caller's word that nothing has it open, where its harness can't tell."""
+                         home: str = "", model: str | None = None, alone: bool = False,
+                         account: str | None = None) -> dict:
+    """`near` and `home` are open_window's, `model` what the session ran on, `alone` a
+    caller's word that nothing has it open, where its harness can't tell, and `account` the
+    config dir to resume it in, where Move may have left a copy in another."""
     if sid in _resumed:
         pane, pid, launched = _resumed[sid]
         # Held while that same process lives in the pane (tmux reuses pane ids).
@@ -1351,7 +1353,7 @@ async def _resume_locked(sid: str, watcher, rec: dict, websocket, *, near: str =
     if not os.path.isdir(cwd):
         return {"status": "rejected", "reason": "session directory is gone"}
 
-    argv = [*accounts.resume_command(entry), *(["--model", model] if model else [])]
+    argv = [*accounts.resume_command(entry, account), *(["--model", model] if model else [])]
     title = entry.get("title") or entry["session_id"][:8]
     name = title[:24]
     try:  # tmux can fail here too; report, don't kill the session

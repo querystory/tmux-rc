@@ -43,7 +43,8 @@ offers them, the way New session does and by the same means
 the plan the day's work depends on, or put one agent on two plans. The model list is asked again on
 the account chosen, as plans differ in what they offer. The choice is kept with the entry: its card
 names the account, its session is looked for there, and continuing stays on it. An account signed
-out since it was chosen is refused before any folder is made, never swapped for another: the wrong
+out since it was chosen is refused before any folder is made, and so is a default that is no longer
+the one the sheet named, never swapped for another: the wrong
 account is the one mistake here that spends somebody's money.
 
 **Send the opening prompt as an argument.** Freehand, like Codex, takes a positional message
@@ -167,7 +168,8 @@ nothing in this view closes a pane or removes a folder.
 
 **Continuing is the same conversation wherever it can be.** With its pane open, it goes there. With
 its window closed, its session is resumed in its worktree, in a new window that is then the
-entry's, on the account its transcript is in and the model it was given. Claude, Codex, omp and,
+entry's, on the account chosen for it, else the one its transcript is in, and the model it was
+given. Claude, Codex, omp and,
 where agent-history lists its sessions, Freehand are resumed by the id it has for the worktree,
 Antigravity by the conversation it keeps for that folder. Any other agent, or a session that was not found, gets a fresh agent of
 the same kind and model in the worktree, and the button says so before the tap ("Start ... on this
