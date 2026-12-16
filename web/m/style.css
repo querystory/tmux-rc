@@ -964,6 +964,12 @@ dialog.beside .dialog-heading { min-height: var(--bar); }
 #pane-menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
 #expunge-pane, #expunge-confirm { color: var(--red); }
 #expunge-caveat { color: var(--muted); font-size: 13px; }
+#expunge-rows { margin-top: 8px; max-height: 40dvh; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; }
+#expunge-rows > * { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 44px; padding: 8px 12px; text-align: left; border-radius: 0; overflow-wrap: anywhere; }
+#expunge-rows > * + * { border-top: 1px solid var(--line); }
+#expunge-rows button { color: var(--accent); }
+#expunge-rows span { min-width: 0; }
+#expunge-rows span::first-letter { text-transform: uppercase; }
 #expunge-confirm, #expunge-cancel, #send-go, #send-edit, #send-cancel { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 48px; margin-top: 16px; border: 1px solid var(--red); border-radius: 6px; font-weight: 600; }
 #send-go { border-color: var(--accent); color: var(--accent); }
 #send-where { color: var(--muted); font-size: 13px; }
