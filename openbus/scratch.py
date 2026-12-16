@@ -399,7 +399,8 @@ def tag(listed: list[dict], states: list[dict] = ()) -> str:
                         i["since"]) == "stopped"
     return str(hash((*sorted((i["name"], i["href"], i["updated"], i["pending"], i["thumb"],
                               i["title"], i["description"], i["updating"], i["publish"],
-                              i["publish_failed"], i["shown_in"]) for i in listed),
+                              i["publish_failed"], i["session_id"], i["shown_in"])
+                             for i in listed),
                      json.dumps(load(BINDINGS, {}), sort_keys=True),
                      # and its meta.json rewritten (another agent took it over) or its pane back
                      *sorted((i["name"], i["named"], stopped(i), bool(_open(i, panes)))
@@ -443,7 +444,9 @@ def maker(root: Path, name: str, states: list[dict],
           pane_of=lambda _entry: None) -> dict | None:
     """The open pane (its state) where the scratch viewer's composer sends for folder `name`:
     the one it was moved to, else its maker as the gallery finds it (resolve), only where
-    that is sure, never a Codex meta.json's pane that nothing confirms."""
+    that is sure, never a Codex meta.json's pane that nothing confirms. The links on screen
+    are noted first (note_links): a page opened before the next scan has its author too."""
+    note_links(root, states)
     if not (item := named(root, name)):
         return None
     panes = resolve([item], states, [], pane_of)
@@ -726,9 +729,9 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
             at, i["sure"], s = i["shown_in"], True, {}
         if moved := bound.get(i["name"]):
             at, i["sure"] = moved, True
-        if at != i["pane"]:
+        sid = s.get("session_id")
+        if at != i["pane"] or sid in exited:  # an exit, even with the pane named closed already
             # An exit stands by its session: the pane named may be a daemon's, read as nobody's.
-            sid = s.get("session_id")
             named = at or (None if s.get("running") else sid if sid in exited else i["pane"])
             i["pane"] = at
             _read(i, panes, at, named)

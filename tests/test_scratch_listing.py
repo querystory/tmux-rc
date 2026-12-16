@@ -482,7 +482,7 @@ def test_a_codex_page_goes_to_its_writer_never_to_the_pane_codex_stamped(tmp_pat
     states = [{"pane_id": p, "tool": "codex", "session": "s", "links": []} for p in ("%6", "%44")]
     assert scratch.maker(tmp_path, "plan", states) is None
     states[1]["links"] = [{"href": "https://host.example/scratch/plan/"}]
-    scratch.note_links(tmp_path, states)
+    # opened before the next scan (push) notes the link: maker notes it itself
     assert scratch.maker(tmp_path, "plan", states)["pane_id"] == "%44"
     assert scratch.maker(tmp_path, "plan", states[:1]) is None  # %44 closed
     assert scratch.maker(tmp_path, "plan", [states[0], {**states[1], "tool": "shell"}]) is None
@@ -554,6 +554,7 @@ def test_the_codex_daemons_pane_is_distrusted_whatever_it_runs_now(tmp_path, mon
     monkeypatch.setattr(agent_history, "get_many", lambda ids: {
         sid: {"session_id": sid, "harness": "codex"} for sid in ids})
     assert _resolved(tmp_path, states[:2])[0]["tides"]["state"] == "stopped"
+    assert _resolved(tmp_path, states[1:])[0]["tides"]["state"] == "stopped"  # %3 closed too
     monkeypatch.setattr(agent_history, "get_many", lambda ids: {
         sid: {"session_id": sid, "harness": "codex", "running": {"thread": sid}} for sid in ids})
     assert _resolved(tmp_path, states[:2])[0]["tides"]["state"] == "working"
