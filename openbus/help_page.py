@@ -41,8 +41,8 @@ TITLE = "What needs you"
 DAY = 86400
 LINES, WIDE, MOST = 400, 400, 6000  # diff lines drawn of a file, characters of one, lines of a PR
 BUCKETS = ("Today", "This week", "1 to 2 weeks", "Over 2 weeks")
-PR_FIELDS = ("title,state,isDraft,mergeable,additions,deletions,changedFiles,files,"
-             "latestReviews,reviewDecision,statusCheckRollup")
+PR_FIELDS = ("title,state,isDraft,mergeable,mergeStateStatus,additions,deletions,changedFiles,"
+             "files,latestReviews,reviewDecision,statusCheckRollup")
 IMAGES = {".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp"}
 IMAGE_MOST = 2 << 20  # bytes: the page carries it
 KINDS = ("Code", "Tests", "Docs")
@@ -216,21 +216,34 @@ def problems(data: Help, panes: dict[str, dict], own: str | None = None) -> list
                 if (now := question(panes[p])) else f"decision {d.id}: {p} asks nothing now: "
                 "read it again, then settle it or take it out of asked"
                 for p in d.panes if p in panes and d.asked.get(p, "") != question(panes[p])]
-        out += [f"decision {d.id}, button {b.label!r}: {b.pane} shows choices to pick from, which "
-                "a typed line can't answer: leave the button out, and the person opens the session"
-                for b in d.buttons if b.pane in panes and waits(panes[b.pane])
-                and (panes[b.pane].get("question") or {}).get("answer_style", "text") != "text"]
+    buttons = [b for d in data.decisions for b in d.buttons] + [
+        r.button for r in data.ready if r.button]
+    out += [f"button {b.label!r}: {b.pane} shows choices to pick from, which a typed line can't "
+            "answer: leave the button out, and the person opens the session"
+            for b in buttons if b.pane in panes and waits(panes[b.pane])
+            and (panes[b.pane].get("question") or {}).get("answer_style", "text") != "text"]
     seen = {p for d in data.decisions for p in d.panes} | {s.pane for s in data.settled} | {own}
     out += [f"{p} waits on the person but is on no decision, and not in settled"
             for p, s in panes.items() if waits(s) and p not in seen]
     for d in data.decisions:
-        if d.image and not (Path(d.image).suffix in IMAGES and Path(d.image).is_file()
-                            and Path(d.image).stat().st_size <= IMAGE_MOST):
+        if d.image and not picture(d.image):
             out.append(f"decision {d.id}: image {d.image} is no .png, .jpg or .webp file of at "
                        "most 2 MB")
         if d.image and not d.image_alt:
             out.append(f"decision {d.id}: image needs an image_alt")
     return out
+
+
+def picture(path: str) -> str | None:
+    """An image file as the page carries it; None for one gone, too large or of another kind."""
+    try:
+        with Path(path).open("rb") as f:
+            data = f.read(IMAGE_MOST + 1)
+    except OSError:
+        return None
+    if len(data) > IMAGE_MOST or not (mime := IMAGES.get(Path(path).suffix)):
+        return None
+    return f"data:{mime};base64,{base64.b64encode(data).decode()}"
 
 
 def question(state: dict) -> str:
@@ -321,6 +334,7 @@ def standing(pr: dict) -> str:
         f"{_n(bad, 'check')} failed" if bad else f"{_n(going, 'check')} running" if going else
         "checks pass" if passed else "no checks",
         f"approved by {' and '.join(by)}" if by else "not approved",
+        *(["behind its base"] if pr["mergeStateStatus"] == "BEHIND" else []),
         *(["draft"] if pr["isDraft"] else [])])
 
 
@@ -435,11 +449,8 @@ class Page:
         return drawn + "</div>" + _legend((p.kind, f"{p.count:,} {p.label}") for p in parts)
 
     def evidence(self, d: Decision) -> str:
-        with suppress(OSError):  # gone since it was checked: what it has without one
-            if d.image:
-                src = base64.b64encode(Path(d.image).read_bytes()).decode()
-                return (f'<img src="data:{IMAGES[Path(d.image).suffix]};base64,{src}" '
-                        f'alt="{escape(d.image_alt)}">')
+        if d.image and (src := picture(d.image)):  # else gone since: what it has without one
+            return f'<img src="{src}" alt="{escape(d.image_alt)}">'
         parts = d.progress
         if not parts and d.pr and (got := self.prs[d.pr.ref]):
             parts = [Count(label=f"check{'' if n == 1 else 's'} {how}", count=n, kind=kind)
@@ -629,8 +640,6 @@ def main(args: list[str]) -> str | None:
     with urllib.request.urlopen(f"{url}/api/state", timeout=30) as reply:
         states = json.load(reply)["panes"]
     panes = {s["pane_id"]: s for s in states if s.get("tool") in AGENT_TOOLS}
-    if not made_here(folder):
-        return f"{folder} holds a page that Help did not make"
     own = scratch.load(folder / "meta.json", {}).get("pane")
     if wrong := problems(data, panes, own):
         return "\n".join(wrong)
@@ -641,6 +650,8 @@ def main(args: list[str]) -> str | None:
                      for r in data.ready if (p := prs[r.pr.ref]) and (why := blocked(p))]:
         return "\n".join(wrong)
     page = Page(data, panes, said(panes), prs, time.time()).html()
+    if not made_here(folder):
+        return f"{folder} holds a page that Help did not make"
     folder.mkdir(exist_ok=True)
     scratch.replace(folder / "index.html", folder.parent, lambda tmp: tmp.write_text(page))
     note(folder, description=data.headline, updating="", made_by="help")

@@ -1192,14 +1192,16 @@ function askSend(ask) {
   const { pane, text: line, asked, birth, changed } = ask, name = paneName(pane), go = $("send-go");
   text($("send-what"), `Send "${line}" to ${name}?`);
   text($("send-where"), `${pane.tool} in ${pane.session}, window ${pane.window_index}. Asked by ${new URL($("viewer-out").href).pathname}.`);
-  show("send-changed", !!changed);
-  text($("send-changed"), changed && `${changed} Look at the pane before you send.`);
-  go.disabled = true; clearTimeout(sendReady); sendReady = setTimeout(() => { go.disabled = false; }, 500);
+  // Choices to pick from take keys, not a line: Enter would act on whichever is selected.
+  const picks = needsYou(pane) && (pane.question?.answer_style ?? "text") !== "text";
+  show("send-changed", !!changed || picks);
+  text($("send-changed"), picks ? "It is showing choices to pick from, which a typed line can't answer. Open the pane to pick one." : changed && `${changed} Look at the pane before you send.`);
+  go.disabled = true; clearTimeout(sendReady); sendReady = picks ? 0 : setTimeout(() => { go.disabled = false; }, 500);
   go.onclick = async () => { // still the same agent pane it named (the feed moved on meanwhile), and bound to it
     $("send-dialog").close();
     const now = sendIntent({ intent: "send", pane: pane.pane_id, text: line, asked, birth }, panes);
     if (!now || now.pane.birth !== pane.birth) return notice(`${name} changed since you were asked. Nothing was sent.`);
-    if (asked != null && now.pane.question?.prompt !== pane.question?.prompt) return askSend(now); // it moved on while the sheet was up: look again
+    if (questionKey(now.pane.question) !== questionKey(pane.question)) return askSend(now); // it moved on while the sheet was up: look again
     if (await compose(pane.pane_id, { segments: () => [{ text: line }], replace() {} }, pane.birth)) notice(`Sent to ${name}.`, 8000, ["Open the pane", () => navigate(pane.pane_id), `#${hashFor(pane.pane_id)}`]);
   };
   $("send-edit").onclick = () => { $("send-dialog").close(); navigate(pane.pane_id, "summary", { draft: line }); };

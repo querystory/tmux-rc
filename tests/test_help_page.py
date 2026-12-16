@@ -77,7 +77,7 @@ PR = {"title": "Dates", "state": "OPEN", "isDraft": False, "mergeable": "MERGEAB
       "files": [{"path": "docs/dates.md", "additions": 1, "deletions": 0},
                 {"path": "tests/test_dates.py", "additions": 4, "deletions": 0},
                 {"path": "lending/dates.py", "additions": 4, "deletions": 2}],
-      "reviewDecision": "APPROVED",
+      "reviewDecision": "APPROVED", "mergeStateStatus": "CLEAN",
       "latestReviews": [{"author": {"login": "ana"}, "state": "APPROVED"}],
       "statusCheckRollup": [{"status": "COMPLETED", "conclusion": "SUCCESS"},
                             {"status": "COMPLETED", "conclusion": "SKIPPED"}]}
@@ -195,7 +195,7 @@ def test_a_question_that_moved_on_is_sent_back(sample):
 def test_a_menu_gets_no_typed_line(sample, monkeypatch):
     menu = {"prompt": "Which covers?", "answer_style": "cursor"}
     monkeypatch.setitem(PANES["%2"], "question", menu)
-    assert wrong(sample) == [("decision labels, button 'Use my first picks': %2 shows choices to "
+    assert wrong(sample) == [("button 'Use my first picks': %2 shows choices to "
                              "pick from, which a typed line can't answer: leave the button out, "
                              "and the person opens the session")]
 

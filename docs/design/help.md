@@ -60,6 +60,8 @@ Each button carries the question its pane showed when the page was made. If the 
 something else by the time the button is tapped, or nothing, the sheet says so above Send. It
 warns and does not refuse, because the question's wording is the parser's and a fresh reading of
 the same screen can word it differently; refusing would block good answers on a rewording.
+The one refusal is a pane showing choices to pick from: a typed line there is a search or a
+keypress, so Enter would take whichever row is selected. The sheet says to open the pane.
 
 ## Alternatives rejected
 
