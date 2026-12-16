@@ -1294,8 +1294,7 @@ async def _resume_session(websocket, args: dict, watcher, rec: dict) -> dict:
     rec["session_id"] = str(sid)[:80]
     if set(args) - {"session_id"} or not isinstance(sid, str) or not sid.strip():
         return {"status": "rejected", "reason": "malformed call"}
-    async with _resume_lock:
-        result = await _resume_locked(websocket, sid.strip(), watcher, rec)
+    result = await resume(sid.strip(), watcher, rec, websocket)
     # Tapping Send on the card asked to go there, so take them; voice has no card, and a
     # model's own open_pane only offers a button.
     if rec.get("consent") == "approved" and result.get("pane_id"):
@@ -1304,11 +1303,24 @@ async def _resume_session(websocket, args: dict, watcher, rec: dict) -> dict:
     return result
 
 
-async def _resume_locked(websocket, sid: str, watcher, rec: dict) -> dict:
+async def resume(sid: str, watcher, rec: dict, websocket=None, **how) -> dict:
+    """Open session `sid` in a new window, or find the pane it already runs in. Shown to the
+    chat on `websocket`; a page (a scratch page's maker, a comparison's pick) has none. `how`
+    is _resume_locked's: where the window opens, and on what."""
+    async with _resume_lock:
+        return await _resume_locked(sid, watcher, rec, websocket, **how)
+
+
+async def _resume_locked(sid: str, watcher, rec: dict, websocket, *, near: str = "",
+                         home: str = "", model: str | None = None, alone: bool = False) -> dict:
+    """`near` and `home` are open_window's, `model` what the session ran on, and `alone` a
+    caller's word that nothing has it open, where its harness can't tell."""
     if sid in _resumed:
         pane, pid, launched = _resumed[sid]
         # Held while that same process lives in the pane (tmux reuses pane ids).
-        if await asyncio.to_thread(tmux.pane_pid, pane) == pid:
+        # A pane tmux keeps after its program left still reports the old pid.
+        if await asyncio.to_thread(tmux.pane_pid, pane) == pid and not (
+                await asyncio.to_thread(tmux.pane_dead, pane)):
             rec.update({**launched, **rec}, detail="resumed moments ago")  # this call's id
             return {"status": "already_running", "pane_id": pane}
         _resumed.pop(sid)  # that pane is gone; fall through to the registry
@@ -1320,7 +1332,7 @@ async def _resume_locked(websocket, sid: str, watcher, rec: dict) -> dict:
 
     # Never start a second process on a live session's transcript — including when
     # agent-history couldn't tell whether one is running.
-    if entry.get("running_unknown"):
+    if entry.get("running_unknown") and not alone:
         return {"status": "error", "reason": "can't tell whether it's already running"}
     running = entry.get("running")
     if running:
@@ -1339,11 +1351,11 @@ async def _resume_locked(websocket, sid: str, watcher, rec: dict) -> dict:
     if not os.path.isdir(cwd):
         return {"status": "rejected", "reason": "session directory is gone"}
 
-    argv = accounts.resume_command(entry)
+    argv = [*accounts.resume_command(entry), *(["--model", model] if model else [])]
     title = entry.get("title") or entry["session_id"][:8]
     name = title[:24]
     try:  # tmux can fail here too; report, don't kill the session
-        pane_id, target = await asyncio.to_thread(open_window, name, argv, cwd)
+        pane_id, target = await asyncio.to_thread(open_window, name, argv, cwd, near, home)
     except Exception as e:
         logger.warning("[live] resume_session failed for %s", entry["session_id"], exc_info=True)
         rec["detail"] = (getattr(e, "stderr", None) or str(e)).strip()[:120]
@@ -1354,8 +1366,9 @@ async def _resume_locked(websocket, sid: str, watcher, rec: dict) -> dict:
         return {"status": "error", "reason": "the resumed session exited immediately"}
     _resumed[sid] = (pane_id, pid, dict(rec))
     watcher.request_reparse(pane_id)  # wakes a full tick, so the new pane is addressable
-    await _delivered(websocket, {"pane_id": pane_id, "label": name,
-                                 "text": f"[resumed {title}]", "submitted": True})
+    if websocket:
+        await _delivered(websocket, {"pane_id": pane_id, "label": name,
+                                     "text": f"[resumed {title}]", "submitted": True})
     return {"status": "opened", "pane_id": pane_id, "window": name}
 
 
@@ -1373,23 +1386,32 @@ async def _launched_pid(pane_id: str) -> str | None:
     return None
 
 
-def open_window(name: str, argv: list[str], cwd: str) -> tuple[str, str]:
-    """Run `argv` in a new window `name` starting in `cwd`: its pane and tmux session. After
-    a reboot no server runs: start one with its own session, as Restore does."""
-    target = _session_for(tmux.list_panes() if tmux.server_running() else [], cwd)
+def open_window(name: str, argv: list[str], cwd: str, near: str = "",
+                home: str = "") -> tuple[str, str]:
+    """Run `argv` in a new window `name` starting in `cwd`: its pane and tmux session, the one
+    already working in `near` (else in `cwd`) if any, else session `home` when given, made
+    in `near` if missing. After a reboot no server runs: start one with its own session, as
+    Restore does."""
+    target = session_for(tmux.list_panes() if tmux.server_running() else [], near or cwd, home)
     if target:
         return tmux.new_window(target, name, argv, cwd), target
+    if home:  # rooted where it is named for, so its next window starts there; this one in cwd
+        cd = ["sh", "-c", 'cd -- "$0" && exec "$@"', cwd, *argv]
+        return tmux.new_session(home, near or cwd, cd, name), home
     return tmux.new_session(name, cwd, argv, name), name
 
 
-def _session_for(panes, cwd: str) -> str | None:
+def session_for(panes, cwd: str, home: str = "") -> str | None:
     """The tmux session to open a resumed agent in: one already working in or under its
-    directory, else the session of the active window, else any."""
+    directory, else `home` if it exists, else (no `home`) the session of the active window,
+    else any."""
     if not panes:
         return None
     for p in panes:
         if p.cwd and (p.cwd == cwd or p.cwd.startswith(cwd.rstrip("/") + "/")):
             return p.session
+    if home:
+        return home if any(p.session == home for p in panes) else None
     active = next((p for p in panes if p.window_active == "1" and p.pane_active == "1"), panes[0])
     return active.session
 

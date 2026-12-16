@@ -463,6 +463,53 @@ def stale_read(session_id: str, n: int, panes) -> dict:
     return {"turns": said[-n:], "more": len(said) > n}
 
 
+# Side-by-side runs (openbus/side_by_side.py): one harness on two models, and another one,
+# two of them done with their reports in scratch (SCRATCH) and one still at work; and an
+# older run, so the view lists them.
+_RUN = "3c9e51d0"
+
+
+def _run_entry(n: int, icon: str, label: str, model: str | None, ran: str, pane: int,
+               cost: str | None = None, run: str = _RUN, repo: str = "shop-api") -> dict:
+    return {"label": label, "icon": icon, "model": model, "ran": ran, "cost": cost,
+            "branch": f"side-by-side-{run}-{n}-{icon}",
+            "worktree": f"/work/side-by-side/{run}/{repo}-{n}-{icon}",
+            "pane": f"%{pane}", "birth": None, "started": NOW - 1500}
+
+
+def side_by_side_runs() -> list[dict]:
+    titles = [line.split("|")[3] for line in ROWS.splitlines()]
+    def entry(n: int, icon: str, label: str, model: str | None, ran: str, title: str,
+              *more) -> dict:
+        return _run_entry(n, icon, label, model, ran, titles.index(title) + 1, *more)
+    return [{"id": "8a41f2c7", "prompt": "Make every heading in the reference pages linkable.",
+             "repo": "/work/docs-site", "base": "52e0b7a913", "from": "main", "uncommitted": 0,
+             "created": NOW - 10800, "pick": 0, "entries": [
+                 entry(1, "opencode", "OpenCode", None, "Large 2", "api reference regen", None,
+                       "8a41f2c7", "docs-site"),
+                 entry(2, "omp", "omp", None, "Small 2", "changelog bot", None, "8a41f2c7",
+                       "docs-site")]},
+            {"id": _RUN, "prompt": ("Importing an empty CSV throws. Make it import zero rows, "
+                                    "and add a test."),
+             "repo": "/work/shop-api", "base": "7be41c09d2", "from": "main", "uncommitted": 0,
+             "created": NOW - 1500, "pick": None, "entries": [
+                 entry(1, "opencode", "OpenCode", "example/large-2", "Large 2", "log triage",
+                       "$0.31") | {
+                           "name": "Empty CSV import fix",
+                           "work": {"seconds": 372, "tokens": 118_400}},
+                 entry(2, "opencode", "OpenCode", "example/small-2", "Small 2",
+                       "invoice parser", "$0.04") | {
+                           "made": {"csv-edge-cases": 0},
+                           "work": {"seconds": 211, "tokens": 64_000}},
+                 entry(3, "codex", "Codex", None, "GPT Example", "dependency audit")]}]
+
+
+def side_by_side_facts(n: int) -> dict:
+    """What each entry changed: the first is committed, the second is not, the third nothing."""
+    return {"commits": int(n == 0), "elsewhere": 0, "uncommitted": int(n == 1), "pushable": True,
+            "submodules": False}
+
+
 # The session report (openbus/report.py) on the pane its screenshots open, a closed PR
 # replaced by another among its work; every other pane's is a Codex benchmark with no PR.
 REPORT = {
@@ -730,7 +777,12 @@ Adding runs 61 to 120
 release-notes-draft|190,190|%19|-|Merged PRs since v0.14, grouped by area.
 digest-daily|540,540|%19|Daily digest|What moved yesterday, and what needs you.
 cost-breakdown|1500,1380|%77|Monthly cost breakdown|Compute, storage and egress by team.
-latency-heatmap|4400,4300|%18|-|p50 and p99 by endpoint over the long-input bench."""
+latency-heatmap|4400,4300|%18|-|p50 and p99 by endpoint over the long-input bench.
+side-by-side-3c9e51d0-1-opencode|8,6|%26|Empty CSV: zero rows, with a test|The parser drops \
+blank lines; a new test covers an empty file.
+side-by-side-3c9e51d0-2-opencode|12,11|%44|Empty CSV now imports nothing|Blank rows are \
+filtered after the split. No test added.
+csv-edge-cases|14,13|%44|CSV edge cases, before and after|Six odd files and what each imports."""
 # Published copies (scratch_publish): one served, one whose last copy failed.
 SCRATCH_PUBLISHED = {
     "cost-breakdown": {"publish": "https://example-org.github.io/scratch/cost-breakdown/"},
@@ -748,7 +800,36 @@ SCRATCH_WRITERS = {"cost-breakdown": {"harness": "claude", "session_id": "demo-c
 _HEAT = "".join(f'<rect x="{150 + c * 52}" y="{20 + r * 40}" width="50" height="38" '
                 f'fill="hsl({200 - (r * 7 + c * 13) % 90 * 2}, 70%, 55%)"/>'
                 for r in range(6) for c in range(9))
-PAGES = {"checkout-variants": ("index.html", """\
+_REPORT = """\
+# {title}
+
+{did}
+
+## How to see it
+
+    npm test -- csv
+
+{then}
+"""
+PAGES = {"side-by-side-3c9e51d0-1-opencode": ("index.md", _REPORT.format(
+    title="Empty CSV: zero rows, with a test",
+    did="`parse` now drops blank lines before mapping rows, so an empty file gives `[]`.",
+    then="The new test, *an empty file has no rows*, passes with the other 14.")),
+    "side-by-side-3c9e51d0-2-opencode": ("index.md", _REPORT.format(
+        title="Empty CSV now imports nothing",
+        did="Blank rows are filtered out after the split, so an empty file imports zero rows.",
+        then="No test was added; the existing 14 still pass.")),
+    "csv-edge-cases": ("index.md", """\
+# CSV edge cases, before and after
+
+| File | Before | After |
+|---|---|---|
+| Empty | Throws | 0 rows |
+| One blank line | Throws | 0 rows |
+| Header only | 0 rows | 0 rows |
+| Blank line at the end | 1 extra row | Right |
+"""),
+    "checkout-variants": ("index.html", """\
 <!doctype html><title>Checkout flow, two variants</title>
 <style>body{font:15px/1.5 system-ui,sans-serif;margin:32px auto;max-width:760px;color:#1f2a24}
 h1{font-size:22px}main{display:flex;gap:32px}section{flex:1;border:1px solid #d5dcd8;
