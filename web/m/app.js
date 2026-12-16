@@ -1187,24 +1187,26 @@ $("close-viewer").onclick = () => viewer.close();
 // half a second, so a tap already in flight when the sheet appears can't land on it. There is
 // no "don't ask again": a silent send is what an injected page would want.
 let sendReady;
+// Choices to pick from take keys, not a line: Enter would act on whichever is selected.
+const takesKeys = (pane) => needsYou(pane) && (pane.question?.answer_style ?? "text") !== "text";
 function askSend(ask) {
   if (!ask) return;
   const { pane, text: line, asked, birth, changed } = ask, name = paneName(pane), go = $("send-go");
   text($("send-what"), `Send "${line}" to ${name}?`);
   text($("send-where"), `${pane.tool} in ${pane.session}, window ${pane.window_index}. Asked by ${new URL($("viewer-out").href).pathname}.`);
-  // Choices to pick from take keys, not a line: Enter would act on whichever is selected.
-  const picks = needsYou(pane) && (pane.question?.answer_style ?? "text") !== "text";
+  const picks = takesKeys(pane);
+  text($("send-edit"), picks ? "Open the pane" : "Edit in composer");
   show("send-changed", !!changed || picks);
-  text($("send-changed"), picks ? "It is showing choices to pick from, which a typed line can't answer. Open the pane to pick one." : changed && `${changed} Look at the pane before you send.`);
+  text($("send-changed"), picks ? "It is showing choices to pick from, which a typed line can't answer. Pick one in the pane." : changed && `${changed} Look at the pane before you send.`);
   go.disabled = true; clearTimeout(sendReady); sendReady = picks ? 0 : setTimeout(() => { go.disabled = false; }, 500);
   go.onclick = async () => { // still the same agent pane it named (the feed moved on meanwhile), and bound to it
     $("send-dialog").close();
     const now = sendIntent({ intent: "send", pane: pane.pane_id, text: line, asked, birth }, panes);
     if (!now || now.pane.birth !== pane.birth) return notice(`${name} changed since you were asked. Nothing was sent.`);
-    if (questionKey(now.pane.question) !== questionKey(pane.question)) return askSend(now); // it moved on while the sheet was up: look again
+    if (takesKeys(now.pane) || questionKey(now.pane.question) !== questionKey(pane.question)) return askSend(now); // it moved on while the sheet was up: look again
     if (await compose(pane.pane_id, { segments: () => [{ text: line }], replace() {} }, pane.birth)) notice(`Sent to ${name}.`, 8000, ["Open the pane", () => navigate(pane.pane_id), `#${hashFor(pane.pane_id)}`]);
   };
-  $("send-edit").onclick = () => { $("send-dialog").close(); navigate(pane.pane_id, "summary", { draft: line }); };
+  $("send-edit").onclick = () => { $("send-dialog").close(); navigate(pane.pane_id, "summary", picks ? {} : { draft: line }); };
   $("send-dialog").showModal();
 }
 $("send-cancel").onclick = () => $("send-dialog").close();

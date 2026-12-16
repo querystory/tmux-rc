@@ -41,3 +41,33 @@ test(`${engine}: a page the viewer's page navigates to can't ask in its name`, {
     assert.match(await sheet(c), /Asked by \/scratch\/t\/c\.html\./);
   } finally { await api.close(); }
 });
+
+test("a pane that shows a picker while the sheet is up gets no line", { skip: !demo && "no Playwright" }, async () => {
+  const api = await demo.startDemo();
+  try {
+    let style = "text", version = 100, sent = 0;
+    const page = await api.open(demo.WIDE, "light", "#view=scratch&open=/scratch/t/", undefined, async (page) => {
+      await page.route("**/scratch/t/*", (route) => route.fulfill({ contentType: "text/html", headers: { "content-security-policy": SANDBOX },
+        body: `<script>addEventListener("load", () => setTimeout(() => parent.postMessage({ intent: "send", pane: "%1", text: "merge #12", asked: "Merge?" }, "*"), 1500));</script>` }));
+      await page.route("**/api/panes/*/compose", (route) => { sent++; return route.fulfill({ json: { ok: true } }); });
+      await page.route("**/api/state*", async (route) => {
+        const { panes, ...state } = await (await fetch(`${new URL(route.request().url()).origin}/api/state`)).json();
+        Object.assign(panes.find((p) => p.pane_id === "%1"), { activity: "waiting", waiting_on: "user", question: { prompt: "Merge?", answer_style: style } });
+        await new Promise((r) => setTimeout(r, 200)); // the long poll, answered at once
+        await route.fulfill({ json: { ...state, panes, version: version++ } }).catch(() => {}); // page gone
+      });
+    });
+    const go = page.locator("#send-go"), warning = page.locator("#send-changed");
+    await page.waitForFunction(() => document.getElementById("send-dialog").open && !document.getElementById("send-go").disabled);
+    assert.equal(await warning.isVisible(), false);
+    style = "cursor";
+    await page.waitForTimeout(1500); // the app reads it behind the sheet
+    await go.click();
+    await warning.waitFor();
+    assert.match(await warning.textContent(), /choices to pick from/);
+    await page.waitForTimeout(700); // past the half second Send waits in any case
+    assert.equal(await go.isDisabled(), true);
+    assert.equal(sent, 0);
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+  } finally { await api.close(); }
+});

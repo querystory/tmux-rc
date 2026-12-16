@@ -281,7 +281,8 @@ def test_a_pull_request_that_merged_is_no_question(run, monkeypatch):
     ({"isDraft": True}, "is a draft"), ({"mergeable": "CONFLICTING"}, "conflicts with its base"),
     ({"statusCheckRollup": [{"state": "FAILURE"}]}, "has failed checks"),
     ({"statusCheckRollup": [{"state": "PENDING"}]}, "has checks running"),
-    ({"reviewDecision": "REVIEW_REQUIRED"}, "needs a review")])
+    ({"reviewDecision": "REVIEW_REQUIRED"}, "needs a review"),
+    ({"mergeStateStatus": "BLOCKED"}, "is blocked by its branch's rules")])
 def test_a_pull_request_that_cannot_merge_is_not_ready(run, monkeypatch, change, why):
     folder, go = run
     for key, value in change.items():

@@ -236,12 +236,14 @@ def problems(data: Help, panes: dict[str, dict], own: str | None = None) -> list
 
 def picture(path: str) -> str | None:
     """An image file as the page carries it; None for one gone, too large or of another kind."""
+    if not (mime := IMAGES.get(Path(path).suffix)) or not Path(path).is_file():
+        return None
     try:
         with Path(path).open("rb") as f:
             data = f.read(IMAGE_MOST + 1)
     except OSError:
         return None
-    if len(data) > IMAGE_MOST or not (mime := IMAGES.get(Path(path).suffix)):
+    if len(data) > IMAGE_MOST:
         return None
     return f"data:{mime};base64,{base64.b64encode(data).decode()}"
 
@@ -289,6 +291,7 @@ def blocked(pr: dict) -> str | None:
             "conflicts with its base" if pr["mergeable"] == "CONFLICTING" else
             "has failed checks" if failed else "has checks running" if running else
             "needs a review" if pr["reviewDecision"] in ("REVIEW_REQUIRED", "CHANGES_REQUESTED")
+            else "is blocked by its branch's rules" if pr["mergeStateStatus"] == "BLOCKED"
             else None)
 
 
