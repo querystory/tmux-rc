@@ -1733,14 +1733,18 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 .pr-entry a { color: var(--accent); }
 #overview .pr-entry .pr-name { white-space: normal; }
 #ask-link > .pr-entry { margin-top: 14px; padding: 0 14px; border: 1px solid var(--amber); border-radius: 6px; }
-/* On a card in the list, under its question: one line each until opened, and a state only when it needs a fix. */
-.sb-prs:not(:empty) { padding: 0 10px 8px; } .pane-card .sb-prs:not(:empty) { padding: 0 16px 12px; }
-.sb-prs > .pr-entry { border-top: 1px solid color-mix(in oklab, var(--amber) 30%, transparent); }
-.sb-prs .pr-row:has([aria-expanded="false"]) { min-height: 40px; padding: 0; }
-.sb-prs .pr-row:has([aria-expanded="false"]) > .pr-meta { grid-area: 1 / 2; }
-.sb-prs .pr-row:has([aria-expanded="false"]) > .pr-do { grid-row: 1; }
-.sb-prs .pr-row:has([aria-expanded="false"]) :is(.pr-s:not(.bad), .pr-wait, .pr-chips, .pr-thumb) { display: none; }
-:is(.sb-prs, #ask-link) .pr-s { background: var(--surface); } /* amber on amber has no edge */
+/* On a card in the list, above its answers and drawn as they are: the number and the lines, as the
+   question has just said which it is. Opened, it is the pane's entry, on a panel the card's width. */
+.sb-prs:not(:empty) { --in: 31px; --tall: 28px; display: flex; flex-wrap: wrap; gap: 5px; padding: 0 10px 6px 41px; }
+.pane-card .sb-prs:not(:empty) { --in: 68px; --tall: 40px; gap: 8px; padding: 0 16px 8px 84px; }
+.sb-prs > .pr-entry { border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.pane-card .sb-prs > .pr-entry { border-radius: 20px; }
+.sb-prs > .pr-entry:has(> .pr-body) { flex: none; width: calc(100% + var(--in)); margin-left: calc(-1 * var(--in)); padding: 2px 12px 0; border-radius: 12px; }
+.sb-prs .pr-row:has([aria-expanded="false"]) { display: flex; gap: 8px; min-height: calc(var(--tall) - 2px); padding: 0 6px 0 12px; }
+.sb-prs .pr-row:has([aria-expanded="false"]) .pr-name { width: auto; }
+.sb-prs .pr-name[aria-expanded="false"] > b { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } /* still said to a screen reader */
+.sb-prs .pr-row:has([aria-expanded="false"]) :is(.pr-s:not(.bad), .pr-wait, .pr-from, .pr-chips, .pr-thumb) { display: none; }
+#ask-link .pr-s { background: var(--surface); } /* amber on amber has no edge */
 .prs-view .search { position: sticky; top: 8px; z-index: 2; margin: 0 0 8px; }
 .pr-fresh, .pr-n, .pr-row .muted, .pr-from { color: var(--muted); font-size: 12.5px; }
 .pr-fresh.late { color: var(--amber); }
