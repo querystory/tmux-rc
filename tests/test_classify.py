@@ -1542,13 +1542,27 @@ def test_a_quote_matches_whole_words_only():
     assert not found("Ship it", "Township item") and not found("2 nodes", "12 nodes")
     assert not found("Go now here?", "Go nowhere?") and not found("Go nowhere?", "Go now\nhere?")
     assert not found("Charge 15?", "Charge 1.5?") and not found("Proceed?", "I will proceed.")
+    assert not found("Use option -fast?", "Use option - fast?")
+    assert not found("Run build deploy?", "Run build │ deploy?")
+    for quote in ("Pass --dry-run now?", "Pass --dry- run now?"):  # wrapped after its hyphen
+        assert found(quote, "Pass --dry-\n  run now?") and (quote[11] == " ") != bool(
+            found(quote, "Pass --dry-run now?"))
+    assert found("Use İstanbul - now?", "Use istanbul -\n now?")
     assert found("2 nodes", "12 nodes, then 2 nodes") == ["2 nodes"]
     # A wrapped, framed row reads whole; the same words inside a command are no prompt.
     assert found("Ship it now?", "│ Ship it │\n│ now?    │", row=True) == ["│ Ship it │\n│ now?"]
     assert not found("Proceed?", 'printf "Proceed?"; rm -r build', row=True)
     assert not found("Proceed?", "echo Proceed?", row=True)
+    assert not found("Proceed?", "[Proceed?", row=True)
+    assert found("go go", "echo go\ngo go\n", row=True) == ["go go"]
     assert not found("Deploy", "Deploy (production)", row=True)
     assert found("Deploy", "Deploy (1 of 3)", row=True) == ["Deploy (1 of 3)"]
+
+
+def test_a_match_ends_where_its_row_does_before_a_link():
+    screen = "Resume session\n[1 of 2](https://example-org.github.io/p) (1 of 2)\n"
+    assert [screen[m] for m in classify_mod._occurrences("Resume session", screen, row=True)
+            ] == ["Resume session"]
 
 
 def test_codex_link_repeat_must_spell_its_target():
@@ -1559,6 +1573,8 @@ def test_codex_link_repeat_must_spell_its_target():
     bare = tmux._materialize_links(f"Publish the {link('notes')} ({link(url)})?")
     assert bare == f"Publish the [notes]({url}) ({url})?"
     assert len(classify_mod._occurrences("Publish the notes?", bare, row=True)) == 1
+    other = bare.replace(f"({url})?", f"({url.upper()})?")  # an address is case-sensitive
+    assert classify_mod._occurrences("Publish the notes?", other) == []
     # A parenthetical linking the same target in words of its own is not the repeat.
     cond = f"Publish the [notes]({url}) ([after review only]({url}))?"
     assert classify_mod._occurrences("Publish the notes?", cond, row=True) == []
@@ -2368,3 +2384,11 @@ def test_a_startup_banner_with_no_turn_under_it_is_fresh():
                 r = classify(_pane(tool), f"{VISIBLE_SCREEN}\n{shown}",
                              _llm({"tool": tool, "activity": "idle", **said}))
                 assert (r.get("fresh"), r.get("resumable")) == want, (tool, said, shown)
+
+
+def test_a_wrapped_shell_prompt_is_not_its_own_answer():
+    question = {"prompt": "Read the notes before continuing?", "answer_style": "text"}
+    screen = "Read the notes\nbefore continuing? "
+    assert classify_mod._answered_prompt(question, f"{screen}\n") is None
+    answered = classify_mod._answered_prompt(question, f"{screen}y\nok\n")
+    assert f"{screen}y\nok\n"[answered] == f"{screen}y"

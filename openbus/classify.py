@@ -587,29 +587,33 @@ _FRAME = " \t│┃╎"  # a row's padding and the bars framing it
 
 
 @lru_cache(maxsize=4)  # one read of a pane checks its screen several times
-def _fold(text: str, quote: str = "") -> tuple[str, list[tuple[str, int, str]]]:
-    """`text` as it reads, in lower case, and each character with where it stands and the
-    target it links to. A link ("[label](url)" in the capture) is its label; its own address
-    written out after it ("label (url)") says nothing new, so it is left out unless `quote`
-    has it. A gap, frame bars included, is one space, or none after a hyphen, where a
-    program may wrap a word."""
+def _fold(text: str, quote: str = "") -> tuple[str, list[tuple[str, int, str, str]]]:
+    """`text` as it reads, lower case without spaces, and each character with where it
+    stands, the target it links to and the gap before it (a frame's bars are gap). A link
+    ("[label](url)" in the capture) is its label; its own address written out after it
+    ("label (url)") says nothing new, so it is left out unless `quote` has it."""
+    where = list(range(len(text)))
     targets: list = [""] * len(text)  # None: link markup, which does not show
     for m in _LINK_TARGET_RE.finditer(text):
+        where[m.start(1)] = m.start()
         targets[m.start():m.end()] = [None] * len(m[0])
         targets[m.start(1):m.end(1)] = [text[m.end(1) + 2:m.end() - 1]] * len(m[1])
-    seen, link = [], ""
-    for i, (c, url) in enumerate(zip(text, targets, strict=True)):
-        gap = c.isspace() or c in _FRAME
-        if url is None or (gap and (not seen or seen[-1][0] in " -")):
+    unframed = "\n".join(row.strip(_FRAME).rjust(len(row.rstrip(_FRAME))).ljust(len(row))
+                         for row in text.split("\n"))
+    seen, gap, link = [], "\n", ""
+    for i, c, url in zip(where, unframed, targets, strict=True):
+        if c.isspace() or url is None:
+            gap += c if url is not None else ""
             continue
-        seen += [(x, i, url) for x in (" " if gap else c.lower())]
-        link = url or link
-        if c == ")" and link and (address := f" ({link.lower()})") not in quote:
-            label, repeat = seen[:-len(address)], seen[-len(address):]
-            if label and label[-1][2] == link and "".join(x for x, *_ in repeat) == address:
-                seen = label
-    seen.append((" ", len(text), ""))
-    return "".join(c for c, *_ in seen), seen
+        seen.append((c, i, url, gap))
+        gap, link = "", url or link
+        size = len(link) + 2
+        if (c == ")" and link and seen[-size - 1:][0][2] == link
+                and "".join(x[0] for x in seen[-size:]) == (address := f"({link})")
+                and address.lower() not in quote):
+            del seen[-size:]
+    seen.append((" ", len(text) + 1, "", gap + "\n"))
+    return "".join(x[0].lower()[0] for x in seen), seen
 
 
 def _occurrences(prompt: str, visible: str, *, row: bool = False) -> list[slice]:
@@ -621,25 +625,28 @@ def _occurrences(prompt: str, visible: str, *, row: bool = False) -> list[slice]
     model quotes the question out of a longer paragraph (Claude's trust dialog: "… one you
     trust? (Like your own code, …"), so the prompt's row runs on past it."""
     asked, quote = _fold(prompt)
-    screen, seen = _fold(visible, asked := asked.rstrip())
-    found, end = [], 0
-    for before in screen.split(asked)[:-1] if asked else ():
-        at = end + len(before)
+    screen, seen = _fold(visible, asked := asked[:-1])
+    found = []
+    for at in [i for i in range(len(screen)) if asked and screen.startswith(asked, i)]:
         end = at + len(asked)
-        # Part of a longer word or number ("Use 1" in "Use 12"), or another link's label.
-        if (any(len(x) == 2 and x.isascii() and x.isalnum()
-                for x in (screen[at - 1:at + 1], screen[end - 1:end + 1]))
-                or any(url not in ("", shown) and c != " " for (c, _, url), (*_, shown)
-                       in zip(quote, seen[at:end], strict=False))):
+        # Part of a longer word or number ("Use 1" in "Use 12").
+        cut = any(not seen[i][3] and (x := screen[i - 1] + screen[i]).isascii() and x.isalnum()
+                  for i in (at, end))
+        # Words break where the quote's do (a program may wrap one after its hyphen), and a
+        # link it quotes is the one there.
+        if cut or any(
+                url not in ("", seen[i][2]) or (i > at and bool(gap) != bool(seen[i][3])
+                and not (screen[i - 1] == "-" and seen[i][3].count("\n") == 1))
+                for i, (*_, url, gap) in enumerate(quote[:-1], at)):
             continue
-        lo, hi = seen[at][1], seen[end][1]
+        lo, hi, gap = seen[at][1], seen[end][1] - len(seen[end][3]), seen[end][3]
         if row:
-            start, rest = visible.rfind("\n", 0, lo) + 1, visible[hi:].split("\n", 1)[0]
-            closed = not _LIVE_COUNT_RE.sub("", rest := rest.rstrip(_FRAME))
-            if (visible[start:lo].strip(_FRAME + "⌕[")  # "[" opens a link
-                    or not (closed or (asked[-1] in "?.!" and rest[0] in " \t"))):
+            rest = visible[hi:].split("\n", 1)[0].rstrip(_FRAME)
+            count = _LIVE_COUNT_RE.match(rest)
+            if ("\n" not in seen[at - (screen[at - 1] == "⌕")][3]
+                    or not ("\n" in gap or count or (gap and asked[-1] in "?.!"))):
                 continue
-            lo, hi = start, hi + len(rest) * closed
+            lo, hi = visible.rfind("\n", 0, lo) + 1, hi + len(rest) * bool(count)
         found.append(slice(lo, hi))
     return found
 
@@ -654,9 +661,9 @@ def _answered_prompt(question, visible: str) -> slice | None:
     the prompt was answered and the program moved on."""
     prompt = question.get("answer_style") == "text" and _question_prompt(question)
     found = prompt and _last_occurrence(prompt, visible)
-    start = visible.rfind("\n", 0, found.start) + 1 if found else len(visible)
-    row, *below = visible[start:].split("\n")
-    return slice(start, start + len(row)) if any(map(str.strip, below)) and not below[-1] else None
+    rest, *below = visible[found.stop:].split("\n") if found else [""]
+    return (slice(visible.rfind("\n", 0, found.start) + 1, found.stop + len(rest))
+            if any(map(str.strip, below)) and not below[-1] else None)
 
 
 def _omp_asking_view(text: str) -> str:
