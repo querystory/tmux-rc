@@ -1,5 +1,5 @@
 {
-  "description": "Codex closing question in a narrow pane ending on a link it draws as \"label (url)\", both terminal hyperlinks (captured as [label](url) ([url](url)), the repeated URL's label cut mid-token with the rest after the link): the model quotes the question as it reads the link, once, and the question gate reads Codex's \"label (url)\" as that one link, so it is a text Needs-you rather than a failed parse.",
+  "description": "Codex closing question in a narrow pane ending on a link it draws as \"label (url)\", both terminal hyperlinks (captured as [label](url) ([url](url)), the repeated URL's label cut mid-token with the rest after the link): the model quotes the question as it reads the link, once, and the question gate reads Codex's \"label (url)\" as that one link, so it is a Needs-you with that prompt rather than a failed parse. The model names no answer_style here, which the app takes as text.",
   "current_command": "node",
   "capture": "\u001e[visible screen]\u001f\n\u2022 Wrote the v2 release notes and checked\n  every link in them.\n\n  Should I publish the [release notes](https://example-org.github.io/tiles/notes/v2-launch/#summary)\n  ([https://example-org.github.io/tiles/notes/v2-l](https://example-org.github.io/tiles/notes/v2-launch/#summary)aunch/#summary)?\n\n\u27eadim\u27eb  Worked for 1m 40s \u2022 9:12 AM\u27ea/dim\u27eb\n\n\n\u203a \u27eaplaceholder\u27ebAsk Codex to do anything\u27ea/placeholder\u27eb\n\n  GPT-6.1-Sol medium \u00b7 ~/src/acme/tiles \u00b7 Rel\u2026\n  \u2190 for agents \u00b7 ? for shortcuts",
   "expected": {
@@ -7,7 +7,8 @@
     "activity": "waiting",
     "waiting_on": "user",
     "question": {
-      "answer_style": "text"
-    }
+      "prompt": "Should I publish the release notes?"
+    },
+    "parse_ok": true
   }
 }
