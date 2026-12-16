@@ -640,7 +640,7 @@ def _occurrences(prompt: str, visible: str, *, row: bool = False) -> list[slice]
                 for i, (*_, url, gap) in enumerate(quote[:-1], at)):
             continue
         lo, (_, after, _, gap) = seen[at][1], seen[end]
-        hi = lo + len(visible[lo:after].rstrip(_FRAME + "\n\xa0"))  # past a link's markup
+        hi = lo + len(visible[lo:after].rstrip(_FRAME + gap))  # past a link's markup
         if row:
             rest = visible[hi:].split("\n", 1)[0].rstrip(_FRAME)
             count = _LIVE_COUNT_RE.match(rest)

@@ -1566,7 +1566,7 @@ def test_a_match_ends_where_its_row_does_before_a_link():
     assert [screen[m] for m in classify_mod._occurrences("Resume session", screen, row=True)
             ] == ["Resume session"]
     spaced = "Ship [the notes? ](https://example-org.github.io/p)"  # its label ends in a space
-    for after in ("\n  1. Yes\n  2. No\n", " Then rest.\n", ""):
+    for after in ("\n  1. Yes\n  2. No\n", " Then rest.\n", "", "\n\u3000Done\n"):
         for row in (True, False):
             assert [(spaced + after)[m] for m in classify_mod._occurrences(
                 "Ship the notes?", spaced + after, row=row)] == [spaced]
