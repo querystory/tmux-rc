@@ -1733,17 +1733,15 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 .pr-entry a { color: var(--accent); }
 #overview .pr-entry .pr-name { white-space: normal; }
 #ask-link > .pr-entry { margin-top: 14px; padding: 0 14px; border: 1px solid var(--amber); border-radius: 6px; }
-/* On a card in the list, above its answers and drawn as they are: the number and the lines, as the
-   question has just said which it is. Opened, it is the pane's entry, on a panel the card's width. */
-.sb-prs:not(:empty) { --in: 31px; --tall: 28px; display: flex; flex-wrap: wrap; gap: 5px; padding: 0 10px 6px 41px; }
-.pane-card .sb-prs:not(:empty) { --in: 68px; --tall: 40px; gap: 8px; padding: 0 16px 8px 84px; }
-.sb-prs > .pr-entry { border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
-.pane-card .sb-prs > .pr-entry { border-radius: 20px; }
-.sb-prs > .pr-entry:has(> .pr-body) { flex: none; width: calc(100% + var(--in)); margin-left: calc(-1 * var(--in)); padding: 2px 12px 0; border-radius: 12px; }
-.sb-prs .pr-row:has([aria-expanded="false"]) { display: flex; gap: 8px; min-height: calc(var(--tall) - 2px); padding: 0 6px 0 12px; }
-.sb-prs .pr-row:has([aria-expanded="false"]) .pr-name { width: auto; }
-.sb-prs .pr-name[aria-expanded="false"] > b { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } /* still said to a screen reader */
-.sb-prs .pr-row:has([aria-expanded="false"]) :is(.pr-s:not(.bad), .pr-wait, .pr-from, .pr-chips, .pr-thumb) { display: none; }
+/* On a card in the list, under its question and in its column: the pane's line, as text, since a
+   shape there is an answer to send. Opened, it is on a panel the card's width. */
+.sb-prs:not(:empty) { --in: 31px; padding: 0 10px 6px 41px; }
+.pane-card .sb-prs:not(:empty) { --in: 68px; padding: 0 16px 8px 84px; }
+.sb-prs > .pr-entry + .pr-entry { border-top: 1px solid color-mix(in oklab, var(--amber) 25%, transparent); }
+.sb-prs .pr-name[aria-expanded="false"] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; line-height: 1.35; }
+.sb-prs .pr-row:has([aria-expanded="false"]) :is(.pr-chips, .pr-thumb) { display: none; } /* a card is short: they are a tap away */
+.sb-prs > .pr-entry:has(> .pr-body) { width: calc(100% + var(--in)); margin: 4px 0 4px calc(-1 * var(--in)); padding: 2px 12px 0; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.sb-prs .pr-row:has([aria-expanded="false"]) .pr-s { padding: 0; background: none; font-size: 12.5px; }
 #ask-link .pr-s { background: var(--surface); } /* amber on amber has no edge */
 .prs-view .search { position: sticky; top: 8px; z-index: 2; margin: 0 0 8px; }
 .pr-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; }

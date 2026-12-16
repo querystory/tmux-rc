@@ -44,7 +44,8 @@ that matters:
 The same entry (`pr-entry.js`) is on this page, in a pane's overview among its pull requests, and
 on the question of a session that asks about one, above the answers, in its pane and on its Needs
 you card. A question is where the decision is made, and a link to GitHub there was all it had to
-go on. The question keeps its own answers: a second Merge beside them would be two ways to say
+go on. There it is text, never a shape: on a card a shape is an answer that gets sent, and drawn
+as one the line read as an action. The question keeps its own answers: a second Merge beside them would be two ways to say
 one thing. In a pane's overview a ready one has Merge, which asks the pane you are in, as any
 message typed there would go. A question is about the pull request it links and any of the pane's it names by number.
 
