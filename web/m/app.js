@@ -3323,9 +3323,9 @@ for (const [id, kind] of [["chat", "chat"], ["live-mode", "voice"]]) {
 }
 document.documentElement.classList.add("booted"); // icons in, chrome placed: unveil (style.css)
 let assetVersion = loadedAssetVersion(import.meta.url);
-// What a reload would lose, each in the user's words with the way to it. Not a closed pane's draft, which nothing can
-// open any more; a pane missing while its machine's list is still unknown may only be late. A
-// scratch page's draft always counts: its page outlives the pane.
+// What a reload would lose, each in the user's words with the way to it. Not a closed pane's
+// draft, which nothing can open any more; a pane missing while its machine's list is still
+// unknown may only be late. A scratch page's draft always counts: its page outlives the pane.
 function unsaved() {
   const known = (id) => loaded && (machineOf(id) ? machines.slice(1).find((m) => m.name === machineOf(id)).booted : booted);
   const to = (p) => p ? ` for “${paneName(p)}”` : "";

@@ -173,11 +173,14 @@ test("a slow Expunge preview leaves the open Reload sheet alone", opts, async ()
 
 // A page's box with `text` typed, then back in the gallery.
 const VARIANTS = "/scratch/checkout-variants/", DRAFT = "a draft on the scratch page “Checkout flow, two variants”";
+const closeViewer = async (page) => { // and its step back through history, which would cancel a reload
+  await page.click("#close-viewer");
+  await page.waitForFunction(() => !location.hash.includes("open="));
+};
 const typeUnder = async (page, text) => {
   await page.locator("#viewer-reply").waitFor();
   await type(page, text, "#viewer-reply");
-  await page.click("#close-viewer");
-  await page.waitForFunction(() => !location.hash.includes("open="));
+  await closeViewer(page);
 };
 
 test("a draft under a scratch page: its page by title, opened with the draft in its box", opts, async () => {
@@ -193,7 +196,7 @@ test("a draft under a scratch page: its page by title, opened with the draft in 
     assert.ok(page.url().includes(`open=${VARIANTS}`));
   }
   await page.locator("#viewer-reply").fill("");
-  await page.click("#close-viewer");
+  await closeViewer(page);
   assert.equal(await reload(page), "");
 });
 
@@ -214,13 +217,13 @@ test("a scratch draft whose session has closed, or whose page moved or was archi
   await says(page, "#viewer-reply", "use the second"); // to read or copy with no pane
   await page.click("#viewer-send", { force: true }); // greyed, it says why
   assert.equal(await page.locator("#viewer-status").textContent(), "Choose the pane to send to.");
-  await page.click("#close-viewer");
+  await closeViewer(page);
 
   to = { about: null, pane: null, birth: null }; // archived or deleted
   await reload(page); await tap(page, DRAFT);
   await says(page, "#viewer-reply", "use the second");
   assert.match(await page.locator("#viewer-status").textContent(), /^This page takes no messages now\./);
-  await page.click("#close-viewer");
+  await closeViewer(page);
 
   const { panes } = await (await page.request.get(`${api.base}/api/state`)).json(), where = (id) => { const { pane_id: pane, birth } = panes.find((p) => p.pane_id === id); return { pane, birth }; };
   const goesTo = async ({ pane, birth }) => {
@@ -234,7 +237,7 @@ test("a scratch draft whose session has closed, or whose page moved or was archi
   to = where("%9");
   await page.locator("#viewer-move").evaluate((select, key) => { select.value = key; select.dispatchEvent(new Event("change")); }, `${to.pane}@${to.birth}`);
   await goesTo(to);
-  await page.click("#close-viewer");
+  await closeViewer(page);
   to = where("%1"); // moved on another device
   await reload(page); await tap(page, DRAFT);
   await goesTo(to);
@@ -307,7 +310,9 @@ test("another machine's pane: its draft goes by that machine's list, not this on
   for (online of [false, true]) { // unreachable, then answering with its list still loading
     await polled();
     assert.equal(await reload(page), "You’ll lose: | a draft");
-    await page.click("#expunge-cancel");
+    await tap(page, "a draft");
+    await says(page, "#reply", "later");
+    await goto(page, "%9");
   }
   lab = true; here = false; await polled(); // back without it, while this machine's list loads
   assert.equal(await reload(page), "");
