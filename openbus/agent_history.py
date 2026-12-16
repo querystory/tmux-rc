@@ -70,10 +70,10 @@ def resolve(query: str) -> list[dict] | None:
 
 def get(session_id: str) -> dict | None:
     """One session by id, with `running` when a process has it open; None if unknown. Only
-    the threads of one CODEX_HOME are seen open, so a Codex one is asked after in its own, and
-    is `running_unknown` when that fails."""
+    the threads of one CODEX_HOME are seen open, so a Codex one not already seen open (on any
+    account) is asked after in its own, and is `running_unknown` when that fails."""
     found = _run("get", session_id)
-    if not (home := codex_home(found or {})):
+    if (found or {}).get("running") or not (home := codex_home(found or {})):
         return found
     return _run("get", session_id, env={**os.environ, "CODEX_HOME": home}) or {
         **found, "running_unknown": True}

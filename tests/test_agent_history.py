@@ -61,3 +61,7 @@ def test_a_codex_session_its_own_account_cannot_answer_for_is_unknown(monkeypatc
     assert agent_history.get("s-1") == {**entry, "running_unknown": True}
     monkeypatch.setattr(agent_history, "_run", lambda *_, env=None: entry)
     assert agent_history.get("s-1") == entry
+    # Seen open on another account (a moved copy): the index's own account must not undo it.
+    live = {**entry, "running": {"tmux_pane": "%1"}}
+    monkeypatch.setattr(agent_history, "_run", lambda *_, env=None: None if env else live)
+    assert agent_history.get("s-1") == live
