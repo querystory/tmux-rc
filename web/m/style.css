@@ -965,7 +965,7 @@ dialog.beside .dialog-heading { min-height: var(--bar); }
 #expunge-pane, #expunge-confirm { color: var(--red); }
 #expunge-caveat { color: var(--muted); font-size: 13px; }
 #expunge-rows { margin-top: 8px; max-height: 40dvh; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; }
-#expunge-rows > * { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 44px; padding: 8px 12px; text-align: left; overflow-wrap: anywhere; }
+#expunge-rows > * { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 44px; padding: 8px 12px; text-align: left; border-radius: 0; overflow-wrap: anywhere; }
 #expunge-rows > * + * { border-top: 1px solid var(--line); }
 #expunge-rows button { color: var(--accent); }
 #expunge-rows span { min-width: 0; }
