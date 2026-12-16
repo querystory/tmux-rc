@@ -6,7 +6,7 @@ const panes = [{ pane_id: "%1", tool: "claude" }, { pane_id: "%2", tool: null },
 const ask = (text, pane = "%1", intent = "send") => sendIntent({ intent, pane, text }, panes);
 
 test("a line to an agent pane is asked, trimmed", () => {
-  assert.deepEqual(ask(" merge #12 "), { pane: panes[0], text: "merge #12", asked: undefined, changed: false });
+  assert.deepEqual(ask(" merge #12 "), { pane: panes[0], text: "merge #12", asked: undefined, birth: undefined, changed: "" });
   assert.equal(ask("merge #12", "%3").pane, panes[2]);
   assert.equal(ask("é".repeat(500)).text.length, 500);
 });
@@ -21,10 +21,14 @@ test("anything else is dropped", () => {
 });
 
 test("a page that names the question it was made for learns it is no longer asked", () => {
-  const changed = (asked, prompt) => sendIntent({ intent: "send", pane: "%1", text: "yes", asked }, [{ ...panes[0], question: prompt && { prompt } }]).changed;
-  assert.equal(changed("Merge?", "Merge?"), false);
-  assert.equal(changed("Merge?", "Delete the branch?"), true);
-  assert.equal(changed("Merge?", null), true); // answered since
-  assert.equal(changed("", "Delete the branch?"), true); // asked nothing then
-  assert.equal(changed("", null), false);
+  const changed = (asked, prompt, waiting = !!prompt) => sendIntent({ intent: "send", pane: "%1", text: "yes", asked }, [{ ...panes[0], activity: waiting ? "waiting" : "idle", question: prompt && { prompt } }]).changed;
+  assert.equal(changed("Merge?", "Merge?"), "");
+  assert.match(changed("Merge?", "Delete the branch?"), /^Its question has changed/);
+  assert.match(changed("Merge?", null), /^It has stopped asking/); // answered since
+  assert.match(changed("", "Delete the branch?"), /^Its question has changed/); // asked nothing then
+  assert.equal(changed("", null), "");
+  const born = (birth) => sendIntent({ intent: "send", pane: "%1", text: "yes", asked: "", birth }, [{ ...panes[0], birth: "77" }]).changed;
+  assert.equal(born("77"), "");
+  assert.equal(born(""), ""); // the page could not say
+  assert.match(born("12"), /^Another session/); // its id went to another pane
 });

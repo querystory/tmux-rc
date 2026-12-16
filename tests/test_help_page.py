@@ -77,9 +77,10 @@ PR = {"title": "Dates", "state": "OPEN", "isDraft": False, "mergeable": "MERGEAB
       "files": [{"path": "docs/dates.md", "additions": 1, "deletions": 0},
                 {"path": "tests/test_dates.py", "additions": 4, "deletions": 0},
                 {"path": "lending/dates.py", "additions": 4, "deletions": 2}],
+      "reviewDecision": "APPROVED",
       "latestReviews": [{"author": {"login": "ana"}, "state": "APPROVED"}],
       "statusCheckRollup": [{"status": "COMPLETED", "conclusion": "SUCCESS"},
-                            {"status": "IN_PROGRESS", "conclusion": ""}]}
+                            {"status": "COMPLETED", "conclusion": "SKIPPED"}]}
 DIFF = """diff --git a/lending/dates.py b/lending/dates.py
 index 1..2 100644
 --- a/lending/dates.py
@@ -127,7 +128,7 @@ def test_the_sample_is_sound_and_every_part_is_drawn(sample, monkeypatch):
     page = draw(sample, {r: help_page.pull(r) for r in
                          ("example-org/lending#12", "example-org/lending#15")})
     for text in ("2 things need a decision from you. Another 2 sessions look finished",
-                 "3 files · 1 check running · approved by ana", "Code 6", "Tests 4", "Docs 1",
+                 "3 files · checks pass · approved by ana", "Code 6", "Tests 4", "Docs 1",
                  "1 of your 8 sessions has been quiet for over a week", "Waiting 2 hours",
                  "Not drawn: 1 session with no date", "Not checked: Whether the printer"):
         assert text in page, text
@@ -137,6 +138,7 @@ def test_the_sample_is_sound_and_every_part_is_drawn(sample, monkeypatch):
 
 def test_a_decision_without_counts_shows_its_pull_requests_checks(sample, monkeypatch):
     monkeypatch.setattr(help_page, "run_gh", gh)
+    monkeypatch.setitem(PR, "statusCheckRollup", [{"state": "SUCCESS"}, {"state": "PENDING"}])
     sample["decisions"][0]["progress"] = []
     page = draw(sample, dict.fromkeys(("example-org/lending#12", "example-org/lending#15"),
                                       help_page.pull("example-org/lending#12")))
@@ -151,7 +153,8 @@ def test_nothing_from_an_agent_or_a_diff_becomes_markup(sample, monkeypatch):
     page = draw(sample, {"example-org/lending#12": help_page.pull("example-org/lending#12"),
                          "example-org/lending#15": None})
     assert "<img" not in page
-    assert "You get</dt><dd>Fewer late books, Borrowing without a queue" in page  # a phone's map
+    assert ("Reminder mail, Kiosk release (once also: Sort 60 book covers)</dd><dt>You get</dt>"
+            "<dd>Fewer late books, Borrowing without a queue") in page  # a phone's map
     assert "Did job 5 <b>" not in page
     assert page.count("<script") == page.count("</script>") == 3  # the page's own
     assert 'data-asked="Merge &quot;#12&quot;?"' in page
@@ -185,6 +188,16 @@ def test_a_question_that_moved_on_is_sent_back(sample):
     said = "\n".join(wrong(sample))
     assert "decision fix: %1 asks 'Merge \"#12\"?' now" in said
     assert "decision labels: %2 asks 'Which covers?' now" in said
+    sample["decisions"][0].update(panes=["%3"], asked={"%3": "Rebase first?"})
+    assert "decision fix: %3 asks nothing now" in "\n".join(wrong(sample))  # answered meanwhile
+
+
+def test_a_menu_gets_no_typed_line(sample, monkeypatch):
+    menu = {"prompt": "Which covers?", "answer_style": "cursor"}
+    monkeypatch.setitem(PANES["%2"], "question", menu)
+    assert wrong(sample) == [("decision labels, button 'Use my first picks': %2 shows choices to "
+                             "pick from, which a typed line can't answer: leave the button out, "
+                             "and the person opens the session")]
 
 
 def test_a_waiting_session_is_a_decision_wherever_else_it_is_named(sample):
@@ -202,6 +215,8 @@ def test_a_picture_travels_in_the_page(sample, tmp_path):
     sample["decisions"][0].update(image=str(shot), image_alt='A "cover"')
     assert wrong(sample) == []
     assert '<img src="data:image/png;base64,cGl4ZWxz" alt="A &quot;cover&quot;">' in draw(sample)
+    shot.unlink()
+    assert "<img" not in draw(sample)  # gone since it was checked
     sample["decisions"][0].update(image=str(tmp_path / "notes.txt"), image_alt=None)
     assert len(wrong(sample)) == 2  # no picture, and nothing to read out
 
@@ -214,6 +229,7 @@ def test_a_diff_gives_each_file_its_own_lines():
     assert list(help_page.hunks('diff --git "a/b\\303\\251.py" "b/b\\303\\251.py"\n'
                                 '--- "a/b\\303\\251.py"\n+++ "b/b\\303\\251.py"\n@@ -1 +1 @@\n'
                                 )) == ["b\u00e9.py"]
+    assert help_page._name('"b/a \\"quote\\""') == 'b/a "quote"'
     assert by["old.txt"] == ["@@ -1 +0,0 @@", "--- a/looks like a header"]
 
 
@@ -236,7 +252,8 @@ def run(tmp_path, monkeypatch, sample):
 def test_a_run_writes_the_page_and_ends_the_update(run, sample):
     folder, go = run
     folder.mkdir()
-    help_page.note(folder, "%6", updating="Reading every session")
+    assert "did not make" in go()
+    help_page.note(folder, "%6", updating="Reading every session", made_by="help")
     assert go() is None
     meta = json.loads((folder / "meta.json").read_text())
     assert (meta["pane"], meta["description"]) == ("%6", sample["headline"])
@@ -262,7 +279,9 @@ def test_a_pull_request_that_merged_is_no_question(run, monkeypatch):
 
 @pytest.mark.parametrize(("change", "why"), [
     ({"isDraft": True}, "is a draft"), ({"mergeable": "CONFLICTING"}, "conflicts with its base"),
-    ({"statusCheckRollup": [{"state": "FAILURE"}]}, "has failed checks")])
+    ({"statusCheckRollup": [{"state": "FAILURE"}]}, "has failed checks"),
+    ({"statusCheckRollup": [{"state": "PENDING"}]}, "has checks running"),
+    ({"reviewDecision": "REVIEW_REQUIRED"}, "needs a review")])
 def test_a_pull_request_that_cannot_merge_is_not_ready(run, monkeypatch, change, why):
     folder, go = run
     for key, value in change.items():

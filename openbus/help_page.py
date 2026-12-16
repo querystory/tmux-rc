@@ -42,7 +42,7 @@ DAY = 86400
 LINES, WIDE, MOST = 400, 400, 6000  # diff lines drawn of a file, characters of one, lines of a PR
 BUCKETS = ("Today", "This week", "1 to 2 weeks", "Over 2 weeks")
 PR_FIELDS = ("title,state,isDraft,mergeable,additions,deletions,changedFiles,files,"
-             "latestReviews,statusCheckRollup")
+             "latestReviews,reviewDecision,statusCheckRollup")
 IMAGES = {".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp"}
 IMAGE_MOST = 2 << 20  # bytes: the page carries it
 KINDS = ("Code", "Tests", "Docs")
@@ -213,8 +213,13 @@ def problems(data: Help, panes: dict[str, dict], own: str | None = None) -> list
             out.append(f"{where}: {pane} is no open pane that runs an agent")
     for d in data.decisions:  # read before it was written about, and perhaps answered since
         out += [f"decision {d.id}: {p} asks {now!r} now: read it again, then put that in asked"
-                for p in d.panes if p in panes and waits(panes[p])
-                and d.asked.get(p) != (now := question(panes[p]))]
+                if (now := question(panes[p])) else f"decision {d.id}: {p} asks nothing now: "
+                "read it again, then settle it or take it out of asked"
+                for p in d.panes if p in panes and d.asked.get(p, "") != question(panes[p])]
+        out += [f"decision {d.id}, button {b.label!r}: {b.pane} shows choices to pick from, which "
+                "a typed line can't answer: leave the button out, and the person opens the session"
+                for b in d.buttons if b.pane in panes and waits(panes[b.pane])
+                and (panes[b.pane].get("question") or {}).get("answer_style", "text") != "text"]
     seen = {p for d in data.decisions for p in d.panes} | {s.pane for s in data.settled} | {own}
     out += [f"{p} waits on the person but is on no decision, and not in settled"
             for p, s in panes.items() if waits(s) and p not in seen]
@@ -260,14 +265,18 @@ def _name(path: str) -> str:
     """A path as git prints it: quoted, its bytes escaped, when it is not plain ASCII."""
     if not path.startswith('"'):
         return path.rstrip("\t")
-    return path.strip('"').encode().decode("unicode_escape").encode("latin-1").decode(
+    return path[1:-1].encode().decode("unicode_escape").encode("latin-1").decode(
         errors="replace")
 
 
 def blocked(pr: dict) -> str | None:
     """Why it can't merge as it stands, if GitHub says so."""
-    return ("is a draft" if pr["isDraft"] else "conflicts with its base"
-            if pr["mergeable"] == "CONFLICTING" else "has failed checks" if checks(pr)[1] else None)
+    _, failed, running = checks(pr)
+    return ("is a draft" if pr["isDraft"] else
+            "conflicts with its base" if pr["mergeable"] == "CONFLICTING" else
+            "has failed checks" if failed else "has checks running" if running else
+            "needs a review" if pr["reviewDecision"] in ("REVIEW_REQUIRED", "CHANGES_REQUESTED")
+            else None)
 
 
 def pull(ref: str) -> dict | None:
@@ -376,6 +385,7 @@ class Page:
         pane's question is no longer the one this page was made for."""
         return (f'<a class="btn send{"" if main else " alt"}" data-pane="{escape(b.pane)}" '
                 f'data-text="{escape(b.text)}" data-asked="{escape(question(self.panes[b.pane]))}" '
+                f'data-birth="{escape(self.panes[b.pane].get("birth") or "")}" '
                 f'href="{self.pane(b.pane)}&amp;draft={quote(b.text, safe="")}">'
                 f"{escape(b.label)}</a>")
 
@@ -425,10 +435,11 @@ class Page:
         return drawn + "</div>" + _legend((p.kind, f"{p.count:,} {p.label}") for p in parts)
 
     def evidence(self, d: Decision) -> str:
-        if d.image:
-            src = base64.b64encode(Path(d.image).read_bytes()).decode()
-            return (f'<img src="data:{IMAGES[Path(d.image).suffix]};base64,{src}" '
-                    f'alt="{escape(d.image_alt)}">')
+        with suppress(OSError):  # gone since it was checked: what it has without one
+            if d.image:
+                src = base64.b64encode(Path(d.image).read_bytes()).decode()
+                return (f'<img src="data:{IMAGES[Path(d.image).suffix]};base64,{src}" '
+                        f'alt="{escape(d.image_alt)}">')
         parts = d.progress
         if not parts and d.pr and (got := self.prs[d.pr.ref]):
             parts = [Count(label=f"check{'' if n == 1 else 's'} {how}", count=n, kind=kind)
@@ -454,8 +465,14 @@ class Page:
         """The map's wires from this decision in words, for a phone, which has no room for it."""
         behind = [s for s in self.data.stuck if d.id in s.after]
         gains = [g.title for g in self.data.gains if any(g.id in s.gives for s in behind)]
-        return (f'<dl class="frees"><dt>Frees</dt><dd>{", ".join(escape(s.title) for s in behind)}'
-                f'</dd><dt>You get</dt><dd>{", ".join(map(escape, gains)) or "Nothing more"}'
+        moves = {x.id: x.title for x in self.data.others} | {
+            x.id: x.move for x in self.data.decisions}
+
+        def freed(s: Stuck) -> str:
+            more = " and ".join(moves[a] for a in s.after if a != d.id)
+            return escape(f"{s.title} (once also: {more})" if more else s.title)
+        return (f'<dl class="frees"><dt>Frees</dt><dd>{", ".join(map(freed, behind))}</dd>'
+                f'<dt>You get</dt><dd>{", ".join(map(escape, gains)) or "Nothing more"}'
                 "</dd></dl>") if behind else ""
 
     def pr(self, p: Pull, *, inner: bool = False, act: str = "", who: str = "") -> str:
@@ -581,6 +598,11 @@ def _json(name: str, value) -> str:
     return f'<script type="application/json" id="{name}">{text}</script>'
 
 
+def made_here(folder: Path) -> bool:
+    """Whether Help may write its page in this folder: it made what is there, if anything is."""
+    return not folder.exists() or scratch.load(folder / "meta.json", {}).get("made_by") == "help"
+
+
 def note(folder: Path, pane: str | None = None, **fields: str) -> None:
     """Write the page's meta.json: `fields` over what it holds, by `pane` from now on."""
     with scratch.locked(folder):
@@ -607,6 +629,8 @@ def main(args: list[str]) -> str | None:
     with urllib.request.urlopen(f"{url}/api/state", timeout=30) as reply:
         states = json.load(reply)["panes"]
     panes = {s["pane_id"]: s for s in states if s.get("tool") in AGENT_TOOLS}
+    if not made_here(folder):
+        return f"{folder} holds a page that Help did not make"
     own = scratch.load(folder / "meta.json", {}).get("pane")
     if wrong := problems(data, panes, own):
         return "\n".join(wrong)
@@ -619,7 +643,7 @@ def main(args: list[str]) -> str | None:
     page = Page(data, panes, said(panes), prs, time.time()).html()
     folder.mkdir(exist_ok=True)
     scratch.replace(folder / "index.html", folder.parent, lambda tmp: tmp.write_text(page))
-    note(folder, description=data.headline, updating="")
+    note(folder, description=data.headline, updating="", made_by="help")
     sys.stdout.writelines(f"{ref} could not be read from GitHub, and its row says so\n"
                           for ref, p in prs.items() if not p)
     return None

@@ -12,7 +12,7 @@ document.addEventListener("click", (e) => {
   if (a.dataset.to != null) { // a move: its decision, below
     e.preventDefault();
     document.getElementById(decodeURIComponent(a.hash.slice(1))).scrollIntoView({ behavior: "smooth", block: "center" });
-  } else if (framed && a.matches(".send")) go({ intent: "send", pane: a.dataset.pane, text: a.dataset.text, asked: a.dataset.asked });
+  } else if (framed && a.matches(".send")) go({ intent: "send", pane: a.dataset.pane, text: a.dataset.text, asked: a.dataset.asked, birth: a.dataset.birth });
   else if (framed && a.getAttribute("href").startsWith("/m/#pane=")) go({ pane: new URLSearchParams(a.hash.slice(1)).get("pane") });
 });
 for (const head of all(".head")) head.onclick = () => head.setAttribute("aria-expanded", String(head.parentNode.classList.toggle("open")));

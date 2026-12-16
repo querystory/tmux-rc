@@ -1189,17 +1189,17 @@ $("close-viewer").onclick = () => viewer.close();
 let sendReady;
 function askSend(ask) {
   if (!ask) return;
-  const { pane, text: line, asked, changed } = ask, name = paneName(pane), go = $("send-go");
+  const { pane, text: line, asked, birth, changed } = ask, name = paneName(pane), go = $("send-go");
   text($("send-what"), `Send "${line}" to ${name}?`);
   text($("send-where"), `${pane.tool} in ${pane.session}, window ${pane.window_index}. Asked by ${new URL($("viewer-out").href).pathname}.`);
-  show("send-changed", changed);
-  text($("send-changed"), changed ? `${needsYou(pane) ? "Its question has changed" : "It has stopped asking"} since this page was made. Look at the pane before you send.` : "");
+  show("send-changed", !!changed);
+  text($("send-changed"), changed && `${changed} Look at the pane before you send.`);
   go.disabled = true; clearTimeout(sendReady); sendReady = setTimeout(() => { go.disabled = false; }, 500);
   go.onclick = async () => { // still the same agent pane it named (the feed moved on meanwhile), and bound to it
     $("send-dialog").close();
-    const now = sendIntent({ intent: "send", pane: pane.pane_id, text: line, asked }, panes);
+    const now = sendIntent({ intent: "send", pane: pane.pane_id, text: line, asked, birth }, panes);
     if (!now || now.pane.birth !== pane.birth) return notice(`${name} changed since you were asked. Nothing was sent.`);
-    if (now.changed && !changed) return askSend(now); // it moved on while the sheet was up: warn first
+    if (asked != null && now.pane.question?.prompt !== pane.question?.prompt) return askSend(now); // it moved on while the sheet was up: look again
     if (await compose(pane.pane_id, { segments: () => [{ text: line }], replace() {} }, pane.birth)) notice(`Sent to ${name}.`, 8000, ["Open the pane", () => navigate(pane.pane_id), `#${hashFor(pane.pane_id)}`]);
   };
   $("send-edit").onclick = () => { $("send-dialog").close(); navigate(pane.pane_id, "summary", { draft: line }); };
