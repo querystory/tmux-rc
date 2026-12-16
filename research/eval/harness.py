@@ -201,7 +201,7 @@ def _shape(field: dict | list | None, extra: tuple[str, ...] = ()) -> object:
                      if k == "items" else bool(field.get(k)) if k in {"subject", "picker_layout"}
                      else field.get(k) for k in extra)
         # A question that names no style is answered as text (models.py).
-        style = field.get("answer_style") or ("text" if field.get("prompt") else None)
+        style = field.get("answer_style", "text" if field.get("prompt") else None)
         return ("present", style, *vals)
     return ("present", None) if field else None
 

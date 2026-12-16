@@ -2396,3 +2396,13 @@ def test_a_wrapped_shell_prompt_is_not_its_own_answer():
     assert classify_mod._answered_prompt(question, f"{screen}\n") is None
     answered = classify_mod._answered_prompt(question, f"{screen}y\nok\n")
     assert f"{screen}y\nok\n"[answered] == f"{screen}y"
+
+
+def test_omp_question_wrapped_above_its_footer_is_not_a_title():
+    asked = {"tool": "omp", "activity": "waiting", "waiting_on": "user",
+             "question": {"prompt": "Should I publish the release notes now?"}}
+    for ask, kept in (("  Should I publish the release\n  notes now?", True),
+                      ("          Should I publish the release notes now?", False)):
+        result = classify(_pane("bun", "π > omp-play"), f"Done.\n\n{ask}\n π > ◒ GPT-5.5 > 🌳 tiles",
+                          lambda *_: dict(asked))
+        assert ("question" in result) is kept

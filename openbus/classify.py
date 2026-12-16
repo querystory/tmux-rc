@@ -712,7 +712,8 @@ def _supported_question(question, text: str, tool, pane: Pane) -> bool:
         if state == ">" and question.get("answer_style") in ("menu", "cursor"):
             return False
         if state == ">" and any(
-            visible[m].startswith("  ") and visible[m.stop:].lstrip().startswith("π >")
+            visible[m].startswith("  ") and "\n" not in visible[m]
+            and visible[m.stop:].lstrip().startswith("π >")
             for m in _occurrences(prompt, visible, row=True)
         ):
             return False  # Right-aligned label above the idle footer, not assistant prose.
