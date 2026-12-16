@@ -61,7 +61,7 @@ export class Composer {
     if (after?.nodeType === Node.TEXT_NODE && after.nodeValue.startsWith("\u200B")) after.deleteData(0, 1);
     chip.remove(); this.edited();
   }
-  edited() {
+  edited(typed = true) { // the user's edit, not replace()'s
     for (const [chip] of this.files) {
       if (!this.editor.contains(chip)) { URL.revokeObjectURL(chip.src); this.files.delete(chip); }
       // WebKit has no caret position after a non-editable chip that ends its block (iOS drew
@@ -71,7 +71,7 @@ export class Composer {
       }
     }
     if (!this.segments().length) this.editor.replaceChildren();
-    this.changed();
+    this.changed(typed);
   }
   saveCaret() {
     const selection = window.getSelection();
@@ -172,7 +172,7 @@ export class Composer {
   }
   replace(segments) {
     this.editor.replaceChildren(...segments.flatMap((s) => s.chip ? [s.chip, spacer()] : [document.createTextNode(s.text)]));
-    this.edited();
+    this.edited(false);
   }
 }
 

@@ -122,7 +122,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     send: sendText,
   });
   function sendText(frame, thumbnails = []) {
-    if (!run && mode === "text") { if (why(true)) return false; start(); }
+    if (!run && mode === "text") { if (why(true)) { status(why(true)); return false; } start(); }
     if (run?.text && !run.listening) { run.pending.push([frame, thumbnails]); run.hasTurn = true; paintStarters(); return; } // sent once it is
     if (!run?.listening || run.ws?.readyState !== WebSocket.OPEN) return false;
     run.ws.send(JSON.stringify(frame));
@@ -744,7 +744,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     const chat = run ? spoken(run) : dialog.open && ended, doing = run?.proposals.size ? " (waiting for your OK)" : run?.turns ? " (still answering)" : "";
     // An ended chat is only brought back: openChat would clear its log. Unsent text shows with no chat model too.
     return [[chat && `your chat with the assistant${doing}`, show],
-      [typed.unsent(" for the assistant"), run || chat ? show : () => { openChat(false); mode = "text"; paint(); }]];
+      [typed.unsent(" for the assistant"), run || chat ? show : () => { openChat(false); mode = "text"; paint(); status(why(true)); }]];
   }
   // kind: the mode a running conversation is in (open[] of the other one only brings it back).
   return { isActive: () => !!run, unsaved, kind: () => run && (run.text ? "chat" : "voice"), refresh: capabilities, ask, why, open: { chat: openChat, voice } };

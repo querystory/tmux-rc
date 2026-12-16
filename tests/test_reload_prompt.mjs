@@ -250,6 +250,15 @@ test("a scratch draft whose session has closed, or whose page moved or was archi
   assert.equal(await page.locator("#viewer-send").getAttribute("aria-disabled"), "true");
   secret = ""; await polled();
   await goesTo(to);
+  await closeViewer(page);
+
+  await answer("**/api/scratch/checkout-variants/pane?archived=1", () => ({ title: "Checkout flow, two variants" }))(page);
+  await page.evaluate(() => { location.hash = "view=scratch&open=/scratch/.archive/checkout-variants/"; }); // the same page, from the Archive
+  await says(page, "#viewer-reply", "use the second");
+  await page.locator("#viewer-reply").fill("use the first"); // typed in there too
+  await closeViewer(page);
+  await reload(page); await tap(page, DRAFT);
+  await says(page, "#viewer-reply", "use the first");
 });
 
 test("two pages of one pane, and a pane that holds a draft of its own", opts, async () => {
@@ -274,6 +283,13 @@ test("two pages of one pane, and a pane that holds a draft of its own", opts, as
   assert.match(await reload(page), /^You’ll lose: \| a draft on the scratch page “Monthly cost breakdown”$/);
   await page.click("#expunge-cancel");
   await visit(VARIANTS);
+  let sent;
+  await page.route("**/compose", async (route) => { await new Promise((r) => { sent = r; }); await route.fulfill({ status: 500, json: {} }); });
+  await page.click("#viewer-send"); // slow, and then fails
+  await page.waitForFunction(() => !document.getElementById("viewer-reply").textContent);
+  await page.locator("#viewer-reply").fill("use the second"); // typed meanwhile, here
+  while (!sent) await page.waitForTimeout(50);
+  sent(); await page.waitForFunction(() => document.getElementById("viewer-reply").textContent.startsWith("by region too"));
   await page.locator("#viewer-reply").fill("use the second");
   await closeViewer(page);
 
@@ -337,6 +353,7 @@ test("text left from a voice call that ended, with no chat model", opts, async (
   assert.equal(await reload(page), "You’ll lose: | a draft for the assistant");
   await tap(page, "a draft for the assistant");
   await says(page, "#chat-input", "and then");
+  assert.equal(await page.locator("#voice-status").textContent(), "No chat model is set up");
   await page.keyboard.press("Enter"); // nothing to send it to: kept
   await says(page, "#chat-input", "and then");
 });

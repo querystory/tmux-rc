@@ -1085,14 +1085,14 @@ async function findMaker(href) {
   viewerIcon = to.icon; paintTab();
   if (frame.loads > 1) return; // it navigated
   if (!to.about) { // it names no pane or no sendable folder; a draft of its own still shows, to copy
-    if (viewerDrafts.get(`page:${to.folder}`)?.unsent("")) { useMaker({ folder: to.folder }); text($("viewer-status"), TAKES_NONE); }
+    if (viewerDrafts.get(pageKey(to))?.unsent("")) { useMaker({ folder: to.folder, view: to.view }); text($("viewer-status"), TAKES_NONE); }
     return;
   }
   shotChip(true); useMaker(to);
 }
 function useMaker(to) {
   const key = viewerKey({ pane_id: to.pane, birth: to.birth });
-  if (to.pane && !viewerDrafts.has(key)) viewerDrafts.set(key, new Composer(function () { viewerEdited(this); }, (m) => text($("viewer-status"), m), { id: "viewer-reply" }));
+  if (to.pane && !viewerDrafts.has(key)) viewerDrafts.set(key, new Composer(function (typed) { viewerEdited(this, typed); }, (m) => text($("viewer-status"), m), { id: "viewer-reply" }));
   viewerTo = to; text($("viewer-prefix"), to.about); paintViewerForm(); // the line the server opens a send with
 }
 // The To chip: every open agent pane, named as the gallery's cards name them (scratch.where).
@@ -1129,15 +1129,15 @@ const viewerKey = (p) => `${p.pane_id}@${p.birth}`; // a pane recycled under its
 // whatever pane the page goes to now (or none), and it mixes with no other draft. One kept so
 // already is put by; the sheet lists it too.
 const TAKES_NONE = "This page takes no messages now. Copy your draft to send it elsewhere.";
-const viewerEdited = (value) => { // `page`: where it was last typed in, not merely shown, or put back by a failed send
+const viewerEdited = (value, typed) => { // `page`: where it was last typed in, not merely shown, or put back by a failed send
   text($("viewer-status"), "");
-  if (viewer.open && !sending && $("viewer-form").contains(value.editor)) value.page = viewedPage();
+  if (typed && viewerTo) value.page = viewedPage();
   paintViewerForm();
 };
-const viewedPage = () => ({ href: viewer.querySelector("iframe").src, title: $("viewer-title").textContent });
-const pageKey = (href) => `page:${decodeURIComponent(new URL(href).pathname.split("/")[2])}`;
+const pageKey = (to = viewerTo) => `page:${to.folder}/${to.view}`; // the same archived or not
+const viewedPage = () => ({ key: pageKey(), href: viewer.querySelector("iframe").src, title: $("viewer-title").textContent });
 function bringDraft(value) {
-  const key = pageKey(value.page.href), kept = viewerDrafts.get(key);
+  const { key } = value.page, kept = viewerDrafts.get(key);
   if (kept === value) return;
   for (const [k, v] of viewerDrafts) if (v === value) viewerDrafts.delete(k);
   if (kept) { let by = `${key} `; while (viewerDrafts.has(by)) by += " "; viewerDrafts.set(by, kept); }
@@ -1145,7 +1145,7 @@ function bringDraft(value) {
 }
 // What the box holds: such a draft, till it is emptied and the box shows another, else the pane's.
 const viewerValue = (p) => {
-  const own = viewerDrafts.get(`page:${viewerTo.folder}`);
+  const own = viewerDrafts.get(pageKey());
   return own && (own.unsent("") || $("viewer-form").contains(own.editor)) ? own : p && viewerDrafts.get(viewerKey(p));
 };
 const viewerPane = () => panes.find((p) => p.pane_id === viewerTo?.pane && p.birth === viewerTo.birth);
