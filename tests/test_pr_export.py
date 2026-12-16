@@ -135,6 +135,27 @@ def test_a_bucket_out_of_reach_is_an_error_to_show(bucket, monkeypatch):
         bucket.export.look_up(REFS)
 
 
+def test_a_daemon_with_no_login_shows_the_copy_there_is(bucket, monkeypatch, caplog, tmp_path):
+    bucket.export.look_up(REFS)  # before the restart
+    up = type(bucket).get
+    def lapsed(*_, **__): raise ValueError("Reauthentication is needed")
+    monkeypatch.setattr(type(bucket), "get", lapsed)
+    started = Export(tmp_path / "copy", old=True)
+    for _ in range(5):
+        started.look_up(REFS)
+        assert started.title("example-org/garden", 1)["title"] == "Bed"
+        bucket.now += 100
+    assert started.prs["example-org/garden", 1]["title"] == "Bed" and started.failed
+    assert started.at == 1767225600.0  # its real age
+    assert len(caplog.records) == 2  # once for each file, not at each look
+    with pytest.raises(OSError, match="Reauthentication"):  # a report takes no old copy for new
+        Export(tmp_path / "copy").look_up(REFS)
+    monkeypatch.setattr(type(bucket), "get", up)
+    bucket.now += 100
+    started.look_up(REFS)
+    assert not started.failed
+
+
 def test_a_bucket_that_refuses_is_not_asked_again_at_once(monkeypatch, tmp_path):
     asked = []
     class Refuses:

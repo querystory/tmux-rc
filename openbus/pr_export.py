@@ -56,18 +56,20 @@ def configured() -> bool:
 @cache
 def shared() -> Export:
     """The one the daemon reads, so a bucket's files are copied once for all that use them."""
-    return Export(accounts.store_path().with_name("pr-export"))
+    return Export(accounts.store_path().with_name("pr-export"), old=True)
 
 
 class Export:
     """`prs` are the rows of the pull requests asked for, as {(repo, number): row}; `at` is when
-    the files were written."""
+    the files were written. `old` is whether a copy from before will do while a bucket can't be
+    read: for a page that says its age, not for a report that would pass it off as today's."""
 
-    def __init__(self, cache: Path):
+    def __init__(self, cache: Path, *, old: bool = False):
         self.source = os.environ.get("TMUXRC_PR_EXPORT", "").strip().rstrip("/")
         self.cache, self.prs, self.at = cache, {}, None
         self._seen, self._http, self._lock = None, None, threading.Lock()
         self._asked: set[tuple[str, int]] = set()
+        self.old, self._failed = old, {}  # a bucket's file -> why it can't be read
         self._copied: dict[str, tuple] = {}  # a bucket's file -> (when written, generation)
         self._checked: dict[str, float] = {}
         self._titles: tuple = (None, {})
@@ -90,27 +92,42 @@ class Export:
                 if seen != self._titles[0]:
                     self._titles = (seen, _titles(folder))
             except (OSError, ValueError, LookupError) as e:
-                logger.warning("pull request export: %s", e)
+                if not self._failed:  # _copy has said so
+                    logger.warning("pull request export: %s", e)
             return self._titles[1].get((repo.lower(), number))
+
+    @property
+    def failed(self) -> bool:
+        """Whether what was read last is a copy from before."""
+        return bool(self._failed)
 
     def _files(self, *names: str) -> tuple[Path, list[tuple]]:
         """The folder these files are in and each one's (when written, version)."""
         if self.source.startswith("gs://"):
-            try:
-                return self.cache, [self._copy(name) for name in names]
-            except Exception as e:  # a login that lapsed raises Google's own, no OSError
-                raise OSError(str(e)) from e
+            return self.cache, [self._copy(name) for name in names]
         folder = Path(self.source).expanduser()
         return folder, [(s.st_mtime, s.st_size) for s in ((folder / n).stat() for n in names)]
 
     def _copy(self, name: str) -> tuple:
-        """Copy a bucket's file here when its generation is new."""
-        was = self._copied.get(name)
-        if time.time() - self._checked.get(name, 0) < CHECK:
-            if was:
-                return was
-            raise OSError("the bucket could not be read, and is not asked again yet")
-        self._checked[name] = time.time() - CHECK + 60  # until it has been read: a minute
+        """The (when written, version) of a bucket's file copied here, copied anew when its
+        generation is new. While it can't be, the copy there is stands if an `old` one will do,
+        and `failed` says why."""
+        if time.time() - self._checked.get(name, 0) >= CHECK:
+            self._checked[name] = time.time() - CHECK + 60  # until it has been read: a minute
+            try:
+                self._copied[name] = self._fetch(name, self._copied.get(name))
+                self._checked[name] = time.time()
+                self._failed.pop(name, None)
+            except Exception as e:  # noqa: BLE001 - a lapsed login raises Google's own, no OSError
+                if str(e) != self._failed.get(name):  # once, not at each look while it lasts
+                    logger.warning("pull request export: %s", e)
+                self._failed[name] = str(e)
+                self._http = None  # one signed in since is read afresh
+        if name in self._failed and not (self.old and (self.cache / name).exists()):
+            raise OSError(self._failed[name])
+        return self._copied.get(name) or ((self.cache / name).stat().st_mtime, "")
+
+    def _fetch(self, name: str, was: tuple | None) -> tuple:
         bucket, _, prefix = self.source.removeprefix("gs://").partition("/")
         at = f"https://storage.googleapis.com/storage/v1/b/{bucket}/o/" + quote(
             f"{prefix}/{name}" if prefix else name, safe="")
@@ -126,9 +143,8 @@ class Export:
                 with part.open("wb") as out:
                     for chunk in got.iter_content(1 << 20):
                         out.write(chunk)
+                os.utime(part, (stamp[0], stamp[0]))  # its age, for a daemon started later
                 part.replace(self.cache / name)
-            self._copied[name] = stamp
-        self._checked[name] = time.time()
         return stamp
 
     def _session(self):
