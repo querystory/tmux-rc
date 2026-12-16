@@ -2398,11 +2398,13 @@ def test_a_wrapped_shell_prompt_is_not_its_own_answer():
     assert f"{screen}y\nok\n"[answered] == f"{screen}y"
 
 
-def test_omp_question_wrapped_above_its_footer_is_not_a_title():
-    asked = {"tool": "omp", "activity": "waiting", "waiting_on": "user",
-             "question": {"prompt": "Should I publish the release notes now?"}}
-    for ask, kept in (("  Should I publish the release\n  notes now?", True),
-                      ("          Should I publish the release notes now?", False)):
-        result = classify(_pane("bun", "π > omp-play"), f"Done.\n\n{ask}\n π > ◒ GPT-5.5 > 🌳 tiles",
-                          lambda *_: dict(asked))
-        assert ("question" in result) is kept
+def test_omp_question_above_its_footer_is_not_a_title():
+    def asks(prompt, rows):
+        asked = {"tool": "omp", "activity": "waiting", "waiting_on": "user",
+                 "question": {"prompt": prompt}}
+        screen = f"Done.\n\n{rows}\n π > ◒ GPT-5.5 > 🌳 tiles"
+        return "question" in classify(_pane("bun", "π > omp-play"), screen, lambda *_: dict(asked))
+    ask = "Should I publish the release notes now?"
+    assert asks(ask, "  Should I publish the release\n  notes now?")
+    assert asks("Use this marker?", "  Use this marker? π > means idle.")
+    assert not asks(ask, f"          {ask}")

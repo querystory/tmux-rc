@@ -20,7 +20,7 @@ import re
 import subprocess
 import textwrap
 from functools import lru_cache
-from itertools import islice, product
+from itertools import islice, pairwise, product
 from pathlib import Path
 from typing import NamedTuple
 
@@ -712,9 +712,9 @@ def _supported_question(question, text: str, tool, pane: Pane) -> bool:
         if state == ">" and question.get("answer_style") in ("menu", "cursor"):
             return False
         if state == ">" and any(
-            visible[m].startswith("  ") and "\n" not in visible[m]
-            and visible[m.stop:].lstrip().startswith("π >")
-            for m in _occurrences(prompt, visible, row=True)
+            row.startswith("  ") and row.strip() == prompt.strip()
+            and below.lstrip().startswith("π >")
+            for row, below in pairwise(filter(str.strip, visible.split("\n")))
         ):
             return False  # Right-aligned label above the idle footer, not assistant prose.
         visible = _omp_asking_view(text)
