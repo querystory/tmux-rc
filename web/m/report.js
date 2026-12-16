@@ -29,7 +29,7 @@ function retitle(title, { licon, names = [], byHand = "", sent = "", why = "" })
   const done = names.includes(title) ? "Already its name" : sent === title ? "Sent" : "";
   if (done && byHand && byHand !== title) return `<b>${esc(title)}</b><p class="muted">${sent === title ? "Sent" : "Already set"}. The list still shows the name you set by hand.</p>`;
   return `<div class="report-title"><b>${esc(title)}</b>${done ? `<span class="muted">${done}</span>`
-    : `<button type="button" data-retitle aria-disabled="${!!why}" data-why="${esc(why)}">${licon("pencil", 16)}Set title</button>`}</div>`;
+    : `<button type="button" data-retitle aria-disabled="${!!why}" data-why="${esc(why)}">${licon("check", 16)}Use this title</button>`}</div>`;
 }
 
 export function reportHtml(r, { licon, working = false, all = false, ...naming }) {

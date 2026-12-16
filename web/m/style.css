@@ -1563,7 +1563,7 @@ dialog .acct-check.locked { opacity: .6; cursor: default; }
 #report-body .stale-pr { min-height: 40px; }
 .report-title { display: flex; align-items: center; gap: 10px; }
 .report-title > b { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.report-title > button { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); font-size: 13px; font-weight: 600; }
+.report-title > button { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--accent); font-size: 13px; font-weight: 600; }
 .report-by { margin-left: 20px; }
 .report-by > small { color: var(--muted); font-size: 12px; }
 
