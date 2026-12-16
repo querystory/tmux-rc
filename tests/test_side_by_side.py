@@ -433,10 +433,14 @@ def test_continuing_stays_on_the_entrys_account(client, repo, logins, monkeypatc
     monkeypatch.setenv("PATH", f"{stub.parent}:{os.environ['PATH']}")  # tmux takes its client's
     sbs.change(run["id"], lambda r: r["entries"][0].update(session="s-1"))
     monkeypatch.setattr(sbs.live, "_resumed", {})
-    monkeypatch.setattr(sbs.agent_history, "get", lambda sid, _on=None: {
+    open_in = {str(logins / ".claude"): "%99"}  # each account's own open sessions, by folder
+    asked = lambda env: (env or {}).get("CLAUDE_CONFIG_DIR", f"{logins}/.claude")  # noqa: E731
+    monkeypatch.setattr(sbs.agent_history, "_run", lambda _get, sid, env=None: {
         "session_id": sid, "harness": "claude", "cwd": e["worktree"], "title": "Salt",
         "source": f"{logins}/.claude/projects/p/{sid}.jsonl",
-        "resume_argv": ["claude", "--resume", sid]})
+        "resume_argv": ["claude", "--resume", sid],
+        "running": {"tmux_pane": open_in[asked(env)]} if asked(env) in open_in else None})
+    monkeypatch.setattr(sbs.live, "running_pane", lambda entry, _: entry["running"]["tmux_pane"])
     (rye / ".claude.json").rename(rye / "signed-out")
     assert carry_on(client, run).json()["detail"] == (
         "Claude: that account is no longer signed in here.")
@@ -444,6 +448,14 @@ def test_continuing_stays_on_the_entrys_account(client, repo, logins, monkeypatc
     assert carry_on(client, run).json()["how"] == "resumed"
     assert ran_on(e)[0] == str(rye)
     assert (Path(e["worktree"]) / "args.txt").read_text() == "--resume s-1\n"
+    # Its window lost to the record, but the session open in it there: that window, no other.
+    mine = sbs.get(run["id"])["entries"][0]["pane"]
+    open_in[str(rye)] = mine
+    sbs.change(run["id"], lambda r: r["entries"][0].update(birth="0"))
+    sbs.live._resumed.clear()
+    before = len(T.list_panes())
+    got = carry_on(client, run).json()
+    assert (got["how"], got["pane"], len(T.list_panes())) == ("open", mine, before)
 
 
 def test_a_session_is_looked_for_in_the_account_chosen_for_it(client, repo, logins, monkeypatch):

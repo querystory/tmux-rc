@@ -70,12 +70,13 @@ def resolve(query: str) -> list[dict] | None:
 def get(session_id: str, account: str | None = None) -> dict | None:
     """One session by id, with `running` when a process has it open; None if unknown. Only
     the threads of one CODEX_HOME are seen open, and of Claude's those of the dirs `scans`
-    says, so one elsewhere is asked after in its own, or in `account` where it has a copy
-    there too, and is `running_unknown` when that fails."""
+    says, so one elsewhere is asked after in its own, and is `running_unknown` when that
+    fails. With `account`, the copy there is meant: one open in another account is not it."""
     found = _run("get", session_id) or {}
     home = (account or codex_home(found) or _claude_home(found)) if found else None
     var = {"codex": "CODEX_HOME", "claude": "CLAUDE_CONFIG_DIR"}.get(found.get("harness"))
-    if not (home and var) or (var == "CLAUDE_CONFIG_DIR" and scans(home)):
+    if not (home and var) or (
+            var == "CLAUDE_CONFIG_DIR" and not account and scans(home)):
         return found or None
     return _run("get", session_id, env={**os.environ, var: home}) or {
         **found, "running_unknown": True}
