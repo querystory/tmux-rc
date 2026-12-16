@@ -1576,9 +1576,7 @@ def side_by_side_source(body: SourceBody):
         found = side_by_side.source(os.path.expanduser(body.cwd))
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
-    # With no tmux server none is known, so no login shell is run for its environment.
-    return found | {"accounts": side_by_side.starts_on(
-        side_by_side.session_env(found["repo"])) if tmux.server_running() else {}}
+    return found | {"accounts": side_by_side.starts_on(found["repo"])}
 
 
 @app.get("/api/side-by-side/repos")

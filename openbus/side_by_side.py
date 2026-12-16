@@ -258,13 +258,14 @@ def session_env(repo: str) -> dict[str, str]:
     return {**tmux.show_env(), **tmux.show_env(there)}
 
 
-def starts_on(env: dict[str, str]) -> dict[str, str]:
+def starts_on(repo: str, env: dict[str, str] | None = None) -> dict[str, str]:
     """{provider: the config dir of the account an entry gets unless it asks for another}, in
-    the environment (session_env) it opens in, and its variable as set ("" unset): to Claude,
-    ~/.claude named is another login than nothing set, though the dir is the same. Empty with
-    no tmux server: the user's tmux configuration may name one as it starts."""
+    `env`, else the one (session_env) a run from `repo` opens in, and its variable as set (""
+    unset): to Claude, ~/.claude named is another login than nothing set, though the dir is
+    the same. Empty with no tmux server: the user's tmux configuration may name one as it starts."""
     if not tmux.server_running():
         return {}
+    env = session_env(repo) if env is None else env
     return {k: v for provider, var in accounts.ENV.items()
             for k, v in ((provider, str(plan_usage.home(provider, env))),
                          (var, env.get(var) or ""))}
@@ -347,7 +348,8 @@ def create(cwd: str, prompt: str, picks: list[tuple[dict, str | None, str | None
         unasked = {launcher.get("provider") for launcher, _, config in picks if not config}
         unasked |= {accounts.ENV[p] for p in unasked if p in accounts.ENV}
         env = session_env(src["repo"])
-        now = starts_on(env)  # empty once tmux has stopped: one shown is a change then too
+        # Empty once tmux has stopped: an account shown before then is a change too.
+        now = starts_on(src["repo"], env)
         if usual and any(usual.get(k) != now.get(k) for k in unasked):
             raise ValueError("The default account changed while this was open. Check which account "
                              "each agent is on, then start again.")
