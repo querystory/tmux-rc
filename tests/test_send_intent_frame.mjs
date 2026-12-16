@@ -74,6 +74,12 @@ test(`a pane that shows a picker while the sheet is up gets no line (${button})`
     assert.match(await warning.textContent(), /choices to pick from/);
     await page.waitForTimeout(700); // past the half second Send waits in any case
     assert.equal(await go.isDisabled(), true);
+    style = "text"; // the choice was made in the terminal: a sheet that said "Open the pane" still only opens it
+    await page.waitForTimeout(1500);
+    await page.click("#send-edit");
+    await page.waitForFunction(() => location.hash.includes("pane=%251"));
+    await page.waitForTimeout(500);
+    assert.equal(await page.locator("#reply").textContent(), "");
     assert.equal(sent, 0);
   } finally { await api.close(); }
 });

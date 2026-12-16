@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import base64
 import json
+import os
+import stat
 import subprocess
 import sys
 import time
@@ -236,14 +238,14 @@ def problems(data: Help, panes: dict[str, dict], own: str | None = None) -> list
 
 def picture(path: str) -> str | None:
     """An image file as the page carries it; None for one gone, too large or of another kind."""
-    try:
-        if not (mime := IMAGES.get(Path(path).suffix)) or not Path(path).is_file():
-            return None
-        with Path(path).open("rb") as f:
-            data = f.read(IMAGE_MOST + 1)
-    except OSError:
+    if not (mime := IMAGES.get(Path(path).suffix)):
         return None
-    if len(data) > IMAGE_MOST:
+    try:
+        with open(os.open(path, os.O_RDONLY | os.O_NONBLOCK), "rb") as f:
+            data = stat.S_ISREG(os.fstat(f.fileno()).st_mode) and f.read(IMAGE_MOST + 1)
+    except (OSError, ValueError):
+        return None
+    if not data or len(data) > IMAGE_MOST:
         return None
     return f"data:{mime};base64,{base64.b64encode(data).decode()}"
 
