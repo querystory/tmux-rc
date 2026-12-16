@@ -30,7 +30,7 @@ const SHOTS = [
   ["website-usage-phone", PHONE, "light", "#view=usage"], // docs/big-fleet.md: every plan on one screen
   ["website-dashboard", WIDE, "light", "#view=dashboard"],
   ["website-restore", WIDE, "light", "#view=restore", afterReboot],
-  ["website-restore-phone", PHONE, "light", "#view=restore", afterReboot],
+  ["website-restore-phone", PHONE, "light", "#view=restore", async (page) => { await afterReboot(page); await page.locator('details:has([data-session="shop-api"])').evaluate((d) => { d.open = false; }); }], // folded, so heading, rows and the floating Restore all fit
   ["website-stale-phone", PHONE, "light", "#view=stale"], // docs/big-fleet.md: the Idle tab, nothing ticked
   // Old sessions (docs/design/stale-sessions.md): the dashboard's memory warning, the list's
   // row and group, the view to stop them in, two ticked, and its reader.
