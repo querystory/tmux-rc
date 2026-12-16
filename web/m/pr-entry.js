@@ -16,6 +16,8 @@ export function total({ unread, ...size }) {
   const kinds = Object.values(size).length ? Object.values(size) : unread ? [unread] : [];
   return kinds.length ? kinds.reduce(([a, r], [added, removed]) => [a + added, r + removed]) : null;
 }
+// Of a PR whose clone can't be fetched: when that last worked, as far as is known.
+export const lastFetched = (p) => p.stale ? `last ${span(Date.now() / 1000 - p.stale)} ago` : "last time unknown";
 // What there is to weigh beyond size: qs-review's words, and what the changed files prove.
 const WORDS = { Complexity: { lower: "Simpler", higher: "More complex" }, Irreversible: { yes: "Can't be undone" },
   LLM: { cheaper: "AI cost down", costlier: "AI cost up", mixed: "AI cost mixed" }, Performance: { better: "Faster", worse: "Slower", mixed: "Speed mixed" } };
@@ -71,7 +73,7 @@ export function setupPrEntries({ request, html, text, repaint }) {
     if (!isOpen) return row;
     const link = `<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${esc(p.repo)}#${p.number} on GitHub</a>`;
     if (!p.state) return `${row}<div class="pr-body">${files(p, ` · ${link}`)}</div>`;
-    return `${row}<div class="pr-body"><p>${[["Code", code || all], ["Tests", tests], ["Docs", docs]].filter(([, n]) => n).map(([kind, n]) => `${kind} ${lines(n)}`).join(" · ")}</p>${effects(p)}${screens(p)}${files(p)}
+    return `${row}<div class="pr-body"><p>${[["Code", code || all], ["Tests", tests], ["Docs", docs]].filter(([, n]) => n).map(([kind, n]) => `${kind} ${lines(n)}`).join(" · ")}</p>${(p.stale ?? null) === null ? "" : `<p class="pr-late">These lines may be old. Can't update ${esc(p.repo.split("/")[1])} from GitHub (${lastFetched(p)}).</p>`}${effects(p)}${screens(p)}${files(p)}
       <p class="muted"><b>${esc(words[p.state])}:</b> ${esc(p.why)} · CI: not in this data · ${link}</p>${own.foot || ""}</div>`;
   }
   // Whether each thing inside an entry is unfolded, kept apart from its node: a list that draws

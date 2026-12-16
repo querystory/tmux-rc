@@ -360,11 +360,18 @@ def test_no_state_is_shown_before_the_clones_are_known(world):
     assert world.look()[1]["state"] == "ready"
 
 
-def test_a_clone_is_fetched_once_in_a_while_and_never_for_pull_refs(monkeypatch):
+def test_a_pr_whose_clone_cannot_be_fetched_says_so(world):
+    world.pane(1)
+    assert world.look()[1]["stale"] == 0  # its remote is out of reach here, and always was
+    world.board.clones._failing.clear()
+    assert world.client.get("/api/prs").json()["prs"][0]["stale"] is None
+
+
+def test_a_clone_is_fetched_once_in_a_while_and_never_for_pull_refs(monkeypatch, tmp_path):
     ran = []
     monkeypatch.setattr(pr_git, "git", lambda *_a: None)
     monkeypatch.setattr(pr_git, "fetch", lambda _at, *refs: ran.append(refs))
-    clones = pr_git.Clones()
+    clones = pr_git.Clones(tmp_path / "fetched.json")
     clones._at[REPO] = "/x/.git"
     list(clones.refresh({REPO: {4}}, Event()))
     list(clones.refresh({REPO: {4}}, Event()))

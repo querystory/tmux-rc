@@ -3,7 +3,7 @@
 // from and the user's one move. The rest are under one folded line that counts them. It is kept
 // fresh only while it is on screen.
 import { esc } from "/m/pane-model.js";
-import { span, total } from "/m/pr-entry.js";
+import { lastFetched, span, total } from "/m/pr-entry.js";
 
 const GROUPS = [["call", "Your call"], ["ready", "Ready"], ["more", "more"]];
 const POLL_MS = 30000, FIRST_MS = 2000; // the first look takes a few seconds
@@ -26,11 +26,16 @@ export function find(prs, query, session = () => "") {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   return words.length ? prs.filter((p) => { const said = `${p.title} ${p.repo}#${p.number} ${p.url} ${session(p)}`.toLowerCase(); return words.every((w) => said.includes(w)); }) : prs;
 }
+// The repositories whose clones can't be fetched, so a line that looks current may be old.
+export function stale(prs) {
+  const repos = new Map(prs.filter((p) => (p.stale ?? null) !== null).map((p) => [p.repo.split("/")[1], lastFetched(p)]));
+  return repos.size ? `Lines may be old. Can't update from GitHub: ${[...repos].map(([repo, when]) => `${repo} (${when})`).join(", ")}.` : "";
+}
 // `pane` gives a live agent pane by id; `send` opens the send sheet on one.
 export function setupPrs({ licon, picker, entries, request, post, notice, text, pane, paneName, paneLink, send, opened }) {
   const card = document.createElement("section"), nodes = new Map();
   card.className = "prs-view";
-  card.innerHTML = `<div class="search" role="search">${licon("search", 16)}<input type="search" placeholder="Find by number, title or session" aria-label="Find a pull request" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="search-clear" type="button" aria-label="Clear search" title="Clear search" hidden>${licon("x", 18)}</button></div><div class="pr-bar"><p class="pr-fresh" role="status"></p><select id="prs-sort" aria-label="Sort by">${Object.entries(SORTS).map(([key, [name]]) => `<option value="${key}">${name}</option>`).join("")}</select></div><div class="pr-head" aria-hidden="true"><span>State</span><span>Pull request</span><span>Code</span><span>Tests</span><span>Docs</span><span>Impact</span><span>Screen</span><span>Session</span><span>Touched</span></div>${GROUPS.map(([g, title]) =>
+  card.innerHTML = `<div class="search" role="search">${licon("search", 16)}<input type="search" placeholder="Find by number, title or session" aria-label="Find a pull request" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="search-clear" type="button" aria-label="Clear search" title="Clear search" hidden>${licon("x", 18)}</button></div><div class="pr-bar"><p class="pr-fresh" role="status"></p><select id="prs-sort" aria-label="Sort by">${Object.entries(SORTS).map(([key, [name]]) => `<option value="${key}">${name}</option>`).join("")}</select></div><p class="pr-late pr-behind" role="status"></p><div class="pr-head" aria-hidden="true"><span>State</span><span>Pull request</span><span>Code</span><span>Tests</span><span>Docs</span><span>Impact</span><span>Screen</span><span>Session</span><span>Touched</span></div>${GROUPS.map(([g, title]) =>
     `<details class="pr-group" data-group="${g}"${g === "more" ? "" : " open"} hidden><summary><h3>${title}</h3> <span class="pr-n"></span></summary><div></div></details>`).join("")}<p class="pr-none muted" hidden></p>`;
   const $ = (sel) => card.querySelector(sel);
   const input = $("input"), folds = [...card.querySelectorAll(".pr-group")];
@@ -58,6 +63,7 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
     text($(".pr-fresh"), failed ? "The daemon didn't answer. Trying again…" : !data?.complete ? "Reading the pull requests from your panes…"
       : !data.configured ? "States and sizes need an export of your pull requests: set TMUXRC_PR_EXPORT (docs/design/pull-requests.md)."
         : `${data.failed ? `Not refreshed: ${data.failed}. ` : ""}${data.read_at ? `As of ${span(now - data.read_at)} ago` : ""}`);
+    text($(".pr-behind"), stale(data?.prs || []));
   }
   function render() {
     const old = new Map(nodes), query = input.value.trim(), found = data ? find(data.prs.toSorted(SORTS[sort.value][1]), query, (p) => { const live = pane(p.pane); return live ? paneName(live) : ""; }) : [];

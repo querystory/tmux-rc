@@ -53,7 +53,7 @@ def clone(tmp_path):
 
 
 def _facts(clone, branch="bed", base="main"):
-    clones = Clones()
+    clones = Clones(clone.copy.parent / "fetched.json")
     clones.find([{"key": str(clone.copy / ".git"), "path": str(clone.copy)}], {REPO})
     clones.look(REPO)
     return clones, clones.facts(REPO, base, branch)
@@ -92,7 +92,7 @@ def test_a_clone_is_found_beside_one_a_pane_is_in(clone, tmp_path):
     subprocess.run(["git", "init", "-q", str(other)], check=True)
     subprocess.run(["git", "-C", str(other), "remote", "add", "origin",
                     "https://github.com/example-org/shed.git"], check=True)
-    clones = Clones()
+    clones = Clones(clone.copy.parent / "fetched.json")
     clones.find([{"key": str(clone.copy / ".git"), "path": str(clone.copy)}],
                 {REPO, "example-org/shed", "someone-else/shed"})
     assert clones._at["example-org/shed"] == str(other / ".git")
@@ -148,7 +148,7 @@ def test_a_remote_that_never_answers_holds_up_no_other(clone, tmp_path, monkeypa
                        ("core.sshCommand", f"echo $$ > {pid}; sleep 600; :")):
         subprocess.run(["git", "-C", str(slow), "config", key, value], check=True)
     monkeypatch.setattr(pr_lines, "FETCH_LIMIT", 3)
-    clones, began = Clones(), time.monotonic()
+    clones, began = Clones(tmp_path / "fetched.json"), time.monotonic()
     clones._at = {REPO: str(clone.copy / ".git"), "example-org/pond": str(slow / ".git")}
     ready = clones.refresh({REPO: set(), "example-org/pond": set()}, Event())
     next(ready)
@@ -156,6 +156,30 @@ def test_a_remote_that_never_answers_holds_up_no_other(clone, tmp_path, monkeypa
     assert list(ready) == [] and time.monotonic() - began < 10
     with pytest.raises(ProcessLookupError):
         os.kill(int(pid.read_text()), 0)
+
+
+def test_a_clone_that_cannot_be_fetched_says_so_and_since_when(clone, tmp_path, monkeypatch,
+                                                               caplog):
+    store, answers = tmp_path / "fetched.json", []
+    monkeypatch.setattr(pr_git, "fetch", lambda *_: answers.pop(0))
+
+    def after(clones, *given):
+        answers[:] = given
+        for _ in given:
+            clones._fetched.clear()
+            list(clones.refresh({REPO: set()}, Event()))
+        return clones.stale()
+    clones, began = _facts(clone)[0], time.time()
+    clones.store = store
+    assert after(clones, 0) == {REPO: 0}  # none is known to have worked
+    assert after(clones, 1) == {}
+    caplog.clear()
+    assert began <= after(clones, 0, 0)[REPO] <= time.time()
+    assert [r.getMessage() for r in caplog.records] == [
+        f"pull requests: {REPO} can't be fetched, so its lines may be old"]  # once
+    again = Clones(store)  # the daemon restarts
+    again._at = clones._at
+    assert after(again, 0) == clones.stale()
 
 
 def test_a_files_changed_lines(clone, monkeypatch):

@@ -3,6 +3,7 @@ cleanly, and when it was last written to."""
 from __future__ import annotations
 
 import io
+import logging
 import queue
 import time
 from collections.abc import Iterator
@@ -13,7 +14,9 @@ from PIL import Image
 
 from .pr_lines import changes, fetch, git
 from .repository import github_repository
+from .scratch import load, save
 
+logger = logging.getLogger(__name__)
 LOCKS = (".lock", "-lock.json", "-lock.yaml", "go.sum")
 # What a changed file alone proves, by its path: a lock file moves only with what it locks,
 # where a manifest may have changed in any other way.
@@ -46,7 +49,10 @@ def running(root: Path) -> tuple[str, frozenset[str]] | None:
 
 
 class Clones:
-    def __init__(self):
+    def __init__(self, store: Path):
+        self.store = store  # {a clone's git dir: when a fetch of it last worked}
+        self._worked: dict[str, float] = load(store, {})
+        self._failing: set[str] = set()  # the clones whose last fetch didn't
         self._at: dict[str, str | None] = {}  # repository, lowercase -> its clone's git dir
         self._fetched: dict[str, float] = {}
         self._heads: dict[str, dict[str, str]] = {}
@@ -68,23 +74,29 @@ class Clones:
     def refresh(self, shots: dict[str, set[int]], stopping: Event) -> Iterator[None]:
         """Fetch the clones of these repositories whose last fetch is old, with the screenshots CI
         pushed for the PRs given, and yield as each that brought something is done. All at once:
-        one whose remote or login never answers holds up no other."""
+        one whose remote or login never answers holds up no other. One that fails is logged
+        once while it lasts, and stale() has it."""
         done, due = queue.Queue(), {
-            at: numbers for repo, numbers in shots.items()
+            at: (repo, numbers) for repo, numbers in shots.items()
             if (at := self._at.get(repo)) and time.time() - self._fetched.get(at, 0) >= FETCH}
 
-        def one(at: str, numbers: set[int]) -> None:
+        def one(at: str, repo: str, numbers: set[int], began: float) -> None:
             def refs() -> str | None:
                 return git(at, "for-each-ref", "refs/remotes/origin", "refs/screenshots")
             was = refs()
             # As patterns: a ref named outright that isn't there fails the whole fetch.
-            fetch(at, "+refs/heads/*:refs/remotes/origin/*",
-                  *(f"+refs/screenshots/pr-{n}*:refs/screenshots/pr-{n}*" for n in numbers))
+            if fetch(at, "+refs/heads/*:refs/remotes/origin/*",
+                     *(f"+refs/screenshots/pr-{n}*:refs/screenshots/pr-{n}*" for n in numbers)):
+                self._worked[at] = began
+                self._failing.discard(at)
+            elif at not in self._failing:
+                self._failing.add(at)
+                logger.warning("pull requests: %s can't be fetched, so its lines may be old", repo)
             done.put(refs() != was)
 
-        for at, numbers in due.items():
+        for at, (repo, numbers) in due.items():
             self._fetched[at] = time.time()
-            Thread(target=one, args=(at, numbers), daemon=True).start()
+            Thread(target=one, args=(at, repo, numbers, self._fetched[at]), daemon=True).start()
         left = len(due)
         while left and not stopping.is_set():
             try:
@@ -92,8 +104,15 @@ class Clones:
             except queue.Empty:
                 continue
             left -= 1
+            save(self.store, dict(self._worked))
             if brought:
                 yield
+
+    def stale(self) -> dict[str, float]:
+        """{repository: when a fetch of it last worked} of those whose last one failed; 0 where
+        none is known to have."""
+        return {repo: self._worked.get(at, 0) for repo, at in list(self._at.items())
+                if at in self._failing}
 
     def look(self, repo: str) -> str | None:
         """Read the branches the clone has, for the facts() that follow. Returns the clone's git

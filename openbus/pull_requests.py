@@ -141,7 +141,7 @@ class Board:
 
     def __init__(self, store: Path, root: Path, export: Export):
         self.store = store  # {"owner/name#8": the session to go back to}, of the PRs tracked
-        self.export, self.clones = export, Clones()
+        self.export, self.clones = export, Clones(store.with_name("pr-fetched.json"))
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pr-board")
         self._stopping = Event()
         # Now, as the daemon starts: what the checkout moves to later is not what runs.
@@ -173,7 +173,7 @@ class Board:
         return {"prs": {**named, **self._found}, "panes": self._panes,
                 "openers": self._openers, "read_at": self.export.at,
                 "complete": self._complete, "failed": self._failed,
-                "configured": bool(self.export.source)}
+                "stale": self.clones.stale(), "configured": bool(self.export.source)}
 
     def _look(self, states: list[dict], rows: list[dict]) -> None:
         try:
@@ -311,6 +311,7 @@ def report(read: dict, states: list[dict], of: set[tuple[str, int]] | None = Non
                     "moved": None if f["moved"] is None else len(f["moved"]),
                     "changed": f["files"][:60] if of or key in on_panes else [],
                     "state": state, "why": why, "group": place(state, key in on_panes),
+                    "stale": read["stale"].get(key[0]),  # its clone can't be fetched (Clones.stale)
                     "people": list(f["people"]), "threads": f.get("threads", 0),
                     # Not before the index was read: a lister would pass for its session.
                     **(whose(f, read["openers"].get(key), panes, on_panes.get(key, (None,))[0])

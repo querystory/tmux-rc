@@ -7,7 +7,7 @@ const inline = (code) => `data:text/javascript,${encodeURIComponent(code)}`;
 const read = (name) => readFileSync(new URL(`../web/${name}`, import.meta.url), "utf8").replace('"/m/pane-model.js"', '"data:text/javascript,export const esc = (s) => String(s).replaceAll(`<`, `%26lt;`);"');
 const entry = inline(read("m/pr-entry.js"));
 const { span, footprint, chips, diffLines, total } = await import(entry);
-const { find, SORTS, within } = await import(inline(read("m/prs.js").replace('"/m/pr-entry.js"', JSON.stringify(entry))));
+const { find, SORTS, stale, within } = await import(inline(read("m/prs.js").replace('"/m/pr-entry.js"', JSON.stringify(entry))));
 const { askPrs } = await import("../web/pr-links.js");
 
 test("the folded line counts what it holds, finished work first", () => {
@@ -38,6 +38,12 @@ test("a diff is text, and says what it leaves out", () => {
   assert.match(html, /<span class="diff-del">-&lt;b>a<\/span><span class="diff-add">\+b<\/span>/);
   assert.match(html, /7 more lines/);
   assert.match(diffLines({ lines: [], more: 0 }), /No lines to show/);
+});
+
+test("a repository that can't be fetched is named once, with when it last was", () => {
+  const now = Date.now() / 1000, prs = [["o/pond", now - 10800], ["o/pond", now - 10800], ["o/shed", 0], ["o/shop", null], ["o/old"]].map(([repo, stale]) => ({ repo, stale }));
+  assert.equal(stale(prs), "Lines may be old. Can't update from GitHub: pond (last 3 h ago), shed (last time unknown).");
+  assert.equal(stale(prs.slice(3)), "");
 });
 
 test("a search is by number, or by words in what the line says", () => {

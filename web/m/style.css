@@ -1807,7 +1807,9 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 .pr-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; }
 .pr-bar .header-picker summary { min-height: 40px; padding-right: 6px; color: var(--accent); font-size: 13px; font-weight: 600; }
 .pr-fresh, .pr-n, .pr-row .muted, .pr-from { color: var(--muted); font-size: 12.5px; }
-.pr-fresh.late { color: var(--amber); }
+.pr-fresh.late, .pr-late { color: var(--amber); }
+.pr-behind { margin: 0 0 8px; font-size: 12.5px; }
+.pr-behind:empty { display: none; }
 .pr-s { padding: 0 7px; border-radius: 9px; font-size: 11.5px; line-height: 18px; font-weight: 600; background: var(--raised); color: var(--muted); }
 .pr-s.call { color: var(--purple); }
 .pr-s.ok { background: var(--accent-bg); color: var(--accent); }

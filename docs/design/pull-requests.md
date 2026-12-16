@@ -91,7 +91,10 @@ Not GitHub's API, whose quota a page that refreshes would keep drawing on. Inste
 - **Local git**, in the clones the panes work in or beside them: sizes, conflicts, and when the
   branch was last written to, after one ordinary fetch every five minutes at most. What the clones
   already hold is shown first, and they are fetched side by side after it: one whose login waits on
-  a locked keyring once held every other up for two minutes. Git is asked
+  a locked keyring once held every other up for two minutes. A clone that can't be fetched keeps
+  its lines, as old ones beat none, but the page names it and when a fetch last worked: lines that
+  look current and aren't are worse than either. That time is the app's own last fetch, kept over a
+  restart; an agent may have fetched since, so the page says "may be old". Git is asked
   by one module for this and for pr-lines, so what keeps a clone safe is written once. Only the
   base differs: the export names the branch a pull request goes into, so one that conflicts,
   which GitHub makes no test merge of, still has its size here.
