@@ -285,10 +285,36 @@ def test_a_moved_sessions_prs_wait_for_a_pane_the_watcher_has_not_seen(monkeypat
                     {**pr, "number": 3, "session": "another conversation"}]
     w.carry_prs("%1", "old", "%7", "new")
     w._gc({"%1"})  # a tick whose inventory predates the new window
+    assert _numbers(w.session_prs("%7", "new")) == [(1, "new"), (2, None)]  # a report meanwhile
     w._finish({"pane_id": "%7"}, _Pane())
     assert _numbers(w._prs["%7"]) == [(1, "new"), (2, None)]
     assert w._prs["%7"][0]["state"] == "MERGED"
     assert len(w._prs["%1"]) == 3  # a copy: the source keeps its own
     w._accumulate_prs("%7", [{**pr, "number": 4}])
     w._finish({"pane_id": "%7"}, _Pane())
-    assert len(w._prs["%7"]) == 3  # carried once
+    assert _numbers(w._prs["%7"]) == [(1, "new"), (2, None), (4, None)]  # carried once
+    w.carry_prs("%1", "old", "%8", "new")
+    w._gc(set())  # the tmux server is gone: the next one's %8 is another pane
+    assert not w.session_prs("%8", "new")
+
+
+@pytest.mark.parametrize("read", ["live", "summary"])
+def test_both_reads_tie_a_codex_pr_to_the_thread_on_their_screen(monkeypatch, read):
+    sid = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+    screen = f"› Ask Codex to do anything\n  {sid} · gpt-6-sol medium · ~/src/app · Ready"
+    found = {"working_prs": [{"repo": "example-org/example-app", "number": 1}], "events": []}
+    monkeypatch.setattr(W.transcript, "_programs", lambda pid: {"codex"})
+    monkeypatch.setattr(W.transcript, "claude_session", lambda pane: None)
+    monkeypatch.setattr(W.tmux, "capture_pane", lambda *_a, **_k: screen)
+    monkeypatch.setattr(W.tmux, "pane_uid", lambda pane: "server:%1")
+    monkeypatch.setattr(W, "github_repository", lambda cwd: "example-org/example-app")
+    monkeypatch.setattr(W, "classify", lambda *_a, **_k: {"tool": "codex", "activity": "idle",
+                                                           **found})
+    monkeypatch.setattr(W, "bootstrap", lambda *_a, **_k: {"summary": "s", "name": None, **found})
+    w = Watcher(None, use_llm=True)
+    w._forced_this_tick = set()
+    if read == "live":
+        w._tick_pane(_Pane())
+    else:
+        w._maybe_bootstrap([_Pane()])
+    assert _numbers(w._prs["%1"]) == [(1, sid)]

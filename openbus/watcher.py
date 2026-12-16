@@ -1292,7 +1292,9 @@ class Watcher:
     def session_prs(self, pane_id: str, session_id: str) -> list[dict]:
         """The PRs the pane's session worked on, finished ones too. An untagged one (an older
         card's, or a Codex session's whose screen didn't name it) may be its, so it counts."""
-        return [q for q in self._prs.get(pane_id, []) if q.get("session") in (None, session_id)]
+        with self._pane_lock(pane_id):  # against _finish taking in what a move carried
+            prs = [*self._prs.get(pane_id, []), *self._carried.get(pane_id, [])]
+        return [q for q in prs if q.get("session") in (None, session_id)]
 
     def label_for(self, pane_id: str) -> str:
         """Last-known human label for a pane (falls back to the id), for out-of-tick
@@ -1404,6 +1406,8 @@ class Watcher:
         snapshot, not the GIL, is what makes the cross-thread read safe."""
         for pid in {k for store in self._stores() for k in list(store)} - alive:
             self._forget(pid)
+        if not alive:  # the tmux server is gone, and the next one hands out the same ids
+            self._carried.clear()
 
     def _maybe_summarize(self, pane_id: str, idle: int) -> dict | None:
         """Once a pane has been idle past the threshold, summarize its recent activity
