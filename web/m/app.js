@@ -1203,7 +1203,7 @@ function askSend(ask) {
     $("send-dialog").close();
     const now = sendIntent({ intent: "send", pane: pane.pane_id, text: line, asked, birth }, panes);
     if (!now || now.pane.birth !== pane.birth) return notice(`${name} changed since you were asked. Nothing was sent.`);
-    if (takesKeys(now.pane) || questionKey(now.pane.question) !== questionKey(pane.question)) return askSend({ ...now, changed: now.changed || "Its question has changed since you tapped." }); // it moved on while the sheet was up: look again
+    if (takesKeys(now.pane) || questionKey(now.pane.question) !== questionKey(pane.question)) return askSend({ ...now, changed: "Its question has changed since you tapped." }); // it moved on while the sheet was up: look again
     if (await compose(pane.pane_id, { segments: () => [{ text: line }], replace() {} }, pane.birth)) notice(`Sent to ${name}.`, 8000, ["Open the pane", () => navigate(pane.pane_id), `#${hashFor(pane.pane_id)}`]);
   };
   $("send-edit").onclick = () => { $("send-dialog").close(); navigate(pane.pane_id, "summary", picks || takesKeys(panes.find((p) => p.pane_id === pane.pane_id) || pane) ? {} : { draft: line }); };

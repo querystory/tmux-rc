@@ -61,8 +61,9 @@ test(`a pane that shows a picker while the sheet is up gets no line (${button})`
     const go = page.locator("#send-go"), warning = page.locator("#send-changed");
     await page.waitForFunction(() => document.getElementById("send-dialog").open && !document.getElementById("send-go").disabled);
     assert.equal(await warning.isVisible(), false);
-    style = "cursor";
-    await page.waitForTimeout(1500); // the app reads it behind the sheet
+    // The app asks for the state again only once it has read the last: the third from now is proof.
+    const becomes = async (next) => { style = next; for (const at = version; version < at + 3;) await page.waitForTimeout(50); };
+    await becomes("cursor"); // behind the sheet
     await page.click(`#${button}`);
     if (button === "send-edit") { // it opens the pane, with nothing drafted for its Send to paste
       await page.waitForFunction(() => location.hash.includes("pane=%251"));
@@ -74,8 +75,7 @@ test(`a pane that shows a picker while the sheet is up gets no line (${button})`
     assert.match(await warning.textContent(), /choices to pick from/);
     await page.waitForTimeout(700); // past the half second Send waits in any case
     assert.equal(await go.isDisabled(), true);
-    style = "text"; // the choice was made in the terminal: a sheet that said "Open the pane" still only opens it
-    await page.waitForTimeout(1500);
+    await becomes("text"); // the choice was made in the terminal: a sheet that said "Open the pane" still only opens it
     await page.click("#send-edit");
     await page.waitForFunction(() => location.hash.includes("pane=%251"));
     await page.waitForTimeout(500);
