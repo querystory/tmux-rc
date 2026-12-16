@@ -1744,6 +1744,7 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 .sbs-hint { margin: 10px 0 0; color: var(--muted); font-size: 13px; }
 .sbs-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 48px; margin-top: 8px; padding: 2px 2px 2px 10px; border-radius: 9px; background: var(--raised); }
 .sbs-pick b { flex: none; } .sbs-pick small { flex: 1; color: var(--muted); } .sbs-pick select { flex: 1; min-width: 0; min-height: 36px; }
+.sbs-pick [data-account] { order: 1; flex: 1 0 90%; margin: 0 8px 8px 0; } /* the sheet has no room for both beside the name */
 .sbs-pick .sbs-full { order: 1; flex: 0 0 100%; padding-bottom: 8px; overflow-wrap: anywhere; } /* the closed picker cuts a long name where two differ */
 #compare-repos { display: flex; flex-wrap: wrap; gap: 8px; } #compare-repos button { min-height: 40px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); font-size: 13.5px; }
 #compare-warn p { display: flex; gap: 8px; margin: 10px 0 0; padding: 10px; border-radius: 9px; background: var(--amber-bg); font-size: 13.5px; } #compare-warn svg { flex: none; color: var(--amber); }
