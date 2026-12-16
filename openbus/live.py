@@ -1240,7 +1240,8 @@ async def _find_sessions(_websocket, args: dict, watcher, rec: dict) -> dict:
 # holds its session for as long as the pane it opened lives. The pane's pid, not its
 # id, is the identity: tmux reuses ids.
 _resume_lock = asyncio.Lock()
-_resumed: dict[str, tuple[str, str, dict]] = {}  # session id -> (pane id, pid, audit rec)
+# session id -> (pane id, pid, audit rec, the config dir it runs in)
+_resumed: dict[str, tuple[str, str, dict, str | None]] = {}
 
 
 def running_pane(entry: dict, watcher) -> str | None:
@@ -1317,8 +1318,8 @@ async def _resume_locked(sid: str, watcher, rec: dict, websocket, *, near: str =
     """`near` and `home` are open_window's, `model` what the session ran on, `alone` a
     caller's word that nothing has it open, where its harness can't tell, and `account` the
     config dir to resume it in, where Move may have left a copy in another."""
-    if sid in _resumed:
-        pane, pid, launched = _resumed[sid]
+    if sid in _resumed and account in (None, _resumed[sid][3]):  # else another account's copy
+        pane, pid, launched, _ = _resumed[sid]
         # Held while that same process lives in the pane (tmux reuses pane ids).
         # A pane tmux keeps after its program left still reports the old pid.
         if await asyncio.to_thread(tmux.pane_pid, pane) == pid and not (
@@ -1366,7 +1367,7 @@ async def _resume_locked(sid: str, watcher, rec: dict, websocket, *, near: str =
     pid = await _launched_pid(pane_id)
     if pid is None:  # the window closed at once: the command failed to start
         return {"status": "error", "reason": "the resumed session exited immediately"}
-    _resumed[sid] = (pane_id, pid, dict(rec))
+    _resumed[sid] = (pane_id, pid, dict(rec), account or agent_history.account_of(entry))
     watcher.request_reparse(pane_id)  # wakes a full tick, so the new pane is addressable
     if websocket:
         await _delivered(websocket, {"pane_id": pane_id, "label": name,

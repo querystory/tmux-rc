@@ -284,8 +284,7 @@ def test_a_codex_session_is_looked_for_in_every_account(client, repo, monkeypatc
     homes = []
     monkeypatch.setattr(sbs.accounts, "codex_homes", lambda: ["/home-a", "/home-b"])
     monkeypatch.setattr(sbs.agent_history, "reconcile", homes.append)
-    monkeypatch.setattr(sbs.tmux, "show_env", lambda *at: {"CODEX_HOME": "/its-session's"}
-                        if at else {})
+    monkeypatch.setattr(sbs, "starts_on", lambda _repo: {"codex": "/its-session's"})
     # The account it was launched on, which need not be one that is listed.
     monkeypatch.setattr(sbs.plan_usage, "pane_env", lambda _pid, _tool: {"CODEX_HOME": "/its-own"})
     started(client, repo, ("Codex", None), ("Claude", None))
@@ -389,6 +388,20 @@ def test_a_default_account_changed_since_it_was_shown_is_refused_once(client, re
     assert go(None, shown | {"claude": "/session-2"}).is_success
 
 
+def test_a_default_changed_while_the_folders_are_made_reaches_no_window(client, repo, logins,
+                                                                        monkeypatch):
+    real = sbs._open
+
+    def late(*args):
+        T.set_env("CODEX_HOME", "/session-2", "bakery")
+        return real(*args)
+    monkeypatch.setattr(sbs, "_open", late)
+    run = on_accounts(client, repo, ("Codex", None), ("Codex", None)).json()
+    assert [ran_on(e)[1] for e in run["entries"]] == ["/session", "/session"]
+    kept = sbs.get(run["id"])["entries"]
+    assert [(e["home"], e.get("account")) for e in kept] == [("/session", None)] * 2
+
+
 def test_models_are_those_of_the_account_asked_for(client, repo, logins, tmp_path, monkeypatch):
     lists = tmp_path / "lists"
     lists.write_text('#!/bin/sh\necho "{\\"models\\":[{\\"slug\\":\\"on-${CODEX_HOME##*/}\\"}]}"\n')
@@ -452,7 +465,10 @@ def test_continuing_stays_on_the_entrys_account(client, repo, logins, monkeypatc
     mine = sbs.get(run["id"])["entries"][0]["pane"]
     open_in[str(rye)] = mine
     sbs.change(run["id"], lambda r: r["entries"][0].update(birth="0"))
-    sbs.live._resumed.clear()
+    sbs.live._resumed["s-1"] = ("%98", "1", {}, f"{logins}/.claude")  # not the one it is on
+    monkeypatch.setattr(T, "pane_dead", lambda _pane: False)
+    pid_of = T.pane_pid
+    monkeypatch.setattr(T, "pane_pid", lambda pane: "1" if pane == "%98" else pid_of(pane))
     before = len(T.list_panes())
     got = carry_on(client, run).json()
     assert (got["how"], got["pane"], len(T.list_panes())) == ("open", mine, before)

@@ -339,8 +339,8 @@ def create(cwd: str, prompt: str, picks: list[tuple[dict, str | None, str | None
         for launcher, _, config in picks:  # again: the wait was not short
             account(launcher["label"], config, launcher.get("provider", ""))
         unasked = {launcher.get("provider") for launcher, _, config in picks if not config}
-        if usual and any(usual.get(p) != at for p, at in starts_on(src["repo"]).items()
-                         if p in unasked):
+        default = starts_on(src["repo"])
+        if usual and any(usual.get(p) != at for p, at in default.items() if p in unasked):
             raise ValueError("The default account changed while this was open. Check which account "
                              "each agent is on, then start again.")
         made = []
@@ -360,7 +360,9 @@ def create(cwd: str, prompt: str, picks: list[tuple[dict, str | None, str | None
             shutil.rmtree(folder, ignore_errors=True)
             raise
         for n, (launcher, model, _) in enumerate(picks):
-            started = _open(launcher, model, entries[n], n, prompt, src["repo"])
+            # On the default as just checked, whatever the tmux session says by now.
+            on = {"account": default.get(launcher.get("provider")), **entries[n]}
+            started = _open(launcher, model, on, n, prompt, src["repo"])
             try:
                 run = change(run_id, lambda r, n=n, s=started: r["entries"][n].update(s))
             except OSError:  # an agent the record can't name could never be found or closed from it

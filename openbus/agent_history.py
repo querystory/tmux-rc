@@ -73,7 +73,7 @@ def get(session_id: str, account: str | None = None) -> dict | None:
     says, so one elsewhere is asked after in its own, and is `running_unknown` when that
     fails. With `account`, the copy there is meant: one open in another account is not it."""
     found = _run("get", session_id) or {}
-    home = (account or codex_home(found) or _claude_home(found)) if found else None
+    home = (account or account_of(found)) if found else None
     var = {"codex": "CODEX_HOME", "claude": "CLAUDE_CONFIG_DIR"}.get(found.get("harness"))
     if not (home and var) or (
             var == "CLAUDE_CONFIG_DIR" and not account and scans(home)):
@@ -82,11 +82,12 @@ def get(session_id: str, account: str | None = None) -> dict | None:
         **found, "running_unknown": True}
 
 
-def _claude_home(entry: dict) -> str | None:
-    """The config dir a Claude session was written in: <home>/projects/<p>/<id>.jsonl."""
+def account_of(entry: dict) -> str | None:
+    """The config dir a Claude or Codex session was written in: Claude's is the one of
+    <home>/projects/<p>/<id>.jsonl."""
     up = Path(entry.get("source") or "/").parents
-    return str(up[2]) if entry.get("harness") == "claude" and len(up) > 2 \
-        and up[1].name == "projects" else None
+    return codex_home(entry) or (str(up[2]) if entry.get("harness") == "claude" and len(up) > 2
+                                 and up[1].name == "projects" else None)
 
 
 def scans(config: str) -> bool:
