@@ -1,6 +1,7 @@
 """Side-by-side runs (docs/design/side-by-side.md) against throwaway repositories and a
 private tmux server. The agents are shell one-liners: what they do to files is the test's."""
 
+import contextlib
 import functools
 import json
 import os
@@ -284,7 +285,8 @@ def test_a_codex_session_is_looked_for_in_every_account(client, repo, monkeypatc
     homes = []
     monkeypatch.setattr(sbs.accounts, "codex_homes", lambda: ["/home-a", "/home-b"])
     monkeypatch.setattr(sbs.agent_history, "reconcile", homes.append)
-    monkeypatch.setattr(sbs, "session_env", lambda _repo: {"CODEX_HOME": "/its-session's"})
+    monkeypatch.setattr(sbs.tmux, "show_env", lambda *at: {"CODEX_HOME": "/its-session's"}
+                        if at else {})
     # The account it was launched on, which need not be one that is listed.
     monkeypatch.setattr(sbs.plan_usage, "pane_env", lambda _pid, _tool: {"CODEX_HOME": "/its-own"})
     started(client, repo, ("Codex", None), ("Claude", None))
@@ -404,6 +406,26 @@ def test_a_default_changed_while_the_folders_are_made_reaches_no_window(client, 
     T.set_env("CLAUDE_CONFIG_DIR", f"{logins}/.claude", "bakery")
     run = on_accounts(client, repo, ("Claude", None), ("Claude", logins / ".claude")).json()
     assert [ran_on(e)[0] for e in run["entries"]] == [f"{logins}/.claude", ""]
+
+
+def test_with_no_server_yet_the_users_tmux_configuration_decides(client, repo, logins, monkeypatch):
+    for pane in T.list_panes():
+        T.kill_pane(pane.id, pane.pid)
+
+    def gone():
+        with contextlib.suppress(subprocess.CalledProcessError):  # on its way out
+            return not T.server_running()
+    assert until(gone)
+    real = sbs._open
+
+    def booted(*args):  # as a set-environment in tmux.conf would, once the server is up
+        if T.server_running():
+            T.set_env("CODEX_HOME", "/configured")
+            T.set_env("CODEX_HOME", "/configured", "bakery")
+        return real(*args)
+    monkeypatch.setattr(sbs, "_open", booted)
+    run = on_accounts(client, repo, ("Claude", None), ("Codex", None)).json()
+    assert ran_on(run["entries"][1])[1] == sbs.get(run["id"])["entries"][1]["home"] == "/configured"
 
 
 def test_models_are_those_of_the_account_asked_for(client, repo, logins, tmp_path, monkeypatch):

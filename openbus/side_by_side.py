@@ -340,9 +340,12 @@ def create(cwd: str, prompt: str, picks: list[tuple[dict, str | None, str | None
             account(launcher["label"], config, launcher.get("provider", ""))
         unasked = {launcher.get("provider") for launcher, _, config in picks if not config}
         env = session_env(src["repo"])
-        if usual and any(usual.get(p) != at for p, at in starts_on(env).items() if p in unasked):
+        if usual and any(usual.get(p) != d for p, d in starts_on(env).items() if p in unasked):
             raise ValueError("The default account changed while this was open. Check which account "
                              "each agent is on, then start again.")
+        # On that default, whatever the tmux session says by then; with no server yet, on what
+        # the user's tmux configuration says once the first window starts one.
+        at = {"env": env} if tmux.server_running() else {}
         made = []
         root().mkdir(mode=0o700, parents=True, exist_ok=True)
         folder.mkdir()  # outside the undo: if it exists it is another run's
@@ -360,8 +363,7 @@ def create(cwd: str, prompt: str, picks: list[tuple[dict, str | None, str | None
             shutil.rmtree(folder, ignore_errors=True)
             raise
         for n, (launcher, model, _) in enumerate(picks):
-            # On the default as just checked, whatever the tmux session says by now.
-            started = _open(launcher, model, entries[n] | {"env": env}, n, prompt, src["repo"])
+            started = _open(launcher, model, entries[n] | at, n, prompt, src["repo"])
             try:
                 run = change(run_id, lambda r, n=n, s=started: r["entries"][n].update(s))
             except OSError:  # an agent the record can't name could never be found or closed from it
