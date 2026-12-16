@@ -456,9 +456,10 @@ class Page:
     def evidence(self, d: Decision) -> str:
         if d.image and (src := picture(d.image)):  # else gone since: what it has without one
             return f'<img src="{src}" alt="{escape(d.image_alt)}">'
-        parts = d.progress
-        if not parts and d.pr and (got := self.prs[d.pr.ref]) \
-                and got["mergeable"] != "CONFLICTING":  # its checks can't run: old ones say nothing
+        got, parts = d.pr and self.prs[d.pr.ref], d.progress
+        if got and got["mergeable"] == "CONFLICTING":  # nothing runs on it: old counts read as fine
+            return ""
+        if got and not parts:
             parts = [Count(label=f"check{'' if n == 1 else 's'} {how}", count=n, kind=kind)
                      for n, how, kind in zip(checks(got), ("passed", "failed", "running"),
                                              ("done", "failed", "rest"), strict=True) if n]

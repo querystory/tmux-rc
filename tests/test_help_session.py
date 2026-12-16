@@ -91,6 +91,11 @@ def test_it_starts_on_an_account_with_plan_left(tap, monkeypatch):
     assert look(LAUNCHER, "/", []) is None
     assert look(LAUNCHER, "/", [out("/other")]) is None  # not the one it starts on
     assert look(LAUNCHER, "/", [out(usual, window="7d Opus")]) is None  # one model's limit
+    listed.append({"dir": "/third", "name": "Archive", "provider": "claude", "signed_in": True})
+    some = out("/third")
+    some["windows"][0]["pct"] = 40.0
+    assert look(LAUNCHER, "/", [out(usual), some]) == "/third"  # over one nobody could read
+    listed.pop()
     tap.usage[:] = [out(usual), out("/other")]
     with pytest.raises(ValueError, match=r"Library is out until \w+ \d+:\d\d [AP]M, Museum is"):
         tap()

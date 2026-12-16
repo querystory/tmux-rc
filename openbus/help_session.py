@@ -46,7 +46,9 @@ def account(launcher: dict, cwd: str, usage: list[dict]) -> str | None:
         return None
     names = {p["dir"]: p["name"] for p in accounts.profiles()
              if p["provider"] == provider and p["signed_in"]}
-    if free := next((d for d in names if d not in until), None):
+    known = {d for a in usage if a["windows"] for d in a["dirs"]}  # one read to have some, first
+    if free := min((d for d in names if d not in until), key=lambda d: d not in known,
+                   default=None):
         return free
     raise ValueError("no account has plan left: " + ", ".join(
         f"{names.get(d, accounts.tilde(d))} is out until "
@@ -91,7 +93,7 @@ def start(launcher: dict, root: Path, states: list[dict], app: str, usage: list[
                                     *side_by_side.AGENTS[launcher["icon"]][0], prompt)
             if config := account(launcher, cwd, usage):
                 command = accounts.command(launcher["provider"], config, command)
-            pane, _ = live.open_window("Help", command, cwd)
+            pane, _ = live.open_window("Help", command, cwd, home=side_by_side.home(cwd))
             tmux.run("set-option", "-p", "-t", pane, MARK, "1")
             how = "started"
         if how != "working":  # else its page was deleted meanwhile
