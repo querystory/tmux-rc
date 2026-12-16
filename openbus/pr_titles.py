@@ -31,19 +31,55 @@ def run_gh(args: list[str], timeout: float, stopping: Event | None = None) -> st
         return None
 
 
+_PR_QUERY = ("query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name)"
+             "{pullRequest(number:$number){title state isDraft}}}")
+
+
 def fetch_pr(repo: str, number: int, stopping: Event | None = None) -> dict | None:
-    stdout = run_gh(["pr", "view", str(number), "--repo", repo, "--json", "title,state,isDraft"], 8,
-                    stopping)
+    """The PR's title and state; state MISSING only when GitHub itself answers that the
+    repository has no such PR (a bare #N about another repo lands on the pane's own).
+    None for every failure that proves nothing: network, auth, rate limit, a repository
+    this login cannot see."""
+    owner, _, name = repo.partition("/")
+    stdout = run_gh(["api", "graphql", "-f", f"query={_PR_QUERY}", "-f", f"owner={owner}",
+                     "-f", f"name={name}", "-F", f"number={number}"], 8, stopping)
     try:
-        data = json.loads(stdout or "")
-        title, state = data.get("title"), data.get("state")
+        reply = json.loads(stdout or "")
+        pr = reply["data"]["repository"]["pullRequest"]
+        if pr is None:
+            where = ["repository", "pullRequest"]
+            missing = any(e.get("type") == "NOT_FOUND" and e.get("path") == where
+                          for e in reply["errors"])
+            return {"title": None, "state": "MISSING"} if missing else None
+        title, state = pr.get("title"), pr.get("state")
         return {
             "title": title.strip()[:300] if isinstance(title, str) and title.strip() else None,
             "state": state if state in ("OPEN", "MERGED", "CLOSED") else None,
-            "draft": data.get("isDraft") is True,
+            "draft": pr.get("isDraft") is True,
         }
-    except (ValueError, AttributeError):
+    except (ValueError, AttributeError, LookupError, TypeError):
         return None
+
+
+def read_prs(refs: list[tuple[str, int]], fields: str) -> dict[tuple[str, int], dict]:
+    """`fields` of many PRs, fifty a request; one GitHub can't answer for is left out."""
+    found = {}
+    for at in range(0, len(refs), 50):
+        asked = refs[at:at + 50]
+        body = " ".join(
+            f"p{i}: repository(owner: {json.dumps(repo.partition('/')[0])}, "
+            f"name: {json.dumps(repo.partition('/')[2])}) "
+            f"{{ pullRequest(number: {number}) {{ {fields} }} }}"
+            for i, (repo, number) in enumerate(asked))
+        try:
+            data = json.loads(run_gh(["api", "graphql", "-f", f"query={{ {body} }}"], 20) or "")
+            data = data.get("data") or {}
+        except (ValueError, AttributeError):
+            continue
+        for i, ref in enumerate(asked):
+            if pr := (data.get(f"p{i}") or {}).get("pullRequest"):
+                found[ref] = pr
+    return found
 
 
 class PRTitles:
@@ -65,8 +101,9 @@ class PRTitles:
 
     def enrich(self, prs: list[dict]) -> list[dict]:
         """Titled copies of the PRs, each with its state once read and saying which are
-        drafts. A merged or closed one keeps its state, a merged one never looked up again:
-        the Links hide them (shown), the Stale view's verdict reads them (stale.py)."""
+        drafts; nonexistent ones are dropped. A merged or closed one keeps its state, a merged
+        one never looked up again: the Links hide them (shown), the Stale view's verdict reads
+        them (stale.py)."""
         with self._lock:
             return self._enrich(prs)
 
@@ -96,6 +133,8 @@ class PRTitles:
                     # stop() runs on the event loop while enrich() runs in a worker.
                     if not self._closed:
                         raise
+            if (info or {}).get("state") == "MISSING":
+                continue  # never there: no link worth showing
             title = (info or {}).get("title")  # a draft marked ready stops being one
             out.append({**pr, **({"title": title} if title else {}),
                         **({"draft": info.get("draft", False)} if info else {}),

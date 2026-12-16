@@ -52,6 +52,7 @@ def _vertex_caller(model: str):
                 system_instruction=system,
                 response_mime_type="application/json",
                 temperature=0.0,
+                thinking_config=llm._thinking_config(None, types),
             ),
         )
         try:
