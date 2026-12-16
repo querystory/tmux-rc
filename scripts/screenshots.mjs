@@ -245,6 +245,7 @@ const TWO_ACCOUNTS = [
   ["accounts-mobile-move", PHONE, "light", "#pane=%2513", moveMenu("#move-pane"), "#move-dialog"],
   ["accounts-mobile-moved", PHONE, "light", "#pane=%2513", moveMenu("#move-pane", "Exit the old pane"), "#move-dialog"],
   ["accounts-mobile-new-window", PHONE, "light", "", two(accountStep)],
+  ["accounts-mobile-compare-new", PHONE, "light", "", two(accountRun)],
   ["accounts-mobile-consent", PHONE, "light", "", two(chat("Tell e2e triage to rerun it headed", "#voice-log .propose .acct-badge"))],
   ["accounts-mobile-accounts", PHONE, "dark", "", two(async (page) => { await phoneSettings(page); await page.click("#accounts-open"); })],
   ["accounts-mobile-add", PHONE, "light", "", two(async (page) => { await phoneSettings(page); await page.click("#accounts-open"); await page.click("#acct-dialog [data-add]"); await page.fill("#acct-name", "Side project"); })],
@@ -306,6 +307,17 @@ function moveMenu(item, done) {
     if (item) { await page.click(item); await page.waitForSelector("#move-dialog[open]"); }
     if (done) { await page.click("#move-choices button"); await page.getByText(done).waitFor(); } // the demo's move succeeds
   };
+}
+
+// Compare agents with one agent on two accounts. A base from before the choice is shot as it is.
+async function accountRun(page) {
+  await composeRun(page);
+  for (const n of [0, 1]) await page.click(`#compare-picks [data-drop="0"]`);
+  for (const n of [0, 1]) await page.click('#launch-choices button:has-text("Claude")');
+  const accounts = page.locator("#compare-picks [data-account]");
+  if (await accounts.count()) await accounts.nth(1).selectOption({ label: "Personal" });
+  for (const n of [0, 1]) await page.selectOption(`#compare-picks [data-model="${n}"]`, { index: 1 });
+  await page.locator("#compare-prompt").blur();
 }
 
 // Once the accounts have arrived (after the panes), the step. A base from before accounts
