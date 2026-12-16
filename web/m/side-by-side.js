@@ -243,7 +243,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   // window's tmux session gives it. One signed out since it was chosen stays, for Start to refuse.
   function onAccount(p, i) {
     const all = accounts().offered(p.provider), usual = all.find((a) => a.dir === src?.accounts?.[p.provider]);
-    if (!p.account && all.length < 2 && (!all.length || usual || !src?.accounts)) return ""; // no choice to make
+    if (!p.account && all.length < 2 && (!all.length || usual || !src?.accounts?.[p.provider])) return ""; // no choice to make
     const list = all.filter((a) => a !== usual || a.dir === p.account);
     if (p.account && !list.some((a) => a.dir === p.account)) list.push({ dir: p.account, name: "Signed out" });
     return `<select data-account="${i}" aria-label="Account for ${esc(p.label)}"><option value="">Default account${usual ? ` (${esc(usual.name)})` : ""}</option>${list.map((a) => `<option value="${esc(a.dir)}"${a.dir === p.account ? " selected" : ""}>${esc(a.name)}</option>`).join("")}</select>`;

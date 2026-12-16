@@ -408,7 +408,7 @@ def test_a_default_changed_while_the_folders_are_made_reaches_no_window(client, 
     assert [ran_on(e)[0] for e in run["entries"]] == [f"{logins}/.claude", ""]
 
 
-def test_with_no_server_yet_the_users_tmux_configuration_decides(client, repo, logins, monkeypatch):
+def test_with_no_server_yet_the_users_tmux_configuration_decides(client, repo, logins):
     for pane in T.list_panes():
         T.kill_pane(pane.id, pane.pid)
 
@@ -416,16 +416,12 @@ def test_with_no_server_yet_the_users_tmux_configuration_decides(client, repo, l
         with contextlib.suppress(subprocess.CalledProcessError):  # on its way out
             return not T.server_running()
     assert until(gone)
-    real = sbs._open
-
-    def booted(*args):  # as a set-environment in tmux.conf would, once the server is up
-        if T.server_running():
-            T.set_env("CODEX_HOME", "/configured")
-            T.set_env("CODEX_HOME", "/configured", "bakery")
-        return real(*args)
-    monkeypatch.setattr(sbs, "_open", booted)
-    run = on_accounts(client, repo, ("Claude", None), ("Codex", None)).json()
-    assert ran_on(run["entries"][1])[1] == sbs.get(run["id"])["entries"][1]["home"] == "/configured"
+    (logins / ".tmux.conf").write_text("set-environment -g CODEX_HOME /configured\n")
+    found = client.post("/api/side-by-side/source", json={"cwd": str(repo)}).json()
+    assert found["accounts"] == {}  # not known yet, so not named
+    run = on_accounts(client, repo, ("Codex", None), ("Codex", None)).json()
+    assert [ran_on(e)[1] for e in run["entries"]] == ["/configured"] * 2
+    assert [e["home"] for e in sbs.get(run["id"])["entries"]] == ["/configured"] * 2
 
 
 def test_models_are_those_of_the_account_asked_for(client, repo, logins, tmp_path, monkeypatch):

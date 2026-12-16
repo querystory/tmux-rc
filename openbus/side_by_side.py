@@ -260,7 +260,10 @@ def session_env(repo: str) -> dict[str, str]:
 
 def starts_on(env: dict[str, str]) -> dict[str, str]:
     """{provider: the config dir of the account an entry gets unless it asks for another}, in
-    the environment (session_env) it opens in."""
+    the environment (session_env) it opens in. Empty with no tmux server: the user's tmux
+    configuration may name one as it starts."""
+    if not tmux.server_running():
+        return {}
     return {provider: str(plan_usage.home(provider, env)) for provider in accounts.ENV}
 
 
