@@ -46,36 +46,38 @@ export function reportHtml(r, { licon, working = false, all = false, ...naming }
 // `blocked(pane)` is why nothing can be sent to it now, or ""; `rename(pane, title, session)`
 // resolves to whether the command went out to that session.
 export function setupReport({ mount, request, slow, licon, blocked, rename }) {
-  let pane = null, key = "", open = false, all = false, got = null, error = "", asked = "", drawn = "", sent = "", loads = 0;
+  let pane = null, key = "", open = false, all = false, got = null, error = "", asked = "", drawn = "", sent = "", loads = 0, loading = false, head = "";
   const [button, body] = ["button", "div"].map((t) => document.createElement(t));
   Object.assign(button, { type: "button", className: "report-open" });
   body.id = "report-body";
   button.setAttribute("aria-controls", body.id);
   mount.append(button, body);
 
+  const failed = () => error && `<p class="muted">${esc(`Can't tell: ${error}`)}</p><button type="button" class="stale-more" data-retry>Try again</button>`;
   function render() {
     const working = !!pane && isRunning(pane);
-    const html = !open ? "" : got ? reportHtml(got, { licon, working, all, sent, names: [paneName(pane), pane.agent_title], byHand: pane.name, why: blocked(pane) }) + (error ? `<p class="muted">${esc(error)}</p>` : "")
-      : `<p class="muted">${error ? esc(`Can't tell: ${error}`) : `Reading this ${AGENTS[pane.tool]} session...`}</p>`;
-    const now = `${open}${html}`;
-    if (now === drawn) return;
-    drawn = now;
-    button.setAttribute("aria-expanded", String(open));
-    button.innerHTML = `${licon("fileText", 16)}<span>Session report</span>${licon(open ? "chevronUp" : "chevronDown", 16)}`;
-    body.innerHTML = html;
+    const html = !open ? "" : got ? reportHtml(got, { licon, working, all, sent, names: [paneName(pane), pane.agent_title], byHand: pane.name, why: blocked(pane) }) + failed()
+      : failed() || `<p class="muted">Reading this ${AGENTS[pane.tool]} session...</p>`;
+    // Drawn apart: the spinner would start over with every change to the report under it.
+    const top = `${licon("fileText", 16)}<span>Session report</span>${open && loading ? '<i class="acct-spin"></i><small>Loading</small>' : licon(open ? "chevronUp" : "chevronDown", 16)}`;
+    if (top !== head) { button.setAttribute("aria-expanded", String(open)); button.innerHTML = head = top; }
+    if (html !== drawn) body.innerHTML = drawn = html;
   }
   // Asked for on opening, and again when the session goes quiet after more work. The daemon
   // keeps the model's part until the transcript changes, so a reopening costs a GitHub read.
   async function load() {
     const ask = asked = `${key} ${pane.state_since} ${isRunning(pane)}`, mine = ++loads; // a reopening asks the same
     let next = got, why = "";
+    loading = true; error = "";
     try { next = await request(`/api/panes/${encodeURIComponent(pane.pane_id)}/report?birth=${encodeURIComponent(pane.birth)}`, {}, slow); }
-    catch (err) { why = err.detail || err.message; }
+    catch (err) { why = err.detail || "the report didn't arrive."; } // not "Request failed (504)"
+    if (mine === loads) loading = false;
     if (asked === ask && mine === loads) { got = next; error = why; render(); }
   }
-  button.onclick = () => { open = !open; sent = ""; if (open) { error = ""; load(); } else asked = ""; render(); };
+  button.onclick = () => { open = !open; sent = ""; if (open) load(); else asked = ""; render(); };
   body.addEventListener("click", async (e) => {
     if (e.target.closest("[data-all]")) { all = !all; render(); }
+    if (e.target.closest("[data-retry]")) { load(); render(); }
     if (!e.target.closest("[data-retitle]") || blocked(pane)) return;
     const { title } = got.left, at = key;
     if (await rename(pane, title, got.session_id) && key === at) { sent = title; render(); }

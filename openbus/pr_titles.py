@@ -61,10 +61,14 @@ def fetch_pr(repo: str, number: int, stopping: Event | None = None) -> dict | No
         return None
 
 
-def read_prs(refs: list[tuple[str, int]], fields: str) -> dict[tuple[str, int], dict]:
-    """`fields` of many PRs, fifty a request; one GitHub can't answer for is left out."""
+def read_prs(refs: list[tuple[str, int]], fields: str,
+             until: float = float("inf")) -> dict[tuple[str, int], dict]:
+    """`fields` of many PRs, fifty a request; one GitHub can't answer for, or hasn't `until`
+    then (time.monotonic), is left out."""
     found = {}
     for at in range(0, len(refs), 50):
+        if (left := min(20, until - time.monotonic())) <= 0:
+            break
         asked = refs[at:at + 50]
         body = " ".join(
             f"p{i}: repository(owner: {json.dumps(repo.partition('/')[0])}, "
@@ -72,7 +76,7 @@ def read_prs(refs: list[tuple[str, int]], fields: str) -> dict[tuple[str, int], 
             f"{{ pullRequest(number: {number}) {{ {fields} }} }}"
             for i, (repo, number) in enumerate(asked))
         try:
-            data = json.loads(run_gh(["api", "graphql", "-f", f"query={{ {body} }}"], 20) or "")
+            data = json.loads(run_gh(["api", "graphql", "-f", f"query={{ {body} }}"], left) or "")
             data = data.get("data") or {}
         except (ValueError, AttributeError):
             continue

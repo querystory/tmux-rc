@@ -94,6 +94,15 @@ An open card is read again when the session next goes quiet, never while it work
 runs only when a closed pull request has candidates. Merged is final and never asked about
 again, so a session with hundreds of pull requests is slow once.
 
+## GitHub never holds the report up
+
+`gh` can wait for minutes, on a locked keyring for one, and the relay in front of the daemon
+gives up on a page after one. So the model reads the session while GitHub is asked, and GitHub
+gets five seconds for the whole report. What it has not said by then reads "Can't tell" under
+its own heading, and the title and the rest stand. Where the daemon has an export of GitHub, the
+states come from there and cost no API call; only what took over a closed pull request is asked
+of GitHub itself. Reports of different sessions do not wait for each other.
+
 The readings sit beside the stale verdicts, in a file only its owner can read, and Expunge
 removes a session's from it even when another step of it fails. The daemon's log of its model
 calls is separate: it keeps the end of what was sent and the whole answer, for every call the

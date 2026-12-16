@@ -63,7 +63,7 @@ function view(answers, { blocked = () => "", rename = async () => true } = {}) {
   globalThis.document = { createElement: node };
   const asked = [], mount = node();
   const update = setupReport({ mount, licon, blocked, rename, slow: 0, request: async (url) => { asked.push(url); const a = answers.shift(); if (a instanceof Error) throw a; return a; } });
-  return { update, asked, mount, open: () => mount.kids[0].onclick(), body: () => mount.kids[1].html,
+  return { update, asked, mount, head: () => mount.kids[0].html, open: () => mount.kids[0].onclick(), body: () => mount.kids[1].html,
     tap: (what) => mount.kids[1].listeners.click({ target: { closest: (s) => s === what } }) };
 }
 const pane = (more = {}) => ({ pane_id: "%4", birth: "100", tool: "claude", activity: "idle", state_since: 1, ...more });
@@ -138,4 +138,40 @@ test("the button renames the pane on screen, and stays when nothing went out or 
   assert.match(v.body(), /Sent/);
   v.update(pane({ title: "Garden bed plan" }));
   assert.match(v.body(), /Already its name/);
+});
+
+const spins = (v) => /acct-spin/.test(v.head());
+
+test("the arrow is a spinner while the report loads, and back when it came or failed", async () => {
+  const v = view([report(), Object.assign(new Error("Request failed (504)"), { status: 504 }), report({ stepped_in: 4 })]);
+  v.update(pane());
+  assert.ok(!spins(v));
+  v.open();
+  assert.ok(spins(v));
+  await settle();
+  assert.ok(!spins(v));
+  v.update(pane({ state_since: 3 })); // quiet again after more work: read again, the old one on show
+  assert.ok(spins(v));
+  assert.match(v.body(), /3 messages/);
+  await settle();
+  assert.ok(!spins(v));
+  assert.match(v.body(), /3 messages.*Can't tell: the report didn't arrive\..*Try again/s);
+  assert.doesNotMatch(v.body(), /504/);
+  v.tap("[data-retry]");
+  assert.ok(spins(v));
+  await settle();
+  assert.ok(!spins(v));
+  assert.match(v.body(), /4 messages/);
+  assert.doesNotMatch(v.body(), /Try again/);
+});
+
+test("a tap folds the report while it loads", async () => {
+  const v = view([report()]);
+  v.update(pane()); v.open();
+  assert.ok(spins(v));
+  v.open();
+  assert.ok(!spins(v));
+  assert.equal(v.body(), "");
+  await settle();
+  assert.equal(v.body(), ""); // and stays folded when it comes
 });

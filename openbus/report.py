@@ -6,33 +6,45 @@ transcript changes. What became of the work is read from GitHub each time. Each 
 no evidence is None, which the page prints as "Can't tell"."""
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import itertools
 import json
 import threading
+import time
+from collections import defaultdict
+from collections.abc import Callable
 from pathlib import Path
 
 from . import agent_history, expunge, llm, stale, transcript
 from .classify import _load_prompt
 from .pr_titles import read_prs
 
+try:  # GitHub's export, which comes with the Pull requests view: what it lists costs no API call
+    from . import pr_export
+except ImportError:
+    pr_export = None
+
 TURNS = 6  # the last turns the model reads, as stale.py's verdict does
 TITLE = 60  # its longest suggested title; the prompt asks for less
 SAMPLE, CHARS = 10, 400  # what it reads of the person's messages: how many, how much of each
+GITHUB = 5  # seconds a report gives GitHub; what it hasn't said by then reads "Can't tell"
+JUDGING = 5  # and more for the model to say what took over the closed ones it did read
 CLOSED = 40  # the most recent closed PRs whose replacement is looked for
 FIELDS = "title state isDraft"
 CANDIDATE = "number title state isDraft bodyText repository { nameWithOwner }"
 MENTIONS = f"""title repository {{ nameWithOwner }} comments(last: 3) {{ nodes {{ bodyText }} }}
 timelineItems(last: 15, itemTypes: [CROSS_REFERENCED_EVENT]) {{ nodes {{
 ... on CrossReferencedEvent {{ source {{ ... on PullRequest {{ {CANDIDATE} }} }} }} }} }}"""
-_ONE = threading.Lock()  # one report at a time: two taps on one session share its model call
+# One report at a time of each session: two taps on it share its model call.
+_one: defaultdict[str, threading.Lock] = defaultdict(threading.Lock)
 _merged: dict[tuple[str, int], dict] = {}  # merged is final: never asked about again
 
 
 def build(session: expunge.Session, files: list[Path], worked: list[dict]) -> dict:
     """The report on a pane's session. `files` are its transcript's, oldest first; `worked`
     the PRs the watcher saw it work on, beside those the index says it opened."""
-    with _ONE:
+    with _one[session.session_id]:
         sid, index = session.session_id, session.index.parents[1]  # the one Expunge clears
         with expunge.lock:  # an entry written while its session is deleted would outlive it,
             agent_history.refresh(session.harness, sid, files[-1], session.root, index)
@@ -41,9 +53,10 @@ def build(session: expunge.Session, files: list[Path], worked: list[dict]) -> di
             typed = agent_history.typed(own) if own else None
         refs = [_ref(url) for e in family for url in e.get("prs") or []]
         refs += [(p["repo"].lower(), p["number"]) for p in worked]
+        # Side by side: neither waits for the other.
         prs = became(list(dict.fromkeys(r for r in refs if r)), sid)
         return {"session_id": sid, "left": _left(files, typed or [], sid),
-                "prs": prs,
+                "prs": prs(),
                 # The first message is the request itself, so it is not stepping in.
                 "stepped_in": max(0, len(typed) - 1) if typed is not None else None,
                 "started": own and own.get("started")}
@@ -116,16 +129,37 @@ def _title(said: object) -> str | None:
     return " ".join("".join(kept).split())[:TITLE].strip() or None
 
 
-def became(refs: list[tuple[str, int]], sid: str) -> list[dict]:
+def became(refs: list[tuple[str, int]], sid: str) -> Callable[[], list[dict]]:
     """Each PR with its state on GitHub now (None when GitHub didn't say), and the one that
-    took over a closed one's work as its `by`. What still needs someone comes first."""
-    read = read_prs([r for r in refs if r not in _merged], FIELDS)
-    _merged.update({r: pr for r, pr in read.items() if pr["state"] == "MERGED"})
-    found = {**_merged, **read}
-    closed = [r for r in refs if found.get(r, {}).get("state") == "CLOSED"][-CLOSED:]
-    by = replaced(closed, sid) if closed else {}
-    prs = [{**_shown(r, found.get(r, {})), **({"by": by[r]} if r in by else {})} for r in refs]
-    return sorted(prs, key=lambda p: ("OPEN", None, "CLOSED", "MERGED").index(p["state"]))
+    took over a closed one's work as its `by`, what still needs someone first. Asked for in a
+    thread of its own; the call returned waits for what is left of the limits, then lists
+    what is known."""
+    found, by = {r: pr for r in refs if (pr := _merged.get(r))}, {}
+    until = time.monotonic() + GITHUB
+
+    def ask() -> None:
+        left = [r for r in refs if r not in found]
+        if pr_export and pr_export.configured():  # as fetch_pr: GitHub isn't asked besides
+            read = {r: {**pr, "isDraft": pr["draft"]} for r in left
+                    if (pr := pr_export.shared().title(*r)) and pr["state"] != "MISSING"}
+        else:
+            read = read_prs(left, FIELDS, until)
+        _merged.update({r: pr for r, pr in read.items() if pr["state"] == "MERGED"})
+        found.update(read)
+        if closed := [r for r in refs if found.get(r, {}).get("state") == "CLOSED"][-CLOSED:]:
+            by.update(replaced(closed, sid, until))
+
+    # In this context, which says since when the model's log may hold what it is sent.
+    thread = threading.Thread(target=contextvars.copy_context().run, args=(ask,), daemon=True)
+    thread.start()
+
+    def listed() -> list[dict]:
+        thread.join(max(0, until + JUDGING - time.monotonic()))
+        states, took = dict(found), dict(by)  # the thread may still be adding to them
+        prs = [{**_shown(r, states.get(r, {})), **({"by": took[r]} if r in took else {})}
+               for r in refs]
+        return sorted(prs, key=lambda p: ("OPEN", None, "CLOSED", "MERGED").index(p["state"]))
+    return listed
 
 
 def _shown(ref: tuple[str, int], pr: dict) -> dict:
@@ -133,15 +167,16 @@ def _shown(ref: tuple[str, int], pr: dict) -> dict:
             "state": pr.get("state"), "draft": pr.get("isDraft") is True}
 
 
-def replaced(closed: list[tuple[str, int]], sid: str) -> dict[tuple[str, int], dict]:
+def replaced(closed: list[tuple[str, int]], sid: str,
+             until: float = float("inf")) -> dict[tuple[str, int], dict]:
     """The PR that took over each closed one's work, where the model finds one among the live
     or merged PRs that mention it or that its last comments name. A mention alone says
     nothing: lists and follow-ups mention PRs too."""
-    read = read_prs(closed, MENTIONS)
+    read = read_prs(closed, MENTIONS, until)
     said = {ref: [c["bodyText"][-600:] for c in pr["comments"]["nodes"]]
             for ref, pr in read.items()}
     names = {ref: [n for c in said[ref] for n in _refs(c, ref[0])] for ref in read}
-    named = read_prs(list(dict.fromkeys(n for ns in names.values() for n in ns)), CANDIDATE)
+    named = read_prs(list(dict.fromkeys(n for ns in names.values() for n in ns)), CANDIDATE, until)
     asked, candidates = [], {}
     for at, (ref, pr) in enumerate(read.items(), 1):
         sources = [n.get("source") or {} for n in pr["timelineItems"]["nodes"]]

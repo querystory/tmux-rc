@@ -1555,7 +1555,9 @@ dialog .acct-check.locked { opacity: .6; cursor: default; }
 #overview > #report-section { padding-top: 6px; padding-bottom: 6px; }
 .report-open { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0; border: 0; background: none; box-shadow: none; color: var(--fg); font: inherit; font-size: 13px; font-weight: 600; text-align: left; }
 .report-open > span { flex: 1; }
-.report-open > svg { flex: none; color: var(--muted); }
+.report-open > :is(svg, i) { flex: none; color: var(--muted); }
+.report-open > small { display: none; }
+@media (prefers-reduced-motion: reduce) { .report-open > i { display: none; } .report-open > small { display: inline; color: var(--muted); } } /* an unturned ring reads as hung */
 #report-body > * { margin: 2px 0 12px; }
 #report-body .stale-over { gap: 12px; line-height: 1.45; }
 #report-body .stale-pr { min-height: 40px; }
