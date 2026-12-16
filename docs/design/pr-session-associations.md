@@ -23,6 +23,11 @@ lists, searches, dashboards, notification summaries, triage, comparisons, exampl
 related changes, release notes, and logs are not work on those PRs. In particular,
 `gh pr list` can fill a screen without adding a single association.
 
+Nor does the PR an agent prints in its own status line. That is the PR of the branch its
+folder has checked out, whoever made it, so every session started there shows the same one.
+Both prompts say what that readout is and leave the association to the conversation. Code
+does not cut the status line out: where it begins is the model's reading of the screen.
+
 False positives are costly because associations are sticky for the pane lifetime, so
 the classifier is deliberately conservative: ambiguity means no association.
 

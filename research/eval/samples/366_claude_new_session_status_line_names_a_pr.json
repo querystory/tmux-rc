@@ -1,0 +1,13 @@
+{
+  "description": "Synthetic: a new Claude Code session, its first question about something else, in a folder whose checked-out branch has a pull request. Claude Code's own status line names that pull request, linked; the conversation never does, so it is no work of this session.",
+  "current_command": "claude",
+  "repository": "example-org/seed-library",
+  "capture": "⟪dim⟫╭─── Claude Code ─────────────────────────────╮\n│ ⟪/dim⟫Welcome back!⟪dim⟫                               │\n│ Opus 5.5 · ~/src/seed-library               │\n╰─────────────────────────────────────────────╯⟪/dim⟫\n\n❯ which of our seed packets need cold before they sprout? look at the catalog\n\n● Read(catalog/packets.csv)\n  ⎿  Read 64 lines\n\n● Three packets need a cold spell first:\n\n  - milkweed: 30 days in the fridge, in damp sand\n  - lavender: 4 weeks\n  - coneflower: 10 weeks, the longest\n\n  The other packets can be sown straight into warm soil.\n\n⟪dim⟫✻ Brewed for 11s · done 9:14 AM⟪/dim⟫\n\n⟪dim⟫────────────────────────────────────────────────────────────────────────────────────────────────\n⟪/dim⟫❯ \n⟪dim⟫────────────────────────────────────────────────────────────────────────────────────────────────\n  ⟪/dim⟫~/src/seed-library ⟪dim⟫on ⟪/dim⟫label-printer ⟪dim⟫| ⟪/dim⟫Opus 5.5 ⟪dim⟫| dev@example.com\n  session: +0/-0 lines · ⟪/dim⟫6% ⟪dim⟫ctx · ⟪/dim⟫1m\n  ⟪/dim⟫⏵⏵ auto mode on⟪dim⟫ (shift+tab to cycle) · PR ⟪/dim⟫[#418](https://github.com/example-org/seed-library/pull/418)",
+  "expected": {
+    "tool": "claude",
+    "activity": "idle",
+    "question": null,
+    "working_prs": [],
+    "headline": "Three seed packets need cold before sowing: milkweed, lavender and coneflower"
+  }
+}

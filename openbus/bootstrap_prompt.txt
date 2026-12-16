@@ -44,7 +44,8 @@ Rules:
 - Notification-style substance: carry the actual question, decision, or result.
 - Never invent facts not on screen. Thin scrollback ⇒ fewer events and a shorter
   summary — that is the correct output, not a reason to pad.
-- Ignore agent status-line chrome (model/cost/context readouts, key hints) entirely.
+- Ignore agent status-line chrome (model/cost/context readouts, the PR of the
+  checked-out branch, key hints) entirely.
 - Spans wrapped in ⟪dim⟫…⟪/dim⟫ were faint/gray on screen — de-emphasized UI (unsent
   input-box drafts, ghost suggestions, hints, chrome), never something that happened;
   text in the input box after ❯ or › was typed but NOT sent. Spans in
