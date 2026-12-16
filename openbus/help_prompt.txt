@@ -25,12 +25,15 @@ or close anything, so leave every session, branch and pull request as you found 
 
 2. Check that each thing is still true
 - A question can be hours old, and what a finished session holds can be weeks old. For both,
-  look at what it depends on now: the pull request
+  look at the thing itself as it is now, whatever the session last said of it: the pull request
   (`gh pr view`), the branch, the file, the service, or another session that has done it since.
-- What you find settled for one session is settled for every other that waits on it.
-- Look up only the pull requests you put on the page, one at a time.
+- What you find settled for one session is settled for every other that waits on it: a login
+  that works, say, ends every wait for that login and for whatever was to unlock it.
+- The app's list already tells each pull request's state, and the program looks up those in
+  `ready` and in decisions again. Ask GitHub only about one that a decision turns on.
 - A question that no longer needs the person goes in `settled`, with what settled it. A held
-  item that no longer needs them is left off.
+  item that no longer needs them is left off. One that still does says in `checked` what you
+  looked at to know; without it, the page says how old the session's word is.
 - Whatever you could not check goes in `unchecked`, so the person knows what to look at.
 
 3. Judge
@@ -78,7 +81,7 @@ gains       what the person gets: {"id", "title", "note"}
 ready       pull requests that only wait to be merged, so approved, green and free of conflicts:
             {"pr", "pane", "button"}
 held        finished sessions that hold something: {"heading" (30), "risk": true for risks,
-            "items": [{"title" (70), "note" (180), "pane", "url"}]}
+            "items": [{"title" (70), "note" (180), "checked" (120, optional), "pane", "url"}]}
 left_out    pull requests that wait on the person but are not put to them here, and why, such as
             several held for one decision: {"refs": ["owner/name#12"], "why" (160)}
 settled     questions that need no answer now: {"pane", "why" (160)}

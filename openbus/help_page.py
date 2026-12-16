@@ -147,6 +147,7 @@ class Ready(Part):
 class Item(Part):
     title: _text(70)
     note: _text(180)
+    checked: _text(120) | None = None
     pane: str | None = None
     url: Link | None = None
 
@@ -242,18 +243,18 @@ def problems(data: Help, panes: dict[str, dict], own: str | None = None) -> list
     return out
 
 
-def deciding(url: str) -> dict[str, str] | None:
+def deciding(url: str) -> tuple[dict[str, str], bool]:
     """Each pull request the app's own list has waiting on the person, with why and on which
-    pane: out of its export and local git, so GitHub is not asked. None where there is no such
-    list, or it has not been read."""
+    pane: out of its export and local git, so GitHub is not asked. And whether that is all of
+    them: not where the app has no such list, or could not read it whole just now."""
     try:
         with urllib.request.urlopen(f"{url}/api/prs", timeout=30) as reply:
             got = json.load(reply)
     except (OSError, ValueError):
-        return None
+        return {}, False
     return {f"{p['repo']}#{p['number']}": f"{p['why']}, {p['pane'] or 'its session is closed'}"
             for p in got["prs"] if p["group"] != "more"
-            } if got["configured"] and got["complete"] else None
+            }, got["configured"] and got["complete"] and not got["failed"]
 
 
 def unplaced(data: Help, listed: dict[str, str]) -> list[str]:
@@ -553,8 +554,10 @@ class Page:
         def item(i: Item) -> str:
             to = self.href(i.url) if i.url else self.pane(i.pane) if i.pane else ""
             tag = f'a target="_blank" href="{to}"' if to else "div"
+            old = (f"<small>Said {ago(self.now - self.at[i.pane])} ago, not checked since</small>"
+                   if not i.checked and i.pane in self.at else "")
             return (f'<li><{tag} class="item"><b>{escape(i.title)}</b>'
-                    f"<small>{escape(i.note)}</small></{tag.split(maxsplit=1)[0]}>"
+                    f"<small>{escape(i.note)}</small>{old}</{tag.split(maxsplit=1)[0]}>"
                     f'{self.session(i.pane) if i.url else ""}</li>')
         return (f'<div class="lane{" risk" if h.risk else ""}"><h3>{escape(h.heading)}</h3>'
                 f'<ul>{"".join(map(item, h.items))}</ul></div>')
@@ -612,14 +615,17 @@ class Page:
             parts.append('<h2>Decisions</h2><p class="sub">Every button shows you the message '
                          f'before it sends.</p><section class="decs">'
                          f'{"".join(map(self.decision, d.decisions))}</section>')
-        if d.ready or d.left_out:
+        if d.ready:
             parts.append('<h2>Ready to merge</h2><p class="sub">Open one to see what it does, '
                          "what to watch out for, and every file.</p>"
                          '<section class="prlist">' + "".join(self.pr(
                              r.pr, act=(r.button and self.button(r.button, main=False)) or "",
-                             who=self.session(r.pane)) for r in d.ready) + "</section>"
-                         + "".join(f'<p class="cap">Left out: {escape(x.why)} '
-                                   f'{" ".join(map(self.ref, x.refs))}</p>' for x in d.left_out))
+                             who=self.session(r.pane)) for r in d.ready) + "</section>")
+        if d.left_out:
+            parts.append('<h3 class="out">Other pull requests that wait on you, and why they are '
+                         "not here</h3>" + "".join(
+                             f'<p class="cap">{escape(x.why)} {" ".join(map(self.ref, x.refs))}</p>'
+                             for x in d.left_out))
         if d.held:
             parts.append('<h2>Finished, but waiting for you</h2><p class="sub">These asked no '
                          "question, so Needs you doesn't list them.</p>"
@@ -682,8 +688,8 @@ def main(args: list[str]) -> str | None:
         states = json.load(reply)["panes"]
     panes = {s["pane_id"]: s for s in states if s.get("tool") in AGENT_TOOLS}
     own = scratch.load(folder / "meta.json", {}).get("pane")
-    listed = deciding(url)
-    if wrong := problems(data, panes, own) + unplaced(data, listed or {}):
+    listed, whole = deciding(url)
+    if wrong := problems(data, panes, own) + unplaced(data, listed):
         return "\n".join(wrong)
     prs = {p.ref: pull(p.ref) for p in pulls(data)}
     if wrong := [f"{ref} is {p['state'].lower()} now: check what still needs the person"
@@ -691,9 +697,9 @@ def main(args: list[str]) -> str | None:
                      f"{r.pr.ref} {why}, so it is not ready: make it a decision or leave it out"
                      for r in data.ready if (p := prs[r.pr.ref]) and (why := blocked(p))]:
         return "\n".join(wrong)
-    if listed is None:
+    if not whole:
         data.unchecked.append("Whether every pull request that can merge is here: the app has no "
-                              "list to compare with.")
+                              "full list to compare with.")
     page = Page(data, panes, said(panes), prs, time.time()).html()
     if not made_here(folder):
         return f"{folder} holds a page that Help did not make"

@@ -8,8 +8,9 @@ import time
 from datetime import datetime
 
 import pytest
+from fastapi.testclient import TestClient
 
-from openbus import help_page
+from openbus import help_page, server
 
 DAY = 86400
 NOW = time.time()
@@ -259,7 +260,7 @@ def run(tmp_path, monkeypatch, sample):
     monkeypatch.setattr(help_page, "said", lambda _panes: {})
     monkeypatch.setattr(help_page.urllib.request, "urlopen", lambda url, **_k: io.BytesIO(
         (json.dumps(listed) if url.endswith("/api/prs") else state).encode()))
-    listed = {"configured": True, "complete": True, "prs": []}
+    listed = {"configured": True, "complete": True, "failed": "", "prs": []}
     state = json.dumps({"panes": [*PANES.values(), pane(9, tool="shell")]})
 
     def go(data=sample):
@@ -310,17 +311,34 @@ def test_a_pull_request_the_app_has_waiting_is_placed_or_left_out_by_name(run, s
     sample["left_out"] = [{"refs": ["example-org/lending#20"], "why": "Held with the poster."}]
     assert go() is None
     page = (folder / "index.html").read_text()
-    assert "Left out: Held with the poster. " in page
+    assert 'why they are not here</h3><p class="cap">Held with the poster. ' in page
     assert 'href="https://github.com/example-org/lending/pull/20">lending #20</a>' in page
-    assert "has no list to compare with" not in page
+    assert "to compare with" not in page
 
 
 def test_without_a_list_to_compare_with_the_page_says_so(run):
     folder, go = run
-    go.listed["configured"] = False
+    go.listed["failed"] = "the export could not be read"  # what it had is held to all the same
     assert go() is None
     assert "Not checked: Whether every pull request that can merge is here" in (
         folder / "index.html").read_text()
+
+
+def test_an_app_without_the_list_is_no_error(monkeypatch):
+    client = TestClient(server.app, base_url="http://127.0.0.1")
+
+    def get(url, **_):
+        if (got := client.get(url.removeprefix("app"))).status_code != 200:
+            raise help_page.urllib.request.HTTPError(url, got.status_code, "", {}, None)
+        return io.BytesIO(got.content)
+    monkeypatch.setattr(help_page.urllib.request, "urlopen", get)
+    assert help_page.deciding("app") == ({}, False)
+
+
+def test_a_held_item_nobody_checked_says_how_old_its_word_is(sample):
+    assert "Said 20 days ago, not checked since" in draw(sample)
+    sample["held"][0]["items"][0]["checked"] = "The log ends in June."
+    assert "Said 20 days ago" not in draw(sample)
 
 
 def test_facts_take_the_room_of_a_picture_there_is_none_of(sample):
