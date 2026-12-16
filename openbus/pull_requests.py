@@ -156,12 +156,15 @@ class Board:
         self._stopping.set()
         self._pool.shutdown(wait=False, cancel_futures=True)
 
-    def read(self, states: list[dict], rows: list[dict], every: float = EVERY) -> dict:
+    def read(self, states: list[dict], rows: list[dict] | None, every: float = EVERY) -> dict:
         """The tracked PRs, from the panes' `states`; `rows` is the worktree scan's. The panes'
         own are there at once, by name, and filled in as they are looked up. `failed` is why
         the export can't be read, if it can't: what was found last stands. The next look is due
-        `every` seconds after the last: a place that shows a PR or two can wait longer."""
-        if time.time() >= self._looked + every and not self._stopping.is_set() \
+        `every` seconds after the last: a place that shows a PR or two can wait longer. With
+        `rows` None, as the scan has yet to finish, none starts: without its clone, a PR's commits
+        are unknown and its state comes out wrong."""
+        if rows is not None and time.time() >= self._looked + every \
+                and not self._stopping.is_set() \
                 and (self._looking is None or self._looking.done()):
             self._looking = self._pool.submit(self._look, states, rows)
         named = {} if self._complete else {

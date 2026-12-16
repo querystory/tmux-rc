@@ -954,7 +954,7 @@ def get_prs(of: Annotated[list[str] | None, Query(max_length=64)] = None):
     once with what was last read; asking is what keeps it fresh. `of`, links to a few of them,
     is for a pane that shows those: it has them looked up again far less often."""
     states, held = app.state.watcher.states, getattr(app.state, "worktrees", None)
-    read = app.state.pr_board.read(states, held.rows if held else [], *(
+    read = app.state.pr_board.read(states, held.rows if held and held.scanned else None, *(
         [pull_requests.INDEX] if of else []))
     return pull_requests.report(
         read, states, {key for link in of if (key := pull_requests.key_of(link))} if of else None)

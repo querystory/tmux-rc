@@ -183,7 +183,7 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(tmux, "running_pane", lambda run, _birth: run["tmux_pane"])
     monkeypatch.setattr(server.app.state, "pr_board", None, raising=False)
     monkeypatch.setattr(server.app.state, "watcher", w, raising=False)
-    monkeypatch.setattr(server.app.state, "worktrees", SimpleNamespace(rows=[
+    monkeypatch.setattr(server.app.state, "worktrees", SimpleNamespace(scanned=True, rows=[
         {"key": str(copy / ".git"), "repo": "garden", "path": str(copy), "branch": "main"}]),
         raising=False)
     w.start()
@@ -349,6 +349,15 @@ def test_nothing_on_this_path_starts_gh(world):
         with open(module.__file__, encoding="utf-8") as source:
             text = source.read()
         assert '"gh"' not in text and "api.github.com" not in text and "pr_titles" not in text
+
+
+def test_no_state_is_shown_before_the_clones_are_known(world):
+    world.pane(1)
+    server.app.state.worktrees.scanned = False  # the daemon just started
+    first = world.client.get("/api/prs").json()
+    assert not first["complete"] and world.board._looking is None
+    server.app.state.worktrees.scanned = True
+    assert world.look()[1]["state"] == "ready"
 
 
 def test_a_clone_is_fetched_once_in_a_while_and_never_for_pull_refs(monkeypatch):
