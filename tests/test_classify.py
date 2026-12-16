@@ -1565,6 +1565,13 @@ def test_a_match_ends_where_its_row_does_before_a_link():
     screen = "Resume session\n[1 of 2](https://example-org.github.io/p) (1 of 2)\n"
     assert [screen[m] for m in classify_mod._occurrences("Resume session", screen, row=True)
             ] == ["Resume session"]
+    spaced = "Ship [the notes? ](https://example-org.github.io/p)"  # its label ends in a space
+    for after in ("\n  1. Yes\n  2. No\n", " Then rest.\n", ""):
+        for row in (True, False):
+            assert [(spaced + after)[m] for m in classify_mod._occurrences(
+                "Ship the notes?", spaced + after, row=row)] == [spaced]
+    menu = f"{spaced}\n  make ship\n1. Yes\n"
+    assert classify_mod._widget_text("Ship the notes?", menu) == "make ship"
 
 
 def test_codex_link_repeat_must_spell_its_target():

@@ -612,7 +612,7 @@ def _fold(text: str, quote: str = "") -> tuple[str, list[tuple[str, int, str, st
                 and "".join(x[3] + x[0] for x in seen[-size:]).lstrip() == (address := f"({link})")
                 and address.lower() not in quote):
             del seen[-size:]
-    seen.append((" ", len(text) + 1, "", gap + "\n"))
+    seen.append((" ", len(text), "", gap + "\n"))
     return "".join(x[0].lower()[0] for x in seen), seen
 
 
@@ -639,7 +639,8 @@ def _occurrences(prompt: str, visible: str, *, row: bool = False) -> list[slice]
                 and not (screen[i - 1] == "-" and seen[i][3].count("\n") == 1))
                 for i, (*_, url, gap) in enumerate(quote[:-1], at)):
             continue
-        lo, hi, gap = seen[at][1], seen[end][1] - len(seen[end][3]), seen[end][3]
+        lo, (_, after, _, gap) = seen[at][1], seen[end]
+        hi = lo + len(visible[lo:after].rstrip(_FRAME + "\n\xa0"))  # past a link's markup
         if row:
             rest = visible[hi:].split("\n", 1)[0].rstrip(_FRAME)
             count = _LIVE_COUNT_RE.match(rest)
