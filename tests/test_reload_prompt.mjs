@@ -185,11 +185,9 @@ const typeUnder = async (page, text) => {
 
 test("a draft under a scratch page: its page by title, opened with the draft in its box", opts, async () => {
   const page = await open(`#view=scratch&open=${VARIANTS}`);
-  await page.locator("#viewer-reply").waitFor();
-  const name = (await page.locator("#viewer-move option:checked").textContent()).split(":").pop();
   await typeUnder(page, "use the second");
   for (const at of ["gallery", "viewer"]) { // and with the viewer already over the app
-    assert.equal(await reload(page), `You’ll lose: | ${DRAFT} for “${name}”`, at);
+    assert.equal(await reload(page), `You’ll lose: | ${DRAFT}`, at);
     await tap(page, DRAFT);
     await says(page, "#viewer-reply", "use the second");
     assert.equal(await page.locator("#viewer-title").textContent(), "Checkout flow, two variants");
@@ -244,12 +242,12 @@ test("a scratch draft whose session has closed, or whose page moved or was archi
   await goesTo(to);
   await closeViewer(page);
 
-  to = where("%9"); // its pane now at a password prompt, which empties what it holds
-  secret = "%9"; await polled();
+  to = where("%9");
   await reload(page); await tap(page, DRAFT);
-  await polled();
+  await goesTo(to);
+  secret = "%9"; await polled(); // then at a password prompt, which empties the pane's own drafts
   await says(page, "#viewer-reply", "use the second");
-  assert.equal(await page.locator("#viewer-move").inputValue(), "");
+  assert.equal(await page.locator("#viewer-send").getAttribute("aria-disabled"), "true");
   secret = ""; await polled();
   await goesTo(to);
 });
@@ -268,14 +266,25 @@ test("two pages of one pane, and a pane that holds a draft of its own", opts, as
   await visit("/scratch/cost-breakdown/"); // the same pane's, so the same box
   await says(page, "#viewer-reply", "use the second");
   await closeViewer(page);
-  assert.ok((await reload(page)).startsWith(`You’ll lose: | ${DRAFT} for`)); // still the page it was typed on
+  assert.equal(await reload(page), `You’ll lose: | ${DRAFT}`); // still the page it was typed on
   await page.click("#expunge-cancel");
+  await visit("/scratch/cost-breakdown/");
+  await page.locator("#viewer-reply").fill("by region too"); // typed over there, it is that page's
+  await closeViewer(page);
+  assert.match(await reload(page), /^You’ll lose: \| a draft on the scratch page “Monthly cost breakdown”$/);
+  await page.click("#expunge-cancel");
+  await visit(VARIANTS);
+  await page.locator("#viewer-reply").fill("use the second");
+  await closeViewer(page);
 
   await visit("/scratch/ab-sweep-interim/");
   await typeUnder(page, "stop at run 120");
   moved = true; // onto the pane that holds that one
   await reload(page); await tap(page, DRAFT);
   await says(page, "#viewer-reply", "use the second");
+  await closeViewer(page);
+  await visit("/scratch/ab-sweep-interim/"); // from the gallery too
+  await says(page, "#viewer-reply", "stop at run 120");
   await closeViewer(page);
   assert.equal((await reload(page)).split(" | ").length, 3); // both, apart
   await tap(page, "on the scratch page “Prompt A/B sweep");
@@ -314,6 +323,21 @@ test("a voice call", opts, async () => {
   await minimize(page);
   assert.equal(await reload(page), "This ends your voice call. You’ll lose: | a draft for the assistant");
   await tap(page, "a draft for the assistant");
+  await says(page, "#chat-input", "and then");
+});
+
+test("text left from a voice call that ended, with no chat model", opts, async () => {
+  const page = await open(undefined, { prepare: answer("**/api/version", () => ({ live_models: [{ label: "Demo voice" }] })) });
+  await page.click("#live-mode");
+  await page.click("#voice-models button");
+  await page.locator("#voice-mute").waitFor();
+  await type(page, "and then", "#chat-input");
+  await page.click("#voice-start"); // End Live Mode
+  await page.click("#voice-close");
+  assert.equal(await reload(page), "You’ll lose: | a draft for the assistant");
+  await tap(page, "a draft for the assistant");
+  await says(page, "#chat-input", "and then");
+  await page.keyboard.press("Enter"); // nothing to send it to: kept
   await says(page, "#chat-input", "and then");
 });
 

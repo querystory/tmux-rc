@@ -1022,7 +1022,7 @@ function viewScratch(href, title) {
   title = !title || /^\w+:\/\//.test(title) ? viewedFolder() || "Scratch page" : String(title);
   text($("viewer-title"), title);
   viewerFrame(href, title);
-  viewerBring = null; viewer.showModal(); viewer.focus(); paintPins(pins); loadPins(); findMaker(href); // cached now, then as stored: a slot freed meanwhile
+  viewer.showModal(); viewer.focus(); paintPins(pins); loadPins(); findMaker(href); // cached now, then as stored: a slot freed meanwhile
   const { pathname, search, hash } = new URL(href), to = formatHash({ ...parseHash(location.hash), open: pathname + search + hash });
   // The URL bar names the page; Back is the gallery. The same page, spelled otherwise (an old push link), is replaced.
   const how = scratchUrl(parseHash(location.hash).open, location.href) === href ? "replace" : historyMode(location.hash, to);
@@ -1084,15 +1084,15 @@ async function findMaker(href) {
   if (to.title) text($("viewer-title"), to.title); // the gallery's: meta.json's, or the page's <title>
   viewerIcon = to.icon; paintTab();
   if (frame.loads > 1) return; // it navigated
-  if (!to.about) { // it names no pane or no sendable folder; a draft brought here still shows, to copy
-    if (viewerBring && to.folder) { useMaker({ folder: to.folder }); text($("viewer-status"), TAKES_NONE); }
+  if (!to.about) { // it names no pane or no sendable folder; a draft of its own still shows, to copy
+    if (viewerDrafts.get(`page:${to.folder}`)?.unsent("")) { useMaker({ folder: to.folder }); text($("viewer-status"), TAKES_NONE); }
     return;
   }
   shotChip(true); useMaker(to);
 }
 function useMaker(to) {
   const key = viewerKey({ pane_id: to.pane, birth: to.birth });
-  if (to.pane && !viewerDrafts.has(key)) viewerDrafts.set(key, new Composer(() => { text($("viewer-status"), ""); paintViewerForm(); }, (m) => text($("viewer-status"), m), { id: "viewer-reply" }));
+  if (to.pane && !viewerDrafts.has(key)) viewerDrafts.set(key, new Composer(function () { viewerEdited(this); }, (m) => text($("viewer-status"), m), { id: "viewer-reply" }));
   viewerTo = to; text($("viewer-prefix"), to.about); paintViewerForm(); // the line the server opens a send with
 }
 // The To chip: every open agent pane, named as the gallery's cards name them (scratch.where).
@@ -1125,36 +1125,44 @@ $("viewer-shot").onclick = () => shotChip($("viewer-shot").getAttribute("aria-pr
 let viewerSize = "";
 const viewerShot = () => $("viewer-shot").getAttribute("aria-pressed") === "true" && `${viewerSize || `${innerWidth}x${innerHeight}`}@${Math.min(3, Math.round(devicePixelRatio) || 1)}${getComputedStyle(viewer).colorScheme.includes("dark") ? " dark" : ""}`;
 const viewerKey = (p) => `${p.pane_id}@${p.birth}`; // a pane recycled under its id is another agent, with no draft
-// The draft the Reload sheet was tapped for, in this visit's box as it is: the maker it was typed for
-// may have closed, or the page moved. A draft already kept for the page's pane now is put by,
-// never merged: the sheet lists it too. With no pane (`p`), this one goes on to the one picked.
-let viewerBring = null;
+// A draft the Reload sheet was tapped for is its page's own from then on: the box shows it there,
+// whatever pane the page goes to now (or none), and it mixes with no other draft. One kept so
+// already is put by; the sheet lists it too.
 const TAKES_NONE = "This page takes no messages now. Copy your draft to send it elsewhere.";
-function bringDraft(p) {
-  const page = `scratch:${viewerTo.folder}`, key = p ? viewerKey(p) : page, from = [...viewerDrafts].find(([, value]) => value === viewerBring)?.[0];
-  if (from && from !== key) {
-    const kept = viewerDrafts.get(key);
-    viewerDrafts.delete(from); viewerDrafts.set(key, viewerBring);
-    if (kept) { let by = `${page} `; while (viewerDrafts.has(by)) by += " "; viewerDrafts.set(by, kept); } // under no folder's key: its row brings it back
-  }
-  if (p) viewerBring = null;
+const viewerEdited = (value) => { // `page`: where it was last typed in, not merely shown, or put back by a failed send
+  text($("viewer-status"), "");
+  if (viewer.open && !sending && $("viewer-form").contains(value.editor)) value.page = viewedPage();
+  paintViewerForm();
+};
+const viewedPage = () => ({ href: viewer.querySelector("iframe").src, title: $("viewer-title").textContent });
+const pageKey = (href) => `page:${decodeURIComponent(new URL(href).pathname.split("/")[2])}`;
+function bringDraft(value) {
+  const key = pageKey(value.page.href), kept = viewerDrafts.get(key);
+  if (kept === value) return;
+  for (const [k, v] of viewerDrafts) if (v === value) viewerDrafts.delete(k);
+  if (kept) { let by = `${key} `; while (viewerDrafts.has(by)) by += " "; viewerDrafts.set(by, kept); }
+  viewerDrafts.set(key, value);
 }
+// What the box holds: such a draft, till it is emptied and the box shows another, else the pane's.
+const viewerValue = (p) => {
+  const own = viewerDrafts.get(`page:${viewerTo.folder}`);
+  return own && (own.unsent("") || $("viewer-form").contains(own.editor)) ? own : p && viewerDrafts.get(viewerKey(p));
+};
 const viewerPane = () => panes.find((p) => p.pane_id === viewerTo?.pane && p.birth === viewerTo.birth);
 // Why Send can't go now ("" when it can): the greyed look and what a tap on it says.
-const viewerWhy = (p) => moving ? "Checking where this page goes…" : sending ? "Still sending the last message…" : p.secret ? "This pane is asking for a password: open it to answer." : !viewerDrafts.get(viewerKey(p)).segments().length ? "Nothing to send yet." : "";
+const viewerWhy = (p) => moving ? "Checking where this page goes…" : sending ? "Still sending the last message…" : p.secret ? "This pane is asking for a password: open it to answer." : !viewerValue(p).segments().length ? "Nothing to send yet." : "";
 function paintViewerForm() {
-  let p = $("scratch-viewer").open && viewerPane(); const form = $("viewer-form"); // render() may run before `viewer` is defined
+  const p = $("scratch-viewer").open && viewerPane(), form = $("viewer-form"); // render() may run before `viewer` is defined
   form.hidden = !($("scratch-viewer").open && viewerTo); // not a page messages can go from
   if (form.hidden) return;
-  if (viewerBring) { if (p?.secret) p = null; bringDraft(p); } // kept off a password prompt, which would empty it (pruneDrafts)
   for (const id of ["viewer-about", "viewer-shot", "viewer-send"]) $(id).hidden = !viewerTo.about; // a page that takes no messages
   html($("viewer-move"), (p ? "" : '<option value="">Choose a pane</option>') + panes.filter((q) => (AGENT_TOOLS.has(q.tool) && !onPeer(q)) || q === p).map((q) => `<option value="${esc(viewerKey(q))}">${esc(paneWhere(q))}</option>`).join(""));
   $("viewer-move").value = p ? viewerKey(p) : ""; paintMove();
   $("viewer-to").hidden = !p; $("viewer-send").setAttribute("aria-disabled", String(!p));
-  const value = viewerDrafts.get(p ? viewerKey(p) : `scratch:${viewerTo.folder}`), frame = $("scratch-viewer").querySelector("iframe");
+  const value = viewerValue(p), frame = $("scratch-viewer").querySelector("iframe");
   if (!value) return form.querySelector("#viewer-reply")?.remove(); // no pane found, or it has closed: the chip picks one
   const { editor } = value;
-  if (frame && !(value.page && value.unsent(""))) value.page = { href: frame.src, title: $("viewer-title").textContent }; // the page its text was begun on, for the Reload sheet
+  if (frame) value.page ||= viewedPage();
   if (!form.contains(editor)) { form.querySelector("#viewer-reply")?.remove(); $("viewer-send").before(editor); }
   editor.dataset.placeholder = "Message…"; editor.setAttribute("aria-label", p ? `Message ${paneWhere(p)}` : "Message"); // the chip above names it
   editor.contentEditable = String(!p?.secret); // a password goes in the pane's own field, never here
@@ -1174,7 +1182,7 @@ $("viewer-form").onsubmit = async (event) => {
   moving = null;
   if (!now) return text($("viewer-status"), "Could not check where this page goes. Your message is kept: send again.");
   if (viewerKey({ pane_id: now.pane, birth: now.birth }) !== viewerKey(p)) { useMaker({ ...viewerTo, ...now }); return text($("viewer-status"), "This page was moved: check the To chip, then send again."); }
-  const value = viewerDrafts.get(viewerKey(p)), sent = await compose(p.pane_id, value, p.birth, { scratch: viewerTo.folder, ...viewerShot() && { shot: viewerShot(), view: viewerTo.view } });
+  const value = viewerValue(p), sent = await compose(p.pane_id, value, p.birth, { scratch: viewerTo.folder, ...viewerShot() && { shot: viewerShot(), view: viewerTo.view } });
   // Only on the visit it was sent from, and "Sent" not over a next draft typed meanwhile.
   if (viewer.open && $("viewer-out").href === href) text($("viewer-status"), !sent ? KEPT : value.segments().length ? "" : "Sent");
 };
@@ -3339,8 +3347,7 @@ function unsaved() {
       const p = panes.find((q) => q.pane_id === id);
       return [(p || !known(id) || id === active || id === launched?.id) && value.unsent(to(p)), () => { leaveChatFull(); navigate(id); }];
     }),
-    ...[...viewerDrafts].map(([key, value]) => [value.unsent(` on the scratch page “${value.page?.title}”${to(panes.find((p) => viewerKey(p) === key))}`),
-      () => { viewLink(value.page); viewerBring = value; }]),
+    ...[...viewerDrafts.values()].map((value) => [value.unsent(` on the scratch page “${value.page?.title}”`), () => { bringDraft(value); viewLink(value.page); }]),
     ...live.unsaved()].filter(([label]) => label);
 }
 function observeVersion(version) {
