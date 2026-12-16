@@ -408,7 +408,8 @@ class Watcher:
             str, tuple[str, str | None, float]
         ] = {}  # pane_id -> (cwd, GitHub owner/name, monotonic expiry)
         self._prs: dict[str, list[dict]] = {}  # pane_id -> accumulated semantic associations
-        self._carried: dict[str, list[dict]] = {}  # new pane_id -> PRs a move brings it
+        # (tmux server, new pane_id) -> PRs a move brings it: another server reuses the ids
+        self._carried: dict[tuple, list[dict]] = {}
         self._link_seen: dict[str, dict[str, float]] = {}  # pane_id -> screen link -> first shown
         self._pr_titles = PRTitles()
         self._birth: dict[str, str] = {}  # pane_id -> pane pid; detects recycled ids
@@ -966,8 +967,10 @@ class Watcher:
         s["stale"] = stale.check(s, p) if self.pane_parse_valid(p.id) else None
         with self._pane_lock(p.id):  # against a read accumulating PRs meanwhile
             s["events_seq"] = self._events_seq.get(s.get("pane_id"), 0)
-            if carried := self._carried.pop(s.get("pane_id"), None):
-                self._add_prs(s["pane_id"], carried)
+            if carried := self._carried.get(moved := (self._server, s.get("pane_id"))):
+                # Older than what the pane shows itself. Popped last, for session_prs.
+                self._add_prs(s["pane_id"], [*carried, *self._prs.get(s["pane_id"], [])])
+                del self._carried[moved]
             known = self._pr_titles.enrich(self._prs.get(s.get("pane_id"), []))
             s["prs"] = shown(known, s.get("working_prs"))
             if s.get("pane_id") in self._prs:  # a finished PR keeps its state, never read again
@@ -1275,8 +1278,9 @@ class Watcher:
         """A session moved to pane `new_id`, as `moved_id` there: its PRs go with it. One
         never tied to a session stays untied. The new pane takes them as its card is next
         built (_finish): a tick already under way doesn't know it yet, and drops its stores."""
-        self._carried[new_id] = [{**pr, "session": moved_id} if pr.get("session") else pr
-                                 for pr in self.session_prs(pane_id, session_id)]
+        self._carried[self._server, new_id] = [
+            {**pr, "session": moved_id} if pr.get("session") else pr
+            for pr in self.session_prs(pane_id, session_id)]
 
     def _add_prs(self, pane_id: str, found: list[dict]) -> None:
         """Add to the pane's bounded set, most recently evidenced last."""
@@ -1292,9 +1296,11 @@ class Watcher:
     def session_prs(self, pane_id: str, session_id: str) -> list[dict]:
         """The PRs the pane's session worked on, finished ones too. An untagged one (an older
         card's, or a Codex session's whose screen didn't name it) may be its, so it counts."""
-        with self._pane_lock(pane_id):  # against _finish taking in what a move carried
-            prs = [*self._prs.get(pane_id, []), *self._carried.get(pane_id, [])]
-        return [q for q in prs if q.get("session") in (None, session_id)]
+        # Not under the pane's lock, which a read holds through its model call. What a move
+        # carried is read first: _finish adds it to the set before dropping it.
+        carried = self._carried.get((self._server, pane_id), [])
+        return [q for q in [*carried, *self._prs.get(pane_id, [])]
+                if q.get("session") in (None, session_id)]
 
     def label_for(self, pane_id: str) -> str:
         """Last-known human label for a pane (falls back to the id), for out-of-tick
@@ -1406,8 +1412,6 @@ class Watcher:
         snapshot, not the GIL, is what makes the cross-thread read safe."""
         for pid in {k for store in self._stores() for k in list(store)} - alive:
             self._forget(pid)
-        if not alive:  # the tmux server is gone, and the next one hands out the same ids
-            self._carried.clear()
 
     def _maybe_summarize(self, pane_id: str, idle: int) -> dict | None:
         """Once a pane has been idle past the threshold, summarize its recent activity

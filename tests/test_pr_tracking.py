@@ -294,8 +294,14 @@ def test_a_moved_sessions_prs_wait_for_a_pane_the_watcher_has_not_seen(monkeypat
     w._finish({"pane_id": "%7"}, _Pane())
     assert _numbers(w._prs["%7"]) == [(1, "new"), (2, None), (4, None)]  # carried once
     w.carry_prs("%1", "old", "%8", "new")
-    w._gc(set())  # the tmux server is gone: the next one's %8 is another pane
-    assert not w.session_prs("%8", "new")
+    w._accumulate_prs("%8", [{**pr, "number": 5}])
+    w._server = "another"  # tmux restarted: its %8 is another pane
+    assert _numbers(w.session_prs("%8", "new")) == [(5, None)]
+    w._finish({"pane_id": "%8"}, _Pane())
+    assert _numbers(w._prs["%8"]) == [(5, None)]
+    w._server = None  # as it was
+    w._finish({"pane_id": "%8"}, _Pane())
+    assert _numbers(w._prs["%8"]) == [(1, "new"), (2, None), (5, None)]  # its own work last
 
 
 @pytest.mark.parametrize("read", ["live", "summary"])
