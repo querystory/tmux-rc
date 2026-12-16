@@ -57,9 +57,8 @@ decisions   what the person must decide, the one that frees most first (at most 
   asked       {"%12": its question's `prompt` as you read it}, for each of them that has one
   facts       up to five [label, text] rows: label 16, text 240
   progress    optional counts to draw: [{"label", "count", "kind"}], kind "done", "failed",
-              "yours" for what only the person can do, or "rest". Count the work itself:
-              with no progress and no image, the checks of a pull request that has some and is
-              free of conflicts are drawn here for you
+              "yours" for what only the person can do, or "rest". Count the work itself
+              wherever there is something to count: a pull request's checks are the page's to show
   image       optional path of a .png, .jpg or .webp up to 2 MB, with image_alt; drawn instead of progress
   pr          optional, the pull request it is about (below)
   buttons     up to three {"label" (32), "pane", "text" (500, one line)}, the advised one first.
