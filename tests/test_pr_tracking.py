@@ -278,35 +278,37 @@ def test_a_codex_threads_prs_carry_its_id_and_an_untied_one_gains_it(monkeypatch
     assert _numbers(w._prs["%1"])[-1] == (1, "thread-1")  # an unknown thread unties nothing
 
 
+@pytest.mark.parametrize("moves", ["after the listing", "in a read"])
 def test_a_moved_sessions_prs_are_in_its_new_pane_at_once_and_outlive_the_tick_under_way(
-        monkeypatch):
+        monkeypatch, moves):
     w = Watcher(None, use_llm=False)
     pr = {"repo": "example-org/example-app", "number": 1}
     w._prs["%1"] = [{**pr, "session": "old", "state": "MERGED"}, {**pr, "number": 2},
                     {**pr, "number": 3, "session": "another conversation"}]
-    monkeypatch.setattr(W.tmux, "server_running", lambda: True)
-    monkeypatch.setattr(W.tmux, "list_panes", lambda: [_Pane()])  # from before the move
-    monkeypatch.setattr(W.tmux, "dedupe_grouped", list)
-    monkeypatch.setattr(W.tmux, "active_pane_id", lambda: "%1")
-    monkeypatch.setattr(W.fit, "release_attached", lambda rows: None)
-    monkeypatch.setattr(w._pr_titles, "enrich", list)
 
-    def mid_tick(pane, *_):
+    def move(now):
+        if now != moves or w.session_prs("%7", "new"):
+            return
         w._accumulate_prs("%7", [{**pr, "number": 4, "session": "new"}])  # read already
         with w._pane_lock("%7"):  # a read of the new pane holds its lock: the move goes on
             mover = threading.Thread(target=w.carry_prs, args=("%1", "old", "%7", "new"))
             mover.start()
             mover.join(5)
             assert not mover.is_alive()
-        return {"pane_id": pane.id}
 
-    monkeypatch.setattr(w, "_tick_pane", mid_tick)
+    monkeypatch.setattr(W.tmux, "server_running", lambda: True)
+    monkeypatch.setattr(W.tmux, "list_panes", lambda: [_Pane()])  # never the new window
+    monkeypatch.setattr(W.tmux, "dedupe_grouped", list)
+    monkeypatch.setattr(W.tmux, "active_pane_id", lambda: "%1")
+    monkeypatch.setattr(W.fit, "release_attached", lambda rows: move("after the listing"))
+    monkeypatch.setattr(w, "_tick_pane", lambda pane, *_: move("in a read") or {"pane_id": "%1"})
+    monkeypatch.setattr(w._pr_titles, "enrich", list)
     w._tick()
     moved = w.session_prs("%7", "new")
     assert _numbers(moved) == [(1, "new"), (2, None), (4, "new")]  # its own work last
     assert moved[0]["state"] == "MERGED"
     assert len(w._prs["%1"]) == 3  # a copy: the source keeps its own
-    monkeypatch.setattr(w, "_tick_pane", lambda pane, *_: {"pane_id": pane.id})
+    moves = None
     w._tick()
     assert "%7" not in w._prs  # closed before it was ever seen: nothing is left behind
 

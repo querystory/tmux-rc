@@ -773,6 +773,7 @@ class Watcher:
                 history_server = tmux.server_uid(strict=True)
             except (OSError, subprocess.CalledProcessError):
                 pass  # Publish UI state, but leave history unobserved without proof.
+        held = self._held()  # before the listing: a window a move opens after it is no closed one
         # Multi-pane: watch every pane (or just the configured target if set). Each
         # pane's per-tick work is keyed by pane.id, so panes are fully independent.
         if self.target:
@@ -804,7 +805,7 @@ class Watcher:
             self._publish_states([], record_history=history_server is not None,
                                  history_server=history_server)
             return
-        self._gc({p.id for p in panes})  # now: a window a move opens mid-tick isn't in this list
+        alive = {p.id for p in panes}
         # Which panes this tick is seeing for the first time — computed BEFORE the birth
         # bookkeeping below updates _birth (a recycled id counts as new: different pid).
         fresh = {p.id for p in panes if self._birth.get(p.id) != p.pid}
@@ -940,6 +941,7 @@ class Watcher:
         self._collection_failed = not collected
         self._publish_states(states, record_history=history_complete and history_server is not None,
                              history_server=history_server, unread=unread)
+        self._gc(alive, held)
 
     def _first_seen(self, s: dict) -> dict:
         """Stamp each of a read's screen links `seen`, when it first showed on its pane, so
@@ -1394,17 +1396,21 @@ class Watcher:
             self._input_generation.pop(pane_id, None)
             self._answered.pop(pane_id, None)
 
-    def _gc(self, alive: set[str]) -> None:
-        """Drop per-pane state for panes that no longer exist, so closing windows
-        doesn't leak memory over a long session.
+    def _held(self) -> set[str]:
+        """The panes any store holds something for."""
+        return {k for store in self._stores() for k in list(store)}
 
-        `list(store)` snapshots each store's keys before iterating: this runs on the
+    def _gc(self, alive: set[str], held: set[str] | None = None) -> None:
+        """Drop per-pane state for panes that no longer exist (of those `held`, else of
+        all), so closing windows doesn't leak memory over a long session.
+
+        _held's `list(store)` snapshots each store's keys before iterating: this runs on the
         watcher WORKER thread, but _live_seen is now also written from the EVENT-LOOP
         thread (note_live_poll, off the async /live handler). The GIL makes each dict op
         atomic but does NOT protect this comprehension — a live poll stamping a new
         pane_id mid-iteration would raise 'dictionary changed size during iteration'. The
         snapshot, not the GIL, is what makes the cross-thread read safe."""
-        for pid in {k for store in self._stores() for k in list(store)} - alive:
+        for pid in (self._held() if held is None else held) - alive:
             self._forget(pid)
 
     def _maybe_summarize(self, pane_id: str, idle: int) -> dict | None:
