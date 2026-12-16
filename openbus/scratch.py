@@ -14,6 +14,7 @@ import contextlib
 import ctypes
 import errno
 import fcntl
+import functools
 import json
 import logging
 import os
@@ -438,7 +439,7 @@ def _link(i: dict, at: float) -> dict:
     """A page as the app links it: its title and link, `at`, and whether it is still being
     made (not stopped)."""
     return {"title": i["title"], "href": i["href"], "at": at,
-            "pending": i["pending"] and i["state"] != "stopped"}
+            "pending": i["pending"] and i.get("state") != "stopped"}  # unresolved: not stopped
 
 
 def named(root: Path, name: str) -> dict | None:
@@ -744,16 +745,46 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     return panes
 
 
+@functools.lru_cache(maxsize=4096)
+def _claims(folder: str, _mtime: int) -> dict:
+    meta = _meta(Path(folder)) or {}
+    return {"name": Path(folder).name, "pane": meta.get("pane"), "server": meta.get("server"),
+            "created": _when(meta.get("created"))}
+
+
+def stopped(i: dict, states: list[dict]) -> bool:
+    """Whether a page in progress never will land, by the panes as they are (progress)."""
+    if i["pending"]:
+        _progress([i], states)
+    return i.get("state") == "stopped"
+
+
+def makers(root: Path) -> list[dict]:
+    """Every folder with what its meta.json says made it, each read again only once rewritten:
+    for a look at all of them as often as a pane's state changes."""
+    found = []
+    for d in os.scandir(root):
+        with suppress(OSError):
+            found.append(_claims(d.path, os.stat(f"{d.path}/meta.json").st_mtime_ns)
+                         | {"inode": d.inode()})
+    return found
+
+
 def made_by(root: Path, pane: str, *who) -> list[dict]:
     """The pages this pane's session made, newest first, linked from its overview for as
     long as they exist: matched as the gallery's cards are (resolve, `who` as for it), so
     one made before a restore still finds the session in its new pane."""
     listed = items(root)
     resolve(listed, *who)
-    # Each with its thumbnail, if one shows this page (a pending folder's is an earlier
-    # page's, as on its card), named by when it was shot so a new shot is fetched anew.
-    return [{**_link(i, i["updated"]), "thumb": f'{quote(i["name"])}/thumb.webp?v={int(i["thumb"])}'
-             if i["thumb"] and not i["pending"] else None} for i in listed if i["pane"] == pane]
+    return [thumbed(i) for i in listed if i["pane"] == pane]
+
+
+def thumbed(i: dict) -> dict:
+    """A page as the app links it, with its thumbnail if one shows this page (a pending
+    folder's is an earlier page's, as on its card), named by when it was shot so a new shot
+    is fetched anew."""
+    return {**_link(i, i["updated"]), "thumb": f'{quote(i["name"])}/thumb.webp?v={int(i["thumb"])}'
+            if i["thumb"] and not i["pending"] else None}
 
 
 def page(root: Path, states: list[dict], profiles: list[dict], style: Path,
