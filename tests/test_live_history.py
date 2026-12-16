@@ -526,7 +526,7 @@ def test_a_copied_codex_session_resumes_on_the_account_asked_for(history, monkey
                      "resume_argv": ["codex", "resume", sid],
                      "source": "/x/.codex-b/sessions/2026/01/02/rollout-x.jsonl"}
     monkeypatch.setattr(L.plan_usage, "pane_env", lambda pid, _tool: {
-        "CODEX_HOME": "/x/.codex-b" if pid == "pid-2" else "/x/.codex-a"})
+        "CODEX_HOME": "/x/.codex-b" if pid in ("pid-2", "2") else "/x/.codex-a"})
     w = _Watcher()
     w.pane_birth = lambda p: f"pid-{p[1:]}"
     w.snapshots = {p: [{"id": "s", "ts": 1.0,
@@ -541,7 +541,27 @@ def test_a_copied_codex_session_resumes_on_the_account_asked_for(history, monkey
     assert resume("/x/.codex-a", "%2") is None  # only the copy is
     assert resume("/x/.codex-b", "%1", "%2") == "%2"
     assert resume(None, "%1", "%2") == "%2"  # none asked for: the indexed copy's
+    # agent-history pairs the only client with the id to the held thread, b's here too.
+    sessions[sid]["running"] = {"pid": 2, "tmux_pane": "%2"}
+    monkeypatch.setattr(tmux, "running_pane", lambda running, _birth: running["tmux_pane"])
+    assert resume("/x/.codex-a", "%2") is None
+    assert resume("/x/.codex-a", "%1", "%2") == "%1"
+    assert resume("/x/.codex-b", "%2") == "%2"
     assert opened == []
+
+
+def test_a_codex_pane_counts_through_a_linked_account_folder(tmp_path, monkeypatch):
+    sid = "0000aaaa-0000-7000-8000-000000000001"
+    (tmp_path / "real").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "real")
+    monkeypatch.setattr(L.plan_usage, "pane_env", lambda *_: {"CODEX_HOME": f"{tmp_path}/real"})
+    w = SimpleNamespace(
+        pane_birth=lambda _: "1", digest=lambda: [{"pane_id": "%1", "tool": "codex"}],
+        snapshots={"%1": [{"id": "s", "ts": 1.0,
+                           "text": f"output\n\n› \n\n  {sid} · gpt-6 medium · /repo"}]})
+    entry = {"session_id": sid, "harness": "codex", "running": {"pid": 5}}
+    assert L.running_pane(entry, w, f"{tmp_path}/link") == "%1"
+    assert L.running_pane(entry, w, f"{tmp_path}/other") is None
 
 
 def test_a_codex_session_is_asked_after_in_the_account_it_is_in(monkeypatch):

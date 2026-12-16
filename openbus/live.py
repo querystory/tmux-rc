@@ -1251,27 +1251,32 @@ def running_pane(entry: dict, watcher, account: str | None = None) -> str | None
     With `account`, the copy in that config dir is meant, whichever the index names."""
     running = entry.get("running") or {}
     pane = (at := running.get("tmux_pane")) and tmux.running_pane(running, watcher.pane_birth(at))
-    if not pane and entry.get("harness") == "codex":
-        pane = _codex_pane(watcher, entry, account)
+    if entry.get("harness") == "codex":
+        home = account or (entry.get("source") or "").rpartition("/sessions/")[0]
+        home = Path(plan_usage.canonical(home)).resolve() if home else None
+        # agent-history pairs a client with a held thread by id alone: it may run the copy.
+        if not (pane and _codex_in(str(running["pid"]), home)):
+            pane = _codex_pane(watcher, entry, home)
     return pane or None
 
 
-def _codex_pane(watcher, entry: dict, account: str | None = None) -> str | None:
+def _codex_in(pid: str | None, home: Path | None) -> bool:
+    """Whether the Codex at or under this process runs on `home`, through any link; None is any."""
+    return home is None or (bool(pid) and plan_usage.home(
+        "codex", plan_usage.pane_env(pid, "codex")).resolve() == home)
+
+
+def _codex_pane(watcher, entry: dict, home: Path | None) -> str | None:
     """The one watched Codex pane showing this thread: its id on the status bar, else its
     name (expunge.codex_thread). Codex's app-server daemon, not the terminal client, holds
     a thread's rollout, so the process that proves it's running names no pane. Only status
     chrome the parser validates counts, in panes classified as Codex (a shell can print a
-    captured footer). Either counts only in a pane on `account`, else the CODEX_HOME the
-    rollout is in, where it names one: Move leaves a copy of the thread, same id, in another
-    account's, and the index names only one of them."""
+    captured footer). Either counts only in a pane on `home`, where there is one: Move leaves
+    a copy of the thread, same id, in another account's, and the index names one of them."""
     codex = {d["pane_id"]: d.get("title") or "" for d in watcher.digest()
              if d.get("tool") == "codex"}
     sid = entry["session_id"]
-    home = account or (entry.get("source") or "").rpartition("/sessions/")[0]
-    home = Path(plan_usage.canonical(home)) if home else None
-    codex = {p: title for p, title in codex.items() if home is None or (
-        (pid := watcher.pane_birth(p))
-        and plan_usage.home("codex", plan_usage.pane_env(pid, "codex")) == home)}
+    codex = {p: title for p, title in codex.items() if _codex_in(watcher.pane_birth(p), home)}
     panes = {p for p in codex if sid in codex_status_segments(_screen(watcher, p))}
     if not panes and home:
         shown, names = codex_status_line(home), codex_names(home)
