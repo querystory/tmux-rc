@@ -22,8 +22,8 @@ SAMPLE = {
          "panes": ["%1"], "asked": {"%1": 'Merge "#12"?'},
          "facts": [["The fix", "Loans made on the 31st no longer fall due a day late."],
                    ["After that", "The reminder mail and the kiosk can run their tests."]],
-         "progress": [{"label": "checks passed", "count": 11, "kind": "done"},
-                      {"label": "still running", "count": 1}],
+         "progress": [{"label": "loans corrected", "count": 11, "kind": "done"},
+                      {"label": "to check by hand", "count": 1}],
          "pr": {"ref": "example-org/lending#12", "title": "Due dates at the end of a month",
                 "facts": [["Change", "Adds a month by the calendar, not by 30 days."],
                           ["Watch out", "Loans already made keep their old due date."]]},
@@ -150,11 +150,7 @@ def test_a_decision_without_counts_shows_its_pull_requests_checks(sample, monkey
     page = draw(sample, dict.fromkeys(("example-org/lending#12", "example-org/lending#15"),
                                       help_page.pull("example-org/lending#12")))
     assert "1 check passed" not in page
-    assert "11 checks passed" not in draw({**sample, "decisions": [
-        {**sample["decisions"][0], "progress": [{"label": "checks passed", "count": 11}]},
-        sample["decisions"][1]]}, dict.fromkeys(
-            ("example-org/lending#12", "example-org/lending#15"),
-            help_page.pull("example-org/lending#12")))
+    assert "45 done" in page  # what the agent counted is of the work, and stands
     assert "conflicts with its base" in page
 
 

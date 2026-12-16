@@ -457,9 +457,8 @@ class Page:
         if d.image and (src := picture(d.image)):  # else gone since: what it has without one
             return f'<img src="{src}" alt="{escape(d.image_alt)}">'
         got, parts = d.pr and self.prs[d.pr.ref], d.progress
-        if got and got["mergeable"] == "CONFLICTING":  # nothing runs on it: old counts read as fine
-            return ""
-        if got and not parts:
+        # Nothing runs on one that conflicts, so its old counts would read as fine.
+        if got and not parts and got["mergeable"] != "CONFLICTING":
             parts = [Count(label=f"check{'' if n == 1 else 's'} {how}", count=n, kind=kind)
                      for n, how, kind in zip(checks(got), ("passed", "failed", "running"),
                                              ("done", "failed", "rest"), strict=True) if n]
