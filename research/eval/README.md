@@ -255,6 +255,9 @@ actually hit:
 | `329_claude_mode_is_its_status_line` | synthetic: a finished turn whose status line reads "⏵⏵ auto mode on" → mode "auto mode" from the status line, not `plan` |
 | `332_claude_question_names_rows_reads_alone` | synthetic: a closing "go ahead with 1 and rewrite 4?" under a numbered list → `question.ask` names the two rows' work, and no reply button keeps a row number |
 | `340_claude_chinese_summary_language` | synthetic: `summary_language` zh-CN → a Chinese headline, and the question prompt left as the English sentence on screen |
+| `360_codex_boxed_new_session_offers_resume` | synthetic: a just-launched Codex whose composer sits between two rules over a two-row footer → fresh, and its box proven empty (`resumable`), so Resume is offered |
+| `361_codex_compact_footer_new_session_offers_resume` | synthetic: the same launch unboxed, over a status line with no context readout → fresh and `resumable`: the line is the footer, not a draft |
+| `362_codex_draft_like_a_status_line_blocks_resume` | synthetic: the same launch with a blank-led draft whose row reads like a status line, over the real dim one → not `resumable` |
 
 Sample 16 originally exposed a table-extraction failure: the prompt said to carry a
 question's supporting list but also to omit tables unless an actual table was shown.
@@ -392,8 +395,8 @@ case unchanged (26/33 to 29/33 in all).
 ## Session report (`research/eval/report/`)
 
 `python -m research.eval.report` runs the session report's two prompts over the invented cases
-in `cases.json`, through the report's own code: how a session was left
-(`openbus/report_prompt.txt`), and which pull request took over a closed one's work
+in `cases.json`, through the report's own code: how a session was left and the title suggested
+for it (`openbus/report_prompt.txt`), and which pull request took over a closed one's work
 (`openbus/replaced_prompt.txt`). Add a case with any change to either prompt.
 
 ## Inline replies experiment (closing-question buttons: separate call vs the main parse)

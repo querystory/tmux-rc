@@ -39,13 +39,32 @@ test("a working session is not given an ending", () => {
   assert.doesNotMatch(text, /Loose end|Where it ended/);
 });
 
-function view(answers) {
+const titled = (more) => report({ left: { asked: "Plan the beds.", left: "Planted.", state: "done", title: "Garden bed plan" }, ...more });
+
+test("a suggested title has a button, unless it is missing or already the name", () => {
+  const html = (names) => reportHtml(titled(), { licon, names });
+  assert.match(html(["misc"]), /Garden bed plan<\/b><button[^>]*data-retitle aria-disabled="false"/);
+  assert.match(html(["misc", "Garden bed plan"]), /Already its name/); // the tmux title, or the agent's own
+  assert.doesNotMatch(html(["misc", "Garden bed plan"]), /data-retitle/);
+  assert.doesNotMatch(said(report()), /Suggested title/);
+  assert.match(reportHtml(titled(), { licon, why: 'Say "yes" first.' }), /aria-disabled="true" data-why="Say &#34;yes&#34; first\."/);
+});
+
+test("a title sent to a pane named by hand says that the list keeps that name", () => {
+  const text = (byHand) => said(titled(), { names: [byHand || "misc"], byHand, sent: "Garden bed plan" });
+  assert.match(text("my beds"), /Garden bed plan Sent\. The list still shows the name you set by hand\./);
+  assert.match(text(""), /Garden bed plan Sent Asked/);
+  assert.match(said(titled(), { names: ["my beds", "Garden bed plan"], byHand: "my beds" }), /Already set\. The list still shows/); // reopened
+});
+
+function view(answers, { blocked = () => "", rename = async () => true } = {}) {
   const node = () => ({ kids: [], html: "", attrs: {}, listeners: {}, append(...k) { this.kids = k; }, setAttribute(k, v) { this.attrs[k] = v; },
     addEventListener(t, fn) { this.listeners[t] = fn; }, set innerHTML(v) { this.html = v; } });
   globalThis.document = { createElement: node };
   const asked = [], mount = node();
-  const update = setupReport({ mount, licon, slow: 0, request: async (url) => { asked.push(url); const a = answers.shift(); if (a instanceof Error) throw a; return a; } });
-  return { update, asked, mount, open: () => mount.kids[0].onclick(), body: () => mount.kids[1].html };
+  const update = setupReport({ mount, licon, blocked, rename, slow: 0, request: async (url) => { asked.push(url); const a = answers.shift(); if (a instanceof Error) throw a; return a; } });
+  return { update, asked, mount, head: () => mount.kids[0].html, open: () => mount.kids[0].onclick(), body: () => mount.kids[1].html,
+    tap: (what) => mount.kids[1].listeners.click({ target: { closest: (s) => s === what } }) };
 }
 const pane = (more = {}) => ({ pane_id: "%4", birth: "100", tool: "claude", activity: "idle", state_since: 1, ...more });
 const settle = () => new Promise((r) => setTimeout(r));
@@ -103,4 +122,56 @@ test("a reopening keeps its own answer, though the first one's arrives later", a
   first(report({ stepped_in: 1 }));
   await settle();
   assert.match(v.body(), /4 messages/);
+});
+
+test("the button renames the pane on screen, and stays when nothing went out or it may not", async () => {
+  const went = []; let why = "Answer its question first.", sent = false;
+  const v = view([titled({ session_id: "s1" })], { blocked: () => why, rename: async (p, title, sid) => { went.push([p.pane_id, title, sid]); return sent; } });
+  v.update(pane()); v.open(); await settle();
+  await v.tap("[data-retitle]");
+  assert.deepEqual(went, []);
+  why = ""; v.update(pane());
+  await v.tap("[data-retitle]");
+  assert.match(v.body(), /data-retitle aria-disabled="false"/);
+  sent = true; await v.tap("[data-retitle]");
+  assert.deepEqual(went, Array(2).fill(["%4", "Garden bed plan", "s1"]));
+  assert.match(v.body(), /Sent/);
+  v.update(pane({ title: "Garden bed plan" }));
+  assert.match(v.body(), /Already its name/);
+});
+
+const spins = (v) => /acct-spin/.test(v.head());
+
+test("the arrow is a spinner while the report loads, and back when it came or failed", async () => {
+  const v = view([report(), Object.assign(new Error("Request failed (504)"), { status: 504 }), report({ stepped_in: 4 })]);
+  v.update(pane());
+  assert.ok(!spins(v));
+  v.open();
+  assert.ok(spins(v));
+  await settle();
+  assert.ok(!spins(v));
+  v.update(pane({ state_since: 3 })); // quiet again after more work: read again, the old one on show
+  assert.ok(spins(v));
+  assert.match(v.body(), /3 messages/);
+  await settle();
+  assert.ok(!spins(v));
+  assert.match(v.body(), /3 messages.*Can't tell: the report didn't arrive\..*Try again/s);
+  assert.doesNotMatch(v.body(), /504/);
+  v.tap("[data-retry]");
+  assert.ok(spins(v));
+  await settle();
+  assert.ok(!spins(v));
+  assert.match(v.body(), /4 messages/);
+  assert.doesNotMatch(v.body(), /Try again/);
+});
+
+test("a tap folds the report while it loads", async () => {
+  const v = view([report()]);
+  v.update(pane()); v.open();
+  assert.ok(spins(v));
+  v.open();
+  assert.ok(!spins(v));
+  assert.equal(v.body(), "");
+  await settle();
+  assert.equal(v.body(), ""); // and stays folded when it comes
 });

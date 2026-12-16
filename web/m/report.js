@@ -2,7 +2,7 @@
 // was asked, where its last turns left the work, what became of that work on GitHub since, and
 // how often you stepped in. Folded until opened, since the daemon writes it then
 // (openbus/report.py), and written again once the pane goes quiet while it is open.
-import { esc, isRunning } from "/m/pane-model.js";
+import { esc, isRunning, paneName } from "/m/pane-model.js";
 import { chip, prRow, prWord } from "/m/stale.js";
 
 const SHOWN = 4; // the PRs listed before "Show all": what still needs someone comes first
@@ -22,53 +22,73 @@ function became(prs, licon, all) {
     ${prs.length > SHOWN ? `<button type="button" class="stale-more" data-all>${all ? "Show fewer" : `Show all ${prs.length.toLocaleString()}`}</button>` : ""}`;
 }
 
-export function reportHtml(r, { licon, working = false, all = false }) {
+// The suggested title, and the button that sends it as the agent's own /rename. `names`: what
+// the pane is called now. `byHand`: the user's own name for it, which the list keeps showing.
+// `why`: what greys the button; a tap then says it (app.js).
+function retitle(title, { licon, names = [], byHand = "", sent = "", why = "" }) {
+  const done = names.includes(title) ? "Already its name" : sent === title ? "Sent" : "";
+  if (done && byHand && byHand !== title) return `<b>${esc(title)}</b><p class="muted">${sent === title ? "Sent" : "Already set"}. The list still shows the name you set by hand.</p>`;
+  return `<div class="report-title"><b>${esc(title)}</b>${done ? `<span class="muted">${done}</span>`
+    : `<button type="button" data-retitle aria-disabled="${!!why}" data-why="${esc(why)}">${licon("check", 16)}Use this title</button>`}</div>`;
+}
+
+export function reportHtml(r, { licon, working = false, all = false, ...naming }) {
   const { left } = r, why = "the model didn't answer. Open this again to retry.";
   const since = r.started ? ` since ${new Date(r.started).toLocaleDateString([], { month: "short", day: "numeric" })}` : "";
   return `<div class="stale-over">
+    ${left?.title ? cell("Suggested title", retitle(left.title, { licon, ...naming })) : ""}
     ${cell("Asked", left ? esc(left.asked) : unknown(why))}
     ${working ? cell("Where it is", "Still working.") : cell("Where it ended", left ? `${chip(left.state, licon)}${esc(left.left)}` : unknown(why))}
     ${cell("What became of it", became(r.prs, licon, all))}
     ${cell("You stepped in", r.stepped_in == null ? unknown("your messages to this session aren't indexed.") : r.stepped_in ? `${plural(r.stepped_in, "message")} after your first${since && `,${since}`}` : "Not once after your first message")}</div>`;
 }
 
-export function setupReport({ mount, request, slow, licon }) {
-  let pane = null, key = "", open = false, all = false, got = null, error = "", asked = "", drawn = "", loads = 0;
+// `blocked(pane)` is why nothing can be sent to it now, or ""; `rename(pane, title, session)`
+// resolves to whether the command went out to that session.
+export function setupReport({ mount, request, slow, licon, blocked, rename }) {
+  let pane = null, key = "", open = false, all = false, got = null, error = "", asked = "", drawn = "", sent = "", loads = 0, loading = false, head = "";
   const [button, body] = ["button", "div"].map((t) => document.createElement(t));
   Object.assign(button, { type: "button", className: "report-open" });
   body.id = "report-body";
   button.setAttribute("aria-controls", body.id);
   mount.append(button, body);
 
+  const failed = () => error && `<p class="muted">${esc(`Can't tell: ${error}`)}</p><button type="button" class="stale-more" data-retry>Try again</button>`;
   function render() {
     const working = !!pane && isRunning(pane);
-    const html = !open ? "" : got ? reportHtml(got, { licon, working, all }) + (error ? `<p class="muted">${esc(error)}</p>` : "")
-      : `<p class="muted">${error ? esc(`Can't tell: ${error}`) : `Reading this ${AGENTS[pane.tool]} session...`}</p>`;
-    const now = `${open}${html}`;
-    if (now === drawn) return;
-    drawn = now;
-    button.setAttribute("aria-expanded", String(open));
-    button.innerHTML = `${licon("fileText", 16)}<span>Session report</span>${licon(open ? "chevronUp" : "chevronDown", 16)}`;
-    body.innerHTML = html;
+    const html = !open ? "" : got ? reportHtml(got, { licon, working, all, sent, names: [paneName(pane), pane.agent_title], byHand: pane.name, why: blocked(pane) }) + failed()
+      : failed() || `<p class="muted">Reading this ${AGENTS[pane.tool]} session...</p>`;
+    // Drawn apart: the spinner would start over with every change to the report under it.
+    const top = `${licon("fileText", 16)}<span>Session report</span>${open && loading ? '<i class="acct-spin"></i><small>Loading</small>' : licon(open ? "chevronUp" : "chevronDown", 16)}`;
+    if (top !== head) { button.setAttribute("aria-expanded", String(open)); button.innerHTML = head = top; }
+    if (html !== drawn) body.innerHTML = drawn = html;
   }
   // Asked for on opening, and again when the session goes quiet after more work. The daemon
   // keeps the model's part until the transcript changes, so a reopening costs a GitHub read.
   async function load() {
     const ask = asked = `${key} ${pane.state_since} ${isRunning(pane)}`, mine = ++loads; // a reopening asks the same
     let next = got, why = "";
+    loading = true; error = "";
     try { next = await request(`/api/panes/${encodeURIComponent(pane.pane_id)}/report?birth=${encodeURIComponent(pane.birth)}`, {}, slow); }
-    catch (err) { why = err.detail || err.message; }
+    catch (err) { why = err.detail || "the report didn't arrive."; } // not "Request failed (504)"
+    if (mine === loads) loading = false;
     if (asked === ask && mine === loads) { got = next; error = why; render(); }
   }
-  button.onclick = () => { open = !open; if (open) { error = ""; load(); } else asked = ""; render(); };
-  body.addEventListener("click", (e) => { if (e.target.closest("[data-all]")) { all = !all; render(); } });
+  button.onclick = () => { open = !open; sent = ""; if (open) load(); else asked = ""; render(); };
+  body.addEventListener("click", async (e) => {
+    if (e.target.closest("[data-all]")) { all = !all; render(); }
+    if (e.target.closest("[data-retry]")) { load(); render(); }
+    if (!e.target.closest("[data-retitle]") || blocked(pane)) return;
+    const { title } = got.left, at = key;
+    if (await rename(pane, title, got.session_id) && key === at) { sent = title; render(); }
+  });
 
   // Each render of the pane on screen; `fresh`, one with no conversation to report on yet.
   return (next, fresh) => {
     const was = key;
     pane = next; key = pane ? `${pane.pane_id} ${pane.birth}` : "";
     mount.hidden = !pane || fresh || !AGENTS[pane.tool];
-    if (key !== was || mount.hidden) { open = all = false; got = null; error = asked = ""; }
+    if (key !== was || mount.hidden) { open = all = false; got = null; error = asked = sent = ""; }
     if (mount.hidden) return; // a new conversation in the same pane starts from here, folded
     if (open && !isRunning(pane) && asked !== `${key} ${pane.state_since} false`) load();
     render();
