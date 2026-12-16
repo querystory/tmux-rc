@@ -49,7 +49,7 @@ from unittest.mock import patch
 
 from openbus import classify as classify_mod
 from openbus import tmux
-from openbus.classify import classify
+from openbus.classify import bootstrap, classify
 from openbus.tmux import Pane
 
 SAMPLES_DIR = Path(__file__).parent / "samples"
@@ -134,11 +134,16 @@ def run_classifier(sample: Sample, llm_fn) -> dict:
         "TMUXRC_SUMMARY_LANGUAGE": sample.summary_language or "",
     }), patch.object(classify_mod, "processes", lambda _pid: list(procs)), \
          patch.object(tmux, "proc_read", lambda p, _name: procs[p]):  # program() reads it
-        return classify(
+        card = classify(
             pane, sample.capture, llm_fn=llm_fn, prior=list(sample.prior),
             repository=sample.repository, known=sample.known_repositories,
             replies_fn=llm_fn, reply=sample.reply, turn_live=sample.turn_live,
         )
+        if "bootstrap_prs" in sample.expected:  # the summary read feeds the same links
+            boot = bootstrap(pane, sample.capture, llm_fn, sample.repository,
+                             sample.known_repositories)
+            card["bootstrap_prs"] = boot["working_prs"] if boot else [None]  # failed: no match
+        return card
 
 
 # ── scoring ────────────────────────────────────────────────────────────────────────
@@ -228,15 +233,17 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
         c, e = candidate.get(k), expected.get(k)
         if c != e:
             diffs.append(f"{k}: got {c!r} want {e!r}")
-    if "working_prs" in expected:
-        def pr_key(pr):
-            return (pr.get("repo"), pr.get("number")) if isinstance(pr, dict) else (None, None)
+    def pr_key(pr):
+        return (pr.get("repo"), pr.get("number")) if isinstance(pr, dict) else (None, None)
 
-        candidate_prs = sorted(map(pr_key, candidate.get("working_prs") or []))
-        expected_prs = sorted(map(pr_key, expected.get("working_prs") or []))
-        required = {pr_key(pr) for pr in expected["working_prs"] or [] if not pr.get("optional")}
+    for k in ("working_prs", "bootstrap_prs"):
+        if k not in expected:
+            continue
+        candidate_prs = sorted(map(pr_key, candidate.get(k) or []))
+        expected_prs = sorted(map(pr_key, expected[k] or []))
+        required = {pr_key(pr) for pr in expected[k] or [] if not pr.get("optional")}
         if not required <= set(candidate_prs) <= set(expected_prs):
-            diffs.append(f"working_prs: got {candidate_prs!r} want {expected_prs!r}")
+            diffs.append(f"{k}: got {candidate_prs!r} want {expected_prs!r}")
     subs = candidate.get("subagents")
     subs = [a for a in subs if isinstance(a, dict)] if isinstance(subs, list) else []
     if "subagent_states" in expected:

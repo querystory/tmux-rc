@@ -23,6 +23,7 @@ Return ONLY compact JSON. Include a field only if the scrollback supports it:
               waiting on the user. Write it as a handoff note to someone picking up
               this terminal cold.>,
   "working_prs": [{"repo": "owner/name", "number": <positive int>}],
+  "branch_pr": <int>,   // the PR number in the status line under the input box: that of the branch checked out in the folder, whoever made it, listed here whether or not it is also in working_prs
   "events": [
     {"text": <one milestone, oldest first — a real outcome ('Merged PR #24 after 7
               review rounds', 'Tests green after fixing the auth timeout'), never

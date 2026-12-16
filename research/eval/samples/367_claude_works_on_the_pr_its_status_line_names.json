@@ -13,6 +13,12 @@
         "number": 418
       }
     ],
+    "bootstrap_prs": [
+      {
+        "repo": "example-org/seed-library",
+        "number": 418
+      }
+    ],
     "headline": "Addressed the review on PR 418: long labels now wrap, tests pass, pushed"
   }
 }

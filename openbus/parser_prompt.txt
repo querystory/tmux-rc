@@ -164,6 +164,7 @@ Return ONLY compact JSON. Include a field only if you can determine it — do no
   "tasks": [{"text": "...", "done": true|false}],
   "subagents": [{"label": "...", "state": "running"|"waiting"|"idle"|"compacting"|"unknown"|"done", "elapsed": "...", "tokens": "..."}],
   "working_prs": [{"repo": "owner/name", "number": <positive int>}],
+  "branch_pr": <int>,   // the PR number in the status line under the input box: that of the branch checked out in the folder, whoever made it, listed here whether or not it is also in working_prs
   "links": [{"href": "https://...", "text": "short meaningful label"}],
   "offers": ["..."],
   "fresh": true,   // see FRESH SESSION below; omit otherwise
@@ -191,9 +192,6 @@ results, dashboards, notification summaries, triage, comparisons, examples, rela
 dependency PRs, release notes, logs, or a request to inspect/list/report PRs without
 working on their changes. Seeing a URL or number is never enough. In particular, a pane
 asked "show all open PRs" must emit NO working_prs even if dozens fill the screen.
-The PR in the agent's own status line ("· PR #N", often linked) is that of the branch its
-folder has checked out, whoever made it: a readout, like the model name. What this session
-works on, for working_prs and the headline alike, comes from its conversation.
 
 An explicit full `owner/name` or GitHub PR URL identifying this work takes precedence
 over the tmux repository context: the agent can work in another checkout while its

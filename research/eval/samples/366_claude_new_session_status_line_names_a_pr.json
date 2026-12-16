@@ -8,6 +8,7 @@
     "activity": "idle",
     "question": null,
     "working_prs": [],
+    "bootstrap_prs": [],
     "headline": "Three seed packets need cold before sowing: milkweed, lavender and coneflower"
   }
 }
