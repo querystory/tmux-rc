@@ -155,8 +155,7 @@ _HIGHLIGHT_RE = re.compile(
     r"(?P<digit>\d+[.)][ \t]+)?(?P<label>.*?)(?(frame)[ \t]*[│┃╎])[ \t]*$", re.MULTILINE)
 # A picker heading's live count ("Resume session (1 of 47)"): it redraws with every move
 # and filter while the picker stays the same, so it is never part of the prompt.
-_LIVE_COUNT = r"\(\d+ of \d+\)"
-_LIVE_COUNT_RE = re.compile(rf"\s*{_LIVE_COUNT}\s*$")
+_LIVE_COUNT_RE = re.compile(r"\s*\(\d+ of \d+\)\s*$")
 _WIDGET_END_RE = re.compile(r"^\s*(?:(?P<rule>[─━]{3,})|╰)", re.MULTILINE)
 
 
@@ -166,16 +165,16 @@ def _widget_end(visible: str, start: int) -> int:
                 len(visible))
 
 
-def _live_prompt(visible: str, prompt: str) -> tuple[re.Match, int] | None:
+def _live_prompt(visible: str, prompt: str) -> tuple[slice, int] | None:
     """The live picker's prompt row, and where its widget ends, or None."""
     # A whole row only: a longer prompt ("… for deployment") is a different picker.
-    found = prompt.strip() and _occurrences(prompt, visible, row=True)  # "" matches anywhere
+    found = _occurrences(prompt, visible, row=True)
     if not found:
         return None
     # The last match's widget is the live one, but the prompt is its first match there: a
     # later one inside the same widget is an option or footer repeating the prompt's words.
-    asked = next(m for m in found if _widget_end(visible, m.end()) > found[-1].start())
-    end = _widget_end(visible, asked.end())
+    asked = next(m for m in found if _widget_end(visible, m.stop) > found[-1].start)
+    end = _widget_end(visible, asked.stop)
     # Past an unframed picker's end nothing is drawn: a supported agent erases or redraws
     # a picker once it is answered, so no later one ever sits below it in its range.
     if _HIGHLIGHT_RE.search(visible, end):  # a later picker, or the input box, is live:
@@ -188,8 +187,8 @@ def _live_prompt(visible: str, prompt: str) -> tuple[re.Match, int] | None:
 _DIALOG_TOP_RE = re.compile(r"^(?:[─━▔]{3,}|╭)", re.MULTILINE)
 
 
-def _drawn_row(visible: str, live: tuple[re.Match, int]) -> re.Match | None:
-    *_, row = [None, *_HIGHLIGHT_RE.finditer(visible, live[0].end(), live[1])]
+def _drawn_row(visible: str, live: tuple[slice, int]) -> re.Match | None:
+    *_, row = [None, *_HIGHLIGHT_RE.finditer(visible, live[0].stop, live[1])]
     return row
 
 
@@ -233,15 +232,15 @@ def picker_read(text: str, prompt: str) -> PickerRead | None:
     live = _live_prompt(visible, prompt)
     if not live:
         return None
-    *_, top = [live[0].start(), *(m.start() for m in
-                                  _DIALOG_TOP_RE.finditer(visible, 0, live[0].start()))]
+    *_, top = [live[0].start, *(m.start() for m in
+                                  _DIALOG_TOP_RE.finditer(visible, 0, live[0].start))]
     row = _drawn_row(visible, live)
     widget = visible[top:]
     position = None
     if row:
         # The rows under the prompt row, cursor blanked: both it and a heading's live count
         # redraw with a move. The prompt row is matched above, and the digest holds sends.
-        body_start, cursor = live[0].end(), row.start("cursor")
+        body_start, cursor = live[0].stop, row.start("cursor")
         layout = visible[body_start:cursor] + " " + visible[cursor + 1:]
         line = visible.count("\n", body_start, row.start())
         position = PickerPosition(hashlib.sha256(layout.encode()).hexdigest(),
@@ -584,129 +583,80 @@ def _question_prompt(question) -> str | None:
     return prompt if isinstance(prompt, str) and prompt.strip() else None
 
 
-class _Shown(NamedTuple):
-    """A prompt matched on the capture as shown (each link as its label), indexing the
-    capture itself."""
-
-    string: str
-    lo: int
-    hi: int
-
-    def start(self) -> int:
-        return self.lo
-
-    def end(self) -> int:
-        return self.hi
-
-    def group(self) -> str:
-        return self.string[self.lo:self.hi]
+_FRAME = " \t│┃╎"  # a row's padding and the bars framing it
 
 
-def _as_shown(text: str, *, pair: bool = True) -> tuple[str, list[int], list[int], list[str]]:
-    """The text with each terminal hyperlink ("[label](url)" in the capture) read as its
-    label, and for each shown character where it starts and ends in the text (a label's
-    first and last take in the link's markup) and the target it links to ("" if none).
-    Codex draws a markdown link as "label (url)", both linked: the model reads that as the
-    one link it is, so with pair the repeat shows nothing but closes the label. The repeat
-    must spell the target (its label, cut by a wrap, may run on unlinked), or it is words
-    of its own; one whose label is the URL is captured bare, "[label](url) (url)"."""
-    shown, starts, ends, targets, pos, last = [], [], [], [], 0, None
-    for m in [*_LINK_TARGET_RE.finditer(text), None]:
-        lo, hi = (m.start(), m.end()) if m else (len(text), len(text))
-        if pair and last and last[0] == pos:
-            gap = len(text[pos:lo]) - len(text[pos:lo].lstrip())
-            if text.startswith(last[1][1:], pos + gap):  # the target's markup is "](url)"
-                ends[-1] = pos = pos + gap + len(last[1]) - 1
-        target, close = m and text[m.end(1):hi], text.find(")", hi)
-        if (pair and m and last == (pos, target) and text[pos:lo].lstrip() == "(" and close > 0
-                and f"]({m[1]}{text[hi:close]})" == target):
-            ends[-1] = pos = close + 1
+@lru_cache(maxsize=4)  # one read of a pane checks its screen several times
+def _fold(text: str, quote: str = "") -> tuple[str, list[tuple[str, int, str]]]:
+    """`text` as it reads, in lower case, and each character with where it stands and the
+    target it links to. A link ("[label](url)" in the capture) is its label; its own address
+    written out after it ("label (url)") says nothing new, so it is left out unless `quote`
+    has it. A gap, frame bars included, is one space, or none after a hyphen, where a
+    program may wrap a word."""
+    targets: list = [""] * len(text)  # None: link markup, which does not show
+    for m in _LINK_TARGET_RE.finditer(text):
+        targets[m.start():m.end()] = [None] * len(m[0])
+        targets[m.start(1):m.end(1)] = [text[m.end(1) + 2:m.end() - 1]] * len(m[1])
+    seen, link = [], ""
+    for i, (c, url) in enumerate(zip(text, targets, strict=True)):
+        gap = c.isspace() or c in _FRAME
+        if url is None or (gap and (not seen or seen[-1][0] in " -")):
             continue
-        shown.append(text[pos:lo])
-        starts += range(pos, lo)
-        ends += range(pos + 1, lo + 1)
-        targets += [""] * (lo - pos)
-        if m and m[1]:
-            label = range(m.start(1), m.end(1))
-            shown.append(m[1])
-            starts += [lo, *label[1:]]
-            ends += [*(i + 1 for i in label[:-1]), hi]
-            targets += [target] * len(label)
-            last = (hi, target)
-        pos = hi
-    return "".join(shown), starts, ends, targets
+        seen += [(x, i, url) for x in (" " if gap else c.lower())]
+        link = url or link
+        if c == ")" and link and (address := f" ({link.lower()})") not in quote:
+            label, repeat = seen[:-len(address)], seen[-len(address):]
+            if label and label[-1][2] == link and "".join(x for x, *_ in repeat) == address:
+                seen = label
+    seen.append((" ", len(text), ""))
+    return "".join(c for c, *_ in seen), seen
 
 
-def _occurrences(prompt: str, visible: str, *, row: bool = False) -> list[re.Match | _Shown]:
-    """The prompt's matches; with row, only those that are a whole row bar the frame (and
-    a search field's ⌕), so the same words inside a command (`printf "Proceed?"; rm …`)
-    never stand in for it. The row may close on a live count, which the model drops; any
-    other words after the prompt ("… for deployment", "(production)") are another one,
-    unless the prompt is a whole sentence: the model quotes the question out of a longer
-    paragraph (Claude's trust dialog: "… one you trust? (Like your own code, …"), which
-    the terminal may also wrap, so the prompt's row runs on past it."""
-    # A wrapped prompt's rows may each carry a frame or quote bar (│ …), skipped too. Each
-    # alternative needs its own bar, so no two ever match one gap: overlapping ones
-    # backtrack exponentially on a long wrapped near-miss. A program that wraps its own
-    # text may break a word after a hyphen ("--skip-" / "permissions"), which the model
-    # rejoins, so a hyphen inside a word may end a row. Not one ending the word: the gap
-    # after it is already a separator, and two ways to match one gap backtrack as above.
-    # A hyperlink shows only its label, which is how the model may quote it: the prompt is
-    # matched as quoted on the capture, and with its links as labels on the screen as
-    # shown, where each character it quotes as linked must show that same link.
-    bare, _, _, quoted = _as_shown(prompt)
-    if not bare.split():
-        return []  # "" would match anywhere, and a blank label is no question
-    links, at = [], 0
-    for word in bare.split():
-        at = bare.index(word, at)
-        links.append(quoted[at:at + len(word)])
-        at += len(word)
-    # Codex's "label (url)" may be quoted as the one link it reads as, or with its URL.
-    passes = {(prompt, visible): None}  # one if no links
-    for pair in (True, False):
-        shown, starts, ends, targets = _as_shown(visible, pair=pair)
-        passes.setdefault((bare, shown), (starts, ends, targets))
-    found = {}
-    for (asked, screen), as_shown in passes.items():
-        words = (r"(?:[ \t]*\n[ \t]*[│┃╎][ \t]*|[ \t]*[│┃╎][ \t]*\n[ \t]*(?:[│┃╎][ \t]*)?|\s+)"
-                 .join("(" + re.escape(w[:-1]).replace(r"\-", r"-(?:[ \t]*\n[ \t]*)?")
-                       + re.escape(w[-1]) + ")" for w in asked.split()))
+def _occurrences(prompt: str, visible: str, *, row: bool = False) -> list[slice]:
+    """Where the screen reads as the prompt does (_fold), any link it quotes included; with
+    row, only where it is a whole row bar the frame (and a search field's ⌕), so the same
+    words inside a command (`printf "Proceed?"; rm …`) never stand in for it. The row may
+    close on a live count, which the model drops; any other words after the prompt ("… for
+    deployment", "(production)") are another one, unless the prompt is a whole sentence: the
+    model quotes the question out of a longer paragraph (Claude's trust dialog: "… one you
+    trust? (Like your own code, …"), so the prompt's row runs on past it."""
+    asked, quote = _fold(prompt)
+    screen, seen = _fold(visible, asked := asked.rstrip())
+    found, end = [], 0
+    for before in screen.split(asked)[:-1] if asked else ():
+        at = end + len(before)
+        end = at + len(asked)
+        # Part of a longer word or number ("Use 1" in "Use 12"), or another link's label.
+        if (any(len(x) == 2 and x.isascii() and x.isalnum()
+                for x in (screen[at - 1:at + 1], screen[end - 1:end + 1]))
+                or any(url not in ("", shown) and c != " " for (c, _, url), (*_, shown)
+                       in zip(quote, seen[at:end], strict=False))):
+            continue
+        lo, hi = seen[at][1], seen[end][1]
         if row:
-            words = (rf"^[ \t│┃╎]*(?:⌕[ \t]*)?{words}(?:[ \t]*{_LIVE_COUNT})?"
-                     r"(?=[ \t│┃╎]*$|(?<=[?.!])[ \t]+\S)")
-        for m in re.finditer(words, screen, re.IGNORECASE | re.MULTILINE):
-            if not as_shown:
-                found.setdefault(m.start(), m)
+            start, rest = visible.rfind("\n", 0, lo) + 1, visible[hi:].split("\n", 1)[0]
+            closed = not _LIVE_COUNT_RE.sub("", rest := rest.rstrip(_FRAME))
+            if (visible[start:lo].strip(_FRAME + "⌕[")  # "[" opens a link
+                    or not (closed or (asked[-1] in "?.!" and rest[0] in " \t"))):
                 continue
-            starts, ends, targets = as_shown
-            # Each word's characters, bar the gap a hyphen may wrap at, with their links.
-            got = [[t for c, t in zip(screen[m.start(i):m.end(i)], targets[m.start(i):m.end(i)],
-                                      strict=True) if not c.isspace()]
-                   for i in range(1, len(links) + 1)]
-            if all(w in ("", g) for want, have in zip(links, got, strict=True)
-                   for w, g in zip(want, have, strict=True)):
-                found.setdefault(starts[m.start()],
-                                 _Shown(visible, starts[m.start()], ends[m.end() - 1]))
-    return [found[start] for start in sorted(found)]
+            lo, hi = start, hi + len(rest) * closed
+        found.append(slice(lo, hi))
+    return found
 
 
-def _last_occurrence(prompt: str, visible: str) -> re.Match | _Shown | None:
+def _last_occurrence(prompt: str, visible: str) -> slice | None:
     return next(reversed(_occurrences(prompt, visible)), None)
 
 
-_ROW_RE = re.compile(".*")
-
-
-def _answered_prompt(question, visible: str) -> re.Match | _Shown | None:
+def _answered_prompt(question, visible: str) -> slice | None:
     """The row of a shell program's typed-answer prompt that it has printed output below,
     with the cursor on a blank row after that output (capture_pane's trailing empty row):
     the prompt was answered and the program moved on."""
     prompt = question.get("answer_style") == "text" and _question_prompt(question)
     found = prompt and _last_occurrence(prompt, visible)
-    row = found and _ROW_RE.match(visible, visible.rfind("\n", 0, found.start()) + 1)
-    below = visible[row.end():].split("\n")[1:] if row else []
-    return row if any(map(str.strip, below)) and not below[-1] else None
+    start = visible.rfind("\n", 0, found.start) + 1 if found else len(visible)
+    row, *below = visible[start:].split("\n")
+    return slice(start, start + len(row)) if any(map(str.strip, below)) and not below[-1] else None
 
 
 def _omp_asking_view(text: str) -> str:
@@ -753,9 +703,9 @@ def _supported_question(question, text: str, tool, pane: Pane) -> bool:
             return False
         if state == ">" and question.get("answer_style") in ("menu", "cursor"):
             return False
-        if state == ">" and re.search(
-            rf"(?m)^ {{2,}}{re.escape(prompt.strip())}\s*\n[ \t]*π >",
-            visible,
+        if state == ">" and any(
+            visible[m].startswith("  ") and visible[m.stop:].lstrip().startswith("π >")
+            for m in _occurrences(prompt, visible, row=True)
         ):
             return False  # Right-aligned label above the idle footer, not assistant prose.
         visible = _omp_asking_view(text)
@@ -765,9 +715,9 @@ def _supported_question(question, text: str, tool, pane: Pane) -> bool:
     # The user's own turn or draft (a ❯/› row) or a gutter-numbered file line is not the
     # agent asking.
     idle_box = _EMPTY_INPUT_RE.search(visible)
-    row = found and visible.rfind("\n", 0, found.start()) + 1
+    row = found and visible.rfind("\n", 0, found.start) + 1
     return found is not None and not (
-        (idle_box and found.start() > idle_box.start())
+        (idle_box and found.start > idle_box.start())
         or _NOT_ASKING_ROW_RE.match(visible[row:])
     )
 
@@ -823,7 +773,7 @@ def _ground_visible_fields(
     ):
         # Read beyond an answered Ask receipt; any other rejected text keeps the viewport.
         asked, kind = _question_prompt(result["question"]), "Ask receipt"
-        *_, receipt = [None, *(m for m in _OMP_RECEIPT_RE.finditer(visible)
+        *_, receipt = [None, *(slice(*m.span()) for m in _OMP_RECEIPT_RE.finditer(visible)
                                if asked and _last_occurrence(asked, m[0]))]
     elif bad_question and result.get("tool") == "shell":
         receipt, kind = _answered_prompt(result["question"], visible), "prompt"
@@ -831,7 +781,7 @@ def _ground_visible_fields(
         evidence = (
             f"[Completed {kind} — question and chosen answer explain the resumed task;\n"
             "use them for the headline's goal, NEVER as a current input request]\n"
-            f"{receipt[0]}\n[Current visible work]\n{visible[receipt.end():]}"
+            f"{visible[receipt]}\n[Current visible work]\n{visible[receipt.stop:]}"
         )
     if bad_action and bad_session and identity_chrome:
         evidence = f"{evidence}\n\n{identity_chrome}"
@@ -898,7 +848,7 @@ _RULE_ROW_RE = re.compile(r"^\s*[─━╌┄]{3,}\s*$")  # a separator inside t
 
 
 def _indent(row: str) -> int:
-    return len(row) - len(row.lstrip(" \t│┃╎"))
+    return len(row) - len(row.lstrip(_FRAME))
 
 
 def _widget_text(prompt: str, visible: str) -> str:
@@ -912,24 +862,24 @@ def _widget_text(prompt: str, visible: str) -> str:
     above, the rows there are the conversation, so none are taken."""
     found = _occurrences(prompt, visible, row=True)
     option = next(reversed(list(_FIRST_OPTION_RE.finditer(visible))), None)
-    if found and option and option.start() > found[-1].start():
+    if found and option and option.start() > found[-1].start:
         # The options are the LAST option-1 row (a command's own "1. payload" sits above
         # them), and the prompt is the last row level with them: a command's rows, a
         # quoted copy of the prompt among them, are indented deeper than the widget's.
-        found = [m for m in found if _indent(m.group()) == _indent(option.group())]
+        found = [m for m in found if _indent(visible[m]) == _indent(option.group())]
         end = option.start()
     else:
         end = 0  # no options below: the rows after the prompt are not its own
     if not found:
         return ""
     found = found[-1]
-    above = visible[:visible.rfind("\n", 0, found.start()) + 1].splitlines()  # whole rows
+    above = visible[:found.start].splitlines()  # whole rows
     top = next((i for i in reversed(range(max(len(above) - 16, 0), len(above)))
                 if _WIDGET_TOP_RE.match(above[i])), None)
     # A prompt sentence may open a longer row: the rest of it is the widget's too, kept
     # at the prompt's own margin so the frame and common margin go as on every row.
-    rest, *below = visible[found.end():end].split("\n")
-    rest = rest.strip(" \t│┃╎") and found.group()[:_indent(found.group())] + rest.lstrip()
+    rest, *below = visible[found.stop:end].split("\n")
+    rest = rest.strip(_FRAME) and visible[found][:_indent(visible[found])] + rest.lstrip()
     # With no edge the rows are unframed (Codex): only the terminal's padding goes, so
     # a command's own "│" or "━━━" row stays part of the identity. Framed, a rule is the
     # widget's only when the whole raw row is one ("│ ━━━" is content), and only a ╭ box
@@ -1745,9 +1695,9 @@ def classify(  # noqa: PLR0913
         words = [(r.end(1), re.compile(rf"(?:\n[ \t│┃╎]{{{len(r[1]) + 1},}}[^\s│┃╎].*)*").match(
             visible, r.end()).end()) for r in rows]
         said = [m for m in (_occurrences(asked, visible) if asked else [])
-                if not any(lo < m.start() < hi for lo, hi in words)]
+                if not any(lo < m.start < hi for lo, hi in words)]
         if style == "menu" and (not _FIRST_OPTION_RE.search(visible) or not said
-                                or said[-1].start() >= rows[-1].start()):
+                                or said[-1].start >= rows[-1].start()):
             # The menu's labels ("Yes") are no answer for a line prompt that reads "y":
             # without buttons the user types exactly what the screen asks for.
             style = question["answer_style"] = "text"
