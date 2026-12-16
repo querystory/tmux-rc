@@ -176,7 +176,7 @@ func indexFile(h harness, files []string, force bool) error {
 		own := written.IsZero()
 		if e, err := ReadEntry(dst); err == nil && same && (own || slices.Contains(files, e.Source)) {
 			return nil
-		} else if err == nil && !own && !slices.Contains(files, e.Source) {
+		} else if err == nil && !own && !e.SourceMissing && !slices.Contains(files, e.Source) {
 			if other, err := newestMtime([]string{e.Source}); err == nil && other.After(written) {
 				return nil
 			}

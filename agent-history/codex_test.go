@@ -303,6 +303,12 @@ func TestReconcileKeepsTheNewestAccountsCopy(t *testing.T) {
 	check(t, "source", source(), last[newer])
 	reconcileAll(true) // a rebuild of the older's account, as after a new format
 	check(t, "source once rebuilt", source(), last[newer])
+	must(t, MarkMissing(indexPath("codex", "", codexID), true)) // gone for a while, and back
+	reconcileAll(true)
+	check(t, "source while the index says the newer is missing", source(), last[older])
+	t.Setenv("CODEX_HOME", newer)
+	reconcileAll(false)
+	check(t, "source once its account is scanned", source(), last[newer])
 	// Renamed in both since: that time is the same for either copy, and decides nothing.
 	t.Setenv("AGENT_HISTORY_DIR", t.TempDir())
 	for _, home := range []string{older, newer, older} {
