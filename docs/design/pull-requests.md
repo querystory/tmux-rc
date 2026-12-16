@@ -10,7 +10,8 @@ closes, until it merges or closes, so work isn't lost when a session ends. It is
 everything open under the user's name: with many open, old drafts bury the few that matter.
 
 The open part is the user's move: a pull request on a pane's list that is Ready or Your call,
-the longest wait first. The rest are behind one folded line that counts them, finished work
+the last touched first, as that is the one in mind (or the longest wait, or the fewest lines: it is
+the user's pick, kept on the device). The rest are behind one folded line that counts them, finished work
 first, so nothing done is out of sight as a number. That rule is one function (`place`), as it
 is the part most likely to change.
 

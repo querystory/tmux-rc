@@ -40,7 +40,12 @@ test("a search finds a folded pull request by its number, and clearing it puts t
     const page = await demo.open(browser.PHONE, "light", "#view=prs"), box = page.getByLabel("Find a pull request");
     const lines = page.locator(".prs-view .pr-entry:visible");
     await lines.first().waitFor();
-    const before = await lines.count();
+    const before = await lines.count(), first = () => page.locator('[data-group="ready"] .pr-name').first().textContent();
+    const latest = await first();
+    await page.click("#prs-sort-picker summary");
+    await page.locator("#prs-sort-picker label", { hasText: "Waiting longest" }).click();
+    assert.notEqual(await first(), latest);
+    assert.equal(await page.evaluate(() => localStorage.getItem("tmuxrc-prs-sort")), "waiting");
     await box.fill("#401"); // no pane has it: it is in the folded line
     assert.deepEqual([await lines.count(), /#401/.test(await lines.first().textContent())], [1, true]);
     await box.fill("zzz");
