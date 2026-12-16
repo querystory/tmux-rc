@@ -525,6 +525,13 @@ def kill_window(pane_id: str, pid: str | None = None) -> list[tuple[str, str]]:
     return [tuple(line.split(" ", 1)) for line in out.splitlines() if line not in ("", "kept")]
 
 
+def kill_pane(pane_id: str, pid: str) -> bool:
+    """Close this one pane, only while `pid` owns it (kill_window's guard), leaving any other
+    the user has put in its window. Whether it was closed."""
+    return not _run(["if-shell", "-F", "-t", pane_id, f"#{{==:#{{pane_pid}},{int(pid)}}}",
+                     shlex.join(["kill-pane", "-t", pane_id]), "display-message -p kept"]).strip()
+
+
 def _literal(arg: str) -> str:
     """tmux ends a command at an argument ending in ';' (after `--` too): escape that ';' as
     tmux's literal one."""
