@@ -28,6 +28,7 @@ TURNS = 6  # the last turns the model reads, as stale.py's verdict does
 TITLE = 60  # its longest suggested title; the prompt asks for less
 SAMPLE, CHARS = 10, 400  # what it reads of the person's messages: how many, how much of each
 GITHUB = 5  # seconds a report gives GitHub; what it hasn't said by then reads "Can't tell"
+LATE = 20  # seconds after which what took over a closed PR is left out: the relay allows a minute
 CLOSED = 40  # the most recent closed PRs whose replacement is looked for
 FIELDS = "title state isDraft"
 CANDIDATE = "number title state isDraft bodyText repository { nameWithOwner }"
@@ -151,7 +152,8 @@ def became(refs: list[tuple[str, int]], sid: str) -> Callable[[], list[dict]]:
 
     def listed() -> list[dict]:
         thread.join(max(0, until + .5 - time.monotonic()))  # a gh stopped at `until` has ended
-        states, by = dict(found), replaced(dict(rivals), sid)
+        late = time.monotonic() > until - GITHUB + LATE
+        states, by = dict(found), {} if late else replaced(dict(rivals), sid)
         prs = [{**_shown(r, states.get(r, {})), **({"by": by[r]} if r in by else {})}
                for r in refs]
         return sorted(prs, key=lambda p: ("OPEN", None, "CLOSED", "MERGED").index(p["state"]))

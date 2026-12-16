@@ -338,6 +338,15 @@ def test_a_report_asks_the_model_one_thing_at_a_time(world, monkeypatch):
     assert most == [1, 1] and out["left"] == LEFT and out["prs"][0]["by"]["number"] == 8
 
 
+def test_a_late_report_comes_without_the_second_answer(world, monkeypatch):
+    entry(world.root, f"claude/{SID}.md", session_id=SID, prs=[url(5)])
+    world.github = {5: pr(5, "CLOSED", comments=["Superseded by #8."]), 8: pr(8, "MERGED")}
+    monkeypatch.setattr(report, "LATE", 0)
+    out = world.build()
+    assert out["left"] == LEFT and len(world.asked) == 1
+    assert out["prs"][0]["state"] == "CLOSED" and "by" not in out["prs"][0]
+
+
 def test_a_slow_report_holds_up_no_other_sessions(world, monkeypatch):
     slow, go = threading.Event(), threading.Event()
     monkeypatch.setattr(report.llm, "classify_text",
