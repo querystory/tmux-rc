@@ -346,7 +346,8 @@ def test_each_entry_runs_on_the_account_chosen_for_it(client, repo, logins):
 
 def test_the_folder_names_the_account_an_entry_gets_unasked(client, repo, logins):
     found = client.post("/api/side-by-side/source", json={"cwd": str(repo)}).json()
-    assert found["accounts"] == {"claude": "/session", "codex": "/session"}
+    assert found["accounts"] == {"claude": "/session", "CLAUDE_CONFIG_DIR": "/session",
+                                 "codex": "/session", "CODEX_HOME": "/session"}
     T.set_env("CLAUDE_CONFIG_DIR", "", "bakery")
     found = client.post("/api/side-by-side/source", json={"cwd": str(repo)}).json()
     assert found["accounts"]["claude"] == f"{logins}/.claude"
@@ -387,7 +388,19 @@ def test_a_default_account_changed_since_it_was_shown_is_refused_once(client, re
     assert go(None, shown).json()["detail"].startswith("The default account changed")
     assert sbs.runs() == []
     assert go(f"{logins}/.claude", shown).is_success  # nobody is on Claude's default
-    assert go(None, shown | {"claude": "/session-2"}).is_success
+    assert go(None, shown | {"claude": "/session-2", "CLAUDE_CONFIG_DIR": "/session-2"}).is_success
+
+
+def test_the_standard_folder_named_since_it_was_shown_is_refused(client, repo, logins):
+    # The same dir, but set rather than unset: Claude reads another login then.
+    T.set_env("CLAUDE_CONFIG_DIR", "", "bakery")
+    shown = client.post("/api/side-by-side/source", json={"cwd": str(repo)}).json()["accounts"]
+    T.set_env("CLAUDE_CONFIG_DIR", f"{logins}/.claude", "bakery")
+    refused = client.post("/api/side-by-side", json={
+        "cwd": str(repo), "prompt": "Add salt", "usual": shown, "entries": [
+            {"launcher": "Claude"}, {"launcher": "Codex"}]})
+    assert refused.json()["detail"].startswith("The default account changed")
+    assert sbs.runs() == []
 
 
 def test_a_default_changed_while_the_folders_are_made_reaches_no_window(client, repo, logins,
