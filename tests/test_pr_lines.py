@@ -46,7 +46,8 @@ def garden(tmp_path, monkeypatch):
     git("add", "-A")
     git("commit", "-q", "-m", "x")
     subprocess.run(["git", "clone", "-q", str(origin), str(clone)], check=True)
-    pr(7, "main", {"bed.py": b"one\n2\n", "é [a].py": b"x\n" * 500, "leaf.png": b"\0\1"})
+    pr(7, "main", {"bed.py": b"one\n2\n", "é [a].py": b"x\n" * 500, "leaf.png": b"\0\1",
+                   "min.js": b"y" * 600, "vast.js": b"z" * 3_000_000})
     pr(8, "pr7", {"top.py": b"top\n"})
     pr(9, "main", {"late.py": b"late\n"})
     pr(6, "main", {"old.py": None, "new.py": b"row\n" * 20, "pot": None, "pot/a.py": b"a\n"})
@@ -84,13 +85,16 @@ def test_each_pr_against_the_branch_it_goes_into(garden, monkeypatch):
     assert not (Path(garden[0]["key"]) / "refs/mine").exists()  # the clone's own refs are left be
     # Not one whose base isn't known, nor one that isn't there.
     assert got.keys() == {LINK + "7", LINK + "8"}
-    assert got[LINK + "7"]["files"] == [["bed.py", 1, 1], ["leaf.png", 0, 0], ["é [a].py", 500, 0]]
+    assert got[LINK + "7"]["files"] == [["bed.py", 1, 1], ["leaf.png", 0, 0],
+                                        ["min.js", 1, 0], ["vast.js", 1, 0], ["é [a].py", 500, 0]]
     assert got[LINK + "8"]["files"] == [["top.py", 1, 0]]
     assert _diff(held, garden, 7, "bed.py") == {
         "lines": ["@@ -1,2 +1,2 @@", " one", "-two", "+2"], "more": 0}
     long = _diff(held, garden, 7, "é [a].py")
     assert (len(long["lines"]), long["more"]) == (400, 101)
     assert _diff(held, garden, 7, "leaf.png") == {"lines": [], "more": 0}
+    assert _diff(held, garden, 7, "min.js")["lines"][1] == "+" + "y" * 499 + "…"  # cut, and says so
+    assert _diff(held, garden, 7, "vast.js") == {"lines": [], "more": 0}  # counted, never read
     assert _diff(held, garden, 7, "top.py") is _diff(held, garden, 9, "late.py") is None
     assert held.diff(REPO, 7, "other...commits", "bed.py") is None
 

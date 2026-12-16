@@ -7,7 +7,7 @@ const lines = (added, removed) => `<b class="pr-add">+${added}</b> <b class="pr-
 const note = (words) => `<p class="muted">${words}</p>`;
 const FAILED = note("Its changes couldn't be read. Close it and open it again.");
 // A file's changed lines as git prints them.
-const diff = ({ lines, more }) => !lines.length ? note(more ? `${more} lines changed, too many to show here` : "No lines to show: a binary file, an empty one, or one only moved.")
+const diff = ({ lines, more }) => !lines.length ? note("No lines to show: a binary or very large file, an empty one, or one only moved.")
   : `<div class="pr-diff">${lines.map((l) => `<span class="${{ "+": "pr-add", "-": "pr-del", "@": "muted" }[l[0]] || ""}">${esc(l) || " "}</span>`).join("")}</div>${more ? note(`${more} more lines, not shown here`) : ""}`;
 
 export function setupPrLines({ request, html, licon, repaint, url }) {

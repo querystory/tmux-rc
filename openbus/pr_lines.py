@@ -11,7 +11,7 @@ from .repository import github_repository
 
 EVERY = 300  # seconds between two fetches of one pull request
 DIFF, WIDE = 400, 500  # changed lines shown of a file, and the characters of each
-HUGE = 100_000  # a file that changes more lines than this is only counted
+LARGE = "core.bigFileThreshold=2m"  # git reads no lines of a file past this, so a patch stays small
 REFS = "refs/tmux-rc/pull/"  # the app's own, so pruning them touches no one else's
 # No program a clone's config or attributes name is run on a file, and a path is no pattern.
 _DIFF = ("--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "-M",
@@ -101,11 +101,10 @@ class PrLines:
         file = next((x for x in f["files"] if x[0] == path), None) if f and f["at"] == at else None
         if not file:
             return None
-        if (count := file[1] + file[2]) > HUGE:
-            return {"lines": [], "more": count}
-        if (text := _git(f["clone"], *_DIFF, at, "--", path, *file[3:])) is None:
+        if (text := _git(f["clone"], "-c", LARGE, *_DIFF, at, "--", path, *file[3:])) is None:
             return None
         # The first file only: a path that was a file and is now a folder names both.
         _, at, hunks = text.partition("\ndiff --git ")[0].partition("\n@@")
         lines = (at + hunks).strip("\n").split("\n") if at else []
-        return {"lines": [line[:WIDE] for line in lines[:DIFF]], "more": max(0, len(lines) - DIFF)}
+        return {"lines": [x if len(x) <= WIDE else x[:WIDE] + "…" for x in lines[:DIFF]],
+                "more": max(0, len(lines) - DIFF)}
