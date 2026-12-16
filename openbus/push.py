@@ -32,6 +32,7 @@ from pywebpush import WebPushException, webpush
 
 from . import scratch, tmux
 from .classify import is_approval
+from .config import state_dir
 
 logger = logging.getLogger(__name__)
 
@@ -110,8 +111,7 @@ def _declarative(payload: dict, subscription: dict) -> dict:
 
 
 def default_path() -> Path:
-    root = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
-    return root / "tmux-rc" / "push.json"
+    return state_dir() / "push.json"
 
 
 def _b64(raw: bytes) -> str:

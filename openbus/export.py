@@ -122,6 +122,12 @@ def _missing(error: OSError) -> None:
         raise error
 
 
+def _local() -> list:
+    """What stays this host's own, never archived nor replaced by an import: the user's voice, the
+    cost ledger."""
+    return [(live_record.root(), None), (config.metrics_log(), None)]
+
+
 def _entries(parts=PARTS):
     """(part, archive name, path) of every file, dir and link an archive of `parts` can
     hold: an agent dir without its caches, its sign-in as a credential, and each place
@@ -136,7 +142,7 @@ def _entries(parts=PARTS):
         (p.resolve(), str(p)) for p in logins[1:] if p.is_symlink()  # not another login
         and p.resolve() not in {q.resolve() for q in logins if not q.is_symlink()}] + [
         (b.with_name(b.name + s), None) for b in (db, db.resolve())  # snapshotted
-        for s in ("", "-wal", "-shm")] + [(live_record.root(), None)])  # the user's voice: never
+        for s in ("", "-wal", "-shm")] + _local())
     inodes = {_inode(p) for p in logins} - {None}  # a login's other names: the login's too
     for part, name, at in _roots():
         root = at.resolve()  # a linked root: what it links to
@@ -439,7 +445,7 @@ def restore(src) -> list[str]:
         owner = _owners([(p, n) for n, p in where.items()] + [
             (d, f"agents/{d.name}" if d.parent == Path(home) else None) for d in _agent_dirs()]
             + [(b.with_name(b.name + s), "history.sqlite3") for b in (db, db.resolve())
-               for s in ("-wal", "-shm")] + [(live_record.root(), None)])  # never the archive's
+               for s in ("-wal", "-shm")] + _local())  # never the archive's
         keep = sorted(owner, key=lambda p: len(p.parts))
         # as named, through linked dirs, and itself resolved: a place nests in a swap however
         # it is reached; outermost first: a dir kept carries what is kept inside it

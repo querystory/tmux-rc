@@ -26,7 +26,7 @@ from . import llm_compatible
 from .telemetry import emit_parse
 
 # config sorts above telemetry, on lines the compatible-endpoint client also fills in.
-from .config import summary_language_prompt  # isort: skip
+from .config import metrics_log, summary_language_prompt  # isort: skip
 
 logger = logging.getLogger(__name__)
 
@@ -62,8 +62,14 @@ _COMPAT_OUT_PER_M = float(os.environ.get("TMUXRC_OUT_PER_M", "0"))
 # it away — now it's recorded. Live totals also kept in-memory (see usage_totals()).
 _metrics = logging.getLogger("openbus.llm.metrics")
 if not _metrics.handlers:
-    _mpath = os.environ.get("TMUXRC_METRICS_LOG", "/tmp/tmux-rc-metrics.jsonl")
-    _mh = logging.FileHandler(_mpath)
+    _mpath = metrics_log()
+    try:  # private, as History requires of the folder it shares, and so is the file
+        _mpath.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.close(os.open(_mpath, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600))
+        _mh = logging.FileHandler(_mpath)
+    except OSError as e:  # an unwritable ledger must not stop the daemon starting
+        logger.warning("cost ledger %s unavailable: %s", _mpath, e)
+        _mh = logging.NullHandler()
     _mh.setFormatter(logging.Formatter("%(message)s"))
     _metrics.addHandler(_mh)
     _metrics.setLevel(logging.INFO)
