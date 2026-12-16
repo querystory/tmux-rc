@@ -28,7 +28,7 @@ TURNS = 6  # the last turns the model reads, as stale.py's verdict does
 TITLE = 60  # its longest suggested title; the prompt asks for less
 SAMPLE, CHARS = 10, 400  # what it reads of the person's messages: how many, how much of each
 GITHUB = 5  # seconds a report gives GitHub; what it hasn't said by then reads "Can't tell"
-LATE = 20  # seconds after which what took over a closed PR is left out: the relay allows a minute
+LATE = 20  # seconds after which the model isn't asked a second thing: the relay allows a minute
 CLOSED = 40  # the most recent closed PRs whose replacement is looked for
 FIELDS = "title state isDraft"
 CANDIDATE = "number title state isDraft bodyText repository { nameWithOwner }"
@@ -77,14 +77,14 @@ def _refs(text: str, home: str) -> list[tuple[str, int]]:
     return [r for w in text.split() if (r := _ref(w.strip("()[]<>.,:;*`\"'"), home))]
 
 
-def _ask(sid: str, prompt: str, text: str, *needs: str) -> dict | None:
+def _ask(sid: str, prompt: str, text: str, *needs: str, late: bool = False) -> dict | None:
     """The model's answer about `sid`, kept with the stale verdicts until the prompt or what
     it reads changes; None when the call fails or lacks one of `needs`, which the next look
-    asks again."""
+    asks again, or it is too `late` for one."""
     system = _load_prompt(prompt)
     key = hashlib.sha256(f"{system}\0{text}".encode()).hexdigest()
     out = stale.recall(sid, key)
-    if out is None:
+    if out is None and not late:
         out = llm.classify_text(system, text, kind="report")
         if isinstance(out, list) and len(out) == 1:
             out = out[0]  # the one object asked for, in a list: seen about once in ninety
@@ -153,7 +153,7 @@ def became(refs: list[tuple[str, int]], sid: str) -> Callable[[], list[dict]]:
     def listed() -> list[dict]:
         thread.join(max(0, until + .5 - time.monotonic()))  # a gh stopped at `until` has ended
         late = time.monotonic() > until - GITHUB + LATE
-        states, by = dict(found), {} if late else replaced(dict(rivals), sid)
+        states, by = dict(found), replaced(dict(rivals), sid, late=late)
         prs = [{**_shown(r, states.get(r, {})), **({"by": by[r]} if r in by else {})}
                for r in refs]
         return sorted(prs, key=lambda p: ("OPEN", None, "CLOSED", "MERGED").index(p["state"]))
@@ -192,13 +192,15 @@ def candidates(closed: list[tuple[str, int]], until: float = float("inf")) -> di
     return found
 
 
-def replaced(rivals: dict[int, tuple], sid: str) -> dict[tuple[str, int], dict]:
+def replaced(rivals: dict[int, tuple], sid: str, *,
+             late: bool = False) -> dict[tuple[str, int], dict]:
     """The PR that took over each closed one's work, where the model finds one among its
     `candidates`. A mention alone says nothing: lists and follow-ups mention PRs too."""
     if not rivals:
         return {}
     asked = "\n".join(r[-1] for r in rivals.values())
-    rows = (_ask(f"replaced:{sid}", "replaced_prompt.txt", asked, "replaced") or {}).get("replaced")
+    rows = (_ask(f"replaced:{sid}", "replaced_prompt.txt", asked, "replaced", late=late)
+            or {}).get("replaced")
     found = {}
     for row in rows if isinstance(rows, list) else []:  # a kept answer of another shape too
         if not isinstance(row, dict) or not isinstance(row.get("id"), int) \

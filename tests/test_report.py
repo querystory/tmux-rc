@@ -341,10 +341,17 @@ def test_a_report_asks_the_model_one_thing_at_a_time(world, monkeypatch):
 def test_a_late_report_comes_without_the_second_answer(world, monkeypatch):
     entry(world.root, f"claude/{SID}.md", session_id=SID, prs=[url(5)])
     world.github = {5: pr(5, "CLOSED", comments=["Superseded by #8."]), 8: pr(8, "MERGED")}
+    world.answers = [LEFT, {"replaced": [{"id": 1, "by": f"{REPO}#8",
+                                          "quote": "Superseded by #8"}]}]
+    limit = report.LATE
     monkeypatch.setattr(report, "LATE", 0)
     out = world.build()
     assert out["left"] == LEFT and len(world.asked) == 1
     assert out["prs"][0]["state"] == "CLOSED" and "by" not in out["prs"][0]
+    monkeypatch.setattr(report, "LATE", limit)
+    assert world.build()["prs"][0]["by"]["number"] == 8
+    monkeypatch.setattr(report, "LATE", 0)
+    assert world.build()["prs"][0]["by"]["number"] == 8  # kept, so it costs no time
 
 
 def test_a_slow_report_holds_up_no_other_sessions(world, monkeypatch):
