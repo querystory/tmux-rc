@@ -257,13 +257,15 @@ def run(tmp_path, monkeypatch, sample):
     folder, source = tmp_path / "help", tmp_path / "data.json"
     monkeypatch.setattr(help_page, "run_gh", gh)
     monkeypatch.setattr(help_page, "said", lambda _panes: {})
-    monkeypatch.setattr(help_page.urllib.request, "urlopen",
-                        lambda *_a, **_k: io.BytesIO(state.encode()))
+    monkeypatch.setattr(help_page.urllib.request, "urlopen", lambda url, **_k: io.BytesIO(
+        (json.dumps(listed) if url.endswith("/api/prs") else state).encode()))
+    listed = {"configured": True, "complete": True, "prs": []}
     state = json.dumps({"panes": [*PANES.values(), pane(9, tool="shell")]})
 
     def go(data=sample):
         source.write_text(json.dumps(data))
         return help_page.main([str(source), str(folder)])
+    go.listed = listed
     return folder, go
 
 
@@ -293,6 +295,38 @@ def test_a_pull_request_that_merged_is_no_question(run, monkeypatch):
     monkeypatch.setitem(PR, "state", "MERGED")
     assert "example-org/lending#12 is merged now" in go()
     assert not folder.exists()
+
+
+def test_a_pull_request_the_app_has_waiting_is_placed_or_left_out_by_name(run, sample):
+    folder, go = run
+
+    def waits(number: int, group: str = "ready") -> dict:
+        return {"repo": "Example-Org/lending", "number": number, "group": group, "pane": "%4",
+                "why": "approved by ana"}
+    go.listed["prs"] = [waits(12), waits(15), waits(20), waits(21, "more")]
+    assert go() == ("Example-Org/lending#20 waits on the person (approved by ana, %4) but is in no "
+                    "decision, ready or left_out")  # not #21, which is not their move
+    assert not folder.exists()
+    sample["left_out"] = [{"refs": ["example-org/lending#20"], "why": "Held with the poster."}]
+    assert go() is None
+    page = (folder / "index.html").read_text()
+    assert "Left out: Held with the poster. " in page
+    assert 'href="https://github.com/example-org/lending/pull/20">lending #20</a>' in page
+    assert "has no list to compare with" not in page
+
+
+def test_without_a_list_to_compare_with_the_page_says_so(run):
+    folder, go = run
+    go.listed["configured"] = False
+    assert go() is None
+    assert "Not checked: Whether every pull request that can merge is here" in (
+        folder / "index.html").read_text()
+
+
+def test_facts_take_the_room_of_a_picture_there_is_none_of(sample):
+    assert draw(sample).count('class="body plain"') == 0
+    sample["decisions"][1]["progress"] = []
+    assert draw(sample).count('class="body plain"') == 1
 
 
 @pytest.mark.parametrize(("change", "why"), [

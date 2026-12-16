@@ -60,6 +60,9 @@ a.node:hover { border-color: var(--ink); }
 .who { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; margin-top: 14px; }
 .body { grid-column: 2; grid-row: 1 / 3; display: grid; grid-template-columns: 340px minmax(0, 1fr) 210px; gap: 48px; align-items: start; }
 .vis img { display: block; width: 340px; height: 190px; object-fit: cover; object-position: top; border: 1px solid var(--line); border-radius: 6px; }
+.plain { grid-template-columns: minmax(0, 1fr) 210px; }
+.plain .vis { display: none; }
+.plain dl { max-width: none; }
 dl { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 8px 16px; max-width: 640px; margin: 0; }
 dt { color: var(--muted); }
 .frees { display: none; }
@@ -106,7 +109,7 @@ i.Docs { background: #dbe2dd; }
 .pr.in .ln { font-size: 14px; }
 .pr.in .prb { padding: 14px 0 26px 18px; }
 .fl { min-width: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
-.fl:empty { display: none; }
+.fl:empty, .prlist:empty { display: none; }
 .f { border-bottom: 1px solid var(--line); }
 .f:last-child { border-bottom: 0; }
 .fh { display: grid; grid-template-columns: minmax(0, 1fr) 48px 108px 96px; gap: 14px; align-items: center; width: 100%; min-height: 42px; padding: 8px 16px; font-size: 14px; }
@@ -154,7 +157,7 @@ a.item:hover b { text-decoration: underline; text-underline-offset: 3px; }
 #tip { position: fixed; z-index: 5; max-width: 320px; padding: 10px 14px; border-radius: 6px; background: var(--ink); color: #fff; font-size: 13px; line-height: 1.4; pointer-events: none; }
 #tip b { display: block; }
 
-@media (max-width: 1399px) { .body { grid-template-columns: 280px minmax(0, 1fr) 190px; gap: 32px; } .vis img { width: 280px; height: 160px; } }
+@media (max-width: 1399px) { .body { grid-template-columns: 280px minmax(0, 1fr) 190px; gap: 32px; } .plain { grid-template-columns: minmax(0, 1fr) 190px; } .vis img { width: 280px; height: 160px; } }
 @media (max-width: 1099px) {
   body { padding: 20px 16px 72px; }
   h1 { font-size: 30px; } .lead { font-size: 16px; } h2 { margin-top: 52px; font-size: 21px; } .sub { margin-bottom: 16px; }
@@ -167,8 +170,8 @@ a.item:hover b { text-decoration: underline; text-underline-offset: 3px; }
   .open .head::after { transform: translateY(4px) rotate(225deg); }
   .dec:not(.open) > :not(.head) { display: none; }
   .who { gap: 0; margin: 0; }
-  .body { grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 4px 0 24px; }
-  .frees { display: grid; } .vis.none { display: none; } .vis img { width: 100%; height: auto; aspect-ratio: 16 / 9; }
+  .body, .plain { grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 4px 0 24px; }
+  .frees { display: grid; } .vis img { width: 100%; height: auto; aspect-ratio: 16 / 9; }
   .ses, .item { min-height: 44px; } .lane .ses { margin-top: -8px; padding: 0; } .notes .ses { min-height: 0; }
   .btn { min-height: 46px; } :is(.btn.alt, .lnk), .act > :not(.btn:not(.alt)) { min-height: 44px; }
   .pr { display: block; } .prh { gap: 12px; padding: 14px 0 14px 22px; } .pt b { font-size: 16px; } .ln { font-size: 13px; }

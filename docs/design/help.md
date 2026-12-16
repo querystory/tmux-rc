@@ -30,7 +30,7 @@ which shows the line and waits for a tap.
 The agent writes JSON, and code in this repository draws it. The design took several rounds to
 get right, and an agent writing HTML would reopen it on every run. A fixed shape also lets code
 refuse what would mislead: a button that names a closed pane, a wire to nothing, a pull request
-that has merged, a waiting session left out without a reason. The agent gets that list back and
+that has merged, a waiting session left out without a reason, or a ready pull request left out without one. The agent gets that list back and
 fixes its data. And whatever it writes, quoted from screens it read, is escaped in one place.
 
 The line between the two is judgement. What a decision is, what it frees and whether to take it
@@ -40,6 +40,17 @@ renderer, so the agent is never asked for a number it could get wrong.
 Quiet times are read from the transcripts. The app's own activity clock starts again when the
 machine restarts, and a fleet that had sat for a month then looks a day old. An agent whose
 transcript can't be read is counted as undated rather than guessed at.
+
+## Why the list of pull requests is held to the app's own
+
+The person trusts the page to hold everything that is theirs to decide. Told only to look for what
+sessions hold, an agent picks the pull requests to look up by the words of each session's
+headline, and one whose headline is about something else is missed in silence. So the
+renderer compares the page with the app's Pull requests list and names each one missing. The
+agent places it or says why it is left out, and the page prints that reason. The list comes from
+an export and local git. Asking GitHub about every pull request a fleet has open would be a bulk
+read on each tap, which is how an account gets refused. Where the app has no such list, the page
+says that it could not compare.
 
 ## Starting it
 

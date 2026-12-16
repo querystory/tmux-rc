@@ -162,6 +162,11 @@ class Settled(Part):
     why: _text(160)
 
 
+class LeftOut(Part):
+    refs: list[PrRef] = Field(min_length=1)
+    why: _text(160)
+
+
 class Help(Part):
     headline: _text(60)
     since: _text(300) | None = None
@@ -171,6 +176,7 @@ class Help(Part):
     gains: list[Node] = Field([], max_length=12)
     ready: list[Ready] = []
     held: list[Held] = Field([], max_length=6)
+    left_out: list[LeftOut] = []
     settled: list[Settled] = []
     areas: dict[_text(40), list[str]]
     unchecked: list[_text(200)]
@@ -234,6 +240,28 @@ def problems(data: Help, panes: dict[str, dict], own: str | None = None) -> list
         if d.image and not d.image_alt:
             out.append(f"decision {d.id}: image needs an image_alt")
     return out
+
+
+def deciding(url: str) -> dict[str, str] | None:
+    """Each pull request the app's own list has waiting on the person, with why and on which
+    pane: out of its export and local git, so GitHub is not asked. None where there is no such
+    list, or it has not been read."""
+    try:
+        with urllib.request.urlopen(f"{url}/api/prs", timeout=30) as reply:
+            got = json.load(reply)
+    except (OSError, ValueError):
+        return None
+    return {f"{p['repo']}#{p['number']}": f"{p['why']}, {p['pane'] or 'its session is closed'}"
+            for p in got["prs"] if p["group"] != "more"
+            } if got["configured"] and got["complete"] else None
+
+
+def unplaced(data: Help, listed: dict[str, str]) -> list[str]:
+    """The ones the page says nothing of: it is trusted to hold them all."""
+    placed = {p.ref.lower() for p in pulls(data)} | {
+        ref.lower() for x in data.left_out for ref in x.refs}
+    return [f"{ref} waits on the person ({why}) but is in no decision, ready or left_out"
+            for ref, why in listed.items() if ref.lower() not in placed]
 
 
 def picture(path: str) -> str | None:
@@ -395,6 +423,11 @@ class Page:
     def link(self, url: str, label: str) -> str:
         return f'<a class="lnk" target="_blank" href="{self.href(url)}">{escape(label)}</a>'
 
+    def ref(self, ref: str) -> str:
+        repo, _, number = ref.partition("#")
+        return self.link(f"https://github.com/{repo}/pull/{number}",
+                         f"{repo.partition('/')[2]} #{number}")
+
     def links(self, urls: list[Url]) -> str:
         return "".join(self.link(u.url, u.label) for u in urls)
 
@@ -472,7 +505,7 @@ class Page:
                 f'aria-expanded="false"><b>{escape(d.question)}</b>'
                 f'<span class="why">{escape(d.advice)}</span><span class="wt">{wait}</span>'
                 f'</button><div class="who">{"".join(map(self.session, d.panes))}</div>'
-                f'<div class="body"><div class="vis{"" if seen else " none"}">{seen}</div>'
+                f'<div class="body{"" if seen else " plain"}"><div class="vis">{seen}</div>'
                 f'{self.facts(d.facts)}{self.frees(d)}<div class="act">'
                 + "".join(self.button(b, main=not i) for i, b in enumerate(d.buttons))
                 + self.links(d.links) + "</div></div>"
@@ -579,12 +612,14 @@ class Page:
             parts.append('<h2>Decisions</h2><p class="sub">Every button shows you the message '
                          f'before it sends.</p><section class="decs">'
                          f'{"".join(map(self.decision, d.decisions))}</section>')
-        if d.ready:
+        if d.ready or d.left_out:
             parts.append('<h2>Ready to merge</h2><p class="sub">Open one to see what it does, '
                          "what to watch out for, and every file.</p>"
                          '<section class="prlist">' + "".join(self.pr(
                              r.pr, act=(r.button and self.button(r.button, main=False)) or "",
-                             who=self.session(r.pane)) for r in d.ready) + "</section>")
+                             who=self.session(r.pane)) for r in d.ready) + "</section>"
+                         + "".join(f'<p class="cap">Left out: {escape(x.why)} '
+                                   f'{" ".join(map(self.ref, x.refs))}</p>' for x in d.left_out))
         if d.held:
             parts.append('<h2>Finished, but waiting for you</h2><p class="sub">These asked no '
                          "question, so Needs you doesn't list them.</p>"
@@ -647,7 +682,8 @@ def main(args: list[str]) -> str | None:
         states = json.load(reply)["panes"]
     panes = {s["pane_id"]: s for s in states if s.get("tool") in AGENT_TOOLS}
     own = scratch.load(folder / "meta.json", {}).get("pane")
-    if wrong := problems(data, panes, own):
+    listed = deciding(url)
+    if wrong := problems(data, panes, own) + unplaced(data, listed or {}):
         return "\n".join(wrong)
     prs = {p.ref: pull(p.ref) for p in pulls(data)}
     if wrong := [f"{ref} is {p['state'].lower()} now: check what still needs the person"
@@ -655,6 +691,9 @@ def main(args: list[str]) -> str | None:
                      f"{r.pr.ref} {why}, so it is not ready: make it a decision or leave it out"
                      for r in data.ready if (p := prs[r.pr.ref]) and (why := blocked(p))]:
         return "\n".join(wrong)
+    if listed is None:
+        data.unchecked.append("Whether every pull request that can merge is here: the app has no "
+                              "list to compare with.")
     page = Page(data, panes, said(panes), prs, time.time()).html()
     if not made_here(folder):
         return f"{folder} holds a page that Help did not make"
