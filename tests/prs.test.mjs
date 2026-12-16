@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 const inline = (code) => `data:text/javascript,${encodeURIComponent(code)}`;
 const read = (name) => readFileSync(new URL(`../web/${name}`, import.meta.url), "utf8").replace('"/m/pane-model.js"', '"data:text/javascript,export const esc = (s) => String(s).replaceAll(`<`, `%26lt;`);"');
 const entry = inline(read("m/pr-entry.js"));
-const { span, footprint, chips, diffLines } = await import(entry);
+const { span, footprint, chips, diffLines, total } = await import(entry);
 const { find, SORTS, within } = await import(inline(read("m/prs.js").replace('"/m/pr-entry.js"', JSON.stringify(entry))));
 const { askPrs } = await import("../web/pr-links.js");
 
@@ -20,6 +20,11 @@ test("the footprint says where in words, and a wait in one unit", () => {
   assert.equal(footprint({ files: 1, areas: ["web"] }), "1 file in web");
   assert.equal(footprint({ files: 140, areas: ["web", "docs", "tests", "a", "b"] }), "140 files in web, docs, tests, 2 more");
   assert.deepEqual([20, 600, 7200, 259200].map(span), ["1 min", "10 min", "2 h", "3 d"]);
+});
+
+test("a line counts every kind of change, so one of docs alone is not nothing", () => {
+  assert.deepEqual(total({ code: [10, 2], tests: [5, 0], docs: [1, 1], unread: [900, 0] }), [16, 3]);
+  assert.deepEqual([total({ docs: [152, 51] }), total({ unread: [4, 4] }), total({})], [[152, 51], [4, 4], null]);
 });
 
 test("the line shows only what there is to weigh", () => {

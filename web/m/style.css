@@ -1799,7 +1799,7 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
   .pr-head :is(:nth-child(3), :nth-child(4), :nth-child(5), :last-child) { text-align: right; }
   .pr-row { min-height: 44px; padding: 3px 0; }
   .pr-meta { display: contents; }
-  .pr-wide { display: inline; }
+  .pr-wide { display: inline; } .pr-all { display: none; } /* a column for each kind */
   .pr-row > *, .pr-meta > * { grid-row: 1; }
   .pr-s { grid-column: 1; justify-self: start; }
   .pr-row .pr-name { grid-column: 2; }

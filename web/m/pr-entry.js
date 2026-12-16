@@ -10,6 +10,12 @@ const KEPT_MS = 60000, FIRST_MS = 5000; // between two asks about a PR outside i
 
 export const span = (s) => s < 3600 ? `${Math.max(1, Math.floor(s / 60))} min` : s < 172800 ? `${Math.floor(s / 3600)} h` : `${Math.floor(s / 86400)} d`;
 const lines = ([added, removed]) => `<b class="pr-add">+${added}</b> <b class="pr-del">−${removed}</b>`;
+// Every line there is to read, whatever its kind; lock files and pictures only where there is no
+// other. Null where none is counted.
+export function total({ unread, ...size }) {
+  const kinds = Object.values(size).length ? Object.values(size) : unread ? [unread] : [];
+  return kinds.length ? kinds.reduce(([a, r], [added, removed]) => [a + added, r + removed]) : null;
+}
 // What there is to weigh beyond size: qs-review's words, and what the changed files prove.
 const WORDS = { Complexity: { lower: "Simpler", higher: "More complex" }, Irreversible: { yes: "Can't be undone" },
   LLM: { cheaper: "AI cost down", costlier: "AI cost up", mixed: "AI cost mixed" }, Performance: { better: "Faster", worse: "Slower", mixed: "Speed mixed" } };
@@ -48,9 +54,9 @@ export function setupPrEntries({ request, html, text, repaint }) {
   // `own` is the page's own markup on it: its session (`from`), its button (`act`), and `foot`.
   function draw(p, isOpen, own) {
     const { code, tests, docs, all } = p.size;
-    const size = code || all ? lines(code || all) : p.files ? '<span class="muted">no code</span>' : "";
+    const sum = total(p.size);
     const row = `<div class="pr-row"><button type="button" class="pr-name" data-pr-open aria-expanded="${isOpen}"><span class="muted"><span class="pr-wide">${esc(p.repo.split("/")[1])}</span>#${p.number}</span> <b>${esc(p.title)}</b></button>
-      <span class="pr-meta"><span class="pr-s ${TONES[p.state]}">${esc(words[p.state])}</span><span class="pr-code">${size}</span><span class="pr-wide pr-tests">${tests ? lines(tests) : ""}</span><span class="pr-wide pr-docs">${docs ? lines(docs) : ""}</span><span class="pr-wait muted"></span><span class="pr-from">${own.from || ""}</span></span>
+      <span class="pr-meta"><span class="pr-s ${TONES[p.state]}">${esc(words[p.state])}</span><span class="pr-all">${sum ? lines(sum) : ""}</span><span class="pr-wide pr-code">${code || all ? lines(code || all) : ""}</span><span class="pr-wide pr-tests">${tests ? lines(tests) : ""}</span><span class="pr-wide pr-docs">${docs ? lines(docs) : ""}</span><span class="pr-wait muted"></span><span class="pr-from">${own.from || ""}</span></span>
       ${chips(p).length ? `<span class="pr-chips">${chips(p).map((c) => `<span class="${GOOD.includes(c) ? "good" : ""}">${esc(c)}</span>`).join("")}</span>` : ""}${p.shots[0] ? `<span class="pr-thumb">${pair(p.shots[0]).map((side) => img(p, side, p.shots[0][0])).join("")}</span>` : ""}<span class="pr-do">${own.act || ""}</span></div>`;
     if (!isOpen) return row;
     return `${row}<div class="pr-body"><p>${[["Code", code || all], ["Tests", tests], ["Docs", docs]].filter(([, n]) => n).map(([kind, n]) => `${kind} ${lines(n)}`).join(" · ")}</p>${effects(p)}${screens(p)}${files(p)}

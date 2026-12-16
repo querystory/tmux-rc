@@ -3,7 +3,7 @@
 // from and the user's one move. The rest are under one folded line that counts them. It is kept
 // fresh only while it is on screen.
 import { esc } from "/m/pane-model.js";
-import { span } from "/m/pr-entry.js";
+import { span, total } from "/m/pr-entry.js";
 
 const GROUPS = [["call", "Your call"], ["ready", "Ready"], ["more", "more"]];
 const POLL_MS = 30000, FIRST_MS = 2000; // the first look takes a few seconds
@@ -15,7 +15,7 @@ export function within(prs) {
 }
 // How each group is ordered, the user's pick: by when anyone last wrote or reviewed, either way, or
 // by every line there is to read, one not counted yet last. Never by number: each repository has its own.
-const read = (p) => Object.values(p.size).flat().reduce((sum, n) => sum + n, 0) || 1e9;
+const read = (p) => total(p.size)?.reduce((a, b) => a + b) ?? 1e9;
 export const SORTS = { latest: ["Latest touched", (a, b) => b.since - a.since], waiting: ["Waiting longest", (a, b) => a.since - b.since], smallest: ["Smallest first", (a, b) => read(a) - read(b)] };
 const SORT_KEY = "tmuxrc-prs-sort";
 // Those a search finds: by number when it is one (#82 is 82, 820 and up, 82 itself first), else
