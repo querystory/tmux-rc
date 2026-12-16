@@ -299,6 +299,7 @@ class NewWindowBody(BaseModel):
 class SideBySideEntry(BaseModel):
     launcher: str = Field(max_length=200)  # a configured label, as in NewWindowBody
     model: str | None = Field(None, max_length=200)  # one its listing holds; None = its default
+    account: str | None = Field(None, max_length=4096)  # as in NewWindowBody
 
 
 class SourceBody(BaseModel):
@@ -308,6 +309,7 @@ class SourceBody(BaseModel):
 class ModelsBody(BaseModel):
     launcher: str = Field(max_length=200)
     cwd: str = Field("~", max_length=4096)
+    account: str | None = Field(None, max_length=4096)  # as in NewWindowBody
 
 
 class SideBySideBody(BaseModel):
@@ -1540,16 +1542,17 @@ def _on_account(entry: dict, account: str | None) -> str | list[str] | None:
 @app.post("/api/launchers/models")
 def launcher_models_route(body: ModelsBody):
     """A POST, as it starts the agent: a foreign page must not (BrowserOriginMiddleware)."""
-    return launcher_models(body.launcher, body.cwd)
+    return launcher_models(body.launcher, body.cwd, body.account)
 
 
-def launcher_models(launcher: str, cwd: str = "~"):
+def launcher_models(launcher: str, cwd: str = "~", account: str | None = None):
     """The models a side-by-side entry may name: the launcher's own, or what its agent lists."""
     entry = next((e for e in _launchers() if e["label"] == launcher), None)
     if entry is None:
         raise HTTPException(404, "unknown launcher")
     try:
-        return {"models": side_by_side.models(entry, os.path.expanduser(cwd))}
+        return {"models": side_by_side.models(entry, os.path.expanduser(cwd),
+                                              side_by_side.account(entry, account))}
     except (OSError, subprocess.SubprocessError, ValueError, KeyError) as e:
         raise HTTPException(502, f"{launcher} did not list its models") from e
 
@@ -1564,12 +1567,14 @@ def side_by_side_runs():
 
 @app.post("/api/side-by-side/source")
 def side_by_side_source(body: SourceBody):
-    """The commit a run from `cwd` would start at, and what is uncommitted there. A POST: git
+    """The commit a run from `cwd` would start at, what is uncommitted there, and the account
+    each agent would be on. A POST: git
     may run the folder's own helpers (fsmonitor), and a foreign page must not pick the folder."""
     try:
-        return side_by_side.source(os.path.expanduser(body.cwd))
+        found = side_by_side.source(os.path.expanduser(body.cwd))
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
+    return found | {"accounts": side_by_side.starts_on(found["repo"])}
 
 
 @app.get("/api/side-by-side/repos")
@@ -1595,9 +1600,14 @@ def side_by_side_start(body: SideBySideBody, request: Request):
             refuse(404, "unknown launcher")
         if why := side_by_side.solo(entry) or _unavailable(entry["command"], path):
             refuse(400, f"{e.launcher}: {why}")
-        if e.model is not None and e.model not in launcher_models(e.launcher, body.cwd)["models"]:
+        try:
+            account = side_by_side.account(entry, e.account)
+        except ValueError as gone:
+            refuse(409, f"{gone} Choose another.")
+        if e.model is not None and e.model not in launcher_models(
+                e.launcher, body.cwd, account)["models"]:
             refuse(422, f"{e.launcher} does not list that model")
-        picks.append((entry, e.model))
+        picks.append((entry, e.model, account))
     try:
         run = side_by_side.create(os.path.expanduser(body.cwd), body.prompt.strip(), picks,
                                   body.seen)

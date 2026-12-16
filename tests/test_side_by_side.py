@@ -294,6 +294,134 @@ def test_a_codex_session_is_looked_for_in_every_account(client, repo, monkeypatc
     assert homes == ["/its-own", "/its-session's", "/home-a", "/home-b"]
 
 
+@pytest.fixture
+def logins(client, repo, tmp_path, monkeypatch):
+    """Two accounts of each agent in a home of its own, and agents that say which they run on.
+    The run's tmux session is set to a third, so nothing lands on a login by luck."""
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    for var in sbs.accounts.ENV.values():
+        monkeypatch.delenv(var, raising=False)
+    for name in (".claude", "rye/claude", ".codex", ".codex-rye"):
+        (home / name).mkdir(parents=True)
+    who = json.dumps({"oauthAccount": {"accountUuid": "u-1", "displayName": "Ada"}})
+    (home / ".claude.json").write_text(who)
+    (home / "rye/claude/.claude.json").write_text(who)
+    for name in (".codex", ".codex-rye"):
+        (home / name / "auth.json").write_text("{}")
+    sbs.accounts.add("claude", str(home / "rye/claude"), "Rye", [])  # where no scan looks
+    says = 'echo "$CLAUDE_CONFIG_DIR|$CODEX_HOME" > on.txt; echo "$@" > args.txt'
+    monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps(
+        [agent("claude", says, models=["small"]), agent("codex", says, models=["small"])]))
+    T.new_session("bakery", str(repo), "sleep 60")
+    for var in sbs.accounts.ENV.values():
+        T.set_env(var, "/session", "bakery")
+    return home
+
+
+def on_accounts(client, repo, *entries):
+    return client.post("/api/side-by-side", json={
+        "cwd": str(repo), "prompt": "Add salt", "entries": [
+            {"launcher": label, "account": on and str(on)} for label, on in entries]})
+
+
+def ran_on(entry):
+    assert until(lambda: (Path(entry["worktree"]) / "args.txt").exists())
+    return (Path(entry["worktree"]) / "on.txt").read_text().strip().split("|")
+
+
+def test_each_entry_runs_on_the_account_chosen_for_it(client, repo, logins):
+    run = on_accounts(client, repo, ("Claude", logins / "rye/claude"),
+                      ("Claude", logins / ".claude"), ("Codex", logins / ".codex-rye"),
+                      ("Codex", None)).json()
+    assert [ran_on(e) for e in run["entries"]] == [
+        [f"{logins}/rye/claude", "/session"], ["", "/session"],  # the standard login sets nothing
+        ["/session", f"{logins}/.codex-rye"], ["/session", "/session"]]
+    kept = sbs.get(run["id"])["entries"]
+    assert [e.get("account") for e in kept] == [
+        f"{logins}/rye/claude", f"{logins}/.claude", f"{logins}/.codex-rye", None]
+    assert [e.get("home") for e in kept] == [None, None, f"{logins}/.codex-rye", "/session"]
+
+
+def test_the_folder_names_the_account_an_entry_gets_unasked(client, repo, logins):
+    found = client.post("/api/side-by-side/source", json={"cwd": str(repo)}).json()
+    assert found["accounts"] == {"claude": "/session", "codex": "/session"}
+    T.set_env("CLAUDE_CONFIG_DIR", "", "bakery")
+    found = client.post("/api/side-by-side/source", json={"cwd": str(repo)}).json()
+    assert found["accounts"]["claude"] == f"{logins}/.claude"
+
+
+def test_an_account_signed_out_meanwhile_is_refused_before_anything_is_made(client, repo, logins):
+    (logins / ".codex-rye/auth.json").unlink()
+    for account in (logins / ".codex-rye", logins / ".claude", "/elsewhere"):  # or is not Codex's
+        refused = on_accounts(client, repo, ("Claude", None), ("Codex", account))
+        assert (refused.status_code, refused.json()["detail"]) == (
+            409, "Codex: that account is no longer signed in here. Choose another.")
+    assert sbs.runs() == []
+    assert git(repo, "worktree", "list").count("\n") == 0
+
+
+def test_models_are_those_of_the_account_asked_for(client, repo, logins, tmp_path, monkeypatch):
+    lists = tmp_path / "lists"
+    lists.write_text('#!/bin/sh\necho "{\\"models\\":[{\\"slug\\":\\"on-${CODEX_HOME##*/}\\"}]}"\n')
+    lists.chmod(0o755)
+    monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps(
+        [{"label": "Codex", "icon": "codex", "command": str(lists)}]))
+    for account, model in ((None, "on-session"), (f"{logins}/.codex-rye", "on-.codex-rye"),
+                           (f"{logins}/.codex", "on-")):
+        got = client.post("/api/launchers/models", json={
+            "launcher": "Codex", "cwd": str(repo), "account": account})
+        assert got.json() == {"models": [model]}
+
+
+def test_continuing_stays_on_the_entrys_account(client, repo, logins, monkeypatch):
+    rye = logins / "rye/claude"
+    run = on_accounts(client, repo, ("Claude", rye), ("Codex", None)).json()
+    e = run["entries"][0]
+    assert ran_on(e)[0] == str(rye)
+    sbs.pick(run["id"], 0)
+
+    def close():
+        now = sbs.get(run["id"])["entries"][0]
+        T.kill_pane(now["pane"], now["birth"])
+        for name in ("on.txt", "args.txt"):
+            (Path(e["worktree"]) / name).unlink()
+    close()
+    assert carry_on(client, run).json()["how"] == "started"  # no session was found
+    assert ran_on(e)[0] == str(rye)
+    close()
+    (rye / ".claude.json").rename(rye / "signed-out")
+    assert carry_on(client, run).json()["detail"] == (
+        "Claude: that account is no longer signed in here.")
+    # Its session found: resumed, by a stub, under the account whose folder its transcript is in.
+    stub = logins / "bin/claude"
+    stub.parent.mkdir()
+    stub.write_text('#!/bin/sh\necho "$CLAUDE_CONFIG_DIR|" > on.txt\necho "$@" > args.txt\n'
+                    "exec sleep 60\n")
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{stub.parent}:{os.environ['PATH']}")  # tmux takes its client's
+    sbs.change(run["id"], lambda r: r["entries"][0].update(session="s-1"))
+    monkeypatch.setattr(sbs.live, "_resumed", {})
+    monkeypatch.setattr(sbs.agent_history, "get", lambda sid: {
+        "session_id": sid, "harness": "claude", "cwd": e["worktree"], "title": "Salt",
+        "source": f"{rye}/projects/p/{sid}.jsonl", "resume_argv": ["claude", "--resume", sid]})
+    assert carry_on(client, run).json()["how"] == "resumed"
+    assert ran_on(e)[0] == str(rye)
+    assert (Path(e["worktree"]) / "args.txt").read_text() == "--resume s-1\n"
+
+
+def test_a_session_is_looked_for_in_the_account_chosen_for_it(client, repo, logins, monkeypatch):
+    looked = []
+    monkeypatch.setattr(sbs.agent_history, "reconcile", lambda codex=None, claude_home=None:
+                        looked.append((codex, claude_home)))
+    run = on_accounts(client, repo, ("Claude", logins / "rye/claude"),
+                      ("Codex", logins / ".codex-rye")).json()
+    assert all(ran_on(e) for e in run["entries"])
+    sbs.observe([])
+    assert (f"{logins}/.codex-rye", None) in looked
+    assert looked[-1] == (None, f"{logins}/rye/claude")
+
+
 def test_with_no_page_a_card_has_its_agents_closing_message(client, repo, tmp_path):
     run = started(client, repo, ("Codex", None), ("Claude", None))
     spoke(tmp_path, run["entries"][0], "Looking at the dough.", "Salt is in. It tastes **right**.")

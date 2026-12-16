@@ -31,10 +31,20 @@ is as common a question as two harnesses. Four is the most: each entry is a whol
 spending the user's own plan, and on a phone each is a card to scroll past.
 
 **Models are the agent's own list.** A list kept here would go stale within weeks. Ask the
-same executable in the repository and tmux environment the launch will use, since versions,
+same executable in the repository, tmux environment and account the launch will use, since versions,
 accounts and project configuration can all change the answer. Claude Code returns its picker
 when its SDK initializes, without sending a prompt. A launcher's `models` in `TMUXRC_LAUNCHERS`
 overrides discovery. The choice goes in by `--model` for that launch only.
+
+**Each entry can be on an account of its own.** Left alone it gets the one its tmux session gives
+any new window, which the sheet names. Where its agent has several signed-in accounts, the entry
+offers them, the way New session does and by the same means
+([agent accounts](agent-accounts.md#choosing-the-account-for-a-new-pane)), so a run can be kept off
+the plan the day's work depends on, or put one agent on two plans. The model list is asked again on
+the account chosen, as plans differ in what they offer. The choice is kept with the entry: its card
+names the account, its session is looked for there, and continuing stays on it. An account signed
+out since it was chosen is refused before any folder is made, never swapped for another: the wrong
+account is the one mistake here that spends somebody's money.
 
 **Send the opening prompt as an argument.** Freehand, like Codex, takes a positional message
 and stays interactive; its `-p` would exit. Typing after startup could land the prompt in a
@@ -189,4 +199,3 @@ what an evaluation on one's own work would need.
   and the reports should prove useful on their own first.
 - **Running the project's tests in each worktree.** It needs a command per repository, and
   dependencies in each copy.
-- **Choosing an account per entry.** Each runs on its tmux session's account, like a new window.

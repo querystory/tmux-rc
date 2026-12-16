@@ -112,8 +112,9 @@ def indexed(session_ids: list[str]) -> dict[str, dict]:
             if e.get("session_id") in session_ids}
 
 
-def reconcile(codex_home: str | None = None) -> None:
-    """Bring the index up to date with every transcript (of Codex's, those of one account):
+def reconcile(codex_home: str | None = None, claude_home: str | None = None) -> None:
+    """Bring the index up to date with every transcript (of Codex's, those of one account;
+    with `claude_home`, of Claude's those of that one, which need not be a ~/.claude-<name>):
     about a second cold, a fraction warm. Without Claude Code's hook installed, nothing else
     refreshes it for hours, and a restore judged on it saw sessions from that morning as days
     idle, or not at all."""
@@ -121,7 +122,8 @@ def reconcile(codex_home: str | None = None) -> None:
     if exe:
         try:  # a stale index judges worse, but must not fail the offer
             subprocess.run([exe, "reconcile"], capture_output=True, timeout=60, check=False,
-                           env={**os.environ, "CODEX_HOME": codex_home} if codex_home else None)
+                           env={**os.environ, **({"CODEX_HOME": codex_home} if codex_home else {}),
+                                **({"CLAUDE_CONFIG_DIR": claude_home} if claude_home else {})})
         except (subprocess.SubprocessError, OSError):
             pass
 

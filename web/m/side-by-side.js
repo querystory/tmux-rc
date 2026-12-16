@@ -13,7 +13,6 @@ const REFRESH_MS = 15000, OPENING_S = 30; // how long a pane just opened may tak
 // then as they were chosen.
 const ran = (e) => e.ran || e.model?.split("/").pop();
 const modelOf = (run, e) => { const all = run.entries.filter((x) => x.label === e.label); return all.some((x) => all.some((y) => ran(x) === ran(y) && x.model !== y.model)) ? e.model || "Default model" : ran(e); };
-const named = (run, e) => [e.label, modelOf(run, e)].filter(Boolean).join(" · ");
 const count = (n) => n < 1e3 ? `${n}` : n < 999500 ? `${Math.round(n / 1e3)}k` : `${(n / 1e6).toFixed(1)}M`;
 const span = (s) => { const m = Math.round(s / 60); return s < 60 ? `${s}s` : m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`; };
 // Its first prompt's work (openbus/first_task.py), as far as its own records say.
@@ -26,13 +25,16 @@ export function warning(n, src) {
     lack.length ? `The copies start from the last commit, without your ${lack.join(", ").replace(/, (?=[^,()]*(\([^)]*\))?$)/, " and ")}.` : ""].filter(Boolean);
 }
 
-export function setupSideBySide({ row, dialog, choices, toggle, request, slow, licon, logos, states, notice, open, link, pages, copy, go }) {
+export function setupSideBySide({ row, dialog, choices, toggle, request, slow, licon, logos, accounts, states, notice, open, link, pages, copy, go }) {
   let runs = [], most = 4, longest = Infinity, stamp = null, server = null, seen = "", panes = null, reads = 0, lists = 0, loading = false, at = null, facts = {}, loaded = 0, readFor = null, drawn = "", busy = false, listTop = 0;
   const opened = new Set(), card = document.createElement("div");
   card.className = "restore-card sbs-card";
   const logo = (icon, size) => `<img src="${esc(logos[icon] || "/tmux-logomark.svg")}" alt="" width="${size}" height="${size}">`;
 
   // --- The view ---
+  // The account, where one was chosen for the entry and is still listed here.
+  const ranOn = (e) => e.account && accounts().profile(e.account)?.name;
+  const named = (run, e) => [e.label, modelOf(run, e), ranOn(e)].filter(Boolean).join(" · ");
   const paneOf = (e) => e.pane && e.server === server && panes?.find((p) => p.pane_id === e.pane && String(p.birth) === String(e.birth));
   // An agent at its prompt with no page, never one at a dialog that Enter would answer.
   const askable = (e) => { const p = paneOf(e); return !!(e.ask && p && !e.exit && p.activity === "idle" && !isRunning(p) && !needsYou(p) && !panePending(p)); };
@@ -128,7 +130,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     const p = paneOf(e), now = state(e), busy = p && isRunning(p), made = e.pages?.find((x) => !x.pending), thumb = made?.thumb;
     const words = (made ? made.description || made.title : busy ? paneHeadline(p) : e.reply ? plain(e.reply) : p ? paneHeadline(p) : e.said) || (e.exit ? `Exited with code ${e.exit.code}` : "No page or message");
     const says = p && needsYou(p) ? `<span class="sbs-need">${esc(now)}</span>` : now && now !== "Loading" ? esc(now) : spent(e).map((x, i) => `<span>${i ? " · " : ""}${esc(x)}</span>`).join("");
-    return `<span class="sbs-tile${thumb ? "" : " wordy"}${r.pick === n ? " picked" : ""}"><span class="sbs-shot">${thumb ? `<img src="/scratch/${esc(thumb)}" alt="">` : `<span>${esc(words)}</span>`}${logo(e.icon, 16)}</span><b>${esc(modelOf(r, e) || e.label)}</b><small>${says}</small><span class="sbs-made">${esc(words)}</span></span>`;
+    return `<span class="sbs-tile${thumb ? "" : " wordy"}${r.pick === n ? " picked" : ""}"><span class="sbs-shot">${thumb ? `<img src="/scratch/${esc(thumb)}" alt="">` : `<span>${esc(words)}</span>`}${logo(e.icon, 16)}</span><b>${esc([modelOf(r, e) || e.label, ranOn(e)].filter(Boolean).join(" · "))}</b><small>${says}</small><span class="sbs-made">${esc(words)}</span></span>`;
   };
   const repoOf = (r) => r.repo.split("/").pop();
   const listed = (r) => `<button type="button" class="sbs-run" data-run="${esc(r.id)}"><span class="sbs-what"><b>${esc(r.name)}</b><small>${[stands(r), runs.some((x) => repoOf(x) !== repoOf(r)) && esc(repoOf(r)), `${esc(since({ state_since: r.created }))} ago`].filter(Boolean).join(" · ")}</small></span>${licon("chevron", 16)}<span class="sbs-tiles">${r.entries.map(tile(r)).join("")}</span></button>`;
@@ -141,7 +143,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     row.setAttribute("aria-label", row.title);
     const run = current();
     if (run) at = run.id;
-    const key = JSON.stringify([runs, at, facts, busy, !panes || loading, runs.map((r) => r.entries.map((e, n) => [state(e, facts[`${r.id}/${n}`]), isRunning(paneOf(e) || {}), paneHeadline(paneOf(e))]))]);
+    const key = JSON.stringify([runs, at, facts, busy, !panes || loading, runs.map((r) => r.entries.map((e, n) => [ranOn(e), state(e, facts[`${r.id}/${n}`]), isRunning(paneOf(e) || {}), paneHeadline(paneOf(e))]))]);
     if (key === drawn) return;
     drawn = key;
     if (!run) {
@@ -227,7 +229,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   const top = document.createElement("div"), foot = document.createElement("div");
   let picks = [], src = null, asked = 0, opens = 0, // the sheet, as opened this time
      starting = false, repos = [];
-  let catalogs = Object.create(null); // launcher label, any word -> its models for this folder, once asked
+  let catalogs = Object.create(null); // launcher label, any word, and account -> its models for this folder, once asked
   top.id = "compare-top"; foot.id = "compare-foot";
   top.innerHTML = `<label for="compare-dir">Repository</label><input id="compare-dir" list="launch-dirs" autocomplete="off" autocapitalize="off" spellcheck="false"><p id="compare-src" class="muted" role="status"></p><div id="compare-repos" role="group" aria-label="Repositories"></div>
     <label for="compare-prompt">Prompt for all of them</label><textarea id="compare-prompt" rows="4" placeholder="A self-contained task"></textarea><div id="compare-picks"></div><p class="sbs-hint">Tap an agent to add it. Add one twice to compare two of its models.</p>`;
@@ -236,10 +238,19 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   const q = (sel) => dialog.querySelector(sel);
   const comparing = () => dialog.classList.contains("comparing");
   const over = () => new TextEncoder().encode(q("#compare-prompt").value.trim()).length - longest;
-  const why = () => (over() > 0 ? `The prompt is too long, by about ${over()} characters.` : picks.length < 2 ? "Add at least two agents." : !q("#compare-prompt").value.trim() ? "Write the prompt to send." : !src?.base ? src?.error || (q("#compare-dir").value.trim() ? "Checking the repository..." : "Choose a git repository.") : "");
+  const keyOf = (p) => JSON.stringify([p.label, p.account]);
+  // The account a pick runs on: where its provider has several, which one, first whichever its
+  // window's tmux session gives it. One signed out since it was chosen stays, for Start to refuse.
+  function onAccount(p, i) {
+    const all = accounts().offered(p.provider), usual = all.find((a) => a.dir === src?.accounts?.[p.provider]);
+    const list = all.filter((a) => a !== usual || a.dir === p.account);
+    if (p.account && !list.some((a) => a.dir === p.account)) list.push({ dir: p.account, name: "Signed out" });
+    return list.length ? `<select data-account="${i}" aria-label="Account for ${esc(p.label)}"><option value="">Default account${usual ? ` (${esc(usual.name)})` : ""}</option>${list.map((a) => `<option value="${esc(a.dir)}"${a.dir === p.account ? " selected" : ""}>${esc(a.name)}</option>`).join("")}</select>` : "";
+  }
+  const why = () => (over() > 0 ? `The prompt is too long, by about ${over()} characters.` : picks.length < 2 ? "Add at least two agents." : !q("#compare-prompt").value.trim() ? "Write the prompt to send." : picks.some((p) => p.model && !catalogs[keyOf(p)]) ? "Reading the models..." : !src?.base ? src?.error || (q("#compare-dir").value.trim() ? "Checking the repository..." : "Choose a git repository.") : "");
   function paint() {
-    q("#compare-picks").innerHTML = picks.map((p, i) => { const models = catalogs[p.label];
-      return `<div class="sbs-pick">${logo(p.icon, 20)}<b>${esc(p.label)}</b>${models?.length ? `<select data-model="${i}" aria-label="Model for ${esc(p.label)}"><option value="">Default model</option>${models.map((m) => `<option${m === p.model ? " selected" : ""}>${esc(m)}</option>`).join("")}</select>${p.model?.length > 30 ? `<small class="sbs-full">${esc(p.model)}</small>` : ""}` : `<small>${models ? "Default model" : "Reading its models..."}</small>`}<button type="button" class="icon-button" data-drop="${i}" aria-label="Remove ${esc(p.label)}">${licon("x", 16)}</button></div>`; }).join("");
+    q("#compare-picks").innerHTML = picks.map((p, i) => { const models = catalogs[keyOf(p)];
+      return `<div class="sbs-pick">${logo(p.icon, 20)}<b>${esc(p.label)}</b>${models?.length ? `<select data-model="${i}" aria-label="Model for ${esc(p.label)}"><option value="">Default model</option>${models.map((m) => `<option${m === p.model ? " selected" : ""}>${esc(m)}</option>`).join("")}</select>${p.model?.length > 30 ? `<small class="sbs-full">${esc(p.model)}</small>` : ""}` : `<small>${models ? "Default model" : "Reading its models..."}</small>`}${onAccount(p, i)}<button type="button" class="icon-button" data-drop="${i}" aria-label="Remove ${esc(p.label)}">${licon("x", 16)}</button></div>`; }).join("");
     q("#compare-warn").innerHTML = picks.length > 1 ? warning(picks.length, src).map((w) => `<p>${licon("alert", 16)}<span>${esc(w)}</span></p>`).join("") : "";
     q("#compare-src").textContent = src?.error ? `${src.error}${repos.length ? " Choose one of these, or type its path:" : ""}` : src?.base ? `Starts from ${src.from} at ${src.base.slice(0, 8)}.${src.inside ? ` The agents start at the top of the repository, ${home(src.repo)}, not in ${src.inside}.` : ""}` : "";
     q("#compare-repos").innerHTML = src?.error ? repos.map((r) => `<button type="button" data-repo="${esc(r)}">${esc(home(r))}</button>`).join("") : "";
@@ -250,18 +261,21 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   const past = () => { const b = q("#compare-past"); b.hidden = !runs.length; b.innerHTML = `${licon("history", 16)}Past comparisons (${runs.length})`; };
   q("#compare-past").onclick = () => { dialog.close(); show(); };
   const say = (line) => { q("#compare-why").textContent = line; };
-  // Asked for the folder: its tmux session decides the account, and so the models.
-  function catalog(label) {
-    const mine = catalogs;
-    if (mine[label] !== undefined) return;
-    mine[label] = null;
-    request("/api/launchers/models", JSON_POST({ launcher: label, cwd: q("#compare-dir").value.trim() || "~" }), slow)
-      .then((d) => { mine[label] = d.models; }, () => { mine[label] = []; }).then(paint);
+  // Asked for the folder, whose tmux session decides the account, or for the one chosen: each
+  // has its own models, and a model chosen on another account goes if this one lacks it.
+  function catalog(p) {
+    const mine = catalogs, key = keyOf(p);
+    const fit = () => { if (mine === catalogs) picks.forEach((x) => { if (keyOf(x) === key && !mine[key].includes(x.model)) x.model = null; }); };
+    if (mine[key]) return fit();
+    if (mine[key] === null) return;
+    mine[key] = null;
+    request("/api/launchers/models", JSON_POST({ launcher: p.label, cwd: q("#compare-dir").value.trim() || "~", account: p.account }), slow)
+      .then((d) => { mine[key] = d.models; }, () => { mine[key] = []; }).then(() => { fit(); paint(); });
   }
   async function look(same = false) {
     const mine = ++asked, cwd = q("#compare-dir").value.trim();
     src = null;
-    if (same !== true) { catalogs = Object.create(null); picks.forEach((p) => { p.model = null; catalog(p.label); }); }
+    if (same !== true) { catalogs = Object.create(null); picks.forEach((p) => { p.model = null; catalog(p); }); }
     paint(); // Start waits for this folder's answer, never runs on the last one's
     if (cwd) {
       const got = await request("/api/side-by-side/source", JSON_POST({ cwd })).catch((e) => ({ error: e.detail || "That folder could not be read." }));
@@ -278,6 +292,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     picks = []; say("");
     if (!on) return;
     load().then(() => { past(); paint(); });
+    accounts().ready().then(paint);
     q("#compare-dir").value = dir || "";
     look(); // never the last open's repository and models
     // Home is the sheet's "nowhere in particular": the repository worked in last is a better guess.
@@ -291,26 +306,31 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     const no = launcher.solo ? `${launcher.label}: ${launcher.solo}.` : picks.length >= most ? `${most} agents at most.` : "";
     say(no);
     if (no) return true;
-    picks.push({ label: launcher.label, icon: launcher.icon, model: null });
-    catalog(launcher.label);
+    picks.push({ label: launcher.label, icon: launcher.icon, provider: launcher.provider, model: null, account: null });
+    catalog(picks.at(-1));
     paint();
     return true;
   }
   q("#compare-dir").onchange = look;
   q("#compare-repos").onclick = (e) => { const r = e.target.closest("button")?.dataset.repo; if (r) { q("#compare-dir").value = r; look(); } };
   q("#compare-prompt").oninput = () => { say(""); paint(); };
-  q("#compare-picks").addEventListener("change", (e) => { const i = e.target.dataset.model; if (i) { picks[i].model = e.target.value || null; paint(); q(`[data-model="${i}"]`).focus(); } });
+  q("#compare-picks").addEventListener("change", (e) => {
+    const [what, i] = Object.entries(e.target.dataset)[0]; // model or account, and whose
+    picks[i][what] = e.target.value || null;
+    if (what === "account") { say(""); catalog(picks[i]); }
+    paint(); q(`[data-${what}="${i}"]`).focus();
+  });
   q("#compare-picks").addEventListener("click", (e) => { const i = e.target.closest("button")?.dataset.drop; if (i) { picks.splice(i, 1); say(""); paint(); } });
   q("#compare-go").onclick = async () => {
     const draft = () => JSON.stringify([opens, q("#compare-dir").value, q("#compare-prompt").value, picks]), sent = draft(), mine = () => dialog.open && draft() === sent;
     starting = true; say(""); paint();
     try {
-      const run = await request("/api/side-by-side", JSON_POST({ cwd: q("#compare-dir").value.trim(), prompt: q("#compare-prompt").value.trim(), entries: picks.map((p) => ({ launcher: p.label, model: p.model })), seen: [src.base, src.uncommitted] }), slow);
+      const run = await request("/api/side-by-side", JSON_POST({ cwd: q("#compare-dir").value.trim(), prompt: q("#compare-prompt").value.trim(), entries: picks.map((p) => ({ launcher: p.label, model: p.model, account: p.account || undefined })), seen: [src.base, src.uncommitted] }), slow);
       lists++; loading = false;
       if (!runs.some((r) => r.id === run.id)) runs = [run, ...runs]; // listed already, it may say more by now
       if (mine()) { q("#compare-prompt").value = ""; dialog.close(); show(); at = run.id; render(); } // known before the view draws, or it opens an older one
       else { render(); load().then(past); notice("The comparison started. It is under Side by side.", 6000); } // the sheet holds a newer draft, or was left
-    } catch (err) { (dialog.open ? say : notice)(err.detail || "Starting could not be confirmed. Check the list before trying again."); load().then(past); look(true); } // the repository may be what changed
+    } catch (err) { (dialog.open ? say : notice)(err.detail || "Starting could not be confirmed. Check the list before trying again."); load().then(past); look(true); accounts().refresh().then(paint); } // the repository or an account may be what changed
     starting = false; paint();
   };
 

@@ -72,6 +72,49 @@ test("a launcher may be named as any word, and an archived page only leaves its 
   } finally { await api.close(); }
 });
 
+test("each agent in a comparison can be put on an account of its own", { skip }, async () => {
+  const api = await demo.startDemo(undefined, { TMUXRC_DEMO_ACCOUNTS: "2" });
+  try {
+    const sent = [], page = await api.open(demo.PHONE, "light"), pick = (n, what) => page.locator(`[data-${what}="${n}"]`);
+    await page.route("**/api/launchers/models", (r) => { const { launcher, account } = r.request().postDataJSON(); return r.fulfill({ json: { models: ["example/large-2", ...(account ? [] : [`example/${launcher.toLowerCase()}-only`])] } }); });
+    await page.route("**/api/side-by-side", (r) => { if (r.request().method() === "GET") return r.fallback(); sent.push(r.request().postDataJSON().entries); return r.fulfill({ status: 409, json: { detail: "Claude: that account is no longer signed in here. Choose another." } }); });
+    await page.click("#new-window"); await page.waitForSelector("#launch-dialog .acct-picker", { state: "attached" });
+    await page.click("#launch-several");
+    await page.fill("#compare-dir", "/work/shop-api"); await page.fill("#compare-prompt", "Sort the rows");
+    for (const name of ["Claude", "Claude", "Codex"]) await page.click(`#launch-choices button:has-text("${name}")`);
+    await page.waitForSelector('#compare-go[aria-disabled="false"]');
+    // What it gets unasked is named, and listed once; Codex, with one account, has no choice.
+    await page.waitForFunction(() => /Work/.test(document.querySelector('[data-account="1"]')?.textContent));
+    assert.deepEqual(await pick(1, "account").locator("option").allTextContents(), ["Default account (Work)", "Personal"]);
+    assert.equal(await pick(2, "account").count(), 0);
+    // Another account has its own models: one it lacks goes, one it has stays.
+    await pick(0, "model").selectOption("example/large-2"); await pick(1, "model").selectOption("example/claude-only");
+    for (const n of [0, 1]) await pick(n, "account").selectOption({ label: "Personal" });
+    await page.waitForFunction(() => [0, 1].every((n) => document.querySelector(`[data-model="${n}"]`)?.options.length === 2));
+    assert.deepEqual([await pick(0, "model").inputValue(), await pick(1, "model").inputValue()], ["example/large-2", ""]);
+    await pick(1, "account").selectOption("");
+    // Signed out by the time Start is tapped: said, and still the account shown.
+    await page.route("**/api/accounts", async (r) => { const d = await (await r.fetch()).json(); d.profiles.find((p) => p.name === "Personal").signed_in = false; await r.fulfill({ json: d }); });
+    await page.click("#compare-go");
+    await page.waitForFunction(() => /Signed out/.test(document.querySelector('[data-account="0"]')?.textContent));
+    assert.match(await page.textContent("#compare-why"), /no longer signed in here/);
+    assert.deepEqual(await pick(0, "account").locator("option").allTextContents(), ["Default account", "Signed out"]);
+    assert.equal(await pick(0, "account").inputValue(), "~/.claude-personal");
+    assert.equal(await pick(1, "account").count(), 0);
+    assert.deepEqual(sent, [[{ launcher: "Claude", model: "example/large-2", account: "~/.claude-personal" }, { launcher: "Claude", model: null }, { launcher: "Codex", model: null }]]);
+  } finally { await api.close(); }
+});
+
+test("a card names the account chosen for it, and only then", { skip }, async () => {
+  const api = await demo.startDemo(undefined, { TMUXRC_DEMO_ACCOUNTS: "2" });
+  try {
+    const page = await api.open(demo.PHONE, "light", "#view=compare", undefined, (page) => page.route("**/api/side-by-side", async (r) => {
+      const d = await (await r.fetch()).json(); d.runs.find((x) => x.pick == null).entries[0].account = "~/.claude-personal"; await r.fulfill({ json: d }); }));
+    await page.waitForFunction(() => /Personal/.test(document.querySelector(".sbs-entry h3")?.textContent));
+    assert.deepEqual(await page.locator(".sbs-entry h3").allTextContents(), ["OpenCode · Large 2 · Personal", "OpenCode · Small 2", "Codex · GPT Example"]);
+  } finally { await api.close(); }
+});
+
 test("compare mode leaves a pending account step, and Start waits for a new folder's answer", { skip }, async () => {
   const api = await demo.startDemo(undefined, { TMUXRC_DEMO_ACCOUNTS: "2" });
   try {
