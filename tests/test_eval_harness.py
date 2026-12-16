@@ -101,6 +101,10 @@ def test_an_optional_question_may_be_missed_but_not_misshapen():
 
 
 def test_empty_question_dict_counts_as_present():
+    # One that names no style is answered as text, and only as text.
+    unstyled = {"question": {"prompt": "Ship it?"}}
+    assert score_structured(unstyled, {"question": {"answer_style": "text"}})[0]
+    assert not score_structured(unstyled, {"question": {"answer_style": "menu"}})[0]
     # A bare {} question is truthy to the web UI (renders a broken question view), so it
     # must NOT score as absent: candidate {} vs expected-absent is a mismatch.
     ok, diffs = score_structured({"question": {}}, {"activity": "idle"})
