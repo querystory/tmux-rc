@@ -289,17 +289,33 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
 #more-prs[aria-expanded="true"] svg { transform: rotate(180deg); }
 /* A link row: a long press opens the system's link menu, not a selection of its words. A
    page's thumbnail leads it, a PR's or page's state ends it. */
-:is(.link-group, #ask-link) a { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; min-height: 52px; padding: 8px 0; text-decoration: none; user-select: none; -webkit-user-select: none; }
-.link-group a { border-top: 1px solid var(--line); color: var(--fg); }
-:is(.link-group, #ask-link) a :is(span, small) { grid-column: 2; overflow-wrap: anywhere; }
-:is(.link-group, #ask-link) a small { color: var(--muted); font-size: 12px; }
-.link-group a img { grid-column: 1; grid-row: 1 / 3; width: 60px; height: 38px; margin-right: 12px; object-fit: cover; object-position: top; border: 1px solid var(--line); border-radius: 5px; }
-:is(.link-group, #ask-link) a :is(.link-state, svg) { grid-column: 3; grid-row: 1 / 3; margin-left: 12px; }
+.link-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; min-height: 52px; padding: 8px 0; text-decoration: none; user-select: none; -webkit-user-select: none; }
+.link-group .link-row { border-top: 1px solid var(--line); color: var(--fg); }
+.link-row :is(span, small) { grid-column: 2; overflow-wrap: anywhere; }
+.link-row small { color: var(--muted); font-size: 12px; }
+.link-group .link-row img { grid-column: 1; grid-row: 1 / 3; width: 60px; height: 38px; margin-right: 12px; object-fit: cover; object-position: top; border: 1px solid var(--line); border-radius: 5px; }
+.link-row :is(.link-state, svg) { grid-column: 3; grid-row: 1 / 3; margin-left: 12px; }
 .link-state { padding: 0 7px; border-radius: 9px; font-size: 11px; line-height: 18px; white-space: nowrap; color: var(--accent); background: var(--accent-bg); }
 .link-state[data-state="Draft"] { color: var(--muted); background: var(--raised); }
 .link-state.pending { color: var(--amber); background: var(--amber-bg); }
 /* The link a question asks you to open leads its card, framed like its answers. */
-#ask-link a { margin-top: 14px; padding: 8px 14px; border: 1px solid var(--amber); border-radius: 6px; }
+#ask-link .link-row { margin-top: 14px; padding: 8px 14px; border: 1px solid var(--amber); border-radius: 6px; }
+/* A pull request that opens in place (pr-lines.js): the same row with the lines it changes,
+   its arrow down while it is shut. */
+summary.link-row { grid-template-columns: auto minmax(0, 1fr) auto auto; }
+.link-row i { color: var(--muted); font-style: normal; }
+.pr-line .link-row > svg { grid-column: 4; }
+.pr-line summary { cursor: pointer; }
+.pr-line summary > svg { flex: none; color: var(--muted); }
+.pr-line[open] > summary > svg, .pr-line details[open] > summary > svg { transform: rotate(180deg); }
+.pr-line p { margin: 0; padding: 4px 0 8px; font-size: 12px; }
+.pr-line p a { color: var(--accent); }
+.pr-line details > summary { display: flex; align-items: center; gap: 10px; min-height: 40px; border-top: 1px solid var(--line); font-size: 13px; }
+.pr-line details > summary span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pr-add { color: var(--accent); }
+.pr-del { color: var(--red); }
+.pr-diff { max-height: 60vh; overflow-y: auto; margin-bottom: 8px; padding: 6px 0; border: 1px solid var(--line); border-radius: 6px; font: 11.5px/1.5 var(--mono); }
+.pr-diff span { display: block; padding: 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .pane-table + .pane-table { margin-top: 20px; }
 .pane-table h2 { margin-bottom: 8px; }
 .table-scroll { overflow: auto; max-width: 100%; max-height: 60dvh; overscroll-behavior: contain; }

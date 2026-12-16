@@ -463,6 +463,39 @@ def stale_read(session_id: str, n: int, panes) -> dict:
     return {"turns": said[-n:], "more": len(said) > n}
 
 
+# The files some pull requests change, and what one of them opens on (openbus/pr_lines.py).
+PR_FILES = {412: [["src/cart/coupon.ts", 18, 6], ["tests/e2e/coupon.spec.ts", 31, 12]],
+            413: [["payments/refunds.py", 96, 11], ["payments/ledger.py", 14, 3],
+                  ["tests/test_refunds.py", 71, 0]],
+            414: [["src/orders/RefundButton.tsx", 54, 0], ["src/orders/OrderPage.tsx", 9, 2]]}
+PR_DIFFS = {"src/cart/coupon.ts": [
+    "@@ -12,4 +12,5 @@ export async function applyCoupon(code: string) {",
+    "   const frame = paymentFrame();", "-  await frame.load();",
+    "+  await frame.ready({ timeout: SLOW_FRAME_MS });",
+    "+  if (!frame.open) throw new FrameClosed(code);",
+    "   return frame.post({ coupon: code });"], "tests/e2e/coupon.spec.ts": [
+    '@@ -8,3 +8,3 @@ test("applies a coupon before payment", async ({ page }) => {',
+    '-  await page.waitForLoadState("networkidle");',
+    '+  await page.frameLocator("#payment").waitFor();',
+    '   await page.fill("#coupon", "SPRING");']}
+PR_DIFF = [
+    "@@ -40,5 +40,6 @@ def refund(order, amount):", "     paid = ledger.total(order)",
+    "-    if amount != paid:", '-        raise ValueError("only full refunds")',
+    "+    if amount > paid - ledger.refunded(order):",
+    '+        raise ValueError("more than is left to refund")',
+    "+    ledger.record(order, -amount)",
+    "     return gateway.refund(order.charge, amount)"]
+
+
+def pr_diff(path):
+    return {"more": 0, "lines": PR_DIFFS.get(path, PR_DIFF)}
+
+
+def pr_lines(prs):
+    return {f"https://github.com/{pr['repo']}/pull/{pr['number']}": {
+        "at": "demo", "files": PR_FILES[pr["number"]]} for pr in prs if pr["number"] in PR_FILES}
+
+
 # Side-by-side runs (openbus/side_by_side.py): one harness on two models, and another one,
 # two of them done with their reports in scratch (SCRATCH) and one still at work; and an
 # older run, so the view lists them.

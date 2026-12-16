@@ -114,6 +114,7 @@ from .host_security import TrustedHostMiddleware  # noqa: E402
 from .llm import clear_trace, last_error, usage_totals  # noqa: E402
 from .peers import Fleet, PeerProxy  # noqa: E402
 from .plan_usage import ENV, PlanUsage, canonical  # noqa: E402
+from .pr_lines import PrLines  # noqa: E402
 from .push import ONE_KEY, PushManager, claim_question, contract, pane_input  # noqa: E402
 from .watcher import Watcher, _fingerprint  # noqa: E402
 from .worktrees import Worktrees  # noqa: E402
@@ -598,6 +599,7 @@ async def lifespan(app: FastAPI):
     app.state.usage = PlanUsage(app.state.history, profiles=accounts.metered,
                                 google=google_quota.GoogleQuota())
     app.state.worktrees = Worktrees()
+    app.state.pr_lines = PrLines()
     app.state.fleet = Fleet.from_env()  # other machines' daemons, shown beside this one's panes
     tasks = [asyncio.create_task(app.state.usage.run(app.state.watcher)),
              asyncio.create_task(app.state.worktrees.run(app.state.watcher)),
@@ -1080,6 +1082,28 @@ def list_events(pane_id: str):
     # Snapshot copy: the watcher mutates this list from its worker thread (to_thread),
     # so serializing the live object could race a concurrent extend/trim.
     return list(app.state.watcher.events_log.get(pane_id, []))
+
+
+def _prs(pane_id: str) -> list[dict]:
+    return next((s.get("prs") or [] for s in app.state.watcher.states
+                 if s["pane_id"] == pane_id), [])
+
+
+@app.get("/api/panes/{pane_id}/prs")
+def pane_prs(pane_id: str):
+    """The lines each of the pane's pull requests changes, by file (pr_lines.py). Answers at
+    once with what is known."""
+    return app.state.pr_lines.read(_prs(pane_id), app.state.worktrees.rows)
+
+
+@app.get("/api/panes/{pane_id}/prs/diff")
+def pane_pr_diff(pane_id: str, repo: str, number: int, at: str, path: str):
+    """The changed lines of a file of one of them."""
+    diff = (repo, number) in ((pr["repo"], pr["number"]) for pr in _prs(pane_id)) \
+        and app.state.pr_lines.diff(repo, number, at, path)
+    if not diff:
+        raise HTTPException(404, "no such file in a pull request of this pane")
+    return diff
 
 
 @app.get("/api/panes/{pane_id}/snapshots")

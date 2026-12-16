@@ -26,6 +26,7 @@ shaped for the phone and carries only the events new since the last parse.
 | `GET /api/digest` | Per pane: headline, activity, idle time, pending question, idle summary, recent events. The one call that gives the whole picture |
 | `GET /api/state` | The phone's deck; `?v=<version>` long-polls until something changes (~25s). Add `bg=1` when nobody is looking (a hidden tab, a script), so the poll doesn't count as a viewer |
 | `GET /api/panes/{id}/events` | A pane's activity log ([design](design/activity-log.md)) |
+| `GET /api/panes/{id}/prs`, `/prs/diff?repo=&number=&at=&path=` | The lines each of a pane's pull requests changes, by file; the changed lines of one file ([design](design/pr-lines.md)) |
 | `GET /api/panes/{id}/snapshots`, `/snapshots/{snap_id}` | Saved screen captures; the second returns one as text |
 | `GET /api/panes/{id}/live` | Current colored frame; long-polls with `?frame=` |
 | `GET /api/panes/{id}/history` | Colored scrollback rows above a live frame (`?before=&lines=`) |
