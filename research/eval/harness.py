@@ -140,9 +140,13 @@ def run_classifier(sample: Sample, llm_fn) -> dict:
             replies_fn=llm_fn, reply=sample.reply, turn_live=sample.turn_live,
         )
         if "bootstrap_prs" in sample.expected:  # the summary read feeds the same links
-            boot = bootstrap(pane, sample.capture, llm_fn, sample.repository,
-                             sample.known_repositories)
-            card["bootstrap_prs"] = boot["working_prs"] if boot else [None]  # failed: no match
+            try:
+                boot = bootstrap(pane, sample.capture, llm_fn, sample.repository,
+                                 sample.known_repositories)
+            except (AttributeError, TypeError):  # malformed: the watcher drops such a read too
+                boot = None
+            boot = boot or {"working_prs": [None], "summary": None}  # failed: no match
+            card.update(bootstrap_prs=boot["working_prs"], bootstrap_summary=boot["summary"])
         return card
 
 
@@ -244,6 +248,8 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
         required = {pr_key(pr) for pr in expected[k] or [] if not pr.get("optional")}
         if not required <= set(candidate_prs) <= set(expected_prs):
             diffs.append(f"{k}: got {candidate_prs!r} want {expected_prs!r}")
+    diffs.extend(f"bootstrap_summary: names {w!r}" for w in expected.get("summary_excludes", [])
+                 if w in (candidate.get("bootstrap_summary") or ""))
     subs = candidate.get("subagents")
     subs = [a for a in subs if isinstance(a, dict)] if isinstance(subs, list) else []
     if "subagent_states" in expected:

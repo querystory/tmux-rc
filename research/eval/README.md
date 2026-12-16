@@ -78,6 +78,7 @@ strictness is correct:
   be reported or left out, for a PR whose association the model can fairly miss.
 - `bootstrap_prs` — opt-in, scored like `working_prs`: the sample also goes through the
   summary read (`bootstrap()`), which adds to the same links. One more model call.
+  With it, `summary_excludes` lists strings that summary must not contain.
 - `question` — compared by *shape*: present-or-absent, and if present its
   `answer_style` (`menu` vs `text` — the phone sends a keystroke vs typed text, so this
   is behavior). The prompt body is prose, left to the judge, unless the sample pins

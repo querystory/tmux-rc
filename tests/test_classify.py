@@ -570,6 +570,11 @@ def test_working_prs_are_validated_bounded_and_deduped():
     )
 
 
+def test_the_status_lines_pr_stays_off_the_card():
+    card = classify(_pane(), "●\n❯", llm_fn=lambda *_: {"tool": "claude", "branch_pr": 8})
+    assert "branch_pr" not in card
+
+
 def test_working_pr_repo_is_the_panes_origin_or_written_with_its_number():
     # A pane in a plain folder "demo" (no origin) whose agent opened acme/shop-app#215,
     # with other repos named elsewhere: the model guessed acme/demo from the folder and
