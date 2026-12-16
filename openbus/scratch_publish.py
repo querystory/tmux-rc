@@ -222,13 +222,16 @@ _WRITER = ("agent_session", "agent_pane")  # scratch.record's, kept through a re
 def stamp(meta: Path, fields: dict) -> None:
     """Write meta.json as `fields` for a writer regenerating a folder's page, carrying over
     its opt-in, its failure, any update mark (dropped only once every file of the folder
-    is written: finished) and its recorded writer (scratch.record), which a regeneration
-    from another pane must not hand to the reviser. Read and written under opt()'s lock,
-    so an Unpublish made meanwhile is never undone by a stale read."""
+    is written: finished) and, once it has a page, its recorded writer (scratch.record),
+    which a regeneration from another pane must not hand to the reviser. A folder with no
+    page yet is a handoff (an orchestrator's pending folder its worker first writes): its
+    writer is dropped, so the worker's pane is recorded. Read and written under opt()'s
+    lock, so an Unpublish made meanwhile is never undone by a stale read."""
+    paged = any((meta.parent / i).is_file() for i in ("index.html", "index.md"))
     with scratch.locked(meta.parent):
         old = scratch.load(meta, {})
         kept = {k: v for k, v in old.items() if k in (
-            "publish", "publish_failed", "updating", *_WRITER)}
+            "publish", "publish_failed", "updating", *(_WRITER if paged else ()))}
         made = [g for g in old.get("generated") or [] if g in _WRITER and g in kept]
         meta.write_text(json.dumps({**kept, **({"generated": made} if made else {}), **fields}))
 

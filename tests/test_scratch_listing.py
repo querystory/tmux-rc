@@ -189,6 +189,16 @@ def test_the_session_in_the_named_pane_is_recorded_not_guessed(tmp_path, monkeyp
     scratch_publish.finished(folder / "meta.json")
     os.utime(folder / "index.html", (time.time() - 5, time.time() - 5))
     assert recorded() == "s-writer"
+    # A worker's first page through stamp, then finished, in its orchestrator's pending
+    # folder: the worker's, though finished leaves meta.json newer than the page.
+    (tmp_path / "wip4").mkdir()
+    (tmp_path / "wip4" / "meta.json").write_text(json.dumps({"pane": "%7"}))
+    assert recorded(name="wip4") == "s-writer"
+    scratch_publish.stamp(tmp_path / "wip4" / "meta.json", {"pane": "%8", "updating": "first"})
+    (tmp_path / "wip4" / "index.html").write_text("<title>first</title>")
+    scratch_publish.finished(tmp_path / "wip4" / "meta.json")
+    os.utime(tmp_path / "wip4" / "index.html", (time.time() - 5, time.time() - 5))
+    assert recorded(name="wip4") == "s-worker"
 
 
 def test_the_gallery_never_waits_for_the_author_search(tmp_path, monkeypatch):
