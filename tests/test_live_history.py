@@ -46,7 +46,7 @@ def history(monkeypatch, tmp_path):
     """agent-history stubbed at its Python boundary; returns a dict of sessions to serve
     and the list of windows opened."""
     sessions, opened = {}, []
-    monkeypatch.setattr(agent_history, "get", lambda sid: sessions.get(sid))
+    monkeypatch.setattr(agent_history, "get", lambda sid, _on=None: sessions.get(sid))
     monkeypatch.setattr(L.os.path, "isdir", lambda p: p == "/repo")
     monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
     monkeypatch.setattr(tmux, "list_panes", lambda: [
@@ -84,7 +84,7 @@ def test_resume_opens_the_indexed_command_in_its_directory(history, argv):
 def test_resume_with_no_tmux_server_starts_one(monkeypatch, tmp_path):
     # After a reboot no server runs, and the resume must start one rather than fail.
     # A real tmux on a private socket, nobody else's server.
-    monkeypatch.setattr(agent_history, "get", lambda sid: {**LIVE, "cwd": str(tmp_path)})
+    monkeypatch.setattr(agent_history, "get", lambda sid, _on=None: {**LIVE, "cwd": str(tmp_path)})
     # A trailing ';' would end the tmux command unescaped: it must reach the program.
     monkeypatch.setattr(L.accounts, "resume_command", lambda *_: ["sh", "-c", "sleep 30", "a;"])
     monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)

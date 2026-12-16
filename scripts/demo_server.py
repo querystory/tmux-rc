@@ -181,6 +181,9 @@ def install() -> None:
     if accounts:  # the fleet's own accounts, never a scan of this machine's config dirs
         accounts.report = lambda *_: {**demo.accounts(TWO_ACCOUNTS, _since_sign_in()),
                                       "shared": accounts.SHARED}
+        accounts.find = lambda config, provider=None: next(
+            (p for p in accounts.report()["profiles"] if p["dir"] == config
+             and provider in (None, p["provider"])), None)
     tmux.capture_pane = _capture
     tmux.capture_live = lambda pane_id: (_capture(pane_id), 0, "120")  # no history to page back
     if restore and hasattr(demo, "restore_seams"):
@@ -203,7 +206,6 @@ def install() -> None:
                                                    "ignored": [".env", "dist/"]}
         server.side_by_side.stamp = lambda: "demo"
         server.side_by_side.starts_on = lambda _repo: {"claude": "~/.claude", "codex": "~/.codex"}
-        server.side_by_side.account = lambda _label, config, _provider=None: config
         server.side_by_side.models = lambda *_: ["example/large-2", "example/small-2"]
         server.side_by_side.observe = lambda _states: None
         server.side_by_side.repos = lambda _dirs: ["/work/shop-api", "/work/docs-site"]

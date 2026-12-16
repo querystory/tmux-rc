@@ -243,7 +243,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   // window's tmux session gives it. One signed out since it was chosen stays, for Start to refuse.
   function onAccount(p, i) {
     const all = accounts().offered(p.provider), usual = all.find((a) => a.dir === src?.accounts?.[p.provider]);
-    if (all.length < 2 && !p.account) return ""; // no choice to make
+    if (!p.account && all.length < 2 && (!all.length || usual || !src?.accounts)) return ""; // no choice to make
     const list = all.filter((a) => a !== usual || a.dir === p.account);
     if (p.account && !list.some((a) => a.dir === p.account)) list.push({ dir: p.account, name: "Signed out" });
     return `<select data-account="${i}" aria-label="Account for ${esc(p.label)}"><option value="">Default account${usual ? ` (${esc(usual.name)})` : ""}</option>${list.map((a) => `<option value="${esc(a.dir)}"${a.dir === p.account ? " selected" : ""}>${esc(a.name)}</option>`).join("")}</select>`;
@@ -274,7 +274,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
       .then((d) => { mine[key] = d.models; fit(); }, () => { mine[key] = false; }).then(paint); // false: asked again if it is chosen again
   }
   async function look(same = false) {
-    const mine = ++asked, cwd = q("#compare-dir").value.trim();
+    const mine = ++asked, cwd = q("#compare-dir").value.trim(), usual = JSON.stringify(src?.accounts);
     src = null;
     if (same !== true) { catalogs = Object.create(null); picks.forEach((p) => { p.model = null; catalog(p); }); }
     paint(); // Start waits for this folder's answer, never runs on the last one's
@@ -282,6 +282,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
       const got = await request("/api/side-by-side/source", JSON_POST({ cwd })).catch((e) => ({ error: e.detail || "That folder could not be read." }));
       if (mine !== asked) return;
       src = got;
+      if (same === true && JSON.stringify(src.accounts) !== usual) { catalogs = Object.create(null); picks.forEach(catalog); } // another default account, other models
     }
     paint();
   }
@@ -319,7 +320,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     const [what, i] = Object.entries(e.target.dataset)[0]; // model or account, and whose
     picks[i][what] = e.target.value || null;
     if (what === "account") { say(""); catalog(picks[i]); }
-    paint(); q(`[data-${what}="${i}"]`).focus();
+    paint(); (q(`[data-${what}="${i}"]`) || q(`[data-drop="${i}"]`)).focus(); // its picker goes with the last choice
   });
   q("#compare-picks").addEventListener("click", (e) => { const i = e.target.closest("button")?.dataset.drop; if (i) { picks.splice(i, 1); say(""); paint(); } });
   q("#compare-go").onclick = async () => {

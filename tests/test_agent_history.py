@@ -34,12 +34,17 @@ def test_live_in_a_custom_config_dir_scans_that_dir(monkeypatch):
 
 
 def test_a_claude_session_outside_the_default_folders_is_asked_after_in_its_own(monkeypatch):
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     for home, own in (("/work/rye", True), (f"{Path.home()}/.claude-rye", False),
                       (f"{Path.home()}/.claude", False)):
         entry = {"session_id": "s-1", "harness": "claude", "source": f"{home}/projects/p/s-1.jsonl"}
         monkeypatch.setattr(agent_history, "_run", lambda *_, env=None, e=entry: {
             **e, **({"running": env["CLAUDE_CONFIG_DIR"]} if env else {})})
         assert agent_history.get("s-1").get("running") == (home if own else None)
+    # The last is in a default folder: a copy of it may be open in the account it resumes on.
+    assert agent_history.get("s-1", "/work/rye")["running"] == "/work/rye"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", "/work/one")  # the daemon's own: all it looks in
+    assert agent_history.get("s-1")["running"] == f"{Path.home()}/.claude"
 
 
 def test_a_codex_session_its_own_account_cannot_answer_for_is_unknown(monkeypatch):

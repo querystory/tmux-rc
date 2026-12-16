@@ -1326,7 +1326,7 @@ async def _resume_locked(sid: str, watcher, rec: dict, websocket, *, near: str =
             rec.update({**launched, **rec}, detail="resumed moments ago")  # this call's id
             return {"status": "already_running", "pane_id": pane}
         _resumed.pop(sid)  # that pane is gone; fall through to the registry
-    entry = await asyncio.to_thread(agent_history.get, sid)
+    entry = await asyncio.to_thread(agent_history.get, sid, account)
     if entry is None:
         return {"status": "rejected", "reason": "unknown session"}
     argv, cwd = entry.get("resume_argv") or [], entry.get("cwd") or ""

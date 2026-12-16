@@ -323,13 +323,6 @@ def create(cwd: str, prompt: str, picks: list[tuple[dict, str | None, str | None
         raise ValueError(f"The repository changed while this was open: {src['from']} is now at "
                          f"{src['base'][:8]}, with {src['uncommitted']} uncommitted. Check the "
                          "notes above, then start again.")
-    for launcher, _, config in picks:  # again: listing the models of the others took its time
-        account(launcher["label"], config, launcher.get("provider", ""))
-    unasked = {launcher.get("provider") for launcher, _, config in picks if not config}
-    if usual and any(usual.get(p) != at for p, at in starts_on(src["repo"]).items()
-                     if p in unasked):
-        raise ValueError("The default account changed while this was open. Check which account "
-                         "each agent is on, then start again.")
     folder = root() / run_id
     entries = []
     for n, (launcher, model, config) in enumerate(picks, 1):
@@ -343,6 +336,13 @@ def create(cwd: str, prompt: str, picks: list[tuple[dict, str | None, str | None
            "created": time.time(), "entries": entries, "pick": None}
     # Held until each window is on record, as a pick, and so a Continue, would find no pane.
     with _LOCK:
+        for launcher, _, config in picks:  # again: the wait was not short
+            account(launcher["label"], config, launcher.get("provider", ""))
+        unasked = {launcher.get("provider") for launcher, _, config in picks if not config}
+        if usual and any(usual.get(p) != at for p, at in starts_on(src["repo"]).items()
+                         if p in unasked):
+            raise ValueError("The default account changed while this was open. Check which account "
+                             "each agent is on, then start again.")
         made = []
         root().mkdir(mode=0o700, parents=True, exist_ok=True)
         folder.mkdir()  # outside the undo: if it exists it is another run's
@@ -483,6 +483,8 @@ async def carry_on(run_id: str, n: int, launchers: list[dict], watcher) -> tuple
             launcher = next((x for x in launchers if x["label"] == e["label"]), None)
             if not launcher:
                 raise ValueError(f"{e['label']} is no longer in the New session list.")
+            await asyncio.to_thread(account, e["label"], e.get("account"),
+                                    launcher.get("provider", ""))  # as the launcher is now
             args = ["--conversation", e["session"]] if e.get("session") else []  # Antigravity's
             opened = await asyncio.to_thread(_window, launcher, e["model"], e, n, run["repo"],
                                              *args)
@@ -659,7 +661,7 @@ def _sessions(entries: list[dict]) -> dict[str, dict]:
     for home in dict.fromkeys(live_in and [*live_in, *accounts.codex_homes()]) or [None]:
         agent_history.reconcile(home)
     for home in {e["account"] for e in entries if due.get(e["worktree"]) == "claude"
-                 and e.get("account") and not agent_history.default_claude(e["account"])}:
+                 and e.get("account") and not agent_history.scans(e["account"])}:
         agent_history.reconcile(claude_home=home)
     found = {cwd: {"session": s["session_id"], "source": s.get("source")}
              for cwd, s in agent_history.first_in(due).items()}

@@ -112,7 +112,17 @@ test("each agent in a comparison can be put on an account of its own", { skip },
     assert.equal(await pick(1, "account").count(), 0); // one login left: no choice
     await pick(0, "account").selectOption(""); // but the way back to it
     await page.waitForFunction(() => !document.querySelector("[data-account]"));
-    assert.deepEqual(sent, [[{ launcher: "Claude", model: "example/large-2", account: "~/.claude-personal" }, { launcher: "Claude", model: null }, { launcher: "Codex", model: null }]]);
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.drop), "0");
+    // The folder's default is another login by now: its models are asked for anew, and the one
+    // signed in is a choice again.
+    await page.route("**/api/side-by-side/source", async (r) => { const d = await (await r.fetch()).json(); d.accounts.claude = "~/.claude-gone"; await r.fulfill({ json: d }); });
+    const anew = page.waitForRequest("**/api/launchers/models");
+    await page.click("#compare-go"); await anew;
+    await page.waitForFunction(() => document.querySelector('[data-account="0"]'));
+    assert.deepEqual(await pick(0, "account").locator("option").allTextContents(), ["Default account", "Work"]);
+    const ask = (account) => page.request.post(new URL("/api/launchers/models", page.url()).href, { headers: { Origin: new URL(page.url()).origin }, data: { launcher: "Claude", account } }).then((r) => r.status());
+    assert.deepEqual([await ask("~/.claude-personal"), await ask("~/.codex")], [200, 502]); // the server's own answer
+    assert.deepEqual(sent.slice(0, 1), [[{ launcher: "Claude", model: "example/large-2", account: "~/.claude-personal" }, { launcher: "Claude", model: null }, { launcher: "Codex", model: null }]]);
   } finally { await api.close(); }
 });
 

@@ -418,10 +418,12 @@ def test_continuing_stays_on_the_entrys_account(client, repo, logins, monkeypatc
     assert carry_on(client, run).json()["how"] == "started"  # no session was found
     assert ran_on(e)[0] == str(rye)
     close()
-    (rye / ".claude.json").rename(rye / "signed-out")
-    assert carry_on(client, run).json()["detail"] == (
-        "Claude: that account is no longer signed in here.")
-    (rye / "signed-out").rename(rye / ".claude.json")
+    # The name now starts another vendor's agent: never on this account.
+    was = os.environ["TMUXRC_LAUNCHERS"]
+    monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps([
+        agent("codex", "true") | {"label": "Claude"}]))
+    assert "no longer signed in" in carry_on(client, run).json()["detail"]
+    monkeypatch.setenv("TMUXRC_LAUNCHERS", was)
     # Its session found: resumed, by a stub, there too, though Move left a newer copy elsewhere.
     stub = logins / "bin/claude"
     stub.parent.mkdir()
@@ -431,10 +433,14 @@ def test_continuing_stays_on_the_entrys_account(client, repo, logins, monkeypatc
     monkeypatch.setenv("PATH", f"{stub.parent}:{os.environ['PATH']}")  # tmux takes its client's
     sbs.change(run["id"], lambda r: r["entries"][0].update(session="s-1"))
     monkeypatch.setattr(sbs.live, "_resumed", {})
-    monkeypatch.setattr(sbs.agent_history, "get", lambda sid: {
+    monkeypatch.setattr(sbs.agent_history, "get", lambda sid, _on=None: {
         "session_id": sid, "harness": "claude", "cwd": e["worktree"], "title": "Salt",
         "source": f"{logins}/.claude/projects/p/{sid}.jsonl",
         "resume_argv": ["claude", "--resume", sid]})
+    (rye / ".claude.json").rename(rye / "signed-out")
+    assert carry_on(client, run).json()["detail"] == (
+        "Claude: that account is no longer signed in here.")
+    (rye / "signed-out").rename(rye / ".claude.json")
     assert carry_on(client, run).json()["how"] == "resumed"
     assert ran_on(e)[0] == str(rye)
     assert (Path(e["worktree"]) / "args.txt").read_text() == "--resume s-1\n"
@@ -625,7 +631,7 @@ def test_a_closed_pick_is_resumed_where_it_worked_and_is_the_entrys_again(client
     e = run["entries"][0]
     sbs.change(run["id"], lambda r: r["entries"][0].update(session="s-1"))
     monkeypatch.setattr(sbs.live, "_resumed", {})
-    monkeypatch.setattr(sbs.agent_history, "get", lambda sid: {
+    monkeypatch.setattr(sbs.agent_history, "get", lambda sid, _on=None: {
         "session_id": sid, "harness": "codex", "cwd": e["worktree"], "title": "Salt",
         "resume_argv": ["codex", "resume", sid]})
     monkeypatch.setattr(sbs.live.accounts, "resume_command",  # a stub, never a real agent
@@ -784,7 +790,7 @@ def test_what_cannot_be_continued_says_why(client, repo, monkeypatch):
     tree = Path(run["entries"][0]["worktree"])
     sbs.change(run["id"], lambda r: r["entries"][0].update(session="s-1"))
     monkeypatch.setattr(sbs.live, "_resumed", {})
-    monkeypatch.setattr(sbs.agent_history, "get", lambda _sid: {
+    monkeypatch.setattr(sbs.agent_history, "get", lambda _sid, _on=None: {
         "session_id": "s-1", "running_unknown": True, "cwd": str(tree),
         "resume_argv": ["codex", "resume", "s-1"]})
     answer = carry_on(client, run)
