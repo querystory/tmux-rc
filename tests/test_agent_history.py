@@ -41,8 +41,10 @@ def test_a_claude_session_outside_the_default_folders_is_asked_after_in_its_own(
         monkeypatch.setattr(agent_history, "_run", lambda *_, env=None, e=entry: {
             **e, **({"running": env["CLAUDE_CONFIG_DIR"]} if env else {})})
         assert agent_history.get("s-1").get("running") == (home if own else None)
-    # The last is in a default folder: a copy of it may be open in the account it resumes on.
-    assert agent_history.get("s-1", "/work/rye")["running"] == "/work/rye"
+    # The last is in a default folder: what counts is the copy in the account it resumes on,
+    # also where the first look covered that one, as it can't say which copy is open.
+    for account in ("/work/rye", f"{Path.home()}/.claude-rye"):
+        assert agent_history.get("s-1", account)["running"] == account
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", "/work/one")  # the daemon's own: all it looks in
     assert agent_history.get("s-1")["running"] == f"{Path.home()}/.claude"
 
