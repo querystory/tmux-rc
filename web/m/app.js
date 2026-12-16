@@ -374,8 +374,8 @@ function navigate(id = null, nextView = "summary", { mode, acct = accounts.key()
 
 const prEntries = setupPrEntries({ request, html, text, repaint: () => { renderRichContent(panes.find((p) => p.pane_id === active)); renderList(); } });
 const prs = setupPrs({ licon, picker: headerPicker, entries: prEntries, request, post, text, paneName, paneLink, notice: (...a) => notice(...a), opened: (id) => openLaunched(id),
-  pane: (id) => panes.find((p) => p.pane_id === id && AGENT_TOOLS.has(p.tool)), send: (pane, line, repo) => askSend({ pane: mergeTo(repo) || pane, text: line }, "the pull request's button",
-    (p) => { mergeTos[repo] = viewerKey(p); try { localStorage.setItem(MERGE_KEY, JSON.stringify(mergeTos)); } catch {} }) });
+  pane: (id) => panes.find((p) => p.pane_id === id && AGENT_TOOLS.has(p.tool)), send: (pane, line, repo, here) => askSend({ pane: !here && mergeTo(repo) || pane, text: line }, "the pull request's button",
+    here ? null : (p) => { mergeTos[repo] = viewerKey(p); try { localStorage.setItem(MERGE_KEY, JSON.stringify(mergeTos)); } catch {} }) });
 // Who a repository's merges go to, once picked in the sheet: one coordinator, say. It holds while
 // that pane lives; after, they go to the PR's own session again.
 const MERGE_KEY = "tmuxrc-merge-to";
@@ -1519,8 +1519,8 @@ function renderRichContent(pane) {
 // The rest of the Links: this pane's pages open in Scratch, filtered to it; its PRs unfold here.
 $("more-pages").onclick = () => { scratchFrom = active; openPage("scratch"); };
 $("more-prs").onclick = () => foldPrs($("more-prs").getAttribute("aria-expanded") !== "true");
-// Merge, on a PR in a pane's overview, asks the pane you are in.
-$("link-section").addEventListener("click", (e) => { const node = e.target.closest("[data-act]")?.closest(".pr-entry"); if (node) prs.ask(node._pr, panes.find((p) => p.pane_id === active && AGENT_TOOLS.has(p.tool))); });
+// Merge, on a PR in a pane's overview, asks the agent you are with, and no other.
+$("link-section").addEventListener("click", (e) => { const node = e.target.closest("[data-act]")?.closest(".pr-entry"); const here = panes.find((p) => p.pane_id === active && AGENT_TOOLS.has(p.tool)); if (node) prs.ask(node._pr, here, !!here); });
 function foldPrs(open) { $("more-prs").setAttribute("aria-expanded", String(open)); show("pr-more", open); }
 for (const id of ["more-pages", "more-prs"]) $(id).insertAdjacentHTML("beforeend", licon(id === "more-prs" ? "chevronDown" : "chevron", 14));
 for (const [id, name] of [["screen-group", "external"], ["pr-group", "pullRequest"], ["page-group", "images"]]) $(id).firstChild.insertAdjacentHTML("afterbegin", licon(name, 15));

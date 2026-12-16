@@ -84,6 +84,7 @@ test("a question's pull request opens where it is asked, and reads a file's chan
     assert.deepEqual(await page.locator("#pr-links .pr-from").allTextContents(), ["Merge"]); // a ready one in the pane's list has it
     await page.locator("#pr-links").getByRole("button", { name: "Merge" }).click();
     assert.match(await page.textContent("#send-what"), /^Send "merge https:.*\/413" to refunds\?$/); // the pane you are in
+    assert.ok(!await page.isVisible("#send-to-picker")); // whoever its repository's merges go to from the list
     await page.click("#send-cancel");
     assert.equal(await page.locator("#pr-links .pr-body").count(), 0); // and that opened nothing
     for (const open of [1, 0]) { // its arrow opens it, and shuts it

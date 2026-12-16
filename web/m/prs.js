@@ -43,7 +43,7 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   // The user's one move, whoever is known to make it: each drafts a line in the send sheet.
   const move = (p) => p.state === "ready" ? ["Merge", `merge ${p.url}`] : p.state !== "call" ? null : p.threads === null ? ["Check threads", `check whether every review thread of ${p.url} is resolved, and tell me`] : ["Ask again", `ask ${p.people.join(" and ")} to review ${p.url} again`];
   const button = (p) => move(p) ? `<button type="button" class="${p.state === "ready" ? "primary" : ""}" data-act="send">${move(p)[0]}</button>` : "";
-  const ask = (p, to) => send(to, move(p)[1], p.repo);
+  const ask = (p, to, here) => send(to, move(p)[1], p.repo, here); // `here`: that one, with no other to choose
   function own(p) {
     const live = pane(p.pane);
     return { from: live ? `${p.listed ? "listed in " : ""}<a data-pane="${esc(p.pane)}">${esc(paneName(live))}</a>` : p.session_id ? "closed" : "",
