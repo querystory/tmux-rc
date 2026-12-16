@@ -4,6 +4,7 @@ import csv
 import json
 import subprocess
 import time
+from threading import Event
 from types import SimpleNamespace
 
 import pytest
@@ -356,8 +357,8 @@ def test_a_clone_is_fetched_once_in_a_while_and_never_for_pull_refs(monkeypatch)
     monkeypatch.setattr(pr_git, "fetch", lambda _at, *refs: ran.append(refs))
     clones = pr_git.Clones()
     clones._at[REPO] = "/x/.git"
-    clones.look(REPO, {4})
-    clones.look(REPO, {4})
+    list(clones.refresh({REPO: {4}}, Event()))
+    list(clones.refresh({REPO: {4}}, Event()))
     (args,) = ran
     assert not any("refs/pull" in a for a in args)
     assert sum("screenshots" in a for a in args) == 1  # that PR's, not everyone's

@@ -1,11 +1,14 @@
 """What local git says of a pull request (openbus/pr_git.py), over real repositories."""
 import io
+import os
 import subprocess
+import time
+from threading import Event
 
 import pytest
 from PIL import Image
 
-from openbus import pr_git
+from openbus import pr_git, pr_lines
 from openbus.pr_git import Clones, kind
 from openbus.pr_lines import DIFF, WIDE, patch
 
@@ -52,7 +55,7 @@ def clone(tmp_path):
 def _facts(clone, branch="bed", base="main"):
     clones = Clones()
     clones.find([{"key": str(clone.copy / ".git"), "path": str(clone.copy)}], {REPO})
-    clones.look(REPO, set())
+    clones.look(REPO)
     return clones, clones.facts(REPO, base, branch)
 
 
@@ -119,8 +122,8 @@ def test_the_fetch_brings_the_shots_of_the_prs_asked_for(clone, tmp_path):
     clone("reset", "-q", "--hard", "HEAD~1")
     clones, _ = _facts(clone)
     clone("remote", "set-url", "origin", str(remote))
-    clones._fetched.clear()
-    clones.look(REPO, {7, 9})  # CI's refs go once a PR closes: 9's is not there
+    # CI's refs go once a PR closes: 9's is not there
+    assert list(clones.refresh({REPO: {7, 9}}, Event())) == [None]
     assert clone("for-each-ref", "--format=%(refname)", "refs/screenshots") == (
         "refs/screenshots/pr-7")
     assert clone("rev-parse", "origin/pushed-since")
@@ -130,6 +133,29 @@ def test_the_fetch_brings_the_shots_of_the_prs_asked_for(clone, tmp_path):
     for asked in ((REPO, 7, "diff", "beds"), (REPO, 7, "head", "../beds"), ("else/where", 7,
                                                                             "head", "beds")):
         assert clones.shot(*asked, 120) is None
+
+
+def test_a_remote_that_never_answers_holds_up_no_other(clone, tmp_path, monkeypatch):
+    slow = tmp_path / "src" / "pond"
+    subprocess.run(["git", "clone", "-q", str(clone.copy), str(slow)], check=True)
+    subprocess.run(["git", "clone", "-q", "--bare", str(clone.copy), str(tmp_path / "r.git")],
+                   check=True)
+    clone("push", "-q", str(tmp_path / "r.git"), "HEAD:refs/heads/pushed-since")
+    clone("remote", "set-url", "origin", str(tmp_path / "r.git"))
+    # A login's helper waiting on a locked keyring, say: a child of git's that never ends.
+    pid = tmp_path / "pid"
+    for key, value in (("remote.origin.url", "git@example.invalid:pond.git"),
+                       ("core.sshCommand", f"echo $$ > {pid}; sleep 600; :")):
+        subprocess.run(["git", "-C", str(slow), "config", key, value], check=True)
+    monkeypatch.setattr(pr_lines, "FETCH_LIMIT", 3)
+    clones, began = Clones(), time.monotonic()
+    clones._at = {REPO: str(clone.copy / ".git"), "example-org/pond": str(slow / ".git")}
+    ready = clones.refresh({REPO: set(), "example-org/pond": set()}, Event())
+    next(ready)
+    assert clone("rev-parse", "origin/pushed-since") and time.monotonic() - began < 3
+    assert list(ready) == [] and time.monotonic() - began < 10
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(pid.read_text()), 0)
 
 
 def test_a_files_changed_lines(clone, monkeypatch):

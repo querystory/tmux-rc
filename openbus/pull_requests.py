@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event
@@ -185,8 +186,12 @@ class Board:
                 self._indexed = time.time()
                 if opened := {k: sid for k, (sid, _) in self._openers.items()
                               if sid in self._panes and k not in tracked}:
-                    self._fill({**opened, **tracked}, rows, states)
+                    tracked = {**opened, **tracked}
+                    self._fill(tracked, rows, states)
             self._complete = True
+            # The network after all of that, so nothing known here waits for it.
+            for _ in self._fetched(tracked, states):
+                self._fill(tracked, rows, states)
         except Exception:
             logger.warning("pull requests: can't be read", exc_info=True)
             self._failed = "the pull requests can't be read"
@@ -209,6 +214,17 @@ class Board:
                 out[key] = opener
         self._openers = out
 
+    def _shown(self, repo: str, states: list[dict]) -> set[int]:
+        """The repository's PRs whose screenshots are shown: open, on a pane, with some moved."""
+        on_panes = _refs(states)
+        return {k[1] for k, row in self.export.prs.items() if k[0] == repo and k in on_panes
+                and row["moved"] and row["state"] == "OPEN"}
+
+    def _fetched(self, tracked: dict[tuple[str, int], str | None],
+                 states: list[dict]) -> Iterator[None]:
+        return self.clones.refresh({repo: self._shown(repo, states) for repo, _ in tracked}
+                                   if self.export.source else {}, self._stopping)
+
     def _fill(self, tracked: dict[tuple[str, int], str | None], rows: list[dict],
               states: list[dict]) -> None:
         """Look the `tracked` PRs up in the export and in local git, and keep those still open."""
@@ -229,9 +245,8 @@ class Board:
         for repo in sorted({repo for repo, _ in tracked}):
             if self._stopping.is_set():
                 return
-            shot = {k[1] for k, row in self.export.prs.items() if k[0] == repo and k in on_panes
-                    and row["moved"] and row["state"] == "OPEN"}
-            clone = self.clones.look(repo, shot) if self.export.source else None
+            shot = self._shown(repo, states)
+            clone = self.clones.look(repo) if self.export.source else None
             for key in (k for k in tracked if k[0] == repo):
                 if row := self.export.prs.get(key):
                     found[key] = facts(row, self.clones.facts(repo, row["base"], row["branch"])

@@ -89,7 +89,9 @@ Not GitHub's API, whose quota a page that refreshes would keep drawing on. Inste
   is read when its files change; a bucket is looked at every fifteen minutes at most, and copied
   when its files are new. The watcher's own lookup of titles reads the same export.
 - **Local git**, in the clones the panes work in or beside them: sizes, conflicts, and when the
-  branch was last written to, after one ordinary fetch every five minutes at most. Git is asked
+  branch was last written to, after one ordinary fetch every five minutes at most. What the clones
+  already hold is shown first, and they are fetched side by side after it: one whose login waits on
+  a locked keyring once held every other up for two minutes. Git is asked
   by one module for this and for pr-lines, so what keeps a clone safe is written once. Only the
   base differs: the export names the branch a pull request goes into, so one that conflicts,
   which GitHub makes no test merge of, still has its size here.

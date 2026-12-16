@@ -3,8 +3,11 @@ cleanly, and when it was last written to."""
 from __future__ import annotations
 
 import io
+import queue
 import time
+from collections.abc import Iterator
 from pathlib import Path
+from threading import Event, Thread
 
 from PIL import Image
 
@@ -62,18 +65,42 @@ class Clones:
             self._at[repo] = next((str(at / ".git") for at in tried if (at / ".git").is_dir()
                                    and (github_repository(str(at)) or "").lower() == repo), None)
 
-    def look(self, repo: str, shots: set[int]) -> str | None:
-        """Read the clone's branches afresh, for the facts() that follow, after an ordinary fetch
-        when the last is old, with the screenshots CI pushed for the PRs of `shots`. Returns
-        the clone's git folder, if it has one here."""
+    def refresh(self, shots: dict[str, set[int]], stopping: Event) -> Iterator[None]:
+        """Fetch the clones of these repositories whose last fetch is old, with the screenshots CI
+        pushed for the PRs given, and yield as each that brought something is done. All at once:
+        one whose remote or login never answers holds up no other."""
+        done, due = queue.Queue(), {
+            at: numbers for repo, numbers in shots.items()
+            if (at := self._at.get(repo)) and time.time() - self._fetched.get(at, 0) >= FETCH}
+
+        def one(at: str, numbers: set[int]) -> None:
+            def refs() -> str | None:
+                return git(at, "for-each-ref", "refs/remotes/origin", "refs/screenshots")
+            was = refs()
+            # As patterns: a ref named outright that isn't there fails the whole fetch.
+            fetch(at, "+refs/heads/*:refs/remotes/origin/*",
+                  *(f"+refs/screenshots/pr-{n}*:refs/screenshots/pr-{n}*" for n in numbers))
+            done.put(refs() != was)
+
+        for at, numbers in due.items():
+            self._fetched[at] = time.time()
+            Thread(target=one, args=(at, numbers), daemon=True).start()
+        left = len(due)
+        while left and not stopping.is_set():
+            try:
+                brought = done.get(timeout=1)
+            except queue.Empty:
+                continue
+            left -= 1
+            if brought:
+                yield
+
+    def look(self, repo: str) -> str | None:
+        """Read the branches the clone has, for the facts() that follow. Returns the clone's git
+        folder, if it has one here."""
         self._heads[repo] = {}
         if not (at := self._at.get(repo)):
             return None
-        if time.time() - self._fetched.get(at, 0) >= FETCH:
-            self._fetched[at] = time.time()
-            # As patterns: a ref named outright that isn't there fails the whole fetch.
-            fetch(at, "+refs/heads/*:refs/remotes/origin/*",
-                  *(f"+refs/screenshots/pr-{n}*:refs/screenshots/pr-{n}*" for n in shots))
         for line in (git(at, "for-each-ref", "--format=%(objectname) %(refname:lstrip=3) "
                          "%(symref:lstrip=3)", "refs/remotes/origin") or "").splitlines():
             oid, name, main = line.split(" ")

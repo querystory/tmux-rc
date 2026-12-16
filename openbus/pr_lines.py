@@ -4,13 +4,16 @@ nothing more is known of them. One that can't be read this way is absent, and st
 from __future__ import annotations
 
 import os
+import signal
 import subprocess
 import time
+from contextlib import suppress
 from threading import Lock, Thread
 
 from .repository import github_repository
 
 EVERY = 300  # seconds between two fetches of one pull request
+FETCH_LIMIT = 60  # and that one may take
 DIFF, WIDE = 400, 500  # changed lines shown of a file, and the characters of each
 LARGE = "core.bigFileThreshold=2m"  # git reads no lines of a file past this, so a patch stays small
 REFS = "refs/tmux-rc/pull/"  # the app's own, so pruning them touches no one else's
@@ -21,14 +24,22 @@ _DIFF = ("--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "-M",
 
 def git(clone: str, *args: str, timeout: float = 30, text: bool = True) -> str | bytes | None:
     """git's output; None when it fails. It never asks for a password (a session of its own has
-    no terminal for ssh to ask on), and takes no optional lock an agent in the clone could hit."""
+    no terminal for ssh to ask on), and takes no optional lock an agent in the clone could hit.
+    Out of time, all it started ends with it: a login's helper can wait for ever on a keyring."""
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0",
            "GIT_ASKPASS": "false", "SSH_ASKPASS_REQUIRE": "never"}
     try:
-        return subprocess.run(["git", "--git-dir", clone, *args], capture_output=True, env=env,
-                              timeout=timeout, check=True, stdin=subprocess.DEVNULL,
+        with subprocess.Popen(["git", "--git-dir", clone, *args], stdout=subprocess.PIPE, env=env,
+                              stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
                               start_new_session=True, **(
-                                  {"text": True, "errors": "replace"} if text else {})).stdout
+                                  {"text": True, "errors": "replace"} if text else {})) as child:
+            try:
+                out = child.communicate(timeout=timeout)[0]
+            except subprocess.TimeoutExpired:
+                with suppress(ProcessLookupError):
+                    os.killpg(child.pid, signal.SIGKILL)
+                return None
+            return None if child.returncode else out
     except (OSError, subprocess.SubprocessError):
         return None
 
@@ -39,7 +50,7 @@ def fetch(clone: str, *refs: str, prune: bool = False) -> bool:
                "-c", "remote.origin.pruneTags=false", "fetch", "--quiet", "--no-tags",
                "--no-write-fetch-head", "--no-recurse-submodules", "--refmap=", *(
                    ["--prune"] if prune else []), "origin", *refs,
-               timeout=120) is not None
+               timeout=FETCH_LIMIT) is not None
 
 
 def changes(clone: str, at: str) -> dict:
