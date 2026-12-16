@@ -30,7 +30,7 @@ const SHOTS = [
   ["website-usage-phone", PHONE, "light", "#view=usage"], // docs/big-fleet.md: every plan on one screen
   ["website-dashboard", WIDE, "light", "#view=dashboard"],
   ["website-restore", WIDE, "light", "#view=restore", afterReboot],
-  ["website-restore-phone", PHONE, "light", "#view=restore", afterReboot],
+  ["website-restore-phone", PHONE, "light", "#view=restore", async (page) => { await afterReboot(page); await page.locator('details:has([data-session="shop-api"])').evaluate((d) => { d.open = false; }); }], // folded, so heading, rows and the floating Restore all fit
   ["website-stale-phone", PHONE, "light", "#view=stale"], // docs/big-fleet.md: the Idle tab, nothing ticked
   // Old sessions (docs/design/stale-sessions.md): the dashboard's memory warning, the list's
   // row and group, the view to stop them in, two ticked, and its reader.
@@ -115,6 +115,13 @@ const SHOTS = [
   ["wide-scratch", WIDE, "light", "#view=scratch", stillFrame],
   // New session's sheet, a file on the pane's composer, and a reply's code blocks with Copy.
   ["mobile-new-session", PHONE, "light", "", (page) => page.click("#new-window")],
+  // Side by side (docs/design/side-by-side.md): New session's compare mode, its row in the
+  // list, the runs waiting on a pick, and one of them with two reports in.
+  ["mobile-compare-new", PHONE, "light", "", composeRun],
+  ["mobile-compare-list", PHONE, "light", ""],
+  ["mobile-compare-runs", PHONE, "light", "#view=compare", async (page) => { await page.click('[data-act="runs"]'); await page.waitForSelector(".sbs-run"); }],
+  ["mobile-compare", PHONE, "light", "#view=compare", compareRun],
+  ["wide-compare", WIDE, "light", "#view=compare", compareRun],
   ["mobile-attach", PHONE, "light", "#pane=%259", attachFile],
   ["mobile-copy-block", PHONE, "light", "#pane=%2510"],
 ];
@@ -130,6 +137,21 @@ async function stillFrame(page, selector = ".scratch-frame") {
   await frame.waitForLoadState();
   await frame.addStyleTag({ content: STILL });
   return frame;
+}
+// A run being set up: one harness twice with two models.
+async function composeRun(page) {
+  await page.click("#new-window");
+  await page.click("#launch-several");
+  await page.fill("#compare-dir", "/work/shop-api");
+  await page.fill("#compare-prompt", "Importing an empty CSV throws. Make it import zero rows, and add a test.");
+  for (const n of [0, 1]) {
+    await page.click('#launch-choices button:has-text("OpenCode")');
+    await page.selectOption(`#compare-picks [data-model="${n}"]`, { index: n + 1 });
+  }
+  await page.locator("#compare-prompt").blur();
+}
+async function compareRun(page) {
+  await page.waitForSelector(".sbs-pages img:not([hidden])"); // the one run waiting opens at once
 }
 // A small invented file picked through the composer's Attach button (its chooser).
 async function attachFile(page) {
@@ -444,6 +466,8 @@ try {
       // sub-agent rows fit below one actionable card. Other shots keep all states. As in
       // noTmux: no timeout on what may be a long poll, and a page gone under it is dropped.
       // Stale sessions and the memory warning likewise show in their own shots only.
+      // So does the comparison waiting on a pick.
+      if (!name.includes("compare")) await page.route("**/api/side-by-side", (route) => route.fulfill({ json: { runs: [], most: 4 } }));
       await page.route("**/api/state*", async (route) => {
         try {
           const response = await route.fetch({ timeout: 0 }), data = await response.json();

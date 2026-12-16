@@ -35,6 +35,9 @@ class _Watcher:
     def state_version(self):
         return 1
 
+    def pane_birth(self, _pane_id):
+        return None  # tmux is asked
+
     def digest(self):
         return [
             {"pane_id": "%1", "label": "work", "session": "dev", "window_index": "3",
