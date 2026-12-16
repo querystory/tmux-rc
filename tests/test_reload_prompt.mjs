@@ -190,7 +190,7 @@ test("a draft under a scratch page: its page by title, opened with the draft in 
     await tap(page, DRAFT);
     await says(page, "#viewer-reply", "use the second");
     assert.equal(await page.locator("#viewer-title").textContent(), "Checkout flow, two variants");
-    assert.match(page.url(), /open=%2Fscratch%2Fcheckout-variants/);
+    assert.ok(page.url().includes(`open=${VARIANTS}`));
   }
   await page.locator("#viewer-reply").fill("");
   await page.click("#close-viewer");
@@ -212,7 +212,7 @@ test("a scratch draft whose session has closed, or whose page moved or was archi
   assert.equal(await reload(page), `You’ll lose: | ${DRAFT}`);
   await tap(page, DRAFT);
   await says(page, "#viewer-reply", "use the second"); // to read or copy with no pane
-  await page.click("#viewer-send");
+  await page.click("#viewer-send", { force: true }); // greyed, it says why
   assert.equal(await page.locator("#viewer-status").textContent(), "Choose the pane to send to.");
   await page.click("#close-viewer");
 
@@ -222,12 +222,22 @@ test("a scratch draft whose session has closed, or whose page moved or was archi
   assert.match(await page.locator("#viewer-status").textContent(), /^This page takes no messages now\./);
   await page.click("#close-viewer");
 
-  const { pane_id: pane, birth } = (await (await page.request.get(`${api.base}/api/state`)).json()).panes.find((p) => p.pane_id === "%9");
-  to = { pane, birth }; // moved on another device
+  const { panes } = await (await page.request.get(`${api.base}/api/state`)).json(), where = (id) => { const { pane_id: pane, birth } = panes.find((p) => p.pane_id === id); return { pane, birth }; };
+  const goesTo = async ({ pane, birth }) => {
+    await page.waitForFunction((key) => document.getElementById("viewer-move").value === key, `${pane}@${birth}`);
+    await says(page, "#viewer-reply", "use the second");
+    assert.equal(await page.locator("#viewer-send").getAttribute("aria-disabled"), "false");
+  };
+  to = { pane: null, birth: null }; // closed, then another pane picked for the page
   await reload(page); await tap(page, DRAFT);
   await says(page, "#viewer-reply", "use the second");
-  assert.equal(await page.locator("#viewer-move").inputValue(), `${pane}@${birth}`);
-  assert.equal(await page.locator("#viewer-send").getAttribute("aria-disabled"), "false");
+  to = where("%9");
+  await page.locator("#viewer-move").evaluate((select, key) => { select.value = key; select.dispatchEvent(new Event("change")); }, `${to.pane}@${to.birth}`);
+  await goesTo(to);
+  await page.click("#close-viewer");
+  to = where("%1"); // moved on another device
+  await reload(page); await tap(page, DRAFT);
+  await goesTo(to);
 });
 
 test("a sidebar Reply: its pane opens with the draft", opts, async () => {
@@ -243,7 +253,7 @@ test("a draft for the assistant, with no chat running", opts, async () => {
   const page = await open("", { size: demo.WIDE });
   await page.click("#chat");
   await type(page, "which one broke", "#chat-input");
-  await page.locator('#launch-dialog [aria-label="Close"], #close-launch').first().click();
+  await page.click("#voice-close");
   assert.equal(await reload(page), "You’ll lose: | a draft for the assistant");
   await tap(page, "a draft for the assistant");
   await says(page, "#chat-input", "which one broke");
