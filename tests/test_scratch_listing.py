@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from openbus import agent_history, scratch
+from openbus import agent_history, scratch, scratch_publish
 from openbus.server import WEB_DIR
 
 STYLE = WEB_DIR / "m" / "style.css"
@@ -173,6 +173,22 @@ def test_the_session_in_the_named_pane_is_recorded_not_guessed(tmp_path, monkeyp
     (tmp_path / "wip2" / "meta.json").write_text(json.dumps({"pane": "%7"}))
     assert not scratch.record(item, states)
     assert scratch.named(tmp_path, "wip2")["session_id"] is None
+    # A worker names its pane and lands the page between two scans: still the worker's.
+    (tmp_path / "wip3").mkdir()
+    (tmp_path / "wip3" / "meta.json").write_text(json.dumps({"pane": "%7"}))
+    assert recorded(name="wip3") == "s-writer"
+    (tmp_path / "wip3" / "meta.json").write_text(json.dumps({  # no scan sees it pending
+        **json.loads((tmp_path / "wip3" / "meta.json").read_text()), "pane": "%8"}))
+    page = tmp_path / "wip3" / "index.html"
+    page.write_text("<title>w</title>")
+    os.utime(page, (time.time() + 5, time.time() + 5))
+    assert recorded(name="wip3") == "s-worker"
+    # A producer regenerating it from another pane (stamp, then finished) keeps its writer.
+    scratch_publish.stamp(folder / "meta.json", {"pane": "%8", "updating": "again"})
+    (folder / "index.html").write_text("<title>again</title>")
+    scratch_publish.finished(folder / "meta.json")
+    os.utime(folder / "index.html", (time.time() - 5, time.time() - 5))
+    assert recorded() == "s-writer"
 
 
 def test_the_gallery_never_waits_for_the_author_search(tmp_path, monkeypatch):

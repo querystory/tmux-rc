@@ -596,19 +596,20 @@ def annotate(meta: Path, root: Path, field: str, value: str, inode: int = 0,
 def record(item: dict, states: list[dict] | None) -> bool:
     """Note in meta.json which agent session runs in the pane it names: the folder's writer,
     recorded rather than guessed later from who mentioned its path. Once, replacing only a
-    guess, or while its page is still in progress, the pane a worker named over its
-    orchestrator's. Never during or after a revision: a reviser in another pane names that
-    pane, and the page stays its author's. Only a session already running when meta.json
-    was written, and never in a Codex pane or a Codex daemon's, which name whoever started
-    Codex: those are left to the transcript search (resolve). False to try again later:
-    `states` not known yet (None), an agent there that cannot be told apart for now, or
-    meta.json rewritten meanwhile."""
+    guess, or a pane named before its page landed: a worker's over its orchestrator's, even
+    if the page landed between two scans. Never during or after a revision: a reviser in
+    another pane names that pane after the page, and the page stays its author's. Only a
+    session already running when meta.json was written, and never in a Codex pane or a
+    Codex daemon's, which name whoever started Codex: those are left to the transcript
+    search (resolve). False to try again later: `states` not known yet (None), an agent
+    there that cannot be told apart for now, or meta.json rewritten meanwhile."""
     if states is None:
         return False
     session, pane_id = item["recorded"]
     pane = next((s for s in states if s.get("pane_id") == item["pane"]), None)
     if (not pane or item["revising"] or pane_id == item["pane"]
-            or (pane_id and not item["pending"]) or pane.get("tool") == "codex"
+            or (pane_id and not item["pending"] and item["named"] > _landed(item))
+            or pane.get("tool") == "codex"
             or item["pane"] in daemon_panes()):
         return True
     try:
@@ -623,6 +624,14 @@ def record(item: dict, states: list[dict] | None) -> bool:
                     found.session_id, item["inode"], was=session,
                     also={"agent_pane": item["pane"]},  # as read: a rewrite since, retried
                     expect={"pane": item["pane"], "agent_pane": pane_id, "updating": None})
+
+
+def _landed(item: dict) -> float:
+    """When its page was last written; never, for one gone meanwhile."""
+    try:
+        return item["page"].stat().st_mtime
+    except (AttributeError, OSError):
+        return 0.0
 
 
 @contextlib.contextmanager
