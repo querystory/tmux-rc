@@ -306,6 +306,8 @@ def test_registry_pane_counts_only_if_its_process_runs_there(history, monkeypatc
     assert tmux.running_pane({"pid": os.getpid(), "tmux_pane": "%1"}) == "%1"  # real /proc walk
     monkeypatch.setattr(tmux, "pane_pid", lambda pane_id: "999999999")
     assert tmux.running_pane({"pid": os.getpid(), "tmux_pane": "%1"}) is None
+    monkeypatch.setattr(tmux, "pane_pid", lambda pane_id: pytest.fail("the watcher knew"))
+    assert tmux.running_pane({"pid": os.getpid(), "tmux_pane": "%1"}, str(os.getppid())) == "%1"
 
 
 @pytest.mark.parametrize(("entry", "args"), [
@@ -502,3 +504,15 @@ def test_codex_thread_is_found_by_its_name_in_the_pane_title(tmp_path, monkeypat
                                           '"session-id", "thread-title"]\n')
     bar("gpt-6 medium", "0000aaaa-0000-7000-8000-000000000009", "Pick an export format")
     assert pane("t1") is None
+
+
+def test_a_codex_session_is_asked_after_in_the_account_it_is_in(monkeypatch):
+    asked = []
+
+    def run(*_args, env=None):
+        asked.append((env or {}).get("CODEX_HOME"))
+        return {"harness": "codex", "session_id": "t1", "running": bool(env),
+                "source": "/x/.codex-b/sessions/2026/01/02/rollout-t1.jsonl"}
+    monkeypatch.setattr(agent_history, "_run", run)
+    assert agent_history.get("t1")["running"] is True
+    assert asked == [None, "/x/.codex-b"]
