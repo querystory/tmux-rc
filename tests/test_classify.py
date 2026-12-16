@@ -1554,6 +1554,8 @@ def test_a_quote_matches_whole_words_only():
     assert not found("Proceed?", 'printf "Proceed?"; rm -r build', row=True)
     assert not found("Proceed?", "echo Proceed?", row=True)
     assert not found("Proceed?", "[Proceed?", row=True)
+    assert found("Proceed?", "find ⌕\n⌕ Proceed?", row=True) == ["⌕ Proceed?"]
+    assert found("Proceed?", "find ⌕\nProceed?", row=True) == ["Proceed?"]
     assert found("go go", "echo go\ngo go\n", row=True) == ["go go"]
     assert not found("Deploy", "Deploy (production)", row=True)
     assert found("Deploy", "Deploy (1 of 3)", row=True) == ["Deploy (1 of 3)"]
@@ -1574,6 +1576,8 @@ def test_codex_link_repeat_must_spell_its_target():
     assert bare == f"Publish the [notes]({url}) ({url})?"
     assert len(classify_mod._occurrences("Publish the notes?", bare, row=True)) == 1
     other = bare.replace(f"({url})?", f"({url.upper()})?")  # an address is case-sensitive
+    assert classify_mod._occurrences("Publish the notes?", other) == []
+    other = bare.replace(f" ({url})?", f" ({url[:-3]} {url[-3:]})?")  # nor is a spaced one it
     assert classify_mod._occurrences("Publish the notes?", other) == []
     # A parenthetical linking the same target in words of its own is not the repeat.
     cond = f"Publish the [notes]({url}) ([after review only]({url}))?"

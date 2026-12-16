@@ -609,7 +609,7 @@ def _fold(text: str, quote: str = "") -> tuple[str, list[tuple[str, int, str, st
         gap, link = "", url or link
         size = len(link) + 2
         if (c == ")" and link and seen[-size - 1:][0][2] == link
-                and "".join(x[0] for x in seen[-size:]) == (address := f"({link})")
+                and "".join(x[3] + x[0] for x in seen[-size:]).lstrip() == (address := f"({link})")
                 and address.lower() not in quote):
             del seen[-size:]
     seen.append((" ", len(text) + 1, "", gap + "\n"))
@@ -643,7 +643,8 @@ def _occurrences(prompt: str, visible: str, *, row: bool = False) -> list[slice]
         if row:
             rest = visible[hi:].split("\n", 1)[0].rstrip(_FRAME)
             count = _LIVE_COUNT_RE.match(rest)
-            if ("\n" not in seen[at - (screen[at - 1] == "⌕")][3]
+            before = seen[at][3] + (seen[at - 1][3] if screen[at - 1] == "⌕" else "")
+            if ("\n" not in before
                     or not ("\n" in gap or count or (gap and asked[-1] in "?.!"))):
                 continue
             lo, hi = visible.rfind("\n", 0, lo) + 1, hi + len(rest) * bool(count)
