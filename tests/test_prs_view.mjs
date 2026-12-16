@@ -81,7 +81,7 @@ test("a question's pull request opens where it is asked, and reads a file's chan
     await entry.locator(".pr-diff").waitFor();
     assert.equal(diffs.length, 1);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
-    assert.deepEqual(await page.locator("#pr-links .pr-from").allTextContents(), ["Merge"]); // a ready one in the pane's list has it
+    assert.deepEqual(await page.locator("#pr-links .pr-from").allTextContents(), ["", "Merge"]); // a ready one in the pane's list has it; #414 has only its lines
     await page.locator("#pr-links").getByRole("button", { name: "Merge" }).click();
     assert.match(await page.textContent("#send-what"), /^Send "merge https:.*\/413" to refunds\?$/); // the pane you are in
     assert.ok(!await page.isVisible("#send-to-picker")); // whoever its repository's merges go to from the list

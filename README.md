@@ -120,7 +120,7 @@ new tab. Share a link from another app into a pane and the list asks which pane
 <p align="center">
   <img src="docs/img/mobile-copy-block.png" alt="A pane's Overview on the phone with From the terminal: a commit command and a push command, each in a code block with a Copy button" width="240">
   <img src="docs/img/mobile-attach.png" alt="The phone composer with a file attached: a checkout-trace.zip chip in the message box, ready to send to the pane" width="240">
-  <img src="docs/img/mobile-new-session.png" alt="The New session sheet on the phone: Session, Chat and Voice at the top, a session picker, then Claude, Codex, OpenCode, omp, Gemini, Antigravity and Shell, each with a + button" width="240">
+  <img src="docs/img/mobile-new-session.png" alt="The New session sheet on the phone: Session, Chat and Voice at the top, a session picker, then Claude, Codex, OpenCode, omp, Freehand, Gemini, Antigravity and Shell, each with a + button" width="240">
 </p>
 
 Switch a pane to the **Terminal** tab for the live screen, plus a key row for the
@@ -406,7 +406,7 @@ to the model unchanged (for example `ko`, `Korean`, `한국어`).
 | `TMUXRC_API_DOCS` | unset | `1` serves `/apidocs` and `/apiredoc` (they load third-party JS); `/openapi.json` is always on |
 | `TMUXRC_DOCS_DIR` | `docs-site/serve` beside the package | the built docs site served at `/docs/` (`make docs`); absent = no Docs button |
 | `TMUXRC_ENTER_SETTLE_S` | `0.3` | pause between typed text and the Return that submits it; agent TUIs read a Return inside a paste burst as a newline. Raise it if a TUI swallows submits, `0` disables |
-| `TMUXRC_LAUNCHERS` | Claude, Codex, OpenCode, omp, Freehand, Gemini, Antigravity, Shell | New session entries, inline JSON or a path to it: `[{"label":"Codex (high)","command":"codex -c model_reasoning_effort=high","icon":"codex"}]`. `icon`: a built-in logo (claude/codex/gemini/antigravity/opencode/omp/freehand/shell) or an image URL; `provider` (`claude`/`codex`) picks whose [accounts](docs/design/agent-accounts.md) it runs on when the icon does not say |
+| `TMUXRC_LAUNCHERS` | Claude, Codex, OpenCode, omp, Freehand, Gemini, Antigravity, Shell | New session entries, inline JSON or a path to it: `[{"label":"Codex (high)","command":"codex -c model_reasoning_effort=high","icon":"codex"}]`. `icon`: a built-in logo (claude/codex/gemini/antigravity/opencode/omp/freehand/shell) or an image URL; `provider` (`claude`/`codex`) picks whose [accounts](docs/design/agent-accounts.md) it runs on when the icon does not say; `models` (a list) replaces the ones a [side-by-side run](docs/design/side-by-side.md) offers |
 | `TMUXRC_LIVE_MODE` | unset (off) | `1` enables Chat and Voice ([Live Mode](docs/design/live-mode.md)) |
 | `TMUXRC_LIVE_REGION` | `us-central1` | Vertex region for voice models (needs one that serves them; not `global`) |
 | `TMUXRC_LIVE_MODELS` | Gemini 2.5 voice on Vertex, plus the chat defaults | the models Chat and Voice offer, inline JSON or a path (`.env.example` has the shape, backends and rates) |

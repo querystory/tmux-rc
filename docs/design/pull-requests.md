@@ -52,7 +52,9 @@ message typed there would go. A question is about the pull request it links and 
 Opened, an entry reads in the order a change is judged: lines, impact, the screen before and
 after, then its files, each opening on its changed lines. Those come out of local git one file at
 a time, on the tap, and only for a file the pull request changes; a long one is cut, and says by
-how much. One that is merged, or that the export has not got, stays the link it was.
+how much. One that is merged stays the link it was. In a pane's overview an open one the export
+hasn't got, or any with no export set, is the same entry with what its clone alone can say: its
+lines, files and their changes ([pr-lines](pr-lines.md)), and no word for what isn't known.
 
 A pane waits for none of this: it shows the link, asks for its own few, and draws the entry when
 they come, at most once a minute for each. Such an ask has everything looked up again only every
@@ -87,7 +89,10 @@ Not GitHub's API, whose quota a page that refreshes would keep drawing on. Inste
   is read when its files change; a bucket is looked at every fifteen minutes at most, and copied
   when its files are new. The watcher's own lookup of titles reads the same export.
 - **Local git**, in the clones the panes work in or beside them: sizes, conflicts, and when the
-  branch was last written to, after one ordinary fetch every five minutes at most.
+  branch was last written to, after one ordinary fetch every five minutes at most. Git is asked
+  by one module for this and for pr-lines, so what keeps a clone safe is written once. Only the
+  base differs: the export names the branch a pull request goes into, so one that conflicts,
+  which GitHub makes no test merge of, still has its size here.
 
 Both only while someone looks. The export is minutes old, which the page says, and has no word
 on CI, which it says too rather than guess. The first answer is the panes' list as the watcher

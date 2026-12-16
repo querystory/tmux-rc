@@ -7,6 +7,7 @@ from PIL import Image
 
 from openbus import pr_git
 from openbus.pr_git import Clones, kind
+from openbus.pr_lines import DIFF, WIDE, patch
 
 REPO = "example-org/garden"
 
@@ -40,6 +41,7 @@ def clone(tmp_path):
         git("update-ref", f"refs/remotes/origin/{branch}", "HEAD")
 
     git("init", "-q", "-b", "main")
+    git("config", "http.proxy", "http://127.0.0.1:9")  # no test reaches GitHub
     git("remote", "add", "origin", f"https://github.com/{REPO}.git")
     commit("main", {"a.py": "1\n2\n3\n"})
     git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
@@ -135,11 +137,11 @@ def test_a_files_changed_lines(clone, monkeypatch):
     clone("checkout", "-q", "-b", "bed")
     clone.commit("bed", {"a.py": "1\n2\n3\n4\n", "[a].py": "x\n" * 900, "é b.py": "y" * 900,
                          "pic.bin": "\0"})
-    clones, got = _facts(clone)
+    _, got = _facts(clone)
     assert {"[a].py", "é b.py"} <= {path for path, *_ in got["files"]}
-    def diff(path): return clones.diff(REPO, got["base_at"], got["head"], path)
+    def diff(path): return patch(got, got["at"], path)
     assert diff("a.py") == {"lines": ["@@ -1,3 +1,4 @@", " 1", " 2", " 3", "+4"], "more": 0}
     long = diff("[a].py")  # the file of that name, not a pattern for a.py
-    assert len(long["lines"]) == pr_git.DIFF and long["more"] == 901 - pr_git.DIFF
-    assert diff("é b.py")["lines"][1] == "+" + "y" * (pr_git.WIDE - 1) + "…"
+    assert len(long["lines"]) == DIFF and long["more"] == 901 - DIFF
+    assert diff("é b.py")["lines"][1] == "+" + "y" * (WIDE - 1) + "…"
     assert diff("pic.bin") == {"lines": [], "more": 0}

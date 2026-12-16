@@ -3,13 +3,12 @@ cleanly, and when it was last written to."""
 from __future__ import annotations
 
 import io
-import os
-import subprocess
 import time
 from pathlib import Path
 
 from PIL import Image
 
+from .pr_lines import changes, fetch, git
 from .repository import github_repository
 
 LOCKS = (".lock", "-lock.json", "-lock.yaml", "go.sum")
@@ -19,22 +18,7 @@ FLAGS = {"Prompt changed": lambda p: kind(p) == "code" and "prompt" in p.rpartit
          "Dependencies changed": lambda p: p.endswith(LOCKS),
          "Workflow changed": lambda p: p.startswith(".github/workflows/")}
 SIDES = ("base", "head", "diff")  # CI's folders of a PR's screenshots
-DIFF = 400  # changed lines of one file that are shown, and the characters of each
-WIDE = 500
 FETCH = 300  # seconds between two fetches of one clone, while the page is open
-
-
-def _git(folder: str, *args: str, timeout: float = 30, text: bool = True) -> str | bytes | None:
-    """git's output; None when it fails. It never asks for a password, and takes no lock an
-    agent working in the same clone could be waiting for."""
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0",
-           "GIT_SSH_COMMAND": "ssh -o BatchMode=yes -o ConnectTimeout=10"}
-    try:
-        return subprocess.run(["git", "--git-dir", folder, *args], capture_output=True, env=env,
-                              timeout=timeout, check=True, **(
-                                  {"text": True, "errors": "replace"} if text else {})).stdout
-    except (OSError, subprocess.SubprocessError):
-        return None
 
 
 def kind(path: str) -> str:
@@ -54,7 +38,7 @@ def running(root: Path) -> tuple[str, frozenset[str]] | None:
     that is an integration branch (open work merged together for testing); None on plain main or
     an installed package, where no pull request is live before it lands."""
     repo = github_repository(str(root))
-    listed = _git(str(root / ".git"), "rev-list", "origin/main..HEAD") if repo else None
+    listed = git(str(root / ".git"), "rev-list", "origin/main..HEAD") if repo else None
     return (repo.lower(), frozenset(listed.split())) if listed else None
 
 
@@ -87,13 +71,11 @@ class Clones:
             return None
         if time.time() - self._fetched.get(at, 0) >= FETCH:
             self._fetched[at] = time.time()
-            _git(at, "-c", "gc.auto=0", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head",
-                 "origin", "+refs/heads/*:refs/remotes/origin/*",
-                 # As patterns: a ref named outright that isn't there fails the whole fetch.
-                 *(f"+refs/screenshots/pr-{n}*:refs/screenshots/pr-{n}*" for n in shots),
-                 timeout=120)
-        for line in (_git(at, "for-each-ref", "--format=%(objectname) %(refname:lstrip=3) "
-                          "%(symref:lstrip=3)", "refs/remotes/origin") or "").splitlines():
+            # As patterns: a ref named outright that isn't there fails the whole fetch.
+            fetch(at, "+refs/heads/*:refs/remotes/origin/*",
+                  *(f"+refs/screenshots/pr-{n}*:refs/screenshots/pr-{n}*" for n in shots))
+        for line in (git(at, "for-each-ref", "--format=%(objectname) %(refname:lstrip=3) "
+                         "%(symref:lstrip=3)", "refs/remotes/origin") or "").splitlines():
             oid, name, main = line.split(" ")
             self._heads[repo][name] = main or oid  # origin/HEAD names the default branch
         return at
@@ -112,8 +94,8 @@ class Clones:
     def shots(self, repo: str, number: int) -> dict[str, list[str]]:
         """{screenshot: the sides there are of it} CI pushed for a PR."""
         out = {}
-        for path in (_git(self._at.get(repo) or "", "ls-tree", "-r", "--name-only",
-                          f"refs/screenshots/pr-{number}") or "").splitlines():
+        for path in (git(self._at.get(repo) or "", "ls-tree", "-r", "--name-only",
+                         f"refs/screenshots/pr-{number}") or "").splitlines():
             side, _, name = path.rpartition("/")
             if side in SIDES:
                 out.setdefault(name.removesuffix(".png"), []).append(side)
@@ -123,8 +105,8 @@ class Clones:
         """One of them, as WebP no wider than `width`."""
         if not (name.replace("-", "").isalnum() and side in SIDES):
             return None
-        png = _git(self._at.get(repo) or "", "cat-file", "blob",
-                   f"refs/screenshots/pr-{number}:{side}/{name}.png", text=False)
+        png = git(self._at.get(repo) or "", "cat-file", "blob",
+                  f"refs/screenshots/pr-{number}:{side}/{name}.png", text=False)
         if not png:
             return None
         with Image.open(io.BytesIO(png)) as image:
@@ -132,36 +114,24 @@ class Clones:
             image.save(out := io.BytesIO(), "WEBP", quality=80)
         return out.getvalue()
 
-    def diff(self, repo: str, base: str, head: str, path: str) -> dict:
-        """One file's changed lines between two commits: the first DIFF, and how many more."""
-        # No program a clone's config or attributes name is run on it, and a path is no pattern.
-        text = _git(self._at.get(repo) or "", "--literal-pathspecs", "diff", "--no-renames",
-                    "--no-ext-diff", "--no-textconv", "--no-color", f"{base}...{head}", "--", path)
-        _, at, hunks = (text or "").partition("\n@@")
-        lines = (at + hunks).strip("\n").split("\n") if at else []
-        return {"lines": [x if len(x) <= WIDE else x[:WIDE] + "…" for x in lines[:DIFF]],
-                "more": max(0, len(lines) - DIFF)}
-
     @staticmethod
     def _measure(at: str, base: str, head: str) -> dict:
-        size, areas, files = {}, {}, []
-        for line in (_git(at, "-c", "core.quotePath=false", "diff", "--no-renames",
-                          "--numstat", f"{base}...{head}") or "").splitlines():
-            added, removed, path = line.split("\t", 2)
-            lines = [int(n) if n.isdigit() else 0 for n in (added, removed)]  # "-" for a binary
+        # From where they part, as the base moving on alone is no news of the branch.
+        since = (git(at, "merge-base", base, head) or base).strip()
+        size, areas, changed = {}, {}, changes(at, f"{since}...{head}")
+        for path, *lines in changed["files"]:
             was = size.setdefault(kind(path), [0, 0])
             size[kind(path)] = [was[0] + lines[0], was[1] + lines[1]]
             area = path.partition("/")[0] if "/" in path else "the top folder"
-            areas[area] = areas.get(area, 0) + sum(lines)
-            files.append([path, *lines])
+            areas[area] = areas.get(area, 0) + lines[0] + lines[1]
         # The last commit that is the branch's own: merging its base in changes nothing of it.
-        wrote = _git(at, "log", "-1", "--no-merges", "--first-parent", "--format=%ct",
-                     f"{base}..{head}") or ""
-        return {"base_at": base, "head": head, "wrote_at": float(wrote.strip() or 0),
-                "size": size, "files": files,
+        wrote = git(at, "log", "-1", "--no-merges", "--first-parent", "--format=%ct",
+                    f"{base}..{head}") or ""
+        return {**changed, "head": head, "size": size,
+                "wrote_at": float(wrote.strip() or 0),
                 "flags": [flag for flag, has in FLAGS.items() if any(
-                    has(path.lower()) for path, *_ in files)],
+                    has(path.lower()) for path, *_ in changed["files"])],
                 "areas": sorted(areas, key=areas.get, reverse=True),
                 # It prints a tree either way, and fails when that tree has conflicts in it.
-                "conflicts": _git(at, "merge-tree", "--write-tree", "--no-messages",
-                                  base, head) is None}
+                "conflicts": git(at, "merge-tree", "--write-tree", "--no-messages",
+                                 base, head) is None}

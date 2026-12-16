@@ -165,6 +165,7 @@ def world(tmp_path, monkeypatch):
     w = World()
     w.states, w.live, w.git, w.copy, w.started = [], {}, git, copy, started
     git("init", "-q", "-b", "main")
+    git("config", "http.proxy", "http://127.0.0.1:9")  # no test reaches GitHub
     git("remote", "add", "origin", f"https://github.com/{REPO}.git")
     git("commit", "-q", "--allow-empty", "-m", "first")
     w.branch("main", {"beds/plan.py": "a\nb\nc\n"}, base="HEAD")
@@ -351,12 +352,13 @@ def test_nothing_on_this_path_starts_gh(world):
 
 def test_a_clone_is_fetched_once_in_a_while_and_never_for_pull_refs(monkeypatch):
     ran = []
-    monkeypatch.setattr(pr_git, "_git", lambda _at, *args, **_: ran.append(args))
+    monkeypatch.setattr(pr_git, "git", lambda *_a: None)
+    monkeypatch.setattr(pr_git, "fetch", lambda _at, *refs: ran.append(refs))
     clones = pr_git.Clones()
     clones._at[REPO] = "/x/.git"
     clones.look(REPO, {4})
     clones.look(REPO, {4})
-    (args,) = [a for a in ran if "fetch" in a]
+    (args,) = ran
     assert not any("refs/pull" in a for a in args)
     assert sum("screenshots" in a for a in args) == 1  # that PR's, not everyone's
 
@@ -417,12 +419,12 @@ def test_a_resolved_count_left_blank_is_not_none_resolved(world):
 
 def test_a_changed_file_opens_and_nothing_else_does(world):
     world.pane(1)
-    world.look()
-    asked = {"repo": REPO, "number": 1, "path": "beds/plan.py"}
+    asked = {"repo": REPO, "number": 1, "at": world.look()[1]["at"], "path": "beds/plan.py"}
     def get(**over): return world.client.get("/api/prs/diff", params=asked | over)
     assert get().json()["lines"][-1] == "+d"
     for other in ({"number": 2}, {"repo": "else/where"}, {"path": "../../etc/hosts"},
-                  {"path": "beds"}, {"path": "--output=x"}):  # no PR here, or no file of it
+                  {"path": "beds"}, {"path": "--output=x"}, {"at": "main...bed-1"}):
+        # No PR here, no file of it, or commits no longer its own.
         assert get(**other).status_code == 404
 
 

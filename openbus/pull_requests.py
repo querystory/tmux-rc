@@ -17,6 +17,7 @@ from . import agent_history, tmux
 from .history import AGENT_TOOLS
 from .pr_export import COPILOT, Export, bot
 from .pr_git import Clones, running
+from .pr_lines import patch
 from .scratch import load, save
 from .worktrees import holding
 
@@ -61,7 +62,7 @@ def facts(row: dict, git: dict | None) -> dict:
         "since": max([row["opened_at"], git["wrote_at"] if git else 0]
                      + [r["at"] for r in reviews]),
         # With no clone to count by kind, the export's totals.
-        **(git or {"head": "", "size": {"all": row["lines"]}, "files": [], "areas": [],
+        **(git or {"at": "", "head": "", "size": {"all": row["lines"]}, "files": [], "areas": [],
                    "flags": [],
                    "conflicts": False, "stacked": False}), "local": bool(git)}
 
@@ -72,7 +73,7 @@ def unlisted(repo: str, number: int, title: str | None = None) -> dict:
     return {"repo": repo, "number": number, "title": title or f"{repo}#{number}", "state": "OPEN",
             "url": f"https://github.com/{repo}/pull/{number}", "size": {}, "files": [], "areas": [],
             "flags": [], "impact": None, "moved": None,
-            "head": "", "since": 0, "people": {}, "unlisted": True}
+            "at": "", "head": "", "since": 0, "people": {}, "unlisted": True}
 
 
 def status(f: dict) -> tuple[str, str]:
@@ -191,12 +192,9 @@ class Board:
             self._failed = "the pull requests can't be read"
         self._looked = time.time()
 
-    def diff(self, repo: str, number: int, path: str) -> dict | None:
-        """A file's changed lines (Clones.diff): only of a PR kept here, and a file it changes."""
-        f = self._found.get((repo.lower(), number)) or {}
-        if path not in (p for p, *_ in f.get("files", ())):
-            return None
-        return self.clones.diff(repo.lower(), f["base_at"], f["head"], path)
+    def diff(self, repo: str, number: int, at: str, path: str) -> dict | None:
+        """A file's changed lines (patch): only of a PR kept here, and a file it changes."""
+        return patch(self._found.get((repo.lower(), number)), at, path)
 
     def _index(self) -> None:
         """Which session opened each PR, and which are open in a pane."""
@@ -230,7 +228,7 @@ class Board:
                 return
             shot = {k[1] for k, row in self.export.prs.items() if k[0] == repo and k in on_panes
                     and row["moved"] and row["state"] == "OPEN"}
-            clone = self.clones.look(repo, shot)
+            clone = self.clones.look(repo, shot) if self.export.source else None
             for key in (k for k in tracked if k[0] == repo):
                 if row := self.export.prs.get(key):
                     found[key] = facts(row, self.clones.facts(repo, row["base"], row["branch"])
@@ -287,7 +285,7 @@ def report(read: dict, states: list[dict], of: set[tuple[str, int]] | None = Non
         if state == "ready" and not f["live"]:
             state, why = "notlive", "ready, but its latest commit is not in the running copy"
         out.append({**{k: f[k] for k in ("repo", "number", "title", "url", "size", "areas", "since",
-                                         "flags", "impact", "head")},
+                                         "flags", "impact", "at")},
                     "files": len(f["files"]), "shots": f.get("shots", []),
                     "moved": None if f["moved"] is None else len(f["moved"]),
                     "changed": f["files"][:60] if of or key in on_panes else [],
