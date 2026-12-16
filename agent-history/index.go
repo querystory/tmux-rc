@@ -30,7 +30,7 @@ func indexPath(harness, parent, id string) string {
 // Format versions the entry layout. Entries are skipped by mtime alone, so a new
 // layout would otherwise only reach sessions that happen to change; reconcile
 // rebuilds everything once when the recorded format differs.
-const Format = "3" // 2: resume_argv; 3: Codex's prs
+const Format = "4" // 2: resume_argv; 3: Codex's prs; 4: Freehand activity timestamps
 
 // A harness is one coding agent whose sessions are indexed.
 type harness struct {
@@ -38,15 +38,17 @@ type harness struct {
 	sessions func() ([][]string, error)            // each session's transcript files, oldest first
 	identity func(path string) (id, parent string) // from the path alone, so freshness needs no parsing
 	read     func(files []string) (Session, error)
-	renamed  func(id string) (time.Time, error) // when a name kept outside the transcripts changed
-	running  func() (map[string]Running, error) // live sessions by ID; an error means unknown
+	changed  func(id string) (time.Time, error) // a change outside the files: a Codex rename, an opencode row
+	running  func() (map[string]Running, error) // live sessions by ID; an error, or none to call, means unknown
 }
 
 var (
 	claude    = harness{"claude", claudeSessions, claudeIdentity, func(f []string) (Session, error) { return ReadClaude(f[0]) }, nil, RunningClaude}
 	codex     = harness{"codex", codexSessions, codexIdentity, ReadCodex, codexRenamed, RunningCodex}
 	harnesses = []harness{claude, codex,
-		{"omp", ompSessions, ompIdentity, func(f []string) (Session, error) { return ReadOmp(f[0]) }, nil, RunningOmp}}
+		{"omp", ompSessions, ompIdentity, func(f []string) (Session, error) { return ReadOmp(f[0]) }, nil, RunningOmp},
+		{"opencode", opencodeSessions, opencodeIdentity, ReadOpencode, opencodeChanged, nil},
+		{"freehand", freehandSessions, freehandIdentity, ReadFreehand, nil, nil}}
 )
 
 // IndexTranscript indexes a Claude session and its subagents, skipping any whose
@@ -136,14 +138,11 @@ func claudeSessions() ([][]string, error) {
 
 func indexFile(h harness, files []string, force bool) error {
 	// An entry carries the mtime of the newest file it was built from (or of a later
-	// rename), so it is fresh exactly when the two match (and a transcript rewritten to
+	// change), so it is fresh exactly when the two match (and a transcript rewritten to
 	// an older mtime still gets rebuilt).
 	mtime, err := newestMtime(files)
 	if err != nil {
 		return err
-	}
-	if mtime.IsZero() {
-		return nil
 	}
 	written := mtime
 	id, parent := h.identity(files[0])
@@ -151,14 +150,17 @@ func indexFile(h harness, files []string, force bool) error {
 	if !validID.MatchString(id) || (parent != "" && !validID.MatchString(parent)) {
 		return fmt.Errorf("%s: not a plain session ID: %q/%q", files[0], parent, id)
 	}
-	if h.renamed != nil {
-		renamed, err := h.renamed(id)
+	if h.changed != nil {
+		changed, err := h.changed(id)
 		if err != nil {
 			return err
 		}
-		if renamed.After(mtime) {
-			mtime = renamed
+		if changed.After(mtime) {
+			mtime = changed
 		}
+	}
+	if mtime.IsZero() {
+		return nil
 	}
 	dst := indexPath(h.name, parent, id)
 	if idx, err := os.Stat(dst); !force && err == nil {
@@ -168,10 +170,12 @@ func indexFile(h harness, files []string, force bool) error {
 		}
 		// Each Codex account is scanned alone, so a copy in another is not among files: the
 		// entry stays with it while it is the one written last (see latestCopies). A rename
-		// later than both gives either copy's entry the same time, so that says nothing.
-		if e, err := ReadEntry(dst); err == nil && same && slices.Contains(files, e.Source) {
+		// later than both gives either copy's entry the same time, so that says nothing. An
+		// opencode row has no file of its own, and so no copy: its source is the whole database.
+		own := written.IsZero()
+		if e, err := ReadEntry(dst); err == nil && same && (own || slices.Contains(files, e.Source)) {
 			return nil
-		} else if err == nil && !slices.Contains(files, e.Source) {
+		} else if err == nil && !own && !slices.Contains(files, e.Source) {
 			if other, err := newestMtime([]string{e.Source}); err == nil && other.After(written) {
 				return nil
 			}
@@ -244,9 +248,10 @@ func writeAtomic(path string, data []byte, mtime time.Time) error {
 	return os.Rename(tmp.Name(), path)
 }
 
-// MarkMissing flags entries whose transcript the harness has deleted. The entry keeps
+// MarkMissing flags entries whose source is gone; absent also covers a deleted row
+// in a shared database that still exists. The entry keeps
 // working (header, messages, summary); it just can't be grepped for detail or resumed.
-func MarkMissing(entry string) error {
+func MarkMissing(entry string, absent bool) error {
 	data, err := os.ReadFile(entry)
 	if err != nil {
 		return err
@@ -265,8 +270,10 @@ func MarkMissing(entry string) error {
 		if err != nil {
 			return fmt.Errorf("%s: bad source line: %w", entry, err)
 		}
-		if _, err := os.Stat(src); !errors.Is(err, os.ErrNotExist) {
-			return err // present, or unknown: either way not known to be gone
+		if !absent {
+			if _, err := os.Stat(src); !errors.Is(err, os.ErrNotExist) {
+				return err // present, or unknown: either way not known to be gone
+			}
 		}
 		// The epoch mtime matches no transcript, so one restored later gets rebuilt.
 		return writeAtomic(entry, bytes.Replace(data, []byte(line), []byte(line+"source_missing: true\n"), 1), time.Unix(0, 0))
