@@ -101,6 +101,7 @@ from . import (  # noqa: E402
     scratch_markdown,
     scratch_publish,
     scratch_sidecars,
+    side_by_side,
     stale,
     telemetry,
     teleport,
@@ -111,7 +112,9 @@ from .classify import picker_digest, picker_read, prompt_gone  # noqa: E402
 from .history import History, default_path, pane_key  # noqa: E402
 from .host_security import TrustedHostMiddleware  # noqa: E402
 from .llm import clear_trace, last_error, usage_totals  # noqa: E402
+from .peers import Fleet, PeerProxy  # noqa: E402
 from .plan_usage import ENV, PlanUsage, canonical  # noqa: E402
+from .pr_lines import PrLines  # noqa: E402
 from .push import ONE_KEY, PushManager, claim_question, contract, pane_input  # noqa: E402
 from .watcher import Watcher, _fingerprint  # noqa: E402
 from .worktrees import Worktrees  # noqa: E402
@@ -293,6 +296,35 @@ class NewWindowBody(BaseModel):
     account: str | None = None  # a listed profile's config dir (accounts.py); None = inherit
     # (pane id, birth): restart that quota-blocked pane on the launcher, not a new window
     replace: tuple[str, str] | None = None
+
+
+class SideBySideEntry(BaseModel):
+    launcher: str = Field(max_length=200)  # a configured label, as in NewWindowBody
+    model: str | None = Field(None, max_length=200)  # one its listing holds; None = its default
+
+
+class SourceBody(BaseModel):
+    cwd: str = Field(max_length=4096)
+
+
+class ModelsBody(BaseModel):
+    launcher: str = Field(max_length=200)
+    cwd: str = Field("~", max_length=4096)
+
+
+class SideBySideBody(BaseModel):
+    cwd: str = Field(max_length=4096)
+    prompt: str = Field(min_length=1, max_length=1_000_000)  # create says by how much it is over
+    entries: list[SideBySideEntry] = Field(min_length=2, max_length=side_by_side.MOST)
+    seen: tuple[str, int] | None = None  # the commit and uncommitted count the sheet showed
+
+
+class SideBySidePick(BaseModel):
+    entry: int | None = Field(ge=side_by_side.NONE)  # None takes a pick back
+
+
+class SideBySideEntryBody(BaseModel):
+    entry: int = Field(ge=0)
 
 
 class TeleportBody(BaseModel):
@@ -483,8 +515,13 @@ def _launcher(e: dict) -> dict:
     provider = str(e.get("provider") or (icon if icon in accounts.ENV else ""))
     if provider and provider not in accounts.ENV:
         raise ValueError(f"launcher provider must be one of {', '.join(accounts.ENV)}")
-    return {"label": str(e["label"]), "command": str(e["command"]), "icon": icon,
-            "provider": provider}
+    out = {"label": str(e["label"]), "command": str(e["command"]), "icon": icon,
+           "provider": provider}
+    # Models to offer in a side-by-side run, in place of the ones the agent itself lists.
+    # A bare string would iterate letter by letter into one-letter models: reject it.
+    if e.get("models") and not isinstance(e["models"], list):
+        raise ValueError("launcher models must be a list")
+    return out | ({"models": [str(m) for m in e["models"]]} if e.get("models") else {})
 
 
 def _launchers() -> list[dict]:
@@ -554,6 +591,7 @@ async def lifespan(app: FastAPI):
         logger.warning("Pane history unavailable; recording disabled", exc_info=True)
         app.state.history = None
     app.state.watcher = Watcher(target=target, use_llm=use_llm, history=app.state.history)
+    names = side_by_side.kept_names(app.state.history)
     app.state.watcher.start()
     _advertise_scratch()
     app.state.push = PushManager(app.state.watcher, scratch=_scratch_dir and Path(_scratch_dir),
@@ -563,8 +601,13 @@ async def lifespan(app: FastAPI):
     app.state.usage = PlanUsage(app.state.history, profiles=accounts.metered,
                                 google=google_quota.GoogleQuota())
     app.state.worktrees = Worktrees()
+    app.state.pr_lines = PrLines()
+    app.state.fleet = Fleet.from_env()  # other machines' daemons, shown beside this one's panes
     tasks = [asyncio.create_task(app.state.usage.run(app.state.watcher)),
-             asyncio.create_task(app.state.worktrees.run(app.state.watcher))]
+             asyncio.create_task(app.state.worktrees.run(app.state.watcher)),
+             asyncio.create_task(side_by_side.run(app.state.watcher, names))]
+    if app.state.fleet:
+        tasks.append(asyncio.create_task(app.state.fleet.run()))
     # Opt-in, and not in single-pane mode, which could not show the windows it opens.
     if (folder := os.environ.get("TMUXRC_MENTIONS_DIR")) and not target:
         store = accounts.store_path().with_name("mentions.json")
@@ -579,6 +622,8 @@ async def lifespan(app: FastAPI):
                 await task
         await app.state.push.stop()
         await app.state.watcher.stop()
+        if app.state.fleet:
+            await app.state.fleet.close()
 
 
 # FastAPI's interactive docs load third-party JavaScript on the terminal-control
@@ -600,6 +645,9 @@ app = FastAPI(
 # busy pane's ~100KB/s into ~22KB/s. minimum_size skips tiny replies (no-change frames).
 from starlette.middleware import gzip  # noqa: E402
 
+# Innermost, so a request for another machine (peers.py) passes the hub's Host and Origin
+# checks first, and its reply still gets the hub's compression and cache headers.
+app.add_middleware(PeerProxy)
 app.add_middleware(gzip.GZipMiddleware, minimum_size=512)
 app.add_middleware(BrowserOriginMiddleware)
 # Video and audio come compressed already, and gzip over a 206 garbles its Content-Range.
@@ -927,21 +975,28 @@ def _adc_launcher(command: str) -> bool:
 
 
 @app.get("/api/state")
-async def get_state(v: int | None = None):
+async def get_state(v: int | None = None, bg: int | None = None):
     """Deck state for the phone. With `?v=<version>` this LONG-POLLS: it holds until the
     watcher's state_version passes `v` (a pane switch, add/remove, label/activity change,
     or new events on any pane) or ~25s elapses, then returns the fresh state plus the new
     `version`. The client immediately re-holds with that version, so a pane switch shows
     up within the fast-poll cadence instead of a fixed 2s interval. Omitting `v` returns
-    immediately (unchanged legacy behavior)."""
+    immediately (unchanged legacy behavior). `bg=1` is a hidden tab's poll, kept up for its
+    icon: nobody is looking, so it does not count as a viewer."""
     w = app.state.watcher
+    if not bg:
+        w.note_deck_poll()
     push = getattr(app.state, "push", None)
+    # With other machines (peers.py) the version adds their changes to this watcher's, so
+    # either one ends the hold. Both only grow, and so does the sum.
+    fleet = getattr(app.state, "fleet", None)
     version = w.state_version()
     # Only long-poll once the watcher has produced an initial state (version > 0).
     # A client that sends ?v=0 before the deck has ever ticked (daemon startup, or the
     # legacy first-load behavior) must get the current state now, not hold for ~25s.
-    if v is not None and v == version and version > 0:
-        version = await w.wait_for_state_change(v, STATE_HOLD_SECONDS)
+    if v is not None and v == version + (fleet.seq if fleet else 0) and version > 0:
+        wait = w.wait_for_state_change(version, STATE_HOLD_SECONDS)
+        await (fleet.hold(wait) if fleet else wait)
     # Snapshot version and panes together, AFTER any wait: re-read the version so the echo
     # matches what we're about to serialize, and shallow-copy each pane dict so the worker
     # thread's in-place updates (the fast tmux_active flip) can't mutate objects mid-encode.
@@ -962,8 +1017,14 @@ async def get_state(v: int | None = None):
             fp = ":".join((contract(s, s.get("birth"))[0],
                            str(s.get("input_generation", 0)), s.get("frame", "")))
             s["question"] = {**s["question"], "fp": fp}
+    # The machine's name for the app's tab titles (docs/design/tab-icons.md): zero setup.
+    host = os.environ.get("TMUXRC_HOST_NAME") or socket.gethostname().split(".")[0]
+    if fleet:  # every pane says whose it is; a peer's arrive prefixed, fp and all
+        panes = [{**s, "machine": host} for s in panes] + fleet.panes()
     return {
-        "version": version,  # echo so the client re-holds on the next value
+        "version": version + (fleet.seq if fleet else 0),  # echo: the client re-holds on it
+        # This machine first, then each peer and whether it answers; one machine: none.
+        "machines": fleet.machines(host) if fleet else [],
         "stale": w.is_stale(),
         # False until the first tick finishes: an empty `panes` then means "still loading
         # the initial parses," not "no panes" — the UI shows a spinner vs. the empty message.
@@ -974,11 +1035,11 @@ async def get_state(v: int | None = None):
         "usage": usage_totals(),  # running tokens/cost/calls/errors for the top-bar readout
         "prefix": tmux.prefix_key(),  # auto-detected tmux prefix, so the phone button matches
         "tmux_running": w.tmux_running,  # False = no server at all (e.g. after a reboot)
-        # The machine's name for the app's tab titles (docs/design/tab-icons.md): zero setup.
-        "host": os.environ.get("TMUXRC_HOST_NAME") or socket.gethostname().split(".")[0],
+        "host": host,
         "scratch": list(push.news) if push else [],  # the pages that landed last (push.py)
         "memory": stale.memory(),  # the dashboard warns while it is tight
         "stopped": stale.stopped(),  # stale sessions stopped here, each with a Resume
+        "side_by_side": side_by_side.stamp(),  # changes with the runs: read them again
         "panes": panes,
     }
 
@@ -1052,6 +1113,28 @@ def list_events(pane_id: str):
     # Snapshot copy: the watcher mutates this list from its worker thread (to_thread),
     # so serializing the live object could race a concurrent extend/trim.
     return list(app.state.watcher.events_log.get(pane_id, []))
+
+
+def _prs(pane_id: str) -> list[dict]:
+    return next((s.get("prs") or [] for s in app.state.watcher.states
+                 if s["pane_id"] == pane_id), [])
+
+
+@app.get("/api/panes/{pane_id}/prs")
+def pane_prs(pane_id: str):
+    """The lines each of the pane's pull requests changes, by file (pr_lines.py). Answers at
+    once with what is known."""
+    return app.state.pr_lines.read(_prs(pane_id), app.state.worktrees.rows)
+
+
+@app.get("/api/panes/{pane_id}/prs/diff")
+def pane_pr_diff(pane_id: str, repo: str, number: int, at: str, path: str):
+    """The changed lines of a file of one of them."""
+    diff = (repo, number) in ((pr["repo"], pr["number"]) for pr in _prs(pane_id)) \
+        and app.state.pr_lines.diff(repo, number, at, path)
+    if not diff:
+        raise HTTPException(404, "no such file in a pull request of this pane")
+    return diff
 
 
 @app.get("/api/panes/{pane_id}/snapshots")
@@ -1433,6 +1516,8 @@ def launchers():
         why = _unavailable(e["command"], path)
         if why:
             item["unavailable"] = why
+        if why := side_by_side.solo(e):
+            item["solo"] = why  # why it cannot join a side-by-side run
         out.append(item)
     return {"launchers": out}
 
@@ -1499,6 +1584,136 @@ def _on_account(entry: dict, account: str | None) -> str | list[str] | None:
     provider = entry.get("provider")
     profile = accounts.find(account, provider) if provider in accounts.ENV else None
     return profile and accounts.command(profile["provider"], profile["dir"], entry["command"])
+
+
+@app.post("/api/launchers/models")
+def launcher_models_route(body: ModelsBody):
+    """A POST, as it starts the agent: a foreign page must not (BrowserOriginMiddleware)."""
+    return launcher_models(body.launcher, body.cwd)
+
+
+def launcher_models(launcher: str, cwd: str = "~"):
+    """The models a side-by-side entry may name: the launcher's own, or what its agent lists."""
+    entry = next((e for e in _launchers() if e["label"] == launcher), None)
+    if entry is None:
+        raise HTTPException(404, "unknown launcher")
+    try:
+        return {"models": side_by_side.models(entry, os.path.expanduser(cwd))}
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError) as e:
+        raise HTTPException(502, f"{launcher} did not list its models") from e
+
+
+@app.get("/api/side-by-side")
+def side_by_side_runs():
+    shoot = [_sidecars] if _scratch_dir else []  # as the gallery asks for what it lacks
+    return {"runs": side_by_side.listing(list(app.state.watcher.states), *shoot),
+            "most": side_by_side.MOST, "longest": side_by_side.LONGEST,
+            "server": tmux.server_uid()}  # an entry opened on another is on none of these panes
+
+
+@app.post("/api/side-by-side/source")
+def side_by_side_source(body: SourceBody):
+    """The commit a run from `cwd` would start at, and what is uncommitted there. A POST: git
+    may run the folder's own helpers (fsmonitor), and a foreign page must not pick the folder."""
+    try:
+        return side_by_side.source(os.path.expanduser(body.cwd))
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+
+
+@app.get("/api/side-by-side/repos")
+def side_by_side_repos():
+    """Repositories to offer: main checkouts past sessions ran in, then those panes sit in."""
+    held = getattr(app.state, "worktrees", None)
+    seen = [*agent_history.recent_dirs(), *(w["path"] for w in (held.rows if held else []))]
+    return {"repos": side_by_side.repos(seen)}
+
+
+@app.post("/api/side-by-side")
+def side_by_side_start(body: SideBySideBody, request: Request):
+    """Send one prompt to several configured launchers, each in a worktree of its own."""
+    detail = f"cwd={body.cwd[:120]!r} entries={[e.launcher[:40] for e in body.entries]!r}"
+    refuse = partial(_refuse, request, "side_by_side", detail)
+    _single_pane(refuse, "a side-by-side run")
+    if not body.prompt.strip():
+        refuse(422, "Write the prompt to send.")
+    path, picks = tmux.server_path(), []
+    for e in body.entries:
+        entry = next((x for x in _launchers() if x["label"] == e.launcher), None)
+        if entry is None:
+            refuse(404, "unknown launcher")
+        if why := side_by_side.solo(entry) or _unavailable(entry["command"], path):
+            refuse(400, f"{e.launcher}: {why}")
+        if e.model is not None and e.model not in launcher_models(e.launcher, body.cwd)["models"]:
+            refuse(422, f"{e.launcher} does not list that model")
+        picks.append((entry, e.model))
+    try:
+        run = side_by_side.create(os.path.expanduser(body.cwd), body.prompt.strip(), picks,
+                                  body.seen)
+    except (ValueError, OSError) as e:
+        refuse(409, str(e))
+    for e in run["entries"]:
+        _audit(request, "side_by_side", e.get("pane", "-"), f"run={run['id']}",
+               outcome=e.get("error", "ok"))
+        if e.get("pane"):
+            _opened(e["pane"])
+    app.state.watcher.nudge()  # the runs are no pane's: the other clients read them now
+    return side_by_side.shown(run["id"], list(app.state.watcher.states))
+
+
+def _side_by_side(request: Request | None, act: Callable, *args):
+    """One call on a run, its refusals as statuses, audited when it changes something."""
+    try:
+        return act(*args)
+    except (LookupError, ValueError, subprocess.CalledProcessError) as e:
+        status = 404 if isinstance(e, LookupError) else 409
+        why = str(e) if not isinstance(e, subprocess.CalledProcessError) else "tmux refused"
+        if request:
+            _refuse(request, f"side_by_side_{act.__name__}", f"{args}"[:80], status, why)
+        raise HTTPException(status, why) from e
+
+
+@app.post("/api/side-by-side/{run_id}/{entry:int}")
+def side_by_side_facts(run_id: str, entry: int):
+    """A POST, as another site's page can't send one: git may run the user's own filters."""
+    return _side_by_side(None, lambda: side_by_side.facts(side_by_side.get(run_id), entry))
+
+
+@app.post("/api/side-by-side/{run_id}/pick")
+def side_by_side_pick(run_id: str, body: SideBySidePick, request: Request):
+    run = _side_by_side(request, side_by_side.pick, run_id, body.entry)
+    _audit(request, "side_by_side_pick", "-", f"run={run['id']} entry={body.entry}")
+    app.state.watcher.nudge()
+    return side_by_side.shown(run["id"], list(app.state.watcher.states))
+
+
+@app.post("/api/side-by-side/{run_id}/continue")
+async def side_by_side_continue(run_id: str, body: SideBySideEntryBody, request: Request):
+    """Go on with the pick, on the user's tap: its pane, its session resumed in a new window,
+    or a fresh agent in its folder."""
+    detail = f"run={run_id[:20]} entry={body.entry}"
+    refuse = partial(_refuse, request, "side_by_side_continue", detail)
+    _single_pane(refuse, "a new window")
+    try:
+        pane, how = await side_by_side.carry_on(run_id, body.entry, _launchers(),
+                                                app.state.watcher)
+    except LookupError as e:
+        refuse(404, str(e))
+    except (ValueError, OSError) as e:
+        refuse(409, str(e))
+    _audit(request, "side_by_side_continue", pane, f"{detail} {how}")
+    _opened(pane)
+    return {"pane": pane, "how": how, "run": await asyncio.to_thread(
+        side_by_side.shown, run_id, list(app.state.watcher.states))}
+
+
+@app.post("/api/side-by-side/{run_id}/commit")
+def side_by_side_commit(run_id: str, body: SideBySideEntryBody, request: Request):
+    """Commit an entry's uncommitted work to its branch, as the user, on their tap."""
+    run = _side_by_side(request, side_by_side.commit, run_id, body.entry)
+    _audit(request, "side_by_side_commit", "-", f"run={run['id']} entry={body.entry}")
+    app.state.watcher.nudge()
+    return side_by_side.shown(run["id"], list(app.state.watcher.states))
 
 
 @app.post("/api/teleport")
@@ -2903,6 +3118,10 @@ def main() -> None:
     # listener closed and pages loading mid-restart lost their scripts. Clients reconnect
     # anyway; the lifespan teardown still runs in full after the cut.
     host, port = _bind()
+    # A thread back from any system call waits this long for the GIL while another computes,
+    # so at Python's 5ms a page that reads thousands of small files took a minute whenever
+    # two threads were busy, and every request waited its turn at each read.
+    sys.setswitchinterval(0.0005)
     uvicorn.run(
         "openbus.server:app" if reload else app,
         proxy_headers=False,

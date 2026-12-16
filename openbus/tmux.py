@@ -525,6 +525,13 @@ def kill_window(pane_id: str, pid: str | None = None) -> list[tuple[str, str]]:
     return [tuple(line.split(" ", 1)) for line in out.splitlines() if line not in ("", "kept")]
 
 
+def kill_pane(pane_id: str, pid: str) -> bool:
+    """Close this one pane, only while `pid` owns it (kill_window's guard), leaving any other
+    the user has put in its window. Whether it was closed."""
+    return not _run(["if-shell", "-F", "-t", pane_id, f"#{{==:#{{pane_pid}},{int(pid)}}}",
+                     shlex.join(["kill-pane", "-t", pane_id]), "display-message -p kept"]).strip()
+
+
 def _literal(arg: str) -> str:
     """tmux ends a command at an argument ending in ';' (after `--` too): escape that ';' as
     tmux's literal one."""
@@ -1230,13 +1237,16 @@ def proc_stat(pid: int | str) -> list[str]:
     return proc_read(pid, "stat").rpartition(")")[2].split()
 
 
-def running_pane(running: dict) -> str | None:
+def running_pane(running: dict, birth: str | None = None) -> str | None:
     """A running agent session's pane in THIS tmux server, or None. Its %N (agent-history's
     `running`) comes from whatever server the agent ran under, so it counts only if that
-    pane's process here is an ancestor of the agent's pid."""
+    pane's process here is an ancestor of the agent's pid. `birth`, that process as the
+    watcher last saw it, saves asking tmux where it still holds."""
     pane, pid = running.get("tmux_pane"), running.get("pid")
-    root = pane and isinstance(pid, int) and pane_pid(pane)
-    return pane if root and int(root) in ancestors(pid) else None
+    if not (pane and isinstance(pid, int)):
+        return None
+    above = {str(p) for p in ancestors(pid)}
+    return pane if birth in above or pane_pid(pane) in above else None
 
 
 def started_at(ticks: str) -> float:
