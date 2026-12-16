@@ -52,7 +52,8 @@ def running(root: Path) -> tuple[str, frozenset[str]] | None:
 class Clones:
     def __init__(self, store: Path):
         self.store = store  # {a clone's git dir: [when a fetch last worked, if the last one did]}
-        self._went: dict[str, list] = load(store, {})
+        self._went: dict[str, list] = {at: went for at, went in load(store, {}).items()
+                                       if isinstance(went, list) and len(went) == 2}
         self._at: dict[str, str | None] = {}  # repository, lowercase -> its clone's git dir
         self._fetched: dict[str, float] = {}
         self._heads: dict[str, dict[str, str]] = {}
@@ -107,7 +108,7 @@ class Clones:
                                    due[at][0])
             if brought or (worked and not fine):  # an agent's own fetch may have been first
                 yield
-            if worked:  # only now that what it brought is shown are the lines not old
+            if worked:  # only now that what it brought is shown; as of its start, to be safe
                 self._note(at, self._fetched[at], worked=True)
 
     def _note(self, at: str, last: float, *, worked: bool) -> None:

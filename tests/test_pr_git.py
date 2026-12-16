@@ -209,6 +209,8 @@ def test_a_fetch_that_brings_some_and_fails_is_kept_before_it_is_shown(clone, tm
     again = Clones(clones.store)
     again._at = clones._at
     assert again.stale() == {REPO: 0}
+    clones.store.write_text('{"/x/.git": [5]}')  # cut short by hand: forgotten
+    assert Clones(clones.store)._went == {}
 
 
 def test_a_files_changed_lines(clone, monkeypatch):

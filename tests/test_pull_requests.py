@@ -370,6 +370,27 @@ def test_a_pr_whose_clone_cannot_be_fetched_says_so(world):
     assert world.client.get("/api/prs").json()["prs"][0]["stale"] is None
 
 
+def test_the_rows_are_new_before_the_warning_goes(world, monkeypatch):
+    world.pane(1)
+    before, clones, seen = world.look()[1], world.board.clones, []
+    note = clones._note
+
+    def fetch(*_):
+        world.branch("bed-1", {"beds/plan.py": "a\nb\nc\n" + "d\n" * 9})
+        return True
+
+    def noted(*args, **how):
+        seen.append(world.client.get("/api/prs").json()["prs"][0])
+        note(*args, **how)
+    monkeypatch.setattr(pr_git, "fetch", fetch)
+    monkeypatch.setattr(clones, "_note", noted)
+    clones._fetched.clear()
+    after = world.look()[1]
+    assert before["size"]["code"] == [1, 0] and after["size"]["code"] == [9, 0]
+    assert [(p["size"]["code"], p["stale"]) for p in seen] == [([9, 0], 0)]
+    assert after["stale"] is None
+
+
 def test_a_clone_is_fetched_once_in_a_while_and_never_for_pull_refs(monkeypatch, tmp_path):
     ran = []
     monkeypatch.setattr(pr_git, "git", lambda *_a: None)
