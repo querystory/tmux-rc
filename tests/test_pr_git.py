@@ -177,9 +177,25 @@ def test_a_clone_that_cannot_be_fetched_says_so_and_since_when(clone, tmp_path, 
     assert began <= after(clones, 0, 0)[REPO] <= time.time()
     assert [r.getMessage() for r in caplog.records] == [
         f"pull requests: {REPO} can't be fetched, so its lines may be old"]  # once
-    again = Clones(store)  # the daemon restarts
+    again = Clones(store)  # the daemon restarts: known before a fetch is tried
     again._at = clones._at
-    assert after(again, 0) == clones.stale()
+    assert again.stale() == clones.stale() != {}
+
+
+def test_the_warning_goes_once_what_the_fetch_brought_is_shown(clone, tmp_path, monkeypatch):
+    clones = _facts(clone)[0]
+    clones.store = tmp_path / "file" / "fetched.json"
+    (tmp_path / "file").write_text("")  # and nothing can be saved there
+    clones._went = {str(clone.copy / ".git"): [5, False]}
+
+    def fetch(*_):
+        clone("update-ref", "refs/remotes/origin/new", "HEAD")
+        return True
+    monkeypatch.setattr(pr_git, "fetch", fetch)
+    ready = clones.refresh({REPO: set()}, Event())
+    next(ready)  # its rows are drawn anew while this waits
+    assert clones.stale() == {REPO: 5}
+    assert list(ready) == [] and clones.stale() == {}
 
 
 def test_a_files_changed_lines(clone, monkeypatch):

@@ -7,6 +7,7 @@ import logging
 import queue
 import time
 from collections.abc import Iterator
+from contextlib import suppress
 from pathlib import Path
 from threading import Event, Thread
 
@@ -50,9 +51,8 @@ def running(root: Path) -> tuple[str, frozenset[str]] | None:
 
 class Clones:
     def __init__(self, store: Path):
-        self.store = store  # {a clone's git dir: when a fetch of it last worked}
-        self._worked: dict[str, float] = load(store, {})
-        self._failing: set[str] = set()  # the clones whose last fetch didn't
+        self.store = store  # {a clone's git dir: [when a fetch last worked, if the last one did]}
+        self._went: dict[str, list] = load(store, {})
         self._at: dict[str, str | None] = {}  # repository, lowercase -> its clone's git dir
         self._fetched: dict[str, float] = {}
         self._heads: dict[str, dict[str, str]] = {}
@@ -80,39 +80,43 @@ class Clones:
             at: (repo, numbers) for repo, numbers in shots.items()
             if (at := self._at.get(repo)) and time.time() - self._fetched.get(at, 0) >= FETCH}
 
-        def one(at: str, repo: str, numbers: set[int], began: float) -> None:
+        def one(at: str, numbers: set[int]) -> None:
             def refs() -> str | None:
                 return git(at, "for-each-ref", "refs/remotes/origin", "refs/screenshots")
             was = refs()
             # As patterns: a ref named outright that isn't there fails the whole fetch.
-            if fetch(at, "+refs/heads/*:refs/remotes/origin/*",
-                     *(f"+refs/screenshots/pr-{n}*:refs/screenshots/pr-{n}*" for n in numbers)):
-                self._worked[at] = began
-                self._failing.discard(at)
-            elif at not in self._failing:
-                self._failing.add(at)
-                logger.warning("pull requests: %s can't be fetched, so its lines may be old", repo)
-            done.put(refs() != was)
+            worked = fetch(at, "+refs/heads/*:refs/remotes/origin/*", *(
+                f"+refs/screenshots/pr-{n}*:refs/screenshots/pr-{n}*" for n in numbers))
+            done.put((at, worked, refs() != was))
 
-        for at, (repo, numbers) in due.items():
+        for at, (_, numbers) in due.items():
             self._fetched[at] = time.time()
-            Thread(target=one, args=(at, repo, numbers, self._fetched[at]), daemon=True).start()
+            Thread(target=one, args=(at, numbers), daemon=True).start()
         left = len(due)
         while left and not stopping.is_set():
             try:
-                brought = done.get(timeout=1)
+                at, worked, brought = done.get(timeout=1)
             except queue.Empty:
                 continue
             left -= 1
-            save(self.store, dict(self._worked))
+            last, fine = self._went.get(at, (0, True))
+            if not worked:
+                self._went[at] = [last, False]
+                if fine:
+                    logger.warning("pull requests: %s can't be fetched, so its lines may be old",
+                                   due[at][0])
             if brought:
                 yield
+            if worked:  # only now that what it brought is shown are the lines not old
+                self._went[at] = [self._fetched[at], True]
+            with suppress(OSError):  # a full disk costs what a restart would know, no more
+                save(self.store, self._went)
 
     def stale(self) -> dict[str, float]:
         """{repository: when a fetch of it last worked} of those whose last one failed; 0 where
         none is known to have."""
-        return {repo: self._worked.get(at, 0) for repo, at in list(self._at.items())
-                if at in self._failing}
+        return {repo: self._went[at][0] for repo, at in list(self._at.items())
+                if at in self._went and not self._went[at][1]}
 
     def look(self, repo: str) -> str | None:
         """Read the branches the clone has, for the facts() that follow. Returns the clone's git

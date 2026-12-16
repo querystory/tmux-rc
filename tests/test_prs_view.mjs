@@ -55,6 +55,32 @@ test("a search finds a folded pull request by its number, and clearing it puts t
   } finally { await demo.close(); }
 });
 
+test("a repository that can't be fetched is named on the page and in its entry, until it can", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
+  const demo = await browser.startDemo();
+  try {
+    let ago = 10800;
+    const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, (p) => p.route("**/api/prs", async (route) => {
+      const response = await route.fetch(), data = await response.json(), now = await p.evaluate(() => Date.now() / 1000);
+      for (const pr of data.prs) pr.stale = ago && pr.repo.endsWith("/shop-api") ? now - ago : null;
+      await route.fulfill({ json: data });
+    }));
+    const line = page.locator(".prs-view article", { hasText: "#398" }), said = line.locator(".pr-late"), again = () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await line.locator("[data-pr-open]").click();
+    assert.equal(await page.textContent(".pr-behind"), "Lines may be old. Can't update from GitHub: shop-api (last 3 h ago).");
+    assert.equal(await said.textContent(), "These lines may be old. Can't update shop-api from GitHub (last 3 h ago).");
+    const link = line.getByRole("link", { name: "on GitHub" });
+    await link.focus();
+    ago = 14400;
+    await again();
+    await said.filter({ hasText: "4 h" }).waitFor();
+    assert.ok(await link.evaluate((a) => a === document.activeElement)); // an older age redraws nothing else
+    ago = 0;
+    await again();
+    await said.waitFor({ state: "detached" });
+    assert.ok(await page.locator(".pr-behind").isHidden());
+  } finally { await demo.close(); }
+});
+
 test("a question's pull request opens where it is asked, and reads a file's changes only on a tap", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
   const demo = await browser.startDemo();
   try {
