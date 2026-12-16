@@ -742,9 +742,9 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   const spoken = (chat) => chat.text && (chat.hasTurn || chat.pending.length > 0);
   function unsaved() {
     const chat = run ? spoken(run) : dialog.open && ended, doing = run?.proposals.size ? " (waiting for your OK)" : run?.turns ? " (still answering)" : "";
-    // An ended chat is only brought back: openChat would clear its log. A voice call has no box to type in.
+    // An ended chat is only brought back: openChat would clear its log.
     return [[chat && `your chat with the assistant${doing}`, show],
-      [typed.unsent(" for the assistant"), run && !run.text ? null : run || chat ? show : () => openChat(false)]];
+      [typed.unsent(" for the assistant"), run || chat ? show : () => openChat(false)]];
   }
   // kind: the mode a running conversation is in (open[] of the other one only brings it back).
   return { isActive: () => !!run, unsaved, kind: () => run && (run.text ? "chat" : "voice"), refresh: capabilities, ask, why, open: { chat: openChat, voice } };

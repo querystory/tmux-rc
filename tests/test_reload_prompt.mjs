@@ -201,17 +201,17 @@ test("a draft under a scratch page: its page by title, opened with the draft in 
 });
 
 test("a scratch draft whose session has closed, or whose page moved or was archived", opts, async () => {
-  let closed = false, seq = 0, to = {};
+  let closed = false, secret = "", seq = 0, to = {};
   const page = await open(`#view=scratch&open=${VARIANTS}`, { prepare: async (p) => {
     await answer("**/api/state*", async ({ panes }) => {
       if (seq) await new Promise((r) => setTimeout(r, 300));
-      return { version: ++seq, panes: panes.filter((q) => !closed || q.pane_id !== "%5") };
+      return { version: ++seq, panes: panes.filter((q) => !closed || q.pane_id !== "%5").map((q) => q.pane_id === secret ? { ...q, secret: true } : q) };
     })(p);
     await answer("**/api/scratch/checkout-variants/pane", () => to)(p);
   } });
   await typeUnder(page, "use the second");
-  closed = true; to = { pane: null, birth: null };
-  for (let polls = 0; polls < 3; polls++) await page.waitForResponse("**/api/state*");
+  const polled = async () => { for (let polls = 0; polls < 3; polls++) await page.waitForResponse("**/api/state*"); };
+  closed = true; to = { pane: null, birth: null }; await polled();
   assert.equal(await reload(page), `You’ll lose: | ${DRAFT}`);
   await tap(page, DRAFT);
   await says(page, "#viewer-reply", "use the second"); // to read or copy with no pane
@@ -223,6 +223,7 @@ test("a scratch draft whose session has closed, or whose page moved or was archi
   await reload(page); await tap(page, DRAFT);
   await says(page, "#viewer-reply", "use the second");
   assert.match(await page.locator("#viewer-status").textContent(), /^This page takes no messages now\./);
+  assert.equal(await page.locator("#viewer-about").isVisible(), false); // nor can the page be moved
   await closeViewer(page);
 
   const { panes } = await (await page.request.get(`${api.base}/api/state`)).json(), where = (id) => { const { pane_id: pane, birth } = panes.find((p) => p.pane_id === id); return { pane, birth }; };
@@ -241,6 +242,44 @@ test("a scratch draft whose session has closed, or whose page moved or was archi
   to = where("%1"); // moved on another device
   await reload(page); await tap(page, DRAFT);
   await goesTo(to);
+  await closeViewer(page);
+
+  to = where("%9"); // its pane now at a password prompt, which empties what it holds
+  secret = "%9"; await polled();
+  await reload(page); await tap(page, DRAFT);
+  await polled();
+  await says(page, "#viewer-reply", "use the second");
+  assert.equal(await page.locator("#viewer-move").inputValue(), "");
+  secret = ""; await polled();
+  await goesTo(to);
+});
+
+test("two pages of one pane, and a pane that holds a draft of its own", opts, async () => {
+  let moved = false;
+  const page = await open(`#view=scratch&open=${VARIANTS}`, { prepare: async (p) => {
+    let sweep, variants;
+    const where = ({ pane, birth }) => ({ pane, birth });
+    await answer("**/api/scratch/ab-sweep-interim/pane", (body) => sweep = where(body))(p);
+    await answer("**/api/scratch/checkout-variants/pane", (body) => moved ? sweep : variants = where(body))(p);
+    await answer("**/api/scratch/cost-breakdown/pane", () => variants)(p);
+  } });
+  const visit = async (path) => { await page.evaluate((h) => { location.hash = h; }, `view=scratch&open=${path}`); await page.locator("#viewer-reply").waitFor(); };
+  await typeUnder(page, "use the second");
+  await visit("/scratch/cost-breakdown/"); // the same pane's, so the same box
+  await says(page, "#viewer-reply", "use the second");
+  await closeViewer(page);
+  assert.ok((await reload(page)).startsWith(`You’ll lose: | ${DRAFT} for`)); // still the page it was typed on
+  await page.click("#expunge-cancel");
+
+  await visit("/scratch/ab-sweep-interim/");
+  await typeUnder(page, "stop at run 120");
+  moved = true; // onto the pane that holds that one
+  await reload(page); await tap(page, DRAFT);
+  await says(page, "#viewer-reply", "use the second");
+  await closeViewer(page);
+  assert.equal((await reload(page)).split(" | ").length, 3); // both, apart
+  await tap(page, "on the scratch page “Prompt A/B sweep");
+  await says(page, "#viewer-reply", "stop at run 120");
 });
 
 test("a sidebar Reply: its pane opens with the draft", opts, async () => {
@@ -269,6 +308,13 @@ test("a voice call", opts, async () => {
   await page.locator("#voice-mute").waitFor();
   await minimize(page);
   assert.equal(await reload(page), "This ends your voice call.");
+  await page.click("#expunge-cancel");
+  await page.click(".chat-bubble");
+  await type(page, "and then", "#chat-input");
+  await minimize(page);
+  assert.equal(await reload(page), "This ends your voice call. You’ll lose: | a draft for the assistant");
+  await tap(page, "a draft for the assistant");
+  await says(page, "#chat-input", "and then");
 });
 
 test("no false drafts: blank, sent, or for a pane that has closed", opts, async () => {
