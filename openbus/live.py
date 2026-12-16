@@ -1260,19 +1260,21 @@ def _codex_pane(watcher, entry: dict) -> str | None:
     name (expunge.codex_thread). Codex's app-server daemon, not the terminal client, holds
     a thread's rollout, so the process that proves it's running names no pane. Only status
     chrome the parser validates counts, in panes classified as Codex (a shell can print a
-    captured footer). A name counts only in a pane on the CODEX_HOME the rollout is in."""
+    captured footer). Either counts only in a pane on the CODEX_HOME the rollout is in, where
+    it names one: Move leaves a copy of the thread, same id, in another account's."""
     codex = {d["pane_id"]: d.get("title") or "" for d in watcher.digest()
              if d.get("tool") == "codex"}
     sid = entry["session_id"]
-    panes = {p for p in codex if sid in codex_status_segments(_screen(watcher, p))}
     home, sep, _ = (entry.get("source") or "").rpartition("/sessions/")
-    if not panes and sep:
-        home = Path(plan_usage.canonical(home))
+    home = Path(plan_usage.canonical(home)) if sep else None
+    codex = {p: title for p, title in codex.items() if home is None or (
+        (pid := watcher.pane_birth(p))
+        and plan_usage.home("codex", plan_usage.pane_env(pid, "codex")) == home)}
+    panes = {p for p in codex if sid in codex_status_segments(_screen(watcher, p))}
+    if not panes and home:
         shown, names = codex_status_line(home), codex_names(home)
         panes = {p for p, title in codex.items()
-                 if (pid := watcher.pane_birth(p))
-                 and plan_usage.home("codex", plan_usage.pane_env(pid, "codex")) == home
-                 and codex_thread(names, title, shown, _screen(watcher, p)) == sid}
+                 if codex_thread(names, title, shown, _screen(watcher, p)) == sid}
     return panes.pop() if len(panes) == 1 else None
 
 

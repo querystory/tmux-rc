@@ -497,6 +497,26 @@ def test_codex_thread_is_found_by_its_name_in_the_pane_title(tmp_path, monkeypat
     assert pane("t1") is None
 
 
+def test_a_codex_status_bar_counts_only_on_the_rollouts_account(monkeypatch):
+    # Move leaves a copy of a thread, same id, in another CODEX_HOME: a pane showing that id
+    # on the other account is the copy, not the entry's session.
+    sid = "0000aaaa-0000-7000-8000-000000000001"
+    monkeypatch.setattr(L.plan_usage, "pane_env", lambda pid, _tool: {
+        "CODEX_HOME": "/x/.codex-b" if pid == "pid-2" else "/x/.codex-a"})
+    w = SimpleNamespace(pane_birth=lambda p: f"pid-{p[1:]}", snapshots={
+        p: [{"id": "s", "ts": 1.0, "text": f"output\n\n› \n\n  {sid} · gpt-6 medium · /repo"}]
+        for p in ("%1", "%2")})
+    w.digest = lambda: [{"pane_id": "%1", "tool": "codex"}]
+
+    def pane(home):
+        return L.running_pane({"session_id": sid, "harness": "codex", "running": {"pid": 5},
+                               "source": f"{home}/sessions/2026/01/02/rollout-x.jsonl"}, w)
+    assert pane("/x/.codex-a") == "%1"
+    assert pane("/x/.codex-b") is None  # only account a's pane shows it
+    w.digest = lambda: [{"pane_id": p, "tool": "codex"} for p in ("%1", "%2")]
+    assert pane("/x/.codex-b") == "%2"  # not ambiguous: %1 is account a's copy
+
+
 def test_a_codex_session_is_asked_after_in_the_account_it_is_in(monkeypatch):
     asked = []
 
