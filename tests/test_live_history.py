@@ -297,6 +297,8 @@ def test_registry_pane_counts_only_if_its_process_runs_there(history, monkeypatc
     assert tmux.running_pane({"pid": os.getpid(), "tmux_pane": "%1"}) == "%1"  # real /proc walk
     monkeypatch.setattr(tmux, "pane_pid", lambda pane_id: "999999999")
     assert tmux.running_pane({"pid": os.getpid(), "tmux_pane": "%1"}) is None
+    monkeypatch.setattr(tmux, "pane_pid", lambda pane_id: pytest.fail("the watcher knew"))
+    assert tmux.running_pane({"pid": os.getpid(), "tmux_pane": "%1"}, str(os.getppid())) == "%1"
 
 
 @pytest.mark.parametrize(("entry", "args"), [

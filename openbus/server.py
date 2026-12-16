@@ -3045,6 +3045,10 @@ def main() -> None:
     # listener closed and pages loading mid-restart lost their scripts. Clients reconnect
     # anyway; the lifespan teardown still runs in full after the cut.
     host, port = _bind()
+    # A thread back from any system call waits this long for the GIL while another computes,
+    # so at Python's 5ms a page that reads thousands of small files took a minute whenever
+    # two threads were busy, and every request waited its turn at each read.
+    sys.setswitchinterval(0.0005)
     uvicorn.run(
         "openbus.server:app" if reload else app,
         proxy_headers=False,

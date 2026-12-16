@@ -108,7 +108,8 @@ def get_many(session_ids: list[str]) -> dict[str, dict] | None:
 def indexed(session_ids: list[str]) -> dict[str, dict]:
     """get_many from the index on disk, for what the binary cannot give (it is missing, or
     the id is a subagent's): no liveness."""
-    return {e["session_id"]: e for e in _entries() if e.get("session_id") in session_ids}
+    return {e["session_id"]: e for e in _entries(only=set(session_ids))
+            if e.get("session_id") in session_ids}
 
 
 def reconcile(codex_home: str | None = None) -> None:
@@ -159,12 +160,16 @@ def live(claude_home: str | None = None) -> dict | None:
     return result
 
 
-def _entries(root: Path | None = None):
+def _entries(root: Path | None = None, only: set[str] | None = None):
     """Every index entry's front matter, read straight from the index (its documented
     contract, see agent-history/README.md) rather than via the binary: no `resolve` call
-    can list without a query, and reading a few header lines per entry takes milliseconds."""
+    can list without a query, and reading a few header lines per entry takes milliseconds.
+    `only` these sessions', by file name, opens no other: each of thousands of opens waits
+    on the GIL in a busy daemon."""
     root = root or Path(os.environ.get("AGENT_HISTORY_DIR") or Path.home() / "agent-history")
     for path in (root / "index").glob("*/**/*.md"):
+        if only is not None and path.stem not in only:
+            continue
         meta = {}
         try:
             with path.open() as f:
