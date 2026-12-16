@@ -256,3 +256,39 @@ def test_a_new_conversation_in_the_pane_does_not_inherit_the_last_ones_prs(monke
     s = w._finish({"pane_id": "%1"}, _Pane())
     assert [p["number"] for p in s["stale"]["prs"]] == [2, 3]  # the verdict never reads #1
     assert [p["number"] for p in s["prs"]] == [1, 2, 3]  # the links are the pane's, as ever
+
+
+def _numbers(prs):
+    return [(p["number"], p.get("session")) for p in prs]
+
+
+def test_a_codex_threads_prs_carry_its_id_and_an_untied_one_gains_it(monkeypatch):
+    w, shown = Watcher(None), None
+    monkeypatch.setattr(W.transcript, "claude_session", lambda pane: None)
+    monkeypatch.setattr(W.transcript, "codex_session", lambda pane, text: shown)
+    pr = {"repo": "example-org/example-app", "number": 1}
+    w._accumulate_prs("%1", [pr, {**pr, "number": 2}], _Pane(), "a bar cut short")
+    assert _numbers(w._prs["%1"]) == [(1, None), (2, None)]  # as before: the thread is unknown
+    shown = (Path("/x/.codex"), "thread-1")
+    w._accumulate_prs("%1", [pr], _Pane(), "a bar with the id")
+    assert _numbers(w._prs["%1"]) == [(2, None), (1, "thread-1")]
+    shown = None
+    w._accumulate_prs("%1", [pr], _Pane(), "a bar cut short")
+    assert _numbers(w._prs["%1"])[-1] == (1, "thread-1")  # an unknown thread unties nothing
+
+
+def test_a_moved_sessions_prs_wait_for_a_pane_the_watcher_has_not_seen(monkeypatch):
+    w = Watcher(None, use_llm=False)
+    monkeypatch.setattr(w._pr_titles, "enrich", list)
+    pr = {"repo": "example-org/example-app", "number": 1}
+    w._prs["%1"] = [{**pr, "session": "old", "state": "MERGED"}, {**pr, "number": 2},
+                    {**pr, "number": 3, "session": "another conversation"}]
+    w.carry_prs("%1", "old", "%7", "new")
+    w._gc({"%1"})  # a tick whose inventory predates the new window
+    w._finish({"pane_id": "%7"}, _Pane())
+    assert _numbers(w._prs["%7"]) == [(1, "new"), (2, None)]
+    assert w._prs["%7"][0]["state"] == "MERGED"
+    assert len(w._prs["%1"]) == 3  # a copy: the source keeps its own
+    w._accumulate_prs("%7", [{**pr, "number": 4}])
+    w._finish({"pane_id": "%7"}, _Pane())
+    assert len(w._prs["%7"]) == 3  # carried once
