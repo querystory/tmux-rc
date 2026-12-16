@@ -421,7 +421,9 @@ def test_a_default_changed_while_the_folders_are_made_reaches_no_window(client, 
     assert [ran_on(e)[0] for e in run["entries"]] == [f"{logins}/.claude", ""]
 
 
-def test_with_no_server_yet_the_users_tmux_configuration_decides(client, repo, logins):
+def test_with_no_server_yet_the_users_tmux_configuration_decides(client, repo, logins,
+                                                                  monkeypatch):
+    shown = client.post("/api/side-by-side/source", json={"cwd": str(repo)}).json()["accounts"]
     for pane in T.list_panes():
         T.kill_pane(pane.id, pane.pid)
 
@@ -430,8 +432,15 @@ def test_with_no_server_yet_the_users_tmux_configuration_decides(client, repo, l
             return not T.server_running()
     assert until(gone)
     (logins / ".tmux.conf").write_text("set-environment -g CODEX_HOME /configured\n")
-    found = client.post("/api/side-by-side/source", json={"cwd": str(repo)}).json()
+    with monkeypatch.context() as m:  # nor is a login shell run to look
+        m.setattr(T, "server_env", lambda: pytest.fail("asked the login shell"))
+        found = client.post("/api/side-by-side/source", json={"cwd": str(repo)}).json()
     assert found["accounts"] == {}  # not known yet, so not named
+    refused = client.post("/api/side-by-side", json={  # the account shown before tmux stopped
+        "cwd": str(repo), "prompt": "Add salt", "usual": shown,
+        "entries": [{"launcher": "Codex"}, {"launcher": "Codex"}]})
+    assert refused.json()["detail"].startswith("The default account changed")
+    assert sbs.runs() == []
     run = on_accounts(client, repo, ("Codex", None), ("Codex", None)).json()
     assert [ran_on(e)[1] for e in run["entries"]] == ["/configured"] * 2
     assert [e["home"] for e in sbs.get(run["id"])["entries"]] == ["/configured"] * 2

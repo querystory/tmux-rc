@@ -347,7 +347,8 @@ def create(cwd: str, prompt: str, picks: list[tuple[dict, str | None, str | None
         unasked = {launcher.get("provider") for launcher, _, config in picks if not config}
         unasked |= {accounts.ENV[p] for p in unasked if p in accounts.ENV}
         env = session_env(src["repo"])
-        if usual and any(usual.get(k) != v for k, v in starts_on(env).items() if k in unasked):
+        now = starts_on(env)  # empty once tmux has stopped: one shown is a change then too
+        if usual and any(usual.get(k) != now.get(k) for k in unasked):
             raise ValueError("The default account changed while this was open. Check which account "
                              "each agent is on, then start again.")
         # On that default, whatever the tmux session says by then; with no server yet, on what
