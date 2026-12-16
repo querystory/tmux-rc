@@ -363,6 +363,9 @@ def test_no_state_is_shown_before_the_clones_are_known(world):
 def test_a_pr_whose_clone_cannot_be_fetched_says_so(world):
     world.pane(1)
     assert world.look()[1]["stale"] == 0  # its remote is out of reach here, and always was
+    source, world.board.export.source = world.board.export.source, ""  # then git isn't asked
+    assert world.client.get("/api/prs").json()["prs"][0]["stale"] is None
+    world.board.export.source = source
     world.board.clones._went.clear()
     assert world.client.get("/api/prs").json()["prs"][0]["stale"] is None
 

@@ -73,7 +73,7 @@ export function setupPrEntries({ request, html, text, repaint }) {
     if (!isOpen) return row;
     const link = `<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${esc(p.repo)}#${p.number} on GitHub</a>`;
     if (!p.state) return `${row}<div class="pr-body">${files(p, ` · ${link}`)}</div>`;
-    return `${row}<div class="pr-body"><p>${[["Code", code || all], ["Tests", tests], ["Docs", docs]].filter(([, n]) => n).map(([kind, n]) => `${kind} ${lines(n)}`).join(" · ")}</p>${(p.stale ?? null) === null ? "" : '<p class="pr-late"></p>'}${effects(p)}${screens(p)}${files(p)}
+    return `${row}<div class="pr-body"><p>${[["Code", code || all], ["Tests", tests], ["Docs", docs]].filter(([, n]) => n).map(([kind, n]) => `${kind} ${lines(n)}`).join(" · ")}</p><p class="pr-late"></p>${effects(p)}${screens(p)}${files(p)}
       <p class="muted"><b>${esc(words[p.state])}:</b> ${esc(p.why)} · CI: not in this data · ${link}</p>${own.foot || ""}</div>`;
   }
   // Whether each thing inside an entry is unfolded, kept apart from its node: a list that draws
@@ -88,8 +88,8 @@ export function setupPrEntries({ request, html, text, repaint }) {
     html(node, draw(p, open.has(node._fold), own));
     for (const d of node.querySelectorAll("details")) if (unfolded.has(foldKey(node, d))) d.open = true;
     text(node.querySelector(".pr-wait"), p.since ? span(Date.now() / 1000 - p.since) : "");
-    const late = node.querySelector(".pr-late"); // its age apart from the markup too, so a minute passing redraws nothing
-    if (late) text(late, `These lines may be old. Can't update ${p.repo.split("/")[1]} from GitHub (${lastFetched(p)}).`);
+    const late = node.querySelector(".pr-late"); // apart from the markup too, so it comes, ages and goes without a redraw
+    if (late) text(late, (p.stale ?? null) === null ? "" : `These lines may be old. Can't update ${p.repo} from GitHub (${lastFetched(p)}).`);
     own.after?.(node);
   }
   document.addEventListener("click", (e) => {

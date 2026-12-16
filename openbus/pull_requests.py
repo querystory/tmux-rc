@@ -170,10 +170,12 @@ class Board:
         named = {} if self._complete else {
             key: unlisted(q["repo"], q["number"], q.get("title"))
             for key, q in _refs(states).items() if key not in self._finished}
-        return {"prs": {**named, **self._found}, "panes": self._panes,
+        # `stale` first: a look that ends between the two leaves one too many, not too few.
+        return {"stale": self.clones.stale() if self.export.source else {},
+                "prs": {**named, **self._found}, "panes": self._panes,
                 "openers": self._openers, "read_at": self.export.at,
                 "complete": self._complete, "failed": self._failed,
-                "stale": self.clones.stale(), "configured": bool(self.export.source)}
+                "configured": bool(self.export.source)}
 
     def _look(self, states: list[dict], rows: list[dict]) -> None:
         try:

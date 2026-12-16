@@ -29,7 +29,7 @@ export function find(prs, query, session = () => "") {
 // The repositories whose clones can't be fetched, so a line that looks current may be old.
 export function stale(prs) {
   const repos = new Map(prs.filter((p) => (p.stale ?? null) !== null).map((p) => [p.repo, lastFetched(p)]));
-  return repos.size ? `Lines may be old. Can't update from GitHub: ${[...repos].map(([repo, when]) => `${repo.split("/")[1]} (${when})`).join(", ")}.` : "";
+  return repos.size ? `Lines may be old. Can't update from GitHub: ${[...repos].map(([repo, when]) => `${repo} (${when})`).join(", ")}.` : "";
 }
 // `pane` gives a live agent pane by id; `send` opens the send sheet on one.
 export function setupPrs({ licon, picker, entries, request, post, notice, text, pane, paneName, paneLink, send, opened }) {

@@ -42,7 +42,7 @@ test("a diff is text, and says what it leaves out", () => {
 
 test("a repository that can't be fetched is named once, with when it last was", () => {
   const now = Date.now() / 1000, prs = [["o/pond", now - 10800], ["o/pond", now - 10800], ["o/shed", 0], ["o/shop", null], ["o/old"]].map(([repo, stale]) => ({ repo, stale }));
-  assert.equal(stale(prs), "Lines may be old. Can't update from GitHub: pond (last 3 h ago), shed (last time unknown).");
+  assert.equal(stale(prs), "Lines may be old. Can't update from GitHub: o/pond (last 3 h ago), o/shed (last time unknown).");
   assert.equal(stale(prs.slice(3)), "");
 });
 

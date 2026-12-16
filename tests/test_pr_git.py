@@ -188,14 +188,27 @@ def test_the_warning_goes_once_what_the_fetch_brought_is_shown(clone, tmp_path, 
     (tmp_path / "file").write_text("")  # and nothing can be saved there
     clones._went = {str(clone.copy / ".git"): [5, False]}
 
-    def fetch(*_):
-        clone("update-ref", "refs/remotes/origin/new", "HEAD")
-        return True
-    monkeypatch.setattr(pr_git, "fetch", fetch)
+    # An agent's own fetch got there first: this one brings nothing, yet the rows may be older.
+    monkeypatch.setattr(pr_git, "fetch", lambda *_: True)
     ready = clones.refresh({REPO: set()}, Event())
     next(ready)  # its rows are drawn anew while this waits
     assert clones.stale() == {REPO: 5}
     assert list(ready) == [] and clones.stale() == {}
+
+
+def test_a_fetch_that_brings_some_and_fails_is_kept_before_it_is_shown(clone, tmp_path,
+                                                                       monkeypatch):
+    clones = _facts(clone)[0]
+    clones.store = tmp_path / "fetched.json"
+
+    def fetch(*_):
+        clone("update-ref", "refs/remotes/origin/new", "HEAD")
+        return False
+    monkeypatch.setattr(pr_git, "fetch", fetch)
+    next(clones.refresh({REPO: set()}, Event()))  # and the daemon ends while its rows are drawn
+    again = Clones(clones.store)
+    again._at = clones._at
+    assert again.stale() == {REPO: 0}
 
 
 def test_a_files_changed_lines(clone, monkeypatch):

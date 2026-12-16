@@ -66,8 +66,8 @@ test("a repository that can't be fetched is named on the page and in its entry, 
     }));
     const line = page.locator(".prs-view article", { hasText: "#398" }), said = line.locator(".pr-late"), again = () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     await line.locator("[data-pr-open]").click();
-    assert.equal(await page.textContent(".pr-behind"), "Lines may be old. Can't update from GitHub: shop-api (last 3 h ago).");
-    assert.equal(await said.textContent(), "These lines may be old. Can't update shop-api from GitHub (last 3 h ago).");
+    assert.equal(await page.textContent(".pr-behind"), "Lines may be old. Can't update from GitHub: example-org/shop-api (last 3 h ago).");
+    assert.equal(await said.textContent(), "These lines may be old. Can't update example-org/shop-api from GitHub (last 3 h ago).");
     const link = line.getByRole("link", { name: "on GitHub" });
     await link.focus();
     ago = 14400;
@@ -76,7 +76,8 @@ test("a repository that can't be fetched is named on the page and in its entry, 
     assert.ok(await link.evaluate((a) => a === document.activeElement)); // an older age redraws nothing else
     ago = 0;
     await again();
-    await said.waitFor({ state: "detached" });
+    await said.waitFor({ state: "hidden" });
+    assert.ok(await link.evaluate((a) => a === document.activeElement));
     assert.ok(await page.locator(".pr-behind").isHidden());
   } finally { await demo.close(); }
 });

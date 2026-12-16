@@ -73,9 +73,9 @@ class Clones:
 
     def refresh(self, shots: dict[str, set[int]], stopping: Event) -> Iterator[None]:
         """Fetch the clones of these repositories whose last fetch is old, with the screenshots CI
-        pushed for the PRs given, and yield as each that brought something is done. All at once:
-        one whose remote or login never answers holds up no other. One that fails is logged
-        once while it lasts, and stale() has it."""
+        pushed for the PRs given, and yield as each that brought something, or works again, is
+        done. All at once: one whose remote or login never answers holds up no other. One that
+        fails is logged once while it lasts, and stale() has it."""
         done, due = queue.Queue(), {
             at: (repo, numbers) for repo, numbers in shots.items()
             if (at := self._at.get(repo)) and time.time() - self._fetched.get(at, 0) >= FETCH}
@@ -101,16 +101,19 @@ class Clones:
             left -= 1
             last, fine = self._went.get(at, (0, True))
             if not worked:
-                self._went[at] = [last, False]
+                self._note(at, last, worked=False)
                 if fine:
                     logger.warning("pull requests: %s can't be fetched, so its lines may be old",
                                    due[at][0])
-            if brought:
+            if brought or (worked and not fine):  # an agent's own fetch may have been first
                 yield
             if worked:  # only now that what it brought is shown are the lines not old
-                self._went[at] = [self._fetched[at], True]
-            with suppress(OSError):  # a full disk costs what a restart would know, no more
-                save(self.store, self._went)
+                self._note(at, self._fetched[at], worked=True)
+
+    def _note(self, at: str, last: float, *, worked: bool) -> None:
+        self._went[at] = [last, worked]
+        with suppress(OSError):  # a full disk costs what a restart would know, no more
+            save(self.store, self._went)
 
     def stale(self) -> dict[str, float]:
         """{repository: when a fetch of it last worked} of those whose last one failed; 0 where
