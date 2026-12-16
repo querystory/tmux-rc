@@ -7,6 +7,7 @@ import re
 import shutil
 import time
 from html import unescape
+from pathlib import Path
 
 import pytest
 
@@ -198,6 +199,26 @@ def test_nothing_outside_scratch_is_listed_or_read(tmp_path, monkeypatch):
     assert "OUTSIDE-TITLE" not in page and "<img src=x" not in page and "&lt;img" in page
 
 
+def _entry(index, harness, sid, source, started, last, parent=None):
+    path = index / harness / (f"{parent}/{sid}.md" if parent else f"{sid}.md")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fields = {"harness": harness, "session_id": sid, "parent_session": parent,
+              "source": str(source), "title": sid, "started": started, "last_active": last}
+    path.write_text("---\n" + "".join(f"{k}: {json.dumps(v)}\n" for k, v in fields.items() if v)
+                    + "---\n\n# body\n")
+
+
+def test_indexed_opens_only_the_entries_asked_for(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path))
+    when = "2026-01-01T10:00:00Z"
+    for sid, parent in (("a", None), ("sub", "a"), ("other", None)):
+        _entry(tmp_path / "index", "claude", sid, "/none", when, when, parent)
+    real, opened = Path.open, []
+    monkeypatch.setattr(Path, "open", lambda p, *a: opened.append(p.stem) or real(p, *a))
+    assert set(agent_history.indexed(["a", "sub", "gone"])) == {"a", "sub"}
+    assert sorted(opened) == ["a", "sub"]
+
+
 def test_an_empty_gallery_says_how_agents_publish_there(tmp_path):
     page = scratch.page(tmp_path, [], [], STYLE, docs="/docs/x/")
     assert '<section id="empty">' in page and '<input hidden type="search"' in page
@@ -211,7 +232,7 @@ def test_an_empty_gallery_says_how_agents_publish_there(tmp_path):
     assert '<section id="empty" hidden>' in scratch.page(tmp_path, [], [], STYLE)
 
 
-def test_the_tag_changes_with_what_the_open_gallery_shows(tmp_path):
+def test_the_tag_changes_with_what_the_open_gallery_shows(tmp_path, monkeypatch):
     """The open gallery reloads when its tag changes: a folder coming, its page or
     thumbnail landing, a folder archived. Nothing else, or it would reload for nothing."""
     tag = lambda: scratch.tag(scratch.items(tmp_path))  # noqa: E731
@@ -267,6 +288,7 @@ def test_a_page_whose_writer_moved_changes_the_tag_when_that_writer_stops(tmp_pa
     _folder(tmp_path, "wip", time.time() - 60, {"pane": "%6", "agent_session": "t"})
     (tmp_path / "wip" / "index.html").unlink()  # its page in progress
     writer = [{"pane_id": "%44", "tool": "codex", "activity": "running", "birth": "1"}]
+    _resolved(tmp_path)  # its search, answered
     page = scratch.page(tmp_path, writer, [], STYLE, pane_of=lambda _e: "%44")  # %6 closed
     tag = lambda states: scratch.tag(scratch.items(tmp_path), states)  # noqa: E731
     assert f"seen={tag(writer)}" in page  # the open gallery's next check: no reload
