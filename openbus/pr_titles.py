@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
+import signal
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from threading import Event, Lock
 
 FINISHED = ("MERGED", "CLOSED")
@@ -16,12 +19,13 @@ def run_gh(args: list[str], timeout: float, stopping: Event | None = None) -> st
     carries data); None when gh is missing, times out, or ``stopping`` is set."""
     try:
         with subprocess.Popen(["gh", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              text=True) as process:
+                              text=True, start_new_session=True) as process:
             deadline = time.monotonic() + timeout
             while True:
                 if (stopping is not None and stopping.is_set()) or time.monotonic() >= deadline:
-                    process.kill()
-                    process.communicate()
+                    os.killpg(process.pid, signal.SIGKILL)  # its helpers too: they hold the pipes
+                    with suppress(subprocess.TimeoutExpired):
+                        process.communicate(timeout=1)
                     return None
                 try:
                     return process.communicate(timeout=0.1)[0]

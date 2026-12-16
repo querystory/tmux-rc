@@ -1,7 +1,6 @@
 """The session report (openbus/report.py). Every session, message and PR here is invented, and
 neither GitHub nor a model is reached."""
 
-import contextvars
 import json
 import os
 import threading
@@ -237,7 +236,7 @@ def test_an_expunged_session_leaves_no_reading_behind(world):
     new = pr(8, "MERGED")
     entry(world.root, f"claude/{SID}.md", session_id=SID, prs=[url(5)])
     world.github = {5: pr(5, "CLOSED", comments=["Superseded by #8."]), 8: new}
-    world.answers = [{"replaced": []}, LEFT]
+    world.answers = [LEFT, {"replaced": []}]
     world.build()
     stale.remember("report:other", "k", {"asked": "kept"})
     kept = stale._path("verdicts.json")
@@ -266,10 +265,11 @@ def test_two_sessions_subagents_of_one_id_each_keep_their_own_prs(world):
 
 @pytest.fixture
 def hung(world, tmp_path, monkeypatch):
-    """A gh that never answers, as behind a locked keyring, for a session with PR 5."""
+    """A gh that never answers, as behind a locked keyring, its helper holding its pipes too,
+    for a session with PR 5."""
     fake = tmp_path / "bin/gh"
     fake.parent.mkdir()
-    fake.write_text("#!/bin/sh\nexec sleep 30\n")
+    fake.write_text("#!/bin/sh\nsleep 30 &\nwait\n")
     fake.chmod(0o755)
     monkeypatch.setenv("PATH", f"{fake.parent}:{os.environ['PATH']}")
     monkeypatch.setattr(report, "read_prs", pr_titles.read_prs)
@@ -291,6 +291,13 @@ def test_a_gh_that_never_answers_costs_the_report_only_what_it_would_say(hung, m
         (5, state, state and "Bed 5")]
 
 
+@pytest.mark.usefixtures("hung")
+def test_a_gh_out_of_time_is_stopped_with_its_helpers():
+    started = time.monotonic()
+    assert pr_titles.run_gh(["api"], .2) is None
+    assert time.monotonic() - started < .9
+
+
 def test_with_githubs_export_its_states_cost_no_gh(world, monkeypatch):
     rows = {1: {"title": "Bed 1", "state": "MERGED", "draft": False},
             2: {"title": "Bed 2", "state": "OPEN", "draft": True},
@@ -305,17 +312,30 @@ def test_with_githubs_export_its_states_cost_no_gh(world, monkeypatch):
 
 
 def test_the_model_reads_the_session_while_github_is_asked(world, monkeypatch):
-    since, seen, asked = contextvars.ContextVar("since", default=None), [], threading.Event()
-    since.set("then")  # as llm's log dates what it is sent
-
-    def read_prs(*_):
-        seen.append((asked.wait(3), since.get()))
-        return {}
-
+    asked, waited = threading.Event(), []
     entry(world.root, f"claude/{SID}.md", session_id=SID, prs=[url(5)])
-    monkeypatch.setattr(report, "read_prs", read_prs)
+    monkeypatch.setattr(report, "read_prs", lambda *_: waited.append(asked.wait(3)) or {})
     monkeypatch.setattr(report.llm, "classify_text", lambda *_, **__: asked.set() or LEFT)
-    assert world.build()["left"] == LEFT and seen == [(True, "then")]
+    assert world.build()["left"] == LEFT and waited == [True]
+
+
+def test_a_report_asks_the_model_one_thing_at_a_time(world, monkeypatch):
+    # Two at once could take the daemon's last slots, which holds up its pane reads.
+    entry(world.root, f"claude/{SID}.md", session_id=SID, prs=[url(5)])
+    world.github = {5: pr(5, "CLOSED", comments=["Superseded by #8."]), 8: pr(8, "MERGED")}
+    busy, most = [], []
+
+    def model(system, *_, **__):
+        busy.append(1)
+        most.append(len(busy))
+        time.sleep(.1)
+        busy.pop()
+        return {"replaced": [{"id": 1, "by": f"{REPO}#8", "quote": "Superseded by #8"}]} \
+            if "replaced" in system else LEFT
+
+    monkeypatch.setattr(report.llm, "classify_text", model)
+    out = world.build()
+    assert most == [1, 1] and out["left"] == LEFT and out["prs"][0]["by"]["number"] == 8
 
 
 def test_a_slow_report_holds_up_no_other_sessions(world, monkeypatch):

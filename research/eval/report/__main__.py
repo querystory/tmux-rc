@@ -41,9 +41,9 @@ def replaced(case: dict) -> str:
               "comments": {"nodes": [{"bodyText": c} for c in case["comments"]]},
               "timelineItems": {"nodes": [{"source": s} for s in given.values()]}}
     ref = ("example-org/garden", 7)
-    with patch.object(report, "read_prs", lambda refs, _fields: {
+    with patch.object(report, "read_prs", lambda refs, *_: {
             r: closed if r == ref else given[r] for r in refs if r == ref or r in given}):
-        got = report.replaced([ref], "eval").get(ref, {}).get("number")
+        got = report.replaced(report.candidates([ref]), "eval").get(ref, {}).get("number")
     return "" if got == case["by"] else f"picked {got}, not {case['by']}"
 
 

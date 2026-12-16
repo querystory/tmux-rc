@@ -6,7 +6,6 @@ transcript changes. What became of the work is read from GitHub each time. Each 
 no evidence is None, which the page prints as "Can't tell"."""
 from __future__ import annotations
 
-import contextvars
 import hashlib
 import itertools
 import json
@@ -29,7 +28,6 @@ TURNS = 6  # the last turns the model reads, as stale.py's verdict does
 TITLE = 60  # its longest suggested title; the prompt asks for less
 SAMPLE, CHARS = 10, 400  # what it reads of the person's messages: how many, how much of each
 GITHUB = 5  # seconds a report gives GitHub; what it hasn't said by then reads "Can't tell"
-JUDGING = 5  # and more for the model to say what took over the closed ones it did read
 CLOSED = 40  # the most recent closed PRs whose replacement is looked for
 FIELDS = "title state isDraft"
 CANDIDATE = "number title state isDraft bodyText repository { nameWithOwner }"
@@ -53,8 +51,7 @@ def build(session: expunge.Session, files: list[Path], worked: list[dict]) -> di
             typed = agent_history.typed(own) if own else None
         refs = [_ref(url) for e in family for url in e.get("prs") or []]
         refs += [(p["repo"].lower(), p["number"]) for p in worked]
-        # Side by side: neither waits for the other.
-        prs = became(list(dict.fromkeys(r for r in refs if r)), sid)
+        prs = became(list(dict.fromkeys(r for r in refs if r)), sid)  # GitHub is asked meanwhile
         return {"session_id": sid, "left": _left(files, typed or [], sid),
                 "prs": prs(),
                 # The first message is the request itself, so it is not stepping in.
@@ -131,10 +128,10 @@ def _title(said: object) -> str | None:
 
 def became(refs: list[tuple[str, int]], sid: str) -> Callable[[], list[dict]]:
     """Each PR with its state on GitHub now (None when GitHub didn't say), and the one that
-    took over a closed one's work as its `by`, what still needs someone first. Asked for in a
-    thread of its own; the call returned waits for what is left of the limits, then lists
-    what is known."""
-    found, by = {r: pr for r in refs if (pr := _merged.get(r))}, {}
+    took over a closed one's work as its `by`, what still needs someone first. GitHub is asked
+    in a thread of its own; the call returned waits for what is left of its time, has the
+    model judge what it said, and lists them."""
+    found, rivals = {r: pr for r in refs if (pr := _merged.get(r))}, {}
     until = time.monotonic() + GITHUB
 
     def ask() -> None:
@@ -147,16 +144,15 @@ def became(refs: list[tuple[str, int]], sid: str) -> Callable[[], list[dict]]:
         _merged.update({r: pr for r, pr in read.items() if pr["state"] == "MERGED"})
         found.update(read)
         if closed := [r for r in refs if found.get(r, {}).get("state") == "CLOSED"][-CLOSED:]:
-            by.update(replaced(closed, sid, until))
+            rivals.update(candidates(closed, until))
 
-    # In this context, which says since when the model's log may hold what it is sent.
-    thread = threading.Thread(target=contextvars.copy_context().run, args=(ask,), daemon=True)
+    thread = threading.Thread(target=ask, daemon=True)
     thread.start()
 
     def listed() -> list[dict]:
-        thread.join(max(0, until + JUDGING - time.monotonic()))
-        states, took = dict(found), dict(by)  # the thread may still be adding to them
-        prs = [{**_shown(r, states.get(r, {})), **({"by": took[r]} if r in took else {})}
+        thread.join(max(0, until + .5 - time.monotonic()))  # a gh stopped at `until` has ended
+        states, by = dict(found), replaced(dict(rivals), sid)
+        prs = [{**_shown(r, states.get(r, {})), **({"by": by[r]} if r in by else {})}
                for r in refs]
         return sorted(prs, key=lambda p: ("OPEN", None, "CLOSED", "MERGED").index(p["state"]))
     return listed
@@ -167,17 +163,15 @@ def _shown(ref: tuple[str, int], pr: dict) -> dict:
             "state": pr.get("state"), "draft": pr.get("isDraft") is True}
 
 
-def replaced(closed: list[tuple[str, int]], sid: str,
-             until: float = float("inf")) -> dict[tuple[str, int], dict]:
-    """The PR that took over each closed one's work, where the model finds one among the live
-    or merged PRs that mention it or that its last comments name. A mention alone says
-    nothing: lists and follow-ups mention PRs too."""
+def candidates(closed: list[tuple[str, int]], until: float = float("inf")) -> dict[int, tuple]:
+    """What GitHub has on who took over each closed PR's work, by a number for the model to
+    name it by: the live or merged PRs that mention it or that its last comments name."""
     read = read_prs(closed, MENTIONS, until)
     said = {ref: [c["bodyText"][-600:] for c in pr["comments"]["nodes"]]
             for ref, pr in read.items()}
     names = {ref: [n for c in said[ref] for n in _refs(c, ref[0])] for ref in read}
     named = read_prs(list(dict.fromkeys(n for ns in names.values() for n in ns)), CANDIDATE, until)
-    asked, candidates = [], {}
+    found = {}
     for at, (ref, pr) in enumerate(read.items(), 1):
         sources = [n.get("source") or {} for n in pr["timelineItems"]["nodes"]]
         sources += [named.get(n, {}) for n in names[ref]]
@@ -188,22 +182,27 @@ def replaced(closed: list[tuple[str, int]], sid: str,
         says = {k: [x[:400] for x in s["bodyText"].splitlines()
                     if ref in _refs(x, s["repository"]["nameWithOwner"])][:3]
                 for k, s in given.items()}
-        candidates[at] = ref, given, says
-        asked.append(json.dumps({
+        found[at] = ref, given, says, said[ref], json.dumps({
             "id": at, "closed": f"{ref[0]}#{ref[1]}", "title": pr["title"],
             "comments": said[ref],
             "candidates": [{"ref": k, "state": s["state"], "title": s["title"], "says": says[k]}
-                           for k, s in given.items()]}, ensure_ascii=False))
-    if not asked:
+                           for k, s in given.items()]}, ensure_ascii=False)
+    return found
+
+
+def replaced(rivals: dict[int, tuple], sid: str) -> dict[tuple[str, int], dict]:
+    """The PR that took over each closed one's work, where the model finds one among its
+    `candidates`. A mention alone says nothing: lists and follow-ups mention PRs too."""
+    if not rivals:
         return {}
-    rows = (_ask(f"replaced:{sid}", "replaced_prompt.txt", "\n".join(asked),
-                 "replaced") or {}).get("replaced")
+    asked = "\n".join(r[-1] for r in rivals.values())
+    rows = (_ask(f"replaced:{sid}", "replaced_prompt.txt", asked, "replaced") or {}).get("replaced")
     found = {}
     for row in rows if isinstance(rows, list) else []:  # a kept answer of another shape too
         if not isinstance(row, dict) or not isinstance(row.get("id"), int) \
-                or row["id"] not in candidates:
+                or row["id"] not in rivals:
             continue
-        ref, given, says = candidates[row["id"]]
+        ref, given, says, said, _ = rivals[row["id"]]
         quote, by = str(row.get("quote") or ""), str(row.get("by"))
         if not (s := given.get(by)):
             continue
@@ -211,7 +210,7 @@ def replaced(closed: list[tuple[str, int]], sid: str,
         # one's own words naming the closed, each read in its own repository. The source
         # must name it too, so a quote cut short ("#8" of "#80") proves nothing.
         if (_ref(by) in _refs(quote, ref[0])
-                and any(quote in c and _ref(by) in _refs(c, ref[0]) for c in said[ref])) or (
+                and any(quote in c and _ref(by) in _refs(c, ref[0]) for c in said)) or (
                 ref in _refs(quote, s["repository"]["nameWithOwner"])
                 and any(quote in x for x in says[by])):
             found[ref] = _shown((s["repository"]["nameWithOwner"], s["number"]), s)
