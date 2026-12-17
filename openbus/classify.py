@@ -20,7 +20,7 @@ import re
 import subprocess
 import textwrap
 from functools import lru_cache
-from itertools import chain, islice, product
+from itertools import islice, product
 from pathlib import Path
 from typing import NamedTuple
 
@@ -35,7 +35,7 @@ from .tmux import (
     PROMPT_GLYPHS,
     VISIBLE_SCREEN,
     Pane,
-    executable,
+    argv_names,
     is_interpreter,
     proc_stat,
     processes,
@@ -343,16 +343,17 @@ def _programs(pid: str, group: str | None = None) -> set[str]:
 
 def _omp_title(pane: Pane) -> re.Match | None:
     """The pane's title as omp's, or None. pi titles itself "π - folder" in every state, and
-    "-" is also a frame of omp's ASCII spinner, so "-" goes to whichever runs in front: omp, or
-    the bun that runs it, against pi or its node. Behind a shell that is the outermost one in
-    the foreground group, as either may run the other as a tool."""
+    "-" is also a frame of omp's ASCII spinner, so "-" is omp's only where the foreground group
+    holds omp, or the bun that runs it, and no pi: to mistake pi for omp hides its questions,
+    while omp's lost frame leaves the screen to say the same."""
     title = OMP_TITLE_RE.match(pane.title)
-    if title and title["state"] == "-":
-        group = proc_stat(pane.pid)[5:6] if pane.pid else []
-        under = (executable(p) for p in processes(pane.pid) if proc_stat(p)[2:3] == group)
-        front = (n for n in chain([pane.current_command], under if group else ())
-                 if n in ("omp", "bun", "pi", "node"))
-        if next(front, None) not in ("omp", "bun"):
+    if title and title["state"] == "-" and pane.current_command not in ("omp", "bun"):
+        if not pane.pid or pane.current_command == "pi":
+            return None
+        group = proc_stat(pane.pid)[5:6]
+        found = {name for p in processes(pane.pid) if proc_stat(p)[2:3] == group
+                 for name in argv_names(p)}
+        if "pi" in found or not found & {"omp", "bun"}:
             return None
     return title
 

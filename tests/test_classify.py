@@ -307,9 +307,11 @@ def test_omp_idle_title_retires_stale_job_rows(parsed):
     ("bash", "", "", "", False),  # nothing readable: the screen decides
     ("bash", "vim\0", "", "omp\0", False),  # a suspended omp is not what shows
     ("bash", "node\0--flag\0/opt/bin/pi\0", "bun\0helper.js\0", "", False),  # pi's own helper
+    ("bash", "bun\0helper.js\0", "node\0/opt/bin/pi\0", "", False),  # whichever came first
     ("bun", "", "", "", True),
     ("bash", "omp\0", "", "", True),  # `omp; exec bash`
-    ("bash", "bun\0--no-env-file\0/opt/omp/cli.js\0", "pi\0-p\0x\0", "", True),  # omp ran pi
+    ("bash", "bun\0--no-env-file\0/opt/omp/cli.js\0", "", "", True),
+    ("node", "node\0launch.js\0", "bun\0/opt/bin/omp\0", "", True),
 ])
 def test_pi_title_is_not_an_omp_spinner_frame(
         monkeypatch, command, front, child, stopped, running):
