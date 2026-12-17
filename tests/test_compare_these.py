@@ -78,15 +78,34 @@ def test_a_page_rewritten_since_makes_the_read_old(client, baked, scratch_dir): 
     def old():
         return client.get("/api/side-by-side").json()["runs"][0]["read"]["old"]
     read(client, run)
-    before = folder.joinpath("index.md").stat().st_mtime
+    before = folder.joinpath("index.md").stat().st_mtime_ns
     folder.joinpath("index.md").write_text(SAID[0] + " Salted.")
-    os.utime(folder / "index.md", (before - 60, before - 60))  # kept older than the photo
+    os.utime(folder / "index.md", ns=(before, before))  # a copy that kept the time
     assert old() is True
     read(client, run)
     assert old() is False
     meta = json.loads(folder.joinpath("meta.json").read_text())
     folder.joinpath("meta.json").write_text(json.dumps(meta | {"title": "Salted"}))
     assert old() is True  # the model was given the title too
+
+
+def test_a_page_rewritten_while_it_is_read_makes_the_read_old(client, baked, scratch_dir,  # noqa: F811
+                                                              monkeypatch):
+    run, _, answer = baked
+
+    def model(*_, **__):
+        (scratch_dir / run["entries"][0]["branch"] / "index.md").write_text("Salted.")
+        return answer
+    monkeypatch.setattr(llm, "ask", model)
+    assert read(client, run).json()["read"]["old"] is True
+
+
+def test_a_page_too_big_to_render_is_left_out_and_said_to_be(scratch_dir, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(quick_read, "BRIEF", 3)
+    page(scratch_dir / "a")
+    monkeypatch.setattr(quick_read.scratch_sidecars, "text", None)  # never called
+    found = [sbs.scratch.read(scratch_dir, scratch_dir / "a")]
+    assert quick_read._words(found, None) == ("", True)
 
 
 def test_a_page_is_read_as_seen_without_its_links_or_comments(client, baked, scratch_dir):  # noqa: F811
@@ -108,6 +127,9 @@ def test_what_no_quote_bears_out_is_dropped():
         finding("A list?", ("Yes", "at 220 degrees for"), answers=["Yes", "No"]),
         finding("Half an answer?", ("Yes", "at 220 degrees for"), ("No", "x"),
                 answers={"A": {}, "B": {"answer": "No", "quote": "at 190 degrees for"}}),
+        finding("No words?", ("Yes", "at 220 degrees for"), (None, "at 190 degrees for")),
+        finding(None, ("Yes", "at 220 degrees for"), None),
+        finding("No point?", ("Yes", "at 220 degrees for"), None, point=None),
         {"question": "No answers"}, "not a finding"], "pick": "Z", "why": "Nobody is Z."}
     got = quick_read._checked(out, SAID, NAMES)
     assert [f["question"] for f in got["findings"]] == ["Real?"]
@@ -263,6 +285,18 @@ def test_the_ledger_has_each_read_under_its_own_kind_at_its_models_price(monkeyp
             ask(useless)
         assert [(r["kind"], r.get("model"), r.get("cost"), "error" in r) for r in lines] == [
             ("compare", llm.QUALITY, cost, False), ("compare", None, None, True)]
+
+    class Endpoint:
+        api, model, key = "openai", "example-model", ""
+    with monkeypatch.context() as m:  # an endpoint's reply with no words was billed too
+        m.setattr(llm.llm_compatible, "classifier_endpoint", Endpoint)
+        m.setattr(llm, "_COMPAT_OUT_PER_M", 2)
+        m.setattr(llm.llm_compatible, "_post", lambda *_: {
+            "choices": [{"message": {"content": None}}], "usage": {"completion_tokens": 500_000}})
+        with pytest.raises(ValueError, match="invalid response"):
+            ask("")
+        assert [(r.get("model"), r.get("cost")) for r in lines] == [
+            ("example-model", 1.0), (None, None)]
     assert ask('{"findings": []}') == {"findings": []}
     assert [(r["kind"], r["cost"], r["out"]) for r in lines] == [("compare", cost, 1_000_000)]
 
@@ -331,13 +365,14 @@ def test_a_long_task_is_cut_to_what_a_window_can_be_opened_with(client, baked): 
 def test_long_results_are_cut_too_never_what_to_do(client, baked, monkeypatch, pages):  # noqa: F811
     run, _, _ = baked
     long = sbs.get(run["id"]) | {"entries": run["entries"] * 2}
-    found = [{"pending": False, "page": Path("/" + "p" * 240) / str(n)} for n in range(pages)]
+    found = [{"pending": False, "page": Path("/" + "p" * 1500) / str(n)} for n in range(pages)]
     monkeypatch.setattr(sbs, "produced", lambda _: (found, None if pages else "é" * 5000))
     told = sbs._assignment(long, run["entries"][0], transcripts=False)
     assert len(told.encode()) <= sbs.PROMPT_BYTES
     assert "Add salt" in told
     assert told.rstrip().endswith("house page style.")
-    assert (" more pages, in " in told) is bool(pages)
+    assert told.count("pppp/0") == (4 if pages else 0)  # the report of each is still named
+    assert ("7 more pages, in " in told) is bool(pages)
 
 
 def test_a_reviewer_starts_once_the_checkout_is_gone(client, baked, repo, tmp_path):  # noqa: F811
@@ -350,6 +385,15 @@ def test_a_reviewer_starts_once_the_checkout_is_gone(client, baked, repo, tmp_pa
     assert source["base"] == run["base"]
     sent = review(client, run, usual=source["accounts"]).json()["review"]
     assert git(sent["worktree"], "rev-parse", "HEAD") == run["base"]
+
+
+def test_a_gone_checkouts_models_are_asked_for_in_a_result(client, baked, monkeypatch):  # noqa: F811
+    run, _, _ = baked
+    gone, where = "/gone/bakery", []
+    sbs.change(run["id"], lambda r: r.update(repo=gone))
+    monkeypatch.setattr(sbs, "_listed", lambda _c, _i, cwd, *_: where.append(cwd) or [])
+    sbs.models({"command": "x", "icon": "codex", "provider": "codex"}, gone)
+    assert where == [run["entries"][0]["worktree"]]
 
 
 def test_a_look_at_a_closed_reviewer_never_lands_on_the_next(client, baked, monkeypatch):  # noqa: F811

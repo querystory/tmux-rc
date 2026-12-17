@@ -23,7 +23,7 @@ class ClassifierHTTPError(Exception):
 
 
 class InvalidCompletionError(ValueError):
-    pass
+    usage: tuple | None = None  # what it was billed for, where the reply said
 
 
 @dataclass(frozen=True)
@@ -159,5 +159,7 @@ def complete(endpoint: ClassifierEndpoint, system: str | None, text: str, *,
         )
         output = _count(usage, "output_tokens")
     if not isinstance(answer, str) or not answer.strip():
-        raise InvalidCompletionError
+        e = InvalidCompletionError()
+        e.usage = prompt, cached, output
+        raise e
     return answer, (prompt, cached, output)

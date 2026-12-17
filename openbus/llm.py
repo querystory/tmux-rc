@@ -438,12 +438,18 @@ def _complete(
     model: str | None = None,
 ) -> tuple[str, tuple[int, int, int, float]]:
     if endpoint is not None:
-        answer, (in_tok, cached, out_tok) = _with_deadline(partial(
-            llm_compatible.complete, endpoint, system, text, image_png=image_png,
-            timeout=_TIMEOUT_MS / 1000,
-        ), endpoint.api)
-        cost = (in_tok * _COMPAT_IN_PER_M + out_tok * _COMPAT_OUT_PER_M) / 1e6
-        return answer, (in_tok, cached, out_tok, cost)
+        def priced(in_tok, cached, out_tok):
+            return in_tok, cached, out_tok, (
+                in_tok * _COMPAT_IN_PER_M + out_tok * _COMPAT_OUT_PER_M) / 1e6
+        try:
+            answer, usage = _with_deadline(partial(
+                llm_compatible.complete, endpoint, system, text, image_png=image_png,
+                timeout=_TIMEOUT_MS / 1000,
+            ), endpoint.api)
+        except llm_compatible.InvalidCompletionError as e:
+            e.usage = e.usage and priced(*e.usage)
+            raise
+        return answer, priced(*usage)
     types = genai_types()
     parts = [text]
     if image_png is not None:

@@ -18,7 +18,7 @@ from .classify import _load_prompt
 from .config import summary_language_prompt
 
 AGENT_CHARS, TASK_CHARS = 16_000, 12_000  # the most it reads of one agent's pages, and of the task
-BRIEF = 1 << 20  # bytes: git hands a file over whole, and a brief is no export
+BRIEF = 1 << 20  # bytes of a text file it takes in: some are read whole, to send a part
 QUOTE = 8  # letters and digits a quote needs, to be evidence of anything
 SHOWN = 11  # findings, at most
 _ONE = threading.Lock()
@@ -63,6 +63,7 @@ def _read(run: dict, states: list[dict]) -> dict:
     if why := unset():
         raise ValueError(why)
     made = [side_by_side.produced(e, states) for e in run["entries"]]
+    seen = [side_by_side.made_of(*m) for m in made]  # before they are read: a later change shows
     texts, cut = zip(*(_words(*m) for m in made), strict=True)
     if sum(map(bool, texts)) < 2:
         raise ValueError("Fewer than two of these have a page or closing message to read.")
@@ -76,7 +77,7 @@ def _read(run: dict, states: list[dict]) -> dict:
     found = _checked(out, texts, [e.get("ran") or e["label"] for e in run["entries"]])
     if not found["findings"]:
         raise ValueError("The quick read found nothing it could back with a quote from the pages.")
-    found |= {"at": time.time(), "seen": [side_by_side.made_of(*m) for m in made],
+    found |= {"at": time.time(), "seen": seen,
               "unread": [n for n, t in enumerate(texts) if not t],
               "cut": [n for n, c in enumerate(cut) if c]}
     return side_by_side.change(run["id"], lambda r: r.update(read=found))
@@ -89,6 +90,9 @@ def _words(found: list[dict], reply: str | None) -> tuple[str, bool]:
     left = AGENT_CHARS
     for n, p in enumerate(ready):
         try:
+            if p["page"].suffix == ".md" and p["page"].stat().st_size > BRIEF:  # rendered whole
+                cut = True
+                continue
             body, more = scratch_sidecars.text(
                 p["page"], p["folder"].parent, left // (len(ready) - n),
                 markup=False) or ("", False)  # a link's address and a comment are not its words
@@ -158,6 +162,9 @@ def _checked(out: dict, texts: tuple[str, ...], names: list[str]) -> dict:
     for f in found if isinstance(found := out.get("findings"), list) else []:
         try:
             said = [f["answers"].get(chr(65 + n)) for n in range(len(texts))]
+            if not all(isinstance(x, str) for a in (f, *said) if a is not None for x in (
+                    (a["question"], a["point"]) if a is f else (a["answer"], a["quote"]))):
+                continue
             answers = [None if a is None else {
                 "answer": _line(a["answer"], 60), "quote": _line(a["quote"], 240)} for a in said]
             question, point = _line(f["question"], 120), _named(_line(f["point"], 200), names)
@@ -178,11 +185,12 @@ def _checked(out: dict, texts: tuple[str, ...], names: list[str]) -> dict:
     n = ord(str(out.get("pick") or " ")[0]) - 65
     return {"findings": findings[:SHOWN],
             "opinion": {"entry": n, "why": why} if 0 <= n < len(texts) and texts[n]
-            and (why := _named(_line(out.get("why") or "", 300), names)) else None}
+            and (why := _named(_line(why if isinstance(
+                why := out.get("why"), str) else "", 300), names)) else None}
 
 
-def _line(text: object, most: int) -> str:
-    return " ".join(str(text).split())[:most]
+def _line(text: str, most: int) -> str:
+    return " ".join(text.split())[:most]
 
 
 def _named(line: str, names: list[str]) -> str:

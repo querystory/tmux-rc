@@ -167,11 +167,12 @@ def produced(e: dict, states: list[dict] = ()) -> tuple[list[dict], str | None]:
 
 def made_of(found: list[dict], reply: str | None) -> str:
     """Changes with what produced() gives: which a quick read was of."""
-    def at(page: Path | None) -> int | None:
+    def version(page: Path | None) -> list | None:
         with contextlib.suppress(OSError):  # gone since it was found
-            return page and page.stat().st_mtime_ns
+            at = page and page.stat()  # its ctime too: a copy can keep the time it was written
+            return at and [page.name, at.st_mtime_ns, at.st_ctime_ns, at.st_size]
         return None
-    ready = [[p["name"], p["title"], at(p["page"])] for p in found if not p["pending"]]
+    ready = [[p["name"], p["title"], version(p["page"])] for p in found if not p["pending"]]
     return hashlib.sha256(json.dumps(ready or reply).encode()).hexdigest()[:16]
 
 
@@ -334,9 +335,15 @@ def models(entry: dict, cwd: str, config: str | None = None) -> list[str]:
         env.pop(accounts.ENV[entry["provider"]], None)
         env |= plan_usage.env_for(entry["provider"], Path(config))
     return _listed(entry["command"], entry["icon"],
-                   cwd if os.path.isdir(cwd) else str(Path.home()),  # a run outlives its checkout
-                   tuple(sorted(env.items())),
+                   cwd if os.path.isdir(cwd) else _left_of(cwd), tuple(sorted(env.items())),
                    int(time.time() // MODELS_TTL))
+
+
+def _left_of(repo: str) -> str:
+    """A folder with the files of a checkout that is gone: a run's from it, as its reviewer is
+    chosen, whose project may name models of its own."""
+    return next((e["worktree"] for r in runs() if r["repo"] == repo for e in r["entries"]
+                 if os.path.isdir(e["worktree"])), str(Path.home()))
 
 
 @functools.lru_cache(maxsize=32)
@@ -427,9 +434,11 @@ def _starting(picks: list[tuple[dict, str | None, str | None]], repo: str,
 
 def _worktrees(src: dict, entries: list[dict], save) -> None:
     """A worktree and branch at the run's commit for each, then `save`: all of it or none."""
-    if any(os.path.lexists(e["worktree"]) for e in entries):  # never undo what was here before
-        raise ValueError("Its folder is taken. Try again.")
     made, top = [], src["repo"] if os.path.isdir(src["repo"]) else src["git"]
+    # Never undo what was here before.
+    if any(os.path.lexists(e["worktree"]) for e in entries) or _git(
+            top, "for-each-ref", *(f"refs/heads/{e['branch']}" for e in entries)).strip():
+        raise ValueError("Its folder or branch is taken. Try again.")
     try:
         for e in entries:
             made.append(e)  # first: an add that fails may still have made its branch
