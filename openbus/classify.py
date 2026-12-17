@@ -35,6 +35,7 @@ from .tmux import (
     PROMPT_GLYPHS,
     VISIBLE_SCREEN,
     Pane,
+    executable,
     is_interpreter,
     proc_stat,
     processes,
@@ -335,19 +336,21 @@ _PROCESS_TOOLS = {
 # suspended or backgrounded agent under an idle shell would claim the pane. For the same
 # reason an interpreter's walk counts only the terminal's foreground group, so a stopped
 # agent beside a foreground `python3 server.py` proves nothing.
-def _programs(pid: str, group: str | None = None) -> set[str]:
+def _programs(pid: str, group: str | None = None, name=program) -> set[str]:
     """Programs among `pid` and its descendants, only those in process `group` if given."""
-    return {program(p) for p in processes(pid) if group is None or proc_stat(p)[2:3] == [group]}
+    return {name(p) for p in processes(pid) if group is None or proc_stat(p)[2:3] == [group]}
 
 
 def _omp_title(pane: Pane) -> re.Match | None:
     """The pane's title as omp's, or None. pi titles itself "π - folder" in every state, and
-    "-" is also a frame of omp's ASCII spinner, so "-" is omp's only where the process says so:
-    bun (pi runs on node), or an omp process under the pane."""
+    "-" is also a frame of omp's ASCII spinner, so "-" is omp's only where the foreground says
+    so: omp, or the bun that runs it (pi runs on node), itself or behind a shell wrapper."""
     title = OMP_TITLE_RE.match(pane.title)
-    if title and title["state"] == "-" and pane.current_command not in ("omp", "bun") and not (
-            pane.pid and "omp" in _programs(pane.pid)):
-        return None
+    if title and title["state"] == "-" and pane.current_command not in ("omp", "bun"):
+        found = _programs(pane.pid, *proc_stat(pane.pid)[5:6], name=executable) if (
+            pane.pid and pane.current_command != "pi") else set()
+        if "pi" in found or not found & {"omp", "bun"}:
+            return None
     return title
 
 
