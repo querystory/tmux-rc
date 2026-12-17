@@ -300,6 +300,29 @@ def test_omp_idle_title_retires_stale_job_rows(parsed):
         "idle", None, None, 0)
 
 
+@pytest.mark.parametrize(("command", "child", "running"), [
+    ("pi", "pi\0", False),
+    ("node", "node\0/opt/nvm/bin/pi\0", False),  # where the process keeps its runtime's name
+    ("bash", "pi\0", False),  # `pi; exec bash`
+    ("bash", "", False),  # nothing readable: the screen decides
+    ("bun", "bun\0--no-env-file\0/opt/omp/cli.js\0", True),
+    ("bash", "bun\0/opt/bin/omp\0", True),  # `omp; exec bash`
+])
+def test_pi_title_is_not_an_omp_spinner_frame(monkeypatch, command, child, running):
+    """pi's "π - folder" never changes; omp's ASCII spinner passes through the same "-"."""
+    proc = {("10", "cmdline"): "bash\0", ("10", "task/10/children"): "11",
+            ("11", "cmdline"): child}
+    monkeypatch.setattr(tmux, "proc_read", lambda pid, name: proc.get((pid, name), ""))
+    pane = Pane("work", "0", "w", "0", "%0", command, "π - seed-list", "/x", pid="10")
+    screen = "\x1e[visible screen]\x1f\nDelete the old labels?\n → Yes\n   No\n"
+    r = classify(pane, screen, _llm({
+        "tool": "omp", "activity": "waiting", "waiting_on": "user",
+        "question": {"prompt": "Delete the old labels?", "options": ["Yes", "No"],
+                     "answer_style": "cursor"}}))
+    assert r["activity"] == ("running" if running else "waiting")
+    assert bool(r.get("question")) is not running
+
+
 @pytest.mark.parametrize("parsed", [
     {"tool": "omp", "activity": "idle"},
     {"tool": "omp", "activity": "waiting", "waiting_on": "external"},  # its own jobs
