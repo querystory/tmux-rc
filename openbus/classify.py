@@ -157,7 +157,7 @@ _HIGHLIGHT_RE = re.compile(
 # and filter while the picker stays the same, so it is never part of the prompt.
 _LIVE_COUNT = r"\(\d+ of \d+\)"
 _LIVE_COUNT_RE = re.compile(rf"\s*{_LIVE_COUNT}\s*$")
-_WIDGET_END_RE = re.compile(r"^\s*(?:(?P<rule>[─━]{3,})|╰)", re.MULTILINE)
+_WIDGET_END_RE = re.compile(r"^\s*(?:(?P<rule>[─━]{3,})|╰)|^└─+┘", re.MULTILINE)
 
 
 def _widget_end(visible: str, start: int) -> int:
@@ -183,17 +183,16 @@ def _live_prompt(visible: str, prompt: str) -> tuple[re.Match, int] | None:
     return asked, end
 
 
-# A box's top edge. A square one counts only unbroken: a table's is split by its columns (┬).
-_BOX_TOP = "╭|┌─+┐"
-# A dialog's own top edge, drawn from column 0 (▔▔▔, ───, a box's): a command's rule-like row
+# A dialog's own top edge, drawn from column 0 (▔▔▔, ───, ╭): a command's rule-like row
 # inside a dialog is indented, so it never stands in for the edge.
-_DIALOG_TOP_RE = re.compile(rf"^(?:[─━▔]{{3,}}|{_BOX_TOP})", re.MULTILINE)
+_DIALOG_TOP_RE = re.compile(r"^(?:[─━▔]{3,}|╭)", re.MULTILINE)
 
 
 def still(text: str) -> str:
     """`text` with the spinner cell that opens a row blanked: one braille cell of several
     dots, alone before the row's words, whichever frames an agent draws. A longer braille
-    word and a lone dot (the letter "a") stay, as does every other character."""
+    word and a lone dot (the letter "a") stay, as does every other character. Another lone
+    letter there looks the same as a spinner, so a prompt and its options never come here."""
     rows = text.split("\n")
     for i, row in enumerate(rows):
         cell = row.lstrip(" \t│").partition(" ")[0]
@@ -202,17 +201,18 @@ def still(text: str) -> str:
     return "\n".join(rows)
 
 
-def _box(visible: str, at: int) -> str:
-    """The closed box, drawn from column 0, that offset `at` is inside, or "": a half-drawn
-    one, or one that closed above, frames nothing here."""
+def _box(visible: str, at: int) -> slice | None:
+    """The closed box, drawn from column 0, that offset `at` is inside: a half-drawn one, or
+    one that closed above, frames nothing here."""
     rows = visible.split("\n")
     top = end = visible.count("\n", 0, at)
     while top and rows[top].startswith("│"):
         top -= 1
     while end < len(rows) - 1 and rows[end].startswith("│"):
         end += 1
-    drawn = rows[top].startswith(("╭", "┌")) and rows[end].startswith(("╰", "└"))
-    return "\n".join(rows[top:end + 1]) if drawn else ""
+    if top == end or not rows[top].startswith(("╭", "┌")) or not rows[end].startswith(("╰", "└")):
+        return None
+    return slice(len("\n".join([*rows[:top], ""])), len("\n".join(rows[:end + 1])))
 
 
 def _drawn_row(visible: str, live: tuple[re.Match, int]) -> re.Match | None:
@@ -265,17 +265,17 @@ def picker_read(text: str, prompt: str) -> PickerRead | None:
                                   _DIALOG_TOP_RE.finditer(visible, 0, live[0].start()))]
     row = _drawn_row(visible, live)
     box = _box(visible, live[0].end())
-    widget = box if row and f"{row[0]}\n" in box else visible[top:]
+    widget = box if box and row and row.end() < box.stop else slice(top, None)
     position = None
     if row:
         # The rows under the prompt row, cursor blanked: both it and a heading's live count
         # redraw with a move. The prompt row is matched above, and the digest holds sends.
         body_start, cursor = live[0].end(), row.start("cursor")
-        layout = visible[body_start:cursor] + " " + visible[cursor + 1:]
+        layout = visible[body_start:cursor] + " " + visible[cursor + 1:widget.stop]
         line = visible.count("\n", body_start, row.start())
         position = PickerPosition(hashlib.sha256(layout.encode()).hexdigest(),
                                   line, visible[body_start:live[1]].split("\n"))
-    digest = hashlib.sha256(still(widget).encode()).hexdigest()
+    digest = hashlib.sha256(visible[widget].encode()).hexdigest()
     return PickerRead(digest, row and row["label"], position)
 
 
@@ -829,9 +829,9 @@ def _ground_visible_fields(
             result["session"] = retry_session
 
 
-# A widget's own top edge (a ─── rule or a box's), its first option row, and the
+# A widget's own top edge (a ─── rule or a ╭ box corner), its first option row, and the
 # box/gutter glyphs framing each of its rows.
-_WIDGET_TOP_RE = re.compile(rf"^\s*(?:[─━]{{3,}}|{_BOX_TOP})")
+_WIDGET_TOP_RE = re.compile(r"^\s*(?:[─━]{3,}|╭)")
 # A menu row is its digit then "." or ")" (the parser prompt's "1. 2. 3."), the only
 # shape any supported agent draws; none draws "1:" or "1 -" (no capture in the eval
 # samples or tests has one). Both the widget reader and the answer frame
@@ -878,9 +878,9 @@ def _widget_text(prompt: str, visible: str) -> str:
     rest = rest.strip(" \t│┃╎") and found.group()[:_indent(found.group())] + rest.lstrip()
     # With no edge the rows are unframed (Codex): only the terminal's padding goes, so
     # a command's own "│" or "━━━" row stays part of the identity. Framed, a rule is the
-    # widget's only when the whole raw row is one ("│ ━━━" is content), and only a box
+    # widget's only when the whole raw row is one ("│ ━━━" is content), and only a ╭ box
     # closes each row with a right border, exactly one.
-    boxed = top is not None and above[top].lstrip()[0] in "╭┌"
+    boxed = top is not None and "╭" in above[top]
     text = "\n".join(raw.rstrip() if top is None else "" if _RULE_ROW_RE.match(raw) else
                      _FRAME_RE.sub("", re.sub(r"[│┃╎]\s*$", "", raw) if boxed else raw)
                      for raw in [*(above[top + 1:] if top is not None else ()),
@@ -889,49 +889,55 @@ def _widget_text(prompt: str, visible: str) -> str:
 
 
 def question_rows(question: dict, text: str) -> str:
-    """The rows a menu `question` reads off capture `text`, verbatim but for a spinner's
-    cell (still), so a command or an option that differs only in a duration or a cost still
-    differs: from its widget's top edge (Claude draws ▔▔▔ or ─── from column 0; an indented
-    rule is a command's own row) down to the screen's last numbered row and the rows
-    indented under it (its wrapped label or description), or with no edge the whole
-    viewport down to there. The last numbered row, not the question's own last option: a
-    replacement menu with one more option, or a new one drawn below, must change the rows.
-    Never the rows above an edge, where an agent still working behind its dialog streams
-    output, nor below, where an input box or status line animates.
+    """The rows a menu `question` reads off capture `text`, verbatim, so a command or an
+    option that differs only in a duration or a cost still differs: from its widget's top
+    edge (Claude draws ▔▔▔ or ─── from column 0; an indented rule is a command's own row)
+    down to the screen's last numbered row and the rows indented under it (its wrapped
+    label or description), or with no edge the whole viewport down to there, less any
+    spinner above the options (still). The last numbered row, not the question's own last
+    option: a replacement menu with one more option, or a new one drawn below, must change
+    the rows. Never the rows above an edge, where an agent still working behind its dialog
+    streams output, nor below, where an input box or status line animates.
 
     That relies on an invariant: a supported agent erases or redraws its dialog once it
     is answered, so an old menu never stays on screen, row for row, above a new plain
     question. Were one drawn that way, the stale digit would type into a text prompt,
     which approves nothing until someone presses Enter.
 
-    A key question's rows run from below its prompt to its last option (Watcher.frame_fp
-    adds the screen); any other's are the box that holds its prompt and options. "" where
-    there are none: the whole screen is then the frame."""
-    visible = still(_visible(text))
+    A key question's rows run to its last option's the same way (Watcher.frame_fp adds the
+    screen); any other's are the box that holds its prompt and options. "" where there are
+    none: the whole screen is then the frame."""
+    visible = _visible(text)
     style, prompt = question.get("answer_style"), _question_prompt(question) or ""
     asked = _occurrences(prompt, visible) if prompt else []
     options = question.get("options")
     options = [str(option) for option in options] if isinstance(options, list) else []
-    if style == "key":
-        below = visible[asked[-1].end():] if asked else ""
-        ends = [m.end() for option in options if (m := _last_occurrence(option, below))]
-        return below[:max(ends, default=None)]
-    if style != "menu":
+    if style == "menu" and options and (end := list(_OPTION_ROW_RE.finditer(visible))):
+        under = re.match(rf"(?:\n[ \t│┃]{{{len(end[-1][1]) + 1},}}\S.*)*",
+                         visible[end[-1].end():])
+        rows = visible[:end[-1].end() + under.end()]
+        # The edge above its first option: Claude's AskUserQuestion also rules off its last
+        # row ("5. Chat about this"), and from there down is no question or options at all.
+        first = [m.start() for m in _FIRST_OPTION_RE.finditer(rows)]
+        head = rows[:first[-1]] if first else rows
+    elif style == "key" and asked:
+        ends = [_last_occurrence(option, visible[asked[-1].end():]) for option in options]
+        if not ends or None in ends:  # labels the model worded itself mark no row
+            return ""
+        last = _ROW_RE.match(visible, asked[-1].end() + max(m.end() for m in ends))
+        rows, head = visible[:last.end()], visible[:asked[-1].start()]
+    elif style in ("menu", "key"):
+        return ""
+    else:
         # A status row under the box may name the prompt too.
-        boxes = [_box(visible, m.end()) for m in asked]
+        boxes = [visible[box] for m in asked if (box := _box(visible, m.end()))]
         held = [box for box in boxes if all(_occurrences(option, box) for option in options)]
         return held[-1] if held else ""
-    end = list(_OPTION_ROW_RE.finditer(visible))
-    if not options or not end:
-        return ""
-    under = re.match(rf"(?:\n[ \t│┃]{{{len(end[-1][1]) + 1},}}\S.*)*", visible[end[-1].end():])
-    rows = visible[:end[-1].end() + under.end()]
-    # The edge above its first option: Claude's AskUserQuestion also rules off its last row
-    # ("5. Chat about this"), and from there down is no question or options at all.
-    first = [m.start() for m in _FIRST_OPTION_RE.finditer(rows)]
-    head = rows[:first[-1]] if first else rows
+    box = _box(visible, len(head))
+    if box and any(box.start < m.start() < len(rows) for m in asked):
+        return rows[box.start:]
     top = list(_DIALOG_TOP_RE.finditer(head))
-    return rows[top[-1].start():] if top else rows
+    return rows[top[-1].start():] if top else still(head) + rows[len(head):]
 
 
 # The widget's raw rows are evidence, not something to read on a card: one small cached

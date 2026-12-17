@@ -4,7 +4,7 @@ both must still refuse once anything the question is made of has changed."""
 
 import pytest
 
-from openbus.classify import picker_digest, still
+from openbus.classify import picker_read, still
 from openbus.watcher import _fingerprint
 from tests.test_push import Watcher, _screen, _send_app, waiting  # noqa: F401
 from tests.test_question_confirm import ASK, WORK, _harness, _tick
@@ -12,8 +12,8 @@ from tests.test_question_confirm import ASK, WORK, _harness, _tick
 # A loose notice, its spinner in the conversation above it.
 KEYED = """\
 ❯ Water the orchard
-{spin} pump(sleep 10s)
-Pump needs approval
+{spin} pump
+Pump needs approval to sleep 10s
 Run this pump?
   $ sleep 10s
  [y] Run   [n] Skip
@@ -47,8 +47,8 @@ QUESTIONS = {
     ROUND: {"answer_style": "cursor", "options": ["Run once", "Skip"]},
 }
 LAYOUTS = pytest.mark.parametrize("layout", QUESTIONS, ids=["keyed", "square", "round"])
-CHANGES = [("$ sleep 10s", "$ sleep 20s"), ("│ sleep 10s", "│ sleep 20s"),
-           ("[n] Skip", "[n] Skip all"), ("2. Skip", "2. Flood"),
+CHANGES = [("to sleep 10s", "to sleep 20s"), ("$ sleep 10s", "$ sleep 20s"),
+           ("│ sleep 10s", "│ sleep 20s"), ("[n] Skip", "[n] Skip all"), ("2. Skip", "2. Flood"),
            ("❯ 1. Run once      │\n│     2.", "  1. Run once      │\n│   ❯ 2.")]
 
 
@@ -86,24 +86,25 @@ def test_a_question_that_changed_or_is_half_drawn_is_held_back(monkeypatch, layo
         assert _card(monkeypatch, layout, later)["question"] is None, later
 
 
-@pytest.mark.parametrize("layout", [KEYED, SQUARE], ids=["keyed", "square"])
-def test_a_tap_lands_while_the_screen_around_it_moves(monkeypatch, _screen, layout):  # noqa: F811
+@pytest.mark.parametrize(("layout", "key"), [(KEYED, "y"), (SQUARE, "1")], ids=["keyed", "square"])
+def test_a_tap_lands_while_the_screen_around_it_moves(monkeypatch, _screen, layout, key):  # noqa: F811
     watcher = Watcher()
     watcher.states = [waiting(question(layout), frame(layout, 0))]
     tap, token, sent = _send_app(monkeypatch, watcher)
-    assert len(changed(layout)) == 2
+    assert len(changed(layout)) == len(changed(SQUARE)) + (layout == KEYED)
     for later in changed(layout):
         _screen[0] = later
-        assert tap(token()).status_code == 409, later
+        assert tap(token(), key).status_code == 409, later
     assert sent == []
     _screen[0] = frame(layout, 2)
-    assert tap(token()).status_code == 200
-    assert sent == ["1"]
+    assert tap(token(), key).status_code == 200
+    assert sent == [key]
 
 
 def test_a_walk_is_held_to_the_box_its_prompt_is_in():
-    def digest(screen):
-        return picker_digest(screen, "Run this pump?")
+    def digest(screen):  # the position too, which tells repeated titles apart
+        read = picker_read(screen, "Run this pump?")
+        return read.digest, read.position.layout
 
     layout = ROUND.replace("▸ Run this pump?  ", "Run this pump?    ")  # a marker hides the row
     read = digest(frame(layout, 0))
@@ -111,18 +112,37 @@ def test_a_walk_is_held_to_the_box_its_prompt_is_in():
     assert len({read, *map(digest, changed(layout))}) == 4
     # A box that closed above the prompt is not the prompt's: everything below still counts.
     loose = "╭────╮\n│ hi │\n╰────╯\nRun this pump?\n ❯ Run\n   Skip\n{}s left"
-    assert digest(loose.format(9)) != digest(loose.format(8))
+    assert digest(loose.format(9))[0] != digest(loose.format(8))[0]
 
 
-def test_a_table_above_a_loose_menu_is_not_its_box(monkeypatch):
-    # Its rows would end the compared ones short of the command above it.
-    layout = "$ sleep {}s\n┌───┬───┐\n│ a │ b │\n└───┴───┘\nRun it?\n  1. Yes\n  2. No"
+@pytest.mark.parametrize("box", ["┌───┬───┐\n│ a │ b │\n└───┴───┘", "┌───┐\n│ a │\n└───┘"])
+def test_a_box_above_a_loose_menu_is_not_the_menus(box):
+    # Taken for its edge, it would leave out the command above it.
+    layout = f"$ sleep {{}}s\n{box}\nRun it?\n  1. Yes\n  2. No"
     ask = {"prompt": "Run it?", "answer_style": "menu", "options": ["Yes", "No"]}
     frame_fp = Watcher().frame_fp
     assert frame_fp(layout.format(10), ask) != frame_fp(layout.format(20), ask)
 
 
+def test_a_key_question_the_model_worded_itself_still_takes_its_tap():
+    # No label to find on screen, so only the normalized screen is compared, as before.
+    ask = {"prompt": "Retry?", "answer_style": "key", "options": ["Try again"], "keys": ["r"]}
+    frame_fp = Watcher().frame_fp
+    assert frame_fp("Retry?\n r retry\n 3s", ask) == frame_fp("Retry?\n r retry\n 4s", ask)
+
+
+def test_an_input_row_under_a_square_box_is_not_its_highlight():
+    box = "┌────────┐\n│ Pick?  │\n│ ❯ Pear │\n│   Plum │\n└────────┘\n"
+    assert picker_read(box, "Pick?").row == "Pear"
+    assert picker_read(box + "❯ draft", "Pick?") is None  # no walk, as under a round one
+
+
 def test_only_a_lone_spinner_cell_opening_a_row_is_blanked():
+    loose = "{} pump\nRun it?\n  1. Yes\n  2. {} No"  # a letter in an option is content
+    ask = {"prompt": "Run it?", "answer_style": "menu", "options": ["Yes", "No"]}
+    frame_fp = Watcher().frame_fp
+    assert frame_fp(loose.format("⠋", "⠃"), ask) == frame_fp(loose.format("⠹", "⠃"), ask)
+    assert frame_fp(loose.format("⠋", "⠃"), ask) != frame_fp(loose.format("⠋", "⠉"), ask)
     assert still("a\n ⠴ pump\n│ ⠙ x") == "a\n   pump\n│   x"
     for text in ("⠁ a lone dot", "⠓⠊ braille words", "pump ⠴", "⣿⣿⠿⣿ art", "* pump"):
         assert still(text) == text

@@ -1481,8 +1481,8 @@ class Watcher:
         (_card_version). With a `question` that has rows of its own (classify.question_rows),
         only those, verbatim: the normalized screen can't tell "sleep 10s" from
         "sleep 20s", and an answer token must, yet output still streaming above the menu
-        must not make it look stale. A key question's command may sit above its prompt, so
-        its rows count with the screen."""
+        must not make it look stale. A key may answer what is drawn below its own question,
+        so its rows count with the screen."""
         rows = question_rows(question, text) if isinstance(question, dict) else ""
         if not rows or question.get("answer_style") == "key":
             rows += _fingerprint(text)
