@@ -70,7 +70,7 @@ def note(s: Session, cwd: str, path: str | None) -> str:
         del shown[0]
     # The agent may search the original before the person replies: the sheet's consent covers that,
     # as the notes cut tool output it may need to see where things stand.
-    out = ["This is an automatic note from tmux-rc.",
+    out = ["This is an automatic note.",
            f"This conversation was carried over from {agent}.",
            "Its tool calls and results appear as text notes, cut short.",
            "The full original transcript, to search when the notes are not enough (it is long):"
