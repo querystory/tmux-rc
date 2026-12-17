@@ -869,11 +869,11 @@ const paintUsage = steady(() => {
   // Every meter, most urgent first; Auto folds the quiet ones into a "+N", the
   // strip's last card (usage.js).
   const all = accounts.usage(usage), several = accounts.any();
-  const focused = document.activeElement?.id === "usage-more"; // a redrawn strip takes it along
+  const at = document.activeElement, focused = at?.id === "usage-more" ? "#usage-more" : at?.dataset.move && `[data-move="${CSS.escape(at.dataset.move)}"]`; // a redrawn strip takes it along
   const { shown, quiet } = shownUsage(byUrgency(all), WIDE.matches && usageMode !== "off" ? "on" : usageMode);
   renderStrip($("usage"), shown.map((a) => ({ ...a, move: moves.offered(a.acct) })));
   usageEnd($("usage"), shown, moreUsage(quiet)); // a tap on "+N" opens Plan usage, as the strip's does
-  if (focused) $("usage-more")?.focus({ preventScroll: true });
+  if (focused) $("usage").querySelector(focused)?.focus({ preventScroll: true });
   $("usage-handle").hidden = $("usage").hidden;
   // The dashboard's card draws every meter as a trend whatever the mode; its view (#view=usage)
   // draws them over time (usage-view.js). The dashboard's tool chips filter the card, and a

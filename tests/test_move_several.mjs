@@ -91,7 +91,8 @@ test("the sheet, from a full account's card to its old panes", { skip: !demo && 
     const held = () => { let go; hold = new Promise((r) => { go = r; }); return go; };
     let release = held();
     await tap('[data-to="0"]'); await tap('[data-act="move"]');
-    while (!sent.length) await page.waitForTimeout(20); // the first move is at its gate
+    for (let i = 0; i < 250 && !sent.length; i++) await page.waitForTimeout(20);
+    assert.equal(sent.length, 1); // the first move is at its gate
     await tap("#close-moves"); await foot("One is being moved."); // it stays open
     await page.keyboard.press("Escape"); assert.ok(await page.locator("#moves-dialog[open]").count());
     await page.setViewportSize({ width: 640, height: 260 }); // a phone on its side: Stop stays in reach as the line advances
