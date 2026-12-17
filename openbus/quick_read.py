@@ -153,14 +153,15 @@ def _briefs(run: dict, left: int) -> list[str]:
 
 def _bears(text: str, quote: str) -> bool:
     """Whether these very words are in `text`, whole: neither from the middle of a word, nor a
-    number without its sign. Only how they are spaced is left open."""
+    number without its sign or its decimals. Only how they are spaced is left open."""
     text, quote = (f" {' '.join(x.split())} " for x in (text, quote))
     at = text.find(quote.strip()) if len(quote) >= QUOTE + 2 else -1
     while at >= 0:
-        before, after = text[at - 1], text[at + len(quote) - 2]
+        before, (after, then) = text[at - 1], text[at + len(quote) - 2:][:2].ljust(2)
         if not (before.isalnum() and quote[1].isalnum()) and not (
                 after.isalnum() and quote[-2].isalnum()) and not (
-                before in "+-−." and (quote[1].isdigit() or quote[1] == ".")):
+                before in "+-−." and (quote[1].isdigit() or quote[1] == ".")) and not (
+                quote[-2].isdigit() and after in ".," and then.isdigit()):
             return True
         at = text.find(quote.strip(), at + 1)
     return False

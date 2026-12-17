@@ -153,6 +153,9 @@ def test_a_sign_tells_two_answers_apart():
     for half in ("20 degrees", ".5 degrees overnight", "5 degrees overnight"):  # without its sign
         out = {"findings": [finding("How cold?", ("20", half), None)]}
         assert quick_read._checked(out, said, NAMES)["findings"] == []
+    assert not quick_read._bears("For a first batch use 3.5 grams.", "For a first batch use 3")
+    assert not quick_read._bears("It takes about 1,000 turns.", "It takes about 1")
+    assert quick_read._bears("For a first batch use 3.", "For a first batch use 3")
 
 
 def test_a_long_answer_is_shown_whole():
