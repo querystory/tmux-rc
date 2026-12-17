@@ -96,12 +96,14 @@ def _backend(model: str) -> str:
 
 
 def _rates(model: str) -> Split:
-    """`model`'s price in the Live Mode table, else its list price; zeros, so plainly unpriced, for one with none here."""
+    """Its price in the Live Mode table, else its list price; zeros, so plainly unpriced,
+    for a model with neither."""
     if model == gpt_live.BACKEND:
         text_in, cached, text_out = gpt_live.BACKEND_RATES
         return Split(text_in, text_out, 0, 0, cached, 0)
     text_in, text_out = llm._RATES.get(model, (0, 0))
-    return next((m.rates for m in live_providers.models() if m.model == model),
+    return next((m.rates for m in live_providers.models()
+                 if (m.model, m.backend) == (model, _backend(model))),
                 Split(text_in, text_out, 0, 0, text_in * 0.1, 0))
 
 
