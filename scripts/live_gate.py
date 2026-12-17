@@ -431,9 +431,9 @@ class Live:
                     at |= {n: grew[0] if len(grew) == 1 else sha} if grew else {}
             for n, head in at.items():
                 add(n, head, files if head == sha else files & self.files(f"{parent}...{head}"))
-            owned = [*(head for head in at.values() if head != sha), *(c for c, squash in certain if not squash and came(c))]
+            owned = {*at.values(), *(c for c, squash in certain if not squash and came(c))}
             left = self.git("rev-list", "--no-merges", sha, f"^{parent}", *(
-                f"^{c}" for c in ("refs/remotes/origin/main", *owned))).splitlines()
+                f"^{c}" for c in ("refs/remotes/origin/main", *owned - {sha}))).splitlines()
             if set(left) - {c for c, squash in certain if squash}:
                 for n in set(names) - set(at):
                     add(n, sha, files)
