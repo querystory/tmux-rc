@@ -10,6 +10,7 @@ import path from "node:path";
 import { PHONE, STILL, WIDE, chat, pace, settle, start, startDemo } from "./demo_browser.mjs";
 
 const [out = ".screenshots", tree = process.cwd()] = process.argv.slice(2);
+const IS_BASE = process.env.TMUXRC_SHOT_SIDE === "base";
 const HD = { width: 1920, height: 1080 };
 // A wait a shot requires: its failure fails the run (the runner shoots past any other step error).
 const loud = (wait, what) => wait.catch((e) => { throw Object.assign(new Error(`${what}: ${e.message}`), { loud: true }); });
@@ -124,7 +125,26 @@ const SHOTS = [
   ["wide-compare", WIDE, "light", "#view=compare", compareRun],
   ["mobile-attach", PHONE, "light", "#pane=%259", attachFile],
   ["mobile-copy-block", PHONE, "light", "#pane=%2510"],
+  // Snooze for Needs you: duration sheet on phone, snoozed pane overview, and desktop Snoozed group.
+  ["mobile-snooze-sheet", PHONE, "light", "#pane=%2548", openSnoozeSheet],
+  ["mobile-snoozed-pane", PHONE, "light", "#pane=%2548", snoozePane],
+  ["wide-snoozed", WIDE, "light", "#pane=%2548", snoozePane],
 ];
+
+async function openSnoozeSheet(page) {
+  if (IS_BASE && !await page.locator("#snooze-dialog").count()) return; // base tree predates snooze
+  await loud(page.click("#question-snooze"), "could not click Snooze button");
+  await loud(page.waitForSelector("#snooze-dialog[open]"), "snooze sheet did not open");
+}
+async function snoozePane(page) {
+  if (IS_BASE && !await page.locator("#snooze-dialog").count()) return; // base tree predates snooze
+  if (!await page.locator("#snooze-bar").isVisible()) {
+    await loud(page.click("#question-snooze"), "could not click Snooze button");
+    await loud(page.waitForSelector("#snooze-dialog[open]"), "snooze sheet did not open");
+    await loud(page.locator("#snooze-choices button", { hasText: "2 hours" }).click(), "could not pick 2 hours");
+  }
+  await loud(page.waitForSelector("#snooze-bar:not([hidden])"), "snooze bar did not appear");
+}
 
 // The gallery's badge and an updating page's bar spin: STILL again for the daemon's own page,
 // and for the app's frames of them (sandboxed, so the app's copy does not reach them).
