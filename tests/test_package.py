@@ -10,7 +10,7 @@ import openbus
 ROOT = Path(__file__).parents[1]
 
 
-def test_wheel_ships_the_app_and_nothing_else(tmp_path):
+def test_the_wheel_is_the_app_and_runs(tmp_path):
     subprocess.run(["uv", "build", "-q", "-o", tmp_path, ROOT], check=True)
     built, = tmp_path.glob(f"*-{openbus.__version__}-py3-none-any.whl")
     info = built.name.removesuffix("-py3-none-any.whl") + ".dist-info/"
@@ -25,13 +25,12 @@ def test_wheel_ships_the_app_and_nothing_else(tmp_path):
     # PyPI has the README but none of the files around it.
     assert "](https://github.com/querystory/tmux-rc/blob/main/docs/scratch.md)" in readme
     assert not re.findall(r'\]\((?!https?:)[^)]*|src="(?!https:)[^"]*', readme)
-
-
-def test_the_installed_command_runs(tmp_path):
-    """Not editable: a wheel of its own, built now (uv's cache misses an edited source file),
-    with the locked dependencies. A setting that stops the daemon doesn't hide the version."""
-    said = subprocess.check_output(
-        ["uv", "run", "-q", "--isolated", "--no-editable", "--no-dev", "--locked",
-         "--refresh-package", "tmux-rc", "--project", ROOT, "tmux-rc", "--version"],
-        cwd=tmp_path, text=True, env={**os.environ, "TMUXRC_LOG_LEVEL": "invalid"})
+    # Its own command, with the locked dependencies, so no upstream release fails this. A
+    # setting that stops the daemon doesn't hide the version.
+    venv, locked = tmp_path / "venv", tmp_path / "locked.txt"
+    for args in (["export", "--no-emit-project", "--no-hashes", "-o", locked], ["venv", venv],
+                 ["pip", "install", "--python", venv, "-c", locked, built]):
+        subprocess.run(["uv", "-q", *args], cwd=ROOT, check=True)
+    said = subprocess.check_output([venv / "bin/tmux-rc", "--version"], cwd=tmp_path, text=True,
+                                   env={**os.environ, "TMUXRC_LOG_LEVEL": "invalid"})
     assert said == f"tmux-rc {openbus.__version__}\n"
