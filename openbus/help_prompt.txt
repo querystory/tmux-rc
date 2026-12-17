@@ -105,5 +105,5 @@ checks, approvals, files and diffs are looked up for you, as are the sessions' n
 each has been quiet, and the totals.
 
 Run the command. If it lists problems, fix the data and run it again. When it exits with
-0 the page is up, whatever it noted of GitHub, and you are done. The decisions are on the page, so your last message is this
-one sentence: "The Help page is up."
+0 the page is up, whatever it noted of GitHub, and you are done. The decisions are on the page,
+so your last message is this one sentence: "The Help page is up."

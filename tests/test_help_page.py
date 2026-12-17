@@ -132,8 +132,8 @@ def test_the_sample_is_sound_and_every_part_is_drawn(sample, monkeypatch):
     assert wrong(sample) == []
     assert "yet to say" not in help_page.standing(PR)
     for field in ("mergeable", "mergeStateStatus"):
-        row = draw(sample, dict.fromkeys(("example-org/lending#12", "example-org/lending#15"),
-                                         {**PR, field: "UNKNOWN", "files": []}))
+        unsure = {**PR, field: "UNKNOWN", "files": []}
+        row = draw(sample, {"example-org/lending#12": unsure, "example-org/lending#15": unsure})
         assert "approved by ana · GitHub has yet to say if it can merge</small>" in row
     page = draw(sample, {r: help_page.pull(r) for r in
                          ("example-org/lending#12", "example-org/lending#15")})
