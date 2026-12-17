@@ -383,7 +383,7 @@ class Live:
         """The pull requests that `new` adds to live, {(number, its head): the files it
         changes}, and the changed files that none of them accounts for. One rewritten between
         two merges has two heads, each with its own answer."""
-        changed, found, certain, loose = self.files("HEAD", new), {}, set(), set()
+        changed, found, loose = self.files("HEAD", new), {}, set()
         on_main = partial(self.has, tip="refs/remotes/origin/main")
 
         def add(n: int, head: str, files: set[str]) -> None:
@@ -404,7 +404,6 @@ class Live:
                 sole = len(names) == 1 and len(merged) < 2 and not news
                 if sole:  # a squash's own commits are the ones that were reviewed
                     head = merged[0] if merged else self.pull(names[0]) or sha
-                    certain.add((merged[0] if merged else sha, not merged))
                     add(names[0], head, files)
                 # A merge can bring many: main's news, or a batch put together elsewhere.
                 batches = {m for m in merged if on_main(m) or any(
@@ -412,30 +411,21 @@ class Live:
                 if not names and not (merged and set(merged) == batches) and not tips[tip]:
                     loose |= files
                 elif names and not sole and not news:
-                    several.append((sha, parent, merged, names, files))
+                    several.append((sha, parent, names, files))
                 for m in batches.difference(tips):
                     tips[m] = sole
                     todo.append(m)
 
-        # People word these merges by hand. A pull request counts as the commit it is at only
-        # when this merge brought that commit, or as the merged head it grew from since; as the
-        # whole merge if it grew from more than one. If commits are left that no pull request owns,
-        # each other one named answers for the whole merge; if not, it was only mentioned.
-        for sha, parent, merged, names, files in several:
-            def came(commit: str, sha=sha, parent=parent) -> bool:
-                return self.has(commit, sha) and not self.has(commit, parent)
-            at = {}
+        # People word these merges by hand, so a pull request counts as the commit it is at only
+        # if this merge brought that commit. Else it was pushed to since, rewritten or only
+        # mentioned. Telling those apart is a guess that can lose a warning: it answers for the
+        # whole merge, under the merge's own commit.
+        for sha, parent, names, files in several:
             for n in names:
-                if now := self.pull(n):
-                    grew = [now] if came(now) else [m for m in merged if self.has(m, now)]
-                    at |= {n: grew[0] if len(grew) == 1 else sha} if grew else {}
-            for n, head in at.items():
-                add(n, head, files if head == sha else files & self.files(f"{parent}...{head}"))
-            owned = {*at.values(), *(c for c, squash in certain if not squash and came(c))}
-            left = self.git("rev-list", "--no-merges", sha, f"^{parent}", *(
-                f"^{c}" for c in ("refs/remotes/origin/main", *owned - {sha}))).splitlines()
-            if set(left) - {c for c, squash in certain if squash}:
-                for n in set(names) - set(at):
+                now = self.pull(n)
+                if now and self.has(now, sha) and not self.has(now, parent):
+                    add(n, now, files & self.files(f"{parent}...{now}"))
+                else:
                     add(n, sha, files)
         return found, loose | changed.difference(*found.values())
 
