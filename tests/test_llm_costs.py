@@ -200,10 +200,14 @@ def test_an_empty_reply_is_still_billed(lines, monkeypatch, call):
     assert [(r.get("in"), "error" in r) for r in lines] == [(1000, False), (None, True)]
 
 
-def test_a_live_replay_is_priced_or_plainly_unpriced():
+def test_a_live_replay_is_priced_or_plainly_unpriced(monkeypatch):
     assert live_rates(gpt_live.BACKEND).text_out > live_rates(gpt_live.BACKEND).text_in > 0
     assert live_rates("gemini-3.1-flash-lite")[:2] == llm._RATES["gemini-3.1-flash-lite"]
     assert not any(live_rates("example-unlisted"))
+    monkeypatch.setenv("TMUXRC_LIVE_MODELS", json.dumps([{
+        "label": "Flash", "model": "gemini-3-flash-preview", "backend": "vertex-chat",
+        "rates": {"text_in": 1, "text_out": 4}}]))
+    assert live_rates("gemini-3-flash-preview")[:2] == (1, 4)  # the table's price comes first
 
 
 @pytest.mark.parametrize(("own", "project"), [
