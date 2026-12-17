@@ -4,8 +4,9 @@ import json
 
 from .config import WEB_DIR
 
-AGENTS: dict[str, dict] = json.JSONDecoder().raw_decode(
-    (WEB_DIR / "m/agents.js").read_text(encoding="utf-8").partition("export const AGENTS = ")[2])[0]
+AGENTS: dict[str, dict] = json.loads(
+    (WEB_DIR / "m/agents.js").read_text(encoding="utf-8")
+    .partition("export const AGENTS =")[2].rstrip().removesuffix(";"))
 # The executable tmux or /proc names -> the agent it is.
 PROCESS_TOOLS = {command: name for name, a in AGENTS.items() for command in a["commands"]}
 

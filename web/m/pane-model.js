@@ -3,6 +3,7 @@ import { parseHash } from "./url-state.js";
 // Pure pane predicates for the mobile UI: no DOM, no clock of their own (time is injected),
 // so tests/test_mobile_pane_model.py can run them under node against fixture panes.
 
+export const AGENT_TOOLS = new Set(Object.keys(AGENTS));
 export const LOGOS = { ...Object.fromEntries(Object.entries(AGENTS).map(([name, a]) => [name, a.icon])), shell: "/bash.png" };
 // A scratch page's ask to send a line (app.js askSend), checked before the app shows its sheet.
 // The page is agent-written, so: one line of at most 500 characters with nothing hidden in it
@@ -11,7 +12,7 @@ export const LOGOS = { ...Object.fromEntries(Object.entries(AGENTS).map(([name, 
 export function sendIntent({ intent, pane, text } = {}, panes = []) {
   const target = panes.find((p) => p.pane_id === pane);
   const ok = intent === "send" && typeof text === "string" && text.trim() && [...text].length <= 500 && !/[\p{Cc}\p{Cf}]/u.test(text);
-  return ok && AGENTS[target?.tool] ? { pane: target, text: text.trim() } : null;
+  return ok && AGENT_TOOLS.has(target?.tool) ? { pane: target, text: text.trim() } : null;
 }
 
 // A path under a home directory, as ~/…

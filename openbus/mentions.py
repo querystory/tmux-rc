@@ -150,7 +150,8 @@ class Mentions:
         panes = []
         for file, mention in self.due(time.time(), windows()):
             agent, _, request = mention.partition(" ")
-            command = next((e["command"] for e in self.launchers() if e["icon"] == agent), agent)
+            command = next((e["command"] for e in self.launchers() if e["icon"] == agent),
+                           AGENTS[agent]["commands"][0])
             opening = argv(command, PROMPT.format(file=file, request=request))
             name = f"@{agent} {Path(file).stem}"[:40]
             try:

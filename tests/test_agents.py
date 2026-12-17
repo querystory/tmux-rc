@@ -45,6 +45,8 @@ def _prompts(command: str) -> list[str]:
 def test_an_added_agent_changes_only_its_own_panes_prompts(monkeypatch):
     monkeypatch.setattr(live, "_scratch_index", lambda _watcher: "")
     monkeypatch.setattr(live, "_pane_context", lambda _watcher, screens: "")
+    for agent in AGENTS.values():  # whatever has been added since, only quill is new here
+        monkeypatch.setitem(agent, "prompted", True)
     others = [*PROCESS_TOOLS, "bash", "node"]
     before = [_prompts(c) for c in others]
     assert "AI coding agents too" not in live._system_prompt(None)
