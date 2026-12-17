@@ -104,6 +104,6 @@ A pull request is {"ref": "owner/name#12", "title" (70, what it does for people)
 checks, approvals, files and diffs are looked up for you, as are the sessions' names, how long
 each has been quiet, and the totals.
 
-Run the command. If it lists problems, fix the data and run it again. When it prints nothing
-more, the page is up and you are done. The decisions are on the page, so your last message is this
+Run the command. If it lists problems, fix the data and run it again. When it exits with
+0 the page is up, whatever it noted of GitHub, and you are done. The decisions are on the page, so your last message is this
 one sentence: "The Help page is up."
