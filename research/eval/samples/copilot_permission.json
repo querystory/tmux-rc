@@ -1,0 +1,18 @@
+{
+  "description": "Invented Copilot CLI permission box: a menu each of whose digits works. Its No opens a text field in place, so it stays a button: typed at the box instead, a refusal's Enter takes the highlighted Yes.",
+  "current_command": "node",
+  "processes": [
+    "node /usr/local/bin/copilot"
+  ],
+  "title": "Clear out last year's seed labels - GitHub Copilot",
+  "capture": "\u001e[visible screen]\u001f\n [Current]  Sessions   Issues   Pull requests   Gists\n\n ❯ Clear out last year's seed labels\n\n ! Remove old labels · awaiting approval\n\n╭──────────────────────────────────────────────────────────────────────────────╮\n│ Remove old labels                                                            │\n│ ──────────────────────────────────────────────────────────────────────────── │\n│   rm -rf labels/2019 && ls labels                                            │\n│                                                                              │\n│ Do you want to run this command?                                             │\n│                                                                              │\n│ ❯ 1. Yes                                                                     │\n│   2. Yes, and don't ask again for `rm` in this repo (~/seed-library)         │\n│   3. No, and tell Copilot what to do differently (Esc to stop)               │\n│                                                                              │\n│ ↑/↓ to navigate · enter to select · esc to cancel                            │\n╰──────────────────────────────────────────────────────────────────────────────╯\n",
+  "expected": {
+    "tool": "copilot",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "question": {
+      "answer_style": "menu"
+    },
+    "headline": "Asking for approval to delete labels/2019"
+  }
+}

@@ -51,5 +51,9 @@ export const AGENTS = {
     "label": "Antigravity", "desc": "Google Antigravity CLI", "icon": "/antigravity.svg",
     "commands": ["agy", "antigravity"], "resume": "/resume", "wheel": true, "multiVendor": true,
     "prompted": true, "prompt": ["--prompt-interactive"], "models": ["models"]
+  },
+  "copilot": {
+    "label": "Copilot", "desc": "GitHub Copilot CLI", "icon": "/copilot.svg",
+    "commands": ["copilot"], "wheel": true, "multiVendor": true
   }
 };
