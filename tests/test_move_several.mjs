@@ -105,14 +105,14 @@ test("the sheet, from a full account's card to its old panes", { skip: !demo && 
     const [[old]] = sent;
     assert.deepEqual(exits, Array(2).fill([old, { birth: `born-${old}`, session_id: `s-${old}` }])); // the old pane's, not the new one's
 
-    // An exit still running when its results are closed leaves the next batch's sheet alone.
-    const again = async () => { await page.click(".mv-go"); await page.waitForSelector("#moves-dialog[open] label input"); };
-    await tap('[data-act="done"]'); await again();
+    // While an exit is out the sheet stays, so its row can say how it went; focus stays put too.
+    await tap('[data-act="done"]'); await page.click(".mv-go"); await page.waitForSelector("#moves-dialog[open] label input");
     await page.locator("#moves-dialog input").first().check(); await tap('[data-to="0"]'); await tap('[data-act="move"]');
     await page.waitForSelector("[data-exit]");
     hold = new Promise((r) => { release = r; });
-    await tap("[data-exit]"); await tap("#close-moves"); await again();
-    const answered = page.waitForResponse("**/exit"); release(); await answered; await foot("Old pane not exited"); // said here: a notice would be under the sheet
-    assert.equal(await page.locator("#moves-dialog label input").count(), work.panes.length);
+    await tap("[data-exit]"); await tap("[data-open]"); await foot("Still typing /exit"); await tap('[data-act="done"]');
+    await page.locator('[data-act="done"]').focus(); release();
+    await page.getByText("Old pane not exited").waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.act), "done");
   } finally { await api.close(); }
 });

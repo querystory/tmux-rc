@@ -40,7 +40,7 @@ export function setupMoves({ dialog, agent, accounts, panes, usage, states, lico
   const [title, shut, back, body, foot] = ["h2", "#close-moves", "#moves-back", ".panel-body", ".mv-foot"].map((s) => dialog.querySelector(s));
   // The list's sections, every one of them: the stuck first, those a move cuts mid-turn last.
   const order = ["blocked", ...Object.keys(states).filter((s) => !["blocked", "working"].includes(s)), "working"];
-  let from, to, targets, rows = [], list = [], step = 0, running = false, stopping = false;
+  let from, to, targets, rows = [], list = [], step = 0, exits = 0, running = false, stopping = false;
   const mine = (p) => panes().filter((q) => q.tool === p.provider && p.panes.includes(q.pane_id) && !q.ending);
   // Offered while the agent has another signed-in account, and this one sessions to move.
   const offered = (p) => { const [first] = p ? mine(p) : []; return !!first && accounts.moveTargets(first.pane_id, p.provider).length > 0; };
@@ -115,7 +115,13 @@ export function setupMoves({ dialog, agent, accounts, panes, usage, states, lico
     : running ? `<div class="mv-s moved">${licon("check")}${words(r, "Moved")}</div>`
     : `<div class="mv-s moved">${licon("check")}<button type="button" class="mv-open" data-open="${i}">${words(r, "Moved · go to its new window")}${licon("chevron", 16)}</button>
       <div class="mv-old">${r.left || `<button type="button" data-exit="${i}"${r.leaving ? ' aria-disabled="true" data-why="Typing /exit in the old pane."' : ""}>${r.leaving ? "Exiting…" : "Exit the old pane"}</button>`}${r.stays ? `<small role="status">${esc(r.stays)}</small>` : ""}</div></div>`;
-  const draw = () => { body.innerHTML = list.map(result).join(""); body.querySelector(".mv-spin")?.parentNode.scrollIntoView({ block: "nearest" }); };
+  // A redraw keeps the focus on its button, or on the row's other one once an exit is done.
+  const draw = () => {
+    const was = body.contains(document.activeElement) ? document.activeElement.dataset : {};
+    body.innerHTML = list.map(result).join("");
+    body.querySelector(".mv-spin")?.parentNode.scrollIntoView({ block: "nearest" });
+    (body.querySelector(`[data-exit="${was.exit}"]`) || body.querySelector(`[data-open="${was.open ?? was.exit}"]`))?.focus({ preventScroll: true });
+  };
   async function run() {
     if (running) return;
     running = true; stopping = false;
@@ -134,17 +140,17 @@ export function setupMoves({ dialog, agent, accounts, panes, usage, states, lico
     const back = list.filter((r) => r.now === "moved" && !r.left && r.state === "blocked"), at = new Set(back.map((r) => r.pane.resets));
     note(`${KEEP}${back.length ? ` ${back.length === 1 ? "1 was" : `${back.length} were`} quota blocked and will carry on by ${back.length === 1 ? "itself" : "themselves"}${at.size === 1 && back[0].pane.resets ? ` (resets ${back[0].pane.resets})` : ""}.` : ""}`);
   }
-  async function exit(r, i) {
-    const results = step, gone = () => results !== step || !dialog.open; // closed, or another batch is on the sheet
-    const show = () => { if (gone()) return; settled(); (body.querySelector(`[data-exit="${i}"]`) || body.querySelector(`[data-open="${i}"]`)).focus({ preventScroll: true }); };
-    r.leaving = true; r.stays = ""; show();
+  async function exit(r) {
+    exits++; r.leaving = true; r.stays = ""; settled();
     try { await agent.exit(r.pane, r.session_id); r.left = "Typed /exit in the old pane"; } catch (e) { r.stays = failure("Old pane not exited", "the old pane may have exited.", e); }
-    r.leaving = false; show();
-    if (r.stays && gone()) (dialog.open ? why : notice)(`${paneName(r.pane)}: ${r.stays}`, 6000);
+    exits--; r.leaving = false; settled();
+    if (r.stays && !dialog.open) dialog.showModal(); // closed by the browser meanwhile: the row still says why
   }
-  const close = () => { if (!running) return dialog.close(); why(stopping ? "One is still being moved. Close this once it is done." : "One is being moved. Stop after it, then close."); };
+  // The sheet stays while a request is out: its row is where the answer shows.
+  const held = () => stopping && running ? "One is still being moved. Close this once it is done." : running ? "One is being moved. Stop after it, then close." : exits ? "Still typing /exit in an old pane. Close this once it has answered." : "";
+  const close = () => { const reason = held(); if (reason) why(reason); else dialog.close(); return !reason; };
   shut.onclick = close;
-  dialog.addEventListener("cancel", (e) => { if (running) { e.preventDefault(); close(); } });
+  dialog.addEventListener("cancel", (e) => { if (held()) { e.preventDefault(); close(); } });
   body.onchange = (e) => { rows[e.target.dataset.i].on = e.target.checked; paint(); };
   dialog.addEventListener("click", (e) => {
     const b = e.target.closest(".panel-body button, .mv-foot button"), d = b?.dataset;
@@ -155,14 +161,14 @@ export function setupMoves({ dialog, agent, accounts, panes, usage, states, lico
     if (d.act === "send") run();
     if (d.act === "stop") { stopping = true; block(b, "It stops once this move is done."); b.textContent = "Stopping after this one"; }
     if (d.act === "done") close();
-    if (d.open) { dialog.close(); go(list[d.open].opened); }
-    if (d.exit) exit(list[d.exit], d.exit);
+    if (d.open && close()) go(list[d.open].opened);
+    if (d.exit) exit(list[d.exit]);
   });
 
   async function open(dir) {
-    if (!running && !await accounts.refresh()) return notice("Could not load the accounts.", 6000); // a stale list offers an account its own panes
+    if (!held() && !await accounts.refresh()) return notice("Could not load the accounts.", 6000); // a stale list offers an account its own panes
     if (dialog.open) return;
-    if (running) return dialog.showModal(); // a browser may close it over our refusal
+    if (held()) return dialog.showModal(); // a browser may close it over our refusal
     from = accounts.profile(dir); to = null;
     if (!offered(from)) return notice("There is nothing to move off it now, or nowhere to move it.", 6000);
     const now = Date.now(); // one clock, so each pane is in exactly one section
@@ -171,5 +177,5 @@ export function setupMoves({ dialog, agent, accounts, panes, usage, states, lico
     targets = [from.provider, OTHER_AGENT[from.provider]].flatMap((t) => accounts.moveTargets(rows[0].pane.pane_id, from.provider, t));
     pick();
   }
-  return { offered, open, busy: () => running };
+  return { offered, open, busy: () => !!held() };
 }
