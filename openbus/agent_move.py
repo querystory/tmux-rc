@@ -97,7 +97,7 @@ def _import(transcript: Path, copy: Path, codex: str, home: Path, cwd: str,
               "details": {"sessions": [{"path": str(copy), "cwd": cwd, "title": None}]}}]
     try:
         with os.fdopen(fd, "wb") as f, transcript.open("rb") as src:
-            unchanged = last.get("content_sha256") in stage_copy(src, f, last.get("title"))
+            unchanged = stage_copy(src, f, last)
         with subprocess.Popen([codex, "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL, env=env, cwd=stage, text=True,
                               start_new_session=True) as p:
@@ -163,24 +163,28 @@ def _message(d: dict) -> bool:
     return d.get("type") in ("user", "assistant") and not (d.get("isSidechain") or d.get("isMeta"))
 
 
-def stage_copy(src: BinaryIO, out: BinaryIO, was: str | None) -> set[str]:
+def stage_copy(src: BinaryIO, out: BinaryIO, last: dict) -> bool:
     """Write what Claude's next turn would read of a transcript, streamed, for the importer:
     every message since the last compaction that has its summary (one still being written has
     none yet, and cutting there would lose the conversation), or all of them, then the
-    session's title. A compaction also keeps a run of messages before it word for word; they
-    go where it anchors them, after the summary or before it. Returns the hashes an import of
-    this same conversation could have left in Codex's ledger: without a title, with the one
-    it `was` given, or of the whole transcript, as moves once copied it. Nothing else an idle
-    session logs about itself, or a new name, then passes for a new turn (see to_codex)."""
-    whole, said, titles, where = hashlib.sha256(), hashlib.sha256(), {}, {}
+    session's title. A compaction also keeps some messages before it word for word; they go
+    where it anchors them, after the summary or before it. Returns whether this is the
+    conversation `last`, the ledger's record of the import before, holds: its hash is of
+    these messages, alone or with the title it had, or of the whole transcript (as moves once
+    copied it) up to where only an idle session's own records follow. A new name, say, then
+    does not pass for a new turn (see to_codex)."""
+    was, whole, said = last.get("content_sha256"), hashlib.sha256(), hashlib.sha256()
+    titles, where, parent, same = {}, {}, {}, False
     start = end = 0
     cut, boundary = {}, None
     for at, line, d in _lines(src, 0, os.fstat(src.fileno()).st_size):
         if line.endswith(b"\n"):
             whole.update(line)
             end = at + len(line)
-        if d.get("uuid"):
+        same = whole.hexdigest() == was or (same and not _message(d))
+        if isinstance(d.get("uuid"), str):
             where.setdefault(d["uuid"], at)
+            parent.setdefault(d["uuid"], d.get("parentUuid"))
         if d.get("type") in ("ai-title", "custom-title"):
             titles[d["type"]] = str(d.get("customTitle") or d.get("aiTitle") or "").strip()
         elif d.get("isSidechain"):
@@ -190,11 +194,16 @@ def stage_copy(src: BinaryIO, out: BinaryIO, was: str | None) -> set[str]:
         elif boundary and d.get("isCompactSummary"):
             cut, boundary = boundary, None
             start = where.get(cut.get("uuid"), 0)
-    kept = (cut.get("compactMetadata") or {}).get("preservedSegment") or {}
-    first, final = where.get(kept.get("headUuid"), start), where.get(kept.get("tailUuid"), start)
-    held = (line for _, line, d in _lines(src, first, min(final + 1, start)) if _message(d))
+    meta = cut.get("compactMetadata") or {}
+    listed, ends = meta.get("preservedMessages") or {}, meta.get("preservedSegment") or {}
+    kept, u = listed.get("uuids") or [], None if listed else ends.get("tailUuid")
+    while u in where and u not in kept:  # older metadata names only the two ends of the chain
+        kept.insert(0, u)
+        u = None if u == ends.get("headUuid") else parent[u]
+    held = (line for u in kept if where.get(u, start) < start
+            for _, line, d in _lines(src, where[u], where[u] + 1) if _message(d))
     rest = (line for _, line, d in _lines(src, start, end) if _message(d))
-    lead = kept.get("anchorUuid") != cut.get("uuid")  # the summary, when they follow it
+    lead = (listed or ends).get("anchorUuid") != cut.get("uuid")  # the summary goes first
     for line in itertools.chain(itertools.islice(rest, lead), held, rest):
         said.update(line)
         out.write(line)
@@ -203,9 +212,9 @@ def stage_copy(src: BinaryIO, out: BinaryIO, was: str | None) -> set[str]:
         return json.dumps({"type": "custom-title", "customTitle": title}).encode() + b"\n"
     if title := titles.get("custom-title") or titles.get("ai-title"):
         out.write(titled(title))
-    with_title = said.copy()
-    with_title.update(titled(was))
-    return {h.hexdigest() for h in (whole, said, with_title)}
+    untitled = said.hexdigest()
+    said.update(titled(last.get("title")))
+    return same or was in (untitled, said.hexdigest())
 
 
 def _text(content) -> str:

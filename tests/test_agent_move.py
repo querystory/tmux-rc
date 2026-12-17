@@ -144,11 +144,15 @@ def _claude(kind, text=None, **more):
     return {"type": kind, "uuid": f"u-{text}", **said, **more}
 
 
-def _compacted(*kept, before=False):
-    return {"type": "system", "subtype": "compact_boundary",
-            "uuid": "cut", "compactMetadata": {"preservedSegment": {
-                "headUuid": f"u-{kept[0]}", "tailUuid": f"u-{kept[-1]}",
-                "anchorUuid": "cut" if before else "the summary's"}} if kept else {}}
+def _compacted(*kept, before=False, ends=False):
+    """A compaction that kept these messages: each named, or (`ends`, older) the first and last."""
+    ids = [f"u-{t}" for t in kept]
+    named = {"preservedSegment": {"headUuid": ids[0], "tailUuid": ids[-1]}} if ends else {
+        "preservedMessages": {"uuids": ids}}
+    for v in named.values():
+        v["anchorUuid"] = "cut" if before else "the summary's"
+    return {"type": "system", "subtype": "compact_boundary", "uuid": "cut",
+            "compactMetadata": named}
 
 
 SUMMARY = _claude("user", "Summary: beds", isCompactSummary=True)
@@ -248,20 +252,21 @@ def test_a_thread_imported_from_a_whole_copy_is_still_the_one(garden):
     records = json.loads(ledger.read_text())
     records["records"][0]["content_sha256"] = hashlib.sha256(garden.log.read_bytes()).hexdigest()
     ledger.write_text(json.dumps(records))
+    garden.add({"type": "mode"}, {"type": "ai-title", "aiTitle": "Herbs"})  # idle since
     assert garden.move() == first
 
 
 def _staged(tmp_path, *records):
     (log := tmp_path / "log.jsonl").write_text(_lines(*records))
     with log.open("rb") as src:
-        agent_move.stage_copy(src, out := io.BytesIO(), None)
+        agent_move.stage_copy(src, out := io.BytesIO(), {})
     rows = map(json.loads, out.getvalue().splitlines())
     return [r["message"]["content"] if "message" in r else r["customTitle"] for r in rows]
 
 
 def test_the_copy_starts_at_the_last_finished_compaction(tmp_path):
     old = [{"type": "ai-title", "aiTitle": "Herbs"}, _claude("user", "Plant basil"),
-           _claude("assistant", "Planted")]
+           _claude("assistant", "Planted", parentUuid="u-Plant basil")]
     said = _claude("user", 'What is "compact_boundary"?')
     once = [*old, _compacted("Planted"), SUMMARY, said]
     cut = ["Summary: beds", "Planted", 'What is "compact_boundary"?', "Herbs"]
@@ -270,12 +275,15 @@ def test_the_copy_starts_at_the_last_finished_compaction(tmp_path):
     both = _compacted("Plant basil", "Planted", before=True)  # kept ahead of the summary
     assert _staged(tmp_path, *old, both, SUMMARY, said) == [
         "Plant basil", "Planted", "Summary: beds", *cut[2:]]
+    ends = [_compacted("Plant basil", "Planted", before=True, ends=True), SUMMARY, said]
+    assert _staged(tmp_path, *old, *ends) == ["Plant basil", "Planted", "Summary: beds", *cut[2:]]
     # Mid-compaction there is no summary yet: the last finished one still counts, or none.
     assert _staged(tmp_path, *once, _compacted()) == cut
     assert _staged(tmp_path, *old, _compacted()) == ["Plant basil", "Planted", "Herbs"]
     again = _claude("user", "Summary: again", isCompactSummary=True)
-    assert _staged(tmp_path, *once, {**_compacted(), "uuid": "cut 2"}, again) == [
-        "Summary: again", "Herbs"]
+    over = {**_compacted("Planted", said["message"]["content"]), "uuid": "cut 2"}
+    assert _staged(tmp_path, *once, over, again) == [  # not the summary between the two kept
+        "Summary: again", "Planted", *cut[2:]]
     side = [{**r, "isSidechain": True} for r in (_compacted(), again)]
     assert _staged(tmp_path, *once, *side) == cut  # a subagent's compaction is not the session's
 
