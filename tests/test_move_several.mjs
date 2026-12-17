@@ -56,11 +56,16 @@ test("the sheet, from a full account's card to its old panes", { skip: !demo && 
         for (const a of json.accounts) for (const w of a.windows || []) if (w.pct === 89) w.pct = 100; // Work's week is out
         await r.fulfill({ response, json });
       });
+      await page.route("**/api/state*", async (r) => {
+        const response = await r.fetch().catch(() => null), json = await response?.json(); // a long poll the close cuts
+        for (const p of json?.panes || []) p.birth = `born-${p.pane_id}`;
+        if (json) await r.fulfill({ response, json });
+      });
       await page.route("**/api/panes/*/expunge*", (r) => r.fulfill({ json: { session_id: `s-${paneOf(r)}`, size: 2e6 } }));
       await page.route("**/api/panes/*/move", async (r) => { sent.push([paneOf(r), r.request().postDataJSON()]); await hold; await r.fulfill({ json: { pane_id: "%9" } }); });
       await page.route("**/api/panes/*/exit", async (r) => {
         exits.push([paneOf(r), r.request().postDataJSON()]); await hold;
-        await r.fulfill(exits.length > 1 ? { json: { ok: true } } : { status: 409, json: { detail: "this pane is running a different session now" } });
+        await r.fulfill(exits.length === 2 ? { json: { ok: true } } : { status: 409, json: { detail: "this pane is running a different session now" } });
       });
     });
     const tap = (selector) => page.locator(`#moves-dialog ${selector}`).first().click({ force: true }), foot = (text) => page.locator(".mv-foot p", { hasText: text }).waitFor();
@@ -97,8 +102,8 @@ test("the sheet, from a full account's card to its old panes", { skip: !demo && 
 
     await tap("[data-exit]"); await page.getByText("Old pane not exited: this pane is running a different session now").waitFor();
     await tap("[data-exit]"); await page.getByText("Typed /exit in the old pane").waitFor();
-    const { birth, session_id } = sent[0][1];
-    assert.deepEqual(exits, Array(2).fill([sent[0][0], { birth, session_id }])); // the old pane's, not the new one's
+    const [[old]] = sent;
+    assert.deepEqual(exits, Array(2).fill([old, { birth: `born-${old}`, session_id: `s-${old}` }])); // the old pane's, not the new one's
 
     // An exit still running when its results are closed leaves the next batch's sheet alone.
     const again = async () => { await page.click(".mv-go"); await page.waitForSelector("#moves-dialog[open] label input"); };
@@ -107,7 +112,7 @@ test("the sheet, from a full account's card to its old panes", { skip: !demo && 
     await page.waitForSelector("[data-exit]");
     hold = new Promise((r) => { release = r; });
     await tap("[data-exit]"); await tap("#close-moves"); await again();
-    const answered = page.waitForResponse("**/exit"); release(); await answered; await page.waitForTimeout(200);
+    const answered = page.waitForResponse("**/exit"); release(); await answered; await foot("Old pane not exited"); // said here: a notice would be under the sheet
     assert.equal(await page.locator("#moves-dialog label input").count(), work.panes.length);
   } finally { await api.close(); }
 });

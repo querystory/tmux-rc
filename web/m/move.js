@@ -140,7 +140,7 @@ export function setupMoves({ dialog, agent, accounts, panes, usage, states, lico
     r.leaving = true; r.stays = ""; show();
     try { await agent.exit(r.pane, r.session_id); r.left = "Typed /exit in the old pane"; } catch (e) { r.stays = failure("Old pane not exited", "the old pane may have exited.", e); }
     r.leaving = false; show();
-    if (r.stays && gone()) notice(`${paneName(r.pane)}: ${r.stays}`, 6000);
+    if (r.stays && gone()) (dialog.open ? why : notice)(`${paneName(r.pane)}: ${r.stays}`, 6000);
   }
   const close = () => { if (!running) return dialog.close(); why(stopping ? "One is still being moved. Close this once it is done." : "One is being moved. Stop after it, then close."); };
   shut.onclick = close;
