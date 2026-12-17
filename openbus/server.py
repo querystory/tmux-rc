@@ -86,6 +86,7 @@ from PIL import Image  # noqa: E402
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints  # noqa: E402
 
 from . import (  # noqa: E402
+    __version__,
     accounts,
     agent_history,
     agent_move,
@@ -3124,6 +3125,9 @@ if WEB_DIR.is_dir():
 
 
 def main() -> None:
+    if sys.argv[1:2] == ["--version"]:
+        print(f"tmux-rc {__version__}")  # noqa: T201 - the command's output
+        return
     if sys.argv[1:2] in (["export"], ["import"]):
         export.cli(sys.argv[1:])
         return

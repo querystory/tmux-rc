@@ -1,0 +1,25 @@
+"""What `uvx tmux-rc` installs: the wheel, built by way of the sdist as a release is."""
+import re
+import subprocess
+from pathlib import Path
+from zipfile import ZipFile
+
+import openbus
+
+ROOT = Path(__file__).parents[1]
+
+
+def test_wheel_ships_the_app_and_nothing_else(tmp_path):
+    subprocess.run(["uv", "build", "-q", "-o", tmp_path, ROOT], check=True)
+    info = f"tmux_rc-{openbus.__version__}.dist-info/"
+    with ZipFile(tmp_path / f"tmux_rc-{openbus.__version__}-py3-none-any.whl") as wheel:
+        names = set(wheel.namelist())
+        readme = wheel.read(info + "METADATA").decode().partition("\n\n")[2]
+    source = subprocess.check_output(
+        ["git", "ls-files", "-co", "--exclude-standard", "openbus", "web"], cwd=ROOT, text=True)
+    app = {re.sub("^web/", "openbus/web/", f) for f in source.splitlines()}
+    assert {n for n in names if not n.startswith(info)} == app
+    assert info + "licenses/LICENSE" in names
+    # PyPI has the README but none of the files around it.
+    assert "](https://github.com/querystory/tmux-rc/blob/main/docs/scratch.md)" in readme
+    assert not re.findall(r'\]\((?!https?:|#)[^)]*|src="(?!https:)[^"]*', readme)
