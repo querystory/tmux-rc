@@ -2,6 +2,7 @@
 history. The real openbus/history.py opens it; the daemon and systemctl are stand-ins."""
 import csv
 import fcntl
+import http.client
 import io
 import json
 import os
@@ -336,7 +337,7 @@ def test_main_s_news_is_judged_by_pull_request_and_an_unclaimed_change_by_the_li
     site.git("update-ref", "refs/pull/12/head", "main")
     site.git("checkout", "-q", "integration")
     site.git("merge", "-q", "--no-ff", "-m", "Merge main (#12 landed)", "main")
-    site.commit({"deploy/unit": "1"}, "By hand")
+    site.commit({"deploy/unité": "1"}, "By hand")
     site.review(12, "yes")
     stopped(site, "12@.* other@")
     assert "#12 reaches outside: Sends a new alert." in capsys.readouterr().out
@@ -381,21 +382,24 @@ def test_a_step_back_that_did_not_start_can_be_tried_again(site, monkeypatch):
     was = site.head()
     site.commit({"openbus/new.py": ""})
     site.move()
-    monkeypatch.setattr(gate, "systemctl", lambda verb: (
-        setattr(site, "up", False) or int(verb == "start")))
+    monkeypatch.setattr(gate, "systemctl", lambda verb: int(verb == "start"))
     with pytest.raises(gate.Stop, match="doesn't work either"):
         site.back()
-    assert "doesn't answer" in site.told[0]
+    assert "systemd didn't start" in site.told[0]
     monkeypatch.setattr(gate, "systemctl", site.systemctl)
     assert "works" in site.back()
     assert site.head() == was
 
 
 @pytest.mark.parametrize("answer", [
-    '{"panes": null}', "[]", '{"panes": [{"pane_id": null}]}', "nonsense"])
+    '{"panes": null}', '{"panes": {}}', "[]", '{"panes": [{"pane_id": null}]}', "nonsense"])
 def test_an_answer_that_makes_no_sense_is_no_answer(monkeypatch, tmp_path, answer):
     monkeypatch.setattr(gate.urllib.request, "urlopen", lambda *_, **__: io.StringIO(answer))
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    assert gate.Live(tmp_path).state() is None
+    cut = io.StringIO(answer)
+    cut.read = lambda: (_ for _ in ()).throw(http.client.IncompleteRead(b""))
+    monkeypatch.setattr(gate.urllib.request, "urlopen", lambda *_, **__: cut)
     assert gate.Live(tmp_path).state() is None
 
 

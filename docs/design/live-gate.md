@@ -105,6 +105,8 @@ gate takes every move after it.
 
 ## What it does not catch
 
+- Two changes that bring the same format number and differ only in a constraint: the tables are
+  compared by their columns, since older histories spell the same table in other words.
 - A value changed to a wrong one, or anything in the smaller files, which are copied but not
   checked.
 - A wrong review, or one posted after a push but made of the commits before it. The export says

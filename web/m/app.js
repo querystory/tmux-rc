@@ -2621,10 +2621,10 @@ async function paintGoBack() {
   if (!good) return;
   const at = (v) => new Date(v.at * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
   html($("go-back"), `<span>Go back to the last good version…<small>Now: ${at(running)}. Last good: ${at(good)}.</small></span>`);
-  $("go-back").onclick = () => expungeSheet(`This replaces the version of ${at(running)} with the one of ${at(good)}, the last that worked. Your sessions keep running and your history stays, but what only the newer version saved may go. tmux-rc restarts, so it is away for a minute.`, async () => {
+  $("go-back").onclick = () => expungeSheet(`This replaces the version of ${at(running)} with the one of ${at(good)}, the last that worked. Your sessions keep running and your history stays, but what only the newer version saved may go. tmux-rc may be away for a minute.`, async () => {
     try { await post("/api/live-version/back", { to: good.sha }); } catch (error) { return notice(`Could not go back: ${error.detail || error.message}`, 6000); }
     $("settings").close();
-    notice("Going back. tmux-rc will be away for a minute, or wait first for an open voice or chat session to end.", 15000);
+    notice("Going back. tmux-rc may be away for a minute, or wait first for an open voice or chat session to end.", 15000);
   }, GO_BACK);
 }
 // Wide, Settings and New window dock as a panel beside the sidebar, not over the screen:

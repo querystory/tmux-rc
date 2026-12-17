@@ -184,6 +184,7 @@ class Live:
 
     def __init__(self, root: Path):
         self.root = root
+        self.started = True  # what systemd said of the last start
         self.last = Path(self.git("rev-parse", "--absolute-git-dir")) / "live-gate.last"
 
     def git(self, *args: str, ok=(0,)) -> str:
@@ -203,7 +204,8 @@ class Live:
         return not self.git("rev-list", "-1", commit, f"^{tip}")
 
     def files(self, old: str, new: str) -> set[str]:
-        return set(self.git("diff", "--name-only", "--no-renames", old, new).splitlines())
+        return set(self.git("-c", "core.quotePath=false", "diff", "--name-only",
+                            "--no-renames", old, new).splitlines())
 
     def last_good(self) -> str:
         """The good version to go back to from what is checked out, or nothing. After a move
@@ -230,12 +232,13 @@ class Live:
         host, port = (os.environ.get(f"TMUXRC_{k}") for k in ("HOST", "PORT"))
         host = "127.0.0.1" if host in (None, "0.0.0.0") else host
         url = f"http://{host}:{port or 18030}/api/state?bg=1"
-        with (suppress(OSError, ValueError, LookupError, TypeError, AttributeError),
-              urllib.request.urlopen(url, timeout=20) as r):
-            s = json.load(r)
+        try:
+            with urllib.request.urlopen(url, timeout=20) as r:
+                s = json.load(r)
             read(s)  # raises unless it is what the app answers when it works
-            return s
-        return None
+        except Exception:  # noqa: BLE001 - however a broken version fails, live must go back
+            return None
+        return s if isinstance(s["panes"], list) else None
 
     def broken(self, before: set[str], since: float) -> str:
         """What doesn't work, or nothing. `before`: the sessions that were read before the
@@ -257,6 +260,8 @@ class Live:
 
     def works(self, before: set[str], since: float) -> str:
         """`broken`, once the app has had its time."""
+        if not self.started:
+            return "systemd didn't start the app"
         end = time.monotonic() + CHECK_S
         while (why := self.broken(before, since)) and time.monotonic() < end:
             time.sleep(1)
@@ -297,8 +302,7 @@ class Live:
             self.git("checkout", "-q", "--detach", to)
         finally:
             systemctl("reset-failed")  # a version that kept crashing used up the unit's starts
-            if systemctl("start"):
-                say("systemd didn't start the app.")
+            self.started = not systemctl("start")
         return time.time()
 
     def go_back(self, to: str, before: set[str], tmp: Path) -> str:
@@ -389,7 +393,6 @@ class Live:
             old.unlink()
 
     def move(self, commit: str, allow: list[str], tmp: Path) -> str:
-        self.last.unlink(missing_ok=True)
         self.git("fetch", "-q", "origin", *(f"+refs/heads/{b}:refs/remotes/origin/{b}"
                                             for b in ("integration", "main")))
         new, head = self.sha(commit), self.sha("HEAD")
@@ -439,6 +442,7 @@ class Live:
         if not why:
             self.git("update-ref", "-d", MOVING)
             self.mark(new)
+            self.last.unlink(missing_ok=True)
             return f"{self.label(new)} is live, and it works"
         say(f"{self.label(new)} doesn't work: {why}. Going back.")
         try:
@@ -454,7 +458,6 @@ class Live:
         if to and to != good:
             raise Stop(f"the last good version is {self.label(good)} now.")
         say(GOING)
-        self.last.unlink(missing_ok=True)
         state = self.state()
         try:
             end = self.go_back(good, read(state) if state else set(), tmp)
