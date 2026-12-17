@@ -308,14 +308,15 @@ class Live:
             self.git("checkout", "-q", "--detach", to)
             return time.time()
         self.wait_for_chat(chat_s)
-        self.git("read-tree", "-n", "-m", "-u", "HEAD", to)  # would the checkout work?
+        head = self.sha("HEAD")
         self.git("update-ref", MOVING, to)
         if systemctl("stop"):
             raise Stop("systemd didn't stop the app, so nothing was changed.")
-        try:  # nothing may write, or migrate again, between the undo and the checkout
-            if undo is not None and (why := python(newer, UNDO, default_path(), undo)):
-                raise Stop(f"the way back failed on the live history: {why}")
+        try:  # the history last, as a checkout can be taken back; nothing may write meanwhile
             self.git("checkout", "-q", "--detach", to)
+            if undo is not None and (why := python(newer, UNDO, default_path(), undo)):
+                self.git("checkout", "-q", "--detach", head)
+                raise Stop(f"the way back failed on the live history: {why}")
         finally:
             systemctl("reset-failed")  # a version that kept crashing used up the unit's starts
             self.started = not systemctl("start")
@@ -362,6 +363,26 @@ class Live:
         self.git("fetch", "-q", "origin", f"+refs/pull/{number}/head:{ref}", ok=(0, 128))
         return self.sha(ref)
 
+    def heads(self, sha: str, merged: list[str], names: list[int]) -> dict[int, str]:
+        """Which commit each pull request named by `sha` is at there. One that can't be told
+        apart is at `sha` itself, so it answers for all that the merge brings."""
+        if len(names) == len(merged) == 1:
+            return {names[0]: merged[0]}
+        now = {n: self.pull(n) for n in names}
+        if not merged:  # squashed: its own commits are the ones that were reviewed
+            return {n: head or sha for n, head in now.items()}
+        at = {}
+        for n, head in now.items():
+            # Merged as it is now, or pushed to since: then the one head here it grew from.
+            mine = [head] if head and self.has(head, sha) else [
+                m for m in merged if head and self.has(m, head)]
+            at[n] = mine[0] if len(mine) == 1 else sha if mine or not head else ""
+        known = [h for h in at.values() if h and h != sha]
+        whole = not all(any(self.has(h, m) for h in known) for m in merged)
+        # One that matches nothing was rewritten since, unless each head here has its owner:
+        # then it was only mentioned.
+        return {n: h or sha for n, h in at.items() if h or whole}
+
     def brings(self, new: str) -> tuple[dict[tuple[int, str], set[str]], set[str]]:
         """The pull requests that `new` adds to live, {(number, its head): the files it
         changes}, and the changed files that none of them accounts for. One rewritten between
@@ -384,23 +405,14 @@ class Live:
                     if m not in tips:
                         tips[m] = one
                         todo.append(m)
-                for n in names:
-                    sole = one and len(merged) == 1
-                    head = merged[0] if sole else self.pull(n)
-                    if not merged:  # squashed: its own commits are the ones that were reviewed
-                        head = head or sha
-                    elif not sole and not (head and self.has(head, sha)):
-                        grew = [m for m in merged if head and self.has(m, head)]
-                        if head and not grew:
-                            continue  # only mentioned
-                        head = grew[0] if len(grew) == 1 else sha  # else the merge as a whole
-                    mine = files if sole or head == sha else files & self.files(
-                        f"{parent}...{head}")
+                for n, head in self.heads(sha, merged, names).items():
+                    mine = files if head in (sha, *merged[:len(merged) < 2]) else (
+                        files & self.files(f"{parent}...{head}"))
                     for same in [h for number, h in found if number == n]:
                         if self.has(same, head):
                             mine |= found.pop((n, same))
                         elif self.has(head, same):
-                            head = same
+                            head = same  # noqa: PLW2901 - the newer of the two
                     if mine and not self.has(head, "HEAD"):
                         found[n, head] = found.get((n, head), set()) | mine
         return found, loose | changed.difference(*found.values())

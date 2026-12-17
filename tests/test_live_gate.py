@@ -311,10 +311,26 @@ def test_an_old_yes_stands_until_a_fresh_none(site):
     assert "works" in site.move()
 
 
-def test_a_file_in_the_way_stops_before_anything_changes(site):
-    site.commit({"openbus/new.py": ""})
-    (site.root / "openbus/new.py").write_text("untracked")
-    stopped(site, "would be overwritten|not uptodate")
+@pytest.mark.parametrize("fails", ["checkout", "undo"])
+def test_a_switch_that_fails_leaves_the_version_and_its_history(site, monkeypatch, fails):
+    (site.origin / "openbus/a.py").write_text("")
+    site.commit({})
+    site.move()
+    site.commit({"openbus/history.py": HISTORY.read_text() + NOTES + DROP})
+    site.git("rm", "-q", "openbus/a.py")
+    site.commit({})
+    site.move()
+    was, rows = site.head(), site.rows()
+    if fails == "checkout":
+        (site.root / "openbus/a.py").write_text("untracked")
+    else:
+        run = gate.python
+        monkeypatch.setattr(gate, "python", lambda tree, code, *args, **kw: "no" if (
+            args[:1] == (site.db,) and code == gate.UNDO) else run(tree, code, *args, **kw))
+    with pytest.raises(gate.Stop):
+        site.back()
+    assert (site.head(), site.rows()[0]["pane_snoozes"], site.rows()[1]) == (
+        was, rows[0]["pane_snoozes"], 14)
 
 
 def test_a_change_by_hand_is_not_covered_by_a_reviewed_one_to_the_same_file(site):
@@ -401,8 +417,11 @@ def test_a_merge_of_several_at_once_matches_each_to_its_head(site):
     site.git("merge", "-q", "--no-edit", "pr12")
     site.git("update-ref", "refs/pull/13/head", "pushed")
     merge = site.git("rev-parse", "integration")
-    assert brings()[0] == {(12, heads[12]): {"openbus/12.py"},
-                           (13, merge): {"openbus/12.py", "openbus/13.py"}}
+    whole = {"openbus/12.py", "openbus/13.py"}
+    unclear = {(12, heads[12]): {"openbus/12.py"}, (13, merge): whole, (14, merge): whole}
+    assert brings()[0] == unclear  # and then 14 may be the other head's, too
+    site.git("update-ref", "refs/pull/13/head", "pr14")  # rewritten since
+    assert brings()[0] == unclear
 
 
 def test_a_batch_of_squashed_changes_is_judged_one_by_one(site):

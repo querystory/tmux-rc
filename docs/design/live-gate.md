@@ -39,7 +39,8 @@ passed on as `--allow`, tied to the commits they said yes to.
 
 Reviews come from the export of GitHub on disk, never its API. Anyone can review a PR on a
 public repository, so a "none" counts only from the review bot, while a "yes" counts from
-anyone, and stands until a later "none". Without an answer about the PR's latest commits, a
+anyone. A "yes" holds until the bot says "none" of the PR's latest commits, so after a push it
+is back until the next review. Without an answer about the PR's latest commits, a
 short list of files decides, as it does for a change no PR accounts for.
 
 Which PRs a move brings in is read from integration's merges, which name them by hand. Where
