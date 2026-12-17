@@ -1287,7 +1287,8 @@ class Watcher:
             if refused:  # one linked while no transcript could tell goes, too
                 with self._prs_lock:
                     self._prs[pane_id] = [
-                        q for q in self._prs.get(pane_id, []) if q.get("session") != sid
+                        q for q in self._prs.get(pane_id, [])
+                        if q.get("session") != sid or q.get("said")  # a move's, meanwhile
                         or (q["repo"].lower(), q["number"]) not in refused]
             candidates = found
         self._add_prs(pane_id, candidates)

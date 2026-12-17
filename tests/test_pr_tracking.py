@@ -424,10 +424,15 @@ def test_links_stored_before_the_check_get_it_once_at_the_restart(claude, monkey
     assert asked == [9]  # found is found
 
 
-def test_a_moved_sessions_pr_outlives_a_transcript_that_leaves_it_out(claude):
+@pytest.mark.parametrize("moved", ["before the read", "during it"])
+def test_a_moved_sessions_pr_outlives_a_transcript_that_leaves_it_out(claude, monkeypatch, moved):
     claude("a conversation cut short on its way to another agent")
     w = Watcher(None, use_llm=False)
     w._prs["%1"] = [{**PR, "session": "old"}]
-    w.carry_prs("%1", "old", "%7", SID)
+    if moved == "before the read":
+        w.carry_prs("%1", "old", "%7", SID)
+    else:
+        monkeypatch.setattr(W.transcript, "mentions",
+                            lambda *_: w.carry_prs("%1", "old", "%7", SID) is not None)
     w._accumulate_prs("%7", [PR], _Pane())
     assert _numbers(w._prs["%7"]) == [(418, SID)] and w._prs["%7"][0]["said"]
