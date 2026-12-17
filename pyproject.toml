@@ -42,7 +42,7 @@ Source = "https://github.com/querystory/tmux-rc"
 Issues = "https://github.com/querystory/tmux-rc/issues"
 
 [project.scripts]
-tmux-rc = "openbus.server:main"
+tmux-rc = "openbus.__main__:main"
 
 [dependency-groups]
 dev = [
@@ -58,14 +58,15 @@ build-backend = "hatchling.build"
 path = "openbus/__init__.py"
 
 # PyPI shows README.md but has none of the files around it: send its relative links and
-# images to GitHub, so the README itself can keep them relative. Links to its own headings
-# stay: PyPI's renderer (readme-renderer) gives headings ids and points #links at them.
+# images to GitHub, so the README itself can keep them relative. Its #links go there too
+# rather than depend on how PyPI's renderer names headings.
 [tool.hatch.metadata.hooks.fancy-pypi-readme]
 content-type = "text/markdown"
 fragments = [{ path = "README.md" }]
 substitutions = [
     { pattern = 'src="docs/', replacement = 'src="https://raw.githubusercontent.com/querystory/tmux-rc/main/docs/' },
-    { pattern = '\]\((?!https?:|#)', replacement = '](https://github.com/querystory/tmux-rc/blob/main/' },
+    { pattern = '\]\(#', replacement = '](README.md#' },
+    { pattern = '\]\((?!https?:)', replacement = '](https://github.com/querystory/tmux-rc/blob/main/' },
 ]
 
 # What the wheel is built from, and no more: the default is the whole repo, 18 MB of
