@@ -264,9 +264,8 @@ def test_both_imports_of_a_move_read_the_same_conversation(garden, monkeypatch):
 
     def then_claude_goes_on(*args):
         done = run(*args)
+        garden.log.write_text(garden.log.read_text().replace("thyme", "weeds"))
         garden.add(_claude("user", "said while the first import ran"))
-        garden.log.rename(garden.log.with_suffix(".old"))  # or replaced by another, as long
-        garden.log.write_text("x" * garden.log.with_suffix(".old").stat().st_size)
         return done
     monkeypatch.setattr(agent_move, "_import", then_claude_goes_on)
     second = garden.move(grows=True)
@@ -276,7 +275,7 @@ def test_both_imports_of_a_move_read_the_same_conversation(garden, monkeypatch):
 def _staged(tmp_path, *records):
     (log := tmp_path / "log.jsonl").write_text(_lines(*records))
     with log.open("rb") as src:
-        agent_move.stage_copy(src, log.stat().st_size, out := io.BytesIO(), {})
+        agent_move.stage_copy(src, out := io.BytesIO(), {})
     rows = map(json.loads, out.getvalue().splitlines())
     return [r["message"]["content"] if "message" in r else r["customTitle"] for r in rows]
 

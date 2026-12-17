@@ -14,6 +14,7 @@ import itertools
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import threading
@@ -21,6 +22,7 @@ import uuid
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from tempfile import TemporaryFile
 from typing import BinaryIO
 
 from .accounts import confined, files, store_path
@@ -70,24 +72,25 @@ def to_codex(transcript: Path, codex: str, home: Path, cwd: str, path: str | Non
     last = ledger.get(str(copy(n)), {})
     if last and busy(last["imported_thread_id"]):
         raise LookupError("it is running on that account, or may be: go to that window")
-    with transcript.open("rb") as src:  # it only grows: up to `size` it reads the same twice
-        size = os.fstat(src.fileno()).st_size
-        thread, unchanged = _import(src, size, copy(n), codex, home, cwd, path, last)
+    copy(n).parents[4].mkdir(mode=0o700, parents=True, exist_ok=True)
+    # Staged once, so a second import holds the conversation the first one was judged on.
+    with transcript.open("rb") as src, TemporaryFile(dir=copy(n).parents[4]) as staged:
+        unchanged = stage_copy(src, staged, last)
+        thread = _import(staged, copy(n), codex, home, cwd, path)
         if not thread and last:
             thread = last["imported_thread_id"] if unchanged else _import(
-                src, size, copy(n + 1), codex, home, cwd, path, {})[0]
+                staged, copy(n + 1), codex, home, cwd, path)
     if not thread:
         raise LookupError("Codex's importer found nothing to import in it")
     return thread
 
 
-def _import(src: BinaryIO, size: int, copy: Path, codex: str, home: Path, cwd: str,
-            path: str | None, last: dict) -> tuple[str | None, bool]:
-    """Run Codex's importer on a staged `copy` of a transcript's first `size` bytes: the
-    thread it imported into, if any, and whether the conversation is the one its `last` record
-    holds. The importer reads only $HOME/.claude/projects and resolves links first, so the
-    app-server runs with HOME on the staging dir. Its environment is just these three: never
-    the daemon's keys. Only the copy is removed, before and after: nothing else is ever
+def _import(staged: BinaryIO, copy: Path, codex: str, home: Path, cwd: str,
+            path: str | None) -> str | None:
+    """Run Codex's importer on what is `staged`, as a file at `copy`; the thread it imported
+    into, if any. The importer reads only $HOME/.claude/projects and resolves links first, so
+    the app-server runs with HOME on the staging dir. Its environment is just these three:
+    never the daemon's keys. Only the copy is removed, before and after: nothing else is ever
     deleted there."""
     stage = copy.parents[3]
     confined([copy], stage)  # no link out of the staging dir, checked before anything is made
@@ -100,7 +103,8 @@ def _import(src: BinaryIO, size: int, copy: Path, codex: str, home: Path, cwd: s
               "details": {"sessions": [{"path": str(copy), "cwd": cwd, "title": None}]}}]
     try:
         with os.fdopen(fd, "wb") as f:
-            unchanged = stage_copy(src, size, f, last)
+            staged.seek(0)
+            shutil.copyfileobj(staged, f)
         with subprocess.Popen([codex, "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL, env=env, cwd=stage, text=True,
                               start_new_session=True) as p:
@@ -126,7 +130,7 @@ def _import(src: BinaryIO, size: int, copy: Path, codex: str, home: Path, cwd: s
                         if any(r.get("failures") for r in results):
                             raise LookupError("Codex's importer could not import it")
                         done = [d["target"] for r in results for d in r["successes"]]
-                        return (done[-1] if done else None), unchanged
+                        return done[-1] if done else None
             finally:
                 timer.cancel()
                 kill()
@@ -166,8 +170,8 @@ def _message(d: dict) -> bool:
     return d.get("type") in ("user", "assistant") and not (d.get("isSidechain") or d.get("isMeta"))
 
 
-def stage_copy(src: BinaryIO, size: int, out: BinaryIO, last: dict) -> bool:
-    """Write what Claude's next turn would read of a transcript's first `size` bytes, streamed:
+def stage_copy(src: BinaryIO, out: BinaryIO, last: dict) -> bool:
+    """Write what Claude's next turn would read of a transcript, streamed, for the importer:
     every message since the last compaction that has its summary (one still being written has
     none yet, and cutting there would lose the conversation), or all of them, then the
     session's title. A compaction also keeps some messages before it word for word; they go
@@ -180,7 +184,7 @@ def stage_copy(src: BinaryIO, size: int, out: BinaryIO, last: dict) -> bool:
     titles, where, parent, same = {}, {}, {}, False
     start = end = 0
     cut, listed, ends, boundary = {}, {}, {}, None
-    for at, line, d in _lines(src, 0, size):
+    for at, line, d in _lines(src, 0, os.fstat(src.fileno()).st_size):
         if line.endswith(b"\n"):
             whole.update(line)
             end = at + len(line)
