@@ -477,6 +477,31 @@ def test_a_name_is_settled_by_what_comes_in_not_by_where_it_is_mentioned(site):
     assert other == set()
 
 
+def test_what_comes_after_a_merge_of_several_changes_nothing_about_it(site):
+    heads = {}
+    for n in (12, 13, 14):  # 14 is only mentioned
+        site.git("checkout", "-qb", f"pr{n}", "main")
+        heads[n] = site.commit({f"openbus/{n}.py": "1"})
+        site.git("update-ref", f"refs/pull/{n}/head", f"pr{n}")
+    site.git("checkout", "-q", "integration")
+    site.git("commit", "-q", "--allow-empty", "-m", "Rebuilt")
+    site.git("merge", "-q", "--no-ff", "-m", "Merge #12 and #13 before #14", "pr12", "pr13")
+    merge = site.git("rev-parse", "HEAD")
+
+    def later(base):
+        site.git("checkout", "-qB", "pr12", base)
+        new = site.commit({"openbus/more.py": "1"})
+        site.git("update-ref", "refs/pull/12/head", "pr12")
+        site.git("checkout", "-qB", "integration", merge)
+        site.git("merge", "-q", "--no-ff", "-m", "Merge #12 again", "pr12")
+        site.git("fetch", "-q", at=site.root)
+        return new, set(gate.Live(site.root).brings("refs/remotes/origin/integration")[0])
+    new, prs = later(heads[12])  # pushed to
+    assert prs == {(12, new), (13, heads[13])}
+    new, prs = later("main")  # rewritten: what it was is still there, under the first merge
+    assert prs == {(12, new), (12, merge), (13, heads[13]), (14, merge)}
+
+
 def test_each_head_of_a_rewritten_pull_request_needs_its_yes(site):
     site.commit({"openbus/push.py": "1"}, pr=12)
     old = site.git("rev-parse", "pr12")

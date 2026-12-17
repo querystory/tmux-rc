@@ -387,7 +387,7 @@ class Live:
         on_main = partial(self.has, tip="refs/remotes/origin/main")
 
         def add(n: int, head: str, files: set[str]) -> None:
-            settled.add(n)
+            settled.add((n, head))
             for same in [h for number, h in found if number == n]:
                 if self.has(same, head):
                     files = files | found.pop((n, same))
@@ -422,6 +422,7 @@ class Live:
                     if m not in tips:
                         tips[m] = sole
                         todo.append(m)
+        several = [s for s in several if not set(s[2]) <= whole]
         for sha, parent, merged, names, files in several:
             for n in names:
                 now = self.pull(n)
@@ -430,9 +431,10 @@ class Live:
                     m for m in merged if now and self.has(m, now)]
                 if len(at) == 1:
                     add(n, at[0], files & self.files(f"{parent}...{at[0]}"))
-        owned = whole | {head for _, head in found}
+        owned = whole | {head for _, head in settled}
         for sha, _, merged, names, files in several:
-            for n in set(names) - settled if set(merged) - owned else ():
+            here = {n for n, head in settled if self.has(head, sha)}
+            for n in set(names) - here if set(merged) - owned else ():
                 add(n, sha, files)
         return found, loose | changed.difference(*found.values())
 
