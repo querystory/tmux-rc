@@ -157,7 +157,7 @@ _HIGHLIGHT_RE = re.compile(
 # and filter while the picker stays the same, so it is never part of the prompt.
 _LIVE_COUNT = r"\(\d+ of \d+\)"
 _LIVE_COUNT_RE = re.compile(rf"\s*{_LIVE_COUNT}\s*$")
-_WIDGET_END_RE = re.compile(r"^\s*(?:(?P<rule>[─━]{3,})|╰)|^└─+┘", re.MULTILINE)
+_WIDGET_END_RE = re.compile(r"^\s*(?:(?P<rule>[─━]{3,})|╰)", re.MULTILINE)
 
 
 def _widget_end(visible: str, start: int) -> int:
@@ -175,7 +175,8 @@ def _live_prompt(visible: str, prompt: str) -> tuple[re.Match, int] | None:
     # The last match's widget is the live one, but the prompt is its first match there: a
     # later one inside the same widget is an option or footer repeating the prompt's words.
     asked = next(m for m in found if _widget_end(visible, m.end()) > found[-1].start())
-    end = _widget_end(visible, asked.end())
+    box = _box(visible, asked.end())
+    end = box.stop if box and visible[box.start] == "┌" else _widget_end(visible, asked.end())
     # Past an unframed picker's end nothing is drawn: a supported agent erases or redraws
     # a picker once it is answered, so no later one ever sits below it in its range.
     if _HIGHLIGHT_RE.search(visible, end):  # a later picker, or the input box, is live:
@@ -192,7 +193,7 @@ def still(text: str) -> str:
     """`text` with the spinner cell that opens a row blanked: one braille cell of several
     dots, alone before the row's words, whichever frames an agent draws. A longer braille
     word and a lone dot (the letter "a") stay, as does every other character. Another lone
-    letter there looks the same as a spinner, so a prompt and its options never come here."""
+    letter there looks the same as a spinner, so nothing from a prompt down comes here."""
     rows = text.split("\n")
     for i, row in enumerate(rows):
         cell = row.lstrip(" \t│").partition(" ")[0]
@@ -206,9 +207,9 @@ def _box(visible: str, at: int) -> slice | None:
     one that closed above, frames nothing here."""
     rows = visible.split("\n")
     top = end = visible.count("\n", 0, at)
-    while top and rows[top].startswith("│"):
+    while top and rows[top].startswith(("│", "├")):
         top -= 1
-    while end < len(rows) - 1 and rows[end].startswith("│"):
+    while end < len(rows) - 1 and rows[end].startswith(("│", "├")):
         end += 1
     if top == end or not rows[top].startswith(("╭", "┌")) or not rows[end].startswith(("╰", "└")):
         return None
@@ -894,7 +895,7 @@ def question_rows(question: dict, text: str) -> str:
     edge (Claude draws ▔▔▔ or ─── from column 0; an indented rule is a command's own row)
     down to the screen's last numbered row and the rows indented under it (its wrapped
     label or description), or with no edge the whole viewport down to there, less any
-    spinner above the options (still). The last numbered row, not the question's own last
+    spinner above the prompt (still). The last numbered row, not the question's own last
     option: a replacement menu with one more option, or a new one drawn below, must change
     the rows. Never the rows above an edge, where an agent still working behind its dialog
     streams output, nor below, where an input box or status line animates.
@@ -912,20 +913,12 @@ def question_rows(question: dict, text: str) -> str:
     asked = _occurrences(prompt, visible) if prompt else []
     options = question.get("options")
     options = [str(option) for option in options] if isinstance(options, list) else []
-    if style == "menu" and options and (end := list(_OPTION_ROW_RE.finditer(visible))):
-        under = re.match(rf"(?:\n[ \t│┃]{{{len(end[-1][1]) + 1},}}\S.*)*",
-                         visible[end[-1].end():])
-        rows = visible[:end[-1].end() + under.end()]
-        # The edge above its first option: Claude's AskUserQuestion also rules off its last
-        # row ("5. Chat about this"), and from there down is no question or options at all.
-        first = [m.start() for m in _FIRST_OPTION_RE.finditer(rows)]
-        head = rows[:first[-1]] if first else rows
-    elif style == "key" and asked:
-        ends = [_last_occurrence(option, visible[asked[-1].end():]) for option in options]
-        if not ends or None in ends:  # labels the model worded itself mark no row
-            return ""
-        last = _ROW_RE.match(visible, asked[-1].end() + max(m.end() for m in ends))
-        rows, head = visible[:last.end()], visible[:asked[-1].start()]
+    if style == "menu" and options:
+        drawn = list(_OPTION_ROW_RE.finditer(visible))
+    elif style == "key" and asked:  # the rows naming a key, as the model words its labels
+        keys = set(question.get("keys") or ())
+        drawn = [m for m in _ROW_RE.finditer(visible, asked[-1].end())
+                 if keys & {word.strip("[]()<>:") for word in m[0].split()}]
     elif style in ("menu", "key"):
         return ""
     else:
@@ -933,11 +926,23 @@ def question_rows(question: dict, text: str) -> str:
         boxes = [visible[box] for m in asked if (box := _box(visible, m.end()))]
         held = [box for box in boxes if all(_occurrences(option, box) for option in options)]
         return held[-1] if held else ""
+    if not drawn:
+        return ""
+    last = drawn[-1]
+    indent = len(last[0]) - len(last[0].lstrip(" \t│❯›>"))
+    under = re.match(rf"(?:\n[ \t│┃]{{{indent + 1},}}\S.*)*", visible[last.end():])
+    rows = visible[:last.end() + under.end()]
+    # The edge above its first option: Claude's AskUserQuestion also rules off its last row
+    # ("5. Chat about this"), and from there down is no question or options at all.
+    first = [m.start() for m in _FIRST_OPTION_RE.finditer(rows)] if style == "menu" else []
+    head = rows[:first[-1] if first else drawn[0].start()]
     box = _box(visible, len(head))
     if box and any(box.start < m.start() < len(rows) for m in asked):
         return rows[box.start:]
-    top = list(_DIALOG_TOP_RE.finditer(head))
-    return rows[top[-1].start():] if top else still(head) + rows[len(head):]
+    if top := list(_DIALOG_TOP_RE.finditer(head)):
+        return rows[top[-1].start():]
+    above = max((m.start() for m in asked if m.start() < len(head)), default=0)
+    return still(rows[:above]) + rows[above:]
 
 
 # The widget's raw rows are evidence, not something to read on a card: one small cached

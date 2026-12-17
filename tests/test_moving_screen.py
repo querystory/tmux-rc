@@ -124,21 +124,31 @@ def test_a_box_above_a_loose_menu_is_not_the_menus(box):
     assert frame_fp(layout.format(10), ask) != frame_fp(layout.format(20), ask)
 
 
-def test_a_key_question_the_model_worded_itself_still_takes_its_tap():
-    # No label to find on screen, so only the normalized screen is compared, as before.
-    ask = {"prompt": "Retry?", "answer_style": "key", "options": ["Try again"], "keys": ["r"]}
+def test_a_key_question_s_rows_are_found_by_its_keys_not_the_model_s_labels():
+    layout = "Run sleep {}s?\nRetry?\n r retry  f fork\n   Timeout: {}s\n Retry in {}s"
+    ask = {"prompt": "Retry?", "answer_style": "key", "options": ["Again", "Copy"],
+           "keys": ["r", "f"]}
     frame_fp = Watcher().frame_fp
-    assert frame_fp("Retry?\n r retry\n 3s", ask) == frame_fp("Retry?\n r retry\n 4s", ask)
+    read = frame_fp(layout.format(10, 10, 3), ask)
+    assert read == frame_fp(layout.format(10, 10, 4), ask)
+    assert read != frame_fp(layout.format(20, 10, 3), ask)
+    assert read != frame_fp(layout.format(10, 20, 3), ask)
 
 
 def test_an_input_row_under_a_square_box_is_not_its_highlight():
     box = "┌────────┐\n│ Pick?  │\n│ ❯ Pear │\n│   Plum │\n└────────┘\n"
     assert picker_read(box, "Pick?").row == "Pear"
     assert picker_read(box + "❯ draft", "Pick?") is None  # no walk, as under a round one
+    assert picker_read(box.replace("❯", " ") + "❯ draft", "Pick?") is None
+
+
+def test_a_divided_box_is_one_box():
+    layout = "╭────────╮\n│ Pick?  │\n├────────┤\n│ ❯ Pear │\n│   Plum │\n╰────────╯\n{}s left"
+    assert picker_read(layout.format(9), "Pick?") == picker_read(layout.format(8), "Pick?")
 
 
 def test_only_a_lone_spinner_cell_opening_a_row_is_blanked():
-    loose = "{} pump\nRun it?\n  1. Yes\n  2. {} No"  # a letter in an option is content
+    loose = "{} pump\nRun it?\n{} copies\n  1. Yes\n  2. No"  # the prompt's letter is content
     ask = {"prompt": "Run it?", "answer_style": "menu", "options": ["Yes", "No"]}
     frame_fp = Watcher().frame_fp
     assert frame_fp(loose.format("⠋", "⠃"), ask) == frame_fp(loose.format("⠹", "⠃"), ask)
