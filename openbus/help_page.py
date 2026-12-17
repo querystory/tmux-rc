@@ -560,8 +560,8 @@ class Page:
         def item(i: Item) -> str:
             to = self.href(i.url) if i.url else self.pane(i.pane) if i.pane else ""
             tag = f'a target="_blank" href="{to}"' if to else "div"
-            said = (f" Its session last spoke {ago(self.now - self.at[i.pane])} ago."
-                    if i.pane in self.at else " How long ago its session spoke is not known."
+            said = (f" Its session was last active {ago(self.now - self.at[i.pane])} ago."
+                    if i.pane in self.at else " When its session was last active is not known."
                     if i.pane else "")
             return (f'<li><{tag} class="item"><b>{escape(i.title)}</b>'
                     f'<small>{escape(i.note)}</small><small class="how">'
@@ -612,8 +612,6 @@ class Page:
         n = len(d.decisions)
         lead = (f"{_n(n, 'thing')} need{'s' if n == 1 else ''} a decision from you."
                 if n else "No question needs a decision from you.")
-        if m := len(d.ready):  # whether GitHub would take it now is for its row to say
-            lead += f" {_n(m, 'pull request')} wait{'s' if m == 1 else ''} for your word to merge."
         if k := len(held):
             lead += (f" Another {_n(k, 'session')} look{'s' if k == 1 else ''} finished but "
                      f"{'is' if k == 1 else 'are'} holding something for you.")

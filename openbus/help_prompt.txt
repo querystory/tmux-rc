@@ -43,7 +43,7 @@ or close anything, so leave every session, branch and pull request as you found 
   item that no longer needs them is left off. For one that does, `checked` tells the person what
   you looked at just now to know it: the file, the page, the service answering, the warning still
   showing. Where you had no way to look, it says so in a few words. The page adds how long ago
-  the session last spoke.
+  the session was last active.
 - Whatever you could not check goes in `unchecked`, so the person knows what to look at.
 
 3. Judge

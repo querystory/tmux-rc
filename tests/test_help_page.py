@@ -132,8 +132,7 @@ def test_the_sample_is_sound_and_every_part_is_drawn(sample, monkeypatch):
     assert wrong(sample) == []
     page = draw(sample, {r: help_page.pull(r) for r in
                          ("example-org/lending#12", "example-org/lending#15")})
-    for text in ("2 things need a decision from you. 1 pull request waits for your word to merge.",
-                 "Another 2 sessions look finished",
+    for text in ("2 things need a decision from you. Another 2 sessions look finished",
                  "3 files · checks pass · approved by ana", "Code 6", "Tests 4", "Docs 1",
                  "1 of your 8 sessions has been quiet for over a week", "Waiting 2 hours",
                  f"{datetime.fromtimestamp(NOW).astimezone():%-I:%M %p}",
@@ -380,10 +379,10 @@ def test_an_app_without_the_list_is_no_error(monkeypatch):
 
 
 def test_a_held_item_says_how_it_is_known(sample):
-    assert ('<small class="how">The log ends in June. Its session last spoke 20 days ago.</small>'
+    assert ('<small class="how">The log ends in June. Its session was last active 20 days ago.'
             ) in draw(sample)
     sample["held"][0]["items"][0]["pane"] = "%8"
-    assert "in June. How long ago its session spoke is not known." in draw(sample)
+    assert "in June. When its session was last active is not known." in draw(sample)
     del sample["held"][0]["items"][0]["checked"]
     with pytest.raises(ValueError, match=r"held\.0\.items\.0\.checked"):
         help_page.Help(**sample)

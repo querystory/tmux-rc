@@ -57,7 +57,7 @@ not refresh it, the page says what it could not compare.
 Handed its last data file, an agent edits it: what a session held yesterday is on today's page
 word for word, whether or not it still holds. So each run starts with none, and gets only
 the questions the last page drawn asked, which is enough to say what has changed. For the same reason each held item must say what was
-looked at to know it, and the page adds how long ago its session last spoke.
+looked at to know it, and the page adds how long ago its session was last active.
 
 ## Starting it
 
