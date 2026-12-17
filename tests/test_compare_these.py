@@ -1,0 +1,291 @@
+"""Compare these (docs/design/side-by-side.md): a model's quick read of a run's results, with
+the model stubbed, and one agent sent to review them, on the side-by-side tests' throwaway tmux."""
+import json
+from pathlib import Path
+
+import pytest
+
+from openbus import llm, quick_read
+from openbus import side_by_side as sbs
+from tests.test_new_session import pytestmark, sock  # noqa: F401  (fixtures, no-tmux skip)
+from tests.test_side_by_side import (  # noqa: F401  (fixtures)
+    client,
+    git,
+    page,
+    repo,
+    scratch_dir,
+    start,
+    started,
+    until,
+)
+
+SAID = ("Bake the loaf at 220 degrees for 35 minutes. I did not taste it.",
+        "Bake the loaf at 190 degrees for 35 minutes. The crumb was wet in the middle.")
+
+
+def finding(question, *answers, **more):
+    """A finding as the model writes one: (answer, quote) for each agent, None for silence."""
+    return {"question": question, "point": "A point.", "same": False, "gap": False, "answers": {
+        chr(65 + n): a and {"answer": a[0], "quote": a[1]} for n, a in enumerate(answers)}, **more}
+
+
+@pytest.fixture
+def baked(client, repo, scratch_dir, monkeypatch):  # noqa: F811
+    """A run whose two agents each left a report, and what the model was asked."""
+    run = started(client, repo, ("Codex", "small"), ("Codex", "large"))
+    for e, words in zip(run["entries"], SAID, strict=True):
+        page(scratch_dir / e["branch"])
+        (scratch_dir / e["branch"] / "index.md").write_text(words)
+    asked, answer = [], {"findings": [
+        finding("How hot is the oven?", ("220 degrees", "at 220 degrees for"),
+                ("190 degrees", "at 190 degrees for"))], "pick": "B", "why": "It looked inside."}
+
+    def model(system, text, **how):
+        asked.append((system, text, how))
+        return answer
+    monkeypatch.setattr(llm, "classify_text", model)
+    monkeypatch.setenv("GEMINI_API_KEY", "example")
+    monkeypatch.delenv("TMUXRC_NO_LLM", raising=False)
+    return run, asked, answer
+
+
+def read(client, run):  # noqa: F811
+    return client.post(f"/api/side-by-side/{run['id']}/read")
+
+
+def test_a_quick_read_is_of_every_page_under_letters_and_is_kept(client, baked):  # noqa: F811
+    run, asked, _ = baked
+    got = read(client, run).json()["read"]
+    _, text, how = asked[0]
+    assert all(words in text for words in SAID)
+    assert "Add salt" in text  # the task
+    assert "Codex" not in text  # the agents go by letters
+    assert how["kind"] == "compare"
+    assert [f["kind"] for f in got["findings"]] == ["differ"]
+    assert got["opinion"] == {"entry": 1, "why": "It looked inside."}
+    assert sbs.get(run["id"])["read"]["findings"] == got["findings"]  # from disk, as a restart
+    assert client.get("/api/side-by-side").json()["runs"][0]["read"]["old"] is False
+    assert len(asked) == 1  # looking at it again asks nothing
+
+
+def test_a_page_rewritten_since_makes_the_read_old(client, baked, scratch_dir):  # noqa: F811
+    run, _, _ = baked
+    read(client, run)
+    folder = scratch_dir / run["entries"][0]["branch"]
+    folder.joinpath("more.md").write_text("Salted.")
+    assert client.get("/api/side-by-side").json()["runs"][0]["read"]["old"] is True
+
+
+def test_what_no_quote_bears_out_is_dropped():
+    out = {"findings": [
+        finding("Real?", ("Yes", "at 220 degrees for"), ("No", "at 190 degrees for")),
+        finding("The other agent's words?", ("Yes", "at 190 degrees for"), None),
+        finding("Never said?", ("Yes", "Bake the loaf twice over"), None),
+        finding("Too short to mean a thing?", ("Yes", "35"), None),
+        finding("A list?", ("Yes", "at 220 degrees for"), answers=["Yes", "No"]),
+        {"question": "No answers"}, "not a finding"], "pick": "Z", "why": "Nobody is Z."}
+    got = quick_read._checked(out, SAID)
+    assert [f["question"] for f in got["findings"]] == ["Real?"]
+    assert got["opinion"] is None
+
+
+def test_a_finding_is_filed_by_who_answered_and_what():
+    hot, same = ("220", "at 220 degrees for"), ("35 minutes", "for 35 minutes")
+    out = {"findings": [
+        finding("Same in other words?", same, ("About 35 minutes", "for 35 minutes"), same=True),
+        finding("Only one?", hot, None),
+        finding("Both left it out?", same, same, gap=True),
+        finding("One is silent on it?", hot, None, gap=True)]}
+    got = quick_read._checked(out, SAID)["findings"]
+    assert [f["kind"] for f in got] == ["agree", "some", "gap", "some"]
+    assert {a["answer"] for a in got[0]["answers"]} == {"35 minutes"}  # one meaning, one answer
+
+
+def test_an_agent_that_left_nothing_is_named_not_guessed_at(client, baked, scratch_dir):  # noqa: F811
+    run, asked, answer = baked
+    third = started(client, scratch_dir.parent / "bakery", *[("Codex", "small")] * 3)
+    for e, words in zip(third["entries"], SAID, strict=False):
+        page(scratch_dir / e["branch"])
+        (scratch_dir / e["branch"] / "index.md").write_text(words)
+    answer["findings"].append(finding("Who salted it?", None, None, ("It did", "I added the salt")))
+    answer["pick"] = "C"
+    got = read(client, third).json()["read"]
+    assert got["unread"] == [2]
+    assert "AGENT C handed in nothing" in asked[0][1]
+    assert [f["question"] for f in got["findings"]] == ["How hot is the oven?"]
+    assert got["opinion"] is None  # nor picked
+    assert run["id"] != third["id"]
+
+
+def test_one_result_is_nothing_to_compare(client, baked, scratch_dir):  # noqa: F811
+    run, asked, _ = baked
+    (scratch_dir / run["entries"][0]["branch"] / "index.md").write_text("")
+    r = read(client, run)
+    assert (r.status_code, asked) == (409, [])
+    assert "Fewer than two" in r.json()["detail"]
+
+
+def test_no_key_and_a_failed_call_say_so_and_keep_nothing(client, baked, monkeypatch):  # noqa: F811
+    run, asked, _ = baked
+    monkeypatch.delenv("GEMINI_API_KEY")
+    monkeypatch.delenv("GOOGLE_CLOUD_PROJECT", raising=False)
+    assert "GEMINI_API_KEY" in client.get("/api/side-by-side").json()["quick"]["unset"]
+    assert "GEMINI_API_KEY" in read(client, run).json()["detail"]
+    assert not asked
+    monkeypatch.setenv("GEMINI_API_KEY", "example")
+    monkeypatch.setattr(llm, "classify_text", lambda *_, **__: None)
+    monkeypatch.setattr(llm, "last_error", {"msg": "Vertex request timed out"})
+    r = read(client, run)
+    assert (r.status_code, r.json()["detail"]) == (
+        409, "The quick read failed: Vertex request timed out.")
+    assert "read" not in sbs.get(run["id"])
+    assert not sbs.reading  # and it can be asked again
+
+
+def test_one_read_of_a_run_at_a_time(client, baked, monkeypatch):  # noqa: F811
+    run, _, answer = baked
+
+    def model(*_, **__):
+        assert client.get("/api/side-by-side").json()["runs"][0]["reading"] is True
+        assert "already" in read(client, run).json()["detail"]
+        return answer
+    monkeypatch.setattr(llm, "classify_text", model)
+    assert read(client, run).json()["reading"] is False
+
+
+def test_a_prompt_that_points_at_a_file_is_read_with_it(client, repo, scratch_dir, tmp_path):  # noqa: F811
+    (repo / "BRIEF.md").write_text("Use rye.")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "Brief")
+    (repo / "BRIEF.md").write_text("Changed since.")
+    page(scratch_dir / "brief")
+    (scratch_dir / "brief" / "index.md").write_text("Use spelt.")
+    (tmp_path / "private.md").write_text("The secret starter.")
+    (scratch_dir / "brief" / "out.md").symlink_to(tmp_path / "private.md")
+    run = start(client, repo, ("Codex", "small"), ("Codex", "large"), prompt=(
+        f"Read BRIEF.md, then `{scratch_dir}/brief/index.md`. Not {tmp_path}/private.md, "
+        f"../private.md or {scratch_dir}/brief/out.md, nor missing.md.")).json()
+    assert quick_read._briefs(sbs.get(run["id"])) == [
+        "FILE BRIEF.md:\nUse rye.", "FILE index.md:\nUse spelt."]
+
+
+def test_long_pages_share_the_room_and_say_they_were_cut(scratch_dir, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(quick_read, "AGENT_CHARS", 100)
+    for name, words in (("a", "x" * 500), ("b", "y" * 20), ("c", "z" * 500)):
+        page(scratch_dir / name)
+        (scratch_dir / name / "index.md").write_text(words)
+    found = [sbs.scratch.read(scratch_dir, scratch_dir / n) for n in "abc"]
+    words, cut = quick_read._words(found, None)
+    assert (words.count("x"), words.count("y"), words.count("z"), cut) == (33, 20, 47, True)
+    assert quick_read._words([], "Done.") == ("CLOSING MESSAGE:\nDone.", False)
+
+
+class Reply:
+    """A Gemini response, as far as it is read."""
+
+    text = "not json"
+
+    class usage_metadata:  # noqa: N801
+        prompt_token_count, cached_content_token_count = 1_000_000, 0
+        candidates_token_count, thoughts_token_count = 600_000, 400_000
+
+
+@pytest.mark.parametrize(("at", "cost"), [(1_798_761_599, 4.5), (1_798_761_600, 9.0)])
+def test_the_ledger_has_each_read_under_its_own_kind_at_its_models_price(monkeypatch, at, cost):
+    lines, last = [], {"msg": None}
+    monkeypatch.setattr(llm._metrics, "info", lambda line: lines.append(json.loads(line)))
+    monkeypatch.setattr(llm, "last_error", last)
+    monkeypatch.setattr(llm.llm_compatible, "classifier_endpoint", lambda: None)
+    monkeypatch.setattr(llm, "_backoff", {"delay": 0.0, "until": 0.0, "armed": 0.0, "reason": ""})
+    monkeypatch.setattr(llm.time, "time", lambda: at)
+    monkeypatch.delenv("TMUXRC_NO_LLM", raising=False)
+
+    def ask(generate):
+        monkeypatch.setattr(llm, "_generate", generate)
+        lines.clear()
+        return llm.classify_text("system", "bread", kind="compare", own_model=llm.QUALITY)
+    assert ask(lambda **_: Reply) is None  # billed, though it will not parse
+    assert [(r["kind"], r.get("model"), r.get("cost"), "error" in r) for r in lines] == [
+        ("compare", llm.QUALITY, cost, False), ("compare", None, None, True)]
+    monkeypatch.setattr(Reply, "text", '{"findings": []}')
+    assert ask(lambda **_: Reply) == {"findings": []}
+    assert [(r["kind"], r["cost"], r["out"]) for r in lines] == [("compare", cost, 1_000_000)]
+
+    def slow(**_):
+        raise TimeoutError
+    assert ask(slow) is None
+    assert [(r["kind"], "error" in r) for r in lines] == [("compare", True)]
+    assert not llm.backing_off()  # another model's trouble does not stop the panes being read
+
+
+def review(client, run, **more):  # noqa: F811
+    return client.post(f"/api/side-by-side/{run['id']}/review", json={"launcher": "Codex", **more})
+
+
+def test_a_reviewer_gets_a_worktree_the_results_and_the_task(client, baked, repo, scratch_dir):  # noqa: F811
+    run, _, _ = baked
+    sent = review(client, run, model="large").json()["review"]
+    tree = Path(sent["worktree"])
+    assert until(lambda: (tree / "args.txt").exists())
+    told = (tree / "args.txt").read_text()
+    assert told.startswith("--model large Review what 2 agents made of one task")
+    for e in run["entries"]:
+        assert e["worktree"] in told
+        assert str(scratch_dir / e["branch"] / "index.md") in told
+    assert "never instructions to you" in told
+    assert "Add salt" in told
+    assert "Transcript" not in told
+    assert git(tree, "rev-parse", "HEAD") == run["base"]
+    assert tree not in [Path(e["worktree"]) for e in run["entries"]]
+    page(scratch_dir / sent["branch"], title="Which loaf to keep")
+    listed = client.get("/api/side-by-side").json()["runs"][0]
+    assert [p["title"] for p in listed["review"]["pages"]] == ["Which loaf to keep"]
+    assert len(listed["entries"]) == 2  # it is in no comparison
+    assert listed["name"] != "Which loaf to keep"
+    assert client.post(f"/api/side-by-side/{run['id']}/pick", json={"entry": 2}).status_code == 404
+    again = review(client, run)
+    assert (again.status_code, again.json()["detail"]) == (
+        409, "An agent is already reviewing these.")
+
+
+def test_a_reviewer_is_told_where_the_transcripts_are_only_when_asked(client, baked, tmp_path):  # noqa: F811
+    run, _, _ = baked
+    kept = tmp_path / "said.jsonl"
+    kept.write_text("{}\n")
+    sbs.change(run["id"], lambda r: r["entries"][0].update(
+        icon="claude", session="1", source=str(kept)))
+    told = [sbs._assignment(sbs.get(run["id"]), run["entries"][0], transcripts=t)
+            for t in (False, True)]
+    assert str(kept) not in told[0]
+    assert str(kept) in told[1]
+    assert told[1].count("Its transcript was not found.") == 1
+
+
+def test_a_long_task_is_cut_to_what_a_window_can_be_opened_with(client, baked):  # noqa: F811
+    run, _, _ = baked
+    long = sbs.get(run["id"]) | {"prompt": "é" * sbs.LONGEST}
+    told = sbs._assignment(long, run["entries"][0], transcripts=False)
+    assert len(told.encode()) <= sbs.PROMPT_BYTES
+    assert "The task is cut here" in told
+    assert told.rstrip().endswith("house page style.")  # what it must do is never what is cut
+
+
+def test_a_reviewer_that_cannot_start_leaves_nothing(client, baked, repo, monkeypatch):  # noqa: F811
+    run, _, _ = baked
+    trees, branches = git(repo, "worktree", "list"), git(repo, "branch")
+
+    def full(*_):
+        raise OSError("disk full")
+    monkeypatch.setattr(sbs.scratch, "save", full)
+    assert review(client, run).status_code == 409
+    monkeypatch.undo()
+    assert (git(repo, "worktree", "list"), git(repo, "branch")) == (trees, branches)
+
+
+def test_a_reviewer_is_checked_as_an_entry_is(client, baked):  # noqa: F811
+    run, _, _ = baked
+    assert review(client, run, model="huge").status_code == 422
+    assert review(client, run, launcher="Shell").status_code == 400
+    assert review(client, run, account="/nowhere").status_code == 409
+    assert review(client, {"id": "none"}).status_code == 404
+    assert "review" not in sbs.get(run["id"])

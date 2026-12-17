@@ -123,6 +123,9 @@ const SHOTS = [
   ["mobile-compare-runs", PHONE, "light", "#view=compare", async (page) => { await page.click('[data-act="runs"]'); await page.waitForSelector(".sbs-run"); }],
   ["mobile-compare", PHONE, "light", "#view=compare", compareRun],
   ["wide-compare", WIDE, "light", "#view=compare", compareRun],
+  ["mobile-compare-read", PHONE, "light", "#view=compare", readRun], // Compare these, once it is read
+  ["mobile-compare-send", PHONE, "light", "#view=compare", async (page) => { await readRun(page); await page.click('.cmp [data-act="review"]'); await page.waitForSelector(".sbs-pick select"); }],
+  ["wide-compare-read", WIDE, "light", "#view=compare", readRun],
   ["mobile-attach", PHONE, "light", "#pane=%259", attachFile],
   ["mobile-copy-block", PHONE, "light", "#pane=%2510"],
   // Snooze for Needs you: duration sheet on phone, snoozed pane overview, and desktop Snoozed group.
@@ -477,6 +480,12 @@ function stubVoice(socket) {
 }
 
 mkdirSync(out, { recursive: true });
+async function readRun(page) {
+  await compareRun(page);
+  if (await page.locator('.cmp [data-act="read"]').count()) await page.click('.cmp [data-act="read"]'); // the demo keeps it for the next shot
+  await page.waitForSelector(".cmp-pick");
+  await page.evaluate(() => document.querySelector(".cmp").scrollIntoView());
+}
 // One demo per account state: the demo fleet's accounts are fixed when it starts.
 const demos = [];
 try {

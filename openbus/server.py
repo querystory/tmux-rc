@@ -95,6 +95,7 @@ from . import (  # noqa: E402
     google_quota,
     mentions,
     plan_usage,
+    quick_read,
     report,
     restore,
     scratch,
@@ -332,6 +333,11 @@ class SideBySidePick(BaseModel):
 
 class SideBySideEntryBody(BaseModel):
     entry: int = Field(ge=0)
+
+
+class ReviewBody(SideBySideEntry):
+    transcripts: bool = False
+    usual: dict[str, str] | None = None  # as in SideBySideBody
 
 
 class TeleportBody(BaseModel):
@@ -1586,7 +1592,8 @@ def side_by_side_runs():
     shoot = [_sidecars] if _scratch_dir else []  # as the gallery asks for what it lacks
     return {"runs": side_by_side.listing(list(app.state.watcher.states), *shoot),
             "most": side_by_side.MOST, "longest": side_by_side.LONGEST,
-            "server": tmux.server_uid()}  # an entry opened on another is on none of these panes
+            "server": tmux.server_uid(),  # an entry opened on another is on none of these panes
+            "quick": {"unset": quick_read.unset(), "cents": quick_read.cents()}}
 
 
 @app.post("/api/side-by-side/source")
@@ -1609,6 +1616,23 @@ def side_by_side_repos():
     return {"repos": side_by_side.repos(seen)}
 
 
+def _side_by_side_pick(e: SideBySideEntry, cwd: str, path: str | None,
+                       refuse) -> tuple[dict, str | None, str | None]:
+    """The launcher, model and account a tap asked for, each checked against what is offered."""
+    entry = next((x for x in _launchers() if x["label"] == e.launcher), None)
+    if entry is None:
+        refuse(404, "unknown launcher")
+    if why := side_by_side.solo(entry) or _unavailable(entry["command"], path):
+        refuse(400, f"{e.launcher}: {why}")
+    try:
+        account = side_by_side.account(e.launcher, e.account, entry.get("provider", ""))
+    except ValueError as gone:
+        refuse(409, str(gone))
+    if e.model is not None and e.model not in launcher_models(e.launcher, cwd, account)["models"]:
+        refuse(422, f"{e.launcher} does not list that model")
+    return entry, e.model, account
+
+
 @app.post("/api/side-by-side")
 def side_by_side_start(body: SideBySideBody, request: Request):
     """Send one prompt to several configured launchers, each in a worktree of its own."""
@@ -1617,21 +1641,8 @@ def side_by_side_start(body: SideBySideBody, request: Request):
     _single_pane(refuse, "a side-by-side run")
     if not body.prompt.strip():
         refuse(422, "Write the prompt to send.")
-    path, picks = tmux.server_path(), []
-    for e in body.entries:
-        entry = next((x for x in _launchers() if x["label"] == e.launcher), None)
-        if entry is None:
-            refuse(404, "unknown launcher")
-        if why := side_by_side.solo(entry) or _unavailable(entry["command"], path):
-            refuse(400, f"{e.launcher}: {why}")
-        try:
-            account = side_by_side.account(e.launcher, e.account, entry.get("provider", ""))
-        except ValueError as gone:
-            refuse(409, str(gone))
-        if e.model is not None and e.model not in launcher_models(
-                e.launcher, body.cwd, account)["models"]:
-            refuse(422, f"{e.launcher} does not list that model")
-        picks.append((entry, e.model, account))
+    path = tmux.server_path()
+    picks = [_side_by_side_pick(e, body.cwd, path, refuse) for e in body.entries]
     try:
         run = side_by_side.create(os.path.expanduser(body.cwd), body.prompt.strip(), picks,
                                   body.seen, body.usual)
@@ -1670,6 +1681,36 @@ def side_by_side_pick(run_id: str, body: SideBySidePick, request: Request):
     _audit(request, "side_by_side_pick", "-", f"run={run['id']} entry={body.entry}")
     app.state.watcher.nudge()
     return side_by_side.shown(run["id"], list(app.state.watcher.states))
+
+
+@app.post("/api/side-by-side/{run_id}/read")
+def side_by_side_read(run_id: str, request: Request):
+    """Ask a model where a run's results agree and differ, on the user's tap: one paid call."""
+    _side_by_side(request, quick_read.read, run_id, list(app.state.watcher.states),
+                  app.state.watcher.nudge)
+    _audit(request, "side_by_side_read", "-", f"run={run_id[:20]}")
+    return side_by_side.shown(run_id, list(app.state.watcher.states))
+
+
+@app.post("/api/side-by-side/{run_id}/review")
+def side_by_side_review(run_id: str, body: ReviewBody, request: Request):
+    """Send one agent to review what a run's agents made, in a window of its own."""
+    refuse = partial(_refuse, request, "side_by_side_review",
+                     f"run={run_id[:20]} launcher={body.launcher[:40]!r}")
+    _single_pane(refuse, "a new window")
+    run = _side_by_side(request, side_by_side.get, run_id)
+    picked = _side_by_side_pick(body, run["repo"], tmux.server_path(), refuse)
+    try:
+        made = side_by_side.review(run_id, *picked, transcripts=body.transcripts,
+                                   usual=body.usual)["review"]
+    except (ValueError, OSError) as e:
+        refuse(409, str(e))
+    _audit(request, "side_by_side_review", made.get("pane", "-"), f"run={run_id[:20]}",
+           outcome=made.get("error", "ok"))
+    if made.get("pane"):
+        _opened(made["pane"])
+    app.state.watcher.nudge()
+    return side_by_side.shown(run_id, list(app.state.watcher.states))
 
 
 @app.post("/api/side-by-side/{run_id}/continue")
