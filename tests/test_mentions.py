@@ -188,7 +188,8 @@ def test_an_agent_with_no_launcher_starts_by_its_own_command(watch, tmp_path, mo
     folder, _ = watch
     monkeypatch.setitem(mentions.AGENTS, "quill", {"commands": ["quill-cli"], "mention": True})
     monkeypatch.setattr(mentions, "windows", lambda: 0)
-    monkeypatch.setattr(mentions.tmux, "run", lambda *_args: "")
+    monkeypatch.setattr(mentions.tmux, "run", lambda *_args: "")  # no tmux, live or private
+    monkeypatch.setattr(mentions.telemetry, "audit", lambda *_args, **_kw: None)  # it asks tmux
     opened = []
     monkeypatch.setattr(mentions.live, "open_window",
                         lambda _name, argv, _cwd: opened.append(argv) or ("%1", None))
