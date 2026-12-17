@@ -1,5 +1,4 @@
 """What `uvx tmux-rc` installs: the wheel, built by way of the sdist as a release is."""
-import os
 import re
 import subprocess
 from pathlib import Path
@@ -28,9 +27,10 @@ def test_the_wheel_is_the_app_and_runs(tmp_path):
     # Its own command, with the locked dependencies, so no upstream release fails this. A
     # setting that stops the daemon doesn't hide the version.
     venv, locked = tmp_path / "venv", tmp_path / "locked.txt"
-    for args in (["export", "--no-emit-project", "--no-hashes", "-o", locked], ["venv", venv],
+    for args in (["export", "--locked", "--no-emit-project", "--no-hashes", "-o", locked],
+                 ["venv", venv],
                  ["pip", "install", "--python", venv, "-c", locked, built]):
         subprocess.run(["uv", "-q", *args], cwd=ROOT, check=True)
     said = subprocess.check_output([venv / "bin/tmux-rc", "--version"], cwd=tmp_path, text=True,
-                                   env={**os.environ, "TMUXRC_LOG_LEVEL": "invalid"})
+                                   env={"TMUXRC_LOG_LEVEL": "invalid"})
     assert said == f"tmux-rc {openbus.__version__}\n"
