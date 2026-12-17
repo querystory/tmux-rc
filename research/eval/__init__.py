@@ -13,19 +13,23 @@ from openbus.config import dotenv_path
 _HERE = Path(__file__).resolve().parent
 _GOOGLE = ("GOOGLE_CLOUD_PROJECT", "GOOGLE_APPLICATION_CREDENTIALS", "VERTEX_AI_REGION_GEMINI",
            "GEMINI_API_KEY")
+_LEDGER = ("TMUXRC_METRICS_LOG", "TMUXRC_LIVE_MODELS", "TMUXRC_GPT_LIVE_INPUT_PER_M",
+           "TMUXRC_GPT_LIVE_CACHED_PER_M", "TMUXRC_GPT_LIVE_OUTPUT_PER_M")  # where, and prices
 
 
 @cache
 def use_daemon_google() -> None:
-    """Log where the daemon does and, unless the environment names a project or key, use its:
-    from this checkout's .env, the main checkout's (a worktree has none of its own), or
-    tmux-rc's config dir."""
+    """Log where the daemon does, at its prices, and use its Google project or key unless the
+    environment names one: from this checkout's .env, the main checkout's (a worktree has
+    none of its own), or tmux-rc's config dir."""
     git = subprocess.run(["git", "-C", _HERE, "rev-parse", "--path-format=absolute",
                           "--git-common-dir"], capture_output=True, text=True, check=False)
     places = [_HERE.parents[1] / ".env", Path(git.stdout.strip() or "/").parent / ".env"]
-    daemon = {**dotenv_values(Path.home() / ".config/tmux-rc/openai.env"),
-              **dotenv_values(next(filter(Path.exists, places), dotenv_path()))}
+    env = next(filter(Path.exists, places), dotenv_path())
+    daemon = {**dotenv_values(Path.home() / ".config/tmux-rc/openai.env"), **dotenv_values(env)}
+    if log := daemon.get("TMUXRC_METRICS_LOG"):
+        daemon["TMUXRC_METRICS_LOG"] = str(env.parent / log)  # the daemon runs beside its .env
     named = os.environ.get("GOOGLE_CLOUD_PROJECT") or os.environ.get("GEMINI_API_KEY")
-    for k in ("TMUXRC_METRICS_LOG", *(() if named else _GOOGLE)):
+    for k in (*_LEDGER, *(() if named else _GOOGLE)):
         if daemon.get(k) and not os.environ.get(k):
             os.environ[k] = daemon[k]

@@ -212,12 +212,13 @@ def test_an_eval_in_a_worktree_uses_the_daemons_project(monkeypatch, tmp_path, o
     (tree / "research/eval").mkdir(parents=True)
     main.mkdir()
     (main / ".env").write_text(
-        "GOOGLE_CLOUD_PROJECT=example-daemon\nTMUXRC_PORT=1\nTMUXRC_METRICS_LOG=/x/log\n")
+        "GOOGLE_CLOUD_PROJECT=example-daemon\nTMUXRC_PORT=1\nTMUXRC_METRICS_LOG=state/log\n")
     monkeypatch.setattr(evals, "_HERE", tree / "research/eval")
     monkeypatch.setattr(evals.Path, "home", lambda: tmp_path)
     monkeypatch.setattr(evals.subprocess, "run",
                         lambda *_a, **_k: SimpleNamespace(stdout=f"{main}/.git\n"))
     monkeypatch.setattr(evals.os, "environ", {"GOOGLE_CLOUD_PROJECT": own})
     evals.use_daemon_google.__wrapped__()
-    assert evals.os.environ == {"GOOGLE_CLOUD_PROJECT": project, "TMUXRC_METRICS_LOG": "/x/log"}
-    assert metrics_log() == "/x/log"  # read at each write, so the eval's calls go there too
+    log = f"{main}/state/log"
+    assert evals.os.environ == {"GOOGLE_CLOUD_PROJECT": project, "TMUXRC_METRICS_LOG": log}
+    assert metrics_log() == log  # read at each write, so the eval's calls go there too
