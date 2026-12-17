@@ -24,8 +24,8 @@ from pathlib import Path
 
 from .accounts import _whole_records, confined, files, store_path
 from .expunge import Session
-from .side_by_side import _git
-from .transcript import _entries, _stamp
+from .side_by_side import _git, _inert
+from .transcript import _entries, _stamp, _typed
 
 NOTE_CHARS = 4000  # a tool note's cut, as Codex's importer cuts a tool result
 BUDGET = 400_000  # characters a written Claude transcript keeps: about 100k tokens
@@ -35,7 +35,7 @@ PROJECT_NAME = 200  # the longest project folder name Claude Code spells out who
 TOOL = {"function_call": "arguments", "custom_tool_call": "input"}  # a Codex call's input field
 NAMES = {"claude": "Claude Code", "codex": "Codex"}
 # What the handoff note lists at most, as it travels in one tmux command (16 KB at most).
-FILES, LOGS, CALLS, LINE = 20, 5, 5, 200  # changed files, transcripts, open calls; a line's length
+FILES, CALLS, LINE, PATHS = 20, 5, 200, 4096  # changed files; open calls; characters a line; paths
 
 
 def move(s: Session, to: str, target: Path, cwd: str, agent: str, path: str | None,
@@ -62,25 +62,29 @@ def note(s: Session, cwd: str) -> str:
     work there. It goes on a command line, which any local user can read: paths, git's file
     names and tool names, never the conversation. The source's id is only ever inside a path,
     as a whole argument would read as that session running (accounts.running)."""
-    logs, agent = _logs(s), NAMES[s.harness]
+    logs, agent = _logs(s), NAMES[s.harness]  # none, if the session was deleted since it was read
+    shown = logs[:]
+    while len(shown) > 1 and len(os.fsencode("\n".join(map(str, shown)))) > PATHS:
+        del shown[0]
     out = ["This is an automatic note from tmux-rc.",
            f"This conversation was carried over from {agent}.",
            "Its tool calls and results appear as text notes, cut short.",
-           "The full original transcript, to search for what you need rather than read whole:",
-           *map(str, logs[-LOGS:])]
-    if (earlier := len(logs) - LOGS) > 0:
-        out.append(f"({earlier} earlier parts have the same id in their file names.)")
+           "The full original transcript, to search for what you need rather than read whole:"
+           if logs else "The original transcript is gone.", *map(str, shown)]
+    if len(shown) < len(logs):
+        out.append(f"({len(logs) - len(shown)} earlier parts have the same id in their names.)")
     with contextlib.suppress(ValueError):  # no repository, or git is slow: the note goes without
         # quotePath: git then escapes every control and non-ASCII character of a file name.
         head, *changed = _git(cwd, "--no-optional-locks", "-c", "core.quotePath=true", "status",
                               "--porcelain", "--branch", "--untracked-files=normal",
+                              "--ignore-submodules=dirty", env=_inert(cwd),
                               wait=5).rstrip("\n").split("\n")
         out += [f"Git branch: {_line(head.removeprefix('## '))}",
-                f"Uncommitted files in git status: {len(changed) or 'none'}",
+                f"Uncommitted, a line of git status each: {len(changed) or 'nothing'}",
                 *map(_line, changed[:FILES])]
         if len(changed) > FILES:
             out.append(f"(and {len(changed) - FILES} more)")
-    if calls := _open_calls(logs[-1]):
+    if calls := logs and _open_calls(logs[-1]):
         out.append("Tool calls with no result yet when it was moved, so possibly unfinished: "
                    + ", ".join(map(_line, calls[-CALLS:])))
     out += ["Please check where things stand, then say what is done and what is left.",
@@ -99,18 +103,18 @@ def _open_calls(log: Path) -> list[str]:
     calls = {}
     for d in _entries(log, _stamp(log)):
         p = d.get("payload") or d.get("message")
-        if not isinstance(p, dict) or d.get("isSidechain") or d.get("isMeta"):
+        if not isinstance(p, dict) or d.get("isSidechain"):
             continue
-        content = p.get("content")
-        for c in ([p.get("item") or p] if "payload" in d else
-                  content if isinstance(content, list) else [{"type": "text"}]):
-            kind = c.get("type") if isinstance(c, dict) else None
+        if _typed(d):
+            calls.clear()
+        content = [p.get("item") or p] if "payload" in d else p.get("content")
+        for c in content if isinstance(content, list) else []:
+            kind = str(c.get("type")) if isinstance(c, dict) else ""
             if kind in TOOL or kind == "tool_use":
-                calls[c.get("call_id") or c.get("id")] = str(c.get("name"))
+                calls[str(c.get("call_id") or c.get("id"))] = str(c.get("name"))
             elif kind in ("function_call_output", "custom_tool_call_output", "tool_result"):
-                calls.pop(c.get("call_id") or c.get("tool_use_id"), None)
-            elif (kind in ("UserMessage", "user_message")
-                  or (kind == "text" and d.get("type") == "user")):
+                calls.pop(str(c.get("call_id") or c.get("tool_use_id")), None)
+            elif kind in ("UserMessage", "user_message"):
                 calls.clear()
     return list(dict.fromkeys(calls.values()))
 
