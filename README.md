@@ -58,9 +58,6 @@ ${EDITOR:-nano} ~/.config/tmux-rc/openai.env       # add a line of its own: GEMI
 uv run python -m openbus.server                    # no TMUXRC_NO_LLM this time
 ```
 
-GitHub CLI (`gh`) is optional: signed in, it adds pull request titles and states, and the
-digest ([how to set it up](docs/getting-started.md#github-cli-optional)).
-
 The key goes in with an editor so it stays out of your shell history, and so other keys
 already in that file are kept. In another terminal, attach to the session (`tmux attach -t work`,
 or one of your own from `tmux list-sessions`) and start an agent in it (codex, claude,
@@ -71,6 +68,9 @@ restart) when you add a key: the flag wins over a key. Next: [reach it from your
 phone](#run), [keep it running as a service](#run-it-as-a-service), and
 [notifications](#phone-notifications-chat-and-voice). The daemon has no login of its own:
 read the warning under [Run](#run) before you open it up to anything but this machine.
+
+GitHub CLI (`gh`) is optional: signed in, it adds pull request titles and states, and the
+digest ([how to set it up](docs/getting-started.md#github-cli-optional)).
 
 ## What it does
 
