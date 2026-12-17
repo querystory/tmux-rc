@@ -611,7 +611,9 @@ class Page:
         held = {i.pane for h in d.held for i in h.items if i.pane}
         n = len(d.decisions)
         lead = (f"{_n(n, 'thing')} need{'s' if n == 1 else ''} a decision from you."
-                if n else "Nothing needs a decision from you.")
+                if n else "No question needs a decision from you.")
+        if d.ready:
+            lead += f" {_n(len(d.ready), 'pull request')} can merge on your word."
         if k := len(held):
             lead += (f" Another {_n(k, 'session')} look{'s' if k == 1 else ''} finished but "
                      f"{'is' if k == 1 else 'are'} holding something for you.")

@@ -132,7 +132,8 @@ def test_the_sample_is_sound_and_every_part_is_drawn(sample, monkeypatch):
     assert wrong(sample) == []
     page = draw(sample, {r: help_page.pull(r) for r in
                          ("example-org/lending#12", "example-org/lending#15")})
-    for text in ("2 things need a decision from you. Another 2 sessions look finished",
+    for text in ("2 things need a decision from you. 1 pull request can merge on your word. Another 2 "
+                 "sessions look finished",
                  "3 files · checks pass · approved by ana", "Code 6", "Tests 4", "Docs 1",
                  "1 of your 8 sessions has been quiet for over a week", "Waiting 2 hours",
                  f"{datetime.fromtimestamp(NOW).astimezone():%-I:%M %p}",
