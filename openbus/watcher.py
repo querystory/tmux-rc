@@ -1296,8 +1296,8 @@ class Watcher:
     def carry_prs(self, pane_id: str, session_id: str, new_id: str, moved_id: str) -> None:
         """A session moved to pane `new_id`, as `moved_id` there: its PRs go with it. One
         never tied to a session stays untied."""
-        # `said`, as it was there: a transcript carried to another agent leaves things out.
-        carried = [{**pr, "session": moved_id, "said": True} if pr.get("session") else pr
+        # `said` goes along: a transcript carried to another agent leaves things out.
+        carried = [{**pr, "session": moved_id} if pr.get("session") else pr
                    for pr in self.session_prs(pane_id, session_id)]
         if carried:
             self._add_prs(new_id, carried, older=True)

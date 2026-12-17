@@ -79,7 +79,7 @@ code to know where it begins.
 - Where no transcript can be read, or the session can't be told, the PR is linked as before.
 - A link made while no transcript could tell goes once one can and lacks the number.
 - A found number is marked on the link (`said`) and never looked for again. A moved session's
-  links carry the mark, since a transcript carried to another agent leaves things out.
+  links keep their mark, since a transcript carried to another agent leaves things out.
 - A conversation that prints another pane's screen has that pane's PR in its transcript, so
   the check can't tell the two apart.
 

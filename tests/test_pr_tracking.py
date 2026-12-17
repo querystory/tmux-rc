@@ -428,7 +428,7 @@ def test_links_stored_before_the_check_get_it_once_at_the_restart(claude, monkey
 def test_a_moved_sessions_pr_outlives_a_transcript_that_leaves_it_out(claude, monkeypatch, told):
     claude("a conversation cut short on its way to another agent")
     w = Watcher(None, use_llm=False)
-    w._prs["%1"] = [{**PR, "session": "old"}]
+    w._prs["%1"] = [{**PR, "session": "old", "said": True}]
     if told == "moved first":
         w.carry_prs("%1", "old", "%7", SID)
     else:
@@ -436,3 +436,13 @@ def test_a_moved_sessions_pr_outlives_a_transcript_that_leaves_it_out(claude, mo
                             lambda *_: w.carry_prs("%1", "old", "%7", SID) or told)
     w._accumulate_prs("%7", [PR], _Pane())
     assert _numbers(w._prs["%7"]) == [(418, SID)] and w._prs["%7"][0]["said"]
+
+
+def test_a_move_confirms_no_link_its_source_could_not(claude):
+    claude("which seeds need cold?")
+    w = Watcher(None, use_llm=False)
+    w._prs["%1"] = [{**PR, "session": "old", "said": False}]
+    w.carry_prs("%1", "old", "%7", SID)
+    assert _numbers(w._prs["%7"]) == [(418, SID)]
+    w._accumulate_prs("%7", [PR], _Pane())
+    assert not w._prs["%7"]
