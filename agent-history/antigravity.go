@@ -92,7 +92,7 @@ func antigravityStale(transcript string) bool {
 	id, _ := antigravityIdentity(transcript)
 	note := antigravityNotes[id]
 	e, err := ReadEntry(indexPath("antigravity", "", id))
-	return err != nil || e.Cwd != note.cwd || e.Title != note.title
+	return err != nil || e.ID != id || e.Source != transcript || e.Cwd != note.cwd || e.Title != note.title
 }
 
 // readAntigravityNotes merges three files, the surest word on the directory last: the

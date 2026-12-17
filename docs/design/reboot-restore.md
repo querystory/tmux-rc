@@ -393,12 +393,12 @@ it is interpreted as shell syntax, the promise `resume_argv` makes.
   open where they did. Snapshots from
   before this carry no account and keep deriving it from `source`. The argv comes paired with the
   index entry's `cwd`, which is where it must run, and restore validates that directory
-  as Live Mode's resume does. When it differs from the snapshot's pane directory (the
-  agent changed directory mid-session), the index wins, because only there can the
-  harness find the conversation; the card shows the indexed directory. The index produces `claude
-  --resume <id>`, `codex resume <id>`, `omp --resume <id>` and `agy --conversation <id>` today.
-  Antigravity is the exception to the directory rule: a conversation may have none indexed,
-  and `agy` opens one from any, so restore uses the snapshot's while Live, with none, declines. OpenCode and Gemini
+  as Live Mode's resume does. (An Antigravity entry may have no `cwd`, its CLI having
+  recorded none; `agy` opens a conversation from any directory, so restore then runs it in
+  the snapshot's, while Live, with no directory to go by, declines.) When it differs from the snapshot's pane directory (the
+  agent changed directory mid-session), the index wins, because only there can
+  Claude Code find the conversation; the card shows the indexed directory. The index produces `claude
+  --resume <id>`, `codex resume <id>`, `omp --resume <id>` and `agy --conversation <id>` today. OpenCode and Gemini
   have no reader yet; their panes return as shells in the right directory with a note
   naming the tool. Resume restores the conversation, not launch flags: a pane started as
   "Claude (Fable)" returns on the default model. Accepted, because permission flags in
