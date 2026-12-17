@@ -1,15 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { byteLabel, targetChoices, vendorSummary, setupHandoff } from "../web/m/handoff.js";
+import { BRIEF_LIMIT, byteLabel, targetChoices, vendorSummary, setupHandoff } from "../web/m/handoff.js";
 
-test("vendorSummary discloses 3-vendor daemon vs 2-vendor target-only clearly", () => {
+test("vendorSummary discloses explicit evidence kind and 3-vendor vs 2-vendor", () => {
   const codex = { label: "Codex", vendor: "OpenAI" };
-  const d = vendorSummary("claude", codex, "daemon", "Google Gemini (gemini-3.1-flash-lite)", 84_000);
+  const d = vendorSummary("claude", codex, "daemon", "Google Gemini (gemini-3.1-flash-lite)", 84_000, "transcript");
   assert.match(d, /84 kB transcript/);
   assert.match(d, /Google Gemini/);
   assert.match(d, /Zero tokens are spent on the source account/);
 
-  const t = vendorSummary("omp", codex, "target", null, 0);
+  // Explicit "transcript" with 0 bytes still discloses transcript (never falsely says terminal capture)
+  const z = vendorSummary("omp", codex, "daemon", "Google Gemini (gemini-3.1-flash-lite)", 0, "transcript");
+  assert.match(z, /saved transcript/);
+
+  const t = vendorSummary("omp", codex, "target", null, 4096, "screen");
   assert.match(t, /terminal capture/);
   assert.match(t, /no third vendor/);
   assert.equal(byteLabel(1_500_000), "1.5 MB");
@@ -21,7 +25,7 @@ test("targetChoices marks unavailable PATH and missing signed-in accounts", () =
     targets: [
       { key: "codex", label: "Codex", vendor: "OpenAI", binary: "codex", available: true, profiled: true, target_compact: true },
       { key: "omp", label: "omp", vendor: "Anthropic/OpenAI", binary: "omp", available: false, profiled: false, target_compact: false },
-      { key: "gemini", label: "Gemini CLI", vendor: "Google", binary: "gemini", available: true, profiled: false, target_compact: true },
+      { key: "gemini", label: "Gemini CLI", vendor: "Google", binary: "gemini", available: true, profiled: false, target_compact: false },
     ],
   };
   const none = targetChoices(options, () => [], "%1");
@@ -73,7 +77,13 @@ function makeDom() {
         if (v.includes(`data-${attr}`)) this._buttons[`[data-${attr}]`] = new El("button");
       }
       this._ids = {};
-      for (const m of v.matchAll(/id="(hf-[a-z]+)"/g)) this._ids[`#${m[1]}`] = new El("input", m[1]);
+      for (const m of v.matchAll(/id="(hf-[a-z]+)"/g)) {
+        const el = new El("input", m[1]);
+        if (v.includes(`id="${m[1]}"`) && v.includes(`${m[1]}" class="acct-msg err" role="alert" hidden`)) {
+          el.hidden = true;
+        }
+        this._ids[`#${m[1]}`] = el;
+      }
     }
     get innerHTML() { return this._html; }
     querySelector(sel) {
@@ -97,10 +107,9 @@ function makeDom() {
   return { byId, dlg };
 }
 
-test("setupHandoff flows through AI Handoff edit+launch and native-fail fallback", async () => {
+test("fallback opens configure without sending, review enforces 10 kB limit, and exit sends agent_token", async () => {
   const { byId, dlg } = makeDom();
   const calls = [];
-  let failNative = true;
   const launched = [];
 
   const handoff = setupHandoff({
@@ -109,6 +118,8 @@ test("setupHandoff flows through AI Handoff edit+launch and native-fail fallback
       return {
         source_harness: "claude",
         session_id: "sess-1",
+        agent_token: "claude:4243:100",
+        evidence_kind: "transcript",
         size: 64_000,
         cwd: "/srv/greenhouse",
         native_targets: ["codex"],
@@ -130,13 +141,13 @@ test("setupHandoff flows through AI Handoff edit+launch and native-fail fallback
           vendors: ["Anthropic", "Google Gemini", "OpenAI"],
         };
       }
-      if (url.endsWith("/move") && body.mode === "native" && failNative) {
+      if (url.endsWith("/move") && body.mode === "native") {
         const err = new Error("Codex's importer refused it");
         err.status = 409;
         err.detail = "Codex's importer refused it";
         throw err;
       }
-      if (url.endsWith("/move")) return { pane_id: "%77" };
+      if (url.endsWith("/move")) return { pane_id: "%77", warning: "history not saved" };
       return { ok: true };
     },
     accounts: {
@@ -160,26 +171,106 @@ test("setupHandoff flows through AI Handoff edit+launch and native-fail fallback
   assert.equal(box.hidden, false);
   assert.match(box.innerHTML, /Build handoff brief/);
 
-  // Switch to Full transcript -> trigger failure -> verify one-tap fallback button appears
+  // Switch to Full transcript -> trigger failure -> fallback button appears
   box.querySelector('[data-mode="native"]').onclick();
   await box.querySelector("[data-native-go]").onclick();
   assert.match(box.innerHTML, /Fall back to AI Handoff/);
 
-  // Tap fallback -> builds preview -> edit brief -> launch
-  await box.querySelector("[data-fallback]").onclick();
+  // Tapping fallback MUST NOT send any network request — it opens AI Handoff config first
+  const callsBeforeFallback = calls.length;
+  box.querySelector("[data-fallback]").onclick();
+  assert.equal(calls.length, callsBeforeFallback, "fallback alone must not send transcript");
+  assert.match(box.innerHTML, /Google Gemini/);
+  assert.match(box.innerHTML, /Build handoff brief/);
+
+  // Explicit user confirmation builds the preview
+  await box.querySelector("[data-preview]").onclick();
+  const prevCall = calls.find((c) => c[0] === "POST" && c[1].endsWith("handoff/preview"));
+  assert.equal(prevCall[2].agent_token, "claude:4243:100");
+  assert.equal(prevCall[2].expected_evidence, "transcript");
+
+  // Review enforces 10 kB UTF-8 byte cap (including leading-dash prefix)
   const area = box.querySelector("#hf-brief");
+  const overEl = box.querySelector("#hf-over");
+  const launchBtn = box.querySelector("[data-launch]");
   assert.match(area.value, /Fix valve\.py/);
-  area.value += "\nKeep brass valve.";
+  area.value = "-" + "x".repeat(BRIEF_LIMIT - 2);
   area.oninput();
-  await box.querySelector("[data-launch]").onclick();
+  assert.equal(launchBtn.disabled, true);
+  assert.equal(overEl.hidden, false);
+
+  // Back under limit enables Start and launches
+  area.value = "Handoff from Claude Code:\nKeep brass valve.";
+  area.oninput();
+  assert.equal(launchBtn.disabled, false);
+  assert.equal(overEl.hidden, true);
+  await launchBtn.onclick();
 
   const moveCall = calls.find((c) => c[0] === "POST" && c[1].endsWith("/move") && c[2].mode === "handoff");
   assert.ok(moveCall, "expected handoff move POST");
   assert.match(moveCall[2].brief, /Keep brass valve/);
+  assert.equal(moveCall[2].agent_token, "claude:4243:100");
+  assert.match(byId.get("move-what").textContent, /history not saved/);
 
-  // Done screen offers Go to new window & Exit old pane
+  // Done screen sends agent_token on Exit
   await byId.get("move-choices").children[1].onclick();
   const exitCall = calls.find((c) => c[0] === "POST" && c[1].endsWith("/exit"));
   assert.ok(exitCall, "expected exit POST");
+  assert.equal(exitCall[2].agent_token, "claude:4243:100");
   assert.deepEqual(launched, ["%77"]);
+});
+
+test("Codex to Claude native mode warns about truncation and stale open() is ignored", async () => {
+  const { byId } = makeDom();
+  let resolveSlow;
+  const slowReq = new Promise((res) => { resolveSlow = res; });
+
+  const handoff = setupHandoff({
+    request: (url) => {
+      if (url.includes("%251")) return slowReq;
+      return Promise.resolve({
+        source_harness: "codex",
+        session_id: "sess-2",
+        agent_token: "codex:7000:200",
+        evidence_kind: "transcript",
+        size: 120_000,
+        cwd: "/srv/greenhouse",
+        native_targets: ["claude"],
+        daemon_vendor: "Google Gemini (gemini-3.1-flash-lite)",
+        targets: [
+          { key: "claude", label: "Claude Code", vendor: "Anthropic", binary: "claude", available: true, profiled: true, target_compact: true, launcher: null },
+        ],
+      });
+    },
+    post: async () => ({ ok: true }),
+    accounts: {
+      refresh: async () => true,
+      moveTargets: () => [{ dir: "/home/u/.claude", name: "Claude", sub: "~/.claude" }],
+      chip: (p) => p.name,
+    },
+    licon: () => "",
+    notice: () => {},
+    paneUrl: (id, sub) => `/api/panes/${encodeURIComponent(id)}/${sub}`,
+    openLaunched: () => {},
+    NO_TIMEOUT: 0,
+  });
+
+  // Start slow open for %1, then supersede with %2
+  const p1 = handoff.open({ pane_id: "%1", birth: "1", tool: "claude", session: "old" });
+  const p2 = handoff.open({ pane_id: "%2", birth: "2", tool: "codex", session: "new" });
+  await p2;
+  resolveSlow({
+    source_harness: "claude",
+    targets: [{ key: "omp", label: "Stale omp", vendor: "Other", binary: "omp", available: true, profiled: false, target_compact: false }],
+  });
+  await p1;
+
+  // Choices must still belong to %2 (Claude Code), NOT %1 (Stale omp)
+  assert.match(byId.get("move-choices").children[0].innerHTML, /Claude Code/);
+
+  // Pick Claude Code -> switch to Full transcript -> verify Codex->Claude truncation warning
+  await byId.get("move-choices").children[0].onclick();
+  const box = byId.get("move-handoff");
+  box.querySelector('[data-mode="native"]').onclick();
+  assert.match(box.innerHTML, /A long conversation keeps its first request and the newest turns that fit/);
 });

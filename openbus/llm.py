@@ -400,7 +400,7 @@ def _rate_limited(t0: float) -> str:
     return short
 
 
-def _parse_json(text: str, epoch: int | None = None) -> dict:
+def _parse_json(text: str, epoch: int | None = None, *, redact: bool = False) -> dict:
     """Parse the model's JSON reply, tolerating trailing garbage.
 
     flash-lite sometimes emits a valid object and then keeps going (e.g. the same block
@@ -417,8 +417,9 @@ def _parse_json(text: str, epoch: int | None = None) -> dict:
         logger.warning(
             "LLM model returned trailing data after JSON; salvaged first object"
         )
-        _trace(_trace_epoch if epoch is None else epoch,
-               f"TRAILING after salvaged JSON: {stripped[end:][:500]!r}")
+        if not redact:
+            _trace(_trace_epoch if epoch is None else epoch,
+                   f"TRAILING after salvaged JSON: {stripped[end:][:500]!r}")
     if not isinstance(obj, dict):
         raise llm_compatible.InvalidCompletionError
     return obj
@@ -526,6 +527,9 @@ def classify_text(
     epoch = _trace_epoch
     who = pane_label
     backend, model = "configuration", None
+    # Handoff calls carry off-screen transcript history: never write their content to the
+    # trace log or OTLP debug exports (TMUXRC_QSDEBUG=1), keeping only numeric metrics.
+    private = kind == "handoff"
     try:
         endpoint = llm_compatible.classifier_endpoint()
         backend, model = (endpoint.api, endpoint.model) if endpoint else (provider(), _MODEL)
@@ -533,23 +537,25 @@ def classify_text(
         answer, usage = _complete(endpoint, system, text, image_png=image_png, thinking=thinking)
         if endpoint is not None and endpoint.api == "anthropic":
             answer = _unwrap_json_fence(answer)
-        result = _parse_json(answer, epoch)
-        _trace(epoch, f"IN{'+img' if image_png else ''} [{who}]: {text[-500:]!r}",
-               f"OUT: {json.dumps(result)}")
+        result = _parse_json(answer, epoch, redact=private)
+        if not private:
+            _trace(epoch, f"IN{'+img' if image_png else ''} [{who}]: {text[-500:]!r}",
+                   f"OUT: {json.dumps(result)}")
     except Exception as e:  # noqa: BLE001 - parse pass must never break the watcher
-        _trace(epoch, f"ERROR on IN [{who}]: {text[-500:]!r}")
+        if not private:
+            _trace(epoch, f"ERROR on IN [{who}]: {text[-500:]!r}")
         msg = _failure(e, t0, backend, kind, epoch)
         if model is not None:
             _emit(
-                text, None, time.time() - t0, None, changed, pane_uid, pane_label, msg,
-                kind, backend, model,
+                "" if private else text, None, time.time() - t0, None, changed, pane_uid,
+                pane_label, msg, kind, backend, model,
             )
         return None
     _record(usage, backend, model)
     _trace(epoch, f"{kind} provider={backend} latency={time.time() - t0:.3f}s ok")
     _emit(
-        text, result, time.time() - t0, usage, changed, pane_uid, pane_label, None,
-        kind, backend, model,
+        "" if private else text, None if private else result, time.time() - t0, usage, changed,
+        pane_uid, pane_label, None, kind, backend, model,
     )
     _success(t0)
     return result

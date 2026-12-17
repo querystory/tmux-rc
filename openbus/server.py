@@ -278,6 +278,7 @@ class WheelBody(BaseModel):
 class ExpungeBody(BaseModel):
     session_id: str  # the session the confirmation named; refused if the pane's has changed
     birth: str  # the pane incarnation the menu was drawn for (its `birth` in /api/state)
+    agent_token: str = ""  # live foreground agent identity (tool:pid:start) for unbound panes
 
 
 class StaleStopBody(BaseModel):
@@ -298,6 +299,8 @@ class HandoffPreviewBody(BaseModel):
     agent: AgentTarget
     dir: str = ""
     session_id: str = ""
+    agent_token: str = ""
+    expected_evidence: Literal["transcript", "screen", ""] = ""
     compactor: Literal["daemon", "target"] = "daemon"
     focus: str = Field(default="", max_length=1000)
 
@@ -314,6 +317,8 @@ class MoveBody(BaseModel):  # bound to the pane incarnation and session (when id
     focus: str = Field(default="", max_length=1000)
     brief: str | None = Field(default=None, max_length=20_000)
     model: str | None = Field(default=None, max_length=120)
+    agent_token: str = ""
+    expected_evidence: Literal["transcript", "screen", ""] = ""
 
 
 class NewWindowBody(BaseModel):
@@ -2311,9 +2316,9 @@ def expunge_session(pane_id: str, body: ExpungeBody, request: Request):
     try:
         try:
             result = expunge.expunge(s)
+            handoff.purge_session(s.session_id)
         finally:  # the window is closed, so a failed step gets no second try to reach this
             stale.expunged(s.session_id)
-            handoff.purge_session(s.session_id)
     except (OSError, expunge.Refused) as e:
         # Only the error's type: its message can carry a path (a project's name).
         _audit(request, "expunge", pane_id, detail, outcome=f"error: {type(e).__name__}")
@@ -2357,31 +2362,65 @@ def move_session(pane_id: str, body: MoveBody, request: Request):
         return _move(pane_id, body, request)
 
 
-def _handoff_pane(pane_id: str, birth: str, expected_sid: str = ""):
-    """Resolve `pane_id` for handoff (all 7 harnesses). Identifies Claude/Codex sessions when
-    possible and enforces `expected_sid` if provided, falling back to screen capture when a
-    harness has no local session binding."""
+def _handoff_started(pane_id: str, to: str) -> bool:
+    """Confirm the launched handoff target CLI actually started and stayed alive."""
+    deadline = time.monotonic() + MOVE_START_S
+    settle_until: float | None = None
+    while time.monotonic() < deadline:
+        pane = tmux.find_pane(pane_id)
+        if pane is None or tmux.pane_dead(pane_id):
+            return False
+        live = handoff.live_agent(pane)
+        is_target = live is not None and live.tool == to
+        if is_target:
+            if settle_until is None:
+                settle_until = min(deadline, time.monotonic() + 0.5)
+            elif time.monotonic() >= settle_until:
+                return True
+        time.sleep(0.05)
+    pane = tmux.find_pane(pane_id)
+    if pane is None or tmux.pane_dead(pane_id):
+        return False
+    live = handoff.live_agent(pane)
+    return live is not None and live.tool == to
+
+
+def _handoff_pane(
+    pane_id: str,
+    birth: str,
+    expected_sid: str = "",
+    expected_agent: str = "",
+):
+    """Resolve `pane_id` for handoff (all 7 harnesses). Always validates live foreground
+    agent identity from /proc (never cached watcher state) and enforces `expected_sid` and
+    `expected_agent` when provided."""
     pane = tmux.find_pane(pane_id)
     if pane is None:
         raise HTTPException(404, "pane not found")
     if pane.pid != birth:
         raise HTTPException(409, "this pane changed since the menu opened")
+    live = handoff.live_agent(pane)
+    if live is None:
+        raise HTTPException(409, "no agent harness is running in this pane")
+    if expected_agent and live.token != expected_agent:
+        raise HTTPException(409, "the agent in this pane changed since the menu opened")
     state = next((s for s in app.state.watcher.states if s.get("pane_id") == pane.id), {}) or {}
     session = None
-    try:
-        screen = tmux.capture_pane(pane.id)
-        session = expunge.identify(pane.pid, screen, expected_sid or None, pane.title)
-    except expunge.Empty:
-        if expected_sid:
-            raise HTTPException(409, "this pane is no longer running that session") from None
-    except expunge.Refused as e:
-        if expected_sid:
-            raise HTTPException(409, str(e)) from e
+    if live.tool in ("claude", "codex"):
+        try:
+            screen = tmux.capture_pane(pane.id)
+            session = expunge.identify(pane.pid, screen, expected_sid or None, pane.title)
+        except expunge.Empty:
+            if expected_sid:
+                raise HTTPException(409, "this pane is no longer running that session") from None
+        except expunge.Refused as e:
+            if expected_sid:
+                raise HTTPException(409, str(e)) from e
     cwd = pane.cwd
-    if session is not None:
-        with suppress(OSError):
-            cwd = os.readlink(f"/proc/{session.pid}/cwd")
-    return pane, state, session, cwd
+    pid_for_cwd = session.pid if session is not None else live.pid
+    with suppress(OSError):
+        cwd = os.readlink(f"/proc/{pid_for_cwd}/cwd")
+    return pane, state, session, live, cwd
 
 
 def _pane_prs(pane_id: str, session: expunge.Session | None) -> list[str]:
@@ -2391,11 +2430,28 @@ def _pane_prs(pane_id: str, session: expunge.Session | None) -> list[str]:
         pane_id, session.session_id) if p.get("session") and p.get("repo") and p.get("number")]
 
 
+def _safe_daemon_vendor() -> str | None:
+    if os.environ.get("TMUXRC_NO_LLM") == "1":
+        return None
+    try:
+        return handoff.daemon_vendor()
+    except (ValueError, RuntimeError):
+        return None
+
+
 @app.get("/api/panes/{pane_id}/handoff/options")
 def handoff_options(pane_id: str, birth: str):
-    """Available target harnesses, accounts/model hooks, and source metadata for handoff."""
-    pane, state, session, cwd = _handoff_pane(pane_id, birth)
-    tool = state.get("tool") or (session.harness if session else "")
+    """Available target harnesses, accounts/model hooks, and live source metadata for handoff."""
+    pane, state, session, live, cwd = _handoff_pane(pane_id, birth)
+    tool = live.tool
+    title = state.get("title") or pane.title or ""
+    try:
+        source = handoff.extract_source(
+            replace(pane, cwd=cwd), tool, title=title, session=session,
+            prs=_pane_prs(pane.id, session), agent=live,
+        )
+    except ValueError as e:
+        raise HTTPException(409, str(e)) from e
     env = tmux.show_env(pane.session)
     path = env["PATH"] if "PATH" in env else tmux.server_path()
     by_icon = {e["icon"]: e["label"] for e in _launchers() if e.get("icon")}
@@ -2413,21 +2469,17 @@ def handoff_options(pane_id: str, birth: str):
             "profiled": key in accounts.ENV,
             "launcher": by_icon.get(key),
         })
-    size = 0
-    if session is not None:
-        with suppress(OSError):
-            size = sum(p.stat().st_size for p in accounts.files(session, session.root)
-                       if p.suffix == ".jsonl" and p.is_file())
     native = (["codex"] if tool == "claude" else ["claude"] if tool == "codex" else [])
-    daemon = None if os.environ.get("TMUXRC_NO_LLM") == "1" else handoff.daemon_vendor()
     return {
         "source_harness": tool,
-        "session_id": session.session_id if session else "",
-        "size": size,
+        "session_id": source.session_id,
+        "agent_token": live.token,
+        "evidence_kind": source.evidence_kind,
+        "size": source.raw_bytes,
         "cwd": cwd,
-        "title": state.get("title") or pane.title or "",
+        "title": title,
         "native_targets": native if session is not None else [],
-        "daemon_vendor": daemon,
+        "daemon_vendor": _safe_daemon_vendor(),
         "targets": targets,
     }
 
@@ -2437,7 +2489,9 @@ def handoff_preview(pane_id: str, body: HandoffPreviewBody, request: Request):
     """Build an editable AI handoff brief for `pane_id` without launching a target window."""
     detail = f"agent={body.agent} compactor={body.compactor}"
     try:
-        pane, state, session, cwd = _handoff_pane(pane_id, body.birth, body.session_id)
+        pane, state, session, live, cwd = _handoff_pane(
+            pane_id, body.birth, body.session_id, body.agent_token,
+        )
     except HTTPException as e:
         _refuse(request, "handoff_preview", detail, e.status_code, e.detail)
     to = body.agent
@@ -2449,13 +2503,17 @@ def handoff_preview(pane_id: str, body: HandoffPreviewBody, request: Request):
         target_dir = Path(profile["dir"])
     env = tmux.show_env(pane.session)
     path = env["PATH"] if "PATH" in env else tmux.server_path()
-    tool = state.get("tool") or (session.harness if session else "")
+    tool = live.tool
     title = state.get("title") or pane.title or ""
-    source = handoff.extract_source(
-        replace(pane, cwd=cwd), tool, title=title, session=session,
-        session_id=body.session_id, prs=_pane_prs(pane.id, session),
-    )
     try:
+        source = handoff.extract_source(
+            replace(pane, cwd=cwd), tool, title=title, session=session,
+            session_id=body.session_id, prs=_pane_prs(pane.id, session), agent=live,
+        )
+        if body.expected_evidence and source.evidence_kind != body.expected_evidence:
+            raise ValueError(  # noqa: TRY301
+                "the source evidence changed since consent was shown; reopen Move to confirm"
+            )
         preview = handoff.build_preview(
             source, to, target_dir, compactor=body.compactor, focus=body.focus, path=path,
         )
@@ -2472,13 +2530,25 @@ def handoff_preview(pane_id: str, body: HandoffPreviewBody, request: Request):
     return preview
 
 
+def _record_lineage_safe(entry: dict) -> str:
+    """Best-effort lineage write: never hide a working launched window behind an archive error."""
+    try:
+        handoff.record_lineage(entry)
+    except OSError:
+        logger.warning("Could not record handoff lineage", exc_info=True)
+        return "the session moved, but handoff history could not be saved"
+    return ""
+
+
 def _move_handoff(pane_id: str, body: MoveBody, request: Request):
     """Launch any target harness with a compacted handoff brief, keeping the source pane alive."""
     detail = f"mode=handoff agent={body.agent} compactor={body.compactor}"
     if not body.agent or body.agent not in handoff.HARNESSES:
         _refuse(request, "move_session", detail, 400, "a target agent is required for handoff")
     try:
-        pane, state, session, cwd = _handoff_pane(pane_id, body.birth, body.session_id)
+        pane, state, session, live, cwd = _handoff_pane(
+            pane_id, body.birth, body.session_id, body.agent_token,
+        )
     except HTTPException as e:
         _refuse(request, "move_session", detail, e.status_code, e.detail)
     to, spec = body.agent, handoff.HARNESSES[body.agent]
@@ -2495,15 +2565,22 @@ def _move_handoff(pane_id: str, body: MoveBody, request: Request):
     if not cwd or not os.path.isdir(cwd):
         _refuse(request, "move_session", detail, 409,
                 "the agent's working directory no longer exists")
-    tool = state.get("tool") or (session.harness if session else "")
+    tool = live.tool
     title = state.get("title") or pane.title or ""
+    edited = body.brief is not None
     brief = (body.brief or "").strip()
+    source_sid = session.session_id if session else body.session_id
     if not brief:
-        source = handoff.extract_source(
-            replace(pane, cwd=cwd), tool, title=title, session=session,
-            session_id=body.session_id, prs=_pane_prs(pane.id, session),
-        )
         try:
+            source = handoff.extract_source(
+                replace(pane, cwd=cwd), tool, title=title, session=session,
+                session_id=body.session_id, prs=_pane_prs(pane.id, session), agent=live,
+            )
+            source_sid = source.session_id or source_sid
+            if body.expected_evidence and source.evidence_kind != body.expected_evidence:
+                raise ValueError(  # noqa: TRY301
+                    "the source evidence changed since consent was shown; reopen Move to confirm"
+                )
             brief = handoff.build_preview(
                 source, to, Path(profile["dir"]) if profile else None,
                 compactor=body.compactor, focus=body.focus, path=path,
@@ -2517,38 +2594,56 @@ def _move_handoff(pane_id: str, body: MoveBody, request: Request):
             _audit(request, "move_session", pane.id, detail, outcome=f"error: {type(e).__name__}")
             raise HTTPException(502, "compaction failed; try the other compactor") from e
     try:
-        argv = handoff.launch_argv(to, brief, profile["dir"] if profile else None, model=body.model)
-        hid, brief_path = handoff.save_brief(brief, {
+        argv, exact_brief = handoff.launch_argv(
+            to, brief, profile["dir"] if profile else None, model=body.model, strict=edited,
+        )
+    except ValueError as e:
+        _refuse(request, "move_session", detail, 400, str(e))
+    hid, brief_path, warning = "", None, ""
+    try:
+        hid, brief_path = handoff.save_brief(exact_brief, {
             "from_harness": tool,
-            "from_session": session.session_id if session else body.session_id,
+            "from_session": source_sid,
             "from_pane": pane.id,
             "to_harness": to,
             "to_account": profile["dir"] if profile else "",
             "compactor": body.compactor,
             "at": int(time.time()),
         })
-    except (ValueError, OSError) as e:
-        _refuse(request, "move_session", detail, 400 if isinstance(e, ValueError) else 500, str(e))
+    except OSError:
+        logger.warning("Could not archive handoff brief", exc_info=True)
+        warning = "the session moved, but its handoff brief could not be archived"
     wtitle = handoff.window_title(title, to, profile["name"] if profile else "")
     try:
         new = tmux.new_window(pane.session, wtitle, argv, cwd=cwd)
     except (subprocess.CalledProcessError, OSError) as e:
-        brief_path.unlink(missing_ok=True)
+        if brief_path is not None:
+            brief_path.unlink(missing_ok=True)
         _audit(request, "move_session", pane.id, detail, outcome="error: handoff, no window")
         raise HTTPException(500, "the handoff window could not be opened") from e
-    handoff.record_lineage({
-        "id": hid,
-        "at": int(time.time()),
-        "mode": "handoff",
-        "from_harness": tool,
-        "from_session": session.session_id if session else body.session_id,
-        "from_pane": pane.id,
-        "to_harness": to,
-        "to_pane": new,
-        "to_account": profile["dir"] if profile else "",
-    })
-    _audit(request, "move_session", new, f"from={pane.id} {detail} handoff={hid}")
-    return {**_opened(new), "copied": [], "mode": "handoff", "handoff_id": hid}
+    if not _handoff_started(new, to):
+        if brief_path is not None:
+            brief_path.unlink(missing_ok=True)
+        _audit(request, "move_session", new, f"from={pane.id} {detail}",
+               outcome="error: handoff, agent did not start")
+        raise HTTPException(500, f"{spec.label} exited immediately and did not start")
+    if hid:
+        warning = warning or _record_lineage_safe({
+            "id": hid,
+            "at": int(time.time()),
+            "mode": "handoff",
+            "from_harness": tool,
+            "from_session": source_sid,
+            "from_pane": pane.id,
+            "to_harness": to,
+            "to_pane": new,
+            "to_account": profile["dir"] if profile else "",
+        })
+    _audit(request, "move_session", new, f"from={pane.id} {detail} handoff={hid or 'unarchived'}")
+    out = {**_opened(new), "copied": [], "mode": "handoff", "handoff_id": hid}
+    if warning:
+        out["warning"] = warning
+    return out
 
 
 def _move(pane_id: str, body: MoveBody, request: Request):
@@ -2622,8 +2717,9 @@ def _move(pane_id: str, body: MoveBody, request: Request):
         _audit(request, "move_session", new, f"from={pane.id} {detail}",
                outcome="error: copied, agent did not start")
         raise HTTPException(500, "the session was copied, but its agent did not start")
+    warning = ""
     if to != s.harness:
-        handoff.record_lineage({
+        warning = _record_lineage_safe({
             "id": moved.session_id,
             "at": int(time.time()),
             "mode": "native",
@@ -2635,28 +2731,31 @@ def _move(pane_id: str, body: MoveBody, request: Request):
             "to_account": profile["dir"],
         })
     _audit(request, "move_session", new, f"from={pane.id} {detail}")
-    return {**_opened(new), "copied": copied}
+    out = {**_opened(new), "copied": copied}
+    if warning:
+        out["warning"] = warning
+    return out
 
 
-def _exit_target(pane_id: str, birth: str, session_id: str):
-    if session_id:
+def _exit_target(pane_id: str, birth: str, session_id: str, agent_token: str = ""):
+    if not session_id and not agent_token:
+        raise HTTPException(400, "session_id or agent_token is required")
+    if session_id and not agent_token:
         pane, _, _ = _pane_session(pane_id, birth, session_id)
         return pane
-    pane, state, _, _ = _handoff_pane(pane_id, birth)
-    if state.get("tool") not in handoff.HARNESSES:
-        raise HTTPException(409, "no agent harness is running in this pane")
+    pane, _, _, _, _ = _handoff_pane(pane_id, birth, session_id, agent_token)
     return pane
 
 
 @app.post("/api/panes/{pane_id}/exit")
 def exit_agent(pane_id: str, body: ExpungeBody, request: Request):
     """Type the agent's own /exit into the pane a move left behind: bound to its incarnation
-    (and session id when Claude/Codex). Never a kill: the agent ends as if typed."""
+    and live foreground agent identity. Never a kill: the agent ends as if typed."""
     detail = f"session={body.session_id[:64]}"
     try:
         def same():  # again under the pane's send lock: the agent may have exited meanwhile
-            _exit_target(pane_id, body.birth, body.session_id)
-        pane = _exit_target(pane_id, body.birth, body.session_id)
+            _exit_target(pane_id, body.birth, body.session_id, body.agent_token)
+        pane = _exit_target(pane_id, body.birth, body.session_id, body.agent_token)
         tmux.send_keys(pane.id, "/exit", expected_pid=pane.pid, guard=same)
     except HTTPException as e:
         _refuse(request, "exit_agent", detail, e.status_code, e.detail)

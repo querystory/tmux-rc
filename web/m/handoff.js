@@ -3,13 +3,15 @@
 // with opt-in Full transcript port for Claude <-> Codex and one-tap fallback on failure.
 import { esc } from "./pane-model.js";
 
-const BRIEF_LIMIT = 10_000;
+export const BRIEF_LIMIT = 10_000;
 const utf8Bytes = (s) => new TextEncoder().encode(String(s || "")).length;
 
 export const byteLabel = (n) => (n < 1e6 ? `${Math.max(1, Math.ceil(n / 1e3))} kB` : `${(n / 1e6).toFixed(1)} MB`);
 
-export function vendorSummary(sourceLabel, target, compactor, daemonVendor, size) {
-  const what = size > 0 ? `a ${byteLabel(size)} transcript` : "the pane's terminal capture";
+export function vendorSummary(sourceLabel, target, compactor, daemonVendor, size, evidenceKind = "transcript") {
+  const what = evidenceKind === "transcript"
+    ? (size > 0 ? `a ${byteLabel(size)} transcript` : "the saved transcript")
+    : "the pane's terminal capture";
   if (compactor === "daemon" && daemonVendor) {
     return `Extracts ${what} from ${sourceLabel}, summarizes it via ${daemonVendor}, and lets you review and edit the brief before launching ${target.label} (${target.vendor}). Zero tokens are spent on the source account.`;
   }
@@ -159,9 +161,12 @@ export function setupHandoff({ request, post, accounts, licon, notice, paneUrl, 
       : "";
     if (S.mode === "native") {
       const sizeTxt = opts.size ? ` (a ${byteLabel(opts.size)} transcript)` : "";
+      const trimNote = t.key === "claude"
+        ? " A long conversation keeps its first request and the newest turns that fit, and a very long turn only its start."
+        : "";
       const canFallback = daemonOk || targetOk;
       box.innerHTML = modeRow
-        + `<p class="acct-note">Sends this conversation, tool output included${sizeTxt}, to ${esc(t.vendor)} and resumes it in ${esc(t.label)}${acct ? ` on ${esc(acct.name)}` : ""}, in a new window in ${esc(S.pane.session)}. Messages carry over word for word; tool calls and output as notes cut to 4,000 characters; reasoning stays behind.</p>`
+        + `<p class="acct-note">Sends this conversation, tool output included${sizeTxt}, to ${esc(t.vendor)} and resumes it in ${esc(t.label)}${acct ? ` on ${esc(acct.name)}` : ""}, in a new window in ${esc(S.pane.session)}. Messages carry over word for word; tool calls and output as notes cut to 4,000 characters; reasoning stays behind.${trimNote} This window keeps running until you exit it.</p>`
         + (S.nativeError ? `<p class="acct-msg err" role="alert">${esc(S.nativeError)}</p>` : "")
         + `<div class="acct-btns"><button type="button" class="ghost" data-back>Back</button>`
         + (S.nativeError && canFallback ? `<button type="button" class="primary" data-fallback>Fall back to AI Handoff</button>` : "")
@@ -172,9 +177,9 @@ export function setupHandoff({ request, post, accounts, licon, notice, paneUrl, 
           + S.models.map((m) => `<option value="${esc(m)}"${m === S.model ? " selected" : ""}>${esc(m)}</option>`).join("") + `</select>`
         : "";
       const compWhy = !daemonOk && !targetOk
-        ? `<p class="acct-msg err">No compactor is available: daemon LLM is disabled and ${esc(t.label)} does not support headless compaction.</p>`
+        ? `<p class="acct-msg err">No compactor is available: daemon LLM is disabled and ${esc(t.label)} does not support verified tool-free compaction.</p>`
         : !targetOk ? `<small class="acct-else">Target-only is unavailable for ${esc(t.label)}.</small>`
-        : !daemonOk ? `<small class="acct-else">Daemon LLM is disabled; using ${esc(t.label)} directly.</small>` : "";
+        : !daemonOk ? `<small class="acct-else">Daemon LLM is unavailable; using ${esc(t.label)} directly.</small>` : "";
       const canBuild = (S.compactor === "daemon" && daemonOk) || (S.compactor === "target" && targetOk);
       box.innerHTML = modeRow
         + `<label class="hf-label" for="hf-focus">Focus note (optional)</label>`
@@ -183,7 +188,7 @@ export function setupHandoff({ request, post, accounts, licon, notice, paneUrl, 
         + `<div class="hf-sec"><span class="hf-label">Compactor</span><div class="acct-seg">`
         + `<button type="button" data-comp="daemon" aria-pressed="${S.compactor === "daemon"}"${daemonOk ? "" : " disabled"}>Daemon LLM</button>`
         + `<button type="button" data-comp="target" aria-pressed="${S.compactor === "target"}"${targetOk ? "" : " disabled"}>Target only</button></div>${compWhy}</div>`
-        + `<p class="acct-note">${esc(vendorSummary(opts.source_harness || "source", t, S.compactor, opts.daemon_vendor, opts.size))}</p>`
+        + `<p class="acct-note">${esc(vendorSummary(opts.source_harness || "source", t, S.compactor, opts.daemon_vendor, opts.size, opts.evidence_kind))}</p>`
         + (S.error ? `<p class="acct-msg err" role="alert">${esc(S.error)}</p>` : "")
         + `<div class="acct-btns"><button type="button" class="ghost" data-back>Back</button>`
         + `<button type="button" class="primary" data-preview${canBuild ? "" : " disabled"}>Build handoff brief</button></div>`;
@@ -208,12 +213,14 @@ export function setupHandoff({ request, post, accounts, licon, notice, paneUrl, 
     if (preview) preview.onclick = buildPreview;
     const nativeGo = box.querySelector("[data-native-go]");
     if (nativeGo) nativeGo.onclick = runNative;
+    // Fallback opens the AI Handoff configuration first so the user sees the compactor
+    // recipient before any transcript is sent to another vendor.
     const fb = box.querySelector("[data-fallback]");
     if (fb) fb.onclick = () => {
       S.mode = "handoff";
       S.error = "";
       if (S.compactor === "daemon" && !S.options.daemon_vendor && S.target.target_compact) S.compactor = "target";
-      buildPreview();
+      renderConfigure();
     };
   }
 
@@ -229,6 +236,8 @@ export function setupHandoff({ request, post, accounts, licon, notice, paneUrl, 
         agent: S.target.key,
         dir: S.account?.dir || "",
         session_id: S.options.session_id || "",
+        agent_token: S.options.agent_token || "",
+        expected_evidence: S.options.evidence_kind || "",
         compactor: S.compactor,
         focus: S.focus,
       }, NO_TIMEOUT);
@@ -257,19 +266,25 @@ export function setupHandoff({ request, post, accounts, licon, notice, paneUrl, 
     box.innerHTML = `<p class="acct-note">${esc(meta)}</p>`
       + `<label class="hf-label" for="hf-brief">Editable handoff brief <small id="hf-size"></small></label>`
       + `<textarea id="hf-brief" class="hf-brief" rows="12" spellcheck="false"></textarea>`
+      + `<p id="hf-over" class="acct-msg err" role="alert" hidden>Shorten the brief to ${byteLabel(BRIEF_LIMIT)} or less before starting.</p>`
       + (S.error ? `<p class="acct-msg err" role="alert">${esc(S.error)}</p>` : "")
       + `<div class="acct-btns"><button type="button" class="ghost" data-back>Back</button>`
       + `<button type="button" data-rebuild>Rebuild</button>`
       + `<button type="button" class="primary" data-launch>Start in ${esc(t.label)}</button></div>`;
     const area = box.querySelector("#hf-brief");
     const sizeEl = box.querySelector("#hf-size");
+    const overEl = box.querySelector("#hf-over");
     const launchBtn = box.querySelector("[data-launch]");
     area.value = S.brief;
     const updateCount = () => {
       S.brief = area.value;
-      const n = utf8Bytes(S.brief);
+      const trimmed = S.brief.trim();
+      const effective = trimmed.startsWith("-") ? `Handoff:\n\n${trimmed}` : trimmed;
+      const n = utf8Bytes(effective);
+      const over = n > BRIEF_LIMIT;
       sizeEl.textContent = `${byteLabel(n)} / ${byteLabel(BRIEF_LIMIT)}`;
-      launchBtn.disabled = !S.brief.trim();
+      if (overEl) overEl.hidden = !over;
+      launchBtn.disabled = !trimmed || over;
     };
     updateCount();
     area.oninput = updateCount;
@@ -290,6 +305,8 @@ export function setupHandoff({ request, post, accounts, licon, notice, paneUrl, 
         dir: S.account?.dir || "",
         birth: S.pane.birth,
         session_id: S.options.session_id || "",
+        agent_token: S.options.agent_token || "",
+        expected_evidence: S.options.evidence_kind || "",
         agent: S.target.key,
         compactor: S.compactor,
         focus: S.focus,
@@ -297,7 +314,7 @@ export function setupHandoff({ request, post, accounts, licon, notice, paneUrl, 
         model: S.model || null,
       }, NO_TIMEOUT);
       if (mine !== seq || !S) return;
-      renderDone(r.pane_id);
+      renderDone(r.pane_id, r.warning);
     } catch (error) {
       if (mine !== seq || !S) return;
       S.error = error.status === undefined ? "Connection lost; check for a new window before trying again." : (error.detail || error.message);
@@ -322,26 +339,31 @@ export function setupHandoff({ request, post, accounts, licon, notice, paneUrl, 
         agent: S.target.key,
       }, NO_TIMEOUT);
       if (mine !== seq || !S) return;
-      renderDone(r.pane_id);
+      renderDone(r.pane_id, r.warning);
     } catch (error) {
       if (mine !== seq || !S) return;
       S.nativeError = error.status === undefined
         ? "Connection lost; the move may have completed. Look for its new window before falling back."
-        : `Native import failed (${error.detail || error.message}). You can fall back to AI Handoff instead.`;
+        : `Native import failed (${error.detail || error.message}). You can switch to AI Handoff instead.`;
       renderConfigure();
     } finally {
       if (mine === seq) setBusy(false);
     }
   }
 
-  function renderDone(newPaneId) {
+  function renderDone(newPaneId, warning = "") {
     const t = S.target, acct = S.account;
     $("move-title").textContent = `Moved to ${t.label}`;
-    showChoices(`${t.label} is running it${acct ? ` on ${acct.name}` : ""} in a new window. This window still runs until it exits.`, [
+    const note = warning ? ` Note: ${warning}.` : "";
+    showChoices(`${t.label} is running it${acct ? ` on ${acct.name}` : ""} in a new window. This window still runs until it exits.${note}`, [
       ["Go to the new window", "", () => go(newPaneId)],
       ["Exit the old pane", "Types /exit here, then goes to the new window", async () => {
         try {
-          await post(paneUrl(S.pane.pane_id, "exit"), { birth: S.pane.birth, session_id: S.options.session_id || "" });
+          await post(paneUrl(S.pane.pane_id, "exit"), {
+            birth: S.pane.birth,
+            session_id: S.options.session_id || "",
+            agent_token: S.options.agent_token || "",
+          });
         } catch (error) {
           failed("exit the old pane", "the old pane may have exited.", error);
         }
@@ -353,13 +375,19 @@ export function setupHandoff({ request, post, accounts, licon, notice, paneUrl, 
   async function open(pane) {
     if (!pane) return;
     reset();
-    if (!await accounts.refresh()) return notice("Could not load the accounts.", 6000);
+    const mine = ++seq;
+    if (!await accounts.refresh() || mine !== seq) {
+      if (mine === seq) notice("Could not load the accounts.", 6000);
+      return;
+    }
     let options;
     try {
       options = await request(`${paneUrl(pane.pane_id, "handoff/options")}?birth=${encodeURIComponent(pane.birth ?? "")}`);
     } catch (error) {
-      return failed("load handoff options", "nothing was moved.", error);
+      if (mine === seq) failed("load handoff options", "nothing was moved.", error);
+      return;
     }
+    if (mine !== seq) return;
     S = { pane, options, step: "targets" };
     renderTargets();
     dlg.showModal();

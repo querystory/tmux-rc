@@ -35,16 +35,20 @@ failure offers a one-tap **Fall back to AI Handoff** instead of ending at an err
    The model never has to guess repo state, and the new agent can pull exact earlier output
    from the source transcript on demand.
 3. **3-zone evidence selection:** Rather than dropping the middle of a long thread, the
-   extractor keeps turn 1 verbatim, all subsequent human steering messages verbatim (only
-   ~1% of transcript bytes), the newest turns, and sampled middle conclusions up to a ~160k
-   character budget.
+   extractor keeps turn 1 (up to 8k chars), subsequent human steering messages (up to 4k chars
+   each, 40k total), the newest 12 turns (up to 8k chars each), and sampled middle assistant
+   conclusions within a 160k-character budget, flagging `truncated` whenever any turn is cut
+   or omitted.
 4. **Two compaction backends, disclosed before send:**
    - **Daemon LLM (default):** Uses the daemon's configured model (`openbus/llm.py`,
-     tagged `kind="handoff"`). Fast (~3s), cheap, and spends zero plan quota.
-   - **Target only:** Runs the target harness itself in headless no-persist mode
-     (`codex exec --ephemeral --sandbox read-only --ignore-user-config`,
-     `claude -p --no-session-persistence --strict-mcp-config --tools ""`, `gemini -p`,
-     `agy --print`) with a minimal environment so transcripts never touch a third vendor.
+     tagged `kind="handoff"`, with off-screen transcript content redacted from trace logs and
+     `TMUXRC_QSDEBUG` OTLP exports). Fast (~3s), cheap, and spends zero plan quota. Compatible
+     endpoints disclose their configured host rather than protocol name.
+   - **Target only:** Runs verified tool-free/read-only target CLIs in headless no-persist
+     mode (`codex exec --ephemeral --sandbox read-only --ignore-user-config`,
+     `claude -p --no-session-persistence --strict-mcp-config --tools ""`) with a minimal
+     environment so transcripts never touch a third vendor. Harnesses without verified
+     tool-free isolation do not offer target-only compaction.
 5. **Human-in-the-loop review:** Following Sourcegraph Amp's handoff lesson, the brief opens
    in an editable text area before launching so the user can correct a detail or steer the
    next step with an optional focus note and optional model pick.
