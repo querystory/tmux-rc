@@ -189,7 +189,7 @@ class Live:
 
     def git(self, *args: str, ok=(0,), stdin: str | None = None) -> str:
         r = subprocess.run(["git", "-C", str(self.root), *args], capture_output=True, text=True,
-                           check=False, input=stdin)
+                           check=False, input=stdin, errors="surrogateescape")
         if r.returncode not in ok:
             raise Stop(f"git {' '.join(args)}: {r.stderr.strip()}")
         return r.stdout.strip()
@@ -210,14 +210,16 @@ class Live:
     def last_good(self) -> str:
         """The good version to go back to from what is checked out, or nothing. After a move
         that was cut off it can be the one checked out: the app may not run it yet."""
-        head = "" if self.sha(MOVING) else self.sha("HEAD")
-        return next((s for s in map(self.sha, (GOOD, PREVIOUS)) if s and s != head), "")
+        head = self.sha("HEAD")
+        return next((s for s in map(self.sha, (GOOD, PREVIOUS)) if s and s != head),
+                    self.sha(GOOD) if self.sha(MOVING) else "")
 
     def mark(self, sha: str) -> None:
         """Good, and the move there finished, in one go."""
         good = self.sha(GOOD)
-        self.git("update-ref", "--stdin", stdin=f"update {GOOD} {sha}\n" + (
-            f"update {PREVIOUS} {good}\n" if good and good != sha else "") + (
+        self.git("update-ref", "--stdin", stdin=(
+            f"update {PREVIOUS} {good}\n" if good and good != sha else "")
+            + f"update {GOOD} {sha}\n" + (
             f"delete {MOVING}\n" if self.sha(MOVING) else ""))
 
     def tree(self, sha: str, tmp: Path) -> Path:

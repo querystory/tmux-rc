@@ -459,6 +459,7 @@ def test_the_marks_change_together_or_not_at_all(site):
     with pytest.raises(gate.Stop):
         live.mark(was)
     assert (site.ref(gate.GOOD), site.ref(gate.PREVIOUS)) == (new, was)
+    assert live.last_good() == was  # nor is the way back lost if only the last is missing
     lock.unlink()
     live.mark(was)
     assert (site.ref(gate.GOOD), site.ref(gate.PREVIOUS), site.ref(gate.MOVING)) == (was, new, "")
