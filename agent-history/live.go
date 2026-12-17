@@ -128,14 +128,14 @@ const (
 // holds its session's transcript open: the open files of the user's processes named
 // comm say which sessions are live, and where (see pane). Only those processes count:
 // an editor or `tail -f` on a transcript is not the session. id names the session a
-// transcript under dir belongs to ("" for none). roles reads a process's command line
-// (every process is a client without it): its role, and the session it names. A name
-// is evidence, not a verdict: it says where the process started, which it may have
-// left since, so it only attributes a session some process holds open, and only when
-// one client names it; several, and the session stays live with no process rather
-// than guessed. A candidate whose files can't be read makes the harness's liveness
-// unknown.
-func openTranscripts(comm, dir string, roles func(argv []string) (session string, r role), id func(path string) string) (map[string]Running, error) {
+// transcript under dir, a file ending in ext, belongs to ("" for none). roles reads a
+// process's command line (every process is a client without it): its role, and the
+// session it names. A name is evidence, not a verdict: it says where the process
+// started, which it may have left since, so it only attributes a session some process
+// holds open, and only when one client names it; several, and the session stays live
+// with no process rather than guessed. A candidate whose files can't be read makes the
+// harness's liveness unknown.
+func openTranscripts(comm, dir, ext string, roles func(argv []string) (session string, r role), id func(path string) string) (map[string]Running, error) {
 	out := map[string]Running{}
 	// Open files show resolved paths, so compare against the resolved directory.
 	resolved, err := filepath.EvalSymlinks(dir)
@@ -206,7 +206,7 @@ func openTranscripts(comm, dir string, roles func(argv []string) (session string
 				return nil, err
 			}
 			// Named under dir as configured, so id can tell where in it the file is.
-			if rel, ok := strings.CutPrefix(target, resolved); ok && strings.HasSuffix(rel, ".jsonl") {
+			if rel, ok := strings.CutPrefix(target, resolved); ok && strings.HasSuffix(rel, ext) {
 				if session := id(filepath.Join(dir, rel)); session != "" {
 					if cur, ok := out[session]; !ok || cur.PID == 0 && own != 0 {
 						out[session] = Running{PID: own}

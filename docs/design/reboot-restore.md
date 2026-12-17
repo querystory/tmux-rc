@@ -396,7 +396,7 @@ it is interpreted as shell syntax, the promise `resume_argv` makes.
   as Live Mode's resume does. When it differs from the snapshot's pane directory (the
   agent changed directory mid-session), the index wins, because only there can the
   harness find the conversation; the card shows the indexed directory. The index produces `claude
-  --resume <id>`, `codex resume <id>` and `omp --resume <id>` today. OpenCode and Gemini
+  --resume <id>`, `codex resume <id>`, `omp --resume <id>` and `agy --conversation <id>` today. OpenCode and Gemini
   have no reader yet; their panes return as shells in the right directory with a note
   naming the tool. Resume restores the conversation, not launch flags: a pane started as
   "Claude (Fable)" returns on the default model. Accepted, because permission flags in
