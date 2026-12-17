@@ -560,8 +560,11 @@ class Page:
         def item(i: Item) -> str:
             to = self.href(i.url) if i.url else self.pane(i.pane) if i.pane else ""
             tag = f'a target="_blank" href="{to}"' if to else "div"
+            said = (f" Its session last spoke {ago(self.now - self.at[i.pane])} ago."
+                    if i.pane in self.at else "")
             return (f'<li><{tag} class="item"><b>{escape(i.title)}</b>'
-                    f'<small>{escape(i.note)}</small><small class="how">{escape(i.checked)}</small>'
+                    f'<small>{escape(i.note)}</small><small class="how">'
+                    f"{escape(i.checked + said)}</small>"
                     f"</{tag.split(maxsplit=1)[0]}>"
                     f'{self.session(i.pane) if i.url else ""}</li>')
         return (f'<div class="lane{" risk" if h.risk else ""}"><h3>{escape(h.heading)}</h3>'

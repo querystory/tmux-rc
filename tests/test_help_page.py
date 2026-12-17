@@ -361,7 +361,8 @@ def test_an_app_without_the_list_is_no_error(monkeypatch):
 
 
 def test_a_held_item_says_how_it_is_known(sample):
-    assert '<small class="how">The log ends in June.</small>' in draw(sample)
+    assert ('<small class="how">The log ends in June. Its session last spoke 20 days ago.</small>'
+            ) in draw(sample)
     del sample["held"][0]["items"][0]["checked"]
     with pytest.raises(ValueError, match=r"held\.0\.items\.0\.checked"):
         help_page.Help(**sample)

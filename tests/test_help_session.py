@@ -76,6 +76,20 @@ def test_a_tap_once_it_is_done_asks_it_again_and_nobody_else(tap):
     assert meta(tap)["updating"]
 
 
+def test_a_run_is_left_only_what_the_last_one_asked(tap):
+    data = help_session.accounts.store_path().with_name("help.json")
+    data.parent.mkdir(parents=True)
+    data.write_text(json.dumps({"decisions": [{"question": "Merge the date fix?", "facts": []}],
+                                "ready": [{"pr": {"ref": "example-org/lending#15"}}],
+                                "held": [{"heading": "To send", "items": []}]}))
+    tap()
+    left = {"last_time": ["Merge the date fix?", "example-org/lending#15"]}
+    assert json.loads(data.read_text()) == left
+    help_session._asked = 0.0
+    tap(activity="idle")  # a run that wrote nothing leaves it be
+    assert json.loads(data.read_text()) == left
+
+
 def out(config: str, resets: float = 1.8e12, window: str = "7d") -> dict:
     return {"provider": "claude", "dirs": [config],
             "windows": [{"window": window, "pct": 100.0, "resets_at": resets}]}

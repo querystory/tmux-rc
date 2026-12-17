@@ -49,8 +49,15 @@ headline, and one whose headline is about something else is missed in silence. S
 renderer compares the page with the app's Pull requests list and names each one missing. The
 agent places it or says why it is left out, and the page prints that reason. The list comes from
 an export and local git. Asking GitHub about every pull request a fleet has open would be a bulk
-read on each tap, which is how an account gets refused. Where the app has no such list, the page
-says that it could not compare.
+read on each tap, which is how an account gets refused. Where the app has no such list, or could
+not refresh it, the page says what it could not compare.
+
+## Why a run starts without the last one's data
+
+Handed its last data file, an agent edits it: what a session held yesterday is on today's page
+word for word, whether or not it still holds. So a tap leaves of that file only what was asked,
+which is enough to say what has changed. For the same reason each held item must say what was
+looked at to know it, and the page adds how long ago its session last spoke.
 
 ## Starting it
 
