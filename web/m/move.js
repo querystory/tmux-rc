@@ -57,7 +57,7 @@ export function setupMoves({ dialog, agent, accounts, panes, usage, states, lico
   function sheet(heading, content, below, onBack) {
     step++;
     title.innerHTML = heading; body.innerHTML = content; foot.innerHTML = below;
-    body.scrollTop = 0; body.inert = false;
+    dialog.scrollTop = body.scrollTop = 0; body.inert = false;
     back.hidden = !onBack; back.onclick = onBack;
     body.querySelectorAll("img[data-i]").forEach((img) => markWorking(img, rows[img.dataset.i].pane, logos));
     if (!dialog.open) dialog.showModal();
@@ -114,7 +114,7 @@ export function setupMoves({ dialog, agent, accounts, panes, usage, states, lico
     : r.now !== "moved" ? `<div class="mv-s later">${licon("circle")}${words(r, running ? "Not started" : "Not moved: you stopped first")}</div>`
     : running ? `<div class="mv-s moved">${licon("check")}${words(r, "Moved")}</div>`
     : `<div class="mv-s moved">${licon("check")}<button type="button" class="mv-open" data-open="${i}">${words(r, "Moved · go to its new window")}${licon("chevron", 16)}</button>
-      <div class="mv-old">${r.left || `<button type="button" data-exit="${i}"${r.leaving ? ' aria-disabled="true" data-why="Typing /exit in the old pane."' : ""}>${r.leaving ? "Exiting…" : "Exit the old pane"}</button>`}${r.stays ? `<small role="status">${esc(r.stays)}</small>` : ""}</div></div>`;
+      <div class="mv-old">${r.left || `<button type="button" data-exit="${i}"${r.leaving ? ' aria-disabled="true" data-why="Typing /exit in the old pane."' : ""}>${r.leaving ? "Exiting…" : "Exit the old pane"}</button>`}${r.stays ? `<small>${esc(r.stays)}</small>` : ""}</div></div>`;
   // A redraw keeps the focus on its button, or on the row's other one once an exit is done.
   const draw = () => {
     const was = body.contains(document.activeElement) ? document.activeElement.dataset : {};
@@ -144,6 +144,7 @@ export function setupMoves({ dialog, agent, accounts, panes, usage, states, lico
     exits++; r.leaving = true; r.stays = ""; settled();
     try { await agent.exit(r.pane, r.session_id); r.left = "Typed /exit in the old pane"; } catch (e) { r.stays = failure("Old pane not exited", "the old pane may have exited.", e); }
     exits--; r.leaving = false; settled();
+    if (r.stays) why(`${paneName(r.pane)}: ${r.stays}`); // also where a screen reader hears it: the row was just redrawn
     if (r.stays && !dialog.open) dialog.showModal(); // closed by the browser meanwhile: the row still says why
   }
   // The sheet stays while a request is out: its row is where the answer shows.

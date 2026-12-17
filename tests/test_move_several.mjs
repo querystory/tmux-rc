@@ -100,7 +100,7 @@ test("the sheet, from a full account's card to its old panes", { skip: !demo && 
     assert.equal(sent[0][1].session_id, `s-${sent[0][0]}`);
     assert.deepEqual(exits, []); // the old pane is left alone until its own button
 
-    await tap("[data-exit]"); await page.getByText("Old pane not exited: this pane is running a different session now").waitFor();
+    await tap("[data-exit]"); await page.locator(".mv-old").getByText("Old pane not exited: this pane is running a different session now").waitFor();
     await tap("[data-exit]"); await page.getByText("Typed /exit in the old pane").waitFor();
     const [[old]] = sent;
     assert.deepEqual(exits, Array(2).fill([old, { birth: `born-${old}`, session_id: `s-${old}` }])); // the old pane's, not the new one's
@@ -110,9 +110,12 @@ test("the sheet, from a full account's card to its old panes", { skip: !demo && 
     await page.locator("#moves-dialog input").first().check(); await tap('[data-to="0"]'); await tap('[data-act="move"]');
     await page.waitForSelector("[data-exit]");
     hold = new Promise((r) => { release = r; });
-    await tap("[data-exit]"); await tap("[data-open]"); await foot("Still typing /exit"); await tap('[data-act="done"]');
+    await tap("[data-exit]"); await tap("[data-open]"); await foot("Still typing /exit");
+    for (const leave of [() => tap("#close-moves"), () => tap('[data-act="done"]'), () => page.keyboard.press("Escape")]) {
+      await leave(); assert.ok(await page.locator("#moves-dialog[open] [data-open]").count());
+    }
     await page.locator('[data-act="done"]').focus(); release();
-    await page.getByText("Old pane not exited").waitFor();
+    await page.locator(".mv-old", { hasText: "Old pane not exited" }).waitFor(); await foot("Old pane not exited"); // on its row, and announced
     assert.equal(await page.evaluate(() => document.activeElement.dataset.act), "done");
   } finally { await api.close(); }
 });
