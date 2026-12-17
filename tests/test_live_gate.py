@@ -398,7 +398,7 @@ def test_each_pull_request_of_a_batch_is_judged(site):
     site.git("fetch", "-q", at=site.root)
     prs, other = live.brings("refs/remotes/origin/integration")
     assert {n: files for (n, _), files in prs.items()} == {
-        12: {"openbus/a.py"}, 13: {"openbus/b.py"},
+        12: {"openbus/a.py"}, 13: {"openbus/a.py", "openbus/b.py"},  # 13 grew from 12
         14: {"openbus/a.py", "openbus/b.py", "openbus/c.py"}}  # not brought by this merge
     assert other == set()
     site.review(12, "none")
