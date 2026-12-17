@@ -153,6 +153,12 @@ def test_a_sign_tells_two_answers_apart():
         assert quick_read._checked(out, said, NAMES)["findings"] == []
 
 
+def test_long_answers_are_compared_whole():
+    out = {"findings": [finding("Which flour?", ("rye " * 40 + "one", "at 220 degrees for"),
+                                ("rye " * 40 + "two", "at 190 degrees for"))]}
+    assert quick_read._checked(out, SAID, NAMES)["findings"][0]["kind"] == "differ"
+
+
 def test_a_long_quote_is_checked_whole_and_shown_short():
     said = ("Bake " + "for " * 58 + "1000 seconds in a tin.", "")  # 240 in, "1000" is cut
     got = quick_read._checked({"findings": [finding("In what?", ("A tin", said[0]), None)]},
@@ -268,8 +274,9 @@ def test_long_pages_share_the_room_and_say_they_were_cut(scratch_dir, monkeypatc
     found = [sbs.scratch.read(scratch_dir, scratch_dir / n) for n in "abc"]
     words, cut = quick_read._words(found, None)
     assert (words.count("x"), words.count("y"), words.count("z"), cut) == (33, 20, 47, True)
-    assert quick_read._words([], "**Done.** [See](https://example.org/key) <!-- psst -->") == (
-        "CLOSING MESSAGE:\nDone. See", False)
+    assert quick_read._words([], "**Done.** [See](https://example.org/key) <!-- psst -->\n\n"
+                             "<details>\n[More](https://example.org/key) <!-- psst -->\n</details>"
+                             ) == ("CLOSING MESSAGE:\nDone. See More", False)
 
 
 class Reply:

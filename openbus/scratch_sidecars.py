@@ -429,11 +429,14 @@ def text(page: Path, root: Path, chars: int, *, markup: bool = True) -> tuple[st
 
 
 def visible(source: str) -> str:
-    """The words Markdown renders to: no link's address, no comment."""
-    parser = _Text()
-    parser.feed(scratch_markdown.convert(source)[1])
-    parser.close()
-    return " ".join("".join(parser.parts).split())
+    """The words Markdown renders to: no link's address, no comment. Rendered twice, as the
+    first leaves the Markdown inside an HTML block (a <details>) as it was written."""
+    for _ in range(2):
+        parser = _Text()
+        parser.feed(scratch_markdown.convert(source)[1])
+        parser.close()
+        source = " ".join("".join(parser.parts).split())
+    return source
 
 
 def describe(meta: Path, page: Path, title: str, root: Path, inode: int = 0) -> str | None:
