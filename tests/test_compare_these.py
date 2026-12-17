@@ -143,13 +143,21 @@ def test_what_no_quote_bears_out_is_dropped():
 
 
 def test_a_sign_tells_two_answers_apart():
-    said = ("Prove it at -20 degrees.", "Prove it at 20 degrees.")
+    said = ("Prove it at -20 degrees, or -.5 degrees overnight.", "Prove it at 20 degrees.")
     out = {"findings": [finding("How cold?", ("-20", "it at -20 degrees"),
                                 ("20", "it at 20 degrees"))]}
     got = quick_read._checked(out, said, NAMES)["findings"][0]
     assert (got["kind"], [a["answer"] for a in got["answers"]]) == ("differ", ["-20", "20"])
-    out = {"findings": [finding("How cold?", ("20", "20 degrees"), None)]}  # from its sign on
-    assert quick_read._checked(out, said, NAMES)["findings"] == []
+    for half in ("20 degrees", ".5 degrees overnight", "5 degrees overnight"):  # without its sign
+        out = {"findings": [finding("How cold?", ("20", half), None)]}
+        assert quick_read._checked(out, said, NAMES)["findings"] == []
+
+
+def test_a_long_quote_is_checked_whole_and_shown_short():
+    said = ("Baked in " + "a-very-long-tin-" * 30 + " overnight.", "")
+    got = quick_read._checked({"findings": [finding("In what?", ("A tin", said[0]), None)]},
+                              said, NAMES)["findings"]
+    assert len(got[0]["answers"][0]["quote"]) == 240
 
 
 def test_a_finding_is_filed_by_who_answered_and_what():
@@ -316,6 +324,12 @@ def test_the_ledger_has_each_read_under_its_own_kind_at_its_models_price(monkeyp
         raise TimeoutError
     with pytest.raises(ValueError, match="timed out"):
         ask("", slow)
+    llm._backoff["delay"] = 60.0  # the panes' wait is not its own
+
+    def busy(**_):
+        raise RuntimeError("RESOURCE_EXHAUSTED")
+    with pytest.raises(ValueError, match=r"^rate limited \(429\)$"):
+        ask("", busy)
     assert [(r["kind"], "error" in r) for r in lines] == [("compare", True)]
     assert not llm.backing_off()  # its trouble does not stop the panes being read
     assert shown == {"msg": "the panes' own"}  # nor show as theirs

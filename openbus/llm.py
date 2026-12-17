@@ -398,7 +398,7 @@ def _handle_llm_error(e: Exception, t0: float | None = None, backend: str = "Goo
 
 
 def _rate_limited(t0: float) -> str:
-    delay = _arm_backoff("rate limited (429)", t0)
+    delay = t0 and _arm_backoff("rate limited (429)", t0)  # 0: a call that waits for no one (ask)
     short = "rate limited (429)" + (f" — backing off {delay:.0f}s" if delay else "")
     logger.warning("LLM %s", short)
     return short

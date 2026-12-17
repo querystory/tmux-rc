@@ -152,7 +152,8 @@ def _briefs(run: dict, left: int) -> list[str]:
 
 def _plain(text: str) -> str:
     text = text.casefold()  # a sign or a point is part of the number after it
-    kept = "".join(c if c.isalnum() or (c in "+-−." and text[n + 1:n + 2].isdigit()) else " "
+    kept = "".join(c if c.isalnum() or (
+        c in "+-−." and text[n + 1:n + 3].removeprefix(".")[:1].isdigit()) else " "
                    for n, c in enumerate(text))
     return f" {' '.join(kept.split())} "  # between spaces: whole words, or none
 
@@ -169,7 +170,7 @@ def _checked(out: dict, texts: tuple[str, ...], names: list[str]) -> dict:
                     (a["question"], a["point"]) if a is f else (a["answer"], a["quote"]))):
                 continue
             answers = [None if a is None else {
-                "answer": _line(a["answer"], 60), "quote": _line(a["quote"], 240)} for a in said]
+                "answer": _line(a["answer"], 60), "quote": a["quote"]} for a in said]
             question, point = _line(f["question"], 120), _named(_line(f["point"], 200), names)
         except (KeyError, TypeError, AttributeError):
             continue
@@ -178,6 +179,8 @@ def _checked(out: dict, texts: tuple[str, ...], names: list[str]) -> dict:
                 len(q := _plain(a["quote"])) >= QUOTE + 2 and q in plain[n] and a["answer"])
                 for n, a in enumerate(answers)):
             continue
+        for a in given:  # cut for the screen only once the whole of it is found
+            a["quote"] = _line(a["quote"], 240)
         # Its signs and points kept: 20 is not -20.
         same = f.get("same") is True or len({a["answer"].casefold() for a in given}) == 1
         for a in given if same else ():  # one meaning is one answer on the screen

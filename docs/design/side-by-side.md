@@ -197,7 +197,7 @@ what an evaluation on one's own work would need.
 Several pages are still several pages to read, and on a phone that is the slow part. The box says
 where the results agree, where they differ and what only some of them noticed, before any of them
 is opened. Two ways to ask, since they answer different needs: a **quick read** takes seconds and
-about a cent and works from the words alone, and an **agent sent to review** them takes minutes and
+a cent or two and works from the words alone, and an **agent sent to review** them takes minutes and
 can open the folders and check.
 
 **Nothing is asked until it is tapped.** A run is finished long before anyone looks at it, and many
