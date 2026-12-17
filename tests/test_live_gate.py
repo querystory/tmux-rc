@@ -512,6 +512,11 @@ def test_a_pull_request_made_of_others_is_judged_beside_them(site):
     site.git("fetch", "-q", at=site.root)
     prs, _ = gate.Live(site.root).brings("refs/remotes/origin/integration")
     assert {n for n, _ in prs} == {12, 13, 14}
+    merged = site.git("rev-parse", "pr13")
+    site.git("checkout", "-q", "pr13")
+    site.git("update-ref", "refs/pull/13/head", site.commit({"openbus/a.py": "2"}))  # since
+    prs, _ = gate.Live(site.root).brings("refs/remotes/origin/integration")
+    assert (13, merged) in prs
 
 
 def test_a_rewrite_taken_after_its_first_version_needs_its_own_yes(site):

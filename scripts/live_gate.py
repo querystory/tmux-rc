@@ -412,25 +412,30 @@ class Live:
                 if not names and not (merged and set(merged) == batches) and not tips[tip]:
                     loose |= files
                 elif names and not sole and not news:
-                    several.append((sha, parent, names, files))
+                    several.append((sha, parent, merged, names, files))
                 for m in batches.difference(tips):
                     tips[m] = sole
                     todo.append(m)
 
         # People word these merges by hand. A pull request counts as the commit it is at only
-        # when this merge brought that commit. If commits are left that no pull request owns,
+        # when this merge brought that commit, or as the merged head it grew from since; as the
+        # whole merge if it grew from more than one. If commits are left that no pull request owns,
         # each other one named answers for the whole merge; if not, it was only mentioned.
-        for sha, parent, names, files in several:
+        for sha, parent, merged, names, files in several:
             def came(commit: str, sha=sha, parent=parent) -> bool:
                 return self.has(commit, sha) and not self.has(commit, parent)
-            exact = {n: now for n in names if (now := self.pull(n)) and came(now)}
-            for n, now in exact.items():
-                add(n, now, files & self.files(f"{parent}...{now}"))
-            owned = [*exact.values(), *(c for c, squash in certain if not squash and came(c))]
+            at = {}
+            for n in names:
+                if now := self.pull(n):
+                    grew = [now] if came(now) else [m for m in merged if self.has(m, now)]
+                    at |= {n: grew[0] if len(grew) == 1 else sha} if grew else {}
+            for n, head in at.items():
+                add(n, head, files if head == sha else files & self.files(f"{parent}...{head}"))
+            owned = [*(head for head in at.values() if head != sha), *(c for c, squash in certain if not squash and came(c))]
             left = self.git("rev-list", "--no-merges", sha, f"^{parent}", *(
                 f"^{c}" for c in ("refs/remotes/origin/main", *owned))).splitlines()
             if set(left) - {c for c, squash in certain if squash}:
-                for n in set(names) - set(exact):
+                for n in set(names) - set(at):
                     add(n, sha, files)
         return found, loose | changed.difference(*found.values())
 
