@@ -197,6 +197,8 @@ def stage_copy(src: BinaryIO, out: BinaryIO, last: dict) -> bool:
             meta = cut.get("compactMetadata") or {}
             listed, ends = meta.get("preservedMessages") or {}, meta.get("preservedSegment") or {}
             parent[ends.get("headUuid")] = ends.get("anchorUuid")  # where the chain now runs
+            if ends.get("anchorUuid") == cut.get("uuid"):  # kept ahead of the summary
+                parent[d.get("uuid")] = ends.get("tailUuid")
     kept, u = listed.get("uuids") or [], None if listed else ends.get("tailUuid")
     while u in where and u not in kept:  # older metadata names only the two ends of the chain
         kept.insert(0, u)

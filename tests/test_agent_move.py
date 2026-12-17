@@ -144,14 +144,14 @@ def _claude(kind, text=None, **more):
     return {"type": kind, "uuid": f"u-{text}", **said, **more}
 
 
-def _compacted(*kept, before=False, ends=False):
-    """A compaction that kept these messages: each named, or (`ends`, older) the first and last."""
-    ids = [f"u-{t}" for t in kept]
-    named = {"preservedSegment": {"headUuid": ids[0], "tailUuid": ids[-1]}} if ends else {
-        "preservedMessages": {"uuids": ids}}
-    for v in named.values():
-        v["anchorUuid"] = "cut" if before else "u-Summary: beds"
-    return {"type": "system", "subtype": "compact_boundary", "uuid": "cut",
+def _compacted(*kept, before=False, listed=True, uuid="cut"):
+    """A compaction that kept these messages, named by the first and last of them, and (since
+    later versions) by a list too."""
+    ids, anchor = [f"u-{t}" for t in kept], {"anchorUuid": uuid if before else "u-Summary: beds"}
+    named = {"preservedSegment": {"headUuid": ids[0], "tailUuid": ids[-1], **anchor}}
+    if listed:
+        named["preservedMessages"] = {"uuids": ids, **anchor}
+    return {"type": "system", "subtype": "compact_boundary", "uuid": uuid,
             "compactMetadata": named}
 
 
@@ -275,21 +275,25 @@ def test_the_copy_starts_at_the_last_finished_compaction(tmp_path):
     both = _compacted("Plant basil", "Planted", before=True)  # kept ahead of the summary
     assert _staged(tmp_path, *old, both, SUMMARY, said) == [
         "Plant basil", "Planted", "Summary: beds", *cut[2:]]
-    ends = [_compacted("Plant basil", "Planted", before=True, ends=True), SUMMARY, said]
+    ends = [_compacted("Plant basil", "Planted", before=True, listed=False), SUMMARY, said]
     assert _staged(tmp_path, *old, *ends) == ["Plant basil", "Planted", "Summary: beds", *cut[2:]]
     # Mid-compaction there is no summary yet: the last finished one still counts, or none.
-    assert _staged(tmp_path, *once, _compacted()) == cut
-    assert _staged(tmp_path, *old, _compacted()) == ["Plant basil", "Planted", "Herbs"]
+    assert _staged(tmp_path, *once, _compacted("Planted")) == cut
+    assert _staged(tmp_path, *old, _compacted("Planted")) == ["Plant basil", "Planted", "Herbs"]
     again = _claude("user", "Summary: again", isCompactSummary=True)
-    over = {**_compacted("Planted", said["message"]["content"]), "uuid": "cut 2"}
+    over = _compacted("Planted", said["message"]["content"], uuid="cut 2")
     assert _staged(tmp_path, *once, over, again) == [  # not the summary between the two kept
         "Summary: again", "Planted", *cut[2:]]
-    first = _compacted("Planted", ends=True)
     then = _claude("user", "Now mint", parentUuid="u-Planted")
-    over = {**_compacted("Summary: beds", "Now mint", ends=True), "uuid": "cut 2"}
-    assert _staged(tmp_path, *old, first, SUMMARY, then, over, again) == [
-        "Summary: again", "Summary: beds", "Planted", "Now mint", "Herbs"]
-    side = [{**r, "isSidechain": True} for r in (_compacted(), again)]
+    over = _compacted("Summary: beds", "Now mint", listed=False, uuid="cut 2")
+    for listed in (True, False):  # the ends alone, across a compaction that relinked the chain
+        assert _staged(tmp_path, *old, _compacted("Planted", listed=listed), SUMMARY, then, over,
+                       again) == ["Summary: again", "Summary: beds", "Planted", "Now mint", "Herbs"]
+    then = {**then, "parentUuid": SUMMARY["uuid"]}
+    over = _compacted("Planted", "Now mint", listed=False, uuid="cut 2")
+    assert _staged(tmp_path, *old, _compacted("Planted", before=True), SUMMARY, then, over,
+                   again) == ["Summary: again", "Planted", "Summary: beds", "Now mint", "Herbs"]
+    side = [{**r, "isSidechain": True} for r in (_compacted("Planted"), again)]
     assert _staged(tmp_path, *once, *side) == cut  # a subagent's compaction is not the session's
 
 
