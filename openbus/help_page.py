@@ -175,7 +175,7 @@ class Help(Part):
     others: list[Node] = Field([], max_length=4)
     stuck: list[Stuck] = Field([], max_length=12)
     gains: list[Node] = Field([], max_length=12)
-    ready: list[Ready] = []
+    ready: list[Ready] = Field([], max_length=12)  # each is looked up on GitHub
     held: list[Held] = Field([], max_length=6)
     left_out: list[LeftOut] = []
     settled: list[Settled] = []
@@ -561,7 +561,8 @@ class Page:
             to = self.href(i.url) if i.url else self.pane(i.pane) if i.pane else ""
             tag = f'a target="_blank" href="{to}"' if to else "div"
             said = (f" Its session last spoke {ago(self.now - self.at[i.pane])} ago."
-                    if i.pane in self.at else "")
+                    if i.pane in self.at else " How long ago its session spoke is not known."
+                    if i.pane else "")
             return (f'<li><{tag} class="item"><b>{escape(i.title)}</b>'
                     f'<small>{escape(i.note)}</small><small class="how">'
                     f"{escape(i.checked + said)}</small>"
@@ -712,6 +713,8 @@ def main(args: list[str]) -> str | None:
     folder.mkdir(exist_ok=True)
     scratch.replace(folder / "index.html", folder.parent, lambda tmp: tmp.write_text(page))
     note(folder, description=data.headline, updating="", made_by="help")
+    scratch.save(source.with_name("help-last.json"), {"asked": [
+        *(d.question for d in data.decisions), *(r.pr.ref for r in data.ready)]})
     sys.stdout.writelines(f"{ref} could not be read from GitHub, and its row says so\n"
                           for ref, p in prs.items() if not p)
     return None

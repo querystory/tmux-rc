@@ -15,7 +15,6 @@ from pathlib import Path
 
 from . import accounts, help_page, live, mentions, side_by_side, tmux
 from .history import AGENT_TOOLS
-from .scratch import load, save
 
 PAGE = "help"  # its scratch folder
 MARK = "@tmuxrc_help"  # the tmux pane option on the session started here
@@ -56,15 +55,6 @@ def account(launcher: dict, cwd: str, usage: list[dict]) -> str | None:
         f"{datetime.fromtimestamp(at).astimezone():%A %-I:%M %p}" for d, at in until.items()))
 
 
-def forget(data: Path) -> None:
-    """Leave of the last run's data only what it asked about, for saying what has changed. Handed
-    the whole of it, an agent edits it: what it held then is on the new page, unchecked."""
-    old = load(data, {})
-    if old and "last_time" not in old:
-        save(data, {"last_time": [d["question"] for d in old.get("decisions", [])] + [
-            r["pr"]["ref"] for r in old.get("ready", [])]})
-
-
 def start(launcher: dict, root: Path, states: list[dict], app: str, usage: list[dict],
           send: Callable[[str, str, str], None]) -> tuple[str, str]:
     """The Help session's pane, and what the tap did: "started" it, asked it "again", or found
@@ -75,6 +65,8 @@ def start(launcher: dict, root: Path, states: list[dict], app: str, usage: list[
         folder, how = root / PAGE, "working"
         if not help_page.made_here(folder):
             raise ValueError(f"Scratch has a page named {PAGE} that Help did not make. Rename it.")
+        # Each run starts with none: handed the last one's, an agent edits it, and what it held
+        # then is on the new page unchecked. help_page.py keeps what that one asked.
         data = accounts.store_path().with_name("help.json")
         if found := session():
             pane, pid = found
@@ -87,7 +79,7 @@ def start(launcher: dict, root: Path, states: list[dict], app: str, usage: list[
                 if folder.exists():
                     return pane, how
             else:
-                forget(data)
+                data.unlink(missing_ok=True)
                 send(pane, pid, AGAIN)
                 how = "again"
         else:
@@ -95,7 +87,7 @@ def start(launcher: dict, root: Path, states: list[dict], app: str, usage: list[
             homes = Counter(s["cwd"] for s in states if s.get("tool") == launcher["icon"]
                             and os.path.isdir(s.get("cwd") or ""))
             cwd = homes.most_common(1)[0][0] if homes else os.path.expanduser("~")
-            forget(data)
+            data.unlink(missing_ok=True)
             # -P: never an openbus of the folder it runs in.
             prompt = PROMPT.format(
                 brief=Path(__file__).with_name("help_prompt.txt"), app=app, data=data,

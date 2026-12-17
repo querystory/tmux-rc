@@ -76,18 +76,18 @@ def test_a_tap_once_it_is_done_asks_it_again_and_nobody_else(tap):
     assert meta(tap)["updating"]
 
 
-def test_a_run_is_left_only_what_the_last_one_asked(tap):
+def test_each_run_starts_without_the_last_ones_data(tap):
     data = help_session.accounts.store_path().with_name("help.json")
     data.parent.mkdir(parents=True)
-    data.write_text(json.dumps({"decisions": [{"question": "Merge the date fix?", "facts": []}],
-                                "ready": [{"pr": {"ref": "example-org/lending#15"}}],
-                                "held": [{"heading": "To send", "items": []}]}))
+    data.write_text("{half writ")
     tap()
-    left = {"last_time": ["Merge the date fix?", "example-org/lending#15"]}
-    assert json.loads(data.read_text()) == left
+    assert not data.exists()
+    data.write_text("{}")
     help_session._asked = 0.0
-    tap(activity="idle")  # a run that wrote nothing leaves it be
-    assert json.loads(data.read_text()) == left
+    assert tap(activity="running")[1] == "working"
+    assert data.exists()  # it may be the one being written
+    assert tap(activity="idle")[1] == "again"
+    assert not data.exists()
 
 
 def out(config: str, resets: float = 1.8e12, window: str = "7d") -> dict:

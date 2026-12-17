@@ -283,6 +283,8 @@ def test_a_run_writes_the_page_and_ends_the_update(run, sample):
     assert (meta["pane"], meta["description"]) == ("%6", sample["headline"])
     assert "updating" not in meta
     assert "One approval frees two releases" in (folder / "index.html").read_text()
+    assert json.loads((folder.parent / "help-last.json").read_text()) == {"asked": [
+        "Merge the due date fix?", "Finish the covers?", "example-org/lending#15"]}
 
 
 def test_bad_data_writes_nothing_and_says_where(run, sample):
@@ -292,6 +294,7 @@ def test_bad_data_writes_nothing_and_says_where(run, sample):
     assert "decisions.0.colour: Extra inputs" in go()
     assert "headline: String should have at most 60" in go()
     assert not folder.exists()
+    assert not (folder.parent / "help-last.json").exists()  # nothing was asked
 
 
 def test_a_pull_request_that_merged_is_no_question(run, monkeypatch):
@@ -363,6 +366,8 @@ def test_an_app_without_the_list_is_no_error(monkeypatch):
 def test_a_held_item_says_how_it_is_known(sample):
     assert ('<small class="how">The log ends in June. Its session last spoke 20 days ago.</small>'
             ) in draw(sample)
+    sample["held"][0]["items"][0]["pane"] = "%8"
+    assert "in June. How long ago its session spoke is not known." in draw(sample)
     del sample["held"][0]["items"][0]["checked"]
     with pytest.raises(ValueError, match=r"held\.0\.items\.0\.checked"):
         help_page.Help(**sample)

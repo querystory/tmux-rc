@@ -25,8 +25,8 @@ or close anything, so leave every session, branch and pull request as you found 
 - Many sessions finish while still holding something: an email to send, a page to look at, a
   choice they mention in passing, a risk they found. The app lists none of these as waiting.
   Pick them out by their headlines and summaries, then read the end of each one's screen.
-- If your data file is there, its `last_time` lists what the last page asked, so you can say in
-  `since` what has changed. Write the new page's data over it.
+- `help-last.json` beside your data file, where there is one, lists what the last page asked, so
+  you can say in `since` what has changed.
 
 2. Check that each thing is still true
 - A question can be hours old, and what a finished session holds can be weeks old. For both,
@@ -34,6 +34,9 @@ or close anything, so leave every session, branch and pull request as you found 
   (`gh pr view`), the branch, the file, the service, or another session that has done it since.
 - What you find settled for one session is settled for every other that waits on it: a login
   that works, say, ends every wait for that login and for whatever was to unlock it.
+- For each thing a session holds, ask what would look different by now if the person had already
+  done it, and look there: a login that answers, a warning that is gone (`<app>/api/prs` has the
+  app's own, in `failed` and `stale`), a pull request merged, a file changed.
 - The app's list already tells each pull request's state, and the program looks up those in
   `ready` and in decisions again. Ask GitHub only about one that a decision turns on.
 - A question that no longer needs the person goes in `settled`, with what settled it. A held
@@ -85,7 +88,8 @@ others      moves that someone else must make: {"id", "title" (48), "note" (90)}
 stuck       what waits behind those: {"id", "title", "note", "pane" (optional), "after": [ids of
             decisions or others], "gives": [ids of gains]}
 gains       what the person gets: {"id", "title", "note"}
-ready       pull requests that only wait to be merged, so approved, green and free of conflicts:
+ready       pull requests that only wait to be merged, so approved, green and free of conflicts,
+            at most 12, those that matter most to the person first; the rest go in left_out:
             {"pr": {...}, "pane", "button": {"label", "pane", "text"}}
 held        finished sessions that hold something: {"heading" (30), "risk": true for risks,
             "items": [{"title" (70), "note" (180), "checked" (140), "pane", "url"}]}
