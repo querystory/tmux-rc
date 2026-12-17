@@ -14,7 +14,6 @@ import itertools
 import json
 import os
 import re
-import shutil
 import signal
 import subprocess
 import threading
@@ -22,7 +21,6 @@ import uuid
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
-from tempfile import TemporaryFile
 from typing import BinaryIO
 
 from .accounts import confined, files, store_path
@@ -72,72 +70,72 @@ def to_codex(transcript: Path, codex: str, home: Path, cwd: str, path: str | Non
     last = ledger.get(str(copy(n)), {})
     if last and busy(last["imported_thread_id"]):
         raise LookupError("it is running on that account, or may be: go to that window")
-    copy(n).parents[4].mkdir(mode=0o700, parents=True, exist_ok=True)
-    # Staged once, so a second import holds the conversation the first one was judged on. The
-    # second copy costs little: since the cut, it is about what fits in one Claude context.
-    with transcript.open("rb") as src, TemporaryFile(dir=copy(n).parents[4]) as staged:
-        unchanged = stage_copy(src, staged, last)
-        thread = _import(staged, copy(n), codex, home, cwd, path)
-        if not thread and last:
-            thread = last["imported_thread_id"] if unchanged else _import(
-                staged, copy(n + 1), codex, home, cwd, path)
+    staged = _place(copy(n))
+    fd = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as out, transcript.open("rb") as src:
+            unchanged = stage_copy(src, out, last)
+        thread = _import(staged, codex, home, cwd, path)
+        if not thread and last and unchanged:
+            thread = last["imported_thread_id"]
+        elif not thread and last:  # the same file: the conversation the first try was judged on
+            staged = staged.rename(_place(copy(n + 1)))
+            thread = _import(staged, codex, home, cwd, path)
+    finally:
+        staged.unlink(missing_ok=True)
     if not thread:
         raise LookupError("Codex's importer found nothing to import in it")
     return thread
 
 
-def _import(staged: BinaryIO, copy: Path, codex: str, home: Path, cwd: str,
-            path: str | None) -> str | None:
-    """Run Codex's importer on what is `staged`, as a file at `copy`; the thread it imported
-    into, if any. The importer reads only $HOME/.claude/projects and resolves links first, so
-    the app-server runs with HOME on the staging dir. Its environment is just these three:
-    never the daemon's keys. Only the copy is removed, before and after: nothing else is ever
-    deleted there."""
-    stage = copy.parents[3]
-    confined([copy], stage)  # no link out of the staging dir, checked before anything is made
+def _place(copy: Path) -> Path:
+    """`copy`, made ready for a staged file. Nothing but the copy is ever deleted there."""
+    confined([copy], copy.parents[3])  # no link out of it, checked before anything is made
     copy.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     # Moves run one at a time (server._MOVES), so a copy already here is a crashed move's.
     copy.unlink(missing_ok=True)
-    fd = os.open(copy, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    return copy
+
+
+def _import(copy: Path, codex: str, home: Path, cwd: str, path: str | None) -> str | None:
+    """Run Codex's importer on the staged `copy`; the thread it imported into, if any. The
+    importer reads only $HOME/.claude/projects and resolves links first, so the app-server
+    runs with HOME on the staging dir. Its environment is just these three: never the
+    daemon's keys."""
+    stage = copy.parents[3]
     env = {"HOME": str(stage), "CODEX_HOME": str(home), "PATH": path or os.defpath}
     items = [{"itemType": "SESSIONS", "description": "tmux-rc move", "cwd": None,
               "details": {"sessions": [{"path": str(copy), "cwd": cwd, "title": None}]}}]
-    try:
-        with os.fdopen(fd, "wb") as f:
-            staged.seek(0)
-            shutil.copyfileobj(staged, f)
-        with subprocess.Popen([codex, "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL, env=env, cwd=stage, text=True,
-                              start_new_session=True) as p:
-            def kill() -> None:  # the whole group: a wrapper's child may hold stdout open
-                with contextlib.suppress(ProcessLookupError):
-                    os.killpg(p.pid, signal.SIGKILL)
-            timer = threading.Timer(IMPORT_S, kill)  # ends the read below with EOF
-            timer.start()
-            try:
-                for msg in ({"id": 0, "method": "initialize",
-                             "params": {"clientInfo": {"name": "tmux-rc", "version": "0"}}},
-                            {"method": "initialized"},
-                            {"id": 1, "method": "externalAgentConfig/import",
-                             "params": {"migrationItems": items}}):
-                    p.stdin.write(json.dumps(msg) + "\n")
-                p.stdin.flush()
-                for line in p.stdout:
-                    m = json.loads(line)
-                    if "error" in m:
-                        raise LookupError("Codex's importer refused it")  # not its words: a path
-                    if m.get("method") == "externalAgentConfig/import/completed":
-                        results = m["params"]["itemTypeResults"]
-                        if any(r.get("failures") for r in results):
-                            raise LookupError("Codex's importer could not import it")
-                        done = [d["target"] for r in results for d in r["successes"]]
-                        return done[-1] if done else None
-            finally:
-                timer.cancel()
-                kill()
-        raise TimeoutError("Codex's importer did not finish")
-    finally:
-        copy.unlink(missing_ok=True)
+    with subprocess.Popen([codex, "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, env=env, cwd=stage, text=True,
+                          start_new_session=True) as p:
+        def kill() -> None:  # the whole group: a wrapper's child may hold stdout open
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(p.pid, signal.SIGKILL)
+        timer = threading.Timer(IMPORT_S, kill)  # ends the read below with EOF
+        timer.start()
+        try:
+            for msg in ({"id": 0, "method": "initialize",
+                         "params": {"clientInfo": {"name": "tmux-rc", "version": "0"}}},
+                        {"method": "initialized"},
+                        {"id": 1, "method": "externalAgentConfig/import",
+                         "params": {"migrationItems": items}}):
+                p.stdin.write(json.dumps(msg) + "\n")
+            p.stdin.flush()
+            for line in p.stdout:
+                m = json.loads(line)
+                if "error" in m:
+                    raise LookupError("Codex's importer refused it")  # not its words: a path
+                if m.get("method") == "externalAgentConfig/import/completed":
+                    results = m["params"]["itemTypeResults"]
+                    if any(r.get("failures") for r in results):
+                        raise LookupError("Codex's importer could not import it")
+                    done = [d["target"] for r in results for d in r["successes"]]
+                    return done[-1] if done else None
+        finally:
+            timer.cancel()
+            kill()
+    raise TimeoutError("Codex's importer did not finish")
 
 
 def _imported(home: Path) -> dict[str, dict]:
