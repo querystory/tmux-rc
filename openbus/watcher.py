@@ -30,6 +30,7 @@ from .classify import (
     prompt_gone,
     question_rows,
     screen_offers,
+    still,
 )
 from .history import AGENT_TOOLS, pane_key
 from .llm import _DEADLINE_S, backing_off, classify_text, summarize_events
@@ -229,7 +230,7 @@ def _fingerprint(text: str) -> str:
     collapsing spacing globally would erase the indentation that distinguishes one
     screen from another (a diff, a tree, nested output)."""
     text = text.rsplit(tmux.VISIBLE_SCREEN, 1)[-1]
-    text = _VOLATILE_RE.sub("", text)
+    text = still(_VOLATILE_RE.sub("", text))
     lines = text.split("\n")
     anchors = [i for i, ln in enumerate(lines) if _CODEX_INPUT_RE.match(ln)]
     if not anchors:
@@ -1477,12 +1478,15 @@ class Watcher:
     def frame_fp(self, text: str, question: dict | None = None) -> str:
         """A capture's hash, as _tick_pane keys its parses. The screen alone: a checkpoint
         keeps its clocks across a parser change, and only its card is versioned
-        (_card_version). With a menu `question`, only its own rows, verbatim
-        (classify.question_rows): the normalized screen can't tell "sleep 10s" from
+        (_card_version). With a `question` that has rows of its own (classify.question_rows),
+        only those, verbatim: the normalized screen can't tell "sleep 10s" from
         "sleep 20s", and an answer token must, yet output still streaming above the menu
-        must not make it look stale."""
+        must not make it look stale. A key question's command may sit above its prompt, so
+        its rows count with the screen."""
         rows = question_rows(question, text) if isinstance(question, dict) else ""
-        return hashlib.sha256((rows or _fingerprint(text)).encode()).hexdigest()
+        if not rows or question.get("answer_style") == "key":
+            rows += _fingerprint(text)
+        return hashlib.sha256(rows.encode()).hexdigest()
 
     @property
     def _card_version(self) -> str:
