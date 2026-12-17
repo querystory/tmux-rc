@@ -157,7 +157,7 @@ def reviews() -> dict[int, list[dict]]:
                 if r["repo_name"] == "tmux-rc" and r["parent_type"] == "pr" and (
                         r["event_type"] == "reviewed" and "### Impact" in r["text"]):
                     found.setdefault(int(r["parent_number"]), []).append(
-                        {**r, "at": when(r["event_at"])})
+                        {**r, "actor": r["actor"], "at": when(r["event_at"])})
     except (OSError, ValueError, LookupError, TypeError, csv.Error) as e:  # or cut off half way
         say(f"The pull request export can't be read ({e!r}), so the file list decides.")
         return {}
@@ -229,8 +229,9 @@ class Live:
         """What the app says of itself, or None when it doesn't answer."""
         host, port = (os.environ.get(f"TMUXRC_{k}") for k in ("HOST", "PORT"))
         host = "127.0.0.1" if host in (None, "0.0.0.0") else host
-        with suppress(OSError, ValueError, LookupError, TypeError), urllib.request.urlopen(
-                f"http://{host}:{port or 18030}/api/state?bg=1", timeout=20) as r:
+        url = f"http://{host}:{port or 18030}/api/state?bg=1"
+        with (suppress(OSError, ValueError, LookupError, TypeError, AttributeError),
+              urllib.request.urlopen(url, timeout=20) as r):
             s = json.load(r)
             read(s)  # raises unless it is what the app answers when it works
             return s
@@ -296,7 +297,8 @@ class Live:
             self.git("checkout", "-q", "--detach", to)
         finally:
             systemctl("reset-failed")  # a version that kept crashing used up the unit's starts
-            systemctl("start")
+            if systemctl("start"):
+                say("systemd didn't start the app.")
         return time.time()
 
     def go_back(self, to: str, before: set[str], tmp: Path) -> str:
@@ -317,9 +319,9 @@ class Live:
         self.git("update-ref", "-d", PREVIOUS)
         since = self.switch(to, undo, newer, CHAT_S)
         if why := self.works(before, since):  # MOVING stays, so `back` can try it again
-            raise Stop(f"went back to {self.label(to)}, and it doesn't work either: {why}.")
+            raise Stop(f"Went back to {self.label(to)}, and it doesn't work either: {why}.")
         self.git("update-ref", "-d", MOVING)
-        return f"went back to {self.label(to)}, and it works"
+        return f"Went back to {self.label(to)}, and it works"
 
     def brings(self, new: str) -> tuple[dict[int, tuple[str, set[str]]], set[str]]:
         """The pull requests that `new` adds to live, {number: (its head, the files it

@@ -2,6 +2,7 @@
 history. The real openbus/history.py opens it; the daemon and systemctl are stand-ins."""
 import csv
 import fcntl
+import io
 import json
 import os
 import shutil
@@ -182,13 +183,13 @@ def test_a_new_format_with_a_way_back_goes_live_and_steps_back(site):
     assert copies(site) == ["files", "history"]
     with sqlite3.connect(site.db) as db:  # written since: going back restores no copy
         db.execute("INSERT INTO visits VALUES ('pane', 'c', 3)")
-    assert "went back" in site.back()
+    assert "Went back" in site.back()
     assert site.head() == was == site.ref(gate.GOOD)
     now = site.rows()
     assert now[1] == 13
     assert now[0]["visits"] == rows[0]["visits"] + 1
     assert now[0]["pane_snoozes"] == 1
-    assert "went back" in site.told[0]
+    assert "Went back" in site.told[0]
     with pytest.raises(gate.Stop, match="no other version"):
         site.back()
 
@@ -292,6 +293,14 @@ def test_an_export_cut_off_half_way_leaves_it_to_the_list(site, capsys, end):
     assert "export can't be read" in capsys.readouterr().out
 
 
+def test_an_export_without_the_reviewer_leaves_it_to_the_list(site):
+    site.commit({"openbus/push.py": "1"}, pr=12)
+    site.review(12, "none")
+    export = site.tmp / "export/activity.csv"
+    export.write_text(export.read_text().replace("actor", "who", 1))
+    stopped(site, "12@")
+
+
 def test_a_change_by_hand_is_not_covered_by_a_reviewed_one_to_the_same_file(site):
     site.commit({"openbus/push.py": "1"}, pr=12)
     site.review(12, "none")
@@ -336,7 +345,7 @@ def test_main_s_news_is_judged_by_pull_request_and_an_unclaimed_change_by_the_li
 def test_a_version_that_does_not_work_goes_back_once(site):
     was, rows = site.head(), site.rows()
     site.commit({"BROKEN": "", "openbus/history.py": HISTORY.read_text() + NOTES + DROP})
-    with pytest.raises(gate.Stop, match=r"went back to .* works"):
+    with pytest.raises(gate.Stop, match=r"Went back to .* works"):
         site.move()
     assert site.head() == was == site.ref(gate.GOOD)
     assert (site.rows()[1], site.rows()[0]["visits"]) == (13, rows[0]["visits"])
@@ -372,13 +381,22 @@ def test_a_step_back_that_did_not_start_can_be_tried_again(site, monkeypatch):
     was = site.head()
     site.commit({"openbus/new.py": ""})
     site.move()
-    monkeypatch.setattr(gate, "systemctl", lambda verb: setattr(site, "up", False) or 0)
+    monkeypatch.setattr(gate, "systemctl", lambda verb: (
+        setattr(site, "up", False) or int(verb == "start")))
     with pytest.raises(gate.Stop, match="doesn't work either"):
         site.back()
     assert "doesn't answer" in site.told[0]
     monkeypatch.setattr(gate, "systemctl", site.systemctl)
     assert "works" in site.back()
     assert site.head() == was
+
+
+@pytest.mark.parametrize("answer", [
+    '{"panes": null}', "[]", '{"panes": [{"pane_id": null}]}', "nonsense"])
+def test_an_answer_that_makes_no_sense_is_no_answer(monkeypatch, tmp_path, answer):
+    monkeypatch.setattr(gate.urllib.request, "urlopen", lambda *_, **__: io.StringIO(answer))
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    assert gate.Live(tmp_path).state() is None
 
 
 def test_some_sessions_may_stay_unread_after_a_restart_but_not_all(site):
