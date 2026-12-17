@@ -33,12 +33,13 @@ export async function moveAll(rows, move, name, stopping, draw) {
   }
 }
 
-const ORDER = ["blocked", "attention", "finished", "stale", "idle", "working"]; // the stuck first, those a move cuts mid-turn last
 const count = (k) => `${k} session${k === 1 ? "" : "s"}`;
 const KEEP = "The old panes keep running until you exit them.";
 
 export function setupMoves({ dialog, agent, accounts, panes, usage, states, licon, logos, bytes, slow, notice, go }) {
   const [title, shut, back, body, foot] = ["h2", "#close-moves", "#moves-back", ".panel-body", ".mv-foot"].map((s) => dialog.querySelector(s));
+  // The list's sections, every one of them: the stuck first, those a move cuts mid-turn last.
+  const order = ["blocked", ...Object.keys(states).filter((s) => !["blocked", "working"].includes(s)), "working"];
   let from, to, targets, rows = [], list = [], step = 0, running = false, stopping = false;
   const mine = (p) => panes().filter((q) => q.tool === p.provider && p.panes.includes(q.pane_id) && !q.ending);
   // Offered while the agent has another signed-in account, and this one sessions to move.
@@ -70,7 +71,7 @@ export function setupMoves({ dialog, agent, accounts, panes, usage, states, lico
   const refused = (r) => `<div class="mv-s refused">${licon("circleAlert")}${words(r, r.why)}</div>`;
 
   function pick() {
-    sheet(`Move from ${accounts.chip(from)}`, ORDER.map((state) => {
+    sheet(`Move from ${accounts.chip(from)}`, order.map((state) => {
       const of = rows.filter((r) => r.state === state);
       return of.length ? `<div class="mv-group"><span>${states[state]}</span><span class="acct-badge" data-s="${state}">${of.length}</span><button type="button" data-all="${state}"></button></div>
         ${state === "working" ? '<p class="mv-note">Moving one copies it mid-turn. The old pane carries on.</p>' : ""}
@@ -164,7 +165,7 @@ export function setupMoves({ dialog, agent, accounts, panes, usage, states, lico
     from = accounts.profile(dir); to = null;
     if (!offered(from)) return notice("There is nothing to move off it now, or nowhere to move it.", 6000);
     const found = mine(from).sort(newestFirst);
-    rows = ORDER.flatMap((state) => found.filter((p) => FILTERS[state](p)).map((pane) => ({ pane, state, on: false }))); // the sheet's order, so the moves' too
+    rows = order.flatMap((state) => found.filter((p) => FILTERS[state](p)).map((pane) => ({ pane, state, on: false }))); // the sheet's order, so the moves' too
     targets = [from.provider, OTHER_AGENT[from.provider]].flatMap((t) => accounts.moveTargets(rows[0].pane.pane_id, from.provider, t));
     pick();
   }

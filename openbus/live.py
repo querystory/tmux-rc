@@ -975,7 +975,7 @@ async def _dispatch(
     try:
         await asyncio.to_thread(
             _input_attempt, pane_id, lambda: tmux.send_keys(*send_args, expected_pid=expected_pid),
-            watcher=watcher)
+            watcher=watcher, reply=submitted)
     except Exception as e:  # report, don't kill the session
         # The error's text can quote the typed text (send-keys argv): speech, so only
         # the class leaves here unless QSDEBUG.

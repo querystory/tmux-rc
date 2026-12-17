@@ -62,6 +62,8 @@ test("the sheet, from a full account's card to its old panes", { skip: !demo && 
     await page.click(".mv-go");
     assert.equal(await page.locator(".mv-go").count(), 1); // only the full meter's
     await page.waitForSelector("#moves-dialog[open]");
+    const work = (await (await fetch(`${api.base}/api/accounts`)).json()).profiles.find((p) => p.dir === "~/.claude");
+    assert.equal(await page.locator("#moves-dialog input").count(), work.panes.length); // whatever its state, each is listed
     assert.equal(await page.locator("#moves-dialog input:checked").count(), 0); // nothing is ticked for you
     await tap('[data-act="move"]'); await foot("Tick the sessions to move first."); // greyed, it says why
     await tap('[data-all="attention"]');
