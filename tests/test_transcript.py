@@ -273,6 +273,17 @@ def test_a_missing_number_is_looked_for_again_only_in_what_is_new(homes, monkeyp
     assert transcript.mentions(pane, SID, 418) is True
 
 
+def test_a_full_memory_of_missing_numbers_drops_only_the_oldest(homes, monkeypatch):
+    path = homes / f"claude/projects/-x/{SID}.jsonl"
+    path.parent.mkdir(parents=True)
+    path.write_text(_line("plan the beds"))
+    monkeypatch.setattr(transcript, "_unsaid", {(path, n): (0, 0) for n in range(1, 1025)})
+    for number in (1, 5000):  # one already held, then a new one
+        assert transcript.mentions(_pane("7"), SID, number) is False
+    assert len(transcript._unsaid) == 1024
+    assert [(path, n) in transcript._unsaid for n in (1, 2, 3, 5000)] == [True, False, True, True]
+
+
 def test_a_resumed_codex_threads_earlier_file_counts(homes):
     day = homes / "codex/sessions/2026/10/09"
     day.mkdir(parents=True)

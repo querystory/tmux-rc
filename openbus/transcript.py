@@ -179,8 +179,9 @@ def _mentions(path: Path, number: int) -> bool | None:
                     break
     except OSError:
         return None
+    _unsaid.pop((path, number), None)  # to the end: the one looked for longest ago goes first
     if len(_unsaid) >= 1024:
-        _unsaid.clear()  # costs each number still missing one whole read
+        _unsaid.pop(next(iter(_unsaid), None), None)
     _unsaid[path, number] = ino, pos
     return False
 
