@@ -239,6 +239,7 @@ actually hit:
 | `138_claude_quota_blocked_after_a_closing_question` | synthetic: an auto-mode turn ending "Want me to merge…?", then the limit hit → `quota_blocked`, no question, not Needs you |
 | `156_claude_decision_list_with_defaults_is_one_ask` | synthetic: a finished auto-mode turn sets out seven decisions with proposed defaults → one text user-wait, at most three reply buttons, none a list row |
 | `220_claude_api_error_stops_the_turn` | synthetic: Claude Code's "⎿ API Error: 529" ends an auto-mode turn mid-task → a text user-wait to retry, the error as headline |
+| `348_claude_login_expired_no_chat_replies` | synthetic: Claude Code answers each message with "Login reached its time limit · Please run /login" → a text user-wait saying the agent is signed out, at most one reply button (`/login`), no chat reply like "Run /login now" |
 | `221_claude_report_closing_line_quotes_a_question` | synthetic: an auto-mode report whose last line ends in a quoted "…?" (a FAQ title it added) → idle, nothing asked |
 | `222_claude_report_ready_to_merge_heading_answered` | synthetic: an auto-mode status report whose last row, "Blocked? No. Ready to merge?", is checklist labels the report answers above → idle, nothing asked |
 | `223_claude_closing_question_outside_auto_mode` | synthetic: a finished turn in accept-edits mode ends "Should I also bump the version?" → a text user-wait with reply buttons |
