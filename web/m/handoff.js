@@ -314,7 +314,7 @@ export function setupHandoff({ request, post, accounts, licon, notice, paneUrl, 
         model: S.model || null,
       }, NO_TIMEOUT);
       if (mine !== seq || !S) return;
-      renderDone(r.pane_id, r.warning);
+      renderDone(r.pane_id, r.warning, r.started !== false);
     } catch (error) {
       if (mine !== seq || !S) return;
       S.error = error.status === undefined ? "Connection lost; check for a new window before trying again." : (error.detail || error.message);
@@ -339,7 +339,7 @@ export function setupHandoff({ request, post, accounts, licon, notice, paneUrl, 
         agent: S.target.key,
       }, NO_TIMEOUT);
       if (mine !== seq || !S) return;
-      renderDone(r.pane_id, r.warning);
+      renderDone(r.pane_id, r.warning, r.started !== false);
     } catch (error) {
       if (mine !== seq || !S) return;
       S.nativeError = error.status === undefined
@@ -351,13 +351,16 @@ export function setupHandoff({ request, post, accounts, licon, notice, paneUrl, 
     }
   }
 
-  function renderDone(newPaneId, warning = "") {
+  function renderDone(newPaneId, warning = "", started = true) {
     const t = S.target, acct = S.account;
-    $("move-title").textContent = `Moved to ${t.label}`;
+    $("move-title").textContent = started ? `Moved to ${t.label}` : `Starting ${t.label}`;
     const note = warning ? ` Note: ${warning}.` : "";
-    showChoices(`${t.label} is running it${acct ? ` on ${acct.name}` : ""} in a new window. This window still runs until it exits.${note}`, [
-      ["Go to the new window", "", () => go(newPaneId)],
-      ["Exit the old pane", "Types /exit here, then goes to the new window", async () => {
+    const lead = started
+      ? `${t.label} is running it${acct ? ` on ${acct.name}` : ""} in a new window. This window still runs until it exits.${note}`
+      : `${t.label} was opened${acct ? ` on ${acct.name}` : ""} in a new window, but has not finished starting yet. Check the new window before closing this one.${note}`;
+    const choices = [["Go to the new window", "", () => go(newPaneId)]];
+    if (started) {
+      choices.push(["Exit the old pane", "Types /exit here, then goes to the new window", async () => {
         try {
           await post(paneUrl(S.pane.pane_id, "exit"), {
             birth: S.pane.birth,
@@ -368,8 +371,9 @@ export function setupHandoff({ request, post, accounts, licon, notice, paneUrl, 
           failed("exit the old pane", "the old pane may have exited.", error);
         }
         go(newPaneId);
-      }],
-    ]);
+      }]);
+    }
+    showChoices(lead, choices);
   }
 
   async function open(pane) {

@@ -309,8 +309,9 @@ the quota that running out of is a main reason to move.
 Crossing vendors is a consent decision, unlike an account move. The last step of the sheet
 says the conversation, tool output included, goes from one vendor to the other, and gives
 the transcript's size; nothing is sent before that tap. AI-compacted handoff across all
-seven harnesses, editable briefs, target-only compaction, and automatic fallback when native
-import fails are designed in [cross-harness handoff](cross-harness-handoff.md).
+seven harnesses, editable briefs, target-only compaction, and fallback to AI Handoff when
+native import fails (opening the handoff configuration screen and requiring a separate
+confirmation before sending) are designed in [cross-harness handoff](cross-harness-handoff.md).
 
 ## Safety
 

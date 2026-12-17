@@ -16,8 +16,10 @@ import os
 import secrets
 import signal
 import subprocess
+import tempfile
 import threading
 import time
+from collections import deque
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -47,7 +49,9 @@ RECENT_TURNS = 12
 RECENT_TURN_CHARS = 8_000
 TURN_READ_CAP = 12_000  # cap per turn during streaming extraction to bound memory
 TOOL_RESULT_CHARS = 1_000
-MAX_JSONL_LINE = 4 << 20  # skip >4 MiB lines (e.g. 100 MB inline images) before json.loads
+MAX_JSONL_LINE = 1 << 20  # read/drain >1 MiB JSONL records in chunks so inline images never OOM
+MIDDLE_SAMPLE_CAP = 24  # bounded reservoir of middle assistant turns kept during streaming
+SECTION_REQ_BYTES = 2_000  # individual cap for goal and next_step so neither crowds out closing
 SCREEN_LINES = 2_000
 SCREEN_CHARS = 32_000
 GIT_TIMEOUT_S = 5.0
@@ -72,12 +76,16 @@ HARNESSES: dict[str, Harness] = {
     "claude": Harness(
         "claude", "Claude Code", "Anthropic", "claude",
         ("claude", "-p", "--no-session-persistence", "--strict-mcp-config",
-         "--tools", "", "--output-format", "text"),
+         "--setting-sources", "", "--settings", '{"disableAllHooks": true}',
+         "--disable-slash-commands", "--tools", "", "--output-format", "text"),
     ),
     "codex": Harness(
         "codex", "Codex", "OpenAI", "codex",
         ("codex", "exec", "--ephemeral", "--sandbox", "read-only",
-         "--skip-git-repo-check", "--ignore-user-config", "-"),
+         "--skip-git-repo-check", "--ignore-user-config",
+         "--disable", "hooks", "--disable", "plugins",
+         "--disable", "shell_tool", "--disable", "apps",
+         "-c", "mcp_servers={}", "-"),
     ),
     "omp": Harness("omp", "omp", "Anthropic/OpenAI", "omp", None),
     "opencode": Harness("opencode", "OpenCode", "OpenCode", "opencode", None),
@@ -109,6 +117,7 @@ class Source:
     screen_tail: str
     raw_bytes: int
     prs: tuple[str, ...] = ()
+    truncated: bool = False
 
     @property
     def evidence_kind(self) -> str:
@@ -185,11 +194,18 @@ def _cmdline_flag(pid: int, flags: tuple[str, ...]) -> str:
     return ""
 
 
-def _iter_json_lines(path: Path) -> Iterator[dict]:
-    """Stream JSON objects line by line, skipping >MAX_JSONL_LINE blobs to bound memory."""
+def _iter_json_lines(path: Path, omitted: list[bool] | None = None) -> Iterator[dict]:
+    """Stream JSON objects in bounded reads, draining >MAX_JSONL_LINE blobs in 64 KiB chunks."""
     with contextlib.suppress(OSError), path.open("rb") as f:
-        for raw in f:
-            if len(raw) > MAX_JSONL_LINE:
+        while raw := f.readline(MAX_JSONL_LINE + 1):
+            oversized = len(raw) > MAX_JSONL_LINE
+            if oversized and not raw.endswith(b"\n"):
+                while tail := f.readline(65_536):
+                    if tail.endswith(b"\n"):
+                        break
+            if oversized:
+                if omitted is not None:
+                    omitted[0] = True
                 continue
             try:
                 row = json.loads(raw.decode("utf-8", errors="replace"))
@@ -199,27 +215,98 @@ def _iter_json_lines(path: Path) -> Iterator[dict]:
                 yield row
 
 
-def _append_bounded(turns: list[tuple[str, str]], role: str, text: str) -> None:
-    text = text.strip()
-    if not text:
-        return
-    if len(text) > TURN_READ_CAP:
-        text = text[:TURN_READ_CAP] + "\n[...cut...]"
-    if turns and turns[-1][0] == role:
-        prev = turns[-1][1]
-        if len(prev) < TURN_READ_CAP:
-            joined = prev + "\n\n" + text
-            if len(joined) > TURN_READ_CAP:
-                joined = joined[:TURN_READ_CAP] + "\n[...cut...]"
-            turns[-1] = (role, joined)
-    else:
-        turns.append((role, text))
+class _TurnBuffer:
+    """Bounded streaming turn collector: keeps first ask, human steering up to HUMAN_TOTAL_CHARS,
+    sampled middle assistant turns, and the latest RECENT_TURNS without holding the whole file."""
+
+    def __init__(self) -> None:
+        self.truncated = False
+        self._active_role: str | None = None
+        self._active_text = ""
+        self._count = 0
+        self._first: tuple[int, str, str] | None = None
+        self._users: dict[int, str] = {}
+        self._user_chars = 0
+        self._recent: deque[tuple[int, str, str]] = deque()
+        self._middle: list[tuple[int, str, str]] = []
+
+    def add(self, role: str, text: str) -> None:
+        text = text.strip()
+        if not text:
+            return
+        if len(text) > TURN_READ_CAP:
+            text = text[:TURN_READ_CAP] + "\n[...cut...]"
+            self.truncated = True
+        if self._active_role == role:
+            if len(self._active_text) < TURN_READ_CAP:
+                joined = self._active_text + "\n\n" + text
+                if len(joined) > TURN_READ_CAP:
+                    joined = joined[:TURN_READ_CAP] + "\n[...cut...]"
+                    self.truncated = True
+                self._active_text = joined
+            else:
+                self.truncated = True
+            return
+        self._flush()
+        self._active_role = role
+        self._active_text = text
+
+    def _flush(self) -> None:
+        if self._active_role is None:
+            return
+        idx, role, text = self._count, self._active_role, self._active_text
+        self._count += 1
+        self._active_role = None
+        self._active_text = ""
+        if idx == 0:
+            self._first = (0, role, text)
+            return
+        if role == "user":
+            if self._user_chars + len(text) <= HUMAN_TOTAL_CHARS:
+                self._users[idx] = text
+                self._user_chars += len(text)
+            else:
+                self.truncated = True
+        self._recent.append((idx, role, text))
+        if len(self._recent) > RECENT_TURNS:
+            ev_idx, ev_role, ev_text = self._recent.popleft()
+            if ev_idx not in self._users:
+                if ev_role == "assistant":
+                    if len(ev_text) > 2_000:
+                        self.truncated = True
+                        cut = ev_text[:2_000] + "\n[...cut...]"
+                    else:
+                        cut = ev_text
+                    self._middle.append((ev_idx, ev_role, cut))
+                    if len(self._middle) > MIDDLE_SAMPLE_CAP * 2:
+                        self._middle = self._middle[::2]
+                        self.truncated = True
+                else:
+                    self.truncated = True
+
+    def finish(self) -> tuple[list[tuple[str, str]], bool]:
+        self._flush()
+        chosen: dict[int, tuple[str, str]] = {}
+        if self._first is not None:
+            chosen[0] = (self._first[1], self._first[2])
+        for idx, text in self._users.items():
+            chosen[idx] = ("user", text)
+        for idx, role, text in self._middle[:MIDDLE_SAMPLE_CAP]:
+            chosen.setdefault(idx, (role, text))
+        if len(self._middle) > MIDDLE_SAMPLE_CAP:
+            self.truncated = True
+        for idx, role, text in self._recent:
+            chosen[idx] = (role, text)
+        if len(chosen) < self._count:
+            self.truncated = True
+        ordered = [chosen[i] for i in sorted(chosen)]
+        return ordered, self.truncated
 
 
-def _claude_turns(path: Path) -> list[tuple[str, str]]:
-    """Stream normalized (role, text) turns from a Claude Code JSONL transcript."""
-    turns: list[tuple[str, str]] = []
-    for e in _iter_json_lines(path):
+def _claude_turns(path: Path) -> tuple[list[tuple[str, str]], bool]:
+    """Stream bounded (role, text) turns from a Claude Code JSONL transcript."""
+    buf, omitted = _TurnBuffer(), [False]
+    for e in _iter_json_lines(path, omitted):
         if e.get("isSidechain") or e.get("isMeta"):
             continue
         kind = e.get("type")
@@ -230,7 +317,7 @@ def _claude_turns(path: Path) -> list[tuple[str, str]]:
         if kind == "user":
             if transcript._typed(e):  # noqa: SLF001 - shared human-prompt predicate
                 if text := transcript._words(content):  # noqa: SLF001
-                    _append_bounded(turns, "user", text)
+                    buf.add("user", text)
             elif isinstance(content, list):
                 results = []
                 for block in content:
@@ -240,7 +327,7 @@ def _claude_turns(path: Path) -> list[tuple[str, str]]:
                             prefix = "[tool error] " if block.get("is_error") else "[tool] "
                             results.append(prefix + body.strip()[:TOOL_RESULT_CHARS])
                 if results:
-                    _append_bounded(turns, "assistant", "\n".join(results))
+                    buf.add("assistant", "\n".join(results))
         else:
             parts: list[str] = []
             if isinstance(content, str) and content.strip():
@@ -255,15 +342,16 @@ def _claude_turns(path: Path) -> list[tuple[str, str]]:
                     elif line := transcript._tool_line(block):  # noqa: SLF001
                         parts.append(line)
             if parts:
-                _append_bounded(turns, "assistant", "\n".join(parts))
-    return turns
+                buf.add("assistant", "\n".join(parts))
+    turns, trunc = buf.finish()
+    return turns, trunc or omitted[0]
 
 
-def _codex_turns(rollouts: list[Path]) -> list[tuple[str, str]]:
-    """Stream Codex rollout segments, skipping >MAX_JSONL_LINE lines and bounding turn size."""
-    turns: list[tuple[str, str]] = []
+def _codex_turns(rollouts: list[Path]) -> tuple[list[tuple[str, str]], bool]:
+    """Stream Codex rollout segments in bounded chunks, tracking oversized omissions."""
+    buf, omitted = _TurnBuffer(), [False]
     for log in rollouts:
-        for d in _iter_json_lines(log):
+        for d in _iter_json_lines(log, omitted):
             p = d.get("payload")
             if not isinstance(p, dict):
                 continue
@@ -273,27 +361,28 @@ def _codex_turns(rollouts: list[Path]) -> list[tuple[str, str]]:
                 text = (agent_move._text(item.get("content"))  # noqa: SLF001
                         or agent_move._text(item.get("message")))  # noqa: SLF001
                 if text:
-                    _append_bounded(turns, "user", text)
+                    buf.add("user", text)
             elif kind != "response_item":
                 continue
             elif t == "message" and p.get("role") == "assistant":
                 if text := agent_move._text(p.get("content")):  # noqa: SLF001
-                    _append_bounded(turns, "assistant", text)
+                    buf.add("assistant", text)
             elif t in agent_move.TOOL:
                 body = agent_move._text(p.get(agent_move.TOOL[t]))  # noqa: SLF001
-                _append_bounded(turns, "assistant", f"> {p.get('name') or 'tool'} {body[:200]}")
+                buf.add("assistant", f"> {p.get('name') or 'tool'} {body[:200]}")
             elif t in ("function_call_output", "custom_tool_call_output"):
                 body = agent_move._text(p.get("output"))  # noqa: SLF001
                 if body.strip():
                     out = body.strip()[:TOOL_RESULT_CHARS]
-                    _append_bounded(turns, "assistant", f"[tool] {out}")
-    return turns
+                    buf.add("assistant", f"[tool] {out}")
+    turns, trunc = buf.finish()
+    return turns, trunc or omitted[0]
 
 
-def _omp_turns(path: Path) -> list[tuple[str, str]]:
-    """Stream normalized (role, text) turns from an omp JSONL session."""
-    turns: list[tuple[str, str]] = []
-    for e in _iter_json_lines(path):
+def _omp_turns(path: Path) -> tuple[list[tuple[str, str]], bool]:
+    """Stream bounded (role, text) turns from an omp JSONL session."""
+    buf, omitted = _TurnBuffer(), [False]
+    for e in _iter_json_lines(path, omitted):
         if e.get("type") != "message":
             continue
         msg = e.get("message")
@@ -302,19 +391,20 @@ def _omp_turns(path: Path) -> list[tuple[str, str]]:
         role = msg.get("role")
         if role == "user" and not msg.get("synthetic") and msg.get("attribution") != "agent":
             if text := transcript._words(msg.get("content")):  # noqa: SLF001
-                _append_bounded(turns, "user", text)
+                buf.add("user", text)
         elif role == "assistant" and (text := transcript._words(msg.get("content"))):  # noqa: SLF001
-            _append_bounded(turns, "assistant", text)
-    return turns
+            buf.add("assistant", text)
+    turns, trunc = buf.finish()
+    return turns, trunc or omitted[0]
 
 
 def _freehand_turns(
     session_dir: Path,
     root: Path | None = None,
-) -> tuple[list[tuple[str, str]], list[Path]]:
+) -> tuple[list[tuple[str, str]], list[Path], bool]:
     """Extract turns from a Freehand session folder (items/messages in transcript.json, or
     messages.json fallback), confining every file under `root` when given."""
-    turns: list[tuple[str, str]] = []
+    buf = _TurnBuffer()
     used: list[Path] = []
     tpath = session_dir / "transcript.json"
     if tpath.exists():
@@ -335,25 +425,28 @@ def _freehand_turns(
                 if role in ("user", "assistant"):
                     text = transcript._words(m.get("content")) or str(m.get("text") or "")  # noqa: SLF001
                     if text.strip():
-                        _append_bounded(turns, role, text)
+                        buf.add(role, text)
+    turns, trunc = buf.finish()
     if not turns and (mpath := session_dir / "messages.json").exists():
         if root is not None:
             _confine_files([mpath], root)
         elif mpath.is_symlink():
             raise ValueError("a session transcript file is a symlink or not a regular file")
         used.append(mpath)
+        buf2 = _TurnBuffer()
         with contextlib.suppress(OSError, ValueError):
             raw = json.loads(mpath.read_text(encoding="utf-8", errors="replace"))
             if isinstance(raw, list):
                 for m in raw:
                     if isinstance(m, dict) and isinstance(m.get("text"), str):
-                        _append_bounded(turns, "user", m["text"])
-    return turns, used
+                        buf2.add("user", m["text"])
+        turns, trunc = buf2.finish()
+    return turns, used, trunc
 
 
-def _gemini_turns(path: Path) -> list[tuple[str, str]]:
+def _gemini_turns(path: Path) -> tuple[list[tuple[str, str]], bool]:
     """Extract turns from a Gemini CLI auto-saved session JSON file."""
-    turns: list[tuple[str, str]] = []
+    buf = _TurnBuffer()
     with contextlib.suppress(OSError, ValueError):
         data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
         msgs = data.get("messages") if isinstance(data, dict) else None
@@ -367,23 +460,54 @@ def _gemini_turns(path: Path) -> list[tuple[str, str]]:
                 continue
             text = transcript._words(m.get("content")) or str(m.get("text") or "")  # noqa: SLF001
             if text.strip():
-                _append_bounded(turns, role, text)
-    return turns
+                buf.add(role, text)
+    return buf.finish()
 
 
-def _opencode_turns(session_id: str) -> tuple[list[tuple[str, str]], int]:
-    """Read an OpenCode session via `opencode export <id>` (no SQLite driver needed)."""
+def _opencode_env_and_bin(agent: LiveAgent | None) -> tuple[str, dict[str, str]]:
+    """Resolve OpenCode's executable and XDG/HOME environment from the live source pane."""
+    env = tmux.safe_env()
+    binary = "opencode"
+    if agent is None:
+        return binary, env
+    pane_env = _proc_env(
+        agent.pid,
+        ("XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "HOME", "PATH"),
+    )
+    for k, v in pane_env.items():
+        if v:
+            env[k] = v
+    with contextlib.suppress(OSError):
+        exe = os.readlink(f"/proc/{agent.pid}/exe")
+        if os.path.basename(exe) == "opencode" and os.access(exe, os.X_OK):
+            binary = exe
+    if binary == "opencode":
+        args = [a for a in tmux.proc_read(agent.pid, "cmdline").split("\0") if a]
+        if args and os.path.isabs(args[0]) and os.path.basename(args[0]) == "opencode":
+            if os.access(args[0], os.X_OK):
+                binary = args[0]
+        elif found := _which("opencode", env.get("PATH", "")):
+            binary = found
+    return binary, env
+
+
+def _opencode_turns(
+    session_id: str,
+    agent: LiveAgent | None = None,
+) -> tuple[list[tuple[str, str]], int, bool]:
+    """Read an OpenCode session via the live pane's `opencode export <id>`."""
     if not _safe_id(session_id):
-        return [], 0
+        return [], 0, False
+    binary, env = _opencode_env_and_bin(agent)
     try:
         out = subprocess.run(
-            ["opencode", "export", session_id], capture_output=True, text=True,
-            errors="replace", timeout=5, check=True, env=tmux.safe_env(),
+            [binary, "export", session_id], capture_output=True, text=True,
+            errors="replace", timeout=5, check=True, env=env,
         ).stdout
         data = json.loads(out)
     except (OSError, subprocess.SubprocessError, ValueError):
-        return [], 0
-    turns: list[tuple[str, str]] = []
+        return [], 0, False
+    buf = _TurnBuffer()
     msgs = data.get("messages") if isinstance(data, dict) else None
     for m in msgs if isinstance(msgs, list) else []:
         if not isinstance(m, dict):
@@ -397,18 +521,19 @@ def _opencode_turns(session_id: str) -> tuple[list[tuple[str, str]], int]:
                  and p.get("type") == "text" and not p.get("synthetic")
                  and not p.get("ignored") and isinstance(p.get("text"), str) and p["text"].strip()]
         if texts:
-            _append_bounded(turns, role, "\n".join(texts))
-    return turns, len(out.encode("utf-8", errors="replace"))
+            buf.add(role, "\n".join(texts))
+    turns, trunc = buf.finish()
+    return turns, len(out.encode("utf-8", errors="replace")), trunc
 
 
-def _agy_turns(path: Path) -> list[tuple[str, str]]:
+def _agy_turns(path: Path) -> tuple[list[tuple[str, str]], bool]:
     """Stream turns from an Antigravity CLI transcript.jsonl (USER_INPUT / PLANNER_RESPONSE)."""
-    turns: list[tuple[str, str]] = []
-    for e in _iter_json_lines(path):
+    buf, omitted = _TurnBuffer(), [False]
+    for e in _iter_json_lines(path, omitted):
         kind = e.get("type")
         if kind == "USER_INPUT":
             if text := transcript._words(e.get("content")):  # noqa: SLF001
-                _append_bounded(turns, "user", text)
+                buf.add("user", text)
         elif kind == "PLANNER_RESPONSE":
             parts: list[str] = []
             if text := transcript._words(e.get("content")):  # noqa: SLF001
@@ -418,8 +543,9 @@ def _agy_turns(path: Path) -> list[tuple[str, str]]:
                     f"> {c['name']}" for c in calls[:6] if isinstance(c, dict) and c.get("name")
                 )
             if parts:
-                _append_bounded(turns, "assistant", "\n".join(parts))
-    return turns
+                buf.add("assistant", "\n".join(parts))
+    turns, trunc = buf.finish()
+    return turns, trunc or omitted[0]
 
 
 def _open_fd_match(pane_pid: str, root: Path, suffix: str) -> Path | None:
@@ -448,65 +574,78 @@ def _freehand_home(agent: LiveAgent | None) -> Path:
                 or Path(env.get("HOME") or Path.home()) / ".freehand")
 
 
-def _resolve_freehand_session(pane: tmux.Pane, agent: LiveAgent | None, cwd: str) -> str:
-    """Resolve a live Freehand pane's session id from argv, open fd, or unambiguous active dir."""
+def _resolve_freehand_session(pane: tmux.Pane, agent: LiveAgent | None) -> str:
+    """Resolve a live Freehand pane's session id from pane-specific proof only (argv or open fd).
+    Never guesses from cwd/mtime across sessions sharing a checkout."""
     if agent is None:
         return ""
     if sid := _cmdline_flag(agent.pid, ("--resume", "-r")):
         return sid
     root = _freehand_home(agent) / "sessions"
-    if not root.is_dir():
-        return ""
-    if found := _open_fd_match(pane.pid, root, ".json"):
+    if root.is_dir() and (found := _open_fd_match(pane.pid, root, ".json")):
         rel = found.resolve().relative_to(root.resolve())
         if rel.parts and _safe_id(rel.parts[0]):
             return rel.parts[0]
-    began = tmux.started_at(agent.start) if agent.start else 0.0
-    matches: list[str] = []
-    for meta in root.glob("*/session.json"):
-        if meta.is_symlink() or not meta.is_file():
-            continue
-        with contextlib.suppress(OSError, ValueError):
-            info = json.loads(meta.read_text(encoding="utf-8", errors="replace"))
-            if not isinstance(info, dict) or info.get("cwd") != cwd:
-                continue
-            st_meta = meta.parent / ".state/meta.json"
-            latest = max(
-                p.stat().st_mtime for p in (meta, meta.parent / "messages.json",
-                                            meta.parent / "transcript.json", st_meta)
-                if p.is_file() and not p.is_symlink()
-            )
-            if began and latest >= began - 2.0 and _safe_id(meta.parent.name):
-                matches.append(meta.parent.name)
-    return matches[0] if len(matches) == 1 else ""
+    return ""
 
 
-def _resolve_opencode_session(agent: LiveAgent | None, cwd: str) -> str:
-    """Resolve a live OpenCode pane's session id from argv or unambiguous active DB row."""
+def _resolve_opencode_session(agent: LiveAgent | None) -> str:
+    """Resolve a live OpenCode pane's session id from pane-specific proof only (--session/-s).
+    Never guesses from cwd/mtime across panes sharing a checkout."""
     if agent is None:
         return ""
-    if sid := _cmdline_flag(agent.pid, ("--session", "-s")):
-        return sid
-    if not cwd or not agent.start:
+    return _cmdline_flag(agent.pid, ("--session", "-s"))
+
+
+def _omp_root(agent: LiveAgent | None) -> Path:
+    env = _proc_env(agent.pid, ("PI_CODING_AGENT_DIR", "HOME")) if agent else {}
+    return Path(env.get("PI_CODING_AGENT_DIR") or os.environ.get("PI_CODING_AGENT_DIR")
+                or Path(env.get("HOME") or Path.home()) / ".omp/agent") / "sessions"
+
+
+def _gemini_tmp(agent: LiveAgent | None) -> Path:
+    env = _proc_env(agent.pid, plan_usage.GOOGLE_ENV["gemini"][1]) if agent else {}
+    return google_quota._home(env) / ".gemini/tmp"  # noqa: SLF001 - matches Gemini CLI home
+
+
+def _agy_root(agent: LiveAgent | None) -> Path:
+    env = _proc_env(agent.pid, ("HOME",)) if agent else {}
+    return Path(env.get("HOME") or Path.home()) / ".gemini/antigravity-cli/brain"
+
+
+def pane_session_id(
+    pane: tmux.Pane,
+    live: LiveAgent,
+    session: expunge.Session | None = None,
+) -> str:
+    """Resolve the pane's live conversation ID independently from /proc (never client input)."""
+    tool = live.tool
+    if tool in ("claude", "codex"):
+        return session.session_id if session else ""
+    if tool == "omp":
+        if found := _open_fd_match(pane.pid, _omp_root(live), ".jsonl"):
+            _, _, tail = found.stem.partition("_")
+            return tail or found.stem
         return ""
-    began_ms = int((tmux.started_at(agent.start) - 2.0) * 1000)
-    query = "select id, directory, time_updated from session where parent_id is null"
-    try:
-        out = subprocess.run(
-            ["opencode", "db", "--pure", "--format", "json", query],
-            capture_output=True, text=True, errors="replace", timeout=3, check=True,
-            env=tmux.safe_env(),
-        ).stdout
-        rows = json.loads(out)
-    except (OSError, subprocess.SubprocessError, ValueError):
+    if tool == "freehand":
+        return _resolve_freehand_session(pane, live)
+    if tool == "opencode":
+        return _resolve_opencode_session(live)
+    if tool == "gemini":
+        if found := _open_fd_match(pane.pid, _gemini_tmp(live), ".json"):
+            return found.stem
         return ""
-    matches = [
-        str(r["id"]) for r in (rows if isinstance(rows, list) else [])
-        if isinstance(r, dict) and r.get("directory") == cwd
-        and isinstance(r.get("time_updated"), int | float) and r["time_updated"] >= began_ms
-        and _safe_id(str(r.get("id") or ""))
-    ]
-    return matches[0] if len(matches) == 1 else ""
+    if tool == "antigravity":
+        if sid := _cmdline_flag(live.pid, ("--conversation", "--resume", "-r")):
+            return sid
+        root = _agy_root(live)
+        if found := _open_fd_match(pane.pid, root, "transcript.jsonl"):
+            with contextlib.suppress(ValueError):
+                rel = found.resolve().relative_to(root.resolve())
+                if rel.parts and _safe_id(rel.parts[0]):
+                    return rel.parts[0]
+        return ""
+    return ""
 
 
 def extract_source(
@@ -514,19 +653,20 @@ def extract_source(
     tool: str,
     title: str = "",
     session: expunge.Session | None = None,
-    session_id: str = "",
     prs: list[str] | None = None,
     agent: LiveAgent | None = None,
     *,
     include_screen: bool = True,
 ) -> Source:
-    """Gather conversation turns (or screen fallback) from any of the 7 harnesses, read-only."""
+    """Gather bounded conversation turns (or screen fallback) from the live pane, read-only.
+    Always resolves the conversation ID from the live pane — never accepts a client override."""
     cwd = pane.cwd
     harness = tool if tool in HARNESSES else (session.harness if session else tool or "unknown")
-    sid = session.session_id if session else session_id
+    sid = session.session_id if session else ""
     paths: list[Path] = []
     turns: list[tuple[str, str]] = []
     raw_bytes = 0
+    truncated = False
 
     if session and session.harness == "claude":
         logs = sorted(p for p in accounts.files(session, session.root)
@@ -535,7 +675,7 @@ def extract_source(
             _confine_files(logs, session.root)
             latest = max(logs, key=lambda p: p.stat().st_mtime)
             paths = [latest]
-            turns = _claude_turns(latest)
+            turns, truncated = _claude_turns(latest)
             raw_bytes = latest.stat().st_size
     elif session and session.harness == "codex":
         logs = sorted((p for p in accounts.files(session, session.root)
@@ -543,45 +683,40 @@ def extract_source(
         if logs:
             _confine_files(logs, session.root)
             paths = logs
-            turns = _codex_turns(logs)
+            turns, truncated = _codex_turns(logs)
             raw_bytes = sum(p.stat().st_size for p in logs)
     elif harness == "omp":
-        env = _proc_env(agent.pid, ("PI_CODING_AGENT_DIR", "HOME")) if agent else {}
-        omp_root = Path(env.get("PI_CODING_AGENT_DIR") or os.environ.get("PI_CODING_AGENT_DIR")
-                        or Path(env.get("HOME") or Path.home()) / ".omp/agent") / "sessions"
-        found = _open_fd_match(pane.pid, omp_root, ".jsonl")
+        found = _open_fd_match(pane.pid, _omp_root(agent), ".jsonl")
         if found:
             paths = [found]
-            turns = _omp_turns(found)
+            turns, truncated = _omp_turns(found)
             raw_bytes = found.stat().st_size
-            if not sid:
-                _, _, tail = found.stem.partition("_")
-                sid = tail or found.stem
+            _, _, tail = found.stem.partition("_")
+            sid = tail or found.stem
     elif harness == "freehand":
-        sid = sid or _resolve_freehand_session(pane, agent, cwd)
+        sid = _resolve_freehand_session(pane, agent)
         if _safe_id(sid):
             fh_root = _freehand_home(agent) / "sessions"
             fh_dir = fh_root / sid
             if fh_dir.is_dir() and not fh_dir.is_symlink():
                 with contextlib.suppress(ValueError):
                     accounts.confined([fh_dir], fh_root)
-                    turns, paths = _freehand_turns(fh_dir, root=fh_root)
+                    turns, paths, truncated = _freehand_turns(fh_dir, root=fh_root)
                     raw_bytes = sum(p.stat().st_size for p in paths)
     elif harness == "opencode":
-        sid = sid or _resolve_opencode_session(agent, cwd)
+        sid = _resolve_opencode_session(agent)
         if _safe_id(sid):
-            turns, raw_bytes = _opencode_turns(sid)
+            turns, raw_bytes, truncated = _opencode_turns(sid, agent=agent)
     elif harness == "gemini":
-        env = _proc_env(agent.pid, plan_usage.GOOGLE_ENV["gemini"][1]) if agent else {}
-        g_home = google_quota._home(env)  # noqa: SLF001 - matches Gemini CLI's home resolution
-        found = _open_fd_match(pane.pid, g_home / ".gemini/tmp", ".json")
+        found = _open_fd_match(pane.pid, _gemini_tmp(agent), ".json")
         if found:
             paths = [found]
-            turns = _gemini_turns(found)
+            turns, truncated = _gemini_turns(found)
             raw_bytes = found.stat().st_size
+            sid = found.stem
     elif harness == "antigravity":
-        agy_root = Path.home() / ".gemini/antigravity-cli/brain"
-        if not sid and agent:
+        agy_root = _agy_root(agent)
+        if agent:
             sid = _cmdline_flag(agent.pid, ("--conversation", "--resume", "-r"))
         found = None
         if _safe_id(sid):
@@ -592,9 +727,14 @@ def extract_source(
                     found = cand
         if found is None:
             found = _open_fd_match(pane.pid, agy_root, "transcript.jsonl")
+            if found is not None:
+                with contextlib.suppress(ValueError):
+                    rel = found.resolve().relative_to(agy_root.resolve())
+                    if rel.parts and _safe_id(rel.parts[0]):
+                        sid = rel.parts[0]
         if found:
             paths = [found]
-            turns = _agy_turns(found)
+            turns, truncated = _agy_turns(found)
             raw_bytes = found.stat().st_size
 
     screen_tail = ""
@@ -613,6 +753,7 @@ def extract_source(
         screen_tail=screen_tail,
         raw_bytes=raw_bytes,
         prs=tuple(dict.fromkeys(prs or ())),
+        truncated=truncated,
     )
 
 
@@ -622,9 +763,9 @@ def select_evidence(source: Source, limit: int = INPUT_CHARS) -> tuple[str, bool
     turns = list(source.turns)
     if not turns:
         body = source.screen_tail.strip() or "(No transcript or screen text captured.)"
-        return f"<screen>\n{body[:limit]}\n</screen>", len(body) > limit
+        return f"<screen>\n{body[:limit]}\n</screen>", source.truncated or len(body) > limit
 
-    truncated = False
+    truncated = source.truncated
 
     def fmt(idx: int, role: str, text: str, cap: int) -> str:
         nonlocal truncated
@@ -764,12 +905,11 @@ def _compact_daemon(system: str, payload: str) -> dict:
 def _compact_target(
     target_harness: str,
     target_dir: Path | None,
-    cwd: str,
     path: str | None,
     system: str,
     payload: str,
 ) -> dict:
-    """Compact using a verified tool-free/read-only target CLI in headless no-persist mode."""
+    """Compact using a verified isolated target CLI in an empty temp working directory."""
     spec = HARNESSES.get(target_harness)
     if spec is None or not spec.target_compact:
         raise ValueError(f"{target_harness} does not support target-only headless compaction")
@@ -790,11 +930,15 @@ def _compact_target(
         else:
             env[var] = str(target_dir)
     combined = f"{system}\n\n---\n\n{payload}\n"
-    with subprocess.Popen(
-        argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        env=env, cwd=cwd if os.path.isdir(cwd) else None, text=True,
-        errors="replace", start_new_session=True,
-    ) as proc:
+    # Always run inside a fresh empty 0700 temp directory, never the source checkout, so no
+    # project hooks, .claude/.codex configs, MCP configs, or repo instructions can load.
+    with (
+        tempfile.TemporaryDirectory(prefix="tmux-rc-compact-") as isolated_cwd,
+        subprocess.Popen(
+            argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env=env, cwd=isolated_cwd, text=True, errors="replace", start_new_session=True,
+        ) as proc,
+    ):
         def kill() -> None:
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(proc.pid, signal.SIGKILL)
@@ -896,17 +1040,20 @@ def render_brief(
         "brief plan, and wait for confirmation if anything looks out of sync (the previous "
         "pane may still be open in this folder)."
     )
+    closing_bytes = len(("\n\n" + closing).encode("utf-8"))
+    body_limit = max(0, limit - closing_bytes)
+    req_cap = min(SECTION_REQ_BYTES, max(120, body_limit // 3))
 
     head_parts: list[str] = [header_block]
     if focus.strip():
-        head_parts.append(f"User focus for this handoff:\n{focus.strip()[:1000]}")
+        focus_block = f"User focus for this handoff:\n{focus.strip()[:1000]}"
+        head_parts.append(_fit_bytes(focus_block, req_cap))
     if goal := str(sections.get("goal") or "").strip():
-        head_parts.append(f"Goal:\n{goal}")
+        head_parts.append(_fit_bytes(f"Goal:\n{goal}", req_cap))
 
-    tail_parts: list[str] = []
+    next_parts: list[str] = []
     if nxt := str(sections.get("next_step") or "").strip():
-        tail_parts.append(f"Immediate next step:\n{nxt}")
-    tail_parts.append(closing)
+        next_parts.append(_fit_bytes(f"Immediate next step:\n{nxt}", req_cap))
 
     optional: list[str] = []
     if done := _bullets(sections.get("completed"), 8):
@@ -918,18 +1065,22 @@ def render_brief(
     if files := _bullets(sections.get("files"), 12):
         optional.append(f"Key files:\n{files}")
 
-    # Assemble in natural reading order, trimming optional blocks first so required core fits.
-    core_bytes = len("\n\n".join([*head_parts, *tail_parts]).encode("utf-8"))
-    if core_bytes > limit:
-        # Even the required core is oversized: reserve next_step + closing and trim head first.
-        tail_text = "\n\n".join(tail_parts)
-        tail_bytes = len(("\n\n" + tail_text).encode("utf-8"))
-        if limit > tail_bytes + 40:
-            head_text = _fit_bytes("\n\n".join(head_parts), limit - tail_bytes)
-            return _fit_bytes(f"{head_text}\n\n{tail_text}", limit)
-        return _fit_bytes("\n\n".join([*head_parts, *tail_parts]), limit)
+    # Always reserve `closing` first, then `next_step` + `head_parts`, then optional sections.
+    core_body = "\n\n".join([*head_parts, *next_parts])
+    core_bytes = len(core_body.encode("utf-8"))
+    if core_bytes > body_limit:
+        if next_parts:
+            nxt_text = "\n\n".join(next_parts)
+            nxt_bytes = len(("\n\n" + nxt_text).encode("utf-8"))
+            head_fit = _fit_bytes("\n\n".join(head_parts), max(0, body_limit - nxt_bytes))
+            body_text = f"{head_fit}\n\n{nxt_text}" if head_fit else nxt_text
+        else:
+            body_text = _fit_bytes(core_body, body_limit)
+        if limit >= closing_bytes + 20:
+            return _fit_bytes(f"{body_text}\n\n{closing}", limit)
+        return _fit_bytes(closing, limit)
 
-    remaining = limit - core_bytes
+    remaining = body_limit - core_bytes
     kept_opt: list[str] = []
     for block in optional:
         need = len(("\n\n" + block).encode("utf-8"))
@@ -941,7 +1092,10 @@ def render_brief(
             remaining = 0
             break
 
-    return _fit_bytes("\n\n".join([*head_parts, *kept_opt, *tail_parts]), limit)
+    body_text = "\n\n".join([*head_parts, *kept_opt, *next_parts])
+    if limit >= closing_bytes + 20:
+        return _fit_bytes(f"{body_text}\n\n{closing}", limit)
+    return _fit_bytes(closing, limit)
 
 
 def build_preview(
@@ -961,7 +1115,7 @@ def build_preview(
     if focus.strip():
         payload = f"<focus>\n{focus.strip()[:1000]}\n</focus>\n\n{evidence}"
     if compactor == "target":
-        sections = _compact_target(target_harness, target_dir, source.cwd, path, system, payload)
+        sections = _compact_target(target_harness, target_dir, path, system, payload)
     elif compactor == "daemon":
         sections = _compact_daemon(system, payload)
     else:
@@ -993,16 +1147,31 @@ def save_brief(brief: str, meta: dict) -> tuple[str, Path]:
     fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(content)
-    _prune_old(root)
+    prune_expired()
     return hid, out
 
 
-def _prune_old(root: Path) -> None:
+def prune_expired() -> None:
+    """Prune briefs and lineage entries older than RETENTION_DAYS (best-effort)."""
     cutoff = time.time() - RETENTION_DAYS * 86400
-    with contextlib.suppress(OSError):
+    with _LOCK, contextlib.suppress(OSError):
+        root = accounts.store_path().with_name("handoffs")
+        if not root.is_dir():
+            return
         for p in root.glob("*.md"):
             if p.is_file() and not p.is_symlink() and p.stat().st_mtime < cutoff:
                 p.unlink(missing_ok=True)
+        path = root / "lineage.json"
+        if path.is_file() and not path.is_symlink():
+            accounts.confined([path], root)
+            with contextlib.suppress(ValueError):
+                rows = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(rows, list):
+                    kept = [r for r in rows if not isinstance(r, dict)
+                            or not isinstance(r.get("at"), int | float)
+                            or r["at"] >= cutoff]
+                    if len(kept) != len(rows):
+                        _write_lineage(path, kept)
 
 
 def _write_lineage(path: Path, rows: list[dict]) -> None:

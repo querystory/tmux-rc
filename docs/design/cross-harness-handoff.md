@@ -44,20 +44,23 @@ failure offers a one-tap **Fall back to AI Handoff** instead of ending at an err
      tagged `kind="handoff"`, with off-screen transcript content redacted from trace logs and
      `TMUXRC_QSDEBUG` OTLP exports). Fast (~3s), cheap, and spends zero plan quota. Compatible
      endpoints disclose their configured host rather than protocol name.
-   - **Target only:** Runs verified tool-free/read-only target CLIs in headless no-persist
-     mode (`codex exec --ephemeral --sandbox read-only --ignore-user-config`,
-     `claude -p --no-session-persistence --strict-mcp-config --tools ""`) with a minimal
-     environment so transcripts never touch a third vendor. Harnesses without verified
-     tool-free isolation do not offer target-only compaction.
+   - **Target only:** Runs verified isolated target CLIs inside an empty temporary working
+     directory with hooks, plugins, MCP servers, and tools disabled
+     (`codex exec --ephemeral --sandbox read-only --ignore-user-config --disable hooks --disable plugins --disable shell_tool --disable apps -c mcp_servers={}`,
+     `claude -p --no-session-persistence --strict-mcp-config --setting-sources "" --settings '{"disableAllHooks": true}' --disable-slash-commands --tools ""`)
+     and a minimal environment so transcripts never touch a third vendor or project
+     customizations. Harnesses without verified isolated compaction do not offer target-only
+     compaction.
 5. **Human-in-the-loop review:** Following Sourcegraph Amp's handoff lesson, the brief opens
    in an editable text area before launching so the user can correct a detail or steer the
    next step with an optional focus note and optional model pick.
 6. **Inline delivery + private archive:** The brief is capped at 10 KB and passed inline as
    the target harness's opening prompt (reusing `side_by_side.AGENTS`), so strict sandboxed
    agents receive it without reading outside `cwd` and tmux's 16 KB argv cap is respected.
-   A `0600` copy and lineage entry are kept under `$XDG_STATE_HOME/tmux-rc/handoffs/` (pruned
-   after 30 days and cleared by Expunge) — never inside the git working tree, where a stray
-   `HANDOFF.md` could leak into a public commit.
+   A `0600` copy and lineage entry are kept under `$XDG_STATE_HOME/tmux-rc/handoffs/`
+   (entries and briefs older than 30 days are pruned on handoff activity, and Expunge
+   removes a session's briefs and lineage rows immediately) — never inside the git working
+   tree, where a stray `HANDOFF.md` could leak into a public commit.
 
 ## Safety
 

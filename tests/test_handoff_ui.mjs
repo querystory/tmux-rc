@@ -274,3 +274,50 @@ test("Codex to Claude native mode warns about truncation and stale open() is ign
   box.querySelector('[data-mode="native"]').onclick();
   assert.match(box.innerHTML, /A long conversation keeps its first request and the newest turns that fit/);
 });
+
+test("pending slow launch returns Go to new window and withholds Exit the old pane", async () => {
+  const { byId } = makeDom();
+  const handoff = setupHandoff({
+    request: async () => ({
+      source_harness: "omp",
+      session_id: "",
+      agent_token: "omp:7001:201",
+      evidence_kind: "screen",
+      size: 1200,
+      cwd: "/srv/greenhouse",
+      native_targets: [],
+      daemon_vendor: "Google Gemini (gemini-3.1-flash-lite)",
+      targets: [
+        { key: "codex", label: "Codex", vendor: "OpenAI", binary: "codex", available: true, profiled: true, target_compact: true, launcher: null },
+      ],
+    }),
+    post: async (url) => {
+      if (url.endsWith("handoff/preview")) {
+        return { brief: "Handoff from omp:\nCheck vent", bytes: 28, source_turns: 0, used_screen: true, truncated: false, vendors: ["OpenAI"] };
+      }
+      return { pane_id: "%88", started: false, warning: "Codex is still starting" };
+    },
+    accounts: {
+      refresh: async () => true,
+      moveTargets: () => [{ dir: "/home/u/.codex", name: "Codex", sub: "~/.codex" }],
+      chip: (p) => p.name,
+    },
+    licon: () => "",
+    notice: () => {},
+    paneUrl: (id, sub) => `/api/panes/${encodeURIComponent(id)}/${sub}`,
+    openLaunched: () => {},
+    NO_TIMEOUT: 0,
+  });
+
+  await handoff.open({ pane_id: "%9", birth: "4242", tool: "omp", session: "work" });
+  await byId.get("move-choices").children[0].onclick();
+  const box = byId.get("move-handoff");
+  await box.querySelector("[data-preview]").onclick();
+  await box.querySelector("[data-launch]").onclick();
+
+  assert.equal(byId.get("move-title").textContent, "Starting Codex");
+  const choices = byId.get("move-choices").children;
+  assert.equal(choices.length, 1);
+  assert.match(choices[0].innerHTML, /Go to the new window/);
+  assert.match(byId.get("move-what").textContent, /Codex is still starting/);
+});

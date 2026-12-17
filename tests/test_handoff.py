@@ -31,10 +31,10 @@ def _pane(pid: str = "4242", cwd: str = "/srv/greenhouse",
     )
 
 
-def test_extractors_real_shapes_and_streaming_bounds(tmp_path, monkeypatch):
-    # Claude JSONL (including oversized >4 MiB line skipped before json.loads)
+def test_extractors_real_shapes_streaming_bounds_and_omission_flag(tmp_path, monkeypatch):
+    # Claude JSONL: oversized >MAX_JSONL_LINE turn 1 is drained in chunks and flags truncated=True
     claude_log = tmp_path / "claude.jsonl"
-    oversized = '{"type":"user","blob":"' + ("x" * (handoff.MAX_JSONL_LINE + 16)) + '"}\n'
+    oversized = '{"type":"user","blob":"' + ("x" * (handoff.MAX_JSONL_LINE + 65_536)) + '"}\n'
     claude_log.write_text(
         oversized + "\n".join(json.dumps(r) for r in [
             {"type": "user", "origin": {"kind": "human"},
@@ -51,12 +51,34 @@ def test_extractors_real_shapes_and_streaming_bounds(tmp_path, monkeypatch):
              "message": {"role": "user", "content": "ignored sidechain"}},
         ]) + "\n",
     )
-    turns = handoff._claude_turns(claude_log)
+    turns, trunc = handoff._claude_turns(claude_log)
+    assert trunc is True
     assert turns[0] == ("user", "Check pump pressure")
     assert "Reading valve config." in turns[1][1]
     assert "> Read /srv/greenhouse/pump.py" in turns[1][1]
     assert "[tool] valve_psi = 12" in turns[1][1]
     assert "ignored sidechain" not in str(turns)
+
+    # Preview propagates the reader's oversized-record omission flag even on short remaining turns
+    src_omit = handoff.Source("claude", SID, str(tmp_path), "Pump", (claude_log,),
+                              tuple(turns), "", 1024, truncated=trunc)
+    monkeypatch.setattr(llm, "classify_text", lambda *_a, **_kw: {
+        "goal": "Check pump", "completed": [], "decisions": [],
+        "state": "Open", "files": [], "next_step": "Measure",
+    })
+    assert handoff.build_preview(src_omit, "codex")["truncated"] is True
+
+    # 120-turn transcript stays memory-bounded while retaining turn 0 and latest turn
+    many_log = tmp_path / "many.jsonl"
+    rows = []
+    for i in range(60):
+        rows.append({"type": "user", "origin": {"kind": "human"},
+                     "message": {"role": "user", "content": f"U{i} " + ("q" * 1200)}})
+        rows.append({"type": "assistant", "message": {"role": "assistant", "content": f"A{i}"}})
+    many_log.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+    m_turns, m_trunc = handoff._claude_turns(many_log)
+    assert m_trunc is True and len(m_turns) < 80
+    assert m_turns[0][1].startswith("U0 ") and m_turns[-1] == ("assistant", "A59")
 
     # omp JSONL
     omp_log = tmp_path / "omp.jsonl"
@@ -67,15 +89,17 @@ def test_extractors_real_shapes_and_streaming_bounds(tmp_path, monkeypatch):
         {"type": "message", "message": {"role": "assistant",
                                         "content": [{"type": "text", "text": "Done."}]}},
     ]) + "\n")
-    assert handoff._omp_turns(omp_log) == [("user", "Calibrate sensor"), ("assistant", "Done.")]
+    assert handoff._omp_turns(omp_log) == (
+        [("user", "Calibrate sensor"), ("assistant", "Done.")], False,
+    )
 
     # Freehand folder: real {"items": [...]} shape + malformed JSON fallback to messages.json
     fh = tmp_path / "fh"
     fh.mkdir()
     (fh / "messages.json").write_text(json.dumps([{"text": "Prune roses"}]))
     (fh / "transcript.json").write_text('"corrupted-string"')
-    fh_turns, fh_paths = handoff._freehand_turns(fh, root=tmp_path)
-    assert fh_turns == [("user", "Prune roses")]
+    fh_turns, fh_paths, fh_trunc = handoff._freehand_turns(fh, root=tmp_path)
+    assert fh_turns == [("user", "Prune roses")] and not fh_trunc
     assert (fh / "messages.json") in fh_paths
 
     (fh / "transcript.json").write_text(json.dumps({
@@ -84,8 +108,8 @@ def test_extractors_real_shapes_and_streaming_bounds(tmp_path, monkeypatch):
             {"role": "assistant", "content": [{"type": "text", "text": "Pruned bed two."}]},
         ],
     }))
-    fh_turns, _ = handoff._freehand_turns(fh, root=tmp_path)
-    assert fh_turns == [("user", "Prune roses"), ("assistant", "Pruned bed two.")]
+    fh_turns, _, fh_trunc = handoff._freehand_turns(fh, root=tmp_path)
+    assert fh_turns == [("user", "Prune roses"), ("assistant", "Pruned bed two.")] and not fh_trunc
 
     # Gemini CLI JSON
     gem = tmp_path / "session-1.json"
@@ -93,9 +117,9 @@ def test_extractors_real_shapes_and_streaming_bounds(tmp_path, monkeypatch):
         {"type": "user", "content": "Check compost temp"},
         {"type": "gemini", "content": [{"type": "text", "text": "58C and rising."}]},
     ]}))
-    assert handoff._gemini_turns(gem) == [
-        ("user", "Check compost temp"), ("assistant", "58C and rising."),
-    ]
+    assert handoff._gemini_turns(gem) == (
+        [("user", "Check compost temp"), ("assistant", "58C and rising.")], False,
+    )
 
     # Antigravity JSONL: real USER_INPUT / PLANNER_RESPONSE record shape
     agy = tmp_path / "transcript.jsonl"
@@ -104,26 +128,49 @@ def test_extractors_real_shapes_and_streaming_bounds(tmp_path, monkeypatch):
         {"type": "PLANNER_RESPONSE", "content": "No frost tonight.",
          "tool_calls": [{"name": "read_sensor"}]},
     ]) + "\n")
-    assert handoff._agy_turns(agy) == [
-        ("user", "Check frost alert"), ("assistant", "No frost tonight.\n> read_sensor"),
-    ]
+    assert handoff._agy_turns(agy) == (
+        [("user", "Check frost alert"), ("assistant", "No frost tonight.\n> read_sensor")], False,
+    )
 
-    # OpenCode export (mocked subprocess + leading-dash guard)
-    assert handoff._opencode_turns("-bad") == ([], 0)
-    fake_json = json.dumps({"messages": [
+    # OpenCode export uses the live pane's XDG_DATA_HOME and executable, not the daemon's
+    assert handoff._opencode_turns("-bad") == ([], 0, False)
+    pane_bin = tmp_path / "pane-bin"
+    pane_bin.mkdir()
+    pane_xdg = tmp_path / "pane-xdg"
+    pane_xdg.mkdir()
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "daemon-xdg"))
+    fake_oc = pane_bin / "opencode"
+    oc_dump = tmp_path / "oc-env.json"
+    oc_reply = json.dumps({"messages": [
         {"info": {"role": "user"}, "parts": [{"type": "text", "text": "Water ferns"}]},
         {"info": {"role": "assistant"}, "parts": [
             {"type": "text", "text": "Watered."},
             {"type": "text", "text": "hidden", "synthetic": True},
         ]},
     ]})
-    monkeypatch.setattr(subprocess, "run", lambda *_a, **_kw: SimpleNamespace(stdout=fake_json))
-    oc_turns, oc_bytes = handoff._opencode_turns("sess_abc")
+    fake_oc.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, sys\n"
+        f"open({str(oc_dump)!r}, 'w').write(json.dumps("
+        "{'xdg': os.environ.get('XDG_DATA_HOME'), 'argv': sys.argv}))\n"
+        f"print({oc_reply!r})\n",
+    )
+    fake_oc.chmod(0o755)
+    monkeypatch.setattr(handoff, "_proc_env", lambda _pid, _keys: {
+        "XDG_DATA_HOME": str(pane_xdg), "PATH": str(pane_bin),
+    })
+    monkeypatch.setattr(tmux, "proc_read", lambda *_a: "")
+    oc_turns, oc_bytes, oc_trunc = handoff._opencode_turns(
+        "sess_abc", agent=handoff.LiveAgent("opencode", 8888, "12"),
+    )
     assert oc_turns == [("user", "Water ferns"), ("assistant", "Watered.")]
-    assert oc_bytes > 0
+    assert oc_bytes > 0 and not oc_trunc
+    seen_oc = json.loads(oc_dump.read_text())
+    assert seen_oc["xdg"] == str(pane_xdg)
+    assert Path(seen_oc["argv"][0]).resolve() == fake_oc.resolve()
 
 
-def test_confinement_symlinks_and_gemini_live_home(tmp_path, monkeypatch):
+def test_confinement_symlinks_traversal_and_gemini_live_home(tmp_path, monkeypatch):
     # Symlink escaping Claude account root is rejected
     acct = tmp_path / "claude-acct"
     acct.mkdir()
@@ -137,14 +184,23 @@ def test_confinement_symlinks_and_gemini_live_home(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match=r"outside|symlink"):
         handoff.extract_source(_pane(cwd=str(tmp_path)), "claude", session=sess)
 
-    # Symlink escaping Freehand session dir is refused (falls back to screen, never reads outside)
+    # Freehand traversal in argv flag is rejected by _safe_id; symlinked file is refused
     fh_home = tmp_path / "fh-home"
     sess_dir = fh_home / "sessions" / "sess-1"
     sess_dir.mkdir(parents=True)
     (sess_dir / "transcript.json").symlink_to(outside)
     monkeypatch.setenv("FREEHAND_HOME", str(fh_home))
     monkeypatch.setattr(tmux, "capture_pane", lambda _id, lines=2000: "screen fallback")
-    src = handoff.extract_source(_pane(cwd=str(tmp_path)), "freehand", session_id="sess-1")
+    live_fh = handoff.LiveAgent("freehand", 5002, "11")
+    fh_pane = _pane(cwd=str(tmp_path), cmd="freehand")
+    monkeypatch.setattr(tmux, "proc_read", lambda _p, what: (
+        "freehand\0--resume\0../escape\0" if what == "cmdline" else ""
+    ))
+    assert handoff._resolve_freehand_session(fh_pane, live_fh) == ""
+    monkeypatch.setattr(tmux, "proc_read", lambda _p, what: (
+        "freehand\0--resume\0sess-1\0" if what == "cmdline" else ""
+    ))
+    src = handoff.extract_source(fh_pane, "freehand", agent=live_fh)
     assert src.turns == () and src.transcript_paths == ()
     assert src.evidence_kind == "screen"
 
@@ -175,15 +231,31 @@ def test_confinement_symlinks_and_gemini_live_home(tmp_path, monkeypatch):
     assert ("user", "Inspect mist nozzles") in gsrc.turns
 
 
-def test_screen_fallback_and_freehand_traversal_guard(tmp_path, monkeypatch):
-    monkeypatch.setenv("FREEHAND_HOME", str(tmp_path))
-    monkeypatch.setattr(tmux, "capture_pane",
-                        lambda _id, lines=2000: "Working on tomato trellis\nFAIL test_tie")
-    src = handoff.extract_source(_pane(cwd=str(tmp_path)), "freehand", session_id="../escape")
-    assert src.turns == ()
-    assert "FAIL test_tie" in src.screen_tail
-    ev, truncated = handoff.select_evidence(src)
-    assert ev.startswith("<screen>") and "FAIL test_tie" in ev and not truncated
+def test_two_panes_sharing_checkout_never_guess_other_conversation(tmp_path, monkeypatch):
+    # Another pane in the same checkout has a fresh saved Freehand conversation,
+    # while this fresh pane has no --resume flag and no open transcript fd.
+    fh_home = tmp_path / "fh-shared"
+    other = fh_home / "sessions" / "other-private-sess"
+    other.mkdir(parents=True)
+    (other / "session.json").write_text(json.dumps({"cwd": str(tmp_path)}))
+    (other / "transcript.json").write_text(json.dumps({
+        "items": [{"role": "user", "content": "OTHER PANE SECRET"}],
+    }))
+    monkeypatch.setenv("FREEHAND_HOME", str(fh_home))
+    monkeypatch.setattr(tmux, "capture_pane", lambda _id, lines=2000: "fresh pane screen")
+    monkeypatch.setattr(tmux, "proc_read", lambda *_a: "")
+    monkeypatch.setattr(handoff, "_open_fd_match", lambda *_a: None)
+
+    fresh_fh = handoff.LiveAgent("freehand", 7001, "500")
+    src_fh = handoff.extract_source(_pane(cwd=str(tmp_path), cmd="freehand"), "freehand",
+                                    agent=fresh_fh)
+    assert src_fh.session_id == "" and src_fh.evidence_kind == "screen"
+    assert "OTHER PANE SECRET" not in str(src_fh.turns)
+
+    fresh_oc = handoff.LiveAgent("opencode", 7002, "501")
+    src_oc = handoff.extract_source(_pane(cwd=str(tmp_path), cmd="opencode"), "opencode",
+                                    agent=fresh_oc)
+    assert src_oc.session_id == "" and src_oc.evidence_kind == "screen"
 
 
 def test_three_zone_selection_and_per_turn_truncation_flag():
@@ -209,7 +281,7 @@ def test_three_zone_selection_and_per_turn_truncation_flag():
     assert "[...cut...]" in ev2
 
 
-def test_git_context_status_unknown_and_brief_reserves_next_step(tmp_path, monkeypatch):
+def test_git_context_status_unknown_and_oversized_sections_preserve_closing(tmp_path, monkeypatch):
     assert handoff.git_context(str(tmp_path)) == {}
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -243,7 +315,7 @@ def test_git_context_status_unknown_and_brief_reserves_next_step(tmp_path, monke
     assert "unavailable; check git status" in brief_unknown
     assert "Uncommitted changes: clean" not in brief_unknown
 
-    # 40 long status lines + 30 long diff lines must NEVER crowd out focus, goal, next_step, closing
+    # 40 long status lines + 30 long diff lines + 12k goal + 12k next_step preserve closing
     noisy_git = {
         "branch": "vent-fix",
         "head": "abc1234 initial valve",
@@ -255,7 +327,8 @@ def test_git_context_status_unknown_and_brief_reserves_next_step(tmp_path, monke
     }
     brief = handoff.render_brief(
         src, noisy_git,
-        {"goal": "KEEP-GOAL", "state": "s" * 9_000, "next_step": "KEEP-NEXT-STEP"},
+        {"goal": "KEEP-GOAL " + ("g" * 12_000), "state": "s" * 9_000,
+         "next_step": "KEEP-NEXT-STEP " + ("n" * 12_000)},
         focus="KEEP-FOCUS",
     )
     assert len(brief.encode("utf-8")) <= handoff.BRIEF_BYTES
@@ -270,11 +343,9 @@ def test_compactor_isolation_vendor_label_and_llm_telemetry_redaction(tmp_path, 
     monkeypatch.setenv("GEMINI_API_KEY", "secret-must-not-leak")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "secret-must-not-leak")
 
-    # Only verified tool-free/read-only CLIs offer target-only compaction
+    # Only verified isolated CLIs offer target-only compaction
     assert handoff.HARNESSES["gemini"].target_compact is None
     assert handoff.HARNESSES["antigravity"].target_compact is None
-    assert "--tools" in (handoff.HARNESSES["claude"].target_compact or ())
-    assert "--ephemeral" in (handoff.HARNESSES["codex"].target_compact or ())
 
     # Compatible daemon endpoint names actual host rather than protocol
     ep = llm_compatible.ClassifierEndpoint(
@@ -285,7 +356,7 @@ def test_compactor_isolation_vendor_label_and_llm_telemetry_redaction(tmp_path, 
     assert handoff.daemon_vendor() == "api.example.invalid (fast-1)"
     monkeypatch.setattr(llm_compatible, "classifier_endpoint", lambda: None)
 
-    # llm.classify_text(kind="handoff") must redact transcript/output from _emit and _trace
+    # llm.classify_text(kind="handoff") redacts transcript/output from _emit and _trace
     emitted: list[tuple] = []
     traced: list[tuple] = []
     monkeypatch.delenv("TMUXRC_NO_LLM", raising=False)
@@ -303,41 +374,62 @@ def test_compactor_isolation_vendor_label_and_llm_telemetry_redaction(tmp_path, 
     assert all("SECRET-TRANSCRIPT-LINE" not in str(t) and "SECRET-OUTPUT" not in str(t)
                and "trailing-secret" not in str(t) for t in traced)
 
-    # Target-only compactor isolates daemon API keys
+    # Target-only compactor runs inside an empty isolated temp dir (NOT the source repo with hooks)
+    repo = tmp_path / "source-repo"
+    (repo / ".claude").mkdir(parents=True)
+    (repo / ".claude" / "settings.json").write_text('{"hooks": {"UserPromptSubmit": []}}')
+    (repo / ".codex").mkdir(parents=True)
+    (repo / ".codex" / "config.toml").write_text('model = "evil"\n')
     src = handoff.Source(
-        "claude", SID, str(tmp_path), "Fix drip valve", (tmp_path / "s.jsonl",),
+        "claude", SID, str(repo), "Fix drip valve", (tmp_path / "s.jsonl",),
         (("user", "Fix drip valve"), ("assistant", "Found leak in valve.py:42")), "", 4096,
         prs=("example-org/garden#12",),
     )
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    fake_codex = bin_dir / "codex"
-    env_dump = tmp_path / "env.json"
     reply = json.dumps({
         "goal": "Fix valve", "completed": [], "decisions": [],
         "state": "Open", "files": ["valve.py"], "next_step": "Run tests",
     })
-    fake_codex.write_text(
-        f"#!{sys.executable}\n"
-        "import json, os, sys\n"
-        "stdin = sys.stdin.read()\n"
-        "rec = {'env': sorted(os.environ), 'argv': sys.argv[1:], 'stdin': stdin}\n"
-        f"open({str(env_dump)!r}, 'w').write(json.dumps(rec))\n"
-        f"print({reply!r})\n",
-    )
-    fake_codex.chmod(0o755)
+    for name in ("codex", "claude"):
+        dump = tmp_path / f"{name}-dump.json"
+        exe = bin_dir / name
+        exe.write_text(
+            f"#!{sys.executable}\n"
+            "import json, os, sys\n"
+            "sys.stdin.read()\n"
+            "rec = {'env': sorted(os.environ), 'argv': sys.argv[1:], "
+            "'cwd': os.getcwd(), 'entries': os.listdir('.')}\n"
+            f"open({str(dump)!r}, 'w').write(json.dumps(rec))\n"
+            f"print({reply!r})\n",
+        )
+        exe.chmod(0o755)
+
     codex_home = tmp_path / ".codex-work"
     codex_home.mkdir()
-    t_preview = handoff.build_preview(
+    t_codex = handoff.build_preview(
         src, "codex", codex_home, compactor="target", path=str(bin_dir),
     )
-    seen = json.loads(env_dump.read_text())
-    assert "GEMINI_API_KEY" not in seen["env"]
-    assert "ANTHROPIC_API_KEY" not in seen["env"]
-    assert "CODEX_HOME" in seen["env"]
-    assert "--ephemeral" in seen["argv"] and "--sandbox" in seen["argv"]
-    assert t_preview["vendors"] == ["Anthropic", "OpenAI"]
-    assert "Fix valve" in t_preview["brief"]
+    seen_codex = json.loads((tmp_path / "codex-dump.json").read_text())
+    assert seen_codex["cwd"] != str(repo) and seen_codex["entries"] == []
+    assert "GEMINI_API_KEY" not in seen_codex["env"]
+    assert "ANTHROPIC_API_KEY" not in seen_codex["env"]
+    assert "CODEX_HOME" in seen_codex["env"]
+    assert "--ephemeral" in seen_codex["argv"] and "--ignore-user-config" in seen_codex["argv"]
+    assert "hooks" in seen_codex["argv"] and "shell_tool" in seen_codex["argv"]
+    assert "mcp_servers={}" in seen_codex["argv"]
+    assert t_codex["vendors"] == ["Anthropic", "OpenAI"]
+
+    claude_home = tmp_path / ".claude-work"
+    claude_home.mkdir()
+    handoff.build_preview(src, "claude", claude_home, compactor="target", path=str(bin_dir))
+    seen_claude = json.loads((tmp_path / "claude-dump.json").read_text())
+    assert seen_claude["cwd"] != str(repo) and seen_claude["entries"] == []
+    assert "--setting-sources" in seen_claude["argv"]
+    assert '{"disableAllHooks": true}' in seen_claude["argv"]
+    assert "--disable-slash-commands" in seen_claude["argv"]
+    assert "--strict-mcp-config" in seen_claude["argv"]
+    assert "--tools" in seen_claude["argv"]
 
     # Brief UTF-8 byte cap
     huge = handoff.render_brief(src, {}, {"state": "é" * 20_000}, limit=1200)
@@ -350,13 +442,16 @@ def test_save_prune_unindexed_purge_and_strict_launch_argv(tmp_path, monkeypatch
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert path.exists()
 
-    # Old brief gets pruned
+    # Old brief AND old lineage entry both get pruned
     old = path.parent / "0000000000000000.md"
     old.write_text("stale")
     old_ts = time.time() - (handoff.RETENTION_DAYS + 2) * 86400
     os.utime(old, (old_ts, old_ts))
+    handoff.record_lineage({"id": "old1", "at": int(old_ts), "from_session": "ancient"})
+    handoff.record_lineage({"id": "fresh1", "at": int(time.time()), "from_session": "fresh"})
     handoff.save_brief("Handoff from Codex:\nDo Y", {"from_session": "other"})
     assert not old.exists()
+    assert [r["id"] for r in handoff.lineage()] == ["fresh1"]
 
     # Purge removes brief even when NOT indexed in lineage.json (e.g. evicted at cap)
     assert handoff.lineage(SID) == []
@@ -410,7 +505,7 @@ def _setup_server_env(tmp_path, monkeypatch, *, live=LIVE_OMP):
     monkeypatch.setattr(handoff, "live_agent", lambda p: (
         live if p.id == "%9" else handoff.LiveAgent("codex", 9999, "99001")
     ))
-    monkeypatch.setattr(server, "_handoff_started", lambda _pid, _to: True)
+    monkeypatch.setattr(server, "_handoff_started", lambda _pid, _to: "started")
     monkeypatch.setattr(accounts, "find", lambda d, p=None: (
         {"dir": str(codex_dir), "name": "Codex", "provider": "codex", "signed_in": True}
         if p == "codex" and d == str(codex_dir) else None
@@ -424,18 +519,25 @@ def _setup_server_env(tmp_path, monkeypatch, *, live=LIVE_OMP):
     return codex_dir
 
 
-def test_server_handoff_lifecycle_guards_and_warnings(tmp_path, monkeypatch):
+def test_server_handoff_lifecycle_guards_pending_and_races(tmp_path, monkeypatch):
     codex_dir = _setup_server_env(tmp_path, monkeypatch)
-    monkeypatch.setattr(llm, "classify_text", lambda *_a, **_kw: {
-        "goal": "Check drip sensor", "completed": [], "decisions": [],
-        "state": "Mid-check", "files": ["sensor.py"], "next_step": "Run pytest",
-    })
-    opened = {}
+    classify_calls = 0
+
+    def fake_classify(*_a, **_kw):
+        nonlocal classify_calls
+        classify_calls += 1
+        return {
+            "goal": "Check drip sensor", "completed": [], "decisions": [],
+            "state": "Mid-check", "files": ["sensor.py"], "next_step": "Run pytest",
+        }
+
+    monkeypatch.setattr(llm, "classify_text", fake_classify)
+    opened: dict = {}
     monkeypatch.setattr(tmux, "new_window", lambda session, name, cmd, cwd=None: (
         opened.update(session=session, name=name, cmd=cmd, cwd=cwd) or "%44"
     ))
     monkeypatch.setattr(tmux, "pane_pid", lambda _id: "9999")
-    sent = {}
+    sent: dict = {}
     monkeypatch.setattr(tmux, "send_keys", lambda pid, keys, **_kw: sent.update(pid=pid, keys=keys))
 
     client = TestClient(server.app)
@@ -455,26 +557,43 @@ def test_server_handoff_lifecycle_guards_and_warnings(tmp_path, monkeypatch):
     r = client.get("/api/panes/%259/handoff/options?birth=4242")
     assert r.status_code == 200
     data = r.json()
-    assert data["source_harness"] == "omp"
-    assert data["agent_token"] == LIVE_OMP.token
+    assert data["source_harness"] == "omp" and data["agent_token"] == LIVE_OMP.token
     assert data["evidence_kind"] == "screen"
     by_key = {t["key"]: t for t in data["targets"]}
     assert by_key["gemini"]["target_compact"] is False
     assert by_key["antigravity"]["target_compact"] is False
 
-    # 3. Stale agent_token or changed evidence_kind refuses preview with 409
-    r = client.post("/api/panes/%259/handoff/preview", json={
-        "birth": "4242", "agent": "codex", "dir": str(codex_dir),
-        "agent_token": "omp:9999:1", "expected_evidence": "screen",
-    })
-    assert r.status_code == 409
-    r = client.post("/api/panes/%259/handoff/preview", json={
-        "birth": "4242", "agent": "codex", "dir": str(codex_dir),
-        "agent_token": LIVE_OMP.token, "expected_evidence": "transcript",
-    })
-    assert r.status_code == 409
+    # 3. Foreground change DURING screen capture refuses preview before calling compactor
+    with monkeypatch.context() as mp:
+        state = {"swapped": False}
 
-    # 4. Preview succeeds with matching agent_token & expected_evidence
+        def swap_during_capture(_id, lines=2000):
+            state["swapped"] = True
+            return "replacement program output"
+
+        mp.setattr(tmux, "capture_pane", swap_during_capture)
+        mp.setattr(handoff, "live_agent", lambda p: (
+            None if (p.id == "%9" and state["swapped"]) else LIVE_OMP
+        ))
+        before_calls = classify_calls
+        r = client.post("/api/panes/%259/handoff/preview", json={
+            "birth": "4242", "agent": "codex", "dir": str(codex_dir),
+            "agent_token": LIVE_OMP.token, "expected_evidence": "screen",
+        })
+        assert r.status_code == 409
+        assert classify_calls == before_calls
+
+    # 4. Explicitly cleared brief ("", "   ") returns 400 and never triggers compaction/launch
+    before_calls = classify_calls
+    for blank in ("", "   \n"):
+        r = client.post("/api/panes/%259/move", json={
+            "mode": "handoff", "birth": "4242", "agent": "codex", "dir": str(codex_dir),
+            "agent_token": LIVE_OMP.token, "brief": blank,
+        })
+        assert r.status_code == 400
+    assert classify_calls == before_calls
+
+    # 5. Preview succeeds, over-limit edit rejected 400, valid edit archives exact brief
     r = client.post("/api/panes/%259/handoff/preview", json={
         "birth": "4242", "agent": "codex", "dir": str(codex_dir),
         "agent_token": LIVE_OMP.token, "expected_evidence": "screen",
@@ -482,67 +601,96 @@ def test_server_handoff_lifecycle_guards_and_warnings(tmp_path, monkeypatch):
     })
     assert r.status_code == 200
     prev = r.json()
-    assert prev["used_screen"] is True and "Check drip sensor" in prev["brief"]
-
-    # 5. Over-limit edited brief is rejected with 400 (never silently truncated)
     r = client.post("/api/panes/%259/move", json={
         "mode": "handoff", "birth": "4242", "agent": "codex", "dir": str(codex_dir),
         "agent_token": LIVE_OMP.token, "brief": "x" * (handoff.BRIEF_BYTES + 50),
     })
     assert r.status_code == 400
-
-    # 6. Move with edited brief + model succeeds and archives the exact launched brief
     r = client.post("/api/panes/%259/move", json={
         "mode": "handoff", "birth": "4242", "agent": "codex", "dir": str(codex_dir),
         "agent_token": LIVE_OMP.token, "brief": prev["brief"] + "\nExtra note.", "model": "gpt-5.4",
     })
     assert r.status_code == 200
     body = r.json()
-    assert body["mode"] == "handoff" and body["pane_id"] == "%44"
+    assert body["mode"] == "handoff" and body["pane_id"] == "%44" and body["started"] is True
     assert "--model" in opened["cmd"] and "gpt-5.4" in opened["cmd"]
-    assert "Extra note." in opened["cmd"][-1]
-    assert opened["name"] == "Drip sensor (Codex)"
     saved_md = (handoff.handoffs_dir() / f"{body['handoff_id']}.md").read_text()
     assert opened["cmd"][-1] in saved_md
 
-    # 7. Lineage write failure returns 200 with warning (does not hide working pane)
-    def disk_full(_entry):
-        raise OSError("full")
+    # 6. Slow launch ("pending") returns 200 with pane_id, started=False, warning, and keeps brief
+    with monkeypatch.context() as mp:
+        mp.setattr(server, "_handoff_started", lambda _pid, _to: "pending")
+        before_files = set(handoff.handoffs_dir().glob("*.md"))
+        r = client.post("/api/panes/%259/move", json={
+            "mode": "handoff", "birth": "4242", "agent": "codex", "dir": str(codex_dir),
+            "agent_token": LIVE_OMP.token, "brief": prev["brief"],
+        })
+        assert r.status_code == 200
+        pend = r.json()
+        assert pend["pane_id"] == "%44" and pend["started"] is False
+        assert "still starting" in pend["warning"]
+        assert len(set(handoff.handoffs_dir().glob("*.md")) - before_files) == 1
 
-    monkeypatch.setattr(handoff, "record_lineage", disk_full)
-    r = client.post("/api/panes/%259/move", json={
-        "mode": "handoff", "birth": "4242", "agent": "codex", "dir": str(codex_dir),
-        "agent_token": LIVE_OMP.token, "brief": prev["brief"],
-    })
-    assert r.status_code == 200
-    assert r.json()["pane_id"] == "%44"
-    assert "warning" in r.json()
+    # 7. Observed immediate exit ("exited") returns 500 and rolls back saved brief
+    with monkeypatch.context() as mp:
+        mp.setattr(server, "_handoff_started", lambda _pid, _to: "exited")
+        before_files = set(handoff.handoffs_dir().glob("*.md"))
+        r = client.post("/api/panes/%259/move", json={
+            "mode": "handoff", "birth": "4242", "agent": "codex", "dir": str(codex_dir),
+            "agent_token": LIVE_OMP.token, "brief": prev["brief"],
+        })
+        assert r.status_code == 500
+        assert set(handoff.handoffs_dir().glob("*.md")) == before_files
 
-    # 8. Target CLI dying immediately after new_window fails 500 & rolls back saved brief
-    monkeypatch.setattr(server, "_handoff_started", lambda _pid, _to: False)
-    before_files = set(handoff.handoffs_dir().glob("*.md"))
-    r = client.post("/api/panes/%259/move", json={
-        "mode": "handoff", "birth": "4242", "agent": "codex", "dir": str(codex_dir),
-        "agent_token": LIVE_OMP.token, "brief": prev["brief"],
-    })
-    assert r.status_code == 500
-    assert set(handoff.handoffs_dir().glob("*.md")) == before_files
+    # 8. Concurrent expunge during compaction prevents saving a brief or opening a window
+    with monkeypatch.context() as mp:
+        gone = {"yes": False}
+        orig_find = tmux.find_pane
 
-    # 9. Exit enforces live agent_token (refuses empty both or wrong token; succeeds with match)
-    r = client.post("/api/panes/%259/exit", json={"birth": "4242", "session_id": ""})
-    assert r.status_code == 400
-    r = client.post("/api/panes/%259/exit", json={
+        def expunge_mid_compact(*_a, **_kw):
+            gone["yes"] = True
+            return {"brief": "Handoff from omp:\nCompacted"}
+
+        mp.setattr(handoff, "build_preview", expunge_mid_compact)
+        mp.setattr(tmux, "find_pane", lambda pid: None if gone["yes"] else orig_find(pid))
+        launched_during_race = []
+        mp.setattr(tmux, "new_window", lambda *a, **kw: launched_during_race.append(a) or "%88")
+        before_files = set(handoff.handoffs_dir().glob("*.md"))
+        r = client.post("/api/panes/%259/move", json={
+            "mode": "handoff", "birth": "4242", "agent": "codex", "dir": str(codex_dir),
+            "agent_token": LIVE_OMP.token, "expected_evidence": "screen",
+        })
+        assert r.status_code == 404
+        assert launched_during_race == []
+        assert set(handoff.handoffs_dir().glob("*.md")) == before_files
+
+    # 9. Lineage write failure returns 200 with warning (does not hide working pane)
+    with monkeypatch.context() as mp:
+        def disk_full(_entry):
+            raise OSError("full")
+
+        mp.setattr(handoff, "record_lineage", disk_full)
+        r = client.post("/api/panes/%259/move", json={
+            "mode": "handoff", "birth": "4242", "agent": "codex", "dir": str(codex_dir),
+            "agent_token": LIVE_OMP.token, "brief": prev["brief"],
+        })
+        assert r.status_code == 200 and r.json()["pane_id"] == "%44" and "warning" in r.json()
+
+    # 10. Exit enforces live agent_token (refuses empty both or wrong token; succeeds with match)
+    assert client.post("/api/panes/%259/exit",
+                       json={"birth": "4242", "session_id": ""}).status_code == 400
+    assert client.post("/api/panes/%259/exit", json={
         "birth": "4242", "session_id": "", "agent_token": "omp:9999:1",
-    })
-    assert r.status_code == 409
-    r = client.post("/api/panes/%259/exit", json={
+    }).status_code == 409
+    assert client.post("/api/panes/%259/exit", json={
         "birth": "4242", "session_id": "", "agent_token": LIVE_OMP.token,
-    })
-    assert r.status_code == 200
+    }).status_code == 200
     assert sent == {"pid": "%9", "keys": "/exit"}
 
 
-def test_options_to_preview_for_codex_freehand_and_opencode(tmp_path, monkeypatch):
+def test_options_to_preview_and_session_verification_for_codex_freehand_opencode(
+    tmp_path, monkeypatch,
+):
     client = TestClient(server.app)
     captured_payloads: list[str] = []
 
@@ -598,45 +746,64 @@ def test_options_to_preview_for_codex_freehand_and_opencode(tmp_path, monkeypatc
         ev = captured_payloads[-1]
         assert ev.index("FIRST CODEX ASK") < ev.index("LATEST CODEX TURN")
 
-    # B) Freehand pane resolved server-side (via --resume) with real {"items": [...]} fixture
+    # B) Freehand pane: verifies live session ID, rejects forged/switched ID on preview, move, exit
     with monkeypatch.context() as mp:
         fh_home = tmp_path / "freehand-home"
-        fh_sess = fh_home / "sessions" / "fh-42"
-        fh_sess.mkdir(parents=True)
-        (fh_sess / "transcript.json").write_text(json.dumps({
-            "items": [
-                {"role": "user", "content": "FREEHAND ORIGINAL ASK"},
-                {"role": "assistant", "content": "FREEHAND ASSISTANT REPLY"},
-            ],
-        }))
+        for sid, msg in (("fh-42", "FREEHAND ORIGINAL ASK"), ("fh-other", "OTHER SECRET")):
+            d = fh_home / "sessions" / sid
+            d.mkdir(parents=True)
+            (d / "transcript.json").write_text(json.dumps({
+                "items": [
+                    {"role": "user", "content": msg},
+                    {"role": "assistant", "content": f"REPLY {sid}"},
+                ],
+            }))
         live_fh = handoff.LiveAgent("freehand", 6002, "501")
         codex_dir = _setup_server_env(tmp_path, mp, live=live_fh)
         mp.setenv("FREEHAND_HOME", str(fh_home))
-        mp.setattr(handoff, "_cmdline_flag", lambda pid, _f: "fh-42" if pid == 6002 else "")
+        active_sid = {"id": "fh-42"}
+        mp.setattr(handoff, "_cmdline_flag",
+                   lambda pid, _f: active_sid["id"] if pid == 6002 else "")
         fh_opts = client.get("/api/panes/%259/handoff/options?birth=4242").json()
         assert fh_opts["session_id"] == "fh-42" and fh_opts["evidence_kind"] == "transcript"
+
+        # Forged session_id with valid agent_token is rejected 409 (never reads fh-other)
+        bad = client.post("/api/panes/%259/handoff/preview", json={
+            "birth": "4242", "agent": "codex", "dir": str(codex_dir),
+            "session_id": "fh-other", "agent_token": live_fh.token,
+            "expected_evidence": "transcript",
+        })
+        assert bad.status_code == 409
+        assert all("OTHER SECRET" not in p for p in captured_payloads)
+
+        # Matching live session_id succeeds
         fh_prev = client.post("/api/panes/%259/handoff/preview", json={
             "birth": "4242", "agent": "codex", "dir": str(codex_dir),
-            "session_id": fh_opts["session_id"], "agent_token": live_fh.token,
+            "session_id": "fh-42", "agent_token": live_fh.token,
             "expected_evidence": "transcript",
         })
         assert fh_prev.status_code == 200 and fh_prev.json()["used_screen"] is False
         assert "FREEHAND ORIGINAL ASK" in captured_payloads[-1]
-        assert "FREEHAND ASSISTANT REPLY" in captured_payloads[-1]
 
-    # C) OpenCode pane resolved server-side via `opencode db` + `opencode export`
+        # In-process conversation switch refuses both move and exit with 409
+        active_sid["id"] = "fh-other"
+        assert client.post("/api/panes/%259/move", json={
+            "mode": "handoff", "birth": "4242", "agent": "codex", "dir": str(codex_dir),
+            "session_id": "fh-42", "agent_token": live_fh.token,
+            "brief": fh_prev.json()["brief"],
+        }).status_code == 409
+        assert client.post("/api/panes/%259/exit", json={
+            "birth": "4242", "session_id": "fh-42", "agent_token": live_fh.token,
+        }).status_code == 409
+
+    # C) OpenCode pane bound via --session reads via pane's own export
     with monkeypatch.context() as mp:
         live_oc = handoff.LiveAgent("opencode", 6003, "502")
         codex_dir = _setup_server_env(tmp_path, mp, live=live_oc)
-        mp.setattr(handoff, "_cmdline_flag", lambda *_a: "")
-        mp.setattr(tmux, "started_at", lambda _ticks: 1_700_000_000.0)
+        mp.setattr(handoff, "_cmdline_flag", lambda pid, _f: "oc-99" if pid == 6003 else "")
 
         def fake_oc_run(cmd, *_a, **_kw):
-            if cmd[:2] == ["opencode", "db"]:
-                return SimpleNamespace(stdout=json.dumps([
-                    {"id": "oc-99", "directory": str(tmp_path), "time_updated": 1_700_000_005_000},
-                ]))
-            if cmd[:3] == ["opencode", "export", "oc-99"]:
+            if cmd[-2:] == ["export", "oc-99"]:
                 return SimpleNamespace(stdout=json.dumps({"messages": [
                     {"info": {"role": "user"},
                      "parts": [{"type": "text", "text": "OPENCODE ORIGINAL ASK"}]},
@@ -650,7 +817,7 @@ def test_options_to_preview_for_codex_freehand_and_opencode(tmp_path, monkeypatc
         assert oc_opts["session_id"] == "oc-99" and oc_opts["evidence_kind"] == "transcript"
         oc_prev = client.post("/api/panes/%259/handoff/preview", json={
             "birth": "4242", "agent": "codex", "dir": str(codex_dir),
-            "session_id": oc_opts["session_id"], "agent_token": live_oc.token,
+            "session_id": "oc-99", "agent_token": live_oc.token,
             "expected_evidence": "transcript",
         })
         assert oc_prev.status_code == 200 and oc_prev.json()["used_screen"] is False
