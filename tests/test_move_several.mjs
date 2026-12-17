@@ -127,7 +127,11 @@ test("the sheet, from a full account's card to its old panes", { skip: !demo && 
     assert.deepEqual(exits, Array(2).fill([old, { birth: `born-${old}`, session_id: `s-${old}` }])); // the old pane's, not the new one's
 
     // While an exit is out the sheet stays, so its row can say how it went; focus stays put too.
-    await tap('[data-act="done"]'); await page.locator(".mv-go").first().click(); await page.waitForSelector("#moves-dialog[open] label input");
+    // Filtered on both of Work's folders, the button is still for the one with sessions.
+    await tap('[data-act="done"]'); await page.evaluate(() => { location.hash = "acct=claude-empty,claude"; });
+    await page.waitForFunction(() => !/Codex/.test(document.getElementById("usage").textContent));
+    assert.equal((await page.locator(".mv-go").first().evaluate(meter)).move, "~/.claude");
+    await page.locator(".mv-go").first().click(); await page.waitForSelector("#moves-dialog[open] label input");
     await page.locator("#moves-dialog input").first().check(); await tap('[data-to="0"]'); await tap('[data-act="move"]');
     await page.waitForSelector("[data-exit]");
     release = held();
