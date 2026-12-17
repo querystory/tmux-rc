@@ -207,7 +207,7 @@ def test_a_live_replay_is_priced_or_plainly_unpriced(monkeypatch):
     monkeypatch.setenv("TMUXRC_LIVE_MODELS", json.dumps([
         {"label": label, "model": "gemini-3-flash-preview", "backend": backend,
          "rates": {"text_in": rate, "text_out": rate * 4}}
-        for label, backend, rate in (("Elsewhere", "azure-openai", 7), ("Flash", "vertex-chat", 1))]))
+        for label, backend, rate in (("Other", "azure-openai", 7), ("Flash", "vertex-chat", 1))]))
     assert live_rates("gemini-3-flash-preview")[:2] == (1, 4)  # the table's, by provider
 
 
