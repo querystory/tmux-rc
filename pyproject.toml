@@ -58,7 +58,8 @@ build-backend = "hatchling.build"
 path = "openbus/__init__.py"
 
 # PyPI shows README.md but has none of the files around it: send its relative links and
-# images to GitHub, so the README itself can keep them relative.
+# images to GitHub, so the README itself can keep them relative. Links to its own headings
+# stay: PyPI's renderer (readme-renderer) gives headings ids and points #links at them.
 [tool.hatch.metadata.hooks.fancy-pypi-readme]
 content-type = "text/markdown"
 fragments = [{ path = "README.md" }]

@@ -17,10 +17,18 @@ def test_wheel_ships_the_app_and_nothing_else(tmp_path):
         names = set(wheel.namelist())
         readme = wheel.read(info + "METADATA").decode().partition("\n\n")[2]
     source = subprocess.check_output(
-        ["git", "ls-files", "-co", "--exclude-standard", "openbus", "web"], cwd=ROOT, text=True)
-    app = {re.sub("^web/", "openbus/web/", f) for f in source.splitlines()}
+        ["git", "ls-files", "-coz", "--exclude-standard", "openbus", "web"], cwd=ROOT, text=True)
+    app = {re.sub("^web/", "openbus/web/", f) for f in source.split("\0")[:-1]}
     assert {n for n in names if not n.startswith(info)} == app
     assert info + "licenses/LICENSE" in names
     # PyPI has the README but none of the files around it.
     assert "](https://github.com/querystory/tmux-rc/blob/main/docs/scratch.md)" in readme
     assert not re.findall(r'\]\((?!https?:|#)[^)]*|src="(?!https:)[^"]*', readme)
+
+
+def test_the_installed_command_runs(tmp_path):
+    """Not editable: the wheel's own copy, with the locked dependencies."""
+    said = subprocess.check_output(
+        ["uv", "run", "-q", "--isolated", "--no-editable", "--no-dev", "--locked",
+         "--project", ROOT, "tmux-rc", "--version"], cwd=tmp_path, text=True)
+    assert said == f"tmux-rc {openbus.__version__}\n"

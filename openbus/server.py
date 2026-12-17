@@ -3125,6 +3125,8 @@ if WEB_DIR.is_dir():
 
 
 def main() -> None:
+    # Answered after the daemon's imports: a setting that breaks those fails here with the
+    # same error as a start would, which a separate entry point would only hide.
     if sys.argv[1:2] == ["--version"]:
         print(f"tmux-rc {__version__}")  # noqa: T201 - the command's output
         return

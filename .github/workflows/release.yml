@@ -20,7 +20,9 @@ jobs:
           enable-cache: false # a release is built from nothing another run could have written
       - run: uv build
       - name: Check the wheel installs, runs and is the tag's version
-        run: test "$(uvx dist/*.whl --version)" = "tmux-rc ${GITHUB_REF_NAME#v}"
+        run: |
+          version="$(uvx dist/*.whl --version)"
+          test "$version" = "tmux-rc ${GITHUB_REF_NAME#v}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
