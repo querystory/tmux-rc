@@ -128,3 +128,5 @@ gate takes every move after it.
   cards over a restart, and those count as read.
 - A page that does not open on a phone: the third check asks the app, not a browser.
 - A change made while resolving a conflict inside an already live PR's merge.
+- A PR that one merge of several brings in two versions, then force-pushed back to the first:
+  only that one is asked about, and the file list decides for the other.
