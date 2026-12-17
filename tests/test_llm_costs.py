@@ -1,9 +1,13 @@
 """Each metrics line names its feature, and scripts/llm_costs.py prices features from them."""
 import json
+from types import SimpleNamespace
 
 import pytest
 
+import research.eval as evals
 from openbus import llm
+from openbus.config import metrics_log
+from research.eval.__main__ import _vertex_caller
 from scripts import llm_costs
 
 NOW = 2_000_000_000.0
@@ -143,3 +147,47 @@ def test_the_total_spans_the_whole_log_when_only_recent_calls_are_in_it(tmp_path
     log.write_text("\n".join([_line(30, cost=0), _line(1, "digest", cost=0.14)]))
     llm_costs.main(["--log", str(log)])
     assert capsys.readouterr().out.split("\n")[-2].split() == ["total", "14.0", "0.30"]
+
+
+def _response(**usage):
+    return SimpleNamespace(text="{}", usage_metadata=SimpleNamespace(**usage))
+
+
+@pytest.mark.parametrize(("model", "cost"), [
+    ("gemini-3-flash-preview", 0.5 * 0.9 + 0.05 * 0.1 + 3.0), ("example-unlisted", 0)])
+def test_an_eval_logs_its_own_model_at_its_own_price(lines, monkeypatch, model, cost):
+    reply = _response(prompt_token_count=1_000_000, cached_content_token_count=100_000,
+                      candidates_token_count=600_000, thoughts_token_count=400_000)
+    monkeypatch.setattr(llm, "_client", lambda: SimpleNamespace(
+        models=SimpleNamespace(generate_content=lambda **_k: reply)))
+    assert _vertex_caller(model)("system", "the tomato bed") == {}
+    assert (lines[-1]["kind"], lines[-1]["model"], lines[-1]["in"]) == ("eval", model, 1_000_000)
+    assert lines[-1]["cost"] == pytest.approx(cost)
+
+
+def test_a_script_that_names_no_kind_is_not_a_daemon_read(lines, monkeypatch):
+    monkeypatch.setattr(llm, "_complete", lambda *_a, **_k: ('{"ok": 1}', (10, 2, 3, 0.5)))
+    llm.classify_text("system", "the tomato bed")
+    assert lines[-1]["kind"] == "eval"
+
+
+def test_the_log_is_the_same_file_from_any_checkout(monkeypatch, tmp_path):
+    monkeypatch.delenv("TMUXRC_METRICS_LOG")
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    assert metrics_log() == str(tmp_path / "tmux-rc/llm-metrics.jsonl")
+
+
+@pytest.mark.parametrize(("own", "project"), [
+    ("", "example-daemon"), ("example-own", "example-own")])
+def test_an_eval_in_a_worktree_uses_the_daemons_project(monkeypatch, tmp_path, own, project):
+    main, tree = tmp_path / "main", tmp_path / "tree"
+    (tree / "research/eval").mkdir(parents=True)
+    main.mkdir()
+    (main / ".env").write_text("GOOGLE_CLOUD_PROJECT=example-daemon\nTMUXRC_PORT=1\n")
+    monkeypatch.setattr(evals, "_HERE", tree / "research/eval")
+    monkeypatch.setattr(evals.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(evals.subprocess, "run",
+                        lambda *_a, **_k: SimpleNamespace(stdout=f"{main}/.git\n"))
+    monkeypatch.setattr(evals.os, "environ", {"GOOGLE_CLOUD_PROJECT": own})
+    evals.use_daemon_google.__wrapped__()
+    assert evals.os.environ == {"GOOGLE_CLOUD_PROJECT": project}

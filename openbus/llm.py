@@ -21,6 +21,7 @@ from concurrent.futures import Future
 from contextlib import suppress
 from functools import cache, partial
 from http.client import HTTPException
+from pathlib import Path
 
 from . import llm_compatible
 from .telemetry import emit_parse
@@ -48,11 +49,15 @@ def genai_types():
 # Gemini 3.1 Flash Lite — cheap/fast, strong at reading terminal text & screenshots.
 # Override with TMUXRC_GEMINI_MODEL if a newer flash-lite ships.
 _MODEL = os.environ.get("TMUXRC_GEMINI_MODEL", "gemini-3.1-flash-lite")
-# Flash-Lite pricing (USD per 1M tokens); override if it changes. These defaults were
-# 2.5-flash-lite's prices ($0.10/$0.40) long after the model moved to 3.1 — every cost
-# this daemon ever reported was ~2.5x under reality. Cached input bills at 10% of list.
-_IN_PER_M = float(os.environ.get("TMUXRC_IN_PER_M", "0.25"))
-_OUT_PER_M = float(os.environ.get("TMUXRC_OUT_PER_M", "1.50"))
+# List prices (USD per 1M text tokens in, out), by model: one price for whatever model ran
+# once put every cost ~2.5x under reality. A model not here logs its tokens at $0, which
+# `make llm-costs` flags as unpriced. Cached input bills at 10% of list.
+_RATES = {"gemini-3.1-flash-lite": (0.25, 1.50), "gemini-3.5-flash-lite": (0.30, 2.50),
+          "gemini-3-flash-preview": (0.50, 3.00)}
+_UNPRICED = (0.0, 0.0)
+# The daemon's own model, whose price the environment can set.
+_IN_PER_M = float(os.environ.get("TMUXRC_IN_PER_M", _RATES.get(_MODEL, _UNPRICED)[0]))
+_OUT_PER_M = float(os.environ.get("TMUXRC_OUT_PER_M", _RATES.get(_MODEL, _UNPRICED)[1]))
 _COMPAT_IN_PER_M = float(os.environ.get("TMUXRC_IN_PER_M", "0"))
 _COMPAT_OUT_PER_M = float(os.environ.get("TMUXRC_OUT_PER_M", "0"))
 
@@ -63,6 +68,7 @@ _COMPAT_OUT_PER_M = float(os.environ.get("TMUXRC_OUT_PER_M", "0"))
 # Each line names its feature (`kind`), so `make llm-costs` can price one feature alone.
 _metrics = logging.getLogger("openbus.llm.metrics")
 if not _metrics.handlers:
+    Path(metrics_log()).parent.mkdir(parents=True, exist_ok=True)
     _mh = logging.FileHandler(metrics_log())
     _mh.setFormatter(logging.Formatter("%(message)s"))
     _metrics.addHandler(_mh)
@@ -80,7 +86,7 @@ _started = time.time()
 
 
 def record_live_usage(*, in_tokens: int, cached: int, out_tokens: int, cost: float,
-                      provider: str, model: str) -> None:
+                      provider: str, model: str, kind: str = "live") -> None:
     """Fold one Live Mode session's cumulative usage into the running totals (called once
     at session end with the session's totals). Best-effort — metering never breaks a
     session."""
@@ -89,7 +95,7 @@ def record_live_usage(*, in_tokens: int, cached: int, out_tokens: int, cost: flo
         _live_totals["in_tokens"] += in_tokens
         _live_totals["out_tokens"] += out_tokens
         _live_totals["cost"] += cost
-        _log_usage("live", provider, model, (in_tokens, cached, out_tokens, cost))
+        _log_usage(kind, provider, model, (in_tokens, cached, out_tokens, cost))
     except Exception:  # noqa: BLE001
         pass
 
@@ -507,7 +513,7 @@ def classify_text(
     changed: bool = True,
     pane_uid: str = "",
     pane_label: str = "",
-    kind: str = "parse",
+    kind: str = "eval",
     thinking: str | None = None,
 ) -> dict | None:
     """Send pane text (and optionally a screenshot) to the classifier. Returns the parsed
@@ -594,8 +600,8 @@ def one_sentence(prompt: str, kind: str = "summary") -> str | None:
     return answer.strip()[:200]
 
 
-def _tokens_cost(resp) -> tuple[int, int, int, float]:
-    """(in_tokens, cached_tokens, out_tokens, cost) off a Gemini response — one source of
+def _tokens_cost(resp, model: str = _MODEL) -> tuple[int, int, int, float]:
+    """(in_tokens, cached_tokens, out_tokens, cost) off `model`'s response — one source of
     truth for how usage comes off the wire, shared by _record (running totals) and _emit
     (telemetry). prompt_token_count INCLUDES cached tokens, which bill at 10% of list —
     cost must subtract them or a cache hit looks as expensive as a miss."""
@@ -605,7 +611,9 @@ def _tokens_cost(resp) -> tuple[int, int, int, float]:
     # Thinking is billed as output, and a thinking model spends most of its output there.
     out_tok = (getattr(u, "candidates_token_count", 0) or 0) + (
         getattr(u, "thoughts_token_count", 0) or 0)
-    cost = ((in_tok - cached) + cached * 0.1) / 1e6 * _IN_PER_M + out_tok / 1e6 * _OUT_PER_M
+    in_rate, out_rate = ((_IN_PER_M, _OUT_PER_M) if model == _MODEL
+                         else _RATES.get(model, _UNPRICED))
+    cost = ((in_tok - cached) + cached * 0.1) / 1e6 * in_rate + out_tok / 1e6 * out_rate
     return in_tok, cached, out_tok, cost
 
 

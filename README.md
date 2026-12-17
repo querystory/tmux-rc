@@ -390,7 +390,7 @@ to the model unchanged (for example `ko`, `Korean`, `한국어`).
 | `TMUXRC_LLM_BASE_URL` | unset | API base URL including any path prefix |
 | `TMUXRC_LLM_MODEL` | unset | model ID as advertised by the configured endpoint |
 | `TMUXRC_LLM_API_KEY` | unset | dedicated optional key for the configured endpoint. Keep it in `~/.config/tmux-rc/openai.env` (mode 600) |
-| `TMUXRC_IN_PER_M` / `TMUXRC_OUT_PER_M` | Gemini `0.25` / `1.50`, compatible endpoints `0` / `0` | estimated USD per 1M input/output tokens. Compatible endpoints use a flat input rate including cached tokens |
+| `TMUXRC_IN_PER_M` / `TMUXRC_OUT_PER_M` | the Gemini model's list price, `0` for one tmux-rc doesn't know and for compatible endpoints | estimated USD per 1M input/output tokens. Compatible endpoints use a flat input rate including cached tokens |
 | `TMUXRC_LLM_TIMEOUT_MS` | `20000` | HTTP timeout in milliseconds. The overall call deadline adds 10 seconds |
 | `TMUXRC_NO_LLM` | unset | `1` runs heuristics-only (no model calls) |
 | `TMUXRC_SUMMARY_LANGUAGE` | unset (English) | language for model-written summaries: any BCP-47 tag or language name. Built in: English, German, French, Spanish, Japanese, Simplified Chinese, Traditional Chinese and Portuguese; other values pass through unchanged |
@@ -424,7 +424,7 @@ to the model unchanged (for example `ko`, `Korean`, `한국어`).
 | `TMUXRC_PREFER_IPV4` | `1` | outbound connections prefer IPv4; `0` if your v6 works and v4 does not |
 | `TMUXRC_RELOAD` | `1` from a checkout, `0` installed | restart on source changes (`make dev`); the unit sets `0` |
 | `TMUXRC_LOG_LEVEL` | `INFO` | daemon log level |
-| `TMUXRC_METRICS_LOG` | `/tmp/tmux-rc-metrics.jsonl` | per-call cost ledger (JSONL): feature, tokens, cost and errors, no pane text; `make llm-costs` prices each feature a month |
+| `TMUXRC_METRICS_LOG` | `~/.local/state/tmux-rc/llm-metrics.jsonl` | per-call cost ledger (JSONL): feature, tokens, cost and errors, no pane text; `make llm-costs` prices each feature a month |
 | `TMUXRC_LLM_LOG` | unset (off) | a file to trace the model's inputs and outputs to, for debugging. It holds pane text: owner-only, and emptied whole by Expunge. Past 20 MB it starts over, keeping the first full log beside it as `<file>.1`. Older versions always wrote `/tmp/tmux-rc-llm.log`; tmux-rc no longer touches that file, Expunge included, so delete it if you don't want it |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_EXPORTER_OTLP_HEADERS` | unset | OTLP/gRPC receiver for per-call telemetry, and its `authorization=Bearer <token>`; unset = off |
 | `TMUXRC_QSDEBUG` | unset | `1` also sends raw pane text and model output to telemetry (privacy: content leaves the host) |

@@ -26,6 +26,7 @@ from dotenv import load_dotenv
 from openbus import gpt_live, live, live_chat, live_providers
 from openbus.live_providers import LiveModel, Split, ToolCall
 
+from .. import use_daemon_google
 from . import Fleet, cases, replay, score
 
 
@@ -129,11 +130,14 @@ def main() -> int:
     if args.runs < 1:
         ap.error("--runs must be at least 1")
     load_dotenv(Path.home() / ".config/tmux-rc/openai.env")  # keys live outside every checkout
+    use_daemon_google()
 
     selected = [c for c in cases() if args.case in (None, c["name"])]
     if not selected:
         ap.error(f"no case named {args.case}")
-    model = LiveModel(args.model, args.model, _backend(args.model))
+    rates = next((m.rates for m in live_providers.models() if m.model == args.model),
+                 Split(*[0] * 6))  # unpriced, not priced as some other model
+    model = LiveModel(args.model, args.model, _backend(args.model), rates)
     load = live._load_prompt
     prompt = args.prompt.read_text(encoding="utf-8") if args.prompt else None
     with mock.patch.object(live, "_load_prompt", lambda name: (

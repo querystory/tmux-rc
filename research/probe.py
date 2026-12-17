@@ -5,7 +5,7 @@ and text+image — sends each to Flash Lite with the same parser prompt, and pri
 JSON each returns plus token counts. Lets us compare input modes empirically before
 committing the architecture.
 
-Usage (from repo root, venv active, GOOGLE_CLOUD_PROJECT set):
+Usage (from repo root, venv active):
     python -m research.probe [pane_target]     # e.g. %0  or  session:win
     python -m research.probe --save NAME        # also save the capture+png to research/samples/
 
@@ -30,7 +30,7 @@ from openbus import tmux
 # Prices AND the tokens→cost arithmetic come from the daemon (not a copy here): this file
 # used to hardcode 2.5-flash-lite's $0.10/$0.40 long after the move to 3.1, quoting costs
 # ~2.5x low. `_tokens_cost` is the daemon's single source of truth for both.
-from openbus.llm import _MODEL, _client, _parse_json, _tokens_cost
+from openbus.llm import _MODEL, _client, _parse_json, _record, _tokens_cost, provider
 from openbus.render import render_png
 
 SAMPLES = Path(__file__).parent / "samples"
@@ -38,6 +38,8 @@ SAMPLES = Path(__file__).parent / "samples"
 # The parser prompt under test IS the production one — import it (single source of
 # truth) rather than keeping a copy here that silently drifts from what ships.
 from openbus.classify import parser_prompt  # noqa: E402
+
+from .eval import use_daemon_google  # noqa: E402
 
 PROMPT = parser_prompt()
 
@@ -59,6 +61,7 @@ def _parse(parts, model: str = _MODEL) -> dict:
 
     from google.genai import types
 
+    use_daemon_google()
     client = _client()
     t0 = time.time()
     resp = client.models.generate_content(
@@ -75,7 +78,8 @@ def _parse(parts, model: str = _MODEL) -> dict:
     # input (and cost) roughly 2x on every call.
     # `cached` is broken out because prompt_token_count INCLUDES it and it bills at 10% of
     # list — _tokens_cost already discounts it, so cost here is cache-aware like production's.
-    in_tokens, cached, out_tokens, cost = _tokens_cost(resp)
+    usage = in_tokens, cached, out_tokens, cost = _tokens_cost(resp, model)
+    _record(usage, provider(), model, "eval")
     # The daemon's own salvage, not a private one: llm._parse_json tolerates the trailing
     # garbage flash-lite sometimes emits. Re-implementing "did it parse?" here would score
     # a model as failing on output production accepts.

@@ -83,7 +83,8 @@ def main(argv=None) -> None:
     print(f"{'total':<14}{days:>6.1f}{'':>23}{total:>10.2f}")
     if unpriced:
         print(f"\nsome calls unpriced, so short of the total: {', '.join(sorted(unpriced))} (a "
-              "compatible endpoint logs $0 unless TMUXRC_IN_PER_M and TMUXRC_OUT_PER_M are set)")
+              "compatible endpoint logs $0 unless TMUXRC_IN_PER_M and TMUXRC_OUT_PER_M are set, "
+              "a Gemini model unless openbus/llm.py lists its price)")
     if a.like:
         if a.like not in per:
             ap.error(f"no {a.like!r} calls in the window; kinds: {', '.join(sorted(per))}")
