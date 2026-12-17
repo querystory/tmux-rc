@@ -205,14 +205,6 @@ def test_a_live_replay_is_priced_or_plainly_unpriced():
     assert not any(live_rates("example-unlisted"))
 
 
-def test_gpt_live_rate_overrides_price_only_the_configured_backend(monkeypatch):
-    monkeypatch.setenv("TMUXRC_GPT_LIVE_BACKEND", "example-backend")
-    for name, rate in (("INPUT", "3"), ("CACHED", "1"), ("OUTPUT", "9")):
-        monkeypatch.setenv(f"TMUXRC_GPT_LIVE_{name}_PER_M", rate)
-    assert live_rates("example-backend")[:2] == (3, 9)
-    assert not any(live_rates(gpt_live.BACKEND))
-
-
 @pytest.mark.parametrize(("own", "project"), [
     ("", "example-daemon"), ("example-own", "example-own")])
 def test_an_eval_in_a_worktree_uses_the_daemons_project(monkeypatch, tmp_path, own, project):

@@ -35,6 +35,7 @@ ENTRY = live_providers.LiveModel(
     flags={"hint": "OpenAI · $0.05/min + backend"},
 )
 BACKEND = "gpt-5.6-luna"
+BACKEND_RATES = (0.2, 0.02, 1.2)  # its list price per 1M tokens: input, cached, output
 URL = "wss://api.openai.com/v1/live/sessions"
 logger = logging.getLogger(__name__)
 # A socket can outlive its phone: a relay held one open for minutes after the uplink died,
@@ -150,7 +151,7 @@ class Usage:
         self.seen = set()
         self.long_context_pricing = backend == BACKEND
         # A backend override must carry its own rates, rather than silently use Luna's.
-        defaults = ("0.2", "0.02", "1.2") if backend == BACKEND else (None,) * 3
+        defaults = BACKEND_RATES if backend == BACKEND else (None,) * 3
         self.rates = []
         for name, default in zip(("INPUT", "CACHED", "OUTPUT"), defaults, strict=True):
             value = os.environ.get(f"TMUXRC_GPT_LIVE_{name}_PER_M", default)

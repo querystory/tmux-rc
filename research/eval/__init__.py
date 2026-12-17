@@ -14,8 +14,6 @@ _HERE = Path(__file__).resolve().parent
 _GOOGLE = ("GOOGLE_CLOUD_PROJECT", "GOOGLE_APPLICATION_CREDENTIALS", "VERTEX_AI_REGION_GEMINI",
            "GEMINI_API_KEY")
 _FILES = ("TMUXRC_METRICS_LOG", "TMUXRC_LIVE_MODELS")  # where calls are logged, and prices
-_GPT_LIVE = tuple(f"TMUXRC_GPT_LIVE_{n}" for n in (
-    "BACKEND", "INPUT_PER_M", "CACHED_PER_M", "OUTPUT_PER_M"))  # the rates are the backend's
 
 
 @cache
@@ -32,6 +30,6 @@ def use_daemon_google() -> None:
         if (v := daemon.get(k)) and not v.strip().startswith("["):  # a path, not inline JSON
             daemon[k] = str(env.parent / v)  # the daemon runs beside its .env
     named = os.environ.get("GOOGLE_CLOUD_PROJECT") or os.environ.get("GEMINI_API_KEY")
-    for k in (*_FILES, *_GPT_LIVE, *(() if named else _GOOGLE)):
+    for k in (*_FILES, *(() if named else _GOOGLE)):
         if daemon.get(k) and not os.environ.get(k):
             os.environ[k] = daemon[k]
