@@ -713,7 +713,7 @@ def main(args: list[str]) -> str | None:
     folder.mkdir(exist_ok=True)
     scratch.replace(folder / "index.html", folder.parent, lambda tmp: tmp.write_text(page))
     note(folder, description=data.headline, updating="", made_by="help")
-    scratch.save(source.with_name("help-last.json"), {"asked": [
+    scratch.save(source.with_name(f"{source.stem}-last.json"), {"asked": [
         *(d.question for d in data.decisions), *(r.pr.ref for r in data.ready)]})
     sys.stdout.writelines(f"{ref} could not be read from GitHub, and its row says so\n"
                           for ref, p in prs.items() if not p)

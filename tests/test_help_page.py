@@ -283,7 +283,7 @@ def test_a_run_writes_the_page_and_ends_the_update(run, sample):
     assert (meta["pane"], meta["description"]) == ("%6", sample["headline"])
     assert "updating" not in meta
     assert "One approval frees two releases" in (folder / "index.html").read_text()
-    assert json.loads((folder.parent / "help-last.json").read_text()) == {"asked": [
+    assert json.loads((folder.parent / "data-last.json").read_text()) == {"asked": [
         "Merge the due date fix?", "Finish the covers?", "example-org/lending#15"]}
 
 
@@ -294,7 +294,22 @@ def test_bad_data_writes_nothing_and_says_where(run, sample):
     assert "decisions.0.colour: Extra inputs" in go()
     assert "headline: String should have at most 60" in go()
     assert not folder.exists()
-    assert not (folder.parent / "help-last.json").exists()  # nothing was asked
+    assert not (folder.parent / "data-last.json").exists()  # nothing was asked
+
+
+def test_a_thirteenth_ready_pull_request_is_refused_before_any_is_looked_up(run, sample,
+                                                                            monkeypatch):
+    folder, go = run
+    ready = sample["ready"][0]
+    sample["ready"] = [{**ready, "pr": {**ready["pr"], "ref": f"example-org/lending#{n}"}}
+                       for n in range(20, 33)]
+    with monkeypatch.context() as m:
+        m.setattr(help_page, "run_gh", lambda *_: pytest.fail("asked GitHub"))
+        assert "ready: List should have at most 12 items" in go()
+    over = sample["ready"].pop()["pr"]["ref"]
+    sample["left_out"] = [{"refs": [over], "why": "After the others."}]
+    assert go() is None
+    assert (folder / "index.html").exists()
 
 
 def test_a_pull_request_that_merged_is_no_question(run, monkeypatch):
