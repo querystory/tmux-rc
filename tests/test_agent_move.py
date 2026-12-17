@@ -265,6 +265,8 @@ def test_both_imports_of_a_move_read_the_same_conversation(garden, monkeypatch):
     def then_claude_goes_on(*args):
         done = run(*args)
         garden.add(_claude("user", "said while the first import ran"))
+        garden.log.rename(garden.log.with_suffix(".old"))  # or replaced by another, as long
+        garden.log.write_text("x" * garden.log.with_suffix(".old").stat().st_size)
         return done
     monkeypatch.setattr(agent_move, "_import", then_claude_goes_on)
     second = garden.move(grows=True)

@@ -70,23 +70,25 @@ def to_codex(transcript: Path, codex: str, home: Path, cwd: str, path: str | Non
     last = ledger.get(str(copy(n)), {})
     if last and busy(last["imported_thread_id"]):
         raise LookupError("it is running on that account, or may be: go to that window")
-    size = transcript.stat().st_size  # it only grows: up to here it reads the same both times
-    thread, unchanged = _import(transcript, size, copy(n), codex, home, cwd, path, last)
-    if not thread and last:
-        thread = last["imported_thread_id"] if unchanged else _import(
-            transcript, size, copy(n + 1), codex, home, cwd, path, {})[0]
+    with transcript.open("rb") as src:  # it only grows: up to `size` it reads the same twice
+        size = os.fstat(src.fileno()).st_size
+        thread, unchanged = _import(src, size, copy(n), codex, home, cwd, path, last)
+        if not thread and last:
+            thread = last["imported_thread_id"] if unchanged else _import(
+                src, size, copy(n + 1), codex, home, cwd, path, {})[0]
     if not thread:
         raise LookupError("Codex's importer found nothing to import in it")
     return thread
 
 
-def _import(transcript: Path, size: int, copy: Path, codex: str, home: Path, cwd: str,
+def _import(src: BinaryIO, size: int, copy: Path, codex: str, home: Path, cwd: str,
             path: str | None, last: dict) -> tuple[str | None, bool]:
-    """Run Codex's importer on a staged `copy` of the transcript's first `size` bytes: the
+    """Run Codex's importer on a staged `copy` of a transcript's first `size` bytes: the
     thread it imported into, if any, and whether the conversation is the one its `last` record
-    holds. The importer reads only $HOME/.claude/projects and resolves links first, so the app-server runs with HOME on
-    the staging dir. Its environment is just these three: never the daemon's keys. Only the
-    copy is removed, before and after: nothing else is ever deleted there."""
+    holds. The importer reads only $HOME/.claude/projects and resolves links first, so the
+    app-server runs with HOME on the staging dir. Its environment is just these three: never
+    the daemon's keys. Only the copy is removed, before and after: nothing else is ever
+    deleted there."""
     stage = copy.parents[3]
     confined([copy], stage)  # no link out of the staging dir, checked before anything is made
     copy.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -97,7 +99,7 @@ def _import(transcript: Path, size: int, copy: Path, codex: str, home: Path, cwd
     items = [{"itemType": "SESSIONS", "description": "tmux-rc move", "cwd": None,
               "details": {"sessions": [{"path": str(copy), "cwd": cwd, "title": None}]}}]
     try:
-        with os.fdopen(fd, "wb") as f, transcript.open("rb") as src:
+        with os.fdopen(fd, "wb") as f:
             unchanged = stage_copy(src, size, f, last)
         with subprocess.Popen([codex, "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL, env=env, cwd=stage, text=True,
