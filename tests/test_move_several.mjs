@@ -69,12 +69,13 @@ test("the sheet, from a full account's card to its old panes", { skip: !demo && 
       });
     });
     const tap = (selector) => page.locator(`#moves-dialog ${selector}`).first().click({ force: true }), foot = (text) => page.locator(".mv-foot p", { hasText: text }).waitFor();
-    const label = await page.locator(".mv-go").nth(1).getAttribute("aria-label");
     assert.equal(await page.locator(".mv-go").count(), 2); // only the full meters'
-    await page.locator(".mv-go").nth(1).focus();
+    const move = await page.locator(".mv-go").nth(1).elementHandle(), meter = (b) => ({ ...b.dataset }), was = await move.evaluate(meter);
+    await move.focus();
     await page.evaluate(() => { document.getElementById("usage")._html = ""; }); // redrawn as by a countdown
-    await page.setViewportSize(demo.WIDE); await page.setViewportSize(demo.PHONE);
-    assert.equal(await page.evaluate(() => document.activeElement.ariaLabel), label);
+    await page.setViewportSize(demo.WIDE); await page.waitForFunction((b) => !b.isConnected, move); await page.setViewportSize(demo.PHONE);
+    assert.deepEqual(await page.evaluate(() => ({ ...document.activeElement.dataset })), was);
+    assert.notDeepEqual(await page.locator(".mv-go").first().evaluate(meter), was);
     await page.locator(".mv-go").first().click();
     await page.waitForSelector("#moves-dialog[open]");
     const work = (await (await fetch(`${api.base}/api/accounts`)).json()).profiles.find((p) => p.dir === "~/.claude");

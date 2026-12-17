@@ -869,7 +869,7 @@ const paintUsage = steady(() => {
   // Every meter, most urgent first; Auto folds the quiet ones into a "+N", the
   // strip's last card (usage.js).
   const all = accounts.usage(usage), several = accounts.any();
-  const at = document.activeElement, focused = at?.id === "usage-more" ? "#usage-more" : at?.dataset.move && `[data-move][aria-label="${CSS.escape(at.ariaLabel)}"]`; // a redrawn strip takes it along
+  const at = document.activeElement, focused = at?.id === "usage-more" ? "#usage-more" : at?.dataset.move && `[data-move="${CSS.escape(at.dataset.move)}"][data-window="${CSS.escape(at.dataset.window)}"]`; // a redrawn strip takes it along
   const { shown, quiet } = shownUsage(byUrgency(all), WIDE.matches && usageMode !== "off" ? "on" : usageMode);
   renderStrip($("usage"), shown.map((a) => ({ ...a, move: moves.offered(a.acct) })));
   usageEnd($("usage"), shown, moreUsage(quiet)); // a tap on "+N" opens Plan usage, as the strip's does
