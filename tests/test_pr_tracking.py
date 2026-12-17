@@ -378,14 +378,26 @@ def test_a_transcript_is_read_once_for_a_link_and_one_that_cant_be_read_links_as
         claude, monkeypatch):
     w, asked = Watcher(None), []
     claude("hi")
-    for told in (True, None):
+    for told, reads in ((True, 1), (None, 3)):
         monkeypatch.setattr(W.transcript, "mentions", lambda *a, told=told: asked.append(a) or told)
         w._prs.clear()
         for _ in range(3):
             w._accumulate_prs("%1", [PR], _Pane())
         assert _numbers(w._prs["%1"]) == [(418, SID)]
-        assert len(asked) == 1
+        assert len(asked) == reads
         asked.clear()
+
+
+def test_a_link_no_transcript_could_tell_goes_once_one_can(claude, monkeypatch):
+    w, told = Watcher(None), None
+    claude("hi")
+    monkeypatch.setattr(W.transcript, "mentions", lambda *_: told)
+    w._prs["%1"] = [{**PR, "number": 7, "session": "the last one"}]
+    w._accumulate_prs("%1", [PR], _Pane())
+    assert _numbers(w._prs["%1"]) == [(7, "the last one"), (418, SID)]
+    told = False
+    w._accumulate_prs("%1", [PR, {**PR, "number": 7}], _Pane())
+    assert _numbers(w._prs["%1"]) == [(7, "the last one")]
 
 
 def test_links_stored_before_the_check_get_it_once_at_the_restart(claude, monkeypatch):
@@ -401,7 +413,9 @@ def test_links_stored_before_the_check_get_it_once_at_the_restart(claude, monkey
         w._restore(_Pane(), "new", 1000.0)
         return w._prs["%1"]
 
+    w._checkpointed["%1"] = None  # as a restored card leaves it
     kept = restart(stored)
+    assert "%1" not in w._checkpointed  # so the corrected set is stored
     assert [p["number"] for p in kept] == [7, 8, 9]  # 8 names no session, 9's is unreadable
     asked = []
     mentions = W.transcript.mentions

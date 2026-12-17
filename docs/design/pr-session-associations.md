@@ -69,13 +69,14 @@ Telling the model about the status line was tried first (#891). Rules did not ho
 wording that did cost unrelated reads. Cutting the status line out of the screen would need
 code to know where it begins.
 
-- The number must stand alone, not inside an id, a hash, a date or a longer number, nor be
+- The number must stand alone, not inside an id, a hash, a date, a time or a longer number, nor be
   the value of one of the transcript's own fields. A small number can still turn up by
   chance, which leaves things as they were before the check.
 - A refused PR comes back when the transcript names it and a read reports it again. Only
   what was added since the last look is read.
 - A session just started has no transcript yet. Nothing was said in it, so nothing is linked.
 - Where no transcript can be read, or the session can't be told, the PR is linked as before.
+- A link made while no transcript could tell goes once one can and lacks the number.
 - A found number is marked on the link (`said`) and never looked for again. A moved session's
   links carry the mark, since a transcript carried to another agent leaves things out.
 - A conversation that prints another pane's screen has that pane's PR in its transcript, so

@@ -185,13 +185,15 @@ def _mentions(path: Path, number: int) -> bool | None:
 
 def _alone(data: bytes, number: bytes) -> bool:
     """Whether the number stands by itself in these JSON lines: not part of a longer one, an
-    id, a hash or a date, nor the value of a field (a token count)."""
+    id, a hash, a date or a time, nor the value of a field (a token count)."""
     at = data.find(number)
     while at >= 0:
-        before, after = data[max(0, at - 4):at], data[at + len(number):][:2]
-        if not ((after[:1] and after[0] in _WORD) or (after[:1] == b"." and after[1:].isdigit())
+        end = at + len(number)
+        before, after = data[max(0, at - 4):at], data[end:end + 2]
+        if not ((after[:1] and after[0] in _WORD)
+                or (after[:1] in (b".", b":") and after[1:].isdigit())
                 or (before and before[-1] in _WORD and before[-2:] not in (b"\\n", b"\\t", b"\\r"))
-                or (before[-1:] == b"." and before[-2:-1].isdigit())
+                or (before[-1:] in (b".", b":") and before[-2:-1].isdigit())
                 or ((field := before.rstrip(b" ")).endswith(b'":') and field[-3:-2] != b"\\")):
             return True
         at = data.find(number, at + 1)

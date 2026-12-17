@@ -1262,29 +1262,35 @@ class Watcher:
         """Keep the PR work the classifier confirmed, each tagged with the Claude or Codex
         session last seen on it (`text` is the pane's screen, which names Codex's): a new
         conversation in the same pane must not inherit the last one's PRs into its stale
-        verdict (_finish) or its report."""
+        verdict (_finish) or its report. One whose number the session's transcript never has
+        is refused: the model read it off the agent's status line, which names the PR of
+        whatever branch the folder has checked out. `said` marks one found there, so it is
+        looked for once."""
         if not candidates:
             return
         claude = (pane and transcript.claude_session(pane)) or {}
         sid = claude.get("sessionId") or (pane and (
             transcript.codex_session(pane, text) or (None, None))[1])
         if sid:
-            has = {(q["repo"].lower(), q["number"]) for q in self._prs.get(pane_id, [])
-                   if q.get("session") == sid}
+            said = {(q["repo"].lower(), q["number"]) for q in self._prs.get(pane_id, [])
+                    if q.get("session") == sid and q.get("said")}
             # Registered, its transcript not yet written: nothing has been said.
             new = claude.get("transcript", "") is None
-            candidates = [q for pr in candidates if (q := (
-                {**pr, "session": sid} if (pr["repo"].lower(), pr["number"]) in has
-                else None if new else self._said(pane, {**pr, "session": sid})))]
+            found, refused = [], set()
+            for pr in candidates:
+                key = (pr["repo"].lower(), pr["number"])
+                told = key in said or (not new and transcript.mentions(pane, sid, pr["number"]))
+                if told is False:
+                    refused.add(key)
+                else:
+                    found.append({**pr, "session": sid, "said": bool(told)})
+            if refused:  # one linked while no transcript could tell goes, too
+                with self._prs_lock:
+                    self._prs[pane_id] = [
+                        q for q in self._prs.get(pane_id, []) if q.get("session") != sid
+                        or (q["repo"].lower(), q["number"]) not in refused]
+            candidates = found
         self._add_prs(pane_id, candidates)
-
-    @staticmethod
-    def _said(pane, pr: dict) -> dict | None:
-        """The PR, unless its session's transcript never has its number: then the model read
-        it off the agent's status line, which names the PR of whatever branch the folder has
-        checked out. `said` marks one found there, so it is looked for once."""
-        told = transcript.mentions(pane, pr["session"], pr["number"])
-        return None if told is False else {**pr, "said": bool(told)}
 
     def carry_prs(self, pane_id: str, session_id: str, new_id: str, moved_id: str) -> None:
         """A session moved to pane `new_id`, as `moved_id` there: its PRs go with it. One
@@ -1490,7 +1496,7 @@ class Watcher:
         its last parse went and whichever parser wrote it. So do its PRs: they were checked
         when added and GitHub retires them, so a re-read (a new screen, a CARD_VERSION bump)
         must not cost the pane the ones scrolled away. One never found in its session's
-        transcript, as all were before that was checked, is looked for now (_said)."""
+        transcript, as all were before that was checked, is looked for now (_accumulate_prs)."""
         uid = pane_key(self._server, pane.id, self._birth.get(pane.id))
         row = (self._checkpoints or {}).pop(uid, None)
         same = row is not None and row["fp"] == fp
@@ -1512,8 +1518,14 @@ class Watcher:
                                     and isinstance(link.get("seen"), (int, float))}
         prs = card.get("prs", (card.get("state") or {}).get("prs"))
         if prs:
-            self._prs[pid] = [q for pr in prs if (
-                q := self._said(pane, pr) if pr.get("session") and not pr.get("said") else pr)]
+            self._prs[pid] = kept = []
+            for pr in prs:
+                if not pr.get("session") or pr.get("said"):
+                    kept.append(pr)
+                elif (told := transcript.mentions(pane, pr["session"], pr["number"])) is not False:
+                    kept.append({**pr, "said": bool(told)})
+            if kept != prs:
+                self._checkpointed.pop(pid, None)  # the row holds what was just corrected
         if card:  # its log and counter, whatever the screen or parser
             self.events_log[pid] = card["events"]
             # The counter the phone last saw, never a smaller one it could match again.
@@ -1543,7 +1555,8 @@ class Watcher:
                 key = (fp, idle_since, valid, s.get("parsed_at"), s.get("events_seq"),
                        (s.get("summary") or {}).get("text"), s.get("session_summary"),
                        s.get("bootstrap_title"), (self._boot.get(p.id) or {}).get("seq"),
-                       tuple((q["repo"], q["number"], q.get("state"), q.get("draft"))
+                       tuple((q["repo"], q["number"], q.get("state"), q.get("draft"),
+                              q.get("session"), q.get("said"))
                              for q in self._prs.get(p.id) or []))
                 held = self._checkpointed.get(p.id, ())
                 if held is None:  # restored this tick: the row already holds this card
