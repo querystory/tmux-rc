@@ -71,7 +71,7 @@ def to_codex(transcript: Path, codex: str, home: Path, cwd: str, path: str | Non
     if last and busy(last["imported_thread_id"]):
         raise LookupError("it is running on that account, or may be: go to that window")
     thread, unchanged = _import(transcript, copy(n), codex, home, cwd, path, last)
-    if not thread and last:
+    if not thread and last:  # a new thread reads the transcript afresh: newer is only better
         thread = last["imported_thread_id"] if unchanged else _import(
             transcript, copy(n + 1), codex, home, cwd, path, {})[0]
     if not thread:
@@ -143,12 +143,12 @@ def _imported(home: Path) -> dict[str, dict]:
 
 
 def _lines(src: BinaryIO, start: int, end: int) -> Iterator[tuple[int, bytes, dict]]:
-    """Each line of a Claude transcript that starts in start..end: its offset, the line, and
-    its record, or {} for one the running agent is still appending."""
+    """Each line of a Claude transcript from start to end: its offset, the line, and its
+    record, or {} for one the running agent was still appending."""
     at = start
     while at < end:
         src.seek(at)  # each time: two of these may take turns on one file
-        if not (line := src.readline()):
+        if not (line := src.readline(end - at)):
             raise LookupError("its transcript changed while it was being read: try again")
         try:
             d = json.loads(line) if line.endswith(b"\n") else {}
@@ -176,7 +176,7 @@ def stage_copy(src: BinaryIO, out: BinaryIO, last: dict) -> bool:
     was, whole, said = last.get("content_sha256"), hashlib.sha256(), hashlib.sha256()
     titles, where, parent, same = {}, {}, {}, False
     start = end = 0
-    cut, boundary = {}, None
+    cut, listed, ends, boundary = {}, {}, {}, None
     for at, line, d in _lines(src, 0, os.fstat(src.fileno()).st_size):
         if line.endswith(b"\n"):
             whole.update(line)
@@ -194,14 +194,15 @@ def stage_copy(src: BinaryIO, out: BinaryIO, last: dict) -> bool:
         elif boundary and d.get("isCompactSummary"):
             cut, boundary = boundary, None
             start = where.get(cut.get("uuid"), 0)
-    meta = cut.get("compactMetadata") or {}
-    listed, ends = meta.get("preservedMessages") or {}, meta.get("preservedSegment") or {}
+            meta = cut.get("compactMetadata") or {}
+            listed, ends = meta.get("preservedMessages") or {}, meta.get("preservedSegment") or {}
+            parent[ends.get("headUuid")] = ends.get("anchorUuid")  # where the chain now runs
     kept, u = listed.get("uuids") or [], None if listed else ends.get("tailUuid")
     while u in where and u not in kept:  # older metadata names only the two ends of the chain
         kept.insert(0, u)
         u = None if u == ends.get("headUuid") else parent[u]
     held = (line for u in kept if where.get(u, start) < start
-            for _, line, d in _lines(src, where[u], where[u] + 1) if _message(d))
+            for _, line, d in itertools.islice(_lines(src, where[u], start), 1) if _message(d))
     rest = (line for _, line, d in _lines(src, start, end) if _message(d))
     lead = (listed or ends).get("anchorUuid") != cut.get("uuid")  # the summary goes first
     for line in itertools.chain(itertools.islice(rest, lead), held, rest):

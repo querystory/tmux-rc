@@ -150,7 +150,7 @@ def _compacted(*kept, before=False, ends=False):
     named = {"preservedSegment": {"headUuid": ids[0], "tailUuid": ids[-1]}} if ends else {
         "preservedMessages": {"uuids": ids}}
     for v in named.values():
-        v["anchorUuid"] = "cut" if before else "the summary's"
+        v["anchorUuid"] = "cut" if before else "u-Summary: beds"
     return {"type": "system", "subtype": "compact_boundary", "uuid": "cut",
             "compactMetadata": named}
 
@@ -284,6 +284,11 @@ def test_the_copy_starts_at_the_last_finished_compaction(tmp_path):
     over = {**_compacted("Planted", said["message"]["content"]), "uuid": "cut 2"}
     assert _staged(tmp_path, *once, over, again) == [  # not the summary between the two kept
         "Summary: again", "Planted", *cut[2:]]
+    first = _compacted("Planted", ends=True)
+    then = _claude("user", "Now mint", parentUuid="u-Planted")
+    over = {**_compacted("Summary: beds", "Now mint", ends=True), "uuid": "cut 2"}
+    assert _staged(tmp_path, *old, first, SUMMARY, then, over, again) == [
+        "Summary: again", "Summary: beds", "Planted", "Now mint", "Herbs"]
     side = [{**r, "isSidechain": True} for r in (_compacted(), again)]
     assert _staged(tmp_path, *once, *side) == cut  # a subagent's compaction is not the session's
 
@@ -291,3 +296,5 @@ def test_the_copy_starts_at_the_last_finished_compaction(tmp_path):
 def test_a_transcript_cut_short_while_it_is_read_is_refused():
     with pytest.raises(LookupError, match="try again"):
         list(agent_move._lines(io.BytesIO(b"{}\n"), 0, 9))
+    half = [d for _, _, d in agent_move._lines(io.BytesIO(b'{"type": "user"}\n'), 0, 9)]
+    assert half == [{}]  # finished only after its size was taken: not part of this move
