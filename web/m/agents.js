@@ -51,5 +51,9 @@ export const AGENTS = {
     "label": "Antigravity", "desc": "Google Antigravity CLI", "icon": "/antigravity.svg",
     "commands": ["agy", "antigravity"], "resume": "/resume", "wheel": true, "multiVendor": true,
     "prompted": true, "prompt": ["--prompt-interactive"], "models": ["models"]
+  },
+  "qwen": {
+    "label": "Qwen Code", "desc": "Alibaba Qwen Code CLI", "icon": "/qwen.svg",
+    "commands": ["qwen"], "wheel": true, "multiVendor": true
   }
 };
