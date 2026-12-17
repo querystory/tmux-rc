@@ -56,6 +56,33 @@ There is intentionally no regex or URL scraping. Code cannot tell whether `#4955
 the change being fixed, one row among fifty open PRs, or an unrelated example. That
 decision stays in the semantic classifier that already reads the pane trajectory.
 
+### The number must be in the conversation
+
+An agent's status line can name the pull request of whatever branch its folder has checked
+out, and the model took that for the session's work, so every session started in the folder
+was linked to it. The status line is never written to the agent's transcript. So a PR is
+linked to a Claude or Codex session only once its number appears in that session's own
+transcript. This judges no wording: like the repository check, it asks whether what the model
+names has evidence, and the model still decides what is work.
+
+Telling the model about the status line was tried first (#891). Rules did not hold, and the
+wording that did cost unrelated reads. Cutting the status line out of the screen would need
+code to know where it begins.
+
+- The number must stand alone, not inside an id, a hash, a date or a longer number, nor be
+  the value of one of the transcript's own fields. A small number can still turn up by
+  chance, which leaves things as they were before the check.
+- A refused PR comes back when the transcript names it and a read reports it again. Only
+  what was added since the last look is read.
+- A session just started has no transcript yet. Nothing was said in it, so nothing is linked.
+- Where no transcript can be read, or the session can't be told, the PR is linked as before.
+- A found number is marked on the link (`said`) and never looked for again. A moved session's
+  links carry the mark, since a transcript carried to another agent leaves things out.
+- A conversation that prints another pane's screen has that pane's PR in its transcript, so
+  the check can't tell the two apart.
+
+The pane's summary is the model's prose and can still mention the folder's PR.
+
 ## Repository identity
 
 The watcher resolves the pane cwd's local `origin` with `git remote get-url origin` and
@@ -121,7 +148,9 @@ of one screen. The set is not such a reading: it accumulates over the session, e
 entry was checked against the screen when it was added, and GitHub retires it. Dropping
 it with the card kept only the PRs still on screen at the restart, though the rest were
 still open. The cost is that a wrong association is no longer purged by a parser bump
-and lasts until GitHub retires it or the pane closes. This is restart recovery for a
+and lasts until GitHub retires it or the pane closes. One thing is looked at again: a link
+never found in its session's transcript, as every link stored before that check, is checked
+at the restart and dropped if its number is not there. This is restart recovery for a
 live pane, not a durable historical database. Durable cross-session PR history, if ever
 needed, is a separate design rather than an accidental dependency on agent history.
 

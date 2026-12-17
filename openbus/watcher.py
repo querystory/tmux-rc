@@ -1265,16 +1265,32 @@ class Watcher:
         verdict (_finish) or its report."""
         if not candidates:
             return
-        sid = None
-        if pane:
-            sid = ((transcript.claude_session(pane) or {}).get("sessionId")
-                   or (transcript.codex_session(pane, text) or (None, None))[1])
-        self._add_prs(pane_id, [{**pr, "session": sid} if sid else pr for pr in candidates])
+        claude = (pane and transcript.claude_session(pane)) or {}
+        sid = claude.get("sessionId") or (pane and (
+            transcript.codex_session(pane, text) or (None, None))[1])
+        if sid:
+            has = {(q["repo"].lower(), q["number"]) for q in self._prs.get(pane_id, [])
+                   if q.get("session") == sid}
+            # Registered, its transcript not yet written: nothing has been said.
+            new = claude.get("transcript", "") is None
+            candidates = [q for pr in candidates if (q := (
+                {**pr, "session": sid} if (pr["repo"].lower(), pr["number"]) in has
+                else None if new else self._said(pane, {**pr, "session": sid})))]
+        self._add_prs(pane_id, candidates)
+
+    @staticmethod
+    def _said(pane, pr: dict) -> dict | None:
+        """The PR, unless its session's transcript never has its number: then the model read
+        it off the agent's status line, which names the PR of whatever branch the folder has
+        checked out. `said` marks one found there, so it is looked for once."""
+        told = transcript.mentions(pane, pr["session"], pr["number"])
+        return None if told is False else {**pr, "said": bool(told)}
 
     def carry_prs(self, pane_id: str, session_id: str, new_id: str, moved_id: str) -> None:
         """A session moved to pane `new_id`, as `moved_id` there: its PRs go with it. One
         never tied to a session stays untied."""
-        carried = [{**pr, "session": moved_id} if pr.get("session") else pr
+        # `said`, as it was there: a transcript carried to another agent leaves things out.
+        carried = [{**pr, "session": moved_id, "said": True} if pr.get("session") else pr
                    for pr in self.session_prs(pane_id, session_id)]
         if carried:
             self._add_prs(new_id, carried, older=True)
@@ -1290,7 +1306,7 @@ class Watcher:
             for pr in found:
                 key = (pr["repo"].lower(), pr["number"])
                 known = indexed.pop(key, None) or pr
-                indexed[key] = {**known, "session": pr["session"]} if pr.get("session") else known
+                indexed[key] = {**known, **{k: pr[k] for k in ("session", "said") if k in pr}}
             self._prs[pane_id] = list(indexed.values())[-MAX_PRS_PER_PANE:]
 
     def session_prs(self, pane_id: str, session_id: str) -> list[dict]:
@@ -1473,7 +1489,8 @@ class Watcher:
         process, not the screen, so it comes back whatever the screen shows now, however
         its last parse went and whichever parser wrote it. So do its PRs: they were checked
         when added and GitHub retires them, so a re-read (a new screen, a CARD_VERSION bump)
-        must not cost the pane the ones scrolled away."""
+        must not cost the pane the ones scrolled away. One never found in its session's
+        transcript, as all were before that was checked, is looked for now (_said)."""
         uid = pane_key(self._server, pane.id, self._birth.get(pane.id))
         row = (self._checkpoints or {}).pop(uid, None)
         same = row is not None and row["fp"] == fp
@@ -1495,7 +1512,8 @@ class Watcher:
                                     and isinstance(link.get("seen"), (int, float))}
         prs = card.get("prs", (card.get("state") or {}).get("prs"))
         if prs:
-            self._prs[pid] = list(prs)
+            self._prs[pid] = [q for pr in prs if (
+                q := self._said(pane, pr) if pr.get("session") and not pr.get("said") else pr)]
         if card:  # its log and counter, whatever the screen or parser
             self.events_log[pid] = card["events"]
             # The counter the phone last saw, never a smaller one it could match again.

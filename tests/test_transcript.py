@@ -218,3 +218,56 @@ def test_codex_model_from_its_latest_turn_context(homes, monkeypatch):
                   context("gpt-6.1-sol")])
     assert transcript.model(_pane("7"), status) == "gpt-6.1-sol"  # Codex shows its id as is
     assert transcript.turn_live(_pane("7"), status) is True  # one read serves both
+
+
+def _line(text):
+    return json.dumps({"type": "user", "message": {"content": text}}, separators=(",", ":")) + "\n"
+
+
+def test_a_number_counts_only_where_the_conversation_names_it(homes):
+    path = homes / f"claude/projects/-x/{SID}.jsonl"
+    pane = _pane("7")
+    assert transcript.mentions(pane, SID, 418) is None  # no transcript: can't tell
+    path.parent.mkdir(parents=True)
+    for text in ("commit 9f418ac", "41800 rows", "port 1418", "v0.418", "418.5 ms", "bed_418",
+                 "id 59152646-418f-4930", "id 5915-418-4930"):
+        path.write_text(_line(text))
+        assert transcript.mentions(pane, SID, 418) is False, text
+    path.write_text('{"usage":{"input_tokens":418,"output_tokens": 418}}\n')
+    assert transcript.mentions(pane, SID, 418) is False
+    for text in ("fix #418", "418", "PR 418.", "see\n418 and 419", "(418,419)",
+                 "https://github.com/example-org/garden/pull/418", '{"number":418}'):
+        path.write_text(_line(text))
+        assert transcript.mentions(pane, SID, 418) is True, text
+
+
+def test_a_missing_number_is_looked_for_again_only_in_what_is_new(homes, monkeypatch):
+    path = homes / f"claude/projects/-x/{SID}.jsonl"
+    pane, read = _pane("7"), []
+    alone = transcript._alone
+    monkeypatch.setattr(transcript, "_alone", lambda data, n: read.append(data) or alone(data, n))
+    path.parent.mkdir(parents=True)
+    path.write_text(_line("plan the beds"))
+    assert transcript.mentions(pane, SID, 418) is False
+    assert transcript.mentions(pane, SID, 418) is False
+    assert read == [_line("plan the beds").encode()]  # unchanged: nothing read twice
+    with path.open("a") as f:
+        f.write(_line("fix PR 418")[:-4])  # a line still being written
+    assert transcript.mentions(pane, SID, 418) is False
+    with path.open("a") as f:
+        f.write(_line("fix PR 418")[-4:])
+    assert transcript.mentions(pane, SID, 418) is True
+    assert read[-1] == _line("fix PR 418").encode()
+    path.write_text(_line("x" * 200))  # another file in its place, then one that is shorter
+    assert transcript.mentions(pane, SID, 418) is False
+    path.write_text(_line("PR 418"))
+    assert transcript.mentions(pane, SID, 418) is True
+
+
+def test_a_resumed_codex_threads_earlier_file_counts(homes):
+    day = homes / "codex/sessions/2026/10/09"
+    day.mkdir(parents=True)
+    (day / f"rollout-2026-10-09T09-00-00-{SID}.jsonl").write_text(_line("address PR 418"))
+    (day / f"rollout-2026-10-09T11-00-00-{SID}_2.jsonl").write_text(_line("go on"))
+    assert transcript.mentions(_pane("7"), SID, 418) is True
+    assert transcript.mentions(_pane("7"), SID, 419) is False

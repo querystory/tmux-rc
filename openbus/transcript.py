@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import re
+import string
 import sys
 import time
 from datetime import datetime
@@ -142,6 +143,59 @@ def latest(rollout: Path, thread: str) -> Path:
     home = rollout.parents[4]
     today = home / "sessions" / time.strftime("%Y/%m/%d")
     return _codex_rollout(home, thread, _stamp(today)) or rollout
+
+
+# (transcript, number) -> (file identity, bytes read without finding it)
+_unsaid: dict[tuple[Path, int], tuple[int, int]] = {}
+_WORD = frozenset((string.ascii_letters + string.digits + "_-").encode())
+
+
+def mentions(pane: Pane, session: str, number: int) -> bool | None:
+    """Whether the conversation of `session`, a Claude or Codex one, has `number` anywhere in
+    it; None when no transcript of it can be read. An agent's status line is never written
+    there, so a number only that shows is nowhere in it."""
+    files = [*(_home(pane, "claude") / "projects").glob(f"*/{session}.jsonl"),
+             *(_home(pane, "codex") / "sessions").glob(f"*/*/*/rollout-*-{session}*.jsonl")]
+    found = [_mentions(path, number) for path in files]
+    return True in found or (None if None in found or not found else False)
+
+
+def _mentions(path: Path, number: int) -> bool | None:
+    """Each byte is read once for a number it lacks: the next look starts where this ended."""
+    try:
+        with path.open("rb") as f:
+            ino, size = (st := os.fstat(f.fileno())).st_ino, st.st_size
+            seen, pos = _unsaid.get((path, number), (ino, 0))
+            if seen != ino or size < pos:  # replaced (a session copied over it): start over
+                pos = 0
+            f.seek(pos)
+            while chunk := f.read(1 << 24) + f.readline():
+                whole = chunk[:chunk.rfind(b"\n") + 1]  # the last line may still be being written
+                if _alone(whole, str(number).encode()):
+                    _unsaid.pop((path, number), None)
+                    return True
+                pos += len(whole)
+                if whole != chunk:
+                    break
+    except OSError:
+        return None
+    _unsaid[path, number] = ino, pos
+    return False
+
+
+def _alone(data: bytes, number: bytes) -> bool:
+    """Whether the number stands by itself in these JSON lines: not part of a longer one, an
+    id, a hash or a date, nor the value of a field (a token count)."""
+    at = data.find(number)
+    while at >= 0:
+        before, after = data[max(0, at - 4):at], data[at + len(number):][:2]
+        if not ((after[:1] and after[0] in _WORD) or (after[:1] == b"." and after[1:].isdigit())
+                or (before and before[-1] in _WORD and before[-2:] not in (b"\\n", b"\\t", b"\\r"))
+                or (before[-1:] == b"." and before[-2:-1].isdigit())
+                or ((field := before.rstrip(b" ")).endswith(b'":') and field[-3:-2] != b"\\")):
+            return True
+        at = data.find(number, at + 1)
+    return False
 
 
 def _text(blocks) -> str | None:
