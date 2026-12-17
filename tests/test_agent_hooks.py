@@ -132,12 +132,16 @@ def test_check_reports_the_digest_timer(tmp_path, timer):
     stub.parent.mkdir()
     stub.write_text(f'#!/bin/sh\necho "$@" >> {log}\ncase "$*" in *.timer) exit {timer};; esac\n')
     stub.chmod(0o755)
+    gh = stub.with_name("gh")  # never run: asking it can refresh, and so rotate, its login
+    gh.write_text(f"#!/bin/sh\necho gh ran >> {log}\n")
+    gh.chmod(0o755)
     (tmp_path / ".local/bin").mkdir(parents=True)
     (tmp_path / ".local/bin/agent-history").touch()
     path = str(stub.parent)
     agent_hooks("install", tmp_path, path)
     out = agent_hooks("check", tmp_path, path)
     assert "--user is-enabled --quiet tmux-rc-digest.timer" in log.read_text()
+    assert "gh ran" not in log.read_text()
     # Said but never a failure: the digest needs GitHub, which is optional.
     assert ("optional: tmux-rc-digest.timer is not enabled" in out.stdout) == bool(timer)
     assert out.returncode == 0 and "MISSING" not in out.stdout
