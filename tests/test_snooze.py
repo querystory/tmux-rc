@@ -139,13 +139,14 @@ def test_watcher_auto_wake_and_picker_identity(tmp_path: Path):
                                       options=["Ship it"])], record_history=False)
     assert w.states[0]["snooze"] == {"until": None}
 
-    # 5. Leaving waiting-on-user and drop_question both wake.
+    # 5. Leaving waiting-on-user wakes. A late drop_question leaves a snoozed question be.
     w._publish_states([_waiting_state(activity="running", waiting_on=None)], record_history=False)
     assert "snooze" not in w.states[0]
     w._publish_states([_waiting_state()], record_history=False)
     assert w.snooze_pane("%4", future)[0] == "ok"
     w.drop_question("%4", "Approve deploy?")
-    assert "snooze" not in w.states[0]
+    assert w.states[0]["question"]
+    assert w.states[0]["snooze"] == {"until": future}
 
 
 def test_watcher_snooze_survives_startup_placeholder_and_expunge(tmp_path: Path):
@@ -299,11 +300,14 @@ def test_a_picker_select_wakes_only_the_question_it_answers(
     monkeypatch.setattr(server.app.state, "watcher", w, raising=False)
     monkeypatch.setattr(tmux, "find_pane", lambda _p: SimpleNamespace(id="%4", pid="100"))
     monkeypatch.setattr(tmux, "send_keys", lambda *_a, **_kw: None)
-    monkeypatch.setattr(server, "_picker_after", lambda *_a: {"picker": "moved"})
+    # What /send reads back: the picker it answered is gone.
+    monkeypatch.setattr(tmux, "capture_pane", lambda *_a, **_kw: "All done")
+    monkeypatch.setattr(server, "PICKER_SETTLE_S", 0)
 
     def send(keys: str, **body: object) -> None:
         assert TestClient(server.app).post("/api/panes/%254/send", json={
-            "keys": keys, "enter": False, "literal": False, "picker": "read", **body,
+            "keys": keys, "enter": False, "literal": False, "picker": "read",
+            "prompt": "Pick a soup", **body,
         }).status_code == 200
 
     send("Down")

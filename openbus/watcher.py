@@ -741,6 +741,8 @@ class Watcher:
         taken before now is held to the same (_tick_pane), so a tick already reading the
         old dialog cannot put it back; a different question is never touched."""
         with self._publish_lock:
+            if self._held_snooze_locked(pane_id):  # the answer ended its own (pane_input),
+                return  # so this one is of a later question under the same prompt
             now = time.time()
             shown = (s for s in self.states if s.get("pane_id") == pane_id)
             cards = [s for s in (self._state.get(pane_id), *shown) if s]
@@ -753,9 +755,7 @@ class Watcher:
                 since = self._state_since_for(pane_id, dropped[0], now)
                 for s in dropped:
                     s["state_since"] = since
-                self._clear_snooze_locked(pane_id)
             self._bump_state_if_changed(self.states)
-        self._write_snoozes()
 
     def invalidate_input_actions(self, pane_id: str, answered: tuple = ()) -> None:
         """Invalidate actions before a pane-input transaction can take its send lock.
