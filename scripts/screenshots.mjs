@@ -68,6 +68,7 @@ const SHOTS = [
   ["mobile-list", PHONE, "light", ""],
   ["mobile-list-dark", PHONE, "dark", ""],
   ["mobile-settings", PHONE, "light", "", phoneSettings],
+  ["mobile-go-back", PHONE, "light", "", async (page) => { await phoneSettings(page); await page.click("#go-back"); }],
   ["mobile-usage", PHONE, "light", "", (page) => page.click("#usage")],
   ["mobile-usage-detail", PHONE, "dark", "#view=usage"],
   ["mobile-usage-30d", PHONE, "light", "#view=usage", pickRange("30d")],

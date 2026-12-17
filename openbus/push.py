@@ -348,6 +348,15 @@ class PushSender:
         return False
 
 
+def tell(title: str, body: str) -> None:
+    """One notification from outside the daemon, which may be down. Returns once it is sent."""
+    if default_path().exists():  # no keys of its own making: the daemon would hold others
+        sender = PushSender(PushStore())
+        sender.send({"title": title, "body": body, "tag": "tmux-rc-live", "url": "/m"})
+        sender.close()
+        sender._thread.join(timeout=20)  # noqa: SLF001 - close() gives a slow relay only 2s
+
+
 def renderable_options(question: dict) -> list[tuple[int, str]]:
     options = question.get("options")
     if not isinstance(options, list):

@@ -1260,3 +1260,14 @@ def test_a_screen_s_turn_is_the_same_under_any_card_version_or_width(monkeypatch
     assert _turn(None, box("sleep 10s")) != _turn(None, box("sleep 20s"))
     assert _turn(None, box("ls a b")) != _turn(None, box("ls ab"))
     assert _turn("t1", box("ls")) == "t1"  # the transcript, when there is one
+
+
+def test_a_notification_from_outside_the_daemon_is_sent_before_it_returns(monkeypatch, tmp_path):
+    sent = []
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    monkeypatch.setattr(push, "webpush", lambda **kwargs: sent.append(json.loads(kwargs["data"])))
+    push.tell("tmux-rc", "went back")
+    assert not push.default_path().exists()  # its keys are the daemon's to make
+    push.PushStore().upsert(subscription())
+    push.tell("tmux-rc", "went back")
+    assert [s["body"] for s in sent] == ["went back"]

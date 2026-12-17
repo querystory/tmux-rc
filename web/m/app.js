@@ -2608,8 +2608,23 @@ $("settings-open").onclick = () => {
   if ($("settings").open) return $("settings").close();
   openBeside($("settings"), $("settings-open")); paintSettings();
   accounts.refresh(); // repaints Settings, as every refresh does while it is open
+  paintGoBack();
 };
 $("close-settings").onclick = () => $("settings").close();
+// The way out of a bad update: offered while a version marked good is not the one running
+// (docs/design/live-gate.md).
+async function paintGoBack() {
+  const { running, good } = await request("/api/live-version").catch(() => ({}));
+  show("go-back", good);
+  if (!good) return;
+  const at = (v) => new Date(v.at * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  html($("go-back"), `<span>Go back to the last good version…<small>Now: ${at(running)}. Last good: ${at(good)}.</small></span>`);
+  $("go-back").onclick = () => expungeSheet(`This replaces the version of ${at(running)} with the one of ${at(good)}, the last that worked. Your sessions keep running and your history stays. tmux-rc restarts, so it is away for a minute.`, async () => {
+    try { await post("/api/live-version/back", { to: good.sha }); } catch (error) { return notice(`Could not go back: ${error.detail || error.message}`, 6000); }
+    $("settings").close();
+    notice("Going back. tmux-rc will be away for a minute, or wait first for an open voice or chat session to end.", 15000);
+  }, GO_BACK);
+}
 // Wide, Settings and New window dock as a panel beside the sidebar, not over the screen:
 // non-modal, so the list stays in view and live, and closed by Escape or a click anywhere
 // but the panel or the button that opened it. A phone keeps its sheet.
@@ -3226,7 +3241,7 @@ async function killWindow(pane, birth) {
   try { await endPane(pane, `close?birth=${encodeURIComponent(birth ?? "")}`, "Closing…"); } catch (error) { if (error.status !== 404) notice(`Could not kill this window: ${error.detail || error.message}`, 6000); }
 }
 // Confirmed in the app's own sheet, like Expunge, rather than a native confirm().
-$("kill-pane").onclick = () => { closePaneMenu(); const pane = active, birth = panes.find((p) => p.pane_id === pane)?.birth; expungeSheet("Kill this tmux window? Whatever is running in it will end.", () => killWindow(pane, birth), true); };
+$("kill-pane").onclick = () => { closePaneMenu(); const pane = active, birth = panes.find((p) => p.pane_id === pane)?.birth; expungeSheet("Kill this tmux window? Whatever is running in it will end.", () => killWindow(pane, birth), KILL); };
 // Export all: the parts the server offers (openbus/export.py PARTS), sized once measured.
 let exportParts = [];
 const bytes = (n) => n < 1e6 ? `${Math.ceil(n / 1e3)} kB` : n < 1e9 ? `${Math.round(n / 1e6)} MB` : `${(n / 1e9).toFixed(1)} GB`;
@@ -3256,12 +3271,14 @@ const items = (n) => `${n} local file${n === 1 ? " or folder" : "s or folders"}`
 $("close-expunge").onclick = $("expunge-cancel").onclick = () => $("expunge-dialog").close();
 // The sheet says what Expunge would delete, why it can't, or (a window with no saved
 // conversation, like a sign-in) offers to close the window instead. `act` is its one action.
-const expungeSheet = (what, act, kill) => {
-  text($("expunge-title"), kill ? "Kill window" : "Expunge session");
+// Each confirmation in this sheet: its title, its button's icon and its button.
+const EXPUNGE = ["Expunge session", "trash", "Expunge permanently"], KILL = ["Kill window", "power", "Kill window"], GO_BACK = ["Go back to the last good version", "history", "Go back"];
+const expungeSheet = (what, act, [title, glyph, label] = EXPUNGE) => {
+  text($("expunge-title"), title);
   text($("expunge-what"), what);
-  $("expunge-caveat").hidden = !act || kill;
+  $("expunge-caveat").hidden = !act || label !== EXPUNGE[2];
   $("expunge-confirm").hidden = !act;
-  html($("expunge-confirm"), kill ? `${licon("power", 18)}<span>Kill window</span>` : `${licon("trash", 18)}<span>Expunge permanently</span>`);
+  html($("expunge-confirm"), `${licon(glyph, 18)}<span>${label}</span>`);
   $("expunge-confirm").onclick = () => { $("expunge-dialog").close(); act(); };
   $("expunge-dialog").showModal();
 };
@@ -3272,7 +3289,7 @@ $("expunge-pane").onclick = async () => {
   if (!pane) return;
   let plan;
   try { plan = await request(`${paneUrl(pane, "expunge")}?birth=${encodeURIComponent(birth ?? "")}`); } catch (error) { return expungeSheet(`Could not expunge this window: ${error.detail || error.message}`); }
-  if (plan.nothing) return expungeSheet("This window has no saved conversation to expunge. Close the window instead?", () => killWindow(pane, birth), true);
+  if (plan.nothing) return expungeSheet("This window has no saved conversation to expunge. Close the window instead?", () => killWindow(pane, birth), KILL);
   const harness = plan.harness === "codex" ? "Codex" : "Claude Code", n = plan.files.length;
   expungeSheet(`This kills the tmux window of “${title}”, ending everything running in it, and permanently deletes its ${harness} session ${plan.session_id.slice(0, 8)}: ${items(n)}${plan.shared.length ? `, plus its entries in ${plan.shared.join(", ")}` : ""}.${plan.harness === "codex" ? " Codex's own databases keep their copy of the thread." : ""}`, async () => {
     try {

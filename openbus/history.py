@@ -14,7 +14,7 @@ import re
 import socket
 import sqlite3
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from functools import partial
 from pathlib import Path
 
@@ -132,7 +132,8 @@ def _extend(db, now: float, payload_id: int) -> None:
 
 # Schema migrations, indexed by PRAGMA user_version. Databases from before versioning
 # report 0 but may already have any of the first four applied, so those steps must stay
-# idempotent. Append new steps; never edit or reorder a released one.
+# idempotent. Append new steps, each with its way back in UNDO; never edit or reorder a
+# released one.
 def _create_base(db) -> None:
     for sql in (
         "CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
@@ -244,6 +245,28 @@ MIGRATIONS = (_create_base, _add_valid_until, _widen_states, _compress_snapshots
               _drop_plan_usage_resets, _add_layout_snapshots, _add_visits,
               partial(_widen_states, legacy="BETWEEN 0 AND 5"),  # Quota blocked, state 6
               _add_snoozes)
+
+
+def _drop_snoozes(db) -> None:
+    db.execute("DROP TABLE pane_snoozes")  # an older version has no snoozes to keep
+
+
+# The way back from a migration, by the format it made, for a version that can't read it
+# (scripts/live_gate.py). Required from 13 on, the live format when the gate came.
+UNDO = {13: _drop_snoozes}
+
+
+def undo(path: str | Path, version: int) -> None:
+    """Take a history back to format `version`, which must lose no row an older tmux-rc knows.
+    Only while no daemon has it open: this version would migrate it again."""
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        for step in range(db.execute("PRAGMA user_version").fetchone()[0], version, -1):
+            if step not in UNDO:
+                made = MIGRATIONS[step - 1]
+                raise LookupError(f"{getattr(made, 'func', made).__name__} has no undo")
+            UNDO[step](db)
+            db.execute(f"PRAGMA user_version={step - 1}")
 
 
 class History:

@@ -1894,6 +1894,9 @@ def pick(label: str | None, *, text: bool = False) -> live_providers.LiveModel |
     return next((m for m in menu if m.label == label), None)
 
 
+open_now: set[_Meter] = set()  # the voice and chat sessions a restart would cut off
+
+
 @router.websocket("/api/live-mode")
 async def live_mode(websocket: WebSocket) -> None:
     if not enabled():
@@ -1928,6 +1931,7 @@ async def live_mode(websocket: WebSocket) -> None:
     if not text:
         meter.rec = live_record.start(session_id, model)
     outcome, reason = "ok", "stop"
+    open_now.add(meter)
     try:
         await _connect(meter, viewing=websocket.query_params.get("viewing") != "0",  # finally
                        fresh=bool(websocket.query_params.get("fresh")))
@@ -1956,6 +1960,7 @@ async def live_mode(websocket: WebSocket) -> None:
                 {"type": "error", "message": str(e) if fatal else "live session failed"}
             )
     finally:
+        open_now.discard(meter)
         if reason == "stop":  # the user ended the chat, and its cards with it
             _unpark(meter)
         _disconnect(meter)

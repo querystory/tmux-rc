@@ -1,0 +1,430 @@
+"""The gate for live (docs/design/live-gate.md), on a throwaway repository with its own
+history. The real openbus/history.py opens it; the daemon and systemctl are stand-ins."""
+import csv
+import fcntl
+import json
+import os
+import shutil
+import sqlite3
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from openbus import history, live, live_providers, server
+from scripts import live_gate as gate
+
+HISTORY = Path("openbus/history.py")
+# A version 14 of the history, as a later change would add it.
+NOTES = "\nMIGRATIONS = (*MIGRATIONS, lambda db: db.execute('CREATE TABLE notes (t)'))\n"
+DROP = "UNDO[14] = lambda db: db.execute('DROP TABLE notes')\n"
+LOSE = "db.execute('DELETE FROM visits WHERE key = \"a\"')"
+
+
+class Site:
+    """An origin, the live checkout cloned from it, and a daemon that runs what is there."""
+
+    def __init__(self, tmp: Path):
+        self.tmp, self.origin, self.root = tmp, tmp / "origin", tmp / "root"
+        self.db = tmp / "state/tmux-rc/history.sqlite3"
+        self.verbs, self.told, self.open, self.up = [], [], 0, True
+        self.unread = set()
+
+    def git(self, *args, at=None) -> str:
+        return subprocess.run(["git", "-C", str(at or self.origin), *args], check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def commit(self, files: dict[str, str], subject="change", pr=None) -> str:
+        """A commit on integration, or a pull request's branch merged there."""
+        if pr:
+            self.git("checkout", "-qb", f"pr{pr}")
+        for name, body in files.items():
+            (self.origin / name).parent.mkdir(exist_ok=True)
+            (self.origin / name).write_text(body)
+        self.git("add", "-A")
+        self.git("commit", "-qm", subject)
+        if pr:
+            self.git("checkout", "-q", "integration")
+            self.git("merge", "-q", "--no-ff", "-m", f"Merge #{pr} into integration", f"pr{pr}")
+        return self.git("rev-parse", "HEAD")
+
+    def head(self) -> str:
+        return self.git("rev-parse", "HEAD", at=self.root)
+
+    def ref(self, name) -> str:
+        return gate.Live(self.root).sha(name)
+
+    def rows(self) -> tuple[dict, int]:
+        return gate.rows(self.db)
+
+    def systemctl(self, verb: str) -> None:
+        self.verbs.append(verb)
+        if verb == "start":
+            self.up = not (self.root / "BROKEN").exists()
+            if not gate.python(self.root, gate.OPEN, self.db):
+                with sqlite3.connect(self.db) as db:
+                    db.execute("INSERT INTO snapshot_intervals VALUES (?1, ?1, 1)",
+                               (time.time() + 1,))
+
+    def state(self) -> dict | None:
+        return {"booted": True, "stale": False, "live_open": self.open, "llm_error": None,
+                "panes": [{"pane_id": p, "parsed_at": p not in self.unread}
+                          for p in ("%1", "%2")]} if self.up else None
+
+    def move(self, *allow) -> str:
+        with gate.tempfile.TemporaryDirectory() as tmp:
+            return gate.Live(self.root).move("origin/integration", list(allow), Path(tmp))
+
+    def back(self) -> str:
+        with gate.tempfile.TemporaryDirectory() as tmp:
+            return gate.Live(self.root).back(Path(tmp))
+
+    def review(self, number, outside, at="2999-01-01T00:00:00Z", actor="qs-review") -> None:
+        new = not (export := self.tmp / "export/activity.csv").exists()
+        export.parent.mkdir(exist_ok=True)
+        fields = ("repo_name", "parent_type", "parent_number", "event_type", "actor", "event_at",
+                  "text")
+        with export.open("a", newline="") as f:
+            out = csv.writer(f)
+            if new:
+                out.writerow(fields)
+            row = f"| Outside | {outside} | Sends a new alert. | openbus/push.py:1 |\n"
+            out.writerow(("tmux-rc", "pr", number, "reviewed", actor, at,
+                          "### Impact\n\n| | | Why | Where |\n|---|---|---|---|\n"
+                          + (row if outside else "")))
+
+
+@pytest.fixture
+def site(tmp_path, monkeypatch):
+    for k in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{k}_NAME", "Demo")
+        monkeypatch.setenv(f"GIT_{k}_EMAIL", "demo@example.com")
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("TMUXRC_PR_EXPORT", str(tmp_path / "export"))
+    monkeypatch.delenv("TMUXRC_HISTORY_DB", raising=False)
+    s = Site(tmp_path)
+    s.origin.mkdir()
+    s.git("init", "-qb", "main")
+    s.commit({"openbus/__init__.py": "", "openbus/history.py": HISTORY.read_text(),
+              "web/app.js": "1"})
+    s.git("checkout", "-qb", "integration")
+    s.git("clone", "-q", str(s.origin), str(s.root))
+    s.git("checkout", "-q", "--detach", "origin/integration", at=s.root)
+    (pth := s.root / ".venv/lib/python3/site-packages").mkdir(parents=True)
+    (pth / "_editable_impl_tmux_rc.pth").write_text(f"{s.root}\n")
+    h = history.History(s.db)
+    h.record([], "s")
+    h.visit("pane", "a")
+    h.visit("pane", "b")
+    h.save_snoozes({"s:%1": ("s", None, "ask")})
+    (s.db.parent / "push.json").write_text("{}")
+    (s.db.parent / "side-by-side").mkdir()
+    (s.db.parent / "side-by-side/runs.json").write_text("[]")
+    monkeypatch.setattr(gate, "systemctl", s.systemctl)
+    monkeypatch.setattr(gate.Live, "state", lambda _: s.state())
+    monkeypatch.setattr(gate.Live, "tell", lambda _, text: s.told.append(text))
+    for limit in ("CHECK_S", "CHAT_S"):
+        monkeypatch.setattr(gate, limit, 0)
+    return s
+
+
+def copies(site) -> list[str]:
+    return sorted(p.name.partition("-")[0] for p in (site.db.parent / "live-gate").glob("*"))
+
+
+def stopped(site, says: str, *allow) -> None:
+    """The move stops, saying so, and live is as it was."""
+    was, rows = site.head(), site.rows()
+    with pytest.raises(gate.Stop, match=says):
+        site.move(*allow)
+    assert (site.head(), site.rows(), site.verbs) == (was, rows, [])
+
+
+def test_a_change_in_the_same_format_goes_live_and_is_marked_good(site):
+    was, new = site.head(), site.commit({"openbus/new.py": ""})
+    assert "works" in site.move()
+    assert (site.head(), site.ref(gate.GOOD), site.ref(gate.PREVIOUS)) == (new, new, was)
+    assert not site.ref(gate.MOVING)
+    assert site.verbs == ["stop", "reset-failed", "start"]
+    home = site.db.parent / "live-gate"
+    assert copies(site) == ["files"]  # no copy of the history while its format is the same
+    assert home.stat().st_mode & 0o077 == 0
+    assert {f.name for f in next(home.iterdir()).iterdir()} == {"push.json", "runs.json"}
+    assert "live already" in site.move()
+
+
+def test_a_web_change_needs_no_restart(site, monkeypatch):
+    new = site.commit({"web/app.js": "2"})
+    monkeypatch.setattr(gate, "backup", None)  # nor a copy of the history
+    with sqlite3.connect(site.db) as db:  # its next heartbeat
+        db.execute("UPDATE snapshot_intervals SET last_seen=last_seen + 60")
+    site.open = 1  # nor the end of a voice chat
+    site.move()
+    assert site.head() == new
+    assert site.verbs == []
+
+
+def test_a_new_format_without_a_way_back_stops(site):
+    site.commit({"openbus/history.py": HISTORY.read_text() + NOTES})
+    stopped(site, "needs a way back: .*<lambda> has no undo")
+
+
+def test_a_new_format_with_a_way_back_goes_live_and_steps_back(site):
+    was, rows = site.head(), site.rows()
+    site.commit({"openbus/history.py": HISTORY.read_text() + NOTES + DROP})
+    site.move()
+    assert site.rows()[1] == 14
+    assert copies(site) == ["files", "history"]
+    with sqlite3.connect(site.db) as db:  # written since: going back restores no copy
+        db.execute("INSERT INTO visits VALUES ('pane', 'c', 3)")
+    assert "went back" in site.back()
+    assert site.head() == was == site.ref(gate.GOOD)
+    now = site.rows()
+    assert now[1] == 13
+    assert now[0]["visits"] == rows[0]["visits"] + 1
+    assert now[0]["pane_snoozes"] == 1
+    assert "went back" in site.told[0]
+    with pytest.raises(gate.Stop, match="no other version"):
+        site.back()
+
+
+@pytest.mark.parametrize(("code", "says"), [
+    (NOTES + DROP.replace("db.execute", f"{LOSE} and db.execute"),
+     "user decides: the way back loses rows: visits 2 -> 1"),
+    (NOTES + "UNDO[14] = lambda db: db.execute('DROP TABLE visits')\n",
+     "user decides: the way back loses rows: visits 2 -> 0"),
+    (NOTES + "UNDO[14] = lambda db: None\n", "after the one there is, the new version can't"),
+    (f"\nMIGRATIONS = (*MIGRATIONS, lambda db: {LOSE})\n",
+     "user decides: the new version loses rows: visits 2 -> 1"),
+    ("\nraise RuntimeError('no')\n", "can't open the history: RuntimeError: no"),
+])
+def test_a_version_that_would_hurt_the_history_stops(site, code, says):
+    site.commit({"openbus/history.py": HISTORY.read_text() + code})
+    stopped(site, says)
+
+
+def test_every_migration_from_snoozes_on_has_its_way_back(tmp_path):
+    assert set(history.UNDO) == set(range(13, len(history.MIGRATIONS) + 1)), (
+        "a new migration needs its way back in history.UNDO")
+    db = tmp_path / "private/h.sqlite3"
+    schema = []
+    for version in (12, None, 12):
+        history.History(db)
+        if version:
+            history.undo(db, version)
+        with sqlite3.connect(db) as c:
+            schema.append(c.execute("SELECT sql FROM sqlite_master ORDER BY name").fetchall())
+    assert schema[0] == schema[2] != schema[1]
+
+
+@pytest.mark.parametrize(("answer", "passes"), [
+    ({"outside": "none"}, True),
+    ({"outside": "yes"}, False),
+    ({"outside": ""}, False),  # a review from before the row: the list has push.py
+    ({"outside": "none", "at": "2000-01-01T00:00:00Z"}, False),  # of older commits
+    ({"outside": "none", "actor": "passer-by"}, False),  # anyone can post a review
+    (None, False),  # no export at all
+])
+def test_a_change_that_reaches_outside_waits_for_the_user(site, answer, passes):
+    site.commit({"openbus/push.py": "1"}, pr=12)
+    if answer:
+        site.review(12, **answer)
+    if passes:
+        assert "works" in site.move()
+        return
+    stopped(site, "user decides")
+    stopped(site, "user decides", "12@0123456789")  # a yes to other commits
+    stopped(site, "user decides", "12@")
+    assert "works" in site.move(f"12@{site.git('rev-parse', '--short=12', 'pr12')}")
+
+
+def test_only_the_review_stops_a_change_outside_the_list(site):
+    site.commit({"openbus/other.py": "1"}, pr=12)
+    site.move()  # the review doesn't answer, and the list has no such file
+    site.commit({"openbus/more.py": "1"}, pr=13)
+    site.review(13, "yes")
+    site.verbs = []
+    stopped(site, "13@")
+
+
+def test_a_pull_request_live_already_is_not_asked_about_again(site):
+    site.commit({"openbus/push.py": "1"}, pr=12)
+    site.move(f"12@{site.git('rev-parse', 'pr12')}")
+    # It lands squashed, and integration is rebuilt from main with another one on top.
+    site.git("update-ref", "refs/pull/12/head", "pr12")
+    site.git("checkout", "-q", "main")
+    site.commit({"openbus/push.py": "1"}, "Alerts (#12)")
+    site.git("checkout", "-qB", "integration")
+    site.commit({"openbus/other.py": "1"}, pr=13)
+    assert "works" in site.move()
+
+
+def test_main_s_news_is_judged_by_pull_request_and_an_unclaimed_change_by_the_list(
+        site, capsys):
+    site.git("checkout", "-q", "main")
+    site.commit({"openbus/push.py": "1"}, "Alerts (#12)")
+    site.git("update-ref", "refs/pull/12/head", "main")
+    site.git("checkout", "-q", "integration")
+    site.git("merge", "-q", "--no-ff", "-m", "Merge main (#12 landed)", "main")
+    site.commit({"deploy/unit": "1"}, "By hand")
+    site.review(12, "yes")
+    stopped(site, "12@.* other@")
+    assert "#12 reaches outside: Sends a new alert." in capsys.readouterr().out
+
+
+def test_a_version_that_does_not_work_goes_back_once(site):
+    was, rows = site.head(), site.rows()
+    site.commit({"BROKEN": "", "openbus/history.py": HISTORY.read_text() + NOTES + DROP})
+    with pytest.raises(gate.Stop, match=r"went back to .* works"):
+        site.move()
+    assert site.head() == was == site.ref(gate.GOOD)
+    assert (site.rows()[1], site.rows()[0]["visits"]) == (13, rows[0]["visits"])
+    assert site.verbs.count("start") == 2
+    assert "doesn't answer" in site.told[0]
+    assert len(site.told) == 1
+
+
+def test_a_good_version_that_fails_too_is_reported_not_retried(site, monkeypatch):
+    site.commit({"openbus/new.py": ""})
+    monkeypatch.setattr(gate.Live, "works", lambda *_: "the app doesn't answer")
+    with pytest.raises(gate.Stop, match="doesn't work either"):
+        site.move()
+    assert site.verbs.count("start") == 2
+
+
+def test_some_sessions_may_stay_unread_after_a_restart_but_not_all(site):
+    live, since = gate.Live(site.root), time.time() - 60
+    assert live.broken({"%1", "%2"}, since) == ""
+    site.unread = {"%1"}
+    assert live.broken({"%1", "%2"}, since) == ""
+    assert live.broken(set(), since) == ""
+    assert "none of the 1 sessions" in live.broken({"%1"}, since)
+    assert "history" in live.broken(set(), time.time() + 60)
+
+
+def test_an_open_chat_holds_a_move_and_a_step_back(site):
+    was, new = site.head(), site.commit({"openbus/new.py": ""})
+    site.open = 1
+    stopped(site, "voice or chat session is open")
+    site.open = None  # a version from before it could say
+    stopped(site, "can't say")
+    site.open = 0
+    site.move()
+    site.open = 1
+    with pytest.raises(gate.Stop, match="voice or chat"):
+        site.back()
+    assert site.head() == new
+    site.up = False  # no answer at all: there is no chat to cut off
+    site.back()
+    assert site.head() == was
+
+
+def test_a_move_cut_off_half_way_is_finished_by_the_next(site):
+    """It stopped after the checkout: the daemon still runs the version before."""
+    was = site.head()
+    site.commit({"openbus/a.py": ""})
+    site.move()
+    good, new = site.head(), site.commit({"openbus/b.py": ""})
+    site.git("fetch", "-q", at=site.root)
+    site.git("update-ref", gate.MOVING, new, at=site.root)
+    site.git("checkout", "-q", "--detach", new, at=site.root)
+    site.verbs = []
+    assert json.loads(gate.Live(site.root).status() or "{}") == {}  # another checkout's daemon
+    assert gate.Live(site.root).last_good() == good != was
+    assert "works" in site.move()
+    assert "start" in site.verbs
+    assert (site.ref(gate.GOOD), site.ref(gate.PREVIOUS)) == (new, good)
+    assert not site.ref(gate.MOVING)
+
+
+def test_a_step_back_cut_off_half_way_is_finished_not_repeated(site, monkeypatch):
+    site.commit({"openbus/a.py": ""})
+    site.move()
+    good = site.head()
+    site.commit({"openbus/b.py": ""})
+    site.move()
+    monkeypatch.setattr(gate, "systemctl", lambda verb: 1 / 0 if verb == "start" else None)
+    with pytest.raises(ZeroDivisionError):
+        site.back()
+    monkeypatch.setattr(gate, "systemctl", site.systemctl)
+    site.verbs = []
+    assert "works" in site.back()
+    assert site.head() == good == site.ref(gate.GOOD)
+    assert "start" in site.verbs
+
+
+def test_only_integration_or_a_good_version_is_ever_checked_out(site):
+    was = site.commit({"openbus/a.py": ""})
+    site.commit({"openbus/b.py": ""})
+    with pytest.raises(gate.Stop, match="is not what origin/integration is now"), \
+            gate.tempfile.TemporaryDirectory() as tmp:
+        gate.Live(site.root).move(was, [], Path(tmp))
+    with pytest.raises(gate.Stop, match="neither"):
+        gate.Live(site.root).switch(was, None, site.root, 0)
+    (site.root / "web/app.js").write_text("by hand")
+    stopped(site, "edited by hand")
+    site.git("checkout", "web/app.js", at=site.root)
+    next(site.root.glob(".venv/lib/*/*/*.pth")).write_text("/elsewhere\n")
+    stopped(site, "doesn't run the code")
+
+
+def test_no_room_for_a_copy_stops_before_live_moves(site, monkeypatch):
+    site.commit({"openbus/new.py": ""})
+    monkeypatch.setattr(gate.shutil, "disk_usage", lambda _: shutil._ntuple_diskusage(9, 9, 0))
+    stopped(site, "no room")
+
+
+def test_old_copies_go(site, monkeypatch):
+    for n in range(12):
+        monkeypatch.setattr(gate.time, "strftime", lambda _, n=n: f"{n:02}")
+        gate.Live(site.root).keep(history=True)
+    home = site.db.parent / "live-gate"
+    assert sorted(p.name for p in home.glob("history-*")) == ["history-10.sqlite3",
+                                                              "history-11.sqlite3"]
+    assert len(list(home.glob("files-*"))) == gate.KEEP_FILES
+
+
+def test_two_moves_cannot_overlap(site):
+    with (site.root / ".git/live-gate.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        r = subprocess.run([sys.executable, "-m", "scripts.live_gate", "back"], check=False,
+                           capture_output=True, text=True, env={
+                               **os.environ, gate.IN_UNIT: "1", "TMUXRC_LIVE_ROOT": str(site.root)})
+    assert (r.returncode, "another move" in r.stderr) == (1, True)
+
+
+def test_the_button_names_the_version_it_was_drawn_for(monkeypatch):
+    from starlette.testclient import TestClient
+
+    ran = []
+    monkeypatch.setattr(server, "live_version", lambda: {"good": {"sha": "abc", "at": 1}})
+    monkeypatch.setattr(server.subprocess, "Popen", lambda args, **_: (
+        ran.append(args[-1]) if args[:3] == server._GATE else None))
+    client = TestClient(server.app)
+    assert client.post("/api/live-version/back", json={"to": "old"}).status_code == 409
+    assert client.post("/api/live-version/back", json={"to": "abc"},
+                       headers={"Origin": "https://example.com"}).status_code == 403
+    assert ran == []
+    assert client.post("/api/live-version/back", json={"to": "abc"}).json() == {"ok": True}
+    assert ran == ["back"]
+
+
+def test_the_app_counts_the_chats_a_restart_would_cut_off(monkeypatch):
+    from starlette.testclient import TestClient
+
+    seen = []
+
+    async def session(*_, **__):
+        seen.append(len(live.open_now))
+        raise RuntimeError
+
+    monkeypatch.setenv("TMUXRC_LIVE_MODE", "1")
+    monkeypatch.setattr(live, "pick", lambda *_, **__: live_providers.LiveModel(
+        "Demo", "demo", "anthropic"))
+    monkeypatch.setattr(live, "_connect", session)
+    monkeypatch.setattr(server.app.state, "watcher", None, raising=False)
+    with TestClient(server.app).websocket_connect("/api/live-mode?mode=text") as ws:
+        ws.receive_json()
+    assert (seen, live.open_now) == ([1], set())

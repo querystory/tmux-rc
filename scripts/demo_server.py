@@ -244,6 +244,9 @@ def install() -> None:
             return JSONResponse({"pane_id": SIGN_IN["pane_id"], "pid": "1", "dir": "~/.claude-demo",
                                  "codex": False, "device": False, "session": SIGN_IN["session"],
                                  "url": "", "code": "", "others": []})
+        if request.url.path == "/api/live-version":  # an update since the last good one
+            return JSONResponse({"running": {"sha": "5d20c9e1", "at": demo.NOW - 1800},
+                                 "good": {"sha": "8f31a7b2", "at": demo.NOW - 97200}})
         # Scratch's Archive and Delete really run: its dir is the demo's own temp copy.
         # Models, source and an entry's facts only read (all stubbed above), so a POST asks them.
         path = request.url.path

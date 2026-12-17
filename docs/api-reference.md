@@ -67,6 +67,7 @@ shaped for the phone and carries only the events new since the last parse.
 | `GET /api/stale/turns?session_id=&n=` | The Old sessions reader: the last `n` turns of a session in that view, tool calls one line each, and whether more are left |
 | `GET /api/export?part=…` | The parts named (repeat `part`; none means only what every archive carries), as a `.tgz`, like `tmux-rc export`'s flags |
 | `GET /api/export/parts` | JSON: each part's name, label, default and size on disk, what Settings › Export all… shows |
+| `GET /api/live-version`, `POST /api/live-version/back` `{to}` | The version running and the last good one, each its commit and date; go back to the one named ([design](design/live-gate.md)) |
 | `PUT /api/history/goal` | The goal line shown on the dashboard |
 
 ### Previews and push

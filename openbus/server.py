@@ -14,6 +14,7 @@ import asyncio
 import hashlib
 import io
 import itertools
+import json
 import logging
 import math
 import mimetypes
@@ -825,6 +826,33 @@ def export_all(request: Request, part: Annotated[list[str] | None, Query()] = No
         "Content-Disposition": f'attachment; filename="{export.filename()}"'})
 
 
+_GATE = [sys.executable, "-m", "scripts.live_gate"]  # docs/design/live-gate.md
+
+
+@app.get("/api/live-version")
+def live_version() -> dict:
+    """The version this daemon runs and the last good one to go back to, each a commit and its
+    date. Without `good` there is none; empty for a daemon the gate does not move."""
+    r = subprocess.run([*_GATE, "status"], cwd=_REPO_ROOT, capture_output=True, text=True,
+                       check=False, timeout=20)
+    return json.loads(r.stdout) if r.returncode == 0 else {}
+
+
+class GoBackBody(BaseModel):
+    to: str  # the commit the confirmation named
+
+
+@app.post("/api/live-version/back")
+def go_back(body: GoBackBody, request: Request):
+    """Start going back to the last good version. It runs on its own, as this daemon is
+    restarted by it, and says how it went in a notification."""
+    if live_version().get("good", {}).get("sha") != body.to:
+        raise HTTPException(409, "the last good version has changed; open Settings again")
+    _audit(request, "go_back", "-", f"to={body.to[:12]}")
+    subprocess.Popen([*_GATE, "back"], cwd=_REPO_ROOT, stdout=subprocess.DEVNULL)
+    return {"ok": True}
+
+
 # How long a /api/state long-poll holds before returning unchanged (client re-holds).
 # Well under any proxy/tunnel idle timeout, matching the live stream's hold budget.
 STATE_HOLD_SECONDS = 25.0
@@ -1017,6 +1045,7 @@ async def get_state(v: int | None = None, bg: int | None = None):
         "scratch": list(push.news) if push else [],  # the pages that landed last (push.py)
         "memory": stale.memory(),  # the dashboard warns while it is tight
         "stopped": stale.stopped(),  # stale sessions stopped here, each with a Resume
+        "live_open": len(live.open_now),  # scripts/live_gate.py: a restart would cut them off
         "side_by_side": side_by_side.stamp(),  # changes with the runs: read them again
         "panes": panes,
     }

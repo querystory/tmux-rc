@@ -42,6 +42,16 @@ before either lands.
   `systemctl --user restart tmux-rc` (the unit runs with reload off, so nothing applies
   until the restart). Leave a PR out only when its conflict is not mechanical, and say so —
   its author fixes it against main.
+- **The gate for live, only once the user has switched it on.** Until they say so, move live as
+  above. From then on these replace the checkout and the restart, and nothing else does:
+  `uv run python -m scripts.live_gate move origin/integration`, and `... back` for the last good
+  version. It checks that live can step back, that nothing reaches outside without the user's
+  yes, and that the app works after the move, else it goes back by itself
+  (`docs/design/live-gate.md`). When it stops: "needs a way back" is yours to write, beside the
+  migration in `openbus/history.py`; "the user decides" is theirs, and `--allow` is only for
+  what they said yes to. It is a deliberate second way to move the live root, which
+  `agent_guard.py` cannot see: it checks out only `origin/integration` as just fetched, or a
+  version it marked good, and refuses the rest. If the guard blocks the command, leave it.
 - **Integration is never merged to main.** PRs land one at a time, via review and the user's
   explicit go.
 - **Never edit files in the root.** All changes go through worktrees cut from `origin/main`
