@@ -455,9 +455,12 @@ def _complete(
     resp = _generate(model=model or _MODEL, contents=parts,
                      config=types.GenerateContentConfig(**config))
     answer = resp.text
+    usage = _tokens_cost(resp, model)
     if not isinstance(answer, str) or not answer.strip():
-        raise llm_compatible.InvalidCompletionError
-    return answer, _tokens_cost(resp, model)
+        e = llm_compatible.InvalidCompletionError()
+        e.usage = usage  # billed all the same: all of it thought, say
+        raise e
+    return answer, usage
 
 
 def _success(t0: float) -> None:
@@ -467,9 +470,8 @@ def _success(t0: float) -> None:
             last_error["msg"] = None
 
 
-def _failure(exc: Exception, t0: float, backend: str, kind: str, epoch: int,
-             pause: bool = True) -> str:
-    msg = _handle_llm_error(exc, t0 if pause else 0, backend)  # 0: before any brake, so none
+def _failure(exc: Exception, t0: float, backend: str, kind: str, epoch: int) -> str:
+    msg = _handle_llm_error(exc, t0, backend)
     last_error["msg"] = msg
     _totals["errors"] += 1
     _metrics.info(json.dumps({"ts": time.time(), "kind": kind, "provider": backend, "error": msg}))
@@ -514,14 +516,11 @@ def classify_text(
     pane_label: str = "",
     kind: str = "parse",
     thinking: str | None = None,
-    own_model: str | None = None,
 ) -> dict | None:
     """Send pane text (and optionally a screenshot) to the classifier. Returns the parsed
     dict, or None on any failure (caller falls back). `changed` and the pane's stable
     `pane_uid`/`pane_label` pass through to the benchmark record. `thinking` caps a
-    thinking model's effort on the Gemini route; a compatible endpoint ignores it.
-    `own_model` (one of _RATES) is asked in place of _MODEL on that route; its failures say
-    nothing of the panes' model, so they don't pause it."""
+    thinking model's effort on the Gemini route; a compatible endpoint ignores it."""
     if os.environ.get("TMUXRC_NO_LLM") == "1":
         return None
     wait, t0 = _admit()
@@ -538,11 +537,9 @@ def classify_text(
     backend, model, usage = "configuration", None, None
     try:
         endpoint = llm_compatible.classifier_endpoint()
-        backend, model = (endpoint.api, endpoint.model) if endpoint else (
-            provider(), own_model or _MODEL)
+        backend, model = (endpoint.api, endpoint.model) if endpoint else (provider(), _MODEL)
         who = f"{pane_label} {pane_uid} {hashlib.sha256(text.encode()).hexdigest()[:12]}"
-        answer, usage = _complete(endpoint, system, text, image_png=image_png, thinking=thinking,
-                                  model=own_model)
+        answer, usage = _complete(endpoint, system, text, image_png=image_png, thinking=thinking)
         if endpoint is not None and endpoint.api == "anthropic":
             answer = _unwrap_json_fence(answer)
         result = _parse_json(answer, epoch)
@@ -552,7 +549,7 @@ def classify_text(
         _trace(epoch, f"ERROR on IN [{who}]: {text[-500:]!r}")
         if usage:  # an answer that would not parse was still billed
             _record(usage, backend, model, kind)
-        msg = _failure(e, t0, backend, kind, epoch, pause=not own_model)
+        msg = _failure(e, t0, backend, kind, epoch)
         if model is not None:
             _emit(
                 text, None, time.time() - t0, usage, changed, pane_uid, pane_label, msg,
@@ -566,6 +563,37 @@ def classify_text(
         kind, backend, model,
     )
     _success(t0)
+    return result
+
+
+def ask(system: str, text: str, *, kind: str, model: str, thinking: str | None = None) -> dict:
+    """One call a person asked for, on `model` (one of _RATES; a compatible endpoint answers with
+    its own): the parsed object, else a ValueError saying why. Unlike classify_text's, its
+    failures are told to who asked: they say nothing of the panes' model, so they neither pause
+    the panes' calls nor show as theirs, and a pause of those does not stop it."""
+    t0, epoch = time.time(), _trace_epoch
+    backend, used, usage = "configuration", model, None
+    try:
+        endpoint = llm_compatible.classifier_endpoint()
+        backend, used = (endpoint.api, endpoint.model) if endpoint else (provider(), model)
+        answer, usage = _complete(endpoint, system, text, thinking=thinking, model=model)
+        if endpoint is not None and endpoint.api == "anthropic":
+            answer = _unwrap_json_fence(answer)
+        result, msg = _parse_json(answer, epoch), None
+    except Exception as e:  # noqa: BLE001 - whatever it was, the person is told
+        result, msg = None, _handle_llm_error(e, 0, backend)  # at 0: before any pause, so none
+        usage = usage or getattr(e, "usage", None)
+    if usage:  # an answer of no use was still billed
+        _record(usage, backend, used, kind)
+    if msg:
+        _totals["errors"] += 1
+        _metrics.info(json.dumps(
+            {"ts": time.time(), "kind": kind, "provider": backend, "error": msg}))
+    _trace(epoch, f"{kind} provider={backend} latency={time.time() - t0:.3f}s {msg or 'ok'}")
+    _emit(text, result, time.time() - t0, usage, changed=True, pane_uid="", pane_label="",
+          error=msg, kind=kind, backend=backend, model=used)
+    if msg:
+        raise ValueError(msg)
     return result
 
 
@@ -605,8 +633,8 @@ def one_sentence(prompt: str, kind: str = "summary") -> str | None:
 
 
 def rates(model: str | None = None) -> tuple[float, float]:
-    """USD per 1M tokens, in and out, of `model` now; _MODEL's when it is that or none."""
-    if model in (None, _MODEL):
+    """USD per 1M tokens, in and out, of a `model` a call named, now; with none, _MODEL's."""
+    if model is None:
         return _IN_PER_M, _OUT_PER_M
     return next(r[1:] for r in reversed(_RATES[model]) if r[0] <= time.time())
 

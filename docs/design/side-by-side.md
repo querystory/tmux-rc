@@ -219,7 +219,8 @@ judgement; whether it was said is not. The quote shows under the answer on a wid
 does not prove the answer follows from the quote, and silence cannot be quoted: "Doesn't say" is
 the model's word, and where an agent's text was cut the box says "Not in the part read".
 
-**It uses a stronger model than the panes do.** The same prompt on the model that reads panes gave
+**On Gemini it uses a stronger model than the panes do;** a compatible endpoint answers with the
+one set for it, whose price is not known, so the box names none. The same prompt on the model that reads panes gave
 wrong answers with real quotes under them, such as calling a place in a ranking the same for
 everyone when it was not. The next one up got nearly all of them right for about twice the price, and this is one
 call on a tap, not one every few seconds. A call naming its own model is priced at that model's

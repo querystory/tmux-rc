@@ -229,7 +229,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   // Where each entry stands: any change since the last reading means new files to read. A
   // reparse counts (an idle pane read again after a quick turn keeps its state_since), as do
   // an exit never seen at all and a tap on another client.
-  const turns = (run) => JSON.stringify(everyone(run).map((e) => { const p = paneOf(e); return [p && [p.activity, p.parsed_at], e.committed, !!e.exit]; }));
+  const turns = (run) => JSON.stringify(run.entries.map((e) => { const p = paneOf(e); return [p && [p.activity, p.parsed_at], e.committed, !!e.exit]; }));
   async function read() {
     const run = current();
     if (!run) return;
@@ -346,7 +346,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     if (same !== true) { catalogs = Object.create(null); picks.forEach((p) => { p.model = null; catalog(p); }); }
     paint(); // Start waits for this folder's answer, never runs on the last one's
     if (cwd) {
-      const got = await request("/api/side-by-side/source", JSON_POST({ cwd })).catch((e) => ({ error: e.detail || "That folder could not be read." }));
+      const got = await request("/api/side-by-side/source", JSON_POST({ cwd, run: reviewing?.id })).catch((e) => ({ error: e.detail || "That folder could not be read." }));
       if (mine !== asked) return;
       src = got;
       if (same === true && JSON.stringify(src.accounts) !== usual) { catalogs = Object.create(null); picks.forEach(catalog); } // another default account, other models
@@ -437,7 +437,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     render(); first();
     const run = current();
     if (!run || loading || !card.isConnected || !card.offsetParent) return;
-    const working = everyone(run).some((e) => isRunning(paneOf(e) || {}));
+    const working = run.entries.some((e) => isRunning(paneOf(e) || {}));
     if (working ? Date.now() - loaded > REFRESH_MS : turns(run) !== seen) load().then(read);
   }
   return { card, update, show, compare, comparing, add };

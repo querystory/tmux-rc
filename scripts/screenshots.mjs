@@ -124,7 +124,7 @@ const SHOTS = [
   ["mobile-compare", PHONE, "light", "#view=compare", compareRun],
   ["wide-compare", WIDE, "light", "#view=compare", compareRun],
   ["mobile-compare-read", PHONE, "light", "#view=compare", readRun], // Compare these, once it is read
-  ["mobile-compare-send", PHONE, "light", "#view=compare", async (page) => { await readRun(page); await page.click('.cmp [data-act="review"]'); await page.waitForSelector(".sbs-pick select"); }],
+  ["mobile-compare-send", PHONE, "light", "#view=compare", async (page) => { await readRun(page); if (await page.locator(".cmp").count()) await loud(page.click('.cmp [data-act="review"]').then(() => page.waitForSelector(".sbs-pick select")), "the sheet to send an agent did not open"); }],
   ["wide-compare-read", WIDE, "light", "#view=compare", readRun],
   ["mobile-attach", PHONE, "light", "#pane=%259", attachFile],
   ["mobile-copy-block", PHONE, "light", "#pane=%2510"],
@@ -482,6 +482,10 @@ function stubVoice(socket) {
 mkdirSync(out, { recursive: true });
 async function readRun(page) {
   await compareRun(page);
+  if (IS_BASE && !await page.locator(".cmp").count()) return; // base tree predates Compare these
+  await loud(readThese(page), "no quick read");
+}
+async function readThese(page) {
   if (await page.locator('.cmp [data-act="read"]').count()) await page.click('.cmp [data-act="read"]'); // the demo keeps it for the next shot
   await page.waitForSelector(".cmp-pick");
   await page.evaluate(() => document.querySelector(".cmp").scrollIntoView());

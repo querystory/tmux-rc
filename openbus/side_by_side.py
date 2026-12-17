@@ -167,7 +167,11 @@ def produced(e: dict, states: list[dict] = ()) -> tuple[list[dict], str | None]:
 
 def made_of(found: list[dict], reply: str | None) -> str:
     """Changes with what produced() gives: which a quick read was of."""
-    ready = [[p["name"], p["updated"]] for p in found if not p["pending"]]
+    def at(page: Path | None) -> int | None:
+        with contextlib.suppress(OSError):  # gone since it was found
+            return page and page.stat().st_mtime_ns
+        return None
+    ready = [[p["name"], p["title"], at(p["page"])] for p in found if not p["pending"]]
     return hashlib.sha256(json.dumps(ready or reply).encode()).hexdigest()[:16]
 
 
@@ -329,7 +333,9 @@ def models(entry: dict, cwd: str, config: str | None = None) -> list[str]:
     if config:
         env.pop(accounts.ENV[entry["provider"]], None)
         env |= plan_usage.env_for(entry["provider"], Path(config))
-    return _listed(entry["command"], entry["icon"], cwd, tuple(sorted(env.items())),
+    return _listed(entry["command"], entry["icon"],
+                   cwd if os.path.isdir(cwd) else str(Path.home()),  # a run outlives its checkout
+                   tuple(sorted(env.items())),
                    int(time.time() // MODELS_TTL))
 
 
@@ -421,6 +427,8 @@ def _starting(picks: list[tuple[dict, str | None, str | None]], repo: str,
 
 def _worktrees(src: dict, entries: list[dict], save) -> None:
     """A worktree and branch at the run's commit for each, then `save`: all of it or none."""
+    if any(os.path.lexists(e["worktree"]) for e in entries):  # never undo what was here before
+        raise ValueError("Its folder is taken. Try again.")
     made, top = [], src["repo"] if os.path.isdir(src["repo"]) else src["git"]
     try:
         for e in entries:
@@ -461,43 +469,53 @@ def review(run_id: str, launcher: dict, model: str | None, config: str | None, *
         if run.get("review") and _ours(run["review"]):
             raise ValueError("An agent is already reviewing these.")
         at = _starting([(launcher, model, config)], run["repo"], usual)
-        name = f"{secrets.token_hex(2)}-review"
+        name = f"{secrets.token_hex(4)}-review"
         entry = {"label": launcher["label"], "icon": launcher["icon"], "model": model,
                  "branch": f"side-by-side-{run_id}-{name}",
                  "worktree": str(root() / run_id / f"{Path(run['repo']).name}-{name}"),
                  "transcripts": transcripts, **({"account": config} if config else {})}
+        told = _assignment(run, entry, transcripts=transcripts)
         _worktrees(run, [entry], lambda: change(run_id, lambda r: r.update(review=entry)))
-        return _open(run_id, len(run["entries"]), launcher, model, at, run["repo"],
-                     _assignment(run, entry, transcripts=transcripts))
+        return _open(run_id, len(run["entries"]), launcher, model, at, run["repo"], told)
 
 
 def _assignment(run: dict, entry: dict, *, transcripts: bool) -> str:
-    """What the reviewer is told: where each agent's work is, and the task, cut to what a
-    tmux command can carry."""
+    """What the reviewer is told: where each agent's work is, and the task. Cut to what a tmux
+    command can carry: the fewer pages named the longer their paths, then the task."""
+    page = report(entry)
+    ends = "\n\nWhen you finish, write your review" + (
+        PAGE.format(folder=page) if page else " as your closing message.")
+    task = run["prompt"].encode()
+    for most in (6, 2, 1, 0):
+        told = REVIEW.format(n=len(run["entries"]), prompt="",
+                             made=_results(run, most, transcripts=transcripts))
+        room = PROMPT_BYTES - len((told + ends).encode()) - 64
+        if room >= min(len(task), 500):
+            return told + task[:room].decode(errors="ignore") + (
+                "\n(The task is cut here: it was longer.)" if len(task) > room else "") + ends
+    raise ValueError("The paths of these results are too long to hand to an agent.")
+
+
+def _results(run: dict, most: int, *, transcripts: bool) -> str:
+    """Each agent's folder, `most` of its pages or else its closing message, and its transcript."""
     made = []
     for n, e in enumerate(run["entries"], 1):
         found, reply = produced(e)
         pages = [str(p["page"]) for p in found if not p["pending"]]
         lines = [f"{n}. {' '.join(x for x in (e['label'], e.get('ran') or e['model']) if x)}",
                  f"Folder: {e['worktree']} (branch {e['branch']}, from {run['base'][:12]})",
-                 *(f"Page: {p}" for p in pages[:6])]
+                 *(f"Page: {p}" for p in pages[:most])]
+        if len(pages) > most:
+            lines.append(f"{len(pages) - most} more pages, in {report(e).parent}")
         if not pages:
-            lines.append(f"No page. Its closing message: {reply[:600]}" if reply
+            lines.append(f"No page. Its closing message: {reply[:100 * most]}" if reply
                          else "It left no page and no closing message.")
         if transcripts:
             kept = e.get("session") and first_task.record(e["icon"], e["session"], e.get("source"))
             lines.append(f"Transcript, for how it got there: {kept}" if kept and kept.exists()
                          else "Its transcript was not found.")
         made.append("\n   ".join(lines))
-    page = report(entry)
-    ends = "\n\nWhen you finish, write your review" + (
-        PAGE.format(folder=page) if page else " as your closing message.")
-    told = REVIEW.format(n=len(made), made="\n\n".join(made), prompt="")
-    room = PROMPT_BYTES - len((told + ends).encode()) - 64
-    task = run["prompt"].encode()
-    cut = task[:max(room, 0)].decode(errors="ignore") + (
-        "\n(The task is cut here: it was longer.)" if len(task) > room else "")
-    return told + cut + ends
+    return "\n\n".join(made)
 
 
 def _window(launcher: dict, model: str | None, entry: dict, tag: str, repo: str,
@@ -858,9 +876,10 @@ def observe(states: list[dict], names: dict[str, str | None] | None = None) -> N
                 new["work"] = _work(e | {k: v for k, v in new.items() if v})
             new = {k: v for k, v in new.items() if v and e.get(k) != v}
             if new:
-                noted.append((run["id"], n, new))
-    for run_id, n, new in noted:
-        change(run_id, lambda r, n=n, new=new: everyone(r)[n].update(new))
+                noted.append((run["id"], n, e["worktree"], new))
+    for run_id, n, at, new in noted:
+        change(run_id, lambda r, n=n, new=new, at=at: (
+            e := everyone(r)[n])["worktree"] == at and e.update(new))  # not its successor's
 
 
 def _work(e: dict) -> dict | None:

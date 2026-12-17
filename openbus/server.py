@@ -311,6 +311,7 @@ class SideBySideEntry(BaseModel):
 
 class SourceBody(BaseModel):
     cwd: str = Field(max_length=4096)
+    run: str | None = Field(None, max_length=20)  # for its reviewer: from its record, not `cwd`
 
 
 class ModelsBody(BaseModel):
@@ -1601,6 +1602,10 @@ def side_by_side_source(body: SourceBody):
     """The commit a run from `cwd` would start at, what is uncommitted there, and the account
     each agent would be on. A POST: git
     may run the folder's own helpers (fsmonitor), and a foreign page must not pick the folder."""
+    if body.run:  # its commit is kept in the repository, also once the checkout is gone
+        run = _side_by_side(None, side_by_side.get, body.run)
+        return {k: run[k] for k in ("repo", "base", "from")} | {
+            "accounts": side_by_side.starts_on(run["repo"])}
     try:
         found = side_by_side.source(os.path.expanduser(body.cwd))
     except ValueError as e:

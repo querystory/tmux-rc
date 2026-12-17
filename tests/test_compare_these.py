@@ -1,6 +1,7 @@
 """Compare these (docs/design/side-by-side.md): a model's quick read of a run's results, with
 the model stubbed, and one agent sent to review them, on the side-by-side tests' throwaway tmux."""
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -45,7 +46,7 @@ def baked(client, repo, scratch_dir, monkeypatch):  # noqa: F811
     def model(system, text, **how):
         asked.append((system, text, how))
         return answer
-    monkeypatch.setattr(llm, "classify_text", model)
+    monkeypatch.setattr(llm, "ask", model)
     monkeypatch.setenv("GEMINI_API_KEY", "example")
     monkeypatch.delenv("TMUXRC_NO_LLM", raising=False)
     return run, asked, answer
@@ -72,10 +73,30 @@ def test_a_quick_read_is_of_every_page_under_letters_and_is_kept(client, baked):
 
 def test_a_page_rewritten_since_makes_the_read_old(client, baked, scratch_dir):  # noqa: F811
     run, _, _ = baked
-    read(client, run)
     folder = scratch_dir / run["entries"][0]["branch"]
-    folder.joinpath("more.md").write_text("Salted.")
-    assert client.get("/api/side-by-side").json()["runs"][0]["read"]["old"] is True
+    folder.joinpath("photo.txt").write_text("newer than the page")
+    def old():
+        return client.get("/api/side-by-side").json()["runs"][0]["read"]["old"]
+    read(client, run)
+    before = folder.joinpath("index.md").stat().st_mtime
+    folder.joinpath("index.md").write_text(SAID[0] + " Salted.")
+    os.utime(folder / "index.md", (before - 60, before - 60))  # kept older than the photo
+    assert old() is True
+    read(client, run)
+    assert old() is False
+    meta = json.loads(folder.joinpath("meta.json").read_text())
+    folder.joinpath("meta.json").write_text(json.dumps(meta | {"title": "Salted"}))
+    assert old() is True  # the model was given the title too
+
+
+def test_a_page_is_read_as_seen_without_its_links_or_comments(client, baked, scratch_dir):  # noqa: F811
+    run, asked, _ = baked
+    (scratch_dir / run["entries"][0]["branch"] / "index.md").write_text(
+        SAID[0] + " [The oven](https://oven.example.org/key) <!-- a note to self -->")
+    read(client, run)
+    assert "The oven" in asked[0][1]
+    assert "oven.example.org" not in asked[0][1]
+    assert "note to self" not in asked[0][1]
 
 
 def test_what_no_quote_bears_out_is_dropped():
@@ -85,10 +106,21 @@ def test_what_no_quote_bears_out_is_dropped():
         finding("Never said?", ("Yes", "Bake the loaf twice over"), None),
         finding("Too short to mean a thing?", ("Yes", "35"), None),
         finding("A list?", ("Yes", "at 220 degrees for"), answers=["Yes", "No"]),
+        finding("Half an answer?", ("Yes", "at 220 degrees for"), ("No", "x"),
+                answers={"A": {}, "B": {"answer": "No", "quote": "at 190 degrees for"}}),
         {"question": "No answers"}, "not a finding"], "pick": "Z", "why": "Nobody is Z."}
     got = quick_read._checked(out, SAID, NAMES)
     assert [f["question"] for f in got["findings"]] == ["Real?"]
     assert got["opinion"] is None
+    assert quick_read._checked({"findings": 5, "pick": []}, SAID, NAMES)["findings"] == []
+
+
+def test_a_sign_tells_two_answers_apart():
+    said = ("Prove it at -20 degrees.", "Prove it at 20 degrees.")
+    out = {"findings": [finding("How cold?", ("-20", "it at -20 degrees"),
+                                ("20", "it at 20 degrees"))]}
+    got = quick_read._checked(out, said, NAMES)["findings"][0]
+    assert (got["kind"], [a["answer"] for a in got["answers"]]) == ("differ", ["-20", "20"])
 
 
 def test_a_finding_is_filed_by_who_answered_and_what():
@@ -105,10 +137,10 @@ def test_a_finding_is_filed_by_who_answered_and_what():
 
 def test_a_letter_the_model_let_slip_becomes_the_agents_name():
     out = {"findings": [finding("Salted?", None, ("Wet", "The crumb was wet"),
-                                point="Agent B saw a wet crumb.")],
+                                point="Agent B saw what the agent API hid.")],
            "pick": "B", "why": "Unlike agent A, it looked inside."}
     got = quick_read._checked(out, SAID, NAMES)
-    assert got["findings"][0]["point"] == "Large 2 saw a wet crumb."
+    assert got["findings"][0]["point"] == "Large 2 saw what the agent API hid."
     assert got["opinion"]["why"] == "Unlike Small 2, it looked inside."
 
 
@@ -144,8 +176,10 @@ def test_no_key_and_a_failed_call_say_so_and_keep_nothing(client, baked, monkeyp
     assert "GEMINI_API_KEY" in read(client, run).json()["detail"]
     assert not asked
     monkeypatch.setenv("GEMINI_API_KEY", "example")
-    monkeypatch.setattr(llm, "classify_text", lambda *_, **__: None)
-    monkeypatch.setattr(llm, "last_error", {"msg": "Vertex request timed out"})
+
+    def down(*_, **__):
+        raise ValueError("Vertex request timed out")
+    monkeypatch.setattr(llm, "ask", down)
     r = read(client, run)
     assert (r.status_code, r.json()["detail"]) == (
         409, "The quick read failed: Vertex request timed out.")
@@ -160,11 +194,12 @@ def test_one_read_of_a_run_at_a_time(client, baked, monkeypatch):  # noqa: F811
         assert client.get("/api/side-by-side").json()["runs"][0]["reading"] is True
         assert "already" in read(client, run).json()["detail"]
         return answer
-    monkeypatch.setattr(llm, "classify_text", model)
+    monkeypatch.setattr(llm, "ask", model)
     assert read(client, run).json()["reading"] is False
 
 
-def test_a_prompt_that_points_at_a_file_is_read_with_it(client, repo, scratch_dir, tmp_path):  # noqa: F811
+def test_a_prompt_that_points_at_a_file_is_read_with_it(client, repo, scratch_dir,  # noqa: F811
+                                                      tmp_path, monkeypatch):
     (repo / "BRIEF.md").write_text("Use rye.")
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", "Brief")
@@ -175,9 +210,16 @@ def test_a_prompt_that_points_at_a_file_is_read_with_it(client, repo, scratch_di
     (scratch_dir / "brief" / "out.md").symlink_to(tmp_path / "private.md")
     run = start(client, repo, ("Codex", "small"), ("Codex", "large"), prompt=(
         f"Read BRIEF.md, then `{scratch_dir}/brief/index.md`. Not {tmp_path}/private.md, "
-        f"../private.md or {scratch_dir}/brief/out.md, nor missing.md.")).json()
-    assert quick_read._briefs(sbs.get(run["id"])) == [
+        f"../private.md or {scratch_dir}/brief/out.md, nor missing.md, "
+        f"nor the pipe {scratch_dir}/brief/pipe.txt.")).json()
+    os.mkfifo(scratch_dir / "brief" / "pipe.txt")
+    run = sbs.get(run["id"])
+    assert quick_read._briefs(run, 100) == [
         "FILE BRIEF.md:\nUse rye.", "FILE index.md:\nUse spelt."]
+    assert quick_read._briefs(run, 11) == ["FILE BRIEF.md:\nUse rye.", "FILE index.md:\nUse"]
+    assert quick_read._briefs(run, 8) == ["FILE BRIEF.md:\nUse rye."]
+    monkeypatch.setattr(quick_read, "BRIEF", 4)  # git hands a file over whole
+    assert quick_read._briefs(run, 100) == ["FILE index.md:\nUse spelt."]
 
 
 def test_long_pages_share_the_room_and_say_they_were_cut(scratch_dir, monkeypatch):  # noqa: F811
@@ -203,30 +245,34 @@ class Reply:
 
 @pytest.mark.parametrize(("at", "cost"), [(1_798_761_599, 4.5), (1_798_761_600, 9.0)])
 def test_the_ledger_has_each_read_under_its_own_kind_at_its_models_price(monkeypatch, at, cost):
-    lines, last = [], {"msg": None}
+    lines, shown = [], {"msg": "the panes' own"}
     monkeypatch.setattr(llm._metrics, "info", lambda line: lines.append(json.loads(line)))
-    monkeypatch.setattr(llm, "last_error", last)
+    monkeypatch.setattr(llm, "last_error", shown)
+    monkeypatch.setattr(llm, "_MODEL", llm.QUALITY)  # also where the panes' is the same, at theirs
     monkeypatch.setattr(llm.llm_compatible, "classifier_endpoint", lambda: None)
     monkeypatch.setattr(llm, "_backoff", {"delay": 0.0, "until": 0.0, "armed": 0.0, "reason": ""})
     monkeypatch.setattr(llm.time, "time", lambda: at)
-    monkeypatch.delenv("TMUXRC_NO_LLM", raising=False)
 
-    def ask(generate):
+    def ask(text, generate=lambda **_: Reply):
         monkeypatch.setattr(llm, "_generate", generate)
+        monkeypatch.setattr(Reply, "text", text)
         lines.clear()
-        return llm.classify_text("system", "bread", kind="compare", own_model=llm.QUALITY)
-    assert ask(lambda **_: Reply) is None  # billed, though it will not parse
-    assert [(r["kind"], r.get("model"), r.get("cost"), "error" in r) for r in lines] == [
-        ("compare", llm.QUALITY, cost, False), ("compare", None, None, True)]
-    monkeypatch.setattr(Reply, "text", '{"findings": []}')
-    assert ask(lambda **_: Reply) == {"findings": []}
+        return llm.ask("system", "bread", kind="compare", model=llm.QUALITY)
+    for useless in ("not json", None):  # billed, though it says nothing
+        with pytest.raises(ValueError, match="model returned"):
+            ask(useless)
+        assert [(r["kind"], r.get("model"), r.get("cost"), "error" in r) for r in lines] == [
+            ("compare", llm.QUALITY, cost, False), ("compare", None, None, True)]
+    assert ask('{"findings": []}') == {"findings": []}
     assert [(r["kind"], r["cost"], r["out"]) for r in lines] == [("compare", cost, 1_000_000)]
 
     def slow(**_):
         raise TimeoutError
-    assert ask(slow) is None
+    with pytest.raises(ValueError, match="timed out"):
+        ask("", slow)
     assert [(r["kind"], "error" in r) for r in lines] == [("compare", True)]
-    assert not llm.backing_off()  # another model's trouble does not stop the panes being read
+    assert not llm.backing_off()  # its trouble does not stop the panes being read
+    assert shown == {"msg": "the panes' own"}  # nor show as theirs
 
 
 def review(client, run, **more):  # noqa: F811
@@ -279,6 +325,45 @@ def test_a_long_task_is_cut_to_what_a_window_can_be_opened_with(client, baked): 
     assert len(told.encode()) <= sbs.PROMPT_BYTES
     assert "The task is cut here" in told
     assert told.rstrip().endswith("house page style.")  # what it must do is never what is cut
+
+
+@pytest.mark.parametrize("pages", [0, 8])
+def test_long_results_are_cut_too_never_what_to_do(client, baked, monkeypatch, pages):  # noqa: F811
+    run, _, _ = baked
+    long = sbs.get(run["id"]) | {"entries": run["entries"] * 2}
+    found = [{"pending": False, "page": Path("/" + "p" * 240) / str(n)} for n in range(pages)]
+    monkeypatch.setattr(sbs, "produced", lambda _: (found, None if pages else "é" * 5000))
+    told = sbs._assignment(long, run["entries"][0], transcripts=False)
+    assert len(told.encode()) <= sbs.PROMPT_BYTES
+    assert "Add salt" in told
+    assert told.rstrip().endswith("house page style.")
+    assert (" more pages, in " in told) is bool(pages)
+
+
+def test_a_reviewer_starts_once_the_checkout_is_gone(client, baked, repo, tmp_path):  # noqa: F811
+    run, _, _ = baked
+    git(repo, "worktree", "add", "-q", tmp_path / "linked", "-b", "linked")
+    gone = str(tmp_path / "linked")
+    sbs.change(run["id"], lambda r: r.update(repo=gone))
+    git(repo, "worktree", "remove", gone)
+    source = client.post("/api/side-by-side/source", json={"cwd": gone, "run": run["id"]}).json()
+    assert source["base"] == run["base"]
+    sent = review(client, run, usual=source["accounts"]).json()["review"]
+    assert git(sent["worktree"], "rev-parse", "HEAD") == run["base"]
+
+
+def test_a_look_at_a_closed_reviewer_never_lands_on_the_next(client, baked, monkeypatch):  # noqa: F811
+    run, _, _ = baked
+    sent = review(client, run).json()["review"]
+    real = sbs._work
+
+    def replaced(e):
+        if e["worktree"] == sent["worktree"]:
+            sbs.change(run["id"], lambda r: r.update(review={**r["review"], "worktree": "/next"}))
+        return {"seconds": 9} if e["worktree"] == sent["worktree"] else real(e)
+    monkeypatch.setattr(sbs, "_work", replaced)
+    sbs.observe([])
+    assert "work" not in sbs.get(run["id"])["review"]
 
 
 def test_a_reviewer_that_cannot_start_leaves_nothing(client, baked, repo, monkeypatch):  # noqa: F811
