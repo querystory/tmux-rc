@@ -67,6 +67,12 @@ def test_one_malformed_launcher_falls_the_whole_list_back(monkeypatch):
     assert [e["label"] for e in S._launchers()] == DEFAULT_LABELS
 
 
+def test_launcher_models_as_a_string_falls_back(monkeypatch):
+    monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps(
+        [{"label": "Mine", "command": "claude", "models": "large"}]))
+    assert [e["label"] for e in S._launchers()] == DEFAULT_LABELS
+
+
 def _fake_pane(session="work"):
     return T.Pane(session, "1", "w", "0", "%9", "bash", "t")
 
@@ -145,7 +151,8 @@ def test_launchers_endpoint_omits_commands(monkeypatch):
     _resolves(monkeypatch)
     client = TestClient(S.app)
     got = client.get("/api/launchers").json()["launchers"]
-    assert got and all(set(e) == {"label", "icon", "provider"} for e in got)  # never "command"
+    # never "command"
+    assert got and all(set(e) - {"solo"} == {"label", "icon", "provider"} for e in got)
 
 
 # A launcher whose command isn't on the DAEMON's PATH used to create a window that died

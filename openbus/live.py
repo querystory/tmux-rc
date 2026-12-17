@@ -456,7 +456,8 @@ def _scratch_index(watcher) -> str:
     if not (root := scratch.configured()):
         return ""
     listed = scratch.items(Path(root))[:SCRATCH_INDEX]
-    scratch.resolve(listed, list(watcher.states), [], lambda e: running_pane(e, watcher))
+    scratch.resolve(listed, list(watcher.states), [], lambda e: running_pane(e, watcher),
+                    wait=True)  # read once a connection, so never half known
     digest = watcher.digest()
     panes = {d["pane_id"]: d for d in digest}
 
@@ -1243,38 +1244,48 @@ async def _find_sessions(_websocket, args: dict, watcher, rec: dict) -> dict:
 # holds its session for as long as the pane it opened lives. The pane's pid, not its
 # id, is the identity: tmux reuses ids.
 _resume_lock = asyncio.Lock()
-_resumed: dict[str, tuple[str, str, dict]] = {}  # session id -> (pane id, pid, audit rec)
+# session id -> (pane id, pid, audit rec, the config dir it runs in)
+_resumed: dict[str, tuple[str, str, dict, str | None]] = {}
 
 
-def running_pane(entry: dict, watcher) -> str | None:
+def running_pane(entry: dict, watcher, account: str | None = None) -> str | None:
     """The pane a running agent-history session is in, in THIS tmux server, or None.
     Blocking (it may ask tmux): the scratch gallery shares it. A Codex thread is in the pane
-    showing it even when no process holds it (another CODEX_HOME's app-server has exited)."""
-    running = entry.get("running")
-    pane = running and tmux.running_pane(running)
-    if not pane and entry.get("harness") == "codex":
-        pane = _codex_pane(watcher, entry)
+    showing it even when no process holds it (another CODEX_HOME's app-server has exited).
+    With `account`, the copy in that config dir is meant, whichever the index names."""
+    running = entry.get("running") or {}
+    pane = (at := running.get("tmux_pane")) and tmux.running_pane(running, watcher.pane_birth(at))
+    if entry.get("harness") == "codex":
+        home = account or (entry.get("source") or "").rpartition("/sessions/")[0]
+        home = Path(plan_usage.canonical(home)).resolve() if home else None
+        # agent-history pairs a client with a held thread by id alone: it may run the copy.
+        if not (pane and _codex_in(str(running["pid"]), home)):
+            pane = _codex_pane(watcher, entry, home)
     return pane or None
 
 
-def _codex_pane(watcher, entry: dict) -> str | None:
+def _codex_in(pid: str | None, home: Path | None) -> bool:
+    """Whether the Codex at or under this process runs on `home`, through any link; None is any."""
+    return home is None or (bool(pid) and plan_usage.home(
+        "codex", plan_usage.pane_env(pid, "codex")).resolve() == home)
+
+
+def _codex_pane(watcher, entry: dict, home: Path | None) -> str | None:
     """The one watched Codex pane showing this thread: its id on the status bar, else its
     name (expunge.codex_thread). Codex's app-server daemon, not the terminal client, holds
     a thread's rollout, so the process that proves it's running names no pane. Only status
     chrome the parser validates counts, in panes classified as Codex (a shell can print a
-    captured footer). A name counts only in a pane on the CODEX_HOME the rollout is in."""
+    captured footer). Either counts only in a pane on `home`, where there is one: Move leaves
+    a copy of the thread, same id, in another account's, and the index names one of them."""
     codex = {d["pane_id"]: d.get("title") or "" for d in watcher.digest()
              if d.get("tool") == "codex"}
     sid = entry["session_id"]
+    codex = {p: title for p, title in codex.items() if _codex_in(watcher.pane_birth(p), home)}
     panes = {p for p in codex if sid in codex_status_segments(_screen(watcher, p))}
-    home, sep, _ = (entry.get("source") or "").rpartition("/sessions/")
-    if not panes and sep:
-        home = Path(plan_usage.canonical(home))
+    if not panes and home:
         shown, names = codex_status_line(home), codex_names(home)
         panes = {p for p, title in codex.items()
-                 if (pid := watcher.pane_birth(p))
-                 and plan_usage.home("codex", plan_usage.pane_env(pid, "codex")) == home
-                 and codex_thread(names, title, shown, _screen(watcher, p)) == sid}
+                 if codex_thread(names, title, shown, _screen(watcher, p)) == sid}
     return panes.pop() if len(panes) == 1 else None
 
 
@@ -1297,8 +1308,7 @@ async def _resume_session(websocket, args: dict, watcher, rec: dict) -> dict:
     rec["session_id"] = str(sid)[:80]
     if set(args) - {"session_id"} or not isinstance(sid, str) or not sid.strip():
         return {"status": "rejected", "reason": "malformed call"}
-    async with _resume_lock:
-        result = await _resume_locked(websocket, sid.strip(), watcher, rec)
+    result = await resume(sid.strip(), watcher, rec, websocket)
     # Tapping Send on the card asked to go there, so take them; voice has no card, and a
     # model's own open_pane only offers a button.
     if rec.get("consent") == "approved" and result.get("pane_id"):
@@ -1307,15 +1317,30 @@ async def _resume_session(websocket, args: dict, watcher, rec: dict) -> dict:
     return result
 
 
-async def _resume_locked(websocket, sid: str, watcher, rec: dict) -> dict:
-    if sid in _resumed:
-        pane, pid, launched = _resumed[sid]
+async def resume(sid: str, watcher, rec: dict, websocket=None, **how) -> dict:
+    """Open session `sid` in a new window, or find the pane it already runs in. Shown to the
+    chat on `websocket`; a page (a scratch page's maker, a comparison's pick) has none. `how`
+    is _resume_locked's: where the window opens, and on what."""
+    async with _resume_lock:
+        return await _resume_locked(sid, watcher, rec, websocket, **how)
+
+
+async def _resume_locked(sid: str, watcher, rec: dict, websocket, *, near: str = "",
+                         home: str = "", model: str | None = None, alone: bool = False,
+                         account: str | None = None) -> dict:
+    """`near` and `home` are open_window's, `model` what the session ran on, `alone` a
+    caller's word that nothing has it open, where its harness can't tell, and `account` the
+    config dir to resume it in, where Move may have left a copy in another."""
+    if sid in _resumed and account in (None, _resumed[sid][3]):  # else another account's copy
+        pane, pid, launched, _ = _resumed[sid]
         # Held while that same process lives in the pane (tmux reuses pane ids).
-        if await asyncio.to_thread(tmux.pane_pid, pane) == pid:
+        # A pane tmux keeps after its program left still reports the old pid.
+        if await asyncio.to_thread(tmux.pane_pid, pane) == pid and not (
+                await asyncio.to_thread(tmux.pane_dead, pane)):
             rec.update({**launched, **rec}, detail="resumed moments ago")  # this call's id
             return {"status": "already_running", "pane_id": pane}
         _resumed.pop(sid)  # that pane is gone; fall through to the registry
-    entry = await asyncio.to_thread(agent_history.get, sid)
+    entry = await asyncio.to_thread(agent_history.get, sid, account)
     if entry is None:
         return {"status": "rejected", "reason": "unknown session"}
     argv, cwd = entry.get("resume_argv") or [], entry.get("cwd") or ""
@@ -1323,12 +1348,12 @@ async def _resume_locked(websocket, sid: str, watcher, rec: dict) -> dict:
 
     # Never start a second process on a live session's transcript — including when
     # agent-history couldn't tell whether one is running.
-    if entry.get("running_unknown"):
+    if entry.get("running_unknown") and not alone:
         return {"status": "error", "reason": "can't tell whether it's already running"}
     running = entry.get("running")
     if running:
         # The registry, not the watcher's last tick, is what says which pane it's in.
-        pane = await asyncio.to_thread(running_pane, entry, watcher)
+        pane = await asyncio.to_thread(running_pane, entry, watcher, account)
         if not pane:
             return {"status": "rejected", "reason": "already running outside this tmux"}
         rec["pane_id"] = pane
@@ -1342,11 +1367,11 @@ async def _resume_locked(websocket, sid: str, watcher, rec: dict) -> dict:
     if not os.path.isdir(cwd):
         return {"status": "rejected", "reason": "session directory is gone"}
 
-    argv = accounts.resume_command(entry)
+    argv = [*accounts.resume_command(entry, account), *(["--model", model] if model else [])]
     title = entry.get("title") or entry["session_id"][:8]
     name = title[:24]
     try:  # tmux can fail here too; report, don't kill the session
-        pane_id, target = await asyncio.to_thread(open_window, name, argv, cwd)
+        pane_id, target = await asyncio.to_thread(open_window, name, argv, cwd, near, home)
     except Exception as e:
         logger.warning("[live] resume_session failed for %s", entry["session_id"], exc_info=True)
         rec["detail"] = (getattr(e, "stderr", None) or str(e)).strip()[:120]
@@ -1355,10 +1380,11 @@ async def _resume_locked(websocket, sid: str, watcher, rec: dict) -> dict:
     pid = await _launched_pid(pane_id)
     if pid is None:  # the window closed at once: the command failed to start
         return {"status": "error", "reason": "the resumed session exited immediately"}
-    _resumed[sid] = (pane_id, pid, dict(rec))
+    _resumed[sid] = (pane_id, pid, dict(rec), account or agent_history.account_of(entry))
     watcher.request_reparse(pane_id)  # wakes a full tick, so the new pane is addressable
-    await _delivered(websocket, {"pane_id": pane_id, "label": name,
-                                 "text": f"[resumed {title}]", "submitted": True})
+    if websocket:
+        await _delivered(websocket, {"pane_id": pane_id, "label": name,
+                                     "text": f"[resumed {title}]", "submitted": True})
     return {"status": "opened", "pane_id": pane_id, "window": name}
 
 
@@ -1376,23 +1402,32 @@ async def _launched_pid(pane_id: str) -> str | None:
     return None
 
 
-def open_window(name: str, argv: list[str], cwd: str) -> tuple[str, str]:
-    """Run `argv` in a new window `name` starting in `cwd`: its pane and tmux session. After
-    a reboot no server runs: start one with its own session, as Restore does."""
-    target = _session_for(tmux.list_panes() if tmux.server_running() else [], cwd)
+def open_window(name: str, argv: list[str], cwd: str, near: str = "",
+                home: str = "") -> tuple[str, str]:
+    """Run `argv` in a new window `name` starting in `cwd`: its pane and tmux session, the one
+    already working in `near` (else in `cwd`) if any, else session `home` when given, made
+    in `near` if missing. After a reboot no server runs: start one with its own session, as
+    Restore does."""
+    target = session_for(tmux.list_panes() if tmux.server_running() else [], near or cwd, home)
     if target:
         return tmux.new_window(target, name, argv, cwd), target
+    if home:  # rooted where it is named for, so its next window starts there; this one in cwd
+        cd = ["sh", "-c", 'cd -- "$0" && exec "$@"', cwd, *argv]
+        return tmux.new_session(home, near or cwd, cd, name), home
     return tmux.new_session(name, cwd, argv, name), name
 
 
-def _session_for(panes, cwd: str) -> str | None:
+def session_for(panes, cwd: str, home: str = "") -> str | None:
     """The tmux session to open a resumed agent in: one already working in or under its
-    directory, else the session of the active window, else any."""
+    directory, else `home` if it exists, else (no `home`) the session of the active window,
+    else any."""
     if not panes:
         return None
     for p in panes:
         if p.cwd and (p.cwd == cwd or p.cwd.startswith(cwd.rstrip("/") + "/")):
             return p.session
+    if home:
+        return home if any(p.session == home for p in panes) else None
     active = next((p for p in panes if p.window_active == "1" and p.pane_active == "1"), panes[0])
     return active.session
 

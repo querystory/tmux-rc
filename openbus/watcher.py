@@ -52,6 +52,7 @@ STALE_AFTER_SECONDS = 2 * _DEADLINE_S + 5 * POLL_SECONDS
 CONFIRM_SECONDS = 1.2
 MAX_PRS_PER_PANE = 64  # retain recent evidence, bound state/Live payloads
 REPOSITORY_REFRESH_SECONDS = 60.0
+MAX_KNOWN_REPOSITORIES = 20  # each is a few words in every parse's context line
 # Between full ticks, re-check ONLY the focused pane id this often (one cheap tmux call,
 # no capture/LLM) so a pane switch reflects on the phone near-instantly (see _loop). 0.1s
 # is the perceived floor for "instant" switching; the cost is one local `display-message`
@@ -74,7 +75,7 @@ DEAD_SERVER_RETENTION = 30 * 86400
 # Bump when classification or the fingerprint changes meaning: stored cards then miss
 # their hash once and every pane is re-read, instead of restoring an older parser's card.
 # Its clocks stand while its screen does.
-CARD_VERSION = 180
+CARD_VERSION = 189
 # LLM parse cadence. We capture every tick (cheap, for the snapshot buffer) but only
 # PARSE when the content fingerprint CHANGED vs. the last parse (or on a forced reparse).
 # `changed` compares against _prev_fp, which is written only on a SUCCESSFUL parse — so a
@@ -117,6 +118,10 @@ BOOTSTRAP_RETRY_SECONDS = 60
 # gated on NEW events since the last read (an idle pane never re-reads). Refreshes take
 # only summary/name — events seed once, a re-seed would duplicate the log.
 SUMMARY_REFRESH_SECONDS = 300
+# The same cadence while nobody is looking. Summaries only: parses never slow down, since an
+# unviewed pane that starts to wait is the one whose push matters most.
+SUMMARY_UNVIEWED_SECONDS = max(
+    SUMMARY_REFRESH_SECONDS, float(os.environ.get("TMUXRC_SUMMARY_UNVIEWED_S") or 0))
 EVENTS_LOG_MAX = 300  # per-pane activity-log cache served to the UI (~45KB/pane worst case)
 PRIOR_FRAMES = 2  # recent captures sent alongside the current one, for continuity
 # When a pane has been idle this long with accumulated events, summarize the recent
@@ -390,6 +395,7 @@ class Watcher:
         self._live_seen: dict[
             str, float
         ] = {}  # pane_id -> monotonic ts of last live poll; drives has_live_viewer
+        self._deck_seen = float("-inf")  # monotonic ts of the last visible app's poll
         self._state: dict[
             str, dict
         ] = {}  # pane_id -> last parsed dict (reused between parses)
@@ -1149,6 +1155,10 @@ class Watcher:
         unread = set()
         if not prepublish:
             states = [None] * len(panes)
+        if self.use_llm:  # every checkout is known, and current, before a pane is read
+            for gone in self._repositories.keys() - {p.id for p in panes}:  # closed since last tick
+                self._repositories.pop(gone, None)  # must not count toward the known-repo cap
+            list(self._pool.map(self._repository_for, panes))  # concurrently: each may take 2s
         ticks = {self._pool.submit(self._tick_pane, p): (i, p) for i, p in enumerate(panes)}
         for future in as_completed(ticks):
             index, p = ticks[future]
@@ -1419,8 +1429,10 @@ class Watcher:
         for p in panes:
             boot = self._boot.get(p.id)
             if boot is not None:
+                refresh = (SUMMARY_REFRESH_SECONDS if self.has_viewer(p.id)
+                           else SUMMARY_UNVIEWED_SECONDS)
                 if (
-                    now - boot["ts"] < SUMMARY_REFRESH_SECONDS
+                    now - boot["ts"] < refresh
                     or self._events_seq.get(p.id, 0) == boot["seq"]
                 ):
                     continue
@@ -1444,6 +1456,7 @@ class Watcher:
                     tmux.capture_pane(p.id, lines=BOOTSTRAP_LINES, mark_dim=True),
                     llm_fn,
                     repository=self._repository_for(p),
+                    known=self._known_repositories(),
                 )
             except Exception:  # one pane must never wedge the watcher
                 logger.warning("bootstrap failed for %s", p.id, exc_info=True)
@@ -1502,6 +1515,13 @@ class Watcher:
         seen = self._live_seen.get(pane_id)
         return seen is not None and (time.monotonic() - seen) < self.LIVE_PRESENCE_WINDOW
 
+    def note_deck_poll(self) -> None:
+        self._deck_seen = time.monotonic()
+
+    def has_viewer(self, pane_id: str) -> bool:
+        return (self.has_live_viewer(pane_id)
+                or time.monotonic() - self._deck_seen < self.LIVE_PRESENCE_WINDOW)
+
     def tool_for(self, pane_id: str) -> str | None:
         """Last-known agent tool for a pane
         (claude/codex/gemini/antigravity/opencode/omp/freehand/shell), for callers outside the
@@ -1517,6 +1537,12 @@ class Watcher:
             cached = (cwd, github_repository(cwd), now + REPOSITORY_REFRESH_SECONDS)
             self._repositories[pane.id] = cached
         return cached[1]
+
+    def _known_repositories(self) -> tuple[str, ...]:
+        """The GitHub repositories the fleet's panes sit in: the checkouts an agent can be
+        working in from another pane's directory, already looked up and cached."""
+        found = {cached[1] for cached in list(self._repositories.values()) if cached[1]}
+        return tuple(sorted(found)[:MAX_KNOWN_REPOSITORIES])
 
     def _accumulate_prs(self, pane_id: str, candidates: list[dict], pane=None) -> None:
         """Keep a bounded, most-recently-evidenced set of classifier-confirmed PR work, each
@@ -1751,8 +1777,9 @@ class Watcher:
                                              (card.get("state") or {}).get("events_seq", 0))
             self._recent_events[pid] = [(e["text"], e["ts"]) for e in card["events"][-30:]]
         if card.get("boot"):
-            self._boot[pid] = {**card["boot"], "events": [], "ts": now,
-                               "seq": self._events_seq[pid]}
+            # Its own seq, so a refresh still owed at the restart is still owed after it.
+            self._boot[pid] = {"seq": self._events_seq[pid], **card["boot"], "events": [],
+                               "ts": now}
         return row if same else None
 
     def _checkpoint(self, states: list[dict], panes) -> None:
@@ -1771,7 +1798,7 @@ class Watcher:
                 idle_since = s.get("state_since") if s.get("activity") == "idle" else None
                 key = (fp, idle_since, valid, s.get("parsed_at"), s.get("events_seq"),
                        (s.get("summary") or {}).get("text"), s.get("session_summary"),
-                       s.get("bootstrap_title"),
+                       s.get("bootstrap_title"), (self._boot.get(p.id) or {}).get("seq"),
                        tuple((q["repo"], q["number"], q.get("state"), q.get("draft"))
                              for q in self._prs.get(p.id) or []))
                 held = self._checkpointed.get(p.id, ())
@@ -1792,7 +1819,8 @@ class Watcher:
                         "events": self.events_log.get(p.id, [])[-CHECKPOINT_EVENTS:],
                         "events_seq": s.get("events_seq", 0),
                         "prs": self._prs.get(p.id),  # finished ones too, with their states
-                        "boot": boot and {k: boot.get(k) for k in ("summary", "name", "tool")},
+                        "boot": boot and {k: boot.get(k)
+                                          for k in ("summary", "name", "tool", "seq")},
                     },
                 })
                 keys[p.id] = key
@@ -2025,6 +2053,7 @@ class Watcher:
             # What we last knew, so a failed parse holds that instead of guessing.
             prev_activity=(previous or {}).get("activity"),
             repository=self._repository_for(pane) if self.use_llm else None,
+            known=self._known_repositories(),
         )
         state["turn"] = _turn(said, text)
         # Preserve the parsed conversation name before session is stamped with the
