@@ -33,6 +33,9 @@ class Watcher:
     def request_reparse(self, pane):
         pass
 
+    def wake_pane(self, _pane_id):
+        pass
+
     def state_version(self):
         return 1
 

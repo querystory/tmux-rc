@@ -45,12 +45,19 @@ def default_path() -> Path:
     return Path(os.environ.get("TMUXRC_HISTORY_DB", state / "tmux-rc/history.sqlite3"))
 
 
-def state_index(pane: dict) -> int:
+def snoozed(pane: dict, now: float) -> bool:
+    """Whether the card's snooze still holds at `now`: it can outlast its deadline on a
+    card until the next publish (web/m/pane-model.js isSnoozed)."""
+    snooze = pane.get("snooze")
+    return bool(snooze) and (snooze["until"] is None or snooze["until"] > now)
+
+
+def state_index(pane: dict, now: float = 0) -> int:
     activity = pane.get("activity")
     if activity == "waiting" and pane.get("waiting_on") != "external":
         # Match Atlas (web/m/atlas.js stateOf): a snoozed Needs-you pane counts as Idle
         # until it wakes, so the live strip and recorded Fleet chart agree.
-        return 2 if pane.get("snooze") else 0
+        return 2 if snoozed(pane, now) else 0
     if activity == "running": return 1
     if activity == "compacting": return 4
     if activity == "waiting": return 5
@@ -59,11 +66,11 @@ def state_index(pane: dict) -> int:
     return 3
 
 
-def agent_counts(pane: dict) -> dict:
+def agent_counts(pane: dict, now: float = 0) -> dict:
     """Observed agents, not processes or CPU utilization; completed workers are gone."""
     foreground, background = [0] * len(STATES), [0] * len(STATES)
     if pane.get("tool") in AGENT_TOOLS:
-        foreground[state_index(pane)] = 1
+        foreground[state_index(pane, now)] = 1
         subs = pane.get("subagents", [])
         if not isinstance(subs, list):
             background = None
@@ -298,8 +305,8 @@ class History:
         panes = sorted(({
             "uid": pane_key(server, p["pane_id"], births.get(p["pane_id"])),
             "session": p.get("session") or "",
-            "tool": p.get("tool") or "other", "state": state_index(p),
-            **agent_counts(p),
+            "tool": p.get("tool") or "other", "state": state_index(p, now),
+            **agent_counts(p, now),
         } for p in states), key=lambda p: p["uid"])
         # Version the inventory itself so even an empty observation records capability.
         payload = json.dumps({"version": 2, "panes": panes},
@@ -383,16 +390,14 @@ class History:
             rows = db.execute("SELECT * FROM pane_snoozes").fetchall()
         return {r["uid"]: dict(r) for r in rows}
 
-    def save_snooze(self, uid: str, server: str, until: float | None, ask_digest: str) -> None:
-        with self.connect() as db:
-            db.execute("INSERT OR REPLACE INTO pane_snoozes VALUES (?, ?, ?, ?)",
-                       (uid, server, until, ask_digest))
-
-    def delete_snoozes(self, uids: list[str]) -> None:
-        if not uids:
+    def save_snoozes(self, rows: dict[str, tuple | None]) -> None:
+        """Make each uid's row this (server, until, ask_key), or no row for None."""
+        if not rows:
             return
         with self.connect() as db:
-            db.executemany("DELETE FROM pane_snoozes WHERE uid=?", [(u,) for u in uids])
+            db.executemany("DELETE FROM pane_snoozes WHERE uid=?", [(u,) for u in rows])
+            db.executemany("INSERT INTO pane_snoozes VALUES (?, ?, ?, ?)",
+                           [(u, *row) for u, row in rows.items() if row])
 
     def record_usage(self, rows: list[tuple]) -> None:
         """(provider, account, window, seconds, t, pct, resets_at) rows. A Codex sample is

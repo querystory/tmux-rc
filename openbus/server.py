@@ -2146,13 +2146,14 @@ def snooze_pane(pane_id: str, body: SnoozeBody, request: Request):
 @app.delete("/api/panes/{pane_id}/snooze")
 def wake_pane(pane_id: str, request: Request, birth: str = ""):
     """Wake a snoozed pane immediately."""
-    status = app.state.watcher.wake_pane(pane_id, birth=birth, require_durable=True)
+    status = app.state.watcher.wake_pane(pane_id, birth=birth)
     if status == "birth_mismatch":
         _audit(request, "wake", pane_id, outcome="rejected: the pane changed")
         raise HTTPException(409, "the pane changed")
-    if status == "db_error":
+    if status == "unsaved":
         _audit(request, "wake", pane_id, outcome="error: could not clear saved snooze")
-        raise HTTPException(503, "could not clear saved snooze; try again")
+        raise HTTPException(503, "the pane is awake, but its saved snooze isn't cleared yet; "
+                                 "still trying")
     _audit(request, "wake", pane_id)
     return {"ok": True}
 
@@ -2750,7 +2751,7 @@ async def _compose(pane_id: str, request: Request):
     else:
         await asyncio.to_thread(
             _input_attempt, pane.id, _deliver_composer, pane.id, birth or pane.pid, segments)
-    app.state.watcher.wake_pane(pane.id)
+    await asyncio.to_thread(app.state.watcher.wake_pane, pane.id)
     _audit(request, "compose", pane_id,
            detail="secret" if secret else f"{len(segments)} segments")
     return {"ok": True}

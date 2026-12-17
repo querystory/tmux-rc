@@ -85,6 +85,9 @@ class Watcher:
     def request_reparse(self, pane_id):
         pass
 
+    def wake_pane(self, _pane_id):
+        pass
+
 
 def tts_pcm16k(text: str) -> bytes:
     """OpenAI TTS → 24 kHz PCM16 → 16 kHz by linear interpolation (the browser's capture rate)."""

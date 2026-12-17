@@ -76,7 +76,7 @@ class Watcher:
         self.wake_pane(pane_id)
         self.request_reparse(pane_id)
 
-    def wake_pane(self, pane_id, *, birth="", require_durable=False):
+    def wake_pane(self, pane_id, *, birth=""):
         self.woken.append(pane_id)
         return "ok"
 

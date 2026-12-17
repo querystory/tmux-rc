@@ -47,6 +47,9 @@ class Watcher:
     def request_reparse(self, pane):
         self.snapshots[pane][-1]["text"] = "$ echo hello\nhello\n$ "
 
+    def wake_pane(self, _pane_id):
+        pass
+
 
 class Browser:
     def __init__(self, pcm):

@@ -378,10 +378,10 @@ class Watcher:
         self._dropped: dict[str, tuple] = {}  # pane_id -> (asks, when) drop_question took
         # pane_id -> (until_epoch_or_None, ask_digest, history_uid_or_None) under _publish_lock.
         self._snoozes: dict[str, tuple[float | None, str, str | None]] = {}
-        self._snooze_gen: dict[str, int] = {}  # monotonic per pane_id under _publish_lock
-        self._pending_snooze_deletes: dict[str, tuple[str, int]] = {}  # uid -> (pane_id, gen)
-        self._snooze_io_lock = threading.Lock()  # serializes SQLite snooze writes in order
-        self._preloaded_snoozes: dict[str, dict] | None = None
+        # uid -> the row SQLite should hold, None for no row, until a write confirms it
+        # (_write_snoozes); set under _publish_lock with the change to _snoozes it records.
+        self._unsaved_snoozes: dict[str, tuple[str, float | None, str] | None] = {}
+        self._preloaded_snoozes: dict[str, dict] = {}  # the last run's, until the pane is read
         self._unchanged_since: dict[str, float] = {}
         # When the pane ENTERED its current state — reset only when the activity value or
         # the pending-question identity changes, NOT on cosmetic content churn. The client
@@ -593,7 +593,7 @@ class Watcher:
             try:
                 uids = list(self._undeleted)
                 self.history.delete_checkpoints(uids)
-                self.history.delete_snoozes(uids)
+                self.history.save_snoozes(dict.fromkeys(uids))
                 self._undeleted.clear()
             except (OSError, sqlite3.Error):
                 logger.warning("could not delete an expunged checkpoint; retrying next tick",
@@ -693,7 +693,6 @@ class Watcher:
             self._force_parse.add(pane_id)
             self.wake()
             return
-        expired: tuple[str, int, str] | None = None
         now = time.time()
         with self._publish_lock:
             if self._birth.get(pane_id) != pane.pid:  # its id was reused during the read
@@ -702,14 +701,13 @@ class Watcher:
             for x in self.states:
                 if x.get("pane_id") == pane_id:
                     card = dict(_latest({**s, "tmux_active": x.get("tmux_active")}, x))
-                    expired = self._apply_snooze_locked(card, now)
+                    self._apply_snooze_locked(card, x, now)
                     merged.append(card)
                 else:
                     merged.append(x)
             self.states = merged
             self._bump_state_if_changed(self.states)
-        if expired is not None:
-            self._persist_snooze(expired[0], expired[1], "delete", uid=expired[2])
+        self._write_snoozes()
 
     def wake(self) -> None:
         """Run a full tick now, re-parsing only what changed on screen: it restamps every
@@ -741,7 +739,6 @@ class Watcher:
         until then the agent is taken to be at work on the answer. A parse of a capture
         taken before now is held to the same (_tick_pane), so a tick already reading the
         old dialog cannot put it back; a different question is never touched."""
-        cleared: tuple[int, str] | None = None
         with self._publish_lock:
             now = time.time()
             shown = (s for s in self.states if s.get("pane_id") == pane_id)
@@ -755,10 +752,9 @@ class Watcher:
                 since = self._state_since_for(pane_id, dropped[0], now)
                 for s in dropped:
                     s["state_since"] = since
-                cleared = self._clear_snooze_locked(pane_id)
+                self._clear_snooze_locked(pane_id)
             self._bump_state_if_changed(self.states)
-        if cleared is not None:
-            self._persist_snooze(pane_id, cleared[0], "delete", uid=cleared[1])
+        self._write_snoozes()
 
     def invalidate_input_actions(self, pane_id: str, answered: tuple = ()) -> None:
         """Invalidate actions before a pane-input transaction can take its send lock.
@@ -780,17 +776,15 @@ class Watcher:
     def note_input(self, pane_id: str) -> None:
         """Record successful push input and schedule a fresh classification."""
         self.invalidate_input_actions(pane_id)
-        self.wake_pane(pane_id)
         self.request_reparse(pane_id)
 
     @staticmethod
     def _is_needs_you(state: dict) -> bool:
         return state.get("activity") == "waiting" and state.get("waiting_on") != "external"
 
-    _CURSOR_KEYS = frozenset({
-        "Up", "Down", "Left", "Right", "Enter", "Tab", "BTab",
-        "Space", "Home", "End", "PageUp", "PageDown",
-    })
+    # A tuple, not a set: a binding is model JSON, and a list in its place can't be hashed.
+    _CURSOR_KEYS = ("Up", "Down", "Left", "Right", "Enter", "Tab", "BTab",
+                    "Space", "Home", "End", "PageUp", "PageDown")
 
     @staticmethod
     def _ask_digest(state: dict) -> str:
@@ -823,133 +817,85 @@ class Watcher:
         )
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
 
-    def _bump_snooze_gen_locked(self, pane_id: str) -> int:
-        gen = self._snooze_gen.get(pane_id, 0) + 1
-        self._snooze_gen[pane_id] = gen
-        return gen
-
-    def _persist_snooze(self, pane_id: str, gen: int, action: str, *,
-                        uid: str | None = None, server: str | None = None,
-                        until: float | None = None, ask_digest: str = "") -> bool:
-        """Persist a snooze save/delete in mutation order; skip if superseded or expunged.
-        Failed automatic deletes are queued for retry on later ticks without clobbering
-        any newer snooze."""
-        if self.history is None or not uid:
-            return True
-        with self._snooze_io_lock:
-            with self._publish_lock:
-                if self._snooze_gen.get(pane_id) != gen:
-                    return True
-            try:
-                if action == "save" and server:
-                    with self._forget_lock:
-                        if uid in self._forgotten:
-                            return True
-                        self.history.save_snooze(uid, server, until, ask_digest)
-                elif action == "delete":
-                    self.history.delete_snoozes([uid])
-                    with self._publish_lock:
-                        cur = self._pending_snooze_deletes.get(uid)
-                        if cur == (pane_id, gen):
-                            self._pending_snooze_deletes.pop(uid, None)
-                return True
-            except (OSError, sqlite3.Error):
-                logger.warning("Could not persist pane snooze change", exc_info=True)
-                if action == "delete":
-                    with self._publish_lock:
-                        if self._snooze_gen.get(pane_id) == gen:
-                            self._pending_snooze_deletes[uid] = (pane_id, gen)
+    @staticmethod
+    def _scrolled(old: dict, new: dict) -> bool:
+        """Whether both cards show one cursor picker, the second with its window moved along
+        the list: a long picker draws only some rows, so moving the highlight past the edge
+        changes `options` though nothing was asked or answered. The rows still drawn tell
+        that from new choices: the end of one window is the start of the other."""
+        cards = []
+        for card in (old, new):
+            q = card.get("question")
+            if not isinstance(q, dict) or q.get("answer_style") != "cursor" \
+                    or not isinstance(q.get("options"), list):
                 return False
+            cards.append((q["options"], {**card, "question": {**q, "options": []}}))
+        (a, was), (b, now) = cards
+        return Watcher._ask_digest(was) == Watcher._ask_digest(now) and any(
+            x[k:] == y[:len(x) - k] for x, y in ((a, b), (b, a)) for k in range(len(x)))
 
-    def _flush_snooze_deletes(self) -> None:
-        """Retry automatic snooze row deletes that previously hit a busy database."""
-        if self.history is None:
+    def _write_snoozes(self) -> bool:
+        """Bring SQLite level with memory; whether it now is. Whatever a busy database
+        refuses stays in `_unsaved_snoozes`, and every tick tries it again."""
+        if not self._unsaved_snoozes:
+            return True
+        with self._forget_lock:  # one write at a time, and never back over an Expunge
+            with self._publish_lock:
+                rows = dict(self._unsaved_snoozes)
+            try:
+                self.history.save_snoozes(
+                    {u: None if u in self._forgotten else row for u, row in rows.items()})
+            except (OSError, sqlite3.Error):
+                logger.warning("Could not save pane snoozes; retrying next tick", exc_info=True)
+                return False
+            with self._publish_lock:  # what changed during the write is still to be saved
+                self._unsaved_snoozes = {u: row for u, row in self._unsaved_snoozes.items()
+                                         if u not in rows or rows[u] != row}
+        return True
+
+    def _clear_snooze_locked(self, pane_id: str) -> None:
+        """Wake a pane, from a snooze the last run saved and this one has yet to restore too."""
+        uid = pane_key(self._server or "", pane_id, self._birth.get(pane_id))
+        if pane_id in self._snoozes:
+            uid = self._snoozes.pop(pane_id)[2]
+        elif not self._preloaded_snoozes.pop(uid, None):
             return
-        with self._publish_lock:
-            pending = list(self._pending_snooze_deletes.items())
-        for uid, (pane_id, gen) in pending:
-            with self._snooze_io_lock:
-                with self._publish_lock:
-                    if self._pending_snooze_deletes.get(uid) != (pane_id, gen):
-                        continue
-                    if self._snooze_gen.get(pane_id) != gen:
-                        self._pending_snooze_deletes.pop(uid, None)
-                        continue
-                try:
-                    self.history.delete_snoozes([uid])
-                except (OSError, sqlite3.Error):
-                    logger.warning("Could not retry snooze delete; will retry next tick",
-                                   exc_info=True)
-                    return
-                with self._publish_lock:
-                    if self._pending_snooze_deletes.get(uid) == (pane_id, gen):
-                        self._pending_snooze_deletes.pop(uid, None)
-
-    def _clear_snooze_locked(self, pane_id: str) -> tuple[int, str] | None:
-        """Drop a pane's in-memory snooze under `_publish_lock`. Returns `(gen, uid)` if DB row."""
-        entry = self._snoozes.pop(pane_id, None)
+        if uid:
+            self._unsaved_snoozes[uid] = None
         for s in self.states:
             if s.get("pane_id") == pane_id:
                 s.pop("snooze", None)
-        if cached := self._state.get(pane_id):
-            cached.pop("snooze", None)
-        if entry is None:
-            return None
-        gen = self._bump_snooze_gen_locked(pane_id)
-        return (gen, entry[2]) if entry[2] else None
 
-    def _apply_snooze_locked(self, s: dict, now: float) -> tuple[str, int, str] | None:
-        """Stamp `ask_id` and active snooze on `s`, or auto-wake on expiry/state/prompt change.
-        Returns `(pane_id, gen, uid)` when a persisted snooze expired and should be deleted."""
+    def _apply_snooze_locked(self, s: dict, shown: dict | None, now: float) -> None:
+        """Stamp `ask_id` and the active snooze on `s`, about to replace the card `shown`, or
+        wake the pane where its time is up or it no longer asks what was snoozed."""
+        s.pop("snooze", None)
         pid = s.get("pane_id")
         if not pid:
-            return None
-        if self._is_needs_you(s):
-            s["ask_id"] = self._ask_digest(s)
-        else:
+            return
+        if not self._is_needs_you(s):
             s.pop("ask_id", None)
-        # Leave any saved snooze pending until the pane has a real classification or
-        # restored checkpoint: startup placeholders lack `parsed_at`, and a startup screen
-        # that exhausts parse retries retires unread with `parse_ok=False` / `_parse_valid=False`.
-        unread = (not s.get("parsed_at")
-                  or s.get("parse_ok") is False
-                  or not self._parse_valid.get(pid, True))
-        if unread:
-            entry = self._snoozes.get(pid)
-            if entry is not None:
-                until, _, uid = entry
-                if until is not None and now >= until:
-                    self._snoozes.pop(pid, None)
-                    s.pop("snooze", None)
-                    if cached := self._state.get(pid):
-                        cached.pop("snooze", None)
-                    gen = self._bump_snooze_gen_locked(pid)
-                    return (pid, gen, uid) if uid else None
-                s["snooze"] = {"until": until}
-            else:
-                s.pop("snooze", None)
-            return None
-        if self._preloaded_snoozes and self._server:
+        elif shown and shown.get("ask_id") and self._scrolled(shown, s):
+            s["ask_id"] = shown["ask_id"]
+        else:
+            s["ask_id"] = self._ask_digest(s)
+        # A saved snooze waits for the pane's first real classification or restored
+        # checkpoint: startup placeholders lack `parsed_at`, and a startup screen that
+        # exhausts its parse retries retires unread with `parse_ok=False`.
+        read = (s.get("parsed_at") and s.get("parse_ok") is not False
+                and self._parse_valid.get(pid, True))
+        if read and self._preloaded_snoozes and self._server:
             uid = pane_key(self._server, pid, s.get("birth") or self._birth.get(pid))
             row = self._preloaded_snoozes.pop(uid, None)
             if row is not None and pid not in self._snoozes:
                 self._snoozes[pid] = (row["until"], row["ask_key"], uid)
-        entry = self._snoozes.get(pid)
-        if entry is None:
-            s.pop("snooze", None)
-            return None
-        until, ask_digest, uid = entry
-        if (not self._is_needs_you(s)
-                or (until is not None and now >= until)
-                or self._ask_digest(s) != ask_digest):
-            self._snoozes.pop(pid, None)
-            s.pop("snooze", None)
-            if cached := self._state.get(pid):
-                cached.pop("snooze", None)
-            gen = self._bump_snooze_gen_locked(pid)
-            return (pid, gen, uid) if uid else None
-        s["snooze"] = {"until": until}
-        return None
+        if pid not in self._snoozes:
+            return
+        until, ask_digest, _ = self._snoozes[pid]
+        if (until is not None and now >= until) or (read and s.get("ask_id") != ask_digest):
+            self._clear_snooze_locked(pid)
+        else:
+            s["snooze"] = {"until": until}
 
     def is_snoozed(self, pane_id: str, now: float | None = None) -> bool:
         """Whether `pane_id` currently has an active snooze (for push serialization)."""
@@ -961,7 +907,6 @@ class Watcher:
     def snooze_pane(self, pane_id: str, until: float | None, *,
                     birth: str = "", ask_id: str = "") -> tuple[str, dict | None]:
         """Suppress a Needs-you pane until `until` (epoch seconds) or the prompt changes."""
-        uid, ask_digest, server, gen = None, "", self._server, 0
         with self._publish_lock:
             shown = next((s for s in self.states if s.get("pane_id") == pane_id), None)
             if shown is None:
@@ -971,80 +916,32 @@ class Watcher:
                 return "birth_mismatch", None
             if not self._is_needs_you(shown):
                 return "not_needs_you", None
-            ask_digest = self._ask_digest(shown)
+            ask_digest, server = shown["ask_id"], self._server
             if ask_id and ask_id != ask_digest:
                 return "ask_mismatch", None
-            uid = pane_key(server, pane_id, pane_birth) if server else None
-            gen = self._bump_snooze_gen_locked(pane_id)
+            uid = pane_key(server, pane_id, pane_birth) if server and self.history else None
             if uid:
-                self._pending_snooze_deletes.pop(uid, None)
+                self._unsaved_snoozes[uid] = (server, until, ask_digest)
             self._snoozes[pane_id] = (until, ask_digest, uid)
-            snooze = {"until": until}
-            shown["snooze"] = snooze
-            shown["ask_id"] = ask_digest
-            if cached := self._state.get(pane_id):
-                cached["snooze"] = snooze
-                cached["ask_id"] = ask_digest
+            shown["snooze"] = {"until": until}
             self._bump_state_if_changed(self.states)
-        self._persist_snooze(pane_id, gen, "save", uid=uid, server=server,
-                             until=until, ask_digest=ask_digest)
-        return "ok", snooze
+        self._write_snoozes()
+        return "ok", {"until": until}
 
-    def wake_pane(self, pane_id: str, *, birth: str = "",
-                  require_durable: bool = False) -> str:
-        """Clear any active snooze on `pane_id` immediately. When `require_durable` is set
-        (explicit Wake API), delete the persisted row before clearing memory so a busy DB
-        fails loudly instead of resurrecting the snooze on restart."""
-        if require_durable:
-            with self._snooze_io_lock:
-                with self._publish_lock:
-                    shown = next((s for s in self.states if s.get("pane_id") == pane_id), None)
-                    pane_birth = (shown.get("birth") if shown else None) or self._birth.get(pane_id)
-                    if birth and pane_birth and pane_birth != birth:
-                        return "birth_mismatch"
-                    entry = self._snoozes.get(pane_id)
-                    gen = self._snooze_gen.get(pane_id, 0)
-                    uid = entry[2] if entry is not None else (
-                        pane_key(self._server, pane_id, pane_birth) if self._server else None)
-                    preloaded = self._preloaded_snoozes or {}
-                    need_db = bool(self.history is not None and uid
-                                   and (entry is not None or uid in self._pending_snooze_deletes
-                                        or uid in preloaded))
-                if need_db:
-                    try:
-                        self.history.delete_snoozes([uid])
-                    except (OSError, sqlite3.Error):
-                        logger.warning("Could not delete persisted pane snooze", exc_info=True)
-                        return "db_error"
-                with self._publish_lock:
-                    if self._snooze_gen.get(pane_id, 0) == gen:
-                        if uid:
-                            self._pending_snooze_deletes.pop(uid, None)
-                            if self._preloaded_snoozes is not None:
-                                self._preloaded_snoozes.pop(uid, None)
-                        had = pane_id in self._snoozes
-                        self._clear_snooze_locked(pane_id)
-                        if had:
-                            self._bump_state_if_changed(self.states)
-            return "ok"
-        cleared: tuple[int, str] | None = None
+    def wake_pane(self, pane_id: str, *, birth: str = "") -> str:
+        """Clear any snooze on `pane_id` now. "unsaved" is a pane that is awake while its
+        saved row isn't gone yet, so a restart before a retry lands would bring it back."""
         with self._publish_lock:
-            if birth:
-                shown = next((s for s in self.states if s.get("pane_id") == pane_id), None)
-                pane_birth = (shown.get("birth") if shown else None) or self._birth.get(pane_id)
-                if pane_birth and pane_birth != birth:
-                    return "birth_mismatch"
-            had = pane_id in self._snoozes
-            cleared = self._clear_snooze_locked(pane_id)
-            if had:
-                self._bump_state_if_changed(self.states)
-        if cleared is not None:
-            self._persist_snooze(pane_id, cleared[0], "delete", uid=cleared[1])
-        return "ok"
+            shown = next((s for s in self.states if s.get("pane_id") == pane_id), {})
+            pane_birth = shown.get("birth") or self._birth.get(pane_id)
+            if birth and pane_birth and pane_birth != birth:
+                return "birth_mismatch"
+            self._clear_snooze_locked(pane_id)
+            self._bump_state_if_changed(self.states)
+        return "ok" if self._write_snoozes() else "unsaved"
 
     def _tick(self) -> None:
         self._delete_forgotten()
-        self._flush_snooze_deletes()
         self.tmux_running = tmux.server_running()
         if not self.tmux_running:
             self._collection_failed = False
@@ -1283,12 +1180,12 @@ class Watcher:
         with self._publish_lock:
             shown = {s.get("pane_id"): s for s in self.states}
             self.states = [dict(_latest(s, shown.get(s.get("pane_id")))) for s in states]
-            expired = [item for s in self.states
-                       if (item := self._apply_snooze_locked(s, now))]
+            for s in self.states:
+                self._apply_snooze_locked(s, shown.get(s.get("pane_id")), now)
             self._booted = True
             self._bump_state_if_changed(self.states)
-        for pid, gen, uid in expired:
-            self._persist_snooze(pid, gen, "delete", uid=uid)
+        if record_history:  # once a tick: a busy database must not stall each partial publish
+            self._write_snoozes()
         # Progressive UI publication mixes old and newly parsed pane states. Only
         # the final inventory for a tick belongs in durable history.
         if record_history and self.history is not None:
@@ -1663,9 +1560,7 @@ class Watcher:
             self._input_generation.pop(pane_id, None)
             self._answered.pop(pane_id, None)
         with self._publish_lock:
-            cleared = self._clear_snooze_locked(pane_id)
-        if cleared is not None:
-            self._persist_snooze(pane_id, cleared[0], "delete", uid=cleared[1])
+            self._clear_snooze_locked(pane_id)
 
     def _gc(self, alive: set[str]) -> None:
         """Drop per-pane state for panes that no longer exist, so closing windows
@@ -1733,7 +1628,7 @@ class Watcher:
             if panes is not None:
                 gone_snoozes = [u for u, r in snoozes.items() if u not in alive and (
                     r["server"] == server or not _server_alive(r["server"], server))]
-                self.history.delete_snoozes(gone_snoozes)
+                self.history.save_snoozes(dict.fromkeys(gone_snoozes))
         except Exception:
             logger.warning("pane checkpoints unavailable; seeding clocks from tmux",
                            exc_info=True)
@@ -1759,7 +1654,6 @@ class Watcher:
         if state and card.get("version") == self._card_version:
             state.pop("last_activity_at", None)  # the row's column is the source of truth
             state.pop("input_generation", None)  # the last run's counter, not this one's
-            state.pop("snooze", None)  # pane_snoozes is the source of truth on restart
             self._state[pid], self._prev_fp[pid], self._parse_valid[pid] = state, fp, True
             self._checkpointed[pid] = None  # see _checkpoint
             if state.get("summary"):

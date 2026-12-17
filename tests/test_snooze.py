@@ -3,21 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sqlite3
 import time
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
 from fastapi.testclient import TestClient
 
 from openbus import live, push, server, tmux
 from openbus.history import History, pane_key, state_index
 from openbus.watcher import Watcher
-
-if TYPE_CHECKING:
-    import pytest
 
 
 def _private_db(tmp_path: Path) -> Path:
@@ -58,12 +56,12 @@ def _watcher(tmp_path: Path) -> tuple[Watcher, History]:
 
 def test_history_snooze_roundtrip(tmp_path: Path):
     hist = History(_private_db(tmp_path))
-    hist.save_snooze("srv-1:%4:100", "srv-1", 12345.5, "deadbeef")
-    hist.save_snooze("srv-1:%5:101", "srv-1", None, "cafebabe")
+    hist.save_snoozes({"srv-1:%4:100": ("srv-1", 12345.5, "deadbeef"),
+                       "srv-1:%5:101": ("srv-1", None, "cafebabe")})
     rows = hist.load_snoozes()
     assert rows["srv-1:%4:100"]["until"] == 12345.5
     assert rows["srv-1:%5:101"]["until"] is None
-    hist.delete_snoozes(["srv-1:%4:100"])
+    hist.save_snoozes({"srv-1:%4:100": None})
     assert set(hist.load_snoozes()) == {"srv-1:%5:101"}
 
 
@@ -111,6 +109,7 @@ def test_watcher_auto_wake_and_picker_identity(tmp_path: Path):
     assert w.snooze_pane("%4", time.time() - 1)[0] == "ok"
     w._publish_states([_waiting_state()], record_history=False)
     assert "snooze" not in w.states[0]
+    assert w._write_snoozes()
     assert hist.load_snoozes() == {}
 
     # 2. New question prompt wakes immediately on publish.
@@ -173,11 +172,8 @@ def test_watcher_snooze_survives_startup_placeholder_and_expunge(tmp_path: Path)
     assert w2.forget_checkpoint(uid) is True
     assert hist.load_snoozes() == {}
 
-    # A stale save from an older generation is skipped once a newer wake bumped _snooze_gen.
-    stale_gen = w2._snooze_gen.get("%4", 0)
-    w2.wake_pane("%4")
-    w2._persist_snooze("%4", stale_gen, "save", uid=uid, server="srv-1",
-                       until=future, ask_digest="stale")
+    # A snooze racing the Expunge never puts the row back.
+    assert w2.snooze_pane("%4", future)[0] == "ok"
     assert hist.load_snoozes() == {}
 
 
@@ -287,6 +283,7 @@ def test_malformed_picker_options_do_not_crash_publish(tmp_path: Path):
     bad["question"]["options"] = 3
     bad["question"]["keys"] = 9
     bad["question"]["items"] = 7
+    bad["question"]["keymap"] = {"select": ["Enter"], "next": {"key": "Down"}, "prev": 4}
     healthy = _waiting_state("%5", birth="200", prompt="Ship release?")
     w._birth["%5"] = "200"
 
@@ -351,51 +348,86 @@ def test_retired_unread_startup_parse_keeps_saved_snooze_pending(tmp_path: Path)
     assert w2.states[0]["snooze"] == {"until": until}
 
 
-def test_failed_wake_sqlite_writes_require_durable_or_retry_safely(
+def _cursor(options: list[str], prompt: str = "Pick a recipe") -> dict:
+    return _waiting_state(prompt=prompt, answer_style="cursor", options=options, selected=0)
+
+
+def test_scrolling_a_long_picker_keeps_it_snoozed(tmp_path: Path):
+    w, _ = _watcher(tmp_path)
+    w._publish_states([_cursor(["Soup", "Stew", "Curry"])], record_history=False)
+    assert w.snooze_pane("%4", None)[0] == "ok"
+    for window in (["Stew", "Curry", "Salad"], ["Salad", "Bread", "Pie"], ["Curry", "Salad"]):
+        w._publish_states([_cursor(window)], record_history=False)
+        assert w.is_snoozed("%4"), window
+    # The same rows under another question, or other rows under the same one, wake it.
+    w._publish_states([_cursor(["Curry", "Salad"], "Delete a recipe")], record_history=False)
+    assert not w.is_snoozed("%4")
+    assert w.snooze_pane("%4", None)[0] == "ok"
+    w._publish_states([_cursor(["Cake", "Salad"], "Delete a recipe")], record_history=False)
+    assert not w.is_snoozed("%4")
+
+
+def _busy(h: History, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(h, "connect",
+                        MagicMock(side_effect=sqlite3.OperationalError("database is locked")))
+
+
+def test_wake_is_confirmed_only_once_the_saved_row_is_gone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+):
+    w, h = _watcher(tmp_path)
+    assert w.snooze_pane("%4", None, birth="100")[0] == "ok"
+    monkeypatch.setattr(server.app.state, "watcher", w, raising=False)
+    client = TestClient(server.app)
+    with monkeypatch.context() as m:
+        _busy(h, m)
+        w._publish_states([_waiting_state(prompt="Approve rollback?")], record_history=False)
+        assert not w.is_snoozed("%4")  # an automatic wake, its row still saved
+        assert client.delete("/api/panes/%254/snooze?birth=100").status_code == 503
+    assert h.load_snoozes()
+    assert client.delete("/api/panes/%254/snooze?birth=100").status_code == 200
+    assert h.load_snoozes() == {}
+
+
+def test_a_snooze_the_database_refused_replaces_the_row_later(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ):
     w, h = _watcher(tmp_path)
     until = time.time() + 3600
-    assert w.snooze_pane("%4", until, birth="100")[0] == "ok"
-    uid = pane_key("srv-1", "%4", "100")
-
-    monkeypatch.setattr(server.app.state, "watcher", w, raising=False)
-    client = TestClient(server.app)
-
-    # Explicit DELETE fails loudly (503) and keeps in-memory snooze when SQLite is busy.
-    real_delete = h.delete_snoozes
-    monkeypatch.setattr(h, "delete_snoozes",
-                        MagicMock(side_effect=sqlite3.OperationalError("database is locked")))
-    assert client.delete("/api/panes/%254/snooze?birth=100").status_code == 503
-    assert w.is_snoozed("%4")
-    assert uid in h.load_snoozes()
-
-    # Automatic wake queues the failed delete for retry without resurrecting on restart.
-    w.wake_pane("%4")
-    assert not w.is_snoozed("%4")
-    assert uid in w._pending_snooze_deletes
-    monkeypatch.setattr(h, "delete_snoozes", real_delete)
-    w._flush_snooze_deletes()
-    assert uid not in w._pending_snooze_deletes
-    assert uid not in h.load_snoozes()
-
-    # A newer snooze cancels any pending failed delete so retry never wipes it.
-    assert w.snooze_pane("%4", until, birth="100")[0] == "ok"
-    monkeypatch.setattr(h, "delete_snoozes",
-                        MagicMock(side_effect=sqlite3.OperationalError("database is locked")))
-    w.wake_pane("%4")
-    assert uid in w._pending_snooze_deletes
-    monkeypatch.setattr(h, "delete_snoozes", real_delete)
-    assert w.snooze_pane("%4", until + 60, birth="100")[0] == "ok"
-    assert uid not in w._pending_snooze_deletes
-    w._flush_snooze_deletes()
-    assert uid in h.load_snoozes()
+    assert w.snooze_pane("%4", None)[0] == "ok"
+    with monkeypatch.context() as m:
+        _busy(h, m)
+        w.wake_pane("%4")
+        assert w.snooze_pane("%4", until)[0] == "ok"
+    monkeypatch.setattr(tmux, "server_uid", lambda **_kw: "srv-1")
+    w._publish_states([_waiting_state()])  # the next tick
+    assert [r["until"] for r in h.load_snoozes().values()] == [until]
 
 
-def test_history_state_index_matches_atlas_for_snoozed_panes():
-    waiting = _waiting_state()
-    assert state_index(waiting) == 0
-    assert state_index({**waiting, "snooze": {"until": None}}) == 2
+def test_a_reply_during_startup_drops_the_saved_snooze(tmp_path: Path):
+    w, h = _watcher(tmp_path)
+    assert w.snooze_pane("%4", None)[0] == "ok"
+    w2 = Watcher(None, use_llm=False, history=h)
+    w2._load_checkpoints("srv-1", None)
+    w2._server, w2._birth["%4"] = "srv-1", "100"
+    w2._publish_states([{"pane_id": "%4", "birth": "100", "activity": "unknown"}],
+                       record_history=False)
+    w2.wake_pane("%4")
+    w2._publish_states([_waiting_state()], record_history=False)
+    assert not w2.is_snoozed("%4")
+    assert h.load_snoozes() == {}
+
+
+def test_history_counts_a_snoozed_pane_idle_only_until_its_deadline(tmp_path: Path):
+    h = History(_private_db(tmp_path))
+    waiting = {**_waiting_state(), "tool": "claude"}
+    cards = [waiting, {**waiting, "snooze": {"until": None}}, {**waiting, "snooze": {"until": 50}}]
+    for now, expected in ((49, [0, 2, 2]), (50, [0, 2, 0])):
+        assert [state_index(card, now) for card in cards] == expected
+        h.record([cards[2]], "srv-1", now=now)
+        pane = json.loads(h._last)["panes"][0]
+        assert pane["state"] == expected[2]
+        assert pane["foreground"][expected[2]] == 1
 
 
 def test_live_mode_dispatch_wakes_only_on_submitted_input(
@@ -405,6 +437,15 @@ def test_live_mode_dispatch_wakes_only_on_submitted_input(
     assert w.snooze_pane("%4", None, birth="100")[0] == "ok"
     monkeypatch.setattr(tmux, "send_keys", lambda *_a, **_kw: None)
     ws = SimpleNamespace(send_json=AsyncMock())
+    # SQLite can hold a wake for its whole busy timeout: never on the event loop.
+    wake = w.wake_pane
+
+    def off_loop(pane_id: str) -> str:
+        with pytest.raises(RuntimeError):
+            asyncio.get_running_loop()
+        return wake(pane_id)
+
+    monkeypatch.setattr(w, "wake_pane", off_loop)
 
     # Cursor navigation via press_key("Up") does not submit and keeps snooze active.
     up_fc = SimpleNamespace(name="press_key", args={"pane_id": "%4", "key": "Up"})

@@ -984,8 +984,8 @@ async def _dispatch(
                        exc_info=telemetry.QSDEBUG)
         return _send_failed(e, rec, "pane did not accept input")
 
-    if submitted and hasattr(watcher, "wake_pane"):
-        watcher.wake_pane(pane_id)
+    if submitted:
+        await asyncio.to_thread(watcher.wake_pane, pane_id)
     rec["detail"] = f"into {label}" + (" +enter" if submitted else "")
     # Every action the voice takes is visibly logged in the overlay.
     await _delivered(websocket, {
@@ -1122,8 +1122,7 @@ async def _send_image(websocket, args: dict, watcher, rec: dict, expected_pid, m
         logger.warning("[live] send_image_to_pane failed for %s: %s", pane_id, type(e).__name__,
                        exc_info=telemetry.QSDEBUG)
         return _send_failed(e, rec, "pane did not accept the image")
-    if hasattr(watcher, "wake_pane"):
-        watcher.wake_pane(pane_id)
+    await asyncio.to_thread(watcher.wake_pane, pane_id)
     rec["detail"] += f" via {mode}"  # attach_image has already requested the reparse
     await _delivered(websocket, {"pane_id": pane_id, "label": labels[pane_id],
                                  "text": f"[image] {caption}".strip(), "submitted": True})

@@ -32,6 +32,7 @@ from pywebpush import WebPushException, webpush
 
 from . import scratch, tmux
 from .classify import is_approval
+from .history import snoozed
 
 logger = logging.getLogger(__name__)
 
@@ -706,9 +707,7 @@ class PushManager:
                 if pane.get("activity") in ("idle", "waiting"):  # it ended asking nothing
                     self.store.tell(_pane_key(pane), pane.get("turn"))
                 continue
-            snooze = pane.get("snooze")
-            if isinstance(snooze, dict) and (
-                    snooze.get("until") is None or float(snooze["until"]) > wall_now):
+            if snoozed(pane, wall_now):
                 continue
             # The snapshot's own birth: held_question checks it against the live one, so
             # a recycled pane id can never inherit this question.
