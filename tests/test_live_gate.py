@@ -460,6 +460,23 @@ def test_a_batch_of_squashed_changes_is_judged_one_by_one(site):
     stopped(site, f"add: --allow 12@{site.git('rev-parse', 'batch~1')[:12]}$")
 
 
+def test_a_name_is_settled_by_what_comes_in_not_by_where_it_is_mentioned(site):
+    for n in (12, 13, 14):
+        site.git("checkout", "-qb", f"pr{n}", "main")
+        site.commit({f"openbus/{n}.py": "1"}, f"Alone (#{n})" if n == 12 else "x")
+        site.git("update-ref", f"refs/pull/{n}/head", f"pr{n}")
+    site.git("checkout", "-qb", "batch", "main")
+    site.git("commit", "-q", "--allow-empty", "-m", "Batch (#12)")
+    site.git("merge", "-q", "--no-ff", "-m", "Merge #12 before #13", "pr12")
+    site.git("checkout", "-q", "integration")
+    site.git("commit", "-q", "--allow-empty", "-m", "Rebuilt")
+    site.git("merge", "-q", "--no-ff", "-m", "Merge #12 and #13 before #14", "batch", "pr13")
+    site.git("fetch", "-q", at=site.root)
+    prs, other = gate.Live(site.root).brings("refs/remotes/origin/integration")
+    assert prs == {(n, site.git("rev-parse", f"pr{n}")): {f"openbus/{n}.py"} for n in (12, 13)}
+    assert other == set()
+
+
 def test_each_head_of_a_rewritten_pull_request_needs_its_yes(site):
     site.commit({"openbus/push.py": "1"}, pr=12)
     old = site.git("rev-parse", "pr12")

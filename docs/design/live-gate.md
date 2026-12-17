@@ -62,8 +62,12 @@ version is checked against the history as it is now, not as it was when it was m
 The copies are for a person to recover from. The small state files are copied before each
 move, and the history only when its format is about to change, the last two kept. A step back
 that undoes a format makes one too, if there is room: a live that doesn't work can't wait for
-disk space. The daemon is stopped for the moment between the way back and the checkout, since
-it would migrate the file again.
+disk space.
+
+The daemon is stopped for the moment it takes to check out the version and then run the
+history's way back, since it would migrate the file again. The history comes second because a
+checkout can be reversed. So after a step back that was cut off, the older code can be there
+with the newer format, which the next try finishes.
 
 Two versions are remembered, the last good one and the good one before. A version can pass
 every check and still be wrong on a phone, and by then it is itself the last good one. Going
