@@ -454,8 +454,9 @@ def test_a_rewrite_beside_its_first_version_in_one_batch_is_asked_about(site):
     site.git("commit", "-q", "--allow-empty", "-m", "Rebuilt")
     site.git("merge", "-q", "--no-ff", "-m", "Merge #12 both ways", "batch", "rewritten")
     site.git("fetch", "-q", at=site.root)
-    for now, asked in ((new, {old, new}), (site.git("rev-parse", "main"),
-                                           {site.git("rev-parse", "integration")})):
+    site.git("checkout", "-q", "pr12")
+    ahead, whole = site.commit({"openbus/12.py": "2"}), {site.git("rev-parse", "integration")}
+    for now, asked in (new, {old, new}), (site.git("rev-parse", "main"), whole), (ahead, whole):
         site.git("update-ref", "refs/pull/12/head", now)
         prs, _ = gate.Live(site.root).brings("refs/remotes/origin/integration")
         assert {head for _, head in prs} == asked

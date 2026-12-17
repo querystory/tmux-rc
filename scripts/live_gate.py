@@ -404,31 +404,31 @@ class Live:
                 sole = len(names) == 1 and len(merged) < 2 and not news
                 if sole:  # a squash's own commits are the ones that were reviewed
                     head = merged[0] if merged else self.pull(names[0]) or sha
-                    certain.add((names[0], merged[0] if merged else sha, not merged))
+                    certain.add((names[0], merged[0] if merged else sha))
                     add(names[0], head, files)
-                elif names and not news:
-                    several.append((sha, parent, names, files))
                 # A merge can bring many: main's news, or a batch put together elsewhere.
                 batches = {m for m in merged if on_main(m) or any(
                     n and not any(map(on_main, ms)) for _, _, ms, n in self.line(m))}
-                if not names and not (merged and set(merged) == batches) and not tips[tip]:
+                inside = bool(merged) and set(merged) == batches
+                if not names and not inside and not tips[tip]:
                     loose |= files
+                elif names and not sole and not news:
+                    several.append((sha, parent, names, files, inside))
                 for m in batches.difference(tips):
                     tips[m] = sole
                     todo.append(m)
 
         # People word these merges by hand. A pull request counts as the commit it is at only
-        # when this merge brought that commit, or it was pushed to since a merge inside this one
-        # that names it alone; else it answers for the whole merge.
-        for sha, parent, names, files in several:
+        # when this merge brought that commit, or as a batch merged it by name, if every head
+        # here is such a batch; else it answers for the whole merge.
+        for sha, parent, names, files, inside in several:
             def came(commit: str, sha=sha, parent=parent) -> bool:
                 return self.has(commit, sha) and not self.has(commit, parent)
             for n in names:
                 if (now := self.pull(n)) and came(now):
                     add(n, now, files & self.files(f"{parent}...{now}"))
-                elif not any(n == number and came(commit) and (
-                        squash or (now and self.has(commit, now)))
-                        for number, commit, squash in certain):
+                elif not (inside and any(
+                        n == number and came(commit) for number, commit in certain)):
                     add(n, sha, files)
         return found, loose | changed.difference(*found.values())
 
