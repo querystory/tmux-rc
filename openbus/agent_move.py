@@ -66,6 +66,8 @@ def note(s: Session, cwd: str) -> str:
     shown = logs[:]
     while len(shown) > 1 and len(os.fsencode("\n".join(map(str, shown)))) > PATHS:
         del shown[0]
+    # The agent may search the original before the person replies: the sheet's consent covers that,
+    # as the notes cut tool output it may need to see where things stand.
     out = ["This is an automatic note from tmux-rc.",
            f"This conversation was carried over from {agent}.",
            "Its tool calls and results appear as text notes, cut short.",
@@ -77,8 +79,8 @@ def note(s: Session, cwd: str) -> str:
         # quotePath: git then escapes every control and non-ASCII character of a file name.
         head, *changed = _git(cwd, "--no-optional-locks", "-c", "core.quotePath=true", "status",
                               "--porcelain", "--branch", "--untracked-files=normal",
-                              "--ignore-submodules=dirty", env=_inert(cwd, 5),
-                              wait=5).rstrip("\n").split("\n")
+                              "--ignore-submodules=dirty", env=_inert(cwd, 2),
+                              wait=3).rstrip("\n").split("\n")
         out += [f"Git branch: {_line(head.removeprefix('## '))}",
                 f"Uncommitted, a line of git status each: {len(changed) or 'nothing'}",
                 *map(_line, changed[:FILES])]
