@@ -343,6 +343,42 @@ def test_main_s_news_is_judged_by_pull_request_and_an_unclaimed_change_by_the_li
     assert "#12 reaches outside: Sends a new alert." in capsys.readouterr().out
 
 
+def test_each_pull_request_of_a_batch_is_judged(site):
+    """Integration put together elsewhere and merged whole, under one subject for them all."""
+    base = site.git("rev-parse", "HEAD")
+    site.git("checkout", "-qb", "batch")
+    site.git("branch", "-qf", "integration", "batch")
+    site.commit({"openbus/a.py": "1"}, pr=12)
+    site.commit({"openbus/b.py": "1"}, pr=13)
+    site.git("branch", "-qf", "batch", "integration")
+    site.git("reset", "-q", "--hard", base)
+    site.commit({"openbus/c.py": "1"}, pr=14)
+    site.git("merge", "-q", "--no-ff", "-m", "Merge the batch (#12, #13) beside #14", "batch")
+    live = gate.Live(site.root)
+    site.git("fetch", "-q", at=site.root)
+    prs, other = live.brings("refs/remotes/origin/integration")
+    assert {n: files for n, (_, files) in prs.items()} == {
+        12: {"openbus/a.py"}, 13: {"openbus/b.py"}, 14: {"openbus/c.py"}}
+    assert other == set()
+    site.review(12, "none")
+    site.review(13, "yes")
+    stopped(site, "add: --allow 13@[0-9a-f]+$")
+
+
+def test_a_pull_request_stacked_on_another_is_judged_by_its_own_review(site):
+    site.git("checkout", "-qb", "pr20")
+    site.commit({"openbus/push.py": "1"}, "Its own")
+    site.git("branch", "-qf", "integration", "pr20~1")
+    site.git("checkout", "-qb", "under", "pr20~1")
+    site.commit({"openbus/b.py": "1"}, "The one under it")
+    site.git("checkout", "-q", "pr20")
+    site.git("merge", "-q", "--no-ff", "-m", "Merge #19 in", "under")
+    site.git("checkout", "-q", "integration")
+    site.git("merge", "-q", "--no-ff", "-m", "Merge #20 into integration", "pr20")
+    site.review(20, "none")
+    assert "works" in site.move()
+
+
 def test_a_version_that_does_not_work_goes_back_once(site):
     was, rows = site.head(), site.rows()
     site.commit({"BROKEN": "", "openbus/history.py": HISTORY.read_text() + NOTES + DROP})

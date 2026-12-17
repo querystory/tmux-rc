@@ -23,6 +23,7 @@ import time
 import urllib.request
 from contextlib import closing, suppress
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -337,30 +338,46 @@ class Live:
         self.git("update-ref", "-d", MOVING)
         return f"Went back to {self.label(to)}, and it works"
 
+    def line(self, tip: str) -> list[tuple[str, str, str, list[int]]]:
+        """What `tip` adds to live along its first parents: each commit, the one before it, the
+        head it merges if any, and the pull requests it names."""
+        found = []
+        for row in self.git("log", "--first-parent", "--format=%H %P\t%s", tip,
+                            "^HEAD").splitlines():
+            commits, _, subject = row.partition("\t")
+            sha, parent, merged, *_ = [*commits.split(), ""]
+            names = re.findall(r"#(\d+)" if merged else r"\(#(\d+)\)$", subject)
+            found.append((sha, parent, merged, sorted(set(map(int, names)))))
+        return found
+
     def brings(self, new: str) -> tuple[dict[int, tuple[str, set[str]]], set[str]]:
         """The pull requests that `new` adds to live, {number: (its head, the files it
         changes)}, and the changed files that none of them accounts for."""
-        changed, found, loose, tips = self.files("HEAD", new), {}, set(), [new]
-        for tip in tips:
-            for line in self.git("log", "--first-parent", "--format=%H %P\t%s", tip,
-                                 "^HEAD").splitlines():
-                commits, _, subject = line.partition("\t")
-                sha, parent, *merged = commits.split()
-                if merged and self.has(merged[0], "refs/remotes/origin/main"):
-                    tips.append(merged[0])  # main's news: each commit there is a pull request
-                    continue
-                if not (n := re.search(r"#(\d+)" if merged else r"\(#(\d+)\)$", subject)):
-                    loose |= self.files(parent, sha) & changed
-                    continue
-                number, ref = int(n[1]), f"refs/remotes/pr/{n[1]}"
-                if not merged:  # squashed: its own commits are the ones that were reviewed
-                    self.git("fetch", "-q", "origin", f"+refs/pull/{number}/head:{ref}",
-                             ok=(0, 128))
-                head = merged[0] if merged else self.sha(ref) or sha
+        changed, found, loose = self.files("HEAD", new), {}, set()
+        on_main = partial(self.has, tip="refs/remotes/origin/main")
+        tips = {new: False}  # a line to walk: whether the pull request it belongs to is known
+        for tip in (todo := [new]):
+            for sha, parent, merged, names in self.line(tip):
                 files = self.files(parent, sha) & changed
-                if files and not self.has(head, "HEAD"):
-                    was = found.get(number, (head, set()))
-                    found[number] = was[0], was[1] | files
+                # A merge can bring many: main's news, or a batch put together elsewhere.
+                batch = merged and (on_main(merged) or any(
+                    n and m and not on_main(m) for _, _, m, n in self.line(merged)))
+                if batch and (len(names) != 1 or on_main(merged)):
+                    names = []  # noqa: PLW2901 - it is judged by what is in it
+                elif not names and not tips[tip]:
+                    loose |= files
+                if batch and merged not in tips:
+                    tips[merged] = bool(names)
+                    todo.append(merged)
+                for n in names:
+                    ref = f"refs/remotes/pr/{n}"
+                    if not merged:  # squashed: its own commits are the ones that were reviewed
+                        self.git("fetch", "-q", "origin", f"+refs/pull/{n}/head:{ref}",
+                                 ok=(0, 128))
+                    head = merged or self.sha(ref) or sha
+                    if files and not self.has(head, "HEAD"):
+                        was, had = found.get(n, (head, set()))
+                        found[n] = was if self.has(head, was) else head, had | files
         return found, loose | changed.difference(*(files for _, files in found.values()))
 
     def reach(self, new: str, allow: list[str]) -> None:
