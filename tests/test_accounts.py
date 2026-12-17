@@ -8,6 +8,7 @@ import subprocess
 import sys
 import threading
 import time
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -16,6 +17,7 @@ from fastapi.testclient import TestClient
 import openbus.server as S
 import openbus.tmux as T
 from openbus import accounts, expunge, plan_usage
+from openbus.watcher import Watcher
 
 STARTED = S._started  # before the moving fixture stubs it
 CODEX_STATUS = accounts._codex_status  # before the home fixture stubs it
@@ -824,3 +826,22 @@ def test_a_session_moves_to_the_other_agent_in_a_new_window(client, home, moving
         LookupError("this session has no transcript to move yet")))
     r = moving(".codex2", agent="codex")
     assert r.status_code == 409 and "no transcript" in r.json()["detail"]
+
+
+@pytest.mark.parametrize(("source", "account", "agent", "moved"), [
+    ("claude", ".claude-personal", None, SID), ("claude", ".codex2", "codex", "thread-1"),
+    ("codex", ".claude-personal", "claude", "thread-1")])
+def test_a_move_brings_the_sessions_prs_under_its_new_id(
+        home, moving, monkeypatch, source, account, agent, moved):
+    pane, session, files = S._pane_session("%9", "1", SID)
+    monkeypatch.setattr(S, "_pane_session", lambda *_: (
+        pane, replace(session, harness=source, root=home / f".{source}"), files))
+    monkeypatch.setattr(S.agent_move, "move", lambda *_: "thread-1")
+    w = Watcher(None, use_llm=False)
+    monkeypatch.setattr(w._pr_titles, "enrich", list)
+    monkeypatch.setitem(S.app.state._state, "watcher", w)
+    w._prs["%9"] = [{"repo": "example-org/garden", "number": 4, "session": SID}]
+    assert moving(account, **({"agent": agent} if agent else {})).status_code == 200
+    card = w._finish({"pane_id": "%42"}, T.Pane("work", "2", "w", "0", "%42", source, "t"))
+    assert [p["number"] for p in card["prs"]] == [4]
+    assert w.session_prs("%42", moved)[0]["session"] == moved
