@@ -311,7 +311,7 @@ def test_an_old_yes_stands_until_a_fresh_none(site):
     assert "works" in site.move()
 
 
-@pytest.mark.parametrize("fails", ["checkout", "undo"])
+@pytest.mark.parametrize("fails", ["early", "checkout", "undo"])
 def test_a_switch_that_fails_leaves_the_version_and_its_history(site, monkeypatch, fails):
     (site.origin / "openbus/a.py").write_text("")
     site.commit({})
@@ -320,17 +320,24 @@ def test_a_switch_that_fails_leaves_the_version_and_its_history(site, monkeypatc
     site.git("rm", "-q", "openbus/a.py")
     site.commit({})
     site.move()
-    was, rows = site.head(), site.rows()
-    if fails == "checkout":
-        (site.root / "openbus/a.py").write_text("untracked")
+    was, site.verbs = site.head(), []
+    with sqlite3.connect(site.db) as db:
+        db.execute("INSERT INTO notes VALUES (1)")
+    blocker = site.root / "openbus/a.py"
+    if fails == "early":
+        blocker.write_text("untracked")
+    elif fails == "checkout":
+        stop = site.systemctl
+        monkeypatch.setattr(gate, "systemctl", lambda verb: (
+            verb == "stop" and blocker.write_text("untracked"), stop(verb))[1])
     else:
         run = gate.python
         monkeypatch.setattr(gate, "python", lambda tree, code, *args, **kw: "no" if (
             args[:1] == (site.db,) and code == gate.UNDO) else run(tree, code, *args, **kw))
     with pytest.raises(gate.Stop):
         site.back()
-    assert (site.head(), site.rows()[0]["pane_snoozes"], site.rows()[1]) == (
-        was, rows[0]["pane_snoozes"], 14)
+    assert (site.head(), site.rows()[0]["notes"], site.rows()[1]) == (was, 1, 14)
+    assert ("stop" in site.verbs) == (fails != "early")
 
 
 def test_a_change_by_hand_is_not_covered_by_a_reviewed_one_to_the_same_file(site):
@@ -422,6 +429,9 @@ def test_a_merge_of_several_at_once_matches_each_to_its_head(site):
     assert brings()[0] == unclear  # and then 14 may be the other head's, too
     site.git("update-ref", "refs/pull/13/head", "pr14")  # rewritten since
     assert brings()[0] == unclear
+    # A mention of what was there before explains nothing about the merge.
+    site.git("update-ref", "refs/pull/14/head", "main")
+    assert (13, merge) in brings()[0]
 
 
 def test_a_batch_of_squashed_changes_is_judged_one_by_one(site):
@@ -604,6 +614,23 @@ def test_a_step_back_cut_off_half_way_is_finished_not_repeated(site, monkeypatch
     assert "works" in site.back()
     assert site.head() == good == site.ref(gate.GOOD)
     assert "start" in site.verbs
+
+
+def test_a_step_back_cut_off_before_the_history_s_way_back_still_runs_it(site, monkeypatch):
+    was = site.head()
+    site.commit({"openbus/history.py": HISTORY.read_text() + NOTES + DROP})
+    site.move()
+    run = gate.python
+    monkeypatch.setattr(gate, "systemctl", lambda verb: 1 / 0 if verb == "start" else 0)
+    monkeypatch.setattr(gate, "python", lambda tree, code, *args, **kw: 1 / 0 if (
+        args[:1] == (site.db,) and code == gate.UNDO) else run(tree, code, *args, **kw))
+    with pytest.raises(ZeroDivisionError):
+        site.back()
+    assert (site.head(), site.rows()[1]) == (was, 14)  # old code, new format, nothing running
+    monkeypatch.setattr(gate, "systemctl", site.systemctl)
+    monkeypatch.setattr(gate, "python", run)
+    assert "works" in site.back()
+    assert (site.head(), site.rows()[1]) == (was, 13)
 
 
 def test_only_integration_or_a_good_version_is_ever_checked_out(site):

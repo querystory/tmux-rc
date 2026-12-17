@@ -34,8 +34,10 @@ from scripts.agent_guard import live_root
 
 IN_UNIT = "TMUXRC_LIVE_GATE_UNIT"  # set once this runs in a systemd unit of its own
 # GOOD passed check 3 last. PREVIOUS did before it: the way back from a GOOD one that is
-# broken in a way no check sees. MOVING is there while a move is unfinished.
-GOOD, PREVIOUS, MOVING = (f"refs/live-gate/{n}" for n in ("good", "previous", "moving"))
+# broken in a way no check sees. MOVING is there while a move is unfinished, and LEFT is the
+# version it started from, which may be the only one that knows the history's format.
+GOOD, PREVIOUS, MOVING, LEFT = (
+    f"refs/live-gate/{n}" for n in ("good", "previous", "moving", "left"))
 CHECK_S = 180  # how long a version has to show that it works: history beats once a minute
 GIT_S = 300  # for a git command, as a stalled fetch would hold the lock
 MIGRATE_S = 600  # and a migration to run, before it counts as stuck
@@ -309,6 +311,9 @@ class Live:
             return time.time()
         self.wait_for_chat(chat_s)
         head = self.sha("HEAD")
+        self.git("read-tree", "-n", "-m", "-u", head, to)  # would the checkout work?
+        if head != to:  # else this finishes one that was cut off
+            self.git("update-ref", LEFT, head)
         self.git("update-ref", MOVING, to)
         if systemctl("stop"):
             raise Stop("systemd didn't stop the app, so nothing was changed.")
@@ -329,6 +334,8 @@ class Live:
             # Against the history as it is now, not as it was when `to` was marked.
             newer, db = self.tree(head, tmp), tmp / "back.sqlite3"
             backup(db)
+            if python(newer, OPEN, db) and (left := self.sha(LEFT)):
+                newer = self.tree(left, tmp)
             undo = way_back(db, newer, self.tree(to, tmp))
             db.unlink()
         if undo is not None:  # what only the newer version keeps goes: leave a person a copy
@@ -377,7 +384,7 @@ class Live:
             mine = [head] if head and self.has(head, sha) else [
                 m for m in merged if head and self.has(m, head)]
             at[n] = mine[0] if len(mine) == 1 else sha if mine or not head else ""
-        known = [h for h in at.values() if h and h != sha]
+        known = [h for h in at.values() if h and h != sha and not self.has(h, f"{sha}^1")]
         whole = not all(any(self.has(h, m) for h in known) for m in merged)
         # One that matches nothing was rewritten since, unless each head here has its owner:
         # then it was only mentioned.
