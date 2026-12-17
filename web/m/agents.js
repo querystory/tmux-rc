@@ -1,0 +1,53 @@
+// Every terminal coding agent tmux-rc knows, keyed by the name a pane's `tool` carries. The web
+// app imports this file and the daemon reads the same bytes (openbus/agents.py), so everything
+// below the export is plain JSON. To add an agent: an entry here, its icon in web/, and samples
+// in research/eval/samples. The order is the + menu's.
+//   label, desc  its name, and the + menu's line under it
+//   icon         its logo
+//   commands     the process names that prove a pane runs it; the first is what + launches
+//   resume       the command that opens its own session picker
+//   wheel        its fullscreen mode takes the mouse wheel (app.js, overscroll)
+//   multiVendor  runs any vendor's models, so its logo gets the running one's badge
+//   mention      a scratch note's "@name" may start it: a prompt is its last argument
+//   prompt       the flags before an opening prompt that keeps it interactive, and
+//   models       the arguments that list its models (it takes --model): side-by-side needs both
+//   prompted     the prompt files already describe it; a new agent leaves this out and gets
+//                agents.hint's one line instead, so no other agent's prompt changes
+export const AGENTS = {
+  "claude": {
+    "label": "Claude", "desc": "Claude Code", "icon": "/claude.png", "commands": ["claude"],
+    "resume": "/resume", "wheel": true, "mention": true, "prompted": true, "prompt": [],
+    "models": ["-p", "--safe-mode", "--verbose", "--no-session-persistence", "--strict-mcp-config",
+               "--input-format", "stream-json", "--output-format", "stream-json"]
+  },
+  "codex": {
+    "label": "Codex", "desc": "OpenAI Codex CLI", "icon": "/openai.svg", "commands": ["codex"],
+    "resume": "/resume", "mention": true, "prompted": true, "prompt": [],
+    "models": ["debug", "models"]
+  },
+  "opencode": {
+    "label": "OpenCode", "desc": "OpenCode CLI", "icon": "/opencode.svg", "commands": ["opencode"],
+    "resume": "/sessions", "wheel": true, "multiVendor": true, "prompted": true,
+    "prompt": ["--prompt"], "models": ["models"]
+  },
+  "omp": {
+    "label": "omp", "desc": "omp agent", "icon": "/omp.svg", "commands": ["omp"],
+    "resume": "/resume", "multiVendor": true, "mention": true, "prompted": true, "prompt": [],
+    "models": ["models", "--json"]
+  },
+  "freehand": {
+    "label": "Freehand", "desc": "Microsoft Freehand CLI", "icon": "/freehand.svg",
+    "commands": ["freehand"], "wheel": true, "multiVendor": true, "prompted": true, "prompt": [],
+    "models": ["models"]
+  },
+  "gemini": {
+    "label": "Gemini", "desc": "Google Gemini CLI", "icon": "/gemini.svg", "commands": ["gemini"],
+    "resume": "/resume", "wheel": true, "mention": true, "prompted": true, "prompt": [],
+    "models": ["--list-models", "--output-format", "json"]
+  },
+  "antigravity": {
+    "label": "Antigravity", "desc": "Google Antigravity CLI", "icon": "/antigravity.svg",
+    "commands": ["agy", "antigravity"], "resume": "/resume", "wheel": true, "multiVendor": true,
+    "prompted": true, "prompt": ["--prompt-interactive"], "models": ["models"]
+  }
+};

@@ -13,9 +13,9 @@ from collections.abc import Callable
 from pathlib import Path
 
 from . import live, scratch, telemetry, tmux
+from .agents import AGENTS
 
 logger = logging.getLogger(__name__)
-AGENTS = ("claude", "codex", "gemini", "omp")  # each takes an opening prompt as its last argument
 POLL = 5    # seconds between looks at the folder
 QUIET = 30  # a file rests this long first: a note saved mid-sentence is not yet a request
 OPEN = 5    # windows started here that may be open at once: all an agent's own mentions can cost
@@ -41,7 +41,7 @@ def mentions(text: str) -> list[str]:
         elif line.startswith("@"):
             agent, _, request = line[1:].partition(" ")
             agent = agent.lower().rstrip(",:")
-            if agent in AGENTS and request.strip():
+            if AGENTS.get(agent, {}).get("mention") and request.strip():
                 out.append(f"{agent} {request.strip()}")
     return out
 

@@ -1,8 +1,9 @@
+import { AGENTS } from "./agents.js";
 import { parseHash } from "./url-state.js";
 // Pure pane predicates for the mobile UI: no DOM, no clock of their own (time is injected),
 // so tests/test_mobile_pane_model.py can run them under node against fixture panes.
 
-export const AGENT_TOOLS = new Set(["claude", "codex", "gemini", "antigravity", "opencode", "omp", "freehand"]); // history.py's AGENT_TOOLS
+export const LOGOS = { ...Object.fromEntries(Object.entries(AGENTS).map(([name, a]) => [name, a.icon])), shell: "/bash.png" };
 // A scratch page's ask to send a line (app.js askSend), checked before the app shows its sheet.
 // The page is agent-written, so: one line of at most 500 characters with nothing hidden in it
 // (no control or format character: no Enter, escape or bidi override), to a pane in the feed
@@ -10,7 +11,7 @@ export const AGENT_TOOLS = new Set(["claude", "codex", "gemini", "antigravity", 
 export function sendIntent({ intent, pane, text } = {}, panes = []) {
   const target = panes.find((p) => p.pane_id === pane);
   const ok = intent === "send" && typeof text === "string" && text.trim() && [...text].length <= 500 && !/[\p{Cc}\p{Cf}]/u.test(text);
-  return ok && AGENT_TOOLS.has(target?.tool) ? { pane: target, text: text.trim() } : null;
+  return ok && AGENTS[target?.tool] ? { pane: target, text: text.trim() } : null;
 }
 
 // A path under a home directory, as ~/…
@@ -80,9 +81,8 @@ const has = (map, key) => Object.prototype.hasOwnProperty.call(map, key);
 // omp and OpenCode drive any vendor's model, so their own logo can't say whose is running.
 // The families match how the parsers emit pane.model ("GPT-6.1-Sol", "Claude Opus 5.5",
 // "Opus 4.8"); anything else gets no badge rather than a guess.
-const MULTI_VENDOR = ["omp", "opencode", "antigravity", "freehand"];
 const PROVIDERS = [[/\b(claude|opus|sonnet|haiku|fable)\b/i, "Anthropic", "/claude.png"], [/\b(gpt|o\d|codex)/i, "OpenAI", "/openai.svg"], [/\bgemini\b/i, "Google", "/gemini.svg"]];
-export const modelProvider = (pane) => (MULTI_VENDOR.includes(pane.tool) && PROVIDERS.find(([re]) => re.test(pane.model || ""))?.slice(1)) || null;
+export const modelProvider = (pane) => (AGENTS[pane.tool]?.multiVendor && PROVIDERS.find(([re]) => re.test(pane.model || ""))?.slice(1)) || null;
 // Set a pane's logo and animate it while it works; CSS keys the motion off .working and data-tool.
 // The provider badge is the logo's sibling, so the working motion and crop never touch it.
 export function markWorking(img, pane, logos) {
