@@ -821,8 +821,9 @@ class Watcher:
     def _scrolled(old: dict, new: dict) -> bool:
         """Whether both cards show one cursor picker, the second with its window moved along
         the list: a long picker draws only some rows, so moving the highlight past the edge
-        changes `options` though nothing was asked or answered. The rows still drawn tell
-        that from new choices: the end of one window is the start of the other."""
+        changes `options` though nothing was asked or answered. Two things tell that from
+        new choices under the same prompt: the highlight is on a row the old window didn't
+        show, and the end of one window is the start of the other."""
         cards = []
         for card in (old, new):
             q = card.get("question")
@@ -831,8 +832,11 @@ class Watcher:
                 return False
             cards.append((q["options"], {**card, "question": {**q, "options": []}}))
         (a, was), (b, now) = cards
-        return Watcher._ask_digest(was) == Watcher._ask_digest(now) and any(
-            x[k:] == y[:len(x) - k] for x, y in ((a, b), (b, a)) for k in range(len(x)))
+        at = new["question"].get("selected")
+        return (isinstance(at, int) and 0 <= at < len(b) and b[at] not in a
+                and Watcher._ask_digest(was) == Watcher._ask_digest(now)
+                and any(x[k:] == y[:len(x) - k]
+                        for x, y in ((a, b), (b, a)) for k in range(len(x))))
 
     def _write_snoozes(self) -> bool:
         """Bring SQLite level with memory; whether it now is. Whatever a busy database
@@ -852,6 +856,12 @@ class Watcher:
                 self._unsaved_snoozes = {u: row for u, row in self._unsaved_snoozes.items()
                                          if u not in rows or rows[u] != row}
         return True
+
+    def _set_snooze_locked(self, pane_id: str, until: float | None, ask_digest: str,
+                           uid: str | None) -> None:
+        self._snoozes[pane_id] = (until, ask_digest, uid)
+        if uid:
+            self._unsaved_snoozes[uid] = (self._server, until, ask_digest)
 
     def _clear_snooze_locked(self, pane_id: str) -> None:
         """Wake a pane, from a snooze the last run saved and this one has yet to restore too."""
@@ -873,12 +883,10 @@ class Watcher:
         pid = s.get("pane_id")
         if not pid:
             return
-        if not self._is_needs_you(s):
-            s.pop("ask_id", None)
-        elif shown and shown.get("ask_id") and self._scrolled(shown, s):
-            s["ask_id"] = shown["ask_id"]
-        else:
+        if self._is_needs_you(s):
             s["ask_id"] = self._ask_digest(s)
+        else:
+            s.pop("ask_id", None)
         # A saved snooze waits for the pane's first real classification or restored
         # checkpoint: startup placeholders lack `parsed_at`, and a startup screen that
         # exhausts its parse retries retires unread with `parse_ok=False`.
@@ -891,7 +899,11 @@ class Watcher:
                 self._snoozes[pid] = (row["until"], row["ask_key"], uid)
         if pid not in self._snoozes:
             return
-        until, ask_digest, _ = self._snoozes[pid]
+        until, ask_digest, uid = self._snoozes[pid]
+        if (read and shown and shown.get("ask_id") == ask_digest != s.get("ask_id")
+                and self._scrolled(shown, s)):  # follow the window, in the saved row too
+            ask_digest = s["ask_id"]
+            self._set_snooze_locked(pid, until, ask_digest, uid)
         if (until is not None and now >= until) or (read and s.get("ask_id") != ask_digest):
             self._clear_snooze_locked(pid)
         else:
@@ -920,9 +932,7 @@ class Watcher:
             if ask_id and ask_id != ask_digest:
                 return "ask_mismatch", None
             uid = pane_key(server, pane_id, pane_birth) if server and self.history else None
-            if uid:
-                self._unsaved_snoozes[uid] = (server, until, ask_digest)
-            self._snoozes[pane_id] = (until, ask_digest, uid)
+            self._set_snooze_locked(pane_id, until, ask_digest, uid)
             shown["snooze"] = {"until": until}
             self._bump_state_if_changed(self.states)
         self._write_snoozes()
@@ -942,6 +952,7 @@ class Watcher:
 
     def _tick(self) -> None:
         self._delete_forgotten()
+        self._write_snoozes()
         self.tmux_running = tmux.server_running()
         if not self.tmux_running:
             self._collection_failed = False
@@ -1184,8 +1195,6 @@ class Watcher:
                 self._apply_snooze_locked(s, shown.get(s.get("pane_id")), now)
             self._booted = True
             self._bump_state_if_changed(self.states)
-        if record_history:  # once a tick: a busy database must not stall each partial publish
-            self._write_snoozes()
         # Progressive UI publication mixes old and newly parsed pane states. Only
         # the final inventory for a tick belongs in durable history.
         if record_history and self.history is not None:

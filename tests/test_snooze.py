@@ -277,6 +277,28 @@ def test_http_snooze_wake_and_reply_delivery(tmp_path: Path, monkeypatch: pytest
     assert "snooze" not in w.states[0]
 
 
+def test_only_a_select_the_picker_took_wakes_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+):
+    w, _ = _watcher(tmp_path)
+    card = _cursor(["Soup", "Stew"], 0)
+    card["question"]["keymap"] = {"next": "Down", "prev": "Up", "select": "Tab"}
+    w._publish_states([card], record_history=False)
+    assert w.snooze_pane("%4", None)[0] == "ok"
+    monkeypatch.setattr(server.app.state, "watcher", w, raising=False)
+    monkeypatch.setattr(tmux, "find_pane", lambda _p: SimpleNamespace(id="%4", pid="100"))
+    monkeypatch.setattr(tmux, "send_keys", lambda *_a, **_kw: None)
+    client = TestClient(server.app)
+    for keys, literal, after, asleep in (
+            ("Down", False, "moved", True), ("Tab", True, "filtered", True),
+            ("Tab", False, "read", True), ("Tab", False, "redrawn", False)):
+        monkeypatch.setattr(server, "_picker_after", lambda *_a, p=after: {"picker": p})
+        assert client.post("/api/panes/%254/send", json={
+            "keys": keys, "enter": False, "literal": literal, "picker": "read",
+        }).status_code == 200
+        assert w.is_snoozed("%4") is asleep, (keys, after)
+
+
 def test_malformed_picker_options_do_not_crash_publish(tmp_path: Path):
     w, _ = _watcher(tmp_path)
     bad = _waiting_state("%4", answer_style="cursor")
@@ -348,23 +370,37 @@ def test_retired_unread_startup_parse_keeps_saved_snooze_pending(tmp_path: Path)
     assert w2.states[0]["snooze"] == {"until": until}
 
 
-def _cursor(options: list[str], prompt: str = "Pick a recipe") -> dict:
-    return _waiting_state(prompt=prompt, answer_style="cursor", options=options, selected=0)
+def _cursor(options: list[str], selected: int, prompt: str = "Pick a recipe") -> dict:
+    return _waiting_state(prompt=prompt, answer_style="cursor", options=options,
+                          selected=selected)
 
 
-def test_scrolling_a_long_picker_keeps_it_snoozed(tmp_path: Path):
-    w, _ = _watcher(tmp_path)
-    w._publish_states([_cursor(["Soup", "Stew", "Curry"])], record_history=False)
+def test_scrolling_a_long_picker_keeps_it_snoozed_across_a_restart(tmp_path: Path):
+    w, h = _watcher(tmp_path)
+    w._publish_states([_cursor(["Soup", "Stew", "Curry"], 2)], record_history=False)
     assert w.snooze_pane("%4", None)[0] == "ok"
-    for window in (["Stew", "Curry", "Salad"], ["Salad", "Bread", "Pie"], ["Curry", "Salad"]):
-        w._publish_states([_cursor(window)], record_history=False)
+    for window, at in ((["Stew", "Curry", "Salad"], 2), (["Salad", "Bread", "Pie"], 2),
+                       (["Curry", "Salad"], 0)):
+        w._publish_states([_cursor(window, at)], record_history=False)
         assert w.is_snoozed("%4"), window
-    # The same rows under another question, or other rows under the same one, wake it.
-    w._publish_states([_cursor(["Curry", "Salad"], "Delete a recipe")], record_history=False)
-    assert not w.is_snoozed("%4")
-    assert w.snooze_pane("%4", None)[0] == "ok"
-    w._publish_states([_cursor(["Cake", "Salad"], "Delete a recipe")], record_history=False)
-    assert not w.is_snoozed("%4")
+    assert w._write_snoozes()
+    w2 = Watcher(None, use_llm=False, history=h)
+    w2._load_checkpoints("srv-1", None)
+    w2._server = "srv-1"
+    w2._publish_states([_cursor(["Curry", "Salad"], 0)], record_history=False)
+    assert w2.is_snoozed("%4")
+
+
+def test_new_choices_that_share_a_row_wake_the_pane(tmp_path: Path):
+    w, _ = _watcher(tmp_path)
+    for new in (_cursor(["Stew", "Curry"], 0), _cursor(["Cake", "Pie"], 1),
+                _cursor(["Stew", "Curry"], 1, "Delete a recipe")):
+        w._publish_states([_cursor(["Soup", "Stew"], 0)], record_history=False)
+        ask_id = w.states[0]["ask_id"]
+        assert w.snooze_pane("%4", None)[0] == "ok"
+        w._publish_states([new], record_history=False)
+        assert not w.is_snoozed("%4"), new["question"]
+        assert w.snooze_pane("%4", None, ask_id=ask_id)[0] == "ask_mismatch"
 
 
 def _busy(h: History, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -399,8 +435,9 @@ def test_a_snooze_the_database_refused_replaces_the_row_later(
         _busy(h, m)
         w.wake_pane("%4")
         assert w.snooze_pane("%4", until)[0] == "ok"
-    monkeypatch.setattr(tmux, "server_uid", lambda **_kw: "srv-1")
-    w._publish_states([_waiting_state()])  # the next tick
+    monkeypatch.setattr(tmux, "server_running", MagicMock(side_effect=OSError))
+    with pytest.raises(OSError):  # a tick that can't read the panes still catches up
+        w._tick()
     assert [r["until"] for r in h.load_snoozes().values()] == [until]
 
 
@@ -412,7 +449,7 @@ def test_a_reply_during_startup_drops_the_saved_snooze(tmp_path: Path):
     w2._server, w2._birth["%4"] = "srv-1", "100"
     w2._publish_states([{"pane_id": "%4", "birth": "100", "activity": "unknown"}],
                        record_history=False)
-    w2.wake_pane("%4")
+    assert w2.wake_pane("%4") == "ok"
     w2._publish_states([_waiting_state()], record_history=False)
     assert not w2.is_snoozed("%4")
     assert h.load_snoozes() == {}

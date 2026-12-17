@@ -1361,11 +1361,7 @@ def send(pane_id: str, body: SendBody, request: Request):
     # instead of waiting on an agent that never heard it.
     if shown and shown[0] is not None and not _redrawn(pane.id, shown[0]):
         after = {"took": False}
-    # Clear any active snooze on a delivered reply (a submitted Enter, an accepted one-key
-    # menu answer, or an explicit terminal Enter key), never on refused input, ordinary
-    # typing, or cursor navigation inside a picker.
-    elif (fp or (body.picker is None and (
-            body.enter or (not body.literal and body.keys in ("Enter", "KPEnter", "C-m"))))):
+    elif _replied(w, pane.id, body, after):
         w.wake_pane(pane.id)
     return {"ok": True, **after}
 
@@ -1386,6 +1382,23 @@ def _redrawn(pane_id: str, before: str) -> bool:
         if (now := _screen(pane_id)) is None or _fingerprint(now) != was:
             return True
     return False
+
+
+def _replied(w, pane_id: str, body: SendBody, after: dict) -> bool:
+    """Whether the keys delivered were a reply, which wakes a snoozed pane: an accepted menu
+    answer, a submitted draft, an Enter, or a walk's select the picker took. Typing and a
+    walk's other steps are not."""
+    if body.question or body.enter:
+        return True
+    if body.literal:
+        return False
+    if body.picker is None:
+        return body.keys in ("Enter", "KPEnter", "C-m")
+    if after.get("picker") == body.picker:
+        return False
+    q = next((s.get("question") for s in w.states if s.get("pane_id") == pane_id), None)
+    keymap = q.get("keymap") if isinstance(q, dict) else None
+    return isinstance(keymap, dict) and body.keys == keymap.get("select")
 
 
 def _picker_after(pane_id: str, body: SendBody) -> dict:
