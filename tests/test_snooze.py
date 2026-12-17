@@ -294,20 +294,21 @@ def test_a_picker_select_wakes_only_the_question_it_answers(
     monkeypatch.setattr(tmux, "send_keys", lambda *_a, **_kw: None)
     monkeypatch.setattr(server, "_picker_after", lambda *_a: {"picker": "moved"})
 
-    def send(keys: str, *, literal: bool = False) -> None:
+    def send(keys: str, **body: object) -> None:
         assert TestClient(server.app).post("/api/panes/%254/send", json={
-            "keys": keys, "enter": False, "literal": literal, "picker": "read",
+            "keys": keys, "enter": False, "literal": False, "picker": "read", **body,
         }).status_code == 200
 
     send("Down")
+    send("Down", enter=True, picker=None)  # a named key gets no Enter
     send("Tab", literal=True)  # typed into the search box
     assert w.is_snoozed("%4")
     send("Tab")
     assert not w.is_snoozed("%4")
 
-    # The next picker is up, and snoozed from another phone, before this request goes on.
+    # The next picker, worded the same, is snoozed from another phone before this request ends.
     show("Pick a soup")
-    monkeypatch.setattr(server, "_audit", lambda *_a, **_kw: show("Pick a bread"))
+    monkeypatch.setattr(server, "_audit", lambda *_a, **_kw: show("Pick a soup"))
     send("Tab")
     assert w.is_snoozed("%4")
 
@@ -468,7 +469,9 @@ def test_a_reply_during_startup_drops_the_saved_snooze(tmp_path: Path):
     w2._server, w2._birth["%4"] = "srv-1", "100"
     w2._publish_states([{"pane_id": "%4", "birth": "100", "activity": "unknown"}],
                        record_history=False)
+    w2._server = None  # tmux's identity lookup failed for a tick
     assert w2.wake_pane("%4") == "ok"
+    w2._server = "srv-1"
     w2._publish_states([_waiting_state()], record_history=False)
     assert not w2.is_snoozed("%4")
     assert h.load_snoozes() == {}

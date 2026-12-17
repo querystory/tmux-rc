@@ -841,11 +841,12 @@ class Watcher:
 
     def _clear_snooze_locked(self, pane_id: str) -> None:
         """Wake a pane, from a snooze the last run saved and this one has yet to restore too."""
-        uid = pane_key(self._server or "", pane_id, self._birth.get(pane_id))
+        # Every preloaded row is this server's, whose name a failed lookup can lose for a tick.
+        pane = pane_key("", pane_id, self._birth.get(pane_id))
+        uid = next((u for u in self._preloaded_snoozes if u.endswith(pane)), None)
+        self._preloaded_snoozes.pop(uid, None)
         if pane_id in self._snoozes:
             uid = self._snoozes.pop(pane_id)[2]
-        elif not self._preloaded_snoozes.pop(uid, None):
-            return
         if uid:
             self._unsaved_snoozes[uid] = None
         for s in self.states:
@@ -914,17 +915,14 @@ class Watcher:
         self._write_snoozes()
         return "ok", {"until": until}
 
-    def wake_pane(self, pane_id: str, *, birth: str = "", ask_id: str = "") -> str:
-        """Clear any snooze on `pane_id` now, or only one of the question `ask_id`.
-        "unsaved" is a pane that is awake while its saved row isn't gone yet, so a restart
-        before a retry lands would bring it back."""
+    def wake_pane(self, pane_id: str, *, birth: str = "") -> str:
+        """Clear any snooze on `pane_id` now. "unsaved" is a pane that is awake while its
+        saved row isn't gone yet, so a restart before a retry lands would bring it back."""
         with self._publish_lock:
             shown = next((s for s in self.states if s.get("pane_id") == pane_id), {})
             pane_birth = shown.get("birth") or self._birth.get(pane_id)
             if birth and pane_birth and pane_birth != birth:
                 return "birth_mismatch"
-            if ask_id and self._snoozes.get(pane_id, (None, ask_id))[1] != ask_id:
-                return "ok"
             self._clear_snooze_locked(pane_id)
             self._bump_state_if_changed(self.states)
         return "ok" if self._write_snoozes() else "unsaved"

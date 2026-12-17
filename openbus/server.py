@@ -1337,10 +1337,12 @@ def send(pane_id: str, body: SendBody, request: Request):
 
     try:
         with _pane_input(pane.id, invalidate=not fp):  # a menu answer's claim bumps it
-            asked = next((s for s in w.states if s.get("pane_id") == pane.id), {})
+            asked = next((s.get("question") for s in w.states if s.get("pane_id") == pane.id), None)
             tmux.send_keys(pane.id, body.keys, enter=body.enter, literal=body.literal,
                            expected_pid=birth,
                            guard=claim if fp else None if body.picker is None else same_picker)
+            if _replied(asked, body):  # at once: the next question may be snoozed in its turn
+                w.wake_pane(pane.id)
     except Exception as e:
         # Keys refused at a password prompt are probably the password: never recorded.
         keys = None if isinstance(e, tmux.PasswordPromptError) else body.keys
@@ -1353,8 +1355,6 @@ def send(pane_id: str, body: SendBody, request: Request):
             raise HTTPException(409, str(e)) from e
         raise
     _audit(request, "send_keys", pane_id, detail, body.keys)
-    if _replied(asked.get("question"), body):  # the next question may be up, and snoozed
-        w.wake_pane(pane.id, ask_id=asked.get("ask_id", ""))
     # A walk's step forces a second reparse once /send has read the redraw back: the one
     # pane_input forced as the key was queued can read the answered dialog still up.
     after = {} if body.picker is None else _picker_after(pane.id, body)
@@ -1389,10 +1389,10 @@ def _replied(question, body: SendBody) -> bool:
     """Whether the keys delivered under this question were a reply, which wakes a
     snoozed pane even if the agent ignores it: a menu answer, a submitted draft, an Enter,
     or a walk's select. Typing and a walk's other steps are not."""
-    if body.question or body.enter:
+    if body.question:
         return True
-    if body.literal:
-        return False
+    if body.literal:  # only typed text gets the Enter (tmux.send_keys)
+        return body.enter
     if body.picker is None:
         return body.keys in ("Enter", "KPEnter", "C-m")
     keymap = question.get("keymap") if isinstance(question, dict) else None

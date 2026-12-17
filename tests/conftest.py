@@ -49,5 +49,4 @@ def stub_watcher():
     """A stand-in for app.state.watcher answering the calls every input route makes; a test
     passes any call it records or needs beyond those."""
     return lambda **calls: SimpleNamespace(
-        **{"request_reparse": lambda p: None, "wake_pane": lambda p, **_kw: None, "states": [],
-           **calls})
+        **{"request_reparse": lambda p: None, "wake_pane": lambda p: None, "states": [], **calls})
