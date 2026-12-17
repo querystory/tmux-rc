@@ -205,11 +205,12 @@ def still(text: str) -> str:
 
 
 def _unmarked(text: str) -> str:
-    """The rows above a question's box, each less the symbols that open it (a spinner of any
-    style, a blinking ■) and nothing else: a command there may be what the box asks about."""
+    """The rows above a question's box, each less the symbols set apart before its words (a
+    spinner of any style, a blinking ■): a command there may be what the box asks about."""
     def words(row: str) -> str:
         rest = "".join(dropwhile(lambda c: c == " " or unicodedata.category(c) == "So", row))
-        return rest if row[:len(row) - len(rest)].strip() else row
+        marks = row[:len(row) - len(rest)]
+        return rest if marks.strip() and marks.endswith(" ") else row
     return "\n".join(map(words, text.split("\n")))
 
 
@@ -928,10 +929,8 @@ def question_rows(question: dict, text: str) -> str:
         drawn = list(_OPTION_ROW_RE.finditer(visible))
     elif style == "key" and asked:  # the rows naming a key, as the model words its labels
         keys = set(question.get("keys") or ())
-        named = [(len(keys & {word.strip("[]()<>:") for word in m[0].split()}), m)
-                 for m in _ROW_RE.finditer(visible, asked[0].end())]
-        most = max(count for count, _ in named)  # a footer may name one of them again
-        drawn = [m for count, m in named if count == most > 0]
+        drawn = [m for m in _ROW_RE.finditer(visible, asked[0].end())
+                 if keys & {word.strip("[]()<>:") for word in m[0].split()}]
     elif style in ("menu", "key"):
         return ""
     else:

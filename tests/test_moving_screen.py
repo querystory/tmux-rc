@@ -128,7 +128,7 @@ def test_a_box_above_a_loose_menu_is_not_the_menus(box):
 
 
 def test_a_key_question_s_rows_are_found_by_its_keys_not_the_model_s_labels():
-    layout = "Run sleep {}s?\nRetry?\n r retry  f fork\n   Timeout: {}s\n Retry? r, or wait {}s"
+    layout = "Run sleep {}s?\nRetry?\n r retry  f fork\n   Timeout: {}s\n Retry? {}s left"
     ask = {"prompt": "Retry?", "answer_style": "key", "options": ["Again", "Copy"],
            "keys": ["r", "f"]}
     frame_fp = Watcher().frame_fp
@@ -143,6 +143,17 @@ def test_an_input_row_under_a_square_box_is_not_its_highlight():
     assert picker_read(box, "Pick?").row == "Pear"
     assert picker_read(box + "❯ draft", "Pick?") is None  # no walk, as under a round one
     assert picker_read(box.replace("❯", " ") + "❯ draft", "Pick?") is None
+
+
+def test_only_marks_set_apart_are_dropped_above_a_square_box():
+    layout = "{}\n┌─────────┐\n│ Run it? │\n│  1. Yes │\n│  2. No  │\n└─────────┘"
+    ask = {"prompt": "Run it?", "answer_style": "menu", "options": ["Yes", "No"]}
+    def read(above):
+        return Watcher().frame_fp(layout.format(above), ask)
+
+    assert read("■ pump 1") == read("□ pump 1") != read("■ pump 2")
+    assert read("■-pump") != read("□-pump")
+    assert read("+ pump") != read("- pump")
 
 
 def test_a_divided_box_is_one_box():
