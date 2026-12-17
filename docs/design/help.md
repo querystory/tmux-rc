@@ -102,3 +102,11 @@ keypress, so Enter would take whichever row is selected. The sheet says to open 
   seven permission models. Someone who wants a fence can put a restricted launcher first.
 - A page published to another host keeps its words, but its buttons and session links need the
   app.
+
+The same comparison marks a decision answered once every pane its buttons name has moved on: a
+new process, another question, or none. Nothing records the tap, because a question is as often
+answered in the terminal or from another page, and the pane's own state already says so. The
+page names what it was made for and the app answers only which of those moved on, so a page
+learns nothing about panes it did not name. The wording caveat above makes this a hint, not a
+verdict: a reworded question reads as answered, which is why the decision is dimmed rather than
+hidden.

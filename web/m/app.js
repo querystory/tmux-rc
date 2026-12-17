@@ -6,7 +6,7 @@ import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, bl
 import { answerBody, pickCursorRow, STALE, UNTAKEN } from "/cursor-pick.js";
 import { setupPush } from "/push.js";
 import { linkGroups, askLink } from "/pr-links.js";
-import { needsYou, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, newestFirst, stillOnPane, paneName, AGENT_TOOLS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, loadedAssetVersion } from "/m/pane-model.js";
+import { needsYou, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, newestFirst, stillOnPane, paneName, AGENT_TOOLS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, movedOn, loadedAssetVersion } from "/m/pane-model.js";
 import { tabIcon } from "/tab-icon.js";
 import { digestHtml } from "/m/digest.js";
 import { parseHash, formatHash, dropOneShots, historyMode, PAGES, scratchUrl } from "/m/url-state.js";
@@ -926,6 +926,13 @@ try { scratchView = localStorage.getItem("tmuxrc-scratch-view") || "grid"; } cat
 // The open viewer's page hears the theme too: a Markdown page follows it (scratch_markdown.html).
 const tellScratch = () => [scratchFrame, viewer.querySelector("iframe")].forEach((f) => f?.contentWindow?.postMessage({ view: scratchView, light: document.documentElement.classList.contains("light") }, "*")); // their origin is opaque
 scratchFrame.addEventListener("load", tellScratch);
+// The page the viewer opened may name what it was made for, as its send buttons do ({ pane, asked,
+// birth }): it hears, now and on each state, which of those panes moved on since (movedOn), and no more.
+// A pane not yet read since the daemon started has no question yet, so it has not moved on.
+const tellMoved = () => {
+  const f = viewer.querySelector("iframe");
+  if (loaded && f?.watch) f.contentWindow?.postMessage({ moved: f.watch.map((w) => { const p = panes.find((x) => x.pane_id === w?.pane); return !panePending(p) && !!movedOn(p, w); }) }, "*");
+};
 // Only the gallery is heard: it opens a pane, keeps its view, or opens one of its pages, a path
 // under /scratch/ here and nothing else (url-state.js). A page the viewer shows (a page still
 // in progress links the pane making it) may open a pane, with a draft for its composer, and nothing else: its origin is opaque,
@@ -939,6 +946,7 @@ addEventListener("message", (e) => {
   // is the page the sheet names. Its origin is opaque, so "null".
   if (typeof e.data?.scrolled === "number" && e.source === viewer.querySelector("iframe")?.contentWindow) viewer.querySelector("iframe").scrolled = e.data.scrolled; // where a reload puts it
   if (intent) return e.source === viewer.querySelector("iframe")?.contentWindow && e.origin === "null" && !$("send-dialog").open && askSend(sendIntent(e.data, panes));
+  if (Array.isArray(e.data?.watch) && e.source === shown?.contentWindow && e.origin === "null") { shown.watch = e.data.watch.slice(0, 100).map((w) => ({ pane: w?.pane, asked: w?.asked, birth: w?.birth })); return tellMoved(); }
   if (/^([\w-]+:)?%\d+$/.test(pane) && [scratchFrame, viewer.querySelector("iframe")].some((f) => f?.contentWindow === e.source)) navigate(pane, "summary", { draft: offered });
   if (e.source !== scratchFrame.contentWindow) return;
   if (["grid", "list"].includes(view)) { scratchView = view; try { localStorage.setItem("tmuxrc-scratch-view", view); } catch {} }
@@ -2000,7 +2008,7 @@ async function pollState(signal) {
       const u = data.usage; // LLM spend this run: parser + voice, the debug readout the old UI kept under its status dot
       $("connection").title = (data.stale ? "Watcher stalled; pane summaries may be out of date" : "Connected") + (offline ? ` | Unreachable: ${offline}` : "") + (stalled ? ` | Stalled: ${stalled}` : "")
         + (u ? ` | LLM $${u.cost.toFixed(3)}, ${Math.round((u.in_tokens + u.out_tokens + (u.live?.in_tokens || 0) + (u.live?.out_tokens || 0)) / 1000)}k tokens` : "");
-      render();
+      render(); tellMoved();
       // A push's focus is spent on the first fresh, classified state of its pane: its ask, or none.
       const pushed = panes.find((p) => p.pane_id === active);
       if (focusPushComposer && booted && !panePending(pushed)) {

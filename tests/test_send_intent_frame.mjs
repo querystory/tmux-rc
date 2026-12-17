@@ -95,3 +95,34 @@ test(`a pane that shows a picker while the sheet is up gets no line (${button})`
     assert.equal(sent, 0);
   } finally { await api.close(); }
 });
+
+// The Help page (openbus/help_page.js) hears which panes its buttons name have moved on: a
+// decision is answered once all of them have, however they were answered.
+test("a decision whose panes all moved on reads as answered", { skip: !demo && "no Playwright" }, async () => {
+  const api = await demo.startDemo();
+  try {
+    let prompt = "Merge?", version = 100;
+    const { readFileSync } = await import("node:fs");
+    const send = (pane) => `<a class="send" data-pane="${pane}" data-asked="Merge?" data-birth="">Go</a>`;
+    const dec = (id, ...panes) => `<article class="dec" id="d-${id}"><span class="wt">Waiting 2h</span>${panes.map(send).join("")}</article><div id="n-${id}"></div>`;
+    const page = await api.open(demo.WIDE, "light", "#view=scratch&open=/scratch/t/", undefined, async (page) => {
+      await page.route("**/scratch/t/*", (route) => route.fulfill({ contentType: "text/html", headers: { "content-security-policy": SANDBOX },
+        body: `${dec("one", "%1")}${dec("two", "%1", "%999")}<script>${readFileSync(new URL("../openbus/help_page.js", import.meta.url), "utf8")}</script>` }));
+      await page.route("**/api/state*", async (route) => {
+        const { panes, ...state } = await (await fetch(`${new URL(route.request().url()).origin}/api/state`)).json();
+        Object.assign(panes.find((p) => p.pane_id === "%1"), prompt ? { activity: "waiting", waiting_on: "user", question: { prompt } } : { activity: "running", question: null });
+        await new Promise((r) => setTimeout(r, 200));
+        await route.fulfill({ json: { ...state, panes, version: version++ } }).catch(() => {});
+      });
+    });
+    const frame = page.frameLocator("#scratch-viewer iframe"), states = () => frame.locator(".dec").evaluateAll((all) => all.map((d) => `${d.className} ${d.querySelector(".wt").textContent}`));
+    await page.waitForTimeout(1500);
+    assert.deepEqual(await states(), ["dec Waiting 2h", "dec Waiting 2h"]); // %999 is gone, but %1 still asks
+    prompt = ""; // answered, in the terminal or anywhere
+    await frame.locator("#n-two.done").waitFor({ state: "attached", timeout: 5000 });
+    assert.deepEqual(await states(), ["dec done Answered", "dec done Answered"]);
+    prompt = "Merge?"; // it asks the same again: open again
+    await frame.locator("#n-one:not(.done)").waitFor({ state: "attached", timeout: 5000 });
+    assert.deepEqual(await states(), ["dec Waiting 2h", "dec Waiting 2h"]);
+  } finally { await api.close(); }
+});

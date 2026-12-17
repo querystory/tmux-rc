@@ -7,14 +7,16 @@ export const AGENT_TOOLS = new Set(["claude", "codex", "gemini", "antigravity", 
 // The page is agent-written, so: one line of at most 500 characters with nothing hidden in it
 // (no control or format character: no Enter, escape or bidi override), to a pane in the feed
 // that runs an agent. A plain shell would run the text as a command. Null for anything else.
-// `changed` is why to look first, if the page says what it was made for: the pane's process
-// (`birth`) and the question it showed (`asked`, "" for none), as the line may answer neither now.
+// `changed` is why to look first (movedOn), as the line may answer neither now.
 export function sendIntent({ intent, pane, text, asked, birth } = {}, panes = []) {
   const target = panes.find((p) => p.pane_id === pane);
   const ok = intent === "send" && typeof text === "string" && text.trim() && [...text].length <= 500 && !/[\p{Cc}\p{Cf}]/u.test(text);
-  return ok && AGENT_TOOLS.has(target?.tool) ? { pane: target, text: text.trim(), asked, birth, changed: birth && birth !== target.birth ? "Another session is in this pane now."
-    : typeof asked !== "string" || asked === (target.question?.prompt ?? "") ? "" : needsYou(target) ? "Its question has changed since this page was made." : "It has stopped asking since this page was made." } : null;
+  return ok && AGENT_TOOLS.has(target?.tool) ? { pane: target, text: text.trim(), asked, birth, changed: movedOn(target, { asked, birth }) } : null;
 }
+// How a pane moved on since a page was made for it, if the page says what it saw: its process
+// (`birth`) and the question it showed (`asked`, "" for none). "" while it is as the page saw it.
+export const movedOn = (pane, { asked, birth } = {}) => !pane ? "It is gone." : birth && birth !== pane.birth ? "Another session is in this pane now."
+  : typeof asked !== "string" || asked === (pane.question?.prompt ?? "") ? "" : needsYou(pane) ? "Its question has changed since this page was made." : "It has stopped asking since this page was made.";
 
 // A path under a home directory, as ~/…
 export const home = (d) => d.replace(/^\/home\/[^/]+/, "~");

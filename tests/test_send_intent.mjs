@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { sendIntent } from "../web/m/pane-model.js";
+import { sendIntent, movedOn } from "../web/m/pane-model.js";
 
 const panes = [{ pane_id: "%1", tool: "claude" }, { pane_id: "%2", tool: null }, { pane_id: "%3", tool: "codex" }];
 const ask = (text, pane = "%1", intent = "send") => sendIntent({ intent, pane, text }, panes);
@@ -31,4 +31,10 @@ test("a page that names the question it was made for learns it is no longer aske
   assert.equal(born("77"), "");
   assert.equal(born(""), ""); // the page could not say
   assert.match(born("12"), /^Another session/); // its id went to another pane
+});
+
+test("a pane that is gone has moved on, as has one asking nothing now", () => {
+  assert.match(movedOn(undefined, { asked: "Merge?" }), /^It is gone/);
+  assert.match(movedOn({ ...panes[0], activity: "running" }, { asked: "Merge?", birth: "" }), /^It has stopped asking/); // answered, now at work
+  assert.equal(movedOn({ ...panes[0], activity: "waiting", question: { prompt: "Merge?" } }, { asked: "Merge?" }), "");
 });
