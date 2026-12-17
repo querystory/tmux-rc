@@ -336,9 +336,10 @@ _PROCESS_TOOLS = {
 # suspended or backgrounded agent under an idle shell would claim the pane. For the same
 # reason an interpreter's walk counts only the terminal's foreground group, so a stopped
 # agent beside a foreground `python3 server.py` proves nothing.
-def _programs(pid: str, group: str | None = None, name=program) -> set[str]:
+def _programs(pid: str, group: str | None = None, names=(program,)) -> set[str]:
     """Programs among `pid` and its descendants, only those in process `group` if given."""
-    return {name(p) for p in processes(pid) if group is None or proc_stat(p)[2:3] == [group]}
+    return {name(p) for p in processes(pid) if group is None or proc_stat(p)[2:3] == [group]
+            for name in names}
 
 
 def _omp_title(pane: Pane) -> re.Match | None:
@@ -347,7 +348,7 @@ def _omp_title(pane: Pane) -> re.Match | None:
     so: omp, or the bun that runs it (pi runs on node), itself or behind a shell wrapper."""
     title = OMP_TITLE_RE.match(pane.title)
     if title and title["state"] == "-" and pane.current_command not in ("omp", "bun"):
-        found = _programs(pane.pid, *proc_stat(pane.pid)[5:6], name=executable) if (
+        found = _programs(pane.pid, *proc_stat(pane.pid)[5:6], names=(program, executable)) if (
             pane.pid and pane.current_command != "pi") else set()
         if "pi" in found or not found & {"omp", "bun"}:
             return None
