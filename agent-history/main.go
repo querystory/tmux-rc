@@ -271,7 +271,7 @@ func reconcileAll(force bool, only ...string) (ok bool) {
 		copies, err := latestCopies(h, sessions)
 		check(err)
 		for _, files := range copies {
-			check(indexFile(h, files, force))
+			check(indexFile(h, files, force || h.name == "antigravity" && antigravityStale(files[0])))
 		}
 	}
 	entries, err := indexEntries()

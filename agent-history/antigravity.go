@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 )
 
 // What Antigravity CLI keeps about a conversation outside its transcript, which names
@@ -65,9 +64,7 @@ func antigravityIdentity(path string) (id, parent string) {
 }
 
 // antigravitySessions leaves subagents out: which conversation started one is only in
-// the CLI's SQLite files, and they hold nothing a person typed. An entry whose directory
-// or title is no longer what the notes say gets a time that matches no transcript, so it
-// is rebuilt: the notes don't say when they learned it.
+// the CLI's SQLite files, and they hold nothing a person typed.
 func antigravitySessions() ([][]string, error) {
 	var err error
 	if antigravityNotes, err = readAntigravityNotes(); err != nil {
@@ -82,17 +79,20 @@ func antigravitySessions() ([][]string, error) {
 	}
 	var out [][]string
 	for _, c := range conversations {
-		note, entry := antigravityNotes[c.Name()], indexPath("antigravity", "", c.Name())
-		if e, err := ReadEntry(entry); err == nil && (e.Cwd != note.cwd || e.Title != note.title) {
-			if err := os.Chtimes(entry, time.Unix(0, 0), time.Unix(0, 0)); err != nil {
-				return nil, err
-			}
-		}
-		if c.IsDir() && !note.internal {
+		if c.IsDir() && !antigravityNotes[c.Name()].internal {
 			out = append(out, []string{filepath.Join(brain, c.Name(), ".system_generated", "logs", "transcript.jsonl")})
 		}
 	}
 	return out, err
+}
+
+// antigravityStale says a conversation's entry does not hold the directory and title the
+// notes now give, which no date tells: the notes don't say when they learned them.
+func antigravityStale(transcript string) bool {
+	id, _ := antigravityIdentity(transcript)
+	note := antigravityNotes[id]
+	e, err := ReadEntry(indexPath("antigravity", "", id))
+	return err != nil || e.Cwd != note.cwd || e.Title != note.title
 }
 
 // readAntigravityNotes merges three files, the surest word on the directory last: the
