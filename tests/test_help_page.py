@@ -132,8 +132,8 @@ def test_the_sample_is_sound_and_every_part_is_drawn(sample, monkeypatch):
     assert wrong(sample) == []
     page = draw(sample, {r: help_page.pull(r) for r in
                          ("example-org/lending#12", "example-org/lending#15")})
-    for text in ("2 things need a decision from you. 1 pull request can merge on your word. Another 2 "
-                 "sessions look finished",
+    for text in ("2 things need a decision from you. 1 pull request can merge on your word.",
+                 "Another 2 sessions look finished",
                  "3 files · checks pass · approved by ana", "Code 6", "Tests 4", "Docs 1",
                  "1 of your 8 sessions has been quiet for over a week", "Waiting 2 hours",
                  f"{datetime.fromtimestamp(NOW).astimezone():%-I:%M %p}",
@@ -182,6 +182,7 @@ def test_nothing_from_an_agent_or_a_diff_becomes_markup(sample, monkeypatch):
     assert page.count("<script") == page.count("</script>") == 3  # the page's own
     assert 'data-asked="Merge &quot;#12&quot;?"' in page
     assert "could not be read from GitHub" in page
+    assert "can merge on your word" not in page  # the one ready is the one not read
 
 
 def test_names_that_lead_nowhere_are_listed(sample):
