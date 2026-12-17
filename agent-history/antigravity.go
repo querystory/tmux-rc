@@ -88,13 +88,14 @@ func antigravitySessions() ([][]string, error) {
 	return out, err
 }
 
-// antigravityStale says a conversation's entry does not hold the directory and title the
-// notes now give, which no date tells: the notes don't say when they learned them.
+// antigravityStale says a conversation's entry is not of this transcript, or does not
+// hold the directory and title the notes now give. No date tells either: files moved may
+// keep theirs, and the notes don't say when they learned them.
 func antigravityStale(transcript string) bool {
 	id, _ := antigravityIdentity(transcript)
 	note := antigravityNotes[id]
 	e, err := ReadEntry(indexPath("antigravity", "", id))
-	return err != nil || e.ID != id || e.Cwd != note.cwd || e.Title != note.title || !slices.Equal(e.ResumeArgv, antigravityResume(id))
+	return err != nil || e.ID != id || e.Source != transcript || e.Cwd != note.cwd || e.Title != note.title || !slices.Equal(e.ResumeArgv, antigravityResume(id))
 }
 
 // readAntigravityNotes merges three files, the surest word on the directory last: the

@@ -128,6 +128,19 @@ func TestAntigravity(t *testing.T) {
 		t.Error("an older transcript put back was not read")
 	}
 
+	// So is one moved with its times kept, here to another home.
+	stamped, err := os.Stat(path)
+	must(t, err)
+	moveTo := t.TempDir()
+	must(t, os.Rename(filepath.Join(os.Getenv("HOME"), ".gemini"), filepath.Join(moveTo, ".gemini")))
+	t.Setenv("HOME", moveTo)
+	reconcile()
+	now := filepath.Join(antigravityDir(), "brain", listed, ".system_generated/logs/transcript.jsonl")
+	check(t, "source after a move", entry(listed).Source, now)
+	if kept, err := os.Stat(now); err != nil || !kept.ModTime().Equal(stamped.ModTime()) {
+		t.Fatalf("the move did not keep the transcript's time: %v", err)
+	}
+
 	// A listing that can't be read leaves the entries as they are.
 	writeAgy(t, "cache/conversation_metadata.json", `{"conv`)
 	if reconcileAll(true, "antigravity") {
