@@ -35,7 +35,7 @@ from scripts.agent_guard import live_root
 IN_UNIT = "TMUXRC_LIVE_GATE_UNIT"  # set once this runs in a systemd unit of its own
 # GOOD passed check 3 last. PREVIOUS did before it: the way back from a GOOD one that is
 # broken in a way no check sees. MOVING is there while a move is unfinished, and LEFT is the
-# version it started from, which may be the only one that knows the history's format.
+# version that can take the history back for it: `to` is checked out first, and can't.
 GOOD, PREVIOUS, MOVING, LEFT = (
     f"refs/live-gate/{n}" for n in ("good", "previous", "moving", "left"))
 CHECK_S = 180  # how long a version has to show that it works: history beats once a minute
@@ -237,7 +237,7 @@ class Live:
             f"delete {MOVING}\n" if self.sha(MOVING) else ""))
 
     def tree(self, sha: str, tmp: Path) -> Path:
-        """That version's openbus, unpacked."""
+        """That version's openbus, unpacked in a directory named after it."""
         tar = subprocess.run(["git", "-C", str(self.root), "archive", sha, "openbus"],
                              capture_output=True, check=True).stdout
         with tarfile.open(fileobj=io.BytesIO(tar)) as t:
@@ -319,8 +319,8 @@ class Live:
         self.wait_for_chat(chat_s)
         head = self.sha("HEAD")
         self.git("read-tree", "-n", "-m", "-u", head, to)  # would the checkout work?
-        if head != to:  # else this finishes one that was cut off
-            self.git("update-ref", LEFT, head)
+        if undo is not None:
+            self.git("update-ref", LEFT, newer.name)
         self.git("update-ref", MOVING, to)
         if systemctl("stop"):
             raise Stop("systemd didn't stop the app, so nothing was changed.")
@@ -376,11 +376,9 @@ class Live:
         self.git("fetch", "-q", "origin", f"+refs/pull/{number}/head:{ref}", ok=(0, 128))
         return self.sha(ref)
 
-    def heads(self, sha: str, merged: list[str], batches: list[str],
-              names: list[int]) -> dict[int, str]:
+    def heads(self, sha: str, merged: list[str], names: list[int]) -> dict[int, str]:
         """Which commit each pull request named by `sha` is at there. One that can't be told
-        apart is at `sha` itself, so it answers for all that the merge brings. `batches` are
-        the merged heads judged by what is in them."""
+        apart is at `sha` itself, so it answers for all that the merge brings."""
         if len(names) == len(merged) == 1:
             return {names[0]: merged[0]}
         now = {n: self.pull(n) for n in names}
@@ -392,7 +390,7 @@ class Live:
             mine = [head] if head and self.has(head, sha) else [
                 m for m in merged if head and self.has(m, head)]
             at[n] = mine[0] if len(mine) == 1 else sha if mine or not head else ""
-        whole = not set(merged) <= {*at.values(), *batches}
+        whole = not set(merged) <= set(at.values())
         # One that matches nothing was rewritten since, unless each head here has its owner:
         # then it was only mentioned.
         return {n: h or sha for n, h in at.items() if h or whole}
@@ -408,18 +406,21 @@ class Live:
             for sha, parent, merged, names in self.line(tip):
                 files = self.files(parent, sha) & changed
                 # A merge can bring many: main's news, or a batch put together elsewhere.
-                batches = [m for m in merged if on_main(m) or any(
-                    n and not any(map(on_main, ms)) for _, _, ms, n in self.line(m))]
+                # What those name is judged where it is named.
+                within = {m: {n for _, _, ms, ns in self.line(m) if not any(map(on_main, ms))
+                              for n in ns} for m in merged}
+                batches = [m for m in merged if within[m] or on_main(m)]
                 one = len(names) == 1 and not any(map(on_main, merged))
-                if merged == batches != [] and not one:
-                    names = []  # noqa: PLW2901 - it is judged by what is in it
-                elif not names and not tips[tip]:
+                if not one:
+                    names = [] if any(map(on_main, merged)) else [  # noqa: PLW2901
+                        n for n in names if n not in set().union(*within.values())]
+                if not names and not (merged and merged == batches) and not tips[tip]:
                     loose |= files
                 for m in batches:
                     if m not in tips:
                         tips[m] = one
                         todo.append(m)
-                for n, head in self.heads(sha, merged, batches, names).items():
+                for n, head in self.heads(sha, merged, names).items():
                     mine = files if head in (sha, *merged[:len(merged) < 2]) else (
                         files & self.files(f"{parent}...{head}"))
                     for same in [h for number, h in found if number == n]:

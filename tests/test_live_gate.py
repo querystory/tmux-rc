@@ -429,9 +429,25 @@ def test_a_merge_of_several_at_once_matches_each_to_its_head(site):
     assert brings()[0] == unclear  # and then 14 may be the other head's, too
     site.git("update-ref", "refs/pull/13/head", "pr14")  # rewritten since
     assert brings()[0] == unclear
-    # A mention of what they share explains neither.
-    site.git("update-ref", "refs/pull/14/head", "main")
-    assert (13, merge) in brings()[0]
+
+
+@pytest.mark.parametrize("under", ["Under both", "Under both (#14)"])
+def test_a_rewritten_pull_request_keeps_its_warning_beside_one_they_share(site, under):
+    site.git("checkout", "-qb", "pr14", "main")
+    site.commit({"openbus/14.py": "1"}, under)
+    for n in (12, 13):
+        site.git("checkout", "-qb", f"pr{n}", "pr14")
+        site.commit({f"openbus/{n}.py": "1"})
+    for n in (12, 14):
+        site.git("update-ref", f"refs/pull/{n}/head", f"pr{n}")
+    site.git("checkout", "-qb", "rewritten", "main")
+    site.commit({"openbus/13.py": "2"})
+    site.git("update-ref", "refs/pull/13/head", "rewritten")
+    site.git("checkout", "-q", "integration")
+    site.git("commit", "-q", "--allow-empty", "-m", "Rebuilt")
+    site.git("merge", "-q", "--no-ff", "-m", "Merge #12 and #13, on #14", "pr12", "pr13")
+    site.review(13, "yes")
+    stopped(site, f"add: --allow 13@{site.git('rev-parse', 'HEAD')[:12]}$")
 
 
 def test_a_batch_of_squashed_changes_is_judged_one_by_one(site):
@@ -616,7 +632,9 @@ def test_a_step_back_cut_off_half_way_is_finished_not_repeated(site, monkeypatch
     assert "start" in site.verbs
 
 
-def test_a_step_back_cut_off_before_the_history_s_way_back_still_runs_it(site, monkeypatch):
+@pytest.mark.parametrize("retry", ["back", "move"])
+def test_a_step_back_cut_off_before_the_history_s_way_back_still_runs_it(
+        site, monkeypatch, retry):
     was = site.head()
     site.commit({"openbus/history.py": HISTORY.read_text() + NOTES + DROP})
     site.move()
@@ -627,10 +645,15 @@ def test_a_step_back_cut_off_before_the_history_s_way_back_still_runs_it(site, m
     with pytest.raises(ZeroDivisionError):
         site.back()
     assert (site.head(), site.rows()[1]) == (was, 14)  # old code, new format, nothing running
-    monkeypatch.setattr(gate, "systemctl", site.systemctl)
     monkeypatch.setattr(gate, "python", run)
-    assert "works" in site.back()
-    assert (site.head(), site.rows()[1]) == (was, 13)
+    if retry == "move":  # integration has gone on, and the first try at it fails as well
+        new = site.commit({"openbus/history.py": HISTORY.read_text(), "openbus/c.py": ""})
+        monkeypatch.setattr(gate, "systemctl", lambda verb: int(verb == "stop"))
+        with pytest.raises(gate.Stop):
+            site.move()
+    monkeypatch.setattr(gate, "systemctl", site.systemctl)
+    assert "works" in (site.move() if retry == "move" else site.back())
+    assert (site.head(), site.rows()[1]) == (new if retry == "move" else was, 13)
 
 
 def test_a_downgrade_cut_off_half_way_is_finished_by_the_same_move(site):
