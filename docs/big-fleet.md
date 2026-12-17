@@ -82,6 +82,11 @@ to 4,000 characters, so the other vendor sees those too. Images become a placeho
 the model's private reasoning stays behind. On its way to Claude Code, a very long Codex
 conversation also loses middle turns, and a very long single turn its end.
 
+The new agent starts by checking where things stand: it gets a short note with the git branch,
+the uncommitted files, any step that was cut off and the path of the full transcript. It is
+asked to tell you what is done and what is left, then wait for you. That is one turn on the
+account it moved to.
+
 The move is a copy. The old pane keeps running until you exit it, and the original
 conversation stays readable where it was. What a move copies:
 [the design note](design/agent-accounts.md#moving-a-session-to-another-agent).
