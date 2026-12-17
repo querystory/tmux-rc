@@ -17,6 +17,7 @@ import { setupSidebar, SHOW, SORTS } from "/m/sidebar.js";
 import { renderUsage, renderStrip, byUrgency, shownUsage, moreUsage, staleUsage, bareChip } from "/m/usage.js";
 import { renderUsageView, usageDays } from "/m/usage-view.js";
 import { setupAccounts, bareNames } from "/m/accounts.js";
+import { setupHandoff } from "/m/handoff.js";
 import { setupRestore } from "/m/restore.js";
 import { setupStale } from "/m/stale.js";
 import { setupSideBySide } from "/m/side-by-side.js";
@@ -1298,7 +1299,7 @@ function render() {
   const account = pane && accounts.badge(pane.pane_id);
   show("move-pane", !!pane && !onPeer(pane) && accounts.moveTargets(pane.pane_id, pane.tool).length > 0);
   html($("move-pane"), `${licon("users", 18)}<span>Move to another account…${account ? `<small class="acct-on">Now on ${account}</small>` : ""}</span>`);
-  show("move-agent", !onPeer(pane) && !!OTHER_AGENT[pane?.tool] && accounts.moveTargets(pane.pane_id, pane.tool, OTHER_AGENT[pane.tool]).length > 0);
+  show("move-agent", !!pane && !onPeer(pane) && AGENT_TOOLS.has(pane.tool));
   html($("move-agent"), `${licon("bot", 18)}<span>Move to another agent…</span>`);
   markEnding($("detail"), pane);
   text($("pane-location"), pane ? [sessionOf(pane), pane.window_name || pane.pane_id].filter(Boolean).join(" / ") : "Waiting for session state");
@@ -3355,8 +3356,9 @@ const moveSheet = (other) => async () => {
     targets.map((p) => [accounts.chip(p), p.sub, () => other ? consent(p) : move(p)]));
   $("move-dialog").showModal();
 };
-$("move-pane").onclick = moveSheet(false);
-$("move-agent").onclick = moveSheet(true);
+const handoff = setupHandoff({ request, post, accounts, licon, notice, paneUrl, openLaunched, NO_TIMEOUT });
+$("move-pane").onclick = () => { handoff.reset(); moveSheet(false)(); };
+$("move-agent").onclick = () => { closePaneMenu(); handoff.open(panes.find((p) => p.pane_id === active)); };
 window.addEventListener("hashchange", route);
 // An address to show, routed like any move: a news notice's Open, or a tapped push (sw.js,
 // through live.js). Pushed, not set on location.hash, so the bare-list "/m" routes too; the

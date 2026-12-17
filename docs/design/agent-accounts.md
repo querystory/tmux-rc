@@ -308,9 +308,9 @@ the quota that running out of is a main reason to move.
 
 Crossing vendors is a consent decision, unlike an account move. The last step of the sheet
 says the conversation, tool output included, goes from one vendor to the other, and gives
-the transcript's size; nothing is sent before that tap. If the import fails the move is
-refused and nothing is opened. A fallback handoff file for that case, and agents other than
-these two, are left for later.
+the transcript's size; nothing is sent before that tap. AI-compacted handoff across all
+seven harnesses, editable briefs, target-only compaction, and automatic fallback when native
+import fails are designed in [cross-harness handoff](cross-harness-handoff.md).
 
 ## Safety
 

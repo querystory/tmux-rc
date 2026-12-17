@@ -49,7 +49,8 @@ shaped for the phone and carries only the events new since the last parse.
 | `POST /api/panes/{id}/rename` | Rename the pane, its session, or both |
 | `POST /api/panes/{id}/close` | Kill the window that contains the pane |
 | `GET`/`POST /api/panes/{id}/expunge` | Preview, then kill the window and delete the agent session's local files ([design](design/expunge.md)) |
-| `POST /api/panes/{id}/move`, `/exit` | Resume the agent session on another account; type `/exit` into the pane left behind ([design](design/agent-accounts.md)) |
+| `POST /api/panes/{id}/move`, `/exit` | Copy a session to another account, port between Claude Code and Codex, or launch any harness with an AI-compacted handoff brief (`mode: "handoff"`); type `/exit` into the pane left behind ([accounts](design/agent-accounts.md), [handoff](design/cross-harness-handoff.md)) |
+| `GET /api/panes/{id}/handoff/options`, `POST /api/panes/{id}/handoff/preview` | Available target harnesses and source metadata for handoff; build an editable AI handoff brief via the daemon LLM or target-only headless compaction |
 
 ### Sessions, accounts, workspace
 
