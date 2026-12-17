@@ -195,7 +195,10 @@ def stage_copy(src: BinaryIO, out: BinaryIO, last: dict) -> bool:
             cut, boundary = boundary, None
             start = where.get(cut.get("uuid"), 0)
             meta = cut.get("compactMetadata") or {}
-            listed, ends = meta.get("preservedMessages") or {}, meta.get("preservedSegment") or {}
+            listed = meta.get("preservedMessages") or {}
+            ids = listed.get("uuids") or [None]
+            ends = meta.get("preservedSegment") or {**listed, "headUuid": ids[0],
+                                                    "tailUuid": ids[-1]}
             parent[ends.get("headUuid")] = ends.get("anchorUuid")  # where the chain now runs
             if ends.get("anchorUuid") == cut.get("uuid"):  # kept ahead of the summary
                 parent[d.get("uuid")] = ends.get("tailUuid")
