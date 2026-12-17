@@ -332,7 +332,7 @@ def test_a_walk_down_a_counted_picker_is_sent(monkeypatch):
     monkeypatch.setattr(tmux, "capture_pane", lambda *a, **k: f"{tmux.VISIBLE_SCREEN}\n{RESUME}")
     monkeypatch.setattr(tmux, "at_password_prompt", lambda p: False)
     monkeypatch.setattr(tmux, "_run", lambda args, *a, **k: sent.append(args) or "")
-    server.app.state.watcher = SimpleNamespace(request_reparse=reparsed.append)
+    server.app.state.watcher = SimpleNamespace(request_reparse=reparsed.append, states=[])
     read = {"tool": "claude", "question": {
         "prompt": "Resume session (1 of 12)", "answer_style": "cursor", "options": SESSIONS,
         "selected": 1, "keymap": {"next": "Down", "prev": "Up", "select": "Enter"}}}

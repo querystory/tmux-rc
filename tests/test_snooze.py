@@ -277,26 +277,39 @@ def test_http_snooze_wake_and_reply_delivery(tmp_path: Path, monkeypatch: pytest
     assert "snooze" not in w.states[0]
 
 
-def test_only_a_select_the_picker_took_wakes_it(
+def test_a_picker_select_wakes_only_the_question_it_answers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ):
     w, _ = _watcher(tmp_path)
-    card = _cursor(["Soup", "Stew"], 0)
-    card["question"]["keymap"] = {"next": "Down", "prev": "Up", "select": "Tab"}
-    w._publish_states([card], record_history=False)
-    assert w.snooze_pane("%4", None)[0] == "ok"
+
+    def show(prompt: str) -> None:
+        card = _waiting_state(prompt=prompt, answer_style="cursor", selected=0)
+        card["question"]["keymap"] = {"next": "Down", "prev": "Up", "select": "Tab"}
+        w._publish_states([card], record_history=False)
+        assert w.snooze_pane("%4", None)[0] == "ok"
+
+    show("Pick a soup")
     monkeypatch.setattr(server.app.state, "watcher", w, raising=False)
     monkeypatch.setattr(tmux, "find_pane", lambda _p: SimpleNamespace(id="%4", pid="100"))
     monkeypatch.setattr(tmux, "send_keys", lambda *_a, **_kw: None)
-    client = TestClient(server.app)
-    for keys, literal, after, asleep in (
-            ("Down", False, "moved", True), ("Tab", True, "filtered", True),
-            ("Tab", False, "read", True), ("Tab", False, "redrawn", False)):
-        monkeypatch.setattr(server, "_picker_after", lambda *_a, p=after: {"picker": p})
-        assert client.post("/api/panes/%254/send", json={
+    monkeypatch.setattr(server, "_picker_after", lambda *_a: {"picker": "moved"})
+
+    def send(keys: str, *, literal: bool = False) -> None:
+        assert TestClient(server.app).post("/api/panes/%254/send", json={
             "keys": keys, "enter": False, "literal": literal, "picker": "read",
         }).status_code == 200
-        assert w.is_snoozed("%4") is asleep, (keys, after)
+
+    send("Down")
+    send("Tab", literal=True)  # typed into the search box
+    assert w.is_snoozed("%4")
+    send("Tab")
+    assert not w.is_snoozed("%4")
+
+    # The next picker, snoozed from another phone while this select waits for the redraw.
+    show("Pick a soup")
+    monkeypatch.setattr(server, "_picker_after", lambda *_a: show("Pick a bread") or {})
+    send("Tab")
+    assert w.is_snoozed("%4")
 
 
 def test_malformed_picker_options_do_not_crash_publish(tmp_path: Path):
@@ -370,39 +383,6 @@ def test_retired_unread_startup_parse_keeps_saved_snooze_pending(tmp_path: Path)
     assert w2.states[0]["snooze"] == {"until": until}
 
 
-def _cursor(options: list[str], selected: int, prompt: str = "Pick a recipe") -> dict:
-    return _waiting_state(prompt=prompt, answer_style="cursor", options=options,
-                          selected=selected)
-
-
-def test_scrolling_a_long_picker_keeps_it_snoozed_across_a_restart(tmp_path: Path):
-    w, h = _watcher(tmp_path)
-    w._publish_states([_cursor(["Soup", "Stew", "Curry"], 2)], record_history=False)
-    assert w.snooze_pane("%4", None)[0] == "ok"
-    for window, at in ((["Stew", "Curry", "Salad"], 2), (["Salad", "Bread", "Pie"], 2),
-                       (["Curry", "Salad"], 0)):
-        w._publish_states([_cursor(window, at)], record_history=False)
-        assert w.is_snoozed("%4"), window
-    assert w._write_snoozes()
-    w2 = Watcher(None, use_llm=False, history=h)
-    w2._load_checkpoints("srv-1", None)
-    w2._server = "srv-1"
-    w2._publish_states([_cursor(["Curry", "Salad"], 0)], record_history=False)
-    assert w2.is_snoozed("%4")
-
-
-def test_new_choices_that_share_a_row_wake_the_pane(tmp_path: Path):
-    w, _ = _watcher(tmp_path)
-    for new in (_cursor(["Stew", "Curry"], 0), _cursor(["Cake", "Pie"], 1),
-                _cursor(["Stew", "Curry"], 1, "Delete a recipe")):
-        w._publish_states([_cursor(["Soup", "Stew"], 0)], record_history=False)
-        ask_id = w.states[0]["ask_id"]
-        assert w.snooze_pane("%4", None)[0] == "ok"
-        w._publish_states([new], record_history=False)
-        assert not w.is_snoozed("%4"), new["question"]
-        assert w.snooze_pane("%4", None, ask_id=ask_id)[0] == "ask_mismatch"
-
-
 def _busy(h: History, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(h, "connect",
                         MagicMock(side_effect=sqlite3.OperationalError("database is locked")))
@@ -439,6 +419,19 @@ def test_a_snooze_the_database_refused_replaces_the_row_later(
     with pytest.raises(OSError):  # a tick that can't read the panes still catches up
         w._tick()
     assert [r["until"] for r in h.load_snoozes().values()] == [until]
+
+
+def test_saved_snoozes_load_even_if_checkpoint_cleanup_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+):
+    w, h = _watcher(tmp_path)
+    assert w.snooze_pane("%4", None)[0] == "ok"
+    monkeypatch.setattr(h, "delete_checkpoints", MagicMock(side_effect=sqlite3.OperationalError))
+    w2 = Watcher(None, use_llm=False, history=h)
+    w2._load_checkpoints("srv-1", [SimpleNamespace(id="%4", pid="100")])
+    w2._server = "srv-1"
+    w2._publish_states([_waiting_state()], record_history=False)
+    assert w2.is_snoozed("%4")
 
 
 def test_a_reply_during_startup_drops_the_saved_snooze(tmp_path: Path):

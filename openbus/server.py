@@ -1352,6 +1352,9 @@ def send(pane_id: str, body: SendBody, request: Request):
             raise HTTPException(409, str(e)) from e
         raise
     _audit(request, "send_keys", pane_id, detail, body.keys)
+    # Before the waits below, which can outlast this question and see the next one snoozed.
+    if _replied(w, pane.id, body):
+        w.wake_pane(pane.id)
     # A walk's step forces a second reparse once /send has read the redraw back: the one
     # pane_input forced as the key was queued can read the answered dialog still up.
     after = {} if body.picker is None else _picker_after(pane.id, body)
@@ -1361,8 +1364,6 @@ def send(pane_id: str, body: SendBody, request: Request):
     # instead of waiting on an agent that never heard it.
     if shown and shown[0] is not None and not _redrawn(pane.id, shown[0]):
         after = {"took": False}
-    elif _replied(w, pane.id, body, after):
-        w.wake_pane(pane.id)
     return {"ok": True, **after}
 
 
@@ -1384,18 +1385,16 @@ def _redrawn(pane_id: str, before: str) -> bool:
     return False
 
 
-def _replied(w, pane_id: str, body: SendBody, after: dict) -> bool:
-    """Whether the keys delivered were a reply, which wakes a snoozed pane: an accepted menu
-    answer, a submitted draft, an Enter, or a walk's select the picker took. Typing and a
-    walk's other steps are not."""
+def _replied(w, pane_id: str, body: SendBody) -> bool:
+    """Whether the keys delivered were a reply, which wakes a snoozed pane even if the agent
+    ignores it: a menu answer, a submitted draft, an Enter, or a walk's select. Typing and
+    a walk's other steps are not."""
     if body.question or body.enter:
         return True
     if body.literal:
         return False
     if body.picker is None:
         return body.keys in ("Enter", "KPEnter", "C-m")
-    if after.get("picker") == body.picker:
-        return False
     q = next((s.get("question") for s in w.states if s.get("pane_id") == pane_id), None)
     keymap = q.get("keymap") if isinstance(q, dict) else None
     return isinstance(keymap, dict) and body.keys == keymap.get("select")
