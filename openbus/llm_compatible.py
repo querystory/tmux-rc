@@ -23,7 +23,9 @@ class ClassifierHTTPError(Exception):
 
 
 class InvalidCompletionError(ValueError):
-    pass
+    def __init__(self, usage=None) -> None:
+        super().__init__()
+        self.usage = usage  # (in, cached, out, cost) when an unusable reply was still billed
 
 
 @dataclass(frozen=True)

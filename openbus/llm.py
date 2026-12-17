@@ -66,12 +66,23 @@ _COMPAT_OUT_PER_M = float(os.environ.get("TMUXRC_OUT_PER_M", "0"))
 # introspection). We had this data in every response's usage_metadata and were throwing
 # it away — now it's recorded. Live totals also kept in-memory (see usage_totals()).
 # Each line names its feature (`kind`), so `make llm-costs` can price one feature alone.
+class _Ledger(logging.Handler):
+    """Opened per line, so an eval can name the daemon's log after this module loads, and a
+    path that can't be written costs a warning, not the call. New files are owner-only."""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            path = Path(metrics_log())
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with open(path, "a", opener=partial(os.open, mode=0o600)) as f:
+                f.write(record.getMessage() + "\n")
+        except OSError as e:
+            logger.warning("LLM metrics log not written: %s", e)
+
+
 _metrics = logging.getLogger("openbus.llm.metrics")
 if not _metrics.handlers:
-    Path(metrics_log()).parent.mkdir(parents=True, exist_ok=True)
-    _mh = logging.FileHandler(metrics_log())
-    _mh.setFormatter(logging.Formatter("%(message)s"))
-    _metrics.addHandler(_mh)
+    _metrics.addHandler(_Ledger())
     _metrics.setLevel(logging.INFO)
     _metrics.propagate = False
 
@@ -458,7 +469,7 @@ def _complete(
     resp = _generate(model=_MODEL, contents=parts, config=types.GenerateContentConfig(**config))
     answer = resp.text
     if not isinstance(answer, str) or not answer.strip():
-        raise llm_compatible.InvalidCompletionError
+        raise llm_compatible.InvalidCompletionError(_tokens_cost(resp))
     return answer, _tokens_cost(resp)
 
 
@@ -546,7 +557,7 @@ def classify_text(
                f"OUT: {json.dumps(result)}")
     except Exception as e:  # noqa: BLE001 - parse pass must never break the watcher
         _trace(epoch, f"ERROR on IN [{who}]: {text[-500:]!r}")
-        if usage:  # an answer that would not parse was still billed
+        if usage := usage or getattr(e, "usage", None):  # an unusable answer was still billed
             _record(usage, backend, model, kind)
         msg = _failure(e, t0, backend, kind, epoch)
         if model is not None:
@@ -592,6 +603,8 @@ def one_sentence(prompt: str, kind: str = "summary") -> str | None:
         backend, model = (endpoint.api, endpoint.model) if endpoint else (provider(), _MODEL)
         answer, usage = _complete(endpoint, None, prompt)
     except Exception as e:  # noqa: BLE001
+        if usage := getattr(e, "usage", None):
+            _record(usage, backend, model, kind)
         _failure(e, t0, backend, kind, epoch)
         return None
     _record(usage, backend, model, kind)
@@ -621,7 +634,7 @@ def _log_usage(kind: str, backend: str, model: str, usage) -> None:
     in_tok, cached, out_tok, cost = usage
     _metrics.info(json.dumps({
         "ts": time.time(), "kind": kind, "provider": backend, "model": model,
-        "in": in_tok, "cached": cached, "out": out_tok, "cost": round(cost, 6),
+        "in": in_tok, "cached": cached, "out": out_tok, "cost": cost,
     }))
 
 
