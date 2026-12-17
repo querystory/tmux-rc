@@ -127,6 +127,7 @@ def test_what_no_quote_bears_out_is_dropped():
         finding("The other agent's words?", ("Yes", "at 190 degrees for"), None),
         finding("Never said?", ("Yes", "Bake the loaf twice over"), None),
         finding("Another number?", ("Yes", "loaf at +220 degrees for"), None),
+        finding("Half a word?", None, ("Wet", "rumb was wet in the mid")),
         finding("Too short to mean a thing?", ("Yes", "35"), None),
         finding("A list?", ("Yes", "at 220 degrees for"), answers=["Yes", "No"]),
         finding("Half an answer?", ("Yes", "at 220 degrees for"), ("No", "x"),
@@ -147,6 +148,8 @@ def test_a_sign_tells_two_answers_apart():
                                 ("20", "it at 20 degrees"))]}
     got = quick_read._checked(out, said, NAMES)["findings"][0]
     assert (got["kind"], [a["answer"] for a in got["answers"]]) == ("differ", ["-20", "20"])
+    out = {"findings": [finding("How cold?", ("20", "20 degrees"), None)]}  # from its sign on
+    assert quick_read._checked(out, said, NAMES)["findings"] == []
 
 
 def test_a_finding_is_filed_by_who_answered_and_what():

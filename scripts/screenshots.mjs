@@ -482,9 +482,12 @@ function stubVoice(socket) {
 
 mkdirSync(out, { recursive: true });
 async function readRun(page) {
-  const app = IS_BASE && await (await page.request.get(new URL("/m/side-by-side.js", page.url()).href)).text();
-  if (IS_BASE && !app.includes("Compare these")) return SKIP; // the base tree predates it: a new shot, not a changed one
-  await loud(compareRun(page), "no comparison");
+  const had = !IS_BASE || await loud(page.request.get(new URL("/m/side-by-side.js", page.url()).href).then(async (r) => {
+    if (!r.ok() && r.status() !== 404) throw new Error(`HTTP ${r.status()}`);
+    return r.ok() && (await r.text()).includes("Compare these");
+  }), "the base's view could not be read");
+  if (!had) return SKIP; // the base tree predates it: a new shot, not a changed one
+  await loud(page.waitForSelector(".cmp"), "no comparison"); // not its thumbnails: CI's demo has none
   await loud(readThese(page), "no quick read");
 }
 async function readThese(page) {
