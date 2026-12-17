@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { sendIntent, movedOn } from "../web/m/pane-model.js";
+import { sendIntent, movedOn, pageMoved } from "../web/m/pane-model.js";
 
 const panes = [{ pane_id: "%1", tool: "claude" }, { pane_id: "%2", tool: null }, { pane_id: "%3", tool: "codex" }];
 const ask = (text, pane = "%1", intent = "send") => sendIntent({ intent, pane, text }, panes);
@@ -37,4 +37,15 @@ test("a pane that is gone has moved on, as has one asking nothing now", () => {
   assert.match(movedOn(undefined, { asked: "Merge?" }), /^It is gone/);
   assert.match(movedOn({ ...panes[0], activity: "running" }, { asked: "Merge?", birth: "" }), /^It has stopped asking/); // answered, now at work
   assert.equal(movedOn({ ...panes[0], activity: "waiting", question: { prompt: "Merge?" } }, { asked: "Merge?" }), "");
+});
+
+test("a page's pane moved on: a missing one once its machine listed its panes, an unread one by its process only", () => {
+  const w = { asked: "Merge?", birth: "7" }, read = { ...panes[0], birth: "7", parsed_at: 1, activity: "waiting", question: { prompt: "Merge?" } };
+  assert.equal(pageMoved(w, undefined, false), false); // its machine is reconnecting
+  assert.equal(pageMoved(w, undefined, true), true);
+  assert.equal(pageMoved(w, read, true), false);
+  assert.equal(pageMoved(w, { ...read, activity: "running", question: null }, true), true);
+  const unread = { ...panes[0], birth: "7" }; // no question yet, as it has not been read
+  assert.equal(pageMoved(w, unread, true), false);
+  assert.equal(pageMoved(w, { ...unread, birth: "8" }, true), true); // another process in it
 });

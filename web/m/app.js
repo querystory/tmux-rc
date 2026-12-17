@@ -6,7 +6,7 @@ import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, bl
 import { answerBody, pickCursorRow, STALE, UNTAKEN } from "/cursor-pick.js";
 import { setupPush } from "/push.js";
 import { linkGroups, askLink } from "/pr-links.js";
-import { needsYou, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, newestFirst, stillOnPane, paneName, AGENT_TOOLS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, movedOn, loadedAssetVersion } from "/m/pane-model.js";
+import { needsYou, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, newestFirst, stillOnPane, paneName, AGENT_TOOLS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, pageMoved, loadedAssetVersion } from "/m/pane-model.js";
 import { tabIcon } from "/tab-icon.js";
 import { digestHtml } from "/m/digest.js";
 import { parseHash, formatHash, dropOneShots, historyMode, PAGES, scratchUrl } from "/m/url-state.js";
@@ -927,15 +927,10 @@ try { scratchView = localStorage.getItem("tmuxrc-scratch-view") || "grid"; } cat
 const tellScratch = () => [scratchFrame, viewer.querySelector("iframe")].forEach((f) => f?.contentWindow?.postMessage({ view: scratchView, light: document.documentElement.classList.contains("light") }, "*")); // their origin is opaque
 scratchFrame.addEventListener("load", tellScratch);
 // The page the viewer opened may name what it was made for, as its send buttons do ({ pane, asked,
-// birth }): it hears, now and on each state, which of those panes moved on since (movedOn), and no more.
-// A pane not yet read since the daemon started has no question yet, so only its process counts;
-// one missing is gone only once its machine has listed its panes (as the pane view waits).
+// birth }): it hears, now and on each state, which of those panes moved on since (pageMoved), and no more.
 const tellMoved = () => {
   const f = viewer.querySelector("iframe");
-  if (loaded && f?.watch) f.contentWindow?.postMessage({ moved: f.watch.map(({ pane, asked, birth }) => {
-    const p = panes.find((x) => x.pane_id === pane);
-    return p ? !!movedOn(p, panePending(p) ? { birth } : { asked, birth }) : booted && peerOf(pane)?.booted !== false;
-  }) }, "*");
+  if (loaded && f?.watch) f.contentWindow?.postMessage({ moved: f.watch.map((w) => pageMoved(w, panes.find((p) => p.pane_id === w.pane), booted && peerOf(w.pane)?.booted !== false)) }, "*");
 };
 // Only the gallery is heard: it opens a pane, keeps its view, or opens one of its pages, a path
 // under /scratch/ here and nothing else (url-state.js). A page the viewer shows (a page still
@@ -950,7 +945,7 @@ addEventListener("message", (e) => {
   // is the page the sheet names. Its origin is opaque, so "null".
   if (typeof e.data?.scrolled === "number" && e.source === viewer.querySelector("iframe")?.contentWindow) viewer.querySelector("iframe").scrolled = e.data.scrolled; // where a reload puts it
   if (intent) return e.source === viewer.querySelector("iframe")?.contentWindow && e.origin === "null" && !$("send-dialog").open && askSend(sendIntent(e.data, panes));
-  if (Array.isArray(e.data?.watch) && e.source === shown?.contentWindow && e.origin === "null") { shown.watch = e.data.watch.slice(0, 100).map((w) => ({ pane: w?.pane, asked: w?.asked, birth: w?.birth })); return tellMoved(); }
+  if (Array.isArray(e.data?.watch) && e.source === shown?.contentWindow && e.origin === "null") { shown.watch = e.data.watch.slice(0, 100).map((w) => ({ pane: String(w?.pane), asked: w?.asked, birth: w?.birth })); return tellMoved(); }
   if (/^([\w-]+:)?%\d+$/.test(pane) && [scratchFrame, viewer.querySelector("iframe")].some((f) => f?.contentWindow === e.source)) navigate(pane, "summary", { draft: offered });
   if (e.source !== scratchFrame.contentWindow) return;
   if (["grid", "list"].includes(view)) { scratchView = view; try { localStorage.setItem("tmuxrc-scratch-view", view); } catch {} }
