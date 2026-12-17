@@ -28,25 +28,27 @@ test("moves run one at a time, and a failure stays on its row", async () => {
 });
 
 test("Stop lets the running move finish and starts no other", async () => {
-  const rows = [{}, {}, {}], done = [];
+  const rows = [{}, {}, { why: "Not moved: no" }], done = [];
   let stop = false;
   await moveAll(rows, async (r) => { stop = true; await null; done.push(r); return { pane_id: "%1" }; }, "Personal", () => stop, () => {});
-  assert.deepEqual([done.length, ...rows.map((r) => r.now)], [1, "moved", undefined, undefined]);
+  assert.deepEqual([done.length, ...rows.map((r) => r.now)], [1, "moved", undefined, "refused"]);
 });
 
 test("a move names the other agent only when it changes agents", async () => {
   const sent = [], agent = mover({ post: (url, body) => sent.push(body), paneUrl: () => "", slow: 0 });
   agent.move({ tool: "claude", birth: "1" }, "s", { dir: "~/.claude-b", provider: "claude" });
   agent.move({ tool: "claude", birth: "1" }, "s", { dir: "~/.codex", provider: "codex" });
+  agent.exit({ birth: "1" }, "s");
+  assert.deepEqual(sent.pop(), { birth: "1", session_id: "s" }); // /exit is held to the pane and session that moved
   assert.deepEqual(sent, [{ dir: "~/.claude-b", birth: "1", session_id: "s" }, { dir: "~/.codex", birth: "1", session_id: "s", agent: "codex" }]);
 });
 
 const demo = await import("../scripts/demo_browser.mjs").catch(() => null);
 
 test("the sheet, from a full account's card to its old panes", { skip: !demo && "no Playwright", timeout: 120000 }, async () => {
-  const api = await demo.startDemo(undefined, { TMUXRC_DEMO_ACCOUNTS: "2" }), sent = [];
+  const api = await demo.startDemo(undefined, { TMUXRC_DEMO_ACCOUNTS: "2" }), sent = [], exits = [];
   const paneOf = (r) => decodeURIComponent(r.request().url().match(/panes\/([^/]+)/)[1]);
-  let hold = null, exits = 0;
+  let hold = null;
   try {
     const page = await api.open(demo.PHONE, "light", "", undefined, async (page) => {
       await page.route("**/api/usage*", async (r) => {
@@ -56,7 +58,10 @@ test("the sheet, from a full account's card to its old panes", { skip: !demo && 
       });
       await page.route("**/api/panes/*/expunge*", (r) => r.fulfill({ json: { session_id: `s-${paneOf(r)}`, size: 2e6 } }));
       await page.route("**/api/panes/*/move", async (r) => { sent.push([paneOf(r), r.request().postDataJSON()]); await hold; await r.fulfill({ json: { pane_id: "%9" } }); });
-      await page.route("**/api/panes/*/exit", (r) => r.fulfill(exits++ ? { json: { ok: true } } : { status: 409, json: { detail: "this pane is running a different session now" } }));
+      await page.route("**/api/panes/*/exit", async (r) => {
+        exits.push([paneOf(r), r.request().postDataJSON()]); await hold;
+        await r.fulfill(exits.length > 1 ? { json: { ok: true } } : { status: 409, json: { detail: "this pane is running a different session now" } });
+      });
     });
     const tap = (selector) => page.locator(`#moves-dialog ${selector}`).first().click({ force: true }), foot = (text) => page.locator(".mv-foot p", { hasText: text }).waitFor();
     await page.click(".mv-go");
@@ -88,10 +93,21 @@ test("the sheet, from a full account's card to its old panes", { skip: !demo && 
     assert.equal(await page.textContent("#moves-title"), `1 of ${n} moved to Personal`);
     assert.equal(sent.length, 1);
     assert.equal(sent[0][1].session_id, `s-${sent[0][0]}`);
-    assert.equal(exits, 0); // the old pane is left alone until its own button
+    assert.deepEqual(exits, []); // the old pane is left alone until its own button
 
     await tap("[data-exit]"); await page.getByText("Old pane not exited: this pane is running a different session now").waitFor();
     await tap("[data-exit]"); await page.getByText("Typed /exit in the old pane").waitFor();
-    assert.equal(exits, 2);
+    const { birth, session_id } = sent[0][1];
+    assert.deepEqual(exits, Array(2).fill([sent[0][0], { birth, session_id }])); // the old pane's, not the new one's
+
+    // An exit still running when its results are closed leaves the next batch's sheet alone.
+    const again = async () => { await page.click(".mv-go"); await page.waitForSelector("#moves-dialog[open] label input"); };
+    await tap('[data-act="done"]'); await again();
+    await page.locator("#moves-dialog input").first().check(); await tap('[data-to="0"]'); await tap('[data-act="move"]');
+    await page.waitForSelector("[data-exit]");
+    hold = new Promise((r) => { release = r; });
+    await tap("[data-exit]"); await tap("#close-moves"); await again();
+    const answered = page.waitForResponse("**/exit"); release(); await answered; await page.waitForTimeout(200);
+    assert.equal(await page.locator("#moves-dialog label input").count(), work.panes.length);
   } finally { await api.close(); }
 });

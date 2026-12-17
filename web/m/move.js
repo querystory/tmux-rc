@@ -22,8 +22,8 @@ export const mover = ({ request, post, paneUrl, slow }) => ({
 // One at a time, each row keeping its own outcome: a failure is said on its row and the rest go on.
 export async function moveAll(rows, move, name, stopping, draw) {
   for (const r of rows) {
-    if (stopping()) return;
-    if (!r.why) {
+    if (!r.why) { // else refused before the line began, which a stop does not hide
+      if (stopping()) continue;
       r.now = "moving"; draw();
       try { r.opened = (await move(r)).pane_id; } catch (e) {
         r.why = e.copied ? `Not moved: ${name} already has an older copy, from ${since({ state_since: e.copied })} ago. Move it from its own pane to replace${e.resumable ? " or resume" : ""} that copy.` : failure("Not moved", MAYBE_MOVED, e);
@@ -135,11 +135,12 @@ export function setupMoves({ dialog, agent, accounts, panes, usage, states, lico
     note(`${KEEP}${back.length ? ` ${back.length === 1 ? "1 was" : `${back.length} were`} quota blocked and will carry on by ${back.length === 1 ? "itself" : "themselves"}${at.size === 1 && back[0].pane.resets ? ` (resets ${back[0].pane.resets})` : ""}.` : ""}`);
   }
   async function exit(r, i) {
-    const shown = list, show = () => { if (shown !== list || !dialog.open) return; settled(); body.querySelector(`[data-exit="${i}"], [data-open="${i}"]`)?.focus({ preventScroll: true }); };
+    const results = step, gone = () => results !== step || !dialog.open; // closed, or another batch is on the sheet
+    const show = () => { if (gone()) return; settled(); (body.querySelector(`[data-exit="${i}"]`) || body.querySelector(`[data-open="${i}"]`)).focus({ preventScroll: true }); };
     r.leaving = true; r.stays = ""; show();
     try { await agent.exit(r.pane, r.session_id); r.left = "Typed /exit in the old pane"; } catch (e) { r.stays = failure("Old pane not exited", "the old pane may have exited.", e); }
     r.leaving = false; show();
-    if (r.stays && (shown !== list || !dialog.open)) notice(`${paneName(r.pane)}: ${r.stays}`, 6000);
+    if (r.stays && gone()) notice(`${paneName(r.pane)}: ${r.stays}`, 6000);
   }
   const close = () => { if (!running) return dialog.close(); why(stopping ? "One is still being moved. Close this once it is done." : "One is being moved. Stop after it, then close."); };
   shut.onclick = close;
@@ -164,8 +165,9 @@ export function setupMoves({ dialog, agent, accounts, panes, usage, states, lico
     if (running) return dialog.showModal(); // a browser may close it over our refusal
     from = accounts.profile(dir); to = null;
     if (!offered(from)) return notice("There is nothing to move off it now, or nowhere to move it.", 6000);
-    const found = mine(from).sort(newestFirst);
-    rows = order.flatMap((state) => found.filter((p) => FILTERS[state](p)).map((pane) => ({ pane, state, on: false }))); // the sheet's order, so the moves' too
+    const now = Date.now(); // one clock, so each pane is in exactly one section
+    rows = mine(from).sort(newestFirst).map((pane) => ({ pane, state: order.find((s) => FILTERS[s](pane, now)), on: false }))
+      .sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state)); // the sheet's order, so the moves' too
     targets = [from.provider, OTHER_AGENT[from.provider]].flatMap((t) => accounts.moveTargets(rows[0].pane.pane_id, from.provider, t));
     pick();
   }
