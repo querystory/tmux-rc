@@ -76,9 +76,9 @@ test("the sheet, from a full account's card to its old panes", { skip: !demo && 
     assert.equal(await page.locator("#moves-dialog input").count(), work.panes.length); // whatever its state, each is listed
     assert.equal(await page.locator("#moves-dialog input:checked").count(), 0); // nothing is ticked for you
     await tap('[data-act="move"]'); await foot("Tick the sessions to move first."); // greyed, it says why
-    await tap('[data-all="attention"]');
+    await tap('[data-all="attention"]'); await tap('[data-all="blocked"]');
     const n = await page.locator("#moves-dialog input:checked").count();
-    assert.ok(n > 1);
+    assert.ok(n > 2);
     await tap('[data-act="move"]'); await foot("Choose Personal or Codex first.");
 
     await tap('[data-to="1"]'); await tap('[data-act="move"]'); // to the other vendor: the consent first
@@ -88,19 +88,22 @@ test("the sheet, from a full account's card to its old panes", { skip: !demo && 
     await tap("#moves-back");
     assert.equal(await page.locator("#moves-dialog input:checked").count(), n); // the picks are kept
 
-    let release; hold = new Promise((r) => { release = r; });
+    const held = () => { let go; hold = new Promise((r) => { go = r; }); return go; };
+    let release = held();
     await tap('[data-to="0"]'); await tap('[data-act="move"]');
     await page.waitForSelector(".mv-spin");
-    await page.setViewportSize({ width: 640, height: 260 }); // a phone on its side: Stop stays in reach
+    await page.setViewportSize({ width: 640, height: 260 }); // a phone on its side: Stop stays in reach as the line advances
+    const first = release; release = held(); first();
+    await page.waitForSelector(".mv-s.moved + .mv-s .mv-spin");
     const stop = await page.locator('[data-act="stop"]').boundingBox();
-    assert.ok(stop.y + stop.height <= 260 && await page.locator("#moves-dialog").evaluate((d) => d.scrollHeight <= d.clientHeight));
+    assert.ok(stop.y > 0 && stop.y + stop.height <= 260);
     await page.setViewportSize(demo.PHONE);
     await tap("#close-moves"); await foot("One is being moved."); // it stays open
     await page.keyboard.press("Escape"); assert.ok(await page.locator("#moves-dialog[open]").count());
     await tap('[data-act="stop"]'); release();
     await page.waitForSelector('[data-act="done"]');
-    assert.equal(await page.textContent("#moves-title"), `1 of ${n} moved to Personal`);
-    assert.equal(sent.length, 1);
+    assert.equal(await page.textContent("#moves-title"), `2 of ${n} moved to Personal`);
+    assert.equal(sent.length, 2);
     assert.equal(sent[0][1].session_id, `s-${sent[0][0]}`);
     assert.deepEqual(exits, []); // the old pane is left alone until its own button
 
@@ -113,12 +116,14 @@ test("the sheet, from a full account's card to its old panes", { skip: !demo && 
     await tap('[data-act="done"]'); await page.click(".mv-go"); await page.waitForSelector("#moves-dialog[open] label input");
     await page.locator("#moves-dialog input").first().check(); await tap('[data-to="0"]'); await tap('[data-act="move"]');
     await page.waitForSelector("[data-exit]");
-    hold = new Promise((r) => { release = r; });
+    release = held();
     await tap("[data-exit]"); await tap("[data-open]"); await foot("Still typing /exit");
     for (const leave of [() => tap("#close-moves"), () => tap('[data-act="done"]'), () => page.keyboard.press("Escape")]) {
       await leave(); assert.ok(await page.locator("#moves-dialog[open] [data-open]").count());
     }
-    await page.locator('[data-act="done"]').focus(); release();
+    await page.locator('[data-act="done"]').focus();
+    assert.notEqual(await page.locator(".mv-foot [data-why-line]").evaluate((p) => { p.textContent = ""; return getComputedStyle(p).display; }), "none"); // live before it is filled
+    release();
     await page.locator(".mv-old", { hasText: "Old pane not exited" }).waitFor(); await foot("Old pane not exited"); // on its row, and announced
     assert.equal(await page.evaluate(() => document.activeElement.dataset.act), "done");
   } finally { await api.close(); }
