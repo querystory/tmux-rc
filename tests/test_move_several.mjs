@@ -91,6 +91,10 @@ test("the sheet, from a full account's card to its old panes", { skip: !demo && 
     let release; hold = new Promise((r) => { release = r; });
     await tap('[data-to="0"]'); await tap('[data-act="move"]');
     await page.waitForSelector(".mv-spin");
+    await page.setViewportSize({ width: 640, height: 260 }); // a phone on its side: Stop stays in reach
+    const stop = await page.locator('[data-act="stop"]').boundingBox();
+    assert.ok(stop.y + stop.height <= 260 && await page.locator("#moves-dialog").evaluate((d) => d.scrollHeight <= d.clientHeight));
+    await page.setViewportSize(demo.PHONE);
     await tap("#close-moves"); await foot("One is being moved."); // it stays open
     await page.keyboard.press("Escape"); assert.ok(await page.locator("#moves-dialog[open]").count());
     await tap('[data-act="stop"]'); release();

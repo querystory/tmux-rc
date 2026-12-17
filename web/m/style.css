@@ -1513,11 +1513,12 @@ dialog .acct-check.locked { opacity: .6; cursor: default; }
 .mv-foot { flex: none; margin: 0 -20px; padding: 10px 20px max(16px, env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
 .mv-foot h3 { margin: 0; font-size: 13px; font-weight: 600; }
 .mv-foot .acct-pick { max-height: max(54px, 26dvh); overflow-y: auto; } /* many accounts leave the list its room */
-@media (max-height: 520px) { #moves-dialog[open] { display: block; overflow-y: auto; } #moves-dialog .panel-body { max-height: none; overflow: visible; } } /* a phone on its side: the whole sheet scrolls */
+/* A phone on its side: the whole sheet scrolls, but while moving, where Stop stays in reach. */
+@media (max-height: 520px) { #moves-dialog[open]:not(:has([data-act="stop"])) { display: block; overflow-y: auto; } #moves-dialog:not(:has([data-act="stop"])) .panel-body { max-height: none; overflow: visible; } }
 .mv-foot .acct-pick button { min-height: 48px; }
 .mv-foot .acct-pick small { display: block; font-size: 12px; color: var(--muted); }
 .mv-foot p { margin: 0 0 8px; font-size: 12.5px; line-height: 1.4; color: var(--muted); }
-.mv-foot p.why:empty { display: none; }
+.mv-foot p.why:empty { margin: 0; } /* not display: none, or a screen reader misses what it is filled with */
 .mv-foot p.why { color: var(--fg); font-weight: 600; }
 .mv-foot > button { width: 100%; min-height: 46px; border-radius: 8px; font-weight: 600; }
 .mv-foot > [data-act="stop"], .mv-old button { border: 1px solid var(--line); background: var(--surface); }
