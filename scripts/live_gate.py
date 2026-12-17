@@ -210,9 +210,11 @@ class Live:
     def last_good(self) -> str:
         """The good version to go back to from what is checked out, or nothing. After a move
         that was cut off it can be the one checked out: the app may not run it yet."""
-        head = self.sha("HEAD")
-        return next((s for s in map(self.sha, (GOOD, PREVIOUS)) if s and s != head),
-                    self.sha(GOOD) if self.sha(MOVING) else "")
+        head, good, moving = map(self.sha, ("HEAD", GOOD, MOVING))
+        if moving and moving != head:  # cut off before its checkout: nothing replaced GOOD
+            return good
+        return next((s for s in (good, self.sha(PREVIOUS)) if s and s != head),
+                    good if moving else "")
 
     def mark(self, sha: str) -> None:
         """Good, and the move there finished, in one go."""

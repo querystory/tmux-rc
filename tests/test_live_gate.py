@@ -370,12 +370,14 @@ def test_live_stays_put_when_nothing_could_be_gone_back_to(site):
 
 
 def test_nothing_changes_under_an_app_that_would_not_stop(site):
-    was = site.head()
     site.commit({"openbus/new.py": ""})
+    site.move()
+    was = site.head()
+    site.commit({"openbus/newer.py": ""})
     site.refuses = "stop"
     with pytest.raises(gate.Stop, match="didn't stop"):
         site.move()
-    assert site.head() == was
+    assert site.head() == was == gate.Live(site.root).last_good()  # not the one before it
 
 
 def test_a_step_back_that_did_not_start_can_be_tried_again(site, monkeypatch):
