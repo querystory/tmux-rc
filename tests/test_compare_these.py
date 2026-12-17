@@ -126,6 +126,7 @@ def test_what_no_quote_bears_out_is_dropped():
         finding("Real?", ("Yes", "at 220 degrees for"), ("No", "at 190 degrees for")),
         finding("The other agent's words?", ("Yes", "at 190 degrees for"), None),
         finding("Never said?", ("Yes", "Bake the loaf twice over"), None),
+        finding("Another number?", ("Yes", "loaf at +220 degrees for"), None),
         finding("Too short to mean a thing?", ("Yes", "35"), None),
         finding("A list?", ("Yes", "at 220 degrees for"), answers=["Yes", "No"]),
         finding("Half an answer?", ("Yes", "at 220 degrees for"), ("No", "x"),

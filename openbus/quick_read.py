@@ -151,7 +151,9 @@ def _briefs(run: dict, left: int) -> list[str]:
 
 
 def _plain(text: str) -> str:
-    return "".join(c for c in text.casefold() if c.isalnum())
+    text = text.casefold()  # a sign or a point is part of the number after it
+    return "".join(c for n, c in enumerate(text)
+                   if c.isalnum() or (c in "+-−." and text[n + 1:n + 2].isdigit()))
 
 
 def _checked(out: dict, texts: tuple[str, ...], names: list[str]) -> dict:

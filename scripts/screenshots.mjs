@@ -482,8 +482,9 @@ function stubVoice(socket) {
 
 mkdirSync(out, { recursive: true });
 async function readRun(page) {
-  await (IS_BASE ? compareRun(page) : loud(compareRun(page), "no comparison"));
-  if (IS_BASE && !await page.locator(".cmp").count()) return SKIP; // base tree predates Compare these: a new shot, not a changed one
+  const app = IS_BASE && await (await page.request.get(new URL("/m/side-by-side.js", page.url()).href)).text();
+  if (IS_BASE && !app.includes("Compare these")) return SKIP; // the base tree predates it: a new shot, not a changed one
+  await loud(compareRun(page), "no comparison");
   await loud(readThese(page), "no quick read");
 }
 async function readThese(page) {
