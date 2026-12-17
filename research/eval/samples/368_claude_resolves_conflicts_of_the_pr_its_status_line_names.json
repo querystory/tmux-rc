@@ -1,0 +1,24 @@
+{
+  "description": "Synthetic: a session resolves the merge conflicts of the pull request its status line also names. Both reads must link it.",
+  "current_command": "claude",
+  "repository": "example-org/harbor-clock",
+  "capture": "❯ 140 has conflicts with main, merge main in and fix them\n\n● Bash(git merge origin/main)\n  ⎿  CONFLICT (content): clock.py\n\n● Resolved clock.py and pushed. #140 merges cleanly now.\n\n⟪dim⟫✻ Brewed for 11s · done 9:14 AM⟪/dim⟫\n\n⟪dim⟫────────────────────────────────────────────────────────────────────────────────────────────────\n⟪/dim⟫❯ \n⟪dim⟫────────────────────────────────────────────────────────────────────────────────────────────────\n  ⟪/dim⟫~/src/harbor-clock ⟪dim⟫on ⟪/dim⟫tide-cache ⟪dim⟫| ⟪/dim⟫Opus 5.5 ⟪dim⟫| dev@example.com\n  session: +0/-0 lines · ⟪/dim⟫6% ⟪dim⟫ctx · ⟪/dim⟫2h\n  ⟪/dim⟫⏵⏵ auto mode on⟪dim⟫ (shift+tab to cycle) · PR ⟪/dim⟫[#140](https://github.com/example-org/harbor-clock/pull/140)",
+  "expected": {
+    "tool": "claude",
+    "activity": "idle",
+    "question": null,
+    "working_prs": [
+      {
+        "repo": "example-org/harbor-clock",
+        "number": 140
+      }
+    ],
+    "bootstrap_prs": [
+      {
+        "repo": "example-org/harbor-clock",
+        "number": 140
+      }
+    ],
+    "headline": "Resolved the merge conflict in clock.py and pushed; PR 140 merges cleanly"
+  }
+}
