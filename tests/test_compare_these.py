@@ -72,6 +72,12 @@ def test_a_quick_read_is_of_every_page_under_letters_and_is_kept(client, baked):
     assert len(asked) == 1  # looking at it again asks nothing
 
 
+def test_half_a_character_from_the_model_breaks_nothing(client, baked):  # noqa: F811
+    run, _, answer = baked
+    answer["why"] = "It looked \ud83d inside."
+    assert read(client, run).json()["read"]["opinion"]["why"] == "It looked ? inside."
+
+
 def test_a_page_rewritten_since_makes_the_read_old(client, baked, scratch_dir):  # noqa: F811
     run, _, _ = baked
     folder = scratch_dir / run["entries"][0]["branch"]
@@ -154,6 +160,7 @@ def test_a_sign_tells_two_answers_apart():
         out = {"findings": [finding("How cold?", ("20", half), None)]}
         assert quick_read._checked(out, said, NAMES)["findings"] == []
     assert not quick_read._bears("For a first batch use 3.5 grams.", "For a first batch use 3")
+    assert not quick_read._bears("For a first batch use 3.5 grams.", "For a first batch use 3.")
     assert not quick_read._bears("It takes about 1,000 turns.", "It takes about 1")
     assert quick_read._bears("For a first batch use 3.", "For a first batch use 3")
 

@@ -7,6 +7,7 @@ with it: the model decides what matters, and the pages decide whether it was sai
 from __future__ import annotations
 
 import itertools
+import json
 import os
 import secrets
 import threading
@@ -74,6 +75,8 @@ def _read(run: dict, states: list[dict]) -> dict:
             _material(run, texts), kind="compare", model=llm.QUALITY, thinking="low")
     except ValueError as e:
         raise ValueError(f"The quick read failed: {e}.") from e
+    # Half a character, which a model can write, is none that can be sent on.
+    out = json.loads(json.dumps(out, ensure_ascii=False).encode(errors="replace"))
     found = _checked(out, texts, [e.get("ran") or e["label"] for e in run["entries"]])
     if not found["findings"]:
         raise ValueError("The quick read found nothing it could back with a quote from the pages.")
@@ -154,16 +157,17 @@ def _briefs(run: dict, left: int) -> list[str]:
 def _bears(text: str, quote: str) -> bool:
     """Whether these very words are in `text`, whole: neither from the middle of a word, nor a
     number without its sign or its decimals. Only how they are spaced is left open."""
-    text, quote = (f" {' '.join(x.split())} " for x in (text, quote))
-    at = text.find(quote.strip()) if len(quote) >= QUOTE + 2 else -1
+    text, quote = f" {' '.join(text.split())}   ", " ".join(quote.split())
+    at = text.find(quote) if len(quote) >= QUOTE else -1
     while at >= 0:
-        before, (after, then) = text[at - 1], text[at + len(quote) - 2:][:2].ljust(2)
-        if not (before.isalnum() and quote[1].isalnum()) and not (
-                after.isalnum() and quote[-2].isalnum()) and not (
-                before in "+-−." and (quote[1].isdigit() or quote[1] == ".")) and not (
-                quote[-2].isdigit() and after in ".," and then.isdigit()):
+        before, after = text[at - 1], text[at + len(quote)]
+        last = at + len(quote.rstrip(".,"))  # where its last word ends, a period or not
+        if not (before.isalnum() and quote[0].isalnum()) and not (
+                after.isalnum() and quote[-1].isalnum()) and not (
+                before in "+-−." and (quote[0].isdigit() or quote[0] == ".")) and not (
+                text[last - 1].isdigit() and text[last] in ".," and text[last + 1].isdigit()):
             return True
-        at = text.find(quote.strip(), at + 1)
+        at = text.find(quote, at + 1)
     return False
 
 
