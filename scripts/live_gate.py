@@ -192,6 +192,7 @@ class Live:
 
     def __init__(self, root: Path):
         self.root = root
+        self.pulls: dict[int, str] = {}  # the heads looked up so far
         self.started = True  # what systemd said of the last start
         self.last = Path(self.git("rev-parse", "--absolute-git-dir")) / "live-gate.last"
 
@@ -372,22 +373,20 @@ class Live:
 
     def pull(self, number: int) -> str:
         """The head of a pull request on GitHub now, by git, or nothing."""
-        ref = f"refs/remotes/pr/{number}"
-        self.git("fetch", "-q", "origin", f"+refs/pull/{number}/head:{ref}", ok=(0, 128))
-        return self.sha(ref)
+        if number not in self.pulls:
+            ref = f"refs/remotes/pr/{number}"
+            self.git("fetch", "-q", "origin", f"+refs/pull/{number}/head:{ref}", ok=(0, 128))
+            self.pulls[number] = self.sha(ref)
+        return self.pulls[number]
 
     def brings(self, new: str) -> tuple[dict[tuple[int, str], set[str]], set[str]]:
         """The pull requests that `new` adds to live, {(number, its head): the files it
         changes}, and the changed files that none of them accounts for. One rewritten between
-        two merges has two heads, each with its own answer.
-
-        Merges name them by hand. First come those whose commit is certain; then a name that is
-        left answers for its whole merge, if that merges a head with no other owner."""
-        changed, found, settled, loose = self.files("HEAD", new), {}, set(), set()
+        two merges has two heads, each with its own answer."""
+        changed, found, certain, loose = self.files("HEAD", new), {}, set(), set()
         on_main = partial(self.has, tip="refs/remotes/origin/main")
 
         def add(n: int, head: str, files: set[str]) -> None:
-            settled.add((n, head))
             for same in [h for number, h in found if number == n]:
                 if self.has(same, head):
                     files = files | found.pop((n, same))
@@ -397,49 +396,37 @@ class Live:
                 found[n, head] = found.get((n, head), set()) | files
 
         tips = {new: False}  # a line to walk: whether the pull request it belongs to is known
-        several, whole = [], set()  # merges that name more than one; heads all judged inside
+        several = []  # merges that name more than one
         for tip in (todo := [new]):
             for sha, parent, merged, names in self.line(tip):
                 files = self.files(parent, sha) & changed
                 news = any(map(on_main, merged))
-                sole = len(names) == len(merged) == 1 and not news
-                if sole:
-                    add(names[0], merged[0], files)
-                elif names and not merged:  # squashed: its own commits were reviewed
-                    add(names[0], self.pull(names[0]) or sha, files)
+                sole = len(names) == 1 and len(merged) < 2 and not news
+                if sole:  # a squash's own commits are the ones that were reviewed
+                    head = merged[0] if merged else self.pull(names[0]) or sha
+                    certain.add((names[0], merged[0] if merged else sha))
+                    add(names[0], head, files)
                 elif names and not news:
-                    several.append((sha, parent, merged, names, files))
+                    several.append((sha, parent, names, files))
                 # A merge can bring many: main's news, or a batch put together elsewhere.
-                batches = [m for m in merged if on_main(m)]
-                for m in set(merged).difference(batches):
-                    inner = [(n, any(map(on_main, ms))) for _, _, ms, n in self.line(m)]
-                    if any(n and not main for n, main in inner):
-                        batches.append(m)
-                        whole |= {m} if all(n or main for n, main in inner) else set()
-                if not names and not (merged and set(merged) == set(batches)) and not tips[tip]:
+                batches = {m for m in merged if on_main(m) or any(
+                    n and not any(map(on_main, ms)) for _, _, ms, n in self.line(m))}
+                if not names and not (merged and set(merged) == batches) and not tips[tip]:
                     loose |= files
-                for m in batches:
-                    if m not in tips:
-                        tips[m] = sole
-                        todo.append(m)
-        certain = {n for n, _ in settled}
-        several = [s for s in several if not (set(s[2]) <= whole and set(s[3]) <= certain)]
-        heads = {n: self.pull(n) for n in {n for s in several for n in s[3]}}
-        for sha, parent, merged, names, files in several:
-            for n in names:
-                now = heads[n]
-                # It is at what it is now, or, pushed to since, at the one head it grew from.
-                at = [now] if now and self.has(now, sha) else [
-                    m for m in merged if now and self.has(m, now)]
-                if len(at) == 1:
-                    add(n, at[0], files & self.files(f"{parent}...{at[0]}"))
-        owned = whole | {head for _, head in settled}
-        for sha, parent, merged, names, files in several:
-            # Brought by this merge, or there before it just as it is now.
-            here = {n for n, head in settled if self.has(head, sha)
-                    and (head == heads.get(n) or not self.has(head, parent))}
-            for n in set(names) - here if set(merged) - owned else ():
-                add(n, sha, files)
+                for m in batches.difference(tips):
+                    tips[m] = sole
+                    todo.append(m)
+
+        # People word these merges by hand. A pull request counts as the commit it is at only
+        # when this merge brought that commit; else it answers for the whole merge.
+        for sha, parent, names, files in several:
+            def came(commit: str, sha=sha, parent=parent) -> bool:
+                return self.has(commit, sha) and not self.has(commit, parent)
+            for n in set(names) - {n for n, commit in certain if came(commit)}:
+                if (now := self.pull(n)) and came(now):
+                    add(n, now, files & self.files(f"{parent}...{now}"))
+                else:
+                    add(n, sha, files)
         return found, loose | changed.difference(*found.values())
 
     def reach(self, new: str, allow: list[str]) -> None:

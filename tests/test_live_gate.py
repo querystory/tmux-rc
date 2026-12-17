@@ -396,39 +396,31 @@ def test_each_pull_request_of_a_batch_is_judged(site):
     site.git("fetch", "-q", at=site.root)
     prs, other = live.brings("refs/remotes/origin/integration")
     assert {n: files for (n, _), files in prs.items()} == {
-        12: {"openbus/a.py"}, 13: {"openbus/b.py"}, 14: {"openbus/c.py"}}
+        12: {"openbus/a.py"}, 13: {"openbus/b.py"},  # each by its own merge in the batch
+        14: {"openbus/a.py", "openbus/b.py", "openbus/c.py"}}  # named here, came before
     assert other == set()
     site.review(12, "none")
     site.review(13, "yes")
     stopped(site, "add: --allow 13@[0-9a-f]+$")
 
 
-def test_a_merge_of_several_at_once_matches_each_to_its_head(site):
-    for n in (12, 13, 14):  # 14 is only mentioned
+def test_one_merge_of_several_asks_for_each_it_names(site):
+    heads = {}
+    for n in (12, 13, 14):
         site.git("checkout", "-qb", f"pr{n}", "main")
-        site.commit({f"openbus/{n}.py": "1"})
+        heads[n] = site.commit({f"openbus/{n}.py": "1"})
         site.git("update-ref", f"refs/pull/{n}/head", f"pr{n}")
-    site.git("checkout", "-qb", "pushed", "pr13")
+    site.git("checkout", "-qb", "rewritten", "main")
     site.commit({"openbus/13.py": "2"})
-    site.git("update-ref", "refs/pull/13/head", "pushed")  # since the merge below
+    site.git("update-ref", "refs/pull/13/head", "rewritten")
     site.git("checkout", "-q", "integration")
     site.git("commit", "-q", "--allow-empty", "-m", "Rebuilt")
     site.git("merge", "-q", "--no-ff", "-m", "Merge #12 and #13, before #14", "pr12", "pr13")
     site.git("fetch", "-q", at=site.root)
-    def brings():
-        return gate.Live(site.root).brings("refs/remotes/origin/integration")
-    heads = {n: site.git("rev-parse", f"pr{n}") for n in (12, 13)}
-    assert brings() == ({(n, heads[n]): {f"openbus/{n}.py"} for n in heads}, set())
-    # A head that holds both tells nothing about which was whose: the merge as a whole is.
-    site.git("checkout", "-qB", "pushed", "pr13")
-    site.git("merge", "-q", "--no-edit", "pr12")
-    site.git("update-ref", "refs/pull/13/head", "pushed")
-    merge = site.git("rev-parse", "integration")
-    whole = {"openbus/12.py", "openbus/13.py"}
-    unclear = {(12, heads[12]): {"openbus/12.py"}, (13, merge): whole, (14, merge): whole}
-    assert brings()[0] == unclear  # and then 14 may be the other head's, too
-    site.git("update-ref", "refs/pull/13/head", "pr14")  # rewritten since
-    assert brings()[0] == unclear
+    merge, whole = site.git("rev-parse", "HEAD"), {"openbus/12.py", "openbus/13.py"}
+    assert gate.Live(site.root).brings("refs/remotes/origin/integration") == ({
+        (12, heads[12]): {"openbus/12.py"},  # merged as it is now
+        (13, merge): whole, (14, merge): whole}, set())  # rewritten since, or only mentioned
 
 
 @pytest.mark.parametrize("under", ["Under both", "Under both (#14)"])
@@ -458,48 +450,6 @@ def test_a_batch_of_squashed_changes_is_judged_one_by_one(site):
     site.git("merge", "-q", "--no-ff", "-m", "Merge #12 and #13 into integration", "batch")
     site.review(12, "yes")
     stopped(site, f"add: --allow 12@{site.git('rev-parse', 'batch~1')[:12]}$")
-
-
-def test_a_name_is_settled_by_what_comes_in_not_by_where_it_is_mentioned(site):
-    for n in (12, 13, 14):
-        site.git("checkout", "-qb", f"pr{n}", "main")
-        site.commit({f"openbus/{n}.py": "1"}, f"Alone (#{n})" if n == 12 else "x")
-        site.git("update-ref", f"refs/pull/{n}/head", f"pr{n}")
-    site.git("checkout", "-qb", "batch", "main")
-    site.git("commit", "-q", "--allow-empty", "-m", "Batch (#12)")
-    site.git("merge", "-q", "--no-ff", "-m", "Merge #12 before #13", "pr12")
-    site.git("checkout", "-q", "integration")
-    site.git("commit", "-q", "--allow-empty", "-m", "Rebuilt")
-    site.git("merge", "-q", "--no-ff", "-m", "Merge #12 and #13 before #14", "batch", "pr13")
-    site.git("fetch", "-q", at=site.root)
-    prs, other = gate.Live(site.root).brings("refs/remotes/origin/integration")
-    assert prs == {(n, site.git("rev-parse", f"pr{n}")): {f"openbus/{n}.py"} for n in (12, 13)}
-    assert other == set()
-
-
-def test_what_comes_after_a_merge_of_several_changes_nothing_about_it(site):
-    heads = {}
-    for n in (12, 13, 14):  # 14 is only mentioned
-        site.git("checkout", "-qb", f"pr{n}", "main")
-        heads[n] = site.commit({f"openbus/{n}.py": "1"})
-        site.git("update-ref", f"refs/pull/{n}/head", f"pr{n}")
-    site.git("checkout", "-q", "integration")
-    site.git("commit", "-q", "--allow-empty", "-m", "Rebuilt")
-    site.git("merge", "-q", "--no-ff", "-m", "Merge #12 and #13 before #14", "pr12", "pr13")
-    merge = site.git("rev-parse", "HEAD")
-
-    def later(base):
-        site.git("checkout", "-qB", "pr12", base)
-        new = site.commit({"openbus/more.py": "1"})
-        site.git("update-ref", "refs/pull/12/head", "pr12")
-        site.git("checkout", "-qB", "integration", merge)
-        site.git("merge", "-q", "--no-ff", "-m", "Merge #12 again", "pr12")
-        site.git("fetch", "-q", at=site.root)
-        return new, set(gate.Live(site.root).brings("refs/remotes/origin/integration")[0])
-    new, prs = later(heads[12])  # pushed to
-    assert prs == {(12, new), (13, heads[13])}
-    new, prs = later("main")  # rewritten: what it was is still there, under the first merge
-    assert prs == {(12, new), (12, merge), (13, heads[13]), (14, merge)}
 
 
 def test_a_pull_request_made_of_others_is_judged_beside_them(site):

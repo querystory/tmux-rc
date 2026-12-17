@@ -43,9 +43,11 @@ anyone. A "yes" holds until the bot says "none" of the PR's latest commits, so a
 is back until the next review. Without an answer about the PR's latest commits, a
 short list of files decides, as it does for a change no PR accounts for.
 
-Which PRs a move brings in is read from integration's merges, which name them by hand. Where
-one merge takes several, each is matched to the commit it holds, and one that can't be told
-apart is judged with everything that merge brings: asking once too often beats not asking.
+Which PRs a move brings in is read from integration's merges, which people word by hand. One
+that names a single PR brings it. Where one names several, a PR counts as its current commit
+only if that merge brought it, and otherwise answers for everything in the merge. So a PR that
+is only mentioned there can be asked about: asking once too often beats not asking. Merging one
+PR at a time avoids it.
 
 **Does it still work?** After the restart the app has to answer, publish its sessions and write
 to its history, within three minutes. Some sessions stay unread after any restart, so they are
