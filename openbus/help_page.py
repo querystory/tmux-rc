@@ -374,6 +374,8 @@ def standing(pr: dict) -> str:
         f"{_n(bad, 'check')} failed" if bad else f"{_n(going, 'check')} running" if going else
         "checks pass" if passed else "no checks",
         f"approved by {' and '.join(by)}" if by else "not approved",
+        # Not worked out yet, as for minutes after a push to the base: the merge itself rechecks.
+        *(["GitHub has yet to say if it can merge"] if pr["mergeable"] == "UNKNOWN" else []),
         *(["behind its base"] if pr["mergeStateStatus"] == "BEHIND" else []),
         *(["draft"] if pr["isDraft"] else [])])
 

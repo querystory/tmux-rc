@@ -130,6 +130,9 @@ def wrong(data: dict) -> list[str]:
 def test_the_sample_is_sound_and_every_part_is_drawn(sample, monkeypatch):
     monkeypatch.setattr(help_page, "run_gh", gh)
     assert wrong(sample) == []
+    assert "yet to say" not in help_page.standing(PR)
+    assert "GitHub has yet to say if it can merge" in help_page.standing(
+        {**PR, "mergeable": "UNKNOWN"})
     page = draw(sample, {r: help_page.pull(r) for r in
                          ("example-org/lending#12", "example-org/lending#15")})
     for text in ("2 things need a decision from you. Another 2 sessions look finished",
