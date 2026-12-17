@@ -5,6 +5,7 @@ import os
 import stat
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -94,26 +95,62 @@ def test_a_codex_session_becomes_a_claude_transcript_it_can_resume(tmp_path):
     assert rows[1]["message"]["content"][0]["text"].endswith("Watered bed 3.")
 
 
-# Codex's app-server, as far as the import goes: it answers from $CODEX_HOME/reply.json,
-# and records the environment and the transcript it was handed.
+# Codex's app-server, as far as the import goes, with the real one's rules (0.178.0): one
+# ledger record per path, with the hash of the whole staged file; a thread grows only while it
+# ends as the importer left it and the copy extends it; else it reports no success, no failure.
+# A thread is a file of texts in $CODEX_HOME. It also records what it was run with.
 FAKE = """#!{python}
-import json, os, sys
+import hashlib, json, os, sys
 home = os.environ["CODEX_HOME"]
-reply = json.load(open(os.path.join(home, "reply.json")))
+ledger = os.path.join(home, "external_agent_session_imports.json")
 for line in sys.stdin:
     m = json.loads(line)
     if m.get("method") != "externalAgentConfig/import":
         continue
     path = m["params"]["migrationItems"][0]["details"]["sessions"][0]["path"]
-    json.dump({{"env": sorted(os.environ), "path": path, "under_home": path.startswith(
-        os.environ["HOME"] + "/.claude/projects/"), "text": open(path).read()}},
+    data = open(path).read()
+    json.dump({{"env": sorted(os.environ), "path": path, "text": data, "under_home":
+        path.startswith(os.environ["HOME"] + "/.claude/projects/")}},
         open(os.path.join(home, "seen.json"), "w"))
+    texts = [r["message"]["content"] for r in map(json.loads, data.splitlines()) if "message" in r]
+    records = json.load(open(ledger))["records"] if os.path.exists(ledger) else []
+    old = next((r for r in records if r["source_path"] == path), None)
+    tid = old["imported_thread_id"] if old else f"thread-{{len(records)}}"
+    thread = os.path.join(home, tid)
+    was = json.load(open(thread)) if old else []
+    done, digest = [], hashlib.sha256(data.encode()).hexdigest()
+    if len(texts) > len(was) and texts[:len(was)] == was:
+        json.dump(texts, open(thread, "w"))
+        records = [r for r in records if r is not old] + [{{"source_path": path,
+            "imported_thread_id": tid, "content_sha256": digest}}]
+        json.dump({{"records": records}}, open(ledger, "w"))
+        done = [{{"target": tid}}]
     print(json.dumps({{"method": "externalAgentConfig/import/completed", "params": {{
-        "itemTypeResults": [{{"itemType": "SESSIONS", "successes": reply}}]}}}}), flush=True)
+        "itemTypeResults": [{{"itemType": "SESSIONS", "successes": done, "failures": []}}]}}}}),
+        flush=True)
 """
 
 
-def test_a_claude_session_goes_through_codexs_own_importer(tmp_path, monkeypatch):
+def _claude(kind, text=None, **more):
+    said = {"message": {"role": kind, "content": text}} if text else {}
+    return {"type": kind, "uuid": f"u-{text}", **said, **more}
+
+
+def _compacted(*kept):
+    return {"type": "system", "subtype": "compact_boundary",
+            "compactMetadata": {"preservedMessages": {"uuids": [f"u-{t}" for t in kept]}}}
+
+
+SUMMARY = _claude("user", "Summary: beds", isCompactSummary=True)
+
+
+def _lines(*records):
+    return "".join(json.dumps(r) + "\n" for r in records)
+
+
+@pytest.fixture
+def garden(tmp_path, monkeypatch):
+    """A Claude session, the Codex account beside it, and a move between them."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("ANTHROPIC_API_KEY", "never passed on")
     fake = tmp_path / "codex"
@@ -122,26 +159,92 @@ def test_a_claude_session_goes_through_codexs_own_importer(tmp_path, monkeypatch
     claude, codex = tmp_path / ".claude-personal", tmp_path / ".codex"
     log = claude / "projects/-srv-garden/ab12.jsonl"
     log.parent.mkdir(parents=True)
-    log.write_text('{"type": "user"}\n{"type": "assist')  # mid-append: the copy ends whole
     codex.mkdir()
-    (codex / "reply.json").write_text(json.dumps([{"target": TID}]))
     s = expunge.Session("claude", "ab12", claude, tmp_path / "agent-history", 0, "")
-    assert agent_move.move(s, "codex", codex, "/srv/garden", str(fake), os.defpath, IDLE) == TID
-    seen = json.loads((codex / "seen.json").read_text())
-    assert seen["under_home"] and seen["text"] == '{"type": "user"}\n'
+
+    def move(busy=IDLE):
+        before = log.read_bytes()
+        try:
+            return agent_move.move(s, "codex", codex, "/srv/garden", str(fake), os.defpath, busy)
+        finally:
+            assert log.read_bytes() == before  # the source is never touched
+            assert not list((tmp_path / "state").rglob("*.jsonl"))  # and the copy is gone
+
+    def add(*records):
+        with log.open("a") as f:
+            f.write(_lines(*records))
+    return SimpleNamespace(log=log, codex=codex, move=move, add=add,
+                           thread=lambda t: json.loads((codex / t).read_text()))
+
+
+def test_a_claude_session_goes_through_codexs_own_importer(garden):
+    ask = _lines(_claude("user", "Plant basil"))
+    garden.log.write_text(ask + '{"type": "assist')  # mid-append: the copy ends whole
+    first = garden.move()
+    seen = json.loads((garden.codex / "seen.json").read_text())
+    assert seen["under_home"] and seen["text"] == ask
     # Nothing of the daemon's (LC_CTYPE is the stand-in's own Python coercing its locale).
     assert set(seen["env"]) - {"LC_CTYPE"} == {"CODEX_HOME", "HOME", "PATH"}
-    assert not list((tmp_path / "state").rglob("*.jsonl"))  # the copy is gone
-    # Unchanged since, it imports nothing new: the thread is the one its ledger names.
-    (codex / "reply.json").write_text("[]")
-    (codex / "external_agent_session_imports.json").write_text(json.dumps(
-        {"records": [{"source_path": seen["path"], "imported_thread_id": TID}]}))
     Path(seen["path"]).write_text("left by a crash")  # under _MOVES, any copy here is stale
-    assert agent_move.move(s, "codex", codex, "/srv/garden", str(fake), os.defpath, IDLE) == TID
-    seen["path"] = "untouched"  # an append to a running thread is refused before any import
-    with pytest.raises(LookupError, match="running"):
-        agent_move.move(s, "codex", codex, "/srv/garden", str(fake), os.defpath, {TID}.__contains__)
-    assert json.loads((codex / "seen.json").read_text())["path"] != "untouched"
-    (codex / "external_agent_session_imports.json").unlink()
+    garden.log.write_text(ask)
+    assert garden.move() == first  # unchanged: the thread its ledger names
+    (garden.codex / "seen.json").unlink()
+    with pytest.raises(LookupError, match="running"):  # refused before any import
+        garden.move({first}.__contains__)
+    assert not (garden.codex / "seen.json").exists()
+
+
+def test_nothing_to_import_is_refused(garden):
+    garden.log.write_text(_lines({"type": "mode"}))
     with pytest.raises(LookupError, match="nothing to import"):
-        agent_move.move(s, "codex", codex, "/srv/garden", str(fake), os.defpath, IDLE)
+        garden.move()
+
+
+def test_a_session_moved_again_never_drops_its_new_turns(garden):
+    garden.add(_claude("user", "Plant basil"), _claude("assistant", "Planted"))
+    first = garden.move()
+    garden.add(_claude("user", "Now thyme"))
+    assert garden.move() == first and garden.thread(first)[-1] == "Now thyme"
+    with_codex_turn = [*garden.thread(first), "Codex: watered"]
+    (garden.codex / first).write_text(json.dumps(with_codex_turn))
+    title = {"type": "ai-title", "aiTitle": "Herbs"}
+    garden.add({"type": "mode"}, _claude("user", "aside", isSidechain=True),
+               _claude("user", "hidden", isMeta=True))
+    assert garden.move() == first  # nothing was said since: Codex's own turn stays in view
+    garden.add(title, _claude("user", "Now mint"))
+    second = garden.move()
+    assert second != first and garden.thread(first) == with_codex_turn
+    assert garden.thread(second) == ["Plant basil", "Planted", "Now thyme", "Now mint"]
+    garden.add(title)
+    assert garden.move({first}.__contains__) == second  # the newest thread is the current one
+    with pytest.raises(LookupError, match="running"):
+        garden.move({second}.__contains__)
+    garden.add(_compacted("Now mint"), SUMMARY)  # no longer an extension of what was imported
+    third = garden.move()
+    assert third not in (first, second) and garden.thread(third) == ["Summary: beds", "Now mint"]
+    garden.add(_claude("user", "Now sage"))
+    assert garden.move() == third and garden.thread(third)[-1] == "Now sage"
+
+
+def _staged(tmp_path, *records):
+    (log := tmp_path / "log.jsonl").write_text(_lines(*records))
+    with log.open("rb") as f:
+        rows = [json.loads(line) for line in agent_move.since_compaction(f)]
+    return [r["message"]["content"] if "message" in r else r["aiTitle"] for r in rows]
+
+
+def test_the_copy_starts_at_the_last_finished_compaction(tmp_path):
+    old = [_claude("user", "Plant basil"), _claude("assistant", "Planted")]
+    quoting = _claude("user", 'What is "compact_boundary"?')
+    title = {"type": "ai-title", "aiTitle": "Herbs"}
+    once = [*old, _compacted("Planted"), SUMMARY, title, quoting, title]
+    cut = ["Summary: beds", "Planted", "Herbs", 'What is "compact_boundary"?']
+    assert _staged(tmp_path, *old) == ["Plant basil", "Planted"]
+    assert _staged(tmp_path, *once) == cut
+    # Mid-compaction there is no summary yet: the last finished one still counts, or none.
+    assert _staged(tmp_path, *once, _compacted()) == cut
+    assert _staged(tmp_path, *old, _compacted()) == ["Plant basil", "Planted"]
+    again = _claude("user", "Summary: again", isCompactSummary=True)
+    assert _staged(tmp_path, *once, _compacted(), again) == ["Summary: again"]
+    side = [{**r, "isSidechain": True} for r in (_compacted(), again)]
+    assert _staged(tmp_path, *once, *side) == cut  # a subagent's compaction is not the session's

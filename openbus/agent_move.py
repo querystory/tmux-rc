@@ -13,16 +13,16 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import signal
 import subprocess
 import threading
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import BinaryIO
 
-from .accounts import _whole_records, confined, files, store_path
+from .accounts import confined, files, store_path
 from .expunge import Session
 
 NOTE_CHARS = 4000  # a tool note's cut, as Codex's importer cuts a tool result
@@ -50,18 +50,42 @@ def move(s: Session, to: str, target: Path, cwd: str, agent: str, path: str | No
 def to_codex(transcript: Path, codex: str, home: Path, cwd: str, path: str | None,
              busy: Callable[[str], bool]) -> str:
     """Import a Claude transcript into the Codex account at `home` with Codex's importer; the
-    new thread's id. The importer reads only $HOME/.claude/projects and resolves links first,
-    so the app-server runs with HOME on a staging dir holding a copy. The copy's path is the
-    same every time for one source account (a copied session keeps its id on another), which
-    Codex's import ledger keys on: a session moved again appends its new turns to the same
-    thread, so that thread must not be running. Its environment is just these three: never
-    the daemon's keys. Only the copy is removed, before and after: nothing else is ever
-    deleted there."""
+    thread's id. Codex's import ledger keys on the staged copy's path, the same every time for
+    one source account (a copied session keeps its id on another), so a session moved again
+    appends its new turns to the same thread, which must not be running. But the importer
+    only extends a thread that still ends as it left it, with a copy that still starts the
+    same: once Codex has had a turn of its own, or Claude has compacted again, it imports
+    nothing and reports neither success nor failure. The ledger's hash of the last copy then
+    tells an unchanged conversation, whose thread is returned, from a changed one, which goes
+    to the next numbered path and so to a new thread: from then on, the current one."""
     account = hashlib.sha256(str(transcript.parents[2].resolve()).encode()).hexdigest()[:16]
-    stage = store_path().parent / "codex-import" / account
-    copy = stage / ".claude/projects" / transcript.parent.name / transcript.name
-    if any(busy(t) for t in _imported(home, str(copy))):
+    ledger, n = _imported(home), 0
+
+    def copy(n: int) -> Path:
+        return (store_path().parent / "codex-import" / (f"{account}-{n}" if n else account)
+                / ".claude/projects" / transcript.parent.name / transcript.name)
+    while str(copy(n + 1)) in ledger:
+        n += 1
+    last, digest = ledger.get(str(copy(n)), (None, None))
+    if last and busy(last):
         raise LookupError("it is running on that account, or may be: go to that window")
+    thread, staged = _import(transcript, copy(n), codex, home, cwd, path)
+    if not thread and last:
+        thread = last if staged == digest else _import(transcript, copy(n + 1), codex, home,
+                                                       cwd, path)[0]
+    if not thread:
+        raise LookupError("Codex's importer found nothing to import in it")
+    return thread
+
+
+def _import(transcript: Path, copy: Path, codex: str, home: Path, cwd: str,
+            path: str | None) -> tuple[str | None, str]:
+    """Run Codex's importer on a staged `copy` of the transcript: the thread it imported into,
+    if any, and the copy's hash. The importer reads only $HOME/.claude/projects and resolves
+    links first, so the app-server runs with HOME on the staging dir. Its environment is just
+    these three: never the daemon's keys. Only the copy is removed, before and after: nothing
+    else is ever deleted there."""
+    stage = copy.parents[3]
     confined([copy], stage)  # no link out of the staging dir, checked before anything is made
     copy.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     # Moves run one at a time (server._MOVES), so a copy already here is a crashed move's.
@@ -72,8 +96,9 @@ def to_codex(transcript: Path, codex: str, home: Path, cwd: str, path: str | Non
               "details": {"sessions": [{"path": str(copy), "cwd": cwd, "title": None}]}}]
     try:
         with os.fdopen(fd, "wb") as f, transcript.open("rb") as src:
-            shutil.copyfileobj(src, f)
-        _whole_records(copy)  # the agent may be mid-append
+            f.writelines(since_compaction(src))
+        with copy.open("rb") as f:
+            digest = hashlib.file_digest(f, "sha256").hexdigest()  # as Codex's ledger has it
         with subprocess.Popen([codex, "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL, env=env, cwd=stage, text=True,
                               start_new_session=True) as p:
@@ -96,10 +121,8 @@ def to_codex(transcript: Path, codex: str, home: Path, cwd: str, path: str | Non
                         raise LookupError("Codex's importer refused it")  # not its words: a path
                     if m.get("method") == "externalAgentConfig/import/completed":
                         done = [d["target"] for r in m["params"]["itemTypeResults"]
-                                for d in r["successes"]] or _imported(home, str(copy))
-                        if not done:
-                            raise LookupError("Codex's importer found nothing to import in it")
-                        return done[-1]
+                                for d in r["successes"]]
+                        return (done[-1] if done else None), digest
             finally:
                 timer.cancel()
                 kill()
@@ -108,14 +131,66 @@ def to_codex(transcript: Path, codex: str, home: Path, cwd: str, path: str | Non
         copy.unlink(missing_ok=True)
 
 
-def _imported(home: Path, source: str) -> list[str]:
-    """The threads Codex's import ledger holds for `source`: a transcript unchanged since its
-    last import imports nothing, and the completion then names no thread."""
+def _imported(home: Path) -> dict[str, tuple[str, str | None]]:
+    """Codex's import ledger: each source path's thread, and the hash of what it imported."""
     try:
         records = json.loads((home / "external_agent_session_imports.json").read_text())["records"]
-        return [r["imported_thread_id"] for r in records if r.get("source_path") == source]
-    except (OSError, ValueError, KeyError, TypeError):
-        return []
+        return {r["source_path"]: (r["imported_thread_id"], r.get("content_sha256"))
+                for r in records}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+
+
+def _record(line: bytes) -> dict:
+    """A transcript line's record, or {}: one the running agent is still appending, say."""
+    try:
+        d = json.loads(line) if line.endswith(b"\n") else {}
+    except ValueError:
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def _message(d: dict) -> bool:
+    """Whether the importer reads this record: not a subagent's, nor a note Claude Code hid."""
+    return d.get("type") in ("user", "assistant") and not (d.get("isSidechain") or d.get("isMeta"))
+
+
+def since_compaction(src: BinaryIO) -> Iterator[bytes]:
+    """The lines of a Claude transcript its next turn would read, streamed: everything from
+    the last compaction that has its summary (one still being written has none yet, and cutting
+    there would lose the conversation), or all of it. A compaction also keeps the newest
+    messages before it word for word, and names them: they follow the summary here, as in
+    Claude's context, and because the importer skips replies that come before any message of
+    the person's. Only messages and titles are kept, a repeated title once: what else an idle
+    session logs is nothing the importer reads, and would pass for a change (see to_codex)."""
+    cut, kept, boundary = 0, [], None
+    for line in iter(src.readline, b""):
+        if b'"compact_boundary"' in line or b'"isCompactSummary"' in line:
+            d = _record(line)
+            if d.get("isSidechain"):
+                continue
+            if d.get("subtype") == "compact_boundary":
+                boundary = src.tell() - len(line), d.get("compactMetadata") or {}
+            elif boundary and d.get("isCompactSummary"):
+                (cut, meta), boundary = boundary, None
+                kept = (meta.get("preservedMessages") or {}).get("uuids") or []
+    held, titles = [], set()
+    src.seek(0)
+    while src.tell() < cut:
+        line = src.readline()
+        if any(u.encode() in line for u in kept) and (d := _record(line)).get("uuid") in kept \
+                and _message(d):
+            held.append(line)
+    for line in src:
+        d = _record(line)
+        if _message(d):
+            yield line
+            if d.get("isCompactSummary"):
+                yield from held
+                held = []
+        elif d.get("type") in ("ai-title", "custom-title") and line not in titles:
+            titles.add(line)
+            yield line
 
 
 def _text(content) -> str:
