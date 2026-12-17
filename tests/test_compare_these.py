@@ -154,10 +154,11 @@ def test_a_sign_tells_two_answers_apart():
 
 
 def test_a_long_quote_is_checked_whole_and_shown_short():
-    said = ("Baked in " + "a-very-long-tin-" * 30 + " overnight.", "")
+    said = ("Bake " + "for " * 58 + "1000 seconds in a tin.", "")  # 240 in, "1000" is cut
     got = quick_read._checked({"findings": [finding("In what?", ("A tin", said[0]), None)]},
                               said, NAMES)["findings"]
-    assert len(got[0]["answers"][0]["quote"]) == 240
+    assert said[0][:240].endswith("for 100")
+    assert got[0]["answers"][0]["quote"] == "Bake " + "for " * 57 + "for…"
 
 
 def test_a_finding_is_filed_by_who_answered_and_what():
@@ -267,7 +268,8 @@ def test_long_pages_share_the_room_and_say_they_were_cut(scratch_dir, monkeypatc
     found = [sbs.scratch.read(scratch_dir, scratch_dir / n) for n in "abc"]
     words, cut = quick_read._words(found, None)
     assert (words.count("x"), words.count("y"), words.count("z"), cut) == (33, 20, 47, True)
-    assert quick_read._words([], "Done.") == ("CLOSING MESSAGE:\nDone.", False)
+    assert quick_read._words([], "**Done.** [See](https://example.org/key) <!-- psst -->") == (
+        "CLOSING MESSAGE:\nDone. See", False)
 
 
 class Reply:

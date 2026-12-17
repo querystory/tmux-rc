@@ -428,6 +428,14 @@ def text(page: Path, root: Path, chars: int, *, markup: bool = True) -> tuple[st
     return seen()[:chars], more or len(seen()) > chars
 
 
+def visible(source: str) -> str:
+    """The words Markdown renders to: no link's address, no comment."""
+    parser = _Text()
+    parser.feed(scratch_markdown.convert(source)[1])
+    parser.close()
+    return " ".join("".join(parser.parts).split())
+
+
 def describe(meta: Path, page: Path, title: str, root: Path, inode: int = 0) -> str | None:
     """Ask the parse model for one sentence on the page and add it to meta.json, marked as
     generated. Never over a description already there, nor into a meta.json that is

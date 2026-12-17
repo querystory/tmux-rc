@@ -107,11 +107,16 @@ _CONFIG = {"toc": {"permalink": "¶"},
                {"name": "mermaid", "class": "mermaid", "format": _mermaid}]}}
 
 
+def convert(source: str) -> tuple[markdown.Markdown, str]:
+    md = markdown.Markdown(extensions=_EXTENSIONS, extension_configs=_CONFIG)
+    return md, md.convert(source)
+
+
 @lru_cache(maxsize=64)
 def _render(path: str, *_version: int) -> tuple[str, str, str | None]:
-    md = markdown.Markdown(extensions=_EXTENSIONS, extension_configs=_CONFIG)
     source = Path(path).read_text(errors="replace")
-    return source, md.convert(source), unescape(md.toc_tokens[0]["name"]) if md.toc_tokens else None
+    md, html = convert(source)
+    return source, html, unescape(md.toc_tokens[0]["name"]) if md.toc_tokens else None
 
 
 def render(path: Path) -> tuple[str, str, str | None]:

@@ -102,7 +102,8 @@ def _words(found: list[dict], reply: str | None) -> tuple[str, bool]:
         if body.strip():
             parts.append(f"PAGE: {p['title']}\n{body}")
     if not parts and reply:
-        return f"CLOSING MESSAGE:\n{reply[:AGENT_CHARS]}", len(reply) > AGENT_CHARS
+        said = scratch_sidecars.visible(reply)
+        return said and f"CLOSING MESSAGE:\n{said[:AGENT_CHARS]}", len(said) > AGENT_CHARS
     return "\n\n".join(parts), cut
 
 
@@ -196,7 +197,8 @@ def _checked(out: dict, texts: tuple[str, ...], names: list[str]) -> dict:
 
 
 def _line(text: str, most: int) -> str:
-    return " ".join(text.split())[:most]
+    line = " ".join(text.split())  # cut at a word, and seen to be: 1000 is never shown as 100
+    return line if len(line) <= most else line[:most].rpartition(" ")[0] + "…"
 
 
 def _named(line: str, names: list[str]) -> str:
