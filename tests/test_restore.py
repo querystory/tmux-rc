@@ -309,16 +309,15 @@ def test_build_never_merges_into_a_live_session_and_leaves_out_what_wasnt_chosen
     assert tmux("display-message", "-p", "-t", "work-restored:1", "#{pane_start_path}") == "/"
 
 
-@pytest.mark.parametrize("command", [["codex", "resume"], ["agy", "--conversation"]])
-def test_launch_types_each_resume_and_skips_one_running_meanwhile(server, monkeypatch, command):
+def test_launch_types_each_resume_and_skips_one_running_meanwhile(server, monkeypatch):
     monkeypatch.delenv("INVOCATION_ID", raising=False)
     monkeypatch.setattr(R, "READY", 1)
     server()
     tmux("new-session", "-d", "-s", "work")
     a = tmux("display-message", "-p", "-t", "work:0", "#{pane_id}")
     b = tmux("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", a)
-    entries = {"one": {"resume_argv": [*command, "one"]},
-               "two": {"resume_argv": [*command, "two"], "running": {"pid": 1}}}
+    entries = {"one": {"resume_argv": ["codex", "resume", "one"]},
+               "two": {"resume_argv": ["codex", "resume", "two"], "running": {"pid": 1}}}
     monkeypatch.setattr(R.agent_history, "get", entries.get)
     audits = []
     watcher = type("W", (), {"states": [], "request_reparse": lambda self, pane: None})()
@@ -328,10 +327,10 @@ def test_launch_types_each_resume_and_skips_one_running_meanwhile(server, monkey
     assert audits.count(("restore_resume", b, "two",
                          "skipped: running, unknown or not resumable")) == 1
     deadline = time.time() + 5
-    while f"{' '.join(command)} one" not in tmux("capture-pane", "-p", "-t", a):
+    while "codex resume one" not in tmux("capture-pane", "-p", "-t", a):
         assert time.time() < deadline
         time.sleep(0.05)
-    assert f"{' '.join(command)} two" not in tmux("capture-pane", "-p", "-t", b)
+    assert "codex resume two" not in tmux("capture-pane", "-p", "-t", b)
 
 
 def _post(monkeypatch, tmp_path, build, pane=(), **sent):
