@@ -305,9 +305,9 @@ def test_a_picker_select_wakes_only_the_question_it_answers(
     send("Tab")
     assert not w.is_snoozed("%4")
 
-    # The next picker, snoozed from another phone while this select waits for the redraw.
+    # The next picker is up, and snoozed from another phone, before this request goes on.
     show("Pick a soup")
-    monkeypatch.setattr(server, "_picker_after", lambda *_a: show("Pick a bread") or {})
+    monkeypatch.setattr(server, "_audit", lambda *_a, **_kw: show("Pick a bread"))
     send("Tab")
     assert w.is_snoozed("%4")
 
@@ -419,6 +419,32 @@ def test_a_snooze_the_database_refused_replaces_the_row_later(
     with pytest.raises(OSError):  # a tick that can't read the panes still catches up
         w._tick()
     assert [r["until"] for r in h.load_snoozes().values()] == [until]
+
+
+def test_new_choices_that_share_a_row_wake_the_pane(tmp_path: Path):
+    w, _ = _watcher(tmp_path)
+
+    def show(options: list[str], selected: int) -> str:
+        w._publish_states([_waiting_state(prompt="Pick a soup", answer_style="cursor",
+                                          options=options, selected=selected)],
+                          record_history=False)
+        return w.states[0]["ask_id"]
+
+    old = show(["Leek", "Tomato"], 0)
+    assert w.snooze_pane("%4", None, ask_id=old)[0] == "ok"
+    show(["Tomato", "Onion"], 1)
+    assert not w.is_snoozed("%4")
+    assert w.snooze_pane("%4", None, ask_id=old)[0] == "ask_mismatch"
+
+
+def test_a_snooze_is_refused_while_its_saved_row_cannot_be_named(tmp_path: Path):
+    w, h = _watcher(tmp_path)
+    assert w.snooze_pane("%4", None)[0] == "ok"
+    w._server = None  # tmux's identity lookup failed for a tick
+    assert w.snooze_pane("%4", time.time() + 3600)[0] == "unsaved"
+    assert w.is_snoozed("%4")
+    assert w.wake_pane("%4") == "ok"
+    assert h.load_snoozes() == {}
 
 
 def test_saved_snoozes_load_even_if_checkpoint_cleanup_fails(

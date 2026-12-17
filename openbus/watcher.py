@@ -903,7 +903,9 @@ class Watcher:
             ask_digest, server = shown["ask_id"], self._server
             if ask_id and ask_id != ask_digest:
                 return "ask_mismatch", None
-            uid = pane_key(server, pane_id, pane_birth) if server and self.history else None
+            if self.history and not server:  # the saved row can't be named, only left behind
+                return "unsaved", None
+            uid = pane_key(server, pane_id, pane_birth) if self.history else None
             if uid:
                 self._unsaved_snoozes[uid] = (server, until, ask_digest)
             self._snoozes[pane_id] = (until, ask_digest, uid)
@@ -912,14 +914,17 @@ class Watcher:
         self._write_snoozes()
         return "ok", {"until": until}
 
-    def wake_pane(self, pane_id: str, *, birth: str = "") -> str:
-        """Clear any snooze on `pane_id` now. "unsaved" is a pane that is awake while its
-        saved row isn't gone yet, so a restart before a retry lands would bring it back."""
+    def wake_pane(self, pane_id: str, *, birth: str = "", ask_id: str = "") -> str:
+        """Clear any snooze on `pane_id` now, or only one of the question `ask_id`.
+        "unsaved" is a pane that is awake while its saved row isn't gone yet, so a restart
+        before a retry lands would bring it back."""
         with self._publish_lock:
             shown = next((s for s in self.states if s.get("pane_id") == pane_id), {})
             pane_birth = shown.get("birth") or self._birth.get(pane_id)
             if birth and pane_birth and pane_birth != birth:
                 return "birth_mismatch"
+            if ask_id and self._snoozes.get(pane_id, (None, ask_id))[1] != ask_id:
+                return "ok"
             self._clear_snooze_locked(pane_id)
             self._bump_state_if_changed(self.states)
         return "ok" if self._write_snoozes() else "unsaved"

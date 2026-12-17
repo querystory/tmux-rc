@@ -1337,6 +1337,7 @@ def send(pane_id: str, body: SendBody, request: Request):
 
     try:
         with _pane_input(pane.id, invalidate=not fp):  # a menu answer's claim bumps it
+            asked = next((s for s in w.states if s.get("pane_id") == pane.id), {})
             tmux.send_keys(pane.id, body.keys, enter=body.enter, literal=body.literal,
                            expected_pid=birth,
                            guard=claim if fp else None if body.picker is None else same_picker)
@@ -1352,9 +1353,8 @@ def send(pane_id: str, body: SendBody, request: Request):
             raise HTTPException(409, str(e)) from e
         raise
     _audit(request, "send_keys", pane_id, detail, body.keys)
-    # Before the waits below, which can outlast this question and see the next one snoozed.
-    if _replied(w, pane.id, body):
-        w.wake_pane(pane.id)
+    if _replied(asked.get("question"), body):  # the next question may be up, and snoozed
+        w.wake_pane(pane.id, ask_id=asked.get("ask_id", ""))
     # A walk's step forces a second reparse once /send has read the redraw back: the one
     # pane_input forced as the key was queued can read the answered dialog still up.
     after = {} if body.picker is None else _picker_after(pane.id, body)
@@ -1385,18 +1385,17 @@ def _redrawn(pane_id: str, before: str) -> bool:
     return False
 
 
-def _replied(w, pane_id: str, body: SendBody) -> bool:
-    """Whether the keys delivered were a reply, which wakes a snoozed pane even if the agent
-    ignores it: a menu answer, a submitted draft, an Enter, or a walk's select. Typing and
-    a walk's other steps are not."""
+def _replied(question, body: SendBody) -> bool:
+    """Whether the keys delivered under this question were a reply, which wakes a
+    snoozed pane even if the agent ignores it: a menu answer, a submitted draft, an Enter,
+    or a walk's select. Typing and a walk's other steps are not."""
     if body.question or body.enter:
         return True
     if body.literal:
         return False
     if body.picker is None:
         return body.keys in ("Enter", "KPEnter", "C-m")
-    q = next((s.get("question") for s in w.states if s.get("pane_id") == pane_id), None)
-    keymap = q.get("keymap") if isinstance(q, dict) else None
+    keymap = question.get("keymap") if isinstance(question, dict) else None
     return isinstance(keymap, dict) and body.keys == keymap.get("select")
 
 
@@ -2148,6 +2147,9 @@ def snooze_pane(pane_id: str, body: SnoozeBody, request: Request):
     if status == "ask_mismatch":
         _audit(request, "snooze", pane_id, outcome="rejected: the question changed")
         raise HTTPException(409, "the question changed")
+    if status == "unsaved":
+        _audit(request, "snooze", pane_id, outcome="error: tmux server unknown")
+        raise HTTPException(503, "tmux can't be identified right now; try again")
     if status != "ok":
         _audit(request, "snooze", pane_id, outcome="rejected: pane does not need you")
         raise HTTPException(409, "pane does not need you right now")
