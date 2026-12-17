@@ -216,8 +216,11 @@ class _Meter:
         self._emit(final=True)
         llm.record_live_usage(
             in_tokens=self.usage.in_tokens,
+            cached=self.usage.cached,
             out_tokens=self.usage.out_tokens,
             cost=self.usage.cost(),
+            provider=self.model.backend,
+            model=self.model.model,
         )
 
     def _emit(self, *, final: bool) -> None:

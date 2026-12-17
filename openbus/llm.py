@@ -26,7 +26,7 @@ from . import llm_compatible
 from .telemetry import emit_parse
 
 # config sorts above telemetry, on lines the compatible-endpoint client also fills in.
-from .config import summary_language_prompt  # isort: skip
+from .config import metrics_log, summary_language_prompt  # isort: skip
 
 logger = logging.getLogger(__name__)
 
@@ -60,10 +60,10 @@ _COMPAT_OUT_PER_M = float(os.environ.get("TMUXRC_OUT_PER_M", "0"))
 # so "add it all up / averages" is a real query (and the seed for QueryStory
 # introspection). We had this data in every response's usage_metadata and were throwing
 # it away — now it's recorded. Live totals also kept in-memory (see usage_totals()).
+# Each line names its feature (`kind`), so `make llm-costs` can price one feature alone.
 _metrics = logging.getLogger("openbus.llm.metrics")
 if not _metrics.handlers:
-    _mpath = os.environ.get("TMUXRC_METRICS_LOG", "/tmp/tmux-rc-metrics.jsonl")
-    _mh = logging.FileHandler(_mpath)
+    _mh = logging.FileHandler(metrics_log())
     _mh.setFormatter(logging.Formatter("%(message)s"))
     _metrics.addHandler(_mh)
     _metrics.setLevel(logging.INFO)
@@ -79,7 +79,8 @@ _live_totals = {"sessions": 0, "cost": 0.0, "in_tokens": 0, "out_tokens": 0}
 _started = time.time()
 
 
-def record_live_usage(*, in_tokens: int, out_tokens: int, cost: float) -> None:
+def record_live_usage(*, in_tokens: int, cached: int, out_tokens: int, cost: float,
+                      provider: str, model: str) -> None:
     """Fold one Live Mode session's cumulative usage into the running totals (called once
     at session end with the session's totals). Best-effort — metering never breaks a
     session."""
@@ -88,6 +89,7 @@ def record_live_usage(*, in_tokens: int, out_tokens: int, cost: float) -> None:
         _live_totals["in_tokens"] += in_tokens
         _live_totals["out_tokens"] += out_tokens
         _live_totals["cost"] += cost
+        _log_usage("live", provider, model, (in_tokens, cached, out_tokens, cost))
     except Exception:  # noqa: BLE001
         pass
 
@@ -465,7 +467,7 @@ def _failure(exc: Exception, t0: float, backend: str, kind: str, epoch: int) -> 
     msg = _handle_llm_error(exc, t0, backend)
     last_error["msg"] = msg
     _totals["errors"] += 1
-    _metrics.info(json.dumps({"ts": time.time(), "provider": backend, "error": msg}))
+    _metrics.info(json.dumps({"ts": time.time(), "kind": kind, "provider": backend, "error": msg}))
     _trace(epoch, f"{kind} provider={backend} latency={time.time() - t0:.3f}s error={msg}")
     return msg
 
@@ -525,7 +527,7 @@ def classify_text(
     # The uid too: split panes share a window label.
     epoch = _trace_epoch
     who = pane_label
-    backend, model = "configuration", None
+    backend, model, usage = "configuration", None, None
     try:
         endpoint = llm_compatible.classifier_endpoint()
         backend, model = (endpoint.api, endpoint.model) if endpoint else (provider(), _MODEL)
@@ -538,14 +540,16 @@ def classify_text(
                f"OUT: {json.dumps(result)}")
     except Exception as e:  # noqa: BLE001 - parse pass must never break the watcher
         _trace(epoch, f"ERROR on IN [{who}]: {text[-500:]!r}")
+        if usage:  # an answer that would not parse was still billed
+            _record(usage, backend, model, kind)
         msg = _failure(e, t0, backend, kind, epoch)
         if model is not None:
             _emit(
-                text, None, time.time() - t0, None, changed, pane_uid, pane_label, msg,
+                text, None, time.time() - t0, usage, changed, pane_uid, pane_label, msg,
                 kind, backend, model,
             )
         return None
-    _record(usage, backend, model)
+    _record(usage, backend, model, kind)
     _trace(epoch, f"{kind} provider={backend} latency={time.time() - t0:.3f}s ok")
     _emit(
         text, result, time.time() - t0, usage, changed, pane_uid, pane_label, None,
@@ -564,9 +568,9 @@ def summarize_events(event_texts: list[str]) -> str | None:
                         f"(what was accomplished, past tense):\n{joined}")
 
 
-def one_sentence(prompt: str) -> str | None:
+def one_sentence(prompt: str, kind: str = "summary") -> str | None:
     """The model's one-line answer to `prompt` as plain text, or None on failure. Cheap: no
-    schema, tiny output."""
+    schema, tiny output. `kind` names the feature in the metrics log."""
     if os.environ.get("TMUXRC_NO_LLM") == "1":
         return None
     wait, t0 = _admit()
@@ -582,10 +586,10 @@ def one_sentence(prompt: str) -> str | None:
         backend, model = (endpoint.api, endpoint.model) if endpoint else (provider(), _MODEL)
         answer, usage = _complete(endpoint, None, prompt)
     except Exception as e:  # noqa: BLE001
-        _failure(e, t0, backend, "summary", epoch)
+        _failure(e, t0, backend, kind, epoch)
         return None
-    _record(usage, backend, model)
-    _trace(epoch, f"summary provider={backend} latency={time.time() - t0:.3f}s ok")
+    _record(usage, backend, model, kind)
+    _trace(epoch, f"{kind} provider={backend} latency={time.time() - t0:.3f}s ok")
     _success(t0)
     return answer.strip()[:200]
 
@@ -605,28 +609,24 @@ def _tokens_cost(resp) -> tuple[int, int, int, float]:
     return in_tok, cached, out_tok, cost
 
 
-def _record(usage, backend: str, model: str) -> None:
+def _log_usage(kind: str, backend: str, model: str, usage) -> None:
+    in_tok, cached, out_tok, cost = usage
+    _metrics.info(json.dumps({
+        "ts": time.time(), "kind": kind, "provider": backend, "model": model,
+        "in": in_tok, "cached": cached, "out": out_tok, "cost": round(cost, 6),
+    }))
+
+
+def _record(usage, backend: str, model: str, kind: str) -> None:
     """Update running totals and append a metrics line. Best-effort — metering must
     never break a parse."""
     try:
-        in_tok, cached, out_tok, cost = usage
+        in_tok, _cached, out_tok, cost = usage
         _totals["calls"] += 1
         _totals["in_tokens"] += in_tok
         _totals["out_tokens"] += out_tok
         _totals["cost"] += cost
-        _metrics.info(
-            json.dumps(
-                {
-                    "ts": time.time(),
-                    "provider": backend,
-                    "model": model,
-                    "in": in_tok,
-                    "cached": cached,
-                    "out": out_tok,
-                    "cost": round(cost, 6),
-                }
-            )
-        )
+        _log_usage(kind, backend, model, usage)
     except Exception:  # noqa: BLE001
         pass
 
