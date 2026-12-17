@@ -76,7 +76,8 @@ def note(s: Session, cwd: str) -> str:
     if len(shown) < len(logs):
         out.append(f"({len(logs) - len(shown)} earlier parts have the same id in their names.)")
     with contextlib.suppress(ValueError):  # no repository, or git is slow: the note goes without
-        # quotePath: git then escapes every control and non-ASCII character of a file name.
+        # quotePath: git then escapes every control and non-ASCII character of a file name. Five
+        # seconds at most, unless tmux stalls on _git's PATH: then no window could open either.
         head, *changed = _git(cwd, "--no-optional-locks", "-c", "core.quotePath=true", "status",
                               "--porcelain", "--branch", "--untracked-files=normal",
                               "--ignore-submodules=dirty", env=_inert(cwd, 2),

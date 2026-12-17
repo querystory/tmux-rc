@@ -79,14 +79,15 @@ conversation to Codex, or a Codex one to Claude Code, in a new window beside the
 The item shows only when the other agent is signed in on this machine. Your messages and
 the replies go over word for word, and each tool call and its output as a text note cut
 to 4,000 characters, so the other vendor sees those too. Images become a placeholder, and
-the model's private reasoning stays behind. On its way to Claude Code, a very long Codex
+the model's private reasoning is not copied. On its way to Claude Code, a very long Codex
 conversation also loses middle turns, and a very long single turn its end.
 
-The new agent starts by checking where things stand. It gets a short note with the git branch,
-the first lines of `git status` (a new folder is one line), any step that was cut off and the
-path of the full transcript. It can search that for what did not carry over, the full tool
-output and any saved reasoning included. The note asks it to tell you what is done and what is
-left, then wait for you. That is one turn on the account it moved to.
+The new agent starts by checking where things stand. It gets a short note with the git
+branch, the first lines of `git status` (a new folder is one line), any step that was cut
+off and the path of the full transcript. It can search that for what did not carry over,
+the full tool output and any saved reasoning included, and what it reads there goes to its
+vendor too. The note asks it to tell you what is done and what is left, then wait for you.
+That is one turn on the account it moved to.
 
 The move is a copy. The old pane keeps running until you exit it, and the original
 conversation stays readable where it was. What a move copies:
