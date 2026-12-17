@@ -91,16 +91,17 @@ test("the sheet, from a full account's card to its old panes", { skip: !demo && 
     const held = () => { let go; hold = new Promise((r) => { go = r; }); return go; };
     let release = held();
     await tap('[data-to="0"]'); await tap('[data-act="move"]');
-    await page.waitForSelector(".mv-spin");
+    while (!sent.length) await page.waitForTimeout(20); // the first move is at its gate
+    await tap("#close-moves"); await foot("One is being moved."); // it stays open
+    await page.keyboard.press("Escape"); assert.ok(await page.locator("#moves-dialog[open]").count());
     await page.setViewportSize({ width: 640, height: 260 }); // a phone on its side: Stop stays in reach as the line advances
     const first = release; release = held(); first();
     await page.waitForSelector(".mv-s.moved + .mv-s .mv-spin");
     const stop = await page.locator('[data-act="stop"]').boundingBox();
     assert.ok(stop.y > 0 && stop.y + stop.height <= 260);
+    await page.mouse.click(stop.x + stop.width / 2, stop.y + stop.height / 2); await page.getByText("Stopping after this one").waitFor();
     await page.setViewportSize(demo.PHONE);
-    await tap("#close-moves"); await foot("One is being moved."); // it stays open
-    await page.keyboard.press("Escape"); assert.ok(await page.locator("#moves-dialog[open]").count());
-    await tap('[data-act="stop"]'); release();
+    release();
     await page.waitForSelector('[data-act="done"]');
     assert.equal(await page.textContent("#moves-title"), `2 of ${n} moved to Personal`);
     assert.equal(sent.length, 2);
@@ -122,9 +123,11 @@ test("the sheet, from a full account's card to its old panes", { skip: !demo && 
       await leave(); assert.ok(await page.locator("#moves-dialog[open] [data-open]").count());
     }
     await page.locator('[data-act="done"]').focus();
-    assert.notEqual(await page.locator(".mv-foot [data-why-line]").evaluate((p) => { p.textContent = ""; return getComputedStyle(p).display; }), "none"); // live before it is filled
+    const status = await page.evaluateHandle(() => document.querySelector(".mv-foot [data-why-line]"));
+    assert.notEqual(await status.evaluate((p) => { p.textContent = ""; return getComputedStyle(p).display; }), "none"); // live before it is filled
     release();
-    await page.locator(".mv-old", { hasText: "Old pane not exited" }).waitFor(); await foot("Old pane not exited"); // on its row, and announced
+    await page.locator(".mv-old", { hasText: "Old pane not exited" }).waitFor(); // on its row, and announced
+    assert.match(await status.evaluate((p) => p.isConnected && p.textContent), /Old pane not exited/);
     assert.equal(await page.evaluate(() => document.activeElement.dataset.act), "done");
   } finally { await api.close(); }
 });
