@@ -38,7 +38,7 @@ type harness struct {
 	sessions func() ([][]string, error)            // each session's transcript files, oldest first
 	identity func(path string) (id, parent string) // from the path alone, so freshness needs no parsing
 	read     func(files []string) (Session, error)
-	changed  func(id string) (time.Time, error) // a change outside the files: a Codex rename, an opencode row, an Antigravity title
+	changed  func(id string) (time.Time, error) // a change outside the files: a Codex rename, an opencode row, Antigravity's notes
 	running  func() (map[string]Running, error) // live sessions by ID; an error, or none to call, means unknown
 }
 

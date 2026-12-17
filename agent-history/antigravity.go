@@ -18,12 +18,8 @@ type antigravityNote struct {
 	internal   bool // a subagent's
 }
 
-// antigravityNotes are those of the last listing, by conversation ID, and
-// antigravityNoted when the files they came from last changed.
-var (
-	antigravityNotes map[string]antigravityNote
-	antigravityNoted time.Time
-)
+// antigravityNotes are those of the last listing, by conversation ID.
+var antigravityNotes map[string]antigravityNote
 
 // ReadAntigravity parses a conversation's transcript. What the person typed is wrapped
 // in a USER_REQUEST tag, followed by context the CLI adds for the model.
@@ -68,20 +64,27 @@ func antigravityIdentity(path string) (id, parent string) {
 	return filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(path)))), ""
 }
 
-// antigravityChanged dates every conversation by the notes' files, which don't say when
-// they learned what: rereading them all is a fraction of a second.
-func antigravityChanged(string) (time.Time, error) { return antigravityNoted, nil }
+// antigravityChanged is now for an entry whose directory or title is no longer what the
+// notes say, as they don't say when they learned it, else the entry's own time, which
+// only a newer transcript outdates.
+func antigravityChanged(id string) (time.Time, error) {
+	path := indexPath("antigravity", "", id)
+	info, err := os.Stat(path)
+	if err != nil {
+		return time.Time{}, nil // nothing indexed yet: the transcript's time is enough
+	}
+	note := antigravityNotes[id]
+	if e, err := ReadEntry(path); err != nil || e.Cwd != note.cwd || e.Title != note.title {
+		return time.Now(), nil
+	}
+	return info.ModTime(), nil
+}
 
 // antigravitySessions leaves subagents out: which conversation started one is only in
 // the CLI's SQLite files, and they hold nothing a person typed.
 func antigravitySessions() ([][]string, error) {
-	cache := filepath.Join(antigravityDir(), "cache")
-	files := []string{filepath.Join(cache, "last_conversations.json"), filepath.Join(cache, "conversation_metadata.json"), filepath.Join(antigravityDir(), "history.jsonl")}
 	var err error
-	if antigravityNoted, err = newestMtime(files); err != nil {
-		return nil, err
-	}
-	if antigravityNotes, err = readAntigravityNotes(files[0], files[1], files[2]); err != nil {
+	if antigravityNotes, err = readAntigravityNotes(); err != nil {
 		return nil, err
 	}
 	// Not find: beside its transcript, a conversation's folder holds whatever the agent
@@ -104,7 +107,7 @@ func antigravitySessions() ([][]string, error) {
 // latest conversation of each directory, the CLI's listing (a conversation's
 // workspaces), and the directory each prompt was typed in. A file naming several for one
 // conversation, with nothing surer, leaves it unknown.
-func readAntigravityNotes(latestFile, listingFile, historyFile string) (map[string]antigravityNote, error) {
+func readAntigravityNotes() (map[string]antigravityNote, error) {
 	var listing struct {
 		Conversations map[string]struct {
 			Summary struct {
@@ -115,7 +118,9 @@ func readAntigravityNotes(latestFile, listingFile, historyFile string) (map[stri
 		}
 	}
 	var latest map[string]string
-	if err := errors.Join(readJSON(latestFile, &latest), readJSON(listingFile, &listing)); err != nil {
+	cache := filepath.Join(antigravityDir(), "cache")
+	if err := errors.Join(readJSON(filepath.Join(cache, "last_conversations.json"), &latest),
+		readJSON(filepath.Join(cache, "conversation_metadata.json"), &listing)); err != nil {
 		return nil, err
 	}
 	notes := map[string]antigravityNote{}
@@ -135,7 +140,7 @@ func readAntigravityNotes(latestFile, listingFile, historyFile string) (map[stri
 		}
 		notes[id] = note
 	}
-	err := scanLines(historyFile, func(line []byte) error {
+	err := scanLines(filepath.Join(antigravityDir(), "history.jsonl"), func(line []byte) error {
 		var r struct{ ConversationID, Workspace string }
 		if json.Unmarshal(line, &r) == nil && r.ConversationID != "" && r.Workspace != "" {
 			note := notes[r.ConversationID]

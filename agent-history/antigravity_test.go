@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 const agyID = "0a1b2c3d-0000-4000-8000-00000000000a"
@@ -98,6 +99,13 @@ func TestAntigravity(t *testing.T) {
 	writeAgy(t, "history.jsonl", `{"workspace":"/x","conversationId":"moved"}`+"\n")
 	reconcile()
 	check(t, "a directory learned later", entry(moved).Cwd, "/x")
+	must(t, os.Remove(filepath.Join(antigravityDir(), "cache/last_conversations.json")))
+	before := entryTime(t, listed)
+	reconcile()
+	check(t, "a directory no file gives any more", entry(fresh).Cwd, "")
+	if !entryTime(t, listed).Equal(before) {
+		t.Error("another conversation's change rebuilt this entry")
+	}
 
 	listing("Bird feeder")
 	reconcile()
@@ -109,6 +117,13 @@ func TestAntigravity(t *testing.T) {
 		t.Error("an unreadable listing was taken for a complete one")
 	}
 	check(t, "title kept", entry(listed).Title, "Bird feeder")
+}
+
+func entryTime(t *testing.T, id string) time.Time {
+	t.Helper()
+	info, err := os.Stat(indexPath("antigravity", "", id))
+	must(t, err)
+	return info.ModTime()
 }
 
 func TestRunningAntigravity(t *testing.T) {
@@ -141,14 +156,15 @@ func TestRunningAntigravity(t *testing.T) {
 			t.Errorf("running = %+v, want only %s in pid %d", got, id, pid)
 		}
 	}
-	first, stop := start(lock)
-	running(agyID, first)
-	// A second one on the same conversation gets no lock, but its command line names it.
-	second, stopSecond := start(os.DevNull, "--conversation", agyID)
-	running(agyID, first)
-	stop()
-	running(agyID, second)
-	stopSecond()
+	// One without the lock is on the conversation its command line names, unless another
+	// holds it: started first here, so that it is also the first one scanned.
+	named, stopNamed := start(os.DevNull, "--conversation", agyID)
+	running(agyID, named)
+	holder, stopHolder := start(lock)
+	running(agyID, holder)
+	stopHolder()
+	running(agyID, named)
+	stopNamed()
 	// One that moved on holds another's, whatever it was started with.
 	third, _ := start(writeAgy(t, "presence/other.lock", ""), "--resume="+agyID)
 	running("other", third)
