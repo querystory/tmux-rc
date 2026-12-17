@@ -337,7 +337,7 @@ def test_main_s_news_is_judged_by_pull_request_and_an_unclaimed_change_by_the_li
     site.git("update-ref", "refs/pull/12/head", "main")
     site.git("checkout", "-q", "integration")
     site.git("merge", "-q", "--no-ff", "-m", "Merge main (#12 landed)", "main")
-    site.commit({"deploy/unité": "1"}, "By hand")
+    site.commit({'deploy/"unité"': "1"}, "By hand")
     site.review(12, "yes")
     stopped(site, "12@.* other@")
     assert "#12 reaches outside: Sends a new alert." in capsys.readouterr().out
@@ -449,6 +449,19 @@ def test_a_move_cut_off_half_way_is_finished_by_the_next(site):
     assert "start" in site.verbs
     assert (site.ref(gate.GOOD), site.ref(gate.PREVIOUS)) == (new, good)
     assert not site.ref(gate.MOVING)
+
+
+def test_the_marks_change_together_or_not_at_all(site):
+    live, was, new = gate.Live(site.root), site.head(), site.commit({"openbus/a.py": ""})
+    site.move()
+    site.git("update-ref", gate.MOVING, new, at=site.root)
+    (lock := site.root / ".git" / f"{gate.MOVING}.lock").touch()
+    with pytest.raises(gate.Stop):
+        live.mark(was)
+    assert (site.ref(gate.GOOD), site.ref(gate.PREVIOUS)) == (new, was)
+    lock.unlink()
+    live.mark(was)
+    assert (site.ref(gate.GOOD), site.ref(gate.PREVIOUS), site.ref(gate.MOVING)) == (was, new, "")
 
 
 def test_a_step_back_cut_off_half_way_is_finished_not_repeated(site, monkeypatch):

@@ -187,9 +187,9 @@ class Live:
         self.started = True  # what systemd said of the last start
         self.last = Path(self.git("rev-parse", "--absolute-git-dir")) / "live-gate.last"
 
-    def git(self, *args: str, ok=(0,)) -> str:
+    def git(self, *args: str, ok=(0,), stdin: str | None = None) -> str:
         r = subprocess.run(["git", "-C", str(self.root), *args], capture_output=True, text=True,
-                           check=False)
+                           check=False, input=stdin)
         if r.returncode not in ok:
             raise Stop(f"git {' '.join(args)}: {r.stderr.strip()}")
         return r.stdout.strip()
@@ -204,8 +204,8 @@ class Live:
         return not self.git("rev-list", "-1", commit, f"^{tip}")
 
     def files(self, old: str, new: str) -> set[str]:
-        return set(self.git("-c", "core.quotePath=false", "diff", "--name-only",
-                            "--no-renames", old, new).splitlines())
+        return set(self.git("diff", "-z", "--name-only", "--no-renames", old, new)
+                   .rstrip("\0").split("\0")) - {""}
 
     def last_good(self) -> str:
         """The good version to go back to from what is checked out, or nothing. After a move
@@ -214,10 +214,11 @@ class Live:
         return next((s for s in map(self.sha, (GOOD, PREVIOUS)) if s and s != head), "")
 
     def mark(self, sha: str) -> None:
+        """Good, and the move there finished, in one go."""
         good = self.sha(GOOD)
-        if good and good != sha:
-            self.git("update-ref", PREVIOUS, good)
-        self.git("update-ref", GOOD, sha)
+        self.git("update-ref", "--stdin", stdin=f"update {GOOD} {sha}\n" + (
+            f"update {PREVIOUS} {good}\n" if good and good != sha else "") + (
+            f"delete {MOVING}\n" if self.sha(MOVING) else ""))
 
     def tree(self, sha: str, tmp: Path) -> Path:
         """That version's openbus, unpacked."""
@@ -230,7 +231,8 @@ class Live:
     def state(self) -> dict | None:
         """What the app says of itself, or None when it doesn't answer."""
         host, port = (os.environ.get(f"TMUXRC_{k}") for k in ("HOST", "PORT"))
-        host = "127.0.0.1" if host in (None, "0.0.0.0") else host
+        host = {None: "127.0.0.1", "0.0.0.0": "127.0.0.1", "::": "::1"}.get(host, host)
+        host = f"[{host}]" if ":" in host else host
         url = f"http://{host}:{port or 18030}/api/state?bg=1"
         try:
             with urllib.request.urlopen(url, timeout=20) as r:
@@ -440,7 +442,6 @@ class Live:
         since = self.switch(new, down, current, 0)
         why = self.works(before, since)
         if not why:
-            self.git("update-ref", "-d", MOVING)
             self.mark(new)
             self.last.unlink(missing_ok=True)
             return f"{self.label(new)} is live, and it works"
@@ -478,7 +479,9 @@ class Live:
         if Path(__file__).resolve().parents[1] != self.root:
             return "{}"
         good, head = self.last_good(), self.sha("HEAD")
-        said = {"said": self.last.read_text()} if self.last.exists() else {}
+        said = {}
+        with suppress(FileNotFoundError):
+            said["said"] = self.last.read_text()
         return json.dumps(said | {
             k: {"sha": s, "at": int(self.git("show", "-s", "--format=%ct", s))}
             for k, s in (("running", head), ("good", good)) if s})
