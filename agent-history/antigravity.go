@@ -54,9 +54,11 @@ func ReadAntigravity(path string) (Session, error) {
 	note := antigravityNotes[s.ID]
 	s.Cwd, s.Title = note.cwd, note.title
 	// Even with no directory known: agy opens a conversation from any.
-	s.ResumeArgv = []string{"agy", "--conversation", s.ID}
+	s.ResumeArgv = antigravityResume(s.ID)
 	return s, nil
 }
+
+func antigravityResume(id string) []string { return []string{"agy", "--conversation", id} }
 
 // antigravityIdentity: <dir>/brain/<id>/.system_generated/logs/transcript.jsonl
 func antigravityIdentity(path string) (id, parent string) {
@@ -92,13 +94,13 @@ func antigravityStale(transcript string) bool {
 	id, _ := antigravityIdentity(transcript)
 	note := antigravityNotes[id]
 	e, err := ReadEntry(indexPath("antigravity", "", id))
-	return err != nil || e.ID != id || e.Source != transcript || e.Cwd != note.cwd || e.Title != note.title
+	return err != nil || e.ID != id || e.Cwd != note.cwd || e.Title != note.title || !slices.Equal(e.ResumeArgv, antigravityResume(id))
 }
 
 // readAntigravityNotes merges three files, the surest word on the directory last: the
 // latest conversation of each directory, the CLI's listing (a conversation's
-// workspaces), and the directory each prompt was typed in. A file naming several for one
-// conversation, with nothing surer, leaves it unknown.
+// workspaces), and the directory its last prompt was typed in. Where either of the first
+// two names several and there is no prompt to settle it, it is unknown.
 func readAntigravityNotes() (map[string]antigravityNote, error) {
 	var listing struct {
 		Conversations map[string]struct {

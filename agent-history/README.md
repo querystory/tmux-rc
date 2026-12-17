@@ -94,9 +94,9 @@ always `running_unknown`, and resolve offers no command to resume one.
 
 An Antigravity conversation is a folder under `~/.gemini/antigravity-cli/brain`. Its
 transcript gives the prompts and their times but names no directory or title, so those
-come from the JSON files the CLI keeps beside it: where each prompt was typed, the latest
+come from the JSON files the CLI keeps beside it: where its last prompt was typed, else the latest
 conversation of each directory, and its own listing. One they place nowhere,
-or in several places, has no `cwd`. `agy` can resume it from any
+or in several with no prompt to settle it, has no `cwd`. `agy` can resume it from any
 directory, so reboot restore does, in its pane's own; Live Mode, with no pane to go by,
 declines rather than open an agent in a guessed one. Its SQLite files hold
 more (a subagent's parent, above all) and are not read, for opencode's reason, so
