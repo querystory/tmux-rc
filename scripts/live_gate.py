@@ -404,7 +404,7 @@ class Live:
                 sole = len(names) == 1 and len(merged) < 2 and not news
                 if sole:  # a squash's own commits are the ones that were reviewed
                     head = merged[0] if merged else self.pull(names[0]) or sha
-                    certain.add((names[0], merged[0] if merged else sha))
+                    certain.add((names[0], merged[0] if merged else sha, not merged))
                     add(names[0], head, files)
                 elif names and not news:
                     several.append((sha, parent, names, files))
@@ -418,14 +418,17 @@ class Live:
                     todo.append(m)
 
         # People word these merges by hand. A pull request counts as the commit it is at only
-        # when this merge brought that commit; else it answers for the whole merge.
+        # when this merge brought that commit, or it was pushed to since a merge inside this one
+        # that names it alone; else it answers for the whole merge.
         for sha, parent, names, files in several:
             def came(commit: str, sha=sha, parent=parent) -> bool:
                 return self.has(commit, sha) and not self.has(commit, parent)
-            for n in set(names) - {n for n, commit in certain if came(commit)}:
+            for n in names:
                 if (now := self.pull(n)) and came(now):
                     add(n, now, files & self.files(f"{parent}...{now}"))
-                else:
+                elif not any(n == number and came(commit) and (
+                        squash or (now and self.has(commit, now)))
+                        for number, commit, squash in certain):
                     add(n, sha, files)
         return found, loose | changed.difference(*found.values())
 

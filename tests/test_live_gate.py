@@ -442,6 +442,25 @@ def test_a_rewritten_pull_request_keeps_its_warning_beside_one_they_share(site, 
     stopped(site, f"add: --allow 13@{site.git('rev-parse', 'HEAD')[:12]}$")
 
 
+def test_a_rewrite_beside_its_first_version_in_one_batch_is_asked_about(site):
+    site.git("checkout", "-qb", "pr12", "main")
+    old = site.commit({"openbus/12.py": "1"})
+    site.git("checkout", "-qb", "batch", "main")
+    site.git("commit", "-q", "--allow-empty", "-m", "Batch")
+    site.git("merge", "-q", "--no-ff", "-m", "Merge #12", "pr12")
+    site.git("checkout", "-qb", "rewritten", "main")
+    new = site.commit({"openbus/new.py": "1"})
+    site.git("checkout", "-q", "integration")
+    site.git("commit", "-q", "--allow-empty", "-m", "Rebuilt")
+    site.git("merge", "-q", "--no-ff", "-m", "Merge #12 both ways", "batch", "rewritten")
+    site.git("fetch", "-q", at=site.root)
+    for now, asked in ((new, {old, new}), (site.git("rev-parse", "main"),
+                                           {site.git("rev-parse", "integration")})):
+        site.git("update-ref", "refs/pull/12/head", now)
+        prs, _ = gate.Live(site.root).brings("refs/remotes/origin/integration")
+        assert {head for _, head in prs} == asked
+
+
 def test_a_batch_of_squashed_changes_is_judged_one_by_one(site):
     site.git("checkout", "-qb", "batch")
     site.commit({"openbus/a.py": "1"}, "First (#12)")
