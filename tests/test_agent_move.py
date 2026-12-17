@@ -176,12 +176,12 @@ def garden(tmp_path, monkeypatch):
     codex.mkdir()
     s = expunge.Session("claude", "ab12", claude, tmp_path / "agent-history", 0, "")
 
-    def move(busy=IDLE):
+    def move(busy=IDLE, *, grows=False):
         before = log.read_bytes()
         try:
             return agent_move.move(s, "codex", codex, "/srv/garden", str(fake), os.defpath, busy)
         finally:
-            assert log.read_bytes() == before  # the source is never touched
+            assert grows or log.read_bytes() == before  # the source is never touched
             assert not list((tmp_path / "state").rglob("*.jsonl"))  # and the copy is gone
 
     def add(*records):
@@ -256,10 +256,25 @@ def test_a_thread_imported_from_a_whole_copy_is_still_the_one(garden):
     assert garden.move() == first
 
 
+def test_both_imports_of_a_move_read_the_same_conversation(garden, monkeypatch):
+    garden.add(_claude("user", "Plant basil"))
+    first, run = garden.move(), agent_move._import
+    (garden.codex / first).write_text('["Plant basil", "Codex: watered"]')
+    garden.add(_claude("user", "Now thyme"))
+
+    def then_claude_goes_on(*args):
+        done = run(*args)
+        garden.add(_claude("user", "said while the first import ran"))
+        return done
+    monkeypatch.setattr(agent_move, "_import", then_claude_goes_on)
+    second = garden.move(grows=True)
+    assert second != first and garden.thread(second) == ["Plant basil", "Now thyme"]
+
+
 def _staged(tmp_path, *records):
     (log := tmp_path / "log.jsonl").write_text(_lines(*records))
     with log.open("rb") as src:
-        agent_move.stage_copy(src, out := io.BytesIO(), {})
+        agent_move.stage_copy(src, log.stat().st_size, out := io.BytesIO(), {})
     rows = map(json.loads, out.getvalue().splitlines())
     return [r["message"]["content"] if "message" in r else r["customTitle"] for r in rows]
 
@@ -294,6 +309,12 @@ def test_the_copy_starts_at_the_last_finished_compaction(tmp_path):
         assert _staged(tmp_path, *old, _compacted("Planted", before=True, named=named), SUMMARY,
                        later, wide, again) == ["Summary: again", "Planted", "Summary: beds",
                                                "Now mint", "Herbs"]
+    gap = [*old, _compacted("Plant basil", "Planted", named=LIST), SUMMARY, then]
+    gap.insert(2, _claude("assistant", "dropped", parentUuid="u-Plant basil"))
+    gap[3] = {**gap[3], "parentUuid": "u-dropped"}  # listed without the reply between them
+    wide = _compacted("Plant basil", "Now mint", named=ENDS, uuid="cut 2")
+    assert _staged(tmp_path, *gap, wide, again) == ["Summary: again", "Plant basil", "Planted",
+                                                    "Now mint", "Herbs"]
     side = [{**r, "isSidechain": True} for r in (_compacted("Planted"), again)]
     assert _staged(tmp_path, *once, *side) == cut  # a subagent's compaction is not the session's
 

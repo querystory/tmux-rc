@@ -70,20 +70,21 @@ def to_codex(transcript: Path, codex: str, home: Path, cwd: str, path: str | Non
     last = ledger.get(str(copy(n)), {})
     if last and busy(last["imported_thread_id"]):
         raise LookupError("it is running on that account, or may be: go to that window")
-    thread, unchanged = _import(transcript, copy(n), codex, home, cwd, path, last)
-    if not thread and last:  # a new thread reads the transcript afresh: newer is only better
+    size = transcript.stat().st_size  # it only grows: up to here it reads the same both times
+    thread, unchanged = _import(transcript, size, copy(n), codex, home, cwd, path, last)
+    if not thread and last:
         thread = last["imported_thread_id"] if unchanged else _import(
-            transcript, copy(n + 1), codex, home, cwd, path, {})[0]
+            transcript, size, copy(n + 1), codex, home, cwd, path, {})[0]
     if not thread:
         raise LookupError("Codex's importer found nothing to import in it")
     return thread
 
 
-def _import(transcript: Path, copy: Path, codex: str, home: Path, cwd: str,
+def _import(transcript: Path, size: int, copy: Path, codex: str, home: Path, cwd: str,
             path: str | None, last: dict) -> tuple[str | None, bool]:
-    """Run Codex's importer on a staged `copy` of the transcript: the thread it imported into,
-    if any, and whether the conversation is the one its `last` record holds. The importer reads
-    only $HOME/.claude/projects and resolves links first, so the app-server runs with HOME on
+    """Run Codex's importer on a staged `copy` of the transcript's first `size` bytes: the
+    thread it imported into, if any, and whether the conversation is the one its `last` record
+    holds. The importer reads only $HOME/.claude/projects and resolves links first, so the app-server runs with HOME on
     the staging dir. Its environment is just these three: never the daemon's keys. Only the
     copy is removed, before and after: nothing else is ever deleted there."""
     stage = copy.parents[3]
@@ -97,7 +98,7 @@ def _import(transcript: Path, copy: Path, codex: str, home: Path, cwd: str,
               "details": {"sessions": [{"path": str(copy), "cwd": cwd, "title": None}]}}]
     try:
         with os.fdopen(fd, "wb") as f, transcript.open("rb") as src:
-            unchanged = stage_copy(src, f, last)
+            unchanged = stage_copy(src, size, f, last)
         with subprocess.Popen([codex, "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL, env=env, cwd=stage, text=True,
                               start_new_session=True) as p:
@@ -163,8 +164,8 @@ def _message(d: dict) -> bool:
     return d.get("type") in ("user", "assistant") and not (d.get("isSidechain") or d.get("isMeta"))
 
 
-def stage_copy(src: BinaryIO, out: BinaryIO, last: dict) -> bool:
-    """Write what Claude's next turn would read of a transcript, streamed, for the importer:
+def stage_copy(src: BinaryIO, size: int, out: BinaryIO, last: dict) -> bool:
+    """Write what Claude's next turn would read of a transcript's first `size` bytes, streamed:
     every message since the last compaction that has its summary (one still being written has
     none yet, and cutting there would lose the conversation), or all of them, then the
     session's title. A compaction also keeps some messages before it word for word; they go
@@ -177,7 +178,7 @@ def stage_copy(src: BinaryIO, out: BinaryIO, last: dict) -> bool:
     titles, where, parent, same = {}, {}, {}, False
     start = end = 0
     cut, listed, ends, boundary = {}, {}, {}, None
-    for at, line, d in _lines(src, 0, os.fstat(src.fileno()).st_size):
+    for at, line, d in _lines(src, 0, size):
         if line.endswith(b"\n"):
             whole.update(line)
             end = at + len(line)
@@ -196,10 +197,10 @@ def stage_copy(src: BinaryIO, out: BinaryIO, last: dict) -> bool:
             start = where.get(cut.get("uuid"), 0)
             meta = cut.get("compactMetadata") or {}
             listed = meta.get("preservedMessages") or {}
-            ids = listed.get("uuids") or [None]
-            ends = meta.get("preservedSegment") or {**listed, "headUuid": ids[0],
-                                                    "tailUuid": ids[-1]}
-            parent[ends.get("headUuid")] = ends.get("anchorUuid")  # where the chain now runs
+            ends = meta.get("preservedSegment") or {}
+            ids = listed.get("uuids") or [ends.get("headUuid")]
+            ends = ends or {**listed, "headUuid": ids[0], "tailUuid": ids[-1]}
+            parent.update(zip(ids, [ends.get("anchorUuid"), *ids], strict=False))  # relinked
             if ends.get("anchorUuid") == cut.get("uuid"):  # kept ahead of the summary
                 parent[d.get("uuid")] = ends.get("tailUuid")
     kept, u = listed.get("uuids") or [], None if listed else ends.get("tailUuid")
