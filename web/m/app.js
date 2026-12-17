@@ -871,7 +871,9 @@ const paintUsage = steady(() => {
   const all = accounts.usage(usage), several = accounts.any();
   const at = document.activeElement, focused = at?.id === "usage-more" ? "#usage-more" : at?.dataset.move && `[data-move="${CSS.escape(at.dataset.move)}"][data-window="${CSS.escape(at.dataset.window)}"]`; // a redrawn strip takes it along
   const { shown, quiet } = shownUsage(byUrgency(all), WIDE.matches && usageMode !== "off" ? "on" : usageMode);
-  renderStrip($("usage"), shown.map((a) => ({ ...a, move: moves.offered(a.acct) })));
+  // One login can be several accounts (folders): Move… is off the first with sessions, or the one filtered on.
+  const full = (a) => (accounts.on().length ? [a.acct] : (a.dirs || []).map(accounts.profile)).find(moves.offered);
+  renderStrip($("usage"), shown.map((a) => ({ ...a, move: full(a) })));
   usageEnd($("usage"), shown, moreUsage(quiet)); // a tap on "+N" opens Plan usage, as the strip's does
   if (focused) $("usage").querySelector(focused)?.focus({ preventScroll: true });
   $("usage-handle").hidden = $("usage").hidden;

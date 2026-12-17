@@ -87,7 +87,7 @@ export function setupMoves({ dialog, agent, accounts, panes, usage, states, lico
     foot.querySelectorAll("[data-to]").forEach((b) => b.setAttribute("aria-pressed", String(targets[b.dataset.to] === to)));
     note(vendor() ? `Next you see what goes to ${vendor()}. ${midTurn(on)}` : midTurn(on) || KEEP);
     button.textContent = !on.length ? "Move" : !to ? `Move ${n}` : vendor() ? `Review ${n} to send` : `Move ${n} to ${to.name}`;
-    block(button, !on.length ? "Tick the sessions to move first." : !to ? `Choose ${targets.map((p) => p.name).join(" or ")} first.` : "");
+    block(button, !on.length ? "Tick the sessions to move first." : !to ? `Choose ${new Intl.ListFormat("en", { type: "disjunction" }).format(targets.map((p) => p.name))} first.` : "");
   }
   // The go: name each ticked pane's session now, so what moves is what was chosen however long the line is.
   async function start(button) {

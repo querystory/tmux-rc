@@ -53,7 +53,12 @@ test("the sheet, from a full account's card to its old panes", { skip: !demo && 
     const page = await api.open(demo.PHONE, "light", "", undefined, async (page) => {
       await page.route("**/api/usage*", async (r) => {
         const response = await r.fetch(), json = await response.json();
-        for (const a of json.accounts) if (a.windows?.some((w) => w.pct === 89)) a.windows.forEach((w) => { w.pct = { "5h": 95, "7d": 100 }[w.window] ?? w.pct; }); // Work's week is out
+        for (const a of json.accounts) if (a.windows?.some((w) => w.pct === 89)) a.dirs.unshift("~/.claude-empty"), a.windows.forEach((w) => { w.pct = { "5h": 95, "7d": 100 }[w.window] ?? w.pct; }); // Work's week is out
+        await r.fulfill({ response, json });
+      });
+      await page.route("**/api/accounts", async (r) => { // Work's login is also in a folder with no sessions, listed first
+        const response = await r.fetch(), json = await response.json(), work = json.profiles.find((p) => p.dir === "~/.claude");
+        json.profiles.push({ ...work, dir: "~/.claude-empty", tilde: "~/.claude-empty", name: "Empty", panes: [], same_as: [work.dir] }); work.same_as = ["~/.claude-empty"];
         await r.fulfill({ response, json });
       });
       await page.route("**/api/state*", async (r) => {
@@ -69,7 +74,7 @@ test("the sheet, from a full account's card to its old panes", { skip: !demo && 
       });
     });
     const tap = (selector) => page.locator(`#moves-dialog ${selector}`).first().click({ force: true }), foot = (text) => page.locator(".mv-foot p", { hasText: text }).waitFor();
-    assert.equal(await page.locator(".mv-go").count(), 2); // only the full meters'
+    await page.locator(".mv-go").nth(1).waitFor(); assert.equal(await page.locator(".mv-go").count(), 2); // only the full meters'
     const move = await page.locator(".mv-go").nth(1).elementHandle(), meter = (b) => ({ ...b.dataset }), was = await move.evaluate(meter);
     await move.focus();
     await page.evaluate(() => { document.getElementById("usage")._html = ""; }); // redrawn as by a countdown
@@ -85,9 +90,10 @@ test("the sheet, from a full account's card to its old panes", { skip: !demo && 
     await tap('[data-all="attention"]'); await tap('[data-all="blocked"]');
     const n = await page.locator("#moves-dialog input:checked").count();
     assert.ok(n > 2);
-    await tap('[data-act="move"]'); await foot("Choose Personal or Codex first.");
+    await tap('[data-act="move"]'); await foot("Choose Personal, Empty, or Codex first.");
 
-    await tap('[data-to="1"]'); await tap('[data-act="move"]'); // to the other vendor: the consent first
+    assert.match(await page.textContent('[data-to="1"]'), /Same login as Work/);
+    await tap('[data-to="2"]'); await tap('[data-act="move"]'); // to the other vendor: the consent first
     await page.waitForSelector('[data-act="send"]');
     assert.match(await page.textContent("#moves-title"), /^Send \d sessions to OpenAI\?$/);
     assert.deepEqual(sent, []);
