@@ -818,7 +818,7 @@ def test_a_session_moves_to_the_other_agent_in_a_new_window(client, home, moving
     argv = next(a for a in client.calls if a[0] == "new-window")
     assert argv[argv.index("--") + 1:] == [
         "env", f"CODEX_HOME={home}/.codex2", "codex", "resume", "thread-1",
-        S.agent_move.note(carried[0][0], os.getcwd())]
+        S.agent_move.note(carried[0][0], os.getcwd(), T.server_path())]
     assert "kill" not in str(client.calls)  # the source pane is never touched
     assert moving(".claude-personal", agent="codex").status_code == 404  # not a Codex account
     monkeypatch.setattr(S.agent_move, "move", lambda *_: (_ for _ in ()).throw(

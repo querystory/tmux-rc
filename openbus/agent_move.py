@@ -17,6 +17,7 @@ import shutil
 import signal
 import subprocess
 import threading
+import time
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -33,6 +34,7 @@ TURN = BUDGET // 4  # and any one turn: the first ask and the newest turn always
 IMPORT_S = 60.0  # how long Codex's importer may take
 PROJECT_NAME = 200  # the longest project folder name Claude Code spells out whole
 TOOL = {"function_call": "arguments", "custom_tool_call": "input"}  # a Codex call's input field
+GIT_S = 5.0  # how long a handoff note may wait for git
 NAMES = {"claude": "Claude Code", "codex": "Codex"}
 # What the handoff note lists at most, as it travels in one tmux command (16 KB at most).
 FILES, CALLS, LINE, PATHS = 20, 5, 200, 4096  # changed files; open calls; characters a line; paths
@@ -56,7 +58,7 @@ def _logs(s: Session) -> list[Path]:
                   key=lambda p: p.name)
 
 
-def note(s: Session, cwd: str, path: str | None = None) -> str:
+def note(s: Session, cwd: str, path: str | None) -> str:
     """The moved session's first message: what carried over from `s`, where its full transcript
     is, how `cwd` stands in git (run on `path`), and to check and then wait, as the old pane may
     still be at work there. It goes on a command line, which any local user can read: paths,
@@ -76,13 +78,14 @@ def note(s: Session, cwd: str, path: str | None = None) -> str:
     if len(shown) < len(logs):
         out.append(f"({len(logs) - len(shown)} earlier parts have the same id in their names.)")
     with contextlib.suppress(ValueError):  # no repository, or git is slow: the note goes without
-        # quotePath: git then escapes every control and non-ASCII character of a file name. Five
-        # seconds at most, as moves run one at a time: with `path`, _git needs no word from tmux.
-        env = {"PATH": path} if path else {}
+        # quotePath: git then escapes every control and non-ASCII character of a file name.
+        # With a PATH, _git needs no word from tmux, so GIT_S bounds it all: other moves wait.
+        end, env = time.monotonic() + GIT_S, {"PATH": path or os.environ.get("PATH", os.defpath)}
+        env |= _inert(cwd, GIT_S, env)
         head, *changed = _git(cwd, "--no-optional-locks", "-c", "core.quotePath=true", "status",
                               "--porcelain", "--branch", "--untracked-files=normal",
-                              "--ignore-submodules=dirty", wait=3,
-                              env={**env, **_inert(cwd, 2, env)}).rstrip("\n").split("\n")
+                              "--ignore-submodules=dirty", env=env,
+                              wait=end - time.monotonic()).rstrip("\n").split("\n")
         out += [f"Git branch: {_line(head.removeprefix('## '))}",
                 f"Uncommitted (git status lines, submodules aside): {len(changed) or 'nothing'}",
                 *map(_line, changed[:FILES])]
