@@ -502,6 +502,34 @@ def test_what_comes_after_a_merge_of_several_changes_nothing_about_it(site):
     assert prs == {(12, new), (12, merge), (13, heads[13]), (14, merge)}
 
 
+def test_a_pull_request_made_of_others_is_judged_beside_them(site):
+    site.git("checkout", "-qb", "pr13", "main")
+    site.commit({"openbus/a.py": "1"}, "First (#12)")
+    site.commit({"openbus/b.py": "1"}, "Second (#14)")
+    site.git("update-ref", "refs/pull/13/head", "pr13")
+    site.git("checkout", "-q", "integration")
+    site.git("commit", "-q", "--allow-empty", "-m", "Rebuilt")
+    site.git("merge", "-q", "--no-ff", "-m", "Merge #13 with #12 and #14", "pr13")
+    site.git("fetch", "-q", at=site.root)
+    prs, _ = gate.Live(site.root).brings("refs/remotes/origin/integration")
+    assert {n for n, _ in prs} == {12, 13, 14}
+
+
+def test_a_rewrite_taken_after_its_first_version_needs_its_own_yes(site):
+    site.commit({"openbus/12.py": "1"}, pr=12)
+    for n, branch in ((12, "second"), (13, "pr13"), (12, "third")):  # third: after the merge
+        site.git("checkout", "-qb", branch, "main")
+        site.commit({f"openbus/{branch}.py": "1"})
+        site.git("update-ref", f"refs/pull/{n}/head", branch)
+    site.git("checkout", "-q", "integration")
+    site.git("merge", "-q", "--no-ff", "-m", "Merge #12 and #13", "second", "pr13")
+    site.git("fetch", "-q", at=site.root)
+    prs, _ = gate.Live(site.root).brings("refs/remotes/origin/integration")
+    merge = site.git("rev-parse", "HEAD")  # it holds both versions, so one yes covers both
+    assert set(prs) == {(12, merge), (13, site.git("rev-parse", "pr13"))}
+    assert prs[12, merge] == {"openbus/12.py", "openbus/second.py", "openbus/pr13.py"}
+
+
 def test_each_head_of_a_rewritten_pull_request_needs_its_yes(site):
     site.commit({"openbus/push.py": "1"}, pr=12)
     old = site.git("rev-parse", "pr12")

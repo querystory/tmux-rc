@@ -422,18 +422,22 @@ class Live:
                     if m not in tips:
                         tips[m] = sole
                         todo.append(m)
-        several = [s for s in several if not set(s[2]) <= whole]
+        certain = {n for n, _ in settled}
+        several = [s for s in several if not (set(s[2]) <= whole and set(s[3]) <= certain)]
+        heads = {n: self.pull(n) for n in {n for s in several for n in s[3]}}
         for sha, parent, merged, names, files in several:
             for n in names:
-                now = self.pull(n)
+                now = heads[n]
                 # It is at what it is now, or, pushed to since, at the one head it grew from.
                 at = [now] if now and self.has(now, sha) else [
                     m for m in merged if now and self.has(m, now)]
                 if len(at) == 1:
                     add(n, at[0], files & self.files(f"{parent}...{at[0]}"))
         owned = whole | {head for _, head in settled}
-        for sha, _, merged, names, files in several:
-            here = {n for n, head in settled if self.has(head, sha)}
+        for sha, parent, merged, names, files in several:
+            # Brought by this merge, or there before it just as it is now.
+            here = {n for n, head in settled if self.has(head, sha)
+                    and (head == heads.get(n) or not self.has(head, parent))}
             for n in set(names) - here if set(merged) - owned else ():
                 add(n, sha, files)
         return found, loose | changed.difference(*found.values())
