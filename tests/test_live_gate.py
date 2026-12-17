@@ -396,8 +396,7 @@ def test_each_pull_request_of_a_batch_is_judged(site):
     site.git("fetch", "-q", at=site.root)
     prs, other = live.brings("refs/remotes/origin/integration")
     assert {n: files for (n, _), files in prs.items()} == {
-        12: {"openbus/a.py"}, 13: {"openbus/b.py"},  # each by its own merge in the batch
-        14: {"openbus/a.py", "openbus/b.py", "openbus/c.py"}}  # named here, came before
+        12: {"openbus/a.py"}, 13: {"openbus/b.py"}, 14: {"openbus/c.py"}}
     assert other == set()
     site.review(12, "none")
     site.review(13, "yes")
@@ -460,6 +459,36 @@ def test_a_rewrite_beside_its_first_version_in_one_batch_is_asked_about(site):
         site.git("update-ref", "refs/pull/12/head", now)
         prs, _ = gate.Live(site.root).brings("refs/remotes/origin/integration")
         assert {head for _, head in prs} == asked
+
+
+def test_commits_without_an_owner_are_what_makes_a_merge_ask_again(site):
+    site.git("checkout", "-qb", "pr12", "main")
+    old = site.commit({"openbus/12.py": "1"})
+    site.git("checkout", "-qb", "batch", "main")
+    site.git("commit", "-q", "--allow-empty", "-m", "Batch (#11)")
+    site.git("merge", "-q", "--no-ff", "-m", "Merge #12", "pr12")
+    site.git("checkout", "-q", "pr12")
+    site.commit({"openbus/12.py": "2"})
+    site.git("update-ref", "refs/pull/12/head", "pr12")  # pushed to since
+    site.git("checkout", "-qb", "pr13", "main")
+    other = site.commit({"openbus/13.py": "1"})
+    site.git("update-ref", "refs/pull/13/head", "pr13")
+    site.git("checkout", "-q", "integration")
+    site.git("commit", "-q", "--allow-empty", "-m", "Rebuilt")
+    site.git("branch", "before")
+    site.git("merge", "-q", "--no-ff", "-m", "Merge #12 and #13, before #14", "batch", "pr13")
+
+    def heads():
+        site.git("fetch", "-q", at=site.root)
+        return set(gate.Live(site.root).brings("refs/remotes/origin/integration")[0])
+    assert heads() == {(12, old), (13, other)}  # all owned, so 14 was only mentioned
+    # A rewrite of 12 on top of a squash that has a name: its own commit has no owner.
+    site.git("checkout", "-qb", "stacked", "main")
+    site.commit({"openbus/a.py": "1"}, "Under it (#13)")
+    site.commit({"openbus/new.py": "1"})
+    site.git("checkout", "-qB", "integration", "before")
+    site.git("merge", "-q", "--no-ff", "-m", "Merge #12 both ways", "batch", "stacked")
+    assert (12, site.git("rev-parse", "HEAD")) in heads()
 
 
 def test_a_batch_of_squashed_changes_is_judged_one_by_one(site):

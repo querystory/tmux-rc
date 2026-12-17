@@ -404,31 +404,33 @@ class Live:
                 sole = len(names) == 1 and len(merged) < 2 and not news
                 if sole:  # a squash's own commits are the ones that were reviewed
                     head = merged[0] if merged else self.pull(names[0]) or sha
-                    certain.add((names[0], merged[0] if merged else sha))
+                    certain.add((merged[0] if merged else sha, not merged))
                     add(names[0], head, files)
                 # A merge can bring many: main's news, or a batch put together elsewhere.
                 batches = {m for m in merged if on_main(m) or any(
                     n and not any(map(on_main, ms)) for _, _, ms, n in self.line(m))}
-                inside = bool(merged) and set(merged) == batches
-                if not names and not inside and not tips[tip]:
+                if not names and not (merged and set(merged) == batches) and not tips[tip]:
                     loose |= files
                 elif names and not sole and not news:
-                    several.append((sha, parent, names, files, inside))
+                    several.append((sha, parent, names, files))
                 for m in batches.difference(tips):
                     tips[m] = sole
                     todo.append(m)
 
         # People word these merges by hand. A pull request counts as the commit it is at only
-        # when this merge brought that commit, or as a batch merged it by name, if every head
-        # here is such a batch; else it answers for the whole merge.
-        for sha, parent, names, files, inside in several:
+        # when this merge brought that commit. If commits are left that no pull request owns,
+        # each other one named answers for the whole merge; if not, it was only mentioned.
+        for sha, parent, names, files in several:
             def came(commit: str, sha=sha, parent=parent) -> bool:
                 return self.has(commit, sha) and not self.has(commit, parent)
-            for n in names:
-                if (now := self.pull(n)) and came(now):
-                    add(n, now, files & self.files(f"{parent}...{now}"))
-                elif not (inside and any(
-                        n == number and came(commit) for number, commit in certain)):
+            exact = {n: now for n in names if (now := self.pull(n)) and came(now)}
+            for n, now in exact.items():
+                add(n, now, files & self.files(f"{parent}...{now}"))
+            owned = [*exact.values(), *(c for c, squash in certain if not squash and came(c))]
+            left = self.git("rev-list", "--no-merges", sha, f"^{parent}", *(
+                f"^{c}" for c in ("refs/remotes/origin/main", *owned))).splitlines()
+            if set(left) - {c for c, squash in certain if squash}:
+                for n in set(names) - set(exact):
                     add(n, sha, files)
         return found, loose | changed.difference(*found.values())
 
