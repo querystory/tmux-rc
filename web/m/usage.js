@@ -86,7 +86,7 @@ function card(w, a, now) {
   const note = full ? ` <small class="out">· ${full}</small>` : when ? ` <small>· resets ${when}</small>` : '';
   return `<div class="usage-card ${level}" title="${esc(title)}" style="--p:${used}"><i class="usage-ring"></i>`
     + `<b role="meter" aria-label="${esc([NAMES[a.provider], a.family, a.acct?.name ?? a.label, w.window].filter(Boolean).join(' '))}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${used}" aria-valuetext="${esc(title)}">${Math.round(w.pct)}%${note}</b>`
-    + `<span>${a.chip || `${logo(a.provider)}${esc(who(a))}`} · ${esc(w.window)}</span>${a.move && Math.round(w.pct) >= FULL_PCT ? `<button type="button" class="mv-go" data-move="${esc(a.acct.dir)}" aria-label="Move sessions off ${esc(a.acct.name)}" title="Move sessions off ${esc(a.acct.name)}">Move…</button>` : ''}</div>`;
+    + `<span>${a.chip || `${logo(a.provider)}${esc(who(a))}`} · ${esc(w.window)}</span>${a.move && Math.round(w.pct) >= FULL_PCT ? `<button type="button" class="mv-go" data-move="${esc(a.acct.dir)}" aria-label="Move sessions off ${esc(a.acct.name)} (${esc(w.window)})" title="Move sessions off ${esc(a.acct.name)}">Move…</button>` : ''}</div>`;
 }
 export function renderStrip(el, accounts, { now = Date.now() } = {}) {
   el.hidden = !accounts.length;

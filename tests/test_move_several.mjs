@@ -53,7 +53,7 @@ test("the sheet, from a full account's card to its old panes", { skip: !demo && 
     const page = await api.open(demo.PHONE, "light", "", undefined, async (page) => {
       await page.route("**/api/usage*", async (r) => {
         const response = await r.fetch(), json = await response.json();
-        for (const a of json.accounts) for (const w of a.windows || []) if (w.pct === 89) w.pct = 100; // Work's week is out
+        for (const a of json.accounts) if (a.windows?.some((w) => w.pct === 89)) a.windows.forEach((w) => { w.pct = { "5h": 95, "7d": 100 }[w.window] ?? w.pct; }); // Work's week is out
         await r.fulfill({ response, json });
       });
       await page.route("**/api/state*", async (r) => {
@@ -69,8 +69,13 @@ test("the sheet, from a full account's card to its old panes", { skip: !demo && 
       });
     });
     const tap = (selector) => page.locator(`#moves-dialog ${selector}`).first().click({ force: true }), foot = (text) => page.locator(".mv-foot p", { hasText: text }).waitFor();
-    await page.click(".mv-go");
-    assert.equal(await page.locator(".mv-go").count(), 1); // only the full meter's
+    const label = await page.locator(".mv-go").nth(1).getAttribute("aria-label");
+    assert.equal(await page.locator(".mv-go").count(), 2); // only the full meters'
+    await page.locator(".mv-go").nth(1).focus();
+    await page.evaluate(() => { document.getElementById("usage")._html = ""; }); // redrawn as by a countdown
+    await page.setViewportSize(demo.WIDE); await page.setViewportSize(demo.PHONE);
+    assert.equal(await page.evaluate(() => document.activeElement.ariaLabel), label);
+    await page.locator(".mv-go").first().click();
     await page.waitForSelector("#moves-dialog[open]");
     const work = (await (await fetch(`${api.base}/api/accounts`)).json()).profiles.find((p) => p.dir === "~/.claude");
     assert.equal(await page.locator("#moves-dialog input").count(), work.panes.length); // whatever its state, each is listed
@@ -115,7 +120,7 @@ test("the sheet, from a full account's card to its old panes", { skip: !demo && 
     assert.deepEqual(exits, Array(2).fill([old, { birth: `born-${old}`, session_id: `s-${old}` }])); // the old pane's, not the new one's
 
     // While an exit is out the sheet stays, so its row can say how it went; focus stays put too.
-    await tap('[data-act="done"]'); await page.click(".mv-go"); await page.waitForSelector("#moves-dialog[open] label input");
+    await tap('[data-act="done"]'); await page.locator(".mv-go").first().click(); await page.waitForSelector("#moves-dialog[open] label input");
     await page.locator("#moves-dialog input").first().check(); await tap('[data-to="0"]'); await tap('[data-act="move"]');
     await page.waitForSelector("[data-exit]");
     release = held();
