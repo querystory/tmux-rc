@@ -845,11 +845,16 @@ class GoBackBody(BaseModel):
 @app.post("/api/live-version/back")
 def go_back(body: GoBackBody, request: Request):
     """Start going back to the last good version. It runs on its own, as this daemon is
-    restarted by it, and says how it went in a notification."""
+    restarted by it, and says how it went in a notification; a refusal at once is told here."""
     if live_version().get("good", {}).get("sha") != body.to:
         raise HTTPException(409, "the last good version has changed; open Settings again")
     _audit(request, "go_back", "-", f"to={body.to[:12]}")
-    subprocess.Popen([*_GATE, "back"], cwd=_REPO_ROOT, stdout=subprocess.DEVNULL)
+    run = subprocess.Popen([*_GATE, "back", "--to", body.to], cwd=_REPO_ROOT, text=True,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    with suppress(subprocess.TimeoutExpired):  # still at it: it is under way
+        said, _ = run.communicate(timeout=3)
+        if run.returncode:
+            raise HTTPException(409, said.strip() or "it could not start")
     return {"ok": True}
 
 

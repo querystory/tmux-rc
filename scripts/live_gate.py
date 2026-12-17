@@ -27,6 +27,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from openbus.config import dotenv_path
 from openbus.history import default_path
 from scripts.agent_guard import live_root
 
@@ -35,6 +36,7 @@ IN_UNIT = "TMUXRC_LIVE_GATE_UNIT"  # set once this runs in a systemd unit of its
 # broken in a way no check sees. MOVING is there while a move is unfinished.
 GOOD, PREVIOUS, MOVING = (f"refs/live-gate/{n}" for n in ("good", "previous", "moving"))
 CHECK_S = 180  # how long a version has to show that it works: history beats once a minute
+MIGRATE_S = 600  # and a migration to run, before it counts as stuck
 CHAT_S = 600  # how long a step back waits for an open voice or chat session
 KEEP_HISTORY, KEEP_FILES = 2, 10
 # Where a change can reach outside, for a pull request whose review doesn't say.
@@ -63,8 +65,12 @@ def say(text: str) -> None:
 def python(tree: Path, code: str, *args, env: dict | None = None) -> str:
     """Run `code` with the openbus of `tree`: why it failed, or nothing. By default it gets
     no environment, so that a check can reach neither tmux nor a provider."""
-    r = subprocess.run([sys.executable, "-c", code, *map(str, args)], cwd=tree, check=False,
-                       env={**(env or {}), "PYTHONPATH": str(tree)}, capture_output=True, text=True)
+    try:
+        r = subprocess.run([sys.executable, "-c", code, *map(str, args)], cwd=tree, check=False,
+                           env={**(env or {}), "PYTHONPATH": str(tree)}, capture_output=True,
+                           text=True, timeout=MIGRATE_S)
+    except subprocess.TimeoutExpired:
+        return f"it was still running after {MIGRATE_S} seconds"
     return (r.stderr.strip() or "it failed").splitlines()[-1] if r.returncode else ""
 
 
@@ -116,36 +122,39 @@ def when(stamp: str) -> float:
     return datetime.fromisoformat(stamp).timestamp()
 
 
-def reviews() -> dict[int, dict]:
-    """Each pull request's last review with an Impact table, from the export (no API calls)."""
+def reviews() -> dict[int, list[dict]]:
+    """Each pull request's reviews that have an Impact table, from the export (no API calls)."""
     source = os.environ.get("TMUXRC_PR_EXPORT", "").strip() or "~/.local/share/pr-export"
     folder = (default_path().with_name("pr-export") if source.startswith("gs://")  # the app's copy
               else Path(source).expanduser())
     csv.field_size_limit(16_000_000)
-    last = {}
+    found = {}
     try:
         with (folder / "activity.csv").open(newline="", encoding="utf-8") as lines:
             for r in csv.DictReader(lines):
                 if r["repo_name"] == "tmux-rc" and r["parent_type"] == "pr" and (
                         r["event_type"] == "reviewed" and "### Impact" in r["text"]):
-                    n = int(r["parent_number"])
-                    last[n] = max(last.get(n, r), r, key=lambda r: when(r["event_at"]))
-    except OSError as e:
-        say(f"The pull request export can't be read ({e}), so the file list decides.")
-    return last
+                    found.setdefault(int(r["parent_number"]), []).append(
+                        {**r, "at": when(r["event_at"])})
+    except (OSError, ValueError, LookupError, TypeError, csv.Error) as e:  # or cut off half way
+        say(f"The pull request export can't be read ({e!r}), so the file list decides.")
+        return {}
+    return found
 
 
-def outside(review: dict | None, since: float) -> tuple[str, str]:
-    """(yes, none or "", why) from a review's Outside row, for commits made at `since`."""
-    if not review or when(review["event_at"]) < since:
-        return "", "the export has no review of its latest commits"
-    for line in review["text"].partition("### Impact")[2].splitlines():
-        name, word, why, *_ = [*(c.strip() for c in line.strip("| ").split("|")), "", "", ""]
-        # Anyone can post a review on a public repository: only the bot's "none" counts.
-        if name == "Outside" and (word == "yes" or (
-                word == "none" and review["actor"] == "qs-review")):
-            return word, why
-    return "", "its review doesn't say"
+def outside(said: list[dict], since: float) -> tuple[str, str]:
+    """(yes, none or "", why) from the last review with an Outside row that counts, of those
+    made after `since`, when the commits were."""
+    said = sorted((r for r in said if r["at"] >= since), key=lambda r: r["at"], reverse=True)
+    for review in said:
+        for line in review["text"].partition("### Impact")[2].splitlines():
+            name, word, why, *_ = [*(c.strip() for c in line.strip("| ").split("|")), "", "", ""]
+            # Anyone can post a review on a public repository: only the bot's "none" counts.
+            if name == "Outside" and (word == "yes" or (
+                    word == "none" and review["actor"] == "qs-review")):
+                return word, why
+    return "", ("its review doesn't say" if said
+                else "the export has no review of its latest commits")
 
 
 class Live:
@@ -210,8 +219,9 @@ class Live:
             return "the app doesn't answer"
         if not s.get("booted") or s.get("stale"):
             return "the app doesn't update its sessions"
-        if before and not before & read(s) and not (s.get("llm_error") and s["panes"]):
-            return f"none of the {len(before)} sessions read before shows now"
+        still = before & {p["pane_id"] for p in s["panes"]}  # some may have closed since
+        if before and (not s["panes"] or (still and not still & read(s))):
+            return f"none of the {len(before)} sessions read before can be read now"
         with (suppress(sqlite3.Error),
               closing(sqlite3.connect(f"file:{default_path()}?mode=ro", uri=True)) as db):
             seen = db.execute("SELECT max(last_seen) FROM snapshot_intervals").fetchone()[0]
@@ -248,14 +258,14 @@ class Live:
         moves live, and only to these: integration as fetched, or a version marked good."""
         if to not in map(self.sha, ("refs/remotes/origin/integration", GOOD, PREVIOUS)):
             raise Stop(f"{to} is neither origin/integration nor a version marked good.")
-        if restart := self.restarts(to):
-            self.wait_for_chat(chat_s)
-        self.git("update-ref", MOVING, to)
-        if not restart:
+        if not self.restarts(to):
             self.git("checkout", "-q", "--detach", to)
             return time.time()
-        systemctl("stop")  # nothing may write, or migrate again, between the undo and the checkout
-        try:
+        self.wait_for_chat(chat_s)
+        self.git("update-ref", MOVING, to)
+        if systemctl("stop"):
+            raise Stop("systemd didn't stop the app, so nothing was changed.")
+        try:  # nothing may write, or migrate again, between the undo and the checkout
             if undo is not None and (why := python(newer, UNDO, default_path(), undo)):
                 raise Stop(f"the way back failed on the live history: {why}")
             self.git("checkout", "-q", "--detach", to)
@@ -267,12 +277,17 @@ class Live:
     def go_back(self, to: str, before: set[str], tmp: Path) -> str:
         """Put the last good version back and check it. Once: what fails here is reported."""
         head, undo, newer = self.sha("HEAD"), None, tmp
-        if default_path().exists():
+        if self.restarts(to) and default_path().exists():
             # Against the history as it is now, not as it was when `to` was marked.
             newer, db = self.tree(head, tmp), tmp / "back.sqlite3"
             backup(db)
             undo = way_back(db, newer, self.tree(to, tmp))
             db.unlink()
+        if undo is not None:  # what only the newer version keeps goes: leave a person a copy
+            try:
+                self.keep(history=True)
+            except FAILED as e:  # going back matters more
+                say(f"Going back without a new copy of the history: {e}")
         self.git("update-ref", GOOD, to)  # first: if this is cut off, the next finishes it
         self.git("update-ref", "-d", PREVIOUS)
         since = self.switch(to, undo, newer, CHAT_S)
@@ -284,7 +299,7 @@ class Live:
     def brings(self, new: str) -> tuple[dict[int, tuple[str, set[str]]], set[str]]:
         """The pull requests that `new` adds to live, {number: (its head, the files it
         changes)}, and the changed files that none of them accounts for."""
-        changed, found, tips = self.files("HEAD", new), {}, [new]
+        changed, found, loose, tips = self.files("HEAD", new), {}, set(), [new]
         for tip in tips:
             for line in self.git("log", "--first-parent", "--format=%H %P\t%s", tip,
                                  "^HEAD").splitlines():
@@ -294,6 +309,7 @@ class Live:
                     tips.append(merged[0])  # main's news: each commit there is a pull request
                     continue
                 if not (n := re.search(r"#(\d+)" if merged else r"\(#(\d+)\)$", subject)):
+                    loose |= self.files(parent, sha) & changed
                     continue
                 number, ref = int(n[1]), f"refs/remotes/pr/{n[1]}"
                 if not merged:  # squashed: its own commits are the ones that were reviewed
@@ -304,7 +320,7 @@ class Live:
                 if files and not self.has(head, "HEAD"):
                     was = found.get(number, (head, set()))
                     found[number] = was[0], was[1] | files
-        return found, changed.difference(*(files for _, files in found.values()))
+        return found, loose | changed.difference(*(files for _, files in found.values()))
 
     def reach(self, new: str, allow: list[str]) -> None:
         """Check 2: stop for a change to what is sent, what is public or who can sign in."""
@@ -312,7 +328,7 @@ class Live:
         said, stops = reviews() if prs else {}, []
         for n, (head, files) in [*prs.items(), ("other", (new, other))]:
             word, why = ("", "no pull request accounts for it") if n == "other" else outside(
-                said.get(n), float(self.git("show", "-s", "--format=%ct", head)))
+                said.get(n, []), float(self.git("show", "-s", "--format=%ct", head)))
             risky = sorted(f for f in files if f.startswith(OUTSIDE))
             if word == "yes" or (not word and risky):
                 name = n if n == "other" else f"#{n}"
@@ -362,19 +378,25 @@ class Live:
             raise Stop(f"{self.root}/.venv doesn't run the code in {self.root}.")
         state = self.state()
         before = read(state) if state else set()
-        if not unfinished and not self.broken(before, time.time() - 120):
+        why = "its last move was cut off" if unfinished else self.broken(
+            before, time.time() - 120)
+        if not why:
             self.mark(head)  # seen to work just now, whoever put it there
+        elif not self.sha(GOOD):
+            raise Stop(f"there would be no way back: {why}, and no version is marked good. "
+                       "Move live by hand this once.")
         if restarts := self.restarts(new):
             self.wait_for_chat(0)
         self.reach(new, allow)
-        new_format = False
+        new_format, down, current = False, None, tmp
         if restarts and default_path().exists():
             newer, db = self.tree(new, tmp), tmp / "copy.sqlite3"
             backup(db)
             had, was = rows(db)
-            if why := python(newer, OPEN, db):
-                raise Stop(f"the new version can't open the history: {why}")
-            if gone := lost(had, rows(db)[0]):
+            if python(newer, OPEN, db):  # a migration left integration: its way back runs
+                current = self.tree(head, tmp)
+                down = way_back(db, current, newer)
+            elif gone := lost(had, rows(db)[0]):
                 raise Stop(f"the user decides: the new version loses rows: {gone}")
             new_format = rows(db)[1] != was
             # What a step back would put there: the version live has now, if that one works.
@@ -384,25 +406,25 @@ class Live:
                            f"open the history: {why}")
             db.unlink()
         self.keep(history=new_format)
-        since = self.switch(new, None, tmp, 0)
+        since = self.switch(new, down, current, 0)
         why = self.works(before, since)
         if not why:
-            self.mark(new)
             self.git("update-ref", "-d", MOVING)
+            self.mark(new)
             return f"{self.label(new)} is live, and it works"
         say(f"{self.label(new)} doesn't work: {why}. Going back.")
         try:
-            if not (good := self.last_good()):
-                raise Stop("no version is marked good, so it stays.")
-            end = self.go_back(good, before, tmp)
+            end = self.go_back(self.last_good(), before, tmp)
         except FAILED as e:
             end = str(e)
         self.tell(f"The update of {self.label(new)} didn't work: {why}. {end}")
         raise Stop(f"{end}.")
 
-    def back(self, tmp: Path) -> str:
+    def back(self, to: str | None, tmp: Path) -> str:
         if not (good := self.last_good()):
             raise Stop("there is no other version marked good.")
+        if to and to != good:
+            raise Stop(f"the last good version is {self.label(good)} now.")
         state = self.state()
         try:
             end = self.go_back(good, read(state) if state else set(), tmp)
@@ -432,8 +454,8 @@ def read(state: dict) -> set[str]:
             and p.get("parsed_at") and p.get("parse_ok") is not False}
 
 
-def systemctl(verb: str) -> None:
-    subprocess.run(["systemctl", "--user", verb, "tmux-rc"], check=False)
+def systemctl(verb: str) -> int:
+    return subprocess.run(["systemctl", "--user", verb, "tmux-rc"], check=False).returncode
 
 
 def main() -> None:
@@ -443,7 +465,7 @@ def main() -> None:
     move.add_argument("commit")
     move.add_argument("--allow", action="append", default=[], metavar="NUMBER@COMMIT",
                       help="pass a pull request the user said yes to, as this stop printed it")
-    sub.add_parser("back")
+    sub.add_parser("back").add_argument("--to", help="only if this is the last good version")
     sub.add_parser("status")
     args = ap.parse_args()
     if not (root := live_root()):
@@ -460,7 +482,9 @@ def main() -> None:
             f"--working-directory={Path(__file__).parents[1]}", f"--setenv={IN_UNIT}=1",
             f"--setenv=TMUXRC_LIVE_ROOT={root}", f"--setenv=PATH={os.environ['PATH']}",
             sys.executable, "-m", "scripts.live_gate", *sys.argv[1:]])
-    load_dotenv(root / ".env")  # the port, the history and the export, as the daemon has them
+    load_dotenv(dotenv_path(root))  # the port, the history and the export, as the daemon has them
+    if db := os.environ.get("TMUXRC_HISTORY_DB"):
+        os.environ["TMUXRC_HISTORY_DB"] = str(root / db)  # it runs there
     with (Path(live.git("rev-parse", "--absolute-git-dir")) / "live-gate.lock").open("w") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -469,7 +493,7 @@ def main() -> None:
         try:
             with tempfile.TemporaryDirectory(prefix="tmux-rc-live-gate-") as tmp:  # 0700
                 say(live.move(args.commit, args.allow, Path(tmp)) if args.do == "move"
-                    else live.back(Path(tmp)))
+                    else live.back(args.to, Path(tmp)))
         except Stop as e:
             say(f"STOP: {e}")
             sys.exit(1)

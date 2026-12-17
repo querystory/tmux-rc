@@ -30,7 +30,7 @@ class Site:
         self.tmp, self.origin, self.root = tmp, tmp / "origin", tmp / "root"
         self.db = tmp / "state/tmux-rc/history.sqlite3"
         self.verbs, self.told, self.open, self.up = [], [], 0, True
-        self.unread = set()
+        self.unread, self.panes, self.refuses = set(), ["%1", "%2"], ""
 
     def git(self, *args, at=None) -> str:
         return subprocess.run(["git", "-C", str(at or self.origin), *args], check=True,
@@ -59,7 +59,7 @@ class Site:
     def rows(self) -> tuple[dict, int]:
         return gate.rows(self.db)
 
-    def systemctl(self, verb: str) -> None:
+    def systemctl(self, verb: str) -> int:
         self.verbs.append(verb)
         if verb == "start":
             self.up = not (self.root / "BROKEN").exists()
@@ -67,19 +67,20 @@ class Site:
                 with sqlite3.connect(self.db) as db:
                     db.execute("INSERT INTO snapshot_intervals VALUES (?1, ?1, 1)",
                                (time.time() + 1,))
+        return int(verb == self.refuses)
 
     def state(self) -> dict | None:
         return {"booted": True, "stale": False, "live_open": self.open, "llm_error": None,
                 "panes": [{"pane_id": p, "parsed_at": p not in self.unread}
-                          for p in ("%1", "%2")]} if self.up else None
+                          for p in self.panes]} if self.up else None
 
     def move(self, *allow) -> str:
         with gate.tempfile.TemporaryDirectory() as tmp:
             return gate.Live(self.root).move("origin/integration", list(allow), Path(tmp))
 
-    def back(self) -> str:
+    def back(self, to=None) -> str:
         with gate.tempfile.TemporaryDirectory() as tmp:
-            return gate.Live(self.root).back(Path(tmp))
+            return gate.Live(self.root).back(to, Path(tmp))
 
     def review(self, number, outside, at="2999-01-01T00:00:00Z", actor="qs-review") -> None:
         new = not (export := self.tmp / "export/activity.csv").exists()
@@ -156,13 +157,15 @@ def test_a_change_in_the_same_format_goes_live_and_is_marked_good(site):
 
 
 def test_a_web_change_needs_no_restart(site, monkeypatch):
-    new = site.commit({"web/app.js": "2"})
+    was, new = site.head(), site.commit({"web/app.js": "2"})
     monkeypatch.setattr(gate, "backup", None)  # nor a copy of the history
     with sqlite3.connect(site.db) as db:  # its next heartbeat
         db.execute("UPDATE snapshot_intervals SET last_seen=last_seen + 60")
     site.open = 1  # nor the end of a voice chat
     site.move()
     assert site.head() == new
+    site.back()
+    assert site.head() == was
     assert site.verbs == []
 
 
@@ -198,11 +201,26 @@ def test_a_new_format_with_a_way_back_goes_live_and_steps_back(site):
     (NOTES + "UNDO[14] = lambda db: None\n", "after the one there is, the new version can't"),
     (f"\nMIGRATIONS = (*MIGRATIONS, lambda db: {LOSE})\n",
      "user decides: the new version loses rows: visits 2 -> 1"),
-    ("\nraise RuntimeError('no')\n", "can't open the history: RuntimeError: no"),
+    ("\nraise RuntimeError('no')\n", "can't open any history: RuntimeError: no"),
 ])
 def test_a_version_that_would_hurt_the_history_stops(site, code, says):
     site.commit({"openbus/history.py": HISTORY.read_text() + code})
     stopped(site, says)
+
+
+def test_a_migration_that_leaves_integration_is_undone_by_the_move(site):
+    site.commit({"openbus/history.py": HISTORY.read_text() + NOTES + DROP})
+    site.move()
+    new = site.commit({"openbus/history.py": HISTORY.read_text(), "openbus/new.py": ""})
+    site.move()
+    assert site.head() == new == site.ref(gate.GOOD)
+    assert (site.rows()[1], site.rows()[0]["visits"]) == (13, 2)
+
+
+def test_a_migration_that_hangs_stops(site, monkeypatch):
+    monkeypatch.setattr(gate, "MIGRATE_S", 1)
+    site.commit({"openbus/history.py": HISTORY.read_text() + "\nimport time; time.sleep(99)\n"})
+    stopped(site, "still running after 1 seconds")
 
 
 def test_every_migration_from_snoozes_on_has_its_way_back(tmp_path):
@@ -238,6 +256,30 @@ def test_a_change_that_reaches_outside_waits_for_the_user(site, answer, passes):
     stopped(site, "user decides", "12@0123456789")  # a yes to other commits
     stopped(site, "user decides", "12@")
     assert "works" in site.move(f"12@{site.git('rev-parse', '--short=12', 'pr12')}")
+
+
+def test_a_later_review_without_an_answer_takes_none_back(site):
+    site.commit({"openbus/other.py": "1"}, pr=12)
+    site.review(12, "yes", "2999-01-01T00:00:00Z")
+    site.review(12, "none", "2999-01-02T00:00:00Z", actor="passer-by")
+    site.review(12, "", "2999-01-03T00:00:00Z")
+    stopped(site, "12@")
+
+
+def test_an_export_cut_off_half_way_leaves_it_to_the_list(site, capsys):
+    site.commit({"openbus/push.py": "1"}, pr=12)
+    site.review(12, "none")
+    with (site.tmp / "export/activity.csv").open("a") as f:
+        f.write("tmux-rc,pr,12,reviewed,qs-review,2999-")
+    stopped(site, "12@")
+    assert "export can't be read" in capsys.readouterr().out
+
+
+def test_a_change_by_hand_is_not_covered_by_a_reviewed_one_to_the_same_file(site):
+    site.commit({"openbus/push.py": "1"}, pr=12)
+    site.review(12, "none")
+    site.commit({"openbus/push.py": "2"}, "By hand")
+    stopped(site, "add: --allow other@")
 
 
 def test_only_the_review_stops_a_change_outside_the_list(site):
@@ -294,6 +336,21 @@ def test_a_good_version_that_fails_too_is_reported_not_retried(site, monkeypatch
     assert site.verbs.count("start") == 2
 
 
+def test_live_stays_put_when_nothing_could_be_gone_back_to(site):
+    site.commit({"openbus/new.py": ""})
+    site.up = False
+    stopped(site, "no way back: the app doesn't answer")
+
+
+def test_nothing_changes_under_an_app_that_would_not_stop(site):
+    was = site.head()
+    site.commit({"openbus/new.py": ""})
+    site.refuses = "stop"
+    with pytest.raises(gate.Stop, match="didn't stop"):
+        site.move()
+    assert site.head() == was
+
+
 def test_some_sessions_may_stay_unread_after_a_restart_but_not_all(site):
     live, since = gate.Live(site.root), time.time() - 60
     assert live.broken({"%1", "%2"}, since) == ""
@@ -301,6 +358,9 @@ def test_some_sessions_may_stay_unread_after_a_restart_but_not_all(site):
     assert live.broken({"%1", "%2"}, since) == ""
     assert live.broken(set(), since) == ""
     assert "none of the 1 sessions" in live.broken({"%1"}, since)
+    assert live.broken({"%9"}, since) == ""  # closed since
+    site.panes = []
+    assert "none of the 1 sessions" in live.broken({"%9"}, since)
     assert "history" in live.broken(set(), time.time() + 60)
 
 
@@ -361,8 +421,13 @@ def test_only_integration_or_a_good_version_is_ever_checked_out(site):
     with pytest.raises(gate.Stop, match="is not what origin/integration is now"), \
             gate.tempfile.TemporaryDirectory() as tmp:
         gate.Live(site.root).move(was, [], Path(tmp))
+    with pytest.raises(gate.Stop, match="the last good version is"):
+        site.move()
+        site.back(to=was)
     with pytest.raises(gate.Stop, match="neither"):
         gate.Live(site.root).switch(was, None, site.root, 0)
+    site.commit({"openbus/c.py": ""})
+    site.verbs = []
     (site.root / "web/app.js").write_text("by hand")
     stopped(site, "edited by hand")
     site.git("checkout", "web/app.js", at=site.root)
@@ -400,15 +465,24 @@ def test_the_button_names_the_version_it_was_drawn_for(monkeypatch):
 
     ran = []
     monkeypatch.setattr(server, "live_version", lambda: {"good": {"sha": "abc", "at": 1}})
-    monkeypatch.setattr(server.subprocess, "Popen", lambda args, **_: (
-        ran.append(args[-1]) if args[:3] == server._GATE else None))
+    popen, answer = subprocess.Popen, "pass"
+
+    def run(args, **kw):
+        if args[:3] != server._GATE:
+            return popen(args, **kw)
+        ran.append(args[3:])
+        return popen([sys.executable, "-c", answer], **kw)
+    monkeypatch.setattr(server.subprocess, "Popen", run)
     client = TestClient(server.app)
     assert client.post("/api/live-version/back", json={"to": "old"}).status_code == 409
     assert client.post("/api/live-version/back", json={"to": "abc"},
                        headers={"Origin": "https://example.com"}).status_code == 403
     assert ran == []
     assert client.post("/api/live-version/back", json={"to": "abc"}).json() == {"ok": True}
-    assert ran == ["back"]
+    assert ran == [["back", "--to", "abc"]]
+    answer = "import sys; sys.exit('STOP: another move is running.')"
+    r = client.post("/api/live-version/back", json={"to": "abc"})
+    assert (r.status_code, r.json()["detail"]) == (409, "STOP: another move is running.")
 
 
 def test_the_app_counts_the_chats_a_restart_would_cut_off(monkeypatch):

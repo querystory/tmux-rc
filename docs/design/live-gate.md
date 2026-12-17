@@ -21,8 +21,12 @@ requires one for each migration from now on. A missing one is an agent's job to 
 lost rows are a question for the user.
 
 The copy is opened by a process that imports the history module and nothing else, with an
-empty environment: no daemon, notification, model call or tmux. It lives in a private
-temporary directory and goes at once.
+empty environment: no daemon starts, so nothing is sent and no model is called. That keeps the
+app's own code quiet. It is not a sandbox: a migration written to reach further could. The copy
+lives in a private temporary directory and goes at once.
+
+A PR can also leave integration and take its migration along. The new version is then the older
+one, and the same proof decides whether live can be taken back to its format.
 
 **Does it reach outside?** A revert undoes code, not a message sent, a page made public or a
 door left open. So each PR a move brings in needs an answer to whether it changes what is sent,
@@ -49,7 +53,7 @@ restores a copy: sessions keep writing, and people edit some of these files. The
 version is checked against the history as it is now, not as it was when it was marked.
 
 The copies are for a person to recover from. The small state files are copied before each
-move, and the history only before its format changes, the last two kept. The daemon is stopped
+move, and the history only when its format is about to change, the last two kept. The daemon is stopped
 for the moment between the way back and the checkout, since it would migrate the file again.
 
 Two versions are remembered, the last good one and the good one before. A version can pass
@@ -71,12 +75,18 @@ What it can check out is fixed in one function, `Live.switch`: what `origin/inte
 after a fetch made in the same run, or one of the two versions marked good. It refuses anything
 else. It marks a version good after the third check, and also the version it finds running and
 healthy when a move starts, even one put there by hand, as that is what a failed move has to
-return to. The marks are local refs: someone who can write to the repository can move them, as
+return to. With neither, there would be no way back, so it doesn't start. The marks are local refs: someone who can write to the repository can move them, as
 they can move live itself.
 
 The script does not depend on the daemon. It runs in a systemd unit of its own, so the restart,
 a closed pane or a timeout in the agent that started it can't stop it half way. If it is cut
 off all the same, a ref records the unfinished move, and the next move or step back finishes it.
+
+## Switching it on
+
+The gate has to ask the running app whether a voice or chat session is open, and a version from
+before this one can't answer. So the version that brings the gate goes live by hand, and the
+gate takes every move after it.
 
 ## Alternatives rejected
 
@@ -93,6 +103,8 @@ off all the same, a ref records the unfinished move, and the next move or step b
 
 - A value changed to a wrong one, or anything in the smaller files, which are copied but not
   checked.
-- A wrong review, or one posted after a push but made of the commits before it.
+- A wrong review, or one posted after a push but made of the commits before it. The export says
+  when a review was posted, not which commit it read.
+- A voice or chat session opened in the instant between the last look and the restart.
 - A page that does not open on a phone: the third check asks the app, not a browser.
 - A change made while resolving a conflict inside an already live PR's merge.
