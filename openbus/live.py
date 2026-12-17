@@ -220,7 +220,8 @@ class _Meter:
             out_tokens=self.usage.out_tokens,
             cost=self.usage.cost(),
             provider=self.model.backend,
-            model=self.model.model,
+            model=" + ".join(filter(None, (  # GPT-Live's cost is both models'
+                self.model.model, self.details.get("backend_model")))),
         )
 
     def _emit(self, *, final: bool) -> None:

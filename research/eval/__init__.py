@@ -13,7 +13,8 @@ from openbus.config import dotenv_path
 _HERE = Path(__file__).resolve().parent
 _GOOGLE = ("GOOGLE_CLOUD_PROJECT", "GOOGLE_APPLICATION_CREDENTIALS", "VERTEX_AI_REGION_GEMINI",
            "GEMINI_API_KEY")
-_FILES = ("TMUXRC_METRICS_LOG", "TMUXRC_LIVE_MODELS")  # where calls are logged, and prices
+_FILES = ("TMUXRC_METRICS_LOG", "XDG_STATE_HOME",  # where calls are logged
+          "TMUXRC_LIVE_MODELS")  # and the replay models' prices
 
 
 @cache

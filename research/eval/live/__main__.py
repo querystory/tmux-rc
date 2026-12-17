@@ -23,7 +23,7 @@ from unittest import mock
 import httpx
 from dotenv import load_dotenv
 
-from openbus import gpt_live, live, live_chat, live_providers
+from openbus import gpt_live, live, live_chat, live_providers, llm
 from openbus.live_providers import LiveModel, Split, ToolCall
 
 from .. import use_daemon_google
@@ -100,6 +100,8 @@ def _rates(model: str) -> Split:
     if model == gpt_live.BACKEND:
         text_in, cached, text_out = gpt_live.BACKEND_RATES
         return Split(text_in, text_out, 0, 0, cached, 0)
+    if rates := llm._RATES.get(model):
+        return Split(*rates, 0, 0, rates[0] * 0.1, 0)
     return next((m.rates for m in live_providers.models() if m.model == model), Split(*[0] * 6))
 
 
