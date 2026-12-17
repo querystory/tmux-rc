@@ -22,7 +22,7 @@ the results first:
 Each finding is a question with an answer for each agent:
 - "question": at most 10 words, about the subject, clear to someone who has read nothing.
 - "point": the finding as one plain sentence of at most 16 words, naming no agent. For a fact
-  only some mention, it states the fact itself, as in "Film F's captions overlap at 2 seconds".
+  only some mention, it states the fact itself, as in "The loaf was still wet in the middle".
 - "same": true when the agents who answer mean the same thing, even in other words.
 - "gap": true only for the shared limit above.
 - "answers": every agent's letter, with {"quote", "answer"} or null. Find the quote first: one
