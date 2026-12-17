@@ -96,20 +96,37 @@ func TestAntigravity(t *testing.T) {
 	}
 
 	// Neither a directory nor a title learned later touches the transcript.
+	untouched := func(id string) func() {
+		before, err := os.Stat(indexPath("antigravity", "", id))
+		must(t, err)
+		return func() {
+			t.Helper()
+			if after, err := os.Stat(indexPath("antigravity", "", id)); err != nil || !os.SameFile(before, after) {
+				t.Errorf("another conversation's change rebuilt %s: %v", id, err)
+			}
+		}
+	}
+	unchanged := untouched(listed)
 	writeAgy(t, "history.jsonl", `{"workspace":"/x","conversationId":"moved"}`+"\n")
 	reconcile()
 	check(t, "a directory learned later", entry(moved).Cwd, "/x")
+	unchanged()
 	must(t, os.Remove(filepath.Join(antigravityDir(), "cache/last_conversations.json")))
-	before := entryTime(t, listed)
 	reconcile()
 	check(t, "a directory no file gives any more", entry(fresh).Cwd, "")
-	if !entryTime(t, listed).Equal(before) {
-		t.Error("another conversation's change rebuilt this entry")
-	}
 
 	listing("Bird feeder")
 	reconcile()
 	check(t, "title", entry(listed).Title, "Bird feeder")
+
+	// So is a transcript put back from an older backup.
+	agyTranscript(t, listed, agyTyped("2026-12-01T09:00:00Z", "plan a bat box"))
+	old := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	must(t, os.Chtimes(path, old, old))
+	reconcile()
+	if !strings.Contains(entry(listed).body, "bat box") {
+		t.Error("an older transcript put back was not read")
+	}
 
 	// A listing that can't be read leaves the entries as they are.
 	writeAgy(t, "cache/conversation_metadata.json", `{"conv`)
@@ -117,13 +134,6 @@ func TestAntigravity(t *testing.T) {
 		t.Error("an unreadable listing was taken for a complete one")
 	}
 	check(t, "title kept", entry(listed).Title, "Bird feeder")
-}
-
-func entryTime(t *testing.T, id string) time.Time {
-	t.Helper()
-	info, err := os.Stat(indexPath("antigravity", "", id))
-	must(t, err)
-	return info.ModTime()
 }
 
 func TestRunningAntigravity(t *testing.T) {

@@ -64,24 +64,10 @@ func antigravityIdentity(path string) (id, parent string) {
 	return filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(path)))), ""
 }
 
-// antigravityChanged is now for an entry whose directory or title is no longer what the
-// notes say, as they don't say when they learned it, else the entry's own time, which
-// only a newer transcript outdates.
-func antigravityChanged(id string) (time.Time, error) {
-	path := indexPath("antigravity", "", id)
-	info, err := os.Stat(path)
-	if err != nil {
-		return time.Time{}, nil // nothing indexed yet: the transcript's time is enough
-	}
-	note := antigravityNotes[id]
-	if e, err := ReadEntry(path); err != nil || e.Cwd != note.cwd || e.Title != note.title {
-		return time.Now(), nil
-	}
-	return info.ModTime(), nil
-}
-
 // antigravitySessions leaves subagents out: which conversation started one is only in
-// the CLI's SQLite files, and they hold nothing a person typed.
+// the CLI's SQLite files, and they hold nothing a person typed. An entry whose directory
+// or title is no longer what the notes say gets a time that matches no transcript, so it
+// is rebuilt: the notes don't say when they learned it.
 func antigravitySessions() ([][]string, error) {
 	var err error
 	if antigravityNotes, err = readAntigravityNotes(); err != nil {
@@ -96,7 +82,13 @@ func antigravitySessions() ([][]string, error) {
 	}
 	var out [][]string
 	for _, c := range conversations {
-		if c.IsDir() && !antigravityNotes[c.Name()].internal {
+		note, entry := antigravityNotes[c.Name()], indexPath("antigravity", "", c.Name())
+		if e, err := ReadEntry(entry); err == nil && (e.Cwd != note.cwd || e.Title != note.title) {
+			if err := os.Chtimes(entry, time.Unix(0, 0), time.Unix(0, 0)); err != nil {
+				return nil, err
+			}
+		}
+		if c.IsDir() && !note.internal {
 			out = append(out, []string{filepath.Join(brain, c.Name(), ".system_generated", "logs", "transcript.jsonl")})
 		}
 	}

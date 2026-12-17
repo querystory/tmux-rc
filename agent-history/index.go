@@ -38,7 +38,7 @@ type harness struct {
 	sessions func() ([][]string, error)            // each session's transcript files, oldest first
 	identity func(path string) (id, parent string) // from the path alone, so freshness needs no parsing
 	read     func(files []string) (Session, error)
-	changed  func(id string) (time.Time, error) // a change outside the files: a Codex rename, an opencode row, Antigravity's notes
+	changed  func(id string) (time.Time, error) // a change outside the files: a Codex rename, an opencode row
 	running  func() (map[string]Running, error) // live sessions by ID; an error, or none to call, means unknown
 }
 
@@ -49,7 +49,7 @@ var (
 		{"omp", ompSessions, ompIdentity, func(f []string) (Session, error) { return ReadOmp(f[0]) }, nil, RunningOmp},
 		{"opencode", opencodeSessions, opencodeIdentity, ReadOpencode, opencodeChanged, nil},
 		{"freehand", freehandSessions, freehandIdentity, ReadFreehand, nil, nil},
-		{"antigravity", antigravitySessions, antigravityIdentity, func(f []string) (Session, error) { return ReadAntigravity(f[0]) }, antigravityChanged, RunningAntigravity}}
+		{"antigravity", antigravitySessions, antigravityIdentity, func(f []string) (Session, error) { return ReadAntigravity(f[0]) }, nil, RunningAntigravity}}
 )
 
 // IndexTranscript indexes a Claude session and its subagents, skipping any whose

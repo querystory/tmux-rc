@@ -397,8 +397,8 @@ it is interpreted as shell syntax, the promise `resume_argv` makes.
   agent changed directory mid-session), the index wins, because only there can the
   harness find the conversation; the card shows the indexed directory. The index produces `claude
   --resume <id>`, `codex resume <id>`, `omp --resume <id>` and `agy --conversation <id>` today.
-  An Antigravity conversation may have no indexed directory; `agy` opens one from any, so it
-  resumes in the snapshot's. OpenCode and Gemini
+  Antigravity is the exception to the directory rule: a conversation may have none indexed,
+  and `agy` opens one from any, so restore uses the snapshot's while Live, with none, declines. OpenCode and Gemini
   have no reader yet; their panes return as shells in the right directory with a note
   naming the tool. Resume restores the conversation, not launch flags: a pane started as
   "Claude (Fable)" returns on the default model. Accepted, because permission flags in

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 // Running is a live harness process attached to a session. No PID means the session
@@ -163,6 +164,9 @@ func openTranscripts(comm, dir, ext string, roles func(argv []string) (session s
 		// process's owner or dumpability, so only a real candidate's fds are read.
 		proc := func(name string) (string, error) {
 			b, err := os.ReadFile(filepath.Join("/proc", p.Name(), name))
+			if errors.Is(err, syscall.ESRCH) { // exited between the open and the read
+				err = fs.ErrNotExist
+			}
 			return string(b), err
 		}
 		name, err := proc("comm")
