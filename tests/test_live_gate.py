@@ -357,7 +357,7 @@ def test_each_pull_request_of_a_batch_is_judged(site):
     live = gate.Live(site.root)
     site.git("fetch", "-q", at=site.root)
     prs, other = live.brings("refs/remotes/origin/integration")
-    assert {n: files for n, (_, files) in prs.items()} == {
+    assert {n: files for (n, _), files in prs.items()} == {
         12: {"openbus/a.py"}, 13: {"openbus/b.py"}, 14: {"openbus/c.py"}}
     assert other == set()
     site.review(12, "none")
@@ -370,13 +370,15 @@ def test_a_merge_of_several_at_once_matches_each_to_its_head(site):
         site.git("checkout", "-qb", f"pr{n}", "main")
         site.commit({f"openbus/{n}.py": "1"})
         site.git("update-ref", f"refs/pull/{n}/head", f"pr{n}")
+    site.git("checkout", "-qb", "pushed", "pr13")
+    site.commit({"openbus/13.py": "2"})
+    site.git("update-ref", "refs/pull/13/head", "pushed")  # since the merge below
     site.git("checkout", "-q", "integration")
     site.git("commit", "-q", "--allow-empty", "-m", "Rebuilt")
     site.git("merge", "-q", "--no-ff", "-m", "Merge #12 and #13, before #14", "pr12", "pr13")
     site.git("fetch", "-q", at=site.root)
     prs, _ = gate.Live(site.root).brings("refs/remotes/origin/integration")
-    assert {n: head for n, (head, _) in prs.items()} == {
-        n: site.git("rev-parse", f"pr{n}") for n in (12, 13)}
+    assert prs == {(n, site.git("rev-parse", f"pr{n}")): {f"openbus/{n}.py"} for n in (12, 13)}
 
 
 def test_a_batch_of_squashed_changes_is_judged_one_by_one(site):
@@ -389,7 +391,7 @@ def test_a_batch_of_squashed_changes_is_judged_one_by_one(site):
     stopped(site, f"add: --allow 12@{site.git('rev-parse', 'batch~1')[:12]}$")
 
 
-def test_a_yes_is_to_the_newest_of_a_pull_request_s_rewritten_heads(site):
+def test_each_head_of_a_rewritten_pull_request_needs_its_yes(site):
     site.commit({"openbus/push.py": "1"}, pr=12)
     old = site.git("rev-parse", "pr12")
     site.git("branch", "-qD", "pr12")
@@ -398,7 +400,9 @@ def test_a_yes_is_to_the_newest_of_a_pull_request_s_rewritten_heads(site):
     site.commit({"openbus/push.py": "2"})
     site.git("checkout", "-q", "integration")
     site.git("merge", "-q", "--no-ff", "-X", "theirs", "-m", "Merge #12 again", "pr12")
-    stopped(site, f"--allow 12@{site.git('rev-parse', 'pr12')[:12]}", f"12@{old}")
+    new = site.git("rev-parse", "pr12")
+    stopped(site, f"add: --allow 12@{new[:12]}$", f"12@{old}")
+    stopped(site, f"add: --allow 12@{old[:12]}$", f"12@{new}")
 
 
 def test_a_pull_request_stacked_on_another_is_judged_by_its_own_review(site):

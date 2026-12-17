@@ -37,6 +37,7 @@ IN_UNIT = "TMUXRC_LIVE_GATE_UNIT"  # set once this runs in a systemd unit of its
 # broken in a way no check sees. MOVING is there while a move is unfinished.
 GOOD, PREVIOUS, MOVING = (f"refs/live-gate/{n}" for n in ("good", "previous", "moving"))
 CHECK_S = 180  # how long a version has to show that it works: history beats once a minute
+GIT_S = 300  # for a git command, as a stalled fetch would hold the lock
 MIGRATE_S = 600  # and a migration to run, before it counts as stuck
 CHAT_S = 600  # how long a step back waits for an open voice or chat session
 KEEP_HISTORY, KEEP_FILES = 2, 10
@@ -193,8 +194,12 @@ class Live:
         self.last = Path(self.git("rev-parse", "--absolute-git-dir")) / "live-gate.last"
 
     def git(self, *args: str, ok=(0,), stdin: str | None = None) -> str:
-        r = subprocess.run(["git", "-C", str(self.root), *args], capture_output=True, text=True,
-                           check=False, input=stdin, errors="surrogateescape")
+        try:
+            r = subprocess.run(["git", "-C", str(self.root), *args], capture_output=True,
+                               text=True, check=False, input=stdin, errors="surrogateescape",
+                               timeout=GIT_S)
+        except subprocess.TimeoutExpired:
+            raise Stop(f"git {args[0]} took over {GIT_S} seconds.") from None
         if r.returncode not in ok:
             raise Stop(f"git {' '.join(args)}: {r.stderr.strip()}")
         return r.stdout.strip()
@@ -208,8 +213,8 @@ class Live:
     def has(self, commit: str, tip: str) -> bool:
         return not self.git("rev-list", "-1", commit, f"^{tip}")
 
-    def files(self, old: str, new: str) -> set[str]:
-        return set(self.git("diff", "-z", "--name-only", "--no-renames", old, new)
+    def files(self, *old_new: str) -> set[str]:
+        return set(self.git("diff", "-z", "--name-only", "--no-renames", *old_new)
                    .rstrip("\0").split("\0")) - {""}
 
     def last_good(self) -> str:
@@ -356,9 +361,10 @@ class Live:
         self.git("fetch", "-q", "origin", f"+refs/pull/{number}/head:{ref}", ok=(0, 128))
         return self.sha(ref)
 
-    def brings(self, new: str) -> tuple[dict[int, tuple[str, set[str]]], set[str]]:
-        """The pull requests that `new` adds to live, {number: (its head, the files it
-        changes)}, and the changed files that none of them accounts for."""
+    def brings(self, new: str) -> tuple[dict[tuple[int, str], set[str]], set[str]]:
+        """The pull requests that `new` adds to live, {(number, its head): the files it
+        changes}, and the changed files that none of them accounts for. One rewritten between
+        two merges has two heads, each with its own answer."""
         changed, found, loose = self.files("HEAD", new), {}, set()
         on_main = partial(self.has, tip="refs/remotes/origin/main")
         tips = {new: False}  # a line to walk: whether the pull request it belongs to is known
@@ -378,23 +384,31 @@ class Live:
                         tips[m] = one
                         todo.append(m)
                 for n in names:
-                    # Which head is whose, where a merge names several: the one it holds. A
-                    # squash holds none, and its own commits are the ones that were reviewed.
-                    head = merged[0] if one and len(merged) == 1 else self.pull(n)
-                    if merged and not (head and self.has(head, sha)):
-                        loose |= files  # only mentioned, or pushed to since
+                    sole = one and len(merged) == 1
+                    head = merged[0] if sole else self.pull(n)
+                    if not merged:  # squashed: its own commits are the ones that were reviewed
+                        head = head or sha
+                    elif not sole and not (head and self.has(head, sha)):
+                        # Pushed to since, or only mentioned. Its own is the one it grew from.
+                        head = next((m for m in merged if head and self.has(m, head)), "")
+                    if not head:
+                        loose |= files
                         continue
-                    head = head or sha
-                    if files and not self.has(head, "HEAD"):
-                        was, had = found.get(n, (head, set()))  # seen newest first
-                        found[n] = head if self.has(was, head) else was, had | files
-        return found, loose | changed.difference(*(files for _, files in found.values()))
+                    mine = files if one and len(merged) < 2 else files & self.files(f"{parent}...{head}")
+                    for number, h in list(found):
+                        if number == n and self.has(h, head):
+                            mine |= found.pop((n, h))
+                        elif number == n and self.has(head, h):
+                            head = h
+                    if mine and not self.has(head, "HEAD"):
+                        found[n, head] = found.get((n, head), set()) | mine
+        return found, loose | changed.difference(*found.values())
 
     def reach(self, new: str, allow: list[str]) -> None:
         """Check 2: stop for a change to what is sent, what is public or who can sign in."""
         prs, other = self.brings(new)
         said, stops = reviews() if prs else {}, []
-        for n, (head, files) in [*prs.items(), ("other", (new, other))]:
+        for (n, head), files in [*prs.items(), (("other", new), other)]:
             word, why = ("", "no pull request accounts for it") if n == "other" else outside(
                 said.get(n, []), float(self.git("show", "-s", "--format=%ct", head)))
             risky = sorted(f for f in files if f.startswith(OUTSIDE))
