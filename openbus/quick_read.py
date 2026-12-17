@@ -19,7 +19,6 @@ from .config import summary_language_prompt
 
 AGENT_CHARS, TASK_CHARS = 16_000, 12_000  # the most it reads of one agent's pages, and of the task
 BRIEF = 1 << 20  # bytes of a text file it takes in: some are read whole, to send a part
-ANSWER = 120  # characters, at most: it is asked for five words, and is never cut
 QUOTE = 8  # characters a quote needs, to be evidence of anything
 SHOWN = 11  # findings, at most
 _ONE = threading.Lock()
@@ -178,8 +177,7 @@ def _checked(out: dict, texts: tuple[str, ...], names: list[str]) -> dict:
             continue
         given = [a for a in answers if a]
         if not given or not all(a is None or (
-                len(q := _plain(a["quote"])) >= QUOTE + 2 and q in plain[n]
-                and 0 < len(a["answer"]) <= ANSWER)
+                len(q := _plain(a["quote"])) >= QUOTE + 2 and q in plain[n] and a["answer"])
                 for n, a in enumerate(answers)):
             continue
         # Its signs and points kept: 20 is not -20.

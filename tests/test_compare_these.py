@@ -128,7 +128,6 @@ def test_what_no_quote_bears_out_is_dropped():
         finding("Never said?", ("Yes", "Bake the loaf twice over"), None),
         finding("Another number?", ("Yes", "loaf at +220 degrees for"), None),
         finding("Half a word?", None, ("Wet", "rumb was wet in the mid")),
-        finding("An essay?", ("rye " * 40, "at 220 degrees for"), None),
         finding("Too short to mean a thing?", ("Yes", "35"), None),
         finding("A list?", ("Yes", "at 220 degrees for"), answers=["Yes", "No"]),
         finding("Half an answer?", ("Yes", "at 220 degrees for"), ("No", "x"),
@@ -152,6 +151,14 @@ def test_a_sign_tells_two_answers_apart():
     for half in ("20 degrees", ".5 degrees overnight", "5 degrees overnight"):  # without its sign
         out = {"findings": [finding("How cold?", ("20", half), None)]}
         assert quick_read._checked(out, said, NAMES)["findings"] == []
+
+
+def test_a_long_answer_is_shown_whole():
+    ends = [f"/srv/{'bakery/' * 20}{x}.txt" for x in ("rye", "spelt")]
+    out = {"findings": [finding("Kept where?", (ends[0], "at 220 degrees for"),
+                                (ends[1], "at 190 degrees for"))]}
+    got = quick_read._checked(out, SAID, NAMES)["findings"][0]
+    assert (got["kind"], [a["answer"] for a in got["answers"]]) == ("differ", ends)
 
 
 def test_a_long_quote_is_checked_whole_and_shown_short():
