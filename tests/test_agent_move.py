@@ -1,5 +1,7 @@
 """Move to another agent: Codex -> Claude Code by writing a transcript, Claude Code -> Codex
 through Codex's importer (a stand-in app-server here). Every conversation is invented."""
+import hashlib
+import io
 import json
 import os
 import stat
@@ -112,6 +114,11 @@ for line in sys.stdin:
     json.dump({{"env": sorted(os.environ), "path": path, "text": data, "under_home":
         path.startswith(os.environ["HOME"] + "/.claude/projects/")}},
         open(os.path.join(home, "seen.json"), "w"))
+    if "fail" in data:
+        print(json.dumps({{"method": "externalAgentConfig/import/completed", "params": {{
+            "itemTypeResults": [{{"successes": [], "failures": [{{"message": path}}]}}]}}}}),
+            flush=True)
+        continue
     texts = [r["message"]["content"] for r in map(json.loads, data.splitlines()) if "message" in r]
     records = json.load(open(ledger))["records"] if os.path.exists(ledger) else []
     old = next((r for r in records if r["source_path"] == path), None)
@@ -122,7 +129,8 @@ for line in sys.stdin:
     if len(texts) > len(was) and texts[:len(was)] == was:
         json.dump(texts, open(thread, "w"))
         records = [r for r in records if r is not old] + [{{"source_path": path,
-            "imported_thread_id": tid, "content_sha256": digest}}]
+            "imported_thread_id": tid, "content_sha256": digest, "title": next((r["customTitle"]
+            for r in map(json.loads, data.splitlines()) if "customTitle" in r), texts[0])}}]
         json.dump({{"records": records}}, open(ledger, "w"))
         done = [{{"target": tid}}]
     print(json.dumps({{"method": "externalAgentConfig/import/completed", "params": {{
@@ -136,9 +144,11 @@ def _claude(kind, text=None, **more):
     return {"type": kind, "uuid": f"u-{text}", **said, **more}
 
 
-def _compacted(*kept):
+def _compacted(*kept, before=False):
     return {"type": "system", "subtype": "compact_boundary",
-            "compactMetadata": {"preservedMessages": {"uuids": [f"u-{t}" for t in kept]}}}
+            "uuid": "cut", "compactMetadata": {"preservedSegment": {
+                "headUuid": f"u-{kept[0]}", "tailUuid": f"u-{kept[-1]}",
+                "anchorUuid": "cut" if before else "the summary's"}} if kept else {}}
 
 
 SUMMARY = _claude("user", "Summary: beds", isCompactSummary=True)
@@ -194,9 +204,14 @@ def test_a_claude_session_goes_through_codexs_own_importer(garden):
     assert not (garden.codex / "seen.json").exists()
 
 
-def test_nothing_to_import_is_refused(garden):
+def test_nothing_to_import_or_a_reported_failure_is_refused(garden):
     garden.log.write_text(_lines({"type": "mode"}))
     with pytest.raises(LookupError, match="nothing to import"):
+        garden.move()
+    garden.add(_claude("user", "Plant basil"))
+    garden.move()
+    garden.add(_claude("user", "fail"))
+    with pytest.raises(LookupError, match="could not import"):  # never the old thread instead
         garden.move()
 
 
@@ -208,14 +223,14 @@ def test_a_session_moved_again_never_drops_its_new_turns(garden):
     with_codex_turn = [*garden.thread(first), "Codex: watered"]
     (garden.codex / first).write_text(json.dumps(with_codex_turn))
     title = {"type": "ai-title", "aiTitle": "Herbs"}
-    garden.add({"type": "mode"}, _claude("user", "aside", isSidechain=True),
+    garden.add(title, {"type": "mode"}, _claude("user", "aside", isSidechain=True),
                _claude("user", "hidden", isMeta=True))
     assert garden.move() == first  # nothing was said since: Codex's own turn stays in view
     garden.add(title, _claude("user", "Now mint"))
     second = garden.move()
     assert second != first and garden.thread(first) == with_codex_turn
     assert garden.thread(second) == ["Plant basil", "Planted", "Now thyme", "Now mint"]
-    garden.add(title)
+    garden.add({"type": "custom-title", "customTitle": "Spring"})  # renamed, nothing said
     assert garden.move({first}.__contains__) == second  # the newest thread is the current one
     with pytest.raises(LookupError, match="running"):
         garden.move({second}.__contains__)
@@ -226,25 +241,45 @@ def test_a_session_moved_again_never_drops_its_new_turns(garden):
     assert garden.move() == third and garden.thread(third)[-1] == "Now sage"
 
 
+def test_a_thread_imported_from_a_whole_copy_is_still_the_one(garden):
+    garden.add({"type": "mode"}, _claude("user", "Plant basil"))
+    first = garden.move()
+    ledger = garden.codex / "external_agent_session_imports.json"
+    records = json.loads(ledger.read_text())
+    records["records"][0]["content_sha256"] = hashlib.sha256(garden.log.read_bytes()).hexdigest()
+    ledger.write_text(json.dumps(records))
+    assert garden.move() == first
+
+
 def _staged(tmp_path, *records):
     (log := tmp_path / "log.jsonl").write_text(_lines(*records))
-    with log.open("rb") as f:
-        rows = [json.loads(line) for line in agent_move.since_compaction(f)]
-    return [r["message"]["content"] if "message" in r else r["aiTitle"] for r in rows]
+    with log.open("rb") as src:
+        agent_move.stage_copy(src, out := io.BytesIO(), None)
+    rows = map(json.loads, out.getvalue().splitlines())
+    return [r["message"]["content"] if "message" in r else r["customTitle"] for r in rows]
 
 
 def test_the_copy_starts_at_the_last_finished_compaction(tmp_path):
-    old = [_claude("user", "Plant basil"), _claude("assistant", "Planted")]
-    quoting = _claude("user", 'What is "compact_boundary"?')
-    title = {"type": "ai-title", "aiTitle": "Herbs"}
-    once = [*old, _compacted("Planted"), SUMMARY, title, quoting, title]
-    cut = ["Summary: beds", "Planted", "Herbs", 'What is "compact_boundary"?']
-    assert _staged(tmp_path, *old) == ["Plant basil", "Planted"]
+    old = [{"type": "ai-title", "aiTitle": "Herbs"}, _claude("user", "Plant basil"),
+           _claude("assistant", "Planted")]
+    said = _claude("user", 'What is "compact_boundary"?')
+    once = [*old, _compacted("Planted"), SUMMARY, said]
+    cut = ["Summary: beds", "Planted", 'What is "compact_boundary"?', "Herbs"]
+    assert _staged(tmp_path, *old) == ["Plant basil", "Planted", "Herbs"]
     assert _staged(tmp_path, *once) == cut
+    both = _compacted("Plant basil", "Planted", before=True)  # kept ahead of the summary
+    assert _staged(tmp_path, *old, both, SUMMARY, said) == [
+        "Plant basil", "Planted", "Summary: beds", *cut[2:]]
     # Mid-compaction there is no summary yet: the last finished one still counts, or none.
     assert _staged(tmp_path, *once, _compacted()) == cut
-    assert _staged(tmp_path, *old, _compacted()) == ["Plant basil", "Planted"]
+    assert _staged(tmp_path, *old, _compacted()) == ["Plant basil", "Planted", "Herbs"]
     again = _claude("user", "Summary: again", isCompactSummary=True)
-    assert _staged(tmp_path, *once, _compacted(), again) == ["Summary: again"]
+    assert _staged(tmp_path, *once, {**_compacted(), "uuid": "cut 2"}, again) == [
+        "Summary: again", "Herbs"]
     side = [{**r, "isSidechain": True} for r in (_compacted(), again)]
     assert _staged(tmp_path, *once, *side) == cut  # a subagent's compaction is not the session's
+
+
+def test_a_transcript_cut_short_while_it_is_read_is_refused():
+    with pytest.raises(LookupError, match="try again"):
+        list(agent_move._lines(io.BytesIO(b"{}\n"), 0, 9))

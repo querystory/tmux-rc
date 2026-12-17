@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -66,25 +67,25 @@ def to_codex(transcript: Path, codex: str, home: Path, cwd: str, path: str | Non
                 / ".claude/projects" / transcript.parent.name / transcript.name)
     while str(copy(n + 1)) in ledger:
         n += 1
-    last, digest = ledger.get(str(copy(n)), (None, None))
-    if last and busy(last):
+    last = ledger.get(str(copy(n)), {})
+    if last and busy(last["imported_thread_id"]):
         raise LookupError("it is running on that account, or may be: go to that window")
-    thread, staged = _import(transcript, copy(n), codex, home, cwd, path)
+    thread, unchanged = _import(transcript, copy(n), codex, home, cwd, path, last)
     if not thread and last:
-        thread = last if staged == digest else _import(transcript, copy(n + 1), codex, home,
-                                                       cwd, path)[0]
+        thread = last["imported_thread_id"] if unchanged else _import(
+            transcript, copy(n + 1), codex, home, cwd, path, {})[0]
     if not thread:
         raise LookupError("Codex's importer found nothing to import in it")
     return thread
 
 
 def _import(transcript: Path, copy: Path, codex: str, home: Path, cwd: str,
-            path: str | None) -> tuple[str | None, str]:
+            path: str | None, last: dict) -> tuple[str | None, bool]:
     """Run Codex's importer on a staged `copy` of the transcript: the thread it imported into,
-    if any, and the copy's hash. The importer reads only $HOME/.claude/projects and resolves
-    links first, so the app-server runs with HOME on the staging dir. Its environment is just
-    these three: never the daemon's keys. Only the copy is removed, before and after: nothing
-    else is ever deleted there."""
+    if any, and whether the conversation is the one its `last` record holds. The importer reads
+    only $HOME/.claude/projects and resolves links first, so the app-server runs with HOME on
+    the staging dir. Its environment is just these three: never the daemon's keys. Only the
+    copy is removed, before and after: nothing else is ever deleted there."""
     stage = copy.parents[3]
     confined([copy], stage)  # no link out of the staging dir, checked before anything is made
     copy.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -96,9 +97,7 @@ def _import(transcript: Path, copy: Path, codex: str, home: Path, cwd: str,
               "details": {"sessions": [{"path": str(copy), "cwd": cwd, "title": None}]}}]
     try:
         with os.fdopen(fd, "wb") as f, transcript.open("rb") as src:
-            f.writelines(since_compaction(src))
-        with copy.open("rb") as f:
-            digest = hashlib.file_digest(f, "sha256").hexdigest()  # as Codex's ledger has it
+            unchanged = last.get("content_sha256") in stage_copy(src, f, last.get("title"))
         with subprocess.Popen([codex, "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL, env=env, cwd=stage, text=True,
                               start_new_session=True) as p:
@@ -120,9 +119,11 @@ def _import(transcript: Path, copy: Path, codex: str, home: Path, cwd: str,
                     if "error" in m:
                         raise LookupError("Codex's importer refused it")  # not its words: a path
                     if m.get("method") == "externalAgentConfig/import/completed":
-                        done = [d["target"] for r in m["params"]["itemTypeResults"]
-                                for d in r["successes"]]
-                        return (done[-1] if done else None), digest
+                        results = m["params"]["itemTypeResults"]
+                        if any(r.get("failures") for r in results):
+                            raise LookupError("Codex's importer could not import it")
+                        done = [d["target"] for r in results for d in r["successes"]]
+                        return (done[-1] if done else None), unchanged
             finally:
                 timer.cancel()
                 kill()
@@ -131,23 +132,30 @@ def _import(transcript: Path, copy: Path, codex: str, home: Path, cwd: str,
         copy.unlink(missing_ok=True)
 
 
-def _imported(home: Path) -> dict[str, tuple[str, str | None]]:
-    """Codex's import ledger: each source path's thread, and the hash of what it imported."""
+def _imported(home: Path) -> dict[str, dict]:
+    """Codex's import ledger by source path: each record names its thread, and the title and
+    hash of the copy last imported."""
     try:
         records = json.loads((home / "external_agent_session_imports.json").read_text())["records"]
-        return {r["source_path"]: (r["imported_thread_id"], r.get("content_sha256"))
-                for r in records}
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {r["source_path"]: r for r in records if r["imported_thread_id"]}
+    except (OSError, ValueError, KeyError, TypeError):
         return {}
 
 
-def _record(line: bytes) -> dict:
-    """A transcript line's record, or {}: one the running agent is still appending, say."""
-    try:
-        d = json.loads(line) if line.endswith(b"\n") else {}
-    except ValueError:
-        return {}
-    return d if isinstance(d, dict) else {}
+def _lines(src: BinaryIO, start: int, end: int) -> Iterator[tuple[int, bytes, dict]]:
+    """Each line of a Claude transcript that starts in start..end: its offset, the line, and
+    its record, or {} for one the running agent is still appending."""
+    at = start
+    while at < end:
+        src.seek(at)  # each time: two of these may take turns on one file
+        if not (line := src.readline()):
+            raise LookupError("its transcript changed while it was being read: try again")
+        try:
+            d = json.loads(line) if line.endswith(b"\n") else {}
+        except ValueError:
+            d = {}
+        yield at, line, d if isinstance(d, dict) else {}
+        at += len(line)
 
 
 def _message(d: dict) -> bool:
@@ -155,42 +163,49 @@ def _message(d: dict) -> bool:
     return d.get("type") in ("user", "assistant") and not (d.get("isSidechain") or d.get("isMeta"))
 
 
-def since_compaction(src: BinaryIO) -> Iterator[bytes]:
-    """The lines of a Claude transcript its next turn would read, streamed: everything from
-    the last compaction that has its summary (one still being written has none yet, and cutting
-    there would lose the conversation), or all of it. A compaction also keeps the newest
-    messages before it word for word, and names them: they follow the summary here, as in
-    Claude's context, and because the importer skips replies that come before any message of
-    the person's. Only messages and titles are kept, a repeated title once: what else an idle
-    session logs is nothing the importer reads, and would pass for a change (see to_codex)."""
-    cut, kept, boundary = 0, [], None
-    for line in iter(src.readline, b""):
-        if b'"compact_boundary"' in line or b'"isCompactSummary"' in line:
-            d = _record(line)
-            if d.get("isSidechain"):
-                continue
-            if d.get("subtype") == "compact_boundary":
-                boundary = src.tell() - len(line), d.get("compactMetadata") or {}
-            elif boundary and d.get("isCompactSummary"):
-                (cut, meta), boundary = boundary, None
-                kept = (meta.get("preservedMessages") or {}).get("uuids") or []
-    held, titles = [], set()
-    src.seek(0)
-    while src.tell() < cut:
-        line = src.readline()
-        if any(u.encode() in line for u in kept) and (d := _record(line)).get("uuid") in kept \
-                and _message(d):
-            held.append(line)
-    for line in src:
-        d = _record(line)
-        if _message(d):
-            yield line
-            if d.get("isCompactSummary"):
-                yield from held
-                held = []
-        elif d.get("type") in ("ai-title", "custom-title") and line not in titles:
-            titles.add(line)
-            yield line
+def stage_copy(src: BinaryIO, out: BinaryIO, was: str | None) -> set[str]:
+    """Write what Claude's next turn would read of a transcript, streamed, for the importer:
+    every message since the last compaction that has its summary (one still being written has
+    none yet, and cutting there would lose the conversation), or all of them, then the
+    session's title. A compaction also keeps a run of messages before it word for word; they
+    go where it anchors them, after the summary or before it. Returns the hashes an import of
+    this same conversation could have left in Codex's ledger: without a title, with the one
+    it `was` given, or of the whole transcript, as moves once copied it. Nothing else an idle
+    session logs about itself, or a new name, then passes for a new turn (see to_codex)."""
+    whole, said, titles, where = hashlib.sha256(), hashlib.sha256(), {}, {}
+    start = end = 0
+    cut, boundary = {}, None
+    for at, line, d in _lines(src, 0, os.fstat(src.fileno()).st_size):
+        if line.endswith(b"\n"):
+            whole.update(line)
+            end = at + len(line)
+        if d.get("uuid"):
+            where.setdefault(d["uuid"], at)
+        if d.get("type") in ("ai-title", "custom-title"):
+            titles[d["type"]] = str(d.get("customTitle") or d.get("aiTitle") or "").strip()
+        elif d.get("isSidechain"):
+            continue
+        elif d.get("subtype") == "compact_boundary":
+            boundary = d
+        elif boundary and d.get("isCompactSummary"):
+            cut, boundary = boundary, None
+            start = where.get(cut.get("uuid"), 0)
+    kept = (cut.get("compactMetadata") or {}).get("preservedSegment") or {}
+    first, final = where.get(kept.get("headUuid"), start), where.get(kept.get("tailUuid"), start)
+    held = (line for _, line, d in _lines(src, first, min(final + 1, start)) if _message(d))
+    rest = (line for _, line, d in _lines(src, start, end) if _message(d))
+    lead = kept.get("anchorUuid") != cut.get("uuid")  # the summary, when they follow it
+    for line in itertools.chain(itertools.islice(rest, lead), held, rest):
+        said.update(line)
+        out.write(line)
+
+    def titled(title: str | None) -> bytes:
+        return json.dumps({"type": "custom-title", "customTitle": title}).encode() + b"\n"
+    if title := titles.get("custom-title") or titles.get("ai-title"):
+        out.write(titled(title))
+    with_title = said.copy()
+    with_title.update(titled(was))
+    return {h.hexdigest() for h in (whole, said, with_title)}
 
 
 def _text(content) -> str:
