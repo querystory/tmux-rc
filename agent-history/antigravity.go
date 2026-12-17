@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -14,8 +15,8 @@ import (
 // neither its directory nor its title.
 type antigravityNote struct {
 	cwd, title string
-	modified   time.Time
-	internal   bool // a subagent's
+	modified   time.Time // the latest of the three files' word on it
+	internal   bool      // a subagent's
 }
 
 // antigravityNotes are those of the last listing, by conversation ID.
@@ -37,8 +38,8 @@ func ReadAntigravity(path string) (Session, error) {
 		s.seen(r.At, "", "")
 		if r.Type == "USER_INPUT" && r.Source == "USER_EXPLICIT" {
 			text := r.Content
-			if _, typed, ok := strings.Cut(text, "<USER_REQUEST>"); ok {
-				text, _, _ = strings.Cut(typed, "</USER_REQUEST>")
+			if i := strings.LastIndex(text, "</USER_REQUEST>"); i >= 0 { // the last: a prompt may quote it
+				text = strings.TrimPrefix(text[:i], "<USER_REQUEST>")
 			}
 			if text = strings.TrimSpace(text); text != "" {
 				s.Messages = append(s.Messages, Message{r.At, "user", text})
@@ -46,17 +47,16 @@ func ReadAntigravity(path string) (Session, error) {
 		}
 		return nil
 	})
-	if err != nil {
+	if err != nil && !errors.Is(err, os.ErrNotExist) { // deleted, its folder left
 		return Session{}, err
 	}
-	if len(s.Messages) == 0 { // a subagent the CLI has not listed as one yet
+	if len(s.Messages) == 0 { // or a subagent the CLI has not listed as one yet
 		return Session{}, errNotIndexed
 	}
 	note := antigravityNotes[s.ID]
 	s.Cwd, s.Title = note.cwd, note.title
-	if s.Cwd != "" {
-		s.ResumeArgv = []string{"agy", "--conversation", s.ID}
-	}
+	// Even with no directory known: agy opens a conversation from any.
+	s.ResumeArgv = []string{"agy", "--conversation", s.ID}
 	return s, nil
 }
 
@@ -91,10 +91,10 @@ func antigravitySessions() ([][]string, error) {
 }
 
 // readAntigravityNotes merges three files, the surest word on the directory last: the
-// CLI's listing (a conversation's workspaces, so it names one only when there is one),
-// the latest conversation of each directory, and the directory each prompt was typed in.
+// latest conversation of each directory, the CLI's listing (a conversation's
+// workspaces), and the directory each prompt was typed in. A file naming several for one
+// conversation, with nothing surer, leaves it unknown.
 func readAntigravityNotes() (map[string]antigravityNote, error) {
-	notes := map[string]antigravityNote{}
 	var listing struct {
 		Conversations map[string]struct {
 			Summary struct {
@@ -107,31 +107,46 @@ func readAntigravityNotes() (map[string]antigravityNote, error) {
 	}
 	var latest map[string]string
 	cache := filepath.Join(antigravityDir(), "cache")
-	if err := errors.Join(readJSON(filepath.Join(cache, "conversation_metadata.json"), &listing),
-		readJSON(filepath.Join(cache, "last_conversations.json"), &latest)); err != nil {
+	latestFile := filepath.Join(cache, "last_conversations.json")
+	written, err := newestMtime([]string{latestFile})
+	if err := errors.Join(err, readJSON(latestFile, &latest),
+		readJSON(filepath.Join(cache, "conversation_metadata.json"), &listing)); err != nil {
 		return nil, err
 	}
-	for id, c := range listing.Conversations {
-		note := antigravityNote{title: c.Summary.Title, modified: c.Modified, internal: c.Internal}
-		if len(c.Summary.WorkspaceURIs) == 1 {
-			if u, err := url.Parse(c.Summary.WorkspaceURIs[0]); err == nil && u.Scheme == "file" {
-				note.cwd = u.Path
-			}
+	notes := map[string]antigravityNote{}
+	place := func(id, dir string, at time.Time) {
+		note := notes[id]
+		note.cwd = dir
+		if at.After(note.modified) {
+			note.modified = at
 		}
 		notes[id] = note
 	}
-	ranIn := func(id, dir string) {
+	for dir, id := range latest {
+		if _, again := notes[id]; again {
+			dir = ""
+		}
+		place(id, dir, written)
+	}
+	for id, c := range listing.Conversations {
+		dir := notes[id].cwd
+		if len(c.Summary.WorkspaceURIs) == 1 {
+			if u, err := url.Parse(c.Summary.WorkspaceURIs[0]); err == nil && u.Scheme == "file" {
+				dir = u.Path
+			}
+		}
+		place(id, dir, c.Modified)
 		note := notes[id]
-		note.cwd = dir
+		note.title, note.internal = c.Summary.Title, c.Internal
 		notes[id] = note
 	}
-	for dir, id := range latest {
-		ranIn(id, dir)
-	}
-	err := scanLines(filepath.Join(antigravityDir(), "history.jsonl"), func(line []byte) error {
-		var r struct{ ConversationID, Workspace string }
+	err = scanLines(filepath.Join(antigravityDir(), "history.jsonl"), func(line []byte) error {
+		var r struct {
+			ConversationID, Workspace string
+			Timestamp                 int64
+		}
 		if json.Unmarshal(line, &r) == nil && r.ConversationID != "" && r.Workspace != "" {
-			ranIn(r.ConversationID, r.Workspace)
+			place(r.ConversationID, r.Workspace, time.UnixMilli(r.Timestamp))
 		}
 		return nil
 	})
@@ -156,9 +171,23 @@ func readJSON(path string, v any) error {
 // RunningAntigravity lists open conversations: an agy process holds presence/<id>.lock
 // open, locked, for the one it shows, and leaves the file behind when it exits.
 func RunningAntigravity() (map[string]Running, error) {
-	return openTranscripts("agy", filepath.Join(antigravityDir(), "presence"), ".lock", nil, func(path string) string {
+	return openTranscripts("agy", filepath.Join(antigravityDir(), "presence"), ".lock", antigravityProcess, func(path string) string {
 		return strings.TrimSuffix(filepath.Base(path), ".lock")
 	})
+}
+
+// antigravityProcess reads the conversation an agy command line resumes.
+func antigravityProcess(argv []string) (session string, r role) {
+	for i, arg := range argv {
+		name, value, joined := strings.Cut(arg, "=")
+		if slices.Contains([]string{"--conversation", "--resume", "-r"}, name) {
+			if !joined && i+1 < len(argv) {
+				value = argv[i+1]
+			}
+			return value, opener
+		}
+	}
+	return "", opener
 }
 
 func antigravityDir() string {

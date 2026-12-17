@@ -122,6 +122,7 @@ const (
 	client role = iota // a session's own process: the transcripts it holds are live in it
 	holder             // holds transcripts for other sessions (a shared server): live, with no process
 	helper             // not a session at all; its files are not read
+	opener             // a client that, holding no file, still shows the session it names: another had it open first
 )
 
 // openTranscripts lists the live sessions of a harness that keeps no registry but
@@ -183,7 +184,7 @@ func openTranscripts(comm, dir, ext string, roles func(argv []string) (session s
 		var fds []os.DirEntry
 		own := 0 // the process a held session is live in: none for a holder's
 		if err == nil && mine && r != helper {
-			if r == client {
+			if r != holder {
 				own = pid
 			}
 			if session != "" {
@@ -197,6 +198,7 @@ func openTranscripts(comm, dir, ext string, roles func(argv []string) (session s
 		if err != nil {
 			return nil, err
 		}
+		held := false
 		for _, fd := range fds {
 			target, err := os.Readlink(filepath.Join("/proc", p.Name(), "fd", fd.Name()))
 			if errors.Is(err, fs.ErrNotExist) {
@@ -208,11 +210,15 @@ func openTranscripts(comm, dir, ext string, roles func(argv []string) (session s
 			// Named under dir as configured, so id can tell where in it the file is.
 			if rel, ok := strings.CutPrefix(target, resolved); ok && strings.HasSuffix(rel, ext) {
 				if session := id(filepath.Join(dir, rel)); session != "" {
+					held = true
 					if cur, ok := out[session]; !ok || cur.PID == 0 && own != 0 {
 						out[session] = Running{PID: own}
 					}
 				}
 			}
+		}
+		if _, ok := out[session]; r == opener && session != "" && !held && !ok {
+			out[session] = Running{PID: pid}
 		}
 	}
 	for session, pids := range names {

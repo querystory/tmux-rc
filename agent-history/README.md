@@ -95,8 +95,8 @@ always `running_unknown`, and resolve offers no command to resume one.
 An Antigravity conversation is a folder under `~/.gemini/antigravity-cli/brain`. Its
 transcript gives the prompts and their times but names no directory or title, so those
 come from the JSON files the CLI keeps beside it: where each prompt was typed, the latest
-conversation of each directory, and its own listing. One none of them places, or placed
-only by several workspaces, has no `cwd` and so no resume command. Its SQLite files hold
+conversation of each directory, and its own listing. One they place nowhere,
+or in several places, has no `cwd`; `agy` resumes it from any directory. Its SQLite files hold
 more (a subagent's parent, above all) and are not read, for opencode's reason, so
 subagents are left out, and a `-p` run is not told from a person's conversation: nothing
 on disk marks one. Custom app folders (its `--gemini_dir`) are not followed.
@@ -149,9 +149,10 @@ start time check. Only codex processes count: an editor or `tail -f` on a rollou
 not the session. The process's `TMUX_PANE` says where it runs. omp is read the same
 way: a running `omp` holds its session's file open, and its idle worker processes
 (also named `omp`) hold none. Antigravity holds a lock file named for the conversation it
-shows, `presence/<id>.lock`, with one gap: a second `agy` opened on a conversation that is
-already open (it warns) never takes the lock, so once the first exits the conversation
-reads as stopped.
+shows, `presence/<id>.lock`, but a second `agy` opened on a conversation that is already
+open (it warns) never takes the lock, so one holding none is on the conversation its
+command line resumes. The gap left is a second one that got there from inside, with
+`/resume`: once the first exits, that conversation reads as stopped.
 
 Which codex process holds the rollout has changed. Codex now runs its threads in a
 shared app-server daemon (`codex app-server`, one per user) that holds the rollout of
