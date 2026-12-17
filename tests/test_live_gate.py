@@ -365,6 +365,42 @@ def test_each_pull_request_of_a_batch_is_judged(site):
     stopped(site, "add: --allow 13@[0-9a-f]+$")
 
 
+def test_a_merge_of_several_at_once_matches_each_to_its_head(site):
+    for n in (12, 13, 14):  # 14 is only mentioned
+        site.git("checkout", "-qb", f"pr{n}", "main")
+        site.commit({f"openbus/{n}.py": "1"})
+        site.git("update-ref", f"refs/pull/{n}/head", f"pr{n}")
+    site.git("checkout", "-q", "integration")
+    site.git("commit", "-q", "--allow-empty", "-m", "Rebuilt")
+    site.git("merge", "-q", "--no-ff", "-m", "Merge #12 and #13, before #14", "pr12", "pr13")
+    site.git("fetch", "-q", at=site.root)
+    prs, _ = gate.Live(site.root).brings("refs/remotes/origin/integration")
+    assert {n: head for n, (head, _) in prs.items()} == {
+        n: site.git("rev-parse", f"pr{n}") for n in (12, 13)}
+
+
+def test_a_batch_of_squashed_changes_is_judged_one_by_one(site):
+    site.git("checkout", "-qb", "batch")
+    site.commit({"openbus/a.py": "1"}, "First (#12)")
+    site.commit({"openbus/b.py": "1"}, "Second (#13)")
+    site.git("checkout", "-q", "integration")
+    site.git("merge", "-q", "--no-ff", "-m", "Merge #12 and #13 into integration", "batch")
+    site.review(12, "yes")
+    stopped(site, f"add: --allow 12@{site.git('rev-parse', 'batch~1')[:12]}$")
+
+
+def test_a_yes_is_to_the_newest_of_a_pull_request_s_rewritten_heads(site):
+    site.commit({"openbus/push.py": "1"}, pr=12)
+    old = site.git("rev-parse", "pr12")
+    site.git("branch", "-qD", "pr12")
+    site.git("checkout", "-q", "main")
+    site.git("checkout", "-qb", "pr12")
+    site.commit({"openbus/push.py": "2"})
+    site.git("checkout", "-q", "integration")
+    site.git("merge", "-q", "--no-ff", "-X", "theirs", "-m", "Merge #12 again", "pr12")
+    stopped(site, f"--allow 12@{site.git('rev-parse', 'pr12')[:12]}", f"12@{old}")
+
+
 def test_a_pull_request_stacked_on_another_is_judged_by_its_own_review(site):
     site.git("checkout", "-qb", "pr20")
     site.commit({"openbus/push.py": "1"}, "Its own")

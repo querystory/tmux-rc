@@ -338,17 +338,23 @@ class Live:
         self.git("update-ref", "-d", MOVING)
         return f"Went back to {self.label(to)}, and it works"
 
-    def line(self, tip: str) -> list[tuple[str, str, str, list[int]]]:
+    def line(self, tip: str) -> list[tuple[str, str, list[str], list[int]]]:
         """What `tip` adds to live along its first parents: each commit, the one before it, the
-        head it merges if any, and the pull requests it names."""
+        heads it merges, and the pull requests it names."""
         found = []
         for row in self.git("log", "--first-parent", "--format=%H %P\t%s", tip,
                             "^HEAD").splitlines():
             commits, _, subject = row.partition("\t")
-            sha, parent, merged, *_ = [*commits.split(), ""]
+            sha, parent, *merged = commits.split()
             names = re.findall(r"#(\d+)" if merged else r"\(#(\d+)\)$", subject)
             found.append((sha, parent, merged, sorted(set(map(int, names)))))
         return found
+
+    def pull(self, number: int) -> str:
+        """The head of a pull request on GitHub now, by git, or nothing."""
+        ref = f"refs/remotes/pr/{number}"
+        self.git("fetch", "-q", "origin", f"+refs/pull/{number}/head:{ref}", ok=(0, 128))
+        return self.sha(ref)
 
     def brings(self, new: str) -> tuple[dict[int, tuple[str, set[str]]], set[str]]:
         """The pull requests that `new` adds to live, {number: (its head, the files it
@@ -360,24 +366,28 @@ class Live:
             for sha, parent, merged, names in self.line(tip):
                 files = self.files(parent, sha) & changed
                 # A merge can bring many: main's news, or a batch put together elsewhere.
-                batch = merged and (on_main(merged) or any(
-                    n and m and not on_main(m) for _, _, m, n in self.line(merged)))
-                if batch and (len(names) != 1 or on_main(merged)):
+                batches = [m for m in merged if on_main(m) or any(
+                    n and not any(map(on_main, ms)) for _, _, ms, n in self.line(m))]
+                one = len(names) == 1 and not any(map(on_main, merged))
+                if merged == batches != [] and not one:
                     names = []  # noqa: PLW2901 - it is judged by what is in it
                 elif not names and not tips[tip]:
                     loose |= files
-                if batch and merged not in tips:
-                    tips[merged] = bool(names)
-                    todo.append(merged)
+                for m in batches:
+                    if m not in tips:
+                        tips[m] = one
+                        todo.append(m)
                 for n in names:
-                    ref = f"refs/remotes/pr/{n}"
-                    if not merged:  # squashed: its own commits are the ones that were reviewed
-                        self.git("fetch", "-q", "origin", f"+refs/pull/{n}/head:{ref}",
-                                 ok=(0, 128))
-                    head = merged or self.sha(ref) or sha
+                    # Which head is whose, where a merge names several: the one it holds. A
+                    # squash holds none, and its own commits are the ones that were reviewed.
+                    head = merged[0] if one and len(merged) == 1 else self.pull(n)
+                    if merged and not (head and self.has(head, sha)):
+                        loose |= files  # only mentioned, or pushed to since
+                        continue
+                    head = head or sha
                     if files and not self.has(head, "HEAD"):
-                        was, had = found.get(n, (head, set()))
-                        found[n] = was if self.has(head, was) else head, had | files
+                        was, had = found.get(n, (head, set()))  # seen newest first
+                        found[n] = head if self.has(was, head) else was, had | files
         return found, loose | changed.difference(*(files for _, files in found.values()))
 
     def reach(self, new: str, allow: list[str]) -> None:
