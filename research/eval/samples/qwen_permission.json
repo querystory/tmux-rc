@@ -12,6 +12,7 @@
     "waiting_on": "user",
     "question": {
       "answer_style": "menu",
+      "free_text": null,
       "options": [
         "Yes, allow once",
         "Always allow run 'rm *' commands in this project",
