@@ -1,0 +1,95 @@
+// Moving several sessions (web/m/move.js): the line of moves and its requests, then the sheet
+// itself over the demo fleet, whose moves this file answers.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+
+const model = new URL("../web/m/pane-model.js", import.meta.url).href;
+const source = readFileSync(new URL("../web/m/move.js", import.meta.url), "utf8").replace("/m/pane-model.js", model).replace("/m/composer.js", new URL("../web/m/composer.js", import.meta.url).href);
+const { moveAll, mover } = await import(`data:text/javascript,${encodeURIComponent(source)}`);
+const refuse = (fields) => Object.assign(new Error("Request failed"), fields);
+
+test("moves run one at a time, and a failure stays on its row", async () => {
+  let running = 0, most = 0;
+  const rows = ["a", "older", "lost", "unread", "b"].map((id) => ({ id, ...id === "unread" && { why: "Not moved: no" } })), asked = [];
+  await moveAll(rows, async ({ id }) => {
+    asked.push(id); most = Math.max(most, ++running);
+    await new Promise((r) => setTimeout(r)); running--;
+    if (id === "older") throw refuse({ status: 409, detail: "older", copied: Date.now() / 1000 - 7200, resumable: true });
+    if (id === "lost") throw refuse({});
+    return { pane_id: `new-${id}` };
+  }, "Personal", () => false, () => {});
+  assert.equal(most, 1);
+  assert.deepEqual(asked, ["a", "older", "lost", "b"]); // one that could not be read is never asked for
+  assert.deepEqual(rows.map((r) => r.now), ["moved", "refused", "refused", "refused", "moved"]);
+  assert.match(rows[1].why, /^Not moved: Personal already has an older copy, from 2h ago\. .* replace or resume/);
+  assert.match(rows[2].why, /^Connection lost; the move may have completed/); // no answer is not a "no"
+  assert.equal(rows[4].opened, "new-b");
+});
+
+test("Stop lets the running move finish and starts no other", async () => {
+  const rows = [{}, {}, {}], done = [];
+  let stop = false;
+  await moveAll(rows, async (r) => { stop = true; await null; done.push(r); return { pane_id: "%1" }; }, "Personal", () => stop, () => {});
+  assert.deepEqual([done.length, ...rows.map((r) => r.now)], [1, "moved", undefined, undefined]);
+});
+
+test("a move names the other agent only when it changes agents", async () => {
+  const sent = [], agent = mover({ post: (url, body) => sent.push(body), paneUrl: () => "", slow: 0 });
+  agent.move({ tool: "claude", birth: "1" }, "s", { dir: "~/.claude-b", provider: "claude" });
+  agent.move({ tool: "claude", birth: "1" }, "s", { dir: "~/.codex", provider: "codex" });
+  assert.deepEqual(sent, [{ dir: "~/.claude-b", birth: "1", session_id: "s" }, { dir: "~/.codex", birth: "1", session_id: "s", agent: "codex" }]);
+});
+
+const demo = await import("../scripts/demo_browser.mjs").catch(() => null);
+
+test("the sheet, from a full account's card to its old panes", { skip: !demo && "no Playwright", timeout: 120000 }, async () => {
+  const api = await demo.startDemo(undefined, { TMUXRC_DEMO_ACCOUNTS: "2" }), sent = [];
+  const paneOf = (r) => decodeURIComponent(r.request().url().match(/panes\/([^/]+)/)[1]);
+  let hold = null, exits = 0;
+  try {
+    const page = await api.open(demo.PHONE, "light", "", undefined, async (page) => {
+      await page.route("**/api/usage*", async (r) => {
+        const response = await r.fetch(), json = await response.json();
+        for (const a of json.accounts) for (const w of a.windows || []) if (w.pct === 89) w.pct = 100; // Work's week is out
+        await r.fulfill({ response, json });
+      });
+      await page.route("**/api/panes/*/expunge*", (r) => r.fulfill({ json: { session_id: `s-${paneOf(r)}`, size: 2e6 } }));
+      await page.route("**/api/panes/*/move", async (r) => { sent.push([paneOf(r), r.request().postDataJSON()]); await hold; await r.fulfill({ json: { pane_id: "%9" } }); });
+      await page.route("**/api/panes/*/exit", (r) => r.fulfill(exits++ ? { json: { ok: true } } : { status: 409, json: { detail: "this pane is running a different session now" } }));
+    });
+    const tap = (selector) => page.locator(`#moves-dialog ${selector}`).first().click({ force: true }), foot = (text) => page.locator(".mv-foot p", { hasText: text }).waitFor();
+    await page.click(".mv-go");
+    assert.equal(await page.locator(".mv-go").count(), 1); // only the full meter's
+    await page.waitForSelector("#moves-dialog[open]");
+    assert.equal(await page.locator("#moves-dialog input:checked").count(), 0); // nothing is ticked for you
+    await tap('[data-act="move"]'); await foot("Tick the sessions to move first."); // greyed, it says why
+    await tap('[data-all="attention"]');
+    const n = await page.locator("#moves-dialog input:checked").count();
+    assert.ok(n > 1);
+    await tap('[data-act="move"]'); await foot("Choose Personal or Codex first.");
+
+    await tap('[data-to="1"]'); await tap('[data-act="move"]'); // to the other vendor: the consent first
+    await page.waitForSelector('[data-act="send"]');
+    assert.match(await page.textContent("#moves-title"), /^Send \d sessions to OpenAI\?$/);
+    assert.deepEqual(sent, []);
+    await tap("#moves-back");
+    assert.equal(await page.locator("#moves-dialog input:checked").count(), n); // the picks are kept
+
+    let release; hold = new Promise((r) => { release = r; });
+    await tap('[data-to="0"]'); await tap('[data-act="move"]');
+    await page.waitForSelector(".mv-spin");
+    await tap("#close-moves"); await foot("One is being moved."); // it stays open
+    await page.keyboard.press("Escape"); assert.ok(await page.locator("#moves-dialog[open]").count());
+    await tap('[data-act="stop"]'); release();
+    await page.waitForSelector('[data-act="done"]');
+    assert.equal(await page.textContent("#moves-title"), `1 of ${n} moved to Personal`);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0][1].session_id, `s-${sent[0][0]}`);
+    assert.equal(exits, 0); // the old pane is left alone until its own button
+
+    await tap("[data-exit]"); await page.getByText("Old pane not exited: this pane is running a different session now").waitFor();
+    await tap("[data-exit]"); await page.getByText("Typed /exit in the old pane").waitFor();
+    assert.equal(exits, 2);
+  } finally { await api.close(); }
+});

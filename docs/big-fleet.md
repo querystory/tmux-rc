@@ -86,6 +86,18 @@ The move is a copy. The old pane keeps running until you exit it, and the origin
 conversation stays readable where it was. What a move copies:
 [the design note](design/agent-accounts.md#moving-a-session-to-another-agent).
 
+A full account usually strands more than one session. Once a plan's meter above the
+session list reaches 90%, it has a **Move…** button: tick the account's sessions, pick
+where they go, and watch them move one at a time. Each moved session then has its own
+**Exit the old pane** button. A session that can't move says why on its row and the rest
+carry on.
+
+The button needs a second signed-in account of the same agent, since that move keeps the
+whole transcript. To add one, open **Settings → Manage accounts…** and tap **Add
+account**; it opens the agent's own sign-in. The other agent, if it is signed in, is
+offered beside it. Nothing else needs setting up: moving uses no GitHub, no `gh` and no git
+repository.
+
 ## Old sessions: get the memory back
 
 Nothing ever closes an agent. Each open Claude Code session holds a few hundred megabytes
