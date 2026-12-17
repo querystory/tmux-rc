@@ -18,10 +18,10 @@ Run this pump?
   $ sleep 10s
  [y] Run   [n] Skip
  orchard (main)"""
-# A square box under a spinner, its timer and a blinking mark; no row shows a highlight.
+# A square box under a two-cell spinner and a blinking mark; no row shows a highlight.
 SQUARE = """\
-{mark} Running sleep 10s
-{spin}  Running… ({secs}s)
+{mark} Running for 10s
+{wide} Running…
 ┌──────────────────────┐
 │ Run this pump?       │
 │ sleep 10s            │
@@ -47,13 +47,13 @@ QUESTIONS = {
     ROUND: {"answer_style": "cursor", "options": ["Run once", "Skip"]},
 }
 LAYOUTS = pytest.mark.parametrize("layout", QUESTIONS, ids=["keyed", "square", "round"])
-CHANGES = [("to sleep 10s", "to sleep 20s"), ("$ sleep 10s", "$ sleep 20s"),
+CHANGES = [("to sleep 10s", "to sleep 20s"), ("for 10s", "for 20s"), ("$ sleep 10s", "$ sleep 20s"),
            ("│ sleep 10s", "│ sleep 20s"), ("[n] Skip", "[n] Skip all"), ("2. Skip", "2. Flood"),
            ("❯ 1. Run once      │\n│     2.", "  1. Run once      │\n│   ❯ 2.")]
 
 
 def frame(layout, at):
-    return layout.format(spin="⠋⠹⠴"[at], mark="■□■"[at], secs=80 - at)
+    return layout.format(spin="⠋⠹⠴"[at], wide=("⠙⠂", "⠳ ", " ⠸")[at], mark="■□■"[at], secs=80 - at)
 
 
 def question(layout):
@@ -91,7 +91,7 @@ def test_a_tap_lands_while_the_screen_around_it_moves(monkeypatch, _screen, layo
     watcher = Watcher()
     watcher.states = [waiting(question(layout), frame(layout, 0))]
     tap, token, sent = _send_app(monkeypatch, watcher)
-    assert len(changed(layout)) == len(changed(SQUARE)) + (layout == KEYED)
+    assert len(changed(layout)) == 3
     for later in changed(layout):
         _screen[0] = later
         assert tap(token(), key).status_code == 409, later
@@ -113,6 +113,9 @@ def test_a_walk_is_held_to_the_box_its_prompt_is_in():
     # A box that closed above the prompt is not the prompt's: everything below still counts.
     loose = "╭────╮\n│ hi │\n╰────╯\nRun this pump?\n ❯ Run\n   Skip\n{}s left"
     assert digest(loose.format(9))[0] != digest(loose.format(8))[0]
+    # An older box under the same heading does not stand in for the live one.
+    square = "┌────────────────┐\n│ Run this pump? │\n│ {} Run          │\n└────────────────┘\n"
+    assert digest(square.format(" ") + square.format("❯")) == digest(square.format("❯"))
 
 
 @pytest.mark.parametrize("box", ["┌───┬───┐\n│ a │ b │\n└───┴───┘", "┌───┐\n│ a │\n└───┘"])
@@ -125,7 +128,7 @@ def test_a_box_above_a_loose_menu_is_not_the_menus(box):
 
 
 def test_a_key_question_s_rows_are_found_by_its_keys_not_the_model_s_labels():
-    layout = "Run sleep {}s?\nRetry?\n r retry  f fork\n   Timeout: {}s\n Retry in {}s"
+    layout = "Run sleep {}s?\nRetry?\n r retry  f fork\n   Timeout: {}s\n Retry? r, or wait {}s"
     ask = {"prompt": "Retry?", "answer_style": "key", "options": ["Again", "Copy"],
            "keys": ["r", "f"]}
     frame_fp = Watcher().frame_fp

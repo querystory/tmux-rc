@@ -19,8 +19,9 @@ import logging
 import re
 import subprocess
 import textwrap
+import unicodedata
 from functools import lru_cache
-from itertools import islice, product
+from itertools import dropwhile, islice, product
 from pathlib import Path
 from typing import NamedTuple
 
@@ -161,6 +162,9 @@ _WIDGET_END_RE = re.compile(r"^\s*(?:(?P<rule>[─━]{3,})|╰)", re.MULTILINE)
 
 
 def _widget_end(visible: str, start: int) -> int:
+    box = _box(visible, start)
+    if box and visible[box.start] == "┌":
+        return box.stop
     return next((edge.start() for edge in _WIDGET_END_RE.finditer(visible, start)
                  if edge["rule"] or _HIGHLIGHT_RE.search(visible, start, edge.start())),
                 len(visible))
@@ -175,8 +179,7 @@ def _live_prompt(visible: str, prompt: str) -> tuple[re.Match, int] | None:
     # The last match's widget is the live one, but the prompt is its first match there: a
     # later one inside the same widget is an option or footer repeating the prompt's words.
     asked = next(m for m in found if _widget_end(visible, m.end()) > found[-1].start())
-    box = _box(visible, asked.end())
-    end = box.stop if box and visible[box.start] == "┌" else _widget_end(visible, asked.end())
+    end = _widget_end(visible, asked.end())
     # Past an unframed picker's end nothing is drawn: a supported agent erases or redraws
     # a picker once it is answered, so no later one ever sits below it in its range.
     if _HIGHLIGHT_RE.search(visible, end):  # a later picker, or the input box, is live:
@@ -192,14 +195,22 @@ _DIALOG_TOP_RE = re.compile(r"^(?:[─━▔]{3,}|╭)", re.MULTILINE)
 def still(text: str) -> str:
     """`text` with the spinner cell that opens a row blanked: one braille cell of several
     dots, alone before the row's words, whichever frames an agent draws. A longer braille
-    word and a lone dot (the letter "a") stay, as does every other character. Another lone
-    letter there looks the same as a spinner, so nothing from a prompt down comes here."""
+    word and a lone dot (the letter "a") stay, as does every other character."""
     rows = text.split("\n")
     for i, row in enumerate(rows):
         cell = row.lstrip(" \t│").partition(" ")[0]
         if len(cell) == 1 and 0 < ord(cell) - 0x2800 < 256 and (ord(cell) - 0x2800).bit_count() > 1:
             rows[i] = row.replace(cell, " ", 1)
     return "\n".join(rows)
+
+
+def _unmarked(text: str) -> str:
+    """The rows above a question's box, each less the symbols that open it (a spinner of any
+    style, a blinking ■) and nothing else: a command there may be what the box asks about."""
+    def words(row: str) -> str:
+        rest = "".join(dropwhile(lambda c: c == " " or unicodedata.category(c) == "So", row))
+        return rest if row[:len(row) - len(rest)].strip() else row
+    return "\n".join(map(words, text.split("\n")))
 
 
 def _box(visible: str, at: int) -> slice | None:
@@ -906,8 +917,8 @@ def question_rows(question: dict, text: str) -> str:
     which approves nothing until someone presses Enter.
 
     A key question's rows run to its last option's the same way (Watcher.frame_fp adds the
-    screen); any other's are the box that holds its prompt and options. "" where there are
-    none: the whole screen is then the frame."""
+    screen); any other's are the box that holds its prompt and options, and the rows above
+    it. "" where there are none: the whole screen is then the frame."""
     visible = _visible(text)
     style, prompt = question.get("answer_style"), _question_prompt(question) or ""
     asked = _occurrences(prompt, visible) if prompt else []
@@ -917,15 +928,17 @@ def question_rows(question: dict, text: str) -> str:
         drawn = list(_OPTION_ROW_RE.finditer(visible))
     elif style == "key" and asked:  # the rows naming a key, as the model words its labels
         keys = set(question.get("keys") or ())
-        drawn = [m for m in _ROW_RE.finditer(visible, asked[-1].end())
-                 if keys & {word.strip("[]()<>:") for word in m[0].split()}]
+        named = [(len(keys & {word.strip("[]()<>:") for word in m[0].split()}), m)
+                 for m in _ROW_RE.finditer(visible, asked[0].end())]
+        most = max(count for count, _ in named)  # a footer may name one of them again
+        drawn = [m for count, m in named if count == most > 0]
     elif style in ("menu", "key"):
         return ""
     else:
         # A status row under the box may name the prompt too.
-        boxes = [visible[box] for m in asked if (box := _box(visible, m.end()))]
-        held = [box for box in boxes if all(_occurrences(option, box) for option in options)]
-        return held[-1] if held else ""
+        held = [box for m in asked if (box := _box(visible, m.end()))
+                and all(_occurrences(option, visible[box]) for option in options)]
+        return _unmarked(visible[:held[-1].start]) + visible[held[-1]] if held else ""
     if not drawn:
         return ""
     last = drawn[-1]
@@ -936,11 +949,12 @@ def question_rows(question: dict, text: str) -> str:
     # ("5. Chat about this"), and from there down is no question or options at all.
     first = [m.start() for m in _FIRST_OPTION_RE.finditer(rows)] if style == "menu" else []
     head = rows[:first[-1] if first else drawn[0].start()]
+    *_, top = [None, *(m.start() for m in _DIALOG_TOP_RE.finditer(head))]
     box = _box(visible, len(head))
-    if box and any(box.start < m.start() < len(rows) for m in asked):
-        return rows[box.start:]
-    if top := list(_DIALOG_TOP_RE.finditer(head)):
-        return rows[top[-1].start():]
+    if box and visible[box.start] == "┌":  # not an edge to stop at: the command may be above
+        return _unmarked(rows[top or 0:box.start]) + rows[box.start:]
+    if top is not None:
+        return rows[top:]
     above = max((m.start() for m in asked if m.start() < len(head)), default=0)
     return still(rows[:above]) + rows[above:]
 
