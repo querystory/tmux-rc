@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 )
 
 const agyID = "0a1b2c3d-0000-4000-8000-00000000000a"
@@ -48,15 +47,15 @@ func TestAntigravity(t *testing.T) {
 	task := `{"source":"SYSTEM","type":"SYSTEM_MESSAGE","created_at":"2026-12-01T09:06:00Z","content":"compare hinges"}`
 	agyTranscript(t, child, task, agyTyped("2026-12-01T09:07:00Z", "brass ones too"))
 	agyTranscript(t, unlisted, task)
-	listing := func(title string, modified time.Time) {
+	listing := func(title string) {
 		writeAgy(t, "cache/conversation_metadata.json", fmt.Sprintf(`{"conversations":{
-			%q:{"summary":{"Title":%q,"WorkspaceURIs":["file:///src/my%%20garden"]},"is_internal":false,"last_modified_time":%q},
-			"unplaced":{"summary":{"WorkspaceURIs":["file:///a","file:///b"]},"is_internal":false,"last_modified_time":"2026-12-02T09:00:00Z"},
-			"deleted":{"last_modified_time":"2026-12-02T09:00:00Z"},
-			"child":{"is_internal":true,"last_modified_time":"2026-12-01T09:06:00Z"}}}`, listed, title, modified.Format(time.RFC3339Nano)))
+			%q:{"summary":{"Title":%q,"WorkspaceURIs":["file:///src/my%%20garden"]},"is_internal":false},
+			"unplaced":{"summary":{"WorkspaceURIs":["file:///a","file:///b"]},"is_internal":false},
+			"deleted":{},
+			"child":{"is_internal":true}}}`, listed, title))
 	}
-	listing("", time.Now().Add(-time.Hour))
-	writeAgy(t, "cache/last_conversations.json", `{"/src/elsewhere":"fresh","/x":"moved","/y":"moved"}`)
+	listing("")
+	writeAgy(t, "cache/last_conversations.json", `{"/src/elsewhere":"fresh","/x":"moved","/y":"moved","/a":"unplaced"}`)
 	writeAgy(t, "history.jsonl", `{"display":"paint the shed","workspace":"/src/shed"}`+"\n"+
 		`{"display":"paint the shed","workspace":"/src/shed","conversationId":"fresh"}`+"\n")
 	reconcile := func() {
@@ -96,11 +95,11 @@ func TestAntigravity(t *testing.T) {
 	}
 
 	// Neither a directory nor a title learned later touches the transcript.
-	writeAgy(t, "cache/last_conversations.json", `{"/x":"moved"}`)
+	writeAgy(t, "history.jsonl", `{"workspace":"/x","conversationId":"moved"}`+"\n")
 	reconcile()
 	check(t, "a directory learned later", entry(moved).Cwd, "/x")
 
-	listing("Bird feeder", time.Now().Add(time.Minute))
+	listing("Bird feeder")
 	reconcile()
 	check(t, "title", entry(listed).Title, "Bird feeder")
 

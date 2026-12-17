@@ -152,6 +152,7 @@ func openTranscripts(comm, dir, ext string, roles func(argv []string) (session s
 		return nil, err
 	}
 	names := map[string][]int{} // session -> the clients naming it
+	openers := map[string]int{} // session -> an opener holding no file
 	for _, p := range procs {
 		pid, err := strconv.Atoi(p.Name())
 		if err != nil {
@@ -217,13 +218,18 @@ func openTranscripts(comm, dir, ext string, roles func(argv []string) (session s
 				}
 			}
 		}
-		if _, ok := out[session]; r == opener && session != "" && !held && !ok {
-			out[session] = Running{PID: pid}
+		if mine && r == opener && session != "" && !held {
+			openers[session] = pid
 		}
 	}
 	for session, pids := range names {
 		if cur, ok := out[session]; ok && cur.PID == 0 && len(pids) == 1 {
 			out[session] = Running{PID: pids[0]}
+		}
+	}
+	for session, pid := range openers {
+		if _, ok := out[session]; !ok { // whoever holds the file goes first
+			out[session] = Running{PID: pid}
 		}
 	}
 	for session, r := range out {
