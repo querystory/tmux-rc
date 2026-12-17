@@ -35,7 +35,7 @@ from .tmux import (
     PROMPT_GLYPHS,
     VISIBLE_SCREEN,
     Pane,
-    argv_names,
+    executable,
     is_interpreter,
     proc_stat,
     processes,
@@ -347,12 +347,12 @@ def _omp_title(pane: Pane) -> re.Match | None:
     holds omp, or the bun that runs it, and no pi: to mistake pi for omp hides its questions,
     while omp's lost frame leaves the screen to say the same."""
     title = OMP_TITLE_RE.match(pane.title)
-    if title and title["state"] == "-" and pane.current_command not in ("omp", "bun"):
-        if not pane.pid or pane.current_command == "pi":
-            return None
-        group = proc_stat(pane.pid)[5:6]
-        found = {name for p in processes(pane.pid) if proc_stat(p)[2:3] == group
-                 for name in argv_names(p)}
+    if title and title["state"] == "-" and pane.current_command != "omp":
+        found = {pane.current_command}
+        if pane.pid and "pi" not in found:
+            group = proc_stat(pane.pid)[5:6]
+            found |= {name(p) for p in processes(pane.pid) if proc_stat(p)[2:3] == group
+                      for name in (executable, program)}
         if "pi" in found or not found & {"omp", "bun"}:
             return None
     return title
