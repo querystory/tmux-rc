@@ -35,7 +35,7 @@ and publish the next PATCH.
 
 ## The `openbus` module
 
-The package is `tmux-rc`, but the Python module inside is `openbus`, and an unrelated
-project holds that name on PyPI. `uvx`, `uv tool` and `pipx` give each tool its own
-environment, so the two never meet. Installed with `pip` into one shared environment they
-would overwrite each other's `openbus/__init__.py`, so don't install tmux-rc that way.
+The package is `tmux-rc`, but the Python module inside is `openbus`. The `openbus` project
+on PyPI is our own reserved placeholder, which ships a module of that name too. `uvx`,
+`uv tool` and `pipx` give each tool its own environment, so the two never meet; put both in
+one `pip` environment and they overwrite each other's `openbus/__init__.py`.

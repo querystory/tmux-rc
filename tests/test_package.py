@@ -11,8 +11,9 @@ ROOT = Path(__file__).parents[1]
 
 def test_wheel_ships_the_app_and_nothing_else(tmp_path):
     subprocess.run(["uv", "build", "-q", "-o", tmp_path, ROOT], check=True)
-    info = f"tmux_rc-{openbus.__version__}.dist-info/"
-    with ZipFile(tmp_path / f"tmux_rc-{openbus.__version__}-py3-none-any.whl") as wheel:
+    built, = tmp_path.glob(f"*-{openbus.__version__}-py3-none-any.whl")
+    info = built.name.removesuffix("-py3-none-any.whl") + ".dist-info/"
+    with ZipFile(built) as wheel:
         names = set(wheel.namelist())
         readme = wheel.read(info + "METADATA").decode().partition("\n\n")[2]
     source = subprocess.check_output(
