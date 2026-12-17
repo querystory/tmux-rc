@@ -141,6 +141,7 @@ i.Docs { background: #dbe2dd; }
 .item b { font-weight: 500; }
 a.item:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .item small { margin-top: 2px; }
+.item .how { font-style: italic; }
 .lane .ses { margin-top: -4px; padding-bottom: 12px; color: var(--muted); }
 
 /* Every session, by how long it has been quiet */

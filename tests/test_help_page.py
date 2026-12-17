@@ -56,9 +56,11 @@ SAMPLE = {
                                         "text": "Merge #15 once #12 has landed."}}],
     "held": [{"heading": "Open risks", "risk": True, "items": [
         {"title": "The backup has not run since June", "note": "The disk is full.",
+         "checked": "The log ends in June.",
          "pane": "%5"}]},
         {"heading": "To look at", "items": [
-            {"title": "Poster drafts", "note": "Three to choose from", "pane": "%4",
+            {"title": "Poster drafts", "note": "Three to choose from",
+             "checked": "All three open.", "pane": "%4",
              "url": "/scratch/posters/"}]}],
     "settled": [{"pane": "%6", "why": "It asked for a password that has been set since."}],
     "areas": {"Lending": ["%1", "%3", "%4"], "Kiosk": ["%2", "%5", "%6", "%7"]},
@@ -329,7 +331,9 @@ def test_without_a_list_to_compare_with_the_page_says_so(run):
 def test_a_repository_the_app_could_not_fetch_is_named(run):
     folder, go = run
     go.listed["prs"] = [{"repo": "example-org/kiosk", "number": 3, "group": "more", "pane": None,
-                         "why": "conflicts", "stale": 0}]
+                         "why": "conflicts", "stale": 0},
+                        {"repo": "example-org/kiosk", "number": 4, "group": "ready", "pane": "%4",
+                         "why": "approved by ana", "stale": 0}]  # by a commit since replaced
     assert go() is None
     assert "Not checked: Pull requests in example-org/kiosk: the app could not" in (
         folder / "index.html").read_text()
@@ -356,12 +360,11 @@ def test_an_app_without_the_list_is_no_error(monkeypatch):
     assert "has no list of them now" in unsure
 
 
-def test_a_held_item_nobody_checked_says_how_old_its_word_is(sample):
-    assert "Not checked since its session said so 20 days ago" in draw(sample)
-    sample["held"][0]["items"][0]["checked"] = "The log ends in June."
-    assert "Checked: The log ends in June." in draw(sample)
-    sample["held"][0]["items"][0].update(checked=None, pane="%8")  # its age is unknown too
-    assert "<small>Not checked</small>" in draw(sample)
+def test_a_held_item_says_how_it_is_known(sample):
+    assert '<small class="how">The log ends in June.</small>' in draw(sample)
+    del sample["held"][0]["items"][0]["checked"]
+    with pytest.raises(ValueError, match=r"held\.0\.items\.0\.checked"):
+        help_page.Help(**sample)
 
 
 def test_facts_take_the_room_of_a_picture_there_is_none_of(sample):

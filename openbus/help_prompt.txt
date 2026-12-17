@@ -14,6 +14,7 @@ or close anything, so leave every session, branch and pull request as you found 
 - Save `<app>/api/prs` too, where the app has it: the pull requests these sessions brought, each
   with its `state` and `why`. Every one whose `group` is not "more" waits on the person, so it
   belongs on the page: in `ready`, as a decision's `pr`, or in `left_out` with the reason.
+  A list that says it `failed`, or a row marked `stale`, may be behind: look such a one up first.
 - Read the screen behind every question: `tmux capture-pane -p -J -S -200 -t %N`. An id with a
   machine's name in front is on another machine: read `<app>/api/panes/<id>/live` (url-encoded).
 - The words after the prompt sign at the foot of a screen are most often the agent's own suggested
@@ -23,7 +24,8 @@ or close anything, so leave every session, branch and pull request as you found 
 - Many sessions finish while still holding something: an email to send, a page to look at, a
   choice they mention in passing, a risk they found. The app lists none of these as waiting.
   Pick them out by their headlines and summaries, then read the end of each one's screen.
-- If your data file is there from last time, read it first: it tells you what has changed since.
+- If your data file is there from last time, use it to say in `since` what has changed. The rest
+  of the page you read afresh, as anything in it may have been settled since.
 
 2. Check that each thing is still true
 - A question can be hours old, and what a finished session holds can be weeks old. For both,
@@ -34,8 +36,9 @@ or close anything, so leave every session, branch and pull request as you found 
 - The app's list already tells each pull request's state, and the program looks up those in
   `ready` and in decisions again. Ask GitHub only about one that a decision turns on.
 - A question that no longer needs the person goes in `settled`, with what settled it. A held
-  item that no longer needs them is left off. One that still does says in `checked` what you
-  looked at to know; without it, the page says how old the session's word is.
+  item that no longer needs them is left off. For one that does, `checked` tells the person what
+  you looked at just now to know it: the file, the page, the service answering, the warning still
+  showing. Where you had no way to look, it says so and how old the session's word is.
 - Whatever you could not check goes in `unchecked`, so the person knows what to look at.
 
 3. Judge
@@ -83,7 +86,7 @@ gains       what the person gets: {"id", "title", "note"}
 ready       pull requests that only wait to be merged, so approved, green and free of conflicts:
             {"pr": {...}, "pane", "button": {"label", "pane", "text"}}
 held        finished sessions that hold something: {"heading" (30), "risk": true for risks,
-            "items": [{"title" (70), "note" (180), "checked" (120, optional), "pane", "url"}]}
+            "items": [{"title" (70), "note" (180), "checked" (140), "pane", "url"}]}
 left_out    pull requests that wait on the person but are not put to them here, and why, such as
             several held for one decision: {"refs": ["owner/name#12"], "why" (160)}
 settled     questions that need no answer now: {"pane", "why" (160)}

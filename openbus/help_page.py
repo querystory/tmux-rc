@@ -147,7 +147,7 @@ class Ready(Part):
 class Item(Part):
     title: _text(70)
     note: _text(180)
-    checked: _text(120) | None = None
+    checked: _text(140)
     pane: str | None = None
     url: Link | None = None
 
@@ -258,7 +258,7 @@ def deciding(url: str) -> tuple[dict[str, str], str | None]:
         return {}, none
     old = sorted({p["repo"] for p in got["prs"] if p.get("stale") is not None})
     return {f"{p['repo']}#{p['number']}": f"{p['why']}, {p['pane'] or 'its session is closed'}"
-            for p in got["prs"] if p["group"] != "more"
+            for p in got["prs"] if p["group"] != "more" and p.get("stale") is None
             }, f"Pull requests in {', '.join(old)}: the app could not fetch them lately." if old \
         else None
 
@@ -560,11 +560,9 @@ class Page:
         def item(i: Item) -> str:
             to = self.href(i.url) if i.url else self.pane(i.pane) if i.pane else ""
             tag = f'a target="_blank" href="{to}"' if to else "div"
-            known = (f"Checked: {i.checked}" if i.checked else "Not checked" + (
-                f" since its session said so {ago(self.now - self.at[i.pane])} ago"
-                if i.pane in self.at else ""))
             return (f'<li><{tag} class="item"><b>{escape(i.title)}</b>'
-                    f"<small>{escape(i.note)}</small><small>{escape(known)}</small></{tag.split(maxsplit=1)[0]}>"
+                    f'<small>{escape(i.note)}</small><small class="how">{escape(i.checked)}</small>'
+                    f"</{tag.split(maxsplit=1)[0]}>"
                     f'{self.session(i.pane) if i.url else ""}</li>')
         return (f'<div class="lane{" risk" if h.risk else ""}"><h3>{escape(h.heading)}</h3>'
                 f'<ul>{"".join(map(item, h.items))}</ul></div>')
