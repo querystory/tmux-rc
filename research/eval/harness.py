@@ -253,7 +253,8 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
     # question — presence + answer_style, plus whichever cursor/context fields the sample pins
     want_q = expected.get("question")
     extra = tuple(k for k in ("selected", "keymap", "context", "items", "subject",
-                              "options", "ask", "picker_layout")  # ask: only its absence
+                              "free_text", "options", "ask", "picker_layout")
+                  # ask: only its absence
                   if isinstance(want_q, dict) and k in want_q and (k != "ask" or not want_q[k]))
     cq, eq = _shape(candidate.get("question"), extra), _shape(want_q, extra)
     # `optional`: a handoff's Send it is the ask, so the model may quote it as a question or not.
