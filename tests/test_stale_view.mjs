@@ -187,3 +187,14 @@ test("focus goes into the reader and back to the row it was opened from", () => 
   tap(card, { act: "back" });
   assert.deepEqual(focused, ['[data-act="back"]', '[data-read="s-1"]']);
 });
+
+test("a row GitHub gave no PR state for says so, in the list and the reader, and no other does", () => {
+  const { card, update, html } = view(), pr = { repo: "example-org/docs", number: 7 };
+  const withPrs = (prs, verdict) => { const p = pane("100", "%4", verdict); p.stale.prs = prs; update({ panes: [p] }); return html(); };
+  const why = /Can't tell: GitHub gave no state for 1 pull request\./;
+  assert.match(withPrs([pr, { ...pr, number: 8, state: "MERGED" }]), why);
+  tap(card, { read: "s-1" });
+  assert.match(html(), why);
+  tap(card, { act: "back" });
+  for (const quiet of [withPrs([]), withPrs([{ ...pr, state: "OPEN" }]), withPrs([pr], "done")]) assert.doesNotMatch(quiet, /Can't tell/);
+});

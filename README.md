@@ -58,6 +58,9 @@ ${EDITOR:-nano} ~/.config/tmux-rc/openai.env       # add a line of its own: GEMI
 uv run python -m openbus.server                    # no TMUXRC_NO_LLM this time
 ```
 
+GitHub CLI (`gh`) is optional: signed in, it adds pull request titles and states, and the
+digest ([how to set it up](docs/getting-started.md#github-cli-optional)).
+
 The key goes in with an editor so it stays out of your shell history, and so other keys
 already in that file are kept. In another terminal, attach to the session (`tmux attach -t work`,
 or one of your own from `tmux list-sessions`) and start an agent in it (codex, claude,
@@ -289,7 +292,7 @@ the tunnel client ship in [`deploy/systemd/`](deploy/systemd/):
 
 ```bash
 make install-units                        # copy units, enable + start them, enable-linger
-make install-digest                       # daily + weekly digest pages and the dashboard's Digest card
+make install-digest                       # optional, needs gh: daily + weekly digest pages and the Digest card
 make install-agent-hooks                  # Claude Code hooks: agent-history index + safety guard
 make doctor                               # what this host is missing (hooks, guard, units)
 journalctl --user -fu tmux-rc             # daemon logs (replaces watching a pane)

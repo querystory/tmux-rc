@@ -44,6 +44,47 @@ the dashboard reports usage. `TMUXRC_NO_LLM=1` disables that pass.
 For configuration, service installation, and development from a checkout, see the
 [repository README](https://github.com/querystory/tmux-rc#run).
 
+## GitHub CLI (optional)
+
+tmux-rc reads pull requests on github.com through [GitHub CLI](https://cli.github.com)
+(`gh`). If you do not use GitHub, skip this: panes, summaries, answers, chat and voice do
+not need it, and a folder that is not a git repository, or whose remote is on another
+host, works like any other.
+
+Without `gh` signed in, work on GitHub pull requests loses only what GitHub itself has to say:
+
+- A pane's **Links** show a pull request as `#123` with its repository, not its title. One
+  that merged or closed stays listed, since nothing says it is finished.
+- In **Old sessions**, a session with pull requests gets no Done or Loose end verdict. Its
+  row says "Can't tell: GitHub gave no state for 1 pull request." instead of guessing. The
+  **Session report** says the same.
+- The daily and weekly **digest** cannot be built, since it is made of your pull requests.
+
+To set it up, [install `gh`](https://cli.github.com) on the machine the daemon runs on,
+then run `gh auth login` there as the user the daemon runs as. Over SSH, choose to log in
+with a web browser: it prints a one-time code to enter at github.com from any device. To
+use a token instead, put `GH_TOKEN=...` in the `.env` the daemon loads and restart it.
+
+tmux-rc sends GitHub only queries, so read access to the repositories you work in is
+enough. The digest looks for pull requests you opened or are asked to review, so it needs
+your own account, and it also reads their commits, checks and reviews.
+
+Nothing needs a restart after `gh auth login`: a pull request GitHub gave no answer for is
+asked about again after a minute. If titles still do not appear, the
+[service](https://github.com/querystory/tmux-rc#run-it-as-a-service) may not see the `gh`
+your shell does. It runs as you, with your home directory, but looks for programs only in
+`~/.local/bin`, `/usr/local/bin`, `/usr/bin` and `/bin`, and it does not see variables
+your shell exports, such as `GH_TOKEN` or `GH_CONFIG_DIR`. This asks `gh` from where the
+service stands:
+
+```bash
+systemd-run --user --pipe --wait --quiet \
+  --setenv=PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin" sh -c 'gh auth status'
+```
+
+If it says `gh` is not found, link yours into `~/.local/bin`. It does not read the
+daemon's `.env`, so a `GH_TOKEN` kept there does not show.
+
 ## Connect your phone
 
 The daemon binds to loopback and has no built-in login, so run it only on a machine you
@@ -70,7 +111,8 @@ does. On the new machine, clone the checkout, then:
 2. `uv run tmux-rc import tmux-rc-export-<host>-<date>.tgz`. Whatever it replaces is kept
    beside it as `*.pre-import-<time>`, and paths under the old `$HOME` are rewritten. If it
    fails part way, it puts back everything it had replaced.
-3. `make install-units` and `make install-digest`, and `make docs` if you serve the docs.
+3. `make install-units`, `make install-digest` if you use GitHub, and `make docs` if you serve
+   the docs.
    Then `make doctor`, and `make install-agent-hooks` for any Claude Code hook it reports
    missing.
 

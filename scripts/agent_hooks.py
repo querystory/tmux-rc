@@ -112,10 +112,15 @@ def check() -> int:
         files = [f for p in patterns for f in hook_dir(harness).glob(p)]
         if shutil.which(harness) and not any(hook in f.read_text() for f in files):
             problems.append(f"{harness} never runs `{hook}` (agent-history/README.md)")
-    # The digest timer is its own install: without it the dashboard's Digest card just
-    # never appears, which reads as a missing feature rather than a missing setup step.
-    units = (("is-active", "tmux-rc.service", "running", "install-units"),
-             ("is-enabled", "tmux-rc-digest.timer", "enabled", "install-digest"))
+    units = [("is-active", "tmux-rc.service", "running", "install-units")]
+    # GitHub is optional, and the digest is made of it. With gh signed in, a missing timer
+    # reads as a missing feature: the dashboard's Digest card just never appears.
+    if shutil.which("gh") and not subprocess.run(["gh", "auth", "token"], check=False,
+                                                 capture_output=True).returncode:
+        units.append(("is-enabled", "tmux-rc-digest.timer", "enabled", "install-digest"))
+    else:
+        print("optional: gh is not installed or not signed in, so no pull request titles or "
+              "states and no digest (docs/getting-started.md, GitHub CLI)")
     for verb, unit, state, fix in units:
         query = ["systemctl", "--user", verb, "--quiet", unit]
         if not shutil.which("systemctl") or subprocess.run(query, check=False).returncode:
@@ -125,7 +130,7 @@ def check() -> int:
     if problems:
         print("Fix with `make install-agent-hooks`, or the make target named beside a unit.")
         return 1
-    print("ok: agent hooks, guard, agent-history, tmux-rc.service and the digest timer are set up")
+    print("ok: nothing tmux-rc needs on this host is missing")
     return 0
 
 

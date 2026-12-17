@@ -11,6 +11,7 @@ import os
 import re
 import statistics
 import subprocess
+import sys
 import time
 import urllib.request
 from collections import Counter
@@ -62,7 +63,11 @@ def search(query: str) -> list[dict]:
         body = (f'query {{ s: search(type: ISSUE, first: 40, query: "{query}"{after}) {{ pageInfo '
                 f"{{ hasNextPage endCursor }} nodes {{ ... on PullRequest {{ {FIELDS} }} }} }} }}")
         reply = run_gh(["api", "graphql", "-f", f"query={body}"], 90)
-        found = json.loads(reply or "{}")["data"]["s"]
+        try:
+            found = json.loads(reply or "{}")["data"]["s"]
+        except (ValueError, KeyError, TypeError):
+            sys.exit("GitHub did not answer, and the digest is made of your pull requests there. "
+                     "Is gh installed and signed in? See docs/getting-started.md, GitHub CLI.")
         nodes += [n for n in found["nodes"] if n]
         page = found["pageInfo"]
         after = f', after: "{page["endCursor"]}"' if page["hasNextPage"] else None
@@ -624,6 +629,7 @@ def model():
 
 def main() -> None:
     ask, usage = model()
+    facts = gather(time.time())  # first: a failure here leaves no page marked as updating
     STATE.mkdir(parents=True, exist_ok=True)
     root = Path(os.environ.get("TMUXRC_SCRATCH_DIR") or STATE.parent / "scratch")
     for meta in (root / "digest-daily/meta.json", root / "digest-weekly/meta.json"):
@@ -631,7 +637,6 @@ def main() -> None:
             with locked(meta.parent):  # opt()'s lock: an Unpublish meanwhile stays made
                 meta.write_text(json.dumps(json.loads(meta.read_text())
                                            | {"updating": "Today's digest"}))
-    facts = gather(time.time())
     (STATE / "facts.json").write_text(json.dumps(facts))  # what `make digest-eval DIR=` scores
     registry = STATE / "themes.json"
     reg = json.loads(registry.read_text()) if registry.exists() else {}
