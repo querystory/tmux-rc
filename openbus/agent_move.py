@@ -73,7 +73,8 @@ def to_codex(transcript: Path, codex: str, home: Path, cwd: str, path: str | Non
     if last and busy(last["imported_thread_id"]):
         raise LookupError("it is running on that account, or may be: go to that window")
     copy(n).parents[4].mkdir(mode=0o700, parents=True, exist_ok=True)
-    # Staged once, so a second import holds the conversation the first one was judged on.
+    # Staged once, so a second import holds the conversation the first one was judged on. The
+    # second copy costs little: since the cut, it is about what fits in one Claude context.
     with transcript.open("rb") as src, TemporaryFile(dir=copy(n).parents[4]) as staged:
         unchanged = stage_copy(src, staged, last)
         thread = _import(staged, copy(n), codex, home, cwd, path)
