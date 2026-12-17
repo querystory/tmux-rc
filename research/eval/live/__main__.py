@@ -97,7 +97,7 @@ def _backend(model: str) -> str:
 
 def _rates(model: str) -> Split:
     """What the daemon pays for `model`; zeros, so unpriced, for one it has no price for."""
-    if model == gpt_live.BACKEND:
+    if model == os.environ.get("TMUXRC_GPT_LIVE_BACKEND", gpt_live.BACKEND):
         text_in, cached, text_out = gpt_live.Usage(model).rates
         return Split(text_in, text_out, 0, 0, cached, 0)
     return next((m.rates for m in live_providers.models() if m.model == model), Split(*[0] * 6))
