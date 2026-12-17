@@ -70,7 +70,7 @@ def _read(run: dict, states: list[dict]) -> dict:
         _material(run, texts), kind="compare", thinking="low", own_model=llm.QUALITY)
     if out is None:
         raise ValueError(f"The quick read failed: {llm.last_error['msg'] or 'no answer'}.")
-    found = _checked(out, texts)
+    found = _checked(out, texts, [e.get("ran") or e["label"] for e in run["entries"]])
     if not found["findings"]:
         raise ValueError("The quick read found nothing it could back with a quote from the pages.")
     found |= {"at": time.time(), "seen": [side_by_side.made_of(*m) for m in made],
@@ -138,9 +138,16 @@ def _plain(text: str) -> str:
     return "".join(c for c in text.casefold() if c.isalnum())
 
 
-def _checked(out: dict, texts: tuple[str, ...]) -> dict:
+def _checked(out: dict, texts: tuple[str, ...], names: list[str]) -> dict:
     """The model's answer as the app draws it, entries by number, without what its quotes do
-    not bear out or an agent that handed in nothing is said to have said."""
+    not bear out or an agent that handed in nothing is said to have said. It is asked to name
+    no agent in a sentence; where it did, by the letter only it knows, its name goes there."""
+    def sentence(text: object, most: int) -> str:
+        line = _line(text, most)
+        for n, name in enumerate(names):
+            for letter in (f"Agent {chr(65 + n)}", f"agent {chr(65 + n)}"):
+                line = line.replace(letter, name)
+        return line
     plain, findings = [_plain(t) for t in texts], []
     read = sum(map(bool, texts))
     for f in out.get("findings") or []:
@@ -148,7 +155,7 @@ def _checked(out: dict, texts: tuple[str, ...]) -> dict:
             said = [f["answers"].get(chr(65 + n)) for n in range(len(texts))]
             answers = [a and {"answer": _line(a["answer"], 60), "quote": _line(a["quote"], 240)}
                        for a in said]
-            question, point = _line(f["question"], 120), _line(f["point"], 200)
+            question, point = _line(f["question"], 120), sentence(f["point"], 200)
         except (KeyError, TypeError, AttributeError):
             continue
         given = [a for a in answers if a]
@@ -165,7 +172,7 @@ def _checked(out: dict, texts: tuple[str, ...]) -> dict:
     n = ord(str(out.get("pick") or " ")[0]) - 65
     return {"findings": findings[:SHOWN],
             "opinion": {"entry": n, "why": why} if 0 <= n < len(texts) and texts[n]
-            and (why := _line(out.get("why") or "", 300)) else None}
+            and (why := sentence(out.get("why") or "", 300)) else None}
 
 
 def _line(text: object, most: int) -> str:

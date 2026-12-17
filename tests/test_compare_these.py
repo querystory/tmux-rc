@@ -22,6 +22,8 @@ from tests.test_side_by_side import (  # noqa: F401  (fixtures)
 SAID = ("Bake the loaf at 220 degrees for 35 minutes. I did not taste it.",
         "Bake the loaf at 190 degrees for 35 minutes. The crumb was wet in the middle.")
 
+NAMES = ["Small 2", "Large 2"]
+
 
 def finding(question, *answers, **more):
     """A finding as the model writes one: (answer, quote) for each agent, None for silence."""
@@ -84,7 +86,7 @@ def test_what_no_quote_bears_out_is_dropped():
         finding("Too short to mean a thing?", ("Yes", "35"), None),
         finding("A list?", ("Yes", "at 220 degrees for"), answers=["Yes", "No"]),
         {"question": "No answers"}, "not a finding"], "pick": "Z", "why": "Nobody is Z."}
-    got = quick_read._checked(out, SAID)
+    got = quick_read._checked(out, SAID, NAMES)
     assert [f["question"] for f in got["findings"]] == ["Real?"]
     assert got["opinion"] is None
 
@@ -96,9 +98,18 @@ def test_a_finding_is_filed_by_who_answered_and_what():
         finding("Only one?", hot, None),
         finding("Both left it out?", same, same, gap=True),
         finding("One is silent on it?", hot, None, gap=True)]}
-    got = quick_read._checked(out, SAID)["findings"]
+    got = quick_read._checked(out, SAID, NAMES)["findings"]
     assert [f["kind"] for f in got] == ["agree", "some", "gap", "some"]
     assert {a["answer"] for a in got[0]["answers"]} == {"35 minutes"}  # one meaning, one answer
+
+
+def test_a_letter_the_model_let_slip_becomes_the_agents_name():
+    out = {"findings": [finding("Salted?", None, ("Wet", "The crumb was wet"),
+                                point="Agent B saw a wet crumb.")],
+           "pick": "B", "why": "Unlike agent A, it looked inside."}
+    got = quick_read._checked(out, SAID, NAMES)
+    assert got["findings"][0]["point"] == "Large 2 saw a wet crumb."
+    assert got["opinion"]["why"] == "Unlike Small 2, it looked inside."
 
 
 def test_an_agent_that_left_nothing_is_named_not_guessed_at(client, baked, scratch_dir):  # noqa: F811
