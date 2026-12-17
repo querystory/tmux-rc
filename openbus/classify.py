@@ -20,7 +20,7 @@ import re
 import subprocess
 import textwrap
 from functools import lru_cache
-from itertools import islice, product
+from itertools import chain, islice, product
 from pathlib import Path
 from typing import NamedTuple
 
@@ -336,21 +336,23 @@ _PROCESS_TOOLS = {
 # suspended or backgrounded agent under an idle shell would claim the pane. For the same
 # reason an interpreter's walk counts only the terminal's foreground group, so a stopped
 # agent beside a foreground `python3 server.py` proves nothing.
-def _programs(pid: str, group: str | None = None, names=(program,)) -> set[str]:
+def _programs(pid: str, group: str | None = None) -> set[str]:
     """Programs among `pid` and its descendants, only those in process `group` if given."""
-    return {name(p) for p in processes(pid) if group is None or proc_stat(p)[2:3] == [group]
-            for name in names}
+    return {program(p) for p in processes(pid) if group is None or proc_stat(p)[2:3] == [group]}
 
 
 def _omp_title(pane: Pane) -> re.Match | None:
     """The pane's title as omp's, or None. pi titles itself "π - folder" in every state, and
-    "-" is also a frame of omp's ASCII spinner, so "-" is omp's only where the foreground says
-    so: omp, or the bun that runs it (pi runs on node), itself or behind a shell wrapper."""
+    "-" is also a frame of omp's ASCII spinner, so "-" goes to whichever runs in front: omp, or
+    the bun that runs it, against pi or its node. Behind a shell that is the outermost one in
+    the foreground group, as either may run the other as a tool."""
     title = OMP_TITLE_RE.match(pane.title)
-    if title and title["state"] == "-" and pane.current_command not in ("omp", "bun"):
-        found = _programs(pane.pid, *proc_stat(pane.pid)[5:6], names=(program, executable)) if (
-            pane.pid and pane.current_command != "pi") else set()
-        if "pi" in found or not found & {"omp", "bun"}:
+    if title and title["state"] == "-":
+        group = proc_stat(pane.pid)[5:6] if pane.pid else []
+        under = (executable(p) for p in processes(pane.pid) if proc_stat(p)[2:3] == group)
+        front = (n for n in chain([pane.current_command], under if group else ())
+                 if n in ("omp", "bun", "pi", "node"))
+        if next(front, None) not in ("omp", "bun"):
             return None
     return title
 

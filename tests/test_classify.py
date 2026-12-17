@@ -300,24 +300,26 @@ def test_omp_idle_title_retires_stale_job_rows(parsed):
         "idle", None, None, 0)
 
 
-@pytest.mark.parametrize(("command", "front", "beside", "group", "running"), [
-    ("pi", "pi\0", "", 11, False),
-    ("node", "node\0/opt/nvm/bin/pi\0", "", 11, False),  # under its runtime's name
-    ("bash", "pi\0", "", 11, False),  # `pi; exec bash`
-    ("bash", "", "", 11, False),  # nothing readable: the screen decides
-    ("bash", "vim\0", "omp\0", 11, False),  # a suspended omp is not what shows
-    ("bash", "node\0/opt/nvm/bin/pi\0", "bun\0helper.js\0", 12, False),  # pi's own helper
-    ("bun", "bun\0--no-env-file\0/opt/omp/cli.js\0", "", 11, True),
-    ("bash", "bun\0/opt/bin/omp\0", "", 11, True),  # `omp; exec bash`
-    ("bash", "bun\0--no-env-file\0/opt/omp/cli.js\0", "", 11, True),
+@pytest.mark.parametrize(("command", "front", "child", "stopped", "running"), [
+    ("pi", "", "", "", False),
+    ("node", "", "", "", False),  # under its runtime's name
+    ("bash", "pi\0", "", "", False),  # `pi; exec bash`
+    ("bash", "", "", "", False),  # nothing readable: the screen decides
+    ("bash", "vim\0", "", "omp\0", False),  # a suspended omp is not what shows
+    ("bash", "node\0--flag\0/opt/bin/pi\0", "bun\0helper.js\0", "", False),  # pi's own helper
+    ("bun", "", "", "", True),
+    ("bash", "omp\0", "", "", True),  # `omp; exec bash`
+    ("bash", "bun\0--no-env-file\0/opt/omp/cli.js\0", "pi\0-p\0x\0", "", True),  # omp ran pi
 ])
 def test_pi_title_is_not_an_omp_spinner_frame(
-        monkeypatch, command, front, beside, group, running):
+        monkeypatch, command, front, child, stopped, running):
     """pi's "π - folder" never changes; omp's ASCII spinner passes through the same "-"."""
-    proc = {("10", "stat"): "10 (bash) S 1 10 10 0 12", ("10", "cmdline"): "bash\0",
-            ("10", "task/10/children"): "11 12",
-            ("11", "stat"): f"11 (x) S 10 {group} 10 0 12", ("11", "cmdline"): beside,
-            ("12", "stat"): "12 (x) S 10 12 10 0 12", ("12", "cmdline"): front}
+    proc = {("10", "stat"): "10 (bash) S 1 12 10 0 12", ("10", "cmdline"): "bash\0",
+            ("10", "task/10/children"): "12 11",
+            ("11", "stat"): "11 (x) T 10 11 10 0 12", ("11", "cmdline"): stopped,
+            ("12", "stat"): "12 (x) S 10 12 10 0 12", ("12", "cmdline"): front,
+            ("12", "task/12/children"): "13",
+            ("13", "stat"): "13 (x) S 12 12 10 0 12", ("13", "cmdline"): child}
     monkeypatch.setattr(tmux, "proc_read", lambda pid, name: proc.get((pid, name), ""))
     pane = Pane("work", "0", "w", "0", "%0", command, "π - seed-list", "/x", pid="10")
     screen = "\x1e[visible screen]\x1f\nDelete the old labels?\n → Yes\n   No\n"
