@@ -302,6 +302,21 @@ def test_an_export_without_the_reviewer_leaves_it_to_the_list(site):
     stopped(site, "12@")
 
 
+def test_an_old_yes_stands_until_a_fresh_none(site):
+    site.commit({"openbus/other.py": "1"}, pr=12)
+    site.review(12, "yes", "2000-01-01T00:00:00Z")
+    site.review(12, "none", "2000-01-02T00:00:00Z")
+    stopped(site, "12@")
+    site.review(12, "none")
+    assert "works" in site.move()
+
+
+def test_a_file_in_the_way_stops_before_anything_changes(site):
+    site.commit({"openbus/new.py": ""})
+    (site.root / "openbus/new.py").write_text("untracked")
+    stopped(site, "would be overwritten|not uptodate")
+
+
 def test_a_change_by_hand_is_not_covered_by_a_reviewed_one_to_the_same_file(site):
     site.commit({"openbus/push.py": "1"}, pr=12)
     site.review(12, "none")
@@ -377,8 +392,17 @@ def test_a_merge_of_several_at_once_matches_each_to_its_head(site):
     site.git("commit", "-q", "--allow-empty", "-m", "Rebuilt")
     site.git("merge", "-q", "--no-ff", "-m", "Merge #12 and #13, before #14", "pr12", "pr13")
     site.git("fetch", "-q", at=site.root)
-    prs, _ = gate.Live(site.root).brings("refs/remotes/origin/integration")
-    assert prs == {(n, site.git("rev-parse", f"pr{n}")): {f"openbus/{n}.py"} for n in (12, 13)}
+    def brings():
+        return gate.Live(site.root).brings("refs/remotes/origin/integration")
+    heads = {n: site.git("rev-parse", f"pr{n}") for n in (12, 13)}
+    assert brings() == ({(n, heads[n]): {f"openbus/{n}.py"} for n in heads}, set())
+    # A head that holds both tells nothing about which was whose: the merge as a whole is.
+    site.git("checkout", "-qB", "pushed", "pr13")
+    site.git("merge", "-q", "--no-edit", "pr12")
+    site.git("update-ref", "refs/pull/13/head", "pushed")
+    merge = site.git("rev-parse", "integration")
+    assert brings()[0] == {(12, heads[12]): {"openbus/12.py"},
+                           (13, merge): {"openbus/12.py", "openbus/13.py"}}
 
 
 def test_a_batch_of_squashed_changes_is_judged_one_by_one(site):

@@ -171,17 +171,17 @@ def reviews() -> dict[int, list[dict]]:
 
 
 def outside(said: list[dict], since: float) -> tuple[str, str]:
-    """(yes, none or "", why) from the last review with an Outside row that counts, of those
-    made after `since`, when the commits were."""
-    said = sorted((r for r in said if r["at"] >= since), key=lambda r: r["at"], reverse=True)
-    for review in said:
+    """(yes, none or "", why) from the last review with an Outside row that counts. A yes
+    stands until a later none. A none is only for commits older than it: `since`, when they
+    were made."""
+    for review in sorted(said, key=lambda r: r["at"], reverse=True):
         for line in review["text"].partition("### Impact")[2].splitlines():
             name, word, why, *_ = [*(c.strip() for c in line.strip("| ").split("|")), "", "", ""]
             # Anyone can post a review on a public repository: only the bot's "none" counts.
             if name == "Outside" and (word == "yes" or (
-                    word == "none" and review["actor"] == "qs-review")):
+                    word == "none" and review["actor"] == "qs-review" and review["at"] >= since)):
                 return word, why
-    return "", ("its review doesn't say" if said
+    return "", ("its review doesn't say" if any(r["at"] >= since for r in said)
                 else "the export has no review of its latest commits")
 
 
@@ -308,6 +308,7 @@ class Live:
             self.git("checkout", "-q", "--detach", to)
             return time.time()
         self.wait_for_chat(chat_s)
+        self.git("read-tree", "-n", "-m", "-u", "HEAD", to)  # would the checkout work?
         self.git("update-ref", MOVING, to)
         if systemctl("stop"):
             raise Stop("systemd didn't stop the app, so nothing was changed.")
@@ -389,17 +390,17 @@ class Live:
                     if not merged:  # squashed: its own commits are the ones that were reviewed
                         head = head or sha
                     elif not sole and not (head and self.has(head, sha)):
-                        # Pushed to since, or only mentioned. Its own is the one it grew from.
-                        head = next((m for m in merged if head and self.has(m, head)), "")
-                    if not head:
-                        loose |= files
-                        continue
-                    mine = files if one and len(merged) < 2 else files & self.files(f"{parent}...{head}")
-                    for number, h in list(found):
-                        if number == n and self.has(h, head):
-                            mine |= found.pop((n, h))
-                        elif number == n and self.has(head, h):
-                            head = h
+                        grew = [m for m in merged if head and self.has(m, head)]
+                        if head and not grew:
+                            continue  # only mentioned
+                        head = grew[0] if len(grew) == 1 else sha  # else the merge as a whole
+                    mine = files if sole or head == sha else files & self.files(
+                        f"{parent}...{head}")
+                    for same in [h for number, h in found if number == n]:
+                        if self.has(same, head):
+                            mine |= found.pop((n, same))
+                        elif self.has(head, same):
+                            head = same
                     if mine and not self.has(head, "HEAD"):
                         found[n, head] = found.get((n, head), set()) | mine
         return found, loose | changed.difference(*found.values())
