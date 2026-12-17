@@ -69,7 +69,7 @@ def note(s: Session, cwd: str) -> str:
     out = ["This is an automatic note from tmux-rc.",
            f"This conversation was carried over from {agent}.",
            "Its tool calls and results appear as text notes, cut short.",
-           "The full original transcript, to search for what you need rather than read whole:"
+           "The full original transcript, to search when the notes are not enough (it is long):"
            if logs else "The original transcript is gone.", *map(str, shown)]
     if len(shown) < len(logs):
         out.append(f"({len(logs) - len(shown)} earlier parts have the same id in their names.)")
@@ -77,7 +77,7 @@ def note(s: Session, cwd: str) -> str:
         # quotePath: git then escapes every control and non-ASCII character of a file name.
         head, *changed = _git(cwd, "--no-optional-locks", "-c", "core.quotePath=true", "status",
                               "--porcelain", "--branch", "--untracked-files=normal",
-                              "--ignore-submodules=dirty", env=_inert(cwd),
+                              "--ignore-submodules=dirty", env=_inert(cwd, 5),
                               wait=5).rstrip("\n").split("\n")
         out += [f"Git branch: {_line(head.removeprefix('## '))}",
                 f"Uncommitted, a line of git status each: {len(changed) or 'nothing'}",

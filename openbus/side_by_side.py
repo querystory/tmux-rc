@@ -558,11 +558,12 @@ def facts(run: dict, n: int) -> dict:
             "on": _git(at, "rev-parse", "--abbrev-ref", "HEAD").strip() if here else None}
 
 
-def _inert(wt: str) -> dict[str, str]:
+def _inert(wt: str, wait: float = 120) -> dict[str, str]:
     """What keeps git from running a program the repository configures, for a look made
     without the user asking: its fsmonitor, hooks and content filters (git has no switch for all of
     those). The user's own, such as Git LFS's, are theirs and still run."""
-    listed = _git(wt, "config", "--includes", "--show-scope", "--name-only", "--list", "-z")
+    listed = _git(wt, "config", "--includes", "--show-scope", "--name-only", "--list", "-z",
+                  wait=wait)
     fields = listed.split("\0")[:-1]
     off = {"core.fsmonitor": "false", "core.hooksPath": os.devnull}
     for scope, key in zip(fields[::2], fields[1::2], strict=True):
