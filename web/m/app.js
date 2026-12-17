@@ -928,10 +928,14 @@ const tellScratch = () => [scratchFrame, viewer.querySelector("iframe")].forEach
 scratchFrame.addEventListener("load", tellScratch);
 // The page the viewer opened may name what it was made for, as its send buttons do ({ pane, asked,
 // birth }): it hears, now and on each state, which of those panes moved on since (movedOn), and no more.
-// A pane not yet read since the daemon started has no question yet, so it has not moved on.
+// A pane not yet read since the daemon started has no question yet, so only its process counts;
+// one missing is gone only once its machine has listed its panes (as the pane view waits).
 const tellMoved = () => {
   const f = viewer.querySelector("iframe");
-  if (loaded && f?.watch) f.contentWindow?.postMessage({ moved: f.watch.map((w) => { const p = panes.find((x) => x.pane_id === w?.pane); return !panePending(p) && !!movedOn(p, w); }) }, "*");
+  if (loaded && f?.watch) f.contentWindow?.postMessage({ moved: f.watch.map(({ pane, asked, birth }) => {
+    const p = panes.find((x) => x.pane_id === pane);
+    return p ? !!movedOn(p, panePending(p) ? { birth } : { asked, birth }) : booted && peerOf(pane)?.booted !== false;
+  }) }, "*");
 };
 // Only the gallery is heard: it opens a pane, keeps its view, or opens one of its pages, a path
 // under /scratch/ here and nothing else (url-state.js). A page the viewer shows (a page still
