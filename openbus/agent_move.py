@@ -56,12 +56,12 @@ def _logs(s: Session) -> list[Path]:
                   key=lambda p: p.name)
 
 
-def note(s: Session, cwd: str) -> str:
+def note(s: Session, cwd: str, path: str | None = None) -> str:
     """The moved session's first message: what carried over from `s`, where its full transcript
-    is, how `cwd` stands in git, and to check and then wait, as the old pane may still be at
-    work there. It goes on a command line, which any local user can read: paths, git's file
-    names and tool names, never the conversation. The source's id is only ever inside a path,
-    as a whole argument would read as that session running (accounts.running)."""
+    is, how `cwd` stands in git (run on `path`), and to check and then wait, as the old pane may
+    still be at work there. It goes on a command line, which any local user can read: paths,
+    git's file names and tool names, never the conversation. The source's id is only ever inside
+    a path, as a whole argument would read as that session running (accounts.running)."""
     logs, agent = _logs(s), NAMES[s.harness]  # none, if the session was deleted since it was read
     shown = logs[:]
     while len(shown) > 1 and len(os.fsencode("\n".join(map(str, shown)))) > PATHS:
@@ -77,13 +77,14 @@ def note(s: Session, cwd: str) -> str:
         out.append(f"({len(logs) - len(shown)} earlier parts have the same id in their names.)")
     with contextlib.suppress(ValueError):  # no repository, or git is slow: the note goes without
         # quotePath: git then escapes every control and non-ASCII character of a file name. Five
-        # seconds at most, unless tmux stalls on _git's PATH: then no window could open either.
+        # seconds at most, as moves run one at a time: with `path`, _git needs no word from tmux.
+        env = {"PATH": path} if path else {}
         head, *changed = _git(cwd, "--no-optional-locks", "-c", "core.quotePath=true", "status",
                               "--porcelain", "--branch", "--untracked-files=normal",
-                              "--ignore-submodules=dirty", env=_inert(cwd, 2),
-                              wait=3).rstrip("\n").split("\n")
+                              "--ignore-submodules=dirty", wait=3,
+                              env={**env, **_inert(cwd, 2, env)}).rstrip("\n").split("\n")
         out += [f"Git branch: {_line(head.removeprefix('## '))}",
-                f"Uncommitted, a line of git status each: {len(changed) or 'nothing'}",
+                f"Uncommitted (git status lines, submodules aside): {len(changed) or 'nothing'}",
                 *map(_line, changed[:FILES])]
         if len(changed) > FILES:
             out.append(f"(and {len(changed) - FILES} more)")

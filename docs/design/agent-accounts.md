@@ -305,14 +305,14 @@ The new session then gets one first message, a **handoff note** (`agent_move.not
 because the history alone does not tell the new agent that it moved, that the files may
 have changed since, or that a step was cut off. The note says which agent the conversation
 came from, where the full original transcript is, the git branch and the first lines of
-`git status` (a new folder is one line), and any tool call that had no result yet. It asks
-the agent to check where things stand, say what is done and what is left, and then wait:
-the old pane may still be running in the same folder, and two agents editing one checkout
-is the worst outcome of a move. Waiting is an instruction, not a lock. The turn is spent
-on the target account. The sheet says so, and that the branch, file names and the full
-transcript are within the new agent's reach: searching that file can show the new vendor
-what the notes leave out, uncut tool output and any reasoning saved as text. The path
-stays in because the notes are cut, and the agent is told to use it when they are not
+`git status` (a new folder is one line), and recent tool calls that had no result yet. It
+asks the agent to check where things stand, say what is done and what is left, and then
+wait: the old pane may still be running in the same folder, and two agents editing one
+checkout is the worst outcome of a move. Waiting is an instruction, not a lock. The turn
+is spent on the target account. The sheet says so, and that the branch, file names and the
+full transcript are within the new agent's reach: searching that file can show the new
+vendor what the notes leave out, uncut tool output and any reasoning saved as text. The
+path stays in because the notes are cut, and the agent is told to use it when they are not
 enough. An account move gets no note: it is the same agent with its whole transcript.
 
 Code builds the note, with no model call. What it says are facts tmux-rc can read for

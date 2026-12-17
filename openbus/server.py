@@ -2313,7 +2313,7 @@ def _move(pane_id: str, body: MoveBody, request: Request):
         _audit(request, "move_session", pane_id, detail, outcome=f"error: {type(e).__name__}")
         raise HTTPException(500, "the session could not be copied: nothing was kept") from e
     argv = [*accounts.RESUME[to], moved.session_id,
-            *([agent_move.note(s, cwd)] if to != s.harness else [])]  # its first message
+            *([agent_move.note(s, cwd, path)] if to != s.harness else [])]  # its first message
     try:  # the copy stays: the session can still be resumed there by hand
         new = tmux.new_window(pane.session, f"{agent} on {profile['name']}"[:40],
                               accounts.command(to, profile["dir"], argv), cwd=cwd)
