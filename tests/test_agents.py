@@ -51,9 +51,10 @@ def test_an_added_agent_changes_only_its_own_panes_prompts(monkeypatch):
 
     monkeypatch.setitem(AGENTS, "quill", {"label": "Quill", "commands": ["quill-cli"]})
     monkeypatch.setitem(PROCESS_TOOLS, "quill-cli", "quill")
-    line = ("\nThis pane runs Quill. Include quill among the allowed tool values and report "
-            "tool=quill. The model shown on screen is its backend, not the host agent.\n")
-    assert _prompts("quill-cli") == [classify.parser_prompt() + line,
-                                     classify.bootstrap_prompt() + line]
+    backend = " The model shown on screen is its backend, not the host agent.\n"
+    report = " Include quill among the allowed tool values and report tool=quill."
+    assert _prompts("quill-cli") == [  # the bootstrap's output has no "tool" to report
+        f"{classify.parser_prompt()}\nThis pane runs Quill.{report}{backend}",
+        f"{classify.bootstrap_prompt()}\nThis pane runs Quill.{backend}"]
     assert [_prompts(c) for c in others] == before
     assert "AI coding agents too, read as agent panes: quill.\n" in live._system_prompt(None)

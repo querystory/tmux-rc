@@ -1219,7 +1219,7 @@ def bootstrap(
     any failure so the caller can retry later."""
     host = _host_tool(pane)
     payload = f"{_parser_context(pane, repository, host, known=known)}\n\n{text}"
-    result = llm_fn(bootstrap_prompt() + agents.hint(host), payload)
+    result = llm_fn(bootstrap_prompt() + agents.hint(host, report=False), payload)
     if not isinstance(result, dict) or not isinstance(result.get("summary"), str):
         return None
     events = [
@@ -1427,7 +1427,7 @@ def classify(  # noqa: PLR0913
     result = None
     prompt = ""
     if llm_fn:
-        prompt = parser_prompt() + agents.hint(process_tool)
+        prompt = parser_prompt() + agents.hint(process_tool, report=True)
         # Keep other agents' prompts stable: adding a new tool must not change their reads.
         if _host_tool(pane) == "antigravity":
             prompt += ("\nThis pane runs Antigravity CLI (agy). Include antigravity among the "

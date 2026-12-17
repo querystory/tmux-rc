@@ -1,18 +1,21 @@
 // Every terminal coding agent tmux-rc knows, keyed by the name a pane's `tool` carries. The web
-// app imports this file and the daemon reads the same bytes (openbus/agents.py), so everything
-// below the export is plain JSON. To add an agent: an entry here, its icon in web/, and samples
-// in research/eval/samples. The order is the + menu's.
+// app imports this file and the daemon reads the same bytes when it starts (openbus/agents.py),
+// so the object is plain JSON, and an edit needs a daemon restart. To add an agent: an entry
+// here, its icon in web/, and samples in research/eval/samples. The order is the + menu's.
 //   label, desc  its name, and the + menu's line under it
 //   icon         its logo
 //   commands     the process names that prove a pane runs it; the first is what + launches
-//   resume       the command that opens its own session picker
+//   resume       the command that opens its own session picker: a fresh pane shows its welcome
+//                screen and, where classify._empty_composer knows its input box, Resume. Leave
+//                it out until that does
 //   wheel        its fullscreen mode takes the mouse wheel (app.js, overscroll)
 //   multiVendor  runs any vendor's models, so its logo gets the running one's badge
 //   mention      a scratch note's "@name" may start it: a prompt is its last argument
-//   prompt       the flags before an opening prompt that keeps it interactive, and
-//   models       the arguments that list its models (it takes --model): side-by-side needs both
-//   prompted     the prompt files already describe it; a new agent leaves this out and gets
-//                agents.hint's one line instead, so no other agent's prompt changes
+//   prompt       the flags before an opening prompt that keeps it interactive: side-by-side
+//                can run it
+//   models       the arguments that list its models for side-by-side, if it can (it takes --model)
+//   prompted     the prompt files already describe it. A new agent leaves this out: its own panes'
+//                prompts get agents.hint's line, and Live's prompt names it among the agents
 export const AGENTS = {
   "claude": {
     "label": "Claude", "desc": "Claude Code", "icon": "/claude.png", "commands": ["claude"],
@@ -51,3 +54,4 @@ export const AGENTS = {
     "prompted": true, "prompt": ["--prompt-interactive"], "models": ["models"]
   }
 };
+Object.setPrototypeOf(AGENTS, null); // a tool called "constructor" is no agent
