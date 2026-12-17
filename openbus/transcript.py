@@ -179,6 +179,8 @@ def _mentions(path: Path, number: int) -> bool | None:
                     break
     except OSError:
         return None
+    if len(_unsaid) >= 1024:
+        _unsaid.clear()  # costs each number still missing one whole read
     _unsaid[path, number] = ino, pos
     return False
 

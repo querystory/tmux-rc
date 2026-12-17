@@ -74,7 +74,8 @@ code to know where it begins.
   chance, which leaves things as they were before the check.
 - A refused PR comes back when the transcript names it and a read reports it again. Only
   what was added since the last look is read.
-- A session just started has no transcript yet. Nothing was said in it, so nothing is linked.
+- A Claude session just started is registered before it has a transcript. Nothing was said in
+  it, so nothing is linked. A Codex thread without a file yet counts as one that can't be read.
 - Where no transcript can be read, or the session can't be told, the PR is linked as before.
 - A link made while no transcript could tell goes once one can and lacks the number.
 - A found number is marked on the link (`said`) and never looked for again. A moved session's

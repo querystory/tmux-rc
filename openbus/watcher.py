@@ -1313,7 +1313,10 @@ class Watcher:
             for pr in found:
                 key = (pr["repo"].lower(), pr["number"])
                 known = indexed.pop(key, None) or pr
-                indexed[key] = {**known, **{k: pr[k] for k in ("session", "said") if k in pr}}
+                tie = {k: pr[k] for k in ("session", "said") if k in pr}
+                if known.get("said") and known.get("session") == pr.get("session"):
+                    tie["said"] = True  # found once is found
+                indexed[key] = {**known, **tie}
             self._prs[pane_id] = list(indexed.values())[-MAX_PRS_PER_PANE:]
 
     def session_prs(self, pane_id: str, session_id: str) -> list[dict]:
