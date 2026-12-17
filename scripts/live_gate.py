@@ -113,14 +113,18 @@ def lost(before: dict[str, int], after: dict[str, int]) -> str:
                      if after.get(t, 0) < n)
 
 
+def history() -> closing:
+    """The live history, to read only."""
+    return closing(sqlite3.connect(f"{default_path().absolute().as_uri()}?mode=ro", uri=True))
+
+
 def backup(dst: Path) -> None:
     """Copy the live history, which the app keeps writing to."""
     need, free = 2 * default_path().stat().st_size, shutil.disk_usage(dst.parent).free
     if need > free:
         raise Stop(f"no room to copy the history. {dst.parent} has {free >> 20} MB free "
                    f"and a copy needs {need >> 20} MB.")
-    with (closing(sqlite3.connect(f"file:{default_path()}?mode=ro", uri=True)) as live,
-          closing(sqlite3.connect(dst)) as out):
+    with history() as live, closing(sqlite3.connect(dst)) as out:
         live.backup(out)
 
 
@@ -257,8 +261,7 @@ class Live:
         still = before & {p["pane_id"] for p in s["panes"]}  # some may have closed since
         if before and (not s["panes"] or (still and not still & read(s))):
             return f"none of the {len(before)} sessions read before can be read now"
-        with (suppress(sqlite3.Error),
-              closing(sqlite3.connect(f"file:{default_path()}?mode=ro", uri=True)) as db):
+        with suppress(sqlite3.Error), history() as db:
             seen = db.execute("SELECT max(last_seen) FROM snapshot_intervals").fetchone()[0]
             if (seen or 0) > since:
                 return ""
@@ -326,7 +329,8 @@ class Live:
             except FAILED as e:  # going back matters more
                 say(f"Going back without a new copy of the history: {e}")
         self.git("update-ref", GOOD, to)  # first: if this is cut off, the next finishes it
-        self.git("update-ref", "-d", PREVIOUS)
+        if head != to:
+            self.git("update-ref", "-d", PREVIOUS)
         since = self.switch(to, undo, newer, CHAT_S)
         if why := self.works(before, since):  # MOVING stays, so `back` can try it again
             raise Stop(f"Went back to {self.label(to)}, and it doesn't work either: {why}.")

@@ -30,7 +30,7 @@ class Site:
 
     def __init__(self, tmp: Path):
         self.tmp, self.origin, self.root = tmp, tmp / "origin", tmp / "root"
-        self.db = tmp / "state/tmux-rc/history.sqlite3"
+        self.db = tmp / "state/tmux-rc/history #1.sqlite3"
         self.verbs, self.told, self.open, self.up = [], [], 0, True
         self.unread, self.panes, self.refuses = set(), ["%1", "%2"], ""
 
@@ -106,8 +106,8 @@ def site(tmp_path, monkeypatch):
         monkeypatch.setenv(f"GIT_{k}_EMAIL", "demo@example.com")
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("TMUXRC_PR_EXPORT", str(tmp_path / "export"))
-    monkeypatch.delenv("TMUXRC_HISTORY_DB", raising=False)
     s = Site(tmp_path)
+    monkeypatch.setenv("TMUXRC_HISTORY_DB", str(s.db))
     s.origin.mkdir()
     s.git("init", "-qb", "main")
     s.commit({"openbus/__init__.py": "", "openbus/history.py": HISTORY.read_text(),
@@ -371,6 +371,7 @@ def test_live_stays_put_when_nothing_could_be_gone_back_to(site):
 
 def test_nothing_changes_under_an_app_that_would_not_stop(site):
     site.commit({"openbus/new.py": ""})
+    before = site.head()
     site.move()
     was = site.head()
     site.commit({"openbus/newer.py": ""})
@@ -378,6 +379,9 @@ def test_nothing_changes_under_an_app_that_would_not_stop(site):
     with pytest.raises(gate.Stop, match="didn't stop"):
         site.move()
     assert site.head() == was == gate.Live(site.root).last_good()  # not the one before it
+    site.refuses = ""
+    site.back()
+    assert (site.head(), gate.Live(site.root).last_good()) == (was, before)
 
 
 def test_a_step_back_that_did_not_start_can_be_tried_again(site, monkeypatch):

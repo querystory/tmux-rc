@@ -112,5 +112,7 @@ gate takes every move after it.
 - A wrong review, or one posted after a push but made of the commits before it. The export says
   when a review was posted, not which commit it read.
 - A voice or chat session opened in the instant between the last look and the restart.
+- A version that can no longer read a screen, while none has changed: sessions keep their saved
+  cards over a restart, and those count as read.
 - A page that does not open on a phone: the third check asks the app, not a browser.
 - A change made while resolving a conflict inside an already live PR's merge.
