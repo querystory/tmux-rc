@@ -244,6 +244,13 @@ class Live:
             t.extractall(tmp / sha, filter="data")
         return tmp / sha
 
+    def writer(self, db: Path, tmp: Path) -> Path:
+        """The version that knows the format `db` has, unpacked: what is checked out, unless a
+        move was cut off between its checkout and the history's way back."""
+        here = self.tree(self.sha("HEAD"), tmp)
+        left = self.sha(LEFT)
+        return self.tree(left, tmp) if left and python(here, OPEN, db) else here
+
     def state(self) -> dict | None:
         """What the app says of itself, or None when it doesn't answer."""
         host, port = (os.environ.get(f"TMUXRC_{k}") for k in ("HOST", "PORT"))
@@ -332,10 +339,9 @@ class Live:
         head, undo, newer = self.sha("HEAD"), None, tmp
         if self.restarts(to) and default_path().exists():
             # Against the history as it is now, not as it was when `to` was marked.
-            newer, db = self.tree(head, tmp), tmp / "back.sqlite3"
+            db = tmp / "back.sqlite3"
             backup(db)
-            if python(newer, OPEN, db) and (left := self.sha(LEFT)):
-                newer = self.tree(left, tmp)
+            newer = self.writer(db, tmp)
             undo = way_back(db, newer, self.tree(to, tmp))
             db.unlink()
         if undo is not None:  # what only the newer version keeps goes: leave a person a copy
@@ -370,9 +376,11 @@ class Live:
         self.git("fetch", "-q", "origin", f"+refs/pull/{number}/head:{ref}", ok=(0, 128))
         return self.sha(ref)
 
-    def heads(self, sha: str, merged: list[str], names: list[int]) -> dict[int, str]:
+    def heads(self, sha: str, merged: list[str], batches: list[str],
+              names: list[int]) -> dict[int, str]:
         """Which commit each pull request named by `sha` is at there. One that can't be told
-        apart is at `sha` itself, so it answers for all that the merge brings."""
+        apart is at `sha` itself, so it answers for all that the merge brings. `batches` are
+        the merged heads judged by what is in them."""
         if len(names) == len(merged) == 1:
             return {names[0]: merged[0]}
         now = {n: self.pull(n) for n in names}
@@ -384,8 +392,7 @@ class Live:
             mine = [head] if head and self.has(head, sha) else [
                 m for m in merged if head and self.has(m, head)]
             at[n] = mine[0] if len(mine) == 1 else sha if mine or not head else ""
-        known = [h for h in at.values() if h and h != sha and not self.has(h, f"{sha}^1")]
-        whole = not all(any(self.has(h, m) for h in known) for m in merged)
+        whole = not set(merged) <= {*at.values(), *batches}
         # One that matches nothing was rewritten since, unless each head here has its owner:
         # then it was only mentioned.
         return {n: h or sha for n, h in at.items() if h or whole}
@@ -412,7 +419,7 @@ class Live:
                     if m not in tips:
                         tips[m] = one
                         todo.append(m)
-                for n, head in self.heads(sha, merged, names).items():
+                for n, head in self.heads(sha, merged, batches, names).items():
                     mine = files if head in (sha, *merged[:len(merged) < 2]) else (
                         files & self.files(f"{parent}...{head}"))
                     for same in [h for number, h in found if number == n]:
@@ -495,7 +502,7 @@ class Live:
             backup(db)
             had, was = rows(db)
             if fits(newer, db):  # a migration left integration: its way back runs
-                current = self.tree(head, tmp)
+                current = self.writer(db, tmp)
                 down = way_back(db, current, newer)
             if (gone := lost(had, rows(db)[0])) and not passed(allow, "history", new):
                 raise Stop(f"the user decides: the new version loses rows: {gone}. After their "

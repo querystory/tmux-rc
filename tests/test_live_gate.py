@@ -429,7 +429,7 @@ def test_a_merge_of_several_at_once_matches_each_to_its_head(site):
     assert brings()[0] == unclear  # and then 14 may be the other head's, too
     site.git("update-ref", "refs/pull/13/head", "pr14")  # rewritten since
     assert brings()[0] == unclear
-    # A mention of what was there before explains nothing about the merge.
+    # A mention of what they share explains neither.
     site.git("update-ref", "refs/pull/14/head", "main")
     assert (13, merge) in brings()[0]
 
@@ -631,6 +631,18 @@ def test_a_step_back_cut_off_before_the_history_s_way_back_still_runs_it(site, m
     monkeypatch.setattr(gate, "python", run)
     assert "works" in site.back()
     assert (site.head(), site.rows()[1]) == (was, 13)
+
+
+def test_a_downgrade_cut_off_half_way_is_finished_by_the_same_move(site):
+    site.commit({"openbus/history.py": HISTORY.read_text() + NOTES + DROP})
+    site.move()
+    newer, new = site.head(), site.commit({"openbus/history.py": HISTORY.read_text()})
+    site.git("fetch", "-q", at=site.root)
+    site.git("update-ref", gate.LEFT, newer, at=site.root)
+    site.git("update-ref", gate.MOVING, new, at=site.root)
+    site.git("checkout", "-q", "--detach", new, at=site.root)
+    assert "works" in site.move()
+    assert (site.head(), site.rows()[1]) == (new, 13)
 
 
 def test_only_integration_or_a_good_version_is_ever_checked_out(site):
