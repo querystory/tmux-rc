@@ -67,8 +67,7 @@ install-digest:
 	$(STAMP) deploy/systemd/tmux-rc-digest.service > $(UNITS)/tmux-rc-digest.service
 	systemctl --user daemon-reload
 	systemctl --user enable --now tmux-rc-digest.timer
-	@gh auth token >/dev/null 2>&1 || \
-		echo "The digest needs gh signed in (docs/getting-started.md, GitHub CLI)"
+	@echo "The digest needs gh signed in where this service runs (docs/getting-started.md, GitHub CLI)"
 
 # The suite starts demo servers (tests/*.mjs, scripts/demo_browser.mjs), each with a run dir
 # in the temp root: fail if it left one behind (scripts/demo_runs.py lists the orphans).

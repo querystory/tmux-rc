@@ -112,19 +112,17 @@ def check() -> int:
         files = [f for p in patterns for f in hook_dir(harness).glob(p)]
         if shutil.which(harness) and not any(hook in f.read_text() for f in files):
             problems.append(f"{harness} never runs `{hook}` (agent-history/README.md)")
-    units = [("is-active", "tmux-rc.service", "running", "install-units")]
-    # GitHub is optional, and the digest is made of it. With gh signed in, a missing timer
-    # reads as a missing feature: the dashboard's Digest card just never appears.
-    if shutil.which("gh") and not subprocess.run(["gh", "auth", "token"], check=False,
-                                                 capture_output=True).returncode:
-        units.append(("is-enabled", "tmux-rc-digest.timer", "enabled", "install-digest"))
-    else:
-        print("optional: gh is not installed or not signed in, so no pull request titles or "
-              "states and no digest (docs/getting-started.md, GitHub CLI)")
-    for verb, unit, state, fix in units:
-        query = ["systemctl", "--user", verb, "--quiet", unit]
-        if not shutil.which("systemctl") or subprocess.run(query, check=False).returncode:
-            problems.append(f"{unit} is not {state} (make {fix})")
+    def unit_is(verb: str, unit: str) -> bool:
+        return bool(shutil.which("systemctl")) and not subprocess.run(
+            ["systemctl", "--user", verb, "--quiet", unit], check=False).returncode
+
+    if not unit_is("is-active", "tmux-rc.service"):
+        problems.append("tmux-rc.service is not running (make install-units)")
+    # Said, or the Digest card that never appears reads as a missing feature. Never a
+    # problem: the digest is made of GitHub pull requests, and not everyone uses GitHub.
+    if not unit_is("is-enabled", "tmux-rc-digest.timer"):
+        print("optional: tmux-rc-digest.timer is not enabled (make install-digest; needs gh "
+              "signed in, docs/getting-started.md)")
     for p in problems:
         print(f"MISSING  {p}")
     if problems:

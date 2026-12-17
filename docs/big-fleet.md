@@ -116,9 +116,9 @@ What to keep in mind:
 - **The verdict is a cheap model's reading of the last few turns and the state of the
   session's pull requests.** It can be wrong. It orders the rows and offers the Done ones
   to select; it never stops or hides anything. Tap a row to read it yourself before you decide.
-- **Pull request states are facts** from GitHub, not a model's guess. Where
-  GitHub gives no state, the row says so and gets no verdict; on a machine without `gh` that
-  is every session with pull requests ([set it up](getting-started.md#github-cli-optional)).
+- **Pull request states are facts** from GitHub, not a model's guess. Until GitHub gives
+  one, the row says so and has no verdict; on a machine without `gh` that is every session
+  with pull requests ([set it up](getting-started.md#github-cli-optional)).
 - **A row without a verdict yet** can still be read and stopped by hand.
 - **Nothing is stopped automatically,** however long it has been idle.
 - **Only Claude Code sessions are listed** today.

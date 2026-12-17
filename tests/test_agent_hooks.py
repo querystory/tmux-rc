@@ -134,23 +134,13 @@ def test_check_reports_the_digest_timer(tmp_path, timer):
     stub.chmod(0o755)
     (tmp_path / ".local/bin").mkdir(parents=True)
     (tmp_path / ".local/bin/agent-history").touch()
-    gh = stub.with_name("gh")
-    gh.write_text("#!/bin/sh\nexit 0\n")
-    gh.chmod(0o755)
     path = str(stub.parent)
     agent_hooks("install", tmp_path, path)
     out = agent_hooks("check", tmp_path, path)
     assert "--user is-enabled --quiet tmux-rc-digest.timer" in log.read_text()
-    assert ("digest.timer is not enabled (make install-digest)" in out.stdout) == bool(timer)
-    assert out.returncode == (1 if timer else 0)
-    assert "optional:" not in out.stdout
-    # Signed out, then no gh at all: GitHub is optional, so the digest is not missing.
-    gh.write_text("#!/bin/sh\nexit 1\n")
-    for _ in range(2):
-        out = agent_hooks("check", tmp_path, path)
-        assert out.returncode == 0 and "digest.timer" not in out.stdout
-        assert "optional: gh is not installed or not signed in" in out.stdout
-        gh.unlink(missing_ok=True)
+    # Said but never a failure: the digest needs GitHub, which is optional.
+    assert ("optional: tmux-rc-digest.timer is not enabled" in out.stdout) == bool(timer)
+    assert out.returncode == 0 and "MISSING" not in out.stdout
 
 
 @pytest.mark.parametrize("harness", ["opencode", "freehand"])

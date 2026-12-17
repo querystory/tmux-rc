@@ -54,8 +54,8 @@ tick. A row whose verdict is pending simply shows no chip.
 
 A session waits for every PR's state before it is judged. Judging on half the facts would
 only be judged again a second later. The cost is that a machine with no working `gh` never
-judges a session that has PRs; those rows say GitHub gave no state rather than guess, in the session report's words: an
-empty row reads as still being judged, for ever.
+judges a session that has PRs; those rows say there is no state from GitHub yet rather than
+guess: an empty row would read as still being judged, for ever.
 
 ## The prompt says how a session ends
 

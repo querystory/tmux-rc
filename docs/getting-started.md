@@ -56,21 +56,22 @@ Without `gh` signed in, work on GitHub pull requests loses only what GitHub itse
 - A pane's **Links** show a pull request as `#123` with its repository, not its title. One
   that merged or closed stays listed, since nothing says it is finished.
 - In **Old sessions**, a session with pull requests gets no Done or Loose end verdict. Its
-  row says "Can't tell: GitHub gave no state for 1 pull request." instead of guessing. The
-  **Session report** says the same.
+  row says "Can't tell: no state from GitHub yet for 1 pull request." instead of guessing.
+  The **Session report** says the same.
 - The daily and weekly **digest** cannot be built, since it is made of your pull requests.
 
 To set it up, [install `gh`](https://cli.github.com) on the machine the daemon runs on,
 then run `gh auth login` there as the user the daemon runs as. Over SSH, choose to log in
 with a web browser: it prints a one-time code to enter at github.com from any device. To
-use a token instead, put `GH_TOKEN=...` in the `.env` the daemon loads and restart it.
+use a token instead, make the `.env` the daemon loads readable only by you
+(`chmod 600 .env`), put `GH_TOKEN=...` in it, and restart the daemon.
 
 tmux-rc sends GitHub only queries, so read access to the repositories you work in is
 enough. The digest looks for pull requests you opened or are asked to review, so it needs
 your own account, and it also reads their commits, checks and reviews.
 
-Nothing needs a restart after `gh auth login`: a pull request GitHub gave no answer for is
-asked about again after a minute. If titles still do not appear, the
+Nothing needs a restart after `gh auth login`: a lookup that failed is tried again, a
+minute or more later, for every pane still open. If titles still do not appear, the
 [service](https://github.com/querystory/tmux-rc#run-it-as-a-service) may not see the `gh`
 your shell does. It runs as you, with your home directory, but looks for programs only in
 `~/.local/bin`, `/usr/local/bin`, `/usr/bin` and `/bin`, and it does not see variables

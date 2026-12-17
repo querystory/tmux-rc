@@ -27,8 +27,8 @@ export const chip = (v, licon) => `<span class="stale-chip ${esc(v)}">${licon(VE
 export const prWord = (p) => (p.draft && p.state === "OPEN" ? "Draft" : PR_STATE[p.state]?.[0]); // none until GitHub answers
 export const unknown = (why) => `<span class="muted">Can't tell: ${esc(why)}</span>`;
 export const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
-// Why a session whose PRs GitHub gave no state for has no verdict (a machine without gh, say).
-export const unread = (prs) => { const n = prs.filter((p) => !prWord(p)).length; return n ? unknown(`GitHub gave no state for ${plural(n, "pull request")}.`) : ""; };
+// PRs with no state: not looked up yet, or GitHub can't be asked (no gh). A session with one gets no verdict.
+export const unread = (prs) => { const n = prs.filter((p) => !prWord(p)).length; return n ? unknown(`no state from GitHub yet for ${plural(n, "pull request")}.`) : ""; };
 export const prRow = (p, licon) => `<a class="stale-pr" href="https://github.com/${esc(p.repo)}/pull/${esc(p.number)}" target="_blank" rel="noopener">${licon(PR_STATE[p.state]?.[1] || "pullRequest", 14)}<span>${esc(p.title || `#${p.number}`)}<small>${esc(p.repo)}#${esc(p.number)}</small></span>${prWord(p) ? `<span class="stale-state ${esc(p.state.toLowerCase())}">${prWord(p)}</span>` : ""}</a>`;
 const WHO = { user: "You", assistant: "Claude" };
 const TURNS = 6, MORE = 20, MOST = 200; // the turns the reader opens on, how many more each tap shows, and the server's limit
@@ -70,7 +70,7 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
     mount.title = `Old sessions: ${what}`;
     warning.hidden = !memory.high;
     warning.innerHTML = `${licon("alert", 16)}<span><strong>Memory is tight</strong><small>Swap ${esc(memory.swap_pct)}% used${memory.pressure ? `, ${esc(memory.pressure)}% stalled on memory` : ""}${panes.length ? ` · ${esc(what)}` : ""}</small></span>${licon("chevron", 16)}`;
-    const verdict = ({ verdict: v, prs }) => { const said = VERDICT[v?.verdict] ? chip(v.verdict, licon) + esc(v.reason) : unread(prs || []); return said && `<span class="stale-verdict">${said}</span>`; };
+    const verdict = (f) => { const v = f.verdict, said = VERDICT[v?.verdict] ? chip(v.verdict, licon) + esc(v.reason) : "stopped_at" in f ? "" : unread(f.prs || []); return said && `<span class="stale-verdict">${said}</span>`; };
     const logo = (size) => `<img src="${esc(logos.claude)}" alt="" width="${size}" height="${size}">`;
     // The checkbox picks an idle row for Stop; the rest of a row opens it in the reader.
     const row = (y) => `<div class="restore-pane stale-row">${y.stale ? `<input type="checkbox" data-pane="${esc(ident(y))}" aria-label="Select ${esc(title(y))}"${picked.has(ident(y)) ? " checked" : ""}${busy ? " disabled" : ""}>` : ""}
