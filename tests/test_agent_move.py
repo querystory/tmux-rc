@@ -10,6 +10,7 @@ import time
 import uuid
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -194,7 +195,6 @@ def test_the_note_stays_short_and_one_line_per_name(tmp_path, monkeypatch):
     s = expunge.Session("codex", TID, tmp_path / ".codex", tmp_path, 0, "")
     cwd = tmp_path / "garden"
     cwd.mkdir()
-    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
     monkeypatch.setattr(T, "_run", lambda *_: pytest.fail("it asked tmux"))
     plain = _note(s, cwd)
     assert "Git" not in plain and "git" not in plain  # not a repository
@@ -221,6 +221,14 @@ def test_the_note_stays_short_and_one_line_per_name(tmp_path, monkeypatch):
     assert _note(s, cwd) == plain  # a slow git costs only its lines
     shutil.rmtree(tmp_path / ".codex")  # deleted once it was carried over: its copy still opens
     assert "transcript is gone" in _note(s, cwd)
+    waits, clock = [], iter([100.0, 104.0])  # reading its configuration took 4 of the 5 seconds
+    monkeypatch.setattr(agent_move, "GIT_S", 5.0)
+    monkeypatch.setattr(agent_move, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+    monkeypatch.setattr(S.side_by_side, "_git",
+                        lambda *_, wait, env: waits.append((wait, env)) or "")
+    monkeypatch.setattr(agent_move, "_git", S.side_by_side._git)
+    agent_move.note(s, str(cwd), None)  # the move could not learn the session's PATH
+    assert [w for w, _ in waits] == [5.0, 1.0] and all(env["PATH"] for _, env in waits)
 
 
 # Either agent: `codex app-server` imports as above, anything else is a session, which
