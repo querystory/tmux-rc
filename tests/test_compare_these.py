@@ -127,6 +127,8 @@ def test_what_no_quote_bears_out_is_dropped():
         finding("The other agent's words?", ("Yes", "at 190 degrees for"), None),
         finding("Never said?", ("Yes", "Bake the loaf twice over"), None),
         finding("Another number?", ("Yes", "loaf at +220 degrees for"), None),
+        finding("The other way?", ("Yes", "I did taste it."), None),
+        finding("Other marks?", ("Yes", "for 35 minutes, I did not"), None),
         finding("Half a word?", None, ("Wet", "rumb was wet in the mid")),
         finding("Too short to mean a thing?", ("Yes", "35"), None),
         finding("A list?", ("Yes", "at 220 degrees for"), answers=["Yes", "No"]),
@@ -169,6 +171,12 @@ def test_a_long_quote_is_checked_whole_and_shown_short():
     assert got[0]["answers"][0]["quote"] == "Bake " + "for " * 57 + "for…"
 
 
+def test_the_model_says_whether_two_answers_mean_the_same():
+    out = {"findings": [finding("Kept where?", ("/srv/Rye.txt", "at 220 degrees for"),
+                                ("/srv/rye.txt", "at 190 degrees for"))]}
+    assert quick_read._checked(out, SAID, NAMES)["findings"][0]["kind"] == "differ"
+
+
 def test_a_finding_is_filed_by_who_answered_and_what():
     hot, same = ("220", "at 220 degrees for"), ("35 minutes", "for 35 minutes")
     out = {"findings": [
@@ -178,7 +186,7 @@ def test_a_finding_is_filed_by_who_answered_and_what():
         finding("One is silent on it?", hot, None, gap=True)]}
     got = quick_read._checked(out, SAID, NAMES)["findings"]
     assert [f["kind"] for f in got] == ["agree", "some", "gap", "some"]
-    assert {a["answer"] for a in got[0]["answers"]} == {"35 minutes"}  # one meaning, one answer
+    assert [a["answer"] for a in got[0]["answers"]] == ["35 minutes", "About 35 minutes"]
 
 
 def test_a_letter_the_model_let_slip_becomes_the_agents_name():
@@ -325,8 +333,14 @@ def test_the_ledger_has_each_read_under_its_own_kind_at_its_models_price(monkeyp
                       lambda *_, r=said | {"usage": {spent: 500_000}}: r)
             with pytest.raises(ValueError, match="invalid response"):
                 ask("")
-            assert [(r.get("model"), r.get("cost")) for r in lines] == [
-                ("example-model", 1.0), (None, None)]
+            billed = [("example-model", 1.0), (None, None)]
+            assert [(r.get("model"), r.get("cost")) for r in lines] == billed
+            for panes in (lambda: llm.classify_text("system", "bread"),
+                          lambda: llm.one_sentence("bread")):  # and to the panes' calls
+                lines.clear()
+                assert panes() is None
+                assert [(r.get("model"), r.get("cost")) for r in lines] == billed
+    shown["msg"] = "the panes' own"
     assert ask('{"findings": []}') == {"findings": []}
     assert [(r["kind"], r["cost"], r["out"]) for r in lines] == [("compare", cost, 1_000_000)]
 

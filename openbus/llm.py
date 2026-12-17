@@ -553,6 +553,7 @@ def classify_text(
                f"OUT: {json.dumps(result)}")
     except Exception as e:  # noqa: BLE001 - parse pass must never break the watcher
         _trace(epoch, f"ERROR on IN [{who}]: {text[-500:]!r}")
+        usage = usage or getattr(e, "usage", None)
         if usage:  # an answer that would not parse was still billed
             _record(usage, backend, model, kind)
         msg = _failure(e, t0, backend, kind, epoch)
@@ -631,6 +632,8 @@ def one_sentence(prompt: str, kind: str = "summary") -> str | None:
         backend, model = (endpoint.api, endpoint.model) if endpoint else (provider(), _MODEL)
         answer, usage = _complete(endpoint, None, prompt)
     except Exception as e:  # noqa: BLE001
+        if billed := getattr(e, "usage", None):
+            _record(billed, backend, model, kind)
         _failure(e, t0, backend, kind, epoch)
         return None
     _record(usage, backend, model, kind)

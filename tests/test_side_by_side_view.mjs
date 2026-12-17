@@ -736,6 +736,8 @@ test("Compare these: a quick read, its failure, and an agent sent to review", { 
     await wide.waitForSelector(".cmp-table");
     assert.ok(!await wide.locator(".cmp-short").isVisible());
     assert.deepEqual(await wide.locator(".cmp-q").first().locator(".cmp-cells > div").allTextContents(), ["Before mapping rows“now drops blank lines before mapping rows”", "After the split“Blank rows are filtered out after the split”", "Nothing to read"]);
+    assert.deepEqual(await wide.getByRole("columnheader").allTextContents(), ["", "Large 2", "Small 2", "GPT Example"]);
+    assert.equal(await wide.getByRole("row", { name: /Is there a new test/ }).getByRole("cell").count(), 3);
     assert.deepEqual(errors, []);
   } finally { await api.close(); }
 });

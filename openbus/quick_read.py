@@ -151,19 +151,26 @@ def _briefs(run: dict, left: int) -> list[str]:
     return found
 
 
-def _plain(text: str) -> str:
-    text = text.casefold()  # a sign or a point is part of the number after it
-    kept = "".join(c if c.isalnum() or (
-        c in "+-−." and text[n + 1:n + 3].removeprefix(".")[:1].isdigit()) else " "
-                   for n, c in enumerate(text))
-    return f" {' '.join(kept.split())} "  # between spaces: whole words, or none
+def _bears(text: str, quote: str) -> bool:
+    """Whether these very words are in `text`, whole: neither from the middle of a word, nor a
+    number without its sign. Only how they are spaced is left open."""
+    text, quote = (f" {' '.join(x.split())} " for x in (text, quote))
+    at = text.find(quote.strip()) if len(quote) >= QUOTE + 2 else -1
+    while at >= 0:
+        before, after = text[at - 1], text[at + len(quote) - 2]
+        if not (before.isalnum() and quote[1].isalnum()) and not (
+                after.isalnum() and quote[-2].isalnum()) and not (
+                before in "+-−." and (quote[1].isdigit() or quote[1] == ".")):
+            return True
+        at = text.find(quote.strip(), at + 1)
+    return False
 
 
 def _checked(out: dict, texts: tuple[str, ...], names: list[str]) -> dict:
     """The model's answer as the app draws it, entries by number, without what its quotes do
     not bear out or an agent that handed in nothing is said to have said. It is asked to name
     no agent in a sentence; where it did, by the letter only it knows, its name goes there."""
-    plain, findings = [_plain(t) for t in texts], []
+    findings = []
     for f in found if isinstance(found := out.get("findings"), list) else []:
         try:
             said = [f["answers"].get(chr(65 + n)) for n in range(len(texts))]
@@ -177,13 +184,11 @@ def _checked(out: dict, texts: tuple[str, ...], names: list[str]) -> dict:
             continue
         given = [a for a in answers if a]
         if not given or not all(a is None or (
-                len(q := _plain(a["quote"])) >= QUOTE + 2 and q in plain[n] and a["answer"])
+                _bears(texts[n], a["quote"]) and a["answer"])
                 for n, a in enumerate(answers)):
             continue
-        # Its signs and points kept: 20 is not -20.
-        same = f.get("same") is True or len({a["answer"].casefold() for a in given}) == 1
-        for a in given if same else ():  # one meaning is one answer on the screen
-            a["answer"] = given[0]["answer"]
+        # Whether two answers mean the same is the model's to say, but for one given twice.
+        same = f.get("same") is True or len({a["answer"] for a in given}) == 1
         for a in given:  # cut for the screen only once the whole of it is found
             a["quote"] = _line(a["quote"], 240)
         kind = ("differ" if not same else "some" if len(given) < sum(map(bool, texts))
