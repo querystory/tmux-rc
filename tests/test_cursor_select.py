@@ -298,7 +298,7 @@ def test_a_codex_trust_dialog_read_as_a_cursor_list_is_walked():
     assert question["picker"] == picker_digest(CODEX_TRUST, asked)
 
 
-def test_a_menu_answer_the_screen_ignores_is_reported(monkeypatch, stub_watcher):
+def test_a_menu_answer_the_screen_ignores_is_reported(monkeypatch):
     # A digit-taking box that ignored this one anyway (a stuck or busy TUI).
     screens = [CODEX_TRUST.replace("enter continue · esc back", "Press enter to confirm")]
     sent, reparsed = [], []
@@ -308,8 +308,8 @@ def test_a_menu_answer_the_screen_ignores_is_reported(monkeypatch, stub_watcher)
     monkeypatch.setattr(tmux, "_run", lambda args, *a, **k: sent.append(args) or "")
     monkeypatch.setattr(server, "claim_question", lambda *a: None)
     monkeypatch.setattr(server, "PICKER_SETTLE_S", 0)
-    server.app.state.watcher = stub_watcher(request_reparse=reparsed.append,
-                                             pane_birth=lambda p: None)
+    server.app.state.watcher = SimpleNamespace(request_reparse=reparsed.append,
+                                               pane_birth=lambda p: None)
     body = {"keys": "1", "enter": False, "literal": True, "question": "d:1:f"}
 
     def send():

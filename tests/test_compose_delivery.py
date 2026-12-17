@@ -11,13 +11,13 @@ from tests.test_send_paste import typed
 
 
 @pytest.fixture
-def client(monkeypatch, tmp_path, stub_watcher):
+def client(monkeypatch, tmp_path):
     pane = SimpleNamespace(id="%1", pid="1234", secret=False)
     monkeypatch.setattr(tmux, "find_pane", lambda target: pane)
     monkeypatch.setattr(server, "_audit", lambda *a, **kw: None)
     monkeypatch.setattr(server, "IMG_DIR", tmp_path)
     monkeypatch.setattr(
-        server.app.state, "watcher", stub_watcher(), raising=False,
+        server.app.state, "watcher", SimpleNamespace(request_reparse=lambda p: None), raising=False,
     )
     return TestClient(server.app)
 

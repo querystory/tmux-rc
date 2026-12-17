@@ -51,9 +51,6 @@ class _Fleet:
     def request_reparse(self, _):
         pass
 
-    def wake_pane(self, _pane_id):
-        pass
-
 
 def _sessions(*titles, running=None):
     """A find_sessions answer; `running` puts the first hit in that pane, as live.py names it."""

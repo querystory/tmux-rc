@@ -1067,7 +1067,6 @@ def push_answer(body: PushAnswerBody, request: Request):
                outcome=f"error: {exc}"[:80])
         raise
     _audit(request, "push_answer", pane_id, detail="actor=push-action", keys=keys)
-    app.state.watcher.wake_pane(pane_id)
     return {"ok": True}
 
 
@@ -1268,17 +1267,17 @@ def _emit_live_round(
         logger.debug("live emit failed", exc_info=True)
 
 
-def _pane_input(pane_id: str, *, invalidate: bool = True, watcher=None):
+def _pane_input(pane_id: str, *, invalidate: bool = True, watcher=None, reply: bool = False):
     """push.pane_input on the app's watcher unless one is given."""
     return pane_input(watcher or getattr(app.state, "watcher", None), pane_id,
-                      invalidate=invalidate)
+                      invalidate=invalidate, reply=reply)
 
 
-def _input_attempt(pane_id: str, deliver: Callable, *args, watcher=None):
+def _input_attempt(pane_id: str, deliver: Callable, *args, watcher=None, reply: bool = False):
     """deliver(*args) inside _pane_input, synchronously: run it in a worker thread whole.
     Cancelling an await does not stop the thread behind it, so a context held around
     `await asyncio.to_thread(...)` would reparse while the delivery is still typing."""
-    with _pane_input(pane_id, watcher=watcher):
+    with _pane_input(pane_id, watcher=watcher, reply=reply):
         return deliver(*args)
 
 
@@ -1336,13 +1335,11 @@ def send(pane_id: str, body: SendBody, request: Request):
             raise tmux.PaneChangedError(msg)
 
     try:
-        with _pane_input(pane.id, invalidate=not fp):  # a menu answer's claim bumps it
-            asked = next((s.get("question") for s in w.states if s.get("pane_id") == pane.id), None)
+        with _pane_input(pane.id, invalidate=not fp,  # a menu answer's claim bumps it
+                         reply=_is_reply(w, pane.id, body)):
             tmux.send_keys(pane.id, body.keys, enter=body.enter, literal=body.literal,
                            expected_pid=birth,
                            guard=claim if fp else None if body.picker is None else same_picker)
-            if _replied(asked, body):  # at once: the next question may be snoozed in its turn
-                w.wake_pane(pane.id)
     except Exception as e:
         # Keys refused at a password prompt are probably the password: never recorded.
         keys = None if isinstance(e, tmux.PasswordPromptError) else body.keys
@@ -1385,17 +1382,18 @@ def _redrawn(pane_id: str, before: str) -> bool:
     return False
 
 
-def _replied(question, body: SendBody) -> bool:
-    """Whether the keys delivered under this question were a reply, which wakes a
-    snoozed pane even if the agent ignores it: a menu answer, a submitted draft, an Enter,
-    or a walk's select. Typing and a walk's other steps are not."""
+def _is_reply(w, pane_id: str, body: SendBody) -> bool:
+    """Whether these keys reply to the pane, which wakes a snoozed one even if the agent
+    ignores them: a menu answer, a submitted draft, an Enter, or a walk's select. Typing
+    and a walk's other steps do not."""
     if body.question:
         return True
     if body.literal:  # only typed text gets the Enter (tmux.send_keys)
         return body.enter
     if body.picker is None:
         return body.keys in ("Enter", "KPEnter", "C-m")
-    keymap = question.get("keymap") if isinstance(question, dict) else None
+    q = next((s.get("question") for s in w.states if s.get("pane_id") == pane_id), None)
+    keymap = q.get("keymap") if isinstance(q, dict) else None
     return isinstance(keymap, dict) and body.keys == keymap.get("select")
 
 
@@ -2603,7 +2601,8 @@ async def attach_image(
             _input_attempt, pane_id, _deliver_image, pane_id, data, path, expected_pid)
     segments = [(data, path), *([caption] if caption else [])]
     return path, await asyncio.to_thread(
-        _input_attempt, pane_id, _deliver_composer, pane_id, expected_pid, segments)
+        partial(_input_attempt, reply=True),
+        pane_id, _deliver_composer, pane_id, expected_pid, segments)
 
 
 def _stage_file(data: bytes, mime: str, filename: str | None = None) -> str:
@@ -2760,12 +2759,9 @@ async def _compose(pane_id: str, request: Request):
         png, height, full = drawn or (None, 0, 0)
         cut = [f" (screenshot cut at {height} of {full} px) "] if full > height else []
         segments[:0] = [line, *([(png, _stage_file(png, "image/png")), *cut] if png else [])]
-    if secret:
-        await asyncio.to_thread(_input_attempt, pane.id, tmux.send_secret, pane, secret)
-    else:
-        await asyncio.to_thread(
-            _input_attempt, pane.id, _deliver_composer, pane.id, birth or pane.pid, segments)
-    await asyncio.to_thread(app.state.watcher.wake_pane, pane.id)
+    deliver = ((tmux.send_secret, pane, secret) if secret else
+               (_deliver_composer, pane.id, birth or pane.pid, segments))
+    await asyncio.to_thread(partial(_input_attempt, reply=True), pane.id, *deliver)
     _audit(request, "compose", pane_id,
            detail="secret" if secret else f"{len(segments)} segments")
     return {"ok": True}

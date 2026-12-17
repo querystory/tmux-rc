@@ -182,7 +182,7 @@ def test_one_pane_s_paste_does_not_delay_another_pane_s_enter(monkeypatch):
     assert events == [("send", "typing here"), ("send", "Enter")]
 
 
-def test_every_spelling_of_a_pane_sends_to_the_same_id(monkeypatch, stub_watcher):
+def test_every_spelling_of_a_pane_sends_to_the_same_id(monkeypatch):
     """send_keys locks per pane id, so the id it gets has to be the pane's own.
 
     The API accepts several spellings of one pane — "%0", the numeric address, the
@@ -191,6 +191,8 @@ def test_every_spelling_of_a_pane_sends_to_the_same_id(monkeypatch, stub_watcher
     would take two different locks and interleave chunks into the same draft. The
     endpoint already resolves the pane to validate it, so it sends to that.
     """
+    from types import SimpleNamespace
+
     from fastapi.testclient import TestClient
 
     from openbus import server
@@ -202,7 +204,7 @@ def test_every_spelling_of_a_pane_sends_to_the_same_id(monkeypatch, stub_watcher
     monkeypatch.setattr(server.tmux, "send_keys", lambda t, *a, **k: targets.append(t))
     monkeypatch.setattr(
         server.app.state, "watcher",
-        stub_watcher(request_reparse=reparsed.append), raising=False,
+        SimpleNamespace(request_reparse=reparsed.append), raising=False,
     )
 
     client = TestClient(server.app)

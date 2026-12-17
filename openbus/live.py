@@ -975,7 +975,7 @@ async def _dispatch(
     try:
         await asyncio.to_thread(
             _input_attempt, pane_id, lambda: tmux.send_keys(*send_args, expected_pid=expected_pid),
-            watcher=watcher)
+            watcher=watcher, reply=submitted)
     except Exception as e:  # report, don't kill the session
         # The error's text can quote the typed text (send-keys argv): speech, so only
         # the class leaves here unless QSDEBUG.
@@ -984,8 +984,6 @@ async def _dispatch(
                        exc_info=telemetry.QSDEBUG)
         return _send_failed(e, rec, "pane did not accept input")
 
-    if submitted:
-        await asyncio.to_thread(watcher.wake_pane, pane_id)
     rec["detail"] = f"into {label}" + (" +enter" if submitted else "")
     # Every action the voice takes is visibly logged in the overlay.
     await _delivered(websocket, {
@@ -1122,7 +1120,6 @@ async def _send_image(websocket, args: dict, watcher, rec: dict, expected_pid, m
         logger.warning("[live] send_image_to_pane failed for %s: %s", pane_id, type(e).__name__,
                        exc_info=telemetry.QSDEBUG)
         return _send_failed(e, rec, "pane did not accept the image")
-    await asyncio.to_thread(watcher.wake_pane, pane_id)
     rec["detail"] += f" via {mode}"  # attach_image has already requested the reparse
     await _delivered(websocket, {"pane_id": pane_id, "label": labels[pane_id],
                                  "text": f"[image] {caption}".strip(), "submitted": True})

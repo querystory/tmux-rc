@@ -53,9 +53,6 @@ class _Watcher:
     def request_reparse(self, pane_id):
         self.reparsed.append(pane_id)
 
-    def wake_pane(self, _pane_id):
-        pass
-
 
 class _FC:
     def __init__(self, name="type_in_pane", args=None, id="call-1"):

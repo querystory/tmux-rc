@@ -3150,9 +3150,9 @@ async function submitSnooze(paneId, until, birth = "", askId = "") {
     showSnoozeError("Could not snooze", error);
   } finally { $("snooze-choices").inert = false; }
 }
-async function wakePane(paneId) {
+async function wakePane(paneId, birth) {
   const target = panes.find((p) => p.pane_id === paneId);
-  const birth = target?.birth ?? "";
+  birth ??= target?.birth ?? "";
   text($("snooze-error"), "");
   if ($("snooze-dialog").open) $("snooze-choices").inert = true;
   try {
@@ -3172,7 +3172,7 @@ function openSnooze(paneId = active) {
   text($("snooze-what"), `${paneName(pane)} · ${snoozed ? snoozeUntilText(pane.snooze?.until) : "Hides from Needs you and pauses push alerts until then."}`);
   text($("snooze-error"), "");
   const rows = [
-    ...(snoozed ? [["Wake now", "Return to Needs you right away", () => wakePane(pane.pane_id)]] : []),
+    ...(snoozed ? [["Wake now", "Return to Needs you right away", () => wakePane(pane.pane_id, pane.birth)]] : []),
     ...snoozePresets().map(([label, sub, until]) => [label, sub, () => submitSnooze(pane.pane_id, until, pane.birth ?? "", pane.ask_id ?? "")]),
   ];
   $("snooze-choices").replaceChildren(...rows.map(([label, sub, go]) => {

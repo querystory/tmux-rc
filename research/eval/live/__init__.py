@@ -70,9 +70,6 @@ class Fleet:
     def request_reparse(self, pane_id: str) -> None:
         self.reparsed.append(pane_id)
 
-    def wake_pane(self, _pane_id):
-        pass
-
     def pid(self, pane_id: str) -> str | None:
         pane = self.panes.get(pane_id)
         return pane.get("pid", "1000") if pane else None

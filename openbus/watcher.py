@@ -381,7 +381,8 @@ class Watcher:
         # uid -> the row SQLite should hold, None for no row, until a write confirms it
         # (_write_snoozes); set under _publish_lock with the change to _snoozes it records.
         self._unsaved_snoozes: dict[str, tuple[str, float | None, str] | None] = {}
-        self._preloaded_snoozes: dict[str, dict] = {}  # the last run's, until the pane is read
+        # uid -> the last run's, as in _snoozes, until its pane is read.
+        self._preloaded_snoozes: dict[str, tuple[float | None, str, str]] = {}
         self._unchanged_since: dict[str, float] = {}
         # When the pane ENTERED its current state — reset only when the activity value or
         # the pending-question identity changes, NOT on cosmetic content churn. The client
@@ -839,15 +840,25 @@ class Watcher:
                                          if u not in rows or rows[u] != row}
         return True
 
-    def _clear_snooze_locked(self, pane_id: str) -> None:
-        """Wake a pane, from a snooze the last run saved and this one has yet to restore too."""
-        # Every preloaded row is this server's, whose name a failed lookup can lose for a tick.
+    def _held_snooze_locked(self, pane_id: str) -> tuple[float | None, str, str | None] | None:
+        """A pane's snooze, be it one the last run saved and this one has yet to restore.
+        Those are all this server's, whose name a failed lookup can lose for a tick."""
         pane = pane_key("", pane_id, self._birth.get(pane_id))
-        uid = next((u for u in self._preloaded_snoozes if u.endswith(pane)), None)
-        self._preloaded_snoozes.pop(uid, None)
-        if pane_id in self._snoozes:
-            uid = self._snoozes.pop(pane_id)[2]
-        if uid:
+        return self._snoozes.get(pane_id) or next(
+            (held for uid, held in self._preloaded_snoozes.items() if uid.endswith(pane)), None)
+
+    def held_snooze(self, pane_id: str) -> tuple | None:
+        """The pane's snooze, for wake_pane(only=...) to tell from any later one."""
+        with self._publish_lock:
+            return self._held_snooze_locked(pane_id)
+
+    def _clear_snooze_locked(self, pane_id: str) -> None:
+        held = self._held_snooze_locked(pane_id)
+        if held is None:
+            return
+        self._snoozes.pop(pane_id, None)
+        if uid := held[2]:
+            self._preloaded_snoozes.pop(uid, None)
             self._unsaved_snoozes[uid] = None
         for s in self.states:
             if s.get("pane_id") == pane_id:
@@ -869,11 +880,9 @@ class Watcher:
         # exhausts its parse retries retires unread with `parse_ok=False`.
         read = (s.get("parsed_at") and s.get("parse_ok") is not False
                 and self._parse_valid.get(pid, True))
-        if read and self._preloaded_snoozes and self._server:
-            uid = pane_key(self._server, pid, s.get("birth") or self._birth.get(pid))
-            row = self._preloaded_snoozes.pop(uid, None)
-            if row is not None and pid not in self._snoozes:
-                self._snoozes[pid] = (row["until"], row["ask_key"], uid)
+        if read and (held := self._held_snooze_locked(pid)):
+            self._snoozes[pid] = held
+            self._preloaded_snoozes.pop(held[2], None)
         if pid not in self._snoozes:
             return
         until, ask_digest, _ = self._snoozes[pid]
@@ -915,14 +924,17 @@ class Watcher:
         self._write_snoozes()
         return "ok", {"until": until}
 
-    def wake_pane(self, pane_id: str, *, birth: str = "") -> str:
-        """Clear any snooze on `pane_id` now. "unsaved" is a pane that is awake while its
-        saved row isn't gone yet, so a restart before a retry lands would bring it back."""
+    def wake_pane(self, pane_id: str, *, birth: str = "", only: tuple | None = None) -> str:
+        """Clear any snooze on `pane_id` now, or `only` that one (held_snooze). "unsaved" is
+        a pane that is awake while its saved row isn't gone yet, so a restart before a retry
+        lands would bring it back."""
         with self._publish_lock:
             shown = next((s for s in self.states if s.get("pane_id") == pane_id), {})
             pane_birth = shown.get("birth") or self._birth.get(pane_id)
             if birth and pane_birth and pane_birth != birth:
                 return "birth_mismatch"
+            if only and self._held_snooze_locked(pane_id) is not only:
+                return "ok"
             self._clear_snooze_locked(pane_id)
             self._bump_state_if_changed(self.states)
         return "ok" if self._write_snoozes() else "unsaved"
@@ -1599,7 +1611,8 @@ class Watcher:
         self._checkpoints = {}
         try:
             snoozes = self.history.load_snoozes()  # both reads before either cleanup can fail
-            self._preloaded_snoozes = {u: r for u, r in snoozes.items() if r["server"] == server}
+            self._preloaded_snoozes = {u: (r["until"], r["ask_key"], u)
+                                       for u, r in snoozes.items() if r["server"] == server}
             rows = self.history.load_checkpoints()
             self._checkpoints = {u: r for u, r in rows.items() if r["server"] == server}
             if panes is not None:

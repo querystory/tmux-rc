@@ -39,7 +39,6 @@ class Watcher:
         self.states = []
         self.births = {"%1": "123"}
         self.reparsed = []
-        self.woken = []
         self.stale = False
         self.parse_valid = True
         self.input_generations = {}
@@ -73,12 +72,7 @@ class Watcher:
 
     def note_input(self, pane_id):
         self.invalidate_input_actions(pane_id)
-        self.wake_pane(pane_id)
         self.request_reparse(pane_id)
-
-    def wake_pane(self, pane_id, *, birth=""):
-        self.woken.append(pane_id)
-        return "ok"
 
 
 class Sender:

@@ -269,6 +269,13 @@ def test_http_snooze_wake_and_reply_delivery(tmp_path: Path, monkeypatch: pytest
                        json={"keys": "Enter", "enter": False, "literal": False}).status_code == 200
     assert "snooze" not in w.states[0]
 
+    # So does a composer draft.
+    assert client.post("/api/panes/%254/snooze",
+                       json={"until": None, "birth": "100", "ask_id": ask_id}).status_code == 200
+    monkeypatch.setattr(server, "_deliver_composer", lambda *_a: None)
+    assert client.post("/api/panes/%254/compose", files={"text": (None, "yes")}).status_code == 200
+    assert "snooze" not in w.states[0]
+
     # Explicit DELETE wakes it.
     assert client.post("/api/panes/%254/snooze",
                        json={"until": None, "birth": "100", "ask_id": ask_id}).status_code == 200
@@ -306,9 +313,9 @@ def test_a_picker_select_wakes_only_the_question_it_answers(
     send("Tab")
     assert not w.is_snoozed("%4")
 
-    # The next picker, worded the same, is snoozed from another phone before this request ends.
+    # The next picker, worded the same, is snoozed from another phone as the key goes out.
     show("Pick a soup")
-    monkeypatch.setattr(server, "_audit", lambda *_a, **_kw: show("Pick a soup"))
+    monkeypatch.setattr(tmux, "send_keys", lambda *_a, **_kw: show("Pick a soup"))
     send("Tab")
     assert w.is_snoozed("%4")
 
@@ -456,7 +463,7 @@ def test_saved_snoozes_load_even_if_checkpoint_cleanup_fails(
     monkeypatch.setattr(h, "delete_checkpoints", MagicMock(side_effect=sqlite3.OperationalError))
     w2 = Watcher(None, use_llm=False, history=h)
     w2._load_checkpoints("srv-1", [SimpleNamespace(id="%4", pid="100")])
-    w2._server = "srv-1"
+    w2._server, w2._birth["%4"] = "srv-1", "100"
     w2._publish_states([_waiting_state()], record_history=False)
     assert w2.is_snoozed("%4")
 
@@ -499,10 +506,10 @@ def test_live_mode_dispatch_wakes_only_on_submitted_input(
     # SQLite can hold a wake for its whole busy timeout: never on the event loop.
     wake = w.wake_pane
 
-    def off_loop(pane_id: str) -> str:
+    def off_loop(pane_id: str, **only: tuple) -> str:
         with pytest.raises(RuntimeError):
             asyncio.get_running_loop()
-        return wake(pane_id)
+        return wake(pane_id, **only)
 
     monkeypatch.setattr(w, "wake_pane", off_loop)
 
