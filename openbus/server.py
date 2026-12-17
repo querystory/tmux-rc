@@ -851,10 +851,8 @@ def go_back(body: GoBackBody, request: Request):
     _audit(request, "go_back", "-", f"to={body.to[:12]}")
     run = subprocess.Popen([*_GATE, "back", "--to", body.to], cwd=_REPO_ROOT, text=True,
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    with suppress(subprocess.TimeoutExpired):  # still at it: it is under way
-        said, _ = run.communicate(timeout=3)
-        if run.returncode:
-            raise HTTPException(409, said.strip() or "it could not start")
+    if (said := run.stdout.readline().strip()) != "Going back.":  # its first line, once under way
+        raise HTTPException(409, said or "it could not start")
     return {"ok": True}
 
 

@@ -2614,11 +2614,11 @@ $("close-settings").onclick = () => $("settings").close();
 // The way out of a bad update: offered while a version marked good is not the one running
 // (docs/design/live-gate.md).
 async function paintGoBack() {
-  const { running, good } = await request("/api/live-version").catch(() => ({}));
+  const { running, good, said } = await request("/api/live-version").catch(() => ({}));
   show("go-back", good);
   if (!good) return;
   const at = (v) => new Date(v.at * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-  html($("go-back"), `<span>Go back to the last good version…<small>Now: ${at(running)}. Last good: ${at(good)}.</small></span>`);
+  html($("go-back"), `<span>Go back to the last good version…<small>Now: ${at(running)}. Last good: ${at(good)}.${said ? ` Last time: ${esc(said)}` : ""}</small></span>`);
   $("go-back").onclick = () => expungeSheet(`This replaces the version of ${at(running)} with the one of ${at(good)}, the last that worked. Your sessions keep running and your history stays, but what only the newer version saved may go. tmux-rc restarts, so it is away for a minute.`, async () => {
     try { await post("/api/live-version/back", { to: good.sha }); } catch (error) { return notice(`Could not go back: ${error.detail || error.message}`, 6000); }
     $("settings").close();

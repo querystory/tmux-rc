@@ -26,7 +26,9 @@ app's own code quiet. It is not a sandbox: a migration written to reach further 
 lives in a private temporary directory and goes at once.
 
 A PR can also leave integration and take its migration along. The new version is then the older
-one, and the same proof decides whether live can be taken back to its format.
+one, and the same proof decides whether live can be taken back to its format. Rows only the leaving
+migration kept are the user's to give up. Two PRs can also each bring a format with the same
+number, so the tables are compared with what a version makes of no history, not the number alone.
 
 **Does it reach outside?** A revert undoes code, not a message sent, a page made public or a
 door left open. So each PR a move brings in needs an answer to whether it changes what is sent,
@@ -53,8 +55,10 @@ restores a copy: sessions keep writing, and people edit some of these files. The
 version is checked against the history as it is now, not as it was when it was marked.
 
 The copies are for a person to recover from. The small state files are copied before each
-move, and the history only when its format is about to change, the last two kept. The daemon is stopped
-for the moment between the way back and the checkout, since it would migrate the file again.
+move, and the history only when its format is about to change, the last two kept. A step back
+that undoes a format makes one too, if there is room: a live that doesn't work can't wait for
+disk space. The daemon is stopped for the moment between the way back and the checkout, since
+it would migrate the file again.
 
 Two versions are remembered, the last good one and the good one before. A version can pass
 every check and still be wrong on a phone, and by then it is itself the last good one. Going

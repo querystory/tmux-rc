@@ -1145,7 +1145,8 @@ class Watcher:
     def _finish(self, s: dict, p) -> dict:
         """Merge the per-pane products kept outside the parse into a card for the deck."""
         # Only a card this tick read: a failed parse keeps the last one, maybe "idle".
-        s["stale"] = stale.check(s, p) if self.pane_parse_valid(p.id) else None
+        s["read"] = self.pane_parse_valid(p.id)  # what scripts/live_gate.py compares
+        s["stale"] = stale.check(s, p) if s["read"] else None
         with self._pane_lock(p.id):  # against a read accumulating PRs meanwhile
             s["events_seq"] = self._events_seq.get(s.get("pane_id"), 0)
             known = self._pr_titles.enrich(self._prs.get(s.get("pane_id"), []))

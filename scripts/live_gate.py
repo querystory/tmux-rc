@@ -39,6 +39,7 @@ CHECK_S = 180  # how long a version has to show that it works: history beats onc
 MIGRATE_S = 600  # and a migration to run, before it counts as stuck
 CHAT_S = 600  # how long a step back waits for an open voice or chat session
 KEEP_HISTORY, KEEP_FILES = 2, 10
+GOING = "Going back."  # the app waits for this line: the step back has started
 # Where a change can reach outside, for a pull request whose review doesn't say.
 OUTSIDE = ("openbus/push.py", "web/push.js", "web/sw.js", "openbus/scratch.py",
            "openbus/scratch_publish.py", "openbus/browser_security.py",
@@ -64,7 +65,7 @@ def say(text: str) -> None:
 
 def python(tree: Path, code: str, *args, env: dict | None = None) -> str:
     """Run `code` with the openbus of `tree`: why it failed, or nothing. By default it gets
-    no environment, so that a check can reach neither tmux nor a provider."""
+    no environment, so the app's own code finds no settings to act on. Not a sandbox."""
     try:
         r = subprocess.run([sys.executable, "-c", code, *map(str, args)], cwd=tree, check=False,
                            env={**(env or {}), "PYTHONPATH": str(tree)}, capture_output=True,
@@ -81,6 +82,30 @@ def rows(db: Path) -> tuple[dict[str, int], int]:
                                          "AND name NOT LIKE 'sqlite_%'")]
         return ({n: c.execute(f'SELECT count(*) FROM "{n}"').fetchone()[0] for n in names},
                 c.execute("PRAGMA user_version").fetchone()[0])
+
+
+def columns(db: Path) -> set[str]:
+    with closing(sqlite3.connect(db)) as c:
+        return {f"{t}.{name}" for t in rows(db)[0]
+                for _, name, *_ in c.execute(f'PRAGMA table_info("{t}")')}
+
+
+def fits(tree: Path, db: Path) -> str:
+    """Open `db` with that version, bringing it to its format: why it can't, or nothing. The
+    format's number is not enough: two changes can each bring their own "14"."""
+    if why := python(tree, OPEN, db):
+        return why
+    if missing := columns(blank(tree, db)) - columns(db):
+        return f"the history has no {', '.join(sorted(missing))}"
+    return ""
+
+
+def blank(tree: Path, db: Path) -> Path:
+    """What that version makes of no history: its tables and its format."""
+    made = db.with_name(f"{tree.name}.sqlite3")
+    if why := python(tree, OPEN, made):
+        raise Stop(f"that version can't open any history: {why}")
+    return made
 
 
 def lost(before: dict[str, int], after: dict[str, int]) -> str:
@@ -102,19 +127,16 @@ def backup(dst: Path) -> None:
 def way_back(db: Path, newer: Path, older: Path) -> int | None:
     """Prove on the copy `db` that `older` can take over from `newer`. Returns the format to
     undo it to first, or None when `older` opens it as it is."""
-    if not python(older, OPEN, db):
+    if not fits(older, db):
         return None
-    blank = db.with_name("blank.sqlite3")  # what `older` makes of nothing: its tables, its format
-    if why := python(older, OPEN, blank):
-        raise Stop(f"the older version can't open any history: {why}")
-    tables, version = rows(blank)
+    tables, version = rows(blank(older, db))
     before = {t: n for t, n in rows(db)[0].items() if t in tables}
     if why := python(newer, UNDO, db, version):
         raise Stop(f"needs a way back: the older version can't read the new format. {why}")
-    if why := python(older, OPEN, db):
-        raise Stop(f"needs a way back: the one there is doesn't work: {why}")
     if gone := lost(before, rows(db)[0]):
         raise Stop(f"the user decides: the way back loses rows: {gone}")
+    if why := fits(older, db):
+        raise Stop(f"needs a way back: the one there is doesn't work: {why}")
     return version
 
 
@@ -131,7 +153,7 @@ def reviews() -> dict[int, list[dict]]:
     found = {}
     try:
         with (folder / "activity.csv").open(newline="", encoding="utf-8") as lines:
-            for r in csv.DictReader(lines):
+            for r in csv.DictReader(lines, strict=True):
                 if r["repo_name"] == "tmux-rc" and r["parent_type"] == "pr" and (
                         r["event_type"] == "reviewed" and "### Impact" in r["text"]):
                     found.setdefault(int(r["parent_number"]), []).append(
@@ -162,6 +184,7 @@ class Live:
 
     def __init__(self, root: Path):
         self.root = root
+        self.last = Path(self.git("rev-parse", "--absolute-git-dir")) / "live-gate.last"
 
     def git(self, *args: str, ok=(0,)) -> str:
         r = subprocess.run(["git", "-C", str(self.root), *args], capture_output=True, text=True,
@@ -206,9 +229,11 @@ class Live:
         """What the app says of itself, or None when it doesn't answer."""
         host, port = (os.environ.get(f"TMUXRC_{k}") for k in ("HOST", "PORT"))
         host = "127.0.0.1" if host in (None, "0.0.0.0") else host
-        with suppress(OSError, ValueError), urllib.request.urlopen(
+        with suppress(OSError, ValueError, LookupError, TypeError), urllib.request.urlopen(
                 f"http://{host}:{port or 18030}/api/state?bg=1", timeout=20) as r:
-            return json.load(r)
+            s = json.load(r)
+            read(s)  # raises unless it is what the app answers when it works
+            return s
         return None
 
     def broken(self, before: set[str], since: float) -> str:
@@ -291,9 +316,9 @@ class Live:
         self.git("update-ref", GOOD, to)  # first: if this is cut off, the next finishes it
         self.git("update-ref", "-d", PREVIOUS)
         since = self.switch(to, undo, newer, CHAT_S)
-        self.git("update-ref", "-d", MOVING)
-        if why := self.works(before, since):
+        if why := self.works(before, since):  # MOVING stays, so `back` can try it again
             raise Stop(f"went back to {self.label(to)}, and it doesn't work either: {why}.")
+        self.git("update-ref", "-d", MOVING)
         return f"went back to {self.label(to)}, and it works"
 
     def brings(self, new: str) -> tuple[dict[int, tuple[str, set[str]]], set[str]]:
@@ -332,8 +357,7 @@ class Live:
             risky = sorted(f for f in files if f.startswith(OUTSIDE))
             if word == "yes" or (not word and risky):
                 name = n if n == "other" else f"#{n}"
-                allowed = any(a.partition("@")[0] == str(n) and len(a.partition("@")[2]) >= 7
-                              and head.startswith(a.partition("@")[2]) for a in allow)
+                allowed = passed(allow, n, head)
                 say(f"{name} reaches outside: {why}" + (
                     "" if word else f", and it changes {', '.join(risky)}")
                     + (". Allowed." if allowed else "."))
@@ -363,6 +387,7 @@ class Live:
             old.unlink()
 
     def move(self, commit: str, allow: list[str], tmp: Path) -> str:
+        self.last.unlink(missing_ok=True)
         self.git("fetch", "-q", "origin", *(f"+refs/heads/{b}:refs/remotes/origin/{b}"
                                             for b in ("integration", "main")))
         new, head = self.sha(commit), self.sha("HEAD")
@@ -393,15 +418,16 @@ class Live:
             newer, db = self.tree(new, tmp), tmp / "copy.sqlite3"
             backup(db)
             had, was = rows(db)
-            if python(newer, OPEN, db):  # a migration left integration: its way back runs
+            if fits(newer, db):  # a migration left integration: its way back runs
                 current = self.tree(head, tmp)
                 down = way_back(db, current, newer)
-            elif gone := lost(had, rows(db)[0]):
-                raise Stop(f"the user decides: the new version loses rows: {gone}")
+            if (gone := lost(had, rows(db)[0])) and not passed(allow, "history", new):
+                raise Stop(f"the user decides: the new version loses rows: {gone}. After their "
+                           f"yes add: --allow history@{new[:12]}")
             new_format = rows(db)[1] != was
             # What a step back would put there: the version live has now, if that one works.
             undo = way_back(db, newer, self.tree(self.sha(GOOD) or head, tmp))
-            if undo is not None and (why := python(newer, OPEN, db)):
+            if undo is not None and (why := fits(newer, db)):
                 raise Stop(f"needs a way back: after the one there is, the new version can't "
                            f"open the history: {why}")
             db.unlink()
@@ -425,6 +451,8 @@ class Live:
             raise Stop("there is no other version marked good.")
         if to and to != good:
             raise Stop(f"the last good version is {self.label(good)} now.")
+        say(GOING)
+        self.last.unlink(missing_ok=True)
         state = self.state()
         try:
             end = self.go_back(good, read(state) if state else set(), tmp)
@@ -435,6 +463,7 @@ class Live:
         return end
 
     def tell(self, text: str) -> None:
+        self.last.write_text(text)
         if why := python(self.root, TELL, "tmux-rc", text, env=os.environ):
             say(f"Couldn't send a notification: {why}")
 
@@ -444,14 +473,21 @@ class Live:
         if Path(__file__).resolve().parents[1] != self.root:
             return "{}"
         good, head = self.last_good(), self.sha("HEAD")
-        return json.dumps({k: {"sha": s, "at": int(self.git("show", "-s", "--format=%ct", s))}
-                           for k, s in (("running", head), ("good", good)) if s})
+        said = {"said": self.last.read_text()} if self.last.exists() else {}
+        return json.dumps(said | {
+            k: {"sha": s, "at": int(self.git("show", "-s", "--format=%ct", s))}
+            for k, s in (("running", head), ("good", good)) if s})
 
 
 def read(state: dict) -> set[str]:
     """The sessions of this machine whose screen has been read."""
-    return {p["pane_id"] for p in state["panes"] if p["pane_id"].startswith("%")
-            and p.get("parsed_at") and p.get("parse_ok") is not False}
+    return {p["pane_id"] for p in state["panes"] if p["pane_id"].startswith("%") and p.get("read")}
+
+
+def passed(allow: list[str], what: object, commit: str) -> bool:
+    """Whether the user said yes to `what`, at this commit."""
+    given = (a.partition("@") for a in allow)
+    return any(w == str(what) and len(sha) >= 7 and commit.startswith(sha) for w, _, sha in given)
 
 
 def systemctl(verb: str) -> int:
@@ -485,7 +521,7 @@ def main() -> None:
     load_dotenv(dotenv_path(root))  # the port, the history and the export, as the daemon has them
     if db := os.environ.get("TMUXRC_HISTORY_DB"):
         os.environ["TMUXRC_HISTORY_DB"] = str(root / db)  # it runs there
-    with (Path(live.git("rev-parse", "--absolute-git-dir")) / "live-gate.lock").open("w") as lock:
+    with live.last.with_suffix(".lock").open("w") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:

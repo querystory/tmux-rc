@@ -71,7 +71,7 @@ class Site:
 
     def state(self) -> dict | None:
         return {"booted": True, "stale": False, "live_open": self.open, "llm_error": None,
-                "panes": [{"pane_id": p, "parsed_at": p not in self.unread}
+                "panes": [{"pane_id": p, "read": p not in self.unread}
                           for p in self.panes]} if self.up else None
 
     def move(self, *allow) -> str:
@@ -199,6 +199,8 @@ def test_a_new_format_with_a_way_back_goes_live_and_steps_back(site):
     (NOTES + "UNDO[14] = lambda db: db.execute('DROP TABLE visits')\n",
      "user decides: the way back loses rows: visits 2 -> 0"),
     (NOTES + "UNDO[14] = lambda db: None\n", "after the one there is, the new version can't"),
+    ("\nMIGRATIONS = (*MIGRATIONS[:12], lambda db: db.execute('CREATE TABLE labels (t)'))\n",
+     "the history has no labels.t"),  # another change's version 13
     (f"\nMIGRATIONS = (*MIGRATIONS, lambda db: {LOSE})\n",
      "user decides: the new version loses rows: visits 2 -> 1"),
     ("\nraise RuntimeError('no')\n", "can't open any history: RuntimeError: no"),
@@ -215,6 +217,18 @@ def test_a_migration_that_leaves_integration_is_undone_by_the_move(site):
     site.move()
     assert site.head() == new == site.ref(gate.GOOD)
     assert (site.rows()[1], site.rows()[0]["visits"]) == (13, 2)
+
+
+def test_what_a_leaving_migration_kept_goes_only_after_a_yes(site):
+    site.commit({"openbus/history.py": HISTORY.read_text() + NOTES + DROP})
+    site.move()
+    with sqlite3.connect(site.db) as db:
+        db.execute("INSERT INTO notes VALUES (1)")
+    new = site.commit({"openbus/history.py": HISTORY.read_text()})
+    site.verbs = []
+    stopped(site, "user decides: the new version loses rows: notes 1 -> 0")
+    site.move(f"history@{new}")
+    assert site.rows()[1] == 13
 
 
 def test_a_migration_that_hangs_stops(site, monkeypatch):
@@ -266,11 +280,14 @@ def test_a_later_review_without_an_answer_takes_none_back(site):
     stopped(site, "12@")
 
 
-def test_an_export_cut_off_half_way_leaves_it_to_the_list(site, capsys):
+@pytest.mark.parametrize("end", [
+    "tmux-rc,pr,12,reviewed,qs-review,2999-",
+    'tmux-rc,pr,12,reviewed,qs-review,2999-01-01T00:00:00Z,"### Impact\n| Outside | none |\n'])
+def test_an_export_cut_off_half_way_leaves_it_to_the_list(site, capsys, end):
     site.commit({"openbus/push.py": "1"}, pr=12)
     site.review(12, "none")
     with (site.tmp / "export/activity.csv").open("a") as f:
-        f.write("tmux-rc,pr,12,reviewed,qs-review,2999-")
+        f.write(end)
     stopped(site, "12@")
     assert "export can't be read" in capsys.readouterr().out
 
@@ -348,6 +365,19 @@ def test_nothing_changes_under_an_app_that_would_not_stop(site):
     site.refuses = "stop"
     with pytest.raises(gate.Stop, match="didn't stop"):
         site.move()
+    assert site.head() == was
+
+
+def test_a_step_back_that_did_not_start_can_be_tried_again(site, monkeypatch):
+    was = site.head()
+    site.commit({"openbus/new.py": ""})
+    site.move()
+    monkeypatch.setattr(gate, "systemctl", lambda verb: setattr(site, "up", False) or 0)
+    with pytest.raises(gate.Stop, match="doesn't work either"):
+        site.back()
+    assert "doesn't answer" in site.told[0]
+    monkeypatch.setattr(gate, "systemctl", site.systemctl)
+    assert "works" in site.back()
     assert site.head() == was
 
 
@@ -465,7 +495,7 @@ def test_the_button_names_the_version_it_was_drawn_for(monkeypatch):
 
     ran = []
     monkeypatch.setattr(server, "live_version", lambda: {"good": {"sha": "abc", "at": 1}})
-    popen, answer = subprocess.Popen, "pass"
+    popen, answer = subprocess.Popen, "print('Going back.')"
 
     def run(args, **kw):
         if args[:3] != server._GATE:
