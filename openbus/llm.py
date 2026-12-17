@@ -596,7 +596,8 @@ def ask(system: str, text: str, *, kind: str, model: str, thinking: str | None =
         _metrics.info(json.dumps(
             {"ts": time.time(), "kind": kind, "provider": backend, "error": msg}))
     _trace(epoch, f"{kind} provider={backend} latency={time.time() - t0:.3f}s {msg or 'ok'}")
-    _emit(text, result, time.time() - t0, usage, changed=True, pane_uid="", pane_label="",
+    # Its words are a person's pages, not the pane text the debug export is for.
+    _emit("", None, time.time() - t0, usage, changed=True, pane_uid="", pane_label="",
           error=msg, kind=kind, backend=backend, model=used)
     if msg:
         raise ValueError(msg)

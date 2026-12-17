@@ -10,6 +10,7 @@ from openbus import llm, quick_read
 from openbus import side_by_side as sbs
 from tests.test_new_session import pytestmark, sock  # noqa: F401  (fixtures, no-tmux skip)
 from tests.test_side_by_side import (  # noqa: F401  (fixtures)
+    agent,
     client,
     git,
     page,
@@ -78,11 +79,13 @@ def test_a_page_rewritten_since_makes_the_read_old(client, baked, scratch_dir): 
     def old():
         return client.get("/api/side-by-side").json()["runs"][0]["read"]["old"]
     read(client, run)
-    before = folder.joinpath("index.md").stat().st_mtime_ns
-    folder.joinpath("index.md").write_text(SAID[0] + " Salted.")
-    os.utime(folder / "index.md", ns=(before, before))  # a copy that kept the time
+    before, live = folder.joinpath("index.md").stat().st_mtime_ns, sbs.stamp()
+    folder.joinpath("index.md").write_text(SAID[0].replace("taste", "smell"))
+    os.utime(folder / "index.md", ns=(before, before))  # as long, and a copy that kept the time
+    assert sbs.stamp() != live  # an open view is told
     assert old() is True
     read(client, run)
+    assert "did not smell" in baked[1][-1][1]
     assert old() is False
     meta = json.loads(folder.joinpath("meta.json").read_text())
     folder.joinpath("meta.json").write_text(json.dumps(meta | {"title": "Salted"}))
@@ -291,12 +294,17 @@ def test_the_ledger_has_each_read_under_its_own_kind_at_its_models_price(monkeyp
     with monkeypatch.context() as m:  # an endpoint's reply with no words was billed too
         m.setattr(llm.llm_compatible, "classifier_endpoint", Endpoint)
         m.setattr(llm, "_COMPAT_OUT_PER_M", 2)
-        m.setattr(llm.llm_compatible, "_post", lambda *_: {
-            "choices": [{"message": {"content": None}}], "usage": {"completion_tokens": 500_000}})
-        with pytest.raises(ValueError, match="invalid response"):
-            ask("")
-        assert [(r.get("model"), r.get("cost")) for r in lines] == [
-            ("example-model", 1.0), (None, None)]
+        for api, said, spent in (
+                ("openai", {"choices": [{"message": {"content": None}}]}, "completion_tokens"),
+                ("openai", {"choices": []}, "completion_tokens"),
+                ("anthropic", {}, "output_tokens")):
+            m.setattr(Endpoint, "api", api)
+            m.setattr(llm.llm_compatible, "_post",
+                      lambda *_, r=said | {"usage": {spent: 500_000}}: r)
+            with pytest.raises(ValueError, match="invalid response"):
+                ask("")
+            assert [(r.get("model"), r.get("cost")) for r in lines] == [
+                ("example-model", 1.0), (None, None)]
     assert ask('{"findings": []}') == {"findings": []}
     assert [(r["kind"], r["cost"], r["out"]) for r in lines] == [("compare", cost, 1_000_000)]
 
@@ -387,13 +395,18 @@ def test_a_reviewer_starts_once_the_checkout_is_gone(client, baked, repo, tmp_pa
     assert git(sent["worktree"], "rev-parse", "HEAD") == run["base"]
 
 
-def test_a_gone_checkouts_models_are_asked_for_in_a_result(client, baked, monkeypatch):  # noqa: F811
+def test_a_gone_checkouts_models_are_asked_for_in_its_own_result(client, baked, repo, monkeypatch):  # noqa: F811
     run, _, _ = baked
     gone, where = "/gone/bakery", []
     sbs.change(run["id"], lambda r: r.update(repo=gone))
     monkeypatch.setattr(sbs, "_listed", lambda _c, _i, cwd, *_: where.append(cwd) or [])
-    sbs.models({"command": "x", "icon": "codex", "provider": "codex"}, gone)
-    assert where == [run["entries"][0]["worktree"]]
+    other = started(client, repo, ("Codex", "small"), ("Codex", "large"))  # from there as well
+    sbs.change(other["id"], lambda r: r.update(repo=gone))
+    monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps([agent("codex", "true")]))
+    for r in (run, other):
+        assert client.post("/api/launchers/models", json={
+            "launcher": "Codex", "cwd": gone, "run": r["id"]}).json() == {"models": []}
+    assert where == [r["entries"][0]["worktree"] for r in (run, other)]
 
 
 def test_a_look_at_a_closed_reviewer_never_lands_on_the_next(client, baked, monkeypatch):  # noqa: F811

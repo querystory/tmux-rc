@@ -317,6 +317,7 @@ class SourceBody(BaseModel):
 class ModelsBody(BaseModel):
     launcher: str = Field(max_length=200)
     cwd: str = Field("~", max_length=4096)
+    run: str | None = Field(None, max_length=20)  # as in SourceBody
     account: str | None = Field(None, max_length=4096)  # as in NewWindowBody
 
 
@@ -1572,10 +1573,12 @@ def _on_account(entry: dict, account: str | None) -> str | list[str] | None:
 @app.post("/api/launchers/models")
 def launcher_models_route(body: ModelsBody):
     """A POST, as it starts the agent: a foreign page must not (BrowserOriginMiddleware)."""
-    return launcher_models(body.launcher, body.cwd, body.account)
+    run = _side_by_side(None, side_by_side.get, body.run) if body.run else None
+    return launcher_models(body.launcher, body.cwd, body.account, run)
 
 
-def launcher_models(launcher: str, cwd: str = "~", account: str | None = None):
+def launcher_models(launcher: str, cwd: str = "~", account: str | None = None,
+                    run: dict | None = None):
     """The models a side-by-side entry may name: the launcher's own, or what its agent lists."""
     entry = next((e for e in _launchers() if e["label"] == launcher), None)
     if entry is None:
@@ -1583,7 +1586,8 @@ def launcher_models(launcher: str, cwd: str = "~", account: str | None = None):
     try:
         return {"models": side_by_side.models(entry, os.path.expanduser(cwd),
                                               side_by_side.account(
-                                                  launcher, account, entry.get("provider", "")))}
+                                                  launcher, account, entry.get("provider", "")),
+                                              run)}
     except (OSError, subprocess.SubprocessError, ValueError, KeyError) as e:
         raise HTTPException(502, f"{launcher} did not list its models") from e
 
@@ -1621,8 +1625,8 @@ def side_by_side_repos():
     return {"repos": side_by_side.repos(seen)}
 
 
-def _side_by_side_pick(e: SideBySideEntry, cwd: str, path: str | None,
-                       refuse) -> tuple[dict, str | None, str | None]:
+def _side_by_side_pick(e: SideBySideEntry, cwd: str, path: str | None, refuse,
+                       run: dict | None = None) -> tuple[dict, str | None, str | None]:
     """The launcher, model and account a tap asked for, each checked against what is offered."""
     entry = next((x for x in _launchers() if x["label"] == e.launcher), None)
     if entry is None:
@@ -1633,7 +1637,8 @@ def _side_by_side_pick(e: SideBySideEntry, cwd: str, path: str | None,
         account = side_by_side.account(e.launcher, e.account, entry.get("provider", ""))
     except ValueError as gone:
         refuse(409, str(gone))
-    if e.model is not None and e.model not in launcher_models(e.launcher, cwd, account)["models"]:
+    if e.model is not None and e.model not in launcher_models(
+            e.launcher, cwd, account, run)["models"]:
         refuse(422, f"{e.launcher} does not list that model")
     return entry, e.model, account
 
@@ -1704,7 +1709,7 @@ def side_by_side_review(run_id: str, body: ReviewBody, request: Request):
                      f"run={run_id[:20]} launcher={body.launcher[:40]!r}")
     _single_pane(refuse, "a new window")
     run = _side_by_side(request, side_by_side.get, run_id)
-    picked = _side_by_side_pick(body, run["repo"], tmux.server_path(), refuse)
+    picked = _side_by_side_pick(body, run["repo"], tmux.server_path(), refuse, run)
     try:
         made = side_by_side.review(run_id, *picked, transcripts=body.transcripts,
                                    usual=body.usual)["review"]

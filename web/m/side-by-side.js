@@ -337,7 +337,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     if (mine[key]) return fit();
     if (mine[key] === null) return;
     mine[key] = null;
-    request("/api/launchers/models", JSON_POST({ launcher: p.label, cwd: q("#compare-dir").value.trim() || "~", account: p.account }), slow)
+    request("/api/launchers/models", JSON_POST({ launcher: p.label, cwd: q("#compare-dir").value.trim() || "~", account: p.account, run: reviewing?.id }), slow)
       .then((d) => { mine[key] = d.models; fit(); }, () => { mine[key] = false; }).then(paint); // false: asked again if it is chosen again
   }
   async function look(same = false) {

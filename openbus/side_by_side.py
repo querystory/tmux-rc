@@ -107,8 +107,8 @@ def stamp() -> str:
     seen, pages = [*reading], [d for r in runs() for e in everyone(r) for d in _folders(e)]
     for p in [store(), *root().glob("*/*.exit"), *pages]:
         with contextlib.suppress(OSError):  # gone as it is read, or not readable
-            seen += [(str(f), f.stat().st_mtime_ns) for f in ([p, *p.iterdir()] if p in pages
-                                                              else [p])]
+            seen += [(str(f), at.st_mtime_ns, at.st_ctime_ns)  # a copy can keep the first
+                     for f in ([p, *p.iterdir()] if p in pages else [p]) if (at := f.stat())]
     return str(hash(tuple(sorted(map(str, seen)))))  # not the newest time: one gone is a change too
 
 
@@ -319,11 +319,13 @@ def starts_on(repo: str, env: dict[str, str] | None = None) -> dict[str, str]:
                          (var, env.get(var) or ""))}
 
 
-def models(entry: dict, cwd: str, config: str | None = None) -> list[str]:
+def models(entry: dict, cwd: str, config: str | None = None,
+           run: dict | None = None) -> list[str]:
     """The models a launcher may be given: those its configuration names, else those the
     agent itself lists, run in that repository, whose own configuration may add some, and on
     the account at `config`, else in the environment of the tmux session a run from `cwd`
-    opens in, so signed in to the same one. Empty when it lists none: its default."""
+    opens in, so signed in to the same one. Empty when it lists none: its default. With a `run`,
+    as for its reviewer: in that project even once its checkout is gone."""
     if entry.get("models"):
         return entry["models"]
     if entry["icon"] not in AGENTS:
@@ -335,15 +337,15 @@ def models(entry: dict, cwd: str, config: str | None = None) -> list[str]:
         env.pop(accounts.ENV[entry["provider"]], None)
         env |= plan_usage.env_for(entry["provider"], Path(config))
     return _listed(entry["command"], entry["icon"],
-                   cwd if os.path.isdir(cwd) else _left_of(cwd), tuple(sorted(env.items())),
+                   checkout(run) if run else cwd, tuple(sorted(env.items())),
                    int(time.time() // MODELS_TTL))
 
 
-def _left_of(repo: str) -> str:
-    """A folder with the files of a checkout that is gone: a run's from it, as its reviewer is
-    chosen, whose project may name models of its own."""
-    return next((e["worktree"] for r in runs() if r["repo"] == repo for e in r["entries"]
-                 if os.path.isdir(e["worktree"])), str(Path.home()))
+def checkout(run: dict) -> str:
+    """Where the files of a run's project are: where it started from or, once that is gone, one
+    of its own worktrees."""
+    return next((d for d in (run["repo"], *(e["worktree"] for e in run["entries"]))
+                 if os.path.isdir(d)), str(Path.home()))
 
 
 @functools.lru_cache(maxsize=32)
