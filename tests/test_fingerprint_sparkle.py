@@ -163,6 +163,18 @@ def test_freehand_spinner_and_timer_frames_share_one_fingerprint():
     assert _fingerprint("Selected symbol: ◜") != _fingerprint("Selected symbol: ◠")
 
 
+def test_qwen_spinner_frames_share_one_fingerprint():
+    """Qwen Code's dots spinner leads its status row, timed or waiting, and must not
+    reparse every frame; the output and choices around it still count."""
+    for row in ("{} (8s · ↓ 52 tokens · esc to cancel)", "{} Waiting for user confirmation..."):
+        screen = "  > Sort the kites\n   › 1. Yes, allow once\n     2. No\n\n  " + row
+        assert len({_fingerprint(screen.format(g)) for g in "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"}) == 1
+        base = _fingerprint(screen.format("⠸"))
+        assert _fingerprint(screen.replace("kites", "boats").format("⠸")) != base
+        assert _fingerprint(screen.replace("2. No", "2. Always").format("⠸")) != base
+    assert _fingerprint("Braille: ⠋ x") != _fingerprint("Braille: ⠙ x")
+
+
 def _omp_frame(timer, spinner, spend, meters, tool):
     """Trimmed rows of two consecutive real 1s frames of an omp subagent run."""
     return (
