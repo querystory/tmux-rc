@@ -177,24 +177,32 @@ running, waited = {}, []
 server.agent_history.get_many = lambda ids: {i: running[i] for i in ids if i in running}
 server.agent_history.indexed = lambda _ids: {}
 server.live.running_pane = lambda entry, _watcher: entry["running"]
+server.agent_history.get = lambda sid, _account=None: {  # s4's harness can't say if it runs
+    "session_id": sid, "resume_argv": ["claude"], "cwd": "/", "running_unknown": sid == "s4"}
 async def resume(sid, _watcher, _rec):  # Live Mode's: opens a window, or says why not
     if sid != "s1":
         return {"status": "rejected", "reason": "session directory is gone"}
     watcher.states = [{"pane_id": "%40", "birth": "77", "tool": "claude", "session": "s"}]
     running[sid] = {"session_id": sid, "running": "%40"}
     return {"status": "opened", "pane_id": "%40"}
-async def ready(_watcher, pane):  # GET .../pane holds a pane marked waking till it returns
-    waited.append(pane if pane in server._waking else "unmarked")
+async def ready(_watcher, pane, _alive):  # GET .../pane holds a page marked waking till then
+    waited.append(pane if "s1" in server._waking else "unmarked")
 server.live.resume, server.restore.ready = resume, ready
 c = TestClient(server.app)
 to = lambda name: c.get(f"/api/scratch/{name}/pane").json()
-print(to("made")["session"], to("anon")["session"], to("old")["session"])  # old: archived
+print(to("made")["session"], to("anon")["session"], to("old")["session"],  # old: archived
+      to("unsure")["session"])
 tap = lambda name, s="s1": c.post(f"/api/scratch/{name}/resume?session={s}")
 r = tap("made").json()
 print(r["pane"], r["birth"], r["session"], *waited)
 print(tap("made").json()["pane"], len(waited), len(server._waking))  # a second tap
 for name, s in (("lost", "s2"), ("anon", ""), ("lost", "s1")):  # s1: not the one it names now
     print(tap(name, s).json()["detail"].replace(" ", "-"))
+# Resume's own pane, where agent-history's scan can't see it running, is still the page's.
+running.clear()
+server.live._resumed["s1"] = ("%40", "9", {}, None)
+server.tmux.pane_pid, server.tmux.pane_dead = {"%40": "9"}.get, lambda _pane: False
+print(to("made")["pane"])
 """
 
 
@@ -204,20 +212,20 @@ def test_resume_reopens_the_makers_conversation_and_the_page_follows_it(tmp_path
     # any session's. One that can't come back says why; a page with none recorded has none.
     scratch = tmp_path / "scratch"
     for name, session in (("made", "s1"), ("lost", "s2"), ("anon", None),
-                          (".archive/old", "s3")):
+                          (".archive/old", "s3"), ("unsure", "s4")):
         (scratch / name).mkdir(parents=True)
         (scratch / name / "index.html").write_text("page")
         (scratch / name / "meta.json").write_text(json.dumps(
             {"pane": "%7", **({"agent_session": session} if session else {})}))
     env = {"TMUXRC_SCRATCH_DIR": str(scratch), "XDG_STATE_HOME": str(tmp_path / "state")}
     assert _probe(env, tmp_path, RESUME, str) == [
-        "s1", "None", "None", "%40", "77", "None", "%40", "%40", "1", "0",
+        "s1", "None", "None", "None", "%40", "77", "None", "%40", "%40", "1", "0",
         "session-directory-is-gone", "no-conversation-was-recorded-for-this-page",
-        "this-page-has-changed-since-it-was-opened:-open-it-again"]
+        "this-page-has-changed-since-it-was-opened:-open-it-again", "%40"]
     # Single-pane mode shows no new window: Resume is neither offered nor run.
     single = RESUME.partition("r = tap")[0] + 'print(tap("made").status_code)'
     assert _probe({**env, "TMUXRC_TARGET": "%1"}, tmp_path, single, str) == [
-        "None", "None", "None", "409"]
+        "None", "None", "None", "None", "409"]
 
 
 def _probe(env, tmp_path, probe=PROBE, read=int):

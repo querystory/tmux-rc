@@ -591,3 +591,24 @@ def test_e2e_restored_agent_starts_on_its_recorded_account(server, tmp_path, mon
     audits.clear()
     asyncio.run(R.launch(built, watcher, lambda *a: audits.append(a)))
     assert audits == [("restore_resume", restored, "s1", "skipped: its account dir lacks it")]
+
+
+def test_ready_waits_out_an_external_wait_asks_one_read_and_ends_when_the_agent_leaves(
+        monkeypatch):
+    # Waiting on something external is busy, not the prompt; the watcher's own polling sees
+    # what follows one asked-for read; an agent that has left ends the wait at once.
+    slept, asked = [], []
+
+    async def sleep(_s):
+        slept.append(1)
+        if len(slept) == 3:
+            watcher.states[0].pop("waiting_on")
+    monkeypatch.setattr(R.asyncio, "sleep", sleep)
+    watcher = type("W", (), {"request_reparse": lambda self, pane: asked.append(pane)})()
+    watcher.states = [{"pane_id": "%5", "tool": "claude", "activity": "waiting",
+                       "waiting_on": "external"}]
+    asyncio.run(R.ready(watcher, "%5"))
+    assert (len(slept), asked) == (3, ["%5"])
+    watcher.states = []
+    asyncio.run(R.ready(watcher, "%5", alive=lambda: False))
+    assert len(slept) == 3

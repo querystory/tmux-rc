@@ -415,13 +415,18 @@ def _free(name: str, taken: set[str]) -> str:
     return f"{name}-restored{n if n > 1 else ''}"
 
 
-async def ready(watcher, pane: str) -> None:
-    """Wait for a just-resumed agent to reach its prompt in `pane`, READY seconds at most."""
+async def ready(watcher, pane: str, alive=lambda: True) -> None:
+    """Wait for a just-resumed agent to reach its prompt in `pane`, READY seconds at most,
+    or till `alive` (blocking) says its process has left. Waiting on something external is
+    still busy. One read is asked for now; the watcher's own polling sees what follows,
+    where a forced read each second would spend a model call on an unchanged screen."""
+    watcher.request_reparse(pane)
     for _ in range(READY):
         state = next((s for s in watcher.states if s.get("pane_id") == pane), {})
-        if state.get("activity") in ("idle", "waiting") and state.get("tool") in AGENT_TOOLS:
+        at_prompt = state.get("activity") in ("idle", "waiting") and \
+            state.get("tool") in AGENT_TOOLS and state.get("waiting_on") != "external"
+        if at_prompt or not await asyncio.to_thread(alive):
             return
-        watcher.request_reparse(pane)
         await asyncio.sleep(1)
 
 
