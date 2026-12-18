@@ -547,6 +547,8 @@ class Watcher:
                     "tool": s.get("tool"),
                     "tmux_active": s.get("tmux_active"),  # the pane tmux has focused
                     "activity": s.get("activity"),
+                    "snooze": s.get("snooze"),  # {"until": epoch or None}: put off by the user
+                    "birth": s.get("birth") or self._birth.get(pid),  # this pane's process
                     "idle_seconds": s.get("idle_seconds"),
                     "state_since": s.get("state_since"),  # ts state entered; client ticks it
                     "headline": s.get("headline"),

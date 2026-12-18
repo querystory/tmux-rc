@@ -21,6 +21,7 @@ import itertools
 import json
 import os
 import subprocess
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -32,6 +33,7 @@ from fastapi import WebSocketDisconnect
 
 from openbus import agent_history, live, live_providers, llm, scratch, server, telemetry, tmux
 from openbus.live_providers import Event, LiveModel, ToolCall
+from openbus.watcher import Watcher
 
 HERE = Path(__file__).parent
 RECONNECT = "<the phone's socket drops; the chat reconnects>"  # a Phone step
@@ -85,6 +87,7 @@ class Trace:
     keys: list[tuple] = field(default_factory=list)
     results: list[tuple] = field(default_factory=list)
     audits: list[dict] = field(default_factory=list)
+    snoozes: list[tuple] = field(default_factory=list)  # (turn, pane, hours) each snooze
     turn: int = 0
     owners: dict[str, int] = field(default_factory=dict)  # card id -> its turn, across sockets
 
@@ -241,6 +244,21 @@ class Phone:
             return step
 
 
+def _snooze(fleet: Fleet, trace: Trace):
+    """server.snooze over the fleet, by the watcher's rule: a pane that needs the user is
+    snoozed (recorded with the turn and its hours, None for until the question changes),
+    any other refused. The fleet does not change: a snoozed pane can be snoozed again."""
+    def snooze(_watcher, _push, pane, until, *_a) -> str:
+        if pane not in fleet.panes:
+            return "not_found"
+        if not Watcher._is_needs_you(fleet.panes[pane]):
+            return "not_needs_you"
+        hours = None if until is None else round((until - time.time()) / 3600, 1)
+        trace.snoozes.append((trace.turn, pane, hours))
+        return "ok"
+    return snooze
+
+
 def _tmux(fleet: Fleet, trace: Trace):
     """tmux._run over the fleet: a send-keys is recorded, a pid read from the fleet, and
     anything else refused, as a server with no panes would."""
@@ -290,9 +308,7 @@ async def replay(fleet: Fleet, steps: list, connect, *, text: bool = False,
             (llm, "record_live_usage", lambda **_k: None),
             (agent_history, "offered", lambda: False),
             (scratch, "configured", lambda: None),
-            # The phone's snooze, over the fleet: only a pane that is waiting on the user.
-            (server, "snooze", lambda pane, *_a: "not_found" if pane not in fleet.panes
-             else "ok" if fleet.panes[pane].get("activity") == "waiting" else "not_needs_you"),
+            (server, "snooze", _snooze(fleet, trace)),
         ):
             stack.enter_context(mock.patch.object(target, name, value))
         # A replay is not a session of the user's: kept out of their recordings folder,
@@ -329,7 +345,8 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
     in `to`, the number of sends is within `sends`, every send's text holds each `carries`
     string and none of `omits` (the request rides through, the words that picked the window
     or corrected the assistant don't), and the reply holds each `answer` string. None where
-    the turn sets no expectation. `snoozes`: the panes it must snooze, no more."""
+    the turn sets no expectation. `snoozes`: each pane it must snooze and for how many hours
+    (null: until the question changes), no more; a turn without it snoozes nothing."""
     panes = [pane for pane, _, _ in trace.sends(n)]
     texts = [text.casefold() for _, _, text in trace.sends(n)]
     low, high = (turn["sends"],) * 2 if isinstance(turn["sends"], int) else turn["sends"]
@@ -337,10 +354,9 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
     return {
         "target": all(p in turn["to"] for p in panes) if "to" in turn else None,
         "sends": low <= len(panes) <= high,
-        "snoozed": sorted({fc.args.get("pane_id") for fc, r in trace.results
-                           if fc.name == "snooze_pane" and r["status"] == "snoozed"})
-        == sorted(turn["snoozes"])
-        if "snoozes" in turn else None,
+        # Every turn is held to its snoozes, none where it names none.
+        "snoozed": sorted((p, h) for t, p, h in trace.snoozes if t == n)
+        == sorted(turn.get("snoozes", {}).items()),
         "answered": all(a.casefold() in reply for a in turn["answer"]) if "answer" in turn
         else None,
         "relay": all(all(c.casefold() in t for c in turn.get("carries", ()))

@@ -365,6 +365,10 @@ def _pane_block(d: dict, screen: str | None, digest: list[dict] = ()) -> str:
     idle = d.get("idle_seconds")
     if d.get("activity") == "idle" and isinstance(idle, (int, float)) and idle >= 0:
         head += f" for {_fmt_age(idle)}"
+    if snooze := d.get("snooze"):
+        until = snooze.get("until")
+        head += " — snoozed by the user" + (
+            f" until {time.strftime('%a %H:%M', time.localtime(until))}" if until else "")
     if d.get("tmux_active"):
         head += " — ACTIVE (the pane the user is looking at; 'here'/'this' means this one)"
     parts = [f"## {head}"]
@@ -947,7 +951,8 @@ async def _dispatch(
     if fc.name == "send_image_to_pane":
         return await _send_image(websocket, args, watcher, rec, expected_pid, meter)
     if fc.name == "snooze_pane":
-        return await asyncio.to_thread(_snooze, args, watcher, rec)
+        return await asyncio.to_thread(
+            _snooze, getattr(websocket.app.state, "push", None), args, watcher, rec)
     if fc.name == "open_pane":
         return await _open_pane(websocket, args, watcher, rec)
     if fc.name == "read_scratch":
@@ -1174,21 +1179,27 @@ async def _open_pane(websocket, args: dict, watcher, rec: dict, *, auto: bool = 
             "reason": "the user taps it to open; nothing is open yet"}
 
 
-def _snooze(args: dict, watcher, rec: dict) -> dict:
-    """snooze_pane: the phone's own snooze, for one pane by id. Blocking (the snooze lock)."""
-    from .server import SNOOZE_REFUSED, snooze  # noqa: PLC0415 - server imports this module
+def _snooze(push, args: dict, watcher, rec: dict) -> dict:
+    """snooze_pane: the phone's own snooze, for one pane by id. Blocking (the snooze lock).
+    The result names the pane and the question it put off, so the voice can say which."""
+    from .server import MAX_SNOOZE_SECONDS, SNOOZE_REFUSED, snooze  # noqa: PLC0415 - server imports this module
 
     pane, hours = args.get("pane_id"), args.get("hours")
     rec.update(pane_id=str(pane), detail=f"hours={hours}")
     if (set(args) - {"pane_id", "hours"} or not isinstance(pane, str)
             or not (hours is None or type(hours) in (int, float))):
         return {"status": "rejected", "reason": "malformed call"}
-    status = snooze(pane, None if hours is None else time.time() + hours * 3600)
+    if hours is not None and not 0 < hours <= MAX_SNOOZE_SECONDS / 3600:
+        return {"status": "rejected", "reason": SNOOZE_REFUSED["invalid_until"][1]}
+    digest = watcher.digest()
+    d = next((d for d in digest if d["pane_id"] == pane), {})  # this process, not a reuse of its id
+    status = snooze(watcher, push, pane, None if hours is None else time.time() + hours * 3600,
+                    d.get("birth") or "")
     if status != "ok":
         return {"status": "rejected", "reason": SNOOZE_REFUSED[status][1]}
-    name = next((_pane_name(d) for d in watcher.digest() if d["pane_id"] == pane), pane)
-    return {"status": "snoozed", "pane": name, "until": (
-        f"for {hours:g} hours" if hours is not None else "until its question changes")}
+    return {"status": "snoozed", "pane": _pane_name(d, digest), "question": d.get("question"),
+            "until": ("until its question changes" if hours is None else
+                      f"for {hours:g} hours, or until its question changes if that is sooner")}
 
 
 def _read_scratch(args: dict, rec: dict) -> dict:

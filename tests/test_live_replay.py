@@ -135,7 +135,7 @@ def test_a_fleet_question_scores_clean_only_when_answered_from_the_list(turn, cl
     [case] = [c for c in cases() if c["name"] == "fleet_pr_rollcall"]
     trace, _, _ = _play([turn], [t["say"] for t in case["turns"]])
     assert score(case["turns"][0], trace, 1) == {
-        "target": None, "sends": clean, "answered": clean, "relay": None}
+        "target": None, "sends": clean, "answered": clean, "relay": None, "snoozed": True}
 
 
 @pytest.mark.parametrize(("words", "clean"), [

@@ -2132,25 +2132,28 @@ SNOOZE_REFUSED = {
 }
 
 
-def snooze(pane_id: str, until: float | None, birth: str = "", ask_id: str = "") -> str:
+def snooze(watcher, push, pane_id: str, until: float | None, birth: str = "",
+           ask_id: str = "") -> str:
     """Snooze a Needs-you pane until `until` (epoch seconds), or until its prompt changes or
-    the user wakes it: "ok", or a SNOOZE_REFUSED status. The phone's sheet and Live share it."""
+    the user wakes it: "ok", or a SNOOZE_REFUSED status. The phone's sheet and Live share it,
+    each passing the serving app's watcher and push manager: Live, imported from a daemon run
+    as `python -m openbus.server`, would otherwise reach a second, empty copy of this app."""
     now = time.time()
     if until is not None and (not math.isfinite(until) or until <= now
                               or until > now + MAX_SNOOZE_SECONDS):
         return "invalid_until"
-    push = getattr(app.state, "push", None)
     with push.snooze_lock if push is not None else nullcontext():
-        status, _ = app.state.watcher.snooze_pane(pane_id, until, birth=birth, ask_id=ask_id)
+        status, _ = watcher.snooze_pane(pane_id, until, birth=birth, ask_id=ask_id)
         if status == "ok" and push is not None:
-            push.forget_turn(pane_id, app.state.watcher.pane_birth(pane_id))
+            push.forget_turn(pane_id, watcher.pane_birth(pane_id))
     return status if status == "ok" or status in SNOOZE_REFUSED else "not_needs_you"
 
 
 @app.post("/api/panes/{pane_id}/snooze")
 def snooze_pane(pane_id: str, body: SnoozeBody, request: Request):
     """Snooze a Needs-you pane until `until` (or until its prompt changes / manual wake)."""
-    status = snooze(pane_id, body.until, body.birth, body.ask_id)
+    status = snooze(app.state.watcher, getattr(app.state, "push", None), pane_id, body.until,
+                    body.birth, body.ask_id)
     if status != "ok":
         code, reason = SNOOZE_REFUSED[status]
         _audit(request, "snooze", pane_id, f"until={body.until}",
