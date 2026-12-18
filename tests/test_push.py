@@ -1333,3 +1333,5 @@ def test_a_screen_read_before_it_changed_is_read_again(_screen, monkeypatch):
     assert typed_held(w, "%1") == push.UNREAD  # nothing checked: held
     monkeypatch.setattr(push.tmux, "find_pane", timeout)
     assert typed_held(w, "%1") == push.UNREAD
+    w.use_llm = False  # with no model, no lookup to fail
+    assert typed_held(w, "%1") is None
