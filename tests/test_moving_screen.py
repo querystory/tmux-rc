@@ -170,3 +170,19 @@ def test_only_a_lone_spinner_cell_opening_a_row_is_blanked():
     for text in ("⠁ a lone dot", "⠓⠊ braille words", "pump ⠴", "⣿⣿⠿⣿ art", "* pump"):
         assert still(text) == text
     assert _fingerprint(frame(KEYED, 0)) == _fingerprint(frame(KEYED, 1))
+
+
+def test_a_square_box_s_walk_holds_the_command_above_it():
+    screen = ("────────\n$ drain {}\n┌──────────┐\n│ Run it?  │\n│ ❯ Yes    │\n│   No     │\n"
+              "└──────────┘")
+    assert picker_read(screen.format("pond"), "Run it?").digest != \
+        picker_read(screen.format("lake"), "Run it?").digest
+
+
+def test_a_box_drawn_under_the_question_s_box_is_not_left_out():
+    box = "╭──────────╮\n│ Run it?  │\n│ {}       │\n│ ❯ Yes    │\n│   No     │\n╰──────────╯"
+    ask = {"prompt": "Run it?", "answer_style": "cursor", "options": ["Yes", "No"]}
+    frame_fp = Watcher().frame_fp
+    alone = box.format("ls")
+    half = alone + "\n" + box.format("rm").rsplit("\n", 1)[0]  # its bottom edge not yet drawn
+    assert frame_fp(alone, ask) != frame_fp(half, ask)

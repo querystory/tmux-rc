@@ -278,7 +278,8 @@ def picker_read(text: str, prompt: str) -> PickerRead | None:
                                   _DIALOG_TOP_RE.finditer(visible, 0, live[0].start()))]
     row = _drawn_row(visible, live)
     box = _box(visible, live[0].end())
-    widget = box if box and row and row.end() < box.stop else slice(top, None)
+    held = box and row and row.end() < box.stop
+    widget = slice(top, box.stop if held else None)
     position = None
     if row:
         # The rows under the prompt row, cursor blanked: both it and a heading's live count
@@ -288,7 +289,10 @@ def picker_read(text: str, prompt: str) -> PickerRead | None:
         line = visible.count("\n", body_start, row.start())
         position = PickerPosition(hashlib.sha256(layout.encode()).hexdigest(),
                                   line, visible[body_start:live[1]].split("\n"))
-    digest = hashlib.sha256(visible[widget].encode()).hexdigest()
+    # Held to a box, the rows above it still count, less the marks that open them: a square
+    # box's command may be there.
+    seen = _unmarked(visible[top:box.start]) + visible[box] if held else visible[widget]
+    digest = hashlib.sha256(seen.encode()).hexdigest()
     return PickerRead(digest, row and row["label"], position)
 
 
@@ -932,7 +936,11 @@ def question_rows(question: dict, text: str) -> str:
         # A status row under the box may name the prompt too.
         held = [box for m in asked if (box := _box(visible, m.end()))
                 and all(_occurrences(option, visible[box]) for option in options)]
-        return _unmarked(visible[:held[-1].start]) + visible[held[-1]] if held else ""
+        # A box drawn under it, whole or not, may be its replacement: the whole screen then.
+        below = visible[held[-1].stop:].split("\n") if held else []
+        if not held or any(row.startswith(("╭", "┌")) for row in below):
+            return ""
+        return _unmarked(visible[:held[-1].start]) + visible[held[-1]]
     if not (drawn := list(_OPTION_ROW_RE.finditer(visible))):
         return ""
     last = drawn[-1]
