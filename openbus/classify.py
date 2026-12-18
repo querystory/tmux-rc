@@ -299,13 +299,19 @@ def marked_row(visible: str, prompt: str, options: list) -> int | None:
             or len(set(options)) != len(options)):
         return None
     marks: dict[int, list[str]] = {}
-    for line in visible[live[0].end():live[1]].split("\n"):
-        start = next((i for i, c in enumerate(line) if c.isalpha()), len(line))
-        named = _named(line[start:].rstrip(" \t│┃╎"), options)
-        if named is not None:  # its marks, less the spaces and a row number
+    for line in (row.rstrip(" \t│┃╎") for row in visible[live[0].end():live[1]].split("\n")):
+        # Its label from its first character that is no mark ("1 hour"), else from its
+        # first letter, past a row number ("1. Yes").
+        starts = [next((i for i, c in enumerate(line) if is_label(c)), len(line))
+                  for is_label in (str.isalnum, str.isalpha)]
+        start, named = next(((at, n) for at in starts if (n := _named(line[at:], options))),
+                            (0, None))
+        if named is not None:  # its marks, less the spaces, a frame and a row number
             marks.setdefault(options.index(named), []).append(
-                "".join(c for c in line[:start] if not (c.isspace() or c.isdigit() or c in ".)")))
-    if sorted(marks) != list(range(len(options))) or any(len(m) > 1 for m in marks.values()):
+                "".join(c for c in line[:start]
+                        if not (c.isspace() or c.isdigit() or c in ".)│┃╎")))
+    # Every option once, in the order the screen draws them: the index is the model's.
+    if list(marks) != list(range(len(options))) or any(len(m) > 1 for m in marks.values()):
         return None
     drawn = [m for (m,) in marks.values()]
     alone = [i for i, mark in enumerate(drawn) if mark and drawn.count(mark) == 1

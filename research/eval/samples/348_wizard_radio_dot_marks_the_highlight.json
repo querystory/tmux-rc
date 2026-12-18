@@ -1,0 +1,21 @@
+{
+  "description": "Invented setup wizard in a shell, drawn as a ◆ prompt row over radio rows: the highlight is a filled dot (●) on one row, the others hollow (○), with no prompt glyph and no key-hint footer. It is a cursor picker walked with arrows and Enter, and the model's selected is the dotted row; classify.marked_row confirms that index from the dot alone, so a tap can walk it.",
+  "current_command": "node",
+  "capture": "\u001e[visible screen]\u001f\n$ npx bell-setup\n┌  bell-setup\n│\n◇  Project folder?\n│  ./chimes\n│\n◆  May the helper ring the bell?\n│  ○ Ring once\n│  ● Ring always\n│  ○ Leave it\n└\n",
+  "expected": {
+    "tool": "shell",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "question": {
+      "present": true,
+      "answer_style": "cursor",
+      "selected": 1,
+      "keymap": {
+        "next": "Down",
+        "prev": "Up",
+        "select": "Enter",
+        "search": false
+      }
+    }
+  }
+}
