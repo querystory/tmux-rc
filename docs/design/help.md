@@ -75,7 +75,7 @@ it landed in one of the person's unrelated sessions. The session is for every ag
 on its own behalf, and it is a tmux session rather than a process in the daemon for
 introspection: what tmux-rc does for itself runs in plain view, as panes the person can open,
 read and message. A sign-in or permission prompt then shows where they can answer it, and the
-daemon needs no code to supervise it. The list leaves that session out unless it is picked from
+daemon needs no code to supervise it. None of the person's own work opens there, and the list leaves that session out unless it is picked from
 the Session menu or a pane in it needs you, so the list stays the person's own; a link that
 names the pane, the card or a page's Open, still opens it, because hiding it from reach would
 defeat the point.

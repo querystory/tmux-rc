@@ -40,4 +40,6 @@ test("the app's own session is left out of the list unless picked or it needs yo
   assert.equal(listed(own, INTERNAL), true);
   assert.equal(listed({ ...own, activity: "waiting", waiting_on: "user" }, ""), true);
   assert.equal(listed({ ...idle, session: "work" }, ""), true);
+  assert.equal(listed({ ...idle, session: `lab:${INTERNAL}` }, ""), false); // another machine's
+  assert.equal(listed({ ...idle, session: `lab:${INTERNAL}` }, `lab:${INTERNAL}`), true);
 });

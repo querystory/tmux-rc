@@ -154,7 +154,7 @@ def test_it_starts_on_an_account_with_plan_left(tap, monkeypatch):
     usual = str(tap.work / "usual")
     listed = [{"dir": d, "name": n, "provider": "claude", "signed_in": True}
               for d, n in ((usual, "Library"), ("/other", "Museum"))]
-    monkeypatch.setattr(help_session.side_by_side, "starts_on", lambda _cwd: {"claude": usual})
+    monkeypatch.setattr(help_session.side_by_side, "starts_on", lambda *_a: {"claude": usual})
     monkeypatch.setattr(help_session.accounts, "profiles", lambda: listed)
     look = help_session.account
     assert look(LAUNCHER, "/", []) is None
@@ -173,6 +173,15 @@ def test_it_starts_on_an_account_with_plan_left(tap, monkeypatch):
     pane, _ = tap()
     command = tmux.run("display-message", "-p", "-t", pane, "#{pane_start_command}")
     assert "CLAUDE_CONFIG_DIR=/other" in command
+
+
+def test_it_reads_the_account_of_the_session_it_opens_in(tap, tmp_path, monkeypatch):
+    own, spare = str(tmp_path / "own"), str(tmp_path / "spare")
+    tmux.new_session(live.INTERNAL, str(tmp_path), "sleep 30")
+    tmux.run("set-environment", "-t", live.INTERNAL, "CLAUDE_CONFIG_DIR", own)
+    monkeypatch.setattr(help_session.accounts, "profiles", lambda: [
+        {"dir": d, "name": d, "provider": "claude", "signed_in": True} for d in (own, spare)])
+    assert help_session.account(LAUNCHER, str(tap.work), [out(own)]) == spare
 
 
 def test_a_session_out_of_plan_says_so(tap):

@@ -38,12 +38,14 @@ def session() -> tuple[str, str] | None:
 
 def account(launcher: dict, cwd: str, usage: list[dict]) -> str | None:
     """Another signed-in account (its config dir) when the plan of the one the launcher would
-    start on in `cwd` is used up, as plan usage has it; None to leave that be."""
+    start on in `cwd`, in the app's own session, is used up, as plan usage has it; None to
+    leave that be."""
     provider = launcher.get("provider")
     until = {d: max(ends) / 1000 for a in usage if a["provider"] == provider for d in a["dirs"]
              if (ends := [w["resets_at"] for w in a["windows"]  # "7d Fable" limits one model
                           if w["pct"] >= 100 and " " not in w["window"]])}
-    if side_by_side.starts_on(cwd).get(provider) not in until:
+    env = {**tmux.show_env(), **tmux.show_env(live.INTERNAL)}  # {} while it is missing
+    if side_by_side.starts_on(cwd, env).get(provider) not in until:
         return None
     names = {p["dir"]: p["name"] for p in accounts.profiles()
              if p["provider"] == provider and p["signed_in"]}

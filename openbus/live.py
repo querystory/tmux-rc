@@ -1420,16 +1420,17 @@ def open_window(name: str, argv: list[str], cwd: str, near: str = "",
 def session_for(panes, cwd: str, home: str = "") -> str | None:
     """The tmux session to open a resumed agent in: one already working in or under its
     directory (no `cwd`: none is), else `home` if it exists, else (no `home`) the session of
-    the active window, else any."""
-    if not panes:
-        return None
-    for p in panes:
+    the active window, else any. The app's own session (INTERNAL) is never picked for the
+    person's work, only named as `home`."""
+    theirs = [p for p in panes if p.session != INTERNAL]
+    for p in theirs:
         if cwd and p.cwd and (p.cwd == cwd or p.cwd.startswith(cwd.rstrip("/") + "/")):
             return p.session
     if home:
         return home if any(p.session == home for p in panes) else None
-    active = next((p for p in panes if p.window_active == "1" and p.pane_active == "1"), panes[0])
-    return active.session
+    active = next((p for p in theirs if p.window_active == "1" and p.pane_active == "1"),
+                  theirs[0] if theirs else None)
+    return active and active.session
 
 
 _HISTORY_TOOLS = {"find_sessions": _find_sessions, "resume_session": _resume_session}
