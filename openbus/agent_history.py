@@ -109,11 +109,12 @@ def codex_home(entry: dict) -> str | None:
 def get_many(session_ids: list[str]) -> dict[str, dict] | None:
     """get for several sessions, sharing one liveness scan: {session_id: entry}, an
     unknown id left out; None if agent-history is unavailable or failed. Liveness is
-    scanned across every default account, as for live(), and also in an inherited
-    CLAUDE_CONFIG_DIR outside them, which no default scan sees: a writer is running if
-    either scan finds it so, and has exited only if both say so. One scan cannot vouch
-    for the other's account, so a writer the extra scan failed on, or could not check
-    (`running_unknown`), stays unknown rather than looking like a confirmed exit."""
+    scanned across every default account, as for live(), and also in each Claude config
+    dir outside them that no default scan sees: an inherited CLAUDE_CONFIG_DIR, and the
+    account a writer not seen running was written in (one a pane chose for itself). A
+    writer is running if any scan finds it so, and has exited only if all say so. One
+    scan cannot vouch for another's account, so a writer an extra scan failed on, or
+    could not check (`running_unknown`), stays unknown rather than a confirmed exit."""
     exe = binary()
     if not exe:
         return None
@@ -121,8 +122,12 @@ def get_many(session_ids: list[str]) -> dict[str, dict] | None:
         return {}
     env = _every_account()
     found = _get(exe, session_ids, env)
-    extra = os.environ.get("CLAUDE_CONFIG_DIR")
-    if found is not None and extra and not _default_account(extra):
+    if found is None:
+        return None
+    extras = {os.environ.get("CLAUDE_CONFIG_DIR")} | {
+        account_of(e) for e in found.values()
+        if e.get("harness") == "claude" and not e.get("running")}
+    for extra in sorted(d for d in extras if d and not _default_account(d)):
         other = _get(exe, session_ids, {**env, "CLAUDE_CONFIG_DIR": extra})
         for sid in session_ids if other is None else other:
             e, mine = (other or {}).get(sid), found.get(sid)

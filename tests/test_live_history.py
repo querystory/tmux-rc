@@ -406,6 +406,14 @@ def test_client_runs_the_binary_with_a_literal_query(monkeypatch, tmp_path):
     fake.write_text('#!/bin/sh\n[ -n "$CLAUDE_CONFIG_DIR" ] && exit 2\n'
                     'printf \'{"session_id":"x"}\\n\'\n')
     assert agent_history.get_many(["x"]) == {"x": quiet}
+    # An account only the writer's pane chose, the daemon having none, is scanned too.
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR")
+    src = tmp_path / "solo" / "projects" / "p" / "x.jsonl"
+    fake.write_text('#!/bin/sh\n'
+                    f'[ "$CLAUDE_CONFIG_DIR" = "{tmp_path / "solo"}" ] && r=\',"running":1\'\n'
+                    'printf \'{"session_id":"x","harness":"claude","source":"%s"%s}\\n\' '
+                    f'"{src}" "$r"\n')
+    assert agent_history.get_many(["x"])["x"]["running"] == 1
     monkeypatch.setenv("TMUXRC_AGENT_HISTORY", str(tmp_path / "missing"))
     assert agent_history.binary() is None and agent_history.resolve("q") is None
 
