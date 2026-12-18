@@ -353,7 +353,10 @@ the last read and the keys going in can still take the Enter: tmux has no
 compare-and-send, the same gap a tapped answer has.
 
 **The check is on the server**, so the pane composer, a sidebar Reply, a scratch page's
-box and its Send-to sheet all get it through the one route. Live Mode types for the
+box and its Send-to sheet all get it through the one route. **Send anyway** is offered only
+in the pane's composer and a sidebar Reply, and only while that composer holds the held
+draft alone: a scratch message also carries a page and a screenshot the user can change
+while it is checked, so there it says Held and goes again as a new, checked send. Live Mode types for the
 user too: there `type_in_pane` with its Enter is refused with the reason, and the model is
 told to type the option's own number or key without Enter, or press keys, which are
 deliberate picks. A push notification's buttons are answers, so they are not held.

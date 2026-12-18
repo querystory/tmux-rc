@@ -1123,7 +1123,7 @@ $("viewer-move").onchange = async () => {
 // theme the frame is shown in (its color-scheme, which a page's prefers-color-scheme follows),
 // and attaches it as a pasted image.
 const shotChip = (on) => { $("viewer-shot").setAttribute("aria-pressed", on); text($("viewer-shot"), on ? "Screenshot attached ✕" : "Attach screenshot"); };
-$("viewer-shot").onclick = () => { notice(); shotChip($("viewer-shot").getAttribute("aria-pressed") !== "true"); }; // an offer to send anyway was for the message as it was
+$("viewer-shot").onclick = () => shotChip($("viewer-shot").getAttribute("aria-pressed") !== "true");
 let viewerSize = "";
 const viewerShot = () => $("viewer-shot").getAttribute("aria-pressed") === "true" && `${viewerSize || `${innerWidth}x${innerHeight}`}@${Math.min(3, Math.round(devicePixelRatio) || 1)}${getComputedStyle(viewer).colorScheme.includes("dark") ? " dark" : ""}`;
 const viewerKey = (p) => `${p.pane_id}@${p.birth}`; // a pane recycled under its id is another agent, with no draft
@@ -2264,12 +2264,15 @@ async function compose(id, value, birth, fields = {}) {
     if (secret) { if (active === id && !value.value) value.value = sent; } // the one field is the open pane's
     else owner.replace([...owner.adopt(sent), ...typed.length ? [{ text: "\n" }] : [], ...typed]);
     if (error?.status === 404 && launched?.id === id) leaveMissingPane(id);
-    // Held (push.typed_held): nothing went, the draft is back, and one more tap sends it, into
-    // the incarnation the server checked, and unchecked only while it is still that draft alone.
+    // Held (push.typed_held): nothing went, and the draft is back. Where it went back alone
+    // into the composer it came from (not a scratch message, whose page and screenshot can
+    // change meanwhile), one more tap sends it into the incarnation the server checked,
+    // unchecked only while it is still that draft unedited. Cancelling the Reply withdraws it.
     if (!error?.held) notice(KEPT);
     else {
+      const offer = owner === value && !typed.length && !fields.scratch;
       if (active === id) text($("draft-status"), "Held");
-      notice(`Held, not sent. ${error.detail} Pick on its card${typed.length ? "" : ", or send it anyway"}.`, 0, !typed.length && ["Send anyway", () => compose(id, owner, error.birth, { ...fields, ...same(owner.segments(), sent) && { anyway: "1" } })]);
+      notice(`Held, not sent. ${error.detail} Pick on its card${offer ? ", or send it anyway" : ""}.`, 0, offer && ["Send anyway", () => compose(id, owner, error.birth, same(owner.segments(), sent) ? { anyway: "1" } : {})]);
     }
     settle(false); return error?.held ? null : false; // last: it renders, and a render that throws must not lose the draft
   } finally { sending = false; render(); }
