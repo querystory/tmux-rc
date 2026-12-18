@@ -164,15 +164,15 @@ def test_freehand_spinner_and_timer_frames_share_one_fingerprint():
 
 
 def test_qwen_spinner_frames_share_one_fingerprint():
-    """Qwen Code's dots spinner leads its status row, timed or waiting, and must not
-    reparse every frame; the output and choices around it still count."""
-    for row in ("{} (8s · ↓ 52 tokens · esc to cancel)", "{} Waiting for user confirmation..."):
-        screen = "  > Sort the kites\n   › 1. Yes, allow once\n     2. No\n\n  " + row
-        assert len({_fingerprint(screen.format(g)) for g in "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"}) == 1
-        base = _fingerprint(screen.format("⠸"))
-        assert _fingerprint(screen.replace("kites", "boats").format("⠸")) != base
-        assert _fingerprint(screen.replace("2. No", "2. Always").format("⠸")) != base
-    for text in ("Braille: {} x", "{} (selected)"):  # braille anywhere else is content
+    """Qwen Code's dots spinner leads its working row's timer and must not reparse every
+    frame; the output and choices around it still count."""
+    screen = "  > Sort the kites\n   › 1. Yes, allow once\n     2. No\n\n  {} (8s · ↓ 52 tokens)"
+    assert len({_fingerprint(screen.format(g)) for g in "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"}) == 1
+    base = _fingerprint(screen.format("⠸"))
+    assert _fingerprint(screen.replace("kites", "boats").format("⠸")) != base
+    assert _fingerprint(screen.replace("2. No", "2. Always").format("⠸")) != base
+    # braille anywhere else is content
+    for text in ("Braille: {} x", "{} (selected)", "{} Pending review..."):
         assert _fingerprint(text.format("⠋")) != _fingerprint(text.format("⠙"))
 
 
