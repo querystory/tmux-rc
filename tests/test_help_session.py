@@ -7,7 +7,7 @@ import shutil
 import pytest
 from fastapi.testclient import TestClient
 
-from openbus import help_session, live, server, tmux
+from openbus import help_session, live, scratch, server, tmux
 from tests.test_new_session import sock  # noqa: F401  (a fixture: a private tmux socket)
 
 LAUNCHER = {"label": "Claude", "icon": "claude", "provider": "claude", "command": "sleep 30 #"}
@@ -73,7 +73,14 @@ def test_a_tap_once_it_is_done_asks_it_again_and_nobody_else(tap):
     assert tap(activity="idle") == (pane, "again")
     assert tap(activity="idle") == (pane, "working")  # the second of two quick taps
     assert tap.sent == [(*help_session.session(), help_session.AGAIN)]
-    assert meta(tap)["updating"]
+    waits(tap)
+
+
+def waits(tap):
+    """The link shows scratch's placeholder until the new run's page lands, never the last."""
+    assert not (tap.page / "index.html").exists()
+    assert "updating" not in meta(tap)
+    assert scratch.read(tap.page.parent, tap.page)["pending"]
 
 
 def test_each_run_starts_without_the_last_ones_data(tap):
@@ -134,7 +141,7 @@ def test_a_closed_session_is_started_anew_over_the_last_page(tap):
     assert how == "started"
     assert pane != first
     assert meta(tap)["pane"] == pane
-    assert meta(tap)["updating"]
+    waits(tap)
 
 
 def test_a_page_of_the_same_name_that_is_not_its_own_is_left_alone(tap):

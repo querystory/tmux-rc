@@ -510,7 +510,7 @@ function updateRow(button, pane) {
   text(button.querySelector(".row-details"), [pane.tool, pane.model, pane.window_index !== "" && pane.window_index != null ? `Window ${pane.window_index}` : ""].filter(Boolean).join(" / "));
 }
 // Help, beside Needs you once enough waits there: an agent maps it all on one scratch page
-// (docs/design/help.md), which opens at once, as a placeholder the first time.
+// (docs/design/help.md), which opens at once, as a placeholder until the run's page lands.
 const piledUp = () => panes.filter(asks).length >= 4;
 function helpButton(button = document.createElement("button")) {
   Object.assign(button, { type: "button", className: "help-btn", title: "Map what needs you on one page", innerHTML: `${licon("circleHelp", 14)}Help` });

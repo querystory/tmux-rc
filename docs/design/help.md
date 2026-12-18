@@ -73,8 +73,21 @@ There is one Help session. tmux holds the mark on its pane, so it is found again
 daemon restarts. A tap while it works opens the page. A tap once it is idle types one fixed
 line into it, and that is the only pane the route can type into: the mark, the process id and
 the app's own reading of the pane must all agree first. The page has one address, so a pinned or
-shared link always shows the latest; between a tap and the new page the last one stays up,
-marked as updating.
+shared link always shows the latest.
+
+## Why a tap waits for the new page
+
+Each run starts by removing the last page, so from the tap until this run's page lands the link
+shows scratch's placeholder: who is making it and what that session is doing, turning into the
+page by itself. Keeping the last page up, marked as updating, looked kinder and was not: it opens
+at once, its cards look current, and the person acted on hours-old ones, such as a sign-in they
+had already done. A page of decisions is only worth its freshness, so a wait is better than a
+wrong answer. What a run needs of the last page, the questions it asked, is kept apart from it.
+
+Removing the file, rather than teaching the viewer that an updating Help page is a placeholder,
+reuses the state scratch already has for a page in progress and adds none. The cost is that a
+run that fails leaves no page. The placeholder says so: it follows the Help session, says when
+it has stopped, and links it, where the agent's error is; the next tap asks it again.
 
 ## When a question moves on
 

@@ -58,7 +58,8 @@ def account(launcher: dict, cwd: str, usage: list[dict]) -> str | None:
 def start(launcher: dict, root: Path, states: list[dict], app: str, usage: list[dict],
           send: Callable[[str, str, str], None]) -> tuple[str, str]:
     """The Help session's pane, and what the tap did: "started" it, asked it "again", or found
-    it "working". Its page's meta.json is written here, so the link shows something at once.
+    it "working". Its page's meta.json is written here, and a new run's page waits for that run,
+    so the link shows the scratch placeholder at once.
     `send(pane, pid, text)` types, and only ever into the session started here."""
     global _asked  # noqa: PLW0603 - one session, so one clock
     with _ONE:
@@ -100,12 +101,12 @@ def start(launcher: dict, root: Path, states: list[dict], app: str, usage: list[
             pane, _ = live.open_window("Help", command, cwd, home=side_by_side.home(cwd))
             tmux.run("set-option", "-p", "-t", pane, MARK, "1")
             how = "started"
+        folder.mkdir(exist_ok=True)
         if how != "working":  # else its page was deleted meanwhile
             _asked = time.time()
-        folder.mkdir(exist_ok=True)
-        drawn = (folder / "index.html").exists()
-        help_page.note(folder, pane, made_by="help",
-                       updating="Reading every session" if drawn else "",
-                       **({} if drawn else {"description": "What to decide, what is stuck behind "
-                                            "it and what you get. Reading every session now."}))
+            # The link waits for this run's page: the last one's cards are hours old.
+            (folder / "index.html").unlink(missing_ok=True)
+        help_page.note(folder, pane, made_by="help", updating="",
+                       description="What to decide, what is stuck behind it and what you get. "
+                                   "Reading every session now.")
         return pane, how
