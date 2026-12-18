@@ -72,8 +72,8 @@ failure offers a one-tap **Fall back to AI Handoff** instead of ending at an err
 - **Untrusted transcript data:** The compaction prompt frames `<transcript>` and `<screen>`
   as untrusted historical data; target-only compaction disables tools or enforces read-only
   sandboxing so prompt injections in tool output cannot execute.
-- **Non-destructive:** The source pane stays untouched; **Exit the old pane** (`/exit`) is
-  always an explicit tap guarded by pane incarnation.
+- **Non-destructive:** The source pane stays untouched and is always closed manually by the
+  user (never via automated `/exit` keystrokes that could submit an unsent draft).
 - **No silent failover:** Moving across vendors is always user-initiated with explicit vendor
   disclosure.
 

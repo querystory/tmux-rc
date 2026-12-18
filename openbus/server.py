@@ -278,7 +278,6 @@ class WheelBody(BaseModel):
 class ExpungeBody(BaseModel):
     session_id: str  # the session the confirmation named; refused if the pane's has changed
     birth: str  # the pane incarnation the menu was drawn for (its `birth` in /api/state)
-    agent_token: str = ""  # live foreground agent identity (tool:pid:start) for unbound panes
 
 
 class StaleStopBody(BaseModel):
@@ -2319,7 +2318,10 @@ def expunge_session(pane_id: str, body: ExpungeBody, request: Request):
                 agent_tok = f"{s.harness}:{s.pid}:{s.start}"
                 result = expunge.expunge(s)
                 handoff.purge_session(
-                    s.session_id, agent_tok, harness=s.harness, account=str(s.root),
+                    s.session_id,
+                    agent_tok,
+                    harness=s.harness,
+                    account=handoff.canonical_account(s.root),
                 )
                 _EXPUNGED_SOURCES.add((agent_tok, s.session_id))
         finally:  # the window is closed, so a failed step gets no second try to reach this
@@ -2512,7 +2514,6 @@ def handoff_options(pane_id: str, birth: str):
         "source_harness": tool,
         "session_id": source.session_id,
         "agent_token": live.token,
-        "can_exit": tool in handoff.EXIT_SUPPORTED,
         "evidence_kind": source.evidence_kind,
         "size": source.raw_bytes,
         "cwd": cwd,
@@ -2667,11 +2668,12 @@ def _move_handoff(pane_id: str, body: MoveBody, request: Request):
             _reverify_source(pane.id, body.birth, live.token, live_sid)
         except HTTPException as e:
             _refuse(request, "move_session", detail, e.status_code, e.detail)
+        source_acct = handoff.canonical_account(session.root) if session else ""
         try:
             hid, brief_path = handoff.save_brief(exact_brief, {
                 "from_harness": tool,
                 "from_session": source_sid,
-                "from_account": str(session.root) if session else "",
+                "from_account": source_acct,
                 "from_agent": live.token,
                 "from_pane": pane.id,
                 "to_harness": to,
@@ -2712,7 +2714,7 @@ def _move_handoff(pane_id: str, body: MoveBody, request: Request):
                     "mode": "handoff",
                     "from_harness": tool,
                     "from_session": source_sid,
-                    "from_account": str(session.root) if session else "",
+                    "from_account": source_acct,
                     "from_agent": live.token,
                     "from_pane": pane.id,
                     "to_harness": to,
@@ -2817,7 +2819,7 @@ def _move(pane_id: str, body: MoveBody, request: Request):
                     "mode": "native",
                     "from_harness": s.harness,
                     "from_session": s.session_id,
-                    "from_account": str(s.root),
+                    "from_account": handoff.canonical_account(s.root),
                     "from_pane": pane.id,
                     "to_harness": to,
                     "to_pane": new,
@@ -2830,40 +2832,16 @@ def _move(pane_id: str, body: MoveBody, request: Request):
     return out
 
 
-def _exit_target(pane_id: str, birth: str, session_id: str, agent_token: str = ""):
-    if not session_id and not agent_token:
-        raise HTTPException(400, "session_id or agent_token is required")
-    if session_id and not agent_token:
-        pane, s, _ = _pane_session(pane_id, birth, session_id)
-        tool = s.harness
-    else:
-        pane, _, _, live, _, _ = _handoff_pane(
-            pane_id, birth, session_id, agent_token, check_session=True,
-        )
-        tool = live.tool
-    # Refuse automated /exit unless the agent's composer is proven empty: typing /exit after an
-    # unsent draft would append it to the draft and submit it to the source model.
-    try:
-        screen = tmux.capture_pane(pane.id, mark_dim=True)
-    except (OSError, subprocess.CalledProcessError) as e:
-        raise HTTPException(409, "could not verify the old pane's prompt; close it manually") from e
-    if not handoff.empty_exit_prompt(screen, tool):
-        raise HTTPException(
-            409,
-            "the old pane is not at an empty prompt (or has an unsent draft); close it manually",
-        )
-    return pane
-
-
 @app.post("/api/panes/{pane_id}/exit")
 def exit_agent(pane_id: str, body: ExpungeBody, request: Request):
-    """Type the agent's own /exit into the pane a move left behind: bound to its incarnation
-    and live foreground agent identity. Never a kill: the agent ends as if typed."""
+    """Type the agent's own /exit (Claude Code's and Codex's alike) into the pane a move
+    left behind: only while it is the incarnation and runs the session the client names.
+    Never a kill: the agent ends as if the user had typed it."""
     detail = f"session={body.session_id[:64]}"
     try:
-        def same():  # again under the pane's send lock: the agent may have exited meanwhile
-            _exit_target(pane_id, body.birth, body.session_id, body.agent_token)
-        pane = _exit_target(pane_id, body.birth, body.session_id, body.agent_token)
+        def same():  # again under the pane's send lock: the agent may have exited while it waited
+            _pane_session(pane_id, body.birth, body.session_id)
+        pane, _, _ = _pane_session(pane_id, body.birth, body.session_id)
         tmux.send_keys(pane.id, "/exit", expected_pid=pane.pid, guard=same)
     except HTTPException as e:
         _refuse(request, "exit_agent", detail, e.status_code, e.detail)

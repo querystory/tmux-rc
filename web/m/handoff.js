@@ -354,30 +354,14 @@ export function setupHandoff({ request, post, accounts, licon, notice, paneUrl, 
 
   function renderDone(newPaneId, warning = "", started = true) {
     const t = S.target, acct = S.account;
-    const canExit = Boolean(started && S.options.can_exit);
     $("move-title").textContent = started ? `Moved to ${t.label}` : `Starting ${t.label}`;
     const note = warning ? ` Note: ${warning}.` : "";
-    const lead = !started
-      ? `${t.label} was opened${acct ? ` on ${acct.name}` : ""} in a new window, but has not finished starting yet. Check the new window before closing this one.${note}`
-      : canExit
-        ? `${t.label} is running it${acct ? ` on ${acct.name}` : ""} in a new window. This window still runs until it exits.${note}`
-        : `${t.label} is running it${acct ? ` on ${acct.name}` : ""} in a new window. Close the old window manually when you are ready.${note}`;
-    const choices = [["Go to the new window", "", () => go(newPaneId)]];
-    if (canExit) {
-      choices.push(["Exit the old pane", "Types /exit here, then goes to the new window", async () => {
-        try {
-          await post(paneUrl(S.pane.pane_id, "exit"), {
-            birth: S.pane.birth,
-            session_id: S.options.session_id || "",
-            agent_token: S.options.agent_token || "",
-          });
-        } catch (error) {
-          failed("exit the old pane", "the old pane may have exited.", error);
-        }
-        go(newPaneId);
-      }]);
-    }
-    showChoices(lead, choices);
+    // Cross-harness moves always leave the source pane untouched for manual close so an unsent
+    // draft in the source composer is never submitted by automated keystrokes.
+    const lead = started
+      ? `${t.label} is running it${acct ? ` on ${acct.name}` : ""} in a new window. Close the old window manually when you are ready.${note}`
+      : `${t.label} was opened${acct ? ` on ${acct.name}` : ""} in a new window, but has not finished starting yet. Check the new window before closing the old one manually.${note}`;
+    showChoices(lead, [["Go to the new window", "", () => go(newPaneId)]]);
   }
 
   async function open(pane) {

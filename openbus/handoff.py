@@ -1288,7 +1288,10 @@ def save_brief(brief: str, meta: dict) -> tuple[str, Path]:
     hid = secrets.token_hex(8)
     out = root / f"{hid}.md"
     accounts.confined([out], root)
-    header = json.dumps(meta, sort_keys=True)
+    stored = dict(meta)
+    if stored.get("from_account"):
+        stored["from_account"] = canonical_account(stored["from_account"])
+    header = json.dumps(stored, sort_keys=True)
     content = f"{_HEADER_PREFIX}{header} -->\n\n{brief}\n"
     fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -1339,7 +1342,10 @@ def record_lineage(entry: dict) -> None:
             data = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(data, list):
                 rows = data
-        rows.append(entry)
+        stored = dict(entry)
+        if stored.get("from_account"):
+            stored["from_account"] = canonical_account(stored["from_account"])
+        rows.append(stored)
         _write_lineage(path, rows[-LINEAGE_CAP:])
 
 
@@ -1369,53 +1375,15 @@ def _brief_meta(path: Path) -> dict:
     return meta if isinstance(meta, dict) else {}
 
 
-EXIT_SUPPORTED = frozenset({"claude", "codex", "gemini", "antigravity", "opencode"})
-
-
-def empty_exit_prompt(screen: str, tool: str) -> bool:
-    """Whether `screen` proves `tool`'s composer is completely empty (safe to type `/exit`).
-    Reuses `classify._empty_composer` and adds strict box-boundary checks so multiline drafts
-    whose last line looks like a bare prompt glyph are never mistaken for an empty prompt."""
-    if tool not in EXIT_SUPPORTED or not classify._empty_composer(screen, tool):  # noqa: SLF001
-        return False
-    vis = screen.rsplit(tmux.VISIBLE_SCREEN, 1)[-1]
-    clean = tmux.strip_dim(vis).split("\n")
-    typed = classify._DIM_SPAN_RE.sub(  # noqa: SLF001 - strip dim hint text without adding regex
-        lambda m: "\n" * m[1].count("\n") + " " * (len(m[1]) - m[1].count("\n")), vis,
-    ).replace(tmux.DIM_CLOSE, "").split("\n")
-    if tool == "claude":
-        row = next(
-            (i for i in reversed(range(len(clean))) if classify._PROMPT_LINE_RE.match(clean[i])),  # noqa: SLF001
-            None,
-        )
-        if row is None:
-            return False
-        top = next(
-            (i for i in range(row - 1, -1, -1) if classify._RULE_LINE_RE.match(clean[i])),  # noqa: SLF001
-            None,
-        )
-        end = next(
-            (i for i in range(row + 1, len(clean)) if classify._RULE_LINE_RE.match(clean[i])),  # noqa: SLF001
-            None,
-        )
-        if top is None or end is None:
-            return False
-        # Every row inside Claude's top..bottom composer box must be empty (aside from the single
-        # bare prompt glyph on `row`), blocking multiline drafts above a bare continuation `❯`.
-        return not any(
-            typed[i].strip(" \t\xa0│") for i in (*range(top + 1, row), *range(row + 1, end))
-        )
-    if tool == "codex":
-        row = next(
-            (i for i in reversed(range(len(clean))) if classify._PROMPT_LINE_RE.match(clean[i])),  # noqa: SLF001
-            None,
-        )
-        if row is None:
-            return False
-        # A continuation line directly below a typed `› ...` draft line is not an empty prompt.
-        if row > 0 and classify._PROMPT_LINE_RE.match(clean[row - 1]):  # noqa: SLF001
-            return False
-    return True
+def canonical_account(path: str | Path | None) -> str:
+    """Resolve an account directory to its canonical real path at capture time so later symlink
+    repointing cannot reassign ownership of saved briefs or lineage entries."""
+    if not path:
+        return ""
+    try:
+        return os.path.realpath(path)
+    except OSError:
+        return str(path)
 
 
 def _same_dir(a: str, b: str) -> bool:
@@ -1459,6 +1427,7 @@ def purge_session(
     pre-conversation agent incarnation (`agent_token`). Raises OSError on removal failure."""
     if not session_id and not agent_token:
         return 0
+    account = canonical_account(account)
     removed = 0
     with _LOCK:
         root = accounts.store_path().with_name("handoffs")

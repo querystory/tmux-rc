@@ -799,15 +799,16 @@ def test_save_prune_pre_session_purge_and_strict_launch_argv(tmp_path, monkeypat
         "id": conv_a_id, "at": int(time.time()),
         "from_session": "conv-A", "from_agent": "claude:4243:100",
     })
-    # Account symlink alias MUST be purged alongside real dir, while a separate account survives
-    real_acct = tmp_path / "acct-real"
-    real_acct.mkdir()
+    # Account symlink alias is canonicalized at save time: repointing the alias later must NOT
+    # reassign ownership (expunging B deletes only B; expunging A still deletes A's alias brief).
+    acct_a = tmp_path / "acct-a"
+    acct_a.mkdir()
+    acct_b = tmp_path / "acct-b"
+    acct_b.mkdir()
     alias_acct = tmp_path / "acct-alias"
-    alias_acct.symlink_to(real_acct)
-    other_acct = tmp_path / "acct-other"
-    other_acct.mkdir()
+    alias_acct.symlink_to(acct_a)
     alias_id, alias_path = handoff.save_brief(
-        "Handoff from Claude Code:\nSaved via symlink alias",
+        "Handoff from Claude Code:\nSaved via symlink alias to A",
         {"from_harness": "claude", "from_session": SID,
          "from_account": str(alias_acct), "from_agent": "claude:4243:100"},
     )
@@ -816,22 +817,31 @@ def test_save_prune_pre_session_purge_and_strict_launch_argv(tmp_path, monkeypat
         "from_session": SID, "from_account": str(alias_acct),
     })
     copy_id, copy_path = handoff.save_brief(
-        "Handoff from Claude Code:\nOther account copy",
+        "Handoff from Claude Code:\nAccount B copy",
         {"from_harness": "claude", "from_session": SID,
-         "from_account": str(other_acct), "from_agent": "claude:9999:200"},
+         "from_account": str(acct_b), "from_agent": "claude:9999:200"},
     )
     handoff.record_lineage({
         "id": copy_id, "at": int(time.time()), "from_harness": "claude",
-        "from_session": SID, "from_account": str(other_acct),
+        "from_session": SID, "from_account": str(acct_b),
     })
+    # Repoint alias from A -> B, then expunge B via the repointed alias: A's brief MUST survive.
+    alias_acct.unlink()
+    alias_acct.symlink_to(acct_b)
     assert handoff.purge_session(
-        SID, "claude:4243:100", harness="claude", account=str(real_acct),
-    ) == 3
-    assert not path.exists() and not pre_path.exists() and not alias_path.exists()
-    assert conv_a_path.exists() and copy_path.exists()
+        SID, "claude:9999:200", harness="claude", account=str(alias_acct),
+    ) == 2  # legacy accountless `path` + account B's `copy_path`
+    assert not copy_path.exists() and alias_path.exists() and pre_path.exists()
+    assert any(r["id"] == alias_id for r in handoff.lineage())
+    assert all(r["id"] != copy_id for r in handoff.lineage())
+    # Now expunge A: A's brief (originally saved through alias -> A) and pre-session brief go,
+    # while conversation A's brief survives.
+    assert handoff.purge_session(
+        SID, "claude:4243:100", harness="claude", account=str(acct_a),
+    ) == 2
+    assert not pre_path.exists() and not alias_path.exists() and conv_a_path.exists()
     assert all(r["id"] not in (pre_id, alias_id) for r in handoff.lineage())
     assert any(r["id"] == conv_a_id for r in handoff.lineage())
-    assert any(r["id"] == copy_id for r in handoff.lineage())
 
     # Purge propagates OSError instead of swallowing deletion failure
     _, path2 = handoff.save_brief("Handoff from Claude Code:\nDo Z", {"from_session": SID})
@@ -949,8 +959,6 @@ def test_server_handoff_lifecycle_guards_and_pending_lineage(tmp_path, monkeypat
         opened.update(session=session, name=name, cmd=cmd, cwd=cwd) or "%44"
     ))
     monkeypatch.setattr(tmux, "pane_pid", lambda _id: "9999")
-    sent: dict = {}
-    monkeypatch.setattr(tmux, "send_keys", lambda pid, keys, **_kw: sent.update(pid=pid, keys=keys))
 
     monkeypatch.setattr(server, "_EXPUNGED_SOURCES", set())
     client = TestClient(server.app)
@@ -1069,67 +1077,6 @@ def test_server_handoff_lifecycle_guards_and_pending_lineage(tmp_path, monkeypat
         })
         assert r.status_code == 500
         assert set(handoff.handoffs_dir().glob("*.md")) == before_files
-
-    # 9. Exit enforces live agent_token AND proven-empty composer (refuses drafts & unknown prompts)
-    assert client.post("/api/panes/%259/exit",
-                       json={"birth": "4242", "session_id": ""}).status_code == 400
-    assert client.post("/api/panes/%259/exit", json={
-        "birth": "4242", "session_id": "", "agent_token": "omp:9999:1",
-    }).status_code == 409
-    # omp has no verified empty-composer geometry -> refuses 409 rather than risking draft submit
-    assert client.post("/api/panes/%259/exit", json={
-        "birth": "4242", "session_id": "", "agent_token": LIVE_OMP.token,
-    }).status_code == 409
-    assert sent == {}
-
-    # Unbound Claude pane: refuses single-line draft, multiline draft with bare trailing `❯`,
-    # and a draft typed while waiting on send_keys' lock; succeeds only when composer is empty.
-    live_c = handoff.LiveAgent("claude", 4250, "905")
-    with monkeypatch.context() as mp:
-        mp.setattr(handoff, "live_agent", lambda p: (
-            live_c if p.id == "%9" else handoff.LiveAgent("codex", 9999, "99001")
-        ))
-        mp.setattr(expunge, "identify", lambda *_a, **_kw: (_ for _ in ()).throw(expunge.Empty("")))
-        screen_state = {"text": "──────────\n❯ please refactor valve.py\n──────────\n"}
-        mp.setattr(tmux, "capture_pane", lambda *_a, **_kw: screen_state["text"])
-        assert client.post("/api/panes/%259/exit", json={
-            "birth": "4242", "session_id": "", "agent_token": live_c.token,
-        }).status_code == 409
-        assert sent == {}
-
-        # Multiline draft whose continuation row is a bare `❯` MUST still be refused 409
-        screen_state["text"] = "──────────\n❯ first line of draft\n❯\n──────────\n"
-        assert client.post("/api/panes/%259/exit", json={
-            "birth": "4242", "session_id": "", "agent_token": live_c.token,
-        }).status_code == 409
-        assert sent == {}
-
-        # Draft appears while waiting on send_keys' lock -> guard rechecks and refuses 409
-        screen_state["text"] = "──────────\n❯ \n──────────\n"
-
-        def draft_before_guard(pid, keys, **kw):
-            screen_state["text"] = "──────────\n❯ late typed draft\n──────────\n"
-            kw["guard"]()
-            sent.update(pid=pid, keys=keys)
-
-        mp.setattr(tmux, "send_keys", draft_before_guard)
-        assert client.post("/api/panes/%259/exit", json={
-            "birth": "4242", "session_id": "", "agent_token": live_c.token,
-        }).status_code == 409
-        assert sent == {}
-
-        # Empty composer stays empty through guard -> succeeds 200 and sends /exit
-        screen_state["text"] = "──────────\n❯ \n──────────\n"
-
-        def run_guard_and_send(pid, keys, **kw):
-            kw["guard"]()
-            sent.update(pid=pid, keys=keys)
-
-        mp.setattr(tmux, "send_keys", run_guard_and_send)
-        assert client.post("/api/panes/%259/exit", json={
-            "birth": "4242", "session_id": "", "agent_token": live_c.token,
-        }).status_code == 200
-        assert sent == {"pid": "%9", "keys": "/exit"}
 
 
 def test_expunge_and_handoff_move_race_serialized_on_lock(tmp_path, monkeypatch):
@@ -1402,7 +1349,7 @@ def test_options_to_preview_and_session_verification_for_codex_and_freehand(tmp_
         ev = captured_payloads[-1]
         assert ev.index("FIRST CODEX ASK") < ev.index("LATEST CODEX TURN")
 
-    # B) Freehand pane: verifies live session ID, rejects forged/switched ID on preview, move, exit
+    # B) Freehand pane: verifies live session ID, rejects forged/switched ID on preview and move
     with monkeypatch.context() as mp:
         fh_home = tmp_path / "freehand-home"
         for sid, msg in (("fh-42", "FREEHAND ORIGINAL ASK"), ("fh-other", "OTHER SECRET")):
@@ -1444,9 +1391,6 @@ def test_options_to_preview_and_session_verification_for_codex_and_freehand(tmp_
             "mode": "handoff", "birth": "4242", "agent": "codex", "dir": str(codex_dir),
             "session_id": "fh-42", "agent_token": live_fh.token,
             "brief": fh_prev.json()["brief"],
-        }).status_code == 409
-        assert client.post("/api/panes/%259/exit", json={
-            "birth": "4242", "session_id": "fh-42", "agent_token": live_fh.token,
         }).status_code == 409
 
     # C) Suspended older Claude session under same pane shell is ignored by foreground Claude
