@@ -7,6 +7,7 @@
     "activity": "quota_blocked",
     "block": "no_credit",
     "buttons": [],
-    "headline": "Out of credit: add credits in billing settings before Claude Code can continue"
+    "headline": "Out of credit: add credits in billing settings before Claude Code can continue",
+    "offers": null
   }
 }

@@ -410,9 +410,10 @@ export function setupSidebar(ctx) {
   function list(subset, query) {
     shown = groups(subset, query, ctx.sort());
     // A folded group still shows the open pane, so the selection never disappears. A pane
-    // with offers to tap is a card in any group, as Needs you is.
+    // with offers to tap (a command, or a reply such as a blocked pane's "/login") is a card
+    // in any group, as Needs you is.
     // Searching, a Needs-you pane the search misses is a row: the matches stay in reach.
-    const of = (g) => [{ g }, ...g.panes.filter((p) => g.open || p.pane_id === ctx.active()).map((p) => ({ p, g, card: !(query && ctx.outside(p)) && (g.cards || ctx.offers(p).length > 0) }))];
+    const of = (g) => [{ g }, ...g.panes.filter((p) => g.open || p.pane_id === ctx.active()).map((p) => ({ p, g, card: !(query && ctx.outside(p)) && (g.cards || ctx.offers(p).length > 0 || ctx.answers(null, p).length > 0) }))];
     reconcile(root, shown.flatMap(of), (i) => i.p ? `${i.card ? "c" : "r"}:${i.p.pane_id}` : `g:${i.g.id}`,
       (i) => i.p ? row(i.card) : head(i.g), (node, i) => i.p ? updateRow(node, i) : updateHead(node, i.g));
     fitAll();

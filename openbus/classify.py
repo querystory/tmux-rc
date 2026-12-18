@@ -1560,8 +1560,9 @@ def classify(  # noqa: PLR0913
     omp = result.get("tool") == "omp" and OMP_TITLE_RE.match(pane.title)
     state = omp and omp["state"]
     if state == ">":
-        result.pop("subagents", None)
-        if not (result.get("question") or result.get("rewind")):
+        result.pop("subagents", None)  # a turn refused for its quota, sign-in or credit stays so
+        if not (result.get("question") or result.get("rewind")
+                or result.get("activity") == "quota_blocked"):
             result["activity"] = "idle"
             result.pop("waiting_on", None)
             result.pop("parse_ok", None)
@@ -1585,9 +1586,12 @@ def classify(  # noqa: PLR0913
         result["activity"] = "idle"  # what the turn handed over is done: nothing waits on them
         result.pop("waiting_on", None)
     offers = [o for o in offers if o not in ran]
-    if blocked:  # a stopped tool reads no reply; signed out, it takes the one command it names
-        offers = offers[:1] if result.get("block") in BLOCKS else []
-    if offers:
+    if blocked:  # a stopped tool reads no reply: only its own slash command ("/login"), sent as
+        # the screen shows it, never a reply or `! command` from the turn before the notice
+        commands = [o for o in offers if o.startswith("/")]
+        if commands and result.get("block") in BLOCKS:
+            result["offers"] = commands[:1]
+    elif offers:
         result["offers"] = [_from_reply(offer, reply) for offer in offers]
     # An agent's text question the model gave no replies for gets its buttons from their own
     # call; not a shell's (its program reads its own input, "y" rather than "Yes"), nor a

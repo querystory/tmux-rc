@@ -80,6 +80,15 @@ def test_a_signed_out_pane_offers_only_the_command_its_notice_names():
     assert (r.get("offers"), r.get("question")) == (None, None)
     assert "block" not in classify(_pane("claude"), screen, _llm({**read, "block": "banned"}))
     assert "block" not in classify(_pane("claude"), screen, _llm({**read, "activity": "idle"}))
+    # Only the tool's own command, as the screen shows it: not an older reply or `! command`.
+    older = "● Done. Run it yourself:\n\n  ! make tea\n\n" + screen
+    for offers in (["Please run /login", "/login"], ["! make tea"]):
+        r = classify(_pane("claude"), older, _llm({**read, "offers": offers}),
+                     reply="Then:\n```\n/login old-instructions\n```")
+        assert r.get("offers") == (["/login"] if "/login" in offers else None)
+    # omp's idle title says the turn ended, not that the next message can get through.
+    r = classify(_pane("omp", "π > notes"), screen, _llm({**read, "tool": "omp"}))
+    assert (r["activity"], r["block"]) == ("quota_blocked", "signed_out")
 
 
 def test_a_handed_over_command_keeps_its_bash_prefix():
