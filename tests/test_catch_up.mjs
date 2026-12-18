@@ -53,3 +53,9 @@ test("a run joined after it went quiet stops, however late the tap", () => {
   // the card of the process it replaced, quiet since before the run was asked for: still working
   assert.equal(state({ t: now, at: now - 30_000, pane: "%9" }, [quiet]), "working");
 });
+
+test("the card of the process a fresh run replaced says nothing of the run", () => {
+  const old = pane({ activity: "waiting", waiting_on: "user", birth: "100" });
+  assert.equal(state({ t: now, at, pane: "%9", birth: "200" }, [old]), "working");
+  assert.equal(state({ t: now, at, pane: "%9", birth: "200" }, [{ ...old, birth: "200" }]), "asks");
+});

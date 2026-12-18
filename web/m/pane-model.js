@@ -150,7 +150,8 @@ export const internal = (pane) => String(pane.session).split(":").pop() === INTE
 export const listed = (pane, session) => !internal(pane) || session === pane.session || needsYou(pane);
 // Catch up's button through one run (docs/design/help.md). `run` is the tap's: { t, at } (ms, the
 // tap), then its { pane } and `at` when that run was asked for, { ready } once its page landed
-// (push.py's news names it), or { error }. Stopped is its session closing (past the launch grace
+// (push.py's news names it), or { error }. Its `birth` is its process's: the card of the one it
+// replaced reads as not listed yet. Stopped is its session closing (past the launch grace
 // from `t`: a new pane takes a tick to show), or going quiet since `at` with no page: after
 // CATCH_UP_GRACE, as a landed page is seen on scratch's next scan, up to ten seconds later.
 export const CATCH_UP_PAGE = "/scratch/help/", CATCH_UP_GRACE = 20;
@@ -159,7 +160,7 @@ export function catchUp(run, panes, nowMs = Date.now()) {
   if (!run) return { state: "idle", label: "Catch up" };
   if (run.ready) return { state: "ready", label: "Catch up ready" };
   if (run.error) return stopped(run.error);
-  const pane = run.pane && panes.find((p) => p.pane_id === run.pane);
+  const pane = run.pane && panes.find((p) => p.pane_id === run.pane && (!run.birth || p.birth === run.birth)); // not the process it replaced
   if (run.pane && !pane && nowMs - run.t > LAUNCH_GRACE_MS) return stopped("Its session closed before its page was ready.");
   if (pane && rawNeedsYou(pane)) return { state: "asks", label: "Catch up needs you", why: "Its session is asking you something." };
   const quiet = Number(pane?.state_since) || 0;

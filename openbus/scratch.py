@@ -145,7 +145,7 @@ def _meta(folder: Path) -> dict | None:
 def when(stamp: str | None) -> float | None:
     try:
         return datetime.fromisoformat(stamp).timestamp() if stamp else None
-    except ValueError:
+    except (ValueError, TypeError):  # not a date, or not a string (a script's number)
         return None
 
 

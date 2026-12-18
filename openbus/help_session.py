@@ -91,7 +91,8 @@ def _anew(folder: Path, data: Path, pane: str | None = None) -> None:
         # Dated from this run, which scratch times its placeholder from; an update all the same
         help_page.note(folder, pane, held=True, made_by="help",
                        updating="Reading every session" if drawn else "",
-                       created=datetime.now().astimezone().isoformat("T", "seconds"),
+                       created=datetime.now().astimezone().isoformat("T"),  # to the
+                       # microsecond: a page announced a moment before is the last run's
                        description="What to decide, what is stuck behind it and what you get. "
                                    "Reading every session now.")
 
