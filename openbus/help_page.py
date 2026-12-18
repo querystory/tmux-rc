@@ -687,8 +687,8 @@ def note(folder: Path, pane: str | None = None, *, held: bool = False, **fields:
     """Write the page's meta.json: `fields` over what it holds, by `pane` from now on. Never
     over a page another maker took the folder for. `held`: the caller holds its lock."""
     with nullcontext() if held else scratch.locked(folder):
-        meta = scratch.load(folder / "meta.json", {})
-        if meta and meta.get("made_by") != "help":
+        meta = scratch.load(folder / "meta.json", {})  # a pane joins only a page it marked
+        if meta.get("made_by") != "help" and (meta or (pane and any(folder.iterdir()))):
             raise ValueError(f"{folder} holds a page that Catch up did not make")
         if pane and pane != meta.get("pane"):  # what scratch worked out of the last writer
             meta = {k: v for k, v in meta.items()

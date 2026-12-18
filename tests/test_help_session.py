@@ -305,3 +305,10 @@ def test_a_folder_swapped_while_it_waited_for_the_lock_is_left_alone(tmp_path, m
     with pytest.raises(ValueError, match="did not make"):
         help_session._anew(folder, tmp_path / "help.json")
     assert [f.name for f in folder.iterdir()] == ["index.html"]
+
+
+def test_a_pane_joins_no_page_without_its_mark(tmp_path):
+    (tmp_path / "index.html").write_text("theirs")  # restored there while its agent launched
+    with pytest.raises(ValueError, match="did not make"):
+        help_session.help_page.note(tmp_path, "%1", made_by="help")
+    assert not (tmp_path / "meta.json").exists()

@@ -587,11 +587,12 @@ def annotate(meta: Path, root: Path, field: str, value: str, inode: int = 0,
 @contextlib.contextmanager
 def locked(folder: Path):
     """One meta.json read-modify-write in `folder` at a time, across processes too (the
-    daemon's Publish and Unpublish, a producer regenerating its page): a lock on the folder."""
+    daemon's Publish and Unpublish, a producer regenerating its page): a lock on the folder,
+    whose descriptor it yields, to change that very folder whatever its path names since."""
     fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
-        yield
+        yield fd
     finally:
         os.close(fd)
 

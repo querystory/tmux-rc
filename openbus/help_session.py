@@ -75,14 +75,16 @@ def _anew(folder: Path, data: Path, pane: str | None = None) -> None:
     which a publisher holds while it exports), so the link waits for this run's (help.md)."""
     data.unlink(missing_ok=True)
     folder.mkdir(exist_ok=True)
-    inode = folder.stat().st_ino
-    with scratch.locked(folder):
+    with scratch.locked(folder) as fd:
         # Again, and on the folder locked: another page may have taken its place meanwhile.
-        moved = folder.stat().st_ino != inode
+        moved = folder.stat().st_ino != os.fstat(fd).st_ino
         if moved or (any(folder.iterdir()) and not help_page.made_here(folder)):
             _ours(None)
-        drawn = (folder / "index.html").exists()
-        (folder / "index.html").unlink(missing_ok=True)
+        try:  # in the folder locked, whatever its path names by now
+            os.unlink("index.html", dir_fd=fd)
+            drawn = True
+        except FileNotFoundError:
+            drawn = False
         # Dated from this run, which scratch times its placeholder from; an update all the same
         help_page.note(folder, pane, held=True, made_by="help",
                        updating="Reading every session" if drawn else "",
