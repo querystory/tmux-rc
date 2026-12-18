@@ -22,16 +22,19 @@ def client(monkeypatch, tmp_path):
     return TestClient(server.app)
 
 
-def test_a_message_to_a_picker_is_held_until_sent_anyway(client, monkeypatch):
-    """Its Enter would pick the highlighted row: nothing goes, and the phone is told why,
-    until the user sends it anyway. A password still answers its own prompt."""
+def test_a_message_to_a_picker_is_held_until_sent_anyway(client, monkeypatch, tmp_path):
+    """Its Enter would pick the highlighted row: nothing goes, its staged file is dropped,
+    and the phone is told why, until the user sends it anyway. A password still answers
+    its own prompt."""
     events = []
     monkeypatch.setattr(tmux, "_run", typed(events.append))
     monkeypatch.setattr(server.push, "typed_held", lambda watcher, pane_id: "It shows choices.")
-    held = client.post("/api/panes/%1/compose", files=[("text", (None, "no, leave it"))])
+    held = client.post("/api/panes/%1/compose", files=[
+        ("text", (None, "no, leave it")), ("file", ("notes.txt", b"x", "text/plain"))])
     assert held.status_code == 409
     assert held.json()["detail"] == {"message": "It shows choices.", "held": True, "birth": "1234"}
     assert events == []
+    assert not [p for p in tmp_path.rglob("*") if p.is_file()]
     sent = client.post("/api/panes/%1/compose", files=[
         ("text", (None, "no, leave it")), ("anyway", (None, "1"))])
     assert sent.is_success
