@@ -204,6 +204,8 @@ let focusPushComposer = false, linked = null; // linked: a link's draft, offered
 // list, not what a link should show. A phone's Settings and the wide filter menu share it.
 let sort = "updated";
 try { if (localStorage.getItem("tmuxrc-sort") === "session") sort = "session"; } catch {}
+// The tmux sessions a window of yours can open in: not the app's own (INTERNAL).
+const yourSessions = (only = () => true) => [...new Set(panes.filter((p) => !internal(p) && only(p)).map((p) => p.session).filter(Boolean))];
 // Whether panes that need you show outside the filters (renderList): per browser, on by default.
 let pinNeeds = true, outside = new Set();
 // The agent filter (the URL's agent=) and the dashboard's tmux session: one scope that the
@@ -337,7 +339,7 @@ function notice(message = "", ms = 0, action = null) {
 const accounts = setupAccounts({ request, post, licon, notice, repaint: () => { paintUsage(); render(); paintSettings(); },
   // An account picked: this very screen, in a URL that names it (or none, for All).
   navigate: (acct) => navigate(active, active ? view : dashboard ? page || "dashboard" : "summary", { acct }),
-  sessions: () => [...new Set(panes.filter((p) => !onPeer(p)).map((p) => p.session).filter(Boolean))], // a sign-in is this machine's
+  sessions: () => yourSessions((p) => !onPeer(p)), // a sign-in is this machine's
   paneAlive: (id) => panes.some((p) => p.pane_id === id), openPane: (id) => { $("settings").close(); openLaunched(id); }, // a phone's Settings sheet would cover the pane
   // A phone's list says its search and states on the filter button and at the list's foot: those chips are wide only.
   query: () => WIDE.matches ? $("search").value.trim() : "", clearQuery: () => $("clear-search").click(),
@@ -533,7 +535,7 @@ function emptyMessage(query) {
   if (!loaded) return "Loading sessions...";
   if (!booted) return "Reading terminal sessions...";
   const accts = accounts.on(), q = $("search").value.trim(), verb = filter.map((f) => STATE_VERB[f]).join(" or ");
-  if (!filter.length && !accts.length && !q) return !tmuxRunning ? NO_TMUX : panes.length ? `Only the app's own panes are open: pick ${INTERNAL} under Session in the menu.` : "No tmux panes are open.";
+  if (!filter.length && !accts.length && !q) return !tmuxRunning ? NO_TMUX : panes.length && panes.every(internal) ? `Only the app's own panes are open: pick ${INTERNAL} under Session in the menu.` : "No tmux panes are open.";
   const what = `${accts.length ? `${accts.join(" or ")} ` : ""}panes`;
   return q ? `No ${what}${verb ? ` that ${verb}` : ""} match "${q}".` : `No ${what}${verb ? ` ${verb}` : ""}.`;
 }
@@ -2869,7 +2871,7 @@ async function openLaunch(fresh, opener, kind) {
   launchPick?.remove(); launchPick = null;
   const load = ++launchLoad; // a second open, or a close, while this one loads makes it stale
   if (opener) openBeside($("launch-dialog"), opener); else $("launch-dialog").showModal(); text($("launch-error"), "Loading agents..."); $("launch-choices").replaceChildren();
-  const sessions = [...new Set(panes.filter((p) => !internal(p)).map((p) => p.session).filter(Boolean))]; // the app's own: not for your work
+  const sessions = yourSessions();
   $("launch-session").replaceChildren(...sessions.map((s) => new Option(s, s)), new Option("New session…", ""));
   if (fresh || !sessions.length) $("launch-session").value = "";
   $("launch-name").value = ""; // the placeholder (the directory's name) is the default
