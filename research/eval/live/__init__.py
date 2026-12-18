@@ -60,15 +60,21 @@ class Fleet:
                 for k, p in self.panes.items() if p.get("screen")}
 
     def digest(self) -> list[dict]:
-        return [{k: v for k, v in p.items() if k not in {"screen", "pid"}}
+        return [{"ask_id": f"{p['pane_id'][1:]:0>8}", **{
+                    k: v for k, v in p.items() if k not in {"screen", "pid"}}}
                 for p in self.panes.values()]
 
+    version = 1  # moved on by a change the replay makes to the fleet (a snooze)
+
     def state_version(self) -> int:
-        return 1
+        return self.version
 
     async def wait_for_state_change(self, since: int, timeout: float) -> int:  # noqa: ASYNC109
-        await asyncio.sleep(timeout)  # nothing changes unless a script step changes it
-        return since
+        for _ in range(int(timeout * 10)):  # nothing changes unless a script step changes it
+            if self.version != since:
+                break
+            await asyncio.sleep(0.1)
+        return self.version
 
     def request_reparse(self, pane_id: str) -> None:
         self.reparsed.append(pane_id)
@@ -257,6 +263,7 @@ def _snooze(fleet: Fleet, trace: Trace):
         hours = None if until is None else round((until - time.time()) / 3600, 1)
         trace.snoozes.append((trace.turn, pane, hours))
         fleet.panes[pane]["snooze"] = {"until": until}  # shown as snoozed from here on
+        fleet.version += 1
         return "ok"
     return snooze
 

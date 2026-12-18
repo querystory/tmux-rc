@@ -556,8 +556,10 @@ def test_live_snoozes_by_the_phones_path_and_says_what_it_did(
     meter = live._Meter("s", "a", live.offered()[0])
     session = SimpleNamespace(send_tool_result=AsyncMock())
 
-    def call(**args) -> dict:
-        fc = SimpleNamespace(id="c", name="snooze_pane", args=args)
+    def call(**args) -> dict:  # names the ask the pane shows unless the call gives its own
+        shown = {s["pane_id"]: s.get("ask_id") or "x" for s in w.states}
+        ask = shown.get(args["pane_id"], "x")
+        fc = SimpleNamespace(id="c", name="snooze_pane", args={"ask_id": ask[:8], **args})
         asyncio.run(live._handle_tool_call(ws, session, fc, w, meter))
         return session.send_tool_result.await_args.args[1]
 
@@ -577,6 +579,7 @@ def test_live_snoozes_by_the_phones_path_and_says_what_it_did(
                          ({"pane_id": "%9"}, "pane not found"),
                          ({"pane_id": "%4", "hours": -1}, "within 30 days"),
                          ({"pane_id": "%4", "hours": 10 ** 400}, "within 30 days"),
-                         ({"pane_id": "%4", "hours": "2"}, "malformed call")]:
+                         ({"pane_id": "%4", "hours": "2"}, "malformed call"),
+                         ({"pane_id": "%4", "ask_id": "0" * 8}, "the question changed")]:
         result = call(**args)
         assert result["status"] == "rejected" and reason in result["reason"], args

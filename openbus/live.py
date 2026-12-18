@@ -365,6 +365,8 @@ def _pane_block(d: dict, screen: str | None, digest: list[dict] = ()) -> str:
     idle = d.get("idle_seconds")
     if d.get("activity") == "idle" and isinstance(idle, (int, float)) and idle >= 0:
         head += f" for {_fmt_age(idle)}"
+    if d.get("activity") == "waiting" and d.get("ask_id"):
+        head += f" (ask_id={d['ask_id'][:ASK_ID_CHARS]})"  # what a snooze of this ask names
     if snooze := d.get("snooze"):
         until = snooze.get("until")
         head += " — snoozed by the user" + (
@@ -1179,22 +1181,28 @@ async def _open_pane(websocket, args: dict, watcher, rec: dict, *, auto: bool = 
             "reason": "the user taps it to open; nothing is open yet"}
 
 
+ASK_ID_CHARS = 8  # of a waiting pane's ask id in its heading: plenty to tell its asks apart
+
+
 def _snooze(push, args: dict, watcher, rec: dict) -> dict:
     """snooze_pane: the phone's own snooze, for one pane by id. Blocking (the snooze lock).
     The result names the pane and the question it put off, so the voice can say which."""
     from .server import MAX_SNOOZE_SECONDS, SNOOZE_REFUSED, snooze  # noqa: PLC0415 - server imports this module
 
-    pane, hours = args.get("pane_id"), args.get("hours")
-    rec.update(pane_id=str(pane), detail=f"hours={hours}")
-    if (set(args) - {"pane_id", "hours"} or not isinstance(pane, str)
-            or not (hours is None or type(hours) in (int, float))):
+    pane, hours, ask = args.get("pane_id"), args.get("hours"), args.get("ask_id")
+    rec.update(pane_id=str(pane), detail=f"hours={hours} ask_id={ask}")
+    if (set(args) - {"pane_id", "hours", "ask_id"} or not isinstance(pane, str)
+            or not isinstance(ask, str) or not (hours is None or type(hours) in (int, float))):
         return {"status": "rejected", "reason": "malformed call"}
     if hours is not None and not 0 < hours <= MAX_SNOOZE_SECONDS / 3600:
         return {"status": "rejected", "reason": SNOOZE_REFUSED["invalid_until"][1]}
     digest = watcher.digest()
-    d = next((d for d in digest if d["pane_id"] == pane), {})  # this process, not a reuse of its id
-    # Bound to the pane's process and the question it describes: one that changes after this
-    # read is refused, so the result never names a question other than the one put off.
+    d = next((d for d in digest if d["pane_id"] == pane), {})
+    # The ask the user heard, by the id its heading showed: a pane that has asked something
+    # else since, or a new process under its id, is refused rather than put off unheard.
+    if d.get("ask_id") and not (ask and d["ask_id"].startswith(ask[:ASK_ID_CHARS])):
+        return {"status": "rejected", "reason": "the question changed; read its new one to the "
+                "user before snoozing it"}
     status = snooze(watcher, push, pane, None if hours is None else time.time() + hours * 3600,
                     d.get("birth") or "", d.get("ask_id") or "")
     if status != "ok":

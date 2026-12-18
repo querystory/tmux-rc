@@ -99,6 +99,7 @@ async def _run(case: dict, model: LiveModel, connect) -> list[dict]:
                          model=model, seconds=300)
     return [{"say": t["say"], **score(t, trace, n), "sent": trace.sends(n),
              "snoozes": [(p, h) for turn, p, h in trace.snoozes if turn == n],
+             "wanted": t.get("snoozes", {}),
              "reply": trace.reply(n), "completed": _completed(trace, n)}
             for n, t in enumerate(case["turns"], 1)]
 
@@ -147,17 +148,17 @@ def main() -> int:
                    for c in selected}
 
     width = max(map(len, results))
-    print(f"{'case':<{width}}  pass  target  sends  answered  relay")
+    print(f"{'case':<{width}}  pass  target  sends  answered  relay  snoozed")
     for name, runs in results.items():
         def tally(key, runs=runs):
             scored = [all(t[key] is not False for t in r) for r in runs
                       if any(t[key] is not None for t in r)]
             return f"{sum(scored)}/{len(scored)}" if scored else "-"
         print(f"{name:<{width}}  {sum(map(_passed, runs))}/{len(runs):<3} {tally('target'):<7} "
-              f"{tally('sends'):<6} {tally('answered'):<9} {tally('relay')}")
+              f"{tally('sends'):<6} {tally('answered'):<9} {tally('relay'):<6} {tally('snoozed')}")
         for r in runs:
             for t in r if not _passed(r) else ():
-                snoozed = f" snoozed {t['snoozes']}" if t["snoozes"] else ""
+                snoozed = "" if t["snoozed"] else f" snoozed {t['snoozes']}, wanted {t['wanted']}"
                 print(f"    {t['say']!r} -> {[(p, x) for p, _, x in t['sent']]}{snoozed}"
                       f"{'' if t['completed'] else ' (model failed)'}: {t['reply'][:160]!r}")
     total = sum(_passed(r) for runs in results.values() for r in runs)
