@@ -536,7 +536,7 @@ async function tapHelp() {
   try { // `at` from now on is when its run was asked for, by the daemon's clock, as states and news are
     const { pane: id, birth, ready, asked } = await post("/api/help");
     if (catchRun === run) catchRun = { t: run.t, at: asked * 1000, asked, pane: id, birth, ready: ready || run.landed?.includes(asked) }; // its page may land before this reply
-  } catch (err) { catchRun = { error: `It could not start: ${err.detail || err.message}` }; notice(`Catch up could not start: ${err.detail || err.message}`, 8000); }
+  } catch (err) { catchRun = { error: `It could not start: ${err.detail || err.message}` }; } // the button says so, a tap says why
   paintHelp();
 }
 function helpButton(button = document.createElement("button")) {

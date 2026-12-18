@@ -396,25 +396,27 @@ def test_a_runs_page_is_told_once_and_not_again_after_a_restart(tmp_path):
 
 
 def test_a_taps_answer_is_read_under_the_lock_that_starts_the_run(monkeypatch, tmp_path):
-    """A second tap waits while the first reads its answer: no reply mixes one run's page with
-    another's process."""
-    order, inside, go = [], threading.Event(), threading.Event()
+    """Two taps at once: each answer names one run's process, start and page, never the
+    first run's page with the process a second tap restarted meanwhile."""
+    runs, second = [], threading.Event()
 
-    def run(_root):
-        order.append("run")
-        inside.set()
-        go.wait(5)
-        return 1.0, False
-    monkeypatch.setattr(help_session, "start", lambda *_a: order.append("start") or ("%9", "again"))
-    monkeypatch.setattr(help_session, "run", run)
-    taps = [threading.Thread(target=help_session.tap, args=({}, tmp_path, [], "", []))
+    def start(*_a):
+        runs.append(len(runs) + 1)
+        if len(runs) == 2:
+            second.set()
+        return "%9", "again"
+
+    def pid(_pane):  # the first tap's lookup gives a second tap every chance to cut in
+        second.wait(0.5)
+        return f"p{runs[-1]}"
+    monkeypatch.setattr(help_session, "start", start)
+    monkeypatch.setattr(help_session, "run", lambda _root: (float(runs[-1]), runs[-1] == 1))
+    monkeypatch.setattr(help_session.tmux, "pane_pid", pid)
+    got = []
+    taps = [threading.Thread(target=lambda: got.append(help_session.tap({}, tmp_path, [], "", [])))
             for _ in range(2)]
-    taps[0].start()
-    inside.wait(5)
-    taps[1].start()
-    taps[1].join(0.3)
-    assert order == ["start", "run"]  # the second is held until the first has its answer
-    go.set()
+    for t in taps:
+        t.start()
     for t in taps:
         t.join(5)
-    assert order == ["start", "run"] * 2
+    assert sorted((g["birth"], g["asked"]) for g in got) == [("p1", 1.0), ("p2", 2.0)]
