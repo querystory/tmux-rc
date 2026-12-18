@@ -172,7 +172,8 @@ def test_qwen_spinner_frames_share_one_fingerprint():
         base = _fingerprint(screen.format("⠸"))
         assert _fingerprint(screen.replace("kites", "boats").format("⠸")) != base
         assert _fingerprint(screen.replace("2. No", "2. Always").format("⠸")) != base
-    assert _fingerprint("Braille: ⠋ x") != _fingerprint("Braille: ⠙ x")
+    for text in ("Braille: {} x", "{} (selected)"):  # braille anywhere else is content
+        assert _fingerprint(text.format("⠋")) != _fingerprint(text.format("⠙"))
 
 
 def _omp_frame(timer, spinner, spend, meters, tool):

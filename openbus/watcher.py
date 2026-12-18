@@ -176,8 +176,8 @@ _VOLATILE_RE = re.compile(
     rf"|^ ?\S(?= [\dhms ]+ > {_OMP_ROW})"
     # Freehand's pen spinner, only where it leads a row with an elapsed time after it.
     r"|^ ?[◜◠◝◞◡◟](?= [^\n]*\b\d+[hms]\b)"
-    # Qwen Code's dots spinner, only as the cell leading a row: its status row, timed or not.
-    r"|^ *[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏](?= )"
+    # Qwen Code's dots spinner, only leading its status row: a timer, or a trailing "...".
+    r"|^ *[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏](?= (?:\(\d+[hms]\b|[^\n]*\.\.\.[ \t]*$))"
     r"|[⏳✳✻✶✷✽❋⣾⣽⣻⢿⡿⣟⣯⣷◐◓◑◒▰▱■⬝]"  # spinner glyphs (OpenCode's blocks too)
     # (Codex's moving "sparkle" animation needs more than deletion — see _SPARKLE_RE.)
     # trailing whitespace, outside the group so one run has one quantifier, and only from
