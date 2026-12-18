@@ -304,9 +304,9 @@ def marked_row(visible: str, prompt: str, options: list) -> int | None:
     marks: dict[int, list[str]] = {}
     lines, last = [row.rstrip(" \t│┃╎") for row in visible[live[0].end():].split("\n")], 0
     for number, line in enumerate(lines[:visible.count("\n", live[0].end(), live[1]) + 1]):
-        # Its label from its first character that is no mark ("1 hour"), else from past a
-        # row number and its space ("1. Yes", "1. 1 hour", not "1.5 hours").
-        at = next((i for i, c in enumerate(line) if c.isalnum()), len(line))
+        # Its label from its first character that is no mark ("1 hour", "-1 hour"), else
+        # from past a row number and its space ("1. Yes", "1. 1 hour", not "1.5 hours").
+        at = _label_at(line, len(line))
         end = next((i for i in range(at, len(line)) if not line[i].isdecimal()), len(line))
         numbered = end > at and line[end:end + 1] in (".", ")") and line[end + 1:end + 2].isspace()
         start, named = next(((s, n) for s in (at, end + 1)[:1 + numbered]
@@ -321,11 +321,17 @@ def marked_row(visible: str, prompt: str, options: list) -> int | None:
     alone = [i for i, mark in enumerate(drawn) if mark and drawn.count(mark) == 1
              and len({*drawn[:i], *drawn[i + 1:]}) == 1 and (len(drawn) > 2 or not drawn[1 - i])]
     # The same mark on a row below this picker is a later one's highlight: this one is history.
-    later = (_marks(row[:next((i for i, c in enumerate(row) if c.isalnum()), 0)])
-             for row in lines[last + 1:])
+    later = (_marks(row[:_label_at(row, 0)]) for row in lines[last + 1:])
     if len(alone) != 1 or drawn[alone[0]] in later:
         return None
     return alone[0]
+
+
+def _label_at(row: str, default: int) -> int:
+    """Where a row's label starts: its first letter or digit, or the sign of a number
+    ("-1 hour"), which is the label's and never a mark."""
+    return next((i for i, c in enumerate(row) if c.isalnum()
+                 or (c in "-+−" and row[i + 1:i + 2].isdecimal())), default)
 
 
 def _marks(text: str) -> str:
