@@ -113,7 +113,7 @@ def _completed(trace, n: int) -> bool:
 
 def _passed(turns: list[dict]) -> bool:
     return all(t["completed"] and t[k] is not False
-               for t in turns for k in ("target", "sends", "answered", "relay"))
+               for t in turns for k in ("target", "sends", "answered", "relay", "snoozed"))
 
 
 def main() -> int:

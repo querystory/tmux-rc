@@ -389,6 +389,13 @@ window or correct you are for you; deliver the request they carry, in the user's
 `misheard_window_name` 2/3 to 3/3, `correction_carries_a_request` 1/3 to 3/3, every other
 case unchanged (26/33 to 29/33 in all).
 
+`snooze_those_two` and `snooze_named_from_the_list` come from a Dec 18 session: asked to snooze
+two panes it had just read out, Live had no way to snooze, typed the words into one of them,
+and that agent acted on them. Without a snooze tool both cases fail every run (0/8: Escape
+pressed in a pane and called a snooze, or a refusal); with `snooze_pane`, which is the phone's
+own snooze, 16/16. A replay's snooze stands in for the phone's: it snoozes a pane waiting on
+the user and refuses any other, as the watcher does.
+
 ## Session report (`research/eval/report/`)
 
 `python -m research.eval.report` runs the session report's two prompts over the invented cases

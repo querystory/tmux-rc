@@ -537,3 +537,40 @@ def test_live_mode_dispatch_wakes_only_on_submitted_input(
                               args={"pane_id": "%4", "text": "go", "press_enter": True})
     asyncio.run(live._dispatch(ws, None, send_fc, w, {}, expected_pid="100"))
     assert not w.is_snoozed("%4")
+
+
+def test_live_snoozes_by_the_phones_path_and_says_what_it_did(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+):
+    """Asked to snooze two panes, Live had no way to and typed the request into one of them,
+    whose agent took it as an instruction. snooze_pane is the phone's own snooze, typing nothing."""
+    w, _ = _watcher(tmp_path)
+    w._birth["%5"] = "200"
+    w._publish_states([_waiting_state(), _waiting_state("%5", birth="200")],
+                      record_history=False)
+    push_mgr = push.PushManager(w, push.PushStore(tmp_path / "push.json"), sender=MagicMock())
+    monkeypatch.setattr(server.app.state, "watcher", w, raising=False)
+    monkeypatch.setattr(server.app.state, "push", push_mgr, raising=False)
+    monkeypatch.setattr(tmux, "send_keys", lambda *_a, **_kw: pytest.fail("typed into a pane"))
+    ws, meter = SimpleNamespace(send_json=AsyncMock()), live._Meter("s", "a", live.offered()[0])
+    session = SimpleNamespace(send_tool_result=AsyncMock())
+
+    def call(**args) -> dict:
+        fc = SimpleNamespace(id="c", name="snooze_pane", args=args)
+        asyncio.run(live._handle_tool_call(ws, session, fc, w, meter))
+        return session.send_tool_result.await_args.args[1]
+
+    # Two panes in one request: both go, unlike typing, which holds a request to one window.
+    assert call(pane_id="%4", hours=2)["status"] == "snoozed"
+    done = call(pane_id="%5")
+    assert done["status"] == "snoozed" and done["until"] == "until its question changes"
+    assert w.is_snoozed("%4") and w.is_snoozed("%5")
+    assert 7100 < w.states[0]["snooze"]["until"] - time.time() <= 7200
+    w._publish_states([_waiting_state(), _waiting_state("%5", birth="200", activity="idle")],
+                      record_history=False)
+    for args, reason in [({"pane_id": "%5"}, "pane does not need you right now"),
+                         ({"pane_id": "%9"}, "pane not found"),
+                         ({"pane_id": "%4", "hours": -1}, "within 30 days"),
+                         ({"pane_id": "%4", "hours": "2"}, "malformed call")]:
+        result = call(**args)
+        assert result["status"] == "rejected" and reason in result["reason"], args

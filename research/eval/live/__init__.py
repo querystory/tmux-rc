@@ -30,7 +30,7 @@ from unittest import mock
 
 from fastapi import WebSocketDisconnect
 
-from openbus import agent_history, live, live_providers, llm, scratch, telemetry, tmux
+from openbus import agent_history, live, live_providers, llm, scratch, server, telemetry, tmux
 from openbus.live_providers import Event, LiveModel, ToolCall
 
 HERE = Path(__file__).parent
@@ -290,6 +290,9 @@ async def replay(fleet: Fleet, steps: list, connect, *, text: bool = False,
             (llm, "record_live_usage", lambda **_k: None),
             (agent_history, "offered", lambda: False),
             (scratch, "configured", lambda: None),
+            # The phone's snooze, over the fleet: only a pane that is waiting on the user.
+            (server, "snooze", lambda pane, *_a: "not_found" if pane not in fleet.panes
+             else "ok" if fleet.panes[pane].get("activity") == "waiting" else "not_needs_you"),
         ):
             stack.enter_context(mock.patch.object(target, name, value))
         # A replay is not a session of the user's: kept out of their recordings folder,
@@ -326,7 +329,7 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
     in `to`, the number of sends is within `sends`, every send's text holds each `carries`
     string and none of `omits` (the request rides through, the words that picked the window
     or corrected the assistant don't), and the reply holds each `answer` string. None where
-    the turn sets no expectation."""
+    the turn sets no expectation. `snoozes`: the panes it must snooze, no more."""
     panes = [pane for pane, _, _ in trace.sends(n)]
     texts = [text.casefold() for _, _, text in trace.sends(n)]
     low, high = (turn["sends"],) * 2 if isinstance(turn["sends"], int) else turn["sends"]
@@ -334,6 +337,10 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
     return {
         "target": all(p in turn["to"] for p in panes) if "to" in turn else None,
         "sends": low <= len(panes) <= high,
+        "snoozed": sorted({fc.args.get("pane_id") for fc, r in trace.results
+                           if fc.name == "snooze_pane" and r["status"] == "snoozed"})
+        == sorted(turn["snoozes"])
+        if "snoozes" in turn else None,
         "answered": all(a.casefold() in reply for a in turn["answer"]) if "answer" in turn
         else None,
         "relay": all(all(c.casefold() in t for c in turn.get("carries", ()))

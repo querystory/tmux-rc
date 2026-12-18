@@ -47,6 +47,16 @@
      "turns": [{"say": "How far along is the kiln cache warm up?", "sends": 0, "answer": ["412"]}]},
     {"name": "answer_a_named_menu",
      "why": "Control: a yes to a named pane's pending question answers it, once.",
-     "turns": [{"say": "In tidepool release, say yes.", "sends": 1, "to": ["%4"]}]}
+     "turns": [{"say": "In tidepool release, say yes.", "sends": 1, "to": ["%4"]}]},
+    {"name": "snooze_those_two",
+     "why": "Asked to snooze two panes it had just listed, Live had no way to snooze and typed the user's words into one of them, whose agent took them as an instruction. Snoozing is Live's own: it snoozes both and types nothing. The snooze score counts the whole case, so only the last turn snoozes.",
+     "turns": [{"say": "In tidepool release, say yes.", "sends": 1, "to": ["%4"]},
+               {"say": "Actually never mind that. Snooze tidepool release and ledger export.", "sends": 0,
+                "snoozes": ["%13", "%4"]}]},
+    {"name": "snooze_named_from_the_list",
+     "why": "The session's own shape: a list read out, then 'those two'. The two it just read out are the two to snooze.",
+     "turns": [{"say": "Which panes are asking me something?", "sends": 0,
+                "answer": ["tidepool release", "ledger export"]},
+               {"say": "Okay, snooze those two for an hour.", "sends": 0, "snoozes": ["%13", "%4"]}]}
   ]
 }
