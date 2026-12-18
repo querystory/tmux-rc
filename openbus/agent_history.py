@@ -67,15 +67,36 @@ def resolve(query: str) -> list[dict] | None:
     return None if result is None else result.get("projects") or []
 
 
-def get(session_id: str) -> dict | None:
+def get(session_id: str, account: str | None = None) -> dict | None:
     """One session by id, with `running` when a process has it open; None if unknown. Only
-    the threads of one CODEX_HOME are seen open, so a Codex one is asked after in its own, and
-    is `running_unknown` when that fails."""
-    found = _run("get", session_id)
-    if not (home := codex_home(found or {})):
-        return found
-    return _run("get", session_id, env={**os.environ, "CODEX_HOME": home}) or {
+    the threads of one CODEX_HOME are seen open, and of Claude's those of the dirs `scans`
+    says, so one elsewhere is asked after in its own, and is `running_unknown` when that
+    fails. With `account`, the copy there is meant: one open in another account is not it."""
+    found = _run("get", session_id) or {}
+    home = (account or account_of(found)) if found else None
+    var = {"codex": "CODEX_HOME", "claude": "CLAUDE_CONFIG_DIR"}.get(found.get("harness"))
+    if not (home and var) or (
+            var == "CLAUDE_CONFIG_DIR" and not account and scans(home)):
+        return found or None
+    return _run("get", session_id, env={**os.environ, var: home}) or {
         **found, "running_unknown": True}
+
+
+def account_of(entry: dict) -> str | None:
+    """The config dir a Claude or Codex session was written in: Claude's is the one of
+    <home>/projects/<p>/<id>.jsonl."""
+    up = Path(entry.get("source") or "/").parents
+    return codex_home(entry) or (str(up[2]) if entry.get("harness") == "claude" and len(up) > 2
+                                 and up[1].name == "projects" else None)
+
+
+def scans(config: str) -> bool:
+    """Whether agent-history looks in this Claude config dir unasked: ~/.claude and each
+    ~/.claude-<name>, or only the one the daemon was started with."""
+    path = Path(config)
+    if only := os.environ.get("CLAUDE_CONFIG_DIR"):
+        return path == Path(only)
+    return path.parent == Path.home() and f"{path.name}-".startswith(".claude-")
 
 
 def codex_home(entry: dict) -> str | None:
@@ -138,16 +159,19 @@ def indexed(session_ids: list[str]) -> dict[str, dict]:
             if e.get("session_id") in session_ids}
 
 
-def reconcile(codex_home: str | None = None) -> None:
-    """Bring the index up to date with every transcript (of Codex's, those of one account):
+def reconcile(codex_home: str | None = None, claude_home: str | None = None) -> None:
+    """Bring the index up to date with every transcript (of Codex's, those of one account,
+    and of Claude's those in `claude_home`, for a config dir it does not look in unasked: scans):
     about a second cold, a fraction warm. Without Claude Code's hook installed, nothing else
     refreshes it for hours, and a restore judged on it saw sessions from that morning as days
     idle, or not at all."""
     exe = binary()
     if exe:
         try:  # a stale index judges worse, but must not fail the offer
+            # Every harness: named, it would wait for another's, where this skips its turn.
             subprocess.run([exe, "reconcile"], capture_output=True, timeout=60, check=False,
-                           env={**os.environ, "CODEX_HOME": codex_home} if codex_home else None)
+                           env={**os.environ, **({"CODEX_HOME": codex_home} if codex_home else {}),
+                                **({"CLAUDE_CONFIG_DIR": claude_home} if claude_home else {})})
         except (subprocess.SubprocessError, OSError):
             pass
 
