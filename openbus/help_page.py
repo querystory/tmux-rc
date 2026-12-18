@@ -421,9 +421,18 @@ class Page:
         return (f'data-t="{self.name(pane)}" '
                 f'data-tip="{escape(self.panes[pane].get("headline") or "")}"')
 
-    def session(self, pane: str | None) -> str:
-        return (f'<a class="ses" target="_blank" href="{self.pane(pane)}">'
+    def session(self, pane: str | None, *, watch: bool = False) -> str:
+        attrs = self.watch(pane) if pane and watch else ""
+        return (f'<a class="ses" {attrs} target="_blank" href="{self.pane(pane)}">'
                 f"<span>{self.name(pane)}</span></a>") if pane else ""
+
+    def watch(self, pane: str) -> str:
+        """The pane as this page saw it (its process, question and the watcher's id for that
+        question), which the app compares with now to say it moved on (help_page.js)."""
+        p = self.panes[pane]
+        return (f'data-pane="{escape(pane)}" data-asked="{escape(question(p))}" '
+                f'data-birth="{escape(p.get("birth") or "")}" '
+                f'data-ask="{escape(p.get("ask_id") or "")}"')
 
     def href(self, url: str) -> str:
         if url.startswith("/scratch/"):  # the viewer runs scripts only in the page it opened
@@ -444,10 +453,9 @@ class Page:
     def button(self, b: Button, *, main: bool = True) -> str:
         """In the app it asks to send (the app shows the line first); in a tab of its own it is
         a link that opens the pane with the line drafted. `asked` lets the app say when the
-        pane's question is no longer the one this page was made for."""
-        return (f'<a class="btn send{"" if main else " alt"}" data-pane="{escape(b.pane)}" '
-                f'data-text="{escape(b.text)}" data-asked="{escape(question(self.panes[b.pane]))}" '
-                f'data-birth="{escape(self.panes[b.pane].get("birth") or "")}" '
+        pane's question is no longer the one this page was made for (watch)."""
+        return (f'<a class="btn send{"" if main else " alt"}" {self.watch(b.pane)} '
+                f'data-text="{escape(b.text)}" '
                 f'href="{self.pane(b.pane)}&amp;draft={quote(b.text, safe="")}">'
                 f"{escape(b.label)}</a>")
 
@@ -511,10 +519,11 @@ class Page:
         asked = [self.at[p] for p in d.panes if p in self.at and waits(self.panes[p])]
         wait = f"Waiting {ago(self.now - min(asked))}" if asked else ""
         seen = self.evidence(d)
+        who = "".join(self.session(p, watch=waits(self.panes[p])) for p in d.panes)
         return (f'<article class="dec" id="d-{escape(d.id)}"><button class="head" '
                 f'aria-expanded="false"><b>{escape(d.question)}</b>'
                 f'<span class="why">{escape(d.advice)}</span><span class="wt">{wait}</span>'
-                f'</button><div class="who">{"".join(map(self.session, d.panes))}</div>'
+                f'</button><div class="who">{who}</div>'
                 f'<div class="body{"" if seen else " plain"}"><div class="vis">{seen}</div>'
                 f'{self.facts(d.facts)}{self.frees(d)}<div class="act">'
                 + "".join(self.button(b, main=not i) for i, b in enumerate(d.buttons))

@@ -607,6 +607,15 @@ def new_window(session: str, name: str, command: str | list[str], cwd: str | Non
     ).strip()
 
 
+
+def respawn(pane: str, pid: str, command: list[str], cwd: str) -> None:
+    """Replace the process in `pane` with `command` in `cwd`, keeping the pane, its id and its
+    options, so a link to it still opens it. Only while `pid` still runs there: tmux reuses
+    %N, and this must never end someone else's process."""
+    if pane_pid(pane) != pid:
+        raise PaneChangedError(f"{pane} no longer runs {pid}")
+    _run(["respawn-pane", "-k", "-t", pane, "-c", cwd, "--", *_argv(command)])
+
 # What a tmux server this daemon STARTS may inherit. The server's environment becomes every
 # future shell's, and the daemon's is not a user's: `uv run` puts the daemon's virtualenv
 # first on PATH (so `python` in every pane would be tmux-rc's), and the daemon holds .env

@@ -48,4 +48,10 @@ test("a page's pane moved on: a missing one once its machine listed its panes, a
   const unread = { ...panes[0], birth: "7" }; // no question yet, as it has not been read
   assert.equal(pageMoved(w, unread, true), false);
   assert.equal(pageMoved(w, { ...unread, birth: "8" }, true), true); // another process in it
+  const failed = { ...read, activity: "unknown", question: null }; // a read that gave up
+  assert.equal(pageMoved(w, failed, true), false);
+  assert.equal(pageMoved(w, { ...failed, birth: "8" }, true), true);
+  const ask = { ...w, ask: "a1" }; // the same words, a new question by the watcher's id
+  assert.equal(pageMoved(ask, { ...read, ask_id: "a1" }, true), false);
+  assert.equal(pageMoved(ask, { ...read, ask_id: "b2" }, true), true);
 });

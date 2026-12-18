@@ -42,8 +42,8 @@ test(`${engine}: a page the viewer's page navigates to can't ask in its name`, {
   } finally { await api.close(); }
 });
 
-for (const button of ["send-go", "send-edit"])
-test(`a pane that shows a picker while the sheet is up gets no line (${button})`, { skip: !demo && "no Playwright" }, async () => {
+for (const [button, snooze] of [["send-go"], ["send-edit"], ["send-go", { until: null }]])
+test(`a pane that shows a picker while the sheet is up gets no line (${button}${snooze ? ", snoozed" : ""})`, { skip: !demo && "no Playwright" }, async () => {
   const api = await demo.startDemo();
   try {
     let style = "text", subject = "", version = 100, sent = 0;
@@ -53,7 +53,7 @@ test(`a pane that shows a picker while the sheet is up gets no line (${button})`
       await page.route("**/api/panes/*/compose", (route) => { sent++; return route.fulfill({ json: { ok: true } }); });
       await page.route("**/api/state*", async (route) => {
         const { panes, ...state } = await (await fetch(`${new URL(route.request().url()).origin}/api/state`)).json();
-        Object.assign(panes.find((p) => p.pane_id === "%1"), { activity: "waiting", waiting_on: "user", question: { prompt: "Merge?", subject, answer_style: style } });
+        Object.assign(panes.find((p) => p.pane_id === "%1"), { activity: "waiting", waiting_on: "user", snooze, question: { prompt: "Merge?", subject, answer_style: style } });
         await new Promise((r) => setTimeout(r, 200)); // the long poll, answered at once
         await route.fulfill({ json: { ...state, panes, version: version++ } }).catch(() => {}); // page gone
       });
@@ -104,7 +104,8 @@ test("a decision whose panes all moved on reads as answered", { skip: !demo && "
     const prompts = { "%1": "Merge?", "%2": "Merge?" };
     let version = 100;
     const { readFileSync } = await import("node:fs");
-    const send = (pane) => `<a class="send" data-pane="${pane}" data-asked="Merge?" data-birth="">Go</a>`;
+    // A button sends to a pane; a waiting pane with none (a picker, say) is named as a session.
+    const send = (pane, i) => `<a class="${i ? "ses" : "send"}" data-pane="${pane}" data-asked="Merge?" data-birth="">Go</a>`;
     const dec = (id, ...panes) => `<article class="dec" id="d-${id}"><span class="wt">Waiting 2h</span>${panes.map(send).join("")}</article><div id="n-${id}"></div>`;
     const page = await api.open(demo.WIDE, "light", "#view=scratch&open=/scratch/t/", undefined, async (page) => {
       await page.route("**/scratch/t/*", (route) => route.fulfill({ contentType: "text/html", headers: { "content-security-policy": SANDBOX },

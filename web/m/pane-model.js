@@ -16,11 +16,14 @@ export function sendIntent({ intent, pane, text, asked, birth } = {}, panes = []
 // How a pane moved on since a page was made for it, if the page says what it saw: its process
 // (`birth`) and the question it showed (`asked`, "" for none). "" while it is as the page saw it.
 export const movedOn = (pane, { asked, birth } = {}) => !pane ? "It is gone." : birth && birth !== pane.birth ? "Another session is in this pane now."
-  : typeof asked !== "string" || asked === (pane.question?.prompt ?? "") ? "" : needsYou(pane) ? "Its question has changed since this page was made." : "It has stopped asking since this page was made.";
-// Has a page's pane moved on (the Help page, app.js tellMoved)? One not yet read since the daemon
-// started has no question yet, so only its process counts; one missing has, once `listed` (its
-// machine has listed its panes).
-export const pageMoved = ({ asked, birth }, pane, listed) => pane ? !!movedOn(pane, panePending(pane) ? { birth } : { asked, birth }) : listed;
+  : typeof asked !== "string" || asked === (pane.question?.prompt ?? "") ? "" : rawNeedsYou(pane) ? "Its question has changed since this page was made." : "It has stopped asking since this page was made.";
+// Has a page's pane moved on (the Catch up page, app.js tellMoved)? One not yet read since the
+// daemon started, or whose read failed, has no question to compare, so only its process counts;
+// one missing has, once `listed` (its machine has listed its panes). The same words can ask
+// something new: the watcher's id for the question (`ask`) tells them apart.
+export const pageMoved = ({ asked, birth, ask }, pane, listed) => !pane ? listed
+  : panePending(pane) || pane.activity === "unknown" ? !!movedOn(pane, { birth })
+  : !!movedOn(pane, { asked, birth }) || !!(ask && pane.ask_id && ask !== pane.ask_id);
 
 // A path under a home directory, as ~/…
 export const home = (d) => d.replace(/^\/home\/[^/]+/, "~");

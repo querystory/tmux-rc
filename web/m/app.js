@@ -947,7 +947,7 @@ addEventListener("message", (e) => {
   // is the page the sheet names. Its origin is opaque, so "null".
   if (typeof e.data?.scrolled === "number" && e.source === viewer.querySelector("iframe")?.contentWindow) viewer.querySelector("iframe").scrolled = e.data.scrolled; // where a reload puts it
   if (intent) return e.source === viewer.querySelector("iframe")?.contentWindow && e.origin === "null" && !$("send-dialog").open && askSend(sendIntent(e.data, panes));
-  if (Array.isArray(e.data?.watch) && e.source === shown?.contentWindow && e.origin === "null") { shown.watch = e.data.watch.slice(0, 100).map((w) => ({ pane: String(w?.pane), asked: w?.asked, birth: w?.birth })); return tellMoved(); }
+  if (Array.isArray(e.data?.watch) && e.source === shown?.contentWindow && e.origin === "null") { shown.watch = e.data.watch.slice(0, 100).map((w) => ({ pane: String(w?.pane), asked: w?.asked, birth: w?.birth, ask: w?.ask })); return tellMoved(); }
   if (/^([\w-]+:)?%\d+$/.test(pane) && [scratchFrame, viewer.querySelector("iframe")].some((f) => f?.contentWindow === e.source)) navigate(pane, "summary", { draft: offered });
   if (e.source !== scratchFrame.contentWindow) return;
   if (["grid", "list"].includes(view)) { scratchView = view; try { localStorage.setItem("tmuxrc-scratch-view", view); } catch {} }
@@ -1197,7 +1197,7 @@ $("close-viewer").onclick = () => viewer.close();
 // no "don't ask again": a silent send is what an injected page would want.
 let sendReady;
 // Choices to pick from take keys, not a line: Enter would act on whichever is selected.
-const takesKeys = (pane) => needsYou(pane) && (pane.question?.answer_style ?? "text") !== "text";
+const takesKeys = (pane) => rawNeedsYou(pane) && (pane.question?.answer_style ?? "text") !== "text";
 function askSend(ask) {
   if (!ask) return;
   const { pane, text: line, asked, birth, changed } = ask, name = paneName(pane), go = $("send-go");

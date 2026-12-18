@@ -1,4 +1,4 @@
-"""Help is one session: a tap starts it, finds it at work, or asks it again, and types into no
+"""Catch up is one session: a tap starts it, finds it at work, or starts it afresh, and restarts no
 other pane (docs/design/help.md)."""
 
 import json
@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from openbus import help_session, live, scratch, server, tmux
 from tests.test_new_session import sock  # noqa: F401  (a fixture: a private tmux socket)
 
+_REAL_PANE_PID = tmux.pane_pid  # before the autouse stub replaces it: a restart checks it
 LAUNCHER = {"label": "Claude", "icon": "claude", "provider": "claude", "command": "sleep 30 #"}
 
 
@@ -20,6 +21,7 @@ def tap(tmp_path, monkeypatch, request):
     if not shutil.which("tmux"):
         pytest.skip("no tmux")
     request.getfixturevalue("sock")
+    monkeypatch.setattr(tmux, "pane_pid", _REAL_PANE_PID)
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setattr(help_session, "_asked", 0.0)
     work, scratch, sent = tmp_path / "library", tmp_path / "scratch", []
@@ -31,16 +33,18 @@ def tap(tmp_path, monkeypatch, request):
 
     usage = []
 
-    def send(*a):
+    def respawn(*a):
         sent.append(a)
+        respawned(*a)
         go.then()
+    respawned = tmux.respawn
+    monkeypatch.setattr(tmux, "respawn", respawn)
 
     def go(**state):
-        """One tap, with the Help session (when there is one) reading as `state`."""
+        """One tap, with the Catch up session (when there is one) reading as `state`."""
         pane = help_session.session()
         mine = [{"pane_id": pane[0], "birth": pane[1], "tool": "claude", **state}] if pane else []
-        return help_session.start(LAUNCHER, scratch, [here, *mine], "http://127.0.0.1:1", usage,
-                                  send)
+        return help_session.start(LAUNCHER, scratch, [here, *mine], "http://127.0.0.1:1", usage)
     go.then = lambda: None  # what the session does at once
     go.sent, go.page, go.work, go.usage = sent, scratch / "help", work, usage
     return go
@@ -81,15 +85,29 @@ def test_a_tap_while_it_works_only_opens_the_page(tap):
     assert tap.sent == []
 
 
-def test_a_tap_once_it_is_done_asks_it_again_and_nobody_else(tap):
+def test_a_tap_once_it_is_done_starts_a_fresh_one_in_the_same_pane_and_nobody_else(tap):
     pane, _ = tap()
+    first = help_session.session()
+    others = {p.id: p.pid for p in tmux.list_panes() if p.id != pane}
     old_page(tap)
     assert tap(activity="idle") == (pane, "working")  # just started: not yet seen at work
     help_session._asked = 0.0
     assert tap(activity="idle") == (pane, "again")
     assert tap(activity="idle") == (pane, "working")  # the second of two quick taps
-    assert tap.sent == [(*help_session.session(), help_session.AGAIN)]
+    assert [s[:2] for s in tap.sent] == [first]
+    again = help_session.session()  # the same pane, still marked, a new process with the brief
+    assert again[0] == pane and again[1] != first[1]
+    assert "help_prompt.txt" in tmux.run("display-message", "-p", "-t", pane,
+                                         "#{pane_start_command}")
+    assert {p.id: p.pid for p in tmux.list_panes() if p.id != pane} == others
     waits(tap)
+
+
+def test_it_restarts_only_the_process_it_found(tap):
+    pane, _ = tap()
+    with pytest.raises(tmux.PaneChangedError):
+        tmux.respawn(pane, "1", ["sleep", "30"], str(tap.work))
+    assert help_session.session()[1] == tmux.pane_pid(pane)
 
 
 def old_page(tap):
@@ -248,3 +266,13 @@ def test_the_route_says_why_it_cannot(monkeypatch):
 def test_the_list_hides_the_same_session_the_app_opens_its_agents_in():
     model = (Path(__file__).parents[1] / "web/m/pane-model.js").read_text()
     assert f'export const INTERNAL = "{live.INTERNAL}";' in model
+
+
+def test_a_page_that_took_its_place_while_it_waited_is_left_alone(tmp_path):
+    folder = tmp_path / "help"
+    folder.mkdir()
+    (folder / "index.html").write_text("theirs")
+    with pytest.raises(ValueError, match="did not make"):
+        help_session._anew(folder, tmp_path / "help.json")
+    assert (folder / "index.html").read_text() == "theirs"
+    assert not (folder / "meta.json").exists()

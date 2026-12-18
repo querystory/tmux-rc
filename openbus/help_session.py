@@ -9,7 +9,6 @@ import sys
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
@@ -22,7 +21,6 @@ MARK = "@tmuxrc_help"  # the tmux pane option on the session started here
 SETTLE = 60  # seconds a request just typed may take to show as work
 PROMPT = ("The person tapped Catch up. Follow {brief}\nThe app is at {app}\n"
           "Your data file is {data}\nDraw the page with: {draw}")
-AGAIN = "Catch up was tapped again. Follow the same brief from the start and draw the page anew."
 _ONE = threading.Lock()  # two taps, one session
 _asked = 0.0
 
@@ -58,13 +56,20 @@ def account(launcher: dict, cwd: str, usage: list[dict]) -> str | None:
         f"{datetime.fromtimestamp(at).astimezone():%A %-I:%M %p}" for d, at in until.items()))
 
 
+def _ours(folder: Path) -> None:
+    if not help_page.made_here(folder):
+        raise ValueError(f"Scratch has a page named {PAGE} that Catch up did not make. "
+                         "Rename it.")
+
+
 def _anew(folder: Path, data: Path, pane: str | None = None) -> None:
     """Before a run is asked for: clear the last one's data and page (under the folder's lock,
     which a publisher holds while it exports), so the link waits for this run's (help.md)."""
     data.unlink(missing_ok=True)
     folder.mkdir(exist_ok=True)
     with scratch.locked(folder):
-        drawn = (folder / "index.html").exists()
+        if drawn := (folder / "index.html").exists():
+            _ours(folder)  # again: another page may have taken its place while this waited
         (folder / "index.html").unlink(missing_ok=True)
     # Dated from this run, which scratch times its placeholder from; an update all the same
     help_page.note(folder, pane, made_by="help", updating="Reading every session" if drawn else "",
@@ -73,35 +78,29 @@ def _anew(folder: Path, data: Path, pane: str | None = None) -> None:
                                "Reading every session now.")
 
 
-def start(launcher: dict, root: Path, states: list[dict], app: str, usage: list[dict],
-          send: Callable[[str, str, str], None]) -> tuple[str, str]:
-    """The Help session's pane, and what the tap did: "started" it, asked it "again", or found
-    it "working". Its page's meta.json is written here before the run is asked for, and its page
-    waits for that run, so the link shows the scratch placeholder at once.
-    `send(pane, pid, text)` types, and only ever into the session started here."""
+def start(launcher: dict, root: Path, states: list[dict], app: str,
+          usage: list[dict]) -> tuple[str, str]:
+    """The Catch up session's pane, and what the tap did: "started" it, started it "again" as a
+    fresh conversation in the same pane, or found it "working". Its page's meta.json is written
+    here before the run is asked for, and its page waits for that run, so the link shows the
+    scratch placeholder at once. The only pane it restarts is the one it started (MARK)."""
     global _asked  # noqa: PLW0603 - one session, so one clock
     with _ONE:
         folder, how = root / PAGE, "working"
-        if not help_page.made_here(folder):
-            raise ValueError(f"Scratch has a page named {PAGE} that Catch up did not make. "
-                             "Rename it.")
+        _ours(folder)
         # Each run starts with none: handed the last one's, an agent edits it, and what it held
         # then is on the new page unchecked. help_page.py keeps what that one asked.
         data = accounts.store_path().with_name("help.json")
-        if found := session():
-            pane, pid = found
-            state = next((s for s in states if (s.get("pane_id"), s.get("birth")) == found), {})
-            if state.get("activity") == "quota_blocked":
-                raise ValueError("its session is out of plan. Close it, and Catch up starts on an "
-                                 "account that has some left")
-            if state.get("tool") not in AGENT_TOOLS or state.get("activity") != "idle" \
-                    or state.get("agents") or time.time() - _asked < SETTLE:
-                if folder.exists():
-                    return pane, how
-            else:
-                _anew(folder, data, pane)
-                send(pane, pid, AGAIN)
-                how = "again"
+        found = session()
+        state = next((s for s in states if (s.get("pane_id"), s.get("birth")) == found), {})
+        if state.get("activity") == "quota_blocked":
+            raise ValueError("its session is out of plan. Close it, and Catch up starts on an "
+                             "account that has some left")
+        if found and (state.get("tool") not in AGENT_TOOLS or state.get("activity") != "idle"
+                      or state.get("agents") or time.time() - _asked < SETTLE):
+            pane = found[0]
+            if folder.exists():
+                return pane, how
         else:
             # Where most sessions of its kind sit: a folder that agent has already been let into.
             homes = Counter(s["cwd"] for s in states if s.get("tool") == launcher["icon"]
@@ -116,11 +115,14 @@ def start(launcher: dict, root: Path, states: list[dict], app: str, usage: list[
                                     *side_by_side.AGENTS[launcher["icon"]][0], prompt)
             if config := account(launcher, cwd, usage):
                 command = accounts.command(launcher["provider"], config, command)
-            _anew(folder, data)
-            pane, _ = live.open_window(WINDOW, command, cwd, home=live.INTERNAL, outright=True)
-            tmux.run("set-option", "-p", "-t", pane, MARK, "1")
-            how = "started"
-        if how != "working":  # else its page was deleted meanwhile
+            _anew(folder, data, found and found[0])
+            if found:  # a fresh conversation: the last one's history is only cost (help.md)
+                pane, how = found[0], "again"
+                tmux.respawn(*found, command, cwd)
+            else:
+                pane, _ = live.open_window(WINDOW, command, cwd, home=live.INTERNAL, outright=True)
+                tmux.run("set-option", "-p", "-t", pane, MARK, "1")
+                how = "started"
             _asked = time.time()
         if how != "again":  # its pane, now that it has one (or its page, deleted meanwhile)
             folder.mkdir(exist_ok=True)

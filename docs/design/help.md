@@ -81,10 +81,14 @@ the list stays the person's own; a link that names the pane, the card or a page'
 opens it, because hiding it from reach would defeat the point.
 
 There is one Catch up session. tmux holds the mark on its pane, so it is found again after the
-daemon restarts. A tap while it works opens the page. A tap once it is idle types one fixed
-line into it, and that is the only pane the route can type into: the mark, the process id and
-the app's own reading of the pane must all agree first. The page has one address, so a pinned or
-shared link always shows the latest.
+daemon restarts. A tap while it works opens the page. A tap once it is idle starts a fresh
+agent in that same pane (tmux's respawn), with the brief as its first message, and that is the
+only pane the route can restart: the mark and the process id must agree first. Asking the old
+conversation again had every call reread days of its history, about a hundred times what a run
+reads, for nothing the brief does not say. Restarting the process works for any agent, where a
+clear command is one agent's, and keeps the pane and its id, so links to it still open it. A
+line someone was typing into that pane is lost with it; it is the app's own agent, not theirs.
+The page has one address, so a pinned or shared link always shows the latest.
 
 ## Why a tap waits for the new page
 
