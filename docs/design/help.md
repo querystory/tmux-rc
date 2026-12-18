@@ -69,6 +69,17 @@ A session started on an account whose plan is used up would stop at its first wo
 usage says the account it would start on is out, it starts on the next signed-in account of that
 agent that is not, and with none left the tap says which are out and until when.
 
+It opens in a tmux session of its own, `openbus-internal`, as window `tmuxrc-catchup`, still in
+that folder. Placed like the app's other windows, by which session already works in the folder,
+it landed in one of the person's unrelated sessions. The session is for every agent the app runs
+on its own behalf, and it is a tmux session rather than a process in the daemon for
+introspection: what tmux-rc does for itself runs in plain view, as panes the person can open,
+read and message. A sign-in or permission prompt then shows where they can answer it, and the
+daemon needs no code to supervise it. The list leaves that session out unless it is picked from
+the Session menu or a pane in it needs you, so the list stays the person's own; a link that
+names the pane, the card or a page's Open, still opens it, because hiding it from reach would
+defeat the point.
+
 There is one Help session. tmux holds the mark on its pane, so it is found again after the
 daemon restarts. A tap while it works opens the page. A tap once it is idle types one fixed
 line into it, and that is the only pane the route can type into: the mark, the process id and

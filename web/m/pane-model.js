@@ -96,6 +96,10 @@ export function matchesFilter(pane, filters, nowMs = Date.now()) {
   const known = filters.filter((f) => Object.prototype.hasOwnProperty.call(FILTERS, f));
   return !known.length || known.some((f) => FILTERS[f](pane, nowMs));
 }
+// The tmux session the app's own agents run in (live.INTERNAL): left out of the list unless
+// picked, or asking you something, so the list stays yours. A link to one still opens it.
+export const INTERNAL = "openbus-internal";
+export const listed = (pane, session) => pane.session !== INTERNAL || session === INTERNAL || needsYou(pane);
 // Is the URL still on pane `id`? Nothing may pull the user out of a pane on the strength of
 // the app's own `active` alone: the involuntary exits (a state poll that no longer lists the
 // pane, its live stream or /select taking a 404) fire asynchronously, by which time the user

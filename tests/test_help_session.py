@@ -4,6 +4,7 @@ other pane (docs/design/help.md)."""
 import json
 import shutil
 import time
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -55,11 +56,20 @@ def test_a_tap_starts_one_session_where_its_kind_works_and_announces_the_page(ta
     found = next(p for p in tmux.list_panes() if p.id == pane)
     assert help_session.session() == (pane, found.pid)
     assert tmux.run("display-message", "-p", "-t", pane, "#{pane_start_path}") == str(tap.work)
+    # its own session, though "library" works in that folder
+    assert (found.session, found.window_name) == (live.INTERNAL, help_session.WINDOW)
     assert meta(tap)["pane"] == pane
     assert "updating" not in meta(tap)  # no page yet: a placeholder, not an update
     command = tmux.run("display-message", "-p", "-t", pane, "#{pane_start_command}")
     for word in ("help_prompt.txt", "openbus.help_page", str(tap.page), "http://127.0.0.1:1"):
         assert word in command
+
+
+def test_it_opens_in_the_internal_session_when_that_is_already_there(tap, tmp_path):
+    tmux.new_session(live.INTERNAL, str(tmp_path), "sleep 30")
+    pane, _ = tap()
+    assert {p.session for p in tmux.list_panes() if p.id == pane} == {live.INTERNAL}
+    assert tmux.run("display-message", "-p", "-t", pane, "#{pane_start_path}") == str(tap.work)
 
 
 def test_a_tap_while_it_works_only_opens_the_page(tap):
@@ -224,3 +234,8 @@ def test_the_route_says_why_it_cannot(monkeypatch):
                         lambda: [{"label": "Shell", "icon": "shell", "command": "bash"}])
     got = client.post("/api/help")
     assert (got.status_code, "no agent" in got.json()["detail"]) == (409, True)
+
+
+def test_the_list_hides_the_same_session_the_app_opens_its_agents_in():
+    model = (Path(__file__).parents[1] / "web/m/pane-model.js").read_text()
+    assert f'export const INTERNAL = "{live.INTERNAL}";' in model

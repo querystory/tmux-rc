@@ -17,6 +17,7 @@ from . import accounts, help_page, live, mentions, scratch, side_by_side, tmux
 from .history import AGENT_TOOLS
 
 PAGE = "help"  # its scratch folder
+WINDOW = "tmuxrc-catchup"  # its window, in the app's own session (live.INTERNAL)
 MARK = "@tmuxrc_help"  # the tmux pane option on the session started here
 SETTLE = 60  # seconds a request just typed may take to show as work
 PROMPT = ("The person tapped Help. Follow {brief}\nThe app is at {app}\nYour data file is {data}\n"
@@ -113,7 +114,7 @@ def start(launcher: dict, root: Path, states: list[dict], app: str, usage: list[
             if config := account(launcher, cwd, usage):
                 command = accounts.command(launcher["provider"], config, command)
             _anew(folder, data)
-            pane, _ = live.open_window("Help", command, cwd, home=side_by_side.home(cwd))
+            pane, _ = live.open_window(WINDOW, command, cwd, home=live.INTERNAL, outright=True)
             tmux.run("set-option", "-p", "-t", pane, MARK, "1")
             how = "started"
         if how != "working":  # else its page was deleted meanwhile
