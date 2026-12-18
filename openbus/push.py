@@ -490,8 +490,8 @@ def typed_held(watcher, pane_id: str) -> str | None:
     model's read shows a menu, cursor or key question. A read older than the screen is
     not trusted either way (a box may have opened, or closed, since): the pane is read
     again, and once more if it moved during that read; if it moved during that one too,
-    with no read in time, or no capture, the message is held. With no model (TMUXRC_NO_LLM) nothing reads choices: it goes. Runs
-    in a worker thread."""
+    with no read in time, or no capture, the message is held. With no model (TMUXRC_NO_LLM)
+    nothing reads choices: it goes. Runs in a worker thread."""
     def card() -> dict:
         return next((s for s in watcher.states if s.get("pane_id") == pane_id), {})
 
