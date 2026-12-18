@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -139,6 +140,22 @@ func TestAntigravity(t *testing.T) {
 	check(t, "source after a move", entry(listed).Source, now)
 	if kept, err := os.Stat(now); err != nil || !kept.ModTime().Equal(stamped.ModTime()) {
 		t.Fatalf("the move did not keep the transcript's time: %v", err)
+	}
+
+	// An entry that lost a line, its time kept, is rebuilt.
+	dst := indexPath("antigravity", "", listed)
+	for _, key := range []string{"harness", "session_id", "resume_argv"} {
+		info, err := os.Stat(dst)
+		must(t, err)
+		data, err := os.ReadFile(dst)
+		must(t, err)
+		lines := strings.Split(string(data), "\n")
+		must(t, os.WriteFile(dst, []byte(strings.Join(slices.DeleteFunc(lines, func(l string) bool { return strings.HasPrefix(l, key+":") }), "\n")), 0o644))
+		must(t, os.Chtimes(dst, info.ModTime(), info.ModTime()))
+		reconcile()
+		if e := entry(listed); e.Harness != "antigravity" || e.ID != listed || !slices.Equal(e.ResumeArgv, antigravityResume(listed)) {
+			t.Errorf("an entry without %s was kept: %+v", key, e)
+		}
 	}
 
 	// A listing that can't be read leaves the entries as they are.

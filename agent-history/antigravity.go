@@ -95,13 +95,14 @@ func antigravityStale(transcript string) bool {
 	id, _ := antigravityIdentity(transcript)
 	note := antigravityNotes[id]
 	e, err := ReadEntry(indexPath("antigravity", "", id))
-	return err != nil || e.ID != id || e.Source != transcript || e.Cwd != note.cwd || e.Title != note.title || !slices.Equal(e.ResumeArgv, antigravityResume(id))
+	return err != nil || e.Harness != "antigravity" || e.ID != id || e.Source != transcript || e.Cwd != note.cwd || e.Title != note.title || !slices.Equal(e.ResumeArgv, antigravityResume(id))
 }
 
 // readAntigravityNotes merges three files, the surest word on the directory last: the
 // latest conversation of each directory, the CLI's listing (a conversation's
-// workspaces), and the directory its last prompt was typed in. Where either of the first
-// two names several and there is no prompt to settle it, it is unknown.
+// workspaces), and the directory its last prompt was typed in. Each that has a word on
+// a conversation's directory replaces what the ones before it said, so it is unknown
+// only when the surest that speaks names several.
 func readAntigravityNotes() (map[string]antigravityNote, error) {
 	var listing struct {
 		Conversations map[string]struct {
