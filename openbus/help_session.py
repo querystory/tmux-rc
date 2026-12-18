@@ -31,10 +31,10 @@ def session() -> tuple[str, str] | None:
     a session of theirs by now, never restarted and never Catch up's (help.md)."""
     if not tmux.server_running():
         return None
-    rows = tmux.rows("list-panes", f"#{{{MARK}}}\t#{{pane_dead}}\t#{{session_name}}\t"
-                     "#{pane_id}\t#{pane_pid}")
+    rows = tmux.rows("list-panes", f"#{{{MARK}}}\t#{{pane_dead}}\t"
+                     f"#{{==:#{{session_name}},{live.INTERNAL}}}\t#{{pane_id}}\t#{{pane_pid}}")
     return next(((pane, pid) for mark, dead, home, pane, pid in rows
-                 if mark == "1" and dead != "1" and home == live.INTERNAL), None)
+                 if mark == "1" and dead != "1" and home == "1"), None)
 
 
 def account(launcher: dict, cwd: str, usage: list[dict]) -> str | None:
@@ -96,12 +96,15 @@ def _anew(folder: Path, data: Path, pane: str | None = None) -> None:
                                    "Reading every session now.")
 
 
-def drawn(root: Path) -> bool:
-    """Whether the run this daemon last asked for has drawn its page: never an older one."""
+def run(root: Path) -> tuple[float, bool]:
+    """When the last run was asked for (its meta.json's `created`, which _anew writes before
+    it starts, so a restart keeps it; 0 for none), and whether it has drawn its page since."""
+    folder = root / PAGE
+    started = scratch.when(scratch.load(folder / "meta.json", {}).get("created")) or 0.0
     try:
-        return (root / PAGE / "index.html").stat().st_mtime > _asked > 0
+        return started, started > 0 and (folder / "index.html").stat().st_mtime >= started
     except OSError:
-        return False
+        return started, False
 
 
 def start(launcher: dict, root: Path, states: list[dict], app: str,

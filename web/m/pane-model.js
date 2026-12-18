@@ -148,10 +148,10 @@ export function matchesFilter(pane, filters, nowMs = Date.now()) {
 export const INTERNAL = "openbus-internal";
 export const internal = (pane) => String(pane.session).split(":").pop() === INTERNAL;
 export const listed = (pane, session) => !internal(pane) || session === pane.session || needsYou(pane);
-// Catch up's button through one run (docs/design/help.md). `run` is the tap's: { at } (ms, 0 for
-// a run it found at work) while it is asked for, then its { pane }, { ready } once its page
-// landed (push.py's news names it), or { error }. Stopped is its session closing (past the
-// launch grace: a new pane takes a tick to show), or going quiet since `at` with no page: after
+// Catch up's button through one run (docs/design/help.md). `run` is the tap's: { t, at } (ms, the
+// tap), then its { pane } and `at` when that run was asked for, { ready } once its page landed
+// (push.py's news names it), or { error }. Stopped is its session closing (past the launch grace
+// from `t`: a new pane takes a tick to show), or going quiet since `at` with no page: after
 // CATCH_UP_GRACE, as a landed page is seen on scratch's next scan, up to ten seconds later.
 export const CATCH_UP_PAGE = "/scratch/help/", CATCH_UP_GRACE = 20;
 export function catchUp(run, panes, nowMs = Date.now()) {
@@ -160,7 +160,7 @@ export function catchUp(run, panes, nowMs = Date.now()) {
   if (run.ready) return { state: "ready", label: "Catch up ready" };
   if (run.error) return stopped(run.error);
   const pane = run.pane && panes.find((p) => p.pane_id === run.pane);
-  if (run.pane && !pane && nowMs - run.at > LAUNCH_GRACE_MS) return stopped("Its session closed before its page was ready.");
+  if (run.pane && !pane && nowMs - run.t > LAUNCH_GRACE_MS) return stopped("Its session closed before its page was ready.");
   if (pane && rawNeedsYou(pane)) return { state: "asks", label: "Catch up needs you", why: "Its session is asking you something." };
   const quiet = Number(pane?.state_since) || 0;
   if (pane && !isRunning(pane, nowMs) && quiet * 1000 > run.at && nowMs / 1000 - quiet > CATCH_UP_GRACE) return stopped("Its session stopped without a page. Open it to see why.");

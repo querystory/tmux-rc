@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import time
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -291,13 +292,15 @@ def test_the_list_hides_the_same_session_the_app_opens_its_agents_in():
     ("working", 10, True), ("working", -10, False), ("working", None, False), ("again", 10, False)])
 def test_a_tap_says_whether_the_run_it_found_has_drawn_its_page(monkeypatch, tmp_path, how, drawn,
                                                                ready):
-    """Only a page drawn since this daemon last asked for a run: never an older one."""
+    """Only a page drawn since the run was asked for, as its meta.json says, which a daemon
+    restart keeps: never an older one."""
     (tmp_path / "help").mkdir()
-    monkeypatch.setattr(help_session, "_asked", time.time() - 100)
+    asked = int(time.time()) - 100
+    help_session.help_page.note(tmp_path / "help", made_by="help", created=datetime.fromtimestamp(
+        asked).astimezone().isoformat("T", "seconds"))
     if drawn is not None:
         (tmp_path / "help" / "index.html").write_text("a page")
-        at = help_session._asked + drawn
-        os.utime(tmp_path / "help" / "index.html", (at, at))
+        os.utime(tmp_path / "help" / "index.html", (asked + drawn, asked + drawn))
     monkeypatch.setattr(server, "_scratch_dir", str(tmp_path))
     monkeypatch.setattr(server, "_single_pane", lambda *_a: None)
     monkeypatch.setattr(server, "_launchers", lambda: [{"icon": "claude", "command": "claude"}])
@@ -307,7 +310,7 @@ def test_a_tap_says_whether_the_run_it_found_has_drawn_its_page(monkeypatch, tmp
     monkeypatch.setitem(server.app.state._state, "watcher", watcher)
     monkeypatch.setitem(server.app.state._state, "usage", SimpleNamespace(report=list))
     got = TestClient(server.app, base_url="http://127.0.0.1").post("/api/help").json()
-    assert (got["pane"], got["ready"]) == ("%9", ready)
+    assert (got["pane"], got["ready"], got["asked"]) == ("%9", ready, asked)
 
 
 def test_a_marked_pane_outside_the_apps_session_is_not_reused(tap):

@@ -1587,8 +1587,10 @@ def help_start(request: Request):
         refuse(502, f"its session did not start: {type(e).__name__}")
     _audit(request, "help", pane, how)
     _opened(pane)
+    # `asked`: the run's start, by the daemon's clock, as the pane states and page news are
+    started, drawn = help_session.run(Path(_scratch_dir))
     return {"page": f"/scratch/{help_session.PAGE}/", "pane": pane, "how": how,
-            "ready": how == "working" and help_session.drawn(Path(_scratch_dir))}
+            "asked": started, "ready": how == "working" and drawn}
 
 
 @app.post("/api/launchers/models")
