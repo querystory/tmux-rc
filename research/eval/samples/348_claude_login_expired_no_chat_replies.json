@@ -9,6 +9,9 @@
     "buttons": [
       "/login"
     ],
-    "headline": "Signed out: Claude Code's login expired and needs /login before it can continue"
+    "headline": "Signed out: Claude Code's login expired and needs /login before it can continue",
+    "offers": [
+      "/login"
+    ]
   }
 }

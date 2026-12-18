@@ -9,6 +9,9 @@
     "buttons": [
       "/auth"
     ],
-    "headline": "Signed out: Gemini CLI needs /auth to sign in again"
+    "headline": "Signed out: Gemini CLI needs /auth to sign in again",
+    "offers": [
+      "/auth"
+    ]
   }
 }
