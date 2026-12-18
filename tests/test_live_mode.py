@@ -244,6 +244,12 @@ def test_typing_with_enter_at_choices_is_held_but_a_key_goes(monkeypatch):
     assert typed == []
     assert session.responses[0][1]["status"] == "rejected"
     assert "press_key" in session.responses[0][1]["reason"]
+    monkeypatch.setattr(L.push, "typed_held", lambda _w, _p: L.push.UNREAD)
+    _, _, session, typed = _dispatch(
+        _FC(args={"pane_id": "%1", "text": "no, leave it", "press_enter": True}), monkeypatch)
+    assert typed == []
+    assert "press_key" not in session.responses[0][1]["reason"]
+    monkeypatch.setattr(L.push, "typed_held", lambda _w, _p: L.push.PICKS)
     _, _, _, typed = _dispatch(
         _FC(args={"pane_id": "%1", "text": "2", "press_enter": False}), monkeypatch)
     assert typed == [("%1", "2", False, True)]
