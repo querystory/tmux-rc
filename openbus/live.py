@@ -969,6 +969,8 @@ async def _dispatch(
     if send_args is None:
         return {"status": "rejected", "reason": "malformed call"}
 
+    if fc.name == "type_in_pane" and submitted and (held := await _held(watcher, pane_id)):
+        return held
     from .server import _input_attempt  # noqa: PLC0415 - server imports this module
 
     label = labels[pane_id]
@@ -1060,6 +1062,17 @@ def _closes_last(text: str) -> bool:
     return False
 
 
+async def _held(watcher, pane_id: str) -> dict | None:
+    """Refuse a message with its Enter to a pane showing choices (push.typed_held): the
+    picker ignores the words and the Enter picks its highlighted row. An option's own
+    number or key without Enter, or press_key, is a deliberate pick, and goes."""
+    why = await asyncio.to_thread(push.typed_held, watcher, pane_id)
+    return why and {"status": "rejected", "reason": (
+        f"held, as {why[0].lower()}{why[1:-1]}; to pick the option the user named, type its "
+        "number or key with press_enter false, or move with press_key and press Enter; "
+        "otherwise tell them to pick it on the window's card")}
+
+
 def _typed(args: dict) -> tuple[str, bool] | None:
     """A well-formed type_in_pane's (text, press_enter), else None. Never coerce press_enter:
     bool("false") is True and would submit an unsent command, so a non-bool is malformed."""
@@ -1113,6 +1126,8 @@ async def _send_image(websocket, args: dict, watcher, rec: dict, expected_pid, m
     _, mime, data = image
     rec["detail"] = f"{mime} {len(data)}B into {labels[pane_id]}"
     rec["keys"] = caption  # speech, like typed text
+    if held := await _held(watcher, pane_id):
+        return held
     try:
         _, mode = await attach_image(pane_id, expected_pid, data, mime, caption)
     except Exception as e:  # report, don't kill the session

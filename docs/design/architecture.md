@@ -327,6 +327,34 @@ password aloud, can't send it down a path that records it. A secret aimed at a p
 can't type a password into an agent's prompt. The browser keeps the value only in the
 input, which is never a draft and never stored, and is cleared once it is sent.
 
+## Typed messages at a pick list
+
+A typed message goes in as a paste and an Enter. At a permission box or a multiple-choice
+question most agents ignore the paste, and the Enter takes the highlighted row, usually
+Yes: "no, leave it alone" ran the command in every agent tried except Claude Code, which
+keeps its box open and queues the text. So while the pane's last read shows a menu, cursor
+list or key notice, `/compose` holds the message: nothing is typed, the draft comes back,
+and the phone says why and offers **Send anyway**, which sends it with one more tap. Tapped
+answers are unchanged, since each is the pick itself.
+
+**The model's read decides, not the screen's wording.** A check of our own for boxes would
+be a regex on each agent's chrome, which breaks the day an agent redraws it. The risk is
+the read lagging the screen: a box that opened after the last read. So when the screen
+has changed since it was read, the pane is read again before the message goes, and with
+no read in time the message is held. That costs a few seconds and one read on a message to
+a busy pane, and nothing on one to a pane sitting still.
+
+**The check is on the server**, so the pane composer, a sidebar Reply, a scratch page's
+box and its Send-to sheet all get it through the one route. Live Mode types for the
+user too: there `type_in_pane` with its Enter is refused with the reason, and the model is
+told to type the option's own number or key without Enter, or press keys, which are
+deliberate picks. A push notification's buttons are answers, so they are not held.
+
+An agent whose No asks for a reason (a text field after No) needs no special case: once
+that field opens it is read as a question answered in words, and the typed reason goes
+straight in. Sending the No and the words in one tap would need to know beforehand which
+agents open a field, which only per-agent code could say.
+
 ## Where to go deeper
 
 - [Design notes index](../) — every subsystem's *why*.

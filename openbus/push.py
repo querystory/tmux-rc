@@ -477,6 +477,43 @@ def pane_input(watcher, pane_id: str, *, invalidate: bool = True, reply: bool = 
 # comes next.
 ONE_KEY = ("menu", "key")
 
+# A typed message is held while its pane shows choices to pick from: most agents' pickers
+# ignore the pasted text, and the Enter after it picks the highlighted row, usually Yes.
+PICKS = "It is showing choices to pick from, and Enter would pick the highlighted one."
+UNREAD = "Its screen changed and could not be read in time to check for choices."
+FRESH_READ_SECONDS = 12
+
+
+def typed_held(watcher, pane_id: str) -> str | None:
+    """Why a typed message and its Enter must not go to `pane_id` now, else None: the
+    model's read shows a menu, cursor or key question. A read older than the screen is
+    not trusted either way (a box may have opened since): the pane is read again now and
+    that read decides; none in time holds the message. Runs in a worker thread."""
+    def card() -> dict:
+        return next((s for s in watcher.states if s.get("pane_id") == pane_id), {})
+
+    def picks(state: dict) -> bool:
+        question = state.get("question")
+        return isinstance(question, dict) and question.get("answer_style") in (*ONE_KEY, "cursor")
+
+    state = card()
+    if picks(state):
+        return PICKS
+    try:
+        screen = tmux.capture_pane(pane_id, mark_dim=True)
+    except subprocess.CalledProcessError:  # closed: the delivery fails on its own
+        return None
+    if (watcher.pane_parse_valid(pane_id) and not watcher.is_stale()
+            and watcher.frame_fp(screen, state.get("question")) == state.get("frame")):
+        return None
+    asked, until = time.time(), time.monotonic() + FRESH_READ_SECONDS
+    watcher.request_reparse(pane_id)
+    while time.monotonic() < until:
+        time.sleep(0.2)
+        if (state := card()).get("parsed_at", 0) >= asked and watcher.pane_parse_valid(pane_id):
+            return PICKS if picks(state) else None
+    return UNREAD
+
 
 def option_keys(question: dict, index: int) -> str:
     options = question.get("options")

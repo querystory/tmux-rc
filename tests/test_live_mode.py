@@ -234,6 +234,23 @@ def test_typing_dispatches_and_logs(monkeypatch):
     assert "screen" not in str(payload)
 
 
+def test_typing_with_enter_at_choices_is_held_but_a_key_goes(monkeypatch):
+    """Typed text and its Enter would pick a picker's highlighted row: refused, with why.
+    An option's number without Enter, or a key, is the model's deliberate pick, and goes."""
+    monkeypatch.setattr(L.push, "typed_held", lambda _w, _p: L.push.PICKS)
+    _, _, session, typed = _dispatch(
+        _FC(args={"pane_id": "%1", "text": "no, leave it", "press_enter": True}), monkeypatch)
+    assert typed == []
+    assert session.responses[0][1]["status"] == "rejected"
+    assert "press_key" in session.responses[0][1]["reason"]
+    _, _, _, typed = _dispatch(
+        _FC(args={"pane_id": "%1", "text": "2", "press_enter": False}), monkeypatch)
+    assert typed == [("%1", "2", False, True)]
+    _, _, _, typed = _dispatch(_FC(name="press_key", args={"pane_id": "%1", "key": "Enter"}),
+                               monkeypatch)
+    assert typed == [("%1", "Enter", False, False)]
+
+
 @pytest.mark.parametrize("text", [False, True])
 def test_open_pane_offers_a_button_and_never_touches_the_pane(monkeypatch, text):
     """open_pane only changes the view: no consent card even in a text session, nothing

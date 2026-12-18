@@ -22,6 +22,22 @@ def client(monkeypatch, tmp_path):
     return TestClient(server.app)
 
 
+def test_a_message_to_a_picker_is_held_until_sent_anyway(client, monkeypatch):
+    """Its Enter would pick the highlighted row: nothing goes, and the phone is told why,
+    until the user sends it anyway. A password still answers its own prompt."""
+    events = []
+    monkeypatch.setattr(tmux, "_run", typed(events.append))
+    monkeypatch.setattr(server.push, "typed_held", lambda watcher, pane_id: "It shows choices.")
+    held = client.post("/api/panes/%1/compose", files=[("text", (None, "no, leave it"))])
+    assert held.status_code == 409
+    assert held.json()["detail"] == {"message": "It shows choices.", "held": True}
+    assert events == []
+    sent = client.post("/api/panes/%1/compose", files=[
+        ("text", (None, "no, leave it")), ("anyway", (None, "1"))])
+    assert sent.is_success
+    assert events == ["no, leave it", "Enter"]
+
+
 def test_compose_preserves_text_image_order_and_sends_one_enter(client, monkeypatch):
     events = []
     monkeypatch.setattr(tmux, "_run", typed(events.append))

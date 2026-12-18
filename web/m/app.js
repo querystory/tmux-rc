@@ -1161,7 +1161,7 @@ $("viewer-form").onsubmit = async (event) => {
   if (viewerKey({ pane_id: now.pane, birth: now.birth }) !== viewerKey(p)) { useMaker({ ...viewerTo, ...now }); return text($("viewer-status"), "This page was moved: check the To chip, then send again."); }
   const value = viewerDrafts.get(viewerKey(p)), sent = await compose(p.pane_id, value, p.birth, { scratch: viewerTo.folder, ...viewerShot() && { shot: viewerShot(), view: viewerTo.view } });
   // Only on the visit it was sent from, and "Sent" not over a next draft typed meanwhile.
-  if (viewer.open && $("viewer-out").href === href) text($("viewer-status"), !sent ? KEPT : value.segments().length ? "" : "Sent");
+  if (viewer.open && $("viewer-out").href === href) text($("viewer-status"), sent === null ? "Held" : !sent ? KEPT : value.segments().length ? "" : "Sent");
 };
 enterSubmits($("viewer-form"), (target) => $("viewer-form").contains(target) && target.closest("#viewer-reply"));
 $("close-viewer").onclick = () => viewer.close();
@@ -2224,7 +2224,7 @@ function cursorIO(id, committed) {
 }
 const KEPT = "Delivery could not be confirmed. Draft kept; check the terminal before retrying.";
 // Send a draft to pane `id`: the pane's own composer and a sidebar card's Reply both come
-// through here, so they share one endpoint and one confirmation. Resolves to delivered.
+// through here, so they share one endpoint and one confirmation. Resolves to delivered, or null when held.
 // `value` is a Composer, or the password input, whose text goes as the one "secret" field.
 // The draft is cleared as it goes, not when the reply lands: typing straight after Enter
 // is the next message, and clearing on the reply erased it. A failed send puts the sent
@@ -2256,17 +2256,20 @@ async function compose(id, value, birth, fields = {}) {
     settle(true); startState();
     return true;
   } catch (error) {
+    // Into whichever composer holds this pane's draft now: opening the pane mid-send moves
+    // a sidebar Reply's draft into the pane's own composer and detaches the Reply.
+    // The viewer's composer keeps its own.
+    const owner = secret || [...viewerDrafts.values(), renderSidebar.drafts.get(id)].includes(value) ? value : draft(id);
     if (secret) { if (active === id && !value.value) value.value = sent; } // the one field is the open pane's
-    else {
-      // Into whichever composer holds this pane's draft now: opening the pane mid-send moves
-      // a sidebar Reply's draft into the pane's own composer and detaches the Reply.
-      // The viewer's composer keeps its own.
-      const owner = [...viewerDrafts.values(), renderSidebar.drafts.get(id)].includes(value) ? value : draft(id), typed = owner.segments();
-      owner.replace([...owner.adopt(sent), ...typed.length ? [{ text: "\n" }] : [], ...typed]);
-    }
+    else { const typed = owner.segments(); owner.replace([...owner.adopt(sent), ...typed.length ? [{ text: "\n" }] : [], ...typed]); }
     if (error?.status === 404 && launched?.id === id) leaveMissingPane(id);
-    notice(KEPT);
-    settle(false); return false; // last: it renders, and a render that throws must not lose the draft
+    // Held (push.typed_held): nothing went, the draft is back, and one more tap sends it.
+    if (!error?.held) notice(KEPT);
+    else {
+      if (active === id) text($("draft-status"), "Held");
+      notice(`Held, not sent. ${error.detail} Pick on its card, or send it anyway.`, 0, ["Send anyway", () => compose(id, owner, birth, { ...fields, anyway: "1" })]);
+    }
+    settle(false); return error?.held ? null : false; // last: it renders, and a render that throws must not lose the draft
   } finally { sending = false; render(); }
 }
 $("reply-form").onsubmit = (event) => {

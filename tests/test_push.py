@@ -13,6 +13,7 @@ from pydantic import ValidationError
 
 from openbus import push
 from openbus.classify import _widget_text, question_rows
+from openbus.push import typed_held  # the real one: conftest stubs push.typed_held
 from openbus.watcher import Watcher as RealWatcher
 from openbus.watcher import _fingerprint, _turn
 
@@ -1260,3 +1261,33 @@ def test_a_screen_s_turn_is_the_same_under_any_card_version_or_width(monkeypatch
     assert _turn(None, box("sleep 10s")) != _turn(None, box("sleep 20s"))
     assert _turn(None, box("ls a b")) != _turn(None, box("ls ab"))
     assert _turn("t1", box("ls")) == "t1"  # the transcript, when there is one
+
+
+@pytest.mark.parametrize(("style", "is_held"), [
+    ("menu", True), ("cursor", True), ("key", True), ("text", False)])
+def test_a_typed_message_is_held_at_choices_only(style, is_held):
+    """A menu, cursor list or key notice takes a pick, and the Enter after typed text makes
+    one; a question answered in words takes the message."""
+    w = Watcher()
+    w.states = [waiting({**held(), "answer_style": style})]
+    assert typed_held(w, "%1") == (push.PICKS if is_held else None)
+    assert w.reparsed == []  # the read matched the screen: no new read
+
+
+def test_a_screen_read_before_it_changed_is_read_again(_screen, monkeypatch):
+    """A box may have opened since the last read: the pane is read now and that decides,
+    and with no read in time the message is held."""
+    monkeypatch.setattr(push, "FRESH_READ_SECONDS", 0.5)
+    w = Watcher()
+    w.states = [{**waiting(), "activity": "running", "parsed_at": 0}]
+    _screen[0] = box("rm -r build")
+    assert typed_held(w, "%1") == push.UNREAD
+    assert w.reparsed == ["%1"]
+
+    def reread(pane_id):  # the read lands, and shows the box
+        w.states = [{**waiting(held("rm -r build")), "parsed_at": 2e9}]
+    w.request_reparse = reread
+    assert typed_held(w, "%1") == push.PICKS
+    w.request_reparse = lambda _p: w.states.__setitem__(0, {**waiting(), "parsed_at": 2e9})
+    w.states = [{**waiting(), "activity": "running", "parsed_at": 0}]
+    assert typed_held(w, "%1") is None  # read again: no choices, so it goes
