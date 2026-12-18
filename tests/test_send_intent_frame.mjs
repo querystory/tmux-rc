@@ -41,3 +41,93 @@ test(`${engine}: a page the viewer's page navigates to can't ask in its name`, {
     assert.match(await sheet(c), /Asked by \/scratch\/t\/c\.html\./);
   } finally { await api.close(); }
 });
+
+for (const [button, snooze] of [["send-go"], ["send-edit"], ["send-go", { until: null }]])
+test(`a pane that shows a picker while the sheet is up gets no line (${button}${snooze ? ", snoozed" : ""})`, { skip: !demo && "no Playwright" }, async () => {
+  const api = await demo.startDemo();
+  try {
+    let style = "text", subject = "", version = 100, sent = 0;
+    const page = await api.open(demo.WIDE, "light", "#view=scratch&open=/scratch/t/", undefined, async (page) => {
+      await page.route("**/scratch/t/*", (route) => route.fulfill({ contentType: "text/html", headers: { "content-security-policy": SANDBOX },
+        body: `<script>addEventListener("load", () => setTimeout(() => parent.postMessage({ intent: "send", pane: "%1", text: "merge #12", asked: "${button === "send-go" ? "Rebase?" : "Merge?"}" }, "*"), 1500));</script>` }));
+      await page.route("**/api/panes/*/compose", (route) => { sent++; return route.fulfill({ json: { ok: true } }); });
+      await page.route("**/api/state*", async (route) => {
+        const { panes, ...state } = await (await fetch(`${new URL(route.request().url()).origin}/api/state`)).json();
+        Object.assign(panes.find((p) => p.pane_id === "%1"), { activity: "waiting", waiting_on: "user", snooze, question: { prompt: "Merge?", subject, answer_style: style } });
+        await new Promise((r) => setTimeout(r, 200)); // the long poll, answered at once
+        await route.fulfill({ json: { ...state, panes, version: version++ } }).catch(() => {}); // page gone
+      });
+    });
+    const go = page.locator("#send-go"), warning = page.locator("#send-changed");
+    await page.waitForFunction(() => document.getElementById("send-dialog").open && !document.getElementById("send-go").disabled);
+    // The app asks for the state again only once it has read the last: the third from now is proof.
+    const read = async () => {
+      for (const at = version, until = Date.now() + 10000; version < at + 3;) {
+        assert.ok(Date.now() < until, "the app stopped asking for the state");
+        await page.waitForTimeout(50);
+      }
+    };
+    assert.equal(await warning.isVisible(), button === "send-go"); // asked for another question than it shows
+    if (button === "send-go") {
+      subject = "the other branch"; await read();
+      await go.click(); // the same words about something else: shown again, saying both
+      await page.waitForFunction(() => document.getElementById("send-changed").textContent.includes("after you tapped"));
+      assert.match(await warning.textContent(), /^Its question has changed since this page was made\. What it asks changed after/);
+      await page.waitForFunction(() => !document.getElementById("send-go").disabled);
+    }
+    style = "cursor"; await read(); // behind the sheet
+    await page.click(`#${button}`);
+    if (button === "send-edit") { // it opens the pane, with nothing drafted for its Send to paste
+      await page.waitForFunction(() => location.hash.includes("pane=%251"));
+      await page.waitForTimeout(500);
+      assert.equal(await page.locator("#reply").textContent(), "");
+      return;
+    }
+    await warning.waitFor();
+    assert.match(await warning.textContent(), /choices to pick from/);
+    await page.waitForTimeout(700); // past the half second Send waits in any case
+    assert.equal(await go.isDisabled(), true);
+    style = "text"; await read(); // the choice was made in the terminal: a sheet that said "Open the pane" still only opens it
+    await page.click("#send-edit");
+    await page.waitForFunction(() => location.hash.includes("pane=%251"));
+    await page.waitForTimeout(500);
+    assert.equal(await page.locator("#reply").textContent(), "");
+    assert.equal(sent, 0);
+  } finally { await api.close(); }
+});
+
+// The Help page (openbus/help_page.js) hears which panes its buttons name have moved on: a
+// decision is answered once all of them have, however they were answered.
+test("a decision whose panes all moved on reads as answered", { skip: !demo && "no Playwright" }, async () => {
+  const api = await demo.startDemo();
+  try {
+    const prompts = { "%1": "Merge?", "%2": "Merge?" };
+    let version = 100;
+    const { readFileSync } = await import("node:fs");
+    // A button sends to a pane; a waiting pane with none (a picker, say) is named as a session.
+    const send = (pane, i) => `<a class="${i ? "ses" : "send"}" data-pane="${pane}" data-asked="Merge?" data-birth="">Go</a>`;
+    const dec = (id, ...panes) => `<article class="dec" id="d-${id}"><span class="wt">Waiting 2h</span>${panes.map(send).join("")}</article><div id="n-${id}"></div>`;
+    const page = await api.open(demo.WIDE, "light", "#view=scratch&open=/scratch/t/", undefined, async (page) => {
+      await page.route("**/scratch/t/*", (route) => route.fulfill({ contentType: "text/html", headers: { "content-security-policy": SANDBOX },
+        body: `${dec("one", "%1")}${dec("two", "%1", "%2")}<script>${readFileSync(new URL("../openbus/help_page.js", import.meta.url), "utf8")}</script>` }));
+      await page.route("**/api/state*", async (route) => {
+        const { panes, ...state } = await (await fetch(`${new URL(route.request().url()).origin}/api/state`)).json();
+        for (const [id, prompt] of Object.entries(prompts)) Object.assign(panes.find((p) => p.pane_id === id), prompt ? { activity: "waiting", waiting_on: "user", question: { prompt } } : { activity: "running", question: null });
+        await new Promise((r) => setTimeout(r, 200));
+        await route.fulfill({ json: { ...state, panes, version: version++ } }).catch(() => {});
+      });
+    });
+    const frame = page.frameLocator("#scratch-viewer iframe"), states = () => frame.locator(".dec").evaluateAll((all) => all.map((d) => `${d.className} ${d.querySelector(".wt").textContent}`));
+    await page.waitForTimeout(1500);
+    assert.deepEqual(await states(), ["dec Waiting 2h", "dec Waiting 2h"]);
+    prompts["%1"] = ""; // answered, in the terminal or anywhere
+    await frame.locator("#n-one.done").waitFor({ state: "attached", timeout: 5000 });
+    assert.deepEqual(await states(), ["dec done Answered", "dec Waiting 2h"]); // %2 still asks
+    prompts["%2"] = null;
+    await frame.locator("#n-two.done").waitFor({ state: "attached", timeout: 5000 });
+    assert.deepEqual(await states(), ["dec done Answered", "dec done Answered"]);
+    prompts["%1"] = "Merge?"; // it asks the same again: open again
+    await frame.locator("#n-one:not(.done)").waitFor({ state: "attached", timeout: 5000 });
+    assert.deepEqual(await states(), ["dec Waiting 2h", "dec Waiting 2h"]); // both wait on %1 again
+  } finally { await api.close(); }
+});
