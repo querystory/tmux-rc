@@ -22,7 +22,7 @@ SAMPLE = {
     "decisions": [
         {"id": "fix", "move": "Merge the date fix", "note": "Approved. It frees two branches.",
          "question": "Merge the due date fix?", "advice": "Do this first. I'd merge it.",
-         "panes": ["%1"], "asked": {"%1": 'Merge "#12"?'},
+         "panes": ["%1", "%3"], "asked": {"%1": 'Merge "#12"?'},
          "facts": [["The fix", "Loans made on the 31st no longer fall due a day late."],
                    ["After that", "The reminder mail and the kiosk can run their tests."]],
          "progress": [{"label": "loans corrected", "count": 11, "kind": "done"},

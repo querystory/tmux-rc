@@ -28,7 +28,8 @@ addEventListener("message", ({ source, data }) => {
   const snoozed = data.snoozed || [];
   for (const dec of all(".dec")) {
     const mine = all("[data-asked]", dec), wt = dec.querySelector(".wt"), done = !!mine.length && mine.every((a) => data.moved[watches.indexOf(seen(a))] === true);
-    const open = all(".snz", dec).filter((a) => data.moved[watches.indexOf(seen(a))] !== true); // still asking what it showed
+    // every session it still waits on, by a Snooze or a button: one waiting when drawn, not moved on since
+    const open = mine.filter((a) => a.dataset.ask && data.moved[watches.indexOf(seen(a))] !== true);
     const resting = !done && !!open.length && open.every((a) => snoozed[watches.indexOf(seen(a))] === true);
     wt.dataset.was ??= wt.textContent;
     wt.textContent = done ? "Answered" : resting ? "Snoozed" : wt.dataset.was;

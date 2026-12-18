@@ -26,7 +26,8 @@ export const movedOn = (pane, { asked, birth } = {}) => !pane ? "It is gone." : 
 // tap never silences a question the person has not seen.
 export const snoozeIntent = ({ snooze, asked, birth, ask } = {}, panes = []) => {
   const pane = panes.find((p) => p.pane_id === snooze);
-  return pane && rawNeedsYou(pane) && !pageMoved({ asked, birth, ask }, pane, true) ? pane : null;
+  return pane && rawNeedsYou(pane) && typeof asked === "string" && !!ask && ask === pane.ask_id
+    && !movedOn(pane, { asked, birth }) ? pane : null;
 };
 export const pageMoved = ({ asked, birth, ask }, pane, listed) => !pane ? listed
   : panePending(pane) || pane.activity === "unknown" ? !!movedOn(pane, { birth })
