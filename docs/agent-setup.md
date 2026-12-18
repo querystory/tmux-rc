@@ -7,8 +7,9 @@ unconfigured agent works. These settings make it work *better*, and two of them 
 work considerably cheaper.
 
 tmux-rc recognises Claude Code, Codex, Gemini CLI, Antigravity CLI (`agy`), OpenCode,
-omp, Freehand (`freehand`) and Qwen Code (`qwen`), and the **+** menu launches each of them (`TMUXRC_LAUNCHERS` adds variants such as a
-pinned model). Anything else is read as a shell.
+omp, Freehand (`freehand`) and Qwen Code (`qwen`), and the **+** menu launches each of them. A
+`TMUXRC_LAUNCHERS` list (variants such as a pinned model) replaces that default menu, so it must
+name every agent it should offer. Anything else is read as a shell.
 
 ## Why your agent's settings are tmux-rc's business at all
 
@@ -45,10 +46,12 @@ terminal title.
 
 ### Keep the model name on screen
 
-Include the model in the status line too. tmux-rc works out *which agent* a pane is
-running from what the pane shows, and the model name is the single most decisive clue:
-OpenAI names (`gpt-…`, `o3`) mean Codex, Anthropic ones (`Opus`, `Sonnet`, `Fable`) mean
-Claude Code. The agents otherwise look alike — both draw a box-framed input, both ask
+Include the model in the status line too. When the pane's program is one tmux-rc knows
+(Qwen Code on a Claude model is still Qwen Code), that program names the agent and the
+model only labels its badge. Otherwise tmux-rc works out *which agent* a pane is running
+from what the pane shows, and the model name is the single most decisive clue: OpenAI
+names (`gpt-…`, `o3`) mean Codex, Anthropic ones (`Opus`, `Sonnet`, `Fable`) mean Claude
+Code. The agents otherwise look alike — both draw a box-framed input, both ask
 permission before running commands — so a pane that never names its model leans on
 weaker signals and can be filed under the wrong agent.
 
