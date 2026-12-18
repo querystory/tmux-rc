@@ -120,8 +120,8 @@ def test_a_card_survives_the_phone_reconnecting_and_runs_at_most_once(after, sen
 
 
 def test_every_case_names_panes_of_the_fleet():
-    panes = set(Fleet.load().panes)
     for case in cases():
+        panes = set(Fleet.load(case).panes)
         for turn in case["turns"]:
             assert set(turn.get("to", ())) <= panes, case["name"]
 
