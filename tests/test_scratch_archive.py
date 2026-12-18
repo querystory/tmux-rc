@@ -67,13 +67,12 @@ def test_the_archive_is_its_own_gallery(tmp_path):
     assert 'data-name="old"' not in scratch.page(tmp_path, [], [], style)
 
 
-def test_a_folder_its_maker_holds_is_archived_once_it_lets_go(tmp_path):
-    import threading
+
+def test_a_folder_its_maker_holds_stays_put_until_it_lets_go(tmp_path):
     _folder(tmp_path, "page")
-    with scratch.locked(tmp_path / "page"):  # a maker checking, then changing, its page
-        moving = threading.Thread(target=scratch.act, args=(tmp_path, "archive", ["page"]))
-        moving.start()
-        moving.join(0.3)
-        assert (tmp_path / "page" / "index.html").is_file()
-    moving.join(5)
-    assert (tmp_path / ".archive" / "page" / "index.html").is_file()
+    for action, where in (("archive", tmp_path), ("unarchive", tmp_path / ".archive")):
+        with scratch.locked(where / "page"):  # a maker checking, then changing, its page
+            assert scratch.act(tmp_path, action, ["page"]) == []
+            assert (where / "page" / "index.html").is_file()
+        assert scratch.act(tmp_path, action, ["page"]) == ["page"]
+    assert (tmp_path / "page" / "index.html").is_file()

@@ -370,9 +370,13 @@ def _move(name: str, src: int, dst: int, action: str) -> bool:
         shutil.rmtree(name, dir_fd=src)
         return True
     folder = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=src)
-    try:  # never from under a maker changing it (locked): its checks hold while it does
-        fcntl.flock(folder, fcntl.LOCK_EX)
-        return _rename(name, src, dst)
+    try:  # never from under a maker changing it (locked): left where it is, to try again
+        try:
+            fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        was, now = os.fstat(folder), os.stat(name, dir_fd=src, follow_symlinks=False)
+        return (was.st_dev, was.st_ino) == (now.st_dev, now.st_ino) and _rename(name, src, dst)
     finally:
         os.close(folder)
 
