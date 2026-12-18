@@ -607,6 +607,8 @@ def test_a_mark_that_confirms_the_models_index_lets_the_walk_send(monkeypatch, s
     (RADIO.replace("│  ○ Ring (ring it once)\n", ""), BELL, 1),  # an option with no row
     (RADIO, ["Ring always", "Ring", "Leave it"], 1),     # the options in another order
     (f"{RADIO}\n◆  Mute it?\n│  ● Mute\n│  ○ Keep\n└", BELL, 1),  # a later picker's below
+    (RADIO.replace("│  ●", "│→ ●") + "\n◆  Mute it?\n│  ○ Mute\n│→ ● Keep\n└",
+     BELL, 1),                                            # with a mark of two parts too
     # A decimal is no row number: "5 hours" is not the row "1.5 hours".
     (RADIO.replace("○ Ring (ring it once)", "○ 1.5 hours"), ["5 hours", *BELL[1:]], 1),
     # Every option on one row, the highlight in colour alone (Crush's permission box).

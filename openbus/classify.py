@@ -313,9 +313,7 @@ def marked_row(visible: str, prompt: str, options: list) -> int | None:
                              if (n := _named(line[s:].lstrip(), options))), (0, None))
         if named is not None:  # its marks, less the spaces, a frame and a row number
             last = number
-            marks.setdefault(options.index(named), []).append(
-                "".join(c for c in line[:start]
-                        if not (c.isspace() or c.isdigit() or c in ".)│┃╎")))
+            marks.setdefault(options.index(named), []).append(_marks(line[:start]))
     # Every option once, in the order the screen draws them: the index is the model's.
     if list(marks) != list(range(len(options))) or any(len(m) > 1 for m in marks.values()):
         return None
@@ -323,10 +321,16 @@ def marked_row(visible: str, prompt: str, options: list) -> int | None:
     alone = [i for i, mark in enumerate(drawn) if mark and drawn.count(mark) == 1
              and len({*drawn[:i], *drawn[i + 1:]}) == 1 and (len(drawn) > 2 or not drawn[1 - i])]
     # The same mark on a row below this picker is a later one's highlight: this one is history.
-    later = (row.lstrip(" \t│┃╎") for row in lines[last + 1:])
-    if len(alone) != 1 or any(row.startswith(drawn[alone[0]]) for row in later):
+    later = (_marks(row[:next((i for i, c in enumerate(row) if c.isalnum()), 0)])
+             for row in lines[last + 1:])
+    if len(alone) != 1 or drawn[alone[0]] in later:
         return None
     return alone[0]
+
+
+def _marks(text: str) -> str:
+    """The marks ahead of a row's label, less the spaces, a frame and a row number."""
+    return "".join(c for c in text if not (c.isspace() or c.isdigit() or c in ".)│┃╎"))
 
 
 def _beside(drawn: str, option: str) -> bool:
