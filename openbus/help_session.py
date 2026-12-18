@@ -20,9 +20,9 @@ PAGE = "help"  # its scratch folder
 WINDOW = "tmuxrc-catchup"  # its window, in the app's own session (live.INTERNAL)
 MARK = "@tmuxrc_help"  # the tmux pane option on the session started here
 SETTLE = 60  # seconds a request just typed may take to show as work
-PROMPT = ("The person tapped Help. Follow {brief}\nThe app is at {app}\nYour data file is {data}\n"
-          "Draw the page with: {draw}")
-AGAIN = "Help was tapped again. Follow the same brief from the start and draw the page anew."
+PROMPT = ("The person tapped Catch up. Follow {brief}\nThe app is at {app}\n"
+          "Your data file is {data}\nDraw the page with: {draw}")
+AGAIN = "Catch up was tapped again. Follow the same brief from the start and draw the page anew."
 _ONE = threading.Lock()  # two taps, one session
 _asked = 0.0
 
@@ -83,7 +83,8 @@ def start(launcher: dict, root: Path, states: list[dict], app: str, usage: list[
     with _ONE:
         folder, how = root / PAGE, "working"
         if not help_page.made_here(folder):
-            raise ValueError(f"Scratch has a page named {PAGE} that Help did not make. Rename it.")
+            raise ValueError(f"Scratch has a page named {PAGE} that Catch up did not make. "
+                             "Rename it.")
         # Each run starts with none: handed the last one's, an agent edits it, and what it held
         # then is on the new page unchecked. help_page.py keeps what that one asked.
         data = accounts.store_path().with_name("help.json")
@@ -91,7 +92,7 @@ def start(launcher: dict, root: Path, states: list[dict], app: str, usage: list[
             pane, pid = found
             state = next((s for s in states if (s.get("pane_id"), s.get("birth")) == found), {})
             if state.get("activity") == "quota_blocked":
-                raise ValueError("its session is out of plan. Close it, and Help starts on an "
+                raise ValueError("its session is out of plan. Close it, and Catch up starts on an "
                                  "account that has some left")
             if state.get("tool") not in AGENT_TOOLS or state.get("activity") != "idle" \
                     or state.get("agents") or time.time() - _asked < SETTLE:

@@ -75,12 +75,12 @@ it landed in one of the person's unrelated sessions. The session is for every ag
 on its own behalf, and it is a tmux session rather than a process in the daemon for
 introspection: what tmux-rc does for itself runs in plain view, as panes the person can open,
 read and message. A sign-in or permission prompt then shows where they can answer it, and the
-daemon needs no code to supervise it. None of the person's own work opens there, and the list leaves that session out unless it is picked from
-the Session menu or a pane in it needs you, so the list stays the person's own; a link that
-names the pane, the card or a page's Open, still opens it, because hiding it from reach would
-defeat the point.
+daemon needs no code to supervise it. None of the person's own work opens there, and the list
+leaves that session out unless it is picked from the Session menu or a pane in it needs you, so
+the list stays the person's own; a link that names the pane, the card or a page's Open, still
+opens it, because hiding it from reach would defeat the point.
 
-There is one Help session. tmux holds the mark on its pane, so it is found again after the
+There is one Catch up session. tmux holds the mark on its pane, so it is found again after the
 daemon restarts. A tap while it works opens the page. A tap once it is idle types one fixed
 line into it, and that is the only pane the route can type into: the mark, the process id and
 the app's own reading of the pane must all agree first. The page has one address, so a pinned or
@@ -97,7 +97,7 @@ wrong answer. What a run needs of the last page, the questions it asked, is kept
 
 Removing the file, rather than teaching the viewer that an updating Help page is a placeholder,
 reuses the state scratch already has for a page in progress and adds none. The cost is that a
-run that fails leaves no page. The placeholder says so: it follows the Help session, says when
+run that fails leaves no page. The placeholder says so: it follows the Catch up session, says when
 it has stopped, and links it, where the agent's error is. A tap asks it again once that session
 is idle or closed.
 A copy published to another host is not the app's link: it keeps the last page until the new

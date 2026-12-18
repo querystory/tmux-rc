@@ -1568,7 +1568,7 @@ def help_start(request: Request):
     """Have an agent map what needs the user (help_session.py): its page, there at once as a
     placeholder. The first launcher in the New session list that can be handed a prompt."""
     refuse = partial(_refuse, request, "help", "")
-    _single_pane(refuse, "the Help session")
+    _single_pane(refuse, "the Catch up session")
     if not _scratch_dir:
         refuse(409, "its page goes on Scratch, which is not set up here (TMUXRC_SCRATCH_DIR)")
     path = tmux.server_path()
