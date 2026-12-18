@@ -1,9 +1,9 @@
 ---
-title: Why tmux-rc
+title: Why openbus
 weight: 15
 ---
 
-We built tmux-rc for a workflow we already had: lots of coding agents running in
+We built openbus for a workflow we already had: lots of coding agents running in
 multiple tmux sessions, across projects, with work continuing while we stepped away.
 We wanted to drop a small service onto that host and manage the whole fleet remotely.
 
@@ -34,18 +34,18 @@ The manager should fit around that work:
 - **Keep a mixed fleet together.** Support agents from different vendors and ordinary
   terminal work on the same tmux server; use harness-specific detail where available.
 
-These are the requirements that shaped tmux-rc. The terminal sessions continue to
+These are the requirements that shaped openbus. The terminal sessions continue to
 belong to tmux, and our existing Git and agent workflows remain the starting point.
 
 ## What the alternatives showed us
 
 The question we asked was how each tool would fit this existing fleet.
 
-| Alternative | What attracted us | Why we still wanted tmux-rc |
+| Alternative | What attracted us | Why we still wanted openbus |
 | --- | --- | --- |
 | [Conductor](conductor.md) | Parallel workspaces, agent chats, cloud execution, and team collaboration | Its workspace lifecycle is a different starting point from our already-running tmux sessions |
 | [T3 Code](t3-code.md) | Remote conversations, provider switching, account quotas, and recovery after limits | It manages provider-backed threads; importing history does not attach to the live terminal fleet |
-| [MuxFlow](muxflow.md) | Direct tmux/SSH integration, native terminals, notifications, and voice replies | A close fit for terminal access; we wanted the fleet overview and conversational supervision that shaped tmux-rc |
+| [MuxFlow](muxflow.md) | Direct tmux/SSH integration, native terminals, notifications, and voice replies | A close fit for terminal access; we wanted the fleet overview and conversational supervision that shaped openbus |
 | [cmux](landscape.md#cmux) | Native terminal workspaces and beta remote tmux mirroring | A useful desktop surface for the same fleet; our focus also includes browser access and fleet-level intervention |
 | [Superset and agent-deck](landscape.md) | Parallel agent workspaces and conversational orchestration | Their documented launch/session models differ from automatically observing arbitrary existing panes |
 | [Native Claude/Codex controls](landscape.md#first-party-remote-controls) | Deep integration with their own harnesses | We wanted one overview across vendors and terminal work |

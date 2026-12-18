@@ -1,6 +1,6 @@
-# tmux-rc
+# openbus
 
-[Website & documentation](https://querystory.github.io/tmux-rc/)
+[Website & documentation](https://openbus.io/)
 
 Watch and control whatever runs in a tmux pane — AI coding agents like Codex, Claude
 Code, Gemini CLI, OpenCode, omp and Freehand, or any other program that prints text — from your
@@ -22,7 +22,7 @@ install](#run-it-as-a-service)).
 
 ```bash
 tmux new -d -s work          # a session to watch; skip it if tmux is already running
-TMUXRC_NO_LLM=1 uvx --from "git+https://github.com/querystory/tmux-rc.git" tmux-rc
+TMUXRC_NO_LLM=1 uvx --from "git+https://github.com/querystory/openbus.git" openbus
 ```
 
 Then open <http://127.0.0.1:18030> in a browser on that machine. `TMUXRC_NO_LLM=1` runs
@@ -41,8 +41,8 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"                           # where uv lands; or open a new shell
 
 # 2. Clone and run
-git clone https://github.com/querystory/tmux-rc.git
-cd tmux-rc
+git clone https://github.com/querystory/openbus.git
+cd openbus
 uv sync
 tmux new -d -s work          # skip it if tmux is already running
 TMUXRC_NO_LLM=1 uv run python -m openbus.server    # then open http://127.0.0.1:18030
@@ -141,7 +141,7 @@ page can be pinned to the app's menu: [docs/scratch.md](docs/scratch.md).
 
 **Why not `/remote-control`?** Every vendor's coordination story stops at its own
 walls, and Claude Code's remote control is the clearest example: it is locked to the
-Anthropic API (no Bedrock/Vertex) and only drives Claude Code. tmux-rc observes the
+Anthropic API (no Bedrock/Vertex) and only drives Claude Code. openbus observes the
 *terminal*, so it's vendor-agnostic on both axes — any agent, any model provider for
 the summarization pass. See [`docs/PRD.md`](docs/PRD.md) and [`docs/design/overview.md`](docs/design/overview.md).
 
@@ -149,7 +149,7 @@ the summarization pass. See [`docs/PRD.md`](docs/PRD.md) and [`docs/design/overv
 
 A reboot, a crash or a `tmux kill-server` takes every session with it, and rebuilding forty
 agents' windows by hand, then finding each one's conversation again, is an afternoon. So
-tmux-rc records the workspace as it runs: the layout once a minute, and which conversation
+openbus records the workspace as it runs: the layout once a minute, and which conversation
 each agent pane holds. When that tmux server is gone, the app offers it back.
 
 <p align="center">
@@ -206,7 +206,7 @@ a file can publish one. The full comparison with claude.ai Artifacts, and setup:
 Running dozens of agents? [Running a big fleet](docs/big-fleet.md) covers plan usage across
 every agent, what to do when a plan runs out, and stopping old sessions to get memory back.
 
-[Why tmux-rc](docs/comparisons/_index.md): the existing tmux workflow we wanted to
+[Why openbus](docs/comparisons/_index.md): the existing tmux workflow we wanted to
 keep, the requirements other tools left open for us, and the alternatives we researched.
 
 Want to help? [CONTRIBUTING.md](CONTRIBUTING.md) covers setup, checks and what makes a PR easy to merge.
@@ -242,7 +242,7 @@ cp .env.example .env          # optional, and works unedited: uncomment what you
 tmux new -s work
 #   ... run codex / claude / gemini / opencode / anything ...
 
-# Start tmux-rc (config is loaded from .env automatically):
+# Start openbus (config is loaded from .env automatically):
 uv run python -m openbus.server
 # or, with no classifier configured:
 TMUXRC_NO_LLM=1 uv run python -m openbus.server
@@ -328,7 +328,7 @@ See [docs/design/deployment.md](docs/design/deployment.md) for why user units + 
 ### Run without cloning
 
 `uv` installs straight from the git repo — no manual clone or checkout to
-manage. The wheel bundles the phone UI, so this is fully self-contained (`tmux-rc` is a
+manage. The wheel bundles the phone UI, so this is fully self-contained (`openbus` is a
 console script; reload defaults off when installed). You still need `tmux` and, for
 summaries and answers, a model key or Vertex credentials **on the machine** — `uvx`
 fetches the code, not your credentials. A Gemini key in `~/.config/tmux-rc/openai.env`
@@ -336,9 +336,9 @@ fetches the code, not your credentials. A Gemini key in `~/.config/tmux-rc/opena
 credentials at all, add `TMUXRC_NO_LLM=1` as Quick start does.
 
 ```bash
-uvx --from "git+https://github.com/querystory/tmux-rc.git" tmux-rc
+uvx --from "git+https://github.com/querystory/openbus.git" openbus
 # or pin a branch/tag/commit:
-uvx --from "git+https://github.com/querystory/tmux-rc.git@main" tmux-rc
+uvx --from "git+https://github.com/querystory/openbus.git@main" openbus
 ```
 
 The `docs/` site is checkout-only (not bundled); the phone dashboard and API work
@@ -353,17 +353,17 @@ setting use one of (real shell env vars always win, `.env` never overrides them)
 # 1. Exported shell env vars (simplest, persists across runs in the shell):
 export GOOGLE_CLOUD_PROJECT=your-gcp-project
 export GOOGLE_APPLICATION_CREDENTIALS=/abs/path/to/sa-key.json   # absolute — no ~
-uvx --from "git+https://github.com/querystory/tmux-rc.git" tmux-rc
+uvx --from "git+https://github.com/querystory/openbus.git" openbus
 
 # 2. Inline, for a one-off run:
 GOOGLE_CLOUD_PROJECT=your-gcp-project \
 GOOGLE_APPLICATION_CREDENTIALS=/abs/path/to/sa-key.json \
-  uvx --from "git+https://github.com/querystory/tmux-rc.git" tmux-rc
+  uvx --from "git+https://github.com/querystory/openbus.git" openbus
 
 # 3. ~/.config/tmux-rc/.env, the file an installed daemon loads when there is no
 #    checkout: create it with GOOGLE_CLOUD_PROJECT + GOOGLE_APPLICATION_CREDENTIALS (see
 #    the table below and `.env.example` in the repo)
-uvx --from "git+https://github.com/querystory/tmux-rc.git" tmux-rc
+uvx --from "git+https://github.com/querystory/openbus.git" openbus
 ```
 
 > `GOOGLE_APPLICATION_CREDENTIALS` **must be an absolute path** — google-auth does not
@@ -416,7 +416,7 @@ to the model unchanged (for example `ko`, `Korean`, `한국어`).
 | `TMUXRC_PUSH_ALLOWED_HOSTS` | Apple, Google, Mozilla, Microsoft relays | push endpoints accepted at subscribe, hosts or `.suffix`es |
 | `TMUXRC_SCRATCH_DIR` | unset (not served) | directory served read-only at `/scratch/` for agents' previews — [docs/scratch.md](docs/scratch.md) |
 | `TMUXRC_SCRATCH_ADVERTISE` | unset (off) | `1` exports the scratch dir and URLs to tmux's global environment, so agents in new panes find it |
-| `TMUXRC_SCRATCH_URL` | unset | the URL you open tmux-rc at, plus `/scratch`, advertised with the dir |
+| `TMUXRC_SCRATCH_URL` | unset | the URL you open openbus at, plus `/scratch`, advertised with the dir |
 | `TMUXRC_THUMB_BROWSER` | Playwright's bundled headless Chromium | the browser that renders scratch thumbnails; never your own profile |
 | `TMUXRC_MENTIONS_DIR` | unset (off) | a folder of Markdown notes: a line starting `@claude <request>` (or `@codex`, `@gemini`, `@omp`) in one of its `.md` files opens a window with that agent started on the request, once — [docs/design/mention-trigger.md](docs/design/mention-trigger.md) |
 | `TMUXRC_HISTORY_DB` | `~/.local/state/tmux-rc/history.sqlite3` | the history database (pane history, usage, layouts for restore) |
@@ -425,7 +425,7 @@ to the model unchanged (for example `ko`, `Korean`, `한국어`).
 | `TMUXRC_RELOAD` | `1` from a checkout, `0` installed | restart on source changes (`make dev`); the unit sets `0` |
 | `TMUXRC_LOG_LEVEL` | `INFO` | daemon log level |
 | `TMUXRC_METRICS_LOG` | `/tmp/tmux-rc-metrics.jsonl` | per-call cost ledger (JSONL): tokens, cost and errors, no pane text |
-| `TMUXRC_LLM_LOG` | unset (off) | a file to trace the model's inputs and outputs to, for debugging. It holds pane text: owner-only, and emptied whole by Expunge. Past 20 MB it starts over, keeping the first full log beside it as `<file>.1`. Older versions always wrote `/tmp/tmux-rc-llm.log`; tmux-rc no longer touches that file, Expunge included, so delete it if you don't want it |
+| `TMUXRC_LLM_LOG` | unset (off) | a file to trace the model's inputs and outputs to, for debugging. It holds pane text: owner-only, and emptied whole by Expunge. Past 20 MB it starts over, keeping the first full log beside it as `<file>.1`. Older versions always wrote `/tmp/tmux-rc-llm.log`; openbus no longer touches that file, Expunge included, so delete it if you don't want it |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_EXPORTER_OTLP_HEADERS` | unset | OTLP/gRPC receiver for per-call telemetry, and its `authorization=Bearer <token>`; unset = off |
 | `TMUXRC_QSDEBUG` | unset | `1` also sends raw pane text and model output to telemetry (privacy: content leaves the host) |
 
@@ -437,7 +437,7 @@ TMUXRC_LLM_BASE_URL=https://api.example.com/gateway/v1
 TMUXRC_LLM_MODEL=example-model
 ```
 
-Replace the example URL and model ID with values supported by your endpoint. tmux-rc
+Replace the example URL and model ID with values supported by your endpoint. openbus
 appends `/chat/completions` for `openai` or `/messages` for `anthropic`. HTTPS is
 required outside loopback. If the endpoint requires authentication, set
 `TMUXRC_LLM_API_KEY` in `~/.config/tmux-rc/openai.env`.

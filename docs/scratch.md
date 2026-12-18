@@ -9,11 +9,11 @@ Scratch is Artifacts for any agent: you review the planning docs, drafts, mocks 
 your agents make where the work happens, on their own machine. Agents produce things you
 have to look at, not just read in a terminal: a mock of a screen, a report with a chart, a
 design note with diagrams, a built site, a PDF. Scratch is where they put them. It is a folder on your own machine that any agent, in any pane,
-writes pages into, and the daemon serves it at `<your tmux-rc URL>/scratch/`, behind the
+writes pages into, and the daemon serves it at `<your openbus URL>/scratch/`, behind the
 same login as the rest of the app. Each page is a folder in it: an `index.html` or an
 `index.md`, plus whatever images, stylesheets or files it needs.
 
-What makes it more than a file server is that tmux-rc knows who made each page and what
+What makes it more than a file server is that openbus knows who made each page and what
 that agent is doing now, so a page is part of the fleet: it is linked from the pane that
 wrote it, it notifies you when it lands, and you answer its maker from the page itself.
 
@@ -144,20 +144,20 @@ up: the renderer ships with the daemon. Why Markdown gets a renderer of its own:
 [design note](design/scratch-markdown.md).
 
 To put a folder on a plain file host (a bucket behind a proxy, say), run
-`tmux-rc scratch export <folder> <out>`: `<out>` gets the folder's files, each `.md` also
+`openbus scratch export <folder> <out>`: `<out>` gets the folder's files, each `.md` also
 rendered to its `.html` as the daemon renders it, with the icon and Mermaid copied under
 `_app/`. `meta.json`, hidden files and symlinks stay behind. The host serves files as they
 are, so a link to another `.md` shows its source there (link the `.html`), and the host
 must send the sandbox header itself.
 
-`tmux-rc scratch publish <folder>` does that for you: it copies the export to
+`openbus scratch publish <folder>` does that for you: it copies the export to
 `TMUXRC_SCRATCH_PUBLISH` (a `gs://bucket/prefix`, served at `TMUXRC_SCRATCH_PUBLISH_URL`)
 as the service account whose key file `TMUXRC_SCRATCH_PUBLISH_KEY` names, and records the published URL in the folder's `meta.json` as `publish`. From then on the
 daemon copies it again whenever its page is ready, as it sends Ready or Updated (and once more when its new
 thumbnail is made), and never
 while it is marked `updating`; only changed files are sent. A failed copy is logged and
 pushed as **Publish failed**, and its card says so until a copy succeeds.
-`tmux-rc scratch unpublish <folder>`, or deleting the folder from the archive, removes the
+`openbus scratch unpublish <folder>`, or deleting the folder from the archive, removes the
 copy. The gallery does the same from the phone: select cards, then **Publish** or
 **Unpublish** (offered only where publishing is set up), and a published card links its
 copy. An `index.html` at the prefix lists what is published, so the prefix's own URL shows
@@ -185,12 +185,12 @@ the difference, where the page lives and who it is for, is worth spelling out.
 | | Scratch | claude.ai Artifacts |
 | --- | --- | --- |
 | Where the content lives | A folder on your machine, served by your daemon | Anthropic's hosting, in your claude.ai account |
-| Who can see it | Whoever passes your front door (Tailscale, your tunnel's login, or just localhost): everyone who can reach tmux-rc sees every page | Private to you until you share it; then anyone with the link, or the people you share with |
+| Who can see it | Whoever passes your front door (Tailscale, your tunnel's login, or just localhost): everyone who can reach openbus sees every page | Private to you until you share it; then anyone with the link, or the people you share with |
 | Who can make one | Any agent in any pane: Claude Code, Codex, Gemini CLI, OpenCode, omp, a shell script, you with `cp` | Claude, in claude.ai or through Claude Code's Artifact tool |
 | What it can be | Anything static: HTML with its assets, rendered Markdown, images, PDFs, a built site, a whole folder of files | An HTML page (with supporting files) or a document; typed artifacts such as slides and dashboards |
 | Scripts on the page | Run, but sandboxed: no `fetch`, XHR, WebSockets or form posts, no storage. Data is inlined | Run, with browser storage per artifact and, when granted, runtime capabilities: shared state, live data, asking Claude, files |
 | Knows its maker | Yes: the card names the session and pane, links to it while it runs, and the viewer messages it with a screenshot | Comments on the artifact reach the Claude session that made it |
-| Lifetime | Until you archive or delete it; it is on disk, so it comes along in `tmux-rc export` and in your backups | Kept in your account, with versions, until deleted |
+| Lifetime | Until you archive or delete it; it is on disk, so it comes along in `openbus export` and in your backups | Kept in your account, with versions, until deleted |
 | Size | Your disk | 16 MB per page |
 
 Which to use follows from the first two rows. **Scratch is for work about this machine**:
@@ -202,7 +202,7 @@ can put things there it must never post anywhere public. One exception to know: 
 parse model configured, a page whose `meta.json` has no description has its title and
 visible text sent to that model for a one-line description, so agents should write the
 description themselves (the snippet does), or set `TMUXRC_NO_LLM=1`. **An Artifact is for a page that has
-to outlive your front door**: something to hand to people who cannot reach your tmux-rc,
+to outlive your front door**: something to hand to people who cannot reach your openbus,
 a page that needs live data or state shared between viewers, or work done in claude.ai
 rather than in a pane. The one hazard is an agent that defaults to the hosted one for a
 preview of private work; the snippet below tells it which to use, and that line belongs in
@@ -216,7 +216,7 @@ The gallery needs a directory the daemon serves and agents that know about it.
    [Previewing work](deploy/previews.md#quick-start). That page also covers your scratch URL
    per access method, the sandbox, and troubleshooting.
 2. Tell agents where it is: `TMUXRC_SCRATCH_ADVERTISE=1`, with `TMUXRC_SCRATCH_URL` set to
-   your tmux-rc URL plus `/scratch`, exports `TMUXRC_SCRATCH_DIR`, `TMUXRC_SCRATCH_URL` and
+   your openbus URL plus `/scratch`, exports `TMUXRC_SCRATCH_DIR`, `TMUXRC_SCRATCH_URL` and
    `TMUXRC_SCRATCH_LOCAL_URL` to new tmux panes
    ([details](deploy/previews.md#telling-agents-about-it)).
 3. Tell agents what to do with it: paste the snippet below into their global instructions,
@@ -233,7 +233,7 @@ The gallery needs a directory the daemon serves and agents that know about it.
     is unset). The public URL sits behind the user's login, so to check the page
     yourself request $TMUXRC_SCRATCH_LOCAL_URL/<folder>/ instead; exactly 200 means it
     is served (a 202 is a page still in progress). Everything in that directory is
-    visible to everyone who can reach tmux-rc: never put secrets or private data there.
+    visible to everyone who can reach openbus: never put secrets or private data there.
     Pages are sandboxed: their scripts cannot fetch, use XHR or WebSockets, or submit
     forms, so inline any data a page needs. Write the folder's meta.json ({"title",
     "description", "pane": "$TMUX_PANE", "created": ISO 8601 time}) first, before the
@@ -255,7 +255,7 @@ being revised, `updating`. Without one, the title is the page's own `<title>` (a
 page's first heading), else the folder's name, and the times are its files' oldest and
 newest. A malformed `meta.json` counts as absent.
 
-tmux-rc fills in the rest in the background, so the gallery never waits for it:
+openbus fills in the rest in the background, so the gallery never waits for it:
 
 - **Thumbnails.** If Playwright's headless Chromium is installed (`make screenshots`
   installs it, or run `npx playwright install chromium-headless-shell`;
@@ -282,7 +282,7 @@ tmux-rc fills in the rest in the background, so the gallery never waits for it:
   respawn, a resume); a page from another machine names some other server. For a page
   being updated, the
   session asked for is the reviser's, active when the `updating` mark was written.
-  Otherwise tmux-rc asks [agent-history](https://github.com/querystory/tmux-rc/tree/main/agent-history)
+  Otherwise openbus asks [agent-history](https://github.com/querystory/openbus/tree/main/agent-history)
   which session was active when the folder appeared and mentioned its path, and writes the
   answer into `meta.json` as `"agent_session"`, marked generated, so each folder is
   searched once. An orchestrator that hands out a subagent's link writes `meta.json` with

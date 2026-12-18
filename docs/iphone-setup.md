@@ -1,6 +1,6 @@
 # iPhone happy path: Live Mode and notifications
 
-Use **Safari or Chrome → Add to Home Screen → launch the installed tmux-rc app**
+Use **Safari or Chrome → Add to Home Screen → launch the installed openbus app**
 for the iPhone workflow. Do not enable push from an ordinary browser tab or an
 embedded browser. Installation is required for iPhone Web Push; it is also the supported
 path for our Live Mode + notifications workflow. It does not guarantee uninterrupted
@@ -8,11 +8,11 @@ voice when iOS locks or suspends the app.
 
 ## Set up once
 
-1. Use iOS 16.4 or later. In **Safari or Chrome**, open your authenticated **HTTPS** tmux-rc
+1. Use iOS 16.4 or later. In **Safari or Chrome**, open your authenticated **HTTPS** openbus
    address at `/m`. Sign in and confirm that your panes appear.
 2. Open **Share → Add to Home Screen**. If offered, leave **Open as Web App**
    enabled, then tap **Add**.
-3. Leave the browser and launch **tmux-rc from its Home Screen icon**. Sign in again if
+3. Leave the browser and launch **openbus from its Home Screen icon**. Sign in again if
    prompted. Use this installed app from now on, including when enabling permissions.
 4. Open **Settings** (the gear in the header), turn on **Push notifications**, and allow
    notifications when iOS asks. A question

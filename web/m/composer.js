@@ -196,7 +196,7 @@ export function bindAttach(button, input, target) {
 // it was waiting on a send that would never finish.
 export function sendBlock({ sending, available = true, online = true, secret = false, empty }) {
   if (sending) return "Still sending the last message…";
-  if (!available) return online ? "This pane is not available right now." : "Reconnecting to tmux-rc…";
+  if (!available) return online ? "This pane is not available right now." : "Reconnecting to openbus…";
   return empty ? (secret ? "Type the password first." : "Nothing to send yet.") : "";
 }
 // Grey `button` for `why` ("" clears it). Not `disabled`, which swallows the tap that should

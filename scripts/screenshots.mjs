@@ -189,9 +189,9 @@ function openScratch(name) {
   };
 }
 
-// The website's Fleet graph, close up on the tmux-rc session that only its demo has
+// The website's Fleet graph, close up on the openbus session that only its demo has
 // (TMUXRC_DEMO_GRAPH=1, demo_fleet.py): every label a node carries, readable.
-const GRAPH = [["website-graph", WIDE, "light", "#view=graph", closeUp("tmux-rc")]];
+const GRAPH = [["website-graph", WIDE, "light", "#view=graph", closeUp("openbus")]];
 // Full screen, its neighbours folded, then Jump to the longest-waiting pane (the session's question), which flies
 // to it; Zoom in twice (x1.35 about the centre) passes 2, where each pane adds its
 // numbers. Then drag the session's hub, panes and sub-agents to the middle of the room the HUD
@@ -503,7 +503,7 @@ try {
       await page.route("**/api/state*", async (route) => {
         try {
           const response = await route.fetch({ timeout: 0 }), data = await response.json();
-          if (name.startsWith("website-")) data.panes = data.panes.filter((p) => p.waiting_on !== "user" || p.title === "refunds" || p.session === "tmux-rc");
+          if (name.startsWith("website-")) data.panes = data.panes.filter((p) => p.waiting_on !== "user" || p.title === "refunds" || p.session === "openbus");
           if (!name.includes("stale")) Object.assign(data, { memory: {}, stopped: [], panes: data.panes.map(({ stale, ...p }) => p) });
           await route.fulfill({ response, json: data });
         } catch { /* page gone */ }

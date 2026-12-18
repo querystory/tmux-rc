@@ -3,7 +3,7 @@ weight: 2
 title: "Cloudflare Tunnel"
 ---
 
-# Exposing tmux-rc with Cloudflare Tunnel + Access
+# Exposing openbus with Cloudflare Tunnel + Access
 
 > ### ⚠️ Create the Access policy BEFORE you start the tunnel
 >
@@ -83,11 +83,11 @@ what to do when a step misbehaves. Read it if something breaks or you want to kn
 The same steps, with the why.
 ## Read this first: the daemon has no authentication
 
-**The tmux-rc daemon does not authenticate anything.** There is no login, no API key, no
+**The openbus daemon does not authenticate anything.** There is no login, no API key, no
 session. It binds `127.0.0.1:18030` precisely because localhost is the only access
 control it has.
 
-> **Corollary: run tmux-rc only on a single-user machine.** A loopback bind is not a
+> **Corollary: run openbus only on a single-user machine.** A loopback bind is not a
 > permission check — every account on a shared host can reach `127.0.0.1:18030`, and so
 > can any process you run, including a compromised dependency. There is no per-user
 > isolation to fall back on. Get that right before you think about tunnels at all.
@@ -122,7 +122,7 @@ section exists so you can prove it is really there before you trust it.
 > tunnel is unauthenticated: it is a consequence of the zone rule, not a setting you
 > forgot. Cloudflare documents quick tunnels as "intended for testing and development
 > only," with a 200 in-flight request cap (`429` beyond it), no Server-Sent Events, and no
-> uptime guarantee. **Never point a quick tunnel at tmux-rc.** Every step below uses a
+> uptime guarantee. **Never point a quick tunnel at openbus.** Every step below uses a
 > *named* tunnel on your own domain, which is the only shape Access can protect.
 
 ## What you need
@@ -241,7 +241,7 @@ Notes that are easy to get wrong:
   add `noTLSVerify` — there is no TLS on this hop to verify.
 - Use a **dedicated config file** rather than the default `~/.cloudflared/config.yml` if
   this machine runs other tunnels. `cloudflared tunnel run` reads `config.yml` by default;
-  pass `--config` to select another. Keeping tmux-rc's ingress in its own file means a
+  pass `--config` to select another. Keeping openbus's ingress in its own file means a
   later unrelated tunnel edit cannot silently re-route your terminals.
 - **You do not need `originRequest: websocket: true`.** WebSockets are proxied by default;
   that setting exists for other purposes. See [WebSockets](#websockets-live-mode) below.
@@ -292,7 +292,7 @@ which is the difference between pleasant and irritating on a phone.
 **Zero Trust → Access controls → Applications → Create new application → Self-hosted and
 private → Add public hostname.**
 
-- **Application name**: `tmux-rc`
+- **Application name**: `openbus`
 - **Public hostname**: subdomain `tmux`, domain `example.com`, path empty.
   Leave the path empty — the whole origin must be protected, including
   `/api/*` and the `/api/live-mode` WebSocket. Protecting only `/` would leave the
@@ -359,7 +359,7 @@ answers cleanly: **no.**
   indicative and check before budgeting.
 - The relevant cliff is the **50-seat limit**: once the seats are consumed, *additional*
   users who try to log in are blocked until you upgrade (already-authenticated users are
-  unaffected). For a personal or small-team tmux-rc install you will never touch this.
+  unaffected). For a personal or small-team openbus install you will never touch this.
 - Cloudflare's Service-Specific Terms also set an average of 150,000 DNS queries per seat
   per month — but that applies to **Gateway DNS**, which an Access-plus-Tunnel setup like
   this one does not use. Mentioned only so you recognise it as irrelevant here.
@@ -409,7 +409,7 @@ done
   Find out what before you connect a daemon to it.
 
 
-This repo ships [`deploy/systemd/tmux-rc-tunnel.service`](https://github.com/querystory/tmux-rc/blob/main/deploy/systemd/tmux-rc-tunnel.service)
+This repo ships [`deploy/systemd/tmux-rc-tunnel.service`](https://github.com/querystory/openbus/blob/main/deploy/systemd/tmux-rc-tunnel.service)
 as a deliberately vendor-neutral slot:
 
 ```ini

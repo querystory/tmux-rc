@@ -18,7 +18,7 @@ integration that enumerates and controls an existing tmux fleet.
 [Architecture](https://github.com/pingdotgg/t3code/blob/main/docs/internals/overview.md),
 [terminal runtime](https://github.com/pingdotgg/t3code/blob/main/docs/internals/terminal-runtime.md).
 
-## Where it overlaps with tmux-rc
+## Where it overlaps with openbus
 
 | Capability | T3's documented behavior |
 | --- | --- |
@@ -44,7 +44,7 @@ These distinctions matter when comparing ways to keep agents working.
 The documented voice implementation transcribes locally on supported iOS devices,
 inserts text into a draft, and waits for normal message submission. That provides
 voice input; it does not establish spoken fleet conversation or proactive spoken updates.
-tmux-rc's voice interface can discuss state and take actions across its managed panes.
+openbus's voice interface can discuss state and take actions across its managed panes.
 [T3 voice implementation](https://github.com/pingdotgg/t3code/blob/main/docs/internals/voice-input.md).
 
 ## Import and switching
@@ -62,7 +62,7 @@ It does not transfer outgoing reasoning, tool-call state, or attachments. Omitte
 history can be retrieved through T3's thread-reading tool.
 [Portable handoffs](https://github.com/pingdotgg/t3code/blob/main/docs/user/portable-handoffs.md).
 
-**Why we built tmux-rc:** T3 covers managed conversations, account quotas, and remote
+**Why we built openbus:** T3 covers managed conversations, account quotas, and remote
 clients well. We wanted the manager to discover work already running across our tmux
 sessions and let us supervise it in place. That requirement led to fleet summaries,
 attention states, spatial views, and conversational control built around panes.
@@ -70,4 +70,4 @@ Subagent visibility and quota tracking are capabilities both products offer.
 
 To try both, give T3 a separate task/worktree first. For an imported conversation,
 hand ownership over between turns and verify continuation before retiring the original
-session. No bidirectional live synchronization with tmux-rc has been established.
+session. No bidirectional live synchronization with openbus has been established.

@@ -273,7 +273,7 @@ class History:
             db.execute("BEGIN IMMEDIATE")
             version = db.execute("PRAGMA user_version").fetchone()[0]
             if version > len(MIGRATIONS):
-                raise ValueError("History database was written by a newer tmux-rc")
+                raise ValueError("History database was written by a newer openbus")
             for step in MIGRATIONS[version:]:
                 step(db)
             db.execute(f"PRAGMA user_version={len(MIGRATIONS)}")
