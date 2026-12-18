@@ -337,6 +337,10 @@ list or key notice, `/compose` holds the message: nothing is typed, the draft co
 and the phone says why and offers **Send anyway**, which sends it with one more tap. Tapped
 answers are unchanged, since each is the pick itself.
 
+Claude Code is left out. It already does the safe thing, so a hold there would only cost
+the user a tap. It is known by its process, as the classifier knows it, and never by its
+screen: a pane that merely looks like Claude Code is still held.
+
 **The model's read decides, not the screen's wording.** A check of our own for boxes would
 be a regex on each agent's chrome, which breaks the day an agent redraws it. The risk is
 the read lagging the screen: a box that opened after the last read. So when the screen

@@ -1263,6 +1263,16 @@ def test_a_screen_s_turn_is_the_same_under_any_card_version_or_width(monkeypatch
     assert _turn("t1", box("ls")) == "t1"  # the transcript, when there is one
 
 
+@pytest.fixture
+def program(monkeypatch):
+    """The program the pane runs, as tmux names it: a shell unless a test says."""
+    running = ["bash"]
+    monkeypatch.setattr(push.tmux, "find_pane", lambda _pane: push.tmux.Pane(
+        "lab", "1", "x", "0", "%1", running[0], "", pid=""))
+    return running
+
+
+@pytest.mark.usefixtures("program")
 @pytest.mark.parametrize(("style", "is_held"), [
     ("menu", True), ("cursor", True), ("key", True), ("text", False)])
 def test_a_typed_message_is_held_at_choices_only(style, is_held):
@@ -1274,6 +1284,15 @@ def test_a_typed_message_is_held_at_choices_only(style, is_held):
     assert w.reparsed == []  # the read matched the screen: no new read
 
 
+def test_claude_code_takes_a_message_at_its_box(program):
+    """It keeps its box open and queues the text, so nothing is held, by its process."""
+    w = Watcher()
+    w.states = [waiting(held())]
+    program[0] = "claude"
+    assert typed_held(w, "%1") is None
+
+
+@pytest.mark.usefixtures("program")
 def test_a_screen_read_before_it_changed_is_read_again(_screen, monkeypatch):
     """A box may have opened since the last read: the pane is read now and that decides,
     and with no read in time the message is held."""

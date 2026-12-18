@@ -31,7 +31,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from pywebpush import WebPushException, webpush
 
 from . import scratch, tmux
-from .classify import is_approval
+from .classify import _host_tool, is_approval
 from .history import snoozed
 
 logger = logging.getLogger(__name__)
@@ -479,6 +479,7 @@ ONE_KEY = ("menu", "key")
 
 # A typed message is held while its pane shows choices to pick from: most agents' pickers
 # ignore the pasted text, and the Enter after it picks the highlighted row, usually Yes.
+# Claude Code is the exception (typed_held).
 PICKS = "It is showing choices to pick from, and Enter would pick the highlighted one."
 UNREAD = "Its screen changed and could not be read in time to check for choices."
 FRESH_READ_SECONDS = 12
@@ -497,6 +498,10 @@ def typed_held(watcher, pane_id: str) -> str | None:
         question = state.get("question")
         return isinstance(question, dict) and question.get("answer_style") in (*ONE_KEY, "cursor")
 
+    # Claude Code keeps its box open and queues the text: a hold there only costs a tap.
+    # Known by its process, as classify knows it, never by what the screen says.
+    if (pane := tmux.find_pane(pane_id)) and _host_tool(pane) == "claude":
+        return None
     state, until = card(), time.monotonic() + FRESH_READ_SECONDS
     for _ in range(2):  # the last read, then a fresh one; one more after it if the screen moved
         if picks(state):
