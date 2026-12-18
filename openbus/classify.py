@@ -771,8 +771,8 @@ def _ground_visible_fields(
         result.pop("links", None)
         if retry and isinstance(retry.get("links"), list) and retry["links"]:
             result["links"] = retry["links"]
-        state_fields = ("activity", "waiting_on", "resets", "block", "headline", "question", "rewind",
-                        "offers", "copyables", "fresh", "recent_sessions")
+        state_fields = ("activity", "waiting_on", "resets", "block", "headline", "question",
+                        "rewind", "offers", "copyables", "fresh", "recent_sessions")
         if bad_question and result.get("tool") == "omp":
             state_fields += ("tables", "tasks")
         for key in state_fields:

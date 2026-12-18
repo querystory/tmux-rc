@@ -73,7 +73,8 @@ def test_a_signed_out_pane_offers_only_the_command_its_notice_names():
     assert (r["block"], r.get("offers"), r.get("question"), replies) == (
         "signed_out", ["/login"], None, [])
     # A command the screen does not show is no offer; a kind the prompt does not list is dropped.
-    r = classify(_pane("claude"), screen, _llm({**read, "block": "no_credit", "offers": ["/billing"]}))
+    no_credit = {**read, "block": "no_credit", "offers": ["/billing"]}
+    r = classify(_pane("claude"), screen, _llm(no_credit))
     assert (r["block"], r.get("offers")) == ("no_credit", None)
     r = classify(_pane("claude"), screen, _llm({**read, "block": None}))  # a usage limit
     assert (r.get("offers"), r.get("question")) == (None, None)

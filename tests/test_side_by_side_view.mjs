@@ -306,7 +306,7 @@ test("a pane just opened is starting, not closed", { skip }, async () => {
     assert.equal(await state(0), "Starting");
     assert.equal(await state(1), "4m"); // done: what it took, not that its window is gone
     assert.equal(await state(2), "Starting"); // idle as it loads, with nothing changed yet: not Just finished
-    assert.match(await state(3), /^Quota blocked/); // says why it cannot go on, however young
+    assert.match(await state(3), /^Blocked/); // says why it cannot go on, however young
   } finally { await api.close(); }
 });
 
