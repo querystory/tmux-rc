@@ -4,6 +4,7 @@ other pane (docs/design/help.md)."""
 import json
 import os
 import shutil
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -392,3 +393,28 @@ def test_a_runs_page_is_told_once_and_not_again_after_a_restart(tmp_path):
     assert [(n["url"], n["created"]) for n in service.news] == [
         (sender.payloads[0]["url"], help_session.run(root)[0])]
     assert after_restart.payloads == []
+
+
+def test_a_taps_answer_is_read_under_the_lock_that_starts_the_run(monkeypatch, tmp_path):
+    """A second tap waits while the first reads its answer: no reply mixes one run's page with
+    another's process."""
+    order, inside, go = [], threading.Event(), threading.Event()
+
+    def run(_root):
+        order.append("run")
+        inside.set()
+        go.wait(5)
+        return 1.0, False
+    monkeypatch.setattr(help_session, "start", lambda *_a: order.append("start") or ("%9", "again"))
+    monkeypatch.setattr(help_session, "run", run)
+    taps = [threading.Thread(target=help_session.tap, args=({}, tmp_path, [], "", []))
+            for _ in range(2)]
+    taps[0].start()
+    inside.wait(5)
+    taps[1].start()
+    taps[1].join(0.3)
+    assert order == ["start", "run"]  # the second is held until the first has its answer
+    go.set()
+    for t in taps:
+        t.join(5)
+    assert order == ["start", "run"] * 2

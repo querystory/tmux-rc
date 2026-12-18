@@ -536,10 +536,7 @@ async function tapHelp() {
   try { // `at` from now on is when its run was asked for, by the daemon's clock, as states and news are
     const { pane: id, birth, ready, asked } = await post("/api/help");
     if (catchRun === run) catchRun = { t: run.t, at: asked * 1000, asked, pane: id, birth, ready: ready || run.landed?.includes(asked) }; // its page may land before this reply
-  } catch (err) { // its run may have started all the same, and landed meanwhile
-    if (catchRun === run) catchRun = run.landed ? { ready: true } : { error: `It could not start: ${err.detail || err.message}` };
-    notice(`Catch up could not start: ${err.detail || err.message}`, 8000);
-  }
+  } catch (err) { catchRun = { error: `It could not start: ${err.detail || err.message}` }; notice(`Catch up could not start: ${err.detail || err.message}`, 8000); }
   paintHelp();
 }
 function helpButton(button = document.createElement("button")) {
@@ -3436,7 +3433,7 @@ function scratchNews(news = []) {
   // Catch up's page: its button says so, if it is this run's (the news names the run by when it was asked for)
   const landed = fresh.filter((n) => parseHash(new URL(n.url, location.href).hash).open === CATCH_UP_PAGE).map((n) => n.created);
   if (catchRun && !catchRun.pane && !catchRun.error) catchRun.landed = [...catchRun.landed || [], ...landed]; // its tap's reply still out
-  const caught = landed.length && (!catchRun || catchRun.error || catchRun.pane && landed.includes(catchRun.asked)); // a lost reply's run may land all the same
+  const caught = landed.length && (!catchRun || catchRun.pane && landed.includes(catchRun.asked)); // no run known to match: the plain notice
   if (caught) { catchRun = { ...catchRun, ready: true }; paintHelp(); }
   if (caught && one) notice(catchUp(catchRun, panes).label, 10000, ["Open", catchOpen, open[1]]);
   else if (fresh.length) notice(one ? one.title : `Ready: ${fresh.length} pages`, 10000, ["Open", ...open]);
