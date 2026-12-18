@@ -63,6 +63,24 @@ def test_a_quota_blocked_pane_keeps_nothing_from_the_turn_before():
             "quota_blocked", "2:10pm", None, [])
 
 
+def test_a_signed_out_pane_offers_only_the_command_its_notice_names():
+    screen = "❯ keep going\n  ⎿  Login reached its time limit · Please run /login\n\n❯ "
+    read = {"tool": "claude", "activity": "quota_blocked", "block": "signed_out",
+            "offers": ["/login", "Run /login now"],
+            "question": {"prompt": "Please run /login", "answer_style": "text"}}
+    replies = []
+    r = classify(_pane("claude"), screen, _llm(read), replies_fn=lambda *a: replies.append(a))
+    assert (r["block"], r.get("offers"), r.get("question"), replies) == (
+        "signed_out", ["/login"], None, [])
+    # A command the screen does not show is no offer; a kind the prompt does not list is dropped.
+    r = classify(_pane("claude"), screen, _llm({**read, "block": "no_credit", "offers": ["/billing"]}))
+    assert (r["block"], r.get("offers")) == ("no_credit", None)
+    r = classify(_pane("claude"), screen, _llm({**read, "block": None}))  # a usage limit
+    assert (r.get("offers"), r.get("question")) == (None, None)
+    assert "block" not in classify(_pane("claude"), screen, _llm({**read, "block": "banned"}))
+    assert "block" not in classify(_pane("claude"), screen, _llm({**read, "activity": "idle"}))
+
+
 def test_a_handed_over_command_keeps_its_bash_prefix():
     screen = "● Run it yourself:\n\n  ! gh pr merge 7 --squash\n\n❯ "
     offered = classify_mod.screen_offers(["gh pr merge 7 --squash", "ship it"], screen)

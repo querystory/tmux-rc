@@ -1,0 +1,14 @@
+{
+  "description": "Synthetic: Gemini CLI's sign-in expired, so it answers each message itself (\"Use /auth to sign in again\") and none reaches the model. Blocked as signed_out, its one button the /auth command the notice names: the rule is not Claude Code's alone.",
+  "current_command": "gemini",
+  "capture": "  ██████  ███████ ███    ███ ██ ███    ██ ██\n\n> summarize the open issues labelled kiln-firmware\n\n✕ Your sign-in has expired. Use /auth to sign in again.\n\n> are you there?\n\n✕ Your sign-in has expired. Use /auth to sign in again.\n\n╭──────────────────────────────────────────────────────────────────────────────╮\n│ >   Type your message or @path/to/file                                         │\n╰──────────────────────────────────────────────────────────────────────────────╯\n  ~/src/kiln-controller (main*)      no sandbox      gemini-2.5-pro (91% context left)",
+  "expected": {
+    "tool": "gemini",
+    "activity": "quota_blocked",
+    "block": "signed_out",
+    "buttons": [
+      "/auth"
+    ],
+    "headline": "Signed out: Gemini CLI needs /auth to sign in again"
+  }
+}

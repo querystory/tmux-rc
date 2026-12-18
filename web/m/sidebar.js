@@ -21,7 +21,7 @@ try { const saved = JSON.parse(localStorage.getItem(KEY)); if (saved?.fold && sa
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(prefs)); } catch {} };
 
 const rank = (p) => needsYou(p) ? 0 : isRunning(p) ? 1 : isSnoozed(p) ? 2 : isRecent(p) ? 3 : 4;
-export const SHOW = { attention: "Needs you", working: "Working", blocked: "Quota blocked", snoozed: "Snoozed", finished: "Just finished", stale: "Stale", idle: "Idle" }; // the sections, by filter name
+export const SHOW = { attention: "Needs you", working: "Working", blocked: "Blocked", snoozed: "Snoozed", finished: "Just finished", stale: "Stale", idle: "Idle" }; // the sections, by filter name
 const STATES = [["run", "working"], ["blocked", "blocked"], ["snoozed", "snoozed"], ["done", "finished"], ["stale", "stale"], ["idle", "idle"]].map(([id, f]) => [id, SHOW[f], (p, now) => FILTERS[f](p, now)]); // explicit now: never array index
 export const SORTS = { updated: "Last activity", session: "Session order" }; // app.js keeps the choice
 const HOVER_MS = 350;

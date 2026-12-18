@@ -14,7 +14,4 @@ tokens"). Ignore editor/multiplexer chrome that isn't the agent's own state (vim
 "-- INSERT --", tmux's mode footer). Its own notices beside the input box ("✔ Update
 installed · /restart to apply") are chrome too: report the agent's work, not the notice, and read the turn from the
 lines above it.
-Its sign-in notice under a message ("Please run /login") means Claude Code answered that
-message itself and the model never saw it: the user must sign in, so it is a text question
-whose only option is the "/login" it names, the one message Claude Code acts on.
 

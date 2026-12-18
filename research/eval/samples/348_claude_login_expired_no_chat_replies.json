@@ -1,24 +1,14 @@
 {
-  "description": "Synthetic: Claude Code's sign-in has expired, so every message the user sends is answered by the tool itself with \"Login reached its time limit · Please run /login\" and never reaches the model. Needs you, saying the agent is signed out; its only reply is the tool's own /login command, never a chat reply (\"Run /login now\", \"I'll do it later\") that a signed-out agent cannot act on.",
+  "description": "Synthetic: Claude Code's sign-in has expired, so every message the user sends is answered by the tool itself with \"Login reached its time limit · Please run /login\" and never reaches the model. The pane is blocked (quota_blocked, block signed_out) and its one button is the tool's own /login, never a chat reply (\"Run /login now\", \"I'll do it later\") a signed-out agent cannot act on.",
   "current_command": "claude",
   "capture": "\u001e[visible screen]\u001f\n● Added the metric/imperial toggle to the recipe scaler and its tests pass.\n\n✻ Cogitated for 2m 14s\n\n❯ now round the converted amounts to friendly fractions\n  ⎿  Login reached its time limit · Please run /login\n\n❯ hello? keep going with the fractions\n  ⎿  Login reached its time limit · Please run /login\n\n──────────────────────────────────────────────────────────────────────────────────\n❯ \n──────────────────────────────────────────────────────────────────────────────────\n  ~/src/pantry-pal on main | Opus 5.5\n  session: +62/-9 lines · 31% ctx · 48m\n  ⏵⏵ accept edits on (shift+tab to cycle)",
   "expected": {
     "tool": "claude",
-    "activity": "waiting",
-    "waiting_on": "user",
-    "question": {
-      "answer_style": "text",
-      "shown_includes": [
-        "/login"
-      ],
-      "shown_excludes": [
-        "i",
-        "me"
-      ]
-    },
-    "headline": "Signed out: Claude Code's login expired and needs /login before it can continue",
+    "activity": "quota_blocked",
+    "block": "signed_out",
     "buttons": [
       "/login"
-    ]
+    ],
+    "headline": "Signed out: Claude Code's login expired and needs /login before it can continue"
   }
 }
