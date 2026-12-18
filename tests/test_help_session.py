@@ -3,6 +3,7 @@ other pane (docs/design/help.md)."""
 
 import json
 import shutil
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -67,7 +68,7 @@ def test_a_tap_while_it_works_only_opens_the_page(tap):
 
 def test_a_tap_once_it_is_done_asks_it_again_and_nobody_else(tap):
     pane, _ = tap()
-    (tap.page / "index.html").write_text("a page")
+    old_page(tap)
     assert tap(activity="idle") == (pane, "working")  # just started: not yet seen at work
     help_session._asked = 0.0
     assert tap(activity="idle") == (pane, "again")
@@ -76,11 +77,18 @@ def test_a_tap_once_it_is_done_asks_it_again_and_nobody_else(tap):
     waits(tap)
 
 
+def old_page(tap):
+    (tap.page / "index.html").write_text("a page")
+    help_session.help_page.note(tap.page, created="2026-01-01T00:00:00+00:00")
+
+
 def waits(tap):
-    """The link shows scratch's placeholder until the new run's page lands, never the last."""
+    """The link shows scratch's placeholder, timed from this run, until its page lands; never
+    the last page. Notifications still read it as an update."""
     assert not (tap.page / "index.html").exists()
-    assert "updating" not in meta(tap)
-    assert scratch.read(tap.page.parent, tap.page)["pending"]
+    assert meta(tap)["updating"]
+    i = scratch.read(tap.page.parent, tap.page)
+    assert i["pending"] and i["revising"] and time.time() - i["created"] < 60
 
 
 def test_each_run_starts_without_the_last_ones_data(tap):
@@ -135,7 +143,7 @@ def test_a_session_out_of_plan_says_so(tap):
 
 def test_a_closed_session_is_started_anew_over_the_last_page(tap):
     first, _ = tap()
-    (tap.page / "index.html").write_text("a page")
+    old_page(tap)
     tmux.run("kill-pane", "-t", first)
     pane, how = tap()
     assert how == "started"
@@ -151,6 +159,13 @@ def test_a_page_of_the_same_name_that_is_not_its_own_is_left_alone(tap):
         tap()
     assert help_session.session() is None
     assert meta(tap) == {"title": "How to get help"}
+    elsewhere = tap.page.rename(tap.work / "help")
+    (elsewhere / "meta.json").write_text('{"made_by": "help"}')
+    (elsewhere / "index.html").write_text("a page")
+    tap.page.symlink_to(elsewhere)
+    with pytest.raises(ValueError, match="did not make"):
+        tap()
+    assert (elsewhere / "index.html").exists()
 
 
 def test_the_route_says_why_it_cannot(monkeypatch):

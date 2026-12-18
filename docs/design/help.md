@@ -88,6 +88,8 @@ Removing the file, rather than teaching the viewer that an updating Help page is
 reuses the state scratch already has for a page in progress and adds none. The cost is that a
 run that fails leaves no page. The placeholder says so: it follows the Help session, says when
 it has stopped, and links it, where the agent's error is; the next tap asks it again.
+A copy published to another host is not the app's link: it keeps the last page until the new
+one is published over it.
 
 ## When a question moves on
 
