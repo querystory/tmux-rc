@@ -2696,7 +2696,8 @@ async def _compose(pane_id: str, request: Request):
     pane = tmux.find_pane(pane_id)
     if pane is None:
         raise HTTPException(404, "pane not found")
-    segments, secret, birth, page, shot, view, head, anyway = [], None, None, None, None, "", b"", False
+    segments, secret, birth, page, shot, view, head = [], None, None, None, None, "", b""
+    anyway = False
     # Multipart parsing finishes before delivery. Limits also bound the time a single
     # draft can occupy the pane lock; no client round trips happen inside that lock.
     async with request.form(max_files=16, max_fields=128, max_part_size=UPLOAD_MAX_BYTES) as form:
