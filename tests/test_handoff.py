@@ -1078,8 +1078,11 @@ def test_server_handoff_lifecycle_guards_and_pending_lineage(tmp_path, monkeypat
         assert r.status_code == 500
         assert set(handoff.handoffs_dir().glob("*.md")) == before_files
 
-    # 9. Repointing the source account symlink during compaction refuses direct handoff (409),
-    # and repointing during Full transcript startup preserves the pre-move account in lineage.
+    # 9. Repointing the source account symlink:
+    #    (a) during compaction refuses direct handoff (409),
+    #    (b) between preview and edited-brief launch refuses 409 via bound source_account,
+    #    (c) between snapshot and agent_move.move() still reads AND records acct_a,
+    #    (d) before expunge.expunge() still deletes AND purges acct_a while leaving acct_b intact.
     acct_a = tmp_path / "live-acct-a"
     acct_b = tmp_path / "live-acct-b"
     acct_a.mkdir()
@@ -1095,6 +1098,29 @@ def test_server_handoff_lifecycle_guards_and_pending_lineage(tmp_path, monkeypat
         mp.setattr(expunge, "identify", lambda *_a, **_kw: alias_sess)
         mp.setattr(accounts, "files", lambda _s, _r: [])
         before_files = set(handoff.handoffs_dir().glob("*.md"))
+
+        # (b) Preview binds source_account=acct_a; repointing alias -> acct_b before tapping Start
+        # MUST refuse 409 and save no brief under acct_b.
+        r_prev = client.post("/api/panes/%259/handoff/preview", json={
+            "birth": "4242", "agent": "codex", "dir": str(codex_dir),
+            "session_id": SID, "agent_token": live_c.token,
+        })
+        assert r_prev.status_code == 200
+        assert r_prev.json()["source_account"] == os.path.realpath(acct_a)
+        alias.unlink()
+        alias.symlink_to(acct_b)
+        r_edited_repoint = client.post("/api/panes/%259/move", json={
+            "mode": "handoff", "birth": "4242", "agent": "codex", "dir": str(codex_dir),
+            "session_id": SID, "agent_token": live_c.token,
+            "source_account": r_prev.json()["source_account"],
+            "brief": r_prev.json()["brief"],
+        })
+        assert r_edited_repoint.status_code == 409
+        assert set(handoff.handoffs_dir().glob("*.md")) == before_files
+
+        # (a) Direct handoff: repointing alias -> acct_b during compaction refuses 409.
+        alias.unlink()
+        alias.symlink_to(acct_a)
 
         def repoint_during_compaction(*_a, **_kw):
             alias.unlink()
@@ -1112,8 +1138,8 @@ def test_server_handoff_lifecycle_guards_and_pending_lineage(tmp_path, monkeypat
         assert r_repoint.status_code == 409
         assert set(handoff.handoffs_dir().glob("*.md")) == before_files
 
-        # Reset alias -> acct_a, then repoint to acct_b during native _started():
-        # lineage MUST still attribute the move to acct_a, not acct_b.
+        # (c) Full transcript: repoint alias -> acct_b during PATH lookup (BEFORE agent_move.move):
+        # agent_move.move() MUST read from pinned acct_a AND lineage MUST record acct_a.
         alias.unlink()
         alias.symlink_to(acct_a)
         native_alias_sid = "55555555-6666-4777-8888-999999999999"
@@ -1122,22 +1148,70 @@ def test_server_handoff_lifecycle_guards_and_pending_lineage(tmp_path, monkeypat
         mp.setattr(os, "readlink", lambda p: (
             str(tmp_path) if "/cwd" in str(p) else real_readlink(p)
         ))
-        mp.setattr(agent_move, "move", lambda *_a, **_kw: "codex-imported-alias")
-        mp.setattr(server, "_pane_session", lambda *_a: (_pane(cwd=str(tmp_path)), nat_sess, {}))
+        seen_move_roots: list[Path] = []
 
-        def repoint_during_start(*_a, **_kw):
+        def record_move_root(s, *_a, **_kw):
+            seen_move_roots.append(s.root)
+            return "codex-imported-alias"
+
+        orig_show_env = tmux.show_env
+
+        def repoint_during_path_check(sess_name=None):
+            if alias.is_symlink() and os.path.realpath(alias) == os.path.realpath(acct_a):
+                alias.unlink()
+                alias.symlink_to(acct_b)
+            return orig_show_env(sess_name)
+
+        mp.setattr(tmux, "show_env", repoint_during_path_check)
+        mp.setattr(agent_move, "move", record_move_root)
+        mp.setattr(server, "_pane_session", lambda *_a: (_pane(cwd=str(tmp_path)), nat_sess, {}))
+        mp.setattr(server, "_started", lambda *_a, **_kw: True)
+        r_nat_alias = client.post("/api/panes/%259/move", json={
+            "mode": "native", "birth": "4242", "agent": "codex", "dir": str(codex_dir),
+            "session_id": native_alias_sid, "agent_token": live_c.token,
+            "source_account": os.path.realpath(acct_a),
+        })
+        assert r_nat_alias.status_code == 200
+        assert seen_move_roots == [Path(os.path.realpath(acct_a))]
+        rows = handoff.lineage(native_alias_sid)
+        assert len(rows) == 1 and rows[0]["from_account"] == os.path.realpath(acct_a)
+
+        # (d) Expunge: repoint alias -> acct_b after _pane_session and BEFORE expunge.expunge():
+        # expunge.expunge() MUST receive pinned acct_a, and ONLY acct_a's brief is purged.
+        alias.unlink()
+        alias.symlink_to(acct_a)
+        exp_sid = "66666666-7777-4888-8999-aaaaaaaaaaaa"
+        exp_sess = expunge.Session("claude", exp_sid, alias, alias / "idx", 6400, "800")
+        _, brief_a = handoff.save_brief("Handoff from Claude Code:\nAccount A", {
+            "from_harness": "claude", "from_session": exp_sid, "from_account": str(acct_a),
+        })
+        _, brief_b = handoff.save_brief("Handoff from Claude Code:\nAccount B", {
+            "from_harness": "claude", "from_session": exp_sid, "from_account": str(acct_b),
+        })
+        seen_expunge_roots: list[Path] = []
+
+        def repoint_before_expunge(_s):
             alias.unlink()
             alias.symlink_to(acct_b)
             return True
 
-        mp.setattr(server, "_started", repoint_during_start)
-        r_nat_alias = client.post("/api/panes/%259/move", json={
-            "mode": "native", "birth": "4242", "agent": "codex", "dir": str(codex_dir),
-            "session_id": native_alias_sid, "agent_token": live_c.token,
+        def record_expunge_root(s):
+            seen_expunge_roots.append(s.root)
+            return {"deleted": 1}
+
+        mp.setattr(server, "_pane_session", lambda *_a: (_pane(cwd=str(tmp_path)), exp_sess, {}))
+        mp.setattr(expunge, "alive", lambda _s: True)
+        mp.setattr(server, "_kill_window", lambda *_a, **_kw: 1)
+        mp.setattr(expunge, "wait_gone", repoint_before_expunge)
+        mp.setattr(server, "clear_trace", lambda: True)
+        mp.setattr(expunge, "expunge", record_expunge_root)
+        mp.setattr(stale, "expunged", lambda _sid: None)
+        r_exp = client.post("/api/panes/%259/expunge", json={
+            "birth": "4242", "session_id": exp_sid,
         })
-        assert r_nat_alias.status_code == 200
-        rows = handoff.lineage(native_alias_sid)
-        assert len(rows) == 1 and rows[0]["from_account"] == os.path.realpath(acct_a)
+        assert r_exp.status_code == 200
+        assert seen_expunge_roots == [Path(os.path.realpath(acct_a))]
+        assert not brief_a.exists() and brief_b.exists()
 
 
 def test_expunge_and_handoff_move_race_serialized_on_lock(tmp_path, monkeypatch):

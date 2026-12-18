@@ -119,6 +119,7 @@ test("fallback opens configure without sending, review enforces 10 kB limit, and
         source_harness: "claude",
         session_id: "sess-1",
         agent_token: "claude:4243:100",
+        source_account: "/srv/accounts/claude-a",
         evidence_kind: "transcript",
         size: 64_000,
         cwd: "/srv/greenhouse",
@@ -138,6 +139,7 @@ test("fallback opens configure without sending, review enforces 10 kB limit, and
           source_turns: 14,
           used_screen: false,
           truncated: false,
+          source_account: "/srv/accounts/claude-a",
           vendors: ["Anthropic", "Google Gemini", "OpenAI"],
         };
       }
@@ -176,6 +178,7 @@ test("fallback opens configure without sending, review enforces 10 kB limit, and
   await box.querySelector("[data-native-go]").onclick();
   const nativeCall = calls.find((c) => c[0] === "POST" && c[1].endsWith("/move") && c[2].mode === "native");
   assert.equal(nativeCall[2].agent_token, "claude:4243:100");
+  assert.equal(nativeCall[2].source_account, "/srv/accounts/claude-a");
   assert.match(box.innerHTML, /Fall back to AI Handoff/);
 
   // Tapping fallback MUST NOT send any network request — it opens AI Handoff config first
@@ -189,6 +192,7 @@ test("fallback opens configure without sending, review enforces 10 kB limit, and
   await box.querySelector("[data-preview]").onclick();
   const prevCall = calls.find((c) => c[0] === "POST" && c[1].endsWith("handoff/preview"));
   assert.equal(prevCall[2].agent_token, "claude:4243:100");
+  assert.equal(prevCall[2].source_account, "/srv/accounts/claude-a");
   assert.equal(prevCall[2].expected_evidence, "transcript");
 
   // Review enforces 10 kB UTF-8 byte cap (including leading-dash prefix)
@@ -212,6 +216,7 @@ test("fallback opens configure without sending, review enforces 10 kB limit, and
   assert.ok(moveCall, "expected handoff move POST");
   assert.match(moveCall[2].brief, /Keep brass valve/);
   assert.equal(moveCall[2].agent_token, "claude:4243:100");
+  assert.equal(moveCall[2].source_account, "/srv/accounts/claude-a");
   assert.match(byId.get("move-what").textContent, /history not saved/);
 
   // Done screen offers only navigation and leaves closing the old window manual (never calls /exit)

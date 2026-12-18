@@ -283,11 +283,14 @@ same-agent account moves. An earlier plan sent a short handoff file instead; the
 conversation itself replaced it once Codex's importer turned out to be scriptable with a
 session's path.
 
-The target gets the conversation itself, not a summary. The person's messages and the
-replies carry over word for word, each tool call and result as a text note (a result cut to
-4,000 characters), and reasoning stays behind, since each vendor signs or encrypts its own.
-Those are the rules of Codex's own Claude Code importer, and both directions follow them, so
-the history reads the same either way:
+In **Full transcript** mode (Claude Code ↔ Codex), the target gets the conversation
+itself, not a summary (**AI Handoff** instead sends an editable summary brief, and
+screen-based handoffs may omit off-screen history; see
+[cross-harness handoff](cross-harness-handoff.md)). For Full transcript moves, the person's
+messages and the replies carry over word for word, each tool call and result as a text note
+(a result cut to 4,000 characters), and reasoning stays behind, since each vendor signs or
+encrypts its own. Those are the rules of Codex's own Claude Code importer, and both
+directions follow them, so the history reads the same either way:
 
 - **Claude Code → Codex** calls that importer rather than reimplementing it: tmux-rc runs a
   short-lived `codex app-server` on stdio, asks it to import the transcript, and resumes the

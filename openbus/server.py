@@ -299,6 +299,7 @@ class HandoffPreviewBody(BaseModel):
     dir: str = ""
     session_id: str = ""
     agent_token: str = ""
+    source_account: str = ""
     expected_evidence: Literal["transcript", "screen", ""] = ""
     compactor: Literal["daemon", "target"] = "daemon"
     focus: str = Field(default="", max_length=1000)
@@ -317,6 +318,7 @@ class MoveBody(BaseModel):  # bound to the pane incarnation and session (when id
     brief: str | None = Field(default=None, max_length=20_000)
     model: str | None = Field(default=None, max_length=120)
     agent_token: str = ""
+    source_account: str = ""
     expected_evidence: Literal["transcript", "screen", ""] = ""
 
 
@@ -2288,6 +2290,7 @@ def expunge_session(pane_id: str, body: ExpungeBody, request: Request):
     detail = f"session={body.session_id[:64]}"
     try:
         pane, s, _ = _pane_session(pane_id, body.birth, body.session_id)
+        s, expunged_acct = _pin_session(s)
         uid = app.state.watcher.checkpoint_key(pane.id, pane.pid)
     except HTTPException as e:
         _audit(request, "expunge", pane_id, detail, outcome=f"rejected: {e.detail}"[:80])
@@ -2316,7 +2319,6 @@ def expunge_session(pane_id: str, body: ExpungeBody, request: Request):
         try:
             with _EXPUNGE_HANDOFF:
                 agent_tok = f"{s.harness}:{s.pid}:{s.start}"
-                expunged_acct = handoff.canonical_account(s.root)
                 result = expunge.expunge(s)
                 handoff.purge_session(
                     s.session_id,
@@ -2409,6 +2411,15 @@ def _handoff_started(pane_id: str, to: str) -> str:
     return "pending"
 
 
+def _pin_session(s: expunge.Session | None) -> tuple[expunge.Session | None, str]:
+    """Pin `s.root` to its canonical real path once so later symlink repointing cannot split
+    transcript reads/deletions from saved-brief ownership."""
+    if s is None:
+        return None, ""
+    acct = handoff.canonical_account(s.root)
+    return (replace(s, root=Path(acct)) if acct else s), acct
+
+
 def _handoff_pane(
     pane_id: str,
     birth: str,
@@ -2437,7 +2448,7 @@ def _handoff_pane(
             cand = expunge.identify(pane.pid, screen, expected_sid or None, pane.title)
             if (cand.harness == live.tool and cand.pid == live.pid
                     and cand.start == live.start):
-                session = cand
+                session, _ = _pin_session(cand)
             elif expected_sid:
                 raise HTTPException(409, "this pane is no longer running that session")
         except expunge.Empty:
@@ -2525,6 +2536,7 @@ def handoff_options(pane_id: str, birth: str):
         "source_harness": tool,
         "session_id": source.session_id,
         "agent_token": live.token,
+        "source_account": str(session.root) if session else "",
         "evidence_kind": source.evidence_kind,
         "size": source.raw_bytes,
         "cwd": cwd,
@@ -2557,7 +2569,10 @@ def handoff_preview(pane_id: str, body: HandoffPreviewBody, request: Request):
     path = env["PATH"] if "PATH" in env else tmux.server_path()
     tool = live.tool
     title = state.get("title") or pane.title or ""
-    source_acct = handoff.canonical_account(session.root) if session else ""
+    source_acct = str(session.root) if session else ""
+    if body.source_account and body.source_account != source_acct:
+        _refuse(request, "handoff_preview", detail, 409,
+                "the source account changed since the menu opened; reopen Move")
     try:
         source = handoff.extract_source(
             replace(pane, cwd=cwd), tool, title=title, session=session,
@@ -2576,6 +2591,7 @@ def handoff_preview(pane_id: str, body: HandoffPreviewBody, request: Request):
         preview = handoff.build_preview(
             source, to, target_dir, compactor=body.compactor, focus=body.focus, path=path,
         )
+        preview["source_account"] = source_acct
     except HTTPException as e:
         _refuse(request, "handoff_preview", detail, e.status_code, e.detail)
     except (LookupError, ValueError) as e:
@@ -2631,7 +2647,10 @@ def _move_handoff(pane_id: str, body: MoveBody, request: Request):
     title = state.get("title") or pane.title or ""
     edited = body.brief is not None
     source_sid = live_sid
-    source_acct = handoff.canonical_account(session.root) if session else ""
+    source_acct = str(session.root) if session else ""
+    if body.source_account and body.source_account != source_acct:
+        _refuse(request, "move_session", detail, 409,
+                "the source account changed since the brief was built; reopen Move")
     if edited:
         brief = (body.brief or "").strip()
         if not brief:
@@ -2754,11 +2773,15 @@ def _move(pane_id: str, body: MoveBody, request: Request):
         _refuse(request, "move_session", detail, 400, "session_id is required for transcript move")
     try:
         pane, s, _ = _pane_session(pane_id, body.birth, body.session_id)
+        s, source_acct = _pin_session(s)
         cwd = os.readlink(f"/proc/{s.pid}/cwd")
     except HTTPException as e:
         _refuse(request, "move_session", detail, e.status_code, e.detail)
     except OSError:
         _refuse(request, "move_session", detail, 409, "the agent's working directory can't be read")
+    if body.source_account and body.source_account != source_acct:
+        _refuse(request, "move_session", detail, 409,
+                "the source account changed since the menu opened")
     if body.agent_token:
         live = handoff.live_agent(pane)
         if (live is None or live.token != body.agent_token
@@ -2770,7 +2793,6 @@ def _move(pane_id: str, body: MoveBody, request: Request):
     if not (profile and profile["signed_in"]):
         _refuse(request, "move_session", detail, 404, "not a signed-in account")
     detail = f"session={s.session_id} {detail}"
-    source_acct = handoff.canonical_account(s.root)
     target, agent = Path(profile["dir"]), accounts.RESUME[to][0]
     if to == s.harness and target.samefile(s.root):  # whatever the spelling, link or mount
         _refuse(request, "move_session", detail, 409, "the session is already on that account")
