@@ -206,7 +206,9 @@ staged image as un-sent draft state the auto-update reload won't eat. On send, t
 image is staged to disk on the daemon and delivered by clipboard-paste when the desktop
 session is unlocked, or by typing the file path when it's locked or headless — a small
 **presence-aware** decision, since a locked GNOME session blocks clipboard reads (see
-[deployment](deployment.md)).
+[deployment](deployment.md)). Freehand is the exception: it reads the clipboard only
+through the display its own environment names, which a pane started outside the desktop
+lacks, so it always gets the path, sent as a paste, which it attaches as an image.
 
 ## Live mode
 

@@ -2539,7 +2539,8 @@ async def client_error(request: Request):
 @app.post("/api/panes/{pane_id}/image")
 async def send_image(pane_id: str, file: UploadFile, request: Request):
     """Attach an image to the pane: clipboard + Ctrl-V so the agent embeds it INLINE,
-    falling back to typing the staged file's path when no clipboard tool works.
+    falling back to typing the staged file's path when no clipboard tool works. A
+    Freehand pane always gets the path, as a paste (see _deliver_image_locked).
 
     The clipboard offer is ALWAYS normalized to PNG — paste handlers ask the clipboard
     for image/png, so an offer in the upload's own mime (a phone JPEG) reads as empty

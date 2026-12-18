@@ -71,17 +71,12 @@ def test_unlocked_but_no_clipboard_tool_falls_back_to_path(monkeypatch):
 def test_freehand_gets_the_path_as_a_paste(monkeypatch):
     """Freehand reads the clipboard only through the display its own environment names,
     which a pane can lack; a pasted image path it attaches. So no clipboard, no Ctrl-V."""
-    sent = []
+    sent, offered = [], []
     pane = Pane("s", "0", "w", "0", "%1", "freehand", "")
     monkeypatch.setattr(server.tmux, "find_pane", lambda target: pane)
     monkeypatch.setattr(server.tmux, "session_locked", lambda: False)
-    monkeypatch.setattr(
-        server.tmux, "set_clipboard_image",
-        lambda png: (_ for _ in ()).throw(AssertionError("clipboard used for Freehand")),
-    )
-    monkeypatch.setattr(
-        server.tmux, "send_keys",
-        lambda pane, keys, **kw: sent.append((keys, kw.get("paste"))),
-    )
+    monkeypatch.setattr(server.tmux, "set_clipboard_image", lambda png: offered.append(png) or [])
+    monkeypatch.setattr(server.tmux, "send_keys", lambda pane, keys, **kw: sent.append((keys, kw)))
     assert server._deliver_image("%1", PNG, "/tmp/x.png", "1234") == "path"
-    assert sent == [(" /tmp/x.png ", True)]
+    assert offered == []
+    assert sent == [(" /tmp/x.png ", {"enter": False, "literal": True, "paste": True})]

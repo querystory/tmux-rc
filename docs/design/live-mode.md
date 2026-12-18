@@ -769,7 +769,7 @@ reaches the pane before Send, and the approval is bound to the pane's process li
 Delivery is not a second implementation: the tool calls the same function as the pane
 composer's image endpoint (`server.attach_image`), so the agent gets the image in the form a
 manual paste produces (inline via the clipboard, or the staged path when the session is
-locked), followed by the caption and Enter. Rejected alternative: a loopback HTTP call to the
+locked or the pane runs Freehand), followed by the caption and Enter. Rejected alternative: a loopback HTTP call to the
 endpoint, which would add an auth hop and lose the pane-identity binding. In a voice
 session the tool acts without a card, like that session's other actions. The audit record carries the image type, size
 and target, never the bytes.
