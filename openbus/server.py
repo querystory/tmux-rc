@@ -2751,15 +2751,6 @@ async def _compose(pane_id: str, request: Request):
         raise HTTPException(400, "a password is printable text")  # the rest run as input
     if birth and birth != pane.pid:  # a draft or a password, never into another incarnation
         raise tmux.PaneChangedError("Pane changed; nothing was sent.")
-    # A message and its Enter at a picker answer it (push.typed_held): held, its staged
-    # files dropped, and the phone says why and offers to send it anyway. A password is the
-    # answer its prompt asks for.
-    if not (secret or anyway) and (why := await asyncio.to_thread(
-            push.typed_held, app.state.watcher, pane.id)):
-        for staged in segments:
-            if isinstance(staged, tuple):
-                Path(staged[1]).unlink(missing_ok=True)
-        raise HTTPException(409, {"message": why, "held": True})
     if page is not None:  # which page it is about, from the folder, never from the client
         line = _scratch_dir and await asyncio.to_thread(scratch.about, Path(_scratch_dir), page)
         if secret or not line:
@@ -2772,6 +2763,16 @@ async def _compose(pane_id: str, request: Request):
         png, height, full = drawn or (None, 0, 0)
         cut = [f" (screenshot cut at {height} of {full} px) "] if full > height else []
         segments[:0] = [line, *([(png, _stage_file(png, "image/png")), *cut] if png else [])]
+    # A message and its Enter at a picker answer it (push.typed_held): held, its staged
+    # files dropped (a rendered screenshot too: checked after it, as the screen may change
+    # meanwhile), and the phone says why and offers to send it anyway, into the pane it
+    # checked. A password is the answer its prompt asks for.
+    if not (secret or anyway) and (why := await asyncio.to_thread(
+            push.typed_held, app.state.watcher, pane.id)):
+        for staged in segments:
+            if isinstance(staged, tuple):
+                Path(staged[1]).unlink(missing_ok=True)
+        raise HTTPException(409, {"message": why, "held": True, "birth": pane.pid})
     deliver = ((tmux.send_secret, pane, secret) if secret else
                (_deliver_composer, pane.id, birth or pane.pid, segments))
     await asyncio.to_thread(partial(_input_attempt, reply=True), pane.id, *deliver)

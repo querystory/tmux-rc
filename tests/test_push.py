@@ -1331,3 +1331,5 @@ def test_a_screen_read_before_it_changed_is_read_again(_screen, monkeypatch):
         raise subprocess.CalledProcessError(1, "tmux")
     monkeypatch.setattr(push.tmux, "capture_pane", timeout)
     assert typed_held(w, "%1") == push.UNREAD  # nothing checked: held
+    monkeypatch.setattr(push.tmux, "find_pane", timeout)
+    assert typed_held(w, "%1") == push.UNREAD

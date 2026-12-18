@@ -7,6 +7,7 @@ tool call may touch a real terminal — the context builder and the reject paths
 import asyncio
 import dataclasses
 import logging
+import subprocess
 import time
 from types import SimpleNamespace
 
@@ -1349,12 +1350,22 @@ def test_forwarding_an_image_waits_for_send_and_binds_to_the_pane(monkeypatch):
     assert b"PNG" not in repr(audits).encode()  # type and size, never the bytes
 
 
-def test_forwarding_an_image_to_choices_is_held(monkeypatch):
-    """Its draft ends in Enter, which would pick the highlighted row."""
+@pytest.mark.parametrize("check", [lambda _w, _p: L.push.PICKS, None])
+def test_forwarding_an_image_to_choices_is_held(monkeypatch, check):
+    """Its draft ends in Enter, which would pick the highlighted row; a check that fails
+    (None: tmux timed out) is a failed send, and the session goes on."""
     meter, ws, events, _ = _forwarding(monkeypatch, ok=True)
-    monkeypatch.setattr(L.push, "typed_held", lambda _w, _p: L.push.PICKS)
-    assert _forward(meter, ws)["status"] == "rejected"
+    monkeypatch.setattr(L.push, "typed_held", check or _timeout)
+    assert _forward(meter, ws)["status"] == ("rejected" if check else "error")
     assert events == []
+    if not check:
+        session = _dispatch(_FC(args={"pane_id": "%1", "text": "hi", "press_enter": True}),
+                            monkeypatch)[2]
+        assert session.responses[0][1]["status"] == "error"
+
+
+def _timeout(*_a):
+    raise subprocess.CalledProcessError(1, "tmux")
 
 
 def test_cancelling_an_image_card_sends_nothing(monkeypatch):

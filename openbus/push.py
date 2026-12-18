@@ -497,8 +497,13 @@ def typed_held(watcher, pane_id: str) -> str | None:
 
     # Claude Code keeps its box open and queues the text: a hold there only costs a tap.
     # Known by its process, as classify knows it, never by what the screen says.
-    pane = tmux.find_pane(pane_id)
-    if not (watcher.use_llm and pane) or _host_tool(pane) == "claude":
+    if not watcher.use_llm:
+        return None
+    try:
+        pane = tmux.find_pane(pane_id)
+    except subprocess.CalledProcessError:  # a tmux timeout: nothing was checked
+        return UNREAD
+    if not pane or _host_tool(pane) == "claude":
         return None
     state, until = card(), time.monotonic() + FRESH_READ_SECONDS
     for _ in range(2):  # the last read, then a fresh one; one more after it if the screen moved

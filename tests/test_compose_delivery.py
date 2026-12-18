@@ -30,7 +30,7 @@ def test_a_message_to_a_picker_is_held_until_sent_anyway(client, monkeypatch):
     monkeypatch.setattr(server.push, "typed_held", lambda watcher, pane_id: "It shows choices.")
     held = client.post("/api/panes/%1/compose", files=[("text", (None, "no, leave it"))])
     assert held.status_code == 409
-    assert held.json()["detail"] == {"message": "It shows choices.", "held": True}
+    assert held.json()["detail"] == {"message": "It shows choices.", "held": True, "birth": "1234"}
     assert events == []
     sent = client.post("/api/panes/%1/compose", files=[
         ("text", (None, "no, leave it")), ("anyway", (None, "1"))])
