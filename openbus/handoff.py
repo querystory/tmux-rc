@@ -50,6 +50,7 @@ RECENT_TURN_CHARS = 8_000
 TURN_READ_CAP = 12_000  # cap per turn during streaming extraction to bound memory
 TOOL_RESULT_CHARS = 1_000
 MAX_JSONL_LINE = 1 << 20  # read/drain >1 MiB JSONL records in chunks so inline images never OOM
+MAX_JSON_DOC = 8 << 20  # refuse to decode nonstreaming JSON docs >8 MiB; fall back to screen
 MIDDLE_SAMPLE_CAP = 24  # bounded reservoir of middle assistant turns kept during streaming
 SECTION_REQ_BYTES = 2_000  # individual cap for goal and next_step so neither crowds out closing
 SCREEN_LINES = 2_000
@@ -262,9 +263,14 @@ class _TurnBuffer:
             self._first = (0, role, text)
             return
         if role == "user":
-            if self._user_chars + len(text) <= HUMAN_TOTAL_CHARS:
-                self._users[idx] = text
-                self._user_chars += len(text)
+            if len(text) > HUMAN_TURN_CHARS:
+                steer = text[:HUMAN_TURN_CHARS] + "\n[...cut...]"
+                self.truncated = True
+            else:
+                steer = text
+            if self._user_chars + len(steer) <= HUMAN_TOTAL_CHARS:
+                self._users[idx] = steer
+                self._user_chars += len(steer)
             else:
                 self.truncated = True
         self._recent.append((idx, role, text))
@@ -398,23 +404,40 @@ def _omp_turns(path: Path) -> tuple[list[tuple[str, str]], bool]:
     return turns, trunc or omitted[0]
 
 
+def _read_bounded_json(path: Path) -> tuple[object | None, bool]:
+    """Read and parse a nonstreaming JSON file up to MAX_JSON_DOC bytes.
+    Returns (data, oversized). Oversized files are not decoded so memory stays bounded."""
+    try:
+        if path.stat().st_size > MAX_JSON_DOC:
+            return None, True
+        with path.open("rb") as f:
+            raw = f.read(MAX_JSON_DOC + 1)
+        if len(raw) > MAX_JSON_DOC:
+            return None, True
+        return json.loads(raw.decode("utf-8", errors="replace")), False
+    except (OSError, ValueError):
+        return None, False
+
+
 def _freehand_turns(
     session_dir: Path,
     root: Path | None = None,
 ) -> tuple[list[tuple[str, str]], list[Path], bool]:
     """Extract turns from a Freehand session folder (items/messages in transcript.json, or
-    messages.json fallback), confining every file under `root` when given."""
+    messages.json fallback), confining every file under `root` and bounding file size."""
     buf = _TurnBuffer()
     used: list[Path] = []
+    oversized = False
     tpath = session_dir / "transcript.json"
     if tpath.exists():
         if root is not None:
             _confine_files([tpath], root)
         elif tpath.is_symlink():
             raise ValueError("a session transcript file is a symlink or not a regular file")
-        used.append(tpath)
-        with contextlib.suppress(OSError, ValueError):
-            data = json.loads(tpath.read_text(encoding="utf-8", errors="replace"))
+        data, too_big = _read_bounded_json(tpath)
+        oversized = oversized or too_big
+        if data is not None:
+            used.append(tpath)
             rows = (data if isinstance(data, list)
                     else (data.get("items") or data.get("messages") or [])
                     if isinstance(data, dict) else [])
@@ -427,53 +450,58 @@ def _freehand_turns(
                     if text.strip():
                         buf.add(role, text)
     turns, trunc = buf.finish()
-    if not turns and (mpath := session_dir / "messages.json").exists():
+    if not turns and not oversized and (mpath := session_dir / "messages.json").exists():
         if root is not None:
             _confine_files([mpath], root)
         elif mpath.is_symlink():
             raise ValueError("a session transcript file is a symlink or not a regular file")
-        used.append(mpath)
-        buf2 = _TurnBuffer()
-        with contextlib.suppress(OSError, ValueError):
-            raw = json.loads(mpath.read_text(encoding="utf-8", errors="replace"))
-            if isinstance(raw, list):
-                for m in raw:
-                    if isinstance(m, dict) and isinstance(m.get("text"), str):
-                        buf2.add("user", m["text"])
-        turns, trunc = buf2.finish()
-    return turns, used, trunc
+        raw, too_big = _read_bounded_json(mpath)
+        oversized = oversized or too_big
+        if isinstance(raw, list):
+            used.append(mpath)
+            buf2 = _TurnBuffer()
+            for m in raw:
+                if isinstance(m, dict) and isinstance(m.get("text"), str):
+                    buf2.add("user", m["text"])
+            turns, trunc = buf2.finish()
+    return turns, used, trunc or oversized
 
 
 def _gemini_turns(path: Path) -> tuple[list[tuple[str, str]], bool]:
-    """Extract turns from a Gemini CLI auto-saved session JSON file."""
+    """Extract turns from a Gemini CLI auto-saved session JSON file (bounded to MAX_JSON_DOC)."""
+    data, oversized = _read_bounded_json(path)
+    if oversized or not isinstance(data, dict):
+        return [], oversized
     buf = _TurnBuffer()
-    with contextlib.suppress(OSError, ValueError):
-        data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
-        msgs = data.get("messages") if isinstance(data, dict) else None
-        for m in msgs if isinstance(msgs, list) else []:
-            if not isinstance(m, dict):
-                continue
-            kind = m.get("type") or m.get("role")
-            role = ("user" if kind == "user"
-                    else "assistant" if kind in ("gemini", "model", "assistant") else None)
-            if not role:
-                continue
-            text = transcript._words(m.get("content")) or str(m.get("text") or "")  # noqa: SLF001
-            if text.strip():
-                buf.add(role, text)
+    msgs = data.get("messages")
+    for m in msgs if isinstance(msgs, list) else []:
+        if not isinstance(m, dict):
+            continue
+        kind = m.get("type") or m.get("role")
+        role = ("user" if kind == "user"
+                else "assistant" if kind in ("gemini", "model", "assistant") else None)
+        if not role:
+            continue
+        text = transcript._words(m.get("content")) or str(m.get("text") or "")  # noqa: SLF001
+        if text.strip():
+            buf.add(role, text)
     return buf.finish()
 
 
+_XDG_KEYS = ("XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME")
+
+
 def _opencode_env_and_bin(agent: LiveAgent | None) -> tuple[str, dict[str, str]]:
-    """Resolve OpenCode's executable and XDG/HOME environment from the live source pane."""
+    """Resolve OpenCode's executable and XDG/HOME environment from the live source pane.
+    Clears daemon-inherited XDG_* variables first so a pane using default storage is not
+    redirected to the daemon's XDG directory."""
     env = tmux.safe_env()
     binary = "opencode"
     if agent is None:
         return binary, env
-    pane_env = _proc_env(
-        agent.pid,
-        ("XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "HOME", "PATH"),
-    )
+    for key in _XDG_KEYS:
+        env.pop(key, None)
+    pane_env = _proc_env(agent.pid, (*_XDG_KEYS, "HOME", "PATH"))
     for k, v in pane_env.items():
         if v:
             env[k] = v
@@ -495,18 +523,43 @@ def _opencode_turns(
     session_id: str,
     agent: LiveAgent | None = None,
 ) -> tuple[list[tuple[str, str]], int, bool]:
-    """Read an OpenCode session via the live pane's `opencode export <id>`."""
+    """Read an OpenCode session via the live pane's `opencode export <id>`, bounded to
+    MAX_JSON_DOC bytes before decoding so large exports cannot exhaust daemon memory."""
     if not _safe_id(session_id):
         return [], 0, False
     binary, env = _opencode_env_and_bin(agent)
+    raw = bytearray()
+    oversized = False
     try:
-        out = subprocess.run(
-            [binary, "export", session_id], capture_output=True, text=True,
-            errors="replace", timeout=5, check=True, env=env,
-        ).stdout
-        data = json.loads(out)
+        with subprocess.Popen(
+            [binary, "export", session_id], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            env=env, start_new_session=True,
+        ) as proc:
+            def kill() -> None:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(proc.pid, signal.SIGKILL)
+
+            timer = threading.Timer(5.0, kill)
+            timer.start()
+            try:
+                assert proc.stdout is not None
+                while chunk := proc.stdout.read(65_536):
+                    raw.extend(chunk)
+                    if len(raw) > MAX_JSON_DOC:
+                        oversized = True
+                        kill()
+                        break
+                proc.wait(timeout=1.0)
+            finally:
+                timer.cancel()
+                kill()
+            if oversized:
+                return [], 0, True
+            if proc.returncode != 0:
+                return [], 0, False
+        data = json.loads(raw.decode("utf-8", errors="replace"))
     except (OSError, subprocess.SubprocessError, ValueError):
-        return [], 0, False
+        return [], 0, oversized
     buf = _TurnBuffer()
     msgs = data.get("messages") if isinstance(data, dict) else None
     for m in msgs if isinstance(msgs, list) else []:
@@ -523,7 +576,7 @@ def _opencode_turns(
         if texts:
             buf.add(role, "\n".join(texts))
     turns, trunc = buf.finish()
-    return turns, len(out.encode("utf-8", errors="replace")), trunc
+    return turns, len(raw), trunc
 
 
 def _agy_turns(path: Path) -> tuple[list[tuple[str, str]], bool]:
@@ -548,12 +601,18 @@ def _agy_turns(path: Path) -> tuple[list[tuple[str, str]], bool]:
     return turns, trunc or omitted[0]
 
 
-def _open_fd_match(pane_pid: str, root: Path, suffix: str) -> Path | None:
-    """Find a regular non-symlink file under `root` ending with `suffix` held open by `pane_pid`."""
-    if not pane_pid or not root.is_dir():
+def _open_fd_match(agent: LiveAgent | None, root: Path, suffix: str) -> Path | None:
+    """Find the single regular non-symlink file under `root` ending with `suffix` held open by
+    the verified foreground `agent` (never sibling/suspended processes under the pane shell).
+    Returns None if zero or multiple distinct files match."""
+    if agent is None or not root.is_dir():
         return None
     root_s = str(root.resolve()) + os.sep
-    for pid in tmux.processes(pane_pid):
+    matches: dict[Path, Path] = {}
+    for pid in tmux.processes(agent.pid):
+        stat = tmux.proc_stat(pid)
+        if stat and stat[0] in ("T", "t", "Z"):
+            continue
         with contextlib.suppress(OSError):
             fds = Path(f"/proc/{pid}/fd")
             for fd in os.listdir(fds):
@@ -564,8 +623,8 @@ def _open_fd_match(pane_pid: str, root: Path, suffix: str) -> Path | None:
                         if p.is_file() and not p.is_symlink():
                             with contextlib.suppress(ValueError):
                                 _confine_files([p], root)
-                                return p
-    return None
+                                matches[p.resolve()] = p
+    return next(iter(matches.values())) if len(matches) == 1 else None
 
 
 def _freehand_home(agent: LiveAgent | None) -> Path:
@@ -574,27 +633,37 @@ def _freehand_home(agent: LiveAgent | None) -> Path:
                 or Path(env.get("HOME") or Path.home()) / ".freehand")
 
 
-def _resolve_freehand_session(pane: tmux.Pane, agent: LiveAgent | None) -> str:
-    """Resolve a live Freehand pane's session id from pane-specific proof only (argv or open fd).
-    Never guesses from cwd/mtime across sessions sharing a checkout."""
+def _resolve_freehand_dir(agent: LiveAgent | None) -> tuple[str, Path | None]:
+    """Resolve Freehand's live session ID and confined folder together from pane-specific proof."""
     if agent is None:
-        return ""
-    if sid := _cmdline_flag(agent.pid, ("--resume", "-r")):
-        return sid
+        return "", None
     root = _freehand_home(agent) / "sessions"
-    if root.is_dir() and (found := _open_fd_match(pane.pid, root, ".json")):
-        rel = found.resolve().relative_to(root.resolve())
-        if rel.parts and _safe_id(rel.parts[0]):
-            return rel.parts[0]
+    if not root.is_dir():
+        return "", None
+    sid = ""
+    if found := _open_fd_match(agent, root, ".json"):
+        with contextlib.suppress(ValueError):
+            rel = found.resolve().relative_to(root.resolve())
+            if rel.parts and _safe_id(rel.parts[0]):
+                sid = rel.parts[0]
+    if not sid:
+        sid = _cmdline_flag(agent.pid, ("--resume", "-r"))
+    if not _safe_id(sid):
+        return "", None
+    fh_dir = root / sid
+    if not fh_dir.is_dir() or fh_dir.is_symlink():
+        return "", None
+    try:
+        accounts.confined([fh_dir], root)
+    except ValueError:
+        return "", None
+    return sid, fh_dir
+
+
+def _resolve_opencode_session(_agent: LiveAgent | None) -> str:
+    """OpenCode has no per-session fd and its startup `--session` argv does not update when the
+    user switches conversations in its session picker, so fall back to the live pane's screen."""
     return ""
-
-
-def _resolve_opencode_session(agent: LiveAgent | None) -> str:
-    """Resolve a live OpenCode pane's session id from pane-specific proof only (--session/-s).
-    Never guesses from cwd/mtime across panes sharing a checkout."""
-    if agent is None:
-        return ""
-    return _cmdline_flag(agent.pid, ("--session", "-s"))
 
 
 def _omp_root(agent: LiveAgent | None) -> Path:
@@ -613,38 +682,51 @@ def _agy_root(agent: LiveAgent | None) -> Path:
     return Path(env.get("HOME") or Path.home()) / ".gemini/antigravity-cli/brain"
 
 
+def _resolve_agy_transcript(agent: LiveAgent | None) -> tuple[str, Path | None]:
+    """Resolve Antigravity's live conversation ID and transcript file together."""
+    if agent is None:
+        return "", None
+    root = _agy_root(agent)
+    if found := _open_fd_match(agent, root, "transcript.jsonl"):
+        with contextlib.suppress(ValueError):
+            rel = found.resolve().relative_to(root.resolve())
+            if rel.parts and _safe_id(rel.parts[0]):
+                return rel.parts[0], found
+    sid = _cmdline_flag(agent.pid, ("--conversation", "--resume", "-r"))
+    if _safe_id(sid):
+        cand = root / sid / ".system_generated/logs/transcript.jsonl"
+        if cand.exists():
+            with contextlib.suppress(ValueError):
+                _confine_files([cand], root)
+                return sid, cand
+    return "", None
+
+
 def pane_session_id(
-    pane: tmux.Pane,
+    _pane: tmux.Pane,
     live: LiveAgent,
     session: expunge.Session | None = None,
 ) -> str:
-    """Resolve the pane's live conversation ID independently from /proc (never client input)."""
+    """Resolve the pane's live conversation ID independently from /proc (never client input).
+    Uses the exact same transcript resolvers as `extract_source` so identity and file agree."""
     tool = live.tool
     if tool in ("claude", "codex"):
         return session.session_id if session else ""
     if tool == "omp":
-        if found := _open_fd_match(pane.pid, _omp_root(live), ".jsonl"):
+        if found := _open_fd_match(live, _omp_root(live), ".jsonl"):
             _, _, tail = found.stem.partition("_")
             return tail or found.stem
         return ""
     if tool == "freehand":
-        return _resolve_freehand_session(pane, live)
+        return _resolve_freehand_dir(live)[0]
     if tool == "opencode":
         return _resolve_opencode_session(live)
     if tool == "gemini":
-        if found := _open_fd_match(pane.pid, _gemini_tmp(live), ".json"):
+        if found := _open_fd_match(live, _gemini_tmp(live), ".json"):
             return found.stem
         return ""
     if tool == "antigravity":
-        if sid := _cmdline_flag(live.pid, ("--conversation", "--resume", "-r")):
-            return sid
-        root = _agy_root(live)
-        if found := _open_fd_match(pane.pid, root, "transcript.jsonl"):
-            with contextlib.suppress(ValueError):
-                rel = found.resolve().relative_to(root.resolve())
-                if rel.parts and _safe_id(rel.parts[0]):
-                    return rel.parts[0]
-        return ""
+        return _resolve_agy_transcript(live)[0]
     return ""
 
 
@@ -659,7 +741,7 @@ def extract_source(
     include_screen: bool = True,
 ) -> Source:
     """Gather bounded conversation turns (or screen fallback) from the live pane, read-only.
-    Always resolves the conversation ID from the live pane — never accepts a client override."""
+    Always resolves the conversation ID and transcript together from the live foreground agent."""
     cwd = pane.cwd
     harness = tool if tool in HARNESSES else (session.harness if session else tool or "unknown")
     sid = session.session_id if session else ""
@@ -686,7 +768,7 @@ def extract_source(
             turns, truncated = _codex_turns(logs)
             raw_bytes = sum(p.stat().st_size for p in logs)
     elif harness == "omp":
-        found = _open_fd_match(pane.pid, _omp_root(agent), ".jsonl")
+        found = _open_fd_match(agent, _omp_root(agent), ".jsonl")
         if found:
             paths = [found]
             turns, truncated = _omp_turns(found)
@@ -694,44 +776,25 @@ def extract_source(
             _, _, tail = found.stem.partition("_")
             sid = tail or found.stem
     elif harness == "freehand":
-        sid = _resolve_freehand_session(pane, agent)
-        if _safe_id(sid):
+        sid, fh_dir = _resolve_freehand_dir(agent)
+        if fh_dir is not None:
             fh_root = _freehand_home(agent) / "sessions"
-            fh_dir = fh_root / sid
-            if fh_dir.is_dir() and not fh_dir.is_symlink():
-                with contextlib.suppress(ValueError):
-                    accounts.confined([fh_dir], fh_root)
-                    turns, paths, truncated = _freehand_turns(fh_dir, root=fh_root)
-                    raw_bytes = sum(p.stat().st_size for p in paths)
+            with contextlib.suppress(ValueError):
+                turns, paths, truncated = _freehand_turns(fh_dir, root=fh_root)
+                raw_bytes = sum(p.stat().st_size for p in paths)
     elif harness == "opencode":
         sid = _resolve_opencode_session(agent)
         if _safe_id(sid):
             turns, raw_bytes, truncated = _opencode_turns(sid, agent=agent)
     elif harness == "gemini":
-        found = _open_fd_match(pane.pid, _gemini_tmp(agent), ".json")
+        found = _open_fd_match(agent, _gemini_tmp(agent), ".json")
         if found:
             paths = [found]
             turns, truncated = _gemini_turns(found)
             raw_bytes = found.stat().st_size
             sid = found.stem
     elif harness == "antigravity":
-        agy_root = _agy_root(agent)
-        if agent:
-            sid = _cmdline_flag(agent.pid, ("--conversation", "--resume", "-r"))
-        found = None
-        if _safe_id(sid):
-            cand = agy_root / sid / ".system_generated/logs/transcript.jsonl"
-            if cand.exists():
-                with contextlib.suppress(ValueError):
-                    _confine_files([cand], agy_root)
-                    found = cand
-        if found is None:
-            found = _open_fd_match(pane.pid, agy_root, "transcript.jsonl")
-            if found is not None:
-                with contextlib.suppress(ValueError):
-                    rel = found.resolve().relative_to(agy_root.resolve())
-                    if rel.parts and _safe_id(rel.parts[0]):
-                        sid = rel.parts[0]
+        sid, found = _resolve_agy_transcript(agent)
         if found:
             paths = [found]
             turns, truncated = _agy_turns(found)
@@ -1207,26 +1270,33 @@ def lineage(session_id: str | None = None) -> list[dict]:
     return []
 
 
-def _brief_session_id(path: Path) -> str:
-    """Read `from_session` from a saved brief's embedded metadata header."""
+def _brief_meta(path: Path) -> dict:
+    """Read the embedded metadata header from a saved handoff brief."""
     with path.open(encoding="utf-8", errors="replace") as f:
         first = f.readline()
     if not first.startswith(_HEADER_PREFIX):
-        return ""
+        return {}
     body, sep, _ = first[len(_HEADER_PREFIX):].partition(" -->")
     if not sep:
-        return ""
+        return {}
     try:
         meta = json.loads(body)
     except ValueError:
-        return ""
-    return str(meta.get("from_session") or "") if isinstance(meta, dict) else ""
+        return {}
+    return meta if isinstance(meta, dict) else {}
 
 
-def purge_session(session_id: str) -> int:
+def _matches_expunge(meta: dict, session_id: str, agent_token: str) -> bool:
+    if session_id and meta.get("from_session") == session_id:
+        return True
+    return bool(agent_token and meta.get("from_agent") == agent_token)
+
+
+def purge_session(session_id: str, agent_token: str = "") -> int:
     """Delete ALL saved handoff briefs (by embedded header AND lineage) and lineage rows
-    belonging to an expunged session. Raises OSError if a matching file cannot be removed."""
-    if not session_id:
+    belonging to an expunged session or its pre-conversation agent incarnation (`agent_token`).
+    Raises OSError if a matching file cannot be removed."""
+    if not session_id and not agent_token:
         return 0
     removed = 0
     with _LOCK:
@@ -1238,7 +1308,7 @@ def purge_session(session_id: str) -> int:
             if p.is_symlink() or not p.is_file():
                 continue
             accounts.confined([p], root)
-            if _brief_session_id(p) == session_id:
+            if _matches_expunge(_brief_meta(p), session_id, agent_token):
                 p.unlink()
                 removed += 1
         path = root / "lineage.json"
@@ -1252,7 +1322,7 @@ def purge_session(session_id: str) -> int:
                 kept = []
                 dropped = 0
                 for r in rows:
-                    if isinstance(r, dict) and r.get("from_session") == session_id:
+                    if isinstance(r, dict) and _matches_expunge(r, session_id, agent_token):
                         hid = str(r.get("id") or "")
                         if hid and hid.isalnum():
                             cand = root / f"{hid}.md"

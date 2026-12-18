@@ -2317,7 +2317,7 @@ def expunge_session(pane_id: str, body: ExpungeBody, request: Request):
         try:
             with _EXPUNGE_HANDOFF:
                 result = expunge.expunge(s)
-                handoff.purge_session(s.session_id)
+                handoff.purge_session(s.session_id, f"{s.harness}:{s.pid}:{s.start}")
         finally:  # the window is closed, so a failed step gets no second try to reach this
             stale.expunged(s.session_id)
     except (OSError, expunge.Refused) as e:
@@ -2366,8 +2366,10 @@ def move_session(pane_id: str, body: MoveBody, request: Request):
 
 def _handoff_started(pane_id: str, to: str) -> str:
     """Confirm whether the launched target CLI started ('started'), died ('exited'), or is
-    still booting inside a live pane after MOVE_START_S ('pending')."""
+    still booting inside a live pane ('pending'). Requires the same process token to stay alive
+    for the full 0.5 s settle window; a late single observation stays 'pending'."""
     deadline = time.monotonic() + MOVE_START_S
+    seen_token: str | None = None
     settle_until: float | None = None
     while time.monotonic() < deadline:
         pane = tmux.find_pane(pane_id)
@@ -2375,16 +2377,20 @@ def _handoff_started(pane_id: str, to: str) -> str:
             return "exited"
         live = handoff.live_agent(pane)
         if live is not None and live.tool == to:
-            if settle_until is None:
-                settle_until = min(deadline, time.monotonic() + 0.5)
-            elif time.monotonic() >= settle_until:
+            now = time.monotonic()
+            if live.token != seen_token:
+                seen_token = live.token
+                settle_until = now + 0.5
+            elif settle_until is not None and now >= settle_until:
                 return "started"
+        else:
+            seen_token = None
+            settle_until = None
         time.sleep(0.05)
     pane = tmux.find_pane(pane_id)
     if pane is None or tmux.pane_dead(pane_id):
         return "exited"
-    live = handoff.live_agent(pane)
-    return "started" if live is not None and live.tool == to else "pending"
+    return "pending"
 
 
 def _handoff_pane(
@@ -2525,6 +2531,10 @@ def handoff_preview(pane_id: str, body: HandoffPreviewBody, request: Request):
             replace(pane, cwd=cwd), tool, title=title, session=session,
             prs=_pane_prs(pane.id, session), agent=live,
         )
+        if source.session_id != live_sid:
+            raise ValueError(  # noqa: TRY301
+                "the conversation in this pane changed during extraction; reopen Move to confirm"
+            )
         # Re-verify pane + live foreground agent + conversation AFTER capture and BEFORE sending.
         _reverify_source(pane.id, body.birth, live.token, live_sid)
         if body.expected_evidence and source.evidence_kind != body.expected_evidence:
@@ -2599,6 +2609,10 @@ def _move_handoff(pane_id: str, body: MoveBody, request: Request):
                 replace(pane, cwd=cwd), tool, title=title, session=session,
                 prs=_pane_prs(pane.id, session), agent=live,
             )
+            if source.session_id != live_sid:
+                raise ValueError(  # noqa: TRY301
+                    "the conversation changed during extraction; reopen Move to confirm"
+                )
             _reverify_source(pane.id, body.birth, live.token, live_sid)
             source_sid = source.session_id or source_sid
             if body.expected_evidence and source.evidence_kind != body.expected_evidence:
@@ -2638,6 +2652,7 @@ def _move_handoff(pane_id: str, body: MoveBody, request: Request):
             hid, brief_path = handoff.save_brief(exact_brief, {
                 "from_harness": tool,
                 "from_session": source_sid,
+                "from_agent": live.token,
                 "from_pane": pane.id,
                 "to_harness": to,
                 "to_account": profile["dir"] if profile else "",
@@ -2669,17 +2684,20 @@ def _move_handoff(pane_id: str, body: MoveBody, request: Request):
     if hid:
         with _EXPUNGE_HANDOFF:
             if brief_path is None or brief_path.exists():
-                warning = warning or _record_lineage_safe({
+                lineage_warn = _record_lineage_safe({
                     "id": hid,
                     "at": int(time.time()),
                     "mode": "handoff",
                     "from_harness": tool,
                     "from_session": source_sid,
+                    "from_agent": live.token,
                     "from_pane": pane.id,
                     "to_harness": to,
                     "to_pane": new,
                     "to_account": profile["dir"] if profile else "",
                 })
+                if lineage_warn and not warning:
+                    warning = lineage_warn
     _audit(request, "move_session", new,
            f"from={pane.id} {detail} handoff={hid or 'unarchived'} status={status}")
     out = {**_opened(new), "copied": [], "mode": "handoff", "handoff_id": hid, "started": started}
