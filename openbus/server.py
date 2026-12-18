@@ -31,7 +31,7 @@ import threading
 import time
 import urllib.error
 from collections.abc import Callable
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager, nullcontext, suppress
 from dataclasses import replace
 from functools import partial
 from http import HTTPStatus
@@ -258,6 +258,12 @@ class RenameBody(BaseModel):
     was: Annotated[str, StringConstraints(strip_whitespace=False)] = ""
 
 
+class SnoozeBody(BaseModel):
+    until: float | None = None  # Unix epoch seconds, or None for "until new ask"
+    birth: str = ""
+    ask_id: str = ""  # digest of the question shown when the sheet opened
+
+
 class ClickBody(BaseModel):
     frame: str = Field(pattern=r"^[0-9a-f]{32}$")
     from_bottom: int = Field(ge=0)  # lines above the live frame's last line (see tmux.click)
@@ -299,6 +305,7 @@ class NewWindowBody(BaseModel):
 class SideBySideEntry(BaseModel):
     launcher: str = Field(max_length=200)  # a configured label, as in NewWindowBody
     model: str | None = Field(None, max_length=200)  # one its listing holds; None = its default
+    account: str | None = Field(None, max_length=4096)  # as in NewWindowBody
 
 
 class SourceBody(BaseModel):
@@ -308,6 +315,7 @@ class SourceBody(BaseModel):
 class ModelsBody(BaseModel):
     launcher: str = Field(max_length=200)
     cwd: str = Field("~", max_length=4096)
+    account: str | None = Field(None, max_length=4096)  # as in NewWindowBody
 
 
 class SideBySideBody(BaseModel):
@@ -315,6 +323,7 @@ class SideBySideBody(BaseModel):
     prompt: str = Field(min_length=1, max_length=1_000_000)  # create says by how much it is over
     entries: list[SideBySideEntry] = Field(min_length=2, max_length=side_by_side.MOST)
     seen: tuple[str, int] | None = None  # the commit and uncommitted count the sheet showed
+    usual: dict[str, str] | None = None  # and the account of an entry that names none, as shown
 
 
 class SideBySidePick(BaseModel):
@@ -1258,17 +1267,17 @@ def _emit_live_round(
         logger.debug("live emit failed", exc_info=True)
 
 
-def _pane_input(pane_id: str, *, invalidate: bool = True, watcher=None):
+def _pane_input(pane_id: str, *, invalidate: bool = True, watcher=None, reply: bool = False):
     """push.pane_input on the app's watcher unless one is given."""
     return pane_input(watcher or getattr(app.state, "watcher", None), pane_id,
-                      invalidate=invalidate)
+                      invalidate=invalidate, reply=reply)
 
 
-def _input_attempt(pane_id: str, deliver: Callable, *args, watcher=None):
+def _input_attempt(pane_id: str, deliver: Callable, *args, watcher=None, reply: bool = False):
     """deliver(*args) inside _pane_input, synchronously: run it in a worker thread whole.
     Cancelling an await does not stop the thread behind it, so a context held around
     `await asyncio.to_thread(...)` would reparse while the delivery is still typing."""
-    with _pane_input(pane_id, watcher=watcher):
+    with _pane_input(pane_id, watcher=watcher, reply=reply):
         return deliver(*args)
 
 
@@ -1326,7 +1335,8 @@ def send(pane_id: str, body: SendBody, request: Request):
             raise tmux.PaneChangedError(msg)
 
     try:
-        with _pane_input(pane.id, invalidate=not fp):  # a menu answer's claim bumps it
+        with _pane_input(pane.id, invalidate=not fp,  # a menu answer's claim bumps it
+                         reply=_is_reply(w, pane.id, body)):
             tmux.send_keys(pane.id, body.keys, enter=body.enter, literal=body.literal,
                            expected_pid=birth,
                            guard=claim if fp else None if body.picker is None else same_picker)
@@ -1370,6 +1380,21 @@ def _redrawn(pane_id: str, before: str) -> bool:
         if (now := _screen(pane_id)) is None or _fingerprint(now) != was:
             return True
     return False
+
+
+def _is_reply(w, pane_id: str, body: SendBody) -> bool:
+    """Whether these keys reply to the pane, which wakes a snoozed one even if the agent
+    ignores them: a menu answer, a submitted draft, an Enter, or a walk's select. Typing
+    and a walk's other steps do not."""
+    if body.question:
+        return True
+    if body.literal:  # only typed text gets the Enter (tmux.send_keys)
+        return body.enter
+    if body.picker is None:
+        return body.keys in ("Enter", "KPEnter", "C-m")
+    q = next((s.get("question") for s in w.states if s.get("pane_id") == pane_id), None)
+    keymap = q.get("keymap") if isinstance(q, dict) else None
+    return isinstance(keymap, dict) and body.keys == keymap.get("select")
 
 
 def _picker_after(pane_id: str, body: SendBody) -> dict:
@@ -1540,16 +1565,18 @@ def _on_account(entry: dict, account: str | None) -> str | list[str] | None:
 @app.post("/api/launchers/models")
 def launcher_models_route(body: ModelsBody):
     """A POST, as it starts the agent: a foreign page must not (BrowserOriginMiddleware)."""
-    return launcher_models(body.launcher, body.cwd)
+    return launcher_models(body.launcher, body.cwd, body.account)
 
 
-def launcher_models(launcher: str, cwd: str = "~"):
+def launcher_models(launcher: str, cwd: str = "~", account: str | None = None):
     """The models a side-by-side entry may name: the launcher's own, or what its agent lists."""
     entry = next((e for e in _launchers() if e["label"] == launcher), None)
     if entry is None:
         raise HTTPException(404, "unknown launcher")
     try:
-        return {"models": side_by_side.models(entry, os.path.expanduser(cwd))}
+        return {"models": side_by_side.models(entry, os.path.expanduser(cwd),
+                                              side_by_side.account(
+                                                  launcher, account, entry.get("provider", "")))}
     except (OSError, subprocess.SubprocessError, ValueError, KeyError) as e:
         raise HTTPException(502, f"{launcher} did not list its models") from e
 
@@ -1564,12 +1591,14 @@ def side_by_side_runs():
 
 @app.post("/api/side-by-side/source")
 def side_by_side_source(body: SourceBody):
-    """The commit a run from `cwd` would start at, and what is uncommitted there. A POST: git
+    """The commit a run from `cwd` would start at, what is uncommitted there, and the account
+    each agent would be on. A POST: git
     may run the folder's own helpers (fsmonitor), and a foreign page must not pick the folder."""
     try:
-        return side_by_side.source(os.path.expanduser(body.cwd))
+        found = side_by_side.source(os.path.expanduser(body.cwd))
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
+    return found | {"accounts": side_by_side.starts_on(found["repo"])}
 
 
 @app.get("/api/side-by-side/repos")
@@ -1595,12 +1624,17 @@ def side_by_side_start(body: SideBySideBody, request: Request):
             refuse(404, "unknown launcher")
         if why := side_by_side.solo(entry) or _unavailable(entry["command"], path):
             refuse(400, f"{e.launcher}: {why}")
-        if e.model is not None and e.model not in launcher_models(e.launcher, body.cwd)["models"]:
+        try:
+            account = side_by_side.account(e.launcher, e.account, entry.get("provider", ""))
+        except ValueError as gone:
+            refuse(409, str(gone))
+        if e.model is not None and e.model not in launcher_models(
+                e.launcher, body.cwd, account)["models"]:
             refuse(422, f"{e.launcher} does not list that model")
-        picks.append((entry, e.model))
+        picks.append((entry, e.model, account))
     try:
         run = side_by_side.create(os.path.expanduser(body.cwd), body.prompt.strip(), picks,
-                                  body.seen)
+                                  body.seen, body.usual)
     except (ValueError, OSError) as e:
         refuse(409, str(e))
     for e in run["entries"]:
@@ -2083,6 +2117,59 @@ def close_window(pane_id: str, request: Request, birth: str | None = None):
     return {"ok": True, "killed": killed}
 
 
+MAX_SNOOZE_SECONDS = 30 * 86400
+
+
+@app.post("/api/panes/{pane_id}/snooze")
+def snooze_pane(pane_id: str, body: SnoozeBody, request: Request):
+    """Snooze a Needs-you pane until `until` (or until its prompt changes / manual wake)."""
+    now = time.time()
+    if body.until is not None and (
+            not math.isfinite(body.until) or body.until <= now
+            or body.until > now + MAX_SNOOZE_SECONDS):
+        _audit(request, "snooze", pane_id, f"until={body.until}", outcome="rejected: invalid until")
+        raise HTTPException(400, "snooze deadline must be a finite time within 30 days")
+    push = getattr(app.state, "push", None)
+    guard = push.snooze_lock if push is not None else nullcontext()
+    with guard:
+        status, snooze = app.state.watcher.snooze_pane(
+            pane_id, body.until, birth=body.birth, ask_id=body.ask_id)
+        if status == "ok" and push is not None:
+            push.forget_turn(pane_id, app.state.watcher.pane_birth(pane_id))
+    if status == "not_found":
+        _audit(request, "snooze", pane_id, outcome="rejected: pane not found")
+        raise HTTPException(404, "pane not found")
+    if status == "birth_mismatch":
+        _audit(request, "snooze", pane_id, outcome="rejected: the pane changed")
+        raise HTTPException(409, "the pane changed")
+    if status == "ask_mismatch":
+        _audit(request, "snooze", pane_id, outcome="rejected: the question changed")
+        raise HTTPException(409, "the question changed")
+    if status == "unsaved":
+        _audit(request, "snooze", pane_id, outcome="error: tmux server unknown")
+        raise HTTPException(503, "tmux can't be identified right now; try again")
+    if status != "ok":
+        _audit(request, "snooze", pane_id, outcome="rejected: pane does not need you")
+        raise HTTPException(409, "pane does not need you right now")
+    _audit(request, "snooze", pane_id, f"until={body.until}")
+    return {"ok": True, "snooze": snooze}
+
+
+@app.delete("/api/panes/{pane_id}/snooze")
+def wake_pane(pane_id: str, request: Request, birth: str = ""):
+    """Wake a snoozed pane immediately."""
+    status = app.state.watcher.wake_pane(pane_id, birth=birth)
+    if status == "birth_mismatch":
+        _audit(request, "wake", pane_id, outcome="rejected: the pane changed")
+        raise HTTPException(409, "the pane changed")
+    if status == "unsaved":
+        _audit(request, "wake", pane_id, outcome="error: could not clear saved snooze")
+        raise HTTPException(503, "the pane is awake, but its saved snooze isn't cleared yet; "
+                                 "still trying")
+    _audit(request, "wake", pane_id)
+    return {"ok": True}
+
+
 @app.post("/api/panes/{pane_id}/rename")
 def rename(pane_id: str, body: RenameBody, request: Request):
     """Rename the pane, its tmux session, or both: names go stale as the work moves on. The
@@ -2514,7 +2601,8 @@ async def attach_image(
             _input_attempt, pane_id, _deliver_image, pane_id, data, path, expected_pid)
     segments = [(data, path), *([caption] if caption else [])]
     return path, await asyncio.to_thread(
-        _input_attempt, pane_id, _deliver_composer, pane_id, expected_pid, segments)
+        partial(_input_attempt, reply=True),
+        pane_id, _deliver_composer, pane_id, expected_pid, segments)
 
 
 def _stage_file(data: bytes, mime: str, filename: str | None = None) -> str:
@@ -2671,11 +2759,9 @@ async def _compose(pane_id: str, request: Request):
         png, height, full = drawn or (None, 0, 0)
         cut = [f" (screenshot cut at {height} of {full} px) "] if full > height else []
         segments[:0] = [line, *([(png, _stage_file(png, "image/png")), *cut] if png else [])]
-    if secret:
-        await asyncio.to_thread(_input_attempt, pane.id, tmux.send_secret, pane, secret)
-    else:
-        await asyncio.to_thread(
-            _input_attempt, pane.id, _deliver_composer, pane.id, birth or pane.pid, segments)
+    deliver = ((tmux.send_secret, pane, secret) if secret else
+               (_deliver_composer, pane.id, birth or pane.pid, segments))
+    await asyncio.to_thread(partial(_input_attempt, reply=True), pane.id, *deliver)
     _audit(request, "compose", pane_id,
            detail="secret" if secret else f"{len(segments)} segments")
     return {"ok": True}
