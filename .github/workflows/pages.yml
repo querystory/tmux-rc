@@ -18,6 +18,9 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -34,8 +37,13 @@ jobs:
           printf '%s  %s\n' "$HUGO_SHA256" "$RUNNER_TEMP/hugo.tar.gz" | sha256sum --check
           tar -xzf "$RUNNER_TEMP/hugo.tar.gz" -C "$RUNNER_TEMP" hugo
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      # The address Pages serves the site at (the custom domain once set), so the build's
+      # links follow the repo's settings. A pull request build only checks links.
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
+        id: pages
+        if: github.event_name != 'pull_request'
       - name: Build website
-        run: make docs DOCS_BASE_URL=https://openbus.io/ DOCS_DESTINATION=public
+        run: make docs DOCS_BASE_URL="${{ steps.pages.outputs.base_url || 'https://openbus.io' }}/" DOCS_DESTINATION=public
       - name: Check links and content
         run: python3 docs-site/check-links.py docs-site/public
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0

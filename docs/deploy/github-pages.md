@@ -14,7 +14,7 @@ workflow on `main` publish automatically through GitHub Pages. It can also be ru
 GitHub Pages uses the **GitHub Actions** publishing source in repository settings.
 The custom domain lives in those settings too (Pages → Custom domain: `openbus.io`, with
 HTTPS enforced), not in a `CNAME` file, which an Actions-published site ignores. The build
-bakes `https://openbus.io/` in as its base URL, so the site only renders at that address.
+reads the address Pages serves at from those settings, so its links follow the domain.
 
 Hugo and the theme are pinned, and the workflow verifies the Hugo download checksum.
 The deployment uses GitHub's temporary workflow credentials; no hosting secret is needed.

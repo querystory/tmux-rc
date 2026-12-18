@@ -337,7 +337,7 @@ credentials at all, add `TMUXRC_NO_LLM=1` as Quick start does.
 
 ```bash
 uvx --from "git+https://github.com/querystory/openbus.git" openbus
-# or pin a branch/tag/commit:
+# or pin a branch/tag/commit (one from before the rename runs as tmux-rc):
 uvx --from "git+https://github.com/querystory/openbus.git@main" openbus
 ```
 

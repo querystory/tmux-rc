@@ -83,8 +83,9 @@ machine. Only those are kept out: agents' settings (an `env` block, an `apiKeyHe
 Codex's MCP servers' tokens), their conversations and the history database go in by default
 and may still hold keys, so treat every archive as private. `--with-secrets` adds the
 logins, and the file then holds every sign-in and key: move it in one pipe that never
-leaves a file behind, `uv run openbus export --with-secrets -o - | ssh newhost 'cd openbus
-&& uv run openbus import -'`. `--no-scratch` and `--no-agents` make the archive smaller.
+leaves a file behind, `uv run openbus export --with-secrets -o - | ssh newhost 'cd <checkout>
+&& uv run openbus import -'`, with `<checkout>` its clone there. `--no-scratch` and
+`--no-agents` make the archive smaller.
 
 Settings › **Export all…** makes the same archive from the app: tick the parts to include,
 each shown with its size before compression, and download.
