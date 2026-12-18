@@ -7,7 +7,7 @@ they were asked, each one a question without the facts to answer it. What the pe
 not another list but the shape of it: which answer frees the most, what it frees, what that is
 worth, and what they would want to know before saying yes.
 
-With four or more waiting, a **Help** button stands beside Needs you. A tap has an agent read
+With four or more waiting, a **Catch up** button stands beside Needs you. It is not called Help: that reads as help with the app, which nobody taps. A tap has an agent read
 the whole fleet and draw that shape as one scratch page: a map from each decision to the work
 stuck behind it to what the person gets; each decision with its evidence, a recommendation and
 buttons; the pull requests that can merge, opening on their files; the finished sessions that
@@ -69,12 +69,39 @@ A session started on an account whose plan is used up would stop at its first wo
 usage says the account it would start on is out, it starts on the next signed-in account of that
 agent that is not, and with none left the tap says which are out and until when.
 
+It opens in a tmux session of its own, `openbus-internal`, as window `tmuxrc-catchup`, still in
+that folder. Placed like the app's other windows, by which session already works in the folder,
+it landed in one of the person's unrelated sessions. The session is for every agent the app runs
+on its own behalf, and it is a tmux session rather than a process in the daemon for
+introspection: what tmux-rc does for itself runs in plain view, as panes the person can open,
+read and message. A sign-in or permission prompt then shows where they can answer it, and the
+daemon needs no code to supervise it. None of the person's own work opens there, and the list leaves that session out unless it is picked from
+the Session menu or a pane in it needs you, so the list stays the person's own; a link that
+names the pane, the card or a page's Open, still opens it, because hiding it from reach would
+defeat the point.
+
 There is one Help session. tmux holds the mark on its pane, so it is found again after the
 daemon restarts. A tap while it works opens the page. A tap once it is idle types one fixed
 line into it, and that is the only pane the route can type into: the mark, the process id and
 the app's own reading of the pane must all agree first. The page has one address, so a pinned or
-shared link always shows the latest; between a tap and the new page the last one stays up,
-marked as updating.
+shared link always shows the latest.
+
+## Why a tap waits for the new page
+
+Each run starts by removing the last page, so from the tap until this run's page lands the link
+shows scratch's placeholder: who is making it and what that session is doing, turning into the
+page by itself. Keeping the last page up, marked as updating, looked kinder and was not: it opens
+at once, its cards look current, and the person acted on hours-old ones, such as a sign-in they
+had already done. A page of decisions is only worth its freshness, so a wait is better than a
+wrong answer. What a run needs of the last page, the questions it asked, is kept apart from it.
+
+Removing the file, rather than teaching the viewer that an updating Help page is a placeholder,
+reuses the state scratch already has for a page in progress and adds none. The cost is that a
+run that fails leaves no page. The placeholder says so: it follows the Help session, says when
+it has stopped, and links it, where the agent's error is. A tap asks it again once that session
+is idle or closed.
+A copy published to another host is not the app's link: it keeps the last page until the new
+one is published over it.
 
 ## When a question moves on
 

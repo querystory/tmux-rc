@@ -3,11 +3,13 @@ other pane (docs/design/help.md)."""
 
 import json
 import shutil
+import time
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-from openbus import help_session, live, server, tmux
+from openbus import help_session, live, scratch, server, tmux
 from tests.test_new_session import sock  # noqa: F401  (a fixture: a private tmux socket)
 
 LAUNCHER = {"label": "Claude", "icon": "claude", "provider": "claude", "command": "sleep 30 #"}
@@ -29,12 +31,17 @@ def tap(tmp_path, monkeypatch, request):
 
     usage = []
 
+    def send(*a):
+        sent.append(a)
+        go.then()
+
     def go(**state):
         """One tap, with the Help session (when there is one) reading as `state`."""
         pane = help_session.session()
         mine = [{"pane_id": pane[0], "birth": pane[1], "tool": "claude", **state}] if pane else []
         return help_session.start(LAUNCHER, scratch, [here, *mine], "http://127.0.0.1:1", usage,
-                                  lambda *a: sent.append(a))
+                                  send)
+    go.then = lambda: None  # what the session does at once
     go.sent, go.page, go.work, go.usage = sent, scratch / "help", work, usage
     return go
 
@@ -49,11 +56,20 @@ def test_a_tap_starts_one_session_where_its_kind_works_and_announces_the_page(ta
     found = next(p for p in tmux.list_panes() if p.id == pane)
     assert help_session.session() == (pane, found.pid)
     assert tmux.run("display-message", "-p", "-t", pane, "#{pane_start_path}") == str(tap.work)
+    # its own session, though "library" works in that folder
+    assert (found.session, found.window_name) == (live.INTERNAL, help_session.WINDOW)
     assert meta(tap)["pane"] == pane
     assert "updating" not in meta(tap)  # no page yet: a placeholder, not an update
     command = tmux.run("display-message", "-p", "-t", pane, "#{pane_start_command}")
     for word in ("help_prompt.txt", "openbus.help_page", str(tap.page), "http://127.0.0.1:1"):
         assert word in command
+
+
+def test_it_opens_in_the_internal_session_when_that_is_already_there(tap, tmp_path):
+    tmux.new_session(live.INTERNAL, str(tmp_path), "sleep 30")
+    pane, _ = tap()
+    assert {p.session for p in tmux.list_panes() if p.id == pane} == {live.INTERNAL}
+    assert tmux.run("display-message", "-p", "-t", pane, "#{pane_start_path}") == str(tap.work)
 
 
 def test_a_tap_while_it_works_only_opens_the_page(tap):
@@ -67,13 +83,52 @@ def test_a_tap_while_it_works_only_opens_the_page(tap):
 
 def test_a_tap_once_it_is_done_asks_it_again_and_nobody_else(tap):
     pane, _ = tap()
-    (tap.page / "index.html").write_text("a page")
+    old_page(tap)
     assert tap(activity="idle") == (pane, "working")  # just started: not yet seen at work
     help_session._asked = 0.0
     assert tap(activity="idle") == (pane, "again")
     assert tap(activity="idle") == (pane, "working")  # the second of two quick taps
     assert tap.sent == [(*help_session.session(), help_session.AGAIN)]
+    waits(tap)
+
+
+def old_page(tap):
+    (tap.page / "index.html").write_text("a page")
+    help_session.help_page.note(tap.page, created="2026-01-01T00:00:00+00:00")
+
+
+def waits(tap):
+    """The link shows scratch's placeholder, timed from this run, until its page lands; never
+    the last page. Notifications still read it as an update."""
+    assert not (tap.page / "index.html").exists()
     assert meta(tap)["updating"]
+    i = scratch.read(tap.page.parent, tap.page)
+    assert i["pending"] and i["revising"] and time.time() - i["created"] < 60
+
+
+def test_a_run_that_lands_before_the_tap_returns_stays_landed(tap, monkeypatch):
+    def land():
+        (tap.page / "index.html").write_text("new")
+        help_session.help_page.note(tap.page, updating="", description="Done")
+
+    def landed():
+        assert (tap.page / "index.html").read_text() == "new"
+        assert meta(tap)["description"] == "Done"
+        assert "updating" not in meta(tap)
+    opened = live.open_window
+
+    def launch(*a, **k):
+        window = opened(*a, **k)
+        land()
+        return window
+    monkeypatch.setattr(live, "open_window", launch)
+    tap()
+    landed()
+    old_page(tap)
+    help_session._asked = 0.0
+    tap.then = land
+    tap(activity="idle")
+    landed()
 
 
 def test_each_run_starts_without_the_last_ones_data(tap):
@@ -99,7 +154,7 @@ def test_it_starts_on_an_account_with_plan_left(tap, monkeypatch):
     usual = str(tap.work / "usual")
     listed = [{"dir": d, "name": n, "provider": "claude", "signed_in": True}
               for d, n in ((usual, "Library"), ("/other", "Museum"))]
-    monkeypatch.setattr(help_session.side_by_side, "starts_on", lambda _cwd: {"claude": usual})
+    monkeypatch.setattr(help_session.side_by_side, "starts_on", lambda *_a: {"claude": usual})
     monkeypatch.setattr(help_session.accounts, "profiles", lambda: listed)
     look = help_session.account
     assert look(LAUNCHER, "/", []) is None
@@ -120,6 +175,15 @@ def test_it_starts_on_an_account_with_plan_left(tap, monkeypatch):
     assert "CLAUDE_CONFIG_DIR=/other" in command
 
 
+def test_it_reads_the_account_of_the_session_it_opens_in(tap, tmp_path, monkeypatch):
+    own, spare = str(tmp_path / "own"), str(tmp_path / "spare")
+    tmux.new_session(live.INTERNAL, str(tmp_path), "sleep 30")
+    tmux.run("set-environment", "-t", live.INTERNAL, "CLAUDE_CONFIG_DIR", own)
+    monkeypatch.setattr(help_session.accounts, "profiles", lambda: [
+        {"dir": d, "name": d, "provider": "claude", "signed_in": True} for d in (own, spare)])
+    assert help_session.account(LAUNCHER, str(tap.work), [out(own)]) == spare
+
+
 def test_a_session_out_of_plan_says_so(tap):
     tap()
     with pytest.raises(ValueError, match="out of plan"):
@@ -128,13 +192,27 @@ def test_a_session_out_of_plan_says_so(tap):
 
 def test_a_closed_session_is_started_anew_over_the_last_page(tap):
     first, _ = tap()
-    (tap.page / "index.html").write_text("a page")
+    old_page(tap)
     tmux.run("kill-pane", "-t", first)
     pane, how = tap()
     assert how == "started"
     assert pane != first
     assert meta(tap)["pane"] == pane
-    assert meta(tap)["updating"]
+    waits(tap)
+
+
+def test_a_launch_that_fails_can_be_tapped_again(tap, monkeypatch):
+    opened = live.open_window
+
+    def fail(*_a, **_k):
+        raise RuntimeError("no window")
+    monkeypatch.setattr(live, "open_window", fail)
+    with pytest.raises(RuntimeError):
+        tap()
+    monkeypatch.setattr(live, "open_window", opened)
+    pane, how = tap()
+    assert how == "started"
+    assert meta(tap)["pane"] == pane
 
 
 def test_a_page_of_the_same_name_that_is_not_its_own_is_left_alone(tap):
@@ -144,6 +222,13 @@ def test_a_page_of_the_same_name_that_is_not_its_own_is_left_alone(tap):
         tap()
     assert help_session.session() is None
     assert meta(tap) == {"title": "How to get help"}
+    elsewhere = tap.page.rename(tap.work / "help")
+    (elsewhere / "meta.json").write_text('{"made_by": "help"}')
+    (elsewhere / "index.html").write_text("a page")
+    tap.page.symlink_to(elsewhere)
+    with pytest.raises(ValueError, match="did not make"):
+        tap()
+    assert (elsewhere / "index.html").exists()
 
 
 def test_the_route_says_why_it_cannot(monkeypatch):
@@ -158,3 +243,8 @@ def test_the_route_says_why_it_cannot(monkeypatch):
                         lambda: [{"label": "Shell", "icon": "shell", "command": "bash"}])
     got = client.post("/api/help")
     assert (got.status_code, "no agent" in got.json()["detail"]) == (409, True)
+
+
+def test_the_list_hides_the_same_session_the_app_opens_its_agents_in():
+    model = (Path(__file__).parents[1] / "web/m/pane-model.js").read_text()
+    assert f'export const INTERNAL = "{live.INTERNAL}";' in model

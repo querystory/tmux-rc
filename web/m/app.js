@@ -6,7 +6,7 @@ import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, bl
 import { answerBody, pickCursorRow, STALE, UNTAKEN } from "/cursor-pick.js";
 import { setupPush } from "/push.js";
 import { linkGroups, askLink } from "/pr-links.js";
-import { needsYou, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, newestFirst, stillOnPane, paneName, AGENT_TOOLS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, pageMoved, loadedAssetVersion } from "/m/pane-model.js";
+import { needsYou, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, listed, internal, INTERNAL, newestFirst, stillOnPane, paneName, AGENT_TOOLS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, pageMoved, loadedAssetVersion } from "/m/pane-model.js";
 import { tabIcon } from "/tab-icon.js";
 import { digestHtml } from "/m/digest.js";
 import { parseHash, formatHash, dropOneShots, historyMode, PAGES, scratchUrl } from "/m/url-state.js";
@@ -510,14 +510,14 @@ function updateRow(button, pane) {
   text(button.querySelector(".row-details"), [pane.tool, pane.model, pane.window_index !== "" && pane.window_index != null ? `Window ${pane.window_index}` : ""].filter(Boolean).join(" / "));
 }
 // Help, beside Needs you once enough waits there: an agent maps it all on one scratch page
-// (docs/design/help.md), which opens at once, as a placeholder the first time.
+// (docs/design/help.md), which opens at once, as a placeholder until the run's page lands.
 const piledUp = () => panes.filter(asks).length >= 4;
 function helpButton(button = document.createElement("button")) {
-  Object.assign(button, { type: "button", className: "help-btn", title: "Map what needs you on one page", innerHTML: `${licon("circleHelp", 14)}Help` });
+  Object.assign(button, { type: "button", className: "help-btn", title: "Read every session and map what needs you on one page", innerHTML: `${licon("target", 14)}Catch up` });
   button.onclick = async () => {
     button.disabled = true;
     try { const { page } = await post("/api/help"); openPage("scratch"); viewScratch(new URL(page, location.href).href, "What needs you"); }
-    catch (err) { notice(`Help could not start: ${err.detail || err.message}`, 8000); }
+    catch (err) { notice(`Catch up could not start: ${err.detail || err.message}`, 8000); }
     button.disabled = false;
   };
   return button;
@@ -533,7 +533,7 @@ function emptyMessage(query) {
   if (!loaded) return "Loading sessions...";
   if (!booted) return "Reading terminal sessions...";
   const accts = accounts.on(), q = $("search").value.trim(), verb = filter.map((f) => STATE_VERB[f]).join(" or ");
-  if (!filter.length && !accts.length && !q) return tmuxRunning ? "No tmux panes are open." : NO_TMUX;
+  if (!filter.length && !accts.length && !q) return !tmuxRunning ? NO_TMUX : panes.length ? `Only the app's own panes are open: pick ${INTERNAL} under Session in the menu.` : "No tmux panes are open.";
   const what = `${accts.length ? `${accts.join(" or ")} ` : ""}panes`;
   return q ? `No ${what}${verb ? ` that ${verb}` : ""} match "${q}".` : `No ${what}${verb ? ` ${verb}` : ""}.`;
 }
@@ -546,7 +546,7 @@ function renderList() {
   // it), unless the state filter leaves Needs you out or the setting is off.
   const pin = pinNeeds && (!filter.length || filter.includes("attention"));
   outside = new Set(pin ? panes.filter((p) => needsYou(p) && !(accounts.matches(p) && ofAgent(p) && matchesSearch(p, query))).map((p) => p.pane_id) : []);
-  const subset = panes.filter((p) => outside.has(p.pane_id) || accounts.matches(p) && ofAgent(p) && matchesFilter(p, filter) && matchesSearch(p, query));
+  const subset = panes.filter((p) => outside.has(p.pane_id) || accounts.matches(p) && ofAgent(p) && listed(p, scope.session) && matchesFilter(p, filter) && matchesSearch(p, query));
   // The menu's Agent and Session groups: the kinds of pane and the tmux sessions there are.
   const counts = {}; // not Object.groupBy: iOS 16.4–17.3 lack it
   for (const p of panes.filter(accounts.matches)) counts[p.tool || "other"] = (counts[p.tool || "other"] || 0) + 1;
@@ -2869,7 +2869,7 @@ async function openLaunch(fresh, opener, kind) {
   launchPick?.remove(); launchPick = null;
   const load = ++launchLoad; // a second open, or a close, while this one loads makes it stale
   if (opener) openBeside($("launch-dialog"), opener); else $("launch-dialog").showModal(); text($("launch-error"), "Loading agents..."); $("launch-choices").replaceChildren();
-  const sessions = [...new Set(panes.map((p) => p.session).filter(Boolean))];
+  const sessions = [...new Set(panes.filter((p) => !internal(p)).map((p) => p.session).filter(Boolean))]; // the app's own: not for your work
   $("launch-session").replaceChildren(...sessions.map((s) => new Option(s, s)), new Option("New session…", ""));
   if (fresh || !sessions.length) $("launch-session").value = "";
   $("launch-name").value = ""; // the placeholder (the directory's name) is the default

@@ -13,10 +13,11 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
-from . import accounts, help_page, live, mentions, side_by_side, tmux
+from . import accounts, help_page, live, mentions, scratch, side_by_side, tmux
 from .history import AGENT_TOOLS
 
 PAGE = "help"  # its scratch folder
+WINDOW = "tmuxrc-catchup"  # its window, in the app's own session (live.INTERNAL)
 MARK = "@tmuxrc_help"  # the tmux pane option on the session started here
 SETTLE = 60  # seconds a request just typed may take to show as work
 PROMPT = ("The person tapped Help. Follow {brief}\nThe app is at {app}\nYour data file is {data}\n"
@@ -37,12 +38,14 @@ def session() -> tuple[str, str] | None:
 
 def account(launcher: dict, cwd: str, usage: list[dict]) -> str | None:
     """Another signed-in account (its config dir) when the plan of the one the launcher would
-    start on in `cwd` is used up, as plan usage has it; None to leave that be."""
+    start on in `cwd`, in the app's own session, is used up, as plan usage has it; None to
+    leave that be."""
     provider = launcher.get("provider")
     until = {d: max(ends) / 1000 for a in usage if a["provider"] == provider for d in a["dirs"]
              if (ends := [w["resets_at"] for w in a["windows"]  # "7d Fable" limits one model
                           if w["pct"] >= 100 and " " not in w["window"]])}
-    if side_by_side.starts_on(cwd).get(provider) not in until:
+    env = {**tmux.show_env(), **tmux.show_env(live.INTERNAL)}  # {} while it is missing
+    if side_by_side.starts_on(cwd, env).get(provider) not in until:
         return None
     names = {p["dir"]: p["name"] for p in accounts.profiles()
              if p["provider"] == provider and p["signed_in"]}
@@ -55,10 +58,26 @@ def account(launcher: dict, cwd: str, usage: list[dict]) -> str | None:
         f"{datetime.fromtimestamp(at).astimezone():%A %-I:%M %p}" for d, at in until.items()))
 
 
+def _anew(folder: Path, data: Path, pane: str | None = None) -> None:
+    """Before a run is asked for: clear the last one's data and page (under the folder's lock,
+    which a publisher holds while it exports), so the link waits for this run's (help.md)."""
+    data.unlink(missing_ok=True)
+    folder.mkdir(exist_ok=True)
+    with scratch.locked(folder):
+        drawn = (folder / "index.html").exists()
+        (folder / "index.html").unlink(missing_ok=True)
+    # Dated from this run, which scratch times its placeholder from; an update all the same
+    help_page.note(folder, pane, made_by="help", updating="Reading every session" if drawn else "",
+                   created=datetime.now().astimezone().isoformat("T", "seconds"),
+                   description="What to decide, what is stuck behind it and what you get. "
+                               "Reading every session now.")
+
+
 def start(launcher: dict, root: Path, states: list[dict], app: str, usage: list[dict],
           send: Callable[[str, str, str], None]) -> tuple[str, str]:
     """The Help session's pane, and what the tap did: "started" it, asked it "again", or found
-    it "working". Its page's meta.json is written here, so the link shows something at once.
+    it "working". Its page's meta.json is written here before the run is asked for, and its page
+    waits for that run, so the link shows the scratch placeholder at once.
     `send(pane, pid, text)` types, and only ever into the session started here."""
     global _asked  # noqa: PLW0603 - one session, so one clock
     with _ONE:
@@ -79,7 +98,7 @@ def start(launcher: dict, root: Path, states: list[dict], app: str, usage: list[
                 if folder.exists():
                     return pane, how
             else:
-                data.unlink(missing_ok=True)
+                _anew(folder, data, pane)
                 send(pane, pid, AGAIN)
                 how = "again"
         else:
@@ -87,7 +106,6 @@ def start(launcher: dict, root: Path, states: list[dict], app: str, usage: list[
             homes = Counter(s["cwd"] for s in states if s.get("tool") == launcher["icon"]
                             and os.path.isdir(s.get("cwd") or ""))
             cwd = homes.most_common(1)[0][0] if homes else os.path.expanduser("~")
-            data.unlink(missing_ok=True)
             # -P: never an openbus of the folder it runs in.
             prompt = PROMPT.format(
                 brief=Path(__file__).with_name("help_prompt.txt"), app=app, data=data,
@@ -97,15 +115,13 @@ def start(launcher: dict, root: Path, states: list[dict], app: str, usage: list[
                                     *side_by_side.AGENTS[launcher["icon"]][0], prompt)
             if config := account(launcher, cwd, usage):
                 command = accounts.command(launcher["provider"], config, command)
-            pane, _ = live.open_window("Help", command, cwd, home=side_by_side.home(cwd))
+            _anew(folder, data)
+            pane, _ = live.open_window(WINDOW, command, cwd, home=live.INTERNAL, outright=True)
             tmux.run("set-option", "-p", "-t", pane, MARK, "1")
             how = "started"
         if how != "working":  # else its page was deleted meanwhile
             _asked = time.time()
-        folder.mkdir(exist_ok=True)
-        drawn = (folder / "index.html").exists()
-        help_page.note(folder, pane, made_by="help",
-                       updating="Reading every session" if drawn else "",
-                       **({} if drawn else {"description": "What to decide, what is stuck behind "
-                                            "it and what you get. Reading every session now."}))
+        if how != "again":  # its pane, now that it has one (or its page, deleted meanwhile)
+            folder.mkdir(exist_ok=True)
+            help_page.note(folder, pane, made_by="help")
         return pane, how

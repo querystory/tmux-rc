@@ -670,7 +670,8 @@ def _json(name: str, value) -> str:
 
 def made_here(folder: Path) -> bool:
     """Whether Help may write its page in this folder: it made what is there, if anything is."""
-    return not folder.exists() or scratch.load(folder / "meta.json", {}).get("made_by") == "help"
+    return not folder.is_symlink() and (
+        not folder.exists() or scratch.load(folder / "meta.json", {}).get("made_by") == "help")
 
 
 def note(folder: Path, pane: str | None = None, **fields: str) -> None:
