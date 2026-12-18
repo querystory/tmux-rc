@@ -290,7 +290,7 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
               and not o.startswith("! ") and o.strip().lower() not in said]
     if len(pills) > expected.get("buttons_at_most", len(pills)):
         diffs.append(f"buttons: {len(pills)} over {expected['buttons_at_most']}: {pills!r}")
-    if "buttons" in expected and [o.strip() for o in pills] != expected["buttons"]:
+    if "buttons" in expected and pills != expected["buttons"]:
         diffs.append(f"buttons: got {pills!r} want {expected['buttons']!r}")
     # Opt-in exact question text. Most prompts are prose and stay unscored; a sample
     # that names `prompt` is pinning the words the user would send, so a translation fails.
