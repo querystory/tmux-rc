@@ -186,6 +186,7 @@ def test_nothing_from_an_agent_or_a_diff_becomes_markup(sample, monkeypatch):
     assert page.count("<script") == page.count("</script>") == 3  # the page's own
     assert 'data-asked="Merge &quot;#12&quot;?"' in page
     assert "could not be read from GitHub" in page
+    assert '<a class="btn alt snz" data-pane=' in page  # a waiting pane can be snoozed
 
 
 def test_names_that_lead_nowhere_are_listed(sample):

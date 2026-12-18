@@ -13,6 +13,7 @@ document.addEventListener("click", (e) => {
     e.preventDefault();
     document.getElementById(decodeURIComponent(a.hash.slice(1))).scrollIntoView({ behavior: "smooth", block: "center" });
   } else if (framed && a.matches(".send")) go({ intent: "send", pane: a.dataset.pane, text: a.dataset.text, asked: a.dataset.asked, birth: a.dataset.birth });
+  else if (framed && a.matches(".snz")) go({ snooze: a.dataset.pane });
   else if (framed && a.getAttribute("href").startsWith("/m/#pane=")) go({ pane: new URLSearchParams(a.hash.slice(1)).get("pane") });
 });
 // A decision is answered once every waiting pane it names, and every pane its buttons send to,
@@ -24,10 +25,12 @@ const watches = [...new Set(watched.map(seen))];
 if (framed && watches.length) parent.postMessage({ watch: watches.map((w) => JSON.parse(w)) }, "*");
 addEventListener("message", ({ source, data }) => {
   if (source !== parent || !Array.isArray(data?.moved)) return;
+  const snoozed = data.snoozed || [];
   for (const dec of all(".dec")) {
     const mine = all("[data-asked]", dec), wt = dec.querySelector(".wt"), done = !!mine.length && mine.every((a) => data.moved[watches.indexOf(seen(a))] === true);
+    const resting = !done && all(".snz", dec).some((a) => snoozed[watches.indexOf(seen(a))] === true);
     wt.dataset.was ??= wt.textContent;
-    wt.textContent = done ? "Answered" : wt.dataset.was;
+    wt.textContent = done ? "Answered" : resting ? "Snoozed" : wt.dataset.was;
     for (const n of [dec, document.getElementById(`n-${dec.id.slice(2)}`)]) n?.classList.toggle("done", done);
   }
 });

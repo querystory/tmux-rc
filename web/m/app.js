@@ -954,7 +954,8 @@ scratchFrame.addEventListener("load", tellScratch);
 // birth }): it hears, now and on each state, which of those panes moved on since (pageMoved), and no more.
 const tellMoved = () => {
   const f = viewer.querySelector("iframe");
-  if (loaded && f?.watch) f.contentWindow?.postMessage({ moved: f.watch.map((w) => pageMoved(w, panes.find((p) => p.pane_id === w.pane), booted && peerOf(w.pane)?.booted !== false)) }, "*");
+  const of = (w) => panes.find((p) => p.pane_id === w.pane);
+  if (loaded && f?.watch) f.contentWindow?.postMessage({ moved: f.watch.map((w) => pageMoved(w, of(w), booted && peerOf(w.pane)?.booted !== false)), snoozed: f.watch.map((w) => !!of(w) && isSnoozed(of(w))) }, "*");
 };
 // Only the gallery is heard: it opens a pane, keeps its view, or opens one of its pages, a path
 // under /scratch/ here and nothing else (url-state.js). A page the viewer shows (a page still
@@ -968,6 +969,8 @@ addEventListener("message", (e) => {
   // (askSend). Only that document runs script in its frame (viewScratch), so an ask from the frame
   // is the page the sheet names. Its origin is opaque, so "null".
   if (typeof e.data?.scrolled === "number" && e.source === viewer.querySelector("iframe")?.contentWindow) viewer.querySelector("iframe").scrolled = e.data.scrolled; // where a reload puts it
+  // A page may ask to snooze one of its panes: the app's own sheet opens, and the person picks.
+  if (typeof e.data?.snooze === "string" && e.source === shown?.contentWindow && e.origin === "null") return openSnooze(e.data.snooze);
   if (intent) return e.source === viewer.querySelector("iframe")?.contentWindow && e.origin === "null" && !$("send-dialog").open && askSend(sendIntent(e.data, panes));
   if (Array.isArray(e.data?.watch) && e.source === shown?.contentWindow && e.origin === "null") { shown.watch = e.data.watch.slice(0, 1000).map((w) => ({ pane: String(w?.pane), asked: w?.asked, birth: w?.birth, ask: w?.ask })); return tellMoved(); }
   if (/^([\w-]+:)?%\d+$/.test(pane) && [scratchFrame, viewer.querySelector("iframe")].some((f) => f?.contentWindow === e.source)) navigate(pane, "summary", { draft: offered });
