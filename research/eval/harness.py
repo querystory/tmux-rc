@@ -192,16 +192,20 @@ def _shape(field: dict | list | None, extra: tuple[str, ...] = ()) -> object:
     reads around a menu's prompt), `items` (the list rows a typed question names) and
     `subject` (the paragraph leading into them) are pinned too. The model quotes items and
     subject, so items are scored by the labels they lead with ("1", "B") and subject by its
-    presence; `context` is read by code and is exact. An `ask` pinned null asserts a menu
-    is NOT restated (a present one is left to the judge)."""
+    presence; `context` is read by code and is exact. `picker` is scored by presence: code
+    sets it only where the screen confirms the model's highlight, so a tap can walk it. An
+    `ask` pinned null asserts a menu is NOT restated (a present one is left to the judge)."""
     if field is None:
         return None
     if isinstance(field, dict):
         vals = tuple(_keymap(field.get(k)) if k == "keymap" else _labels(field.get(k))
-                     if k == "items" else bool(field.get(k)) if k in {"subject", "picker_layout"}
+                     if k == "items" else bool(field.get(k)) if k in _PRESENCE
                      else field.get(k) for k in extra)
         return ("present", field.get("answer_style"), *vals)
     return ("present", None) if field else None
+
+
+_PRESENCE = {"subject", "picker_layout", "picker"}  # question fields scored by presence
 
 
 def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
@@ -253,7 +257,7 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
     # question — presence + answer_style, plus whichever cursor/context fields the sample pins
     want_q = expected.get("question")
     extra = tuple(k for k in ("selected", "keymap", "context", "items", "subject",
-                              "options", "ask", "picker_layout")  # ask: only its absence
+                              "options", "ask", "picker_layout", "picker")  # ask: absence
                   if isinstance(want_q, dict) and k in want_q and (k != "ask" or not want_q[k]))
     cq, eq = _shape(candidate.get("question"), extra), _shape(want_q, extra)
     # `optional`: a handoff's Send it is the ask, so the model may quote it as a question or not.
