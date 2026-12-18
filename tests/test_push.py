@@ -1307,20 +1307,33 @@ def test_a_screen_read_before_it_changed_is_read_again(_screen, monkeypatch):
     assert typed_held(w, "%1") == push.UNREAD
     assert w.reparsed == ["%1"]
 
+    shown = box("rm -r build")
+
     def reread(pane_id):  # the read lands, and shows the box
-        w.states = [{**waiting(held("rm -r build")), "parsed_at": 2e9}]
+        w.states = [{**waiting(held("rm -r build"), shown), "parsed_at": 2e9}]
     w.request_reparse = reread
     assert typed_held(w, "%1") == push.PICKS
     reads = []
 
     def moved(pane_id):  # read off the screen before the box: once more, and that decides
         reads.append(pane_id)
-        w.states = [{**waiting(None if len(reads) == 1 else held("rm -r build")), "parsed_at": 2e9}]
+        w.states = [{**(waiting() if len(reads) == 1 else waiting(held("rm -r build"), shown)),
+                     "parsed_at": 2e9}]
     w.request_reparse = moved
     w.states = [{**waiting(), "activity": "running", "parsed_at": 0}]
     assert typed_held(w, "%1") == push.PICKS
     assert len(reads) == 2
-    w.request_reparse = lambda _p: w.states.__setitem__(0, {**waiting(), "parsed_at": 2e9})
+    reads.clear()
+    def stale(pane_id):  # each read is off a screen that has moved on again
+        reads.append(pane_id)
+        w.states = [{**waiting(), "parsed_at": 2e9}]
+    w.request_reparse = stale
+    w.states = [{**waiting(), "activity": "running", "parsed_at": 0}]
+    assert typed_held(w, "%1") == push.UNREAD  # moved during both reads: held, no third
+    assert len(reads) == 2
+    def unmarked(_pane_id):  # read off the screen as it is now, with no choices
+        w.states = [{**waiting(None, _screen[0]), "parsed_at": 2e9}]
+    w.request_reparse = unmarked
     w.states = [{**waiting(), "activity": "running", "parsed_at": 0}]
     assert typed_held(w, "%1") is None  # no choices in the reads: it goes
     w.states = [waiting(held())]  # choices read off a screen since answered: read again

@@ -489,8 +489,8 @@ def typed_held(watcher, pane_id: str) -> str | None:
     """Why a typed message and its Enter must not go to `pane_id` now, else None: the
     model's read shows a menu, cursor or key question. A read older than the screen is
     not trusted either way (a box may have opened, or closed, since): the pane is read
-    again, and once more if it moved during that read; with no read in time, or no capture,
-    the message is held. With no model (TMUXRC_NO_LLM) nothing reads choices: it goes. Runs
+    again, and once more if it moved during that read; if it moved during that one too,
+    with no read in time, or no capture, the message is held. With no model (TMUXRC_NO_LLM) nothing reads choices: it goes. Runs
     in a worker thread."""
     def card() -> dict:
         return next((s for s in watcher.states if s.get("pane_id") == pane_id), {})
@@ -506,7 +506,7 @@ def typed_held(watcher, pane_id: str) -> str | None:
     if not pane or _host_tool(pane) == "claude":
         return None
     state, until = card(), time.monotonic() + FRESH_READ_SECONDS
-    for _ in range(2):  # the last read, then a fresh one; one more after it if the screen moved
+    for reads in range(3):  # the last read, a fresh one, one more if the screen moved; each checked
         try:
             screen = tmux.capture_pane(pane_id, mark_dim=True)
         except subprocess.CalledProcessError:  # a tmux timeout too: nothing was checked
@@ -514,6 +514,8 @@ def typed_held(watcher, pane_id: str) -> str | None:
         if (watcher.pane_parse_valid(pane_id) and not watcher.is_stale()
                 and watcher.frame_fp(screen, state.get("question")) == state.get("frame")):
             break
+        if reads == 2:  # it moved during that one too
+            return UNREAD
         asked = time.time()
         watcher.request_reparse(pane_id)
         while ((state := card()).get("parsed_at", 0) < asked
