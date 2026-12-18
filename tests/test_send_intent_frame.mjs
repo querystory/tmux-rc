@@ -140,22 +140,30 @@ test("a decision is snoozed only while all its waiting sessions are", { skip: !d
     const snoozed = { "%1": false, "%2": false };
     let version = 100;
     const { readFileSync } = await import("node:fs");
-    const link = (cls, pane) => `<a class="${cls}" data-pane="${pane}" data-asked="Merge?" data-birth="" data-ask="ask-${pane}">Go</a>`;
+    const link = (cls, pane) => `<a class="${cls}" href="/m/#pane=${encodeURIComponent(pane)}" data-pane="${pane}" data-asked="Merge?" data-birth="" data-ask="ask-${pane}">Go</a>`;
+    // the page notes each snooze status it hears, so the test knows which one it has shown
+    const heard = "<script>addEventListener('message', ({ data }) => { if (data?.snoozed) document.body.dataset.heard = data.snoozed.join(); });</script>";
     const page = await api.open(demo.WIDE, "light", "#view=scratch&open=/scratch/t/", undefined, async (page) => {
       await page.route("**/scratch/t/*", (route) => route.fulfill({ contentType: "text/html", headers: { "content-security-policy": SANDBOX },
-        body: `<article class="dec" id="d-one"><span class="wt">Waiting 2h</span>${link("btn alt snz", "%1")}${link("send", "%2")}</article><div id="n-one"></div><script>${readFileSync(new URL("../openbus/help_page.js", import.meta.url), "utf8")}</script>` }));
+        body: `<article class="dec" id="d-one"><span class="wt">Waiting 2h</span>${link("btn alt snz", "%1")}${link("send", "%2")}</article><div id="n-one"></div>${heard}<script>${readFileSync(new URL("../openbus/help_page.js", import.meta.url), "utf8")}</script>` }));
       await page.route("**/api/state*", async (route) => {
         const { panes, ...state } = await (await fetch(`${new URL(route.request().url()).origin}/api/state`)).json();
-        for (const [id, on] of Object.entries(snoozed)) Object.assign(panes.find((p) => p.pane_id === id), { activity: "waiting", waiting_on: "user", question: { prompt: "Merge?" }, ask_id: `ask-${id}`, snooze: on ? { until: null } : null });
+        for (const [id, on] of Object.entries(snoozed)) Object.assign(panes.find((p) => p.pane_id === id), { title: `session ${id}`, activity: "waiting", waiting_on: "user", question: { prompt: "Merge?" }, ask_id: `ask-${id}`, snooze: on ? { until: null } : null });
         await new Promise((r) => setTimeout(r, 200));
         await route.fulfill({ json: { ...state, panes, version: version++ } }).catch(() => {});
       });
     });
-    const label = () => page.frameLocator("#scratch-viewer iframe").locator(".wt").textContent();
+    const frame = page.frameLocator("#scratch-viewer iframe"), label = () => frame.locator(".wt").textContent();
+    const hears = (value) => frame.locator(`body[data-heard="${value}"]`).waitFor({ state: "attached", timeout: 5000 });
     const becomes = async (text) => { for (const until = Date.now() + 5000; await label() !== text;) { assert.ok(Date.now() < until, `never read ${text}`); await page.waitForTimeout(100); } };
-    await page.waitForTimeout(1500);
+    await hears("false,false");
     assert.equal(await label(), "Waiting 2h");
-    snoozed["%1"] = true; await page.waitForTimeout(1500);
+    await frame.locator(".snz").click(); // the app's own sheet opens, on the pane the link names
+    await page.waitForFunction(() => document.getElementById("snooze-dialog").open);
+    assert.match(await page.locator("#snooze-what").textContent(), /^session %1 /);
+    assert.equal(await page.evaluate(() => location.hash.includes("pane=")), false); // not the session
+    await page.keyboard.press("Escape");
+    snoozed["%1"] = true; await hears("true,false");
     assert.equal(await label(), "Waiting 2h"); // %2, named only by a button, still asks
     snoozed["%2"] = true; await becomes("Snoozed");
     snoozed["%1"] = false; await becomes("Waiting 2h"); // one woke

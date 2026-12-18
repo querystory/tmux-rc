@@ -1,5 +1,6 @@
 // The Help page's behaviour (help_page.py draws it). A scratch page is sandboxed, so all it can
-// do to the app is ask: open this pane, or send this line, which the app shows first.
+// do to the app is ask: open this pane, send this line, which the app shows first, or snooze this
+// pane, which opens the app's own snooze sheet; the page changes no alert itself.
 const all = (selector, root = document) => [...root.querySelectorAll(selector)];
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 const data = (id) => JSON.parse(document.getElementById(id)?.textContent || "[]");
