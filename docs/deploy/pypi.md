@@ -7,8 +7,8 @@ A PyPI release makes `uvx openbus` work, with no git URL and no clone. The packa
 runs the command named after the package, so the second needs `uvx --from openbus tmux-rc`,
 or `uv tool install openbus` to put both on the PATH.
 An install made from git before the rename is a separate `tmux-rc` distribution that owns
-the same `tmux-rc` command: remove it first (`uv tool uninstall tmux-rc`), or use a fresh
-environment.
+the same `tmux-rc` command: remove it first with whatever installed it (`uv tool uninstall
+tmux-rc`, or `pip uninstall tmux-rc` in that virtual environment), or use a fresh one.
 
 Publishing a GitHub release uploads it: the `Publish to PyPI` workflow builds the package
 and proves to PyPI which repository, workflow and environment it runs in (Trusted
