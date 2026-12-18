@@ -148,6 +148,23 @@ export function matchesFilter(pane, filters, nowMs = Date.now()) {
 export const INTERNAL = "openbus-internal";
 export const internal = (pane) => String(pane.session).split(":").pop() === INTERNAL;
 export const listed = (pane, session) => !internal(pane) || session === pane.session || needsYou(pane);
+// Catch up's button through one run (docs/design/help.md). `run` is the tap's: { at } (ms) while
+// it is asked for, then its { pane }, { ready } once its page landed (push.py's news names it), or
+// { error }. Stopped is its session closing, or going quiet since the tap with no page: after
+// CATCH_UP_GRACE, as a landed page is seen on scratch's next scan, up to ten seconds later.
+export const CATCH_UP_PAGE = "/scratch/help/", CATCH_UP_GRACE = 20;
+export function catchUp(run, panes, nowMs = Date.now()) {
+  const stopped = (why) => ({ state: "stopped", label: "Catch up stopped", why });
+  if (!run) return { state: "idle", label: "Catch up" };
+  if (run.ready) return { state: "ready", label: "Catch up ready" };
+  if (run.error) return stopped(run.error);
+  const pane = run.pane && panes.find((p) => p.pane_id === run.pane);
+  if (run.pane && !pane) return stopped("Its session closed before its page was ready.");
+  if (pane && rawNeedsYou(pane)) return { state: "asks", label: "Catch up needs you", why: "Its session is asking you something." };
+  const quiet = Number(pane?.state_since) || 0;
+  if (pane && !isRunning(pane, nowMs) && quiet * 1000 > run.at && nowMs / 1000 - quiet > CATCH_UP_GRACE) return stopped("Its session stopped without a page. Open it to see why.");
+  return { state: "working", label: "Catching up…" };
+}
 // Is the URL still on pane `id`? Nothing may pull the user out of a pane on the strength of
 // the app's own `active` alone: the involuntary exits (a state poll that no longer lists the
 // pane, its live stream or /select taking a 404) fire asynchronously, by which time the user

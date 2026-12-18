@@ -1565,8 +1565,9 @@ def _on_account(entry: dict, account: str | None) -> str | list[str] | None:
 
 @app.post("/api/help")
 def help_start(request: Request):
-    """Have an agent map what needs the user (help_session.py): its page, there at once as a
-    placeholder. The first launcher in the New session list that can be handed a prompt."""
+    """Have an agent map what needs the user (help_session.py), in the background: its page
+    lands as scratch news, and `ready` says a run already working has drawn it. The first
+    launcher in the New session list that can be handed a prompt."""
     refuse = partial(_refuse, request, "help", "")
     _single_pane(refuse, "the Catch up session")
     if not _scratch_dir:
@@ -1586,7 +1587,9 @@ def help_start(request: Request):
         refuse(502, f"its session did not start: {type(e).__name__}")
     _audit(request, "help", pane, how)
     _opened(pane)
-    return {"page": f"/scratch/{help_session.PAGE}/", "pane": pane, "how": how}
+    page = Path(_scratch_dir, help_session.PAGE, "index.html")  # each run starts by removing it
+    return {"page": f"/scratch/{help_session.PAGE}/", "pane": pane, "how": how,
+            "ready": how == "working" and page.exists()}
 
 
 @app.post("/api/launchers/models")

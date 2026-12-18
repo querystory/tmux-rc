@@ -81,7 +81,7 @@ the list stays the person's own; a link that names the pane, the card or a page'
 opens it, because hiding it from reach would defeat the point.
 
 There is one Catch up session. tmux holds the mark on its pane, so it is found again after the
-daemon restarts. A tap while it works opens the page. A tap once it is idle starts a fresh
+daemon restarts. A tap while it works starts nothing new. A tap once it is idle starts a fresh
 agent in that same pane (tmux's respawn), with the brief as its first message, and that is the
 only pane the route can restart: the mark and the process id must agree first. Asking the old
 conversation again had every call reread days of its history, about a hundred times what a run
@@ -91,9 +91,22 @@ line someone was typing into that pane is lost with it, as is a reply to one the
 before the tap, if the app has not read the screen since: it is the app's own agent, not theirs.
 The page has one address, so a pinned or shared link always shows the latest.
 
-## Why a tap waits for the new page
+## Why a tap runs in the background
 
-Each run starts by removing the last page, so from the tap until this run's page lands the link
+A run takes minutes, and watching a placeholder for that long is attention spent on nothing. So
+a tap opens nothing: the button turns to Catching up, and to Catch up ready when the page lands,
+with a notice that opens it, or a push when the app is not open. What says it landed is the one
+signal every scratch page already has: its folder held only meta.json (pending) and now holds
+its page. The daemon's scan sends that page's push and lists it in the state's scratch news
+(push.py), which is where the button learns it, so Catch up adds no watcher and no push path of
+its own. A scan marks what is already drawn when the daemon starts as old news, so a restart
+does not tell it again, and each landing is told once. The button says Catch up stopped when the
+session closes, or goes quiet after the tap with no page for longer than one scan, and tapping it
+then says why and opens that session, where the agent's error is.
+
+## Why a run never shows the last page
+
+Each run starts by removing the last page, so from the tap until this run's page lands its link
 shows scratch's placeholder: who is making it and what that session is doing, turning into the
 page by itself. Keeping the last page up, marked as updating, looked kinder and was not: it opens
 at once, its cards look current, and the person acted on hours-old ones, such as a sign-in they

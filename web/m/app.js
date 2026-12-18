@@ -6,7 +6,7 @@ import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, bl
 import { answerBody, pickCursorRow, STALE, UNTAKEN } from "/cursor-pick.js";
 import { setupPush } from "/push.js";
 import { linkGroups, askLink } from "/pr-links.js";
-import { rawNeedsYou, isSnoozed, needsYou, snoozeUntilText, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, listed, internal, INTERNAL, newestFirst, stillOnPane, paneName, AGENT_TOOLS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, pageMoved, loadedAssetVersion } from "/m/pane-model.js";
+import { rawNeedsYou, isSnoozed, needsYou, snoozeUntilText, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, listed, internal, INTERNAL, newestFirst, stillOnPane, paneName, AGENT_TOOLS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, pageMoved, catchUp, CATCH_UP_PAGE, loadedAssetVersion } from "/m/pane-model.js";
 import { tabIcon } from "/tab-icon.js";
 import { digestHtml } from "/m/digest.js";
 import { parseHash, formatHash, dropOneShots, historyMode, PAGES, scratchUrl } from "/m/url-state.js";
@@ -512,20 +512,39 @@ function updateRow(button, pane) {
   text(button.querySelector(".row-details"), [pane.tool, pane.model, pane.window_index !== "" && pane.window_index != null ? `Window ${pane.window_index}` : ""].filter(Boolean).join(" / "));
 }
 // Help, beside Needs you once enough waits there: an agent maps it all on one scratch page
-// (docs/design/help.md), which opens at once, as a placeholder until the run's page lands.
+// (docs/design/help.md). A tap runs it in the background: the button follows the run
+// (catchUp) and its page opens from the button, or the notice or push when it lands.
 const piledUp = () => panes.filter(asks).length >= 4;
+let catchRun = null;
+const catchOpen = () => { catchRun = null; paintHelp(); openPage("scratch"); viewScratch(new URL(CATCH_UP_PAGE, location.href).href, "What needs you"); };
+const catchPane = () => catchRun?.pane && ["Open the session", () => navigate(catchRun.pane)];
+const CATCH_ICON = { idle: licon("target", 14), ready: licon("circleCheck", 14), stopped: licon("circleAlert", 14), asks: licon("circleAlert", 14), working: '<span class="pending"></span>' };
+function paintHelp() {
+  const s = catchUp(catchRun, panes);
+  for (const b of document.querySelectorAll(".help-btn")) {
+    if (b.dataset.state === s.state) continue;
+    b.dataset.state = s.state; b.innerHTML = `${CATCH_ICON[s.state]}${s.label}`;
+    b.setAttribute("aria-disabled", String(s.state === "working"));
+  }
+}
+async function tapHelp() {
+  const s = catchUp(catchRun, panes), pane = catchPane();
+  if (s.state === "ready") return catchOpen();
+  if (s.state === "working") return notice("Catch up is reading every session. You will be told when its page is ready.", 6000, pane);
+  if (s.state !== "idle") { catchRun = null; paintHelp(); return s.state === "asks" ? pane[1]() : notice(s.why, 8000, pane); }
+  catchRun = { at: Date.now() }; paintHelp();
+  try { const { pane: id, ready } = await post("/api/help"); catchRun = { ...catchRun, pane: id, ready }; }
+  catch (err) { catchRun = { error: `It could not start: ${err.detail || err.message}` }; notice(`Catch up could not start: ${err.detail || err.message}`, 8000); }
+  paintHelp();
+}
 function helpButton(button = document.createElement("button")) {
-  Object.assign(button, { type: "button", className: "help-btn", title: "Read every session and map what needs you on one page", innerHTML: `${licon("target", 14)}Catch up` });
-  button.onclick = async () => {
-    button.disabled = true;
-    try { const { page } = await post("/api/help"); openPage("scratch"); viewScratch(new URL(page, location.href).href, "What needs you"); }
-    catch (err) { notice(`Catch up could not start: ${err.detail || err.message}`, 8000); }
-    button.disabled = false;
-  };
+  Object.assign(button, { type: "button", className: "help-btn", title: "Read every session and map what needs you on one page", onclick: tapHelp });
+  paintHelp();
   return button;
 }
 helpButton($("need-head").lastChild);
-const renderSidebar = setupSidebar({ licon, helpButton, piledUp, reconcile, text, html, renderItems, logos: LOGOS, navigate, paneLink, leaveChatFull, notice, badge: accounts.badge,
+const catchShown = () => piledUp() || !!catchRun;
+const renderSidebar = setupSidebar({ licon, helpButton, piledUp: catchShown, reconcile, text, html, renderItems, logos: LOGOS, navigate, paneLink, leaveChatFull, notice, badge: accounts.badge,
   active: () => active, wide: () => WIDE.matches, sending: () => sending, answers: answerOptions, answered: isAnswered, picked, asks, badgeOf, answer, compose, snooze: openSnooze, wake: wakePane, offers: (p) => offersOf(p).filter(isCommand), copy: copyText, linkPair,
   setFilter: (value) => { filter = value; stayPut(); }, setAgents: scope.pick,
   setSession: scope.pickSession, clearAll: clearFilters, outside: (p) => outside.has(p.pane_id), sort: () => sort, setSort, repaint: () => renderList() });
@@ -560,7 +579,7 @@ function renderList() {
   if (inline) { draft().append(inline); inline.editor.remove(); renderSidebar.drafts.delete(active); }
   renderSidebar.answers.prune(subset);
   if (WIDE.matches) { renderSidebar(subset, query, filter, more); placeRail(); placePill(); } else { $("app").classList.remove("rail"); placePill(); renderSidebar.marks(filter, more); renderPhoneList(subset, query); } // a folded sidebar's class would hide the chips
-  show("need-head", !WIDE.matches && String(filter) === "attention" && piledUp());
+  show("need-head", !WIDE.matches && String(filter) === "attention" && catchShown()); paintHelp();
   text($("need-head").firstChild, `${panes.filter(asks).length} need you`);
   show("empty", !subset.length);
   text($("empty"), emptyMessage(query));
@@ -3409,7 +3428,11 @@ function scratchNews(news = []) {
   const one = fresh.length === 1 && fresh[0]; // several at once: one notice, the gallery to open
   const gallery = () => { viewer.close(); scratchFrom = null; openLink("#view=scratch"); }; // all of it, out of any page
   const open = one ? [() => openLink(one.url), parseHash(new URL(one.url, location.href).hash).open] : [gallery, "#view=scratch"];
-  if (fresh.length) { notice(one ? one.title : `Ready: ${fresh.length} pages`, 10000, ["Open", ...open]); openRecent(); }
+  const caught = fresh.some((n) => parseHash(new URL(n.url, location.href).hash).open === CATCH_UP_PAGE); // Catch up's page: its button says so
+  if (caught) { catchRun = { ...catchRun, ready: true }; paintHelp(); }
+  if (caught && one) notice(catchUp(catchRun, panes).label, 10000, ["Open", catchOpen, open[1]]);
+  else if (fresh.length) notice(one ? one.title : `Ready: ${fresh.length} pages`, 10000, ["Open", ...open]);
+  if (fresh.length) openRecent();
 }
 // Only catch up a frame that was held for a selection; composer keystrokes also fire this.
 document.addEventListener("selectionchange", () => { if (terminalVisible() && captureDirty) paintCapture(); });

@@ -5,12 +5,14 @@ import json
 import shutil
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
 from openbus import help_session, live, scratch, server, tmux
 from tests.test_new_session import sock  # noqa: F401  (a fixture: a private tmux socket)
+from tests.test_push import Watcher, manager, subscription
 
 _REAL_PANE_PID = tmux.pane_pid  # before the autouse stub replaces it: a restart checks it
 LAUNCHER = {"label": "Claude", "icon": "claude", "provider": "claude", "command": "sleep 30 #"}
@@ -281,6 +283,26 @@ def test_the_route_says_why_it_cannot(monkeypatch):
 def test_the_list_hides_the_same_session_the_app_opens_its_agents_in():
     model = (Path(__file__).parents[1] / "web/m/pane-model.js").read_text()
     assert f'export const INTERNAL = "{live.INTERNAL}";' in model
+    assert f'export const CATCH_UP_PAGE = "/scratch/{help_session.PAGE}/"' in model
+
+
+@pytest.mark.parametrize(("how", "drawn", "ready"), [
+    ("working", True, True), ("working", False, False), ("again", True, False)])
+def test_a_tap_says_whether_a_working_run_has_drawn_its_page(monkeypatch, tmp_path, how, drawn,
+                                                             ready):
+    (tmp_path / "help").mkdir()
+    if drawn:
+        (tmp_path / "help" / "index.html").write_text("a page")
+    monkeypatch.setattr(server, "_scratch_dir", str(tmp_path))
+    monkeypatch.setattr(server, "_single_pane", lambda *_a: None)
+    monkeypatch.setattr(server, "_launchers", lambda: [{"icon": "claude", "command": "claude"}])
+    monkeypatch.setattr(server, "_unavailable", lambda *_a: False)
+    monkeypatch.setattr(help_session, "start", lambda *_a: ("%9", how))
+    watcher = SimpleNamespace(states=[], request_reparse=lambda _p: None)
+    monkeypatch.setitem(server.app.state._state, "watcher", watcher)
+    monkeypatch.setitem(server.app.state._state, "usage", SimpleNamespace(report=list))
+    got = TestClient(server.app, base_url="http://127.0.0.1").post("/api/help").json()
+    assert (got["pane"], got["ready"]) == ("%9", ready)
 
 
 @pytest.mark.parametrize("page", ["index.html", "meta.json"])  # drawn, or still being made
@@ -312,3 +334,32 @@ def test_a_pane_joins_no_page_without_its_mark(tmp_path):
     with pytest.raises(ValueError, match="did not make"):
         help_session.help_page.note(tmp_path, "%1", made_by="help")
     assert not (tmp_path / "meta.json").exists()
+
+
+def test_a_runs_page_is_told_once_and_not_again_after_a_restart(tmp_path):
+    """The button and the push both hear of the page from scratch's news (push.py landed)."""
+    root = tmp_path / "scratch"
+    folder = root / help_session.PAGE
+    folder.mkdir(parents=True)
+    help_session.help_page.note(folder, made_by="help")
+    (folder / "index.html").write_text("the last run's")
+
+    def daemon():  # its first scan: what is already drawn is old news
+        service, sender = manager(tmp_path, Watcher(), [100.0])
+        service.scratch, service.shoot = root, lambda _item: None
+        service.store.upsert(subscription())
+        service.landed()
+        return service, sender
+
+    service, sender = daemon()
+    help_session._anew(folder, tmp_path / "help.json", "%1")
+    service.landed()
+    (folder / "index.html").write_text("this run's")
+    help_session.help_page.note(folder, updating="")
+    service.landed()
+    service.landed()
+    _, after_restart = daemon()
+    assert [(p["tag"], p["url"]) for p in sender.payloads] == [
+        ("scratch:help", "/m#view=scratch&open=%2Fscratch%2Fhelp%2F")]
+    assert [n["url"] for n in service.news] == [sender.payloads[0]["url"]]
+    assert after_restart.payloads == []
