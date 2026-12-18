@@ -1078,6 +1078,67 @@ def test_server_handoff_lifecycle_guards_and_pending_lineage(tmp_path, monkeypat
         assert r.status_code == 500
         assert set(handoff.handoffs_dir().glob("*.md")) == before_files
 
+    # 9. Repointing the source account symlink during compaction refuses direct handoff (409),
+    # and repointing during Full transcript startup preserves the pre-move account in lineage.
+    acct_a = tmp_path / "live-acct-a"
+    acct_b = tmp_path / "live-acct-b"
+    acct_a.mkdir()
+    acct_b.mkdir()
+    alias = tmp_path / "live-acct-alias"
+    alias.symlink_to(acct_a)
+    live_c = handoff.LiveAgent("claude", 6400, "800")
+    alias_sess = expunge.Session("claude", SID, alias, alias / "idx", 6400, "800")
+    with monkeypatch.context() as mp:
+        mp.setattr(handoff, "live_agent", lambda p: (
+            live_c if p.id == "%9" else handoff.LiveAgent("codex", 9999, "99001")
+        ))
+        mp.setattr(expunge, "identify", lambda *_a, **_kw: alias_sess)
+        mp.setattr(accounts, "files", lambda _s, _r: [])
+        before_files = set(handoff.handoffs_dir().glob("*.md"))
+
+        def repoint_during_compaction(*_a, **_kw):
+            alias.unlink()
+            alias.symlink_to(acct_b)
+            return {
+                "goal": "Check drip sensor", "completed": [], "decisions": [],
+                "state": "Mid-check", "files": [], "next_step": "Verify",
+            }
+
+        mp.setattr(llm, "classify_text", repoint_during_compaction)
+        r_repoint = client.post("/api/panes/%259/move", json={
+            "mode": "handoff", "birth": "4242", "agent": "codex", "dir": str(codex_dir),
+            "session_id": SID, "agent_token": live_c.token,
+        })
+        assert r_repoint.status_code == 409
+        assert set(handoff.handoffs_dir().glob("*.md")) == before_files
+
+        # Reset alias -> acct_a, then repoint to acct_b during native _started():
+        # lineage MUST still attribute the move to acct_a, not acct_b.
+        alias.unlink()
+        alias.symlink_to(acct_a)
+        native_alias_sid = "55555555-6666-4777-8888-999999999999"
+        nat_sess = expunge.Session("claude", native_alias_sid, alias, alias / "idx", 6400, "800")
+        real_readlink = os.readlink
+        mp.setattr(os, "readlink", lambda p: (
+            str(tmp_path) if "/cwd" in str(p) else real_readlink(p)
+        ))
+        mp.setattr(agent_move, "move", lambda *_a, **_kw: "codex-imported-alias")
+        mp.setattr(server, "_pane_session", lambda *_a: (_pane(cwd=str(tmp_path)), nat_sess, {}))
+
+        def repoint_during_start(*_a, **_kw):
+            alias.unlink()
+            alias.symlink_to(acct_b)
+            return True
+
+        mp.setattr(server, "_started", repoint_during_start)
+        r_nat_alias = client.post("/api/panes/%259/move", json={
+            "mode": "native", "birth": "4242", "agent": "codex", "dir": str(codex_dir),
+            "session_id": native_alias_sid, "agent_token": live_c.token,
+        })
+        assert r_nat_alias.status_code == 200
+        rows = handoff.lineage(native_alias_sid)
+        assert len(rows) == 1 and rows[0]["from_account"] == os.path.realpath(acct_a)
+
 
 def test_expunge_and_handoff_move_race_serialized_on_lock(tmp_path, monkeypatch):
     """Pause handoff AFTER final source revalidation (inside _EXPUNGE_HANDOFF / save_brief),

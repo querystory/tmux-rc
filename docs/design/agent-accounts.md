@@ -271,13 +271,17 @@ the menu was drawn for, and it is audited with the session id and the target dir
 
 ## Moving a session to another agent
 
-Pane "…" → **Move to another agent…** carries a Claude Code conversation to Codex, or a
-Codex one to Claude Code, on one of the other agent's signed-in accounts. It is the same
-sheet, endpoint and guarantees as an account move (one request bound to the incarnation and
-session, one move at a time, the PATH check, a new window in the same session and cwd, the
-audit, **Exit the old pane**, never a kill); only what lands on the target differs. An
-earlier plan sent a short handoff file instead; the conversation itself replaced it once
-Codex's importer turned out to be scriptable with a session's path.
+Pane "…" → **Move to another agent…** carries a conversation to another harness — either as
+an **AI Handoff** (across all supported harnesses, see
+[cross-harness handoff](cross-harness-handoff.md)) or as a **Full transcript** port between
+Claude Code and Codex on one of the other agent's signed-in accounts. It shares the move
+endpoint and guardrails (bound to the live incarnation and session, one move at a time, the
+PATH check, a new window in the same session and cwd, audit logging, never a kill), except
+that closing the old window is left manual after either cross-agent method so unsent drafts
+in the source composer are never submitted; **Exit the old pane** remains available for
+same-agent account moves. An earlier plan sent a short handoff file instead; the
+conversation itself replaced it once Codex's importer turned out to be scriptable with a
+session's path.
 
 The target gets the conversation itself, not a summary. The person's messages and the
 replies carry over word for word, each tool call and result as a text note (a result cut to

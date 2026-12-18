@@ -2316,12 +2316,13 @@ def expunge_session(pane_id: str, body: ExpungeBody, request: Request):
         try:
             with _EXPUNGE_HANDOFF:
                 agent_tok = f"{s.harness}:{s.pid}:{s.start}"
+                expunged_acct = handoff.canonical_account(s.root)
                 result = expunge.expunge(s)
                 handoff.purge_session(
                     s.session_id,
                     agent_tok,
                     harness=s.harness,
-                    account=handoff.canonical_account(s.root),
+                    account=expunged_acct,
                 )
                 _EXPUNGED_SOURCES.add((agent_tok, s.session_id))
         finally:  # the window is closed, so a failed step gets no second try to reach this
@@ -2455,11 +2456,21 @@ def _handoff_pane(
     return pane, state, session, live, cwd, live_sid
 
 
-def _reverify_source(pane_id: str, birth: str, expected_agent: str, expected_sid: str) -> None:
-    """Re-verify the pane, foreground agent, and live conversation after capture/compaction."""
-    _handoff_pane(
+def _reverify_source(
+    pane_id: str,
+    birth: str,
+    expected_agent: str,
+    expected_sid: str,
+    expected_account: str = "",
+) -> None:
+    """Re-verify the pane, foreground agent, conversation, and canonical source account."""
+    _, _, session, _, _, _ = _handoff_pane(
         pane_id, birth, expected_sid, expected_agent, check_session=True,
     )
+    if expected_account:
+        live_acct = handoff.canonical_account(session.root) if session else ""
+        if live_acct != expected_account:
+            raise HTTPException(409, "the source account changed while moving; reopen Move")
 
 
 def _pane_prs(pane_id: str, session: expunge.Session | None) -> list[str]:
@@ -2546,6 +2557,7 @@ def handoff_preview(pane_id: str, body: HandoffPreviewBody, request: Request):
     path = env["PATH"] if "PATH" in env else tmux.server_path()
     tool = live.tool
     title = state.get("title") or pane.title or ""
+    source_acct = handoff.canonical_account(session.root) if session else ""
     try:
         source = handoff.extract_source(
             replace(pane, cwd=cwd), tool, title=title, session=session,
@@ -2555,8 +2567,8 @@ def handoff_preview(pane_id: str, body: HandoffPreviewBody, request: Request):
             raise ValueError(  # noqa: TRY301
                 "the conversation in this pane changed during extraction; reopen Move to confirm"
             )
-        # Re-verify pane + live foreground agent + conversation AFTER capture and BEFORE sending.
-        _reverify_source(pane.id, body.birth, live.token, live_sid)
+        # Re-verify pane + live foreground agent + conversation + account before sending.
+        _reverify_source(pane.id, body.birth, live.token, live_sid, source_acct)
         if body.expected_evidence and source.evidence_kind != body.expected_evidence:
             raise ValueError(  # noqa: TRY301
                 "the source evidence changed since consent was shown; reopen Move to confirm"
@@ -2619,6 +2631,7 @@ def _move_handoff(pane_id: str, body: MoveBody, request: Request):
     title = state.get("title") or pane.title or ""
     edited = body.brief is not None
     source_sid = live_sid
+    source_acct = handoff.canonical_account(session.root) if session else ""
     if edited:
         brief = (body.brief or "").strip()
         if not brief:
@@ -2633,7 +2646,7 @@ def _move_handoff(pane_id: str, body: MoveBody, request: Request):
                 raise ValueError(  # noqa: TRY301
                     "the conversation changed during extraction; reopen Move to confirm"
                 )
-            _reverify_source(pane.id, body.birth, live.token, live_sid)
+            _reverify_source(pane.id, body.birth, live.token, live_sid, source_acct)
             source_sid = source.session_id or source_sid
             if body.expected_evidence and source.evidence_kind != body.expected_evidence:
                 raise ValueError(  # noqa: TRY301
@@ -2665,10 +2678,9 @@ def _move_handoff(pane_id: str, body: MoveBody, request: Request):
     # cannot save a brief or launch after the source session was expunged.
     with _EXPUNGE_HANDOFF:
         try:
-            _reverify_source(pane.id, body.birth, live.token, live_sid)
+            _reverify_source(pane.id, body.birth, live.token, live_sid, source_acct)
         except HTTPException as e:
             _refuse(request, "move_session", detail, e.status_code, e.detail)
-        source_acct = handoff.canonical_account(session.root) if session else ""
         try:
             hid, brief_path = handoff.save_brief(exact_brief, {
                 "from_harness": tool,
@@ -2758,6 +2770,7 @@ def _move(pane_id: str, body: MoveBody, request: Request):
     if not (profile and profile["signed_in"]):
         _refuse(request, "move_session", detail, 404, "not a signed-in account")
     detail = f"session={s.session_id} {detail}"
+    source_acct = handoff.canonical_account(s.root)
     target, agent = Path(profile["dir"]), accounts.RESUME[to][0]
     if to == s.harness and target.samefile(s.root):  # whatever the spelling, link or mount
         _refuse(request, "move_session", detail, 409, "the session is already on that account")
@@ -2819,7 +2832,7 @@ def _move(pane_id: str, body: MoveBody, request: Request):
                     "mode": "native",
                     "from_harness": s.harness,
                     "from_session": s.session_id,
-                    "from_account": handoff.canonical_account(s.root),
+                    "from_account": source_acct,
                     "from_pane": pane.id,
                     "to_harness": to,
                     "to_pane": new,
