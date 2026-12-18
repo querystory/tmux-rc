@@ -328,9 +328,9 @@ See [docs/design/deployment.md](docs/design/deployment.md) for why user units + 
 ### Run without cloning
 
 `uv` installs straight from the git repo — no manual clone or checkout to
-manage. The wheel bundles the phone UI, so this is fully self-contained (`openbus` is a
-console script; reload defaults off when installed). You still need `tmux` and, for
-summaries and answers, a model key or Vertex credentials **on the machine** — `uvx`
+manage. The wheel bundles the phone UI, so this is fully self-contained (`openbus`, or
+its old name `tmux-rc`, is a console script; reload defaults off when installed). You still
+need `tmux` and, for summaries and answers, a model key or Vertex credentials **on the machine** — `uvx`
 fetches the code, not your credentials. A Gemini key in `~/.config/tmux-rc/openai.env`
 ([Quick start](#quick-start) step 3) is read here too, with nothing else to set; with no
 credentials at all, add `TMUXRC_NO_LLM=1` as Quick start does.
