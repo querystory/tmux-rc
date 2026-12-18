@@ -265,9 +265,11 @@ def highlighted_row(visible: str, prompt: str, options: list) -> str | None:
     """The one option the live picker's highlighted row under prompt names, or None."""
     live = _live_prompt(visible, prompt)
     row = live and _drawn_row(visible, live)
-    if row is None:
-        return None
-    label = row["label"]
+    return None if row is None else _named(row["label"], options)
+
+
+def _named(label: str, options: list) -> str | None:
+    """The one option a row as drawn names, or None."""
     # A stepper row draws its value between ←/→ arrows ("Autocompact at ‹ 400k › tokens")
     # that its option leaves out; read so only where the row as drawn names no option. Any
     # exact match wins before a looser one: "Yes" is not also the start of "Yes please", nor
@@ -282,6 +284,33 @@ def highlighted_row(visible: str, prompt: str, options: list) -> str | None:
 
 
 _STEPPER_RE = re.compile(r"‹ (.*?) ›")
+
+
+def marked_row(visible: str, prompt: str, options: list) -> int | None:
+    """The option whose row alone carries a mark, in a live picker whose highlight is no
+    prompt glyph (a radio dot, an arrow): each option names one row of its own, and every
+    other row draws the same marks ahead of its label (a frame, nothing at all). With two
+    rows the other draws none: two different marks do not say which is the highlight. Only
+    characters count, never colour: the digest /send holds a walk to has none, so a moved
+    colour highlight would hash alike. The model's index is acted on only where it agrees
+    with this, as its index alone is wrong once such a highlight moves."""
+    live = _live_prompt(visible, prompt)
+    if (not live or not all(isinstance(option, str) for option in options)
+            or len(set(options)) != len(options)):
+        return None
+    marks: dict[int, list[str]] = {}
+    for line in visible[live[0].end():live[1]].split("\n"):
+        start = next((i for i, c in enumerate(line) if c.isalpha()), len(line))
+        named = _named(line[start:].rstrip(" \t│┃╎"), options)
+        if named is not None:  # its marks, less the spaces and a row number
+            marks.setdefault(options.index(named), []).append(
+                "".join(c for c in line[:start] if not (c.isspace() or c.isdigit() or c in ".)")))
+    if sorted(marks) != list(range(len(options))) or any(len(m) > 1 for m in marks.values()):
+        return None
+    drawn = [m for (m,) in marks.values()]
+    alone = [i for i, mark in enumerate(drawn) if mark and drawn.count(mark) == 1
+             and len({*drawn[:i], *drawn[i + 1:]}) == 1 and (len(drawn) > 2 or not drawn[1 - i])]
+    return alone[0] if len(alone) == 1 else None
 
 
 def _beside(drawn: str, option: str) -> bool:
@@ -602,7 +631,7 @@ def _occurrences(prompt: str, visible: str, *, row: bool = False) -> list[re.Mat
              .join(re.escape(w[:-1]).replace(r"\-", r"-(?:[ \t]*\n[ \t]*)?") + re.escape(w[-1])
                    for w in prompt.split()))
     if row:
-        words = (rf"^[ \t│┃╎]*(?:⌕[ \t]*)?{words}(?:[ \t]*{_LIVE_COUNT})?"
+        words = (rf"^[ \t│┃╎]*(?:⌕[ \t]*|[^\w\s│┃╎][ \t]+)?{words}(?:[ \t]*{_LIVE_COUNT})?"
                  r"(?=[ \t│┃╎]*$|(?<=[?.!])[ \t]+\S)")
     return list(re.finditer(words, visible, re.IGNORECASE | re.MULTILINE))
 
@@ -1618,6 +1647,10 @@ def classify(  # noqa: PLR0913
             row = highlighted_row(visible, asked, rows)
             if row:
                 question.update(selected=rows.index(row), picker=read.digest)
+            # No prompt glyph marks the highlight: the model's index, where the screen agrees.
+            elif (read.position is None and type(question.get("selected")) is int
+                  and marked_row(visible, asked, rows) == question["selected"]):
+                question["picker"] = read.digest
             # A repeated title is told apart only by its position, so a list with one is
             # bound to the screen wherever the highlight sits, a unique title included.
             if (read.position is not None and llm_fn
