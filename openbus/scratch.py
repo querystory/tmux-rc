@@ -369,6 +369,15 @@ def _move(name: str, src: int, dst: int, action: str) -> bool:
     if action == "delete":
         shutil.rmtree(name, dir_fd=src)
         return True
+    folder = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=src)
+    try:  # never from under a maker changing it (locked): its checks hold while it does
+        fcntl.flock(folder, fcntl.LOCK_EX)
+        return _rename(name, src, dst)
+    finally:
+        os.close(folder)
+
+
+def _rename(name: str, src: int, dst: int) -> bool:
     raw = os.fsencode(name)
     if _RENAMEAT2:
         if _RENAMEAT2(src, raw, dst, raw, 1) == 0:  # 1: RENAME_NOREPLACE

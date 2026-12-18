@@ -65,3 +65,15 @@ def test_the_archive_is_its_own_gallery(tmp_path):
     assert page.startswith('<!doctype html><html class="archived">') and 'data-name="old"' in page
     assert 'href=".archive/old/"' in page  # its own link, even once "old" is taken again
     assert 'data-name="old"' not in scratch.page(tmp_path, [], [], style)
+
+
+def test_a_folder_its_maker_holds_is_archived_once_it_lets_go(tmp_path):
+    import threading
+    _folder(tmp_path, "page")
+    with scratch.locked(tmp_path / "page"):  # a maker checking, then changing, its page
+        moving = threading.Thread(target=scratch.act, args=(tmp_path, "archive", ["page"]))
+        moving.start()
+        moving.join(0.3)
+        assert (tmp_path / "page" / "index.html").is_file()
+    moving.join(5)
+    assert (tmp_path / ".archive" / "page" / "index.html").is_file()
