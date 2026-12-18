@@ -260,7 +260,8 @@ def _snooze(fleet: Fleet, trace: Trace):
             return "not_found"
         if not Watcher._is_needs_you(fleet.panes[pane]):
             return "not_needs_you"
-        hours = None if until is None else round((until - time.time()) / 3600, 1)
+        # Seconds pass between setting the deadline and this: an hour asked is 0.999... here.
+        hours = None if until is None else round((until - time.time()) / 3600, 3)
         trace.snoozes.append((trace.turn, pane, hours))
         fleet.panes[pane]["snooze"] = {"until": until}  # shown as snoozed from here on
         fleet.version += 1
