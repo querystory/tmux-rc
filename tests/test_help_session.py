@@ -30,12 +30,17 @@ def tap(tmp_path, monkeypatch, request):
 
     usage = []
 
+    def send(*a):
+        sent.append(a)
+        go.then()
+
     def go(**state):
         """One tap, with the Help session (when there is one) reading as `state`."""
         pane = help_session.session()
         mine = [{"pane_id": pane[0], "birth": pane[1], "tool": "claude", **state}] if pane else []
         return help_session.start(LAUNCHER, scratch, [here, *mine], "http://127.0.0.1:1", usage,
-                                  lambda *a: sent.append(a))
+                                  send)
+    go.then = lambda: None  # what the session does at once
     go.sent, go.page, go.work, go.usage = sent, scratch / "help", work, usage
     return go
 
@@ -89,6 +94,16 @@ def waits(tap):
     assert meta(tap)["updating"]
     i = scratch.read(tap.page.parent, tap.page)
     assert i["pending"] and i["revising"] and time.time() - i["created"] < 60
+
+
+def test_a_run_that_lands_before_the_tap_returns_stays_landed(tap):
+    tap()
+    old_page(tap)
+    help_session._asked = 0.0
+    tap.then = lambda: help_session.help_page.note(tap.page, updating="", description="Done")
+    tap(activity="idle")
+    assert meta(tap)["description"] == "Done"
+    assert "updating" not in meta(tap)
 
 
 def test_each_run_starts_without_the_last_ones_data(tap):
