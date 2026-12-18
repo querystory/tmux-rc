@@ -15,6 +15,20 @@ document.addEventListener("click", (e) => {
   } else if (framed && a.matches(".send")) go({ intent: "send", pane: a.dataset.pane, text: a.dataset.text, asked: a.dataset.asked, birth: a.dataset.birth });
   else if (framed && a.getAttribute("href").startsWith("/m/#pane=")) go({ pane: new URLSearchParams(a.hash.slice(1)).get("pane") });
 });
+// A decision is answered once every pane its buttons send to has moved on since the page was
+// made (a new process, another question, or none): the app says which (app.js tellMoved), however
+// they were answered, here or anywhere else.
+const sends = all(".send");
+if (framed && sends.length) parent.postMessage({ watch: sends.map(({ dataset: { pane, asked, birth } }) => ({ pane, asked, birth })) }, "*");
+addEventListener("message", ({ source, data }) => {
+  if (source !== parent || !Array.isArray(data?.moved)) return;
+  for (const dec of all(".dec")) {
+    const mine = all(".send", dec), wt = dec.querySelector(".wt"), done = !!mine.length && mine.every((a) => data.moved[sends.indexOf(a)] === true);
+    wt.dataset.was ??= wt.textContent;
+    wt.textContent = done ? "Answered" : wt.dataset.was;
+    for (const n of [dec, document.getElementById(`n-${dec.id.slice(2)}`)]) n?.classList.toggle("done", done);
+  }
+});
 for (const head of all(".head")) head.onclick = () => head.setAttribute("aria-expanded", String(head.parentNode.classList.toggle("open")));
 
 // The map's wires, from box to box: each box's wires leave and land spread over its side.
