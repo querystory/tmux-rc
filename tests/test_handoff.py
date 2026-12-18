@@ -384,6 +384,48 @@ def test_foreground_only_fd_lookup_ambiguity_and_opencode_picker_safety(tmp_path
     ))
     assert handoff.live_agent(same_tty_pane) == handoff.LiveAgent("omp", 5351, "815")
 
+    # Intervening helper between interpreter launcher and native grandchild of the same harness
+    # (node codex -> claude helper -> native codex) MUST NOT promote the innermost codex.
+    inter_pane = _pane(pid="5360", cwd=str(tmp_path), title="codex", cmd="node")
+    monkeypatch.setattr(tmux, "processes", lambda _p: ["5360", "5361", "5362", "5363"])
+    monkeypatch.setattr(tmux, "proc_stat", lambda p: (
+        ["S", "1", "5360", "5360", "34816", "5361", *["0"] * 16] if str(p) == "5360"
+        else ["S", "5360", "5361", "5360", "34816", "5361", *["0"] * 13, "821", "0", "0"]
+        if str(p) == "5361"
+        else ["S", "5361", "5361", "5360", "34816", "5361", *["0"] * 13, "822", "0", "0"]
+        if str(p) == "5362"
+        else ["S", "5362", "5361", "5360", "34816", "5361", *["0"] * 13, "823", "0", "0"]
+        if str(p) == "5363" else []
+    ))
+    monkeypatch.setattr(tmux, "proc_read", lambda p, what: (
+        "node" if (str(p) == "5361" and what == "comm")
+        else "claude" if (str(p) == "5362" and what == "comm")
+        else "codex" if (str(p) == "5363" and what == "comm") else ""
+    ))
+    monkeypatch.setattr(tmux, "program", lambda p: (
+        "codex" if str(p) in ("5361", "5363")
+        else "claude" if str(p) == "5362" else "bash"
+    ))
+    assert handoff.live_agent(inter_pane) == handoff.LiveAgent("codex", 5361, "821")
+
+    # Two independent agents sharing the pane's foreground process group -> refuse to guess (None)
+    ambig_pane = _pane(pid="5500", cwd=str(tmp_path), title="work", cmd="bash")
+    monkeypatch.setattr(tmux, "processes", lambda _p: ["5500", "5501", "5502"])
+    monkeypatch.setattr(tmux, "proc_stat", lambda p: (
+        ["S", "1", "5500", "5500", "34816", "5500", *["0"] * 16] if str(p) == "5500"
+        else ["S", "5500", "5500", "5500", "34816", "5500", *["0"] * 13, "831", "0", "0"]
+        if str(p) == "5501"
+        else ["S", "5500", "5500", "5500", "34816", "5500", *["0"] * 13, "832", "0", "0"]
+    ))
+    monkeypatch.setattr(tmux, "proc_read", lambda p, what: (
+        "claude" if (str(p) == "5501" and what == "comm")
+        else "codex" if (str(p) == "5502" and what == "comm") else ""
+    ))
+    monkeypatch.setattr(tmux, "program", lambda p: (
+        "claude" if str(p) == "5501" else "codex" if str(p) == "5502" else "bash"
+    ))
+    assert handoff.live_agent(ambig_pane) is None
+
     # Terminal foreground job changes between pane stat read and candidate stat read:
     # candidate's own stat[2] != stat[5] MUST reject it even if pane stat had stale tpgid=5401.
     race_pane = _pane(pid="5400", cwd=str(tmp_path), title="claude", cmd="claude")
@@ -398,21 +440,32 @@ def test_foreground_only_fd_lookup_ambiguity_and_opencode_picker_safety(tmp_path
     monkeypatch.setattr(tmux, "program", lambda p: "claude" if str(p) == "5401" else "bash")
     assert handoff.live_agent(race_pane) is None
 
-    # Atomic _capture_screen queries #{history_size} and capture-pane in ONE tmux command queue
-    # and sets truncated=True when either history > SCREEN_LINES or text > SCREEN_CHARS.
+    # Atomic _capture_screen queries #{history_size} and capture-pane in ONE tmux command queue,
+    # materializes OSC 8 links, trims trailing tmux newline before the 32k cap, and flags cuts.
     monkeypatch.undo()
     tmux_calls: list[list[str]] = []
 
     def fake_tmux_run(argv):
         tmux_calls.append(list(argv))
-        return f"{handoff.SCREEN_LINES + 50}\nshort screen lines"
+        return (
+            f"{handoff.SCREEN_LINES + 50}\n"
+            "\x1b]8;;https://example.invalid/pr/42\x1b\\PR #42\x1b]8;;\x1b\\\n"
+        )
 
     monkeypatch.setattr(tmux, "_run", fake_tmux_run)
     hist_src = handoff.extract_source(_pane(cwd=str(tmp_path), cmd="opencode"), "opencode",
                                       agent=oc_agent)
     assert len(tmux_calls) == 1
-    assert "#{history_size}" in tmux_calls[0] and "capture-pane" in tmux_calls[0]
+    assert "#{history_size}" in tmux_calls[0] and "-e" in tmux_calls[0]
+    assert "https://example.invalid/pr/42" in hist_src.screen_tail
     assert hist_src.truncated is True and handoff.select_evidence(hist_src)[1] is True
+
+    # Exact SCREEN_CHARS visible characters + trailing tmux newline is NOT cut or marked trimmed
+    exact = "a" * handoff.SCREEN_CHARS
+    monkeypatch.setattr(tmux, "_run", lambda _argv: f"0\n{exact}\n")
+    exact_src = handoff.extract_source(_pane(cwd=str(tmp_path), cmd="opencode"), "opencode",
+                                       agent=oc_agent)
+    assert exact_src.truncated is False and exact_src.screen_tail == exact
 
     monkeypatch.setattr(tmux, "_run", lambda _argv: "0\n" + ("s" * (handoff.SCREEN_CHARS + 500)))
     cut_src = handoff.extract_source(_pane(cwd=str(tmp_path), cmd="opencode"), "opencode",
@@ -746,11 +799,24 @@ def test_save_prune_pre_session_purge_and_strict_launch_argv(tmp_path, monkeypat
         "id": conv_a_id, "at": int(time.time()),
         "from_session": "conv-A", "from_agent": "claude:4243:100",
     })
-    assert handoff.purge_session(SID, "claude:4243:100") == 2
+    # Surviving copy on ANOTHER account with the SAME SID survives expunging the original account
+    copy_id, copy_path = handoff.save_brief(
+        "Handoff from Claude Code:\nOther account copy",
+        {"from_harness": "claude", "from_session": SID,
+         "from_account": "/home/u/.claude-work", "from_agent": "claude:9999:200"},
+    )
+    handoff.record_lineage({
+        "id": copy_id, "at": int(time.time()), "from_harness": "claude",
+        "from_session": SID, "from_account": "/home/u/.claude-work",
+    })
+    assert handoff.purge_session(
+        SID, "claude:4243:100", harness="claude", account="/home/u/.claude",
+    ) == 2
     assert not path.exists() and not pre_path.exists()
-    assert conv_a_path.exists()
+    assert conv_a_path.exists() and copy_path.exists()
     assert all(r["id"] != pre_id for r in handoff.lineage())
     assert any(r["id"] == conv_a_id for r in handoff.lineage())
+    assert any(r["id"] == copy_id for r in handoff.lineage())
 
     # Purge propagates OSError instead of swallowing deletion failure
     _, path2 = handoff.save_brief("Handoff from Claude Code:\nDo Z", {"from_session": SID})
@@ -828,7 +894,7 @@ def _setup_server_env(tmp_path, monkeypatch, *, live=LIVE_OMP):
     ))
     monkeypatch.setattr(tmux, "pane_dead", lambda _id: False)
     monkeypatch.setattr(tmux, "show_env", lambda _s=None: {"PATH": str(bin_dir)})
-    monkeypatch.setattr(tmux, "capture_pane", lambda _id, lines=2000: "Working on drip sensor")
+    monkeypatch.setattr(tmux, "capture_pane", lambda _id, **_kw: "Working on drip sensor")
     monkeypatch.setattr(handoff, "_capture_screen", lambda _id: ("Working on drip sensor", False))
     monkeypatch.setattr(handoff, "live_agent", lambda p: (
         live if p.id == "%9" else handoff.LiveAgent("codex", 9999, "99001")
@@ -989,16 +1055,37 @@ def test_server_handoff_lifecycle_guards_and_pending_lineage(tmp_path, monkeypat
         assert r.status_code == 500
         assert set(handoff.handoffs_dir().glob("*.md")) == before_files
 
-    # 9. Exit enforces live agent_token
+    # 9. Exit enforces live agent_token AND proven-empty composer (refuses drafts & unknown prompts)
     assert client.post("/api/panes/%259/exit",
                        json={"birth": "4242", "session_id": ""}).status_code == 400
     assert client.post("/api/panes/%259/exit", json={
         "birth": "4242", "session_id": "", "agent_token": "omp:9999:1",
     }).status_code == 409
+    # omp has no verified empty-composer geometry -> refuses 409 rather than risking draft submit
     assert client.post("/api/panes/%259/exit", json={
         "birth": "4242", "session_id": "", "agent_token": LIVE_OMP.token,
-    }).status_code == 200
-    assert sent == {"pid": "%9", "keys": "/exit"}
+    }).status_code == 409
+    assert sent == {}
+
+    # Unbound Claude pane: refuses when an unsent draft is in the composer; succeeds when empty
+    live_c = handoff.LiveAgent("claude", 4250, "905")
+    with monkeypatch.context() as mp:
+        mp.setattr(handoff, "live_agent", lambda p: (
+            live_c if p.id == "%9" else handoff.LiveAgent("codex", 9999, "99001")
+        ))
+        mp.setattr(expunge, "identify", lambda *_a, **_kw: (_ for _ in ()).throw(expunge.Empty("")))
+        mp.setattr(tmux, "capture_pane",
+                   lambda *_a, **_kw: "❯ please refactor valve.py\n──────────\n")
+        assert client.post("/api/panes/%259/exit", json={
+            "birth": "4242", "session_id": "", "agent_token": live_c.token,
+        }).status_code == 409
+        assert sent == {}
+
+        mp.setattr(tmux, "capture_pane", lambda *_a, **_kw: "❯ \n──────────\n")
+        assert client.post("/api/panes/%259/exit", json={
+            "birth": "4242", "session_id": "", "agent_token": live_c.token,
+        }).status_code == 200
+        assert sent == {"pid": "%9", "keys": "/exit"}
 
 
 def test_expunge_and_handoff_move_race_serialized_on_lock(tmp_path, monkeypatch):

@@ -89,6 +89,7 @@ from . import (  # noqa: E402
     accounts,
     agent_history,
     agent_move,
+    classify,
     export,
     expunge,
     fit,
@@ -2318,7 +2319,9 @@ def expunge_session(pane_id: str, body: ExpungeBody, request: Request):
             with _EXPUNGE_HANDOFF:
                 agent_tok = f"{s.harness}:{s.pid}:{s.start}"
                 result = expunge.expunge(s)
-                handoff.purge_session(s.session_id, agent_tok)
+                handoff.purge_session(
+                    s.session_id, agent_tok, harness=s.harness, account=str(s.root),
+                )
                 _EXPUNGED_SOURCES.add((agent_tok, s.session_id))
         finally:  # the window is closed, so a failed step gets no second try to reach this
             stale.expunged(s.session_id)
@@ -2668,6 +2671,7 @@ def _move_handoff(pane_id: str, body: MoveBody, request: Request):
             hid, brief_path = handoff.save_brief(exact_brief, {
                 "from_harness": tool,
                 "from_session": source_sid,
+                "from_account": str(session.root) if session else "",
                 "from_agent": live.token,
                 "from_pane": pane.id,
                 "to_harness": to,
@@ -2708,6 +2712,7 @@ def _move_handoff(pane_id: str, body: MoveBody, request: Request):
                     "mode": "handoff",
                     "from_harness": tool,
                     "from_session": source_sid,
+                    "from_account": str(session.root) if session else "",
                     "from_agent": live.token,
                     "from_pane": pane.id,
                     "to_harness": to,
@@ -2812,6 +2817,7 @@ def _move(pane_id: str, body: MoveBody, request: Request):
                     "mode": "native",
                     "from_harness": s.harness,
                     "from_session": s.session_id,
+                    "from_account": str(s.root),
                     "from_pane": pane.id,
                     "to_harness": to,
                     "to_pane": new,
@@ -2828,9 +2834,24 @@ def _exit_target(pane_id: str, birth: str, session_id: str, agent_token: str = "
     if not session_id and not agent_token:
         raise HTTPException(400, "session_id or agent_token is required")
     if session_id and not agent_token:
-        pane, _, _ = _pane_session(pane_id, birth, session_id)
-        return pane
-    pane, _, _, _, _, _ = _handoff_pane(pane_id, birth, session_id, agent_token, check_session=True)
+        pane, s, _ = _pane_session(pane_id, birth, session_id)
+        tool = s.harness
+    else:
+        pane, _, _, live, _, _ = _handoff_pane(
+            pane_id, birth, session_id, agent_token, check_session=True,
+        )
+        tool = live.tool
+    # Refuse automated /exit unless the agent's composer is proven empty: typing /exit after an
+    # unsent draft would append it to the draft and submit it to the source model.
+    try:
+        screen = tmux.capture_pane(pane.id, mark_dim=True)
+    except (OSError, subprocess.CalledProcessError) as e:
+        raise HTTPException(409, "could not verify the old pane's prompt; close it manually") from e
+    if not classify._empty_composer(screen, tool):  # noqa: SLF001 - shared composer geometry check
+        raise HTTPException(
+            409,
+            "the old pane is not at an empty prompt (or has an unsent draft); close it manually",
+        )
     return pane
 
 

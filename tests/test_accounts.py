@@ -750,6 +750,7 @@ def test_a_move_whose_agent_cannot_start_copies_nothing(home, moving, monkeypatc
 
 def test_exit_types_the_agents_own_exit_into_that_pane_only(client, moving, monkeypatch):
     sent = []
+    monkeypatch.setattr(T, "capture_pane", lambda *_a, **_k: "❯ \n──────────\n")
     monkeypatch.setattr(T, "send_keys", lambda *a, **k: sent.append((a, k)))
     def exit_():
         return client.post("/api/panes/%9/exit", json={"birth": "1", "session_id": SID})

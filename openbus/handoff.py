@@ -193,19 +193,28 @@ def live_agent(pane: tmux.Pane) -> LiveAgent | None:
         return False
 
     outer_pids = [pid for pid in found if not has_candidate_ancestor(pid)]
-    root_pid = outer_pids[0] if outer_pids else next(iter(found))
+    if len(outer_pids) != 1:
+        return None
+    root_pid = outer_pids[0]
     _, root_agent, root_is_interp = found[root_pid]
     if root_is_interp:
-        # Prefer a native child binary of the SAME harness (e.g. npm Codex node wrapper -> codex).
+        # Prefer a single native child binary of the SAME harness (e.g. npm Codex node wrapper ->
+        # codex), stopping if any intervening agent candidate sits between them.
+        native_children: list[LiveAgent] = []
         for pid, (ppid, agent, is_interp) in found.items():
             if pid != root_pid and not is_interp and agent.tool == root_agent.tool:
                 cur, seen = ppid, {pid}
                 while cur and cur not in seen:
                     if cur == root_pid:
-                        return agent
+                        native_children.append(agent)
+                        break
+                    if cur in found:
+                        break
                     seen.add(cur)
                     pstat = tmux.proc_stat(cur)
                     cur = int(pstat[1]) if len(pstat) > 1 and pstat[1].isdigit() else 0
+        if len(native_children) == 1:
+            return native_children[0]
     return root_agent
 
 
@@ -793,13 +802,14 @@ def pane_session_id(
 
 def _capture_screen(pane_id: str) -> tuple[str, bool]:
     """Capture visible screen plus up to SCREEN_LINES scrollback rows AND read #{history_size}
-    in one atomic tmux command queue so trimming reflects the exact captured snapshot."""
+    in one atomic tmux command queue, reusing tmux's OSC 8 link and ANSI normalization."""
     out = tmux._run([  # noqa: SLF001 - single atomic tmux queue like capture_pane(mark_dim=True)
         "display-message", "-p", "-t", pane_id, "#{history_size}",
-        ";", "capture-pane", "-p", "-J", "-t", pane_id, "-S", f"-{SCREEN_LINES}",
+        ";", "capture-pane", "-p", "-J", "-e", "-t", pane_id, "-S", f"-{SCREEN_LINES}",
     ])
     size_s, _, body = out.partition("\n")
     hist = int(size_s.strip()) if size_s.strip().isdigit() else 0
+    body = tmux._ANSI.sub("", tmux._materialize_links(body)).rstrip("\n")  # noqa: SLF001
     trimmed = hist > SCREEN_LINES or len(body) > SCREEN_CHARS
     return (body[-SCREEN_CHARS:] if len(body) > SCREEN_CHARS else body), trimmed
 
@@ -1359,19 +1369,33 @@ def _brief_meta(path: Path) -> dict:
     return meta if isinstance(meta, dict) else {}
 
 
-def _matches_expunge(meta: dict, session_id: str, agent_token: str) -> bool:
+def _matches_expunge(
+    meta: dict,
+    session_id: str,
+    agent_token: str,
+    harness: str = "",
+    account: str = "",
+) -> bool:
     stored_sid = str(meta.get("from_session") or "")
     if session_id and stored_sid == session_id:
-        return True
+        if harness and meta.get("from_harness") and meta.get("from_harness") != harness:
+            return False
+        return not (account and meta.get("from_account") and meta.get("from_account") != account)
     # Only match by process token for pre-conversation archives (empty from_session),
     # so expunging conversation B never deletes an earlier brief from conversation A.
     return bool(agent_token and not stored_sid and meta.get("from_agent") == agent_token)
 
 
-def purge_session(session_id: str, agent_token: str = "") -> int:
+def purge_session(
+    session_id: str,
+    agent_token: str = "",
+    *,
+    harness: str = "",
+    account: str = "",
+) -> int:
     """Delete ALL saved handoff briefs (by embedded header AND lineage) and lineage rows
-    belonging to an expunged session or its pre-conversation agent incarnation (`agent_token`).
-    Raises OSError if a matching file cannot be removed."""
+    belonging to an expunged session (scoped to its harness and account when known) or its
+    pre-conversation agent incarnation (`agent_token`). Raises OSError on removal failure."""
     if not session_id and not agent_token:
         return 0
     removed = 0
@@ -1384,7 +1408,7 @@ def purge_session(session_id: str, agent_token: str = "") -> int:
             if p.is_symlink() or not p.is_file():
                 continue
             accounts.confined([p], root)
-            if _matches_expunge(_brief_meta(p), session_id, agent_token):
+            if _matches_expunge(_brief_meta(p), session_id, agent_token, harness, account):
                 p.unlink()
                 removed += 1
         path = root / "lineage.json"
@@ -1398,7 +1422,9 @@ def purge_session(session_id: str, agent_token: str = "") -> int:
                 kept = []
                 dropped = 0
                 for r in rows:
-                    if isinstance(r, dict) and _matches_expunge(r, session_id, agent_token):
+                    if isinstance(r, dict) and _matches_expunge(
+                        r, session_id, agent_token, harness, account,
+                    ):
                         hid = str(r.get("id") or "")
                         if hid and hid.isalnum():
                             cand = root / f"{hid}.md"
