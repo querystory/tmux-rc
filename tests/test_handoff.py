@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 import pytest
 from fastapi.testclient import TestClient
 
-from openbus import accounts, expunge, handoff, llm, llm_compatible, server, stale, tmux
+from openbus import accounts, classify, expunge, handoff, llm, llm_compatible, server, stale, tmux
 
 SID = "11111111-2222-4333-8444-555555555555"
 LIVE_OMP = handoff.LiveAgent(tool="omp", pid=4243, start="90001")
@@ -271,8 +271,10 @@ def test_foreground_only_fd_lookup_ambiguity_and_opencode_picker_safety(tmp_path
     assert oc_src.session_id == "" and oc_src.evidence_kind == "screen"
     assert "Active B screen" in oc_src.screen_tail
 
-    # Suspended omp under an active bash shell (even with stale omp title) -> live_agent is None
-    bash_pane = _pane(pid="5000", cwd=str(tmp_path), title="π greenhouse", cmd="bash")
+    # Suspended omp under an active bash shell with a REAL matching omp title -> live_agent is None
+    stale_omp_title = "π ! greenhouse"
+    assert classify.OMP_TITLE_RE.match(stale_omp_title)
+    bash_pane = _pane(pid="5000", cwd=str(tmp_path), title=stale_omp_title, cmd="bash")
     monkeypatch.setattr(tmux, "processes", lambda _p: ["5000", "5001"])
     monkeypatch.setattr(tmux, "proc_stat", lambda p: (
         ["S", "1", "5000", "5000", "0", "5000", *["0"] * 16] if str(p) == "5000"
@@ -285,8 +287,8 @@ def test_foreground_only_fd_lookup_ambiguity_and_opencode_picker_safety(tmp_path
     monkeypatch.setattr(tmux, "program", lambda p: "bash" if str(p) == "5000" else "omp")
     assert handoff.live_agent(bash_pane) is None
 
-    # Unrelated foreground `node server.js` under a stale omp title -> live_agent is None
-    node_pane = _pane(pid="5100", cwd=str(tmp_path), title="π greenhouse", cmd="node")
+    # Unrelated foreground `node server.js` under a REAL matching omp title -> live_agent is None
+    node_pane = _pane(pid="5100", cwd=str(tmp_path), title=stale_omp_title, cmd="node")
     monkeypatch.setattr(tmux, "processes", lambda _p: ["5100", "5101"])
     monkeypatch.setattr(tmux, "proc_stat", lambda p: (
         ["S", "1", "5100", "5100", "0", "5101", *["0"] * 16] if str(p) == "5100"
@@ -299,9 +301,9 @@ def test_foreground_only_fd_lookup_ambiguity_and_opencode_picker_safety(tmp_path
     monkeypatch.setattr(tmux, "program", lambda p: "server.js" if str(p) == "5101" else "bash")
     assert handoff.live_agent(node_pane) is None
 
-    # Two-process npm Codex layout (node wrapper + native codex child in same fg group)
-    # MUST select the native child pid so expunge.identify() matches Full transcript & AI Handoff.
-    npm_pane = _pane(pid="5200", cwd=str(tmp_path), title="codex", cmd="codex")
+    # Two-process npm Codex layout (node wrapper + native codex child) even under a stale omp title
+    # MUST select the native Codex child pid and override the stale title.
+    npm_pane = _pane(pid="5200", cwd=str(tmp_path), title=stale_omp_title, cmd="node")
     monkeypatch.setattr(tmux, "processes", lambda _p: ["5200", "5201", "5202"])
     monkeypatch.setattr(tmux, "proc_stat", lambda p: (
         ["S", "1", "5200", "5200", "0", "5201", *["0"] * 16] if str(p) == "5200"
@@ -769,7 +771,7 @@ def test_server_handoff_lifecycle_guards_and_pending_lineage(tmp_path, monkeypat
     sent: dict = {}
     monkeypatch.setattr(tmux, "send_keys", lambda pid, keys, **_kw: sent.update(pid=pid, keys=keys))
 
-    monkeypatch.setattr(server, "_EXPUNGED_SESSIONS", set())
+    monkeypatch.setattr(server, "_EXPUNGED_AGENTS", set())
     client = TestClient(server.app)
 
     # 1. Misconfigured daemon endpoint degrades cleanly
@@ -952,7 +954,7 @@ def test_expunge_and_handoff_move_race_serialized_on_lock(tmp_path, monkeypatch)
     monkeypatch.setattr(tmux, "pane_pid", lambda _id: "9999")
     monkeypatch.setattr(server, "_handoff_started", wait_for_expunge_during_start)
 
-    monkeypatch.setattr(server, "_EXPUNGED_SESSIONS", set())
+    monkeypatch.setattr(server, "_EXPUNGED_AGENTS", set())
     client = TestClient(server.app)
     results: dict[str, int] = {}
 
@@ -982,9 +984,29 @@ def test_expunge_and_handoff_move_race_serialized_on_lock(tmp_path, monkeypatch)
     assert list(handoff.handoffs_dir().glob("*.md")) == []
     assert handoff.lineage(SID) == []
 
+    # A surviving account copy with the SAME SID running in a DIFFERENT process MUST still
+    # record lineage after the original process was expunged.
+    surviving = handoff.LiveAgent("claude", 7777, "999")
+    surviving_sess = expunge.Session("claude", SID, claude_root, claude_root / "idx", 7777, "999")
+    pane_alive["yes"] = True
+    monkeypatch.setattr(handoff, "live_agent", lambda p: (
+        surviving if p.id == "%9" else handoff.LiveAgent("codex", 9999, "99001")
+    ))
+    monkeypatch.setattr(expunge, "identify", lambda *_a, **_kw: surviving_sess)
+    monkeypatch.setattr(handoff, "save_brief", real_save)
+    monkeypatch.setattr(server, "_handoff_started", lambda _pid, _to: "started")
+    r_copy = client.post("/api/panes/%259/move", json={
+        "mode": "handoff", "birth": "4242", "agent": "codex", "dir": str(codex_dir),
+        "session_id": SID, "agent_token": surviving.token,
+        "brief": "Handoff from Claude Code:\nSurviving copy",
+    })
+    assert r_copy.status_code == 200
+    assert any(row["from_session"] == SID and row["from_agent"] == surviving.token
+               for row in handoff.lineage(SID))
+
 
 def test_options_to_preview_and_session_verification_for_codex_and_freehand(tmp_path, monkeypatch):
-    monkeypatch.setattr(server, "_EXPUNGED_SESSIONS", set())
+    monkeypatch.setattr(server, "_EXPUNGED_AGENTS", set())
     client = TestClient(server.app)
     captured_payloads: list[str] = []
 

@@ -2316,9 +2316,10 @@ def expunge_session(pane_id: str, body: ExpungeBody, request: Request):
     try:
         try:
             with _EXPUNGE_HANDOFF:
+                agent_tok = f"{s.harness}:{s.pid}:{s.start}"
                 result = expunge.expunge(s)
-                handoff.purge_session(s.session_id, f"{s.harness}:{s.pid}:{s.start}")
-                _EXPUNGED_SESSIONS.add(s.session_id)
+                handoff.purge_session(s.session_id, agent_tok)
+                _EXPUNGED_AGENTS.add(agent_tok)
         finally:  # the window is closed, so a failed step gets no second try to reach this
             stale.expunged(s.session_id)
     except (OSError, expunge.Refused) as e:
@@ -2339,7 +2340,7 @@ def expunge_session(pane_id: str, body: ExpungeBody, request: Request):
 
 _MOVES = threading.Lock()
 _EXPUNGE_HANDOFF = threading.Lock()  # serializes handoff archive/launch against expunge
-_EXPUNGED_SESSIONS: set[str] = set()  # guarded by _EXPUNGE_HANDOFF; blocks late lineage writes
+_EXPUNGED_AGENTS: set[str] = set()  # expunged tool:pid:start tokens; blocks late lineage writes
 MOVE_START_S = 5.0  # how long a move holds _MOVES for its agent to show as running
 
 
@@ -2690,9 +2691,7 @@ def _move_handoff(pane_id: str, body: MoveBody, request: Request):
         )
     if hid:
         with _EXPUNGE_HANDOFF:
-            if (not source_sid or source_sid not in _EXPUNGED_SESSIONS) and (
-                brief_path is None or brief_path.exists()
-            ):
+            if live.token not in _EXPUNGED_AGENTS and (brief_path is None or brief_path.exists()):
                 lineage_warn = _record_lineage_safe({
                     "id": hid,
                     "at": int(time.time()),
@@ -2788,8 +2787,9 @@ def _move(pane_id: str, body: MoveBody, request: Request):
         raise HTTPException(500, "the session was copied, but its agent did not start")
     warning = ""
     if to != s.harness:
+        agent_tok = f"{s.harness}:{s.pid}:{s.start}"
         with _EXPUNGE_HANDOFF:
-            if s.session_id not in _EXPUNGED_SESSIONS:
+            if agent_tok not in _EXPUNGED_AGENTS:
                 warning = _record_lineage_safe({
                     "id": moved.session_id,
                     "at": int(time.time()),

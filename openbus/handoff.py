@@ -152,28 +152,25 @@ def _confine_files(paths: list[Path], root: Path) -> list[Path]:
 
 
 def live_agent(pane: tmux.Pane) -> LiveAgent | None:
-    """Live foreground agent running in `pane`, read directly from /proc (never cached state).
-    Requires a verified foreground agent match (never falls back to an active shell or unrelated
-    interpreter under a stale title), preferring native binaries over interpreter wrappers."""
-    tool = classify._host_tool(pane)  # noqa: SLF001 - shared foreground process detector
-    if tool not in HARNESSES or not pane.pid:
+    """Live foreground agent running in `pane`, read directly from /proc (never cached state
+    or stale pane titles), preferring native binaries over interpreter wrappers."""
+    if not pane.pid:
         return None
-    binary = HARNESSES[tool].binary
-    names = {tool, binary}
-    native: list[tuple[int, str]] = []
-    hosted: list[tuple[int, str]] = []
+    proc_tools = classify._PROCESS_TOOLS  # noqa: SLF001 - shared process-to-harness map
+    native: list[LiveAgent] = []
+    hosted: list[LiveAgent] = []
     for pid_s in tmux.processes(pane.pid):
         stat = tmux.proc_stat(pid_s)
         if len(stat) <= 19 or stat[0] in ("T", "t", "Z") or stat[2] != stat[5]:
             continue
         comm = tmux.proc_read(pid_s, "comm").strip()
         prog = tmux.program(pid_s)
-        if comm in names or prog in names:
+        tool = proc_tools.get(comm) or proc_tools.get(prog)
+        if tool in HARNESSES:
             bucket = hosted if tmux.is_interpreter(comm) else native
-            bucket.append((int(pid_s), stat[19]))
-    if chosen := (native or hosted):
-        return LiveAgent(tool=tool, pid=chosen[0][0], start=chosen[0][1])
-    return None
+            bucket.append(LiveAgent(tool=tool, pid=int(pid_s), start=stat[19]))
+    chosen = native or hosted
+    return chosen[0] if chosen else None
 
 
 def _proc_env(pid: int, keys: tuple[str, ...]) -> dict[str, str]:
