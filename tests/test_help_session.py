@@ -152,6 +152,20 @@ def test_a_closed_session_is_started_anew_over_the_last_page(tap):
     waits(tap)
 
 
+def test_a_launch_that_fails_can_be_tapped_again(tap, monkeypatch):
+    opened = live.open_window
+
+    def fail(*_a, **_k):
+        raise RuntimeError("no window")
+    monkeypatch.setattr(live, "open_window", fail)
+    with pytest.raises(RuntimeError):
+        tap()
+    monkeypatch.setattr(live, "open_window", opened)
+    pane, how = tap()
+    assert how == "started"
+    assert meta(tap)["pane"] == pane
+
+
 def test_a_page_of_the_same_name_that_is_not_its_own_is_left_alone(tap):
     tap.page.mkdir()
     (tap.page / "meta.json").write_text('{"title": "How to get help"}')

@@ -87,7 +87,8 @@ wrong answer. What a run needs of the last page, the questions it asked, is kept
 Removing the file, rather than teaching the viewer that an updating Help page is a placeholder,
 reuses the state scratch already has for a page in progress and adds none. The cost is that a
 run that fails leaves no page. The placeholder says so: it follows the Help session, says when
-it has stopped, and links it, where the agent's error is; the next tap asks it again.
+it has stopped, and links it, where the agent's error is. A tap asks it again once that session
+is idle or closed.
 A copy published to another host is not the app's link: it keeps the last page until the new
 one is published over it.
 

@@ -55,26 +55,30 @@ def account(launcher: dict, cwd: str, usage: list[dict]) -> str | None:
         f"{datetime.fromtimestamp(at).astimezone():%A %-I:%M %p}" for d, at in until.items()))
 
 
-def _anew(folder: Path, data: Path) -> bool:
-    """Clear the last run's data and page, so the link waits for this run's (help.md); whether
-    there was a page. Under the folder's lock, which a publisher holds while it exports."""
+def _anew(folder: Path, data: Path, pane: str | None = None) -> None:
+    """Before a run is asked for: clear the last one's data and page (under the folder's lock,
+    which a publisher holds while it exports), so the link waits for this run's (help.md)."""
     data.unlink(missing_ok=True)
     folder.mkdir(exist_ok=True)
     with scratch.locked(folder):
         drawn = (folder / "index.html").exists()
         (folder / "index.html").unlink(missing_ok=True)
-    return drawn
+    # Dated from this run, which scratch times its placeholder from; an update all the same
+    help_page.note(folder, pane, made_by="help", updating="Reading every session" if drawn else "",
+                   created=datetime.now().astimezone().isoformat("T", "seconds"),
+                   description="What to decide, what is stuck behind it and what you get. "
+                               "Reading every session now.")
 
 
 def start(launcher: dict, root: Path, states: list[dict], app: str, usage: list[dict],
           send: Callable[[str, str, str], None]) -> tuple[str, str]:
     """The Help session's pane, and what the tap did: "started" it, asked it "again", or found
-    it "working". Its page's meta.json is written here, and a new run's page waits for that run,
-    so the link shows the scratch placeholder at once.
+    it "working". Its page's meta.json is written here before the run is asked for, and its page
+    waits for that run, so the link shows the scratch placeholder at once.
     `send(pane, pid, text)` types, and only ever into the session started here."""
     global _asked  # noqa: PLW0603 - one session, so one clock
     with _ONE:
-        folder, how, drawn = root / PAGE, "working", False
+        folder, how = root / PAGE, "working"
         if not help_page.made_here(folder):
             raise ValueError(f"Scratch has a page named {PAGE} that Help did not make. Rename it.")
         # Each run starts with none: handed the last one's, an agent edits it, and what it held
@@ -91,7 +95,7 @@ def start(launcher: dict, root: Path, states: list[dict], app: str, usage: list[
                 if folder.exists():
                     return pane, how
             else:
-                drawn = _anew(folder, data)
+                _anew(folder, data, pane)
                 send(pane, pid, AGAIN)
                 how = "again"
         else:
@@ -108,17 +112,13 @@ def start(launcher: dict, root: Path, states: list[dict], app: str, usage: list[
                                     *side_by_side.AGENTS[launcher["icon"]][0], prompt)
             if config := account(launcher, cwd, usage):
                 command = accounts.command(launcher["provider"], config, command)
-            drawn = _anew(folder, data)
+            _anew(folder, data)
             pane, _ = live.open_window("Help", command, cwd, home=side_by_side.home(cwd))
             tmux.run("set-option", "-p", "-t", pane, MARK, "1")
             how = "started"
         if how != "working":  # else its page was deleted meanwhile
             _asked = time.time()
-        folder.mkdir(exist_ok=True)
-        # Dated from this run, which scratch times its placeholder from; an update all the same
-        help_page.note(folder, pane, made_by="help",
-                       updating="Reading every session" if drawn else "",
-                       created=datetime.now().astimezone().isoformat("T", "seconds"),
-                       description="What to decide, what is stuck behind it and what you get. "
-                                   "Reading every session now.")
+        if how != "again":  # its pane, now that it has one (or its page, deleted meanwhile)
+            folder.mkdir(exist_ok=True)
+            help_page.note(folder, pane, made_by="help")
         return pane, how
