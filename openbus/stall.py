@@ -4,7 +4,7 @@ voice call's audio at once, and otherwise leaves nothing in the log but a silenc
 A Python thread reads the stacks, holding the interpreter as any Python code does. faulthandler's
 timed dump read them without it, so a thread moving meanwhile crashed the whole daemon. The cost:
 one C call that holds the interpreter (a regex, a big encode) stops this thread too, so the line
-names whoever runs just after it."""
+may name no one for it."""
 from __future__ import annotations
 
 import asyncio
@@ -51,23 +51,30 @@ def _collecting(limit: float):
 
 
 async def watch(limit: float = LIMIT) -> None:
-    """Run on the event loop, which marks each turn; a thread of its own notices a turn this late.
-    Only a diagnostic: should it fail, that thread ends and nothing else notices."""
+    """Run on the event loop, which logs a turn this late once it is free; meanwhile a thread
+    of its own notes who runs. Only a diagnostic: one that fails says so and ends, and nothing
+    else notices."""
     gc.callbacks.append(note := _collecting(limit / 5))
-    turned = [time.monotonic()]
+    turned, seen = [time.monotonic()], [None, ""]  # the last turn; a turn and its stacks
     done = threading.Event()
 
     def look() -> None:
-        named = None
-        while not done.wait(limit / 4):
-            if (late := time.monotonic() - turned[0]) >= limit and named != turned[0]:
-                named = turned[0]
-                logger.warning("event loop blocked for %.1fs; running meanwhile: %s", late, _busy())
-    threading.Thread(target=look, name="stall-watch", daemon=True).start()
+        while not done.wait(limit / 8):
+            if time.monotonic() - (since := turned[0]) >= limit and seen[0] != since:
+                stacks = _busy()
+                if turned[0] == since:  # not taken after the loop came free
+                    seen[:] = since, stacks
     try:
+        threading.Thread(target=look, name="stall-watch", daemon=True).start()
         while True:
-            turned[0] = time.monotonic()
+            since = turned[0]
             await asyncio.sleep(limit / 4)
+            turned[0] = time.monotonic()  # free: what the thread sees from here is not the stall
+            if (took := turned[0] - since - limit / 4) >= limit:
+                logger.warning("event loop blocked for %.1fs; running meanwhile: %s", took,
+                               seen[1] if seen[0] == since else "nothing caught")
+    except Exception:  # no thread to be had, say
+        logger.warning("the event loop is not watched for stalls", exc_info=True)
     finally:
         done.set()
         gc.callbacks.remove(note)

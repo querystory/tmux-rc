@@ -21,7 +21,10 @@ def _said(caplog) -> list[str]:
     return [r.getMessage() for r in caplog.records if r.name == stall.__name__]
 
 
-def test_a_blocked_loop_is_named_once_it_is_free(caplog):
+def test_a_blocked_loop_is_named_once_it_is_free(caplog, monkeypatch):
+    # faulthandler read the stacks without the interpreter lock, and crashed the daemon
+    monkeypatch.setattr("faulthandler.dump_traceback_later", None)
+
     async def slow_handler():
         time.sleep(0.7)  # noqa: ASYNC251 - the mistake itself
 
@@ -39,11 +42,13 @@ def test_ordinary_waiting_says_nothing(caplog):
     assert not _said(caplog)
 
 
-def test_the_watch_reads_stacks_without_faulthandler(monkeypatch):
-    """faulthandler's timed dump read running threads' frames without the interpreter lock, and
-    crashed the daemon."""
-    monkeypatch.setattr("faulthandler.dump_traceback_later", None)
-    _watched(lambda: asyncio.sleep(0.1))
+def test_a_watch_that_cannot_run_says_so_and_ends(caplog, monkeypatch):
+    def full(*_):
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(stall.threading.Thread, "start", full)
+    asyncio.run(stall.watch())  # shutdown awaits it: never its error
+    assert _said(caplog) == ["the event loop is not watched for stalls"]
 
 
 def test_only_a_long_garbage_collection_is_logged(caplog, monkeypatch):
