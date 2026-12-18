@@ -388,5 +388,7 @@ def test_a_runs_page_is_told_once_and_not_again_after_a_restart(tmp_path):
     _, after_restart = daemon()
     assert [(p["tag"], p["url"]) for p in sender.payloads] == [
         ("scratch:help", "/m#view=scratch&open=%2Fscratch%2Fhelp%2F")]
-    assert [n["url"] for n in service.news] == [sender.payloads[0]["url"]]
+    # the news names the run, by when it was asked for, as the tap's answer does
+    assert [(n["url"], n["created"]) for n in service.news] == [
+        (sender.payloads[0]["url"], help_session.run(root)[0])]
     assert after_restart.payloads == []

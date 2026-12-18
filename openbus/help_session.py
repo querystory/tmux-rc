@@ -21,7 +21,7 @@ MARK = "@tmuxrc_help"  # the tmux pane option on the session started here
 SETTLE = 60  # seconds a request just typed may take to show as work
 PROMPT = ("The person tapped Catch up. Follow {brief}\nThe app is at {app}\n"
           "Your data file is {data}\nDraw the page with: {draw}")
-_ONE = threading.Lock()  # two taps, one session
+_ONE = threading.RLock()  # two taps, one session
 _asked = 0.0
 
 
@@ -95,6 +95,16 @@ def _anew(folder: Path, data: Path, pane: str | None = None) -> None:
                        # microsecond: a page announced a moment before is the last run's
                        description="What to decide, what is stuck behind it and what you get. "
                                    "Reading every session now.")
+
+
+def tap(launcher: dict, root: Path, states: list[dict], app: str, usage: list[dict]) -> dict:
+    """A tap's answer (start), read in one go with the run it started or found: its pane and
+    process, when it was asked for, which its page's news names too, and whether it is drawn."""
+    with _ONE:
+        pane, how = start(launcher, root, states, app, usage)
+        asked, drawn = run(root)
+        return {"pane": pane, "how": how, "birth": tmux.pane_pid(pane), "asked": asked,
+                "ready": how == "working" and drawn}
 
 
 def run(root: Path) -> tuple[float, bool]:
