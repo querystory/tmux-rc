@@ -172,7 +172,7 @@ def test_qwen_spinner_frames_share_one_fingerprint():
     assert _fingerprint(screen.replace("kites", "boats").format("⠸")) != base
     assert _fingerprint(screen.replace("2. No", "2. Always").format("⠸")) != base
     # braille anywhere else is content
-    for text in ("Braille: {} x", "{} (selected)", "{} Pending review..."):
+    for text in ("Braille: {} x", "{} (selected)", "{} Pending review...", "{} (8s left)"):
         assert _fingerprint(text.format("⠋")) != _fingerprint(text.format("⠙"))
 
 

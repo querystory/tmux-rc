@@ -178,7 +178,7 @@ _VOLATILE_RE = re.compile(
     r"|^ ?[◜◠◝◞◡◟](?= [^\n]*\b\d+[hms]\b)"
     # Qwen Code's dots spinner, only leading its working row's "(8s ·" timer. Waiting for
     # an answer, the row's glyph holds still, so it needs no rule.
-    r"|^ *[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏](?= \(\d+[hms]\b)"
+    r"|^ *[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏](?= \(\d+[hms] · )"
     r"|[⏳✳✻✶✷✽❋⣾⣽⣻⢿⡿⣟⣯⣷◐◓◑◒▰▱■⬝]"  # spinner glyphs (OpenCode's blocks too)
     # (Codex's moving "sparkle" animation needs more than deletion — see _SPARKLE_RE.)
     # trailing whitespace, outside the group so one run has one quantifier, and only from
