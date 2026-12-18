@@ -6,7 +6,7 @@ import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, bl
 import { answerBody, pickCursorRow, STALE, UNTAKEN } from "/cursor-pick.js";
 import { setupPush } from "/push.js";
 import { linkGroups, askLink } from "/pr-links.js";
-import { rawNeedsYou, isSnoozed, needsYou, snoozeUntilText, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, listed, internal, INTERNAL, newestFirst, stillOnPane, paneName, AGENT_TOOLS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, pageMoved, catchUp, CATCH_UP_PAGE, loadedAssetVersion } from "/m/pane-model.js";
+import { rawNeedsYou, isSnoozed, needsYou, snoozeUntilText, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, listed, internal, INTERNAL, newestFirst, stillOnPane, paneName, AGENT_TOOLS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, snoozeIntent, pageMoved, catchUp, CATCH_UP_PAGE, loadedAssetVersion } from "/m/pane-model.js";
 import { tabIcon } from "/tab-icon.js";
 import { digestHtml } from "/m/digest.js";
 import { parseHash, formatHash, dropOneShots, historyMode, PAGES, scratchUrl } from "/m/url-state.js";
@@ -957,6 +957,7 @@ const tellMoved = () => {
   const of = (w) => panes.find((p) => p.pane_id === w.pane);
   if (loaded && f?.watch) f.contentWindow?.postMessage({ moved: f.watch.map((w) => pageMoved(w, of(w), booted && peerOf(w.pane)?.booted !== false)), snoozed: f.watch.map((w) => !!of(w) && isSnoozed(of(w))) }, "*");
 };
+// The page also learns which of its panes are snoozed now, to mark a decision Snoozed.
 // Only the gallery is heard: it opens a pane, keeps its view, or opens one of its pages, a path
 // under /scratch/ here and nothing else (url-state.js). A page the viewer shows (a page still
 // in progress links the pane making it) may open a pane, with a draft for its composer, and nothing else: its origin is opaque,
@@ -969,8 +970,12 @@ addEventListener("message", (e) => {
   // (askSend). Only that document runs script in its frame (viewScratch), so an ask from the frame
   // is the page the sheet names. Its origin is opaque, so "null".
   if (typeof e.data?.scrolled === "number" && e.source === viewer.querySelector("iframe")?.contentWindow) viewer.querySelector("iframe").scrolled = e.data.scrolled; // where a reload puts it
-  // A page may ask to snooze one of its panes: the app's own sheet opens, and the person picks.
-  if (typeof e.data?.snooze === "string" && e.source === shown?.contentWindow && e.origin === "null") return openSnooze(e.data.snooze);
+  // It may also ask to snooze one of its panes, only ask: the app's own sheet opens on the pane it
+  // showed, and the person picks how long. While a sheet is open, its target stays the one shown.
+  if (typeof e.data?.snooze === "string" && e.source === shown?.contentWindow && e.origin === "null" && !$("snooze-dialog").open) {
+    const target = snoozeIntent(e.data, panes);
+    return target ? openSnooze(target.pane_id) : notice("Its question has changed since this page was made. Open the session to see it.", 6000);
+  }
   if (intent) return e.source === viewer.querySelector("iframe")?.contentWindow && e.origin === "null" && !$("send-dialog").open && askSend(sendIntent(e.data, panes));
   if (Array.isArray(e.data?.watch) && e.source === shown?.contentWindow && e.origin === "null") { shown.watch = e.data.watch.slice(0, 1000).map((w) => ({ pane: String(w?.pane), asked: w?.asked, birth: w?.birth, ask: w?.ask })); return tellMoved(); }
   if (/^([\w-]+:)?%\d+$/.test(pane) && [scratchFrame, viewer.querySelector("iframe")].some((f) => f?.contentWindow === e.source)) navigate(pane, "summary", { draft: offered });

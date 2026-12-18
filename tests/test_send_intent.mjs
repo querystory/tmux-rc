@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { sendIntent, movedOn, pageMoved } from "../web/m/pane-model.js";
+import { sendIntent, snoozeIntent, movedOn, pageMoved } from "../web/m/pane-model.js";
 
 const panes = [{ pane_id: "%1", tool: "claude" }, { pane_id: "%2", tool: null }, { pane_id: "%3", tool: "codex" }];
 const ask = (text, pane = "%1", intent = "send") => sendIntent({ intent, pane, text }, panes);
@@ -58,4 +58,14 @@ test("a page's pane moved on: a missing one once its machine listed its panes, a
   assert.equal(pageMoved(offer, offered, true), false);
   assert.equal(pageMoved(offer, { ...offered, activity: "idle", ask_id: undefined }, true), true); // taken
   assert.equal(pageMoved({ asked: "", birth: "7" }, { ...offered, activity: "idle", ask_id: undefined }, true), false); // never waited
+});
+
+test("a page's snooze opens only on the question it showed", () => {
+  const waiting = { pane_id: "%1", tool: "claude", activity: "waiting", birth: "7", parsed_at: 1, ask_id: "a", question: { prompt: "Merge?" } };
+  const seen = { snooze: "%1", asked: "Merge?", birth: "7", ask: "a" };
+  assert.equal(snoozeIntent(seen, [waiting]), waiting);
+  assert.equal(snoozeIntent(seen, [{ ...waiting, ask_id: "b", question: { prompt: "Deploy?" } }]), null);
+  assert.equal(snoozeIntent(seen, [{ ...waiting, birth: "8" }]), null);
+  assert.equal(snoozeIntent(seen, [{ ...waiting, activity: "idle", question: null }]), null);
+  assert.equal(snoozeIntent({ ...seen, snooze: "%2" }, [waiting]), null);
 });
