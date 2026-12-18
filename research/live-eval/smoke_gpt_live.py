@@ -126,6 +126,7 @@ async def main():
     with (
         patch.object(live.tmux, "send_keys", side_effect=lambda *a, **_: actions.append(a)),
         patch.object(live.tmux, "server_uid", return_value="smoke"),
+        patch.object(live, "_scratch_index", return_value=""),  # never this machine's real pages
     ):
         async with asyncio.timeout(60):
             await gpt_live.run_session(browser, Watcher(), meter)

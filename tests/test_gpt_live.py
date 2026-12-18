@@ -584,7 +584,7 @@ def test_provider_diagnostic_reaches_browser(monkeypatch):
         raise G.ProviderError({"error": {"code": "invalid_api_key", "message": "private context"}})
 
     monkeypatch.setattr(G, "run_session", fail)
-    with TestClient(server.app).websocket_connect("/api/live-mode?model=GPT-Live%201.1") as ws:
+    with TestClient(server.app).websocket_connect("/api/live-mode?model=GPT-Live%201.2") as ws:
         assert ws.receive_json() == {"type": "error", "message": "GPT-Live: invalid_api_key"}
 
 
