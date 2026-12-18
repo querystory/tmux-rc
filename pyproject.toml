@@ -1,5 +1,5 @@
 [project]
-name = "tmux-rc"
+name = "openbus"
 dynamic = ["version", "readme"]
 description = "Vendor-agnostic phone control plane for terminal AI agents running in tmux"
 license = "MIT"
@@ -42,6 +42,7 @@ Source = "https://github.com/querystory/tmux-rc"
 Issues = "https://github.com/querystory/tmux-rc/issues"
 
 [project.scripts]
+openbus = "openbus.__main__:main"
 tmux-rc = "openbus.__main__:main"
 
 [dependency-groups]
