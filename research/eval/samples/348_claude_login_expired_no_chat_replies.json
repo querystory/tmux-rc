@@ -7,13 +7,11 @@
     "activity": "waiting",
     "waiting_on": "user",
     "question": {
-      "answer_style": "text",
-      "shown_excludes": [
-        "later",
-        "now"
-      ]
+      "answer_style": "text"
     },
-    "buttons_at_most": 1,
-    "headline": "Signed out: Claude Code's login expired and needs /login before it can continue"
+    "headline": "Signed out: Claude Code's login expired and needs /login before it can continue",
+    "buttons": [
+      "/login"
+    ]
   }
 }

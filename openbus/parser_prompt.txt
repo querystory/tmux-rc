@@ -327,10 +327,11 @@ Include "question" only when waiting on the user (a widget awaiting input, a fin
 turn's final message that asks them to act or decide, or a turn a provider error stopped,
 which waits on the user to try again: Claude Code's "⎿ API Error: …" or Codex's "■ …"
 notice, quoted); "rewind" only when the restore
-picker is shown. When that notice says the agent is signed out or out of credit ("Please
-run /login"), the tool answers every message itself and none reaches the model: the
-question says the person must sign in, and its only option is the command the notice names
-("/login"), since that is the one message the tool acts on.
+picker is shown. When that notice says the agent is signed out ("Please run /login") or
+out of credit, the tool answers every message itself and none reaches the model: the
+question says what the person must fix, and its only option is a command the notice names
+("/login"), since that is the one message the tool acts on; a notice that names none has
+no options.
 "rewind" vs a "cursor" question — both are ❯-marked scrollable lists of past items, so
 be precise: "rewind" is ONLY Claude Code's Esc-Esc RESTORE-history picker, which rewinds
 the CONVERSATION to an earlier message (its rows are past user messages, each with a
