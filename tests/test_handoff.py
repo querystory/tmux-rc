@@ -18,7 +18,18 @@ from urllib.parse import urlsplit
 import pytest
 from fastapi.testclient import TestClient
 
-from openbus import accounts, classify, expunge, handoff, llm, llm_compatible, server, stale, tmux
+from openbus import (
+    accounts,
+    agent_move,
+    classify,
+    expunge,
+    handoff,
+    llm,
+    llm_compatible,
+    server,
+    stale,
+    tmux,
+)
 
 SID = "11111111-2222-4333-8444-555555555555"
 LIVE_OMP = handoff.LiveAgent(tool="omp", pid=4243, start="90001")
@@ -320,6 +331,33 @@ def test_foreground_only_fd_lookup_ambiguity_and_opencode_picker_safety(tmp_path
     ))
     picked = handoff.live_agent(npm_pane)
     assert picked == handoff.LiveAgent("codex", 5202, "702")
+
+    # Child agent running inside a child PTY (different tty_nr and pgrp) must be ignored in favor
+    # of the agent on the pane's own controlling terminal (e.g. omp spawning a claude subagent).
+    pty_pane = _pane(pid="5300", cwd=str(tmp_path), title="π ! greenhouse", cmd="bun")
+    monkeypatch.setattr(tmux, "processes", lambda _p: ["5300", "5301", "5302"])
+    monkeypatch.setattr(tmux, "proc_stat", lambda p: (
+        ["S", "1", "5300", "5300", "34816", "5301", *["0"] * 16] if str(p) == "5300"
+        else ["S", "5300", "5301", "5300", "34816", "5301", *["0"] * 13, "811", "0", "0"]
+        if str(p) == "5301"
+        else ["S", "5301", "5302", "5302", "34817", "5302", *["0"] * 13, "812", "0", "0"]
+    ))
+    monkeypatch.setattr(tmux, "proc_read", lambda p, what: (
+        "bun" if (str(p) == "5301" and what == "comm")
+        else "claude" if (str(p) == "5302" and what == "comm") else ""
+    ))
+    monkeypatch.setattr(tmux, "program", lambda p: (
+        "omp" if str(p) == "5301" else "claude" if str(p) == "5302" else "bash"
+    ))
+    assert handoff.live_agent(pty_pane) == handoff.LiveAgent("omp", 5301, "811")
+
+    # Screen fallback exceeding SCREEN_CHARS sets Source.truncated so the UI shows trimming
+    monkeypatch.setattr(tmux, "capture_pane",
+                        lambda _id, lines=2000: "s" * (handoff.SCREEN_CHARS + 500))
+    cut_src = handoff.extract_source(_pane(cwd=str(tmp_path), cmd="opencode"), "opencode",
+                                     agent=oc_agent)
+    assert cut_src.truncated is True
+    assert handoff.select_evidence(cut_src)[1] is True
 
 
 def test_confinement_symlinks_traversal_and_gemini_live_home(tmp_path, monkeypatch):
@@ -771,7 +809,7 @@ def test_server_handoff_lifecycle_guards_and_pending_lineage(tmp_path, monkeypat
     sent: dict = {}
     monkeypatch.setattr(tmux, "send_keys", lambda pid, keys, **_kw: sent.update(pid=pid, keys=keys))
 
-    monkeypatch.setattr(server, "_EXPUNGED_AGENTS", set())
+    monkeypatch.setattr(server, "_EXPUNGED_SOURCES", set())
     client = TestClient(server.app)
 
     # 1. Misconfigured daemon endpoint degrades cleanly
@@ -954,7 +992,7 @@ def test_expunge_and_handoff_move_race_serialized_on_lock(tmp_path, monkeypatch)
     monkeypatch.setattr(tmux, "pane_pid", lambda _id: "9999")
     monkeypatch.setattr(server, "_handoff_started", wait_for_expunge_during_start)
 
-    monkeypatch.setattr(server, "_EXPUNGED_AGENTS", set())
+    monkeypatch.setattr(server, "_EXPUNGED_SOURCES", set())
     client = TestClient(server.app)
     results: dict[str, int] = {}
 
@@ -1004,9 +1042,54 @@ def test_expunge_and_handoff_move_race_serialized_on_lock(tmp_path, monkeypatch)
     assert any(row["from_session"] == SID and row["from_agent"] == surviving.token
                for row in handoff.lineage(SID))
 
+    # Native (Full transcript) route: (1) late native move finishing after Expunge writes NO
+    # lineage, (2) moving a surviving account copy with the same SID in another process DOES
+    # write lineage, and (3) expunging B in a process preserves lineage for A in that process.
+    native_sid = "22222222-3333-4444-8555-666666666666"
+    orig_native = expunge.Session("claude", native_sid, claude_root, claude_root / "idx", 6300, "1")
+    copy_native = expunge.Session("claude", native_sid, claude_root, claude_root / "idx", 6301, "2")
+    monkeypatch.setattr(server, "_EXPUNGED_SOURCES", set())
+    monkeypatch.setattr(os, "readlink", lambda p: str(tmp_path) if "/cwd" in str(p) else "")
+    monkeypatch.setattr(agent_move, "move", lambda *_a, **_kw: "codex-imported-1")
+    monkeypatch.setattr(server, "_pane_session", lambda *_a: (_pane(cwd=str(tmp_path)),
+                                                              orig_native, {}))
+
+    def expunge_during_native_start(*_a, **_kw):
+        with server._EXPUNGE_HANDOFF:
+            server._EXPUNGED_SOURCES.add((f"claude:{orig_native.pid}:{orig_native.start}",
+                                          native_sid))
+        return True
+
+    monkeypatch.setattr(server, "_started", expunge_during_native_start)
+    r_nat_exp = client.post("/api/panes/%259/move", json={
+        "mode": "native", "birth": "4242", "agent": "codex", "dir": str(codex_dir),
+        "session_id": native_sid,
+    })
+    assert r_nat_exp.status_code == 200
+    assert handoff.lineage(native_sid) == []
+
+    # Now move the surviving account copy (different process token, same native_sid) -> recorded!
+    monkeypatch.setattr(server, "_pane_session", lambda *_a: (_pane(cwd=str(tmp_path)),
+                                                              copy_native, {}))
+    monkeypatch.setattr(server, "_started", lambda *_a, **_kw: True)
+    r_nat_copy = client.post("/api/panes/%259/move", json={
+        "mode": "native", "birth": "4242", "agent": "codex", "dir": str(codex_dir),
+        "session_id": native_sid,
+    })
+    assert r_nat_copy.status_code == 200
+    assert any(row["mode"] == "native" and row["from_session"] == native_sid
+               for row in handoff.lineage(native_sid))
+
+    # Expunging conversation B in process token T must NOT suppress lineage for conversation A
+    with server._EXPUNGE_HANDOFF:
+        server._EXPUNGED_SOURCES.add((surviving.token, "conv-B"))
+    assert server._was_expunged(surviving.token, "conv-B") is True
+    assert server._was_expunged(surviving.token, "conv-A") is False
+    assert server._was_expunged(surviving.token, "") is True
+
 
 def test_options_to_preview_and_session_verification_for_codex_and_freehand(tmp_path, monkeypatch):
-    monkeypatch.setattr(server, "_EXPUNGED_AGENTS", set())
+    monkeypatch.setattr(server, "_EXPUNGED_SOURCES", set())
     client = TestClient(server.app)
     captured_payloads: list[str] = []
 

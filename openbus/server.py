@@ -2319,7 +2319,7 @@ def expunge_session(pane_id: str, body: ExpungeBody, request: Request):
                 agent_tok = f"{s.harness}:{s.pid}:{s.start}"
                 result = expunge.expunge(s)
                 handoff.purge_session(s.session_id, agent_tok)
-                _EXPUNGED_AGENTS.add(agent_tok)
+                _EXPUNGED_SOURCES.add((agent_tok, s.session_id))
         finally:  # the window is closed, so a failed step gets no second try to reach this
             stale.expunged(s.session_id)
     except (OSError, expunge.Refused) as e:
@@ -2340,8 +2340,16 @@ def expunge_session(pane_id: str, body: ExpungeBody, request: Request):
 
 _MOVES = threading.Lock()
 _EXPUNGE_HANDOFF = threading.Lock()  # serializes handoff archive/launch against expunge
-_EXPUNGED_AGENTS: set[str] = set()  # expunged tool:pid:start tokens; blocks late lineage writes
+_EXPUNGED_SOURCES: set[tuple[str, str]] = set()  # (tool:pid:start, session_id) pairs expunged
 MOVE_START_S = 5.0  # how long a move holds _MOVES for its agent to show as running
+
+
+def _was_expunged(agent_tok: str, session_id: str) -> bool:
+    """True if `(agent_tok, session_id)` was expunged; for pre-conversation archives (empty
+    `session_id`), matches any expunge of that process incarnation."""
+    if session_id:
+        return (agent_tok, session_id) in _EXPUNGED_SOURCES
+    return any(tok == agent_tok for tok, _ in _EXPUNGED_SOURCES)
 
 
 def _started(s, target: Path, pane_id: str) -> bool:
@@ -2691,7 +2699,9 @@ def _move_handoff(pane_id: str, body: MoveBody, request: Request):
         )
     if hid:
         with _EXPUNGE_HANDOFF:
-            if live.token not in _EXPUNGED_AGENTS and (brief_path is None or brief_path.exists()):
+            if not _was_expunged(live.token, source_sid) and (
+                brief_path is None or brief_path.exists()
+            ):
                 lineage_warn = _record_lineage_safe({
                     "id": hid,
                     "at": int(time.time()),
@@ -2789,7 +2799,7 @@ def _move(pane_id: str, body: MoveBody, request: Request):
     if to != s.harness:
         agent_tok = f"{s.harness}:{s.pid}:{s.start}"
         with _EXPUNGE_HANDOFF:
-            if agent_tok not in _EXPUNGED_AGENTS:
+            if not _was_expunged(agent_tok, s.session_id):
                 warning = _record_lineage_safe({
                     "id": moved.session_id,
                     "at": int(time.time()),

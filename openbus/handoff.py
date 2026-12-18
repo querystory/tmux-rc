@@ -153,15 +153,22 @@ def _confine_files(paths: list[Path], root: Path) -> list[Path]:
 
 def live_agent(pane: tmux.Pane) -> LiveAgent | None:
     """Live foreground agent running in `pane`, read directly from /proc (never cached state
-    or stale pane titles), preferring native binaries over interpreter wrappers."""
+    or stale pane titles). Requires candidates to share the pane's controlling terminal and
+    foreground process group (ignoring agents running inside child PTYs), preferring native
+    binaries over interpreter wrappers."""
     if not pane.pid:
         return None
+    pane_stat = tmux.proc_stat(pane.pid)
+    if len(pane_stat) <= 5:
+        return None
+    pane_tty, pane_tpgid = pane_stat[4], pane_stat[5]
     proc_tools = classify._PROCESS_TOOLS  # noqa: SLF001 - shared process-to-harness map
     native: list[LiveAgent] = []
     hosted: list[LiveAgent] = []
     for pid_s in tmux.processes(pane.pid):
         stat = tmux.proc_stat(pid_s)
-        if len(stat) <= 19 or stat[0] in ("T", "t", "Z") or stat[2] != stat[5]:
+        if (len(stat) <= 19 or stat[0] in ("T", "t", "Z")
+                or stat[4] != pane_tty or stat[2] != pane_tpgid):
             continue
         comm = tmux.proc_read(pid_s, "comm").strip()
         prog = tmux.program(pid_s)
@@ -827,7 +834,12 @@ def extract_source(
     screen_tail = ""
     if not turns and include_screen:
         with contextlib.suppress(OSError, subprocess.SubprocessError):
-            screen_tail = tmux.capture_pane(pane.id, lines=SCREEN_LINES)[-SCREEN_CHARS:]
+            captured = tmux.capture_pane(pane.id, lines=SCREEN_LINES)
+            if len(captured) > SCREEN_CHARS:
+                truncated = True
+                screen_tail = captured[-SCREEN_CHARS:]
+            else:
+                screen_tail = captured
             raw_bytes = max(raw_bytes, len(screen_tail.encode("utf-8", errors="replace")))
 
     return Source(
