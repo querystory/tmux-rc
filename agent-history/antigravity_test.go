@@ -120,6 +120,14 @@ func TestAntigravity(t *testing.T) {
 	reconcile()
 	check(t, "title", entry(listed).Title, "Bird feeder")
 
+	// One the listing names a subagent only after it was indexed leaves the index.
+	writeAgy(t, "cache/conversation_metadata.json", `{"conversations":{"fresh":{"is_internal":true}}}`)
+	reconcile()
+	if _, err := os.Stat(indexPath("antigravity", "", fresh)); !os.IsNotExist(err) {
+		t.Errorf("a conversation listed as a subagent stayed indexed: %v", err)
+	}
+	listing("Bird feeder")
+
 	// So is a transcript put back from an older backup.
 	agyTranscript(t, listed, agyTyped("2026-12-01T09:00:00Z", "plan a bat box"))
 	old := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)

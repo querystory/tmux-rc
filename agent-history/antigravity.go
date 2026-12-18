@@ -81,9 +81,16 @@ func antigravitySessions() ([][]string, error) {
 	}
 	var out [][]string
 	for _, c := range conversations {
-		if c.IsDir() && !antigravityNotes[c.Name()].internal {
-			out = append(out, []string{filepath.Join(brain, c.Name(), ".system_generated", "logs", "transcript.jsonl")})
+		if !c.IsDir() {
+			continue
 		}
+		if antigravityNotes[c.Name()].internal { // and if indexed before the listing said so, no longer
+			if rm := os.Remove(indexPath("antigravity", "", c.Name())); rm != nil && !errors.Is(rm, os.ErrNotExist) {
+				return nil, rm
+			}
+			continue
+		}
+		out = append(out, []string{filepath.Join(brain, c.Name(), ".system_generated", "logs", "transcript.jsonl")})
 	}
 	return out, err
 }
