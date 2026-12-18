@@ -302,7 +302,8 @@ def marked_row(visible: str, prompt: str, options: list) -> int | None:
             or len(set(options)) != len(options)):
         return None
     marks: dict[int, list[str]] = {}
-    for line in (row.rstrip(" \t│┃╎") for row in visible[live[0].end():live[1]].split("\n")):
+    lines, last = [row.rstrip(" \t│┃╎") for row in visible[live[0].end():].split("\n")], 0
+    for number, line in enumerate(lines[:visible.count("\n", live[0].end(), live[1]) + 1]):
         # Its label from its first character that is no mark ("1 hour"), else from past a
         # row number and its space ("1. Yes", "1. 1 hour", not "1.5 hours").
         at = next((i for i, c in enumerate(line) if c.isalnum()), len(line))
@@ -311,6 +312,7 @@ def marked_row(visible: str, prompt: str, options: list) -> int | None:
         start, named = next(((s, n) for s in (at, end + 1)[:1 + numbered]
                              if (n := _named(line[s:].lstrip(), options))), (0, None))
         if named is not None:  # its marks, less the spaces, a frame and a row number
+            last = number
             marks.setdefault(options.index(named), []).append(
                 "".join(c for c in line[:start]
                         if not (c.isspace() or c.isdigit() or c in ".)│┃╎")))
@@ -320,7 +322,11 @@ def marked_row(visible: str, prompt: str, options: list) -> int | None:
     drawn = [m for (m,) in marks.values()]
     alone = [i for i, mark in enumerate(drawn) if mark and drawn.count(mark) == 1
              and len({*drawn[:i], *drawn[i + 1:]}) == 1 and (len(drawn) > 2 or not drawn[1 - i])]
-    return alone[0] if len(alone) == 1 else None
+    # The same mark on a row below this picker is a later one's highlight: this one is history.
+    later = (row.lstrip(" \t│┃╎") for row in lines[last + 1:])
+    if len(alone) != 1 or any(row.startswith(drawn[alone[0]]) for row in later):
+        return None
+    return alone[0]
 
 
 def _beside(drawn: str, option: str) -> bool:
