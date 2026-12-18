@@ -579,6 +579,7 @@ def _marked_question(screen, prompt, options, selected):
      ["1 hour", "2 hours"], 0),
     (ARROW.replace("   Yes\n → No", " → 1. 1 hour\n   2. 2 hours"), "Ring the bell?",
      ["1 hour", "2 hours"], 0),
+    (ARROW.replace("   Yes\n → No", " → ١. Yes\n   ٢. No"), "Ring the bell?", ["Yes", "No"], 0),
 ])
 def test_a_mark_that_confirms_the_models_index_lets_the_walk_send(monkeypatch, screen, prompt,
                                                                    options, selected):
@@ -605,6 +606,8 @@ def test_a_mark_that_confirms_the_models_index_lets_the_walk_send(monkeypatch, s
     (RADIO.replace("○ Leave it\n", ""), BELL[:2], 1),     # two rows, two marks: either may be it
     (RADIO.replace("│  ○ Ring (ring it once)\n", ""), BELL, 1),  # an option with no row
     (RADIO, ["Ring always", "Ring", "Leave it"], 1),     # the options in another order
+    # A decimal is no row number: "5 hours" is not the row "1.5 hours".
+    (RADIO.replace("○ Ring (ring it once)", "○ 1.5 hours"), ["5 hours", *BELL[1:]], 1),
     # Every option on one row, the highlight in colour alone (Crush's permission box).
     (RADIO.replace("│  ○ Ring (ring it once)\n│  ● Ring always\n│  ○ Leave it",
                    "│     Ring      Ring always      Leave it"), BELL, 0),

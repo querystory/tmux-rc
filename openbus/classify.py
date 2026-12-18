@@ -301,11 +301,11 @@ def marked_row(visible: str, prompt: str, options: list) -> int | None:
     marks: dict[int, list[str]] = {}
     for line in (row.rstrip(" \t│┃╎") for row in visible[live[0].end():live[1]].split("\n")):
         # Its label from its first character that is no mark ("1 hour"), else from past a
-        # row number ("1. Yes", "1. 1 hour").
+        # row number and its space ("1. Yes", "1. 1 hour", not "1.5 hours").
         at = next((i for i, c in enumerate(line) if c.isalnum()), len(line))
-        digits = len(line[at:]) - len(line[at:].lstrip("0123456789"))
-        numbered = digits and line[at + digits:at + digits + 1] in (".", ")")
-        start, named = next(((s, n) for s in (at, at + digits + 1)[:1 + bool(numbered)]
+        end = next((i for i in range(at, len(line)) if not line[i].isdecimal()), len(line))
+        numbered = end > at and line[end:end + 1] in (".", ")") and line[end + 1:end + 2].isspace()
+        start, named = next(((s, n) for s in (at, end + 1)[:1 + numbered]
                              if (n := _named(line[s:].lstrip(), options))), (0, None))
         if named is not None:  # its marks, less the spaces, a frame and a row number
             marks.setdefault(options.index(named), []).append(
