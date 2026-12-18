@@ -199,6 +199,16 @@ def test_the_session_in_the_named_pane_is_recorded_not_guessed(tmp_path, monkeyp
     scratch_publish.finished(tmp_path / "wip4" / "meta.json")
     os.utime(tmp_path / "wip4" / "index.html", (time.time() - 5, time.time() - 5))
     assert recorded(name="wip4") == "s-worker"
+    # A page published without an index (report.html) is a page too: its writer is kept.
+    (tmp_path / "rep").mkdir()
+    (tmp_path / "rep" / "meta.json").write_text(json.dumps({"pane": "%7"}))
+    (tmp_path / "rep" / "report.html").write_text("<title>r</title>")
+    assert recorded(name="rep") == "s-writer"
+    scratch_publish.stamp(tmp_path / "rep" / "meta.json", {"pane": "%8", "updating": "again"})
+    (tmp_path / "rep" / "report.html").write_text("<title>again</title>")
+    scratch_publish.finished(tmp_path / "rep" / "meta.json")
+    os.utime(tmp_path / "rep" / "report.html", (time.time() - 5, time.time() - 5))
+    assert recorded(name="rep") == "s-writer"
 
 
 def test_the_gallery_never_waits_for_the_author_search(tmp_path, monkeypatch):
