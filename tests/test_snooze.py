@@ -580,6 +580,7 @@ def test_live_snoozes_by_the_phones_path_and_says_what_it_did(
                          ({"pane_id": "%4", "hours": -1}, "within 30 days"),
                          ({"pane_id": "%4", "hours": 10 ** 400}, "within 30 days"),
                          ({"pane_id": "%4", "hours": "2"}, "malformed call"),
-                         ({"pane_id": "%4", "ask_id": "0" * 8}, "the question changed")]:
+                         ({"pane_id": "%4", "ask_id": "0" * 8}, "the question changed"),
+                         ({"pane_id": "%4", "ask_id": "a"}, "the question changed")]:
         result = call(**args)
         assert result["status"] == "rejected" and reason in result["reason"], args

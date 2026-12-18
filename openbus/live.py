@@ -1200,11 +1200,15 @@ def _snooze(push, args: dict, watcher, rec: dict) -> dict:
     d = next((d for d in digest if d["pane_id"] == pane), {})
     # The ask the user heard, by the id its heading showed: a pane that has asked something
     # else since, or a new process under its id, is refused rather than put off unheard.
-    if d.get("ask_id") and not (ask and d["ask_id"].startswith(ask[:ASK_ID_CHARS])):
+    if not d:
+        return {"status": "rejected", "reason": SNOOZE_REFUSED["not_found"][1]}
+    if not d.get("ask_id") or d.get("activity") != "waiting":
+        return {"status": "rejected", "reason": SNOOZE_REFUSED["not_needs_you"][1]}
+    if ask != d["ask_id"][:ASK_ID_CHARS]:
         return {"status": "rejected", "reason": "the question changed; read its new one to the "
                 "user before snoozing it"}
     status = snooze(watcher, push, pane, None if hours is None else time.time() + hours * 3600,
-                    d.get("birth") or "", d.get("ask_id") or "")
+                    d.get("birth") or "", d["ask_id"])
     if status != "ok":
         return {"status": "rejected", "reason": SNOOZE_REFUSED[status][1]}
     return {"status": "snoozed", "pane": _pane_name(d, digest), "question": d.get("question"),
