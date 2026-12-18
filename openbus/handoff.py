@@ -154,8 +154,9 @@ def _confine_files(paths: list[Path], root: Path) -> list[Path]:
 def live_agent(pane: tmux.Pane) -> LiveAgent | None:
     """Live foreground agent running in `pane`, read directly from /proc (never cached state
     or stale pane titles). Requires candidates to share the pane's controlling terminal and
-    foreground process group (ignoring agents running inside child PTYs), preferring native
-    binaries over interpreter wrappers."""
+    foreground process group (ignoring child PTYs and background jobs), selects the outermost
+    verified agent (ignoring helper subagents of another harness), and prefers a native child
+    over an interpreter wrapper only when both belong to that same harness."""
     if not pane.pid:
         return None
     pane_stat = tmux.proc_stat(pane.pid)
@@ -163,8 +164,7 @@ def live_agent(pane: tmux.Pane) -> LiveAgent | None:
         return None
     pane_tty, pane_tpgid = pane_stat[4], pane_stat[5]
     proc_tools = classify._PROCESS_TOOLS  # noqa: SLF001 - shared process-to-harness map
-    native: list[LiveAgent] = []
-    hosted: list[LiveAgent] = []
+    found: dict[int, tuple[int, LiveAgent, bool]] = {}
     for pid_s in tmux.processes(pane.pid):
         stat = tmux.proc_stat(pid_s)
         if (len(stat) <= 19 or stat[0] in ("T", "t", "Z")
@@ -174,10 +174,39 @@ def live_agent(pane: tmux.Pane) -> LiveAgent | None:
         prog = tmux.program(pid_s)
         tool = proc_tools.get(comm) or proc_tools.get(prog)
         if tool in HARNESSES:
-            bucket = hosted if tmux.is_interpreter(comm) else native
-            bucket.append(LiveAgent(tool=tool, pid=int(pid_s), start=stat[19]))
-    chosen = native or hosted
-    return chosen[0] if chosen else None
+            pid = int(pid_s)
+            ppid = int(stat[1]) if stat[1].isdigit() else 0
+            found[pid] = (ppid, LiveAgent(tool=tool, pid=pid, start=stat[19]),
+                          tmux.is_interpreter(comm))
+    if not found:
+        return None
+
+    def has_candidate_ancestor(pid: int) -> bool:
+        cur = found[pid][0]
+        seen = {pid}
+        while cur and cur not in seen:
+            if cur in found:
+                return True
+            seen.add(cur)
+            pstat = tmux.proc_stat(cur)
+            cur = int(pstat[1]) if len(pstat) > 1 and pstat[1].isdigit() else 0
+        return False
+
+    outer_pids = [pid for pid in found if not has_candidate_ancestor(pid)]
+    root_pid = outer_pids[0] if outer_pids else next(iter(found))
+    _, root_agent, root_is_interp = found[root_pid]
+    if root_is_interp:
+        # Prefer a native child binary of the SAME harness (e.g. npm Codex node wrapper -> codex).
+        for pid, (ppid, agent, is_interp) in found.items():
+            if pid != root_pid and not is_interp and agent.tool == root_agent.tool:
+                cur, seen = ppid, {pid}
+                while cur and cur not in seen:
+                    if cur == root_pid:
+                        return agent
+                    seen.add(cur)
+                    pstat = tmux.proc_stat(cur)
+                    cur = int(pstat[1]) if len(pstat) > 1 and pstat[1].isdigit() else 0
+    return root_agent
 
 
 def _proc_env(pid: int, keys: tuple[str, ...]) -> dict[str, str]:
@@ -762,12 +791,17 @@ def pane_session_id(
     return ""
 
 
-def _screen_history_size(pane_id: str) -> int:
-    """Scrollback row count above the viewport, or 0 if tmux cannot report it."""
-    with contextlib.suppress(OSError, ValueError, subprocess.SubprocessError):
-        raw = tmux._run(["display-message", "-p", "-t", pane_id, "#{history_size}"])  # noqa: SLF001
-        return int(raw.strip())
-    return 0
+def _capture_screen(pane_id: str) -> tuple[str, bool]:
+    """Capture visible screen plus up to SCREEN_LINES scrollback rows AND read #{history_size}
+    in one atomic tmux command queue so trimming reflects the exact captured snapshot."""
+    out = tmux._run([  # noqa: SLF001 - single atomic tmux queue like capture_pane(mark_dim=True)
+        "display-message", "-p", "-t", pane_id, "#{history_size}",
+        ";", "capture-pane", "-p", "-J", "-t", pane_id, "-S", f"-{SCREEN_LINES}",
+    ])
+    size_s, _, body = out.partition("\n")
+    hist = int(size_s.strip()) if size_s.strip().isdigit() else 0
+    trimmed = hist > SCREEN_LINES or len(body) > SCREEN_CHARS
+    return (body[-SCREEN_CHARS:] if len(body) > SCREEN_CHARS else body), trimmed
 
 
 def extract_source(
@@ -841,14 +875,8 @@ def extract_source(
     screen_tail = ""
     if not turns and include_screen:
         with contextlib.suppress(OSError, subprocess.SubprocessError):
-            if _screen_history_size(pane.id) > SCREEN_LINES:
-                truncated = True
-            captured = tmux.capture_pane(pane.id, lines=SCREEN_LINES)
-            if len(captured) > SCREEN_CHARS:
-                truncated = True
-                screen_tail = captured[-SCREEN_CHARS:]
-            else:
-                screen_tail = captured
+            screen_tail, screen_trimmed = _capture_screen(pane.id)
+            truncated = truncated or screen_trimmed
             raw_bytes = max(raw_bytes, len(screen_tail.encode("utf-8", errors="replace")))
 
     return Source(

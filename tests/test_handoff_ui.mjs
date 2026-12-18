@@ -14,7 +14,7 @@ test("vendorSummary discloses explicit evidence kind and 3-vendor vs 2-vendor", 
   assert.match(z, /saved transcript/);
 
   const t = vendorSummary("omp", codex, "target", null, 4096, "screen");
-  assert.match(t, /terminal screen and scrollback \(up to 2,000 lines \/ 32,000 characters\)/);
+  assert.match(t, /visible screen plus up to 2,000 scrollback rows, capped at 32,000 characters/);
   assert.match(t, /no third vendor/);
   assert.equal(byteLabel(1_500_000), "1.5 MB");
 });

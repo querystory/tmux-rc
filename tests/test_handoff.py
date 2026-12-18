@@ -290,7 +290,7 @@ def test_foreground_only_fd_lookup_ambiguity_and_opencode_picker_safety(tmp_path
     monkeypatch.setattr(tmux, "proc_read", lambda _p, what: (
         "opencode\0--session\0old-a\0" if what == "cmdline" else ""
     ))
-    monkeypatch.setattr(tmux, "capture_pane", lambda _id, lines=2000: "Active B screen")
+    monkeypatch.setattr(handoff, "_capture_screen", lambda _id: ("Active B screen", False))
     oc_src = handoff.extract_source(_pane(cwd=str(tmp_path), cmd="opencode"), "opencode",
                                     agent=oc_agent)
     assert oc_src.session_id == "" and oc_src.evidence_kind == "screen"
@@ -365,6 +365,25 @@ def test_foreground_only_fd_lookup_ambiguity_and_opencode_picker_safety(tmp_path
     ))
     assert handoff.live_agent(pty_pane) == handoff.LiveAgent("omp", 5301, "811")
 
+    # Helper subagent of ANOTHER harness inheriting the parent's same terminal & foreground group
+    # (e.g. node-hosted omp spawning a native claude helper) MUST keep outermost omp selected.
+    same_tty_pane = _pane(pid="5350", cwd=str(tmp_path), title="π ! greenhouse", cmd="node")
+    monkeypatch.setattr(tmux, "processes", lambda _p: ["5350", "5351", "5352"])
+    monkeypatch.setattr(tmux, "proc_stat", lambda p: (
+        ["S", "1", "5350", "5350", "34816", "5351", *["0"] * 16] if str(p) == "5350"
+        else ["S", "5350", "5351", "5350", "34816", "5351", *["0"] * 13, "815", "0", "0"]
+        if str(p) == "5351"
+        else ["S", "5351", "5351", "5350", "34816", "5351", *["0"] * 13, "816", "0", "0"]
+    ))
+    monkeypatch.setattr(tmux, "proc_read", lambda p, what: (
+        "node" if (str(p) == "5351" and what == "comm")
+        else "claude" if (str(p) == "5352" and what == "comm") else ""
+    ))
+    monkeypatch.setattr(tmux, "program", lambda p: (
+        "omp" if str(p) == "5351" else "claude" if str(p) == "5352" else "bash"
+    ))
+    assert handoff.live_agent(same_tty_pane) == handoff.LiveAgent("omp", 5351, "815")
+
     # Terminal foreground job changes between pane stat read and candidate stat read:
     # candidate's own stat[2] != stat[5] MUST reject it even if pane stat had stale tpgid=5401.
     race_pane = _pane(pid="5400", cwd=str(tmp_path), title="claude", cmd="claude")
@@ -379,21 +398,27 @@ def test_foreground_only_fd_lookup_ambiguity_and_opencode_picker_safety(tmp_path
     monkeypatch.setattr(tmux, "program", lambda p: "claude" if str(p) == "5401" else "bash")
     assert handoff.live_agent(race_pane) is None
 
-    # Screen fallback exceeding SCREEN_CHARS OR history_size > SCREEN_LINES sets Source.truncated
-    monkeypatch.setattr(handoff, "_screen_history_size", lambda _id: 0)
-    monkeypatch.setattr(tmux, "capture_pane",
-                        lambda _id, lines=2000: "s" * (handoff.SCREEN_CHARS + 500))
-    cut_src = handoff.extract_source(_pane(cwd=str(tmp_path), cmd="opencode"), "opencode",
-                                     agent=oc_agent)
-    assert cut_src.truncated is True
-    assert handoff.select_evidence(cut_src)[1] is True
+    # Atomic _capture_screen queries #{history_size} and capture-pane in ONE tmux command queue
+    # and sets truncated=True when either history > SCREEN_LINES or text > SCREEN_CHARS.
+    monkeypatch.undo()
+    tmux_calls: list[list[str]] = []
 
-    monkeypatch.setattr(handoff, "_screen_history_size", lambda _id: handoff.SCREEN_LINES + 50)
-    monkeypatch.setattr(tmux, "capture_pane", lambda _id, lines=2000: "short screen lines")
+    def fake_tmux_run(argv):
+        tmux_calls.append(list(argv))
+        return f"{handoff.SCREEN_LINES + 50}\nshort screen lines"
+
+    monkeypatch.setattr(tmux, "_run", fake_tmux_run)
     hist_src = handoff.extract_source(_pane(cwd=str(tmp_path), cmd="opencode"), "opencode",
                                       agent=oc_agent)
-    assert hist_src.truncated is True
-    assert handoff.select_evidence(hist_src)[1] is True
+    assert len(tmux_calls) == 1
+    assert "#{history_size}" in tmux_calls[0] and "capture-pane" in tmux_calls[0]
+    assert hist_src.truncated is True and handoff.select_evidence(hist_src)[1] is True
+
+    monkeypatch.setattr(tmux, "_run", lambda _argv: "0\n" + ("s" * (handoff.SCREEN_CHARS + 500)))
+    cut_src = handoff.extract_source(_pane(cwd=str(tmp_path), cmd="opencode"), "opencode",
+                                     agent=oc_agent)
+    assert cut_src.truncated is True and len(cut_src.screen_tail) == handoff.SCREEN_CHARS
+    assert handoff.select_evidence(cut_src)[1] is True
 
 
 def test_confinement_symlinks_traversal_and_gemini_live_home(tmp_path, monkeypatch):
@@ -415,7 +440,7 @@ def test_confinement_symlinks_traversal_and_gemini_live_home(tmp_path, monkeypat
     sess_dir = fh_home / "sessions" / "sess-1"
     sess_dir.mkdir(parents=True)
     (sess_dir / "transcript.json").symlink_to(outside)
-    monkeypatch.setattr(tmux, "capture_pane", lambda _id, lines=2000: "screen fallback")
+    monkeypatch.setattr(handoff, "_capture_screen", lambda _id: ("screen fallback", False))
     live_fh = handoff.LiveAgent("freehand", 5002, "11")
     fh_pane = _pane(cwd=str(tmp_path), cmd="freehand")
     monkeypatch.setattr(handoff, "_proc_env", lambda _pid, _keys: {"FREEHAND_HOME": str(fh_home)})
@@ -515,7 +540,7 @@ def test_two_panes_sharing_checkout_never_guess_other_conversation(tmp_path, mon
         "items": [{"role": "user", "content": "OTHER PANE SECRET"}],
     }))
     monkeypatch.setenv("FREEHAND_HOME", str(fh_home))
-    monkeypatch.setattr(tmux, "capture_pane", lambda _id, lines=2000: "fresh pane screen")
+    monkeypatch.setattr(handoff, "_capture_screen", lambda _id: ("fresh pane screen", False))
     monkeypatch.setattr(tmux, "proc_read", lambda *_a: "")
     monkeypatch.setattr(handoff, "_open_fd_match", lambda *_a: None)
 
@@ -804,6 +829,7 @@ def _setup_server_env(tmp_path, monkeypatch, *, live=LIVE_OMP):
     monkeypatch.setattr(tmux, "pane_dead", lambda _id: False)
     monkeypatch.setattr(tmux, "show_env", lambda _s=None: {"PATH": str(bin_dir)})
     monkeypatch.setattr(tmux, "capture_pane", lambda _id, lines=2000: "Working on drip sensor")
+    monkeypatch.setattr(handoff, "_capture_screen", lambda _id: ("Working on drip sensor", False))
     monkeypatch.setattr(handoff, "live_agent", lambda p: (
         live if p.id == "%9" else handoff.LiveAgent("codex", 9999, "99001")
     ))
@@ -873,11 +899,11 @@ def test_server_handoff_lifecycle_guards_and_pending_lineage(tmp_path, monkeypat
     with monkeypatch.context() as mp:
         swapped = {"yes": False}
 
-        def swap_during_capture(_id, lines=2000):
+        def swap_during_capture(_id):
             swapped["yes"] = True
-            return "replacement output"
+            return "replacement output", False
 
-        mp.setattr(tmux, "capture_pane", swap_during_capture)
+        mp.setattr(handoff, "_capture_screen", swap_during_capture)
         mp.setattr(handoff, "live_agent", lambda p: (
             None if (p.id == "%9" and swapped["yes"]) else LIVE_OMP
         ))
@@ -1100,11 +1126,18 @@ def test_expunge_and_handoff_move_race_serialized_on_lock(tmp_path, monkeypatch)
     monkeypatch.setattr(server, "_pane_session", lambda *_a: (_pane(cwd=str(tmp_path)),
                                                               orig_native, {}))
 
-    # Mismatched agent_token on Full transcript move refuses 409
+    # Mismatched agent_token OR suspended foreground source on Full transcript move refuses 409
+    monkeypatch.setattr(handoff, "live_agent", lambda _p: handoff.LiveAgent("claude", 6300, "1"))
     assert client.post("/api/panes/%259/move", json={
         "mode": "native", "birth": "4242", "agent": "codex", "dir": str(codex_dir),
         "session_id": native_sid, "agent_token": "claude:9999:99",
     }).status_code == 409
+    with monkeypatch.context() as mp_susp:
+        mp_susp.setattr(handoff, "live_agent", lambda _p: None)
+        assert client.post("/api/panes/%259/move", json={
+            "mode": "native", "birth": "4242", "agent": "codex", "dir": str(codex_dir),
+            "session_id": native_sid, "agent_token": "claude:6300:1",
+        }).status_code == 409
 
     # Real POST /expunge runs while native move is paused in _started() -> zero lineage written
     monkeypatch.setattr(expunge, "wait_gone", lambda _s: True)
@@ -1126,6 +1159,7 @@ def test_expunge_and_handoff_move_race_serialized_on_lock(tmp_path, monkeypatch)
     assert handoff.lineage(native_sid) == []
 
     # Surviving account copy (different process token, same native_sid) -> lineage IS recorded
+    monkeypatch.setattr(handoff, "live_agent", lambda _p: handoff.LiveAgent("claude", 6301, "2"))
     monkeypatch.setattr(server, "_pane_session", lambda *_a: (_pane(cwd=str(tmp_path)),
                                                               copy_native, {}))
     monkeypatch.setattr(server, "_started", lambda *_a, **_kw: True)
@@ -1137,29 +1171,46 @@ def test_expunge_and_handoff_move_race_serialized_on_lock(tmp_path, monkeypatch)
     assert any(row["mode"] == "native" and row["from_session"] == native_sid
                for row in handoff.lineage(native_sid))
 
-    # Real POST /expunge of conv-B in same process (surviving) MUST still record move of conv-A
+    # Real POST /expunge of conv-B in same process MUST still record BOTH Full transcript and
+    # AI Handoff moves of conv-A in that same process.
     conv_a = "33333333-4444-4555-8666-777777777777"
     conv_b = "44444444-5555-4666-8777-888888888888"
     sess_a = expunge.Session("claude", conv_a, claude_root, claude_root / "idx", 7777, "999")
     sess_b = expunge.Session("claude", conv_b, claude_root, claude_root / "idx", 7777, "999")
     pane_alive["yes"] = True
+    monkeypatch.setattr(handoff, "live_agent", lambda _p: surviving)
     monkeypatch.setattr(expunge, "identify", lambda *_a, **_kw: sess_a)
-    monkeypatch.setattr(server, "_pane_session", lambda *_a: (_pane(cwd=str(tmp_path)),
-                                                              sess_b, {}))
 
-    def expunge_b_during_a_start(_pid, _to):
+    # First: Full transcript (mode='native') move of conv-A while conv-B is expunged
+    monkeypatch.setattr(server, "_pane_session", lambda _pid, _b, sid: (
+        _pane(cwd=str(tmp_path)), sess_b if sid == conv_b else sess_a, {},
+    ))
+
+    def expunge_b_during_native_a(*_a, **_kw):
         r_eb = client.post("/api/panes/%259/expunge", json={"birth": "4242", "session_id": conv_b})
         assert r_eb.status_code == 200
-        return "started"
+        return True
 
-    monkeypatch.setattr(server, "_handoff_started", expunge_b_during_a_start)
+    monkeypatch.setattr(server, "_started", expunge_b_during_native_a)
+    r_nat_a = client.post("/api/panes/%259/move", json={
+        "mode": "native", "birth": "4242", "agent": "codex", "dir": str(codex_dir),
+        "session_id": conv_a, "agent_token": surviving.token,
+    })
+    assert r_nat_a.status_code == 200
+    assert any(row["mode"] == "native" and row["from_session"] == conv_a
+               for row in handoff.lineage(conv_a))
+
+    # Second: AI Handoff move of conv-A in the same process also records lineage
+    pane_alive["yes"] = True
+    monkeypatch.setattr(server, "_handoff_started", lambda _pid, _to: "started")
     r_conv_a = client.post("/api/panes/%259/move", json={
         "mode": "handoff", "birth": "4242", "agent": "codex", "dir": str(codex_dir),
         "session_id": conv_a, "agent_token": surviving.token,
         "brief": "Handoff from Claude Code:\nConversation A survives B expunge",
     })
     assert r_conv_a.status_code == 200
-    assert any(row["from_session"] == conv_a and row["from_agent"] == surviving.token
+    assert any(row["mode"] == "handoff" and row["from_session"] == conv_a
+               and row["from_agent"] == surviving.token
                for row in handoff.lineage(conv_a))
 
 

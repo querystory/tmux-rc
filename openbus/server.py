@@ -2740,9 +2740,12 @@ def _move(pane_id: str, body: MoveBody, request: Request):
         _refuse(request, "move_session", detail, e.status_code, e.detail)
     except OSError:
         _refuse(request, "move_session", detail, 409, "the agent's working directory can't be read")
-    if body.agent_token and f"{s.harness}:{s.pid}:{s.start}" != body.agent_token:
-        _refuse(request, "move_session", detail, 409,
-                "the agent in this pane changed since the menu opened")
+    if body.agent_token:
+        live = handoff.live_agent(pane)
+        if (live is None or live.token != body.agent_token
+                or f"{s.harness}:{s.pid}:{s.start}" != body.agent_token):
+            _refuse(request, "move_session", detail, 409,
+                    "the agent in this pane changed since the menu opened")
     to = body.agent or s.harness
     profile = accounts.find(body.dir, to)
     if not (profile and profile["signed_in"]):
