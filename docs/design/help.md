@@ -81,7 +81,9 @@ the list stays the person's own; a link that names the pane, the card or a page'
 opens it, because hiding it from reach would defeat the point.
 
 There is one Catch up session. tmux holds the mark on its pane, so it is found again after the
-daemon restarts. A tap while it works starts nothing new. A tap once it is idle starts a fresh
+daemon restarts. Only a marked pane in `openbus-internal` counts: a mark left in one of the
+person's sessions by an older build names a session that has since become theirs, so a tap starts
+a new one rather than restarting it or showing its page. A tap while it works starts nothing new. A tap once it is idle starts a fresh
 agent in that same pane (tmux's respawn), with the brief as its first message, and that is the
 only pane the route can restart: the mark and the process id must agree first. Asking the old
 conversation again had every call reread days of its history, about a hundred times what a run

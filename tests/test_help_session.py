@@ -2,6 +2,7 @@
 other pane (docs/design/help.md)."""
 
 import json
+import os
 import shutil
 import time
 from pathlib import Path
@@ -287,12 +288,16 @@ def test_the_list_hides_the_same_session_the_app_opens_its_agents_in():
 
 
 @pytest.mark.parametrize(("how", "drawn", "ready"), [
-    ("working", True, True), ("working", False, False), ("again", True, False)])
-def test_a_tap_says_whether_a_working_run_has_drawn_its_page(monkeypatch, tmp_path, how, drawn,
-                                                             ready):
+    ("working", 10, True), ("working", -10, False), ("working", None, False), ("again", 10, False)])
+def test_a_tap_says_whether_the_run_it_found_has_drawn_its_page(monkeypatch, tmp_path, how, drawn,
+                                                               ready):
+    """Only a page drawn since this daemon last asked for a run: never an older one."""
     (tmp_path / "help").mkdir()
-    if drawn:
+    monkeypatch.setattr(help_session, "_asked", time.time() - 100)
+    if drawn is not None:
         (tmp_path / "help" / "index.html").write_text("a page")
+        at = help_session._asked + drawn
+        os.utime(tmp_path / "help" / "index.html", (at, at))
     monkeypatch.setattr(server, "_scratch_dir", str(tmp_path))
     monkeypatch.setattr(server, "_single_pane", lambda *_a: None)
     monkeypatch.setattr(server, "_launchers", lambda: [{"icon": "claude", "command": "claude"}])
@@ -303,6 +308,25 @@ def test_a_tap_says_whether_a_working_run_has_drawn_its_page(monkeypatch, tmp_pa
     monkeypatch.setitem(server.app.state._state, "usage", SimpleNamespace(report=list))
     got = TestClient(server.app, base_url="http://127.0.0.1").post("/api/help").json()
     assert (got["pane"], got["ready"]) == ("%9", ready)
+
+
+def test_a_marked_pane_outside_the_apps_session_is_not_reused(tap):
+    """An older build opened Catch up among the person's sessions and marked it there: that
+    pane is theirs now. A tap starts one in the app's own session and leaves it be."""
+    theirs = tmux.new_window("library", "theirs", ["sleep", "30"], str(tap.work))
+    tmux.run("set-option", "-p", "-t", theirs, help_session.MARK, "1")
+    pid = tmux.pane_pid(theirs)
+    tap.page.mkdir()
+    help_session.help_page.note(tap.page, theirs, made_by="help")  # it named that pane
+    old_page(tap)
+    pane, how = tap()
+    assert (how, pane != theirs) == ("started", True)
+    assert {p.session for p in tmux.list_panes() if p.id == pane} == {live.INTERNAL}
+    assert tmux.pane_pid(theirs) == pid and tap.sent == []
+    assert not (tap.page / "index.html").exists()  # the old page is gone, not shown
+    help_session._asked = 0.0
+    assert tap(activity="idle") == (pane, "again")  # the next tap: a fresh run, still there
+    assert tmux.pane_pid(theirs) == pid
 
 
 @pytest.mark.parametrize("page", ["index.html", "meta.json"])  # drawn, or still being made

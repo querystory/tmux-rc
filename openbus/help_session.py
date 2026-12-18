@@ -26,12 +26,15 @@ _asked = 0.0
 
 
 def session() -> tuple[str, str] | None:
-    """(pane id, pid) of the Help session, while it is open."""
+    """(pane id, pid) of the Help session, while it is open: a marked pane in the app's own
+    session only. A mark elsewhere (an older build opened it among the person's sessions) is
+    a session of theirs by now, never restarted and never Catch up's (help.md)."""
     if not tmux.server_running():
         return None
-    rows = tmux.rows("list-panes", f"#{{{MARK}}}\t#{{pane_dead}}\t#{{pane_id}}\t#{{pane_pid}}")
-    return next(((pane, pid) for mark, dead, pane, pid in rows if mark == "1" and dead != "1"),
-                None)
+    rows = tmux.rows("list-panes", f"#{{{MARK}}}\t#{{pane_dead}}\t#{{session_name}}\t"
+                     "#{pane_id}\t#{pane_pid}")
+    return next(((pane, pid) for mark, dead, home, pane, pid in rows
+                 if mark == "1" and dead != "1" and home == live.INTERNAL), None)
 
 
 def account(launcher: dict, cwd: str, usage: list[dict]) -> str | None:
@@ -91,6 +94,14 @@ def _anew(folder: Path, data: Path, pane: str | None = None) -> None:
                        created=datetime.now().astimezone().isoformat("T", "seconds"),
                        description="What to decide, what is stuck behind it and what you get. "
                                    "Reading every session now.")
+
+
+def drawn(root: Path) -> bool:
+    """Whether the run this daemon last asked for has drawn its page: never an older one."""
+    try:
+        return (root / PAGE / "index.html").stat().st_mtime > _asked > 0
+    except OSError:
+        return False
 
 
 def start(launcher: dict, root: Path, states: list[dict], app: str,
