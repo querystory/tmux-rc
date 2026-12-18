@@ -314,6 +314,8 @@ def test_omp_idle_title_retires_stale_job_rows(parsed):
     ("bash", "omp\0", "", "", True),  # `omp; exec bash`
     ("bash", "bun\0--no-env-file\0/opt/omp/cli.js\0", "", "", True),
     ("node", "node\0launch.js\0", "bun\0/opt/bin/omp\0", "", True),
+    ("omp", "omp\0", "", "", True),
+    ("omp", "omp\0", "node\0/opt/bin/pi\0", "", False),  # pi that omp started
 ])
 def test_pi_title_is_not_an_omp_spinner_frame(
         monkeypatch, command, front, child, stopped, running):

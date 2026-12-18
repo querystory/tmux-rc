@@ -347,7 +347,7 @@ def _omp_title(pane: Pane) -> re.Match | None:
     holds omp, or the bun that runs it, and no pi: to mistake pi for omp hides its questions,
     while omp's lost frame leaves the screen to say the same."""
     title = OMP_TITLE_RE.match(pane.title)
-    if title and title["state"] == "-" and pane.current_command != "omp":
+    if title and title["state"] == "-":
         found = {pane.current_command}
         if pane.pid and "pi" not in found:
             group = proc_stat(pane.pid)[5:6]
