@@ -200,8 +200,16 @@ for name, s in (("lost", "s2"), ("anon", ""), ("lost", "s1")):  # s1: not the on
     print(tap(name, s).json()["detail"].replace(" ", "-"))
 # Resume's own pane, where agent-history's scan can't see it running, is still the page's.
 running.clear()
-server.live._resumed["s1"] = ("%40", "9", {}, None)
-server.tmux.pane_pid, server.tmux.pane_dead = {"%40": "9"}.get, lambda _pane: False
+server.live._resumed["s1"] = ("%40", "77", {}, None)
+server.tmux.pane_pid, server.tmux.pane_dead = {"%40": "77"}.get, lambda _pane: False
+print(to("made")["pane"])
+# The watcher's snapshot is of an earlier occupant of that id: not Resume's pane yet.
+watcher.states = [{"pane_id": "%40", "birth": "9", "tool": "claude", "session": "s"}]
+print(to("made")["pane"])
+# Still waking, a page the user moved to another pane is answered at once, with that pane.
+server._waking["s1"] = __import__("asyncio").Event()
+watcher.states.append({"pane_id": "%41", "birth": "5", "tool": "claude", "session": "t"})
+c.put("/api/scratch/made/pane", json={"pane": "%41", "birth": "5"})
 print(to("made")["pane"])
 """
 
@@ -221,7 +229,7 @@ def test_resume_reopens_the_makers_conversation_and_the_page_follows_it(tmp_path
     assert _probe(env, tmp_path, RESUME, str) == [
         "s1", "None", "None", "None", "%40", "77", "None", "%40", "%40", "1", "0",
         "session-directory-is-gone", "no-conversation-was-recorded-for-this-page",
-        "this-page-has-changed-since-it-was-opened:-open-it-again", "%40"]
+        "this-page-has-changed-since-it-was-opened:-open-it-again", "%40", "None", "%41"]
     # Single-pane mode shows no new window: Resume is neither offered nor run.
     single = RESUME.partition("r = tap")[0] + 'print(tap("made").status_code)'
     assert _probe({**env, "TMUXRC_TARGET": "%1"}, tmp_path, single, str) == [

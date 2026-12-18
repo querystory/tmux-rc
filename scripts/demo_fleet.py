@@ -823,6 +823,7 @@ SCRATCH_PUBLISHED = {
                         "publish_failed": "403 Forbidden"}}
 SCRATCH_WRITERS = {"cost-breakdown": {"harness": "claude", "session_id": "demo-cost",
                                       "source": "~/.claude/projects/ops/demo-cost.jsonl",
+                                      "resume_argv": ["claude", "--resume", "demo-cost"],
                                       "title": "Billing export analysis"},
                    # Codex stamps its app-server's pane, so its pages go by the transcript.
                    "ab-sweep-interim": {"harness": "codex", "session_id": "demo-sweep",

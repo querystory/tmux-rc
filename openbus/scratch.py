@@ -296,7 +296,7 @@ def bind(root: Path, name: str, pane: str, birth: str, states: list[dict]) -> No
         save(BINDINGS, {**kept, name: {"pane": pane, "birth": birth}})
 
 
-def _bound(states: list[dict]) -> dict:
+def bound(states: list[dict]) -> dict:
     """{folder: pane} of the folders bind() moved to a pane that is still that one."""
     live = {(s.get("pane_id"), s.get("birth")) for s in states if s.get("birth")}
     return {n: b["pane"] for n, b in load(BINDINGS, {}).items()
@@ -768,7 +768,7 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     open_in = {sid: pane_of(e) for sid, e in running.items()}  # asks tmux: once a session
     if missing := [sid for sid in ids if sid not in running]:  # no binary, or a subagent
         running = {**agent_history.indexed(missing), **running}  # the index still says who
-    bound = _bound(states)
+    moves = bound(states)
     for i in listed:
         s = running.get(i["session_id"]) or {} if i["pane"] not in sure else {}
         # The writer's pane, if open; else the pane named, which stands when nobody can say
@@ -782,7 +782,7 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
         stand = None if unknown or (s and i["pane"] in daemons) else i["pane"]
         at = stand if s.get("running_unknown") else open_in.get(s.get("session_id"), stand)
         i["sure"] = i["pane"] in sure or (bool(at) and at == open_in.get(s.get("session_id")))
-        if moved := bound.get(i["name"]):
+        if moved := moves.get(i["name"]):
             at, i["sure"] = moved, True
         if at != i["pane"] or unknown:  # unknown: not stopped because the pane named closed
             named = at or (None if unknown or s.get("running") else i["pane"])

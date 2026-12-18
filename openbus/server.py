@@ -2963,9 +2963,13 @@ if _scratch_dir:
         once its agent is at its prompt (or READY passes), so no device sends to an agent
         still starting. Marked by conversation from before the window opens: its pane can be
         found before resume returns it. A pick (PUT) never waits."""
-        page = {} if archived else scratch.named(Path(_scratch_dir), name) or {}
-        if (waking := _waking.get(page.get("session_id"))) is not None:
-            await waking.wait()
+        def waking() -> asyncio.Event | None:  # blocking: it reads the folder
+            page = {} if archived else scratch.named(Path(_scratch_dir), name) or {}
+            if name in scratch.bound(list(app.state.watcher.states)):
+                return None  # the user moved it to a pane of their choice: never the waking one's
+            return _waking.get(page.get("session_id"))
+        if (wait := await asyncio.to_thread(waking)) is not None:
+            await wait.wait()
         return await asyncio.to_thread(scratch_maker, name, archived)
 
     def scratch_maker(name: str, archived: bool = False) -> dict:
@@ -2983,10 +2987,11 @@ if _scratch_dir:
         live_page = scratch.named(root, name)
         page = live_page or scratch.named(scratch.archive(root), name) or {}
         sid = (live_page or {}).get("session_id")
-        if not pane and sid and (resumed := live.resumed_pane(sid)):
+        if not pane and sid and (resumed := live.resumed_at(sid)):
             # Resume's own pane, where agent-history's scan can't see it running (a Claude
-            # config dir outside it): bound to nothing, it ends with that process
-            pane = next((s for s in states if s.get("pane_id") == resumed), {})
+            # config dir outside it): bound to nothing, it ends with that process, so a
+            # snapshot of an earlier occupant of its id is not it
+            pane = next((s for s in states if (s.get("pane_id"), s.get("birth")) == resumed), {})
         return {"pane": pane.get("pane_id"), "birth": pane.get("birth"),
                 # with no pane, the conversation Resume would reopen: a live page's, where a
                 # window can open, that resume would open or find (live.refusal)
@@ -3038,7 +3043,7 @@ if _scratch_dir:
         async with _resuming:
             if (to := await asyncio.to_thread(scratch_maker, name))["pane"]:
                 return to  # resumed meanwhile
-            page = scratch.named(Path(_scratch_dir), name) or {}
+            page = await asyncio.to_thread(scratch.named, Path(_scratch_dir), name) or {}
             if not page.get("session_id"):
                 refuse(409, "no conversation was recorded for this page")
             if page["session_id"] != session:

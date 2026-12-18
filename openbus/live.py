@@ -1244,14 +1244,19 @@ _resume_lock = asyncio.Lock()
 _resumed: dict[str, tuple[str, str, dict, str | None]] = {}
 
 
-def resumed_pane(sid: str) -> str | None:
-    """The pane resume opened `sid` in, while that same process lives there (tmux reuses
-    pane ids, and a pane it keeps after its program left still reports the old pid).
-    Blocking (it asks tmux)."""
+def resumed_at(sid: str) -> tuple[str, str] | None:
+    """The pane resume opened `sid` in and its process, while that same process lives there
+    (tmux reuses pane ids, and a pane it keeps after its program left still reports the old
+    pid). Blocking (it asks tmux)."""
     if not (held := _resumed.get(sid)):
         return None
     pane, pid = held[:2]
-    return pane if tmux.pane_pid(pane) == pid and not tmux.pane_dead(pane) else None
+    return (pane, pid) if tmux.pane_pid(pane) == pid and not tmux.pane_dead(pane) else None
+
+
+def resumed_pane(sid: str) -> str | None:
+    """resumed_at's pane."""
+    return (at := resumed_at(sid)) and at[0]
 
 
 def refusal(entry: dict, *, alone: bool = False) -> str | None:
