@@ -354,13 +354,16 @@ export function setupHandoff({ request, post, accounts, licon, notice, paneUrl, 
 
   function renderDone(newPaneId, warning = "", started = true) {
     const t = S.target, acct = S.account;
+    const canExit = Boolean(started && S.options.can_exit);
     $("move-title").textContent = started ? `Moved to ${t.label}` : `Starting ${t.label}`;
     const note = warning ? ` Note: ${warning}.` : "";
-    const lead = started
-      ? `${t.label} is running it${acct ? ` on ${acct.name}` : ""} in a new window. This window still runs until it exits.${note}`
-      : `${t.label} was opened${acct ? ` on ${acct.name}` : ""} in a new window, but has not finished starting yet. Check the new window before closing this one.${note}`;
+    const lead = !started
+      ? `${t.label} was opened${acct ? ` on ${acct.name}` : ""} in a new window, but has not finished starting yet. Check the new window before closing this one.${note}`
+      : canExit
+        ? `${t.label} is running it${acct ? ` on ${acct.name}` : ""} in a new window. This window still runs until it exits.${note}`
+        : `${t.label} is running it${acct ? ` on ${acct.name}` : ""} in a new window. Close the old window manually when you are ready.${note}`;
     const choices = [["Go to the new window", "", () => go(newPaneId)]];
-    if (started) {
+    if (canExit) {
       choices.push(["Exit the old pane", "Types /exit here, then goes to the new window", async () => {
         try {
           await post(paneUrl(S.pane.pane_id, "exit"), {

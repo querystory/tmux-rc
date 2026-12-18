@@ -89,7 +89,6 @@ from . import (  # noqa: E402
     accounts,
     agent_history,
     agent_move,
-    classify,
     export,
     expunge,
     fit,
@@ -2513,6 +2512,7 @@ def handoff_options(pane_id: str, birth: str):
         "source_harness": tool,
         "session_id": source.session_id,
         "agent_token": live.token,
+        "can_exit": tool in handoff.EXIT_SUPPORTED,
         "evidence_kind": source.evidence_kind,
         "size": source.raw_bytes,
         "cwd": cwd,
@@ -2847,7 +2847,7 @@ def _exit_target(pane_id: str, birth: str, session_id: str, agent_token: str = "
         screen = tmux.capture_pane(pane.id, mark_dim=True)
     except (OSError, subprocess.CalledProcessError) as e:
         raise HTTPException(409, "could not verify the old pane's prompt; close it manually") from e
-    if not classify._empty_composer(screen, tool):  # noqa: SLF001 - shared composer geometry check
+    if not handoff.empty_exit_prompt(screen, tool):
         raise HTTPException(
             409,
             "the old pane is not at an empty prompt (or has an unsent draft); close it manually",

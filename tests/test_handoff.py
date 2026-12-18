@@ -799,22 +799,37 @@ def test_save_prune_pre_session_purge_and_strict_launch_argv(tmp_path, monkeypat
         "id": conv_a_id, "at": int(time.time()),
         "from_session": "conv-A", "from_agent": "claude:4243:100",
     })
-    # Surviving copy on ANOTHER account with the SAME SID survives expunging the original account
+    # Account symlink alias MUST be purged alongside real dir, while a separate account survives
+    real_acct = tmp_path / "acct-real"
+    real_acct.mkdir()
+    alias_acct = tmp_path / "acct-alias"
+    alias_acct.symlink_to(real_acct)
+    other_acct = tmp_path / "acct-other"
+    other_acct.mkdir()
+    alias_id, alias_path = handoff.save_brief(
+        "Handoff from Claude Code:\nSaved via symlink alias",
+        {"from_harness": "claude", "from_session": SID,
+         "from_account": str(alias_acct), "from_agent": "claude:4243:100"},
+    )
+    handoff.record_lineage({
+        "id": alias_id, "at": int(time.time()), "from_harness": "claude",
+        "from_session": SID, "from_account": str(alias_acct),
+    })
     copy_id, copy_path = handoff.save_brief(
         "Handoff from Claude Code:\nOther account copy",
         {"from_harness": "claude", "from_session": SID,
-         "from_account": "/home/u/.claude-work", "from_agent": "claude:9999:200"},
+         "from_account": str(other_acct), "from_agent": "claude:9999:200"},
     )
     handoff.record_lineage({
         "id": copy_id, "at": int(time.time()), "from_harness": "claude",
-        "from_session": SID, "from_account": "/home/u/.claude-work",
+        "from_session": SID, "from_account": str(other_acct),
     })
     assert handoff.purge_session(
-        SID, "claude:4243:100", harness="claude", account="/home/u/.claude",
-    ) == 2
-    assert not path.exists() and not pre_path.exists()
+        SID, "claude:4243:100", harness="claude", account=str(real_acct),
+    ) == 3
+    assert not path.exists() and not pre_path.exists() and not alias_path.exists()
     assert conv_a_path.exists() and copy_path.exists()
-    assert all(r["id"] != pre_id for r in handoff.lineage())
+    assert all(r["id"] not in (pre_id, alias_id) for r in handoff.lineage())
     assert any(r["id"] == conv_a_id for r in handoff.lineage())
     assert any(r["id"] == copy_id for r in handoff.lineage())
 
@@ -1067,21 +1082,50 @@ def test_server_handoff_lifecycle_guards_and_pending_lineage(tmp_path, monkeypat
     }).status_code == 409
     assert sent == {}
 
-    # Unbound Claude pane: refuses when an unsent draft is in the composer; succeeds when empty
+    # Unbound Claude pane: refuses single-line draft, multiline draft with bare trailing `❯`,
+    # and a draft typed while waiting on send_keys' lock; succeeds only when composer is empty.
     live_c = handoff.LiveAgent("claude", 4250, "905")
     with monkeypatch.context() as mp:
         mp.setattr(handoff, "live_agent", lambda p: (
             live_c if p.id == "%9" else handoff.LiveAgent("codex", 9999, "99001")
         ))
         mp.setattr(expunge, "identify", lambda *_a, **_kw: (_ for _ in ()).throw(expunge.Empty("")))
-        mp.setattr(tmux, "capture_pane",
-                   lambda *_a, **_kw: "❯ please refactor valve.py\n──────────\n")
+        screen_state = {"text": "──────────\n❯ please refactor valve.py\n──────────\n"}
+        mp.setattr(tmux, "capture_pane", lambda *_a, **_kw: screen_state["text"])
         assert client.post("/api/panes/%259/exit", json={
             "birth": "4242", "session_id": "", "agent_token": live_c.token,
         }).status_code == 409
         assert sent == {}
 
-        mp.setattr(tmux, "capture_pane", lambda *_a, **_kw: "❯ \n──────────\n")
+        # Multiline draft whose continuation row is a bare `❯` MUST still be refused 409
+        screen_state["text"] = "──────────\n❯ first line of draft\n❯\n──────────\n"
+        assert client.post("/api/panes/%259/exit", json={
+            "birth": "4242", "session_id": "", "agent_token": live_c.token,
+        }).status_code == 409
+        assert sent == {}
+
+        # Draft appears while waiting on send_keys' lock -> guard rechecks and refuses 409
+        screen_state["text"] = "──────────\n❯ \n──────────\n"
+
+        def draft_before_guard(pid, keys, **kw):
+            screen_state["text"] = "──────────\n❯ late typed draft\n──────────\n"
+            kw["guard"]()
+            sent.update(pid=pid, keys=keys)
+
+        mp.setattr(tmux, "send_keys", draft_before_guard)
+        assert client.post("/api/panes/%259/exit", json={
+            "birth": "4242", "session_id": "", "agent_token": live_c.token,
+        }).status_code == 409
+        assert sent == {}
+
+        # Empty composer stays empty through guard -> succeeds 200 and sends /exit
+        screen_state["text"] = "──────────\n❯ \n──────────\n"
+
+        def run_guard_and_send(pid, keys, **kw):
+            kw["guard"]()
+            sent.update(pid=pid, keys=keys)
+
+        mp.setattr(tmux, "send_keys", run_guard_and_send)
         assert client.post("/api/panes/%259/exit", json={
             "birth": "4242", "session_id": "", "agent_token": live_c.token,
         }).status_code == 200

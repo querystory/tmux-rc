@@ -119,6 +119,7 @@ test("fallback opens configure without sending, review enforces 10 kB limit, and
         source_harness: "claude",
         session_id: "sess-1",
         agent_token: "claude:4243:100",
+        can_exit: true,
         evidence_kind: "transcript",
         size: 64_000,
         cwd: "/srv/greenhouse",
@@ -322,4 +323,52 @@ test("pending slow launch returns Go to new window and withholds Exit the old pa
   assert.equal(choices.length, 1);
   assert.match(choices[0].innerHTML, /Go to the new window/);
   assert.match(byId.get("move-what").textContent, /Codex is still starting/);
+});
+
+test("unsupported source harness (can_exit=false) hides Exit the old pane even when started", async () => {
+  const { byId } = makeDom();
+  const handoff = setupHandoff({
+    request: async () => ({
+      source_harness: "omp",
+      session_id: "",
+      agent_token: "omp:7002:202",
+      can_exit: false,
+      evidence_kind: "screen",
+      size: 1200,
+      cwd: "/srv/greenhouse",
+      native_targets: [],
+      daemon_vendor: "Google Gemini (gemini-3.1-flash-lite)",
+      targets: [
+        { key: "codex", label: "Codex", vendor: "OpenAI", binary: "codex", available: true, profiled: true, target_compact: true, launcher: null },
+      ],
+    }),
+    post: async (url) => {
+      if (url.endsWith("handoff/preview")) {
+        return { brief: "Handoff from omp:\nCheck vent", bytes: 28, source_turns: 0, used_screen: true, truncated: false, vendors: ["OpenAI"] };
+      }
+      return { pane_id: "%89", started: true };
+    },
+    accounts: {
+      refresh: async () => true,
+      moveTargets: () => [{ dir: "/home/u/.codex", name: "Codex", sub: "~/.codex" }],
+      chip: (p) => p.name,
+    },
+    licon: () => "",
+    notice: () => {},
+    paneUrl: (id, sub) => `/api/panes/${encodeURIComponent(id)}/${sub}`,
+    openLaunched: () => {},
+    NO_TIMEOUT: 0,
+  });
+
+  await handoff.open({ pane_id: "%9", birth: "4242", tool: "omp", session: "work" });
+  await byId.get("move-choices").children[0].onclick();
+  const box = byId.get("move-handoff");
+  await box.querySelector("[data-preview]").onclick();
+  await box.querySelector("[data-launch]").onclick();
+
+  assert.equal(byId.get("move-title").textContent, "Moved to Codex");
+  const choices = byId.get("move-choices").children;
+  assert.equal(choices.length, 1);
+  assert.match(choices[0].innerHTML, /Go to the new window/);
+  assert.match(byId.get("move-what").textContent, /Close the old window manually/);
 });

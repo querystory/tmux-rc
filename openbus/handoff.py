@@ -1369,6 +1369,66 @@ def _brief_meta(path: Path) -> dict:
     return meta if isinstance(meta, dict) else {}
 
 
+EXIT_SUPPORTED = frozenset({"claude", "codex", "gemini", "antigravity", "opencode"})
+
+
+def empty_exit_prompt(screen: str, tool: str) -> bool:
+    """Whether `screen` proves `tool`'s composer is completely empty (safe to type `/exit`).
+    Reuses `classify._empty_composer` and adds strict box-boundary checks so multiline drafts
+    whose last line looks like a bare prompt glyph are never mistaken for an empty prompt."""
+    if tool not in EXIT_SUPPORTED or not classify._empty_composer(screen, tool):  # noqa: SLF001
+        return False
+    vis = screen.rsplit(tmux.VISIBLE_SCREEN, 1)[-1]
+    clean = tmux.strip_dim(vis).split("\n")
+    typed = classify._DIM_SPAN_RE.sub(  # noqa: SLF001 - strip dim hint text without adding regex
+        lambda m: "\n" * m[1].count("\n") + " " * (len(m[1]) - m[1].count("\n")), vis,
+    ).replace(tmux.DIM_CLOSE, "").split("\n")
+    if tool == "claude":
+        row = next(
+            (i for i in reversed(range(len(clean))) if classify._PROMPT_LINE_RE.match(clean[i])),  # noqa: SLF001
+            None,
+        )
+        if row is None:
+            return False
+        top = next(
+            (i for i in range(row - 1, -1, -1) if classify._RULE_LINE_RE.match(clean[i])),  # noqa: SLF001
+            None,
+        )
+        end = next(
+            (i for i in range(row + 1, len(clean)) if classify._RULE_LINE_RE.match(clean[i])),  # noqa: SLF001
+            None,
+        )
+        if top is None or end is None:
+            return False
+        # Every row inside Claude's top..bottom composer box must be empty (aside from the single
+        # bare prompt glyph on `row`), blocking multiline drafts above a bare continuation `❯`.
+        return not any(
+            typed[i].strip(" \t\xa0│") for i in (*range(top + 1, row), *range(row + 1, end))
+        )
+    if tool == "codex":
+        row = next(
+            (i for i in reversed(range(len(clean))) if classify._PROMPT_LINE_RE.match(clean[i])),  # noqa: SLF001
+            None,
+        )
+        if row is None:
+            return False
+        # A continuation line directly below a typed `› ...` draft line is not an empty prompt.
+        if row > 0 and classify._PROMPT_LINE_RE.match(clean[row - 1]):  # noqa: SLF001
+            return False
+    return True
+
+
+def _same_dir(a: str, b: str) -> bool:
+    if a == b:
+        return True
+    try:
+        if os.path.exists(a) and os.path.exists(b):
+            return os.path.samefile(a, b)
+    except OSError:
+        pass
+    return os.path.realpath(a) == os.path.realpath(b)
+
+
 def _matches_expunge(
     meta: dict,
     session_id: str,
@@ -1380,7 +1440,8 @@ def _matches_expunge(
     if session_id and stored_sid == session_id:
         if harness and meta.get("from_harness") and meta.get("from_harness") != harness:
             return False
-        return not (account and meta.get("from_account") and meta.get("from_account") != account)
+        stored_acct = str(meta.get("from_account") or "")
+        return not (account and stored_acct and not _same_dir(stored_acct, account))
     # Only match by process token for pre-conversation archives (empty from_session),
     # so expunging conversation B never deletes an earlier brief from conversation A.
     return bool(agent_token and not stored_sid and meta.get("from_agent") == agent_token)
