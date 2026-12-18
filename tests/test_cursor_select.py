@@ -577,6 +577,8 @@ def _marked_question(screen, prompt, options, selected):
     (ARROW.replace("   Yes\n → No", "│ → Yes │\n│   No  │"), "Ring the bell?", ["Yes", "No"], 0),
     (ARROW.replace("   Yes\n → No", " → 1 hour\n   2 hours"), "Ring the bell?",
      ["1 hour", "2 hours"], 0),
+    (ARROW.replace("   Yes\n → No", " → 1. 1 hour\n   2. 2 hours"), "Ring the bell?",
+     ["1 hour", "2 hours"], 0),
 ])
 def test_a_mark_that_confirms_the_models_index_lets_the_walk_send(monkeypatch, screen, prompt,
                                                                    options, selected):

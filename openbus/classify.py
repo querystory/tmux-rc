@@ -300,12 +300,13 @@ def marked_row(visible: str, prompt: str, options: list) -> int | None:
         return None
     marks: dict[int, list[str]] = {}
     for line in (row.rstrip(" \t│┃╎") for row in visible[live[0].end():live[1]].split("\n")):
-        # Its label from its first character that is no mark ("1 hour"), else from its
-        # first letter, past a row number ("1. Yes").
-        starts = [next((i for i, c in enumerate(line) if is_label(c)), len(line))
-                  for is_label in (str.isalnum, str.isalpha)]
-        start, named = next(((at, n) for at in starts if (n := _named(line[at:], options))),
-                            (0, None))
+        # Its label from its first character that is no mark ("1 hour"), else from past a
+        # row number ("1. Yes", "1. 1 hour").
+        at = next((i for i, c in enumerate(line) if c.isalnum()), len(line))
+        digits = len(line[at:]) - len(line[at:].lstrip("0123456789"))
+        numbered = digits and line[at + digits:at + digits + 1] in (".", ")")
+        start, named = next(((s, n) for s in (at, at + digits + 1)[:1 + bool(numbered)]
+                             if (n := _named(line[s:].lstrip(), options))), (0, None))
         if named is not None:  # its marks, less the spaces, a frame and a row number
             marks.setdefault(options.index(named), []).append(
                 "".join(c for c in line[:start]
