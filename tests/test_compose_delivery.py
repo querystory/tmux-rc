@@ -36,6 +36,9 @@ def test_a_message_to_a_picker_is_held_until_sent_anyway(client, monkeypatch):
         ("text", (None, "no, leave it")), ("anyway", (None, "1"))])
     assert sent.is_success
     assert events == ["no, leave it", "Enter"]
+    monkeypatch.setattr(tmux, "send_secret", lambda pane, secret: events.append(secret))
+    assert client.post("/api/panes/%1/compose", files=[("secret", (None, "hunter2"))]).is_success
+    assert events[-1] == "hunter2"
 
 
 def test_compose_preserves_text_image_order_and_sends_one_enter(client, monkeypatch):

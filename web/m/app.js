@@ -2236,7 +2236,7 @@ const KEPT = "Delivery could not be confirmed. Draft kept; check the terminal be
 async function compose(id, value, birth, fields = {}) {
   const pane = panes.find((p) => p.pane_id === id);
   const settle = pane && rawNeedsYou(pane) && !isAnswered(pane) ? hold(id, { key: questionKey(pane.question), since: pane.state_since }) : () => {};
-  const secret = value === $("secret"), sent = secret ? value.value : value.segments();
+  const secret = value === $("secret"), sent = secret ? value.value : value.segments(), born = birth || pane?.birth;
   if (secret) value.value = "";
   else value.replace([]);
   sending = true;
@@ -2246,7 +2246,7 @@ async function compose(id, value, birth, fields = {}) {
     // bound to the pane as Send saw it, so one recycled meanwhile gets nothing.
     await paneInput.run(id, async () => {
       const form = secret ? new FormData() : await draftForm(sent, (upload, slice) => request(paneUrl(id, `uploads/${upload}`), { method: "POST", body: slice }, 45000));
-      if (birth || pane?.birth) form.append("birth", birth || pane.birth);
+      if (born) form.append("birth", born);
       for (const [name, field] of Object.entries(fields)) form.append(name, field);
       if (secret) form.append("secret", sent);
       return request(paneUrl(id, "compose"), { method: "POST", body: form }, 45000);
@@ -2259,15 +2259,16 @@ async function compose(id, value, birth, fields = {}) {
     // Into whichever composer holds this pane's draft now: opening the pane mid-send moves
     // a sidebar Reply's draft into the pane's own composer and detaches the Reply.
     // The viewer's composer keeps its own.
-    const owner = secret || [...viewerDrafts.values(), renderSidebar.drafts.get(id)].includes(value) ? value : draft(id);
+    const owner = secret || [...viewerDrafts.values(), renderSidebar.drafts.get(id)].includes(value) ? value : draft(id), typed = secret ? [] : owner.segments();
     if (secret) { if (active === id && !value.value) value.value = sent; } // the one field is the open pane's
-    else { const typed = owner.segments(); owner.replace([...owner.adopt(sent), ...typed.length ? [{ text: "\n" }] : [], ...typed]); }
+    else owner.replace([...owner.adopt(sent), ...typed.length ? [{ text: "\n" }] : [], ...typed]);
     if (error?.status === 404 && launched?.id === id) leaveMissingPane(id);
-    // Held (push.typed_held): nothing went, the draft is back, and one more tap sends it.
+    // Held (push.typed_held): nothing went, the draft is back, and one more tap sends it,
+    // bound to the incarnation it was meant for; not with a next draft typed since, unfinished.
     if (!error?.held) notice(KEPT);
     else {
       if (active === id) text($("draft-status"), "Held");
-      notice(`Held, not sent. ${error.detail} Pick on its card, or send it anyway.`, 0, ["Send anyway", () => compose(id, owner, birth, { ...fields, anyway: "1" })]);
+      notice(`Held, not sent. ${error.detail} Pick on its card${typed.length ? "" : ", or send it anyway"}.`, 0, !typed.length && ["Send anyway", () => compose(id, owner, born, { ...fields, anyway: "1" })]);
     }
     settle(false); return error?.held ? null : false; // last: it renders, and a render that throws must not lose the draft
   } finally { sending = false; render(); }

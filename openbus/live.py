@@ -969,12 +969,12 @@ async def _dispatch(
     if send_args is None:
         return {"status": "rejected", "reason": "malformed call"}
 
-    if fc.name == "type_in_pane" and submitted and (held := await _held(watcher, pane_id)):
-        return held
     from .server import _input_attempt  # noqa: PLC0415 - server imports this module
 
     label = labels[pane_id]
     try:
+        if fc.name == "type_in_pane" and submitted and (held := await _held(watcher, pane_id)):
+            return held
         await asyncio.to_thread(
             _input_attempt, pane_id, lambda: tmux.send_keys(*send_args, expected_pid=expected_pid),
             watcher=watcher, reply=submitted)
@@ -1126,9 +1126,9 @@ async def _send_image(websocket, args: dict, watcher, rec: dict, expected_pid, m
     _, mime, data = image
     rec["detail"] = f"{mime} {len(data)}B into {labels[pane_id]}"
     rec["keys"] = caption  # speech, like typed text
-    if held := await _held(watcher, pane_id):
-        return held
     try:
+        if held := await _held(watcher, pane_id):
+            return held
         _, mode = await attach_image(pane_id, expected_pid, data, mime, caption)
     except Exception as e:  # report, don't kill the session
         rec["detail"] += f" ({type(e).__name__})"

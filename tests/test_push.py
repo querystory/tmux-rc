@@ -1265,8 +1265,10 @@ def test_a_screen_s_turn_is_the_same_under_any_card_version_or_width(monkeypatch
 
 @pytest.fixture
 def program(monkeypatch):
-    """The program the pane runs, as tmux names it: a shell unless a test says."""
+    """The program the pane runs, as tmux names it: a shell unless a test says. A model
+    reads the screen: with none, nothing is held."""
     running = ["bash"]
+    monkeypatch.setattr(Watcher, "use_llm", True)
     monkeypatch.setattr(push.tmux, "find_pane", lambda _pane: push.tmux.Pane(
         "lab", "1", "x", "0", "%1", running[0], "", pid=""))
     return running
@@ -1282,6 +1284,8 @@ def test_a_typed_message_is_held_at_choices_only(style, is_held):
     w.states = [waiting({**held(), "answer_style": style})]
     assert typed_held(w, "%1") == (push.PICKS if is_held else None)
     assert w.reparsed == []  # the read matched the screen: no new read
+    w.use_llm = False
+    assert typed_held(w, "%1") is None
 
 
 def test_claude_code_takes_a_message_at_its_box(program):
@@ -1319,3 +1323,11 @@ def test_a_screen_read_before_it_changed_is_read_again(_screen, monkeypatch):
     w.request_reparse = lambda _p: w.states.__setitem__(0, {**waiting(), "parsed_at": 2e9})
     w.states = [{**waiting(), "activity": "running", "parsed_at": 0}]
     assert typed_held(w, "%1") is None  # no choices in the reads: it goes
+    w.states = [waiting(held())]  # choices read off a screen since answered: read again
+    _screen[0] = "$ "
+    assert typed_held(w, "%1") is None
+
+    def timeout(*_a, **_kw):
+        raise subprocess.CalledProcessError(1, "tmux")
+    monkeypatch.setattr(push.tmux, "capture_pane", timeout)
+    assert typed_held(w, "%1") == push.UNREAD  # nothing checked: held

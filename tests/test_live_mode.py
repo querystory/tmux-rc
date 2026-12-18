@@ -1349,6 +1349,14 @@ def test_forwarding_an_image_waits_for_send_and_binds_to_the_pane(monkeypatch):
     assert b"PNG" not in repr(audits).encode()  # type and size, never the bytes
 
 
+def test_forwarding_an_image_to_choices_is_held(monkeypatch):
+    """Its draft ends in Enter, which would pick the highlighted row."""
+    meter, ws, events, _ = _forwarding(monkeypatch, ok=True)
+    monkeypatch.setattr(L.push, "typed_held", lambda _w, _p: L.push.PICKS)
+    assert _forward(meter, ws)["status"] == "rejected"
+    assert events == []
+
+
 def test_cancelling_an_image_card_sends_nothing(monkeypatch):
     meter, ws, events, audits = _forwarding(monkeypatch, ok=False)
     assert _forward(meter, ws) == {"status": "declined", "reason": "the user declined"}

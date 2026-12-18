@@ -488,31 +488,27 @@ FRESH_READ_SECONDS = 12
 def typed_held(watcher, pane_id: str) -> str | None:
     """Why a typed message and its Enter must not go to `pane_id` now, else None: the
     model's read shows a menu, cursor or key question. A read older than the screen is
-    not trusted either way (a box may have opened since): the pane is read again, and once
-    more if it moved during that read; with no read in time the message is held. Runs in a
-    worker thread."""
+    not trusted either way (a box may have opened, or closed, since): the pane is read
+    again, and once more if it moved during that read; with no read in time, or no capture,
+    the message is held. With no model (TMUXRC_NO_LLM) nothing reads choices: it goes. Runs
+    in a worker thread."""
     def card() -> dict:
         return next((s for s in watcher.states if s.get("pane_id") == pane_id), {})
 
-    def picks(state: dict) -> bool:
-        question = state.get("question")
-        return isinstance(question, dict) and question.get("answer_style") in (*ONE_KEY, "cursor")
-
     # Claude Code keeps its box open and queues the text: a hold there only costs a tap.
     # Known by its process, as classify knows it, never by what the screen says.
-    if (pane := tmux.find_pane(pane_id)) and _host_tool(pane) == "claude":
+    pane = tmux.find_pane(pane_id)
+    if not (watcher.use_llm and pane) or _host_tool(pane) == "claude":
         return None
     state, until = card(), time.monotonic() + FRESH_READ_SECONDS
     for _ in range(2):  # the last read, then a fresh one; one more after it if the screen moved
-        if picks(state):
-            return PICKS
         try:
             screen = tmux.capture_pane(pane_id, mark_dim=True)
-        except subprocess.CalledProcessError:  # closed: the delivery fails on its own
-            return None
+        except subprocess.CalledProcessError:  # a tmux timeout too: nothing was checked
+            return UNREAD
         if (watcher.pane_parse_valid(pane_id) and not watcher.is_stale()
                 and watcher.frame_fp(screen, state.get("question")) == state.get("frame")):
-            return None
+            break
         asked = time.time()
         watcher.request_reparse(pane_id)
         while ((state := card()).get("parsed_at", 0) < asked
@@ -520,7 +516,9 @@ def typed_held(watcher, pane_id: str) -> str | None:
             if time.monotonic() >= until:
                 return UNREAD
             time.sleep(0.2)
-    return PICKS if picks(state) else None
+    question = state.get("question")
+    return PICKS if isinstance(question, dict) and question.get("answer_style") in (
+        *ONE_KEY, "cursor") else None
 
 
 def option_keys(question: dict, index: int) -> str:
