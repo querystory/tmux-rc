@@ -225,7 +225,8 @@ def _quoted_picker_rows(read: PickerRead, options: list, rows: object, selected:
 def picker_read(text: str, prompt: str) -> PickerRead | None:
     """Read the digest, highlighted label and any screen-grounded position of a live picker.
 
-    /send holds every key to the digest from the dialog's top edge to the screen's end.
+    /send holds every key to the digest from the dialog's top edge (with none, its prompt
+    row, or the screen's top where no glyph marks the highlight) to the screen's end.
     The digest includes the command a generic approval prompt refers to and changes
     on any repaint of the widget, including a move to a row with the same title.
     """
@@ -233,9 +234,11 @@ def picker_read(text: str, prompt: str) -> PickerRead | None:
     live = _live_prompt(visible, prompt)
     if not live:
         return None
-    *_, top = [live[0].start(), *(m.start() for m in
-                                  _DIALOG_TOP_RE.finditer(visible, 0, live[0].start()))]
     row = _drawn_row(visible, live)
+    # With no glyph row the highlight is a mark (marked_row), and an edgeless dialog's
+    # command sits above its prompt row: from the screen's top then.
+    edges = (m.start() for m in _DIALOG_TOP_RE.finditer(visible, 0, live[0].start()))
+    *_, top = [live[0].start() if row else 0, *edges]
     widget = visible[top:]
     position = None
     if row:

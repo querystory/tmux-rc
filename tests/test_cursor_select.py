@@ -585,7 +585,7 @@ def test_a_mark_that_confirms_the_models_index_lets_the_walk_send(monkeypatch, s
                                                                    options, selected):
     question = _marked_question(screen, prompt, options, selected)
     assert question["selected"] == selected
-    assert question["picker"] == picker_digest(screen, prompt)
+    assert question["picker"] == picker_digest(f"{tmux.VISIBLE_SCREEN}\n{screen}", prompt)
     sent = []
     monkeypatch.setattr(tmux, "find_pane", lambda p: PANE)
     monkeypatch.setattr(tmux, "capture_pane", lambda *a, **k: f"{tmux.VISIBLE_SCREEN}\n{screen}")
@@ -615,3 +615,8 @@ def test_a_mark_that_confirms_the_models_index_lets_the_walk_send(monkeypatch, s
 def test_an_unconfirmed_index_gets_no_picker(screen, options, selected):
     question = _marked_question(screen, "May the helper ring the bell?", options, selected)
     assert "picker" not in question
+
+
+def test_a_marked_walk_is_held_to_the_command_above_its_prompt():
+    prompt = "May the helper ring the bell?"
+    assert picker_digest(RADIO, prompt) != picker_digest(RADIO.replace("touch", "rm"), prompt)
