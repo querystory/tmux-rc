@@ -103,8 +103,9 @@ strictness is correct:
   is the ask through its Send it (the offer), so the model may also quote it as a question.
 - `buttons_at_most` — opt-in: how many reply buttons the card may draw (the question's
   options and the offers, together), so a list put to the user stays one ask's few replies.
-- `buttons` — opt-in exact list of those reply buttons, in order (a signed-out agent's only
-  reply is the tool's own `/login`).
+- `buttons` — opt-in exact list of those reply pills, in order (a signed-out agent's only
+  reply is the tool's own `/login`). A `! command` offer is a Send it row, not a pill, so pin
+  `offers` as well to rule one out.
 - `question.prompt_excludes` — opt-in list of strings the question's prompt must not
   contain (text drawn beside the message, such as a side panel's rows).
 - `question.shown_includes` / `question.shown_excludes` — opt-in: the question as the phone
