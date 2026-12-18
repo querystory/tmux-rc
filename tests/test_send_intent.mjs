@@ -67,6 +67,7 @@ test("a page's snooze opens only on the question it showed", () => {
   assert.equal(snoozeIntent(seen, [{ ...waiting, ask_id: "b", question: { prompt: "Deploy?" } }]), null);
   assert.equal(snoozeIntent(seen, [{ ...waiting, ask_id: "b" }]), null); // same words, a new question
   assert.equal(snoozeIntent({ snooze: "%1" }, [waiting]), null); // a page must say what it showed
+  assert.equal(snoozeIntent({ snooze: "%1", birth: "7", ask: "a" }, [waiting]), null); // and its words
   assert.equal(snoozeIntent(seen, [{ ...waiting, birth: "8" }]), null);
   assert.equal(snoozeIntent(seen, [{ ...waiting, activity: "idle", question: null }]), null);
   assert.equal(snoozeIntent({ ...seen, snooze: "%2" }, [waiting]), null);
