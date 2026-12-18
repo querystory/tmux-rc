@@ -14,7 +14,7 @@ test("vendorSummary discloses explicit evidence kind and 3-vendor vs 2-vendor", 
   assert.match(z, /saved transcript/);
 
   const t = vendorSummary("omp", codex, "target", null, 4096, "screen");
-  assert.match(t, /terminal screen and scrollback/);
+  assert.match(t, /terminal screen and scrollback \(up to 2,000 lines \/ 32,000 characters\)/);
   assert.match(t, /no third vendor/);
   assert.equal(byteLabel(1_500_000), "1.5 MB");
 });
@@ -171,9 +171,11 @@ test("fallback opens configure without sending, review enforces 10 kB limit, and
   assert.equal(box.hidden, false);
   assert.match(box.innerHTML, /Build handoff brief/);
 
-  // Switch to Full transcript -> trigger failure -> fallback button appears
+  // Switch to Full transcript -> trigger failure -> fallback button appears; native sends agent_token
   box.querySelector('[data-mode="native"]').onclick();
   await box.querySelector("[data-native-go]").onclick();
+  const nativeCall = calls.find((c) => c[0] === "POST" && c[1].endsWith("/move") && c[2].mode === "native");
+  assert.equal(nativeCall[2].agent_token, "claude:4243:100");
   assert.match(box.innerHTML, /Fall back to AI Handoff/);
 
   // Tapping fallback MUST NOT send any network request — it opens AI Handoff config first

@@ -168,7 +168,7 @@ def live_agent(pane: tmux.Pane) -> LiveAgent | None:
     for pid_s in tmux.processes(pane.pid):
         stat = tmux.proc_stat(pid_s)
         if (len(stat) <= 19 or stat[0] in ("T", "t", "Z")
-                or stat[4] != pane_tty or stat[2] != pane_tpgid):
+                or stat[4] != pane_tty or stat[2] != pane_tpgid or stat[2] != stat[5]):
             continue
         comm = tmux.proc_read(pid_s, "comm").strip()
         prog = tmux.program(pid_s)
@@ -604,27 +604,26 @@ def _agy_turns(path: Path) -> tuple[list[tuple[str, str]], bool]:
 
 def _open_fd_match(agent: LiveAgent | None, root: Path, suffix: str) -> Path | None:
     """Find the single regular non-symlink file under `root` ending with `suffix` held open by
-    the verified foreground `agent` (never sibling/suspended processes under the pane shell).
-    Returns None if zero or multiple distinct files match."""
+    the verified foreground `agent` itself (never child/subagent processes). Returns None if
+    zero or multiple distinct files match."""
     if agent is None or not root.is_dir():
+        return None
+    stat = tmux.proc_stat(agent.pid)
+    if stat and (stat[0] in ("T", "t", "Z") or (len(stat) > 19 and stat[19] != agent.start)):
         return None
     root_s = str(root.resolve()) + os.sep
     matches: dict[Path, Path] = {}
-    for pid in tmux.processes(agent.pid):
-        stat = tmux.proc_stat(pid)
-        if stat and stat[0] in ("T", "t", "Z"):
-            continue
-        with contextlib.suppress(OSError):
-            fds = Path(f"/proc/{pid}/fd")
-            for fd in os.listdir(fds):
-                with contextlib.suppress(OSError):
-                    target = os.readlink(fds / fd)
-                    if target.startswith(root_s) and target.endswith(suffix):
-                        p = Path(target)
-                        if p.is_file() and not p.is_symlink():
-                            with contextlib.suppress(ValueError):
-                                _confine_files([p], root)
-                                matches[p.resolve()] = p
+    with contextlib.suppress(OSError):
+        fds = Path(f"/proc/{agent.pid}/fd")
+        for fd in os.listdir(fds):
+            with contextlib.suppress(OSError):
+                target = os.readlink(fds / fd)
+                if target.startswith(root_s) and target.endswith(suffix):
+                    p = Path(target)
+                    if p.is_file() and not p.is_symlink():
+                        with contextlib.suppress(ValueError):
+                            _confine_files([p], root)
+                            matches[p.resolve()] = p
     return next(iter(matches.values())) if len(matches) == 1 else None
 
 
@@ -763,6 +762,14 @@ def pane_session_id(
     return ""
 
 
+def _screen_history_size(pane_id: str) -> int:
+    """Scrollback row count above the viewport, or 0 if tmux cannot report it."""
+    with contextlib.suppress(OSError, ValueError, subprocess.SubprocessError):
+        raw = tmux._run(["display-message", "-p", "-t", pane_id, "#{history_size}"])  # noqa: SLF001
+        return int(raw.strip())
+    return 0
+
+
 def extract_source(
     pane: tmux.Pane,
     tool: str,
@@ -834,6 +841,8 @@ def extract_source(
     screen_tail = ""
     if not turns and include_screen:
         with contextlib.suppress(OSError, subprocess.SubprocessError):
+            if _screen_history_size(pane.id) > SCREEN_LINES:
+                truncated = True
             captured = tmux.capture_pane(pane.id, lines=SCREEN_LINES)
             if len(captured) > SCREEN_CHARS:
                 truncated = True

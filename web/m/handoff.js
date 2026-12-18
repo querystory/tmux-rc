@@ -11,7 +11,7 @@ export const byteLabel = (n) => (n < 1e6 ? `${Math.max(1, Math.ceil(n / 1e3))} k
 export function vendorSummary(sourceLabel, target, compactor, daemonVendor, size, evidenceKind = "transcript") {
   const what = evidenceKind === "transcript"
     ? (size > 0 ? `a ${byteLabel(size)} transcript` : "the saved transcript")
-    : "the pane's terminal screen and scrollback";
+    : "the pane's terminal screen and scrollback (up to 2,000 lines / 32,000 characters)";
   if (compactor === "daemon" && daemonVendor) {
     return `Extracts ${what} from ${sourceLabel}, summarizes it via ${daemonVendor}, and lets you review and edit the brief before launching ${target.label} (${target.vendor}). Zero tokens are spent on the source account.`;
   }
@@ -336,6 +336,7 @@ export function setupHandoff({ request, post, accounts, licon, notice, paneUrl, 
         dir: S.account?.dir || "",
         birth: S.pane.birth,
         session_id: S.options.session_id,
+        agent_token: S.options.agent_token || "",
         agent: S.target.key,
       }, NO_TIMEOUT);
       if (mine !== seq || !S) return;

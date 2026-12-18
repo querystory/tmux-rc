@@ -2656,7 +2656,7 @@ def _move_handoff(pane_id: str, body: MoveBody, request: Request):
     except ValueError as e:
         _refuse(request, "move_session", detail, 400, str(e))
     wtitle = handoff.window_title(title, to, profile["name"] if profile else "")
-    hid, brief_path, warning = "", None, ""
+    hid, brief_path, warnings = "", None, []
     # Revalidate source and serialize archive+launch against expunge so an in-flight handoff
     # cannot save a brief or launch after the source session was expunged.
     with _EXPUNGE_HANDOFF:
@@ -2677,7 +2677,7 @@ def _move_handoff(pane_id: str, body: MoveBody, request: Request):
             })
         except OSError:
             logger.warning("Could not archive handoff brief", exc_info=True)
-            warning = "the session moved, but its handoff brief could not be archived"
+            warnings.append("the session moved, but its handoff brief could not be archived")
         try:
             new = tmux.new_window(pane.session, wtitle, argv, cwd=cwd)
         except (subprocess.CalledProcessError, OSError) as e:
@@ -2694,15 +2694,15 @@ def _move_handoff(pane_id: str, body: MoveBody, request: Request):
         raise HTTPException(500, f"{spec.label} exited immediately and did not start")
     started = status == "started"
     if not started:
-        warning = (
+        warnings.append(
             f"{spec.label} is still starting in the new window; check it before exiting this pane"
         )
     if hid:
         with _EXPUNGE_HANDOFF:
-            if not _was_expunged(live.token, source_sid) and (
-                brief_path is None or brief_path.exists()
-            ):
-                lineage_warn = _record_lineage_safe({
+            if (
+                not _was_expunged(live.token, source_sid)
+                and (brief_path is None or brief_path.exists())
+                and (lineage_warn := _record_lineage_safe({
                     "id": hid,
                     "at": int(time.time()),
                     "mode": "handoff",
@@ -2713,14 +2713,14 @@ def _move_handoff(pane_id: str, body: MoveBody, request: Request):
                     "to_harness": to,
                     "to_pane": new,
                     "to_account": profile["dir"] if profile else "",
-                })
-                if lineage_warn and not warning:
-                    warning = lineage_warn
+                }))
+            ):
+                warnings.append(lineage_warn)
     _audit(request, "move_session", new,
            f"from={pane.id} {detail} handoff={hid or 'unarchived'} status={status}")
     out = {**_opened(new), "copied": [], "mode": "handoff", "handoff_id": hid, "started": started}
-    if warning:
-        out["warning"] = warning
+    if warnings:
+        out["warning"] = "; ".join(warnings)
     return out
 
 
@@ -2740,6 +2740,9 @@ def _move(pane_id: str, body: MoveBody, request: Request):
         _refuse(request, "move_session", detail, e.status_code, e.detail)
     except OSError:
         _refuse(request, "move_session", detail, 409, "the agent's working directory can't be read")
+    if body.agent_token and f"{s.harness}:{s.pid}:{s.start}" != body.agent_token:
+        _refuse(request, "move_session", detail, 409,
+                "the agent in this pane changed since the menu opened")
     to = body.agent or s.harness
     profile = accounts.find(body.dir, to)
     if not (profile and profile["signed_in"]):
