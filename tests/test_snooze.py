@@ -582,7 +582,9 @@ def test_live_snoozes_by_the_phones_path_and_says_what_it_did(
                          ({"pane_id": "%4", "hours": 10 ** 400}, "within 30 days"),
                          ({"pane_id": "%4", "hours": "2"}, "malformed call"),
                          ({"pane_id": "%4", "ask_id": "0" * 8}, "the question changed"),
-                         ({"pane_id": "%4", "ask_id": "0" * 7}, "the question changed")]:
+                         ({"pane_id": "%4", "ask_id": live._ask_token(  # a prefix
+                             next(d for d in w.digest() if d["pane_id"] == "%4"))[:1]},
+                          "the question changed")]:
         result = call(**args)
         assert result["status"] == "rejected" and reason in result["reason"], args
     # The same question in a new process under the id is a new ask: the token heard is refused.
