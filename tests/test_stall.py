@@ -1,5 +1,6 @@
 """stall.watch: the log line that says what froze the daemon."""
 import asyncio
+import gc
 import logging
 import time
 from types import SimpleNamespace
@@ -47,8 +48,10 @@ def test_a_watch_that_cannot_run_says_so_and_ends(caplog, monkeypatch):
         raise RuntimeError("can't start new thread")
 
     monkeypatch.setattr(stall.threading.Thread, "start", full)
+    callbacks = list(gc.callbacks)
     asyncio.run(stall.watch())  # shutdown awaits it: never its error
     assert _said(caplog) == ["the event loop is not watched for stalls"]
+    assert gc.callbacks == callbacks
 
 
 def test_only_a_long_garbage_collection_is_logged(caplog, monkeypatch):

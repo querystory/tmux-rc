@@ -51,28 +51,30 @@ def _collecting(limit: float):
 
 
 async def watch(limit: float = LIMIT) -> None:
-    """Run on the event loop, which logs a turn this late once it is free; meanwhile a thread
-    of its own notes who runs. Only a diagnostic: one that fails says so and ends, and nothing
+    """Run on the event loop, which logs a turn this late once it is free, with what a thread
+    of its own saw running while it waited: a sample, which may be a callback queued behind the
+    one that blocked. Only a diagnostic: one that fails says so and ends, and nothing
     else notices."""
     gc.callbacks.append(note := _collecting(limit / 5))
     turned, seen = [time.monotonic()], [None, ""]  # the last turn; a turn and its stacks
+    late = limit / 4 + limit  # a turn this long after the last: its sleep, then the limit
     done = threading.Event()
 
     def look() -> None:
         while not done.wait(limit / 8):
-            if time.monotonic() - (since := turned[0]) >= limit and seen[0] != since:
+            if time.monotonic() - (since := turned[0]) >= late and seen[0] != since:
                 stacks = _busy()
-                if turned[0] == since:  # not taken after the loop came free
+                if turned[0] == since:  # taken before the loop turned again
                     seen[:] = since, stacks
     try:
         threading.Thread(target=look, name="stall-watch", daemon=True).start()
         while True:
             since = turned[0]
             await asyncio.sleep(limit / 4)
-            turned[0] = time.monotonic()  # free: what the thread sees from here is not the stall
-            if (took := turned[0] - since - limit / 4) >= limit:
-                logger.warning("event loop blocked for %.1fs; running meanwhile: %s", took,
-                               seen[1] if seen[0] == since else "nothing caught")
+            turned[0] = time.monotonic()  # what the thread sees from here is not this turn's
+            if (took := turned[0] - since) >= late:
+                logger.warning("event loop blocked for %.1fs; running meanwhile: %s",
+                               took - limit / 4, seen[1] if seen[0] == since else "nothing caught")
     except Exception:  # no thread to be had, say
         logger.warning("the event loop is not watched for stalls", exc_info=True)
     finally:
