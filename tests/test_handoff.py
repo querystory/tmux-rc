@@ -271,6 +271,20 @@ def test_foreground_only_fd_lookup_ambiguity_and_opencode_picker_safety(tmp_path
     assert oc_src.session_id == "" and oc_src.evidence_kind == "screen"
     assert "Active B screen" in oc_src.screen_tail
 
+    # Suspended omp under an active bash shell (even with stale omp title) -> live_agent is None
+    bash_pane = _pane(pid="5000", cwd=str(tmp_path), title="π greenhouse", cmd="bash")
+    monkeypatch.setattr(tmux, "processes", lambda _p: ["5000", "5001"])
+    monkeypatch.setattr(tmux, "proc_stat", lambda p: (
+        ["S", "1", "5000", "5000", "0", "5000", *["0"] * 16] if str(p) == "5000"
+        else ["T", "5000", "5001", "5000", "0", "5000", *["0"] * 16]
+    ))
+    monkeypatch.setattr(tmux, "proc_read", lambda p, what: (
+        "bash" if (str(p) == "5000" and what == "comm")
+        else "omp" if (str(p) == "5001" and what == "comm") else ""
+    ))
+    monkeypatch.setattr(tmux, "program", lambda p: "bash" if str(p) == "5000" else "omp")
+    assert handoff.live_agent(bash_pane) is None
+
 
 def test_confinement_symlinks_traversal_and_gemini_live_home(tmp_path, monkeypatch):
     # Symlink escaping Claude account root is rejected
@@ -291,10 +305,10 @@ def test_confinement_symlinks_traversal_and_gemini_live_home(tmp_path, monkeypat
     sess_dir = fh_home / "sessions" / "sess-1"
     sess_dir.mkdir(parents=True)
     (sess_dir / "transcript.json").symlink_to(outside)
-    monkeypatch.setenv("FREEHAND_HOME", str(fh_home))
     monkeypatch.setattr(tmux, "capture_pane", lambda _id, lines=2000: "screen fallback")
     live_fh = handoff.LiveAgent("freehand", 5002, "11")
     fh_pane = _pane(cwd=str(tmp_path), cmd="freehand")
+    monkeypatch.setattr(handoff, "_proc_env", lambda _pid, _keys: {"FREEHAND_HOME": str(fh_home)})
     monkeypatch.setattr(tmux, "proc_read", lambda _p, what: (
         "freehand\0--resume\0../escape\0" if what == "cmdline" else ""
     ))
@@ -305,6 +319,26 @@ def test_confinement_symlinks_traversal_and_gemini_live_home(tmp_path, monkeypat
     src = handoff.extract_source(fh_pane, "freehand", agent=live_fh)
     assert src.turns == () and src.transcript_paths == ()
     assert src.evidence_kind == "screen"
+
+    # Freehand pane with FREEHAND_HOME unset ignores daemon's FREEHAND_HOME even if same ID exists
+    daemon_fh = tmp_path / "daemon-fh"
+    (daemon_fh / "sessions" / "shared-id").mkdir(parents=True)
+    (daemon_fh / "sessions" / "shared-id" / "transcript.json").write_text(json.dumps({
+        "items": [{"role": "user", "content": "DAEMON ACCOUNT SECRET"}],
+    }))
+    pane_home = tmp_path / "pane-user"
+    (pane_home / ".freehand" / "sessions" / "shared-id").mkdir(parents=True)
+    (pane_home / ".freehand" / "sessions" / "shared-id" / "transcript.json").write_text(json.dumps({
+        "items": [{"role": "user", "content": "PANE ACCOUNT PROMPT"}],
+    }))
+    monkeypatch.setenv("FREEHAND_HOME", str(daemon_fh))
+    monkeypatch.setattr(handoff, "_proc_env", lambda _pid, _keys: {"HOME": str(pane_home)})
+    monkeypatch.setattr(tmux, "proc_read", lambda _p, what: (
+        "freehand\0--resume\0shared-id\0" if what == "cmdline" else ""
+    ))
+    pane_fh_src = handoff.extract_source(fh_pane, "freehand", agent=live_fh)
+    assert pane_fh_src.turns == (("user", "PANE ACCOUNT PROMPT"),)
+    assert "DAEMON ACCOUNT SECRET" not in str(pane_fh_src.turns)
 
     # Gemini resolves GEMINI_CLI_HOME from the live pane and reads <home>/.gemini/tmp
     gem_home = tmp_path / "custom-gem"
@@ -531,17 +565,28 @@ def test_save_prune_pre_session_purge_and_strict_launch_argv(tmp_path, monkeypat
     assert not old.exists()
     assert [r["id"] for r in handoff.lineage()] == ["fresh1"]
 
-    # Pre-conversation screen brief (empty from_session, durable from_agent) is purged by Expunge
+    # Pre-conversation screen brief (empty from_session) is purged by Expunge, while an earlier
+    # saved conversation A from the SAME process token MUST survive when expunging B (SID).
     pre_id, pre_path = handoff.save_brief(
         "Handoff from Claude Code:\nEarly screen",
         {"from_session": "", "from_agent": "claude:4243:100"},
     )
+    conv_a_id, conv_a_path = handoff.save_brief(
+        "Handoff from Claude Code:\nConversation A",
+        {"from_session": "conv-A", "from_agent": "claude:4243:100"},
+    )
     handoff.record_lineage({
         "id": pre_id, "at": int(time.time()), "from_session": "", "from_agent": "claude:4243:100",
     })
+    handoff.record_lineage({
+        "id": conv_a_id, "at": int(time.time()),
+        "from_session": "conv-A", "from_agent": "claude:4243:100",
+    })
     assert handoff.purge_session(SID, "claude:4243:100") == 2
     assert not path.exists() and not pre_path.exists()
+    assert conv_a_path.exists()
     assert all(r["id"] != pre_id for r in handoff.lineage())
+    assert any(r["id"] == conv_a_id for r in handoff.lineage())
 
     # Purge propagates OSError instead of swallowing deletion failure
     _, path2 = handoff.save_brief("Handoff from Claude Code:\nDo Z", {"from_session": SID})
@@ -739,7 +784,26 @@ def test_server_handoff_lifecycle_guards_and_pending_lineage(tmp_path, monkeypat
         assert (handoff.handoffs_dir() / f"{pend['handoff_id']}.md").exists()
         assert any(row["id"] == pend["handoff_id"] for row in handoff.lineage())
 
-    # 7. Observed immediate exit returns 500 and rolls back saved brief
+    # 7. Archive / lineage OSError still returns 200 with working pane_id + warning
+    with monkeypatch.context() as mp:
+        def disk_full(*_a, **_kw):
+            raise OSError("full")
+
+        mp.setattr(handoff, "record_lineage", disk_full)
+        r = client.post("/api/panes/%259/move", json={
+            "mode": "handoff", "birth": "4242", "agent": "codex", "dir": str(codex_dir),
+            "agent_token": LIVE_OMP.token, "brief": prev["brief"],
+        })
+        assert r.status_code == 200 and r.json()["pane_id"] == "%44" and "warning" in r.json()
+
+        mp.setattr(handoff, "save_brief", disk_full)
+        r2 = client.post("/api/panes/%259/move", json={
+            "mode": "handoff", "birth": "4242", "agent": "codex", "dir": str(codex_dir),
+            "agent_token": LIVE_OMP.token, "brief": prev["brief"],
+        })
+        assert r2.status_code == 200 and r2.json()["pane_id"] == "%44" and "warning" in r2.json()
+
+    # 8. Observed immediate exit returns 500 and rolls back saved brief
     with monkeypatch.context() as mp:
         mp.setattr(server, "_handoff_started", lambda _pid, _to: "exited")
         before_files = set(handoff.handoffs_dir().glob("*.md"))
@@ -750,7 +814,7 @@ def test_server_handoff_lifecycle_guards_and_pending_lineage(tmp_path, monkeypat
         assert r.status_code == 500
         assert set(handoff.handoffs_dir().glob("*.md")) == before_files
 
-    # 8. Exit enforces live agent_token
+    # 9. Exit enforces live agent_token
     assert client.post("/api/panes/%259/exit",
                        json={"birth": "4242", "session_id": ""}).status_code == 400
     assert client.post("/api/panes/%259/exit", json={
@@ -763,9 +827,10 @@ def test_server_handoff_lifecycle_guards_and_pending_lineage(tmp_path, monkeypat
 
 
 def test_expunge_and_handoff_move_race_serialized_on_lock(tmp_path, monkeypatch):
-    """Coordinated multi-threaded race: Expunge holds _EXPUNGE_HANDOFF while an in-flight
-    handoff finishes compaction and reaches archive+launch; Expunge completes cleanly and the
-    handoff refuses without recreating any archive or opening a window."""
+    """Pause handoff AFTER final source revalidation (inside _EXPUNGE_HANDOFF / save_brief),
+    start Expunge so it blocks on _EXPUNGE_HANDOFF, then release handoff: Expunge MUST wait
+    for save_brief + new_window, purge the newly written archive, and handoff MUST NOT write a
+    stale lineage entry afterward. Without _EXPUNGE_HANDOFF, Expunge runs first and misses it."""
     live_claude = handoff.LiveAgent("claude", 6100, "700")
     codex_dir = _setup_server_env(tmp_path, monkeypatch, live=live_claude)
     claude_root = tmp_path / ".claude-src"
@@ -777,6 +842,7 @@ def test_expunge_and_handoff_move_race_serialized_on_lock(tmp_path, monkeypatch)
     monkeypatch.setattr(tmux, "find_pane", lambda pid: (
         orig_find(pid) if (pid != "%9" or pane_alive["yes"]) else None
     ))
+
     def kill_pane(*_a, **_kw):
         pane_alive["yes"] = False
         return 1
@@ -789,56 +855,67 @@ def test_expunge_and_handoff_move_race_serialized_on_lock(tmp_path, monkeypatch)
     monkeypatch.setattr(server, "clear_trace", lambda: True)
     monkeypatch.setattr(stale, "expunged", lambda _sid: None)
 
-    in_compact = threading.Event()
-    in_expunge_lock = threading.Event()
-    release_expunge = threading.Event()
+    in_save_after_reverify = threading.Event()
+    expunge_killed_and_waiting = threading.Event()
+    expunge_entered_critical = threading.Event()
+    expunge_done = threading.Event()
 
-    def slow_compact(*_a, **_kw):
-        in_compact.set()
-        assert in_expunge_lock.wait(timeout=5.0)
-        return {"brief": "Handoff from Claude Code:\nDo not save after expunge"}
+    real_save = handoff.save_brief
 
-    def locked_expunge(_s):
-        in_expunge_lock.set()
-        assert release_expunge.wait(timeout=5.0)
+    def paused_save(brief, meta):
+        in_save_after_reverify.set()
+        assert expunge_killed_and_waiting.wait(timeout=5.0)
+        # If _EXPUNGE_HANDOFF did not serialize us, expunge would enter its critical section now.
+        assert not expunge_entered_critical.wait(timeout=0.1)
+        return real_save(brief, meta)
+
+    def gated_wait_gone(_s):
+        expunge_killed_and_waiting.set()
+        return True
+
+    def tracked_expunge(_s):
+        expunge_entered_critical.set()
         return {"deleted": 1}
 
-    launched = []
-    monkeypatch.setattr(handoff, "build_preview", slow_compact)
-    monkeypatch.setattr(expunge, "expunge", locked_expunge)
-    monkeypatch.setattr(tmux, "new_window", lambda *a, **kw: launched.append(a) or "%88")
+    def wait_for_expunge_during_start(_pid, _to):
+        assert expunge_done.wait(timeout=5.0)
+        return "started"
 
-    # Pre-existing archive for this session that expunge must purge
-    handoff.save_brief("Earlier brief", {"from_session": SID, "from_agent": live_claude.token})
+    monkeypatch.setattr(handoff, "save_brief", paused_save)
+    monkeypatch.setattr(expunge, "wait_gone", gated_wait_gone)
+    monkeypatch.setattr(expunge, "expunge", tracked_expunge)
+    monkeypatch.setattr(tmux, "new_window", lambda *_a, **_kw: "%88")
+    monkeypatch.setattr(tmux, "pane_pid", lambda _id: "9999")
+    monkeypatch.setattr(server, "_handoff_started", wait_for_expunge_during_start)
+
     client = TestClient(server.app)
     results: dict[str, int] = {}
 
     def run_move():
         r = client.post("/api/panes/%259/move", json={
             "mode": "handoff", "birth": "4242", "agent": "codex", "dir": str(codex_dir),
-            "session_id": SID, "agent_token": live_claude.token, "expected_evidence": "screen",
+            "session_id": SID, "agent_token": live_claude.token,
+            "brief": "Handoff from Claude Code:\nIn-flight brief",
         })
         results["move"] = r.status_code
 
     def run_expunge():
-        assert in_compact.wait(timeout=5.0)
+        assert in_save_after_reverify.wait(timeout=5.0)
         r = client.post("/api/panes/%259/expunge", json={"birth": "4242", "session_id": SID})
         results["expunge"] = r.status_code
+        expunge_done.set()
 
     t_move = threading.Thread(target=run_move)
     t_exp = threading.Thread(target=run_expunge)
     t_move.start()
     t_exp.start()
-    assert in_expunge_lock.wait(timeout=5.0)
-    time.sleep(0.05)  # let move reach _EXPUNGE_HANDOFF while expunge holds it
-    release_expunge.set()
     t_move.join(timeout=5.0)
     t_exp.join(timeout=5.0)
 
     assert results["expunge"] == 200
-    assert results["move"] == 404
-    assert launched == []
+    assert results["move"] == 200
     assert list(handoff.handoffs_dir().glob("*.md")) == []
+    assert handoff.lineage(SID) == []
 
 
 def test_options_to_preview_and_session_verification_for_codex_and_freehand(tmp_path, monkeypatch):
@@ -911,7 +988,7 @@ def test_options_to_preview_and_session_verification_for_codex_and_freehand(tmp_
             }))
         live_fh = handoff.LiveAgent("freehand", 6002, "501")
         codex_dir = _setup_server_env(tmp_path, mp, live=live_fh)
-        mp.setenv("FREEHAND_HOME", str(fh_home))
+        mp.setattr(handoff, "_proc_env", lambda _pid, _keys: {"FREEHAND_HOME": str(fh_home)})
         active_sid = {"id": "fh-42"}
         mp.setattr(handoff, "_cmdline_flag",
                    lambda pid, _f: active_sid["id"] if pid == 6002 else "")
@@ -943,3 +1020,16 @@ def test_options_to_preview_and_session_verification_for_codex_and_freehand(tmp_
         assert client.post("/api/panes/%259/exit", json={
             "birth": "4242", "session_id": "fh-42", "agent_token": live_fh.token,
         }).status_code == 409
+
+    # C) Suspended older Claude session under same pane shell is ignored by foreground Claude
+    with monkeypatch.context() as mp:
+        fg_claude = handoff.LiveAgent("claude", 6200, "900")
+        _setup_server_env(tmp_path, mp, live=fg_claude)
+        old_root = tmp_path / ".claude-old"
+        old_root.mkdir()
+        suspended = expunge.Session("claude", SID, old_root, old_root / "idx", 6100, "100")
+        mp.setattr(expunge, "identify", lambda *_a, **_kw: suspended)
+        opts_fg = client.get("/api/panes/%259/handoff/options?birth=4242").json()
+        assert opts_fg["session_id"] == ""
+        assert opts_fg["evidence_kind"] == "screen"
+        assert opts_fg["native_targets"] == []

@@ -24,11 +24,14 @@ Claude Code and Codex. That works when verbatim history is wanted, but leaves th
 native port stays available one tap away as **Full transcript**, and any native import
 failure offers a one-tap **Fall back to AI Handoff** instead of ending at an error.
 
-1. **Read-only extraction off disk (plus screen fallback):** Each harness has a small reader
-   for its local transcript. When a pane has no bound transcript (a fresh turn, an unindexed
-   harness, or an unbound Codex pane), handoff falls back to `tmux capture-pane` so any live
-   agent pane can still move. Zero tokens are spent on the source account, which is critical
-   when moving off an exhausted plan.
+1. **Read-only extraction off disk (plus screen fallback):** Claude Code, Codex, omp,
+   Freehand, Gemini CLI, and Antigravity read local transcripts off disk when the live
+   foreground process proves which conversation is open. When no transcript can be verified
+   for the pane (a fresh turn, an unbound Codex pane, or **OpenCode**, whose session picker
+   switches conversations in-process without a per-pane session file), handoff falls back to
+   `tmux capture-pane` screen text so off-screen history from another conversation is never
+   sent by mistake (for OpenCode, off-screen history does not carry over). Zero tokens are
+   spent on the source account, which is critical when moving off an exhausted plan.
 2. **Deterministic grounding:** Live `cwd`, git branch, `HEAD`, `git status --short`,
    `git diff --stat`, pull request links, title, and the read-only source transcript path are
    assembled directly by Python (with `GIT_OPTIONAL_LOCKS=0` and hooks/fsmonitor disabled).

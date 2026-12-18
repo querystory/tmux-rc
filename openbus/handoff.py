@@ -2,11 +2,12 @@
 and launch any target harness with it, keeping the source pane untouched.
 
 See docs/design/cross-harness-handoff.md. Unlike agent_move.py (which translates native
-transcripts between Claude Code and Codex), handoff reads transcripts off disk across all
-seven harnesses (with tmux screen capture as fallback), adds deterministic git/PR grounding,
-and distills a ~6 KB brief via either the daemon's LLM or a verified tool-free/read-only
-target CLI. Zero tokens are spent on an exhausted source account, and zero private session
-writers are needed.
+transcripts between Claude Code and Codex), handoff reads transcripts off disk where the
+live foreground process proves which conversation is open (falling back to tmux screen
+capture otherwise — including OpenCode, whose session picker switches conversations in-process
+without a per-pane session file), adds deterministic git/PR grounding, and distills a ~6 KB
+brief via either the daemon's LLM or an isolated target CLI. Zero tokens are spent on an
+exhausted source account, and zero private session writers are needed.
 """
 from __future__ import annotations
 
@@ -151,31 +152,24 @@ def _confine_files(paths: list[Path], root: Path) -> list[Path]:
 
 
 def live_agent(pane: tmux.Pane) -> LiveAgent | None:
-    """Live foreground agent running in `pane`, read directly from /proc (never cached state)."""
+    """Live foreground agent running in `pane`, read directly from /proc (never cached state).
+    Requires a verified foreground agent match (never falls back to an active shell)."""
     tool = classify._host_tool(pane)  # noqa: SLF001 - shared foreground process detector
     if tool not in HARNESSES or not pane.pid:
         return None
     binary = HARNESSES[tool].binary
     names = {tool, binary}
-    matched: list[tuple[int, str]] = []
-    fg_other: list[tuple[int, str]] = []
+    if (tool == "omp" and pane.current_command in tmux.INTERPRETERS
+            and classify.OMP_TITLE_RE.match(pane.title)):
+        names = names | set(tmux.INTERPRETERS)
     for pid_s in tmux.processes(pane.pid):
         stat = tmux.proc_stat(pid_s)
-        if len(stat) <= 19 or stat[0] == "Z" or stat[2] != stat[5]:
+        if len(stat) <= 19 or stat[0] in ("T", "t", "Z") or stat[2] != stat[5]:
             continue
         comm = tmux.proc_read(pid_s, "comm").strip()
         prog = tmux.program(pid_s)
         if comm in names or prog in names:
-            matched.append((int(pid_s), stat[19]))
-        else:
-            fg_other.append((int(pid_s), stat[19]))
-    if matched:
-        pid, start = matched[0]
-        return LiveAgent(tool=tool, pid=pid, start=start)
-    if fg_other:
-        non_root = [p for p in fg_other if str(p[0]) != pane.pid]
-        pid, start = (non_root or fg_other)[0]
-        return LiveAgent(tool=tool, pid=pid, start=start)
+            return LiveAgent(tool=tool, pid=int(pid_s), start=stat[19])
     return None
 
 
@@ -628,9 +622,12 @@ def _open_fd_match(agent: LiveAgent | None, root: Path, suffix: str) -> Path | N
 
 
 def _freehand_home(agent: LiveAgent | None) -> Path:
-    env = _proc_env(agent.pid, ("FREEHAND_HOME", "HOME")) if agent else {}
-    return Path(env.get("FREEHAND_HOME") or os.environ.get("FREEHAND_HOME")
-                or Path(env.get("HOME") or Path.home()) / ".freehand")
+    if agent is not None:
+        env = _proc_env(agent.pid, ("FREEHAND_HOME", "HOME"))
+        if env.get("FREEHAND_HOME"):
+            return Path(env["FREEHAND_HOME"])
+        return Path(env.get("HOME") or Path.home()) / ".freehand"
+    return Path(os.environ.get("FREEHAND_HOME") or Path.home() / ".freehand")
 
 
 def _resolve_freehand_dir(agent: LiveAgent | None) -> tuple[str, Path | None]:
@@ -667,9 +664,13 @@ def _resolve_opencode_session(_agent: LiveAgent | None) -> str:
 
 
 def _omp_root(agent: LiveAgent | None) -> Path:
-    env = _proc_env(agent.pid, ("PI_CODING_AGENT_DIR", "HOME")) if agent else {}
-    return Path(env.get("PI_CODING_AGENT_DIR") or os.environ.get("PI_CODING_AGENT_DIR")
-                or Path(env.get("HOME") or Path.home()) / ".omp/agent") / "sessions"
+    if agent is not None:
+        env = _proc_env(agent.pid, ("PI_CODING_AGENT_DIR", "HOME"))
+        if env.get("PI_CODING_AGENT_DIR"):
+            return Path(env["PI_CODING_AGENT_DIR"]) / "sessions"
+        return Path(env.get("HOME") or Path.home()) / ".omp/agent/sessions"
+    return Path(os.environ.get("PI_CODING_AGENT_DIR")
+                or Path.home() / ".omp/agent") / "sessions"
 
 
 def _gemini_tmp(agent: LiveAgent | None) -> Path:
@@ -1287,9 +1288,12 @@ def _brief_meta(path: Path) -> dict:
 
 
 def _matches_expunge(meta: dict, session_id: str, agent_token: str) -> bool:
-    if session_id and meta.get("from_session") == session_id:
+    stored_sid = str(meta.get("from_session") or "")
+    if session_id and stored_sid == session_id:
         return True
-    return bool(agent_token and meta.get("from_agent") == agent_token)
+    # Only match by process token for pre-conversation archives (empty from_session),
+    # so expunging conversation B never deletes an earlier brief from conversation A.
+    return bool(agent_token and not stored_sid and meta.get("from_agent") == agent_token)
 
 
 def purge_session(session_id: str, agent_token: str = "") -> int:

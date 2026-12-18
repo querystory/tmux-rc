@@ -2418,7 +2418,12 @@ def _handoff_pane(
     if live.tool in ("claude", "codex"):
         try:
             screen = tmux.capture_pane(pane.id)
-            session = expunge.identify(pane.pid, screen, expected_sid or None, pane.title)
+            cand = expunge.identify(pane.pid, screen, expected_sid or None, pane.title)
+            if (cand.harness == live.tool and cand.pid == live.pid
+                    and cand.start == live.start):
+                session = cand
+            elif expected_sid:
+                raise HTTPException(409, "this pane is no longer running that session")
         except expunge.Empty:
             if expected_sid:
                 raise HTTPException(409, "this pane is no longer running that session") from None
