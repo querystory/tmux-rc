@@ -387,7 +387,8 @@ def _pane_block(d: dict, screen: str | None, digest: list[dict] = ()) -> str:
     as `id=%N` — the handle for tool calls, never spoken (see live_prompt)."""
     state = d.get("activity") or "unknown"
     if state == "waiting":  # on the user, or on its own background work: the phone tells them apart
-        state = "needs you" if d.get("needs_you") else "waiting, but not on the user"
+        state = ("needs you" if d.get("needs_you") else "needs you, but the user snoozed it"
+                 if d.get("snoozed") else "waiting, but not on the user")
     head = f"{_handle(d, digest)} — {state}"
     # Idle AGE, not just the state: "idle for 2d" and "idle for 40s" are different routing
     # candidates — the prompt tells the model a long-idle pane is rarely where a new

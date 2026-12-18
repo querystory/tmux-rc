@@ -144,6 +144,9 @@ def test_needs_you_list_is_every_ask_and_current():
         'Needs you (1):\n- "ferry times · claude" (id=%1): Publish the winter timetable?')
     assert '## "ferry times · claude" (id=%1) — needs you' in ctx
     assert '## "harbour map · claude" (id=%2) — waiting, but not on the user' in ctx
+    assert '## "buoys · claude" (id=%3) — needs you, but the user snoozed it' in ctx
+    w.states[2]["snooze"] = {"until": 1.0}  # lapsed, though not yet republished
+    assert L._pane_context(w, screens="none").startswith("Needs you (2):")
     w.states = [{**ask, "activity": "running"}, {**busy, "waiting_on": "user"}]
     assert L._pane_context(w, screens="none").startswith(
         'Needs you (1):\n- "harbour map · claude" (id=%2): Waiting for the tiles to render\n\n')

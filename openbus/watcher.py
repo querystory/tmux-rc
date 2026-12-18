@@ -531,9 +531,13 @@ class Watcher:
         the burst ring (recent timestamped events) and the cached idle summary — so one
         GET answers "what has been going on in each pane," no client-side accumulation
         and no extra LLM calls."""
-        out = []
+        out, now = [], time.time()
         for s in map(dict, self.states):  # copied: an answer on a request thread edits it
             pid = s.get("pane_id")
+            # Snoozed only until its deadline, as the phone reads it (pane-model.js isSnoozed),
+            # not until the watcher next republishes the pane.
+            until = (s.get("snooze") or {"until": 0}).get("until")
+            snoozed = self._is_needs_you(s) and (until is None or until > now)
             q = s["question"] if isinstance(s.get("question"), dict) else {}
             burst = self._burst.get(pid) or {}
             out.append(
@@ -548,8 +552,10 @@ class Watcher:
                     "tool": s.get("tool"),
                     "tmux_active": s.get("tmux_active"),  # the pane tmux has focused
                     "activity": s.get("activity"),
-                    # The phone's Needs you (pane-model.js needsYou), a snoozed ask left out.
-                    "needs_you": self._is_needs_you(s) and not s.get("snooze"),
+                    # The phone's Needs you (pane-model.js needsYou), a snoozed ask left out
+                    # but still flagged: it waits on the user, just not now.
+                    "needs_you": self._is_needs_you(s) and not snoozed,
+                    "snoozed": snoozed,
                     "idle_seconds": s.get("idle_seconds"),
                     "state_since": s.get("state_since"),  # ts state entered; client ticks it
                     "headline": s.get("headline"),
