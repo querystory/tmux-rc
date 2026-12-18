@@ -917,36 +917,30 @@ def question_rows(question: dict, text: str) -> str:
     question. Were one drawn that way, the stale digit would type into a text prompt,
     which approves nothing until someone presses Enter.
 
-    A key question's rows run to its last option's the same way (Watcher.frame_fp adds the
-    screen); any other's are the box that holds its prompt and options, and the rows above
-    it. "" where there are none: the whole screen is then the frame."""
+    A key question has none: a duration in its rows could be a countdown or a command's
+    argument, so it keeps the whole normalized screen. Any other's are the box that holds
+    its prompt and options, and the rows above it. "" where there are none: the whole
+    screen is then the frame."""
     visible = _visible(text)
     style, prompt = question.get("answer_style"), _question_prompt(question) or ""
     asked = _occurrences(prompt, visible) if prompt else []
     options = question.get("options")
     options = [str(option) for option in options] if isinstance(options, list) else []
-    if style == "menu" and options:
-        drawn = list(_OPTION_ROW_RE.finditer(visible))
-    elif style == "key" and asked:  # the rows naming a key, as the model words its labels
-        keys = set(question.get("keys") or ())
-        drawn = [m for m in _ROW_RE.finditer(visible, asked[0].end())
-                 if keys & {word.strip("[]()<>:") for word in m[0].split()}]
-    elif style in ("menu", "key"):
+    if style == "key" or (style == "menu" and not options):
         return ""
-    else:
+    if style != "menu":
         # A status row under the box may name the prompt too.
         held = [box for m in asked if (box := _box(visible, m.end()))
                 and all(_occurrences(option, visible[box]) for option in options)]
         return _unmarked(visible[:held[-1].start]) + visible[held[-1]] if held else ""
-    if not drawn:
+    if not (drawn := list(_OPTION_ROW_RE.finditer(visible))):
         return ""
     last = drawn[-1]
-    indent = len(last[0]) - len(last[0].lstrip(" \t│❯›>"))
-    under = re.match(rf"(?:\n[ \t│┃]{{{indent + 1},}}\S.*)*", visible[last.end():])
+    under = re.match(rf"(?:\n[ \t│┃]{{{len(last[1]) + 1},}}\S.*)*", visible[last.end():])
     rows = visible[:last.end() + under.end()]
     # The edge above its first option: Claude's AskUserQuestion also rules off its last row
     # ("5. Chat about this"), and from there down is no question or options at all.
-    first = [m.start() for m in _FIRST_OPTION_RE.finditer(rows)] if style == "menu" else []
+    first = [m.start() for m in _FIRST_OPTION_RE.finditer(rows)]
     head = rows[:first[-1] if first else drawn[0].start()]
     *_, top = [None, *(m.start() for m in _DIALOG_TOP_RE.finditer(head))]
     box = _box(visible, len(head))
