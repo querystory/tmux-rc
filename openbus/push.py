@@ -32,6 +32,7 @@ from pywebpush import WebPushException, webpush
 
 from . import scratch, tmux
 from .classify import is_approval
+from .history import snoozed
 
 logger = logging.getLogger(__name__)
 
@@ -229,6 +230,14 @@ class PushStore:
             turns = self._load()["turns"]
             if turn is not None and turns.get(pane) != turn:
                 turns[pane] = turn
+                self._save()
+
+    def forget(self, pane: str) -> None:
+        """Clear a pane's told-turn record so an expiring snooze can alert once more."""
+        with self._lock:
+            turns = self._load()["turns"]
+            if pane in turns:
+                turns.pop(pane, None)
                 self._save()
 
     def keep(self, panes: set[str]) -> None:
@@ -431,7 +440,7 @@ def claim_question(watcher, pane_id: str, fingerprint: str, generation: int, fra
 
 
 @contextmanager
-def pane_input(watcher, pane_id: str, *, invalidate: bool = True):
+def pane_input(watcher, pane_id: str, *, invalidate: bool = True, reply: bool = False):
     """Wrap one input attempt on a pane. Before it, invalidate push actions and app menu
     tokens ahead of competing for the pane's send lock. After it, unless a claim refused
     it, invalidate them again before that lock is released: a parse that read the
@@ -441,14 +450,18 @@ def pane_input(watcher, pane_id: str, *, invalidate: bool = True):
     capture, and only a fresh parse reissues a token. Never reparse before delivery:
     that parse could stamp the new generation on the old screen. `pane_id` must be
     canonical: the watcher matches its forced set against pane.id, and the send lock is
-    keyed by it."""
+    keyed by it. A delivered `reply` ends the snooze the pane had as it went out, and no
+    later one: the question it brings up can be snoozed before the delivery returns."""
     bump = getattr(watcher, "invalidate_input_actions", None)
     if invalidate and bump is not None:
         tmux.before_send(pane_id, lambda: bump(pane_id))
     try:
         with tmux._pane_lock(pane_id):  # noqa: SLF001 - reentrant; the delivery retakes it
+            held = reply and getattr(watcher, "held_snooze", lambda _pane: None)(pane_id)
             try:
                 yield
+                if held:
+                    watcher.wake_pane(pane_id, only=held)
             except ValueError:  # a refused claim (claim_question): no key went out
                 bump = None
                 raise
@@ -502,16 +515,18 @@ def _push_text(value, limit: int) -> str:
 
 class PushManager:
     def __init__(self, watcher, store: PushStore | None = None, *, clock=time.monotonic,
-                 sender=None, scratch: Path | None = None, shoot=lambda _item: None,
-                 settled=lambda _item: None):
+                 wall_clock=time.time, sender=None, scratch: Path | None = None,
+                 shoot=lambda _item: None, settled=lambda _item: None):
         self.watcher = watcher
         self.store = store or PushStore()
         self.sender = sender or PushSender(self.store)
         self.clock = clock
+        self.wall_clock = wall_clock
         self._stable: dict[str, tuple[str, float, str | None]] = {}  # fp, since, turn
         self._rates: dict[tuple[str, str | None], deque[float]] = defaultdict(deque)
         self._nonces: dict[str, dict] = {}
         self._lock = threading.Lock()
+        self.snooze_lock = threading.Lock()  # orders push enqueue/tell against snooze+forget
         self._stopping = threading.Event()
         self._task: asyncio.Task | None = None
         self.scratch = scratch  # the scratch dir whose pending pages notify as they land
@@ -570,7 +585,8 @@ class PushManager:
             raise ValueError("the pane received newer input")
         question, birth = held_question(self.watcher, issued["pane_id"], issued["fingerprint"])
         keys = option_keys(question, option_index)
-        with pane_input(self.watcher, issued["pane_id"], invalidate=False):  # claim bumps
+        with pane_input(self.watcher, issued["pane_id"], invalidate=False,  # claim bumps
+                        reply=True):
             tmux.send_keys(
                 issued["pane_id"], keys, enter=question.get("answer_style") not in ONE_KEY,
                 literal=True, expected_pid=birth, guard=lambda: claim_question(
@@ -672,10 +688,16 @@ class PushManager:
             self._ready[(item["pane"], pane.get("birth"))] = now
         return message if sent or not self.store.subscriptions() else None
 
+    def forget_turn(self, pane_id: str, birth: str | None) -> None:
+        """Forget any sent push for this pane's current turn (used on snooze)."""
+        if birth:
+            self.store.forget(f"{pane_id}:{birth}")
+
     def evaluate(self) -> None:
         if self._stopping.is_set() or self.watcher.is_stale():
             return
         now = self.clock()
+        wall_now = self.wall_clock()
         booted = self.watcher.booted()  # before the copy: then it lists every pane
         panes = [dict(s) for s in self.watcher.states]
         active: set[tuple[str, str]] = set()
@@ -689,6 +711,8 @@ class PushManager:
                     or pane.get("waiting_on") == "external"):
                 if pane.get("activity") in ("idle", "waiting"):  # it ended asking nothing
                     self.store.tell(_pane_key(pane), pane.get("turn"))
+                continue
+            if snoozed(pane, wall_now):
                 continue
             # The snapshot's own birth: held_question checks it against the live one, so
             # a recycled pane id can never inherit this question.
@@ -786,10 +810,19 @@ class PushManager:
                 "actions": [{"action": f"answer:{index}", "title": _push_text(text, 50)}
                             for index, text in offered],
             }
-            if self._stopping.is_set() or not self.sender.send(payload):
-                if nonce:
-                    with self._lock:
-                        self._nonces.pop(nonce, None)
-                continue
-            self.store.tell(_pane_key(pane), turn)
+            with self.snooze_lock:
+                # Recheck live snooze state under the same lock that serializes snooze+forget
+                # so a concurrent snooze never loses its forget_turn or gets a stray buzz.
+                is_snoozed = getattr(self.watcher, "is_snoozed", None)
+                if callable(is_snoozed) and is_snoozed(pane_id, self.wall_clock()):
+                    if nonce:
+                        with self._lock:
+                            self._nonces.pop(nonce, None)
+                    continue
+                if self._stopping.is_set() or not self.sender.send(payload):
+                    if nonce:
+                        with self._lock:
+                            self._nonces.pop(nonce, None)
+                    continue
+                self.store.tell(_pane_key(pane), turn)
             rate.append(now)

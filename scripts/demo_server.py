@@ -105,12 +105,13 @@ class DemoWatcher:
         self.events_log = demo.events_log()
         self.snapshots = {}
         self.tmux_running = True
+        self._version = 1
 
     @property
     def states(self):
         return list(FLEET.values()) + ([SIGN_IN] if _signing_in else [])
 
-    def state_version(self): return 1
+    def state_version(self): return self._version
     def pane_birth(self, _pane_id): return None
     def is_stale(self): return False
     def booted(self): return True
@@ -181,6 +182,9 @@ def install() -> None:
     if accounts:  # the fleet's own accounts, never a scan of this machine's config dirs
         accounts.report = lambda *_: {**demo.accounts(TWO_ACCOUNTS, _since_sign_in()),
                                       "shared": accounts.SHARED}
+        accounts.find = lambda config, provider=None: next(
+            (p for p in accounts.report()["profiles"] if p["dir"] == config
+             and provider in (None, p["provider"])), None)
     tmux.capture_pane = _capture
     tmux.capture_live = lambda pane_id: (_capture(pane_id), 0, "120")  # no history to page back
     if restore and hasattr(demo, "restore_seams"):
@@ -202,7 +206,8 @@ def install() -> None:
                                                    "submodules": False,
                                                    "ignored": [".env", "dist/"]}
         server.side_by_side.stamp = lambda: "demo"
-        server.side_by_side.models = lambda _e, _cwd: ["example/large-2", "example/small-2"]
+        server.side_by_side.starts_on = lambda _repo: {"claude": "~/.claude", "codex": "~/.codex"}
+        server.side_by_side.models = lambda *_: ["example/large-2", "example/small-2"]
         server.side_by_side.observe = lambda _states: None
         server.side_by_side.repos = lambda _dirs: ["/work/shop-api", "/work/docs-site"]
     if hasattr(server, "report"):  # no transcript, index or GitHub is read
@@ -253,6 +258,20 @@ def install() -> None:
         if request.url.path == "/api/accounts/login" and SIGN_IN:
             _signing_in.setdefault("at", time.time())
             return JSONResponse({"ok": True, "pane_id": SIGN_IN["pane_id"], "pid": "1"})
+        if request.url.path.startswith("/api/panes/") and request.url.path.endswith("/snooze"):
+            pane_id = request.url.path.removeprefix("/api/panes/").removesuffix("/snooze")
+            pane = FLEET.get(pane_id)
+            if pane is None:
+                return JSONResponse({"detail": "pane not found"}, status_code=404)
+            if request.method == "POST":
+                body = await request.json()
+                pane["snooze"] = {"until": body.get("until")}
+                server.app.state.watcher._version += 1  # noqa: SLF001
+                return JSONResponse({"ok": True, "snooze": pane["snooze"]})
+            if request.method == "DELETE":
+                pane.pop("snooze", None)
+                server.app.state.watcher._version += 1  # noqa: SLF001
+                return JSONResponse({"ok": True})
         return JSONResponse({"ok": True})
 
 
