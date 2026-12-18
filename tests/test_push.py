@@ -1288,6 +1288,15 @@ def test_a_screen_read_before_it_changed_is_read_again(_screen, monkeypatch):
         w.states = [{**waiting(held("rm -r build")), "parsed_at": 2e9}]
     w.request_reparse = reread
     assert typed_held(w, "%1") == push.PICKS
+    reads = []
+
+    def moved(pane_id):  # read off the screen before the box: once more, and that decides
+        reads.append(pane_id)
+        w.states = [{**waiting(None if len(reads) == 1 else held("rm -r build")), "parsed_at": 2e9}]
+    w.request_reparse = moved
+    w.states = [{**waiting(), "activity": "running", "parsed_at": 0}]
+    assert typed_held(w, "%1") == push.PICKS
+    assert len(reads) == 2
     w.request_reparse = lambda _p: w.states.__setitem__(0, {**waiting(), "parsed_at": 2e9})
     w.states = [{**waiting(), "activity": "running", "parsed_at": 0}]
-    assert typed_held(w, "%1") is None  # read again: no choices, so it goes
+    assert typed_held(w, "%1") is None  # no choices in the reads: it goes

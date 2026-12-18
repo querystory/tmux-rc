@@ -340,9 +340,12 @@ answers are unchanged, since each is the pick itself.
 **The model's read decides, not the screen's wording.** A check of our own for boxes would
 be a regex on each agent's chrome, which breaks the day an agent redraws it. The risk is
 the read lagging the screen: a box that opened after the last read. So when the screen
-has changed since it was read, the pane is read again before the message goes, and with
-no read in time the message is held. That costs a few seconds and one read on a message to
-a busy pane, and nothing on one to a pane sitting still.
+has changed since it was read, the pane is read again before the message goes, and once
+more if it moved during that read, since a box can open in the second the read takes. With
+no read in time the message is held. That costs a few seconds and one or two reads on a
+message to a busy pane, and nothing on one to a pane sitting still. A box opening between
+the last read and the keys going in can still take the Enter: tmux has no
+compare-and-send, the same gap a tapped answer has.
 
 **The check is on the server**, so the pane composer, a sidebar Reply, a scratch page's
 box and its Send-to sheet all get it through the one route. Live Mode types for the
