@@ -17,6 +17,7 @@ import concurrent.futures
 import contextlib
 import contextvars
 import functools
+import hashlib
 import json
 import logging
 import os
@@ -366,9 +367,9 @@ def _pane_block(d: dict, screen: str | None, digest: list[dict] = ()) -> str:
     if d.get("activity") == "idle" and isinstance(idle, (int, float)) and idle >= 0:
         head += f" for {_fmt_age(idle)}"
     if d.get("activity") == "waiting" and d.get("ask_id"):
-        head += f" (ask_id={d['ask_id'][:ASK_ID_CHARS]})"  # what a snooze of this ask names
-    if snooze := d.get("snooze"):
-        until = snooze.get("until")
+        head += f" (ask_id={_ask_token(d)})"  # what a snooze of this ask names
+    snooze = d.get("snooze") or {}
+    if snooze and ((until := snooze.get("until")) is None or until > time.time()):
         head += " — snoozed by the user" + (
             f" until {time.strftime('%a %b %d %H:%M %Z', time.localtime(until))}" if until else "")
     if d.get("tmux_active"):
@@ -1181,7 +1182,10 @@ async def _open_pane(websocket, args: dict, watcher, rec: dict, *, auto: bool = 
             "reason": "the user taps it to open; nothing is open yet"}
 
 
-ASK_ID_CHARS = 8  # of a waiting pane's ask id in its heading: plenty to tell its asks apart
+def _ask_token(d: dict) -> str:
+    """A waiting pane's ask, as its heading names it to a snooze: this question in this
+    process, so the same question asked again in a new pane under the id is another."""
+    return hashlib.sha256(f"{d['ask_id']}:{d.get('birth')}".encode()).hexdigest()[:8]
 
 
 def _snooze(push, args: dict, watcher, rec: dict) -> dict:
@@ -1190,7 +1194,6 @@ def _snooze(push, args: dict, watcher, rec: dict) -> dict:
     from .server import MAX_SNOOZE_SECONDS, SNOOZE_REFUSED, snooze  # noqa: PLC0415 - server imports this module
 
     pane, hours, ask = args.get("pane_id"), args.get("hours"), args.get("ask_id")
-    rec.update(pane_id=str(pane), detail=f"hours={hours} ask_id={ask}")
     if (set(args) - {"pane_id", "hours", "ask_id"} or not isinstance(pane, str)
             or not isinstance(ask, str) or not (hours is None or type(hours) in (int, float))):
         return {"status": "rejected", "reason": "malformed call"}
@@ -1198,13 +1201,15 @@ def _snooze(push, args: dict, watcher, rec: dict) -> dict:
         return {"status": "rejected", "reason": SNOOZE_REFUSED["invalid_until"][1]}
     digest = watcher.digest()
     d = next((d for d in digest if d["pane_id"] == pane), {})
+    rec.update(pane_id=d.get("pane_id", "-"),  # never the raw arguments: model-written text
+               detail=f"hours={hours:g}" if hours else "until new ask")
     # The ask the user heard, by the id its heading showed: a pane that has asked something
     # else since, or a new process under its id, is refused rather than put off unheard.
     if not d:
         return {"status": "rejected", "reason": SNOOZE_REFUSED["not_found"][1]}
     if not d.get("ask_id") or d.get("activity") != "waiting":
         return {"status": "rejected", "reason": SNOOZE_REFUSED["not_needs_you"][1]}
-    if ask != d["ask_id"][:ASK_ID_CHARS]:
+    if ask != _ask_token(d):
         return {"status": "rejected", "reason": "the question changed; read its new one to the "
                 "user before snoozing it"}
     status = snooze(watcher, push, pane, None if hours is None else time.time() + hours * 3600,

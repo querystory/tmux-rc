@@ -557,9 +557,9 @@ def test_live_snoozes_by_the_phones_path_and_says_what_it_did(
     session = SimpleNamespace(send_tool_result=AsyncMock())
 
     def call(**args) -> dict:  # names the ask the pane shows unless the call gives its own
-        shown = {s["pane_id"]: s.get("ask_id") or "x" for s in w.states}
-        ask = shown.get(args["pane_id"], "x")
-        fc = SimpleNamespace(id="c", name="snooze_pane", args={"ask_id": ask[:8], **args})
+        shown = {d["pane_id"]: live._ask_token(d) for d in w.digest() if d.get("ask_id")}
+        fc = SimpleNamespace(id="c", name="snooze_pane",
+                             args={"ask_id": shown.get(args["pane_id"], "x"), **args})
         asyncio.run(live._handle_tool_call(ws, session, fc, w, meter))
         return session.send_tool_result.await_args.args[1]
 
@@ -582,7 +582,18 @@ def test_live_snoozes_by_the_phones_path_and_says_what_it_did(
                          ({"pane_id": "%4", "hours": 10 ** 400}, "within 30 days"),
                          ({"pane_id": "%4", "hours": "2"}, "malformed call"),
                          ({"pane_id": "%4", "ask_id": "0" * 8}, "the question changed"),
-                         ({"pane_id": "%4", "ask_id": w.states[0]["ask_id"][:1]},  # a prefix
-                          "the question changed")]:
+                         ({"pane_id": "%4", "ask_id": "0" * 7}, "the question changed")]:
         result = call(**args)
         assert result["status"] == "rejected" and reason in result["reason"], args
+    # The same question in a new process under the id is a new ask: the token heard is refused.
+    heard = live._ask_token(next(d for d in w.digest() if d["pane_id"] == "%4"))
+    w._birth["%4"] = "101"
+    w._publish_states([_waiting_state(birth="101")], record_history=False)
+    assert call(pane_id="%4", ask_id=heard)["reason"].startswith("the question changed")
+
+
+def test_live_shows_a_snooze_only_until_it_ends():
+    pane = {"pane_id": "%4", "title": "deploy", "activity": "waiting", "ask_id": "a" * 32}
+    for until, shown in [(None, True), (time.time() + 60, True), (time.time() - 1, False)]:
+        head = live._pane_block({**pane, "snooze": {"until": until}}, None).splitlines()[0]
+        assert ("snoozed by the user" in head) is shown, until
