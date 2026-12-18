@@ -104,12 +104,18 @@ def test_a_tap_once_it_is_done_starts_a_fresh_one_in_the_same_pane_and_nobody_el
     waits(tap)
 
 
-def test_a_reading_older_than_its_screen_or_failed_restarts_nothing(tap):
+def test_a_reading_older_than_its_screen_restarts_nothing(tap):
     pane, _ = tap()
     help_session._asked = 0.0
     assert tap(activity="idle", parsed_at=time.time() - 3600) == (pane, "working")
-    assert tap(activity="idle", parse_ok=False) == (pane, "working")
     assert tap.sent == []
+
+
+def test_a_note_never_claims_another_makers_page(tmp_path):
+    (tmp_path / "meta.json").write_text('{"title": "theirs"}')
+    with pytest.raises(ValueError, match="did not make"):
+        help_session.help_page.note(tmp_path, "%1", made_by="help")
+    assert json.loads((tmp_path / "meta.json").read_text()) == {"title": "theirs"}
 
 
 def test_it_restarts_only_the_process_it_found(tap):
@@ -285,3 +291,17 @@ def test_a_page_that_took_its_place_while_it_waited_is_left_alone(tmp_path, page
     with pytest.raises(ValueError, match="did not make"):
         help_session._anew(folder, tmp_path / "help.json")
     assert [(f.name, f.read_text()) for f in folder.iterdir()] == [(page, "{}")]
+
+
+def test_a_folder_swapped_while_it_waited_for_the_lock_is_left_alone(tmp_path, monkeypatch):
+    folder, locked = tmp_path / "help", help_session.scratch.locked
+
+    def swap(f):  # another maker's page at the address while the refresh waits
+        f.rename(tmp_path / "archived")
+        f.mkdir()
+        (f / "index.html").write_text("theirs")
+        return locked(f)
+    monkeypatch.setattr(help_session.scratch, "locked", swap)
+    with pytest.raises(ValueError, match="did not make"):
+        help_session._anew(folder, tmp_path / "help.json")
+    assert [f.name for f in folder.iterdir()] == ["index.html"]

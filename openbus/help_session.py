@@ -56,18 +56,18 @@ def account(launcher: dict, cwd: str, usage: list[dict]) -> str | None:
         f"{datetime.fromtimestamp(at).astimezone():%A %-I:%M %p}" for d, at in until.items()))
 
 
-def _ours(folder: Path) -> None:
-    if not help_page.made_here(folder):
+def _ours(folder: Path | None) -> None:
+    """Refuse a folder Catch up did not make (None: one found not to be)."""
+    if not (folder and help_page.made_here(folder)):
         raise ValueError(f"Scratch has a page named {PAGE} that Catch up did not make. "
                          "Rename it.")
 
 
 def _still_idle(pane: str, state: dict) -> bool:
-    """Whether its idle reading still holds: a read that worked, and nothing drawn in the pane
-    since (a message someone just sent it would be), as a restart would end that run."""
-    at = state.get("parsed_at")
+    """Whether nothing was drawn in the pane since its idle reading, as a message someone just
+    sent it would be. A hint, to the second: a restart may still replace one (help.md)."""
     drawn = tmux.run("display-message", "-p", "-t", pane, "#{window_activity}")
-    return bool(at) and state.get("parse_ok") is not False and float(drawn or 0) <= at
+    return float(drawn or 0) <= (state.get("parsed_at") or 0)
 
 
 def _anew(folder: Path, data: Path, pane: str | None = None) -> None:
@@ -75,16 +75,20 @@ def _anew(folder: Path, data: Path, pane: str | None = None) -> None:
     which a publisher holds while it exports), so the link waits for this run's (help.md)."""
     data.unlink(missing_ok=True)
     folder.mkdir(exist_ok=True)
+    inode = folder.stat().st_ino
     with scratch.locked(folder):
-        if any(folder.iterdir()):
-            _ours(folder)  # again: another page may have taken its place while this waited
+        # Again, and on the folder locked: another page may have taken its place meanwhile.
+        moved = folder.stat().st_ino != inode
+        if moved or (any(folder.iterdir()) and not help_page.made_here(folder)):
+            _ours(None)
         drawn = (folder / "index.html").exists()
         (folder / "index.html").unlink(missing_ok=True)
-    # Dated from this run, which scratch times its placeholder from; an update all the same
-    help_page.note(folder, pane, made_by="help", updating="Reading every session" if drawn else "",
-                   created=datetime.now().astimezone().isoformat("T", "seconds"),
-                   description="What to decide, what is stuck behind it and what you get. "
-                               "Reading every session now.")
+        # Dated from this run, which scratch times its placeholder from; an update all the same
+        help_page.note(folder, pane, held=True, made_by="help",
+                       updating="Reading every session" if drawn else "",
+                       created=datetime.now().astimezone().isoformat("T", "seconds"),
+                       description="What to decide, what is stuck behind it and what you get. "
+                                   "Reading every session now.")
 
 
 def start(launcher: dict, root: Path, states: list[dict], app: str,

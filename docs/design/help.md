@@ -87,7 +87,8 @@ only pane the route can restart: the mark and the process id must agree first. A
 conversation again had every call reread days of its history, about a hundred times what a run
 reads, for nothing the brief does not say. Restarting the process works for any agent, where a
 clear command is one agent's, and keeps the pane and its id, so links to it still open it. A
-line someone was typing into that pane is lost with it; it is the app's own agent, not theirs.
+line someone was typing into that pane is lost with it, as is a reply to one they sent moments
+before the tap, if the app has not read the screen since: it is the app's own agent, not theirs.
 The page has one address, so a pinned or shared link always shows the latest.
 
 ## Why a tap waits for the new page

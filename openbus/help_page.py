@@ -18,7 +18,7 @@ import time
 import unicodedata
 import urllib.request
 from collections.abc import Iterator
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from datetime import datetime
 from html import escape
 from pathlib import Path
@@ -683,10 +683,13 @@ def made_here(folder: Path) -> bool:
         not folder.exists() or scratch.load(folder / "meta.json", {}).get("made_by") == "help")
 
 
-def note(folder: Path, pane: str | None = None, **fields: str) -> None:
-    """Write the page's meta.json: `fields` over what it holds, by `pane` from now on."""
-    with scratch.locked(folder):
+def note(folder: Path, pane: str | None = None, *, held: bool = False, **fields: str) -> None:
+    """Write the page's meta.json: `fields` over what it holds, by `pane` from now on. Never
+    over a page another maker took the folder for. `held`: the caller holds its lock."""
+    with nullcontext() if held else scratch.locked(folder):
         meta = scratch.load(folder / "meta.json", {})
+        if meta and meta.get("made_by") != "help":
+            raise ValueError(f"{folder} holds a page that Catch up did not make")
         if pane and pane != meta.get("pane"):  # what scratch worked out of the last writer
             meta = {k: v for k, v in meta.items()
                     if k not in ("server", "generated", "agent_session", "agent_pane")}
