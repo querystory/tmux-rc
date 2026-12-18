@@ -7,7 +7,7 @@ they were asked, each one a question without the facts to answer it. What the pe
 not another list but the shape of it: which answer frees the most, what it frees, what that is
 worth, and what they would want to know before saying yes.
 
-With four or more waiting, a **Help** button stands beside Needs you. A tap has an agent read
+With four or more waiting, a **Catch up** button stands beside Needs you. It is not called Help: that reads as help with the app, which nobody taps. A tap has an agent read
 the whole fleet and draw that shape as one scratch page: a map from each decision to the work
 stuck behind it to what the person gets; each decision with its evidence, a recommendation and
 buttons; the pull requests that can merge, opening on their files; the finished sessions that

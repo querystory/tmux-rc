@@ -513,11 +513,11 @@ function updateRow(button, pane) {
 // (docs/design/help.md), which opens at once, as a placeholder until the run's page lands.
 const piledUp = () => panes.filter(asks).length >= 4;
 function helpButton(button = document.createElement("button")) {
-  Object.assign(button, { type: "button", className: "help-btn", title: "Map what needs you on one page", innerHTML: `${licon("circleHelp", 14)}Help` });
+  Object.assign(button, { type: "button", className: "help-btn", title: "Read every session and map what needs you on one page", innerHTML: `${licon("target", 14)}Catch up` });
   button.onclick = async () => {
     button.disabled = true;
     try { const { page } = await post("/api/help"); openPage("scratch"); viewScratch(new URL(page, location.href).href, "What needs you"); }
-    catch (err) { notice(`Help could not start: ${err.detail || err.message}`, 8000); }
+    catch (err) { notice(`Catch up could not start: ${err.detail || err.message}`, 8000); }
     button.disabled = false;
   };
   return button;
