@@ -344,11 +344,13 @@ screen: a pane that merely looks like Claude Code is still held.
 **The model's read decides, not the screen's wording.** A check of our own for boxes would
 be a regex on each agent's chrome, which breaks the day an agent redraws it. The risk is
 the read lagging the screen: a box that opened after the last read. So when the screen
-has changed since it was read, the pane is read again before the message goes, and once
-more if it moved during that read, since a box can open in the second the read takes. With
-no read in time the message is held; with no model at all (`TMUXRC_NO_LLM`) nothing reads
-choices, so nothing is held. That costs a few seconds and one or two reads on a
-message to a busy pane, and nothing on one to a pane sitting still. A box opening between
+has changed since it was read, the pane is read again before the message goes, and that
+read decides. It is not compared with the screen again: a working agent redraws its clock
+every second, so no read would ever match, and holding on a moving screen held every
+message to every busy agent, the most common time to type to one. With no read in time
+the last valid read decides, and with none at all the message is held; with no model at
+all (`TMUXRC_NO_LLM`) nothing reads choices, so nothing is held. That costs a few seconds
+and one read on a message to a busy pane, and nothing on one to a pane sitting still. A box opening between
 the last read and the keys going in can still take the Enter: tmux has no
 compare-and-send, the same gap a tapped answer has.
 

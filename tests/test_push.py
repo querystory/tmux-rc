@@ -1298,48 +1298,54 @@ def test_claude_code_takes_a_message_at_its_box(program):
 
 @pytest.mark.usefixtures("program")
 def test_a_screen_read_before_it_changed_is_read_again(_screen, monkeypatch):
-    """A box may have opened since the last read: the pane is read now and that decides,
-    and with no read in time the message is held."""
+    """A box may have opened since the last read: the pane is read now and that read
+    decides. With no read in time the last valid read decides, and with none, it is held."""
     monkeypatch.setattr(push, "FRESH_READ_SECONDS", 0.5)
     w = Watcher()
     w.states = [{**waiting(), "activity": "running", "parsed_at": 0}]
     _screen[0] = box("rm -r build")
-    assert typed_held(w, "%1") == push.UNREAD
+    assert typed_held(w, "%1") is None  # no read in time: the last one shows no choices
     assert w.reparsed == ["%1"]
+    w.parse_valid = False
+    assert typed_held(w, "%1") == push.UNREAD  # and no valid read at all: held
+    w.parse_valid = True
 
     shown = box("rm -r build")
 
     def reread(pane_id):  # the read lands, and shows the box
         w.states = [{**waiting(held("rm -r build"), shown), "parsed_at": 2e9}]
     w.request_reparse = reread
-    assert typed_held(w, "%1") == push.PICKS
-    reads = []
-
-    def moved(pane_id):  # read off the screen before the box: once more, and that decides
-        reads.append(pane_id)
-        w.states = [{**(waiting() if len(reads) == 1 else waiting(held("rm -r build"), shown)),
-                     "parsed_at": 2e9}]
-    w.request_reparse = moved
     w.states = [{**waiting(), "activity": "running", "parsed_at": 0}]
     assert typed_held(w, "%1") == push.PICKS
-    assert len(reads) == 2
-    reads.clear()
-    def stale(pane_id):  # each read is off a screen that has moved on again
-        reads.append(pane_id)
-        w.states = [{**waiting(), "parsed_at": 2e9}]
-    w.request_reparse = stale
-    w.states = [{**waiting(), "activity": "running", "parsed_at": 0}]
-    assert typed_held(w, "%1") == push.UNREAD  # moved during both reads: held, no third
-    assert len(reads) == 2
-    def unmarked(_pane_id):  # read off the screen as it is now, with no choices
-        w.states = [{**waiting(None, _screen[0]), "parsed_at": 2e9}]
-    w.request_reparse = unmarked
-    w.states = [{**waiting(), "activity": "running", "parsed_at": 0}]
-    assert typed_held(w, "%1") is None  # no choices in the reads: it goes
     w.states = [waiting(held())]  # choices read off a screen since answered: read again
     _screen[0] = "$ "
+    w.request_reparse = lambda _p: setattr(w, "states", [{**waiting(None, "$ "), "parsed_at": 2e9}])
     assert typed_held(w, "%1") is None
 
+
+@pytest.mark.usefixtures("program")
+def test_a_working_agent_s_moving_clock_never_holds_a_message(_screen):
+    """A busy agent redraws its timer every second, so no read ever matches the screen it
+    is compared with: one fresh read with no choices lets the message go."""
+    w = Watcher()
+    reads = []
+
+    def moved_on(pane_id):  # each read is off a screen whose clock has ticked since
+        reads.append(pane_id)
+        _screen[0] = f"Thinking... {40 + len(reads)}s"
+        w.states = [{**waiting(None, f"Thinking... {39 + len(reads)}s"), "activity": "running",
+                     "parsed_at": 2e9}]
+    w.request_reparse = moved_on
+    w.states = [{**waiting(), "activity": "running", "parsed_at": 0}]
+    _screen[0] = "Thinking... 40s"
+    assert typed_held(w, "%1") is None
+    assert len(reads) == 1
+
+
+@pytest.mark.usefixtures("program")
+def test_a_tmux_timeout_holds(_screen, monkeypatch):
+    w = Watcher()
+    w.states = [waiting(held())]
     def timeout(*_a, **_kw):
         raise subprocess.CalledProcessError(1, "tmux")
     monkeypatch.setattr(push.tmux, "capture_pane", timeout)

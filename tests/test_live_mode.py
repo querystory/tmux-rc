@@ -249,7 +249,7 @@ def test_typing_with_enter_at_choices_is_held_but_a_key_goes(monkeypatch):
         _FC(args={"pane_id": "%1", "text": "no, leave it", "press_enter": True}), monkeypatch)
     assert typed == []
     assert session.responses[0][1] == {"status": "rejected", "reason": (
-        "held, as its screen changed and could not be read in time to check for choices; "
+        "held, as its screen could not be read to check for choices; "
         "nothing was sent: try again")}
     monkeypatch.setattr(L.push, "typed_held", lambda _w, _p: L.push.PICKS)
     _, _, _, typed = _dispatch(

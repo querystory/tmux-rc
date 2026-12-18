@@ -481,7 +481,7 @@ ONE_KEY = ("menu", "key")
 # ignore the pasted text, and the Enter after it picks the highlighted row, usually Yes.
 # Claude Code is the exception (typed_held).
 PICKS = "It is showing choices to pick from, and Enter would pick the highlighted one."
-UNREAD = "Its screen changed and could not be read in time to check for choices."
+UNREAD = "Its screen could not be read to check for choices."
 FRESH_READ_SECONDS = 12
 
 
@@ -489,9 +489,10 @@ def typed_held(watcher, pane_id: str) -> str | None:
     """Why a typed message and its Enter must not go to `pane_id` now, else None: the
     model's read shows a menu, cursor or key question. A read older than the screen is
     not trusted either way (a box may have opened, or closed, since): the pane is read
-    again, and once more if it moved during that read; if it moved during that one too,
-    with no read in time, or no capture, the message is held. With no model (TMUXRC_NO_LLM)
-    nothing reads choices: it goes. Runs in a worker thread."""
+    again and that read decides, even if the screen moved on during it, since a working
+    agent's clock redraws every second and a moving screen is no question. With no read in
+    time the last one decides; with none at all, or no capture, the message is held. With
+    no model (TMUXRC_NO_LLM) nothing reads choices: it goes. Runs in a worker thread."""
     def card() -> dict:
         return next((s for s in watcher.states if s.get("pane_id") == pane_id), {})
 
@@ -505,23 +506,21 @@ def typed_held(watcher, pane_id: str) -> str | None:
         return UNREAD
     if not pane or _host_tool(pane) == "claude":
         return None
-    state, until = card(), time.monotonic() + FRESH_READ_SECONDS
-    for reads in range(3):  # the last read, a fresh one, one more if the screen moved; each checked
-        try:
-            screen = tmux.capture_pane(pane_id, mark_dim=True)
-        except subprocess.CalledProcessError:  # a tmux timeout too: nothing was checked
-            return UNREAD
-        if (watcher.pane_parse_valid(pane_id) and not watcher.is_stale()
-                and watcher.frame_fp(screen, state.get("question")) == state.get("frame")):
-            break
-        if reads == 2:  # it moved during that one too
-            return UNREAD
-        asked = time.time()
+    state = card()
+    try:
+        screen = tmux.capture_pane(pane_id, mark_dim=True)
+    except subprocess.CalledProcessError:  # a tmux timeout too: nothing was checked
+        return UNREAD
+    if not (watcher.pane_parse_valid(pane_id) and not watcher.is_stale()
+            and watcher.frame_fp(screen, state.get("question")) == state.get("frame")):
+        asked, until = time.time(), time.monotonic() + FRESH_READ_SECONDS
         watcher.request_reparse(pane_id)
         while ((state := card()).get("parsed_at", 0) < asked
                or not watcher.pane_parse_valid(pane_id)):
-            if time.monotonic() >= until:
-                return UNREAD
+            if time.monotonic() >= until:  # no read in time: the last valid one decides
+                if not watcher.pane_parse_valid(pane_id):
+                    return UNREAD
+                break
             time.sleep(0.2)
     question = state.get("question")
     return PICKS if isinstance(question, dict) and question.get("answer_style") in (
