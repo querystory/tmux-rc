@@ -466,7 +466,7 @@ def test_stop_or_phone_disconnect_collects_final_usage(monkeypatch, disconnected
     asyncio.run(run())
     assert meter.usage.final and meter.usage.seconds == 10
     assert wire.sent[0]["type"] == "session.start"
-    assert wire.sent[0]["session"]["model"] == G.ENTRY.model  # the picked entry's id
+    assert wire.sent[0]["session"]["model"] == "gpt-live-1.2"  # not just the label
     assert wire.sent[-1]["type"] == "session.close"
     assert meter.model.backend == "openai"
 

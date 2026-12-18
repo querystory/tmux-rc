@@ -27,8 +27,8 @@ Set `TMUXRC_LIVE_MODE=1` in the daemon environment (or root `.env`) and restart 
 daemon to load both settings. GPT-Live 1.2 then appears first in the picker as the default
 voice model; picking another entry by its label still wins — but it is NOT a `TMUXRC_LIVE_MODELS` entry and cannot be
 one: the seam opens a *connection* and hands it to the shared coroutines, whereas this
-adapter owns the whole *session*. So it is routed by label ahead of the table lookup and
-put first in `/api/version`'s menu under the same "only if its key is set" rule the table
+adapter owns the whole *session*. So, unless a table entry claims its label (that entry then
+owns the name, even without its key), it is put first in `/api/version`'s menu under the same "only if its key is set" rule the table
 entries follow; the two lists have to agree on what is selectable, or the socket would
 refuse the one pick the menu just offered.
 Only the newest GPT-Live is offered: 1.2 speaks the same session protocol as 1.1 at the same
