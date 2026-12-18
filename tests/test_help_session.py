@@ -404,7 +404,7 @@ def test_a_taps_answer_is_read_under_the_lock_that_starts_the_run(monkeypatch, t
         runs.append(len(runs) + 1)
         if len(runs) == 2:
             second.set()
-        return "%9", "again"
+        return "%9", "working" if len(runs) == 1 else "again"  # one joins a drawn run, one restarts
 
     def pid(_pane):  # the first tap's lookup gives a second tap every chance to cut in
         second.wait(0.5)
@@ -419,4 +419,5 @@ def test_a_taps_answer_is_read_under_the_lock_that_starts_the_run(monkeypatch, t
         t.start()
     for t in taps:
         t.join(5)
-    assert sorted((g["birth"], g["asked"]) for g in got) == [("p1", 1.0), ("p2", 2.0)]
+    assert sorted((g["birth"], g["asked"], g["how"], g["ready"]) for g in got) == [
+        ("p1", 1.0, "working", True), ("p2", 2.0, "again", False)]
