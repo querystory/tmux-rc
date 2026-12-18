@@ -33,38 +33,17 @@ def test_a_blocked_loop_is_named_once_it_is_free(caplog):
     assert "slow_handler (test_stall.py:" in said[0]
 
 
-def test_a_c_call_holding_the_interpreter_names_its_thread(caplog):
-    def one_c_call():
-        sum(range(80_000_000))  # lets go of the interpreter only at its end
-
-    async def work():
-        await asyncio.to_thread(one_c_call)
-
-    with caplog.at_level(logging.WARNING):
-        _watched(work)
-    assert any("one_c_call (test_stall.py:" in m for m in _said(caplog)), _said(caplog)
-
-
 def test_ordinary_waiting_says_nothing(caplog):
     with caplog.at_level(logging.WARNING):
         _watched(lambda: asyncio.sleep(0.5))
     assert not _said(caplog)
 
 
-def test_a_dump_cut_short_or_oddly_named_is_still_read():
-    dump = ('Thread 0x1 (most recent call first):\n  File "/a/od"d.py", line 7 in slow\n'
-            '  File "/a/b.py", line 9 in call\n\n'
-            'Thread 0x2 (most recent call first):\n  File "/a/cu')
-    assert stall._busy(dump).startswith('slow (od"d.py:7) < call (b.py:9)')
-
-
-def test_a_watch_that_cannot_run_says_so_and_ends(caplog, monkeypatch):
-    def full(*_):
-        raise OSError("no space")
-
-    monkeypatch.setattr(stall.tempfile, "TemporaryFile", full)
-    asyncio.run(stall.watch())  # shutdown awaits it: never its error
-    assert _said(caplog) == ["the event loop is not watched for stalls"]
+def test_the_watch_reads_stacks_without_faulthandler(monkeypatch):
+    """faulthandler's timed dump read running threads' frames without the interpreter lock, and
+    crashed the daemon."""
+    monkeypatch.setattr("faulthandler.dump_traceback_later", None)
+    _watched(lambda: asyncio.sleep(0.1))
 
 
 def test_only_a_long_garbage_collection_is_logged(caplog, monkeypatch):
