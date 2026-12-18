@@ -15,6 +15,7 @@ GitHub Pages uses the **GitHub Actions** publishing source in repository setting
 The custom domain lives in those settings too (Pages → Custom domain: `openbus.io`, with
 HTTPS enforced), not in a `CNAME` file, which an Actions-published site ignores. The build
 reads the address Pages serves at from those settings, so its links follow the domain.
+Saving a new domain does not rebuild the site: run `Website & docs` on `main` afterwards.
 
 Hugo and the theme are pinned, and the workflow verifies the Hugo download checksum.
 The deployment uses GitHub's temporary workflow credentials; no hosting secret is needed.

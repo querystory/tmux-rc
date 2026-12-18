@@ -1,12 +1,15 @@
-"""Both command names (openbus, and tmux-rc from before the rename) start the same daemon."""
-import importlib
-import tomllib
+"""Both installed commands (openbus, and tmux-rc from before the rename) start the app."""
+import subprocess
+import sys
 from pathlib import Path
 
+import pytest
 
-def test_openbus_and_tmux_rc_name_one_entry_point():
-    scripts = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text())
-    scripts = scripts["project"]["scripts"]
-    assert scripts["openbus"] == scripts["tmux-rc"]
-    module, func = scripts["openbus"].split(":")
-    assert callable(getattr(importlib.import_module(module), func))
+
+@pytest.mark.parametrize("name", ["openbus", "tmux-rc"])
+def test_each_command_name_runs(name):
+    launcher = Path(sys.executable).parent / name
+    run = subprocess.run([launcher, "export", "--help"], capture_output=True, text=True,
+                         timeout=60, check=False)
+    assert run.returncode == 0, run.stderr
+    assert "usage: openbus export" in run.stdout
