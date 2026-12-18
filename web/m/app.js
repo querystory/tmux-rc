@@ -6,7 +6,7 @@ import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, bl
 import { answerBody, pickCursorRow, STALE, UNTAKEN } from "/cursor-pick.js";
 import { setupPush } from "/push.js";
 import { linkGroups, askLink } from "/pr-links.js";
-import { needsYou, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, newestFirst, stillOnPane, paneName, AGENT_TOOLS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, loadedAssetVersion } from "/m/pane-model.js";
+import { rawNeedsYou, isSnoozed, needsYou, snoozeUntilText, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, newestFirst, stillOnPane, paneName, AGENT_TOOLS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, loadedAssetVersion } from "/m/pane-model.js";
 import { tabIcon } from "/tab-icon.js";
 import { digestHtml } from "/m/digest.js";
 import { parseHash, formatHash, dropOneShots, historyMode, PAGES, scratchUrl } from "/m/url-state.js";
@@ -19,7 +19,9 @@ import { renderUsageView, usageDays } from "/m/usage-view.js";
 import { setupAccounts, bareNames } from "/m/accounts.js";
 import { setupRestore } from "/m/restore.js";
 import { setupStale } from "/m/stale.js";
+import { setupSideBySide } from "/m/side-by-side.js";
 import { setupReport } from "/m/report.js";
+import { setupPrLines } from "/m/pr-lines.js";
 import { renderGraphView, renderGraphCard, idleWithin, IDLE_PICKS } from "/m/graph.js";
 
 const refreshViewPicker = headerPicker(document.getElementById("review-layout"));
@@ -69,6 +71,7 @@ const LUCIDE = {
   circleCheck: '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
   circleHelp: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',
   circleAlert: '<circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/>',
+  columns: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M12 3v18"/>',
   gitMerge: '<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/>',
   circle: '<circle cx="12" cy="12" r="9"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>',
@@ -164,7 +167,7 @@ function askPeerLimits() {
 const LOGOS = { claude: "/claude.png", codex: "/openai.svg", gemini: "/gemini.svg", antigravity: "/antigravity.svg", opencode: "/opencode.svg", omp: "/omp.svg", freehand: "/freehand.svg", shell: "/bash.png" };
 const NO_TMUX = "tmux is not running on this host (it does not survive a reboot).";
 // What an empty list says was filtered: "No Personal panes are working."
-const STATE_VERB = { attention: "need you", working: "are working", blocked: "are quota blocked", finished: "just finished", stale: "are stale", idle: "are idle" };
+const STATE_VERB = { attention: "need you", working: "are working", blocked: "are quota blocked", snoozed: "are snoozed", finished: "just finished", stale: "are stale", idle: "are idle" };
 // The desktop workspace shows context alongside the live terminal; phones retain tabs.
 // The Layout menu's wireframes, in a 38×24 box: a terminal panel is dark, with a prompt and
 // output lines; an overview panel is tinted, with a title bar and lines of text.
@@ -329,6 +332,8 @@ const restore = setupRestore({ mount: $("restore"), request, slow: NO_TIMEOUT, l
   closed: () => { if (page === "restore") closePage(); } });
 const report = setupReport({ mount: $("report-section"), request, slow: NO_TIMEOUT, licon });
 const stale = setupStale({ mount: $("stale"), warning: $("memory-warning"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, notice: (...a) => notice(...a), open: () => openPage("stale"), link: (...a) => paneLink(...a) }); // paneLink is defined below
+const sideBySide = setupSideBySide({ row: $("side-by-side"), dialog: $("launch-dialog"), choices: $("launch-choices"), toggle: $("launch-several"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, accounts: () => accounts, states: SHOW, notice: (...a) => notice(...a), open: () => openPage("compare"), link: (...a) => paneLink(...a), pages: (el, list) => renderLinks(el, list.map((p) => ({ ...pageLink(p), ...(p.description && { detail: p.description }) }))),
+  copy: (el, value) => copyHere(el, value, "copy"), go: (id, draft) => { openLaunched(id, Date.now(), draft || undefined); if (!draft) requestAnimationFrame(() => $("reply").focus()); } });
 // shared: a link shared to the app (boot, below), pending while its notice asks for a pane.
 // Any other notice replaces that ask, and so drops the link: nothing pending goes unseen.
 let shared = null;
@@ -422,10 +427,10 @@ function leaveMissingPane(id) {
 // A password prompt hides the composer (and pruneDrafts would empty it): the notice only shows it.
 function offerDraft(id, value, replace = false) {
   if (active !== id) return;
-  const composer = draft(id), offer = `A link offered a draft: "${value}".`;
+  const composer = draft(id), offer = `Draft ready: "${value}".`;
   if (panes.find((p) => p.pane_id === id)?.secret) notice(`${offer} This pane is at a password prompt.`);
-  else if (composer.segments().length && !replace) notice(`${offer} Yours is kept.`, 0, ["Use the link's", () => offerDraft(id, value, true)]);
-  else { composer.replace([{ text: value }]); requestAnimationFrame(() => composer.editor.focus()); notice("Draft from a link: check it, then Send."); }
+  else if (composer.segments().length && !replace) notice(`${offer} Yours is kept.`, 0, ["Use this one", () => offerDraft(id, value, true)]);
+  else { composer.replace([{ text: value }]); requestAnimationFrame(() => composer.editor.focus()); notice("Draft ready: check it, then Send."); }
 }
 
 function route() {
@@ -518,7 +523,7 @@ function updateRow(button, pane) {
   text(button.querySelector(".row-details"), [pane.tool, pane.model, pane.window_index !== "" && pane.window_index != null ? `Window ${pane.window_index}` : ""].filter(Boolean).join(" / "));
 }
 const renderSidebar = setupSidebar({ licon, reconcile, text, html, renderItems, logos: LOGOS, navigate, paneLink, leaveChatFull, notice, uploadLimit, badge: accounts.badge,
-  active: () => active, wide: () => WIDE.matches, sending: () => sending, answers: answerOptions, answered: isAnswered, picked, asks, badgeOf, answer, compose, offers: (p) => offersOf(p).filter(isCommand), copy: copyText, linkPair,
+  active: () => active, wide: () => WIDE.matches, sending: () => sending, answers: answerOptions, answered: isAnswered, picked, asks, badgeOf, answer, compose, snooze: openSnooze, wake: wakePane, offers: (p) => offersOf(p).filter(isCommand), copy: copyText, linkPair,
   setFilter: (value) => { filter = value; stayPut(); }, setAgents: scope.pick,
   setSession: scope.pickSession, clearAll: clearFilters, outside: (p) => outside.has(p.pane_id), sort: () => sort, setSort, repaint: () => renderList() });
 // The Fleet graph's one option in the filter menu, shown on its page (render()): the card's pick too.
@@ -555,7 +560,7 @@ function renderList() {
   show("empty", !subset.length);
   text($("empty"), emptyMessage(query));
   // Empty, while panes the filter hides need you: say so, a click from them.
-  const needing = subset.length ? [] : panes.filter(needsYou), hidden = needing.length, accts = accounts.on();
+  const needing = subset.length ? [] : panes.filter((p) => needsYou(p)), hidden = needing.length, accts = accounts.on();
   // A phone's list narrowed by the filter menu says so at its foot too, a tap from all of them.
   const scopedOn = !hidden && !WIDE.matches && accts.length + filter.length + scope.tools.length > 0, scoped = subset.filter((p) => !outside.has(p.pane_id)).length; // not the pinned
   show("empty-needs", hidden > 0 || scopedOn);
@@ -570,7 +575,7 @@ function renderList() {
   const tab = String(filter) === "attention" ? "attention" : "all";
   $("list-nav").querySelectorAll("[data-filter]").forEach((button) => button.setAttribute("aria-pressed", !dashboard && tab === button.dataset.filter));
   // Restore rides the dashboard's view machinery but is its own screen: its row is the one pressed.
-  $("dashboard-tab").setAttribute("aria-pressed", String(dashboard && !["restore", "stale", "usage", "scratch"].includes(page)));
+  $("dashboard-tab").setAttribute("aria-pressed", String(dashboard && !["restore", "stale", "compare", "usage", "scratch"].includes(page)));
   for (const id of PLACES) $(id).setAttribute("aria-pressed", String(page === id.split("-")[0]));
   // The places are links: their hrefs carry the filters, as a click would. The one you are at is
   // pressed (style.css draws it, the drawer reads it) and, as a link, current for assistive tech.
@@ -578,6 +583,7 @@ function renderList() {
     Object.assign($(id), { href: `#${hashFor(null, nav)}`, ariaCurrent: at ? "page" : null }).setAttribute("aria-pressed", String(at));
   $("restore").setAttribute("aria-pressed", String(page === "restore"));
   $("stale").setAttribute("aria-pressed", String(page === "stale"));
+  $("side-by-side").setAttribute("aria-pressed", String(page === "compare"));
   // The filter button counts each filter on, and its tooltip names them.
   const on = [filter.map((f) => SHOW[f]).join(", "), scope.tools.join(", "), accounts.on().join(", "), scope.session, $("search").value.trim() && `"${$("search").value.trim()}"`].filter(Boolean);
   const n = filter.length + scope.tools.length + accounts.on().length + !!scope.session + !!query;
@@ -631,7 +637,7 @@ const steady = (paint) => (...args) => {
   try { return paint(...args); } finally { placePill(); if (landing.scrollTop !== top) landing.scrollTop = top; }
 };
 const renderLanding = steady(() => {
-  const own = { restore: restore.card, stale: stale.card }[page]; // a view that keeps its own body
+  const own = { restore: restore.card, stale: stale.card, compare: sideBySide.card }[page]; // a view that keeps its own body
   if (own) { if (!$("dash-page").contains(own)) $("dash-page").replaceChildren(own); return own; }
   if (page === "heat") return renderHeatView($("dash-page"), $("session-atlas")._scope || {}, licon, closePage);
   if (page === "usage") return paintUsage();
@@ -1087,11 +1093,12 @@ for (const load of [loadPins, loadRecent]) { addEventListener("focus", load); lo
 // sandboxed page: its open pane as the server finds it (scratch.maker), that incarnation only,
 // or the one the user moved the page to with the To chip. A Composer per pane, sent through
 // compose() like the pane's footer and a sidebar Reply.
+// Its answer may wait for the search for the page's author (scratch.maker), up to two minutes on a busy machine.
 async function findMaker(href) {
   viewerTo = moving = viewerIcon = null; paintViewerForm(); paintTab(); text($("viewer-status"), ""); const out = $("viewer-out").href;
   const url = new URL(href), [, , top, ...rest] = url.pathname.split("/"); // the page and query it opened at
   const archived = top === ".archive", [folder, ...view] = archived ? rest : [top, ...rest]; // archived: its title, no pane
-  const to = folder ? { ...await request(`/api/scratch/${folder}/pane${archived ? "?archived=1" : ""}`).catch(() => ({})), folder: decodeURIComponent(folder), view: view.join("/") + url.search + url.hash } : {};
+  const to = folder ? { ...await request(`/api/scratch/${folder}/pane${archived ? "?archived=1" : ""}`, {}, 180000).catch(() => ({})), folder: decodeURIComponent(folder), view: view.join("/") + url.search + url.hash } : {};
   if (!viewer.open || $("viewer-out").href !== out) return; // another page opened meanwhile
   if (to.title) text($("viewer-title"), to.title); // the gallery's: meta.json's, or the page's <title>
   viewerIcon = to.icon; paintTab();
@@ -1297,6 +1304,9 @@ function render() {
   text($("pane-title"), (pane && paneName(pane)) || (settled ? "Pane unavailable" : "Loading pane"));
   // Expunge is offered only where it can work: a Claude Code or Codex pane (the server refuses the rest anyway).
   for (const id of ["expunge-rule", "expunge-pane"]) show(id, ["claude", "codex"].includes(pane?.tool));
+  const waitingUser = !!pane && rawNeedsYou(pane), snoozedPane = !!pane && isSnoozed(pane);
+  show("snooze-pane", waitingUser);
+  html($("snooze-pane"), `${licon("clock", 18)}<span>${snoozedPane ? "Wake" : "Snooze…"}</span>`);
   // Which account it runs on, when that needs saying: first on a phone, which ellipsizes the end.
   const account = pane && accounts.badge(pane.pane_id);
   show("move-pane", !!pane && !onPeer(pane) && accounts.moveTargets(pane.pane_id, pane.tool).length > 0);
@@ -1352,9 +1362,10 @@ function render() {
     pane?.agents ? `${pane.agents} agents` : ""].filter(Boolean);
   reconcile($("session-chips"), chips, (_, i) => i, () => document.createElement("span"), (node, value) => text(node, value));
   // The card holds a question's answers and a finished turn's offers alike.
-  const asking = !!pane?.question && needsYou(pane), offers = offersOf(pane).filter(isCommand);
+  // A snoozed pane still shows its prompt and options here so you can answer or wake it.
+  const asking = !!pane?.question && rawNeedsYou(pane), offers = offersOf(pane).filter(isCommand);
   const question = asking ? pane.question : null, options = answerOptions(question, pane);
-  show("question", asking || offers.length > 0 || options.length > 0);
+  show("question", asking || waitingUser || offers.length > 0 || options.length > 0);
   text($("prompt"), question?.ask || question?.prompt || "");
   text($("question-items"), questionItems(question, options.map((o) => o.option)));
   // The widget's own rows, once and folded away: the restatement above is what to read.
@@ -1365,6 +1376,10 @@ function render() {
   text(command.lastChild, question?.context || "");
   const answered = pane && isAnswered(pane);
   $("question").classList.toggle("answered", !!answered);
+  $("question").classList.toggle("snoozed", snoozedPane && !answered);
+  show("snooze-bar", snoozedPane && !answered);
+  if (snoozedPane && !answered) html($("snooze-text"), `${licon("clock", 15)}<span>${esc(snoozeUntilText(pane.snooze?.until))}</span>`);
+  show("question-foot", waitingUser && !snoozedPane && !answered);
   show("answer-status", !!answered);
   text($("answer-status"), answered?.note || "");
   reconcile($("options"), options, (o) => `${active}:${question?.prompt}:${o.index}:${o.option}`, () => {
@@ -1421,19 +1436,22 @@ function copyHere(el, value, icon) {
 
 // One tappable link row: the Links list's, and the one leading a question's card (with a
 // chevron). A tap opens it; a long press gives the system's own link menu (Copy Link, Open).
-// A page's row leads with its thumbnail; a PR's or a page's ends with its state.
-function renderLinks(el, links, chevron = false) {
-  reconcile(el, links, (link) => link.href, () => {
-    const anchor = document.createElement("a");
-    anchor.target = "_blank"; anchor.rel = "noopener noreferrer";
+// A page's row leads with its thumbnail; a PR's or a page's ends with its state. A PR in
+// `changes` (prChanges) opens in place instead (pr-lines.js).
+const prLines = setupPrLines({ request, html, licon, repaint: () => renderRichContent(panes.find((p) => p.pane_id === active)), url: (query) => paneUrl(active, `prs/diff?${query}`) });
+function renderLinks(el, links, chevron = false, changes = {}) {
+  reconcile(el, links, (link) => (changes[link.href] ? "pr:" : "") + link.href, (link) => {
+    const anchor = document.createElement(changes[link.href] ? "summary" : "a");
+    anchor.className = "link-row"; anchor.target = "_blank"; anchor.rel = "noopener noreferrer";
     // The title stays first: a scratch row opens in the viewer under it (viewLink).
     anchor.innerHTML = '<span></span><small></small><img alt="" loading="lazy" hidden><b class="link-state" hidden></b>' + (chevron ? licon("chevron", 16) : "");
-    return anchor;
-  }, (anchor, link) => {
+    return changes[link.href] ? prLines.build(anchor) : anchor;
+  }, (node, link) => {
+    const change = changes[link.href], anchor = change ? node.firstChild : node;
     const host = new URL(link.href).host, img = anchor.querySelector("img"), state = anchor.querySelector(".link-state");
-    anchor.href = link.href;
-    text(anchor.querySelector("span"), Array.from(String(link.text || host).replace(/[\u202A-\u202E\u2066-\u2069]/g, "")).slice(0, 160).join(""));
-    text(anchor.querySelector("small"), link.detail || host);
+    const title = Array.from(String(link.text || host).replace(/[\u202A-\u202E\u2066-\u2069]/g, "")).slice(0, 160).join("");
+    if (change) prLines.paint(node, { ...link, text: title }, change);
+    else { anchor.href = link.href; text(anchor.querySelector("span"), title); text(anchor.querySelector("small"), link.detail || host); }
     img.hidden = !link.thumb;
     if (link.thumb && img.getAttribute("src") !== link.thumb) img.src = link.thumb;
     text(state, link.state || ""); state.hidden = !link.state; state.dataset.state = link.state || "";
@@ -1441,36 +1459,45 @@ function renderLinks(el, links, chevron = false) {
   });
 }
 
-// The scratch pages a pane's session made (GET /api/panes/{id}/scratch), asked again at
-// most once a minute while its overview shows: they stay in Links as long as they exist.
-const scratchPages = new Map();
-function pageLinks(pane) {
-  if (onPeer(pane)) return [];
-  const id = pane?.pane_id, key = paneKey(id), had = scratchPages.get(key); // a reused id is another pane
-  if (id && overviewVisible() && !(had?.at > Date.now() - 60000)) {
-    scratchPages.set(key, { at: Date.now(), links: had?.links || [] });
-    request(`/api/panes/${encodeURIComponent(id)}/scratch`).then((pages) => {
-      scratchPages.set(key, { at: Date.now(), links: pages.map((p) => ({ href: new URL(`/scratch/${p.href}`, location.href).href, text: p.title, pending: p.pending,
-        detail: `${since({ state_since: p.at })} ago`, state: p.pending ? "In progress" : "",
-        thumb: p.thumb && new URL(`/scratch/${p.thumb}`, location.href).href })) });
-      if (paneKey(active) === key) renderRichContent(panes.find((p) => p.pane_id === active));
-    }, () => {});
-  }
-  return had?.links || [];
+// A scratch page (scratch.thumbed) as a link row: its title, age, state and thumbnail.
+const pageLink = (p) => ({ href: new URL(`/scratch/${p.href}`, location.href).href, text: p.title, pending: p.pending,
+  detail: `${since({ state_since: p.at })} ago`, state: p.pending ? "In progress" : "",
+  thumb: p.thumb && new URL(`/scratch/${p.thumb}`, location.href).href });
+// What GET /api/panes/{id}/`path` says, as `shape` has it, asked again at most once a minute
+// while the pane's overview shows, or soon if the answer says more is `pending`.
+function paneAsk(path, shape) {
+  const kept = new Map();
+  return (pane) => {
+    const id = pane?.pane_id, key = paneKey(id), had = kept.get(key); // a reused id is another pane
+    if (id && overviewVisible() && !document.hidden && !(overviewFolded && effectiveLayout() === "side") && !(had?.at > Date.now() - 60000)) {
+      kept.set(key, { at: Date.now(), value: had?.value });
+      request(paneUrl(id, path)).then((answer) => {
+        kept.set(key, { at: Date.now() - (answer.pending ? 58000 : 0), value: shape(answer) });
+        const repaint = () => { if (paneKey(active) === key) renderRichContent(panes.find((p) => p.pane_id === active)); };
+        repaint(); if (answer.pending) setTimeout(repaint, 2100);
+      }, () => {});
+    }
+    return had?.value;
+  };
 }
+// The scratch pages a pane's session made: they stay in Links as long as they exist.
+const scratchPages = paneAsk("scratch", (pages) => pages.map(pageLink));
+const pageLinks = (pane) => (!onPeer(pane) && scratchPages(pane)) || [];
+const prChanges = paneAsk("prs", (answer) => answer.prs); // the lines its pull requests change, by link
 
 function renderRichContent(pane) {
   accounts.paneCard(pane, $("signin-section"));
   // The link the question asks you to open leads its card instead of waiting in Links.
-  const ask = pane?.question && needsYou(pane) ? askLink(pane) : null;
+  const ask = pane?.question && rawNeedsYou(pane) ? askLink(pane) : null;
   const all = linkGroups(pane, pageLinks(pane)), [links, prs, pages] = [all.screen, all.prs, all.pages].map((list) => list.filter((link) => link.href !== ask?.href));
   renderLinks($("ask-link"), ask ? [ask] : [], true);
   show("link-section", !!(links.length || prs.length || pages.length));
   for (const [id, list] of [["screen-group", links], ["pr-group", prs], ["page-group", pages]]) { show(id, !!list.length); text($(id).querySelector(".count"), list.length); }
   // Three of each kind; the header unfolds the rest of the PRs, or opens all the pages.
   renderLinks($("links"), links);
-  renderLinks($("pr-links"), prs.slice(0, 3));
-  renderLinks($("pr-more"), prs.slice(3));
+  const changes = prs.length ? prChanges(pane) : {};
+  renderLinks($("pr-links"), prs.slice(0, 3), false, changes);
+  renderLinks($("pr-more"), prs.slice(3), false, changes);
   show("more-prs", prs.length > 3); text($("more-prs").firstChild, `${prs.length - 3} more`);
   renderLinks($("page-links"), pages.slice(0, 3));
   text($("more-pages").firstChild, `See all ${all.pages.length}`); // the question's page too
@@ -1942,7 +1969,11 @@ async function pollState(signal) {
   let version = null;
   while (!signal.aborted) {
     try {
-      const data = await request(version ? `/api/state?v=${version}` : "/api/state", { signal }, LONG_POLL_TIMEOUT_MS);
+      const params = [];
+      if (version) params.push(`v=${version}`);
+      if (document.hidden) params.push("bg=1");
+      const url = params.length ? `/api/state?${params.join("&")}` : "/api/state";
+      const data = await request(url, { signal }, LONG_POLL_TIMEOUT_MS);
       if (signal.aborted) return;
       version = Number.isFinite(data.version) && data.version > 0 ? data.version : null;
       // A pane opened, closed or started an agent: which account each runs on may have changed
@@ -1956,7 +1987,8 @@ async function pollState(signal) {
       if (gone && gone !== offline) notice(`Can't reach ${gone}: its panes are back when it answers.`, 10000); // the badge's title keeps saying so
       offline = gone;
       if (wasRunning !== tmuxRunning || restore.due()) restore.refresh(); // a server came or went: the offer changes
-      stale.update({ ...data, panes: statePanes.filter((p) => !onPeer(p)) }); // Stop and Resume act on this machine only
+      const local = { ...data, panes: statePanes.filter((p) => !onPeer(p)) }; // Stop, Resume and comparisons act on this machine only
+      stale.update(local); sideBySide.update(local);
       if (!document.hidden) { refreshHistory(); refreshCached(); }
       pruneDrafts();
       stateStale = !!data.stale;
@@ -2035,7 +2067,9 @@ function sendWhy() {
 document.addEventListener("click", (event) => {
   const button = event.target.closest?.('button[aria-disabled="true"]');
   if (!button || button.type === "submit" && button.form) return;
-  event.preventDefault(); event.stopPropagation(); notice(button.dataset.why, 4000);
+  event.preventDefault(); event.stopPropagation();
+  const line = button.closest("dialog")?.querySelector("[data-why-line]"); // a sheet covers the notice
+  if (line) text(line, button.dataset.why); else notice(button.dataset.why, 4000);
 }, true);
 // Returns whether the keys were DELIVERED. Most callers ignore it; the cursor walk
 // (web/cursor-pick.js) cannot — a move it wrongly believes happened leaves every later
@@ -2127,7 +2161,7 @@ function hold(id, pending) {
 // offer (index -1) is sent as typed text plus Enter, as a text answer is.
 async function answer(id, option, index, offer = false) {
   const current = panes.find((p) => p.pane_id === id);
-  if (!(offer ? offersOf(current).includes(option) : current?.question && needsYou(current)) || isAnswered(current) || sending) return;
+  if (!(offer ? offersOf(current).includes(option) : current?.question && rawNeedsYou(current)) || isAnswered(current) || sending) return;
   const settle = hold(id, { key: questionKey(current.question), option, index, ...offer && { since: current.state_since } });
   // A cursor list answers to neither of the other two styles: the row's text and a
   // digit both land in the picker's search box. It needs a verified walk, and the walk
@@ -2220,7 +2254,7 @@ async function compose(id, value, birth, fields = {}) {
   const big = !secret && tooBig(files(sent), uploadLimit(id));
   if (big) { notice(compose.why = big); return false; }
   const pane = panes.find((p) => p.pane_id === id);
-  const settle = pane && needsYou(pane) && !isAnswered(pane) ? hold(id, { key: questionKey(pane.question), since: pane.state_since }) : () => {};
+  const settle = pane && rawNeedsYou(pane) && !isAnswered(pane) ? hold(id, { key: questionKey(pane.question), since: pane.state_since }) : () => {};
   if (secret) value.value = "";
   else value.replace([]);
   sending = true;
@@ -2276,7 +2310,7 @@ $("secret").oninput = updateComposer;
 enterSubmits($("reply-form"), (target) => $("reply").contains(target));
 bindAttach($("attach"), $("attach-file"), () => active && !sending ? draft() : null);
 
-for (const [id, name] of Object.entries({ "menu-open": "menu", collapse: "panel", "dash-nav": "gauge", "graph-nav": "network", "scratch-nav": "images", "close-viewer": "back", "settings-open": "settings", "close-settings": "x", back: "back", "close-pane": "x", "pane-menu-button": "ellipsis", "new-window": "plus", "search-icon": "search", "clear-search": "x", send: "up", "viewer-send": "up", attach: "paperclip", keyboard: "keyboard", "close-launch": "x", "close-expunge": "x", "close-export": "x", "close-move": "x", "close-rename": "x", "zoom-in": "plus", "zoom-out": "minus", tail: "down", "view-summary": "fileText", "view-terminal": "terminal" })) icon(id, name);
+for (const [id, name] of Object.entries({ "menu-open": "menu", collapse: "panel", "dash-nav": "gauge", "graph-nav": "network", "scratch-nav": "images", "close-viewer": "back", "settings-open": "settings", "close-settings": "x", back: "back", "close-pane": "x", "pane-menu-button": "ellipsis", "new-window": "plus", "search-icon": "search", "clear-search": "x", send: "up", "viewer-send": "up", attach: "paperclip", keyboard: "keyboard", "close-launch": "x", "close-expunge": "x", "close-export": "x", "close-move": "x", "close-rename": "x", "close-snooze": "x", "zoom-in": "plus", "zoom-out": "minus", tail: "down", "view-summary": "fileText", "view-terminal": "terminal" })) icon(id, name);
 html($("viewer-out"), licon("external") + "<span>Open in browser</span>");
 // The phone's tab bar: Sessions, home, in the middle, Usage and Scratch either end. The gauge is Dashboard's
 // everywhere; the 2×2 grid is the layout picker's. Only Needs you carries a count. The ☰ drawer
@@ -2838,7 +2872,7 @@ async function openLaunch(fresh, opener, kind) {
   if (fresh || !sessions.length) $("launch-session").value = "";
   $("launch-name").value = ""; // the placeholder (the directory's name) is the default
   try { $("launch-dir").value = localStorage.getItem(LAST_DIR) || "~"; } catch { $("launch-dir").value = "~"; }
-  $("launch-dir").oninput(); launchMode();
+  $("launch-dir").oninput(); launchMode(); sideBySide.compare(false);
   // Chat and Voice start as their own buttons do; greyed, the line under them says why.
   kindHome(); // the Start row may still sit in a docked Chat panel (its pick moves it there)
   const kinds = [...$("launch-kind").querySelectorAll("[data-start]")];
@@ -2854,6 +2888,7 @@ async function loadLaunch(load) {
   launchPick?.remove(); launchPick = null;
   text($("launch-error"), "Loading agents..."); $("launch-choices").replaceChildren(); $("launch-dirs").replaceChildren();
   const machine = launchOn = launchMachine();
+  show("launch-several", !machine); // a comparison's worktrees are this machine's
   // Suggestions only (open panes' and past agent sessions' directories); any path works.
   // Only this load's: a slower answer from the machine picked before must not land.
   request(onMachine("/api/sessions/dirs", machine)).then((d) => { if (load === launchLoad && $("launch-dialog").open) $("launch-dirs").replaceChildren(...d.dirs.map((dir) => new Option(dir))); }, () => {});
@@ -2885,13 +2920,16 @@ async function loadLaunch(load) {
       if (!launcher.unavailable) button.insertAdjacentHTML("beforeend", licon("plus"));
       button.disabled = !!launcher.unavailable;
       button.dataset.provider = launcher.provider || "";
+      if (launcher.solo) button.dataset.solo = launcher.solo; // greyed in compare mode; a tap says why
       // Accounts are this machine's (accounts.js): another machine's agents start on its default.
-      button.onclick = () => machine ? launchWindow(launcher.label, button) : launchPick.pick(launcher.provider, () => launchWindow(launcher.label, button));
+      button.onclick = () => sideBySide.add(launcher) || (machine ? launchWindow(launcher.label, button) : launchPick.pick(launcher.provider, () => launchWindow(launcher.label, button)));
       return button;
     }));
     if (!machine) launchPick = accounts.picker($("launch-choices"), $("launch-session"));
   } catch { if (load === launchLoad) text($("launch-error"), "Could not load launchers. Close and try again."); }
 }
+// Compare mode (side-by-side.js): the repository starts as the open pane's folder.
+$("launch-several").onclick = () => { launchPick?.back(); sideBySide.compare(!sideBySide.comparing(), panes.find((p) => p.pane_id === active)?.cwd || $("launch-dir").value); };
 $("close-launch").onclick = () => $("launch-dialog").close();
 // The Start row goes with the choice: Chat or Voice carries it to the top of their sheet,
 // pressed on the pick, so Session is one tap back (it reopens the sheet as its opener did).
@@ -2923,7 +2961,7 @@ let launching = false, launched = null;
 // navigating to it: startState only *starts* a fetch, so the hashchange this triggers
 // reaches render() while `panes` is still the previous poll's, without the pane that was
 // created a moment ago. See awaitingLaunch. `at` is when the daemon reported it.
-function openLaunched(id, at = Date.now()) {
+function openLaunched(id, at = Date.now(), draft) {
   launched = { id, at };
   // The exemption expires on a clock, but only a render can act on it, and renders are
   // driven by /api/state — which may be parked on a 25s long poll. One scheduled render
@@ -2931,7 +2969,7 @@ function openLaunched(id, at = Date.now()) {
   // extra render is idempotent, and both the pane-appeared and user-moved-on cases are
   // already handled (by the pane being found, and by leaveMissingPane's stillOnPane).
   setTimeout(render, at + LAUNCH_GRACE_MS - Date.now());
-  startState(); navigate(id);
+  startState(); navigate(id, "summary", { draft });
 }
 async function launchWindow(launcher, button) {
   const session = $("launch-session").value, name = $("launch-name").value.trim() || $("launch-name").placeholder;
@@ -3093,6 +3131,85 @@ html($("kill-pane"), `${licon("power", 18)}<span>Kill window</span>`);
 // No "name" in its fields' ids or labels: iOS takes such a field for a person's and offers a contact.
 html($("rename-pane"), `${licon("pencil", 18)}<span>Rename…</span>`);
 $("close-rename").onclick = () => $("rename-dialog").close();
+html($("question-snooze"), `${licon("clock", 15)}<span>Snooze</span>`);
+$("close-snooze").onclick = () => $("snooze-choices").inert || $("snooze-dialog").close();
+$("snooze-dialog").addEventListener("cancel", (e) => { if ($("snooze-choices").inert) e.preventDefault(); });
+function snoozePresets(nowMs = Date.now()) {
+  const fmt = (ms) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const now = new Date(nowMs);
+  const tmrw9 = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 9, 0, 0, 0).getTime();
+  return [
+    ["30 minutes", `Until ${fmt(nowMs + 1800e3)}`, Math.round((nowMs + 1800e3) / 1000)],
+    ["2 hours", `Until ${fmt(nowMs + 7200e3)}`, Math.round((nowMs + 7200e3) / 1000)],
+    ["4 hours", `Until ${fmt(nowMs + 14400e3)}`, Math.round((nowMs + 14400e3) / 1000)],
+    ["Tomorrow 9:00 AM", `Until tomorrow ${fmt(tmrw9)}`, Math.round(tmrw9 / 1000)],
+    ["Until new ask", "Wakes when the prompt changes or you reply", null],
+  ];
+}
+function showSnoozeError(prefix, error) {
+  const msg = `${prefix}: ${error.detail || error.message}`;
+  if (error.status === 409 || error.status === 404) {
+    if ($("snooze-dialog").open) $("snooze-dialog").close();
+    notice(msg, 6000);
+    startState();
+    return;
+  }
+  if ($("snooze-dialog").open) text($("snooze-error"), msg);
+  else notice(msg, 6000);
+}
+async function submitSnooze(paneId, until, birth = "", askId = "") {
+  text($("snooze-error"), "");
+  $("snooze-choices").inert = true;
+  try {
+    const res = await post(paneUrl(paneId, "snooze"), { until, birth, ask_id: askId });
+    const target = panes.find((p) => p.pane_id === paneId);
+    if (target) target.snooze = res?.snooze ?? { until };
+    $("snooze-dialog").close();
+    render(); startState();
+  } catch (error) {
+    showSnoozeError("Could not snooze", error);
+  } finally { $("snooze-choices").inert = false; }
+}
+async function wakePane(paneId, birth) {
+  const target = panes.find((p) => p.pane_id === paneId);
+  birth ??= target?.birth ?? "";
+  text($("snooze-error"), "");
+  if ($("snooze-dialog").open) $("snooze-choices").inert = true;
+  try {
+    await request(`${paneUrl(paneId, "snooze")}?birth=${encodeURIComponent(birth)}`, { method: "DELETE" });
+    if (target) delete target.snooze;
+    if ($("snooze-dialog").open) $("snooze-dialog").close();
+    render(); startState();
+  } catch (error) {
+    showSnoozeError("Could not wake", error);
+  } finally { $("snooze-choices").inert = false; }
+}
+function openSnooze(paneId = active) {
+  const pane = panes.find((p) => p.pane_id === paneId);
+  if (!pane || !rawNeedsYou(pane)) return;
+  const snoozed = isSnoozed(pane);
+  text($("snooze-title"), snoozed ? "Change snooze" : "Snooze");
+  text($("snooze-what"), `${paneName(pane)} · ${snoozed ? snoozeUntilText(pane.snooze?.until) : "Hides from Needs you and pauses push alerts until then."}`);
+  text($("snooze-error"), "");
+  const rows = [
+    ...(snoozed ? [["Wake now", "Return to Needs you right away", () => wakePane(pane.pane_id, pane.birth)]] : []),
+    ...snoozePresets().map(([label, sub, until]) => [label, sub, () => submitSnooze(pane.pane_id, until, pane.birth ?? "", pane.ask_id ?? "")]),
+  ];
+  $("snooze-choices").replaceChildren(...rows.map(([label, sub, go]) => {
+    const b = document.createElement("button"); b.type = "button";
+    html(b, `<span><strong>${esc(label)}</strong>${sub ? `<small>${esc(sub)}</small>` : ""}</span>`);
+    b.onclick = go; return b;
+  }));
+  $("snooze-dialog").showModal();
+}
+$("question-snooze").onclick = () => openSnooze(active);
+$("snooze-change").onclick = () => openSnooze(active);
+$("snooze-wake").onclick = () => wakePane(active);
+$("snooze-pane").onclick = () => {
+  closePaneMenu();
+  const pane = panes.find((p) => p.pane_id === active);
+  if (pane && isSnoozed(pane)) wakePane(active); else openSnooze(active);
+};
 let renaming; // the pane the sheet opened for: a newer one under its %N is refused (birth)
 $("rename-pane").onclick = () => {
   closePaneMenu();
