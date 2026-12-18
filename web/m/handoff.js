@@ -11,7 +11,7 @@ export const byteLabel = (n) => (n < 1e6 ? `${Math.max(1, Math.ceil(n / 1e3))} k
 export function vendorSummary(sourceLabel, target, compactor, daemonVendor, size, evidenceKind = "transcript") {
   const what = evidenceKind === "transcript"
     ? (size > 0 ? `a ${byteLabel(size)} transcript` : "the saved transcript")
-    : "the pane's terminal capture";
+    : "the pane's terminal screen and scrollback";
   if (compactor === "daemon" && daemonVendor) {
     return `Extracts ${what} from ${sourceLabel}, summarizes it via ${daemonVendor}, and lets you review and edit the brief before launching ${target.label} (${target.vendor}). Zero tokens are spent on the source account.`;
   }

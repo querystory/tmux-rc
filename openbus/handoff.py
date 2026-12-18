@@ -153,15 +153,15 @@ def _confine_files(paths: list[Path], root: Path) -> list[Path]:
 
 def live_agent(pane: tmux.Pane) -> LiveAgent | None:
     """Live foreground agent running in `pane`, read directly from /proc (never cached state).
-    Requires a verified foreground agent match (never falls back to an active shell)."""
+    Requires a verified foreground agent match (never falls back to an active shell or unrelated
+    interpreter under a stale title), preferring native binaries over interpreter wrappers."""
     tool = classify._host_tool(pane)  # noqa: SLF001 - shared foreground process detector
     if tool not in HARNESSES or not pane.pid:
         return None
     binary = HARNESSES[tool].binary
     names = {tool, binary}
-    if (tool == "omp" and pane.current_command in tmux.INTERPRETERS
-            and classify.OMP_TITLE_RE.match(pane.title)):
-        names = names | set(tmux.INTERPRETERS)
+    native: list[tuple[int, str]] = []
+    hosted: list[tuple[int, str]] = []
     for pid_s in tmux.processes(pane.pid):
         stat = tmux.proc_stat(pid_s)
         if len(stat) <= 19 or stat[0] in ("T", "t", "Z") or stat[2] != stat[5]:
@@ -169,7 +169,10 @@ def live_agent(pane: tmux.Pane) -> LiveAgent | None:
         comm = tmux.proc_read(pid_s, "comm").strip()
         prog = tmux.program(pid_s)
         if comm in names or prog in names:
-            return LiveAgent(tool=tool, pid=int(pid_s), start=stat[19])
+            bucket = hosted if tmux.is_interpreter(comm) else native
+            bucket.append((int(pid_s), stat[19]))
+    if chosen := (native or hosted):
+        return LiveAgent(tool=tool, pid=chosen[0][0], start=chosen[0][1])
     return None
 
 
@@ -621,12 +624,25 @@ def _open_fd_match(agent: LiveAgent | None, root: Path, suffix: str) -> Path | N
     return next(iter(matches.values())) if len(matches) == 1 else None
 
 
-def _freehand_home(agent: LiveAgent | None) -> Path:
+def _resolve_pane_path(pid: int, raw: str) -> Path | None:
+    """Resolve `raw` from a live pane process's env against `/proc/<pid>/cwd`, never the daemon's
+    working directory. Returns None if a relative path's cwd cannot be read."""
+    p = Path(raw)
+    if p.is_absolute():
+        return p
+    try:
+        return Path(os.readlink(f"/proc/{pid}/cwd"), p)
+    except OSError:
+        return None
+
+
+def _freehand_home(agent: LiveAgent | None) -> Path | None:
     if agent is not None:
         env = _proc_env(agent.pid, ("FREEHAND_HOME", "HOME"))
         if env.get("FREEHAND_HOME"):
-            return Path(env["FREEHAND_HOME"])
-        return Path(env.get("HOME") or Path.home()) / ".freehand"
+            return _resolve_pane_path(agent.pid, env["FREEHAND_HOME"])
+        home = _resolve_pane_path(agent.pid, env["HOME"]) if env.get("HOME") else Path.home()
+        return (home / ".freehand") if home is not None else None
     return Path(os.environ.get("FREEHAND_HOME") or Path.home() / ".freehand")
 
 
@@ -634,7 +650,10 @@ def _resolve_freehand_dir(agent: LiveAgent | None) -> tuple[str, Path | None]:
     """Resolve Freehand's live session ID and confined folder together from pane-specific proof."""
     if agent is None:
         return "", None
-    root = _freehand_home(agent) / "sessions"
+    fh_home = _freehand_home(agent)
+    if fh_home is None:
+        return "", None
+    root = fh_home / "sessions"
     if not root.is_dir():
         return "", None
     sid = ""
@@ -663,24 +682,31 @@ def _resolve_opencode_session(_agent: LiveAgent | None) -> str:
     return ""
 
 
-def _omp_root(agent: LiveAgent | None) -> Path:
+def _omp_root(agent: LiveAgent | None) -> Path | None:
     if agent is not None:
         env = _proc_env(agent.pid, ("PI_CODING_AGENT_DIR", "HOME"))
         if env.get("PI_CODING_AGENT_DIR"):
-            return Path(env["PI_CODING_AGENT_DIR"]) / "sessions"
-        return Path(env.get("HOME") or Path.home()) / ".omp/agent/sessions"
+            base = _resolve_pane_path(agent.pid, env["PI_CODING_AGENT_DIR"])
+            return (base / "sessions") if base is not None else None
+        home = _resolve_pane_path(agent.pid, env["HOME"]) if env.get("HOME") else Path.home()
+        return (home / ".omp/agent/sessions") if home is not None else None
     return Path(os.environ.get("PI_CODING_AGENT_DIR")
                 or Path.home() / ".omp/agent") / "sessions"
 
 
-def _gemini_tmp(agent: LiveAgent | None) -> Path:
+def _gemini_tmp(agent: LiveAgent | None) -> Path | None:
     env = _proc_env(agent.pid, plan_usage.GOOGLE_ENV["gemini"][1]) if agent else {}
-    return google_quota._home(env) / ".gemini/tmp"  # noqa: SLF001 - matches Gemini CLI home
+    raw = str(google_quota._home(env))  # noqa: SLF001 - matches Gemini CLI home
+    base = _resolve_pane_path(agent.pid, raw) if agent is not None else Path(raw)
+    return (base / ".gemini/tmp") if base is not None else None
 
 
-def _agy_root(agent: LiveAgent | None) -> Path:
-    env = _proc_env(agent.pid, ("HOME",)) if agent else {}
-    return Path(env.get("HOME") or Path.home()) / ".gemini/antigravity-cli/brain"
+def _agy_root(agent: LiveAgent | None) -> Path | None:
+    if agent is not None:
+        env = _proc_env(agent.pid, ("HOME",))
+        home = _resolve_pane_path(agent.pid, env["HOME"]) if env.get("HOME") else Path.home()
+        return (home / ".gemini/antigravity-cli/brain") if home is not None else None
+    return Path.home() / ".gemini/antigravity-cli/brain"
 
 
 def _resolve_agy_transcript(agent: LiveAgent | None) -> tuple[str, Path | None]:
@@ -688,6 +714,8 @@ def _resolve_agy_transcript(agent: LiveAgent | None) -> tuple[str, Path | None]:
     if agent is None:
         return "", None
     root = _agy_root(agent)
+    if root is None:
+        return "", None
     if found := _open_fd_match(agent, root, "transcript.jsonl"):
         with contextlib.suppress(ValueError):
             rel = found.resolve().relative_to(root.resolve())
@@ -714,7 +742,7 @@ def pane_session_id(
     if tool in ("claude", "codex"):
         return session.session_id if session else ""
     if tool == "omp":
-        if found := _open_fd_match(live, _omp_root(live), ".jsonl"):
+        if (root := _omp_root(live)) and (found := _open_fd_match(live, root, ".jsonl")):
             _, _, tail = found.stem.partition("_")
             return tail or found.stem
         return ""
@@ -723,7 +751,7 @@ def pane_session_id(
     if tool == "opencode":
         return _resolve_opencode_session(live)
     if tool == "gemini":
-        if found := _open_fd_match(live, _gemini_tmp(live), ".json"):
+        if (root := _gemini_tmp(live)) and (found := _open_fd_match(live, root, ".json")):
             return found.stem
         return ""
     if tool == "antigravity":
@@ -769,8 +797,7 @@ def extract_source(
             turns, truncated = _codex_turns(logs)
             raw_bytes = sum(p.stat().st_size for p in logs)
     elif harness == "omp":
-        found = _open_fd_match(agent, _omp_root(agent), ".jsonl")
-        if found:
+        if (omp_root := _omp_root(agent)) and (found := _open_fd_match(agent, omp_root, ".jsonl")):
             paths = [found]
             turns, truncated = _omp_turns(found)
             raw_bytes = found.stat().st_size
@@ -778,8 +805,8 @@ def extract_source(
             sid = tail or found.stem
     elif harness == "freehand":
         sid, fh_dir = _resolve_freehand_dir(agent)
-        if fh_dir is not None:
-            fh_root = _freehand_home(agent) / "sessions"
+        if fh_dir is not None and (fh_home := _freehand_home(agent)):
+            fh_root = fh_home / "sessions"
             with contextlib.suppress(ValueError):
                 turns, paths, truncated = _freehand_turns(fh_dir, root=fh_root)
                 raw_bytes = sum(p.stat().st_size for p in paths)
@@ -788,8 +815,7 @@ def extract_source(
         if _safe_id(sid):
             turns, raw_bytes, truncated = _opencode_turns(sid, agent=agent)
     elif harness == "gemini":
-        found = _open_fd_match(agent, _gemini_tmp(agent), ".json")
-        if found:
+        if (g_tmp := _gemini_tmp(agent)) and (found := _open_fd_match(agent, g_tmp, ".json")):
             paths = [found]
             turns, truncated = _gemini_turns(found)
             raw_bytes = found.stat().st_size

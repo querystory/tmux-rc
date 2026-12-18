@@ -29,8 +29,9 @@ failure offers a one-tap **Fall back to AI Handoff** instead of ending at an err
    foreground process proves which conversation is open. When no transcript can be verified
    for the pane (a fresh turn, an unbound Codex pane, or **OpenCode**, whose session picker
    switches conversations in-process without a per-pane session file), handoff falls back to
-   `tmux capture-pane` screen text so off-screen history from another conversation is never
-   sent by mistake (for OpenCode, off-screen history does not carry over). Zero tokens are
+   `tmux capture-pane` (up to 2,000 lines of terminal screen and scrollback, disclosed in
+   the consent screen before sending — scrollback can include earlier terminal output still
+   in that pane, and off-screen OpenCode history does not carry over). Zero tokens are
    spent on the source account, which is critical when moving off an exhausted plan.
 2. **Deterministic grounding:** Live `cwd`, git branch, `HEAD`, `git status --short`,
    `git diff --stat`, pull request links, title, and the read-only source transcript path are

@@ -285,6 +285,40 @@ def test_foreground_only_fd_lookup_ambiguity_and_opencode_picker_safety(tmp_path
     monkeypatch.setattr(tmux, "program", lambda p: "bash" if str(p) == "5000" else "omp")
     assert handoff.live_agent(bash_pane) is None
 
+    # Unrelated foreground `node server.js` under a stale omp title -> live_agent is None
+    node_pane = _pane(pid="5100", cwd=str(tmp_path), title="π greenhouse", cmd="node")
+    monkeypatch.setattr(tmux, "processes", lambda _p: ["5100", "5101"])
+    monkeypatch.setattr(tmux, "proc_stat", lambda p: (
+        ["S", "1", "5100", "5100", "0", "5101", *["0"] * 16] if str(p) == "5100"
+        else ["S", "5100", "5101", "5100", "0", "5101", *["0"] * 16]
+    ))
+    monkeypatch.setattr(tmux, "proc_read", lambda p, what: (
+        "node" if (str(p) == "5101" and what == "comm")
+        else "node\0server.js\0" if (str(p) == "5101" and what == "cmdline") else ""
+    ))
+    monkeypatch.setattr(tmux, "program", lambda p: "server.js" if str(p) == "5101" else "bash")
+    assert handoff.live_agent(node_pane) is None
+
+    # Two-process npm Codex layout (node wrapper + native codex child in same fg group)
+    # MUST select the native child pid so expunge.identify() matches Full transcript & AI Handoff.
+    npm_pane = _pane(pid="5200", cwd=str(tmp_path), title="codex", cmd="codex")
+    monkeypatch.setattr(tmux, "processes", lambda _p: ["5200", "5201", "5202"])
+    monkeypatch.setattr(tmux, "proc_stat", lambda p: (
+        ["S", "1", "5200", "5200", "0", "5201", *["0"] * 16] if str(p) == "5200"
+        else ["S", "5200", "5201", "5200", "0", "5201", *["0"] * 13, "701", "0", "0"]
+        if str(p) == "5201"
+        else ["S", "5201", "5201", "5200", "0", "5201", *["0"] * 13, "702", "0", "0"]
+    ))
+    monkeypatch.setattr(tmux, "proc_read", lambda p, what: (
+        "node" if (str(p) == "5201" and what == "comm")
+        else "codex" if (str(p) == "5202" and what == "comm") else ""
+    ))
+    monkeypatch.setattr(tmux, "program", lambda p: (
+        "codex" if str(p) in ("5201", "5202") else "bash"
+    ))
+    picked = handoff.live_agent(npm_pane)
+    assert picked == handoff.LiveAgent("codex", 5202, "702")
+
 
 def test_confinement_symlinks_traversal_and_gemini_live_home(tmp_path, monkeypatch):
     # Symlink escaping Claude account root is rejected
@@ -339,6 +373,35 @@ def test_confinement_symlinks_traversal_and_gemini_live_home(tmp_path, monkeypat
     pane_fh_src = handoff.extract_source(fh_pane, "freehand", agent=live_fh)
     assert pane_fh_src.turns == (("user", "PANE ACCOUNT PROMPT"),)
     assert "DAEMON ACCOUNT SECRET" not in str(pane_fh_src.turns)
+
+    # Relative FREEHAND_HOME resolves against /proc/<pid>/cwd (never daemon cwd), and falls back
+    # to screen capture when /proc/<pid>/cwd cannot be read.
+    pane_repo = tmp_path / "pane-repo"
+    (pane_repo / ".freehand-work" / "sessions" / "rel-1").mkdir(parents=True)
+    (pane_repo / ".freehand-work" / "sessions" / "rel-1" / "transcript.json").write_text(
+        json.dumps({"items": [{"role": "user", "content": "RELATIVE PANE PROMPT"}]}),
+    )
+    monkeypatch.setattr(handoff, "_proc_env", lambda _pid, _keys: {
+        "FREEHAND_HOME": ".freehand-work",
+    })
+    monkeypatch.setattr(tmux, "proc_read", lambda _p, what: (
+        "freehand\0--resume\0rel-1\0" if what == "cmdline" else ""
+    ))
+    real_readlink = os.readlink
+    monkeypatch.setattr(os, "readlink", lambda p: (
+        str(pane_repo) if str(p) == f"/proc/{live_fh.pid}/cwd" else real_readlink(p)
+    ))
+    rel_src = handoff.extract_source(fh_pane, "freehand", agent=live_fh)
+    assert rel_src.turns == (("user", "RELATIVE PANE PROMPT"),)
+
+    def unreadable_cwd(p):
+        if str(p) == f"/proc/{live_fh.pid}/cwd":
+            raise OSError("gone")
+        return real_readlink(p)
+
+    monkeypatch.setattr(os, "readlink", unreadable_cwd)
+    fallback_src = handoff.extract_source(fh_pane, "freehand", agent=live_fh)
+    assert fallback_src.turns == () and fallback_src.evidence_kind == "screen"
 
     # Gemini resolves GEMINI_CLI_HOME from the live pane and reads <home>/.gemini/tmp
     gem_home = tmp_path / "custom-gem"
@@ -706,6 +769,7 @@ def test_server_handoff_lifecycle_guards_and_pending_lineage(tmp_path, monkeypat
     sent: dict = {}
     monkeypatch.setattr(tmux, "send_keys", lambda pid, keys, **_kw: sent.update(pid=pid, keys=keys))
 
+    monkeypatch.setattr(server, "_EXPUNGED_SESSIONS", set())
     client = TestClient(server.app)
 
     # 1. Misconfigured daemon endpoint degrades cleanly
@@ -888,6 +952,7 @@ def test_expunge_and_handoff_move_race_serialized_on_lock(tmp_path, monkeypatch)
     monkeypatch.setattr(tmux, "pane_pid", lambda _id: "9999")
     monkeypatch.setattr(server, "_handoff_started", wait_for_expunge_during_start)
 
+    monkeypatch.setattr(server, "_EXPUNGED_SESSIONS", set())
     client = TestClient(server.app)
     results: dict[str, int] = {}
 
@@ -919,6 +984,7 @@ def test_expunge_and_handoff_move_race_serialized_on_lock(tmp_path, monkeypatch)
 
 
 def test_options_to_preview_and_session_verification_for_codex_and_freehand(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "_EXPUNGED_SESSIONS", set())
     client = TestClient(server.app)
     captured_payloads: list[str] = []
 
@@ -1033,3 +1099,41 @@ def test_options_to_preview_and_session_verification_for_codex_and_freehand(tmp_
         assert opts_fg["session_id"] == ""
         assert opts_fg["evidence_kind"] == "screen"
         assert opts_fg["native_targets"] == []
+
+    # D) Real live_agent() (NOT mocked) with npm Codex wrapper + native child keeps Full transcript
+    with monkeypatch.context() as mp:
+        codex_root = tmp_path / ".codex-npm"
+        codex_root.mkdir()
+        roll = codex_root / "rollout-2026-01-01-npm.jsonl"
+        roll.write_text(json.dumps({
+            "type": "event_msg", "payload": {"type": "user_message", "message": "NPM CODEX ASK"},
+        }) + "\n")
+        mp.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+        pane = _pane(pid="4242", cwd=str(tmp_path), title="codex", cmd="codex")
+        mp.setattr(tmux, "find_pane", lambda _id: pane)
+        mp.setattr(tmux, "show_env", lambda _s=None: {})
+        mp.setattr(tmux, "capture_pane", lambda _id, lines=2000: "")
+        mp.setattr(tmux, "processes", lambda _p: ["4242", "4243", "4244"])
+        mp.setattr(tmux, "proc_stat", lambda p: (
+            ["S", "1", "4242", "4242", "0", "4243", *["0"] * 16] if str(p) == "4242"
+            else ["S", "4242", "4243", "4242", "0", "4243", *["0"] * 13, "801", "0", "0"]
+            if str(p) == "4243"
+            else ["S", "4243", "4243", "4242", "0", "4243", *["0"] * 13, "802", "0", "0"]
+        ))
+        mp.setattr(tmux, "proc_read", lambda p, what: (
+            "node" if (str(p) == "4243" and what == "comm")
+            else "codex" if (str(p) == "4244" and what == "comm") else ""
+        ))
+        mp.setattr(tmux, "program", lambda p: "codex" if str(p) in ("4243", "4244") else "bash")
+        npm_sess = expunge.Session("codex", SID, codex_root, codex_root / "idx", 4244, "802")
+        mp.setattr(expunge, "identify", lambda *_a, **_kw: npm_sess)
+        mp.setattr(accounts, "files", lambda _s, _r: [roll])
+        mp.setattr(server.app.state, "watcher", SimpleNamespace(
+            states=[{"pane_id": "%9", "tool": "codex", "title": "NPM Codex"}],
+            session_prs=lambda *_a: [],
+        ), raising=False)
+        npm_opts = client.get("/api/panes/%259/handoff/options?birth=4242").json()
+        assert npm_opts["source_harness"] == "codex"
+        assert npm_opts["agent_token"] == "codex:4244:802"
+        assert npm_opts["native_targets"] == ["claude"]
+        assert npm_opts["evidence_kind"] == "transcript"

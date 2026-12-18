@@ -14,7 +14,7 @@ test("vendorSummary discloses explicit evidence kind and 3-vendor vs 2-vendor", 
   assert.match(z, /saved transcript/);
 
   const t = vendorSummary("omp", codex, "target", null, 4096, "screen");
-  assert.match(t, /terminal capture/);
+  assert.match(t, /terminal screen and scrollback/);
   assert.match(t, /no third vendor/);
   assert.equal(byteLabel(1_500_000), "1.5 MB");
 });
