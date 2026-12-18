@@ -1070,7 +1070,7 @@ async def _held(watcher, pane_id: str) -> dict | None:
     return why and {"status": "rejected", "reason": (
         f"held, as {why[0].lower()}{why[1:-1]}; to pick the option the user named, type its "
         "number or key with press_enter false, or move with press_key and press Enter; "
-        "otherwise tell them to pick it on the window's card")}
+        "otherwise tell them to pick it on the window's card, or try again if it shows none")}
 
 
 def _typed(args: dict) -> tuple[str, bool] | None:
