@@ -10,6 +10,10 @@
       "answer_style": "text",
       "shown_includes": [
         "/login"
+      ],
+      "shown_excludes": [
+        "i",
+        "me"
       ]
     },
     "headline": "Signed out: Claude Code's login expired and needs /login before it can continue",
