@@ -62,14 +62,23 @@ def _ours(folder: Path) -> None:
                          "Rename it.")
 
 
+def _still_idle(pane: str, state: dict) -> bool:
+    """Whether its idle reading still holds: a read that worked, and nothing drawn in the pane
+    since (a message someone just sent it would be), as a restart would end that run."""
+    at = state.get("parsed_at")
+    drawn = tmux.run("display-message", "-p", "-t", pane, "#{window_activity}")
+    return bool(at) and state.get("parse_ok") is not False and float(drawn or 0) <= at
+
+
 def _anew(folder: Path, data: Path, pane: str | None = None) -> None:
     """Before a run is asked for: clear the last one's data and page (under the folder's lock,
     which a publisher holds while it exports), so the link waits for this run's (help.md)."""
     data.unlink(missing_ok=True)
     folder.mkdir(exist_ok=True)
     with scratch.locked(folder):
-        if drawn := (folder / "index.html").exists():
+        if any(folder.iterdir()):
             _ours(folder)  # again: another page may have taken its place while this waited
+        drawn = (folder / "index.html").exists()
         (folder / "index.html").unlink(missing_ok=True)
     # Dated from this run, which scratch times its placeholder from; an update all the same
     help_page.note(folder, pane, made_by="help", updating="Reading every session" if drawn else "",
@@ -97,7 +106,8 @@ def start(launcher: dict, root: Path, states: list[dict], app: str,
             raise ValueError("its session is out of plan. Close it, and Catch up starts on an "
                              "account that has some left")
         if found and (state.get("tool") not in AGENT_TOOLS or state.get("activity") != "idle"
-                      or state.get("agents") or time.time() - _asked < SETTLE):
+                      or state.get("agents") or time.time() - _asked < SETTLE
+                      or not _still_idle(found[0], state)):
             pane = found[0]
             if folder.exists():
                 return pane, how

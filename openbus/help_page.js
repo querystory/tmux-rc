@@ -18,12 +18,14 @@ document.addEventListener("click", (e) => {
 // A decision is answered once every waiting pane it names, and every pane its buttons send to,
 // has moved on since the page was made (a new process, another question, or none): the app says
 // which (app.js tellMoved), however they were answered, here or anywhere else.
-const watched = all("[data-asked]");
-if (framed && watched.length) parent.postMessage({ watch: watched.map(({ dataset: { pane, asked, birth, ask } }) => ({ pane, asked, birth, ask })) }, "*");
+// One watch per pane as seen, however many buttons and session links name it.
+const watched = all("[data-asked]"), seen = ({ dataset: { pane, asked, birth, ask } }) => JSON.stringify({ pane, asked, birth, ask });
+const watches = [...new Set(watched.map(seen))];
+if (framed && watches.length) parent.postMessage({ watch: watches.map((w) => JSON.parse(w)) }, "*");
 addEventListener("message", ({ source, data }) => {
   if (source !== parent || !Array.isArray(data?.moved)) return;
   for (const dec of all(".dec")) {
-    const mine = all("[data-asked]", dec), wt = dec.querySelector(".wt"), done = !!mine.length && mine.every((a) => data.moved[watched.indexOf(a)] === true);
+    const mine = all("[data-asked]", dec), wt = dec.querySelector(".wt"), done = !!mine.length && mine.every((a) => data.moved[watches.indexOf(seen(a))] === true);
     wt.dataset.was ??= wt.textContent;
     wt.textContent = done ? "Answered" : wt.dataset.was;
     for (const n of [dec, document.getElementById(`n-${dec.id.slice(2)}`)]) n?.classList.toggle("done", done);

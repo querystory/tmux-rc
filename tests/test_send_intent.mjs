@@ -54,4 +54,8 @@ test("a page's pane moved on: a missing one once its machine listed its panes, a
   const ask = { ...w, ask: "a1" }; // the same words, a new question by the watcher's id
   assert.equal(pageMoved(ask, { ...read, ask_id: "a1" }, true), false);
   assert.equal(pageMoved(ask, { ...read, ask_id: "b2" }, true), true);
+  const offer = { asked: "", birth: "7", ask: "o1" }, offered = { ...read, question: null, ask_id: "o1" }; // no question, an offer
+  assert.equal(pageMoved(offer, offered, true), false);
+  assert.equal(pageMoved(offer, { ...offered, activity: "idle", ask_id: undefined }, true), true); // taken
+  assert.equal(pageMoved({ asked: "", birth: "7" }, { ...offered, activity: "idle", ask_id: undefined }, true), false); // never waited
 });

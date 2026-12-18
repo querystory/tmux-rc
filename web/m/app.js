@@ -947,7 +947,7 @@ addEventListener("message", (e) => {
   // is the page the sheet names. Its origin is opaque, so "null".
   if (typeof e.data?.scrolled === "number" && e.source === viewer.querySelector("iframe")?.contentWindow) viewer.querySelector("iframe").scrolled = e.data.scrolled; // where a reload puts it
   if (intent) return e.source === viewer.querySelector("iframe")?.contentWindow && e.origin === "null" && !$("send-dialog").open && askSend(sendIntent(e.data, panes));
-  if (Array.isArray(e.data?.watch) && e.source === shown?.contentWindow && e.origin === "null") { shown.watch = e.data.watch.slice(0, 100).map((w) => ({ pane: String(w?.pane), asked: w?.asked, birth: w?.birth, ask: w?.ask })); return tellMoved(); }
+  if (Array.isArray(e.data?.watch) && e.source === shown?.contentWindow && e.origin === "null") { shown.watch = e.data.watch.slice(0, 1000).map((w) => ({ pane: String(w?.pane), asked: w?.asked, birth: w?.birth, ask: w?.ask })); return tellMoved(); }
   if (/^([\w-]+:)?%\d+$/.test(pane) && [scratchFrame, viewer.querySelector("iframe")].some((f) => f?.contentWindow === e.source)) navigate(pane, "summary", { draft: offered });
   if (e.source !== scratchFrame.contentWindow) return;
   if (["grid", "list"].includes(view)) { scratchView = view; try { localStorage.setItem("tmuxrc-scratch-view", view); } catch {} }

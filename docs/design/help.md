@@ -141,8 +141,10 @@ keypress, so Enter would take whichever row is selected. The sheet says to open 
 - A page published to another host keeps its words, but its buttons and session links need the
   app.
 
-The same comparison marks a decision answered once every pane its buttons name has moved on: a
-new process, another question, or none. Nothing records the tap, because a question is as often
+The same comparison marks a decision answered once every pane it waits on has moved on: those its
+buttons send to and the waiting sessions it names, such as one showing a picker no button can
+answer. Moved on is a new process, another question (by the watcher's id for it, so the same
+words asking something new count), or none. Nothing records the tap, because a question is as often
 answered in the terminal or from another page, and the pane's own state already says so. The
 page names what it was made for and the app answers only which of those moved on, so a page
 learns nothing about panes it did not name. The wording caveat above makes this a hint, not a

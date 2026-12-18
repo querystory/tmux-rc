@@ -43,7 +43,8 @@ def tap(tmp_path, monkeypatch, request):
     def go(**state):
         """One tap, with the Catch up session (when there is one) reading as `state`."""
         pane = help_session.session()
-        mine = [{"pane_id": pane[0], "birth": pane[1], "tool": "claude", **state}] if pane else []
+        mine = [{"pane_id": pane[0], "birth": pane[1], "tool": "claude",
+                 "parsed_at": time.time() + 1, **state}] if pane else []
         return help_session.start(LAUNCHER, scratch, [here, *mine], "http://127.0.0.1:1", usage)
     go.then = lambda: None  # what the session does at once
     go.sent, go.page, go.work, go.usage = sent, scratch / "help", work, usage
@@ -101,6 +102,14 @@ def test_a_tap_once_it_is_done_starts_a_fresh_one_in_the_same_pane_and_nobody_el
                                          "#{pane_start_command}")
     assert {p.id: p.pid for p in tmux.list_panes() if p.id != pane} == others
     waits(tap)
+
+
+def test_a_reading_older_than_its_screen_or_failed_restarts_nothing(tap):
+    pane, _ = tap()
+    help_session._asked = 0.0
+    assert tap(activity="idle", parsed_at=time.time() - 3600) == (pane, "working")
+    assert tap(activity="idle", parse_ok=False) == (pane, "working")
+    assert tap.sent == []
 
 
 def test_it_restarts_only_the_process_it_found(tap):
@@ -268,11 +277,11 @@ def test_the_list_hides_the_same_session_the_app_opens_its_agents_in():
     assert f'export const INTERNAL = "{live.INTERNAL}";' in model
 
 
-def test_a_page_that_took_its_place_while_it_waited_is_left_alone(tmp_path):
+@pytest.mark.parametrize("page", ["index.html", "meta.json"])  # drawn, or still being made
+def test_a_page_that_took_its_place_while_it_waited_is_left_alone(tmp_path, page):
     folder = tmp_path / "help"
     folder.mkdir()
-    (folder / "index.html").write_text("theirs")
+    (folder / page).write_text("{}")
     with pytest.raises(ValueError, match="did not make"):
         help_session._anew(folder, tmp_path / "help.json")
-    assert (folder / "index.html").read_text() == "theirs"
-    assert not (folder / "meta.json").exists()
+    assert [(f.name, f.read_text()) for f in folder.iterdir()] == [(page, "{}")]
