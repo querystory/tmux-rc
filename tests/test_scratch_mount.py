@@ -183,8 +183,8 @@ async def resume(sid, _watcher, _rec):  # Live Mode's: opens a window, or says w
     watcher.states = [{"pane_id": "%40", "birth": "77", "tool": "claude", "session": "s"}]
     running[sid] = {"session_id": sid, "running": "%40"}
     return {"status": "opened", "pane_id": "%40"}
-async def ready(_watcher, pane):
-    waited.append(pane)
+async def ready(_watcher, pane):  # GET .../pane holds a pane marked waking till it returns
+    waited.append(pane if pane in server._waking else "unmarked")
 server.live.resume, server.restore.ready = resume, ready
 c = TestClient(server.app)
 to = lambda name: c.get(f"/api/scratch/{name}/pane").json()
@@ -192,7 +192,7 @@ print(to("made")["session"], to("anon")["session"], to("old")["session"])  # old
 tap = lambda name, s="s1": c.post(f"/api/scratch/{name}/resume?session={s}")
 r = tap("made").json()
 print(r["pane"], r["birth"], r["session"], *waited)
-print(tap("made").json()["pane"], len(waited))  # a second tap
+print(tap("made").json()["pane"], len(waited), len(server._waking))  # a second tap
 for name, s in (("lost", "s2"), ("anon", ""), ("lost", "s1")):  # s1: not the one it names now
     print(tap(name, s).json()["detail"].replace(" ", "-"))
 """
@@ -211,7 +211,7 @@ def test_resume_reopens_the_makers_conversation_and_the_page_follows_it(tmp_path
             {"pane": "%7", **({"agent_session": session} if session else {})}))
     env = {"TMUXRC_SCRATCH_DIR": str(scratch), "XDG_STATE_HOME": str(tmp_path / "state")}
     assert _probe(env, tmp_path, RESUME, str) == [
-        "s1", "None", "None", "%40", "77", "None", "%40", "%40", "1",
+        "s1", "None", "None", "%40", "77", "None", "%40", "%40", "1", "0",
         "session-directory-is-gone", "no-conversation-was-recorded-for-this-page",
         "this-page-has-changed-since-it-was-opened:-open-it-again"]
     # Single-pane mode shows no new window: Resume is neither offered nor run.

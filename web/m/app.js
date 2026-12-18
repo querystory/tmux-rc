@@ -1106,8 +1106,10 @@ let moving = null, moveSave = Promise.resolve(); // saved in the order picked, a
 const paintMove = headerPicker($("viewer-move"));
 $("viewer-move-picker").ontoggle = (e) => e.target.querySelector(":checked")?.scrollIntoView({ block: "nearest" });
 const paneWhere = (p) => { const name = paneName(p); return name.startsWith(`${p.session}:`) ? name : `${p.session}:${name}`; };
+// Only binding PUTs queue on moveSave: a lookup or Resume never holds up a pick behind it.
 async function moveTo(path, options, failure, timeout) {
-  const out = $("viewer-out").href, { folder } = viewerTo, move = moving = moveSave = moveSave.catch(() => {}).then(() => request(`/api/scratch/${encodeURIComponent(folder)}/${path}`, options, timeout));
+  const out = $("viewer-out").href, { folder } = viewerTo, send = () => request(`/api/scratch/${encodeURIComponent(folder)}/${path}`, options, timeout);
+  const move = moving = options.method === "PUT" ? (moveSave = moveSave.catch(() => {}).then(send)) : send();
   paintViewerForm();
   let failed; const to = await move.catch((e) => { failed = e; });
   // A later pick, another visit, or the page navigated (a page in progress reloading is the same visit: viewerFrame).
@@ -1145,7 +1147,7 @@ function paintViewerForm() {
   $("viewer-to").hidden = !p; $("viewer-send").setAttribute("aria-disabled", String(!p));
   $("viewer-resume").hidden = !!p || !viewerTo.session;
   if (p) viewerTo.lost = null; // seen: its closing is asked about
-  else if (viewerTo.pane && !moving && viewerTo.lost !== viewerTo.pane) { viewerTo.lost = viewerTo.pane; moveTo("pane", {}, "Could not check where this page goes"); } // it closed: who has the page now, or Resume
+  else if (viewerTo.pane && !moving && viewerTo.lost !== viewerTo.pane) { viewerTo.lost = viewerTo.pane; moveTo("pane", {}, "Could not check where this page goes", 180000); } // it closed (a transcript search can take a minute: findMaker): who has the page now, or Resume
   if (!p) return form.querySelector("#viewer-reply")?.remove(); // no pane found, or it has closed: the chip picks one
   const { editor } = viewerDrafts.get(viewerKey(p)), frame = $("scratch-viewer").querySelector("iframe");
   if (!form.contains(editor)) { form.querySelector("#viewer-reply")?.remove(); $("viewer-send").before(editor); }

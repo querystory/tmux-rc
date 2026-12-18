@@ -2955,7 +2955,18 @@ if _scratch_dir:
         _audit(request, f"scratch_{body.action}", "-", ",".join(done))
         return {"done": done}
 
+    _waking: dict[str, asyncio.Event] = {}  # pane -> set at its resumed agent's prompt
+
     @app.get("/api/scratch/{name}/pane")
+    async def scratch_pane(name: str, archived: bool = False) -> dict:
+        """scratch_maker, but a pane Resume is still waking is answered once it is at its
+        prompt (or READY passes), so no device sends to an agent still starting."""
+        to = await asyncio.to_thread(scratch_maker, name, archived)
+        if (waking := _waking.get(to.get("pane"))) is not None:
+            await waking.wait()
+            to = await asyncio.to_thread(scratch_maker, name, archived)
+        return to
+
     def scratch_maker(name: str, archived: bool = False) -> dict:
         """The open pane a scratch folder's messages go to (scratch.maker): the viewer's
         composer. And its title and icon, for the viewer's bar and the tab; an archived
@@ -3029,7 +3040,11 @@ if _scratch_dir:
                 refuse(409, found["reason"])
             states = app.state.watcher.states  # one just opened here or by Live Mode: not yet seen
             if found["status"] == "opened" or not any(s.get("pane_id") == pane for s in states):
-                await restore.ready(app.state.watcher, pane)
+                _waking[pane] = asyncio.Event()
+                try:
+                    await restore.ready(app.state.watcher, pane)
+                finally:
+                    _waking.pop(pane).set()
             if not (to := await asyncio.to_thread(scratch_maker, name))["pane"]:  # or it exited
                 refuse(409, "its conversation came back in no pane this page can confirm")
             _audit(request, "scratch_resume", pane, name[:120])
