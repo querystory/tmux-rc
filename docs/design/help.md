@@ -95,7 +95,8 @@ The page has one address, so a pinned or shared link always shows the latest.
 
 A run takes minutes, and watching a placeholder for that long is attention spent on nothing. So
 a tap opens nothing: the button turns to Catching up, and to Catch up ready when the page lands,
-with a notice that opens it, or a push when the app is not open. What says it landed is the one
+with a notice that opens it, and the push every scratch page sends to the devices subscribed
+to them, so a closed app hears of it too. What says it landed is the one
 signal every scratch page already has: its folder held only meta.json (pending) and now holds
 its page. The daemon's scan sends that page's push and lists it in the state's scratch news
 (push.py), which is where the button learns it, so Catch up adds no watcher and no push path of

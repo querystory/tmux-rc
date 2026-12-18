@@ -32,7 +32,7 @@ test("quiet since the tap, it waits out a scratch scan before it says stopped", 
 });
 
 test("its session closing, or the tap refused, stops it with the reason", () => {
-  assert.match(catchUp({ at, pane: "%9" }, []).why, /closed/);
+  assert.match(catchUp({ at, pane: "%9" }, [], now).why, /closed/);
   assert.deepEqual(catchUp({ error: "It could not start: no agent" }, []),
                    { state: "stopped", label: "Catch up stopped", why: "It could not start: no agent" });
 });
@@ -40,4 +40,14 @@ test("its session closing, or the tap refused, stops it with the reason", () => 
 test("its session asking something says so", () => {
   assert.equal(state({ at, pane: "%9" }, [pane({ activity: "waiting", waiting_on: "user" })]), "asks");
   assert.equal(state({ at, pane: "%9" }, [pane({ activity: "waiting", waiting_on: "external" })]), "working");
+});
+
+test("a session not listed yet is given the launch grace before it counts as closed", () => {
+  assert.equal(state({ at: now - 5000, pane: "%9" }, []), "working");
+  assert.equal(state({ at: now - 60_000, pane: "%9" }, []), "stopped");
+});
+
+test("a run found at work that has since gone quiet stops, however late the tap", () => {
+  const quiet = pane({ activity: "idle", state_since: now / 1000 - 40 });
+  assert.equal(state({ at: 0, pane: "%9" }, [quiet]), "stopped");
 });

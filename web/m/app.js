@@ -517,7 +517,7 @@ function updateRow(button, pane) {
 const piledUp = () => panes.filter(asks).length >= 4;
 let catchRun = null;
 const catchOpen = () => { catchRun = null; paintHelp(); openPage("scratch"); viewScratch(new URL(CATCH_UP_PAGE, location.href).href, "What needs you"); };
-const catchPane = () => catchRun?.pane && ["Open the session", () => navigate(catchRun.pane)];
+const catchPane = (id = catchRun?.pane) => id && panes.some((p) => p.pane_id === id) && ["Open the session", () => navigate(id)];
 const CATCH_ICON = { idle: licon("target", 14), ready: licon("circleCheck", 14), stopped: licon("circleAlert", 14), asks: licon("circleAlert", 14), working: '<span class="pending"></span>' };
 function paintHelp() {
   const s = catchUp(catchRun, panes);
@@ -532,9 +532,12 @@ async function tapHelp() {
   if (s.state === "ready") return catchOpen();
   if (s.state === "working") return notice("Catch up is reading every session. You will be told when its page is ready.", 6000, pane);
   if (s.state !== "idle") { catchRun = null; paintHelp(); return s.state === "asks" ? pane[1]() : notice(s.why, 8000, pane); }
-  catchRun = { at: Date.now() }; paintHelp();
-  try { const { pane: id, ready } = await post("/api/help"); catchRun = { ...catchRun, pane: id, ready }; }
-  catch (err) { catchRun = { error: `It could not start: ${err.detail || err.message}` }; notice(`Catch up could not start: ${err.detail || err.message}`, 8000); }
+  const run = catchRun = { at: Date.now() }; paintHelp();
+  try { // a run found at work started before this tap: any quiet of its counts (at 0)
+    const { pane: id, ready, how } = await post("/api/help");
+    if (catchRun === run) catchRun = { at: how === "working" ? 0 : run.at, pane: id, ready };
+    else if (catchRun?.ready) catchRun.pane = id; // its page landed before this reply: still ready
+  } catch (err) { catchRun = { error: `It could not start: ${err.detail || err.message}` }; notice(`Catch up could not start: ${err.detail || err.message}`, 8000); }
   paintHelp();
 }
 function helpButton(button = document.createElement("button")) {
