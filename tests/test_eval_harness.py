@@ -464,3 +464,4 @@ def test_a_pinned_free_text_rejects_a_hidden_button():
     first = {"question": {"answer_style": "menu", "free_text": 0}}
     assert not score_structured({"question": {"answer_style": "menu", "free_text": False}},
                                 first)[0]
+    assert score_structured({"question": {"answer_style": "menu", "free_text": 0.0}}, first)[0]
