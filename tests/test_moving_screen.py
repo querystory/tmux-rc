@@ -186,3 +186,8 @@ def test_a_box_drawn_under_the_question_s_box_is_not_left_out():
     alone = box.format("ls")
     half = alone + "\n" + box.format("rm").rsplit("\n", 1)[0]  # its bottom edge not yet drawn
     assert frame_fp(alone, ask) != frame_fp(half, ask)
+    assert frame_fp(alone, ask) != frame_fp(f"{alone}\nRun it?\n$ rm -r build", ask)
+    # A walk is not held to the older box either, even once the newer one is whole.
+    assert picker_read(alone, "Run it?").digest != picker_read(half, "Run it?").digest
+    assert picker_read(alone, "Run it?").digest != \
+        picker_read(f"{alone}\n{box.format('rm').replace('❯', ' ')}", "Run it?").digest

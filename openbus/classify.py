@@ -228,6 +228,11 @@ def _box(visible: str, at: int) -> slice | None:
     return slice(len("\n".join([*rows[:top], ""])), len("\n".join(rows[:end + 1])))
 
 
+def _box_below(visible: str, at: int) -> bool:
+    """Whether a box, whole or half-drawn, starts below offset `at`: it may replace one above."""
+    return any(row.startswith(("╭", "┌")) for row in visible[at:].split("\n"))
+
+
 def _drawn_row(visible: str, live: tuple[re.Match, int]) -> re.Match | None:
     *_, row = [None, *_HIGHLIGHT_RE.finditer(visible, live[0].end(), live[1])]
     return row
@@ -278,7 +283,7 @@ def picker_read(text: str, prompt: str) -> PickerRead | None:
                                   _DIALOG_TOP_RE.finditer(visible, 0, live[0].start()))]
     row = _drawn_row(visible, live)
     box = _box(visible, live[0].end())
-    held = box and row and row.end() < box.stop
+    held = box and row and row.end() < box.stop and not _box_below(visible, box.stop)
     widget = slice(top, box.stop if held else None)
     position = None
     if row:
@@ -936,9 +941,9 @@ def question_rows(question: dict, text: str) -> str:
         # A status row under the box may name the prompt too.
         held = [box for m in asked if (box := _box(visible, m.end()))
                 and all(_occurrences(option, visible[box]) for option in options)]
-        # A box drawn under it, whole or not, may be its replacement: the whole screen then.
-        below = visible[held[-1].stop:].split("\n") if held else []
-        if not held or any(row.startswith(("╭", "┌")) for row in below):
+        # A box or the prompt's own row under it may be its replacement: the whole screen then.
+        if not held or _box_below(visible, held[-1].stop) or _occurrences(
+                prompt, visible[held[-1].stop:], row=True):
             return ""
         return _unmarked(visible[:held[-1].start]) + visible[held[-1]]
     if not (drawn := list(_OPTION_ROW_RE.finditer(visible))):
