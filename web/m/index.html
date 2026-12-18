@@ -7,11 +7,11 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <meta name="apple-mobile-web-app-title" content="tmux-rc">
+  <meta name="apple-mobile-web-app-title" content="openbus">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="icon" href="/favicon.ico">
   <link rel="manifest" href="/m/manifest.json" crossorigin="use-credentials">
-  <title>tmux-rc</title>
+  <title>openbus</title>
   <script>
     (() => {
       let theme;
@@ -118,7 +118,7 @@
            search and the filter button; New session floats over the list (style.css). The
            dashboard shows the brand instead of search; a pane has no header (its Back heads #heading). -->
       <button id="menu-open" class="icon-button" aria-label="Menu" title="Menu" aria-haspopup="dialog" aria-controls="drawer"></button>
-      <a id="brand" href="/m" aria-label="tmux-rc sessions"><img src="/icon.svg" alt="" width="28" height="28"><span>tmux-rc</span></a>
+      <a id="brand" href="/m" aria-label="openbus sessions"><img src="/icon.svg" alt="" width="28" height="28"><span>openbus</span></a>
       <!-- Search and the list's filter button (sidebar.js adds it, in both layouts) share a row. -->
       <div id="find"><div class="search" role="search"><span id="search-icon"></span><input id="search" type="search" placeholder="Find a session or pane" aria-label="Find a session or pane" autocomplete="off"><button id="clear-search" class="search-clear" type="button" aria-label="Clear search" title="Clear search" hidden></button></div></div>
       <button id="new-window" class="icon-button fab" aria-label="New session" title="New session" disabled></button>
@@ -212,7 +212,7 @@
     <nav id="list-nav" aria-label="Sessions and dashboard"><button id="dashboard-tab" aria-pressed="false"></button><button id="usage-tab" aria-pressed="false"></button><button id="all-tab" data-filter="all" aria-pressed="true"></button><button id="attention-tab" data-filter="attention" aria-pressed="false"></button><button id="scratch-tab" aria-pressed="false" hidden></button></nav>
     <!-- A phone's ☰: a drawer from the left, the places you go as rows, then the panes and
          scratch pages you were last at (app.js fills them). -->
-    <dialog id="drawer" aria-label="Menu" tabindex="-1"><div class="drawer-brand"><img src="/icon.svg" alt="" width="28" height="28"><span>tmux-rc</span></div><nav id="drawer-nav"></nav><div id="drawer-pins" class="drawer-recent"></div><div id="drawer-panes" class="drawer-recent"></div><div id="drawer-scratch" class="drawer-recent"></div></dialog>
+    <dialog id="drawer" aria-label="Menu" tabindex="-1"><div class="drawer-brand"><img src="/icon.svg" alt="" width="28" height="28"><span>openbus</span></div><nav id="drawer-nav"></nav><div id="drawer-pins" class="drawer-recent"></div><div id="drawer-panes" class="drawer-recent"></div><div id="drawer-scratch" class="drawer-recent"></div></dialog>
     <!-- Scratch's viewer: a gallery page over the whole app, under a slim bar (app.js adds its frame). -->
     <dialog id="scratch-viewer" aria-labelledby="viewer-title" tabindex="-1"><div class="dialog-heading"><button type="button" id="close-viewer" class="icon-button" aria-label="Back to Scratch" title="Back to Scratch"></button><h2 id="viewer-title"></h2><button type="button" id="viewer-reload" title="Reload to show it" hidden>Update available</button><label id="viewer-auto-box" hidden><input type="checkbox" id="viewer-auto">Auto-reload</label><button type="button" id="viewer-pin" class="icon-button" hidden></button><button type="button" id="viewer-publish" class="icon-button" hidden></button><button type="button" id="viewer-link" class="icon-button" hidden></button><a id="viewer-get" class="icon-button" title="Download" aria-label="Download" hidden></a><a id="viewer-out" class="icon-button" target="_blank" rel="noopener" title="Open in browser" aria-label="Open in browser"></a></div><p id="viewer-notice" role="status" hidden></p><form id="viewer-form" hidden><p id="viewer-status" role="status"></p><p id="viewer-about"><select id="viewer-move" aria-label="Send to"></select><a id="viewer-to">Open</a> · <span id="viewer-prefix"></span></p><button type="button" id="viewer-shot" aria-pressed="true"></button><button id="viewer-send" type="submit" class="icon-button primary" aria-label="Send message" title="Send message"></button></form></dialog>
     <dialog id="send-dialog" aria-labelledby="send-what"><p id="send-what"></p><p id="send-where"></p><button type="button" id="send-go">Send</button><button type="button" id="send-edit">Edit in composer</button><button type="button" id="send-cancel">Cancel</button></dialog>
@@ -226,7 +226,7 @@
       <h3>Terminal</h3><div class="set-card"><div class="set-row"><span><b>Fit to my screen</b><small>Size the pane you view to this screen. Auto makes full-screen apps tall too, so their output scrolls. With a terminal attached, only the pane menu's choice applies.</small></span><span id="fit-default" class="seg" role="group" aria-label="Fit to my screen"></span></div><div class="set-row"><span><b>Desktop follows phone</b><small>Opening a pane here switches the host's tmux window to it.</small></span><span id="desktop-follows" class="seg" role="group" aria-label="Desktop follows phone"></span></div><label class="set-row"><b>Tall height</b><input id="tall-rows" type="number" min="100" max="2000" step="50" inputmode="numeric"></label></div>
       <h3>More</h3><div class="set-card"><a id="docs" class="set-row set-link" href="/docs/" hidden>Documentation</a><button type="button" id="export-open" class="set-row set-link">Export all…</button></div>
     </div></dialog>
-    <dialog id="export-dialog" aria-labelledby="export-title"><div class="sheet-handle"></div><div class="dialog-heading"><h2 id="export-title">Export all</h2><button type="button" id="close-export" class="icon-button" aria-label="Close" title="Close"></button></div><p>One file that restores this instance on another machine with <code>tmux-rc import</code>.</p><div id="export-parts"></div><p id="export-total" role="status"></p><a id="export-go" class="primary" download>Download</a></dialog>
+    <dialog id="export-dialog" aria-labelledby="export-title"><div class="sheet-handle"></div><div class="dialog-heading"><h2 id="export-title">Export all</h2><button type="button" id="close-export" class="icon-button" aria-label="Close" title="Close"></button></div><p>One file that restores this instance on another machine with <code>openbus import</code>.</p><div id="export-parts"></div><p id="export-total" role="status"></p><a id="export-go" class="primary" download>Download</a></dialog>
     <dialog id="expunge-dialog" aria-labelledby="expunge-title"><div class="sheet-handle"></div><div class="dialog-heading"><h2 id="expunge-title">Expunge session</h2><button type="button" id="close-expunge" class="icon-button" aria-label="Cancel" title="Cancel"></button></div><p id="expunge-what"></p><p id="expunge-caveat">Copies already sent via OpenTelemetry, or kept by Anthropic or OpenAI, are not affected.</p><button type="button" id="expunge-confirm"></button><button type="button" id="expunge-cancel">Cancel</button></dialog>
     <dialog id="rename-dialog" aria-labelledby="rename-title"><div class="sheet-handle"></div><div class="dialog-heading"><h2 id="rename-title">Rename</h2><button type="button" id="close-rename" class="icon-button" aria-label="Cancel" title="Cancel"></button></div><form id="rename-form" method="dialog" novalidate><label for="pane-label">Title</label><input id="pane-label" type="text" maxlength="200" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done"><label for="session-label">Session</label><input id="session-label" type="text" maxlength="64" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done"><p id="rename-error" role="status"></p><button type="submit" id="rename-save" class="primary">Save</button></form></dialog>
     <dialog id="move-dialog" aria-labelledby="move-title"><div class="sheet-handle"></div><div class="dialog-heading"><h2 id="move-title">Move to another account</h2><button type="button" id="close-move" class="icon-button" aria-label="Cancel" title="Cancel"></button></div><p id="move-what" role="status"></p><div id="move-choices" class="choice-list" aria-label="Account"></div></dialog>
@@ -242,7 +242,7 @@
       <div id="voice-controls" class="voice-controls" hidden><button id="voice-mute" class="icon-button" aria-label="Mute microphone" title="Mute microphone" aria-pressed="false" hidden></button><button id="voice-start" class="primary" hidden>End Live Mode</button></div>
     </dialog>
   </div>
-  <div id="booting" role="status"><p>Loading…</p><p>tmux-rc couldn't start.</p><button type="button" class="primary" onclick="location.reload()">Reload</button></div>
+  <div id="booting" role="status"><p>Loading…</p><p>openbus couldn't start.</p><button type="button" class="primary" onclick="location.reload()">Reload</button></div>
   <script type="module" src="/v/0/m/app.js"></script>
 </body>
 </html>

@@ -2,7 +2,7 @@
 title: API reference
 ---
 
-The HTTP API runs on your own tmux-rc daemon. Its default address is
+The HTTP API runs on your own openbus daemon. Its default address is
 `http://127.0.0.1:18030`; use your authenticated tunnel address when connecting remotely.
 
 ## Machine-readable reference
@@ -65,7 +65,7 @@ shaped for the phone and carries only the events new since the last parse.
 | `GET`/`POST /api/restore`, `POST /api/restore/dismiss` | Offer and restore the workspace of a dead tmux server ([design](design/reboot-restore.md)) |
 | `POST /api/stale/stop`, `/stale/resume`, `/stale/forget` | Stop ticked stale sessions keeping each resumable, resume one, or drop its Resume ([design](design/stale-sessions.md)) |
 | `GET /api/stale/turns?session_id=&n=` | The Old sessions reader: the last `n` turns of a session in that view, tool calls one line each, and whether more are left |
-| `GET /api/export?part=…` | The parts named (repeat `part`; none means only what every archive carries), as a `.tgz`, like `tmux-rc export`'s flags |
+| `GET /api/export?part=…` | The parts named (repeat `part`; none means only what every archive carries), as a `.tgz`, like `openbus export`'s flags |
 | `GET /api/export/parts` | JSON: each part's name, label, default and size on disk, what Settings › Export all… shows |
 | `PUT /api/history/goal` | The goal line shown on the dashboard |
 

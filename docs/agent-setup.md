@@ -1,18 +1,18 @@
-# Configuring your agents for tmux-rc
+# Configuring your agents for openbus
 
 Status: **guidance for users** — how to set up the coding agents in your panes so
-tmux-rc reads them well and cheaply. Nothing here is required: tmux-rc's founding rule is
+openbus reads them well and cheaply. Nothing here is required: openbus's founding rule is
 that it watches what a pane *renders* and integrates with no agent in particular, so an
 unconfigured agent works. These settings make it work *better*, and two of them make it
 work considerably cheaper.
 
-tmux-rc recognises Claude Code, Codex, Gemini CLI, Antigravity CLI (`agy`), OpenCode,
+openbus recognises Claude Code, Codex, Gemini CLI, Antigravity CLI (`agy`), OpenCode,
 omp and Freehand (`freehand`), and the **+** menu launches each of them (`TMUXRC_LAUNCHERS` adds variants such as a
 pinned model). Anything else is read as a shell.
 
-## Why your agent's settings are tmux-rc's business at all
+## Why your agent's settings are openbus's business at all
 
-tmux-rc never asks an agent what it is doing — it looks at the pane, the same pixels you
+openbus never asks an agent what it is doing — it looks at the pane, the same pixels you
 would. Two consequences follow, and every recommendation below is one of them:
 
 1. **Repainting costs money.** The daemon decides whether to re-run its LLM classifier by
@@ -45,7 +45,7 @@ terminal title.
 
 ### Keep the model name on screen
 
-Include the model in the status line too. tmux-rc works out *which agent* a pane is
+Include the model in the status line too. openbus works out *which agent* a pane is
 running from what the pane shows, and the model name is the single most decisive clue:
 OpenAI names (`gpt-…`, `o3`) mean Codex, Anthropic ones (`Opus`, `Sonnet`, `Fable`) mean
 Claude Code. The agents otherwise look alike — both draw a box-framed input, both ask
@@ -126,11 +126,11 @@ In `~/.codex/config.toml`, under `[tui]`:
     animations = false
     whimsy = false
 
-**tmux-rc already defends itself against this** — `_fingerprint` in `openbus/watcher.py`
+**openbus already defends itself against this** — `_fingerprint` in `openbus/watcher.py`
 flattens the band of lines the animation plays over, so you are not exposed if you skip
 this. Turn it off anyway if you can: suppressing decoration at the source is strictly
 better than pattern-matching it downstream, and the same reasoning applies to whatever
-animated chrome your agent adds next, which tmux-rc will not know about.
+animated chrome your agent adds next, which openbus will not know about.
 
 The general rule this is an instance of: **anything that repaints on a timer rather than
 on progress is pure cost.** Elapsed timers, token counters, cost and context readouts, and
@@ -192,7 +192,7 @@ daemon loads for itself at import — the unit sets no `TMUXRC_TARGET`, and a
 daemon that is already running keeps its old setting until you restart it
 (`systemctl --user restart tmux-rc`) — otherwise it goes on watching every pane.
 
-See the `TMUXRC_TARGET` row in the [README](https://github.com/querystory/tmux-rc#config-env)
+See the `TMUXRC_TARGET` row in the [README](https://github.com/querystory/openbus#config-env)
 for the accepted forms — a pane id is the one that is always unambiguous. Note that this
 restricts watching to a *single* pane, so it is a blunt instrument: today it is the
 right answer when you have one agent you care about, and the wrong one when you have a
@@ -207,7 +207,7 @@ a single OS keyring slot (Secret Service / D-Bus on Linux, Keychain on macOS), a
 share a local daemon under `~/.gemini/antigravity-cli/daemon/`. Because there is no way to
 pin two separate Google OAuth logins to two panes at once (overriding `HOME` still hits the
 same keyring and breaks `git`/`ssh` in the pane), Antigravity does not participate in
-tmux-rc's [account picker](design/agent-accounts.md).
+openbus's [account picker](design/agent-accounts.md).
 
 You *can*, however, launch Antigravity with either your personal Google OAuth login or
 `gcloud` Application Default Credentials (`gcloud auth application-default login`, requires
@@ -257,7 +257,7 @@ change shape or vanish; see [plan usage](design/plan-usage.md) ("Sources, and wh
 
 Let your agent put its title on screen (and name the window yourself when it can't) so the
 phone can tell your agents apart; turn off decoration that moves on a timer; keep agents off the alternate screen so their history is readable; and don't
-point the watcher at something that repaints forever. The first is about whether tmux-rc
+point the watcher at something that repaints forever. The first is about whether openbus
 is *usable* from a phone. The rest are about what it costs you per day, and the numbers
 above are what that bill looks like when nobody is paying attention.
 

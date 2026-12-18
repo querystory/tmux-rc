@@ -65,7 +65,7 @@ STATES = {"working": ("In progress",
                       "An agent is working on this page. It opens here once it's ready."),
           "quiet": ("In progress", "The agent's pane is idle. It may still be working."),
           "stopped": ("Stopped", "No page was made. Its agent stopped or moved on.")}
-DOCS = "https://github.com/querystory/tmux-rc/blob/main/docs/scratch.md"
+DOCS = "https://github.com/querystory/openbus/blob/main/docs/scratch.md"
 SIDECARS = ("meta.json", "thumb.webp")  # what tmux-rc and agents add beside a page
 # What every /scratch/ response is served under (see server.py's no_cache middleware). A tab
 # a page opens leaves its sandbox: a scratch link there goes to the app's viewer, which can't

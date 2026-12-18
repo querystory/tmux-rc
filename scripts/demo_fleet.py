@@ -94,10 +94,10 @@ site-copy/email /work/marketing /work/marketing shop-web@deps-audit dashboard-ui
 /work /work/notes invoice-tools dotfiles /work shop-api@webhooks shop-api@refunds infra""".split()  # noqa: SIM905 - a table reads better than 49 quoted strings
 
 # The website's Fleet graph shot (TMUXRC_DEMO_GRAPH=1, scripts/screenshots.mjs): one more
-# session, tmux-rc at work on itself, which that shot zooms into. Its own demo server, so
+# session, openbus at work on itself, which that shot zooms into. Its own demo server, so
 # every other shot keeps the fleet above. Invented work, like the rest.
 if os.environ.get("TMUXRC_DEMO_GRAPH") == "1":
-    SESSIONS.append("tmux-rc")
+    SESSIONS.append("openbus")
     ROWS += """\
 8|claude|need|graph zoom controls|9m|Zoom now eases toward the cursor. Merge it?|Merge,Keep testing
 8|claude|run|docs screenshot refresh|now||Re-shooting the website set against the demo fleet.
@@ -106,8 +106,8 @@ if os.environ.get("TMUXRC_DEMO_GRAPH") == "1":
 8|opencode|idle|restore smoke test|14m|u|Restored 3 sessions on a scratch tmux server. All resumed.
 8|omp|idle|changelog draft|38m||Drafted the changelog from this week's merged work.
 """
-    WHERE += ["tmux-rc/web@graph-zoom", "tmux-rc/docs-site@shots", "tmux-rc/evals@parser-eval",
-              "tmux-rc/openbus@push-retry", "tmux-rc@restore-smoke", "tmux-rc"]
+    WHERE += ["openbus/web@graph-zoom", "openbus/docs-site@shots", "openbus/evals@parser-eval",
+              "openbus/openbus@push-retry", "openbus@restore-smoke", "openbus"]
 
 
 def _where(i: int) -> tuple[str, str | None, str | None]:
@@ -331,7 +331,7 @@ DETAIL = {
                         "endpoints. Both break existing clients, so they move to a v3 API.",
         "prs": [{"repo": "example-org/shop-api", "number": 409,
               "title": "Structured money type for order totals", "draft": True}]},
-    # The tmux-rc session (TMUXRC_DEMO_GRAPH=1): what the zoomed Fleet graph labels.
+    # The openbus session (TMUXRC_DEMO_GRAPH=1): what the zoomed Fleet graph labels.
     "graph zoom controls": {"model": "Opus 5", "context_pct": 52, "cost": "$1.12"},
     "docs screenshot refresh": {
         "model": "Opus 5", "context_pct": 63, "cost": "$2.41", "agents": 1,

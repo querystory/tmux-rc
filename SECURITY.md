@@ -2,12 +2,12 @@
 
 ## Reporting a vulnerability
 
-Report privately via [GitHub Security Advisories](https://github.com/querystory/tmux-rc/security/advisories/new).
+Report privately via [GitHub Security Advisories](https://github.com/querystory/openbus/security/advisories/new).
 Please don't open a public issue for a vulnerability.
 
 ## Known by design: the daemon has no authentication
 
-tmux-rc **authenticates nobody**. `POST /api/panes/{id}/send` types into a real terminal,
+openbus **authenticates nobody**. `POST /api/panes/{id}/send` types into a real terminal,
 so anyone who can reach the port controls your machine. It binds `127.0.0.1:18030` by
 default — `TMUXRC_HOST` / `TMUXRC_PORT` override that, and setting `TMUXRC_HOST=0.0.0.0`
 hands the same control to everyone who can route to the box. It is meant for

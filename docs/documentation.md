@@ -11,7 +11,7 @@ toc: false
 
 <p align="center"><em>Answer your agents in one tap, from your phone.</em></p>
 
-Setup guides, architecture, API reference, and engineering notes for tmux-rc.
+Setup guides, architecture, API reference, and engineering notes for openbus.
 Search the documentation or choose a topic below.
 
 ## Setup and use
@@ -32,7 +32,7 @@ The product requirements, architecture, engineering notes, and progress log are 
 directly from the Markdown in the repository. Use the search box to find a topic.
 
 {{< cards >}}
-  {{< card link="../design/background-and-motivation/" title="Background & motivation" subtitle="New here? What tmux is, and why tmux-rc exists." >}}
+  {{< card link="../design/background-and-motivation/" title="Background & motivation" subtitle="New here? What tmux is, and why openbus exists." >}}
   {{< card link="../design/architecture/" title="How it all works" subtitle="An end-to-end tour of the running system, with diagrams." >}}
   {{< card link="../agent-orchestration/" title="Orchestrating agents from an agent" subtitle="Driving agent sessions in other panes — and which of those mechanics fail silently." >}}
   {{< card link="../design/thin-llm-ui-layer/" title="The thin LLM UI layer" subtitle="Affordances that can't be built generically, decided per screen by a cheap model." >}}
@@ -40,6 +40,6 @@ directly from the Markdown in the repository. Use the search box to find a topic
   {{< card link="../requirements/" title="Requirements" subtitle="Source-of-truth checklist of what was asked for." >}}
   {{< card link="../design/" title="Design Notes" subtitle="Architecture and design decisions, with the why behind them." >}}
   {{< card link="../benchmarks/" title="Benchmarks" subtitle="Hot-path classifier latency, cost, and model head-to-heads." >}}
-  {{< card link="../hint/" title="Telemetry Hints" subtitle="Guidance for querying tmux-rc telemetry." >}}
+  {{< card link="../hint/" title="Telemetry Hints" subtitle="Guidance for querying openbus telemetry." >}}
   {{< card link="../api-reference/" title="API Reference" subtitle="HTTP endpoints and the interactive reference on your running daemon." >}}
 {{< /cards >}}

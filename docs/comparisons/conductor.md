@@ -50,9 +50,9 @@ but should not be counted as identical fleet views.
 [Agent modes](https://www.conductor.build/docs/concepts/agent-modes),
 [agent-team configuration](https://www.conductor.build/docs/faq).
 
-## Compared with tmux-rc
+## Compared with openbus
 
-| Decision | Conductor | tmux-rc |
+| Decision | Conductor | openbus |
 | --- | --- | --- |
 | Start a task | Create or select a managed workspace/chat | Use a tmux pane; observe work already running |
 | Execute remotely | Managed cloud workspace | Your configured tmux host |
@@ -60,16 +60,16 @@ but should not be counted as identical fleet views.
 | Inspect existing tmux panes | Not established in reviewed docs | Core operation |
 | Conversational fleet voice / pooled quota forecasting | Not established by this research | Text/voice controls and plan-usage projections are implemented |
 
-**Why we built tmux-rc:** Conductor offers a strong workspace lifecycle, cloud
+**Why we built openbus:** Conductor offers a strong workspace lifecycle, cloud
 execution, and team collaboration. Our starting point was a busy tmux server with
 multiple sessions already running. We wanted to add remote supervision around that
 fleet, while keeping our existing launch and terminal habits. Conductor also has
 remote access; the difference that matters to us is how work enters the manager.
 
-## Try alongside tmux-rc
+## Try alongside openbus
 
 Run a new task in a separate Conductor workspace and leave existing tmux agents under
-tmux-rc. Git changes can travel through ordinary branches and PRs; live conversations,
+openbus. Git changes can travel through ordinary branches and PRs; live conversations,
 approvals, and queues should be treated as belonging to their original manager.
 We have not established a supported import or export path for a running tmux agent.
 

@@ -641,7 +641,7 @@ _api_docs = os.environ.get("TMUXRC_API_DOCS", "").strip().lower() in ("1", "true
 # OTEL_* env the session shares with Claude Code, and ship every request span, metric and
 # log to that receiver. Our export is telemetry.py's scoped records, on its own provider.
 app = FastAPI(
-    title="tmux-rc",
+    title="openbus",
     lifespan=lifespan,
     docs_url="/apidocs" if _api_docs else None,
     redoc_url="/apiredoc" if _api_docs else None,
@@ -2270,7 +2270,7 @@ def expunge_session(pane_id: str, body: ExpungeBody, request: Request):
         raise
     except (OSError, subprocess.CalledProcessError) as e:
         _audit(request, "expunge", pane_id, detail, outcome="rejected: no tmux server id")
-        raise HTTPException(409, "tmux can't name its server, so tmux-rc's own card for the "
+        raise HTTPException(409, "tmux can't name its server, so openbus's own card for the "
                                  "pane couldn't be found: nothing was killed") from e
     # The kill's guard is the pane's process, usually a shell; the agent it ran is checked
     # here too, so one that was replaced since the preview never takes its successor down.
@@ -2280,7 +2280,7 @@ def expunge_session(pane_id: str, body: ExpungeBody, request: Request):
                                  "touched")
     if app.state.watcher.history is None:  # its own card for the pane could not be deleted
         _audit(request, "expunge", pane_id, detail, outcome="rejected: no history database")
-        raise HTTPException(409, "tmux-rc's history database is unavailable: nothing was "
+        raise HTTPException(409, "openbus's history database is unavailable: nothing was "
                                  "touched")
     killed = _kill_window(request, pane.id, "expunge", detail, pane.pid)
     if not expunge.wait_gone(s):  # the window is gone, so this is a failure, not a refusal
@@ -2299,7 +2299,7 @@ def expunge_session(pane_id: str, body: ExpungeBody, request: Request):
         raise HTTPException(500, f"expunge failed partway: {e}") from e
     if not app.state.watcher.forget_checkpoint(uid):
         _audit(request, "expunge", pane_id, detail, outcome="error: checkpoint kept")
-        raise HTTPException(500, "the session's files are deleted, but tmux-rc could not "
+        raise HTTPException(500, "the session's files are deleted, but openbus could not "
                                  "delete its own stored card for the pane yet")
     if not trace_cleared:
         _audit(request, "expunge", pane_id, detail, outcome="error: trace log kept")

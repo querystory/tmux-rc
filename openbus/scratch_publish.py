@@ -305,7 +305,7 @@ def ready(root: Path, name: str, web: Path, tell) -> None:
 
 def cli(argv: list[str], web: Path) -> object:
     """`tmux-rc scratch export|publish|unpublish`."""
-    cli = argparse.ArgumentParser(prog="tmux-rc scratch")
+    cli = argparse.ArgumentParser(prog="openbus scratch")
     sub = cli.add_subparsers(dest="command", required=True)
     export = sub.add_parser("export", help="write a scratch folder as static HTML any file "
                             "host can serve")

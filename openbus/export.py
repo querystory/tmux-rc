@@ -33,7 +33,7 @@ FORMAT = 2
 DONE = "complete"  # the archive's last member
 # Part -> (label, note, in by default; None: always in).
 PARTS = {
-    "state": ("tmux-rc history & settings",
+    "state": ("openbus history & settings",
               "Pane history, plan usage, the tmux layout, accounts and mocks", None),
     "scratch": ("Scratch pages", "The preview gallery", True),
     "agents": ("Agent conversations", ("~/.claude*, ~/.codex*, so agents can resume. Their "
@@ -374,7 +374,7 @@ def _through_link(child: Path, root: Path, at: Path) -> bool:
 def restore(src) -> list[str]:
     """Import an archive from the stream `src`. Returns the report's lines."""
     if _running():
-        raise SystemExit("tmux-rc is running here: `systemctl --user stop tmux-rc`, then import.")
+        raise SystemExit("openbus is running here: `systemctl --user stop tmux-rc`, then import.")
     if agents := _agents_running():
         sys.stderr.write(f"Warning: {', '.join(agents)} running here. Quit every agent session "
                          "first: they rewrite ~/.claude.json and their settings over this.\n")
@@ -386,7 +386,7 @@ def restore(src) -> list[str]:
         ok = first and first.name == "manifest.json"
         manifest = json.load(tar.extractfile(first)) if ok else {}
         if manifest.get("format") != FORMAT or (manifest["schema"] or 0) > len(history.MIGRATIONS):
-            raise SystemExit("This archive is from a newer tmux-rc, or isn't an export.")
+            raise SystemExit("This archive is from a newer openbus, or isn't an export.")
         old = manifest["home"]
 
         def admit(m, path):  # nothing outside staging; links only where nothing writes
@@ -516,7 +516,7 @@ def _open(name: str, mode: str):
 
 
 def cli(argv: list[str]) -> None:
-    parser = argparse.ArgumentParser(prog="tmux-rc")
+    parser = argparse.ArgumentParser(prog="openbus")
     sub = parser.add_subparsers(dest="cmd", required=True)
     out = sub.add_parser("export", help="write this instance to a .tgz")
     flag = {part: f"{'no' if on else 'with'}_{part}" for part, (*_, on) in PARTS.items()

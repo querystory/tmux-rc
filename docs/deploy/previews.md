@@ -3,7 +3,7 @@ weight: 3
 title: "Previewing work"
 ---
 
-# Previewing work through tmux-rc
+# Previewing work through openbus
 
 Mocks, reports and built sites need to be opened on the phone, often while an agent is
 still producing them. The daemon can serve them itself, behind whatever front door you
@@ -20,8 +20,8 @@ systemd unit runs), and restart:
     systemctl --user restart tmux-rc
 
 Drop a folder in, say `report/` with an `index.html` or an `index.md`, and open
-`<your tmux-rc URL>/scratch/report/`. **Your scratch URL is simply the base URL you
-already open tmux-rc at, plus `/scratch/`**: nothing about it depends on how you reach the
+`<your openbus URL>/scratch/report/`. **Your scratch URL is simply the base URL you
+already open openbus at, plus `/scratch/`**: nothing about it depends on how you reach the
 daemon. Files added later appear without a restart; deleting a folder unpublishes it.
 
 Keep the directory outside every checkout, so no commit can pick up a preview and no
@@ -124,7 +124,7 @@ global `AGENTS.md`, which the symlink makes moot.
 
 ## What it exposes, and what it won't run
 
-**Everything in the directory is published to everyone who can reach tmux-rc.** That is the
+**Everything in the directory is published to everyone who can reach openbus.** That is the
 whole access model: there is no per-file permission, and `/scratch/` itself lists every
 folder, so not even an unguessable name hides one. Never put secrets, credentials or private data there. For the same reason
 there is no default directory: an unset variable means nothing is served, so nothing gets
@@ -184,7 +184,7 @@ use a separate tunnel client.
 
 ## Mocks
 
-A UI decision in tmux-rc is usually made by looking at two or three versions of a screen
+A UI decision in openbus is usually made by looking at two or three versions of a screen
 side by side. Hand-built mock pages kept re-inventing the same frame (snapshotting the app,
 A/B slots, viewport presets, a phone mode, a theme toggle, swiping) and kept growing the
 same bugs: desktop frames squeezed into half-width slots that showed the narrow layout, a
@@ -192,7 +192,7 @@ phone showing two cramped slots, controls covering the app, snapshots gone stale
 is one harness, and a mock is only what differs.
 
 **A mock is variants of the real app.** Each variant is `/m` over the [demo
-fleet](https://github.com/querystory/tmux-rc/blob/main/scripts/demo_fleet.py) plus a
+fleet](https://github.com/querystory/openbus/blob/main/scripts/demo_fleet.py) plus a
 small script that patches its DOM and CSS, so every mock gets the same fictional data and
 the app's real stylesheet and markup instead of a hand-rolled copy that drifts. A mock's
 source is a folder outside every checkout, by default

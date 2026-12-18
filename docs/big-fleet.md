@@ -11,7 +11,7 @@ about the screens you reach for once that is your problem. They need no setup be
 [Get started](getting-started.md) and [Configure your agents](agent-setup.md) cover, with
 one exception: resuming a stopped session, and restoring after a reboot, need the
 `agent-history` helper, which `make install-units` builds
-([Run it as a service](https://github.com/querystory/tmux-rc#run-it-as-a-service)). They
+([Run it as a service](https://github.com/querystory/openbus#run-it-as-a-service)). They
 do need the model that reads each pane: with `TMUXRC_NO_LLM=1` no pane is classified, so
 nothing reaches Quota blocked or the Idle list.
 
@@ -131,11 +131,11 @@ Why it works this way: [stale sessions](design/stale-sessions.md) and
   leaves out panes idle for more than three days (pick 1, 3 or 7 days, or All). A pane
   that is running or asking always shows, and the card says how many are left out.
   [Design note](design/fleet-graph.md).
-- **Reboot without losing the fleet.** tmux-rc records the layout and which conversation
+- **Reboot without losing the fleet.** openbus records the layout and which conversation
   each pane holds, and after a reboot offers it back: you tick what returns, and each
   Claude Code, Codex or omp agent whose conversation was recorded before the reboot,
   and is still on disk, resumes into it. Anything else comes back as a shell in its folder.
-  [What comes back](https://github.com/querystory/tmux-rc#reboot-without-losing-your-fleet),
+  [What comes back](https://github.com/querystory/openbus#reboot-without-losing-your-fleet),
   and [the design](design/reboot-restore.md).
 - **A digest of what got done.** With [Scratch](scratch.md) set up and `gh` signed in, `make install-digest`
   adds a daily and a weekly page there, and a card on the dashboard, that sort the

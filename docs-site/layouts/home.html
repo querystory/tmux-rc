@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>tmux-rc — manage your coding agents remotely</title>
+  <title>openbus — manage your coding agents remotely</title>
   <meta name="description" content="{{ .Site.Params.description }}">
   <meta name="theme-color" content="#fafcfb">
   <script>try { if (localStorage.getItem('color-theme') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch {}</script>
   <link rel="canonical" href="{{ .Permalink }}">
-  <meta property="og:title" content="tmux-rc — manage your coding agents remotely">
+  <meta property="og:title" content="openbus — manage your coding agents remotely">
   <meta property="og:description" content="{{ .Site.Params.description }}">
   <meta property="og:image" content="{{ "img/website-desktop.png" | absURL }}">
   <link rel="icon" href="{{ "favicon.svg" | relURL }}" type="image/svg+xml">
@@ -19,15 +19,15 @@
 <body>
 <a class="skip" href="#content">Skip to content</a>
 <header class="nav wrap">
-  <a class="brand" href="{{ .Site.Home.RelPermalink }}" aria-label="tmux-rc home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 6 6 6-6 6m9 0h5"/></svg>tmux-rc</a>
-  <nav aria-label="Main navigation"><a href="{{ "documentation/" | relURL }}">Docs</a><a href="https://github.com/querystory/tmux-rc">GitHub <span aria-hidden="true">↗</span></a><a class="nav-start" href="#get-started">Get started</a><button class="theme-toggle" id="theme-toggle" aria-label="Dark mode" title="Switch to dark mode" aria-pressed="false"><svg class="theme-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.463.402.807a6.25 6.25 0 0 0 8.268 8.268c.344-.215.829-.004.803.397"/></svg><svg class="theme-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg></button></nav>
+  <a class="brand" href="{{ .Site.Home.RelPermalink }}" aria-label="openbus home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 6 6 6-6 6m9 0h5"/></svg>openbus</a>
+  <nav aria-label="Main navigation"><a href="{{ "documentation/" | relURL }}">Docs</a><a href="https://github.com/querystory/openbus">GitHub <span aria-hidden="true">↗</span></a><a class="nav-start" href="#get-started">Get started</a><button class="theme-toggle" id="theme-toggle" aria-label="Dark mode" title="Switch to dark mode" aria-pressed="false"><svg class="theme-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.463.402.807a6.25 6.25 0 0 0 8.268 8.268c.344-.215.829-.004.803.397"/></svg><svg class="theme-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg></button></nav>
 </header>
 <main id="content">
   <section class="hero wrap">
     <p class="eyebrow"><span class="dot"></span> YOUR AGENTS. YOUR MACHINE. ANYWHERE.</p>
     <h1>Manage your coding <span class="desktop-break"><br></span>agents <span>remotely.</span></h1>
     <p class="lede">Desktop or phone. Chat, talk, point, or tap.<br>See what your agents are doing and step in when they need you.</p>
-    <div class="hero-actions"><a class="button primary" href="#get-started">Set up tmux-rc <span aria-hidden="true">→</span></a><a class="button" href="{{ "documentation/" | relURL }}">Read the docs</a></div>
+    <div class="hero-actions"><a class="button primary" href="#get-started">Set up openbus <span aria-hidden="true">→</span></a><a class="button" href="{{ "documentation/" | relURL }}">Read the docs</a></div>
     <p class="agent-line">Claude Code <span>·</span> Codex <span>·</span> Gemini CLI <span>·</span> OpenCode <span>·</span> omp</p>
     <nav class="feature-links" aria-label="Explore features"><span>Explore</span><a href="#voice">Voice &amp; chat</a><a href="#restore">Session restore</a><a href="#scratch">Scratch</a><a href="#usage-limits">Usage limits</a><a href="#activity">Activity dashboard</a></nav>
     <div class="tour">
@@ -41,7 +41,7 @@
         <div class="strip" id="strip" tabindex="0" role="region" aria-label="Screenshots: scroll sideways or use the arrow keys">
         {{- range $i, $s := slice
           (dict "img" "mobile-list" "f" "Sessions" "cap" "Every agent at a glance, each with a one-line summary." "alt" "The phone session list: usage gauges above a fleet of agents, most of them running, each with a one-line summary")
-          (dict "img" "website-graph" "f" "Graph" "cap" "Zoom into a session: each agent, its sub-agents, and what it costs." "alt" "The Fleet graph full screen, zoomed into the tmux-rc session: its agents labelled with model, context and cost, sub-agents branching off with their tasks, and an amber edge to the agent that needs you")
+          (dict "img" "website-graph" "f" "Graph" "cap" "Zoom into a session: each agent, its sub-agents, and what it costs." "alt" "The Fleet graph full screen, zoomed into the openbus session: its agents labelled with model, context and cost, sub-agents branching off with their tasks, and an amber edge to the agent that needs you")
           (dict "img" "one-tap-pane" "f" "Needs you" "cap" "Read what an agent asks, then answer with a button." "alt" "An agent asking whether to merge two green PRs, with Merge both and Just #413 buttons")
           (dict "img" "website-usage-detail" "f" "Usage" "cap" "Plan windows per account, with resets and a forecast." "alt" "Plan usage over the last seven days: the 5-hour and weekly windows charted for each account, with resets, a red full-in warning on Codex, and the forecast dashed ahead")
           (dict "img" "mobile-scratch" "f" "Scratch" "cap" "The pages your agents publish, in your pocket." "alt" "The Scratch gallery on a phone: page thumbnails with titles and the agent that made each")
@@ -74,7 +74,7 @@
       <div id="daemon-setup" class="install-panel" role="tabpanel" aria-labelledby="daemon-tab">
         <div class="panel-heading"><h3>On your agent host</h3><span class="badge">LINUX / macOS</span></div>
         <p>Keep your tmux sessions running. With <a href="https://docs.astral.sh/uv/getting-started/installation/">uv</a> and tmux installed, start the daemon:</p>
-        <div class="command"><pre><code id="daemon-command">GEMINI_API_KEY=your-key uvx --from git+https://github.com/querystory/tmux-rc.git tmux-rc</code></pre><button class="copy" data-copy="daemon-command" aria-label="Copy daemon command">Copy</button></div>
+        <div class="command"><pre><code id="daemon-command">GEMINI_API_KEY=your-key uvx --from git+https://github.com/querystory/openbus.git openbus</code></pre><button class="copy" data-copy="daemon-command" aria-label="Copy daemon command">Copy</button></div>
         <p class="panel-note">Get a Gemini API key from <a href="https://aistudio.google.com/apikey">aistudio.google.com</a>; it powers summaries and answers. <a href="{{ "getting-started/#run-it" | relURL }}">No key?</a> Run heuristics-only. <a href="{{ "design/live-mode/" | relURL }}">Configure Live Mode</a> for chat and voice.</p>
         <div class="panel-links"><a href="{{ "getting-started/" | relURL }}">Full setup guide <span aria-hidden="true">→</span></a><a href="{{ "design/deployment/" | relURL }}">Run as a persistent service <span aria-hidden="true">→</span></a></div>
       </div>
@@ -90,7 +90,7 @@
         <p>The client comes with the daemon. Visit your remote HTTPS address in a browser on desktop or phone. Locally, open <a href="http://127.0.0.1:18030">http://127.0.0.1:18030</a></p>
         <div class="client-grid">
           <article><h4>iOS</h4><p>Open your address in Safari. Share → Add to Home Screen → Add. Launch the Home Screen app to enable push notifications.</p><a href="{{ "iphone-setup/" | relURL }}">iPhone instructions <span aria-hidden="true">→</span></a></article>
-          <article><h4>Android</h4><p>Open your address in Chrome. Menu → Install and create shortcut → Install. Launch tmux-rc and allow notifications.</p><a href="{{ "client-setup/#android" | relURL }}">Android instructions <span aria-hidden="true">→</span></a></article>
+          <article><h4>Android</h4><p>Open your address in Chrome. Menu → Install and create shortcut → Install. Launch openbus and allow notifications.</p><a href="{{ "client-setup/#android" | relURL }}">Android instructions <span aria-hidden="true">→</span></a></article>
           <article><h4>Desktop</h4><p>Use your browser, or install the web app from the browser's address bar or menu. The dashboard adapts to a wide screen.</p><a href="{{ "client-setup/#desktop" | relURL }}">Desktop instructions <span aria-hidden="true">→</span></a></article>
         </div>
       </div>
@@ -104,10 +104,10 @@
     <article><span class="section-label">04 / SCRATCH</span><h2>Review agents’ work.</h2><p>Where it happens, on your own machine: nothing to upload, no vendor lock-in. Artifacts for any model or harness: planning docs, drafts, mocks and reports.</p></article>
   </section>
 
-  <section class="feature-details wrap" aria-label="Explore tmux-rc features">
+  <section class="feature-details wrap" aria-label="Explore openbus features">
     <!-- A section, not an article, so the articles below keep their alternating sides. -->
     <section class="feature-detail" id="eyes">
-      <div><p class="eyebrow">AWAY FROM THE DESK</p><h2>Eyes on every screen.</h2><p>A terminal only helps while you sit in front of it. tmux-rc keeps watching for you: a model reads every pane, the way an assistant would glance at your screens, and tells your phone what each one says.</p><ul><li>Which agent needs you, and the question it asks, with its options as buttons.</li><li>Live mode: talk it over hands-free, like someone reading your screens to you.</li><li>Chat: type instead, and approve each message before it goes.</li><li>The fleet graph, usage and activity: every agent at a glance.</li></ul></div>
+      <div><p class="eyebrow">AWAY FROM THE DESK</p><h2>Eyes on every screen.</h2><p>A terminal only helps while you sit in front of it. openbus keeps watching for you: a model reads every pane, the way an assistant would glance at your screens, and tells your phone what each one says.</p><ul><li>Which agent needs you, and the question it asks, with its options as buttons.</li><li>Live mode: talk it over hands-free, like someone reading your screens to you.</li><li>Chat: type instead, and approve each message before it goes.</li><li>The fleet graph, usage and activity: every agent at a glance.</li></ul></div>
       <img class="diagram" src="{{ "img/eyes-on-screen.svg" | relURL }}" width="382" height="932" alt="Three tmux panes on a desk run Codex, a shell and Claude Code. A model reads each one. Away from the desk, the Claude pane reaches the phone as a Needs you card asking whether to merge a pull request, with Merge and Not yet buttons, and the answer is typed back into the pane. Below, the rest of the app: Live mode answering a spoken question, Chat proposing a message for approval, the fleet graph, plan usage with a forecast, the activity dashboard, Scratch pages and restore after a reboot." loading="lazy">
     </section>
     <article class="feature-detail" id="voice">
@@ -115,7 +115,7 @@
       <img src="{{ "img/website-voice.png" | relURL }}" width="2880" height="1800" alt="Live Mode conversation delivering an instruction and following up on the checkout rerun" loading="lazy">
     </article>
     <article class="feature-detail" id="restore">
-      <div><p class="eyebrow">AFTER A REBOOT</p><h2>Your whole fleet, back in one tap.</h2><p>A reboot takes every tmux session with it. tmux-rc records the layout once a minute and which conversation each agent holds, then offers the lost workspace back: every session, window and split where it was, each agent resumed into its own conversation on the account it ran on.</p><ul><li>Recently active agents start ticked; long-idle agents and plain shells are yours to add.</li><li>An agent already running elsewhere is greyed out, with the reason.</li><li>Nothing comes back until you tap Restore, and Start fresh drops the offer.</li></ul><a href="https://github.com/querystory/tmux-rc#reboot-without-losing-your-fleet">How session restore works <span aria-hidden="true">→</span></a></div>
+      <div><p class="eyebrow">AFTER A REBOOT</p><h2>Your whole fleet, back in one tap.</h2><p>A reboot takes every tmux session with it. openbus records the layout once a minute and which conversation each agent holds, then offers the lost workspace back: every session, window and split where it was, each agent resumed into its own conversation on the account it ran on.</p><ul><li>Recently active agents start ticked; long-idle agents and plain shells are yours to add.</li><li>An agent already running elsewhere is greyed out, with the reason.</li><li>Nothing comes back until you tap Restore, and Start fresh drops the offer.</li></ul><a href="https://github.com/querystory/openbus#reboot-without-losing-your-fleet">How session restore works <span aria-hidden="true">→</span></a></div>
       <img src="{{ "img/website-restore.png" | relURL }}" width="2880" height="1800" alt="The Restore view after a reboot: two sessions of agents with their conversations' titles, most ticked, a long-idle one unticked and one already running greyed out" loading="lazy">
     </article>
     <article class="feature-detail" id="scratch">
@@ -136,6 +136,6 @@
 </main>
 <!-- A screenshot opened full size (landing.js): they are shot at 2x and shown far smaller. -->
 <dialog class="zoom" id="zoom" aria-label="Screenshot, full size"><button class="zoom-close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button><img alt=""></dialog>
-<footer class="wrap"><a class="brand" href="{{ .Site.Home.RelPermalink }}">tmux-rc</a><p>Open source · MIT · Your existing tmux sessions</p><a href="https://github.com/querystory/tmux-rc">GitHub <span aria-hidden="true">↗</span></a></footer>
+<footer class="wrap"><a class="brand" href="{{ .Site.Home.RelPermalink }}">openbus</a><p>Open source · MIT · Your existing tmux sessions</p><a href="https://github.com/querystory/openbus">GitHub <span aria-hidden="true">↗</span></a></footer>
 </body>
 </html>
