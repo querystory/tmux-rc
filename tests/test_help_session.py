@@ -96,14 +96,29 @@ def waits(tap):
     assert i["pending"] and i["revising"] and time.time() - i["created"] < 60
 
 
-def test_a_run_that_lands_before_the_tap_returns_stays_landed(tap):
+def test_a_run_that_lands_before_the_tap_returns_stays_landed(tap, monkeypatch):
+    def land():
+        (tap.page / "index.html").write_text("new")
+        help_session.help_page.note(tap.page, updating="", description="Done")
+
+    def landed():
+        assert (tap.page / "index.html").read_text() == "new"
+        assert meta(tap)["description"] == "Done"
+        assert "updating" not in meta(tap)
+    opened = live.open_window
+
+    def launch(*a, **k):
+        window = opened(*a, **k)
+        land()
+        return window
+    monkeypatch.setattr(live, "open_window", launch)
     tap()
+    landed()
     old_page(tap)
     help_session._asked = 0.0
-    tap.then = lambda: help_session.help_page.note(tap.page, updating="", description="Done")
+    tap.then = land
     tap(activity="idle")
-    assert meta(tap)["description"] == "Done"
-    assert "updating" not in meta(tap)
+    landed()
 
 
 def test_each_run_starts_without_the_last_ones_data(tap):
