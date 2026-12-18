@@ -101,8 +101,8 @@ func antigravityStale(transcript string) bool {
 // readAntigravityNotes merges three files, the surest word on the directory last: the
 // latest conversation of each directory, the CLI's listing (a conversation's
 // workspaces), and the directory its last prompt was typed in. Each that has a word on
-// a conversation's directory replaces what the ones before it said, so it is unknown
-// only when the surest that speaks names several.
+// a conversation's directory replaces what the ones before it said. It is unknown when
+// none names a usable directory, or when the surest that speaks names several.
 func readAntigravityNotes() (map[string]antigravityNote, error) {
 	var listing struct {
 		Conversations map[string]struct {
