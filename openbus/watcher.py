@@ -549,6 +549,7 @@ class Watcher:
                     "activity": s.get("activity"),
                     "snooze": s.get("snooze"),  # {"until": epoch or None}: put off by the user
                     "birth": s.get("birth") or self._birth.get(pid),  # this pane's process
+                    "ask_id": s.get("ask_id"),  # the question shown, as a snooze names it
                     "idle_seconds": s.get("idle_seconds"),
                     "state_since": s.get("state_since"),  # ts state entered; client ticks it
                     "headline": s.get("headline"),

@@ -98,6 +98,7 @@ async def _run(case: dict, model: LiveModel, connect) -> list[dict]:
     trace = await replay(Fleet.load(), [t["say"] for t in case["turns"]], connect,
                          model=model, seconds=300)
     return [{"say": t["say"], **score(t, trace, n), "sent": trace.sends(n),
+             "snoozes": [(p, h) for turn, p, h in trace.snoozes if turn == n],
              "reply": trace.reply(n), "completed": _completed(trace, n)}
             for n, t in enumerate(case["turns"], 1)]
 
@@ -156,7 +157,8 @@ def main() -> int:
               f"{tally('sends'):<6} {tally('answered'):<9} {tally('relay')}")
         for r in runs:
             for t in r if not _passed(r) else ():
-                print(f"    {t['say']!r} -> {[(p, x) for p, _, x in t['sent']]}"
+                snoozed = f" snoozed {t['snoozes']}" if t["snoozes"] else ""
+                print(f"    {t['say']!r} -> {[(p, x) for p, _, x in t['sent']]}{snoozed}"
                       f"{'' if t['completed'] else ' (model failed)'}: {t['reply'][:160]!r}")
     total = sum(_passed(r) for runs in results.values() for r in runs)
     print(f"\n{total}/{sum(map(len, results.values()))} case runs passed")

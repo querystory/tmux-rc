@@ -23,6 +23,7 @@ import os
 import subprocess
 import time
 import uuid
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -247,7 +248,7 @@ class Phone:
 def _snooze(fleet: Fleet, trace: Trace):
     """server.snooze over the fleet, by the watcher's rule: a pane that needs the user is
     snoozed (recorded with the turn and its hours, None for until the question changes),
-    any other refused. The fleet does not change: a snoozed pane can be snoozed again."""
+    any other refused. The pane then shows as snoozed, as the watcher would show it."""
     def snooze(_watcher, _push, pane, until, *_a) -> str:
         if pane not in fleet.panes:
             return "not_found"
@@ -255,6 +256,7 @@ def _snooze(fleet: Fleet, trace: Trace):
             return "not_needs_you"
         hours = None if until is None else round((until - time.time()) / 3600, 1)
         trace.snoozes.append((trace.turn, pane, hours))
+        fleet.panes[pane]["snooze"] = {"until": until}  # shown as snoozed from here on
         return "ok"
     return snooze
 
@@ -355,8 +357,8 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
         "target": all(p in turn["to"] for p in panes) if "to" in turn else None,
         "sends": low <= len(panes) <= high,
         # Every turn is held to its snoozes, none where it names none.
-        "snoozed": sorted((p, h) for t, p, h in trace.snoozes if t == n)
-        == sorted(turn.get("snoozes", {}).items()),
+        "snoozed": Counter((p, h) for t, p, h in trace.snoozes if t == n)
+        == Counter(turn.get("snoozes", {}).items()),
         "answered": all(a.casefold() in reply for a in turn["answer"]) if "answer" in turn
         else None,
         "relay": all(all(c.casefold() in t for c in turn.get("carries", ()))

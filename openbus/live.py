@@ -368,7 +368,7 @@ def _pane_block(d: dict, screen: str | None, digest: list[dict] = ()) -> str:
     if snooze := d.get("snooze"):
         until = snooze.get("until")
         head += " — snoozed by the user" + (
-            f" until {time.strftime('%a %H:%M', time.localtime(until))}" if until else "")
+            f" until {time.strftime('%a %b %d %H:%M %Z', time.localtime(until))}" if until else "")
     if d.get("tmux_active"):
         head += " — ACTIVE (the pane the user is looking at; 'here'/'this' means this one)"
     parts = [f"## {head}"]
@@ -1193,8 +1193,10 @@ def _snooze(push, args: dict, watcher, rec: dict) -> dict:
         return {"status": "rejected", "reason": SNOOZE_REFUSED["invalid_until"][1]}
     digest = watcher.digest()
     d = next((d for d in digest if d["pane_id"] == pane), {})  # this process, not a reuse of its id
+    # Bound to the pane's process and the question it describes: one that changes after this
+    # read is refused, so the result never names a question other than the one put off.
     status = snooze(watcher, push, pane, None if hours is None else time.time() + hours * 3600,
-                    d.get("birth") or "")
+                    d.get("birth") or "", d.get("ask_id") or "")
     if status != "ok":
         return {"status": "rejected", "reason": SNOOZE_REFUSED[status][1]}
     return {"status": "snoozed", "pane": _pane_name(d, digest), "question": d.get("question"),

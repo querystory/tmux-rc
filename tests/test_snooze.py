@@ -562,7 +562,9 @@ def test_live_snoozes_by_the_phones_path_and_says_what_it_did(
         return session.send_tool_result.await_args.args[1]
 
     # Two panes in one request: both go, unlike typing, which holds a request to one window.
+    push_mgr.store.tell("%4:100", "t1")  # its ask was pushed: a snooze clears that, as the phone's
     timed = call(pane_id="%4", hours=2)
+    assert not push_mgr.store.told("%4:100", "t1")
     assert timed["status"] == "snoozed" and timed["question"] == "Approve deploy?"
     assert timed["until"] == "for 2 hours, or until its question changes if that is sooner"
     done = call(pane_id="%5")
