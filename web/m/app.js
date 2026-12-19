@@ -2904,7 +2904,32 @@ async function loadLaunch(load) {
       return button;
     }));
     if (!machine) launchPick = accounts.picker($("launch-choices"), $("launch-session"));
+    moreAgents(data.more || [], machine);
   } catch { if (load === launchLoad) text($("launch-error"), "Could not load launchers. Close and try again."); }
+}
+// Known agents missing here, folded under one row that opens closed every time. A line opens
+// to the command its Install runs, in a session of its own; only the agent's name goes back.
+const SOURCES = { npm: "npm", uv: "uv", script: "official script" };
+function moreAgents(more, machine) {
+  const box = $("launch-more"), head = document.createElement("summary");
+  box.open = false; box.hidden = !more.length;
+  head.append(`More agents (${more.length})`); head.insertAdjacentHTML("beforeend", licon("chevronDown"));
+  box.replaceChildren(head, ...more.map((agent) => {
+    const line = document.createElement("details");
+    line.innerHTML = `<summary><img alt=""><span><strong></strong><small></small></span>${agent.login ? "<em>Account</em>" : ""}</summary><code></code><button type="button">${licon("download")}Install</button>`;
+    line.querySelector("img").src = agent.icon;
+    line.querySelector("strong").textContent = agent.label;
+    line.querySelector("small").textContent = agent.unavailable || `${agent.desc} · ${SOURCES[agent.source]}`;
+    line.querySelector("code").textContent = agent.command;
+    const install = line.querySelector("button");
+    if (agent.unavailable) { install.setAttribute("aria-disabled", "true"); install.dataset.why = agent.unavailable; }
+    install.onclick = async () => {
+      text($("launch-error"), `Installing ${agent.label}...`);
+      try { const data = await post(onMachine(`/api/agents/${agent.name}/install`, machine), {}); $("launch-dialog").close(); openLaunched(data.pane_id); }
+      catch (error) { text($("launch-error"), error.detail || "The install could not be confirmed. Check sessions before retrying."); }
+    };
+    return line;
+  }));
 }
 // Compare mode (side-by-side.js): the repository starts as the open pane's folder.
 $("launch-several").onclick = () => { launchPick?.back(); sideBySide.compare(!sideBySide.comparing(), panes.find((p) => p.pane_id === active)?.cwd || $("launch-dir").value); };

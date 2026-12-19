@@ -186,6 +186,10 @@ def install() -> None:
             (p for p in accounts.report()["profiles"] if p["dir"] == config
              and provider in (None, p["provider"])), None)
     tmux.capture_pane = _capture
+    # The agents New session offers to install (TMUXRC_DEMO_MISSING, comma-separated), never
+    # what this machine has.
+    missing = os.environ.get("TMUXRC_DEMO_MISSING", "").split(",")
+    server._missing = lambda name, _path: name in missing  # noqa: SLF001
     tmux.capture_live = lambda pane_id: (_capture(pane_id), 0, "120")  # no history to page back
     if restore and hasattr(demo, "restore_seams"):
         for name, seam in demo.restore_seams().items():

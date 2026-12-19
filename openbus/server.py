@@ -89,6 +89,7 @@ from . import (  # noqa: E402
     accounts,
     agent_history,
     agent_move,
+    agents,
     export,
     expunge,
     fit,
@@ -1484,10 +1485,16 @@ def launchers():
     # `unavailable` (absent when the command resolves) lets the dialog say WHY a
     # configured launcher can't run instead of offering a button that opens a window
     # which dies in milliseconds. Never hide the entry: the user configured it, so the
-    # reason has to be visible.
+    # reason has to be visible. The exception is an entry that runs an agent More agents
+    # offers to install, by its own command name: that agent is missing, and More agents
+    # says so and has the fix.
     out = []
     path = tmux.server_path()  # once: the same answer for every entry
+    more = _more_agents(path)
+    missing = {c for m in more for c in AGENTS[m["name"]]["commands"]}
     for e in _launchers():
+        if missing.intersection(e["command"].split()[:1]):
+            continue
         item = {"label": e["label"], "icon": e["icon"], "provider": e.get("provider", "")}
         why = _unavailable(e["command"], path)
         if why:
@@ -1495,7 +1502,55 @@ def launchers():
         if why := side_by_side.solo(e):
             item["solo"] = why  # why it cannot join a side-by-side run
         out.append(item)
-    return {"launchers": out}
+    return {"launchers": out, "more": more}
+
+
+def _missing(name: str, path: str | None) -> bool:
+    """Whether none of the agent's commands can run here; not when that can't be told."""
+    return all(_unavailable(c, path) for c in AGENTS[name]["commands"])
+
+
+def _more_agents(path: str | None) -> list[dict]:
+    """New session's More agents: each known agent that is missing and has an install field,
+    with the command that installs it, and why it can't yet if that command's program is
+    missing too."""
+    out = []
+    for name, a in AGENTS.items():
+        if (how := agents.install(name)) and _missing(name, path):
+            source, tool, line = how
+            out.append({"name": name, "label": a["label"], "desc": a["desc"], "icon": a["icon"],
+                        "source": source, "command": line, "login": bool(a.get("login"))}
+                       | ({"unavailable": why} if (why := _needs(tool, path)) else {}))
+    return out
+
+
+def _needs(tool: str, path: str | None) -> str | None:
+    """Why an install can't run: the program it needs is missing."""
+    return _unavailable(tool, path) and (f"Needs {tool}, which is not on the PATH tmux "
+                                         "runs commands with.")
+
+
+@app.post("/api/agents/{name}/install")
+def install_agent(name: str, request: Request):
+    """Install a known agent in a tmux session of its own, so the user watches it, sees any
+    error and signs in there. The request names a registry key and nothing else: the command
+    is the registry's (agents.install), and the shell stays open once it ends."""
+    refuse = partial(_refuse, request, "install_agent", f"agent={name[:40]!r}")
+    _single_pane(refuse, "an install")
+    if not (how := agents.install(name)):
+        refuse(404, "unknown agent")
+    if why := _needs(how[1], tmux.server_path()):
+        refuse(400, why)
+    session, label = f"install-{name}", AGENTS[name]["label"]
+    try:
+        pane_id = tmux.new_session(session, str(Path.home()),
+                                   ["sh", "-c", f'{how[2]}; exec "${{SHELL:-sh}}"'], label)
+    except subprocess.CalledProcessError as e:
+        if "duplicate session" in (e.stderr or ""):
+            refuse(409, f"{label} is already being installed, in session {session}.")
+        raise
+    _audit(request, "install_agent", pane_id, f"agent={name!r}")
+    return _opened(pane_id)
 
 
 @app.post("/api/windows")

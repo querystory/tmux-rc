@@ -1,0 +1,34 @@
+// New session's More agents: one folded row with its count, closed every time the sheet opens,
+// a line that opens to its install command, and no row at all once every agent is installed.
+// Needs the Makefile's Playwright; skipped without it.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+const demo = await import("../scripts/demo_browser.mjs").catch(() => null);
+
+test("More agents folds the missing agents under one row", { skip: !demo && "no Playwright" }, async () => {
+  const api = await demo.startDemo(undefined, { TMUXRC_DEMO_MISSING: "omp,gemini" });
+  try {
+    const page = await api.open(demo.PHONE, "light");
+    const more = page.locator("#launch-more");
+    const open = async () => { await page.click("#new-window"); await page.waitForSelector("#launch-more:not([hidden])"); };
+    await open();
+    assert.equal(await more.locator(":scope > summary").textContent(), "More agents (2)");
+    assert.equal(await more.evaluate((d) => d.open), false);
+    assert.deepEqual(await page.locator("#launch-choices strong").allTextContents(), ["Claude", "Codex", "OpenCode", "Freehand", "Antigravity", "Shell"]);
+    await more.locator(":scope > summary").click();
+    await more.locator("details summary", { hasText: "Gemini" }).click();
+    assert.equal(await more.locator("details[open] code").textContent(), "npm install -g --prefix ~/.local @google/gemini-cli");
+    await page.click("#close-launch");
+    await open();
+    assert.equal(await more.evaluate((d) => d.open), false); // never remembered as open
+    await page.click("#close-launch");
+    await page.route("**/api/launchers", async (route) => {
+      const response = await route.fetch(), data = await response.json();
+      await route.fulfill({ response, json: { ...data, more: [] } });
+    });
+    await page.click("#new-window");
+    await page.waitForSelector("#launch-choices button");
+    assert.equal(await more.isHidden(), true);
+  } finally { await api.close(); }
+});
