@@ -58,15 +58,15 @@ def test_plan_usage_reads_like_a_typical_day(tmp_path):
     tmp_path.chmod(0o700)
     report = demo.seed_usage(PlanUsage(History(tmp_path / "h.sqlite3"))).report(demo.NOW)
     assert not PRIVATE.findall(json.dumps(report))
-    by = {(a["provider"], w["window"]): w for a in report for w in a["windows"]}
-    assert set(by) == {("claude", "5h"), ("claude", "7d"), ("claude", "7d Fable"),
-                       ("codex", "7d"),  # weekly-only Codex
-                       ("antigravity", "5h"), ("antigravity", "7d")}
-    assert 90 <= by["claude", "7d"]["projected"] < 100  # amber, not out before the reset
-    assert by["codex", "7d"]["limit_at"]  # red: out before the reset, which still shows
-    assert [a["dirs"] for a in report] == [["~/.gemini/antigravity-cli"], ["~/.claude"],
-                                           ["~/.codex"]]  # one account each
-    assert by["antigravity", "5h"]["pct"] == 100  # the blocked agy pane's spent pool
+    by = {(a["provider"], a.get("family"), w["window"]): w for a in report for w in a["windows"]}
+    assert set(by) == {("claude", None, "5h"), ("claude", None, "7d"), ("claude", None, "7d Fable"),
+                       ("codex", None, "7d"),  # weekly-only Codex
+                       *{("antigravity", f, w) for f in ("Gemini", "Claude & GPT") for w in ("5h", "7d")}}
+    assert 90 <= by["claude", None, "7d"]["projected"] < 100  # amber, not out before the reset
+    assert by["codex", None, "7d"]["limit_at"]  # red: out before the reset, which still shows
+    assert [a["dirs"] for a in report] == [["~/.gemini/antigravity-cli"]] * 2 + [["~/.claude"],
+                                           ["~/.codex"]]  # one account each, agy's two families
+    assert by["antigravity", "Gemini", "5h"]["pct"] == 100  # the blocked agy pane's spent pool
 
 
 def test_the_two_account_state_is_fictional_and_splits_the_sessions(tmp_path):
