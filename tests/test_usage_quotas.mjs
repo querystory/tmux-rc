@@ -80,6 +80,17 @@ test("Plan usage folds each quota into its window's chart, and a row picks one o
       await p.click(`.uv-filter .acct-opt[data-id='${agy}']`);
       assert.deepEqual(await p.evaluate(() => JSON.parse(localStorage.getItem("tmuxrc-usage-accounts"))), ["codex ~/.codex"]);
     }
+    // A Gemini CLI login offline, its dir inside a reporting one's name: its saved pick is not the other's.
+    const nested = await api.open(demo.PHONE, "light", "#view=usage", undefined, async (p) => {
+      await demo.editAccounts(p);
+      await p.addInitScript(() => localStorage.setItem("tmuxrc-usage-accounts", JSON.stringify(["gemini /srv/cli/.gemini work/.gemini Pro"])));
+      await p.route("**/api/usage*", async (route) => {
+        const response = await route.fetch(), data = await response.json(), codex = data.accounts.find((a) => a.provider === "codex");
+        await route.fulfill({ response, json: { ...data, accounts: [...data.accounts, { ...codex, provider: "gemini", family: "Pro", dirs: ["/srv/cli/.gemini"] }] } });
+      });
+    });
+    await nested.click(".uv-filter summary");
+    assert.deepEqual(await nested.locator(".uv-filter .acct-opt[aria-pressed=true]").evaluateAll((els) => els.map((e) => e.dataset.id)), [""]); // "All accounts"
     // A quota row keeps focus over redraws that change nothing ("All accounts" again, clicked without
     // moving focus), before a pick and after one made by keyboard, so a second Enter lets go.
     const redraw = () => page.locator(".uv-filter .acct-opt[data-id='']").evaluate((el) => el.click());

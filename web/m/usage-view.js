@@ -35,9 +35,11 @@ const focusBy = {}, pickBy = {};
 // a chart, so a saved pick needs no migrating; the menu picks a login's rows together.
 const KEY = 'tmuxrc-usage-accounts', idOf = a => `${a.provider} ${a.name || a.dirs}`, rowOf = a => `${idOf(a)}${a.family ? ` ${a.family}` : ''}`;
 // Whether saved key r picks login k (of `ids`): its plain row, or for a Google login any family's,
-// reported now or not; of two logins whose ids both lead it, the longer claims it.
+// reported now or not. A family has no "/", so a key going on into a path is another login's
+// (a dir inside this one's name), and of two logins whose ids both lead it, the longer claims it.
 const GOOGLE = ['antigravity', 'gemini'];
-const mine = (k, r, ids) => r === k || (GOOGLE.includes(k.split(' ')[0]) && r.startsWith(`${k} `) && !ids.some(i => i.length > k.length && (r === i || r.startsWith(`${i} `))));
+const mine = (k, r, ids) => r === k || (GOOGLE.includes(k.split(' ')[0]) && r.startsWith(`${k} `) && !r.slice(k.length).includes('/')
+  && !ids.some(i => i.length > k.length && (r === i || r.startsWith(`${i} `))));
 // An account by name, without the model family a Google login's row carries (usage.js who()).
 const nameOf = a => a.acct?.name || who({ ...a, family: null }) || a.provider;
 // A window's chart and quota: a model's own quota is a row's family (an Antigravity pool) or

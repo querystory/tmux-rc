@@ -121,8 +121,8 @@ take solid, dotted, then dash-dot in order, the plain quota first, so it is the 
 line as its key. The account filter still saves its picks by row, a Google login with its
 family ("<login> Gemini"), and its menu picks or drops a login's rows together; a login counts
 as picked by any family's key saved for it, reported now or not. So a pick
-saved before this still works, and one saved now still works after a rollback, with nothing
-to migrate. Migrating saved picks to one id per login was tried first and dropped: each way of
+saved before this still works, and one saved now is the same row keys the old view read, with
+nothing to migrate (a rollback keeps every pick whose row the old view finds reported). Migrating saved picks to one id per login was tried first and dropped: each way of
 reading a family off the end of an id guessed wrong in some case. The quota comes from what `/api/usage` already says, a Google row's `family` or the
 model after a window's length ("7d Fable"), so no server field was added. Splitting Claude's
 row by model on the server, as Google's are, was rejected: the strip and the dashboard name
