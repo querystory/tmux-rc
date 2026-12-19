@@ -184,6 +184,20 @@ def test_off_unless_configured(monkeypatch, env, started):
     asyncio.run(check())
 
 
+def test_an_agent_with_no_launcher_starts_by_its_own_command(watch, tmp_path, monkeypatch):
+    folder, _ = watch
+    monkeypatch.setitem(mentions.AGENTS, "quill", {"commands": ["quill-cli"], "mention": True})
+    monkeypatch.setattr(mentions, "windows", lambda: 0)
+    monkeypatch.setattr(mentions.tmux, "run", lambda *_args: "")  # no tmux, live or private
+    monkeypatch.setattr(mentions.telemetry, "audit", lambda *_args, **_kw: None)  # it asks tmux
+    opened = []
+    monkeypatch.setattr(mentions.live, "open_window",
+                        lambda _name, argv, _cwd: opened.append(argv) or ("%1", None))
+    note(folder, "seeds.md", "@quill list what to sow in March\n")
+    assert mentions.Mentions(str(folder), tmp_path / "state" / "mentions.json", list).poll()
+    assert [argv[:3] for argv in opened] == [["sh", "-c", 'quill-cli "$@"']]
+
+
 @pytest.mark.skipif(not shutil.which("tmux"), reason="tmux is not installed")
 def test_the_window_runs_the_configured_agent_on_the_request_unparsed(sock, tmp_path):  # noqa: F811
     """On a private tmux server, with a stand-in for the agent: it is started in the folder

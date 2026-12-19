@@ -23,9 +23,7 @@ class ClassifierHTTPError(Exception):
 
 
 class InvalidCompletionError(ValueError):
-    def __init__(self, usage=None) -> None:
-        super().__init__()
-        self.usage = usage  # (in, cached, out, cost) when an unusable reply was still billed
+    usage: tuple | None = None  # (in, cached, out, cost) when an unusable reply was still billed
 
 
 @dataclass(frozen=True)
@@ -129,7 +127,7 @@ def complete(endpoint: ClassifierEndpoint, system: str | None, text: str, *,
         try:
             answer = result["choices"][0]["message"]["content"]
         except (KeyError, TypeError, IndexError):
-            raise InvalidCompletionError from None
+            answer = None
         usage = result.get("usage")
         prompt = _count(usage, "prompt_tokens")
         details = usage.get("prompt_tokens_details") if isinstance(usage, dict) else None
@@ -150,8 +148,7 @@ def complete(endpoint: ClassifierEndpoint, system: str | None, text: str, *,
             headers["x-api-key"] = endpoint.key
         result = _post(endpoint, "/messages", payload, headers, timeout)
         blocks = result.get("content")
-        if not isinstance(blocks, list):
-            raise InvalidCompletionError
+        blocks = blocks if isinstance(blocks, list) else []
         answer = "\n".join(block["text"] for block in blocks if isinstance(block, dict)
                            and block.get("type") == "text" and isinstance(block.get("text"), str))
         usage = result.get("usage")
@@ -161,5 +158,7 @@ def complete(endpoint: ClassifierEndpoint, system: str | None, text: str, *,
         )
         output = _count(usage, "output_tokens")
     if not isinstance(answer, str) or not answer.strip():
-        raise InvalidCompletionError
+        e = InvalidCompletionError()
+        e.usage = prompt, cached, output
+        raise e
     return answer, (prompt, cached, output)

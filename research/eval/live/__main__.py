@@ -101,7 +101,7 @@ def _rates(model: str) -> Split:
     if model == gpt_live.BACKEND:
         text_in, cached, text_out = gpt_live.BACKEND_RATES
         return Split(text_in, text_out, 0, 0, cached, 0)
-    text_in, text_out = llm._RATES.get(model, (0, 0))
+    text_in, text_out = llm.list_price(model)
     return next((m.rates for m in live_providers.models()
                  if (m.model, m.backend) == (model, _backend(model))),
                 Split(text_in, text_out, 0, 0, text_in * 0.1, 0))

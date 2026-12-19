@@ -437,3 +437,18 @@ def test_an_omp_pane_is_a_pane_of_each_claude_account_its_profile_holds(tmp_path
     assert {k: a["panes"] for (_, k), a in found.items()} == {"u-home": [], "u-omp": ["%1", "%2"]}
     assert found[("claude", "u-omp")]["homes"] == [work, again]
     assert sorted(p for *_, p in runs) == ["", "spare"]
+
+
+def test_personal_agy_is_agy_under_the_pane_without_adc(monkeypatch):
+    # pid: comm, environ, pgrp, the terminal's foreground group (4: suspended behind vim)
+    tree = {"1": ("bash", "", 2), "2": ("agy", "", 2), "3": ("agy", "AGY_ADC_AUTH=true", 3),
+            "4": ("agy", "", 4)}
+
+    def read(pid, what):
+        comm, env, pgrp = tree[pid]
+        stat = f"{pid} ({comm}) S 1 {pgrp} 1 34816 {3 if pid == '3' else 2} 0"
+        return {"comm": comm, "environ": env, "cmdline": comm, "stat": stat}[what]
+    monkeypatch.setattr(plan_usage.tmux, "proc_read", read)
+    for kids, personal in ((["2"], True), (["3"], False), ([], False), (["4"], False)):
+        monkeypatch.setattr(plan_usage.tmux, "processes", lambda pid, k=kids: [pid, *k])
+        assert plan_usage.personal_agy("1") is personal
