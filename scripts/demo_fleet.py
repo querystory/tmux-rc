@@ -34,7 +34,7 @@ ROWS = """\
 0|codex|run|migration planner|now||Mapping table dependencies before proposing an order.
 0|opencode|run|schema reviewer|now||Checking the new column constraints against live data.
 0|claude|run|api contract diff|now||Drafting the v3 migration note for the two changed endpoints.
-0|claude|need|preview deploy|6m|Preview is up. Run the checks yourself before I merge: ! make test|
+0|claude|need|preview deploy|6m|Preview is up. Open it, then check it before I merge: ! make test|
 0|shell|idle|zsh ~/src/shop-api|41m||git status: clean, on main.
 0|codex|idle|seed data refresh|5h||Refreshed 12 fixtures. Tests green.
 1|claude|idle|flaky test hunter|4m|u|Quarantined 2 flaky e2e specs. Issue filed for each.
@@ -280,7 +280,8 @@ CAPTURES = {
         f"{dim('-- INSERT --')} {mag('⏵⏵ accept edits on')} {dim('(shift+tab to cycle)')}",
     ]),
     "preview deploy": "\n".join([
-        f"{b('●')} Preview is up. Run the checks yourself before I merge:",
+        f"{b('●')} Preview is up at https://{ORG}/shop-api/deployments/preview",
+        "  Open it, then check it before I merge:",
         "", f"  {blu('! make test')}", "",
         '  Or say "ship it" and I\'ll merge it behind CI.', "",
         f"{dim('✻ Worked for 41s · done 2:14 PM')}", "", RULE, "❯ ", RULE,
@@ -313,7 +314,7 @@ DETAIL = {
                     "elapsed": "1m", "tokens": "4.0k"}],
         "agents": 1,
         "prs": [{"repo": "example-org/shop-web", "number": 412,
-              "title": "Stabilize checkout.spec under slow iframes"}],
+              "title": "Stabilize checkout.spec under slow iframes", "state": "OPEN"}],
         "links": [{"href": f"https://{ORG}/shop-web/actions/runs/1029384756", "text": "CI run"}]},
     # Idle at its own prompt while its background agents work: the graph shows it as waiting.
     "release notes agent": {
@@ -330,7 +331,7 @@ DETAIL = {
         "session_summary": "Moving money fields to a structured type changed two public "
                         "endpoints. Both break existing clients, so they move to a v3 API.",
         "prs": [{"repo": "example-org/shop-api", "number": 409,
-              "title": "Structured money type for order totals", "draft": True}]},
+              "title": "Structured money type for order totals", "draft": True, "state": "OPEN"}]},
     # The tmux-rc session (TMUXRC_DEMO_GRAPH=1): what the zoomed Fleet graph labels.
     "graph zoom controls": {"model": "Opus 5", "context_pct": 52, "cost": "$1.12"},
     "docs screenshot refresh": {
@@ -358,14 +359,17 @@ DETAIL = {
         "session_summary": "Both PRs passed CI and have an approving review. #414 builds on "
                            "#413, so merging both ships partial refunds end to end.",
         "prs": [{"repo": "example-org/shop-api", "number": 413,
-                 "title": "Partial refunds in the payments service"},
+                 "title": "Partial refunds in the payments service", "state": "OPEN"},
                 {"repo": "example-org/shop-api", "number": 414,
-                 "title": "Refund button on the order page"}]},
+                 "title": "Refund button on the order page", "state": "OPEN"}]},
     # A finished turn in auto mode that hands the user a command: classify()'s offers, and
     # the question its _final_ask leaves (no reply options, since the command is the answer).
     "preview deploy": {"offers": ["! make test", "ship it"],
                        "headline": "Preview deployed; the checks are yours to run.",
-                       # A link the question points at: its card leads with it (and Copy link).
+                       # A link the question names: its card leads with it (and Copy link).
+                       "question": {"prompt": "Open it, then check it before I merge:",
+                                    "options": [], "answer_style": "text",
+                                    "link": f"https://{ORG}/shop-api/deployments/preview"},
                        "links": [{"href": f"https://{ORG}/shop-api/deployments/preview",
                                   "text": "Preview link"}]},
     # A finished turn whose reply holds code blocks: classify()'s copyables, each with Copy.
