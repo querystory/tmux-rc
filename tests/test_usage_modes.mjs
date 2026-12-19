@@ -119,6 +119,14 @@ test("Plan usage's chip leads with its provider's logo, so two accounts on one e
   assert.doesNotMatch(badge(p), /<img/); // the chip elsewhere is unchanged
 });
 
+test("Plan usage's chip leads with its provider's logo, so two accounts on one email tell apart", () => {
+  const p = { provider: "codex", name: "sam@example.com", tilde: "~/.codex", color: 2 };
+  const [claude, codex] = ["claude", "codex"].map((provider) => badge({ ...p, provider }, "", logo(provider)));
+  assert.notEqual(claude, codex);
+  assert.match(codex, new RegExp(`^<span class="acct-badge"[^>]*><img src="${LOGOS.codex}"[^>]*><i class="acct-dot"[^>]*></i><span>sam@example\\.com</span></span>$`));
+  assert.doesNotMatch(badge(p), /<img/); // the chip elsewhere is unchanged
+});
+
 test("an agy login with its credits off says so on its meter and strip card", () => {
   const agy = { provider: "antigravity", family: "Gemini", panes: [], credits_off: true, windows: [w("5h", 100)] };
   for (const render of [renderUsage, renderStrip]) {
