@@ -916,6 +916,9 @@ def test_a_session_working_in_the_repo_beats_the_one_named_after_it():
     assert sbs.live.session_for(there[1:], "/src/bakery", "bakery") == "bakery"
     elsewhere = [pane(session="other", cwd="/tmp")]
     assert sbs.live.session_for(elsewhere, "/src/bakery", "bakery") is None
+    own = pane(session=sbs.live.INTERNAL, cwd="/src/bakery")  # the app's, never the person's work
+    assert sbs.live.session_for([own, *there[1:]], "/src/bakery", "bakery") == "bakery"
+    assert sbs.live.session_for([own], "/src/bakery") is None
 
 
 def test_a_run_outlives_the_worktree_it_started_from(client, repo, tmp_path):

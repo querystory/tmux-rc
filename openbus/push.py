@@ -776,7 +776,7 @@ class PushManager:
                 self._waiting.pop(key)  # its mark came and went, its page untouched: no news
             elif verb and item["read"] and (verb == "Updated" or item["href"].endswith("/")):
                 if message := self._ready_push(item, now, verb):
-                    _stamp(self.news, message)
+                    _stamp(self.news, {**message, "created": item["stamped"]})  # created: which run
                     self.watcher.nudge()
                     self.shoot(item)  # the gallery's spinner polls for it
                     self._waiting.pop(key, None)

@@ -10,11 +10,24 @@ export const LOGOS = { ...Object.fromEntries(Object.entries(AGENTS).map(([name, 
 // The page is agent-written, so: one line of at most 500 characters with nothing hidden in it
 // (no control or format character: no Enter, escape or bidi override), to a pane in the feed
 // that runs an agent. A plain shell would run the text as a command. Null for anything else.
-export function sendIntent({ intent, pane, text } = {}, panes = []) {
+// `changed` is why to look first (movedOn), as the line may answer neither now.
+export function sendIntent({ intent, pane, text, asked, birth } = {}, panes = []) {
   const target = panes.find((p) => p.pane_id === pane);
   const ok = intent === "send" && typeof text === "string" && text.trim() && [...text].length <= 500 && !/[\p{Cc}\p{Cf}]/u.test(text);
-  return ok && AGENT_TOOLS.has(target?.tool) ? { pane: target, text: text.trim() } : null;
+  return ok && AGENT_TOOLS.has(target?.tool) ? { pane: target, text: text.trim(), asked, birth, changed: movedOn(target, { asked, birth }) } : null;
 }
+// How a pane moved on since a page was made for it, if the page says what it saw: its process
+// (`birth`) and the question it showed (`asked`, "" for none). "" while it is as the page saw it.
+export const movedOn = (pane, { asked, birth } = {}) => !pane ? "It is gone." : birth && birth !== pane.birth ? "Another session is in this pane now."
+  : typeof asked !== "string" || asked === (pane.question?.prompt ?? "") ? "" : rawNeedsYou(pane) ? "Its question has changed since this page was made." : "It has stopped asking since this page was made.";
+// Has a page's pane moved on (the Catch up page, app.js tellMoved)? One not yet read since the
+// daemon started, or whose read failed, has no question to compare, so only its process counts;
+// one missing has, once `listed` (its machine has listed its panes). The watcher's id for what
+// it waited on (`ask`) tells a new question in the same words apart, and is gone once it stops
+// waiting, an offer with no question too.
+export const pageMoved = ({ asked, birth, ask }, pane, listed) => !pane ? listed
+  : panePending(pane) || pane.activity === "unknown" ? !!movedOn(pane, { birth })
+  : !!movedOn(pane, { asked, birth }) || !!ask && ask !== pane.ask_id;
 
 // A path under a home directory, as ~/…
 export const home = (d) => d.replace(/^\/home\/[^/]+/, "~");
@@ -133,6 +146,31 @@ export const FILTERS = { attention: needsYou, working, blocked, snoozed: isSnooz
 export function matchesFilter(pane, filters, nowMs = Date.now()) {
   const known = filters.filter((f) => Object.prototype.hasOwnProperty.call(FILTERS, f));
   return !known.length || known.some((f) => FILTERS[f](pane, nowMs));
+}
+// The tmux session the app's own agents run in (live.INTERNAL), on any machine ("lab:" its
+// prefix): left out of the list unless picked, or asking you something, so the list stays
+// yours. A link to one still opens it.
+export const INTERNAL = "openbus-internal";
+export const internal = (pane) => String(pane.session).split(":").pop() === INTERNAL;
+export const listed = (pane, session) => !internal(pane) || session === pane.session || needsYou(pane);
+// Catch up's button through one run (docs/design/help.md). `run` is the tap's: { t, at } (ms, the
+// tap), then its { pane } and `at` when that run was asked for, { ready } once its page landed
+// (push.py's news names it), or { error }. Its `birth` is its process's: the card of the one it
+// replaced reads as not listed yet. Stopped is its session closing (past the launch grace
+// from `t`: a new pane takes a tick to show), or going quiet since `at` with no page: after
+// CATCH_UP_GRACE, as a landed page is seen on scratch's next scan, up to ten seconds later.
+export const CATCH_UP_PAGE = "/scratch/help/", CATCH_UP_GRACE = 20;
+export function catchUp(run, panes, nowMs = Date.now()) {
+  const stopped = (why) => ({ state: "stopped", label: "Catch up stopped", why });
+  if (!run) return { state: "idle", label: "Catch up" };
+  if (run.ready) return { state: "ready", label: "Catch up ready" };
+  if (run.error) return stopped(run.error);
+  const pane = run.pane && panes.find((p) => p.pane_id === run.pane && (!run.birth || p.birth === run.birth)); // not the process it replaced
+  if (run.pane && !pane && nowMs - run.t > LAUNCH_GRACE_MS) return stopped("Its session closed before its page was ready.");
+  if (pane && rawNeedsYou(pane)) return { state: "asks", label: "Catch up needs you", why: "Its session is asking you something." };
+  const quiet = Number(pane?.state_since) || 0;
+  if (pane && !isRunning(pane, nowMs) && quiet * 1000 > run.at && nowMs / 1000 - quiet > CATCH_UP_GRACE) return stopped("Its session stopped without a page. Open it to see why.");
+  return { state: "working", label: "Catching up…" };
 }
 // Is the URL still on pane `id`? Nothing may pull the user out of a pane on the strength of
 // the app's own `active` alone: the involuntary exits (a state poll that no longer lists the
