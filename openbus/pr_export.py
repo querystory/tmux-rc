@@ -12,6 +12,7 @@ import logging
 import os
 import threading
 import time
+from contextlib import suppress
 from datetime import datetime
 from functools import cache
 from pathlib import Path
@@ -61,15 +62,15 @@ def shared() -> Export:
 
 class Export:
     """`prs` are the rows of the pull requests asked for, as {(repo, number): row}; `newest` is
-    each repository's highest number listed, as {repo: number}; `at` is when the files were
-    written. `old` is whether a copy from before will do while a bucket can't be read: for a
-    page that says its age, not for a report that would pass it off as today's."""
+    each repository's highest number and when it opened, {repo: (number, stamp)}; `at` is when
+    the files were written. `old` is whether a copy from before will do while a bucket can't be
+    read: for a page that says its age, not for a report that would pass it off as today's."""
 
     def __init__(self, cache: Path, *, old: bool = False):
         self.source = os.environ.get("TMUXRC_PR_EXPORT", "").strip().rstrip("/")
         self.cache, self.prs, self.newest, self.at = cache, {}, {}, None
         self._seen, self._http, self._lock = None, None, threading.Lock()
-        self._asked: set[tuple[str, int]] = set()
+        self.asked: set[tuple[str, int]] = set()
         self.old, self._failed = old, {}  # a bucket's file -> why it can't be read
         self._copied: dict[str, tuple] = {}  # a bucket's file -> (when written, generation)
         self._checked: dict[str, float] = {}
@@ -80,8 +81,8 @@ class Export:
         asked for before. OSError when they can't be read: what was found last stands."""
         with self._lock:
             folder, seen = self._files(*FILES)
-            if seen != self._seen or refs - self._asked:
-                (self.prs, self.newest), self._asked = _read(folder, refs), refs
+            if seen != self._seen or refs - self.asked:
+                (self.prs, self.newest), self.asked = _read(folder, refs), refs
                 self._seen, self.at = seen, min(at for at, _ in seen)
 
     def title(self, repo: str, number: int) -> dict | None:
@@ -97,6 +98,19 @@ class Export:
                 if not self._failed:  # _copy has said so
                     logger.warning("pull request export: %s", e)
             return self._titles[1].get((repo.lower(), number))
+
+    def ruled_out(self, repo: str, number: int, since: float | None = None) -> bool:
+        """Whether a number the export doesn't list is no PR of `repo` (a bare "#N" about another
+        filed under it, or an issue). The export is late, never missing one: so if it passed the
+        number; given `since` and a bucket's dated newest, if that opened after; else, a guess, if
+        another's newest is nearer."""
+        if (mine := self.newest.get(repo.lower())) is None or number <= mine[0]:
+            return mine is not None
+        with suppress(ValueError):  # an unknown time proves nothing; a folder's half written?
+            if since and mine[1] and self.source.startswith("gs://"):
+                return when(mine[1]) > since
+        return any(0 <= m - number < number - mine[0]
+                   for r, (m, _) in self.newest.items() if r != repo.lower())
 
     @property
     def failed(self) -> bool:
@@ -196,13 +210,14 @@ def _titles(folder: Path) -> dict[tuple[str, int], dict]:
 
 
 def _read(folder: Path, refs: set[tuple[str, int]]) -> tuple[dict[tuple[str, int], dict],
-                                                              dict[str, int]]:
+                                                              dict[str, tuple[int, str]]]:
     prs, newest = {}, {}
     with (folder / FILES[0]).open(newline="", encoding="utf-8") as rows:
         for r in csv.DictReader(rows):
             repo = "/".join(r["pr_url"].split("/")[3:5])
             key = (repo.lower(), int(r["pr_number"]))
-            newest[key[0]] = max(newest.get(key[0], 0), key[1])
+            newest[key[0]] = max(newest.get(key[0], (0, "")),
+                                 (key[1], r.get("pr_created_at") or ""))  # a cut row: None
             if key not in refs:
                 continue
             total, resolved = r["pr_review_thread_count"], r["pr_resolved_thread_count"]

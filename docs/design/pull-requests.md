@@ -118,7 +118,8 @@ Not GitHub's API, whose quota a page that refreshes would keep drawing on. Inste
 
 Both only while someone looks. The export is minutes old, which the page says, and has no word
 on CI, which it says too rather than guess. The first answer is the panes' list as the watcher
-knows it, at once; the lookups fill it in, and the session index, the slowest, comes last.
+knows it, at once, less what the export was asked for, lacks and rules out (a bare "#N"
+of another repository filed under the pane's); the lookups fill it in, and the session index, the slowest, comes last.
 
 ## After a merge
 

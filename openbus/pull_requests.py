@@ -175,9 +175,10 @@ class Board:
 
     def read(self, states: list[dict], rows: list[dict] | None, every: float = EVERY) -> dict:
         """The tracked PRs, from the panes' `states`; `rows` is the worktree scan's. The panes'
-        own are there at once, by name, and filled in as they are looked up. `failed` is why
-        the export can't be read, if it can't: what was found last stands. The next look is due
-        `every` seconds after the last: a place that shows a PR or two can wait longer. With
+        own are there at once, by name, but for those the export was asked for and rules out, and
+        filled in as they are looked up. `failed` is why the export can't be read, if it can't:
+        what was found last stands. The next look is due `every` seconds after the last: a place
+        that shows a PR or two can wait longer. With
         `rows` None, as the scan has yet to finish, none starts: without its clone, a PR's commits
         are unknown and its state comes out wrong."""
         every = min(every, EVERY) if self._pending() else every  # to see a merge land
@@ -187,7 +188,9 @@ class Board:
             self._looking = self._pool.submit(self._look, states, rows)
         named = {} if self._complete else {
             key: unlisted(q["repo"], q["number"], q.get("title"))
-            for key, q in _refs(states).items() if key not in self._finished}
+            for key, q in _refs(states).items()
+            if key not in self._finished and (key not in self.export.asked or key in self.export.prs
+                                              or not self.export.ruled_out(*key))}
         # `stale` first: a look that ends between the two leaves one too many, not too few.
         return {"merging": self._pending(),
                 "stale": self.clones.stale() if self.export.source else {},
@@ -238,16 +241,6 @@ class Board:
                 out[key] = opener
         self._openers = out
 
-    def _new(self, key: tuple[str, int]) -> bool:
-        """Whether a pane's PR the export doesn't hold can be one opened since it was written.
-        The export is behind, never missing one: a number it passed is no PR of that repository
-        but an issue. One past it that is nearer another repository's newest is that one's PR,
-        the model filed under the pane's own (a bare "#N"); issues share the numbers, so a gap
-        alone proves nothing."""
-        newest, (repo, n) = self.export.newest, key
-        return (mine := newest.get(repo)) is None or (n > mine and not any(
-            0 <= m - n < n - mine for r, m in newest.items() if r != repo))
-
     def _shown(self, repo: str, states: list[dict]) -> set[int]:
         """The repository's PRs whose screenshots are shown: open, on a pane, with some moved."""
         on_panes = _refs(states)
@@ -289,7 +282,7 @@ class Board:
                         row = {**row, "state": "MERGED"}  # the export is minutes behind git
                     found[key] = facts(row, self.clones.facts(repo, row["base"], row["branch"])
                                        if row["state"] == "OPEN" else None)
-                elif (q := on_panes.get(key)) and self._new(key):
+                elif (q := on_panes.get(key)) and not self.export.ruled_out(*key):
                     found[key] = unlisted(q["repo"], key[1], q.get("title"))
                 if key in found:
                     has = self.clones.shots(*key) if key[1] in shot else {}
