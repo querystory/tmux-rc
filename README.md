@@ -230,7 +230,7 @@ key** rather than developer ADC (which expires and needs a browser reauth — se
 does not expand `~` (`.env.example` has the mint command).
 
 **Live Mode (voice) with GPT-Live:** set `OPENAI_API_KEY` and `TMUXRC_LIVE_MODE=1`, and
-voice uses `gpt-live-1.1` by default. Without the key it
+voice uses `gpt-live-1.2` by default. Without the key it
 falls back to Gemini on Vertex ([details](docs/design/live-mode.md#gpt-live)).
 
 ```bash
@@ -406,12 +406,12 @@ to the model unchanged (for example `ko`, `Korean`, `한국어`).
 | `TMUXRC_API_DOCS` | unset | `1` serves `/apidocs` and `/apiredoc` (they load third-party JS); `/openapi.json` is always on |
 | `TMUXRC_DOCS_DIR` | `docs-site/serve` beside the package | the built docs site served at `/docs/` (`make docs`); absent = no Docs button |
 | `TMUXRC_ENTER_SETTLE_S` | `0.3` | pause between typed text and the Return that submits it; agent TUIs read a Return inside a paste burst as a newline. Raise it if a TUI swallows submits, `0` disables |
-| `TMUXRC_LAUNCHERS` | Claude, Codex, OpenCode, omp, Freehand, Gemini, Antigravity, Shell | New session entries, inline JSON or a path to it: `[{"label":"Codex (high)","command":"codex -c model_reasoning_effort=high","icon":"codex"}]`. `icon`: a built-in logo (claude/codex/gemini/antigravity/opencode/omp/freehand/shell) or an image URL; `provider` (`claude`/`codex`) picks whose [accounts](docs/design/agent-accounts.md) it runs on when the icon does not say; `models` (a list) replaces the ones a [side-by-side run](docs/design/side-by-side.md) offers |
+| `TMUXRC_LAUNCHERS` | Claude, Codex, OpenCode, omp, Freehand, Gemini, Antigravity, Grok, Shell | New session entries, inline JSON or a path to it: `[{"label":"Codex (high)","command":"codex -c model_reasoning_effort=high","icon":"codex"}]`. `icon`: a built-in logo (claude/codex/gemini/antigravity/opencode/omp/freehand/grok/shell) or an image URL; `provider` (`claude`/`codex`) picks whose [accounts](docs/design/agent-accounts.md) it runs on when the icon does not say; `models` (a list) replaces the ones a [side-by-side run](docs/design/side-by-side.md) offers |
 | `TMUXRC_LIVE_MODE` | unset (off) | `1` enables Chat and Voice ([Live Mode](docs/design/live-mode.md)) |
 | `TMUXRC_LIVE_REGION` | `us-central1` | Vertex region for voice models (needs one that serves them; not `global`) |
 | `TMUXRC_LIVE_MODELS` | Gemini 2.5 voice on Vertex, plus the chat defaults | the models Chat and Voice offer, inline JSON or a path (`.env.example` has the shape, backends and rates) |
 | `GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `AZURE_OPENAI_API_KEY` + `AZURE_OPENAI_ENDPOINT` | — | keys for the other Live backends, read from `~/.config/tmux-rc/openai.env`, never `.env`; a model whose key is missing is listed greyed with the reason |
-| `TMUXRC_GPT_LIVE_VOICE` / `TMUXRC_GPT_LIVE_BACKEND` | `marin` / `gpt-5.6-luna` | GPT-Live's voice and backend model; `OPENAI_API_KEY` makes GPT-Live 1.1 the default voice model ([details](docs/design/live-mode.md#gpt-live)); `TMUXRC_GPT_LIVE_{INPUT,CACHED,OUTPUT}_PER_M` price a backend override |
+| `TMUXRC_GPT_LIVE_VOICE` / `TMUXRC_GPT_LIVE_BACKEND` | `marin` / `gpt-5.6-luna` | GPT-Live's voice and backend model; `OPENAI_API_KEY` makes GPT-Live 1.2 the default voice model ([details](docs/design/live-mode.md#gpt-live)); `TMUXRC_GPT_LIVE_{INPUT,CACHED,OUTPUT}_PER_M` price a backend override |
 | `TMUXRC_PUSH_SUBJECT` | `mailto:tmux-rc@openbus.io` | VAPID contact; a real `mailto:`, or Apple rejects delivery |
 | `TMUXRC_PUSH_ALLOWED_HOSTS` | Apple, Google, Mozilla, Microsoft relays | push endpoints accepted at subscribe, hosts or `.suffix`es |
 | `TMUXRC_SCRATCH_DIR` | unset (not served) | directory served read-only at `/scratch/` for agents' previews — [docs/scratch.md](docs/scratch.md) |
