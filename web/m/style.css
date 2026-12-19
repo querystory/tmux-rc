@@ -1434,14 +1434,17 @@ button.picked:is(:disabled, [aria-disabled="true"]) { opacity: 1; }
 .uv-read { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; font-size: 13px; color: var(--muted); }
 .uv-pick, .uv-pick:not(:disabled):hover { display: inline-flex; align-self: center; min-height: 0; padding: 6px 0; margin: -6px 0; background: none; border-radius: 999px; } /* the chip's size, a taller target */
 .uv-pick[aria-pressed="true"] .acct-badge { background: color-mix(in srgb, var(--a) 26%, transparent); border-color: var(--a); } /* the chart's bands follow it */
+.uv-q { white-space: pre; color: var(--fg); } /* the quota, after its account's chip */
+.uv-dash { flex: none; align-self: center; margin-left: 6px; } /* its line, as drawn */
+.uv-iso .uv-read:not(:has([aria-pressed="true"])) > * { opacity: 0.45; } /* the rows behind a picked one */
 .uv-read b { font-size: 18px; color: var(--fg); font-variant-numeric: tabular-nums; }
 .uv-read b.warn { color: var(--amber); }
 .uv-status { white-space: nowrap; }
 .uv-read :is(b.full, .out) { color: var(--red); }
 .uv-chart { flex: 1; min-height: 140px; contain: size; } /* its canvas, sized to it, never holds it open */
-.uv-tip { position: absolute; left: 0; right: 0; display: flex; flex-wrap: wrap; gap: 0 7px; padding: 1px 4px; font-size: 11.5px; line-height: 18px; color: var(--fg); background: var(--surface); border-bottom: 1px solid var(--line); white-space: nowrap; pointer-events: none; }
+.uv-tip { position: absolute; left: 0; right: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0 7px; padding: 1px 4px; font-size: 11.5px; line-height: 18px; color: var(--fg); background: var(--surface); border-bottom: 1px solid var(--line); white-space: nowrap; pointer-events: none; }
 .uv-tip[hidden] { display: none; }
-.uv-tip em { display: inline-block; max-width: 4.5em; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; font-style: normal; color: var(--muted); }
+.uv-tip em { display: inline-block; max-width: 6.5em; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; font-style: normal; color: var(--muted); }
 .uv-key { display: flex; flex-wrap: wrap; gap: 4px 16px; justify-content: flex-end; font-size: 11.5px; color: var(--muted); }
 .uv-key span { display: inline-flex; align-items: center; gap: 4px; }
 .uv-key i { width: 16px; height: 11px; border: 1px solid color-mix(in srgb, var(--muted) 45%, transparent); border-radius: 2px; }

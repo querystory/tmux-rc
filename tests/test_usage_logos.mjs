@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { LOGOS } from "../web/m/pane-model.js";
 
 const demo = await import("../scripts/demo_browser.mjs").catch(() => null);
-const NAMES = { Claude: "claude", Codex: "codex", "Gemini CLI": "gemini" };
+const NAMES = { Claude: "claude", Codex: "codex", Antigravity: "antigravity", "Gemini CLI": "gemini" };
 
 test("Plan usage names each account's provider, even under one name", { skip: !demo && "no Playwright" }, async () => {
   const api = await demo.startDemo(undefined, { TMUXRC_DEMO_ACCOUNTS: "2" });
@@ -24,7 +24,7 @@ test("Plan usage names each account's provider, even under one name", { skip: !d
         data.accounts.push({ ...codex, provider: "gemini", name: "sam@example.com", dirs: [] }); });
     });
     const weekly = page.locator(".uv-card", { has: page.locator("h3", { hasText: /^Weekly 7d$/ }) });
-    await weekly.locator(".uv-pick", { hasText: "Personal" }).waitFor();
+    await weekly.locator(".uv-pick", { hasText: "Personal" }).first().waitFor();
     // Each row as drawn: exactly one logo, named by its src, then its text. The provider is said
     // aloud too: by the logo's alt, or a Gemini chip's own words; a chart chip's label names it.
     const BY_SRC = Object.fromEntries(Object.entries(LOGOS).map(([k, v]) => [v, k]));
@@ -36,14 +36,18 @@ test("Plan usage names each account's provider, even under one name", { skip: !d
       if (labelled) assert.match(r.label ?? "", new RegExp(`\\(${name}\\b`));
       return `${provider} ${r.text.replace(ending, "")}`;
     }).sort();
-    const ALL = ["claude Personal", "claude Work", "codex Work", "gemini Gemini CLI"];
+    // A row per quota, an account once in the menu: Antigravity's two families, each Claude plan's Fable.
+    const ACCOUNTS = ["antigravity Antigravity", "claude Personal", "claude Work", "codex Work", "gemini Gemini CLI"];
+    const ALL = ["antigravity Antigravity · Claude & GPT", "antigravity Antigravity · Gemini", "claude Personal", "claude Personal · Fable",
+      "claude Work", "claude Work · Fable", "codex Work", "gemini Gemini CLI"];
     assert.deepEqual(await read(weekly.locator(".uv-pick"), "", true), ALL);
     await page.click(".uv-filter summary");
-    assert.deepEqual(await read(page.locator(".uv-filter .acct-opt:not([data-id=''])")), ALL);
+    assert.deepEqual(await read(page.locator(".uv-filter .acct-opt:not([data-id=''])")), ACCOUNTS);
     // The touch reading over the weekly chart, and the Gemini login's menu dot against its plotted lines.
     const touch = async () => {
       await page.keyboard.press("Escape");
       await weekly.locator(".uv-chart canvas").waitFor(); // echarts loads late: a touch before it lands reads nothing
+      await weekly.locator(".uv-chart").scrollIntoViewIfNeeded(); // below a phone's first screen, under a row per quota
       const box = await weekly.locator(".uv-chart").boundingBox();
       await page.mouse.click(box.x + box.width * 0.6, box.y + box.height / 2);
       await weekly.locator(".uv-tip span").first().waitFor();
