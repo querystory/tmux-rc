@@ -309,7 +309,7 @@ export function setupSidebar(ctx) {
       return land("instant");
     }
     replyTo = id;
-    if (!drafts.has(id)) drafts.set(id, new Composer(repaint, ctx.notice, { id: "side-reply", label: "Reply to this pane" }));
+    if (!drafts.has(id)) drafts.set(id, new Composer(repaint, ctx.notice, { id: "side-reply", label: "Reply to this pane", limit: () => ctx.uploadLimit(id) }));
     repaint();
     draft().editor.focus();
   }
