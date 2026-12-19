@@ -55,6 +55,6 @@ export const AGENTS = {
   "copilot": {
     "label": "Copilot", "desc": "GitHub Copilot CLI", "icon": "/copilot.svg",
     "commands": ["copilot"], "wheel": true, "multiVendor": true,
-    "install": {"npm": "@github/copilot"}
+    "install": {"npm": "@github/copilot"}, "login": true
   }
 };
