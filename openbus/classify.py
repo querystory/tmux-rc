@@ -1050,7 +1050,7 @@ def _one_line(text: str) -> str:
     r"""Rows as one line: each row's own spacing kept ('a  b' is a command's), a break a space.
     Only "\n" breaks a row and only spaces and tabs pad one: a U+2028 or a no-break space
     is the command's own (splitlines() and strip() would take it)."""
-    rows = [row.strip(" \t") for row in text.strip().split("\n")]
+    rows = [row.strip(" \t") for row in text.split("\n")]
     return " ".join(row for row in rows if row)
 
 
