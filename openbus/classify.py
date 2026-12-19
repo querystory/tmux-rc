@@ -1161,8 +1161,8 @@ _REPLIES_SYSTEM = (
     '{"options": [...]} with reply buttons for it: short (under 8 words), distinct, each a '
     "complete reply the user could type. Use an EMPTY list when the question is open-ended "
     "(what, which, how, a choice between alternatives, a request for content). For a "
-    "yes/no question give the natural accept and decline. The first option accepts; the "
-    "last declines."
+    'yes/no question give exactly two: the accept, starting "Yes", then the decline, '
+    'starting "No".'
 )
 _replies: dict[str, list[str]] = {}  # by question text: one call per question, not per tick
 
@@ -1170,18 +1170,17 @@ _replies: dict[str, list[str]] = {}  # by question text: one call per question, 
 def _reply_options(prompt: str, replies_fn) -> list[str]:
     """The model's reply buttons for `prompt`, or [] without a model or on an unusable
     answer (not cached: retried when the screen next changes or the daemon restarts, since
-    an unchanged screen is never re-parsed). Push shows only the first two
-    options, so the final decline moves up to second place."""
+    an unchanged screen is never re-parsed). Only an accept and a decline are asked for, so
+    a longer answer keeps its first (the accept) and last (the decline)."""
     if prompt not in _replies and replies_fn:
         reply = replies_fn(_REPLIES_SYSTEM, prompt)
         if isinstance(reply, dict) and isinstance(reply.get("options"), list):
             got = _clean_options(reply["options"], prompt)
-            if len(got) > 2:
-                got.insert(1, got.pop())  # the decline, before the cap can drop it
+            got = got[:1] + got[-1:] if len(got) > 2 else got
             if len(got) != 1 and (got or not reply["options"]):  # lone or all-junk: unusable
                 if len(_replies) > 256:
                     _replies.clear()
-                _replies[prompt] = got[:4]
+                _replies[prompt] = got
     return _replies.get(prompt, [])
 
 
@@ -1703,13 +1702,10 @@ def classify(  # noqa: PLR0913
             and (options := _reply_options(
                 _card_line(question.get("ask"), ASK_MAX) or asked.strip(), replies_fn))):
         question["options"] = options
-    # An offer that begins one of the question's options word for word ("no" beside "No,
-    # wait") is that answer again, which the card already draws as the option's button.
-    if isinstance(question, dict) and isinstance(opts := question.get("options"), list):
-        said = [_words(o) for o in opts if isinstance(o, str)]
-        offers = [o for o in result.pop("offers", ()) if not any(
-            w[:len(_words(o))] == _words(o) for w in said)]
-        if offers:
+        # An offer that is a button's opening answer ("no" beside "No, wait") is that
+        # answer again; "publish" beside "Publish and notify" is a different reply.
+        heads = [_words(o.split(",")[0]) for o in options]
+        if offers := [o for o in result.pop("offers", ()) if _words(o) not in heads]:
             result["offers"] = offers
     if result.get("tool") == "claude" and _tabbed_panel_open(visible):
         # Authoritative over the model, a failed parse included: the screen is a settings

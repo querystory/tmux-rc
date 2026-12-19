@@ -1926,8 +1926,7 @@ def test_closing_question_gets_model_replies_accept_then_decline_once(replies):
     make, calls = replies
     answer = {"options": ["Yes, do both", "Yes, but check before merging", "Hold off", ASK]}
     for _ in range(2):
-        assert _ask(make(answer))["options"] == [
-            "Yes, do both", "Hold off", "Yes, but check before merging"]
+        assert _ask(make(answer))["options"] == ["Yes, do both", "Hold off"]
     assert calls == [ASK]  # one call per distinct question, and it sees only the question
 
 
@@ -1980,7 +1979,7 @@ def test_a_handed_over_command_gets_no_reply_buttons(replies):
     assert "options" not in shell["question"] and not calls  # a shell reads its own input
 
 
-def test_an_offer_that_begins_an_option_is_that_answer_again(replies):
+def test_an_offer_that_is_a_reply_buttons_opening_answer_is_dropped(replies):
     make, _ = replies
     ask = 'You said "No, not yet" before. Say "push" and I will. Should I publish it now?'
     def read(offers):
@@ -1990,13 +1989,13 @@ def test_an_offer_that_begins_an_option_is_that_answer_again(replies):
                         replies_fn=make({"options": ["Yes, publish it", "No, wait"]}))
     assert read(["no", "push"])["offers"] == ["push"]
     assert "offers" not in read(["No"])
-    assert read(["No, not yet"])["offers"] == ["No, not yet"]  # not an option's start
+    assert read(["No, not yet"])["offers"] == ["No, not yet"]  # says more than "No"
 
 
-def test_decline_survives_the_cap_and_a_lone_option_is_unusable(replies):
+def test_only_the_accept_and_decline_survive_and_a_lone_option_is_unusable(replies):
     make, calls = replies
-    five = {"options": ["Yes, all", "Check a", "Check b", "Check c", "No"]}
-    assert _ask(make(five))["options"] == ["Yes, all", "No", "Check a", "Check b"]
+    five = {"options": ["Yes, all", "Yes, but check a", "Check b", "Check c", "No"]}
+    assert _ask(make(five))["options"] == ["Yes, all", "No"]
     assert "options" not in _ask(make({"options": ["Yes"]}), message="Should I stop?")
     assert "options" not in _ask(make({"options": ["Yes"]}), message="Should I stop?")
     assert "options" not in _ask(make({"options": ["\x1b", ""]}), message="Should I stop?")
@@ -2006,7 +2005,7 @@ def test_decline_survives_the_cap_and_a_lone_option_is_unusable(replies):
 def test_reply_options_are_sanitized(replies):
     make, _ = replies
     raw = ["Yes", "yes", "ok\x1b[A", "no\n", "x" * 61, 7, ASK, "Maybe", "Later", "Never", "No"]
-    assert _ask(make({"options": raw}))["options"] == ["Yes", "No", "Maybe", "Later"]
+    assert _ask(make({"options": raw}))["options"] == ["Yes", "No"]
 
 
 def test_transcript_code_blocks_beat_the_models_retyping():
