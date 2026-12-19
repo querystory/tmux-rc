@@ -552,6 +552,7 @@ class PushManager:
         self.shoot = shoot  # what queues a landed page's thumbnail (scratch_sidecars.queue)
         self.settled = settled  # told of every folder seen whole after a change, news or not
         self._mtimes: dict[str, tuple] | None = None
+        self._startup_pending: set[str] = set()  # startup folders whose initial scan failed
         self._published: dict[str, int] = {}  # a published folder's files, as last read
         self._waiting: dict[tuple[str, int], str] = {}
         self._marked: dict[tuple[str, int], float] = {}  # when an update's mark was made
@@ -644,6 +645,7 @@ class PushManager:
         seen, self._mtimes = self._mtimes, {  # a meta.json finished in place: the folder's alone
             e.name: (e.stat(follow_symlinks=False).st_mtime_ns, _mtime(Path(e.path, "meta.json")))
             for e in os.scandir(self.scratch)}
+        self._startup_pending &= set(self._mtimes)
         # Removed: forgotten.
         self._waiting = {k: v for k, v in self._waiting.items() if k[0] in self._mtimes}
         self._done = {k for k in self._done if k[0] in self._mtimes}
@@ -659,6 +661,8 @@ class PushManager:
         # whose batch fails to run stays eligible for retry on the next tick.
         failed: set[str] = set()
         files_by_name = scratch.files_for(self.scratch, to_read, failed=failed) if to_read else {}
+        if seen is None:
+            self._startup_pending.update(failed)
         for name in failed:
             if seen is not None and name in seen:
                 self._mtimes[name] = seen[name]
@@ -667,6 +671,8 @@ class PushManager:
         for name in to_read:
             if name in failed:
                 continue
+            is_startup = seen is None or name in self._startup_pending
+            self._startup_pending.discard(name)
             item = scratch.read(self.scratch, self.scratch / name,
                                 files=files_by_name.get(name, []))
             key = item and (name, item["inode"])
@@ -683,7 +689,7 @@ class PushManager:
             if item:  # a folder replaced under its name: the old one's wait is over
                 self._waiting = {k: v for k, v in self._waiting.items()
                                  if k[0] != name or k == key}
-            if seen is None and item and not item["pending"]:
+            if is_startup and item and not item["pending"]:
                 self._done.add(key)  # there at startup: old news, however it changes later
             fresh = (item and key not in self._done and item["stamped"]
                      and time.time() - item["stamped"] < LANDED_FRESH_SECONDS)

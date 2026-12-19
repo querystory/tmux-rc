@@ -135,7 +135,10 @@ class DemoWatcher:
     def label_for(self, pane_id): return pane_id
     def tool_for(self, _pane_id): return None
 
-    async def wait_for_state_change(self, since, timeout):  # noqa: ASYNC109 - mirrors Watcher
+    async def wait_for_state_change(
+        self, since, timeout, *, viewer: bool = False,  # noqa: ASYNC109 - mirrors Watcher
+    ):
+        del viewer
         await asyncio.sleep(timeout)  # nothing ever changes
         return since
 

@@ -108,9 +108,8 @@ def _entries(path: Path, _stat: tuple, tail: int = _TAIL) -> tuple[dict, ...]:
 
 
 _TAIL_CACHE_MAX = 128
-_TAIL_ANCHOR_BYTES = 64
 _TAIL_LOCK = threading.Lock()
-# path -> (ino, pos, mtime_ns, size, pos_anchor, ev_off, ev_anchor,
+# path -> (ino, start, pos, mtime_ns, size, sha256_digest,
 #          reply, reply_off, turn_hash, turn_off, claude_model, model_off, said_at, said_at_off)
 _tail_cache: OrderedDict[Path, tuple] = OrderedDict()
 
@@ -167,15 +166,16 @@ def _tail_summary(
 ) -> tuple[str | None, str | None, str | None, float | None]:
     """Thread-safe incremental byte-offset tailer for a transcript's hot-path fields:
     (reply, turn_hash, claude_model, said_at). Starts at max(0, size - _TAIL) on first
-    sighting (or truncation/replacement/overwrite/>_TAIL jump), verifies prior byte anchors
-    before resuming an append, and expires fields whose source records leave the _TAIL window."""
+    sighting (or truncation/replacement/overwrite/>_TAIL jump), verifies a SHA-256 digest
+    of the entire previously-read region before resuming an append, and expires fields
+    whose source records leave the _TAIL window."""
     if stamp == (0, 0):
         return None, None, None, None
     with _TAIL_LOCK:
         cached = _tail_cache.get(path)
-        if cached is not None and cached[2] == stamp[0] and cached[3] == stamp[1]:
+        if cached is not None and cached[3] == stamp[0] and cached[4] == stamp[1]:
             _tail_cache.move_to_end(path)
-            return cached[7], cached[9], cached[11], cached[13]
+            return cached[6], cached[8], cached[10], cached[12]
     try:
         with path.open("rb") as f:
             st = os.fstat(f.fileno())
@@ -183,23 +183,22 @@ def _tail_summary(
             with _TAIL_LOCK:
                 cached = _tail_cache.get(path)
                 if (cached is not None and cached[0] == ino
-                        and cached[2] == mtime_ns and cached[3] == size):
+                        and cached[3] == mtime_ns and cached[4] == size):
                     _tail_cache.move_to_end(path)
-                    return cached[7], cached[9], cached[11], cached[13]
+                    return cached[6], cached[8], cached[10], cached[12]
             is_append = False
             if (cached is not None and cached[0] == ino
-                    and 0 < cached[1] < size and (size - cached[1]) <= _TAIL and cached[4]):
-                (_, pos, _, _, pos_anchor, ev_off, ev_anchor,
+                    and cached[1] <= cached[2] < size
+                    and (size - cached[1]) <= 2 * _TAIL
+                    and (size - cached[2]) <= _TAIL):
+                (_, start, pos, _, _, prev_digest,
                  reply, reply_off, turn_hash, turn_off,
                  claude_model, model_off, said_at_val, said_at_off) = cached
-                ev_ok = True
-                if ev_off >= 0 and ev_anchor:
-                    f.seek(ev_off)
-                    ev_ok = f.read(len(ev_anchor)) == ev_anchor
-                if ev_ok:
-                    f.seek(pos - len(pos_anchor))
-                    if f.read(len(pos_anchor)) == pos_anchor:
-                        is_append = True
+                f.seek(start)
+                prior = f.read(pos - start)
+                hasher = hashlib.sha256(prior)
+                if len(prior) == pos - start and hasher.digest() == prev_digest:
+                    is_append = True
             if not is_append:
                 pos = max(0, size - _TAIL)
                 reply = turn_hash = claude_model = said_at_val = None
@@ -208,6 +207,8 @@ def _tail_summary(
                 if pos > 0:
                     f.readline()  # drop cut-short first line when starting mid-file
                     pos = f.tell()
+                start = pos
+                hasher = hashlib.sha256()
             last_said: dict | None = None
             last_said_off = turn_off
             trailing_said_at = said_at_val
@@ -231,6 +232,7 @@ def _tail_summary(
                     )
                     has_trailing_partial = True
                     break
+                hasher.update(raw_line)
                 pos += len(raw_line)
                 try:
                     parsed = json.loads(raw_line)
@@ -260,19 +262,10 @@ def _tail_summary(
                     ret_said_at = None
             # Only persist clean state up to `pos` (before any partial EOF line).
             if not has_trailing_partial:
-                pos_anchor = b""
-                if pos > 0:
-                    astart = max(0, pos - _TAIL_ANCHOR_BYTES)
-                    f.seek(astart)
-                    pos_anchor = f.read(pos - astart)
-                ev_off = max(reply_off, turn_off, model_off, said_at_off)
-                ev_anchor = b""
-                if ev_off >= 0 and ev_off < pos:
-                    f.seek(ev_off)
-                    ev_anchor = f.read(min(_TAIL_ANCHOR_BYTES, pos - ev_off))
+                digest = hasher.digest()
                 with _TAIL_LOCK:
                     _tail_cache[path] = (
-                        ino, pos, mtime_ns, size, pos_anchor, ev_off, ev_anchor,
+                        ino, start, pos, mtime_ns, size, digest,
                         reply, reply_off, turn_hash, turn_off,
                         claude_model, model_off, said_at_val, said_at_off,
                     )

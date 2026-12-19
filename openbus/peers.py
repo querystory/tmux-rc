@@ -24,6 +24,7 @@ import logging
 import os
 import sys
 import time
+from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -114,16 +115,17 @@ def _tag_reply(doc: dict, name: str) -> dict:
 
 
 class Fleet:
-    def __init__(self, peers: list[Peer]):
+    def __init__(self, peers: list[Peer], *, has_viewer: Callable[[], bool] | None = None):
         self.peers = {p.name: p for p in peers}
         self.seq = 0  # bumps on every change to any peer's state; part of the hub's version
+        self._has_viewer = has_viewer
         self._changed = asyncio.Event()
         self.client = httpx.AsyncClient(timeout=httpx.Timeout(10.0, read=FORWARD_READ))
 
     @classmethod
-    def from_env(cls) -> Fleet | None:
+    def from_env(cls, *, has_viewer: Callable[[], bool] | None = None) -> Fleet | None:
         spec = os.environ.get("TMUXRC_PEERS", "").strip()
-        return cls(parse(spec)) if spec else None
+        return cls(parse(spec), has_viewer=has_viewer) if spec else None
 
     async def run(self) -> None:
         await asyncio.gather(*(self._follow(p) for p in self.peers.values()))
@@ -144,8 +146,11 @@ class Fleet:
             # auth: the hub's login or account was refused. Not a blip: no grace for it.
             why = auth = None
             try:
+                params: dict[str, object] = {} if version is None else {"v": version}
+                if not (self._has_viewer and self._has_viewer()):
+                    params["bg"] = 1
                 r = await self.client.get(f"{peer.url}/api/state",
-                                          params={} if version is None else {"v": version},
+                                          params=params,
                                           headers=await peer_auth.headers_for(peer),
                                           timeout=httpx.Timeout(10.0, read=STATE_READ))
                 why = auth = refusal(peer, r)

@@ -199,6 +199,21 @@ def test_transcript_incremental_tailer_and_thread_safety(tmp_path):
     r_new, t_new, m_new, s_new = transcript._tail_summary(ov, transcript._stamp(ov))
     assert (r_new, t_new, m_new, s_new) == (None, None, None, None)
 
+    # Same-length in-place edit of a cached assistant record followed by an appended system
+    # record must be detected by full-region SHA-256 verification.
+    inplace = tmp_path / "inplace.jsonl"
+    prefix_line = msg("assistant", "A" * 120 + "first-answer", ts1, model="claude-opus-5-5")
+    inplace.write_text(prefix_line + pad)
+    r_ip1, t_ip1, _, _ = transcript._tail_summary(inplace, transcript._stamp(inplace))
+    assert r_ip1 == "A" * 120 + "first-answer"
+    edited_line = msg("assistant", "A" * 120 + "other-answer", ts1, model="claude-opus-5-5")
+    assert len(edited_line) == len(prefix_line)
+    with inplace.open("r+") as f:
+        f.seek(0)
+        f.write(edited_line + pad + pad)
+    r_ip2, t_ip2, _, _ = transcript._tail_summary(inplace, transcript._stamp(inplace))
+    assert r_ip2 == "A" * 120 + "other-answer" and t_ip2 != t_ip1
+
     # Tail-window expiry: appending > _TAIL bytes of non-conversation records expires older
     # reply/turn/model/said_at so warm cache matches a cold read.
     exp = tmp_path / "expire.jsonl"
@@ -277,14 +292,21 @@ def test_watcher_has_any_viewer_gates_fast_poll(monkeypatch):
 
     asyncio.run(exercise_waiters())
 
-    # Prepublish on startup checks p.secret for brand-new panes so a password prompt shows
-    # its password field immediately on the first card.
+    # Prepublish checks p.secret for both brand-new panes and previously shown panes
+    # (so an existing pane that enters a password prompt as a second pane opens updates
+    # immediately rather than carrying over secret=False).
     published: list[list[dict]] = []
-    pane = tmux.Pane("s", "0", "w", "0", "%1", "sudo", "t", "/", pid="123", tty="/dev/pts/9")
+    pane_specs = [
+        ("s", "0", "w", "0", "%1", "sudo", "t", "/", "123", "/dev/pts/9"),
+    ]
+    secret_for = {"%1": False, "%2": False}
     monkeypatch.setattr(tmux, "server_running", lambda: True)
-    monkeypatch.setattr(tmux, "list_panes", lambda: [pane])
+    monkeypatch.setattr(
+        tmux, "list_panes",
+        lambda: [tmux.Pane(*sp[:8], pid=sp[8], tty=sp[9]) for sp in pane_specs],
+    )
     monkeypatch.setattr(tmux, "active_pane_id", lambda: "%1")
-    monkeypatch.setattr(tmux, "_password_prompt", lambda pid_id, tty, pid: True)
+    monkeypatch.setattr(tmux, "_password_prompt", lambda pid_id, tty, pid: secret_for[pid_id])
     monkeypatch.setattr(tmux, "capture_pane_for_tick", lambda p: "Password:")
     orig_pub = w._publish_states
 
@@ -294,7 +316,68 @@ def test_watcher_has_any_viewer_gates_fast_poll(monkeypatch):
 
     monkeypatch.setattr(w, "_publish_states", capture_pub)
     w._tick()
-    assert published and published[0][0]["secret"] is True
+    assert published and published[0][0]["secret"] is False
+
+    # Now %1 enters a password prompt at the same moment %2 opens -> prepublish refreshes %1.
+    published.clear()
+    secret_for["%1"] = True
+    pane_specs.append(("s", "0", "w", "1", "%2", "bash", "t", "/", "124", "/dev/pts/10"))
+    w._tick()
+    assert published and published[0][0]["pane_id"] == "%1" and published[0][0]["secret"] is True
+
+
+def test_demo_watcher_and_idle_peer_viewer_propagation(monkeypatch):
+    import httpx
+
+    from openbus import peers
+    from scripts.demo_server import DemoWatcher
+
+    # DemoWatcher must accept viewer=... on a second, versioned /api/state?v=1 hold.
+    dw = DemoWatcher()
+    monkeypatch.setattr(S.app.state, "watcher", dw, raising=False)
+    monkeypatch.setattr(S.app.state, "fleet", None, raising=False)
+    monkeypatch.setattr(S.app.state, "push", None, raising=False)
+    monkeypatch.setattr(S.app.state, "worktrees", None, raising=False)
+    monkeypatch.setattr(S, "STATE_HOLD_SECONDS", 0.01)
+    monkeypatch.setattr(tmux, "prefix_key", lambda: "C-b")
+    monkeypatch.setattr(side_by_side, "stamp", lambda: "s")
+    first = asyncio.run(S.get_state())
+    second = asyncio.run(S.get_state(v=first["version"]))
+    assert second["version"] == first["version"]
+
+    # Idle hub + peer: Fleet._follow sends bg=1 when hub has no viewer (keeping peer idle)
+    # and omits bg once a foreground viewer arrives on the hub.
+    hub_w = W.Watcher(target=None, use_llm=False)
+    peer_w = W.Watcher(target=None, use_llm=False)
+    seen_bg: list[str | None] = []
+
+    async def exercise_peer():
+        def handler(request: httpx.Request) -> httpx.Response:
+            bg = request.url.params.get("bg")
+            seen_bg.append(bg)
+            if not bg:
+                peer_w.note_deck_poll()
+            if len(seen_bg) == 1:
+                assert peer_w.has_any_viewer() is False
+                hub_w.note_deck_poll()
+            elif len(seen_bg) == 2:
+                assert peer_w.has_any_viewer() is True
+                raise asyncio.CancelledError
+            return httpx.Response(200, json={"version": len(seen_bg), "panes": []})
+
+        peer = peers.Peer(name="lab", url="http://lab.test", iap=False)
+        fleet = peers.Fleet([peer], has_viewer=hub_w.has_any_viewer)
+        await fleet.client.aclose()
+        fleet.client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        try:
+            await fleet._follow(peer)
+        except asyncio.CancelledError:
+            pass
+        finally:
+            await fleet.close()
+
+    asyncio.run(exercise_peer())
+    assert seen_bg == ["1", None]
 
 
 def test_telemetry_disabled_skips_server_uid(monkeypatch):
@@ -307,7 +390,8 @@ def test_telemetry_disabled_skips_server_uid(monkeypatch):
     telemetry.audit("send_keys", "%1", "local:127.0.0.1")
     assert calls == []
 
-    # When live telemetry IS enabled, _queue_live_round returns immediately without awaiting.
+    # When live telemetry IS enabled and blocked, live_frame() still returns immediately
+    # without waiting on telemetry or saturating the default executor used by capture_live.
     started = threading.Event()
     release = threading.Event()
 
@@ -317,17 +401,23 @@ def test_telemetry_disabled_skips_server_uid(monkeypatch):
 
     monkeypatch.setattr(telemetry, "live_enabled", lambda: True)
     monkeypatch.setattr(S, "_emit_live_round", slow_emit)
+    monkeypatch.setattr(tmux, "capture_live", lambda _pid: ("hello", 0, "0:1"))
+    monkeypatch.setattr(S.fit, "alternate", lambda _pid: False)
+    monkeypatch.setattr(
+        S.app.state, "watcher", W.Watcher(target=None, use_llm=False), raising=False,
+    )
 
-    async def check_nonblocking():
+    async def check_live_frame_nonblocking():
         t0 = time.monotonic()
-        S._queue_live_round(None, "%1", "s1", 0.1, changed=True, raw_bytes=42)
+        resp = await S.live_frame("%1", request=None, frame="", session="s1")
         elapsed = time.monotonic() - t0
-        assert elapsed < 0.2
+        assert resp["text"] == "hello"
+        assert elapsed < 0.5
         release.set()
         if S._LIVE_TELEMETRY_TASKS:
             await asyncio.gather(*list(S._LIVE_TELEMETRY_TASKS))
 
-    asyncio.run(check_nonblocking())
+    asyncio.run(check_live_frame_nonblocking())
     assert started.is_set()
 
 
@@ -490,3 +580,43 @@ def test_side_by_side_stamp_and_push_landed(tmp_path, monkeypatch):
     assert find_calls == 1
     assert len(sender.sent) == 2
     assert {s["title"] for s in sender.sent} == {"Ready: p1", "Ready: p2"}
+
+    # Nonzero exit with partial stdout keeps the affected folder eligible for retry AND
+    # preserves startup status so an already-complete recent page does not double-notify.
+    from datetime import UTC, datetime
+
+    scratch2 = tmp_path / "scratch2"
+    scratch2.mkdir()
+    recent_iso = datetime.now(UTC).isoformat()
+    for name in ("good", "bad"):
+        d = scratch2 / name
+        d.mkdir()
+        (d / "index.html").write_text(f"<h1>{name}</h1>")
+        (d / "meta.json").write_text(json.dumps({"title": name, "created": recent_iso}))
+    sender2 = FakeSender()
+    mgr2 = push.PushManager(
+        W.Watcher(target=None, use_llm=False),
+        store=push.PushStore(tmp_path / "subs2.json"),
+        sender=sender2,
+        scratch=scratch2,
+    )
+    partial_out = (
+        f"f 1000.0 {scratch2 / 'good' / 'index.html'}\0"
+        f"f 1000.0 {scratch2 / 'good' / 'meta.json'}\0"
+    ).encode()
+    partial_err = f"find: '{scratch2 / 'bad'}': Permission denied\n".encode()
+    monkeypatch.setattr(
+        subprocess, "run",
+        lambda args, *a, **kw: subprocess.CompletedProcess(args, 1, partial_out, partial_err)
+        if args and args[0] == "find" else real_run(args, *a, **kw),
+    )
+    mgr2.landed()
+    assert "good" in mgr2._mtimes and "bad" not in mgr2._mtimes
+    assert "bad" in mgr2._startup_pending
+    assert sender2.sent == []
+
+    # When permissions return on the next tick, "bad" is scanned as startup (old news): 0 pushes.
+    monkeypatch.setattr(subprocess, "run", real_run)
+    mgr2.landed()
+    assert "bad" in mgr2._mtimes and "bad" not in mgr2._startup_pending
+    assert sender2.sent == []

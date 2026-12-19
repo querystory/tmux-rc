@@ -31,6 +31,7 @@ import threading
 import time
 import urllib.error
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, nullcontext, suppress
 from dataclasses import replace
 from functools import partial
@@ -601,7 +602,7 @@ async def lifespan(app: FastAPI):
                                 google=google_quota.GoogleQuota())
     app.state.worktrees = Worktrees()
     app.state.pr_lines = PrLines()
-    app.state.fleet = Fleet.from_env()  # other machines' daemons, shown beside this one's panes
+    app.state.fleet = Fleet.from_env(has_viewer=app.state.watcher.has_any_viewer)
     tasks = [asyncio.create_task(app.state.usage.run(app.state.watcher)),
              asyncio.create_task(app.state.worktrees.run(app.state.watcher)),
              asyncio.create_task(side_by_side.run(app.state.watcher, names))]
@@ -1215,7 +1216,8 @@ async def live_frame(
 
     `session` is the client's per-page-load UUID: the summable spine for live-time /
     usage telemetry (see docs/design/live-telemetry.md). We stamp presence once per
-    round after the first successful capture and emit ONE telemetry record per round."""
+    round after the first successful capture and queue a best-effort telemetry record
+    on a dedicated background executor so telemetry never delays frame delivery."""
     started = time.monotonic()
     deadline = started + LIVE_HOLD_SECONDS
     stamped = False
@@ -1283,7 +1285,8 @@ def _note_live_poll(pane_id: str) -> None:
         logger.debug("live presence stamp failed", exc_info=True)
 
 
-_LIVE_TELEMETRY_TASKS: set[asyncio.Task] = set()
+_LIVE_TELEMETRY_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="live-telemetry")
+_LIVE_TELEMETRY_TASKS: set[asyncio.Future] = set()
 _LIVE_TELEMETRY_MAX_INFLIGHT = 32
 
 
@@ -1295,17 +1298,19 @@ def _queue_live_round(
     changed: bool,
     raw_bytes: int | None,
 ) -> None:
-    """Queue best-effort live telemetry off the frame response path, dropping if backed up."""
+    """Queue best-effort live telemetry on a dedicated pool off the frame response path,
+    dropping rounds if the telemetry pool is backed up."""
     if not telemetry.live_enabled() or len(_LIVE_TELEMETRY_TASKS) >= _LIVE_TELEMETRY_MAX_INFLIGHT:
         return
     actor = telemetry.tunnel_user(request) if request else None
-    task = asyncio.create_task(
-        asyncio.to_thread(
+    fut = asyncio.get_running_loop().run_in_executor(
+        _LIVE_TELEMETRY_POOL,
+        partial(
             _emit_live_round, None, pane_id, session, hold_s, changed, raw_bytes, actor=actor,
-        )
+        ),
     )
-    _LIVE_TELEMETRY_TASKS.add(task)
-    task.add_done_callback(_LIVE_TELEMETRY_TASKS.discard)
+    _LIVE_TELEMETRY_TASKS.add(fut)
+    fut.add_done_callback(_LIVE_TELEMETRY_TASKS.discard)
 
 
 def _emit_live_round(

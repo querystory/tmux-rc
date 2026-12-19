@@ -178,17 +178,32 @@ def _find_files(
     if cur:
         batches.append(cur)
     start = len(str(root)) + 1  # strings, not Paths: thousands of them, under the GIL too
+    root_prefix = str(root) + os.sep
     for batch in batches:
         try:
-            listed = subprocess.run(
+            proc = subprocess.run(
                 ["find", *(str(t) for t in batch), "-mindepth", "1", "-name", ".*", "-prune",
                  "-o", "(", "-type", "f", "-o", "-type", "l", ")", "-printf", r"%y %T@ %p\0"],
-                capture_output=True, check=False).stdout
+                capture_output=True, check=False)
+            listed = proc.stdout
         except OSError as e:  # no find or exec failure: record failed folders for retry
             logger.warning("scratch: cannot list %s: %s", batch[0], e)
             if failed is not None:
                 failed.update(t.name for t in batch)
             continue
+        if proc.returncode != 0 and failed is not None:
+            err_text = os.fsdecode(proc.stderr)
+            batch_names = {t.name for t in batch}
+            named = {
+                name
+                for part in err_text.split(root_prefix)[1:]
+                for name in batch_names
+                if part == name or (
+                    part.startswith(name)
+                    and part[len(name)] in (os.sep, "'", '"', ":", "\n", "\r", " ")
+                )
+            }
+            failed.update(named or batch_names)
         for row in listed.split(b"\0")[:-1]:
             kind, at, path = os.fsdecode(row).split(" ", 2)
             name, sub, _ = path[start:].partition("/")
