@@ -1233,6 +1233,27 @@ def test_server_handoff_lifecycle_guards_and_pending_lineage(tmp_path, monkeypat
         mp.setattr(server, "clear_trace", lambda: True)
         mp.setattr(stale, "expunged", lambda _sid: None)
 
+        # Stable symlink traversal (e.g. /work/current/../.claude where `current` points into
+        # another tree) must resolve `..` AFTER symlink resolution without raising 409.
+        tree_target = tmp_path / "other-tree"
+        (tree_target / "sub").mkdir(parents=True)
+        (tree_target / ".claude").mkdir()
+        (tree_target / "idx").mkdir()
+        work_dir = tmp_path / "work"
+        work_dir.mkdir()
+        (work_dir / "current").symlink_to(tree_target / "sub")
+        trav_sess = expunge.Session(
+            "claude", exp_sid,
+            work_dir / "current" / ".." / ".claude",
+            work_dir / "current" / ".." / "idx",
+            6400, "800",
+        )
+        pinned_trav, pinned_acct = server._pin_session(trav_sess)
+        assert pinned_trav is not None
+        assert pinned_acct == os.path.realpath(tree_target / ".claude")
+        assert pinned_trav.root == Path(os.path.realpath(tree_target / ".claude"))
+        assert pinned_trav.index == Path(os.path.realpath(tree_target / "idx"))
+
         # Switching the shared alias MID-PINNING must refuse 409 before closing the pane or
         # touching either account's transcript, history index, or brief.
         real_canon = handoff.canonical_account
