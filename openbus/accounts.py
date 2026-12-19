@@ -587,6 +587,9 @@ def copy_session(s: Session, target: Path, *, replace: bool = False) -> list[str
         raise ValueError("the session's files include a link, which could lead out of the account")
     if old and not replace:
         raise FileExistsError("that account already has this session")
+    def state() -> list:  # the target's copy as it stands: paths and when each last changed
+        return sorted((str(p), p.lstat().st_mtime_ns) for p in files(s, target))
+    before = state()
     # All of it is copied into a fresh private folder in the target first, the older copy
     # moved aside into it, and the new one put in place, so a failure at any step (a file
     # or database that can't be read, a full disk) leaves the older copy where it was.
@@ -606,7 +609,7 @@ def copy_session(s: Session, target: Path, *, replace: bool = False) -> list[str
             logs = dst.glob(LOGS.get(s.harness, "**/*.jsonl")) if src.is_dir() else [dst]
             for log in (p for p in logs if p.suffix == ".jsonl"):
                 _whole_records(log)
-        if running(s, target) or sorted(files(s, target)) != sorted(old):  # changed meanwhile
+        if running(s, target) or state() != before:  # opened, written or copied there meanwhile
             raise FileExistsError("that account's copy changed meanwhile: nothing was replaced")
         for here, there in [*((p, aside / p.relative_to(target)) for p in old),
                             *((new / p.relative_to(s.root), target / p.relative_to(s.root))
@@ -616,8 +619,14 @@ def copy_session(s: Session, target: Path, *, replace: bool = False) -> list[str
             done.append((here, there))
     except OSError:
         for here, there in reversed(done):  # the older copy back where it was
-            there.replace(here)
+            with contextlib.suppress(OSError):
+                there.replace(here)
+        if lost := [h for h, _ in done if not (h.exists() or h.is_relative_to(stage))]:
+            stage = None  # kept, with the older copy's files that could not go back
+            raise OSError(f"the older copy could not all be put back: {len(lost)} item(s) "
+                          f"are in {tilde(str(aside))}") from None
         raise
     finally:
-        shutil.rmtree(stage, ignore_errors=True)
+        if stage:
+            shutil.rmtree(stage, ignore_errors=True)
     return [p.name for p in moved]

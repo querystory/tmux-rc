@@ -4,6 +4,7 @@ fictional one under tmp_path; no credentials file is ever written or read."""
 import contextlib
 import json
 import os
+import shutil
 import sqlite3
 import stat
 import subprocess
@@ -918,7 +919,18 @@ def test_an_antigravity_conversation_moves_with_what_its_database_has_not_saved(
     monkeypatch.setattr(Path, "replace", full)
     with pytest.raises(OSError, match="No space"):
         accounts.copy_session(session, dst, replace=True)
+    def stuck(path, to):  # and the older copy can't all go back: it is kept, and said where
+        if "new" in path.parts or ("old" in path.parts and "brain" in path.parts):
+            raise OSError(13, "Permission denied")
+        return real(path, to)
+    monkeypatch.setattr(Path, "replace", stuck)
+    with pytest.raises(OSError, match="could not all be put back") as e:
+        accounts.copy_session(session, dst, replace=True)
     monkeypatch.setattr(Path, "replace", real)
+    kept = Path(str(e.value).rsplit(" are in ", 1)[1].replace("~", str(home), 1))
+    assert (kept / f"antigravity-cli/brain/{SID}/only-here.txt").read_text() == "kept"
+    real(kept / f"antigravity-cli/brain/{SID}", copied / f"brain/{SID}")  # by hand
+    shutil.rmtree(kept.parent)
     assert (copied / f"brain/{SID}/only-here.txt").read_text() == "kept"
     monkeypatch.setattr(accounts, "SNAPSHOT_S", -1)
     assert accounts.copy_session(session, dst, replace=True)

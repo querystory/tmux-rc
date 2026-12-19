@@ -1558,14 +1558,15 @@ def new_window(body: NewWindowBody, request: Request):
 def _on_account(entry: dict, account: str | None, session: str | None = None
                 ) -> str | list[str] | None:
     """The launcher's command, pinned to `account` (a listed profile's dir) if one is
-    asked for; None when that is no account of the launcher's provider, or for agy when
-    tmux puts the window's session on gcloud ADC, which would still bill the project."""
+    asked for; None when that is no account of the launcher's provider. Refused for agy
+    when tmux puts the window's session on gcloud ADC, which would still bill the project."""
     if account is None:
         return entry["command"]
     provider = entry.get("provider")
     if provider == "antigravity" and google_quota.adc(provider, {
             **tmux.show_env(), **(tmux.show_env(session) if session else {})}):
-        return None
+        raise HTTPException(409, "This tmux session runs Antigravity on gcloud (AGY_ADC_AUTH), "
+                                 "which bills the project: start it in another session.")
     profile = accounts.find(account, provider) if provider in accounts.PROVIDERS else None
     return profile and accounts.command(profile["provider"], profile["dir"], entry["command"])
 
