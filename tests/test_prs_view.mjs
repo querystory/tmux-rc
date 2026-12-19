@@ -1,0 +1,167 @@
+// A pull request's entry on the demo server: Merge where no session is known to take it, and
+// the same entry in a pane and on its question.
+// Needs the Makefile's Playwright (make screenshots installs it); skipped without it.
+import assert from "node:assert/strict";
+import test from "node:test";
+
+const browser = await import("../scripts/demo_browser.mjs").catch(() => null);
+
+test("a ready PR with no session open sends nothing until one is chosen, which is kept for its repository", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
+  const demo = await browser.startDemo();
+  try {
+    const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, (p) => p.route("**/api/prs", async (route) => {
+      const response = await route.fetch(), data = await response.json();
+      Object.assign(data.prs.find((p) => p.number === 377), { pane: null });
+      await route.fulfill({ json: data });
+    }));
+    const line = (n) => page.locator("article", { hasText: `#${n}` }), what = () => page.textContent("#send-what");
+    for (const n of [377, 412, 81]) await line(n).locator("[data-pr-open]").click(); // its Merge is in the opened line
+    await line(377).getByRole("button", { name: "Merge" }).click();
+    await page.waitForTimeout(700); // past the half second Send always waits
+    assert.match(await what(), /to which session\?$/);
+    assert.ok(await page.isDisabled("#send-go") && await page.isDisabled("#send-edit"));
+    await page.click("#send-to-picker summary");
+    await page.locator("#send-to-picker label", { hasText: "eval harness" }).click();
+    assert.match(await what(), /to eval harness\?$/);
+    await page.waitForFunction(() => !document.querySelector("#send-go").disabled);
+    await page.click("#send-cancel");
+    for (const [n, to] of [[412, "eval harness"], [81, "screenshot refresher"]]) { // of its repository, and of another
+      await line(n).getByRole("button", { name: "Merge" }).click();
+      assert.ok((await what()).endsWith(`to ${to}?`), await what());
+      await page.click("#send-cancel");
+    }
+    assert.equal(await line(377).getByRole("button", { name: "Resume its session" }).count(), 1);
+  } finally { await demo.close(); }
+});
+
+test("a long press selects Ready lines, and Merge sends each to its own session after a confirm by session", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
+  const demo = await browser.startDemo();
+  try {
+    const sent = [];
+    const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, (p) => p.on("request", (r) => r.url().endsWith("/compose") && sent.push(r.url())));
+    const line = (n) => page.locator(".prs-view article", { hasText: `#${n}` }), bar = page.locator(".pr-pick");
+    await line(414).waitFor();
+    assert.deepEqual([await line(414).locator(".pr-s, .pr-do button, .pr-from a").count(), await line(398).locator(".pr-s").count()], [0, 1]); // a disc, not the pill, Merge or the session
+    await line(414).locator("a.pr-disc").click(); // the disc opens its session
+    await page.waitForFunction(() => location.hash.includes("pane=%2548"));
+    await page.goBack();
+    const at = await line(414).locator(".pr-name").boundingBox();
+    await page.mouse.move(at.x + 40, at.y + 8); await page.mouse.down(); await page.waitForTimeout(700); await page.mouse.up();
+    assert.equal(await page.locator(".prs-view .pr-body").count(), 0); // the press picked it, opened nothing
+    await line(413).locator(".pr-name").click();
+    await line(412).locator("a.pr-disc").click(); // in select mode the disc is a tick
+    await line(398).locator(".pr-name").click(); // not Ready: dimmed, and not picked
+    assert.deepEqual([await bar.locator("span").textContent(), await bar.locator("[data-pick=merge]").textContent(), await page.locator(".pr-picked").count()], ["3 selected", "Merge 3", 3]);
+    await bar.locator("[data-pick=merge]").click();
+    const groups = await page.locator(".pr-confirm section").evaluateAll((all) => all.map((s) => [s.querySelector("h3").textContent, [...s.querySelectorAll("p")].map((p) => p.textContent.match(/#\d+/)[0]).sort()]));
+    assert.deepEqual(groups.toSorted(), [["e2e triage", ["#412"]], ["refunds", ["#413", "#414"]]].toSorted()); // #413 and #414 are both refunds'
+    await page.click(".pr-confirm [data-pick=go]");
+    await page.waitForFunction(() => document.querySelectorAll(".pr-picked").length === 0);
+    assert.ok(await bar.isHidden());
+    for (let i = 0; sent.length < 3 && i < 100; i++) await page.waitForTimeout(100); // sent one after another
+    assert.deepEqual(sent.map((url) => decodeURIComponent(url).match(/%\d+/)[0]).sort(), ["%48", "%48", "%9"]); // one merge each, to its own session
+  } finally { await demo.close(); }
+});
+
+test("a search finds a folded pull request by its number, and clearing it puts the page back", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
+  const demo = await browser.startDemo();
+  try {
+    const page = await demo.open(browser.PHONE, "light", "#view=prs"), box = page.getByLabel("Find a pull request");
+    const lines = page.locator(".prs-view .pr-entry:visible");
+    await lines.first().waitFor();
+    const before = await lines.count(), first = () => page.locator('[data-group="ready"] .pr-name').first().textContent();
+    const latest = await first();
+    await page.click("#prs-sort-picker summary");
+    await page.locator("#prs-sort-picker label", { hasText: "Waiting longest" }).click();
+    assert.notEqual(await first(), latest);
+    assert.equal(await page.evaluate(() => localStorage.getItem("tmuxrc-prs-sort")), "waiting");
+    await box.fill("#401"); // no pane has it: it is in the folded line
+    assert.deepEqual([await lines.count(), /#401/.test(await lines.first().textContent())], [1, true]);
+    await box.fill("zzz");
+    assert.match(await page.locator(".pr-none").textContent(), /^Nothing matches "zzz"/);
+    await page.click(".prs-view .search-clear");
+    assert.equal(await lines.count(), before);
+  } finally { await demo.close(); }
+});
+
+test("a repository that can't be fetched is named on the page and in its entry, until it can", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
+  const demo = await browser.startDemo();
+  try {
+    let ago = 10800;
+    const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, (p) => p.route("**/api/prs", async (route) => {
+      const response = await route.fetch(), data = await response.json(), now = await p.evaluate(() => Date.now() / 1000);
+      for (const pr of data.prs) pr.stale = ago && pr.repo.endsWith("/shop-api") ? now - ago : null;
+      await route.fulfill({ json: data });
+    }));
+    const line = page.locator(".prs-view article", { hasText: "#398" }), said = line.locator(".pr-late"), again = () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await line.locator("[data-pr-open]").click();
+    assert.equal(await page.textContent(".pr-behind"), "Lines may be old. Can't update from GitHub: example-org/shop-api (last 3 h ago).");
+    assert.equal(await said.textContent(), "These lines may be old. Can't update example-org/shop-api from GitHub (last 3 h ago).");
+    const link = line.getByRole("link", { name: "on GitHub" });
+    await link.focus();
+    ago = 14400;
+    await again();
+    await said.filter({ hasText: "4 h" }).waitFor();
+    assert.ok(await link.evaluate((a) => a === document.activeElement)); // an older age redraws nothing else
+    ago = 0;
+    await again();
+    await said.waitFor({ state: "hidden" });
+    assert.ok(await link.evaluate((a) => a === document.activeElement));
+    assert.ok(await page.locator(".pr-behind").isHidden());
+  } finally { await demo.close(); }
+});
+
+test("a question's pull request opens where it is asked, and reads a file's changes only on a tap", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
+  const demo = await browser.startDemo();
+  try {
+    const asked = [], diffs = [];
+    const page = await demo.open(browser.PHONE, "light", "#pane=%2548", undefined, async (p) => {
+      await p.route("**/api/prs?**", async (route) => { // the export doesn't know #414
+        asked.push(route.request().url());
+        const response = await route.fetch(), data = await response.json();
+        await route.fulfill({ json: { ...data, prs: data.prs.filter((pr) => pr.number !== 414) } });
+      });
+      p.on("request", (r) => r.url().includes("/api/prs/diff") && diffs.push(r.url()));
+    });
+    const entry = page.locator("#ask-link .pr-entry");
+    await entry.waitFor();
+    assert.equal(await entry.count(), 1);
+    assert.match(await page.locator("#ask-link > a").textContent(), /Refund button/); // still its link, with nothing to open
+    assert.match(await page.locator("#pr-links > *").first().textContent(), /Refund button|Partial refunds/);
+    assert.equal(await page.locator("#ask-link .pr-do button").count(), 0); // the question has its own answers
+    await entry.locator("[data-pr-open]").click();
+    assert.equal(await page.locator("#pr-links .pr-body").count(), 0); // open there, not in the list under it
+    assert.equal(diffs.length, 0);
+    const file = entry.locator(".pr-file").first();
+    for (let i = 0; i < 3; i++) await file.locator("summary").click(); // opened, shut, opened
+    await entry.locator(".pr-diff").waitFor();
+    assert.equal(diffs.length, 1);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
+    assert.deepEqual(await page.locator("#pr-links .pr-from").allTextContents(), ["", "Merge"]); // a ready one in the pane's list has it; #414 has only its lines
+    await page.locator("#pr-links").getByRole("button", { name: "Merge" }).click();
+    assert.match(await page.textContent("#send-what"), /^Send "merge https:.*\/413" to refunds\?$/); // the pane you are in
+    assert.ok(!await page.isVisible("#send-to-picker")); // whoever its repository's merges go to from the list
+    await page.click("#send-cancel");
+    assert.equal(await page.locator("#pr-links .pr-body").count(), 0); // and that opened nothing
+    for (const open of [1, 0]) { // its arrow opens it, and shuts it
+      const arrow = page.locator("#pr-links .pr-do").first();
+      await arrow.evaluate((el) => el.scrollIntoView({ block: "center" }));
+      const at = await arrow.boundingBox();
+      await page.mouse.click(at.x + at.width - 10, at.y + at.height / 2);
+      assert.equal(await page.locator("#pr-links .pr-body").count(), open);
+    }
+    await page.evaluate(() => { location.hash = "#pane=%259"; });
+    await page.locator("#pr-links .pr-entry", { hasText: "#412" }).waitFor();
+    await page.evaluate(() => { location.hash = "#pane=%2548"; });
+    await entry.waitFor();
+    await entry.locator(".pr-diff").waitFor(); // drawn anew, the file being read is still open
+    assert.equal(diffs.length, 1);
+    await file.locator("summary").click();
+    await page.evaluate(() => { document.querySelector("#ask-link .pr-entry")._paint(); });
+    assert.equal(await file.evaluate((d) => d.open), false); // and one shut stays shut
+    await page.evaluate(() => { window.drawn = document.querySelector("#ask-link .pr-entry"); });
+    for (const view of ["terminal", "summary"]) await page.click(`#view-${view}`);
+    assert.ok(await page.evaluate(() => drawn.isConnected)); // drawn again in place: a tap or an answer under way isn't lost
+    assert.equal(asked.filter((url) => url.includes("413")).length, 1); // a minute's answer, however often it is opened
+  } finally { await demo.close(); }
+});

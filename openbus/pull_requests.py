@@ -1,0 +1,326 @@
+"""The Pull requests page's data (GET /api/prs): the pull requests that come from the panes, each
+one's state and why, how much it changes, and the session to go back to.
+
+The panes say which: those a pane works on, and those a session open in one opened. Each is
+kept after its pane closes, until it merges or closes, so the work isn't lost; which of them
+are listed and which folded is place()'s. What GitHub says of a PR is looked up in an export
+(pr_export.py), and what it changes in local git (pr_git.py)."""
+from __future__ import annotations
+
+import logging
+import time
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from threading import Event
+
+from . import agent_history, tmux
+from .history import AGENT_TOOLS
+from .pr_export import COPILOT, Export, bot
+from .pr_git import Clones, running
+from .pr_lines import patch
+from .scratch import load, save
+from .worktrees import holding
+
+logger = logging.getLogger(__name__)
+EVERY = 25  # seconds between two looks at the export and the branches, while the page is open
+INDEX = 300  # and at what the open sessions opened
+# One word per state, everywhere.
+STATES = {"call": "Your call", "ready": "Ready", "notlive": "Not live", "fix": "Needs a fix",
+          "wait": "Waiting"}
+SHOTS = 6  # screenshots shown of one, the largest changes
+DECIDE = ("call", "ready")  # the user's move
+
+
+def place(state: str, on_pane: bool) -> str:
+    """The group a PR is in: its state's, for one the user can decide on that a pane is working
+    on; every other is in "more", one folded line."""
+    return state if on_pane and state in DECIDE else "more"
+
+
+def facts(row: dict, git: dict | None) -> dict:
+    """A PR's row of the export with what its reviews and its branch come to. `git` is what its
+    clone says (Clones.facts), None without one: then nothing is known of its commits, so no
+    review is taken to stand for them."""
+    reviews, author = row["reviews"], row["author"]
+    def covers(r: dict) -> bool: return bool(git) and r["at"] >= git["wrote_at"]
+    people, stands = {}, set()  # each other person's last decisive review, else their last
+    for r in reviews:  # comment; and whose came after the last commit
+        if not bot(r["who"]) and r["who"] != author and (
+                r["said"] in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED")
+                or r["who"] not in people):
+            people[r["who"]] = r["said"]
+            (stands.add if covers(r) else stands.discard)(r["who"])
+    # Anyone can write the marker: a round is its app's, or the author's own run of it.
+    rounds = [r for r in reviews if r["round"] and (bot(r["who"]) or r["who"] == author)]
+    last = rounds[-1] if rounds else {"impact": None}
+    bots = rounds + [r for r in reviews if r["who"] == COPILOT]
+    return {
+        **row, "impact": last["impact"] and {"lines": last["impact"], "older": not covers(last)},
+        "people": people, "stands": stands, "reviewed": bool(bots),
+        "clean": any(covers(r) for r in bots),
+        # How long the user has been waited on: since anyone wrote or reviewed.
+        "since": max([row["opened_at"], git["wrote_at"] if git else 0]
+                     + [r["at"] for r in reviews]),
+        # With no clone to count by kind, the export's totals.
+        **(git or {"at": "", "head": "", "size": {"all": row["lines"]}, "files": [], "areas": [],
+                   "flags": [],
+                   "conflicts": False, "stacked": False}), "local": bool(git)}
+
+
+def unlisted(repo: str, number: int, title: str | None = None) -> dict:
+    """The facts of a pane's PR the export doesn't hold, or that has not been looked up yet:
+    that there is one."""
+    return {"repo": repo, "number": number, "title": title or f"{repo}#{number}", "state": "OPEN",
+            "url": f"https://github.com/{repo}/pull/{number}", "size": {}, "files": [], "areas": [],
+            "flags": [], "impact": None, "moved": None,
+            "at": "", "head": "", "since": 0, "people": {}, "unlisted": True}
+
+
+def status(f: dict) -> tuple[str, str]:
+    """(state, why) of a PR (facts): the one open question is the user's to settle."""
+    state, why = _status(f)
+    if state == "ready" and f["threads"] is None:
+        return "call", "over 100 review threads; can't tell if all are resolved"
+    return state, why
+
+
+def _status(f: dict) -> tuple[str, str]:
+    """status(), but for threads that can't be counted. What its session can fix comes first:
+    no one else's move helps until then. One whose only next step is to ask for a review is no
+    decision, so it waits: counted as one, it buried the real ones."""
+    people = f["people"]
+    if f.get("unlisted"):
+        return "wait", "not in the export yet"
+    approved = [who for who, said in people.items() if said == "APPROVED"]
+    blocked = [who for who, said in people.items()
+               if said == "CHANGES_REQUESTED" and who not in f["asked"]]
+    if f["draft"]:
+        return "wait", "draft: its session is still building it"
+    if f["conflicts"]:
+        return "fix", f"conflicts with {f['base']}"
+    if (f["threads"] or 0) > 0:
+        return "fix", f"{f['threads']} unresolved thread{'s' * (f['threads'] != 1)}"
+    if blocked:
+        return "fix", f"changes requested by {', '.join(blocked)}"
+    if f["stacked"]:  # GitHub asks no approval to merge there, so it looks ready
+        return "wait", f"goes into {f['base']}, which merges first"
+    # GitHub's own decision settles whether an approval still stands; where it makes none,
+    # one given before the latest commits does not.
+    if f["decision"] == "APPROVED" or (
+            f["decision"] is None and not f["asked"] and f["stands"] & set(approved)):
+        return "ready", f"approved by {', '.join(approved) or 'review'}"
+    if f["asked"]:
+        return "wait", f"review by {', '.join(f['asked'])}"
+    if f["decision"] is None and f["clean"] and not approved:
+        return "ready", "reviewed and clean, no approval needed"
+    if people:
+        return "call", f"{', '.join(approved or people)} reviewed an earlier version"
+    if not f["reviewed"]:
+        return "wait", "no review yet"
+    if f["decision"] is None:
+        return "wait", "new commits have not been reviewed" if f["local"] else \
+            "its branch is in no clone here, so newer commits can't be ruled out"
+    return "wait", "not sent for human review"
+
+
+def _refs(states: list[dict]) -> dict[tuple[str, int], dict]:
+    """{PR: its entry} of the panes' own lists."""
+    return {(q["repo"].lower(), q["number"]): q for s in states for q in s.get("prs") or []}
+
+
+def key_of(link: str) -> tuple[str, int] | None:
+    """The PR a GitHub link is to."""
+    repo, _, number = link.removeprefix("https://github.com/").partition("/pull/")
+    return (repo.lower(), int(number)) if repo.count("/") == 1 and number.isdecimal() else None
+
+
+class Board:
+    """What the page shows, kept by one thread: read() answers with the last of it and starts
+    the next look when one is due, so nothing is read unless someone asks."""
+
+    def __init__(self, store: Path, root: Path, export: Export):
+        self.store = store  # {"owner/name#8": the session to go back to}, of the PRs tracked
+        self.export, self.clones = export, Clones(store.with_name("pr-fetched.json"))
+        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pr-board")
+        self._stopping = Event()
+        # Now, as the daemon starts: what the checkout moves to later is not what runs.
+        self._running = self._pool.submit(running, root)
+        self._looking, self._looked, self._indexed = None, 0.0, 0.0
+        self._found: dict[tuple[str, int], dict] = {}
+        self._panes: dict[str, str] = {}  # session -> the pane it is open in
+        self._openers: dict[tuple[str, int], tuple[str, float]] = {}  # agent_history.opened's
+        self._failed, self._complete, self._finished = "", False, set()
+
+    def close(self) -> None:
+        self._stopping.set()
+        self._pool.shutdown(wait=False, cancel_futures=True)
+
+    def read(self, states: list[dict], rows: list[dict] | None, every: float = EVERY) -> dict:
+        """The tracked PRs, from the panes' `states`; `rows` is the worktree scan's. The panes'
+        own are there at once, by name, and filled in as they are looked up. `failed` is why
+        the export can't be read, if it can't: what was found last stands. The next look is due
+        `every` seconds after the last: a place that shows a PR or two can wait longer. With
+        `rows` None, as the scan has yet to finish, none starts: without its clone, a PR's commits
+        are unknown and its state comes out wrong."""
+        if rows is not None and time.time() >= self._looked + every \
+                and not self._stopping.is_set() \
+                and (self._looking is None or self._looking.done()):
+            self._looking = self._pool.submit(self._look, states, rows)
+        named = {} if self._complete else {
+            key: unlisted(q["repo"], q["number"], q.get("title"))
+            for key, q in _refs(states).items() if key not in self._finished}
+        # `stale` first: a look that ends between the two leaves one too many, not too few.
+        return {"stale": self.clones.stale() if self.export.source else {},
+                "prs": {**named, **self._found}, "panes": self._panes,
+                "openers": self._openers, "read_at": self.export.at,
+                "complete": self._complete, "failed": self._failed,
+                "configured": bool(self.export.source)}
+
+    def _look(self, states: list[dict], rows: list[dict]) -> None:
+        try:
+            self._failed = ""
+            tracked = {(key.partition("#")[0], int(key.partition("#")[2])): sid
+                       for key, sid in load(self.store, {}).items()}
+            for key, q in _refs(states).items():
+                tracked[key] = q.get("session") or tracked.get(key)
+            self._fill(tracked, rows, states)
+            # Last, as it takes longest and only fills the folded line.
+            if time.time() - self._indexed >= INDEX:
+                self._index()
+                self._indexed = time.time()
+                if opened := {k: sid for k, (sid, _) in self._openers.items()
+                              if sid in self._panes and k not in tracked}:
+                    tracked = {**opened, **tracked}
+                    self._fill(tracked, rows, states)
+            self._complete = True
+            # The network after all of that, so nothing known here waits for it.
+            for _ in self._fetched(tracked, states):
+                self._fill(tracked, rows, states)
+        except Exception:
+            logger.warning("pull requests: can't be read", exc_info=True)
+            self._failed = "the pull requests can't be read"
+        self._looked = time.time()
+
+    def diff(self, repo: str, number: int, at: str, path: str) -> dict | None:
+        """A file's changed lines (patch): only of a PR kept here, and a file it changes."""
+        return patch(self._found.get((repo.lower(), number)), at, path)
+
+    def _index(self) -> None:
+        """Which session opened each PR, and which are open in a pane."""
+        agent_history.reconcile()  # who opened what since: Codex has no hook for it
+        live = (agent_history.live() or {}).get("sessions") or {}
+        pids = dict(tmux.rows("list-panes", "#{pane_id}\t#{pane_pid}"))
+        self._panes = {sid: pane for sid, run in live.items()
+                       if (pane := tmux.running_pane(run, pids.get(run.get("tmux_pane"))))}
+        out = {}
+        for link, opener in agent_history.opened().items():
+            if key := key_of(link):
+                out[key] = opener
+        self._openers = out
+
+    def _shown(self, repo: str, states: list[dict]) -> set[int]:
+        """The repository's PRs whose screenshots are shown: open, on a pane, with some moved."""
+        on_panes = _refs(states)
+        return {k[1] for k, row in self.export.prs.items() if k[0] == repo and k in on_panes
+                and row["moved"] and row["state"] == "OPEN"}
+
+    def _fetched(self, tracked: dict[tuple[str, int], str | None],
+                 states: list[dict]) -> Iterator[None]:
+        return self.clones.refresh({repo: self._shown(repo, states) for repo, _ in tracked}
+                                   if self.export.source else {}, self._stopping)
+
+    def _fill(self, tracked: dict[tuple[str, int], str | None], rows: list[dict],
+              states: list[dict]) -> None:
+        """Look the `tracked` PRs up in the export and in local git, and keep those still open."""
+        if self.export.source:
+            try:
+                self.export.look_up(set(tracked))
+            except (OSError, ValueError, LookupError, TypeError) as e:  # gone, or changed
+                if not self.export.failed:  # it has said so
+                    logger.warning("pull request export: %s", e)
+                self._failed = "the export can't be read"
+            else:
+                self._failed = "the export can't be read" if self.export.failed else ""
+        on_panes, found, here = _refs(states), {}, self._running.result()
+        self.clones.find(rows, {repo for repo, _ in tracked})
+        on_branch = {(at["key"], at["branch"]): s["pane_id"] for s in sorted(
+                         states, key=lambda s: float(s.get("last_activity_at") or 0))
+                     if s.get("tool") in AGENT_TOOLS and (at := holding(rows, s.get("cwd")))}
+        for repo in sorted({repo for repo, _ in tracked}):
+            if self._stopping.is_set():
+                return
+            shot = self._shown(repo, states)
+            clone = self.clones.look(repo) if self.export.source else None
+            for key in (k for k in tracked if k[0] == repo):
+                if row := self.export.prs.get(key):
+                    found[key] = facts(row, self.clones.facts(repo, row["base"], row["branch"])
+                                       if row["state"] == "OPEN" else None)
+                elif q := on_panes.get(key):
+                    found[key] = unlisted(q["repo"], key[1], q.get("title"))
+                if key in found:
+                    has = self.clones.shots(*key) if key[1] in shot else {}
+                    found[key]["shots"] = [[name, has[name]] for name in found[key]["moved"] or ()
+                                           if name in has][:SHOTS]
+                    found[key] |= {
+                        "kept": tracked[key],
+                        "on_branch": on_branch.get((clone, found[key].get("branch"))),
+                        "live": not here or here[0] != repo or found[key]["head"] in here[1]}
+            if not self._complete:  # a first look shows as it goes
+                self._finished |= {k for k, f in found.items() if f["state"] != "OPEN"}
+                self._found |= {k: f for k, f in found.items() if f["state"] == "OPEN"}
+        self._finished = {k for k, f in found.items() if f["state"] != "OPEN"}
+        self._found = {k: f for k, f in found.items() if f["state"] == "OPEN"}
+        # One on no pane that the export doesn't list may be long finished: forgotten, unless
+        # the export couldn't be read.
+        gone = self._finished | (set() if self._failed else tracked.keys() - found.keys())
+        keep = {f"{k[0]}#{k[1]}": sid for k, sid in tracked.items() if k not in gone}
+        if keep != load(self.store, {}):
+            save(self.store, keep)
+
+
+def whose(f: dict, opener: tuple[str, float] | None, panes: dict[str, str],
+          lister: str | None) -> dict:
+    """Who a PR leads to: the pane on its branch, as who last worked on it, else the session that
+    opened it; one that ended can be resumed. Only with no opener known is it a pane that lists it,
+    and the page says so: a coordinator's screen is full of PRs it never worked on."""
+    sid = opener[0] if opener and opener[1] <= f.get("opened_at", opener[1]) else None
+    if (pane := f.get("on_branch") or panes.get(sid)) or sid:
+        return {"pane": pane, "session_id": sid, "listed": False}
+    return {"pane": lister or panes.get(f.get("kept")), "session_id": f.get("kept"), "listed": True}
+
+
+def report(read: dict, states: list[dict], of: set[tuple[str, int]] | None = None) -> dict:
+    """What GET /api/prs answers, from `read` (Board.read) and the panes' `states`: those the
+    user can decide on first, by how long they have waited. `of` is the PRs wanted, if not all."""
+    on_panes, here = {}, {s["pane_id"] for s in states}
+    panes = {sid: pane for sid, pane in read["panes"].items() if pane in here}
+    for s in sorted(states, key=lambda s: float(s.get("last_activity_at") or 0)):
+        now = _refs([{"prs": s.get("working_prs")}])
+        for key in _refs([s]):  # the pane on it now, else the last to be active
+            if key in now or key not in on_panes or not on_panes[key][1]:
+                on_panes[key] = (s["pane_id"], key in now)
+    out = []
+    for key, f in read["prs"].items():
+        if of is not None and key not in of:
+            continue
+        state, why = status(f)
+        if state == "ready" and not f["live"]:
+            state, why = "notlive", "ready, but its latest commit is not in the running copy"
+        out.append({**{k: f[k] for k in ("repo", "number", "title", "url", "size", "areas", "since",
+                                         "flags", "impact", "at")},
+                    "files": len(f["files"]), "shots": f.get("shots", []),
+                    "moved": None if f["moved"] is None else len(f["moved"]),
+                    "changed": f["files"][:60] if of or key in on_panes else [],
+                    "state": state, "why": why, "group": place(state, key in on_panes),
+                    "stale": read["stale"].get(key[0]),  # its clone can't be fetched (Clones.stale)
+                    "people": list(f["people"]), "threads": f.get("threads", 0),
+                    # Not before the index was read: a lister would pass for its session.
+                    **(whose(f, read["openers"].get(key), panes, on_panes.get(key, (None,))[0])
+                       if read["complete"] else {"pane": None, "session_id": None,
+                                                 "listed": False})})
+    # The longest wait first where the user decides; then what moved last.
+    out.sort(key=lambda p: (p["group"] == "more", p["state"] not in DECIDE,
+                            p["since"] if p["state"] in DECIDE else -p["since"]))
+    return {"prs": out, "states": STATES, **{k: read[k] for k in (
+        "read_at", "complete", "failed", "configured")}}

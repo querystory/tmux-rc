@@ -1,0 +1,151 @@
+# Pull requests
+
+Status: the list and what a change does are built. Deciding on it from the page comes next.
+
+## What it lists
+
+The pull requests that come from the panes: those on a pane's own list (the watcher's), and
+those a session open in a pane opened (the agent-history index's). One stays after its pane
+closes, until it merges or closes, so work isn't lost when a session ends. It is never a list of
+everything open under the user's name: with many open, old drafts bury the few that matter.
+
+The open part is the user's move: a pull request on a pane's list that is Ready or Your call,
+the last touched first, as that is the one in mind (or the longest wait, or the fewest lines: it is
+the user's pick, kept on the device). The rest are behind one folded line that counts them, finished work
+first, so nothing done is out of sight as a number. That rule is one function (`place`), as it
+is the part most likely to change.
+
+A search looks through all of them, the folded ones too, as a number is what people have in hand
+and it may be on any. It searches what the panes brought here, not GitHub.
+
+Each is one line that compares at a glance: lines added and removed and how long it has waited.
+A tap opens it on its one move and its session. The move drafts a line for the session, and only
+the user's tap in the send sheet sends it: the daemon merges nothing. Full cards were tried first
+and read as a wall of text.
+
+## Merging several at once
+
+A Ready line shows its session's agent as a small disc where the Ready pill was; inside the Ready
+group the pill only repeated the heading. Tapping the disc goes to the session. Holding a line
+starts select mode: the discs become ticks, a tap picks a line, and a bar above the tabs counts
+the picks and offers Merge. Lines that aren't Ready are dimmed and can't be picked. The confirm
+lists the picks under the session each goes to, so a wrong destination is seen before anything
+is sent; each pick then goes as its own message, the same one its Merge button sends, so there is
+one merge path to trust. Merge and the session name left the shut lines: the user's rule was that
+nothing takes width from the title.
+
+The other mocks lost on that rule or on reach. A to D put a tick column or a button beside every
+line, which narrowed every title for an action used a few times a day. F put an empty circle in
+the pill's place, which costs the same width as the disc but says nothing until tapped, and moves
+the session one tap deeper. G added nothing and relied on a hold alone, which nobody finds
+without a hint, and the hint is one more line on the page.
+
+## What a change does
+
+Size says how much there is to read, not what is at stake. Three things do, and each shows on the
+line only where there is something to weigh, as a page where every line says "none" hides the one
+that matters:
+
+- **Impact**, from the newest qs-review round: complexity, what can't be undone, AI cost and
+  speed, a word each. A model wrote it, so it is shown as a word from a fixed list with its reason
+  escaped and cut short, and a table that isn't whole counts as not reported. It says when it
+  judged an older commit. "Irreversible: none" reads "none found", its weakest answer.
+- **Flags** for what a changed file proves by its path: a prompt, a lock file, a workflow.
+- **The screen before and after**, from CI's screenshot comment. The comment names what moved and
+  git holds the images (`refs/screenshots/pr-<N>`), fetched with the branches for the pull
+  requests on a pane's list that moved something, and no others. Where CI compared and nothing
+  moved the page says so; without a comment it says nothing, as it can't know.
+
+## Where it opens
+
+The same entry (`pr-entry.js`) is on this page, in a pane's overview among its pull requests, and
+on the question of a session that asks about one, above the answers, in its pane and on its Needs
+you card. A question is where the decision is made, and a link to GitHub there was all it had to
+go on. There it is text, never a shape: on a card a shape is an answer that gets sent, and drawn
+as one the line read as an action. The question keeps its own answers: a second Merge beside them would be two ways to say
+one thing. In a pane's overview a ready one has Merge, which asks the pane you are in, as any
+message typed there would go. A question is about the pull request it links and any of the pane's it names by number.
+
+Opened, an entry reads in the order a change is judged: lines, impact, the screen before and
+after, then its files, each opening on its changed lines. Those come out of local git one file at
+a time, on the tap, and only for a file the pull request changes; a long one is cut, and says by
+how much. One that is merged stays the link it was. In a pane's overview an open one the export
+hasn't got, or any with no export set, is the same entry with what its clone alone can say: its
+lines, files and their changes ([pr-lines](pr-lines.md)), and no word for what isn't known.
+
+A pane waits for none of this: it shows the link, asks for its own few, and draws the entry when
+they come, at most once a minute for each. Such an ask has everything looked up again only every
+five minutes, where the page itself does so every half.
+
+## The session a line leads to
+
+It is where Merge goes, so it has to be one that knows the work. In order:
+
+1. **An agent's pane on its branch**: the best sign of who last worked on it.
+2. **The session that opened it**, by the agent-history index, a subagent's counted
+   as its parent's. The index links one to every session that touched it, so this is the first
+   of them to have started, and none if even that began after the pull request did.
+3. **A pane that lists it**, only with no opener known. Its session button then says "Listed in": a session that
+   surveys pull requests has them all on screen and wrote none of them.
+
+Where the opener has ended, its line opens to Resume it, and Merge is still there: what is ready
+can always be merged from its line. The send sheet then opens on the session last picked for
+that repository, or on nobody, and can't send until one is chosen.
+
+Until the index has been read, no session is named. The user can pick another in the send sheet:
+one who coordinates a repository's merges, say. The pick is remembered per repository on that
+device, while that pane lives.
+
+## Where it looks
+
+Not GitHub's API, whose quota a page that refreshes would keep drawing on. Instead:
+
+- **An export** (`TMUXRC_PR_EXPORT`): two CSV files some job keeps fresh, `github_prs.csv` with a
+  row for each pull request and `activity.csv` with one for each review and comment. It is a lookup by
+  repository and number for what the panes brought, never a source of pull requests. A folder
+  is read when its files change; a bucket is looked at every fifteen minutes at most, and copied
+  when its files are new. The watcher's own lookup of titles reads the same export.
+- **Local git**, in the clones the panes work in or beside them: sizes, conflicts, and when the
+  branch was last written to, after one ordinary fetch every five minutes at most. What the clones
+  already hold is shown first, and they are fetched side by side after it: one whose login waits on
+  a locked keyring once held every other up for two minutes. A clone that can't be fetched keeps
+  its lines, as old ones beat none, but the page names it and when a fetch last worked: lines that
+  look current and aren't are worse than either. That time is the app's own last fetch, kept over a
+  restart; an agent may have fetched since, so the page says "may be old". Git is asked
+  by one module for this and for pr-lines, so what keeps a clone safe is written once. Only the
+  base differs: the export names the branch a pull request goes into, so one that conflicts,
+  which GitHub makes no test merge of, still has its size here.
+
+Both only while someone looks. The export is minutes old, which the page says, and has no word
+on CI, which it says too rather than guess. The first answer is the panes' list as the watcher
+knows it, at once; the lookups fill it in, and the session index, the slowest, comes last.
+
+## What "clean" means
+
+A review counts only where nothing was written after it, and merging the base in writes nothing
+of the branch's own. The export has no commit for a review, so this goes by time: a commit made
+before a review and pushed after it passes unseen. That holds for qs-review too,
+however many rounds it had. GitHub's own decision on approvals, where it makes one, is used as is.
+
+A pull request into a branch that is no main one waits for that one: GitHub asks for no approval
+to merge there, so it would otherwise look ready. Where the daemon runs an integration branch
+(open work merged together for testing), a clean one whose last commit is not in there is **Not
+live**: nobody has run it yet.
+
+## Kept from the first design
+
+An earlier proposal had every pull request owned by a session. What still holds of it:
+
+- **A session that ended** can be resumed from its line. Not built: **Assign** the pull request
+  to a live pane, or **Adopt** it in a new session on its branch.
+- **No roll-call.** Asking every pane "who owns which PRs?" interrupts working agents and returns
+  text nobody can check, when the watcher already knows.
+- **The session that merges** pins the head that was reviewed (`--match-head-commit`), so a later
+  push fails the merge rather than landing unread. With a merge queue it passes no strategy flag,
+  as the queue picks the method. It never deletes a branch before the pull request is merged: a
+  queue merges later, and deleting sooner closes it.
+- **The PR steward** takes which session a pull request belongs to from this page's data instead
+  of working it out again. One engine does the fixing, whoever started it, and it never merges.
+
+Dropped: claims and matching a pane by its checked-out branch, which matched almost none as agents
+work in other worktrees, and reading GitHub's API, for its quota.
