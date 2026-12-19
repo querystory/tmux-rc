@@ -113,7 +113,7 @@ from .browser_security import BrowserOriginMiddleware  # noqa: E402
 from .classify import picker_digest, picker_read, prompt_gone  # noqa: E402
 from .history import History, default_path, pane_key  # noqa: E402
 from .host_security import TrustedHostMiddleware  # noqa: E402
-from .llm import clear_trace, last_error, start_capture, usage_totals  # noqa: E402
+from .llm import clear_trace, dated, last_error, start_capture, usage_totals  # noqa: E402
 from .peers import Fleet, PeerProxy  # noqa: E402
 from .plan_usage import ENV, PlanUsage, canonical  # noqa: E402
 from .pr_lines import PrLines  # noqa: E402
@@ -2288,6 +2288,12 @@ def expunge_preview(pane_id: str, birth: str):
 def session_report(pane_id: str, birth: str) -> dict:
     """The report on the pane's Claude or Codex session (openbus/report.py), written when the
     phone opens it; 409 says why the pane's session can't be told."""
+    # Dated before the pane is resolved: an Expunge from here on keeps it out of the capture.
+    with dated():
+        return _session_report(pane_id, birth)
+
+
+def _session_report(pane_id: str, birth: str) -> dict:
     pane, s, (own, _) = _pane_session(pane_id, birth)
     files = sorted(p for p in own if p.suffix == ".jsonl")
     if not files:  # only agent-history's entry outlived the transcript's retention

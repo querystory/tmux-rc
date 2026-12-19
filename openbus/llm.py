@@ -558,7 +558,11 @@ def _ask(endpoint, system: str | None, text: str, epoch: int | None = None, *,
         return answer.strip()[:200], usage
     if endpoint is not None and endpoint.api == "anthropic":
         answer = _unwrap_json_fence(answer)
-    return _parse_json(answer, epoch), usage
+    try:
+        return _parse_json(answer, epoch), usage
+    except ValueError as e:  # billed all the same: the caller records it
+        e.usage = usage
+        raise
 
 
 def _success(t0: float) -> None:

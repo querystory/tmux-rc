@@ -283,3 +283,29 @@ def test_capture_names_the_thinking_the_call_used(log, tmp_path, monkeypatch, en
     llm.one_sentence("shed colours")
     calls = [c for c in map(json.loads, cap.read_text().splitlines()) if "text" in c]
     assert [c["thinking"] for c in calls] == [env or ""] * 2
+
+
+def test_a_report_is_dated_from_before_its_pane_is_resolved(log, monkeypatch):
+    from openbus import server
+    seen = []
+
+    def resolved_then_expunged(*_a):
+        llm.clear_trace()  # Expunge clears the capture in the gap before the report's lock
+        seen.append(llm.trace_epoch())
+        raise server.HTTPException(409, "gone")
+    monkeypatch.setattr(server, "_pane_session", resolved_then_expunged)
+    asked = llm.trace_epoch()
+    with pytest.raises(server.HTTPException):
+        server.session_report("%1", "0")
+    assert seen == [asked] != [llm.trace_epoch()]  # the report still holds the older epoch
+
+
+def test_an_answer_that_would_not_parse_is_still_billed(monkeypatch):
+    billed = []
+    monkeypatch.setattr(llm, "_record", lambda usage, *_a: billed.append(usage))
+    monkeypatch.setattr(llm, "_emit", lambda *_a: None)
+    monkeypatch.setattr(llm, "_failure", lambda *_a: "bad")
+    monkeypatch.setattr(llm.llm_compatible, "classifier_endpoint", lambda: None)
+    monkeypatch.setattr(llm, "_complete", lambda *_a, **_k: ("not json", (5, 0, 7, 0.25)))
+    assert llm.classify_text("system", "shed colours") is None
+    assert billed == [(5, 0, 7, 0.25)]
