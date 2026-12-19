@@ -232,11 +232,11 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
     def pr_key(pr):
         return (pr.get("repo"), pr.get("number")) if isinstance(pr, dict) else (None, None)
 
-    def held(owner):
-        return owner if isinstance(owner, dict) else {}
+    def asked(owner):
+        return owner.get("question") if isinstance(owner.get("question"), dict) else {}
 
     for name, got, want in (("working_prs", candidate, expected),
-                            ("prs", held(candidate.get("question")), held(expected.get("question")))):
+                            ("prs", asked(candidate), asked(expected))):
         if name not in want:
             continue
         candidate_prs = sorted(map(pr_key, got.get(name) or []))
