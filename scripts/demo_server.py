@@ -188,8 +188,9 @@ def install() -> None:
     tmux.capture_pane = _capture
     # The agents New session offers to install (TMUXRC_DEMO_MISSING, comma-separated), never
     # what this machine has.
+    known = getattr(server, "AGENTS", {})  # a base before the agent registry has none
     gone = {c for name in os.environ.get("TMUXRC_DEMO_MISSING", "").split(",")
-            for c in server.AGENTS.get(name, {}).get("commands", ())}
+            for c in known.get(name, {}).get("commands", ())}
     found = server._unavailable  # noqa: SLF001
     server._unavailable = lambda command, *a, **k: (  # noqa: SLF001
         f"{command} is not installed" if command.split()[0] in gone else found(command, *a, **k))
