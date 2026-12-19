@@ -143,6 +143,9 @@ def test_a_pr_the_export_rules_out_is_missing_once_the_board_has_read_it(bucket,
     bucket.export.source, bucket.export.newest["example-org/orchard"] = "~/export", (4, "")
     assert bucket.export.ruled_out("example-org/garden", 3, named + 2)
     assert pr_titles.fetch_pr("example-org/garden", 3, None, named + 2) is None
+    bucket.export.newest["example-org/garden"] = (5, "")  # past #3, but maybe half written
+    assert bucket.export.ruled_out("example-org/garden", 3)
+    assert pr_titles.fetch_pr("example-org/garden", 3, None, named) is None
 
 
 def test_a_half_written_export_keeps_the_titles_it_had(bucket, monkeypatch):

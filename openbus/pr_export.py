@@ -89,7 +89,8 @@ class Export:
         """A pull request's title, state and whether it is a draft, whichever it is; None for
         one the export doesn't list, or can't be read for. State MISSING for one first named at
         `since` that it rules out for certain (ruled_out, no guess: a lagging export must not
-        erase a real one), which it can only once the board has read it."""
+        erase a real one), from a bucket's file (a folder's may be half written), which it can
+        only once the board has read it."""
         with self._lock:
             try:
                 folder, seen = self._files(FILES[0])
@@ -100,7 +101,8 @@ class Export:
                 if not self._failed:  # _copy has said so
                     logger.warning("pull request export: %s", e)
             found = self._titles[1].get((repo.lower(), number))
-            if found is None and self.ruled_out(repo, number, since, guess=False):
+            if found is None and self.source.startswith("gs://") \
+                    and self.ruled_out(repo, number, since, guess=False):  # published whole
                 return {"title": None, "state": "MISSING"}
             return found
 
