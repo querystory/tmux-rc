@@ -399,6 +399,21 @@ window or correct you are for you; deliver the request they carry, in the user's
 `misheard_window_name` 2/3 to 3/3, `correction_carries_a_request` 1/3 to 3/3, every other
 case unchanged (26/33 to 29/33 in all).
 
+`what_needs_me` and `reminder_meant_for_the_assistant` came from the Dec 15 session: asked
+what needed the user, Live typed the question into an agent's pane. The pane list had one
+word, "waiting", for a pane with an ask and for one waiting on its own background work, and
+no Needs you list. It now opens with that list, fleet-wide and by the rule the phone badges a pane with, rebuilt on
+every deck change. A tool to fetch the list was the alternative; it would cost a round trip
+for something the prompt can hold. GPT-Live backend, before to after: 0/5 to 5/5 for both (in
+this small fleet the old prompt answers wrong rather than sending).
+`back_to_what_needs_me`
+is the case those two missed: asked again, with a coordinating pane on screen that asks about
+the same panes, the model typed the request into it. Saying only that the list is current did
+not help (9/18); saying in the targeting rules that going back to those panes is the
+assistant's own did, 2/6 to 25/28 runs (two repeat asks in 84 still went there).
+`misheard_window_name` varies from run to run with or without the change (3/10 on the
+old code): when it misses, it asks which window was meant and sends nothing.
+
 ## Session report (`research/eval/report/`)
 
 `python -m research.eval.report` runs the session report's two prompts over the invented cases

@@ -95,7 +95,7 @@ def _backend(model: str) -> str:
 
 
 async def _run(case: dict, model: LiveModel, connect) -> list[dict]:
-    trace = await replay(Fleet.load(), [t["say"] for t in case["turns"]], connect,
+    trace = await replay(Fleet.load(case), [t["say"] for t in case["turns"]], connect,
                          model=model, seconds=300)
     return [{"say": t["say"], **score(t, trace, n), "sent": trace.sends(n),
              "reply": trace.reply(n), "completed": _completed(trace, n)}
