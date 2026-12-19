@@ -120,14 +120,19 @@ func TestAntigravity(t *testing.T) {
 	reconcile()
 	check(t, "title", entry(listed).Title, "Bird feeder")
 
-	// One the listing names a subagent only after it was indexed leaves the index.
+	// One the listing names a subagent only after it was indexed leaves the index, even
+	// read through another spelling of the home.
+	home := os.Getenv("HOME")
+	spelled := filepath.Join(t.TempDir(), "home")
+	must(t, os.Symlink(home, spelled))
+	t.Setenv("HOME", spelled)
 	writeAgy(t, "cache/conversation_metadata.json", `{"conversations":{"fresh":{"is_internal":true}}}`)
 	reconcile()
+	t.Setenv("HOME", home)
 	if _, err := os.Stat(indexPath("antigravity", "", fresh)); !os.IsNotExist(err) {
 		t.Errorf("a conversation listed as a subagent stayed indexed: %v", err)
 	}
 	// Not when another home's copy, written later, made the entry.
-	home := os.Getenv("HOME")
 	t.Setenv("HOME", t.TempDir())
 	elsewhere := agyTranscript(t, moved, agyTyped("2026-12-03T09:00:00Z", "name a dog"))
 	reconcile()
