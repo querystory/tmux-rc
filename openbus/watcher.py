@@ -74,7 +74,7 @@ DEAD_SERVER_RETENTION = 30 * 86400
 # Bump when classification or the fingerprint changes meaning: stored cards then miss
 # their hash once and every pane is re-read, instead of restoring an older parser's card.
 # Its clocks stand while its screen does.
-CARD_VERSION = 189
+CARD_VERSION = 190
 # LLM parse cadence. We capture every tick (cheap, for the snapshot buffer) but only
 # PARSE when the content fingerprint CHANGED vs. the last parse (or on a forced reparse).
 # `changed` compares against _prev_fp, which is written only on a SUCCESSFUL parse — so a
@@ -1255,7 +1255,8 @@ class Watcher:
     def _accumulate_prs(self, pane_id: str, candidates: list[dict], pane=None) -> None:
         """Keep a bounded, most-recently-evidenced set of classifier-confirmed PR work, each
         tagged with the Claude session last seen on it: a new conversation in the same pane
-        must not inherit the last one's PRs into its stale verdict (_finish)."""
+        must not inherit the last one's PRs into its stale verdict (_finish), and with when it
+        was first seen, so an export written since that doesn't list it disproves it."""
         if not candidates:
             return
         sid = pane and (transcript.claude_session(pane) or {}).get("sessionId")
@@ -1265,7 +1266,8 @@ class Watcher:
             for pr in candidates:
                 key = (pr["repo"].lower(), pr["number"])
                 previous = indexed.pop(key, None)
-                indexed[key] = {**(previous or pr), **({"session": sid} if sid else {})}
+                indexed[key] = {**(previous or {**pr, "seen": time.time()}),
+                                **({"session": sid} if sid else {})}
             self._prs[pane_id] = list(indexed.values())[-MAX_PRS_PER_PANE:]
 
     def session_prs(self, pane_id: str, session_id: str) -> list[dict]:

@@ -228,15 +228,22 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
         c, e = candidate.get(k), expected.get(k)
         if c != e:
             diffs.append(f"{k}: got {c!r} want {e!r}")
-    if "working_prs" in expected:
-        def pr_key(pr):
-            return (pr.get("repo"), pr.get("number")) if isinstance(pr, dict) else (None, None)
+    # The PRs the session works on, and those its question asks about: opt-in, exact.
+    def pr_key(pr):
+        return (pr.get("repo"), pr.get("number")) if isinstance(pr, dict) else (None, None)
 
-        candidate_prs = sorted(map(pr_key, candidate.get("working_prs") or []))
-        expected_prs = sorted(map(pr_key, expected.get("working_prs") or []))
-        required = {pr_key(pr) for pr in expected["working_prs"] or [] if not pr.get("optional")}
+    def held(owner):
+        return owner if isinstance(owner, dict) else {}
+
+    for name, got, want in (("working_prs", candidate, expected),
+                            ("prs", held(candidate.get("question")), held(expected.get("question")))):
+        if name not in want:
+            continue
+        candidate_prs = sorted(map(pr_key, got.get(name) or []))
+        expected_prs = sorted(map(pr_key, want[name] or []))
+        required = {pr_key(pr) for pr in want[name] or [] if not pr.get("optional")}
         if not required <= set(candidate_prs) <= set(expected_prs):
-            diffs.append(f"working_prs: got {candidate_prs!r} want {expected_prs!r}")
+            diffs.append(f"{name}: got {candidate_prs!r} want {expected_prs!r}")
     subs = candidate.get("subagents")
     subs = [a for a in subs if isinstance(a, dict)] if isinstance(subs, list) else []
     if "subagent_states" in expected:

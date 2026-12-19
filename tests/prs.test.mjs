@@ -63,11 +63,13 @@ test("the list is ordered by what was touched, waited or is to be read, not by n
   assert.deepEqual([order("latest"), order("waiting"), order("smallest")], [[93, 7, 5], [5, 7, 93], [93, 5, 7]]);
 });
 
-test("a question is about the PR it links and those it names by number", () => {
-  const prs = [41, 413, 414].map((number) => ({ repo: "example-org/shop-api", number })), href = (n) => `https://github.com/example-org/shop-api/pull/${n}`;
-  const about = (question, links = []) => askPrs({ prs, question, links }).map((l) => l.href);
-  assert.deepEqual(about({ prompt: "Merge #413 and #414?" }), [href(413), href(414)]); // not #41
-  assert.deepEqual(about({ prompt: "Merge it?", link: href(41) }, [{ href: href(41), text: "PR" }]), [href(41)]);
-  assert.deepEqual(about({ prompt: "Approve #41 and #413, then merge #414", link: href(414) }, [{ href: href(414), text: "PR" }]), [href(414), href(41), href(413)]); // the linked one first
-  assert.deepEqual(about({ prompt: "Which colour?" }), []);
+test("a question is about the PR it links and each the parser says it asks about", () => {
+  const repo = "example-org/shop-api", href = (n) => `https://github.com/${repo}/pull/${n}`, pr = (number) => ({ repo, number });
+  const prs = [{ ...pr(41), title: "Cart totals" }, pr(413)];
+  const about = (question, links = []) => askPrs({ prs, question, links });
+  assert.deepEqual(about({ prompt: "Merge #413 and #414?" }), []); // not read off its words
+  assert.deepEqual(about({ prompt: "Merge it?", link: href(41) }, [{ href: href(41), text: "PR" }]).map((l) => l.href), [href(41)]);
+  const rows = about({ prompt: "Approve #413 and close #500?", link: href(41), prs: [pr(413), pr(500), { repo: "../x", number: 1 }] }, [{ href: href(41), text: "PR" }]);
+  assert.deepEqual(rows.map((l) => l.href), [href(41), href(413), href(500)]); // the linked one first
+  assert.deepEqual([rows[0].text, rows[2].text, rows[2].state], ["Cart totals", `${repo}#500`, undefined]); // one the pane doesn't track: no state yet
 });

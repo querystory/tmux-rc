@@ -83,9 +83,11 @@ class Export:
                 self.prs, self._asked = _read(folder, refs), refs
                 self._seen, self.at = seen, min(at for at, _ in seen)
 
-    def title(self, repo: str, number: int) -> dict | None:
+    def title(self, repo: str, number: int, since: float | None = None) -> dict | None:
         """A pull request's title, state and whether it is a draft, whichever it is; None for
-        one the export doesn't list, or can't be read for."""
+        one the export doesn't list, or can't be read for. State MISSING for one first named
+        at `since` that an export written after then still doesn't list, though it lists its
+        repository: no such pull request (a bare #N about another repo put on the pane's)."""
         with self._lock:
             try:
                 folder, seen = self._files(FILES[0])
@@ -94,7 +96,12 @@ class Export:
             except (OSError, ValueError, LookupError) as e:
                 if not self._failed:  # _copy has said so
                     logger.warning("pull request export: %s", e)
-            return self._titles[1].get((repo.lower(), number))
+            written, titles = self._titles
+            found = titles.get((repo.lower(), number))
+            if found is None and since and written and written[0][0] > since \
+                    and any(r == repo.lower() for r, _ in titles):
+                return {"title": None, "state": "MISSING"}
+            return found
 
     @property
     def failed(self) -> bool:

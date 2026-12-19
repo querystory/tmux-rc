@@ -128,6 +128,18 @@ def test_a_panes_pr_links_take_their_titles_from_it(bucket, monkeypatch):
         pr_titles.fetch_pr("example-org/garden", 1)
 
 
+def test_an_export_written_since_a_pr_was_named_disproves_one_it_lacks(bucket, monkeypatch):
+    """A bare #N put on the pane's repository though it was another's: no such PR there."""
+    monkeypatch.setattr(pr_export, "shared", lambda: bucket.export)
+    written = 1767225600.0
+    assert pr_titles.fetch_pr("example-org/garden", 2, None, written - 1) == {
+        "title": None, "state": "MISSING"}
+    assert pr_titles.fetch_pr("example-org/garden", 2, None, written + 1) is None  # not yet
+    assert pr_titles.fetch_pr("example-org/garden", 2) is None  # named when, unknown
+    assert pr_titles.fetch_pr("example-org/elsewhere", 2, None, written - 1) is None  # not covered
+    assert pr_titles.fetch_pr("example-org/garden", 1, None, written - 1)["title"] == "Bed"
+
+
 def test_a_bucket_out_of_reach_is_an_error_to_show(bucket, monkeypatch):
     def down(*_, **__): raise OSError("no route")
     monkeypatch.setattr(type(bucket), "get", down)
