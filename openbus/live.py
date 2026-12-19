@@ -972,15 +972,15 @@ async def _dispatch(
     if send_args is None:
         return {"status": "rejected", "reason": "malformed call"}
 
-    from .server import _input_attempt  # noqa: PLC0415 - server imports this module
+    from .server import _attempt, _input_attempt  # noqa: PLC0415 - server imports this module
 
     label = labels[pane_id]
     try:
-        if fc.name == "type_in_pane" and submitted and (held := await _held(watcher, pane_id)):
-            return held
-        await asyncio.to_thread(
+        await _attempt(
             _input_attempt, pane_id, lambda: tmux.send_keys(*send_args, expected_pid=expected_pid),
-            watcher=watcher, reply=submitted)
+            watcher=watcher, reply=submitted, typed=fc.name == "type_in_pane" and submitted)
+    except push.Held as held:
+        return _held(held)
     except Exception as e:  # report, don't kill the session
         # The error's text can quote the typed text (send-keys argv): speech, so only
         # the class leaves here unless QSDEBUG.
@@ -1065,13 +1065,13 @@ def _closes_last(text: str) -> bool:
     return False
 
 
-async def _held(watcher, pane_id: str) -> dict | None:
-    """Refuse a message with its Enter to a pane showing choices (push.typed_held): the
+def _held(held: push.Held) -> dict:
+    """A message with its Enter refused at a pane showing choices (push.typed_held): the
     picker ignores the words and the Enter picks its highlighted row. An option's own
     number or key without Enter, or press_key, is a deliberate pick, and goes. A screen that
     could not be read gets no pick advice: what is on it is unknown."""
-    why = await asyncio.to_thread(push.typed_held, watcher, pane_id)
-    return why and {"status": "rejected", "reason": f"held, as {why[0].lower()}{why[1:-1]}; " + (
+    why = str(held)
+    return {"status": "rejected", "reason": f"held, as {why[0].lower()}{why[1:-1]}; " + (
         "to pick the option the user named, type its number or key with press_enter false, "
         "or move with press_key and press Enter; otherwise tell them to pick it on the "
         "window's card" if why == push.PICKS else "nothing was sent: try again")}
@@ -1131,9 +1131,9 @@ async def _send_image(websocket, args: dict, watcher, rec: dict, expected_pid, m
     rec["detail"] = f"{mime} {len(data)}B into {labels[pane_id]}"
     rec["keys"] = caption  # speech, like typed text
     try:
-        if held := await _held(watcher, pane_id):
-            return held
-        _, mode = await attach_image(pane_id, expected_pid, data, mime, caption)
+        _, mode = await attach_image(pane_id, expected_pid, data, mime, caption, watcher)
+    except push.Held as held:
+        return _held(held)
     except Exception as e:  # report, don't kill the session
         rec["detail"] += f" ({type(e).__name__})"
         logger.warning("[live] send_image_to_pane failed for %s: %s", pane_id, type(e).__name__,

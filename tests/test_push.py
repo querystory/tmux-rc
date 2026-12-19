@@ -979,6 +979,59 @@ def test_an_input_attempt_reparses_only_after_its_delivery():
     assert order == ["bump", "deliver", "bump", "reparse"]  # a failed delivery too
 
 
+def test_a_typed_message_is_checked_under_the_send_lock_its_keys_go_in_under(monkeypatch):
+    """No other send to the pane can take its lock from the check for choices until the keys
+    are in. A hold, or a caller that stopped meanwhile, sends nothing and invalidates no
+    answer buttons."""
+    import asyncio
+    import threading
+    from types import SimpleNamespace
+
+    from openbus import server
+
+    lock, order, waiter, result = push.tmux._pane_lock("%1"), [], [], {}
+    def free_elsewhere() -> bool:  # whether another thread could take the lock now
+        free = []
+        t = threading.Thread(target=lambda: free.append(
+            lock.acquire(blocking=False) and (lock.release() or True)))
+        t.start()
+        t.join()
+        return free[0]
+    def check(_w, pane_id):
+        order.append("unlocked check" if free_elsewhere() else "check")
+        waiter.append(threading.Thread(target=lambda: push.tmux.before_send(
+            pane_id, lambda: order.append("other send"))))
+        waiter[-1].start()
+        if result.get("stop"):
+            result["stop"].set()
+        return result.get("held")
+    watcher = SimpleNamespace(invalidate_input_actions=lambda _p: order.append("bump"),
+                              request_reparse=lambda _p: None)
+    monkeypatch.setattr(push, "typed_held", check)
+    def attempt(**kw):
+        order.clear()
+        try:
+            server._input_attempt("%1", lambda: order.append("keys"), watcher=watcher,
+                                  typed=True, **kw)
+        finally:
+            waiter[-1].join()
+    attempt()
+    assert order == ["check", "bump", "keys", "bump", "other send"]
+    result["held"] = push.PICKS
+    with pytest.raises(push.Held, match="choices"):
+        attempt()
+    assert order == ["check", "other send"]
+    result.update(held=None, stop=threading.Event())
+    with pytest.raises(asyncio.CancelledError):
+        attempt(stop=result["stop"])
+    assert order == ["check", "other send"]
+    order.clear()  # stopped while it waited for the lock: not even checked
+    with pytest.raises(asyncio.CancelledError):
+        server._input_attempt("%1", lambda: order.append("keys"), watcher=watcher, typed=True,
+                              stop=result["stop"])
+    assert order == []
+
+
 def test_chat_card_notifies_without_answer_actions(tmp_path: Path):
     """A chat proposal is approved in the app, never from the notification: no nonce, no
     actions, and the chat flag tells sw.js to bring the chat back rather than navigate."""
