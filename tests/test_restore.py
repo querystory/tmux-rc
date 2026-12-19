@@ -583,6 +583,10 @@ def test_resume_is_pinned_to_the_recorded_account():
         "env", "CODEX_HOME=/x/.codex-b", "codex", "resume", "s2"]
     assert R.accounts.resume_command({"resume_argv": ["omp", "--resume", "s3"]}, "/x") == [
         "omp", "--resume", "s3"]
+    rollout = f"{Path.home()}/.codex-b/sessions/2026/09/01/rollout-2026-09-01T10-00-00-s2.jsonl"
+    assert R.accounts.resume_command({"resume_argv": ["codex", "resume", "s2"],
+                                      "source": rollout})[:2] == [
+        "env", f"CODEX_HOME={Path.home()}/.codex-b"]  # unasked: the account it is in
 
 
 def test_a_conversation_gone_from_its_account_is_never_resumed_elsewhere_unasked(

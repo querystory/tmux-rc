@@ -354,9 +354,15 @@ def test_writers_finds_the_session_that_named_the_folder(tmp_path, monkeypatch):
            "2026-01-03T11:00:00Z")  # open all along: it only passed the link on
     _entry(index, "claude", "late", tmp_path / "late.jsonl", "2026-01-02T10:00:00Z",
            "2026-01-02T11:00:00Z")
-    day = tmp_path / "sessions" / "2026" / "01" / "01"  # a resumed, segmented Codex thread
-    day.mkdir(parents=True)
+    day = tmp_path / ".codex" / "sessions" / "2026" / "01" / "01"  # resumed, segmented
+    copy = tmp_path / ".codex2" / "sessions" / "2026" / "01" / "01"  # and moved: its older copy
+    for d in (day, copy):
+        d.mkdir(parents=True)
     (day / "rollout-2026-01-01T09-00-00-t1_1.jsonl").write_text("/scratch/resumed/")
+    (copy / "rollout-2026-01-01T09-00-00-t1.jsonl").write_text("/scratch/moved/")
+    backup = tmp_path / ".codex2.pre-import-1" / "sessions" / "2026" / "01" / "01"
+    backup.mkdir(parents=True)
+    (backup / "rollout-2026-01-01T09-00-00-t1.jsonl").write_text("/scratch/backed-up/")
     (day / "rollout-2026-01-01T09-30-00-t1.jsonl").write_text("later turns")
     _entry(index, "codex", "t1", day / "rollout-2026-01-01T09-30-00-t1.jsonl",
            "2026-01-01T09:00:00Z", "2026-01-01T12:00:00Z")
@@ -364,12 +370,14 @@ def test_writers_finds_the_session_that_named_the_folder(tmp_path, monkeypatch):
     found = agent_history.writers(scratch._MENTION, {"mock": at, "report": at + 1500,
                                                      "mockup": at, "missing": at,
                                                      "resumed": at, "mock+draft": at,
-                                                     "design v2": at})
+                                                     "design v2": at, "moved": at,
+                                                     "backed-up": at})
     # "mock" is not "mockup"; a subagent's work, nested or not, is its root's; the later one that
     # only mentions it is not its writer
     assert {n: e["session_id"] for n, e in found.items()} == {"mock": "a", "mockup": "b",
                                                               "report": "a", "resumed": "t1",
-                                                              "mock+draft": "b", "design v2": "b"}
+                                                              "mock+draft": "b", "design v2": "b",
+                                                              "moved": "t1"}
 
 
 def test_an_empty_gallery_says_how_agents_publish_there(tmp_path):
