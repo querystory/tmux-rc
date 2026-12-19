@@ -111,13 +111,23 @@ from . import (  # noqa: E402
 from .agents import AGENTS  # noqa: E402
 from .browser_security import BrowserOriginMiddleware  # noqa: E402
 from .classify import picker_digest, picker_read, prompt_gone  # noqa: E402
+from .desktop import DesktopSender  # noqa: E402
 from .history import History, default_path, pane_key  # noqa: E402
 from .host_security import TrustedHostMiddleware  # noqa: E402
 from .llm import clear_trace, last_error, usage_totals  # noqa: E402
 from .peers import Fleet, PeerProxy, merge_accounts, merge_usage, passed  # noqa: E402
 from .plan_usage import ENV, PlanUsage, canonical  # noqa: E402
 from .pr_lines import PrLines  # noqa: E402
-from .push import ONE_KEY, PushManager, claim_question, contract, pane_input  # noqa: E402
+from .push import (  # noqa: E402
+    ONE_KEY,
+    Fanout,
+    PushManager,
+    PushSender,
+    PushStore,
+    claim_question,
+    contract,
+    pane_input,
+)
 from .watcher import Watcher, _fingerprint  # noqa: E402
 from .worktrees import Worktrees  # noqa: E402
 
@@ -596,7 +606,12 @@ async def lifespan(app: FastAPI):
     app.state.watcher.start()
     _advertise_scratch()
     app.state.fleet = Fleet.from_env()  # other machines' daemons, shown beside this one's panes
-    app.state.push = PushManager(app.state.watcher, scratch=_scratch_dir and Path(_scratch_dir),
+    store = PushStore()
+    sender = PushSender(store)
+    if os.environ.get("TMUXRC_DESKTOP_NOTIFY") == "1":
+        sender = Fanout(sender, DesktopSender())
+    app.state.push = PushManager(app.state.watcher, store, sender=sender,
+                                 scratch=_scratch_dir and Path(_scratch_dir),
                                  shoot=lambda item: _sidecars([item]),
                                  settled=lambda item: _republish(item),  # defined below
                                  fleet=app.state.fleet)
