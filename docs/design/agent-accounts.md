@@ -271,13 +271,14 @@ the menu was drawn for, and it is audited with the session id and the target dir
 
 ## Moving a session to another agent
 
-Pane "…" → **Move to another agent…** carries a Claude Code conversation to Codex, or a
-Codex one to Claude Code, on one of the other agent's signed-in accounts. It is the same
-sheet, endpoint and guarantees as an account move (one request bound to the incarnation and
-session, one move at a time, the PATH check, a new window in the same session and cwd, the
-audit, **Exit the old pane**, never a kill); only what lands on the target differs. An
-earlier plan sent a short handoff file instead; the conversation itself replaced it once
-Codex's importer turned out to be scriptable with a session's path.
+Pane "…" → **Move to another agent…** offers two methods. **AI Handoff**, the default, starts
+any agent on a short brief the person edits first; it has its own endpoints and
+[design](cross-harness-handoff.md). **Full transcript**, described here, carries a Claude Code
+conversation to Codex, or a Codex one to Claude Code, on one of the other agent's signed-in
+accounts. It uses the account move's endpoint and guarantees (one request bound to the
+incarnation and session, one move at a time, the PATH check, a new window in the same session
+and cwd, the audit, never a kill); only what lands on the target differs. After either method
+the old pane is closed by hand.
 
 The target gets the conversation itself, not a summary. The person's messages and the
 replies carry over word for word, each tool call and result as a text note (a result cut to
@@ -297,9 +298,10 @@ the history reads the same either way:
   project folder Claude Code keeps for the cwd, and resumes it with `claude --resume`. The
   person's messages come from Codex's events, since its user-role items also carry the
   context Codex injects. A long thread keeps its first message and the newest turns that
-  fit about 100k tokens, with a note where turns were left out, so the first Claude turn
-  stays affordable. Claude's transcript format is undocumented, which is the risk of this
-  direction; a writer this small is cheap to follow when it changes.
+  fit about 100k tokens, with a note where turns were left out, and a turn over a quarter of
+  that keeps only its start, so the first Claude turn stays affordable. Claude's transcript
+  format is undocumented, which is the risk of this direction; a writer this small is cheap
+  to follow when it changes.
 
 Writing structured tool calls instead of notes was rejected: a model that "remembers"
 calling a tool it does not have, under another vendor's schema, is worse off than one told
@@ -309,8 +311,7 @@ the quota that running out of is a main reason to move.
 Crossing vendors is a consent decision, unlike an account move. The last step of the sheet
 says the conversation, tool output included, goes from one vendor to the other, and gives
 the transcript's size; nothing is sent before that tap. If the import fails the move is
-refused and nothing is opened. A fallback handoff file for that case, and agents other than
-these two, are left for later.
+refused, nothing is opened, and the sheet offers AI Handoff instead.
 
 ## Safety
 

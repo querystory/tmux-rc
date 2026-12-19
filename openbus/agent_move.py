@@ -18,7 +18,7 @@ import signal
 import subprocess
 import threading
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -133,41 +133,47 @@ def _note(kind: str, body: str, name: str = "") -> str:
     return f"[external_agent_tool_{head}]\n{body[:NOTE_CHARS]}\n[/external_agent_tool_{kind}]"
 
 
+def codex_items(rows: Iterable[dict]) -> Iterator[tuple[str, str, str, str]]:
+    """(role, kind, text, name) per item a Codex thread's records hold: kind "" for a message,
+    else a tool's "call" (with its `name`) or "result". The person's messages come from the
+    events (the user-role items also carry Codex's injected context); the rest from the
+    response items, minus reasoning and other agents' messages."""
+    for d in rows:
+        p = d.get("payload")
+        if not isinstance(p, dict):
+            continue
+        item = p["item"] if isinstance(p.get("item"), dict) else p
+        kind, t = d.get("type"), item.get("type")
+        if kind == "event_msg" and t in ("UserMessage", "user_message"):
+            yield "user", "", _text(item.get("content")) or _text(item.get("message")), ""
+        elif kind != "response_item":
+            continue
+        elif t == "message" and p.get("role") == "assistant":
+            yield "assistant", "", _text(p.get("content")), ""
+        elif t in TOOL:
+            yield "assistant", "call", _text(p.get(TOOL[t])), str(p.get("name"))
+        elif t in ("function_call_output", "custom_tool_call_output"):
+            yield "assistant", "result", _text(p.get("output")), ""
+
+
+def _records(log: Path) -> Iterator[dict]:
+    with log.open(encoding="utf-8", errors="replace") as f:
+        for line in f:
+            with contextlib.suppress(ValueError):
+                if isinstance(d := json.loads(line), dict):
+                    yield d
+
+
 def codex_turns(rollouts: list[Path]) -> list[list[str]]:
-    """[role, text] per turn of a Codex thread, a role's consecutive items joined. The person's
-    messages come from the events (the user-role items also carry Codex's injected context);
-    the rest from the response items, minus reasoning and other agents' messages."""
+    """[role, text] per turn of a Codex thread, a role's consecutive items joined."""
     turns: list[tuple[str, list[str]]] = []
-
-    def add(role: str, text) -> None:
-        if not text:
-            return
-        if not turns or turns[-1][0] != role:
-            turns.append((role, []))
-        turns[-1][1].append(text)
-
     for log in rollouts:
-        with log.open(encoding="utf-8", errors="replace") as f:
-            for line in f:
-                try:
-                    d = json.loads(line)
-                except ValueError:
-                    continue
-                p = d.get("payload") if isinstance(d, dict) else None
-                if not isinstance(p, dict):
-                    continue
-                item = p["item"] if isinstance(p.get("item"), dict) else p
-                kind, t = d.get("type"), item.get("type")
-                if kind == "event_msg" and t in ("UserMessage", "user_message"):
-                    add("user", _text(item.get("content")) or _text(item.get("message")))
-                elif kind != "response_item":
-                    continue
-                elif t == "message" and p.get("role") == "assistant":
-                    add("assistant", _text(p.get("content")))
-                elif t in TOOL:
-                    add("assistant", _note("call", _text(p.get(TOOL[t])), str(p.get("name"))))
-                elif t in ("function_call_output", "custom_tool_call_output"):
-                    add("assistant", _note("result", _text(p.get("output"))))
+        for role, kind, body, name in codex_items(_records(log)):
+            if not (text := _note(kind, body, name) if kind else body):
+                continue
+            if not turns or turns[-1][0] != role:
+                turns.append((role, []))
+            turns[-1][1].append(text)
     return [[role, "\n\n".join(parts)] for role, parts in turns]
 
 
