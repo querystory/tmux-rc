@@ -62,6 +62,9 @@ export function bareNames(list) {
   const named = (a) => ({ ...a, chip: a.label ? bareChip(a) : "" }); // chipped as a profile is, when several
   return list.map((a) => a.provider in ENV ? a : named({ ...a, label: count(a.provider) > 1 ? a.name : null }));
 }
+const dot = (p) => `<i class="acct-dot" style="--a:var(--acct-${p.color})"></i>`;
+// An account's chip: its colour and name, after `lead` (Plan usage's provider logo), before `after`.
+export const badge = (p, after = "", lead = "") => `<span class="acct-badge" style="--a:var(--acct-${p.color})" title="${esc(`${p.name}: ${p.tilde}`)}">${lead}${dot(p)}<span>${esc(p.name)}</span>${after}</span>`;
 export function setupAccounts({ request, post, licon, notice, repaint, navigate, sessions, paneAlive, openPane, query, clearQuery, chips, clearChip, clearAll }) {
   const $ = (id) => document.getElementById(id);
   // The filter is the URL's `acct` (url-state.js), a list of keys (none is every account):
@@ -85,8 +88,6 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
   const sub = (p) => [p.who !== p.name && p.who, login(p), p.tilde].filter(Boolean).join(" · ");
   // Two dirs on one login (a /login in the wrong dir) look like two accounts: say so.
   const same = (p) => p.same_as?.length ? `<p class="acct-msg warn">Signed in as the same account as ${esc(p.same_as.map((d) => byDir(d)?.name).join(", "))}: sign this folder in again with <code>/login</code></p>` : "";
-  const dot = (p) => `<i class="acct-dot" style="--a:var(--acct-${p.color})"></i>`;
-  const badge = (p, after = "") => `<span class="acct-badge" style="--a:var(--acct-${p.color})" title="${esc(`${p.name}: ${p.tilde}`)}">${dot(p)}<span>${esc(p.name)}</span>${after}</span>`;
   // The account a new window in this session starts on: the dir its tmux environment sets,
   // else (nothing sets it) the provider's standard dir; null if that is no signed-in account.
   const defaultOf = (session, provider) => {
@@ -475,7 +476,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     consent: (paneId) => { const p = ofPane(paneId); return p ? `<small class="voice-meta acct-on">on ${badge(p)}</small>` : ""; },
     // A provider's accounts, to choose from.
     offered: (provider) => signedIn().filter((p) => p.provider === provider),
-    profile: byDir, list: () => profiles, chip: (p) => badge(p), owner: owning, // the Fleet graph's Account lens
+    profile: byDir, list: () => profiles, chip: (p, lead) => badge(p, "", lead), owner: owning, // the Fleet graph's Account lens
     // A browser Codex sign-in window's own card (one this daemon opened, by the server's
     // word): the same paste field as the sheet's waiting step. Drawn once per pane, so a
     // poll never wipes what is being typed.
