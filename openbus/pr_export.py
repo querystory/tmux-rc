@@ -70,7 +70,7 @@ class Export:
         self.source = os.environ.get("TMUXRC_PR_EXPORT", "").strip().rstrip("/")
         self.cache, self.prs, self.newest, self.at = cache, {}, {}, None
         self._seen, self._http, self._lock = None, None, threading.Lock()
-        self._asked: set[tuple[str, int]] = set()
+        self.asked: set[tuple[str, int]] = set()
         self.old, self._failed = old, {}  # a bucket's file -> why it can't be read
         self._copied: dict[str, tuple] = {}  # a bucket's file -> (when written, generation)
         self._checked: dict[str, float] = {}
@@ -81,8 +81,8 @@ class Export:
         asked for before. OSError when they can't be read: what was found last stands."""
         with self._lock:
             folder, seen = self._files(*FILES)
-            if seen != self._seen or refs - self._asked:
-                (self.prs, self.newest), self._asked = _read(folder, refs), refs
+            if seen != self._seen or refs - self.asked:
+                (self.prs, self.newest), self.asked = _read(folder, refs), refs
                 self._seen, self.at = seen, min(at for at, _ in seen)
 
     def title(self, repo: str, number: int) -> dict | None:

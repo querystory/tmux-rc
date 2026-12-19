@@ -175,9 +175,10 @@ class Board:
 
     def read(self, states: list[dict], rows: list[dict] | None, every: float = EVERY) -> dict:
         """The tracked PRs, from the panes' `states`; `rows` is the worktree scan's. The panes'
-        own are there at once, by name, and filled in as they are looked up. `failed` is why
-        the export can't be read, if it can't: what was found last stands. The next look is due
-        `every` seconds after the last: a place that shows a PR or two can wait longer. With
+        own are there at once, by name, but for those the export was asked for and rules out, and
+        filled in as they are looked up. `failed` is why the export can't be read, if it can't:
+        what was found last stands. The next look is due `every` seconds after the last: a place
+        that shows a PR or two can wait longer. With
         `rows` None, as the scan has yet to finish, none starts: without its clone, a PR's commits
         are unknown and its state comes out wrong."""
         every = min(every, EVERY) if self._pending() else every  # to see a merge land
@@ -188,8 +189,8 @@ class Board:
         named = {} if self._complete else {
             key: unlisted(q["repo"], q["number"], q.get("title"))
             for key, q in _refs(states).items()
-            if key not in self._finished  # one the export lists shows till its row is in
-            and (key in self.export.prs or not self.export.ruled_out(*key))}
+            if key not in self._finished and (key not in self.export.asked or key in self.export.prs
+                                              or not self.export.ruled_out(*key))}
         # `stale` first: a look that ends between the two leaves one too many, not too few.
         return {"merging": self._pending(),
                 "stale": self.clones.stale() if self.export.source else {},
