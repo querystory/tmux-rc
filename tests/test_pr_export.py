@@ -182,10 +182,12 @@ def test_a_bucket_that_refuses_is_not_asked_again_at_once(monkeypatch, tmp_path)
 def test_a_bucket_rules_out_a_number_named_before_its_repositorys_newest_opened(bucket):
     """#1 opened at NEW is listed and #2 isn't: named before then, it is no PR of garden. With
     no time, #2 past #1 may be new; a folder's file proves nothing by its time."""
-    assert bucket.export.title("example-org/garden", 1)
+    bucket.export.look_up(REFS)
     new, garden = pr_export.when("2026-01-01T00:00:00Z"), "example-org/garden"
     assert bucket.export.ruled_out(garden, 2, since=new - 1)
     assert not bucket.export.ruled_out(garden, 2, since=new + 1)
     assert not bucket.export.ruled_out(garden, 2)
+    bucket.export.newest[garden] = (1, "2026-01-0")  # half a date: the number decides
+    assert not bucket.export.ruled_out(garden, 2, since=new - 1)
     bucket.export.source = "~/export"
     assert not bucket.export.ruled_out(garden, 2, since=new - 1)

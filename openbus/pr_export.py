@@ -12,6 +12,7 @@ import logging
 import os
 import threading
 import time
+from contextlib import suppress
 from datetime import datetime
 from functools import cache
 from pathlib import Path
@@ -91,7 +92,7 @@ class Export:
             try:
                 folder, seen = self._files(FILES[0])
                 if seen != self._titles[0]:
-                    self._titles, self.newest = (seen, _titles(folder)), _read(folder, set())[1]
+                    self._titles = (seen, _titles(folder))
             # A half-written row (a cell missing) raises AttributeError or TypeError.
             except (OSError, ValueError, LookupError, AttributeError, TypeError) as e:
                 if not self._failed:  # _copy has said so
@@ -99,13 +100,14 @@ class Export:
             return self._titles[1].get((repo.lower(), number))
 
     def ruled_out(self, repo: str, number: int, since: float | None = None) -> bool:
-        """Whether a PR the export doesn't list is another repository's filed under `repo` (a bare
-        "#N"). The export is behind, never missing one: so it is if its number was passed, if first
-        seen at `since` before the newest opened, else if it is nearer another's newest."""
+        """Whether a number the export doesn't list is no PR of `repo` (a bare "#N" about another
+        filed under it, or an issue). The export is late, never missing one: so if it passed the
+        number, or the newest opened after `since`; else, a guess, if another's newest is nearer."""
         if (mine := self.newest.get(repo.lower())) is None or number <= mine[0]:
             return mine is not None
-        if since and mine[1] and self.source.startswith("gs://"):  # a folder's: half written?
-            return when(mine[1]) > since
+        with suppress(ValueError):  # an unknown time proves nothing; a folder's half written?
+            if since and mine[1] and self.source.startswith("gs://"):
+                return when(mine[1]) > since
         return any(0 <= m - number < number - mine[0]
                    for r, (m, _) in self.newest.items() if r != repo.lower())
 
@@ -213,7 +215,7 @@ def _read(folder: Path, refs: set[tuple[str, int]]) -> tuple[dict[tuple[str, int
         for r in csv.DictReader(rows):
             repo = "/".join(r["pr_url"].split("/")[3:5])
             key = (repo.lower(), int(r["pr_number"]))
-            newest[key[0]] = max(newest.get(key[0], (0, "")), (key[1], r["pr_created_at"]))
+            newest[key[0]] = max(newest.get(key[0], (0, "")), (key[1], r.get("pr_created_at", "")))
             if key not in refs:
                 continue
             total, resolved = r["pr_review_thread_count"], r["pr_resolved_thread_count"]
