@@ -28,7 +28,7 @@ function harness(panes) {
   const els = {}; form = new Element("viewer-form");
   const $ = (id) => id === "viewer-form" ? form : els[id] ||= new Element(id);
   const sandbox = { $, panes, Composer, document: { documentElement: { classList: { contains: () => false } } },
-    html() {}, text() {}, esc: (s) => s, paintMove() {}, formatHash: () => "", paneWhere: (p) => p.title, AGENT_TOOLS: new Set(["claude"]),
+    html() {}, text() {}, esc: (s) => s, paintMove() {}, formatHash: () => "", paneWhere: (p) => p.title, AGENT_TOOLS: new Set(["claude"]), onPeer: () => false,
     viewerDrafts: new Map(), viewerTo: null, viewerShown: new Map(), viewerSent: null, moving: null, sending: false };
   vm.runInNewContext(`${block}; this.useMaker = useMaker; this.reply = () => $("viewer-form").querySelector("#viewer-reply"); this.drafts = viewerDrafts; this.pending = (value) => { viewerSent = value; };`, sandbox);
   return { ...sandbox, send: $("viewer-send") };

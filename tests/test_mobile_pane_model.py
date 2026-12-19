@@ -487,7 +487,7 @@ for tool, model, expected in [
         "modelProvider", [{"tool": tool, "model": model}], expected,
     ))
 
-FILTER_NAMES = ["attention", "working", "blocked", "finished", "stale", "idle"]
+FILTER_NAMES = ["attention", "working", "blocked", "snoozed", "finished", "stale", "idle"]
 INVALID_FILTERS = (
     "__proto__", "toString", "constructor", "hasOwnProperty", "valueOf", "", None,
 )
@@ -524,7 +524,7 @@ const check = (description, actual, expected) => {{
 }};
 
 {checks}
-check("FILTERS exposes exactly the six filter names",
+check("FILTERS exposes exactly the seven filter names",
       () => Object.keys(m.FILTERS).sort(), {json.dumps(sorted(FILTER_NAMES))});
 
 if (failures.length) {{
@@ -576,7 +576,8 @@ const functions = functionNames.map((name) => {
   assert.ok(match, `Could not extract ${name} from app.js`);
   return match[0];
 });
-for (const name of ["KEPT", "online", "paneUrl", "post", "text"]) {
+const consts = ["KEPT", "online", "paneUrl", "post", "text", "machineOf", "peerOf", "staleFor"];
+for (const name of consts) {
   const match = source.match(new RegExp(`^const ${name} = .+$`, "m"));
   assert.ok(match, `Could not extract ${name} from app.js`);
   functions.push(match[0]);
@@ -640,7 +641,7 @@ function app({
     return { ok: true };
   };
   const context = {
-    ...paneBindings, active, panes, launched, stateStale, STALE, UNTAKEN, inputQueue,
+    ...paneBindings, active, panes, launched, stateStale, machines: [], STALE, UNTAKEN, inputQueue,
     sending: false, block, sendBlock, draftForm,
     $: (id) => nodes[id], draft: () => draft, FormData,
     paneInput: { run: (_id, send) => send() },

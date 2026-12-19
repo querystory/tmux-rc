@@ -220,12 +220,13 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
           + btns('<button type="button" data-back>Back</button>', '<button type="button" class="primary" data-start>Start</button>');
       }).join("");
     };
+    const back = () => { step = null; paint(); };
     box.onclick = (e) => {
       const b = e.target.closest("button[data-dir]");
       if (b) { picks[b.dataset.provider] = b.dataset.dir; paint(); }
       if (e.target.closest("[data-add]")) { select.closest("dialog").close(); open("name"); }
       if (e.target.closest("[data-start]")) step.start();
-      if (e.target.closest("[data-back]")) { step = null; paint(); }
+      if (e.target.closest("[data-back]")) back();
     };
     box.onchange = async (e) => {
       const provider = e.target.dataset.defaultFor;
@@ -234,12 +235,13 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
       delete picks[provider]; await refresh(); paint();
     };
     // Another session (or New session…) is a fresh choice: its default, and the agents again.
-    select.addEventListener("change", () => { for (const k of Object.keys(picks)) delete picks[k]; step = null; paint(); }, { signal: done.signal });
+    select.addEventListener("change", () => { for (const k of Object.keys(picks)) delete picks[k]; back(); }, { signal: done.signal });
     choices.before(box); paint();
     return {
       account: (provider) => several(provider) ? picks[provider] : undefined,
       // An agent picked: its account step when it has several accounts, else straight to start.
       pick: (provider, start) => { if (!several(provider)) return start(); step = { provider, start }; paint(); box.querySelector("[aria-pressed=true]")?.focus(); },
+      back, // the agents again: the sheet changed what a tap on one does
       remove: () => { done.abort(); box.remove(); choices.hidden = false; },
     };
   }
@@ -471,6 +473,8 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     sessionBadge: (session) => Object.keys(ENV).filter((pr) => several(pr) && set(session, pr) && defaults[session][pr] !== defaults[""]?.[pr]).map((pr) => defaultOf(session, pr)).filter(Boolean).map((p) => badge(p)).join(""),
     // The consent card: which account a chat action lands on.
     consent: (paneId) => { const p = ofPane(paneId); return p ? `<small class="voice-meta acct-on">on ${badge(p)}</small>` : ""; },
+    // A provider's accounts, to choose from.
+    offered: (provider) => signedIn().filter((p) => p.provider === provider),
     profile: byDir, list: () => profiles, chip: (p) => badge(p), owner: owning, // the Fleet graph's Account lens
     // A browser Codex sign-in window's own card (one this daemon opened, by the server's
     // word): the same paste field as the sheet's waiting step. Drawn once per pane, so a

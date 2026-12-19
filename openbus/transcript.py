@@ -13,14 +13,15 @@ import hashlib
 import json
 import os
 import re
+import sys
 import time
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 
 from . import plan_usage, tmux
-from .classify import _programs
-from .expunge import codex_status_segments
+from .classify import _host_tool, _programs
+from .expunge import codex_names, codex_status_line, codex_status_segments, codex_thread
 from .tmux import Pane
 
 # The final message sits at the end, but a session's file grows to megabytes (pasted
@@ -104,15 +105,35 @@ def _codex_rollout(home: Path, thread: str, _today: tuple) -> Path | None:
     return max((home / "sessions").glob(f"*/*/*/rollout-*-{thread}*.jsonl"), default=None)
 
 
+@lru_cache(maxsize=16)
+def _codex_index(home: Path, _names: tuple, _config: tuple) -> tuple[dict, list]:
+    """Codex's thread names and status line items under `home`, read again only when
+    session_index.jsonl or config.toml changes."""
+    return codex_names(home), codex_status_line(home)
+
+
 def _codex_file(pane: Pane, text: str) -> Path | None:
-    """Codex's app-server, not the pane's process, holds the rollout, so the thread id
-    comes from the status bar (when configured to show it), as live._codex_pane does.
-    A shell can print a captured footer, so Codex must also be running in the pane."""
+    """Codex's app-server, not the pane's process, holds the rollout, so the thread is the
+    id on the status bar, else the thread the pane's title names, as live._codex_pane finds
+    it: a bar cut to a phone's width, or configured without `session-id`, shows no id.
+    A shell can print a captured footer, so Codex must also be running in the pane; for a
+    title, which outlives Codex, in front of it (_host_tool), as no other pane is walked."""
     ids = {s for s in codex_status_segments(text) if _UUID_RE.fullmatch(s)}
-    if len(ids) != 1 or not (pane.pid and "codex" in _programs(pane.pid)):
+    one = len(ids) == 1
+    if not (pane.pid and ("codex" in _programs(pane.pid) if one else _host_tool(pane) == "codex")):
         return None
     home = _home(pane, "codex")
-    return _codex_rollout(home, ids.pop(), _stamp(home / "sessions" / time.strftime("%Y/%m/%d")))
+    names, shown = _codex_index(home, _stamp(home / "session_index.jsonl"),
+                                _stamp(home / "config.toml"))
+    sid = ids.pop() if one else codex_thread(names, pane.title, shown, text)
+    return sid and _codex_rollout(home, sid, _stamp(home / "sessions" / time.strftime("%Y/%m/%d")))
+
+
+def latest(rollout: Path, thread: str) -> Path:
+    """Where a Codex thread goes on: resumed, it continues in a new rollout."""
+    home = rollout.parents[4]
+    today = home / "sessions" / time.strftime("%Y/%m/%d")
+    return _codex_rollout(home, thread, _stamp(today)) or rollout
 
 
 def _text(blocks) -> str | None:
@@ -175,7 +196,23 @@ def last_reply(pane: Pane, text: str) -> str | None:
     """The agent's latest message in its current turn: a new user message clears it, so
     a reply from an earlier turn is never mistaken for what is on screen now."""
     path = _path(pane, text)
-    return path and _reply(path, _stamp(path))
+    return path and reply(path)
+
+
+def reply(path: Path) -> str | None:
+    """The same, of a transcript: the agent's closing message once it has finished."""
+    return _reply(path, _stamp(path))
+
+
+def told(path: Path) -> str:
+    """What the agent told the user in all its turns, whole: links anywhere in one count."""
+    return _told(path, _stamp(path))
+
+
+@lru_cache(maxsize=1024)
+def _told(path: Path, _stat: tuple) -> str:
+    return "\n".join(said for who, said in turns(path, 50, sys.maxsize, reader=True)
+                     if who == "assistant")
 
 
 def turn(pane: Pane, text: str) -> str | None:
@@ -278,23 +315,35 @@ def _claude_model(path: Path, _stat: tuple) -> str | None:
 def _reply(path: Path, _stat: tuple) -> str | None:
     reply = None
     for e in _entries(path, _stat):
-        msg = e.get("message") if not e.get("isSidechain") else None
-        content = msg.get("content") if isinstance(msg, dict) else None
-        # Codex has written both {item_completed, item: {type: AgentMessage, ...}} and
-        # the older flat {type: agent_message, message: "..."} event shapes.
-        event = e.get("payload") if e.get("type") == "event_msg" else None
-        event = event if isinstance(event, dict) else {}
-        item = event.get("item") if isinstance(event.get("item"), dict) else event
-        kind = item.get("type") or e.get("type")
-        if kind == "assistant":
-            reply = _text(content) or reply
-        elif kind == "AgentMessage":
-            reply = _text(item.get("content")) or reply
-        elif kind == "agent_message" and isinstance(item.get("message"), str):
-            reply = item["message"] or reply
-        elif kind in ("UserMessage", "user_message") or (kind == "user" and _typed(e)):
+        who, content = _spoken(e)
+        if who == "assistant":
+            reply = _words(content) or reply
+        elif who == "user":
             reply = None
     return reply
+
+
+# Codex has written both {item_completed, item: {type: AgentMessage, content}} and the older
+# flat {type: agent_message, message} event shapes.
+_CODEX_WHO = {"AgentMessage": "assistant", "agent_message": "assistant",
+              "UserMessage": "user", "user_message": "user"}
+
+
+def _spoken(e: dict) -> tuple[str | None, object]:
+    """Who said a Claude or Codex entry, and its content: "user" for a person, "assistant"
+    for the agent, "message" for other text sent in. (None, None) for anything else."""
+    if e.get("type") == "event_msg" and isinstance(event := e.get("payload"), dict):
+        item = event["item"] if isinstance(event.get("item"), dict) else event
+        return _CODEX_WHO.get(item.get("type")), item.get("content") or item.get("message")
+    if e.get("type") not in ("user", "assistant") or e.get("isSidechain"):
+        return None, None
+    msg = e.get("message")
+    return ("assistant" if e["type"] == "assistant" else "user" if _typed(e) else "message",
+            msg.get("content") if isinstance(msg, dict) else None)
+
+
+def _words(content) -> str | None:
+    return content if isinstance(content, str) else _text(content)
 
 
 def _typed(e: dict) -> bool:
@@ -305,7 +354,7 @@ def _typed(e: dict) -> bool:
 
 
 def turns(path: Path, n: int, chars: int = 2000, reader: bool = False) -> list[tuple[str, str]]:
-    """A Claude conversation's last `n` turns, oldest first, each as (who, text): "user"
+    """A Claude or Codex conversation's last `n` turns, oldest first, each as (who, text): "user"
     for a prompt a person typed, "message" for other text sent in (a peer's message, a
     task notification), "assistant" for the agent's words. Tool calls and results carry
     no text and drop out; one speaker's run of entries is one turn, its last `chars` kept.
@@ -317,22 +366,67 @@ def turns(path: Path, n: int, chars: int = 2000, reader: bool = False) -> list[t
         out = _turns(_entries(path, stamp) if tail == _TAIL
                      else _entries.__wrapped__(path, stamp, tail), reader)
         if not reader or len(out) >= n or tail >= min(stamp[1], _READ_MAX):
-            return [(who, text[-chars:] if len(text) <= chars or not reader
-                     else "..." + text[-chars:]) for who, text in out[-n:]]  # the reader says so
+            return [(who, text[-chars:] if len(text) <= chars or not reader  # the reader says so
+                     else _clip(text, chars) if who == "assistant" else "..." + text[-chars:])
+                    for who, text in out[-n:]]
         tail *= 8
+
+
+def _clip(text: str, chars: int) -> str:
+    """The reader's cut of a long agent turn, which it renders as Markdown: the last `chars`,
+    from a line break near the start (else a word's), so no bold or list item begins mid-way,
+    with the code span or fence the cut lands in opened again. It says so."""
+    tail = text[-chars:]
+    line = tail.find("\n")
+    tail = tail[line + 1:] if 0 <= line < chars // 4 else (tail.split(None, 1) or [""])[-1]
+    opened = _unclosed(text[:len(text) - len(tail)])
+    if opened.endswith("`"):  # a span is one only if its paragraph closes it: else a literal
+        rest = tail.split("\n\n")[0]
+        opened *= opened in "".join(c if c == "`" else " " for c in rest).split()
+    return "...\n" + opened + tail
+
+
+def _unclosed(text: str) -> str:
+    """The run that opened the code span or fence `text` ends inside (a fence's with its line
+    break), else "", read as Markdown does. A fence is a line starting with three or more
+    backticks or tildes (backticks: none after them on that line), closed by a line of only
+    as many of the same. A span is closed by a backtick run as long and ends with its
+    paragraph; a backslash keeps a backtick outside one literal."""
+    fence = span = ""
+    for line in text.splitlines():
+        mark = line.strip()
+        run = mark[:len(mark) - len(mark.lstrip(mark[0]))] if mark[:1] in ("`", "~") else ""
+        if fence:
+            if run == mark and run[:1] == fence[0] and len(run) >= len(fence):
+                fence = ""
+            continue
+        if len(run) >= 3 and (run[0] == "~" or "`" not in mark[len(run):]):
+            fence, span = run, ""
+            continue
+        if not mark:
+            span = ""
+        i = 0
+        while (i := line.find("`", i)) >= 0:
+            j = len(line) - len(line[i:].lstrip("`"))
+            if not span and (i - len(line[:i].rstrip("\\"))) % 2:  # an escaped backtick is literal
+                j = i + 1
+            elif not span:
+                span = line[i:j]
+            elif span == line[i:j]:
+                span = ""
+            i = j
+    return fence + "\n" * bool(fence) or span
 
 
 def _turns(entries: tuple[dict, ...], reader: bool) -> list[list[str]]:
     out: list[list[str]] = []
     for e in entries:
-        if e.get("type") not in ("user", "assistant") or e.get("isSidechain") or e.get("isMeta"):
+        who, content = _spoken(e)
+        if not who or e.get("isMeta"):
             continue
-        msg = e.get("message")
-        content = msg.get("content") if isinstance(msg, dict) else None
-        text = content if isinstance(content, str) else _text(content)
+        text = _words(content)
         if reader and isinstance(content, list):  # in order: a call between two texts stays there
-            text = "\n".join(filter(None, (_text([x]) or _tool_line(x) for x in content)))
-        who = "assistant" if e["type"] == "assistant" else "user" if _typed(e) else "message"
+            text = "\n\n".join(filter(None, (_text([x]) or _tool_line(x) for x in content)))
         if not text or (reader and who == "message"):
             continue
         if out and out[-1][0] == who:

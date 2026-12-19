@@ -6,6 +6,7 @@ carrying it in the harness's shared logs) are touched. See docs/design/expunge.m
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import os
 import re
@@ -45,10 +46,11 @@ _LINES = {"claude": {"history.jsonl": "sessionId"},
 
 # One expunge at a time: each rewrites shared logs by read, filter and replace, and two at
 # once would each restore the lines the other removed.
-_lock = threading.Lock()
+lock = threading.Lock()
 
 
-def codex_status_segments(text: str) -> list[str]:
+@functools.lru_cache(maxsize=256)  # a gallery reads every Codex pane's once a session
+def codex_status_segments(text: str) -> tuple[str, ...]:
     """The segments, in order, of the Codex status line the parser validates as live
     chrome. One is the thread id when the status line is configured with `session-id`.
     At phone width the bar is cut short (its model to "GPT…", or crowded by a warnings
@@ -58,7 +60,7 @@ def codex_status_segments(text: str) -> list[str]:
     lines = ([line for line in _session_chrome(text) if _codex_model_segments(line)]
              or [line for line in tmux.strip_dim(text).rstrip().splitlines()[-1:]
                  if _CLIPPED_BAR.fullmatch(line)])
-    return [s.strip() for s in lines[-1].split("·")] if lines else []
+    return tuple(s.strip() for s in lines[-1].split("·")) if lines else ()
 
 
 def codex_status_line(home: Path) -> list:
@@ -95,6 +97,14 @@ def codex_names(home: Path) -> dict:
             return {r.get("id"): r.get("thread_name") for r in map(json.loads, index)}
     except (OSError, ValueError, AttributeError):
         return {}
+
+
+def codex_args(pid: str) -> list[str] | None:
+    """A Codex client's arguments, from its subcommand on (under npm, argv starts node and
+    the wrapper script before it), or None for one that shows no thread: its sign-in
+    (accounts.LOGIN) or the app-server daemon."""
+    args = [a for a in tmux.proc_read(pid, "cmdline").split("\0")[1:] if not a.endswith("/codex")]
+    return None if args[:1] in (["login"], ["app-server"]) else args
 
 
 def codex_thread(names: dict, title: str, shown: list, screen: str) -> str | None:
@@ -176,13 +186,15 @@ def _registration(path: Path) -> dict:
     return reg
 
 
-def _rollout_since(home: Path, start: str) -> bool:
-    """Whether any Codex rollout under `home` was written since a process with kernel start
-    time `start` (clock ticks after boot) began. Unknown counts as yes."""
+def codex_rollout_since(home: Path, start: str, thread: str = "") -> bool:
+    """Whether any Codex rollout under `home` (of `thread`, if given) was written since a
+    process with kernel start time `start` (clock ticks after boot) began. Unknown counts
+    as yes."""
     if not start:
         return True
     began = tmux.started_at(start)
-    return any(p.stat().st_mtime >= began for p in home.glob("sessions/*/*/*/rollout-*.jsonl"))
+    return any(p.stat().st_mtime >= began
+               for p in home.glob(f"sessions/*/*/*/rollout-*-{thread}*.jsonl"))
 
 
 def _agent(pid: int, screen: str, title: str) -> Session | None:
@@ -195,12 +207,10 @@ def _agent(pid: int, screen: str, title: str) -> Session | None:
     if reg.get("pid") == pid and start and reg.get("procStart") == start:
         return Session("claude", str(reg.get("sessionId")), home, _index(pid, "claude"), pid,
                        start)
-    # Codex's sign-in, `codex login` (accounts.LOGIN), is no session: the search goes on
-    # past it. Under npm, argv starts node and the wrapper script before the subcommand.
+    # Codex's sign-in is no session: the search goes on past it.
     if tmux.proc_read(pid, "comm").strip() != "codex":
         return None
-    args = [a for a in tmux.proc_read(pid, "cmdline").split("\0")[1:] if not a.endswith("/codex")]
-    if args[:1] == ["login"]:
+    if (args := codex_args(pid)) is None:
         return None
     # Codex keeps no registry, and its shared app-server, not this client, holds the
     # rollout open: the pane names the thread, by its id on the status line, else by its
@@ -209,7 +219,7 @@ def _agent(pid: int, screen: str, title: str) -> Session | None:
     if not (sid := codex_thread(codex_names(home), title, codex_status_line(home), screen)):
         # A fresh Codex (not a resume) that has written no rollout since it started has no
         # thread to name: its first turn creates one.
-        if not {"resume", "fork"} & set(args) and not _rollout_since(home, start):
+        if not {"resume", "fork"} & set(args) and not codex_rollout_since(home, start):
             raise Empty("this agent has not saved a conversation yet")
         raise Refused("can't tell which Codex conversation this pane is running: neither "
                       "its title nor Codex's status line names it. Adding \"session-id\" "
@@ -337,7 +347,7 @@ def _drop_lines(path: Path, key: str, sid: str) -> int:
 
 def expunge(s: Session) -> dict:
     """Delete everything targets() names. Call only once the agent is gone (wait_gone)."""
-    with _lock:
+    with lock:
         return _expunge(s)
 
 

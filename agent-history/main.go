@@ -26,12 +26,16 @@ const reconcileEvery = 6 * time.Hour
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: agent-history hook | index <transcript.jsonl>... | reconcile | resolve [flags] <query> | get <session-id>... | live")
+		fmt.Fprintln(os.Stderr, "usage: agent-history hook [opencode|freehand] | index <transcript.jsonl>... | session <transcript.jsonl|codex-thread-id> | reconcile | resolve [flags] <query> | get <session-id>... | live")
+		os.Exit(2)
+	}
+	if os.Args[1] == "session" && len(os.Args) != 3 {
+		fmt.Fprintln(os.Stderr, "usage: agent-history session <transcript.jsonl|codex-thread-id>")
 		os.Exit(2)
 	}
 	switch os.Args[1] {
 	case "hook":
-		hook()
+		hook(os.Args[2:])
 	case "index":
 		withLock("index", true, func() {
 			for _, p := range os.Args[2:] {
@@ -41,8 +45,18 @@ func main() {
 		if reconcileDue() {
 			Reconcile()
 		}
+	case "session":
+		// One Claude or Codex session and its subagents, and never a reconcile, as index may
+		// run: the store may be one session's own, where the others don't belong.
+		withLock("index", true, func() {
+			if id := os.Args[2]; strings.HasSuffix(id, ".jsonl") {
+				report(IndexTranscript(id, recordedFormat() != Format))
+			} else {
+				report(IndexCodex(id))
+			}
+		})
 	case "reconcile":
-		Reconcile()
+		Reconcile(os.Args[2:]...)
 	case "resolve":
 		if err := resolveCmd(os.Args[2:]); err != nil {
 			report(err)
@@ -59,16 +73,16 @@ func main() {
 }
 
 func resolveCmd(args []string) error {
-	// Codex and omp have no hook here, so searching is also what keeps their sessions
-	// current. In the background: a search is on someone's clock, and a first reconcile
-	// is not.
+	// Codex and omp have no hook here (opencode and Freehand only once set up), so
+	// searching is also what keeps their sessions current. In the background: a search
+	// is on someone's clock, and a first reconcile is not.
 	if reconcileDue() {
 		detach("reconcile")
 	}
 	flags := flag.NewFlagSet("resolve", flag.ExitOnError)
 	opt := ResolveOptions{Now: time.Now()}
 	opt.Running, opt.RunningErr = LiveSessions()
-	flags.StringVar(&opt.Harness, "harness", "", "only this harness (claude, codex, omp)")
+	flags.StringVar(&opt.Harness, "harness", "", "only this harness (claude, codex, omp, opencode, freehand)")
 	flags.BoolVar(&opt.All, "all", false, "include headless runs and subagents")
 	flags.IntVar(&opt.MaxProjects, "projects", 3, "max repos")
 	flags.IntVar(&opt.MaxSessions, "sessions", 5, "max sessions per repo")
@@ -169,7 +183,18 @@ var validID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 // hook is the Claude Code hook entry point (Stop, SessionEnd, SubagentStop). It hands
 // the transcript to a detached child and returns at once, so a hook never slows or
 // breaks the session, and it never writes to stdout, so it never injects context.
-func hook() {
+// Named, a harness whose hook payload has no transcript path (opencode, Freehand) has
+// its sessions refreshed instead: all of them cost about what one does. A due full
+// reconcile starts beside that refresh, not instead of it: it skips when another is
+// running, which may have read this harness before the turn that called the hook.
+func hook(harness []string) {
+	if len(harness) > 0 {
+		if reconcileDue() {
+			detach("reconcile")
+		}
+		detach(append([]string{"reconcile"}, harness...)...)
+		return
+	}
 	var in struct {
 		TranscriptPath string `json:"transcript_path"`
 	}
@@ -201,14 +226,15 @@ func detach(args ...string) {
 	cmd.Start()
 }
 
-// Reconcile rebuilds every out-of-date entry and flags entries whose transcript is
-// gone. Only one runs at a time; others return at once. Completion is recorded only
-// when every entry was handled, so an interrupted or failed run is retried by the next
-// hook instead of being suppressed for reconcileEvery.
-func Reconcile() {
-	withLock("reconcile", false, func() {
+// Reconcile rebuilds every out-of-date entry of the named harnesses (all when none
+// is named) and flags entries whose transcript is gone. Only one runs at a time; a
+// full one returns at once when another runs, a named one waits its turn. Completion
+// is recorded only when every entry was handled, so an interrupted or failed run is
+// retried by the next hook instead of being suppressed for reconcileEvery.
+func Reconcile(only ...string) {
+	withLock("reconcile", len(only) > 0, func() {
 		withLock("index", true, func() {
-			if reconcileAll(recordedFormat() != Format) {
+			if reconcileAll(recordedFormat() != Format, only...) && len(only) == 0 {
 				report(os.WriteFile(stateFile(), []byte(Format), 0o600))
 			}
 		})
@@ -226,15 +252,22 @@ func recordedFormat() string {
 	return string(data)
 }
 
-func reconcileAll(force bool) (ok bool) {
+func reconcileAll(force bool, only ...string) (ok bool) {
 	ok = true
+	opencodeListed := false
 	check := func(err error) {
 		report(err)
 		ok = ok && err == nil
 	}
 	for _, h := range harnesses {
+		if len(only) > 0 && !slices.Contains(only, h.name) {
+			continue
+		}
 		sessions, err := h.sessions()
 		check(err)
+		if h.name == "opencode" {
+			opencodeListed = err == nil && opencodeRows != nil
+		}
 		copies, err := latestCopies(h, sessions)
 		check(err)
 		for _, files := range copies {
@@ -244,7 +277,17 @@ func reconcileAll(force bool) (ok bool) {
 	entries, err := indexEntries()
 	check(err)
 	for _, e := range entries {
-		check(MarkMissing(e))
+		absent := false
+		if opencodeListed && strings.HasPrefix(e, filepath.Join(Root(), "index", "opencode")+string(os.PathSeparator)) {
+			// A row gone from the database this entry came from; another database's
+			// listing (XDG_DATA_HOME moved) proves nothing about it.
+			if _, present := opencodeRows[strings.TrimSuffix(filepath.Base(e), ".md")]; !present {
+				entry, err := ReadEntry(e)
+				check(err)
+				absent = err == nil && entry.Source == opencodeDB
+			}
+		}
+		check(MarkMissing(e, absent))
 	}
 	return ok
 }

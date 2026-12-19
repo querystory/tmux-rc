@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import logging
 import os
 import re
@@ -21,6 +22,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import partial
 
 from . import fit, stale, tmux, transcript
+from .agents import AGENTS
 from .classify import (
     _OMP_CTX_RE,
     _host_tool,
@@ -29,8 +31,9 @@ from .classify import (
     prompt_gone,
     question_rows,
     screen_offers,
+    still,
 )
-from .history import AGENT_TOOLS, pane_key
+from .history import pane_key
 from .llm import _DEADLINE_S, backing_off, classify_text, summarize_events
 from .pr_titles import PRTitles, shown
 from .repository import github_repository
@@ -51,6 +54,7 @@ STALE_AFTER_SECONDS = 2 * _DEADLINE_S + 5 * POLL_SECONDS
 CONFIRM_SECONDS = 1.2
 MAX_PRS_PER_PANE = 64  # retain recent evidence, bound state/Live payloads
 REPOSITORY_REFRESH_SECONDS = 60.0
+MAX_KNOWN_REPOSITORIES = 20  # each is a few words in every parse's context line
 # Between full ticks, re-check ONLY the focused pane id this often (one cheap tmux call,
 # no capture/LLM) so a pane switch reflects on the phone near-instantly (see _loop). 0.1s
 # is the perceived floor for "instant" switching; the cost is one local `display-message`
@@ -73,7 +77,7 @@ DEAD_SERVER_RETENTION = 30 * 86400
 # Bump when classification or the fingerprint changes meaning: stored cards then miss
 # their hash once and every pane is re-read, instead of restoring an older parser's card.
 # Its clocks stand while its screen does.
-CARD_VERSION = 180
+CARD_VERSION = 190
 # LLM parse cadence. We capture every tick (cheap, for the snapshot buffer) but only
 # PARSE when the content fingerprint CHANGED vs. the last parse (or on a forced reparse).
 # `changed` compares against _prev_fp, which is written only on a SUCCESSFUL parse — so a
@@ -116,6 +120,10 @@ BOOTSTRAP_RETRY_SECONDS = 60
 # gated on NEW events since the last read (an idle pane never re-reads). Refreshes take
 # only summary/name — events seed once, a re-seed would duplicate the log.
 SUMMARY_REFRESH_SECONDS = 300
+# The same cadence while nobody is looking. Summaries only: parses never slow down, since an
+# unviewed pane that starts to wait is the one whose push matters most.
+SUMMARY_UNVIEWED_SECONDS = max(
+    SUMMARY_REFRESH_SECONDS, float(os.environ.get("TMUXRC_SUMMARY_UNVIEWED_S") or 0))
 EVENTS_LOG_MAX = 300  # per-pane activity-log cache served to the UI (~45KB/pane worst case)
 PRIOR_FRAMES = 2  # recent captures sent alongside the current one, for continuity
 # When a pane has been idle this long with accumulated events, summarize the recent
@@ -223,7 +231,7 @@ def _fingerprint(text: str) -> str:
     collapsing spacing globally would erase the indentation that distinguishes one
     screen from another (a diff, a tree, nested output)."""
     text = text.rsplit(tmux.VISIBLE_SCREEN, 1)[-1]
-    text = _VOLATILE_RE.sub("", text)
+    text = still(_VOLATILE_RE.sub("", text))
     lines = text.split("\n")
     anchors = [i for i, ln in enumerate(lines) if _CODEX_INPUT_RE.match(ln)]
     if not anchors:
@@ -370,6 +378,13 @@ class Watcher:
         self._answered: dict[str, tuple] = {}
         self._parse_fails: dict[str, int] = {}  # pane_id -> consecutive failed parses
         self._dropped: dict[str, tuple] = {}  # pane_id -> (asks, when) drop_question took
+        # pane_id -> (until_epoch_or_None, ask_digest, history_uid_or_None) under _publish_lock.
+        self._snoozes: dict[str, tuple[float | None, str, str | None]] = {}
+        # uid -> the row SQLite should hold, None for no row, until a write confirms it
+        # (_write_snoozes); set under _publish_lock with the change to _snoozes it records.
+        self._unsaved_snoozes: dict[str, tuple[str, float | None, str] | None] = {}
+        # uid -> the last run's, as in _snoozes, until its pane is read.
+        self._preloaded_snoozes: dict[str, tuple[float | None, str, str]] = {}
         self._unchanged_since: dict[str, float] = {}
         # When the pane ENTERED its current state — reset only when the activity value or
         # the pending-question identity changes, NOT on cosmetic content churn. The client
@@ -383,6 +398,7 @@ class Watcher:
         self._live_seen: dict[
             str, float
         ] = {}  # pane_id -> monotonic ts of last live poll; drives has_live_viewer
+        self._deck_seen = float("-inf")  # monotonic ts of the last visible app's poll
         self._state: dict[
             str, dict
         ] = {}  # pane_id -> last parsed dict (reused between parses)
@@ -578,7 +594,9 @@ class Watcher:
             if not self.history:  # no database to clean: can't say the card is gone
                 return False
             try:
-                self.history.delete_checkpoints(list(self._undeleted))
+                uids = list(self._undeleted)
+                self.history.delete_checkpoints(uids)
+                self.history.save_snoozes(dict.fromkeys(uids))
                 self._undeleted.clear()
             except (OSError, sqlite3.Error):
                 logger.warning("could not delete an expunged checkpoint; retrying next tick",
@@ -678,12 +696,21 @@ class Watcher:
             self._force_parse.add(pane_id)
             self.wake()
             return
+        now = time.time()
         with self._publish_lock:
             if self._birth.get(pane_id) != pane.pid:  # its id was reused during the read
                 return
-            self.states = [_latest({**s, "tmux_active": x.get("tmux_active")}, x)
-                           if x.get("pane_id") == pane_id else x for x in self.states]
+            merged = []
+            for x in self.states:
+                if x.get("pane_id") == pane_id:
+                    card = dict(_latest({**s, "tmux_active": x.get("tmux_active")}, x))
+                    self._apply_snooze_locked(card, now)
+                    merged.append(card)
+                else:
+                    merged.append(x)
+            self.states = merged
             self._bump_state_if_changed(self.states)
+        self._write_snoozes()
 
     def wake(self) -> None:
         """Run a full tick now, re-parsing only what changed on screen: it restamps every
@@ -716,6 +743,8 @@ class Watcher:
         taken before now is held to the same (_tick_pane), so a tick already reading the
         old dialog cannot put it back; a different question is never touched."""
         with self._publish_lock:
+            if self._held_snooze_locked(pane_id):  # the answer ended its own (pane_input),
+                return  # so this one is of a later question under the same prompt
             now = time.time()
             shown = (s for s in self.states if s.get("pane_id") == pane_id)
             cards = [s for s in (self._state.get(pane_id), *shown) if s]
@@ -752,8 +781,169 @@ class Watcher:
         self.invalidate_input_actions(pane_id)
         self.request_reparse(pane_id)
 
+    @staticmethod
+    def _is_needs_you(state: dict) -> bool:
+        return state.get("activity") == "waiting" and state.get("waiting_on") != "external"
+
+    # A tuple, not a set: a binding is model JSON, and a list in its place can't be hashed.
+    _CURSOR_KEYS = ("Up", "Down", "Left", "Right", "Enter", "Tab", "BTab",
+                    "Space", "Home", "End", "PageUp", "PageDown")
+
+    @staticmethod
+    def _ask_digest(state: dict) -> str:
+        """Stable SHA-256 digest of a Needs-you prompt's identity. Interactive pickers
+        include options, keys, and normalized cursor keymap (not highlight `selected`, and
+        not free-text suggested replies); questionless cards include offers and rewind.
+        Scrolling a long picker past its edge changes the options it draws, so it wakes a
+        snoozed one: two cards can't tell that from new choices under the same prompt, and
+        showing a question to whoever is moving in it beats hiding a new one.
+        Only the digest is persisted to SQLite."""
+        q = state.get("question") if isinstance(state.get("question"), dict) else {}
+        style = q.get("answer_style") if isinstance(q.get("answer_style"), str) else None
+        choices: tuple = ()
+        if style in ("menu", "cursor", "key"):
+            opts = tuple(q["options"]) if isinstance(q.get("options"), list) else ()
+            keys = tuple(q["keys"]) if isinstance(q.get("keys"), list) else ()
+            km = q.get("keymap") if isinstance(q.get("keymap"), dict) else {}
+            select = km.get("select") if km.get("select") in Watcher._CURSOR_KEYS else None
+            def _dir(name: str) -> str | None:
+                v = km.get(name)
+                return v if v in Watcher._CURSOR_KEYS and v != select else None
+            keymap = (_dir("next"), _dir("prev"), select, km.get("search") is True)
+            choices = (opts, keys, keymap)
+        offers = ()
+        rewind = None
+        if not q:
+            raw_offers = state.get("offers")
+            offers = tuple(raw_offers) if isinstance(raw_offers, list) else ()
+            rewind = state.get("rewind")
+        raw = json.dumps(
+            (Watcher._pending_key(state), style, choices, offers, rewind),
+            default=str, sort_keys=True,
+        )
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
+
+    def _write_snoozes(self) -> bool:
+        """Bring SQLite level with memory; whether it now is. Whatever a busy database
+        refuses stays in `_unsaved_snoozes`, and every tick tries it again."""
+        if not self._unsaved_snoozes:
+            return True
+        with self._forget_lock:  # one write at a time, and never back over an Expunge
+            with self._publish_lock:
+                rows = dict(self._unsaved_snoozes)
+            try:
+                self.history.save_snoozes(
+                    {u: None if u in self._forgotten else row for u, row in rows.items()})
+            except (OSError, sqlite3.Error):
+                logger.warning("Could not save pane snoozes; retrying next tick", exc_info=True)
+                return False
+            with self._publish_lock:  # what changed during the write is still to be saved
+                self._unsaved_snoozes = {u: row for u, row in self._unsaved_snoozes.items()
+                                         if u not in rows or rows[u] != row}
+        return True
+
+    def _held_snooze_locked(self, pane_id: str) -> tuple[float | None, str, str | None] | None:
+        """A pane's snooze, be it one the last run saved and this one has yet to restore.
+        Those are all this server's, whose name a failed lookup can lose for a tick."""
+        pane = pane_key("", pane_id, self._birth.get(pane_id))
+        return self._snoozes.get(pane_id) or next(
+            (held for uid, held in self._preloaded_snoozes.items() if uid.endswith(pane)), None)
+
+    def held_snooze(self, pane_id: str) -> tuple | None:
+        """The pane's snooze, for wake_pane(only=...) to tell from any later one."""
+        with self._publish_lock:
+            return self._held_snooze_locked(pane_id)
+
+    def _clear_snooze_locked(self, pane_id: str) -> None:
+        held = self._held_snooze_locked(pane_id)
+        if held is None:
+            return
+        self._snoozes.pop(pane_id, None)
+        if uid := held[2]:
+            self._preloaded_snoozes.pop(uid, None)
+            self._unsaved_snoozes[uid] = None
+        for s in self.states:
+            if s.get("pane_id") == pane_id:
+                s.pop("snooze", None)
+
+    def _apply_snooze_locked(self, s: dict, now: float) -> None:
+        """Stamp `ask_id` and the active snooze on a card about to be published, or wake the
+        pane where its time is up or it no longer asks what was snoozed."""
+        s.pop("snooze", None)
+        pid = s.get("pane_id")
+        if not pid:
+            return
+        if self._is_needs_you(s):
+            s["ask_id"] = self._ask_digest(s)
+        else:
+            s.pop("ask_id", None)
+        # A saved snooze waits for the pane's first real classification or restored
+        # checkpoint: startup placeholders lack `parsed_at`, and a startup screen that
+        # exhausts its parse retries retires unread with `parse_ok=False`.
+        read = (s.get("parsed_at") and s.get("parse_ok") is not False
+                and self._parse_valid.get(pid, True))
+        if read and (held := self._held_snooze_locked(pid)):
+            self._snoozes[pid] = held
+            self._preloaded_snoozes.pop(held[2], None)
+        if pid not in self._snoozes:
+            return
+        until, ask_digest, _ = self._snoozes[pid]
+        if (until is not None and now >= until) or (read and s.get("ask_id") != ask_digest):
+            self._clear_snooze_locked(pid)
+        else:
+            s["snooze"] = {"until": until}
+
+    def is_snoozed(self, pane_id: str, now: float | None = None) -> bool:
+        """Whether `pane_id` currently has an active snooze (for push serialization)."""
+        now = time.time() if now is None else now
+        with self._publish_lock:
+            entry = self._snoozes.get(pane_id)
+            return entry is not None and (entry[0] is None or entry[0] > now)
+
+    def snooze_pane(self, pane_id: str, until: float | None, *,
+                    birth: str = "", ask_id: str = "") -> tuple[str, dict | None]:
+        """Suppress a Needs-you pane until `until` (epoch seconds) or the prompt changes."""
+        with self._publish_lock:
+            shown = next((s for s in self.states if s.get("pane_id") == pane_id), None)
+            if shown is None:
+                return "not_found", None
+            pane_birth = shown.get("birth") or self._birth.get(pane_id)
+            if birth and pane_birth and pane_birth != birth:
+                return "birth_mismatch", None
+            if not self._is_needs_you(shown):
+                return "not_needs_you", None
+            ask_digest, server = shown["ask_id"], self._server
+            if ask_id and ask_id != ask_digest:
+                return "ask_mismatch", None
+            if self.history and not server:  # the saved row can't be named, only left behind
+                return "unsaved", None
+            uid = pane_key(server, pane_id, pane_birth) if self.history else None
+            if uid:
+                self._unsaved_snoozes[uid] = (server, until, ask_digest)
+            self._snoozes[pane_id] = (until, ask_digest, uid)
+            shown["snooze"] = {"until": until}
+            self._bump_state_if_changed(self.states)
+        self._write_snoozes()
+        return "ok", {"until": until}
+
+    def wake_pane(self, pane_id: str, *, birth: str = "", only: tuple | None = None) -> str:
+        """Clear any snooze on `pane_id` now, or `only` that one (held_snooze). "unsaved" is
+        a pane that is awake while its saved row isn't gone yet, so a restart before a retry
+        lands would bring it back."""
+        with self._publish_lock:
+            shown = next((s for s in self.states if s.get("pane_id") == pane_id), {})
+            pane_birth = shown.get("birth") or self._birth.get(pane_id)
+            if birth and pane_birth and pane_birth != birth:
+                return "birth_mismatch"
+            if only and self._held_snooze_locked(pane_id) is not only:
+                return "ok"
+            self._clear_snooze_locked(pane_id)
+            self._bump_state_if_changed(self.states)
+        return "ok" if self._write_snoozes() else "unsaved"
+
     def _tick(self) -> None:
         self._delete_forgotten()
+        self._write_snoozes()
         self.tmux_running = tmux.server_running()
         if not self.tmux_running:
             self._collection_failed = False
@@ -864,6 +1054,10 @@ class Watcher:
         unread = set()
         if not prepublish:
             states = [None] * len(panes)
+        if self.use_llm:  # every checkout is known, and current, before a pane is read
+            for gone in self._repositories.keys() - {p.id for p in panes}:  # closed since last tick
+                self._repositories.pop(gone, None)  # must not count toward the known-repo cap
+            list(self._pool.map(self._repository_for, panes))  # concurrently: each may take 2s
         ticks = {self._pool.submit(self._tick_pane, p): (i, p) for i, p in enumerate(panes)}
         for future in as_completed(ticks):
             index, p = ticks[future]
@@ -930,6 +1124,7 @@ class Watcher:
         self._publish_states(states, record_history=history_complete and history_server is not None,
                              history_server=history_server, unread=unread)
         self._gc(alive)
+        self._write_snoozes()
 
     def _first_seen(self, s: dict) -> dict:
         """Stamp each of a read's screen links `seen`, when it first showed on its pane, so
@@ -960,8 +1155,7 @@ class Watcher:
             if s.get("pane_id") in self._prs:  # a finished PR keeps its state, never read again
                 self._prs[s["pane_id"]] = known
             if s["stale"]:  # the Stale view's overview lists them all, and its verdict reads them
-                sid = s["stale"]["session_id"]  # an untagged PR (an older card's) may be its
-                s["stale"]["prs"] = [q for q in known if q.get("session") in (None, sid)]
+                s["stale"]["prs"] = self.session_prs(p.id, s["stale"]["session_id"])
                 said = {"headline": s.get("headline"),
                         "summary": (self._boot.get(s.get("pane_id")) or {}).get("summary")}
                 s["stale"]["verdict"] = stale.verdict(s["stale"], said) if self.use_llm else None
@@ -985,9 +1179,12 @@ class Watcher:
                         history_server: str | None = None, unread: set = frozenset()) -> None:
         # Publish a fresh snapshot so replacing/enriching the next startup result does
         # not mutate the deck already visible to HTTP handlers between version bumps.
+        now = time.time()
         with self._publish_lock:
             shown = {s.get("pane_id"): s for s in self.states}
             self.states = [dict(_latest(s, shown.get(s.get("pane_id")))) for s in states]
+            for s in self.states:
+                self._apply_snooze_locked(s, now)
             self._booted = True
             self._bump_state_if_changed(self.states)
         # Progressive UI publication mixes old and newly parsed pane states. Only
@@ -1047,8 +1244,9 @@ class Watcher:
         you want to proceed?" over a different command, or "Do 1 now?" over a different row
         1, is a new ask)."""
         q = state.get("question") if isinstance(state.get("question"), dict) else {}
+        items = q.get("items")
         return (state.get("activity"), Watcher._question_prompt(state), q.get("context"),
-                tuple(q.get("items") or ()), q.get("subject"))
+                tuple(items) if isinstance(items, (list, tuple)) else (), q.get("subject"))
 
     @staticmethod
     def _drop_question(state: dict | None, asked: set) -> bool:
@@ -1087,6 +1285,7 @@ class Watcher:
                 Watcher._question_prompt(s), s.get("parsed_at"),
                 s.get("last_activity_at"),
                 tuple(s.get("offers") or ()),  # re-read on an unreparsed screen (_tick_pane)
+                s["snooze"].get("until") if isinstance(s.get("snooze"), dict) else False,
             ))
             for s in states
         ]
@@ -1128,8 +1327,10 @@ class Watcher:
         for p in panes:
             boot = self._boot.get(p.id)
             if boot is not None:
+                refresh = (SUMMARY_REFRESH_SECONDS if self.has_viewer(p.id)
+                           else SUMMARY_UNVIEWED_SECONDS)
                 if (
-                    now - boot["ts"] < SUMMARY_REFRESH_SECONDS
+                    now - boot["ts"] < refresh
                     or self._events_seq.get(p.id, 0) == boot["seq"]
                 ):
                     continue
@@ -1153,6 +1354,7 @@ class Watcher:
                     tmux.capture_pane(p.id, lines=BOOTSTRAP_LINES, mark_dim=True),
                     llm_fn,
                     repository=self._repository_for(p),
+                    known=self._known_repositories(),
                 )
             except Exception:  # one pane must never wedge the watcher
                 logger.warning("bootstrap failed for %s", p.id, exc_info=True)
@@ -1211,6 +1413,13 @@ class Watcher:
         seen = self._live_seen.get(pane_id)
         return seen is not None and (time.monotonic() - seen) < self.LIVE_PRESENCE_WINDOW
 
+    def note_deck_poll(self) -> None:
+        self._deck_seen = time.monotonic()
+
+    def has_viewer(self, pane_id: str) -> bool:
+        return (self.has_live_viewer(pane_id)
+                or time.monotonic() - self._deck_seen < self.LIVE_PRESENCE_WINDOW)
+
     def tool_for(self, pane_id: str) -> str | None:
         """Last-known agent tool for a pane
         (claude/codex/gemini/antigravity/opencode/omp/freehand/shell), for callers outside the
@@ -1226,6 +1435,12 @@ class Watcher:
             cached = (cwd, github_repository(cwd), now + REPOSITORY_REFRESH_SECONDS)
             self._repositories[pane.id] = cached
         return cached[1]
+
+    def _known_repositories(self) -> tuple[str, ...]:
+        """The GitHub repositories the fleet's panes sit in: the checkouts an agent can be
+        working in from another pane's directory, already looked up and cached."""
+        found = {cached[1] for cached in list(self._repositories.values()) if cached[1]}
+        return tuple(sorted(found)[:MAX_KNOWN_REPOSITORIES])
 
     def _accumulate_prs(self, pane_id: str, candidates: list[dict], pane=None) -> None:
         """Keep a bounded, most-recently-evidenced set of classifier-confirmed PR work, each
@@ -1243,6 +1458,11 @@ class Watcher:
                 indexed[key] = {**(previous or pr), **({"session": sid} if sid else {})}
             self._prs[pane_id] = list(indexed.values())[-MAX_PRS_PER_PANE:]
 
+    def session_prs(self, pane_id: str, session_id: str) -> list[dict]:
+        """The PRs the pane's session worked on, finished ones too. An untagged one (an older
+        card's, or Codex's, which this can't tell apart) may be its, so it counts."""
+        return [q for q in self._prs.get(pane_id, []) if q.get("session") in (None, session_id)]
+
     def label_for(self, pane_id: str) -> str:
         """Last-known human label for a pane (falls back to the id), for out-of-tick
         callers like live telemetry."""
@@ -1259,8 +1479,8 @@ class Watcher:
     def frame_fp(self, text: str, question: dict | None = None) -> str:
         """A capture's hash, as _tick_pane keys its parses. The screen alone: a checkpoint
         keeps its clocks across a parser change, and only its card is versioned
-        (_card_version). With a menu `question`, only its own rows, verbatim
-        (classify.question_rows): the normalized screen can't tell "sleep 10s" from
+        (_card_version). With a `question` that has rows of its own (classify.question_rows),
+        only those, verbatim: the normalized screen can't tell "sleep 10s" from
         "sleep 20s", and an answer token must, yet output still streaming above the menu
         must not make it look stale."""
         rows = question_rows(question, text) if isinstance(question, dict) else ""
@@ -1340,6 +1560,8 @@ class Watcher:
         with self._input_generation_lock:  # its answer marker with it, never apart
             self._input_generation.pop(pane_id, None)
             self._answered.pop(pane_id, None)
+        with self._publish_lock:
+            self._clear_snooze_locked(pane_id)
 
     def _gc(self, alive: set[str]) -> None:
         """Drop per-pane state for panes that no longer exist, so closing windows
@@ -1390,6 +1612,9 @@ class Watcher:
         today's seed-from-tmux behavior."""
         self._checkpoints = {}
         try:
+            snoozes = self.history.load_snoozes()  # both reads before either cleanup can fail
+            self._preloaded_snoozes = {u: (r["until"], r["ask_key"], u)
+                                       for u, r in snoozes.items() if r["server"] == server}
             rows = self.history.load_checkpoints()
             self._checkpoints = {u: r for u, r in rows.items() if r["server"] == server}
             if panes is not None:
@@ -1402,6 +1627,10 @@ class Watcher:
                     r["server"] == server or (newest[r["server"]] < expired
                                               and not _server_alive(r["server"], server)))]
                 self.history.delete_checkpoints(gone)
+            if panes is not None:
+                gone_snoozes = [u for u, r in snoozes.items() if u not in alive and (
+                    r["server"] == server or not _server_alive(r["server"], server))]
+                self.history.save_snoozes(dict.fromkeys(gone_snoozes))
         except Exception:
             logger.warning("pane checkpoints unavailable; seeding clocks from tmux",
                            exc_info=True)
@@ -1444,8 +1673,9 @@ class Watcher:
                                              (card.get("state") or {}).get("events_seq", 0))
             self._recent_events[pid] = [(e["text"], e["ts"]) for e in card["events"][-30:]]
         if card.get("boot"):
-            self._boot[pid] = {**card["boot"], "events": [], "ts": now,
-                               "seq": self._events_seq[pid]}
+            # Its own seq, so a refresh still owed at the restart is still owed after it.
+            self._boot[pid] = {"seq": self._events_seq[pid], **card["boot"], "events": [],
+                               "ts": now}
         return row if same else None
 
     def _checkpoint(self, states: list[dict], panes) -> None:
@@ -1464,7 +1694,7 @@ class Watcher:
                 idle_since = s.get("state_since") if s.get("activity") == "idle" else None
                 key = (fp, idle_since, valid, s.get("parsed_at"), s.get("events_seq"),
                        (s.get("summary") or {}).get("text"), s.get("session_summary"),
-                       s.get("bootstrap_title"),
+                       s.get("bootstrap_title"), (self._boot.get(p.id) or {}).get("seq"),
                        tuple((q["repo"], q["number"], q.get("state"), q.get("draft"))
                              for q in self._prs.get(p.id) or []))
                 held = self._checkpointed.get(p.id, ())
@@ -1485,7 +1715,8 @@ class Watcher:
                         "events": self.events_log.get(p.id, [])[-CHECKPOINT_EVENTS:],
                         "events_seq": s.get("events_seq", 0),
                         "prs": self._prs.get(p.id),  # finished ones too, with their states
-                        "boot": boot and {k: boot.get(k) for k in ("summary", "name", "tool")},
+                        "boot": boot and {k: boot.get(k)
+                                          for k in ("summary", "name", "tool", "seq")},
                     },
                 })
                 keys[p.id] = key
@@ -1718,6 +1949,7 @@ class Watcher:
             # What we last knew, so a failed parse holds that instead of guessing.
             prev_activity=(previous or {}).get("activity"),
             repository=self._repository_for(pane) if self.use_llm else None,
+            known=self._known_repositories(),
         )
         state["turn"] = _turn(said, text)
         # Preserve the parsed conversation name before session is stamped with the
@@ -1890,7 +2122,7 @@ class Watcher:
         # missing read is bridged with an agent seen in the last few seconds, which covers
         # the moment a parse cannot tell while an agent shells out.
         tool = state.get("tool")
-        if tool in AGENT_TOOLS:
+        if tool in AGENTS:
             self._tool[pane.id] = (tool, now)
         elif tool in ("unknown", None):
             prev = self._tool.get(pane.id)
