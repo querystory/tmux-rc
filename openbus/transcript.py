@@ -47,7 +47,7 @@ def tick_cache():
     transcript paths) across all panes read during one watcher tick. Outside a tick
     (direct callers and unit tests) nothing is cached across calls."""
     global _tick_state  # noqa: PLW0603
-    state: dict = {"home": {}, "registry": {}, "claude": {}, "codex": {}}
+    state: dict = {"home": {}, "registry": {}, "inflight": {}, "claude": {}, "codex": {}}
     with _TICK_LOCK:
         prev, _tick_state = _tick_state, state
     try:
@@ -108,40 +108,51 @@ def _entries(path: Path, _stat: tuple, tail: int = _TAIL) -> tuple[dict, ...]:
 
 
 _TAIL_CACHE_MAX = 128
+_TAIL_ANCHOR_BYTES = 64
 _TAIL_LOCK = threading.Lock()
-# path -> (ino, pos, mtime_ns, size, reply, turn_hash, claude_model, said_at)
+# path -> (ino, pos, mtime_ns, size, pos_anchor, ev_off, ev_anchor,
+#          reply, reply_off, turn_hash, turn_off, claude_model, model_off, said_at, said_at_off)
 _tail_cache: OrderedDict[Path, tuple] = OrderedDict()
 
 
 def _apply_tail_entry(
     e: object,
+    line_off: int,
     reply: str | None,
+    reply_off: int,
     last_said: dict | None,
+    last_said_off: int,
     claude_model: str | None,
+    model_off: int,
     said_at_val: float | None,
-) -> tuple[str | None, dict | None, str | None, float | None]:
+    said_at_off: int,
+) -> tuple[str | None, int, dict | None, int, str | None, int, float | None, int]:
     if not isinstance(e, dict):
-        return reply, last_said, claude_model, None
+        return reply, reply_off, last_said, last_said_off, claude_model, model_off, None, -1
     etype = e.get("type")
     who, content = _spoken(e)
     if who == "assistant":
-        reply = _words(content) or reply
+        words = _words(content)
+        if words:
+            reply, reply_off = words, line_off
     elif who == "user":
-        reply = None
+        reply, reply_off = None, -1
     if (etype in _SAID and not e.get("isSidechain")
             and not (isinstance(p := e.get("payload"), dict) and p.get("type") == "token_count")):
-        last_said = e
+        last_said, last_said_off = e, line_off
     if etype == "assistant" and not e.get("isSidechain"):
         msg = e.get("message")
         ran = msg.get("model") if isinstance(msg, dict) else None
         if isinstance(ran, str) and ran and not ran.startswith("<"):
-            claude_model = ran
+            claude_model, model_off = ran, line_off
     if etype in ("user", "assistant"):
         try:
             said_at_val = datetime.fromisoformat(e["timestamp"]).timestamp()
+            said_at_off = line_off
         except (KeyError, TypeError, ValueError):
-            said_at_val = None
-    return reply, last_said, claude_model, said_at_val
+            said_at_val, said_at_off = None, -1
+    return (reply, reply_off, last_said, last_said_off,
+            claude_model, model_off, said_at_val, said_at_off)
 
 
 def _hash_said(path_name: str, entry: dict | None, fallback: str | None) -> str | None:
@@ -156,14 +167,15 @@ def _tail_summary(
 ) -> tuple[str | None, str | None, str | None, float | None]:
     """Thread-safe incremental byte-offset tailer for a transcript's hot-path fields:
     (reply, turn_hash, claude_model, said_at). Starts at max(0, size - _TAIL) on first
-    sighting (or truncation/replacement) and parses only newly appended lines thereafter."""
+    sighting (or truncation/replacement/overwrite/>_TAIL jump), verifies prior byte anchors
+    before resuming an append, and expires fields whose source records leave the _TAIL window."""
     if stamp == (0, 0):
         return None, None, None, None
     with _TAIL_LOCK:
         cached = _tail_cache.get(path)
         if cached is not None and cached[2] == stamp[0] and cached[3] == stamp[1]:
             _tail_cache.move_to_end(path)
-            return cached[4], cached[5], cached[6], cached[7]
+            return cached[7], cached[9], cached[11], cached[13]
     try:
         with path.open("rb") as f:
             st = os.fstat(f.fileno())
@@ -173,21 +185,36 @@ def _tail_summary(
                 if (cached is not None and cached[0] == ino
                         and cached[2] == mtime_ns and cached[3] == size):
                     _tail_cache.move_to_end(path)
-                    return cached[4], cached[5], cached[6], cached[7]
-                is_append = cached is not None and cached[0] == ino and size > cached[1]
-                if is_append:
-                    _, pos, _, _, reply, turn_hash, claude_model, said_at_val = cached
-                else:
-                    pos = max(0, size - _TAIL)
-                    reply = turn_hash = claude_model = said_at_val = None
-            f.seek(pos)
-            if pos > 0 and not is_append:
-                f.readline()  # drop cut-short first line when starting mid-file
-                pos = f.tell()
+                    return cached[7], cached[9], cached[11], cached[13]
+            is_append = False
+            if (cached is not None and cached[0] == ino
+                    and 0 < cached[1] < size and (size - cached[1]) <= _TAIL and cached[4]):
+                (_, pos, _, _, pos_anchor, ev_off, ev_anchor,
+                 reply, reply_off, turn_hash, turn_off,
+                 claude_model, model_off, said_at_val, said_at_off) = cached
+                ev_ok = True
+                if ev_off >= 0 and ev_anchor:
+                    f.seek(ev_off)
+                    ev_ok = f.read(len(ev_anchor)) == ev_anchor
+                if ev_ok:
+                    f.seek(pos - len(pos_anchor))
+                    if f.read(len(pos_anchor)) == pos_anchor:
+                        is_append = True
+            if not is_append:
+                pos = max(0, size - _TAIL)
+                reply = turn_hash = claude_model = said_at_val = None
+                reply_off = turn_off = model_off = said_at_off = -1
+                f.seek(pos)
+                if pos > 0:
+                    f.readline()  # drop cut-short first line when starting mid-file
+                    pos = f.tell()
             last_said: dict | None = None
-            trailing_said_at = None
+            last_said_off = turn_off
+            trailing_said_at = said_at_val
+            trailing_said_at_off = said_at_off
             has_trailing_partial = False
             for raw_line in f:
+                line_off = pos
                 if not raw_line.endswith(b"\n"):
                     # Incomplete line at EOF: parse for this snapshot without advancing pos
                     # so the completed line is re-read whole once flushed.
@@ -195,8 +222,12 @@ def _tail_summary(
                         parsed = json.loads(raw_line)
                     except ValueError:
                         parsed = None
-                    reply, last_said, claude_model, trailing_said_at = _apply_tail_entry(
-                        parsed, reply, last_said, claude_model, said_at_val,
+                    (reply, reply_off, last_said, last_said_off,
+                     claude_model, model_off, trailing_said_at, trailing_said_at_off) = (
+                        _apply_tail_entry(
+                            parsed, line_off, reply, reply_off, last_said, last_said_off,
+                            claude_model, model_off, said_at_val, said_at_off,
+                        )
                     )
                     has_trailing_partial = True
                     break
@@ -205,22 +236,51 @@ def _tail_summary(
                     parsed = json.loads(raw_line)
                 except ValueError:
                     parsed = None
-                reply, last_said, claude_model, said_at_val = _apply_tail_entry(
-                    parsed, reply, last_said, claude_model, said_at_val,
+                (reply, reply_off, last_said, last_said_off,
+                 claude_model, model_off, said_at_val, said_at_off) = _apply_tail_entry(
+                    parsed, line_off, reply, reply_off, last_said, last_said_off,
+                    claude_model, model_off, said_at_val, said_at_off,
                 )
+            turn_hash = _hash_said(path.name, last_said, turn_hash)
+            turn_off = last_said_off
+            ret_said_at = trailing_said_at if has_trailing_partial else said_at_val
+            ret_said_at_off = trailing_said_at_off if has_trailing_partial else said_at_off
+            # Match cold tail read: drop any field whose source record fell outside _TAIL.
+            if size > _TAIL:
+                cutoff = size - _TAIL
+                if reply_off <= cutoff:
+                    reply, reply_off = None, -1
+                if turn_off <= cutoff:
+                    turn_hash, turn_off = None, -1
+                if model_off <= cutoff:
+                    claude_model, model_off = None, -1
+                if said_at_off <= cutoff:
+                    said_at_val, said_at_off = None, -1
+                if ret_said_at_off <= cutoff:
+                    ret_said_at = None
+            # Only persist clean state up to `pos` (before any partial EOF line).
+            if not has_trailing_partial:
+                pos_anchor = b""
+                if pos > 0:
+                    astart = max(0, pos - _TAIL_ANCHOR_BYTES)
+                    f.seek(astart)
+                    pos_anchor = f.read(pos - astart)
+                ev_off = max(reply_off, turn_off, model_off, said_at_off)
+                ev_anchor = b""
+                if ev_off >= 0 and ev_off < pos:
+                    f.seek(ev_off)
+                    ev_anchor = f.read(min(_TAIL_ANCHOR_BYTES, pos - ev_off))
+                with _TAIL_LOCK:
+                    _tail_cache[path] = (
+                        ino, pos, mtime_ns, size, pos_anchor, ev_off, ev_anchor,
+                        reply, reply_off, turn_hash, turn_off,
+                        claude_model, model_off, said_at_val, said_at_off,
+                    )
+                    _tail_cache.move_to_end(path)
+                    while len(_tail_cache) > _TAIL_CACHE_MAX:
+                        _tail_cache.popitem(last=False)
     except OSError:
         return None, None, None, None
-    turn_hash = _hash_said(path.name, last_said, turn_hash)
-    ret_said_at = trailing_said_at if has_trailing_partial else said_at_val
-    # Only persist clean state up to `pos` (before any partial EOF line).
-    if not has_trailing_partial:
-        with _TAIL_LOCK:
-            _tail_cache[path] = (
-                ino, pos, mtime_ns, size, reply, turn_hash, claude_model, said_at_val
-            )
-            _tail_cache.move_to_end(path)
-            while len(_tail_cache) > _TAIL_CACHE_MAX:
-                _tail_cache.popitem(last=False)
     return reply, turn_hash, claude_model, ret_said_at
 
 
@@ -296,33 +356,52 @@ def _text(blocks) -> str | None:
 
 
 def _claude_registry(claude: Path) -> tuple:
-    """Snapshot of `(name, (mtime_ns, size))` under `<claude>/sessions/*.json`, cached for
-    the active watcher tick so a fleet of panes scans the directory once per tick."""
+    """Snapshot of `(name, (mtime_ns, size))` under `<claude>/sessions/*.json`, shared
+    single-flight across all concurrent panes in the active watcher tick."""
     state = _tick_state
+    owner = False
+    inflight: threading.Event | None = None
     if state is not None:
         with _TICK_LOCK:
             cached = state["registry"].get(claude)
-        if cached is not None:
-            return cached
-    items = []
+            if cached is not None:
+                return cached
+            inflight = state["inflight"].get(claude)
+            if inflight is None:
+                inflight = threading.Event()
+                state["inflight"][claude] = inflight
+                owner = True
+        if not owner and inflight is not None:
+            inflight.wait()
+            with _TICK_LOCK:
+                cached = state["registry"].get(claude)
+            if cached is not None:
+                return cached
     try:
-        with os.scandir(claude / "sessions") as it:
-            for entry in it:
-                if not entry.name.endswith(".json"):
-                    continue
-                try:
-                    st = entry.stat()
-                    items.append((entry.name, (st.st_mtime_ns, st.st_size)))
-                except OSError:
-                    items.append((entry.name, (0, 0)))
-    except OSError:
-        pass
-    items.sort()
-    reg = tuple(items)
-    if state is not None:
-        with _TICK_LOCK:
-            state["registry"][claude] = reg
-    return reg
+        items = []
+        try:
+            with os.scandir(claude / "sessions") as it:
+                for entry in it:
+                    if not entry.name.endswith(".json"):
+                        continue
+                    try:
+                        st = entry.stat()
+                        items.append((entry.name, (st.st_mtime_ns, st.st_size)))
+                    except OSError:
+                        items.append((entry.name, (0, 0)))
+        except OSError:
+            pass
+        items.sort()
+        reg = tuple(items)
+        if state is not None:
+            with _TICK_LOCK:
+                state["registry"][claude] = reg
+        return reg
+    finally:
+        if owner and state is not None and inflight is not None:
+            with _TICK_LOCK:
+                state["inflight"].pop(claude, None)
+            inflight.set()
 
 
 def claude_session(pane: Pane) -> dict | None:

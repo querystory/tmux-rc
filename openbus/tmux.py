@@ -309,11 +309,16 @@ def show_env(session: str | None = None) -> dict[str, str]:
 
 
 _server_uid: str | None = None
-_server_uid_check: tuple[str, int, str | float] | None = None
+_server_uids: dict[tuple[str, str], str] = {}
+_server_uid_checks: dict[tuple[str, str], tuple[str, int, str | float]] = {}
 _boot_id_cache: str | None = None
 _SERVER_UID_MACOS_TTL = 5.0
-_PREFIX_CACHE_TTL = 60.0
-_prefix_cache: tuple[tuple[str, str | None], str, float] | None = None
+
+
+def _server_scope() -> tuple[str, str]:
+    """Match `_run()`'s server selector: TMUXRC_TMUX_SOCKET (-L) overrides $TMUX."""
+    sock = os.environ.get("TMUXRC_TMUX_SOCKET") or ""
+    return (sock, "" if sock else os.environ.get("TMUX", "").partition(",")[0])
 
 
 def _boot_id(*, strict: bool = False) -> str:
@@ -343,8 +348,8 @@ def _tmux_proc_start(pid: int) -> str | None:
     return fields[19] if len(fields) > 19 else None
 
 
-def _server_uid_still_live(uid: str) -> bool:
-    check = _server_uid_check
+def _server_uid_still_live(scope: tuple[str, str], uid: str) -> bool:
+    check = _server_uid_checks.get(scope)
     if check is None or check[0] != uid:
         return False
     _, pid, token = check
@@ -360,18 +365,20 @@ def _server_uid_still_live(uid: str) -> bool:
 
 
 def _record_server_uid(boot: str, pid: str) -> str:
-    global _server_uid, _server_uid_check  # noqa: PLW0603
+    global _server_uid  # noqa: PLW0603
+    scope = _server_scope()
     uid = f"{boot}:{pid}"
     _server_uid = uid
-    _server_uid_check = None
+    _server_uids[scope] = uid
+    _server_uid_checks.pop(scope, None)
     try:
         pid_int = int(pid)
     except ValueError:
         return uid
     if start := _tmux_proc_start(pid_int):
-        _server_uid_check = (uid, pid_int, start)
+        _server_uid_checks[scope] = (uid, pid_int, start)
     elif sys.platform == "darwin":
-        _server_uid_check = (uid, pid_int, time.monotonic())
+        _server_uid_checks[scope] = (uid, pid_int, time.monotonic())
     return uid
 
 
@@ -385,20 +392,26 @@ def server_uid(*, strict: bool = False) -> str:
     breaking if a read fails: an unreadable boot_id becomes the literal 'nobootid', and
     an unreachable tmux yields the last good uid (or '<boot>:0' if we never had one).
 
-    SUCCESS is cached and validated against /proc/<pid>/stat (tmux comm + start time)
-    on Linux (or a short TTL + kill(pid, 0) on macOS) so steady-state callers spawn
-    zero tmux subprocesses while a restarted server is noticed immediately. Failures
-    are never cached."""
-    if not strict and _server_uid is not None and _server_uid_still_live(_server_uid):
-        return _server_uid
+    SUCCESS is cached per server selector (`TMUXRC_TMUX_SOCKET` / `$TMUX`) and validated
+    against /proc/<pid>/stat (tmux comm + start time) on Linux (or a short TTL +
+    kill(pid, 0) on macOS) so steady-state callers spawn zero tmux subprocesses while a
+    restarted server or socket switch is noticed immediately. Failures are never cached."""
+    if _server_uid is None:
+        # Tests reset `_server_uid = None` to clear cached server identity.
+        _server_uids.clear()
+        _server_uid_checks.clear()
+    scope = _server_scope()
+    cached = _server_uids.get(scope)
+    if not strict and cached is not None and _server_uid_still_live(scope, cached):
+        return cached
     boot = _boot_id(strict=strict)
     try:
         pid = _run(["display-message", "-p", "#{pid}"]).strip()
     except (OSError, subprocess.CalledProcessError):
         if strict: raise
-        # No server (yet). Serve the last good identity if we have one rather than
-        # inventing a ':0' that would look like a different server to the backend.
-        return _server_uid or f"{boot}:0"
+        # No server (yet). Serve the last good identity for THIS server selector if we
+        # have one rather than inventing a ':0' that looks like a different server.
+        return cached or f"{boot}:0"
     return _record_server_uid(boot, pid)
 
 
@@ -433,20 +446,12 @@ def server_running() -> bool:
 def prefix_key() -> str:
     """The tmux prefix key (e.g. 'C-a'), auto-detected so the phone's prefix button
     matches the user's config instead of assuming the C-b default. Falls back to C-b."""
-    global _prefix_cache  # noqa: PLW0603
-    scope = (os.environ.get("TMUX", ""), _server_uid)
-    now = time.monotonic()
-    if _prefix_cache is not None and _prefix_cache[0] == scope and (
-            now - _prefix_cache[2]) < _PREFIX_CACHE_TTL:
-        return _prefix_cache[1]
     try:
         out = _run(["show-options", "-g", "prefix"]).strip()  # e.g. "prefix C-a"
         parts = out.split()
-        key = parts[1] if len(parts) >= 2 and parts[1] != "None" else "C-b"
+        return parts[1] if len(parts) >= 2 and parts[1] != "None" else "C-b"
     except subprocess.CalledProcessError:
         return "C-b"
-    _prefix_cache = (scope, key, now)
-    return key
 
 
 def active_pane_id() -> str | None:

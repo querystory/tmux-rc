@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import subprocess
@@ -10,6 +11,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from openbus import agent_history, push, scratch, side_by_side, telemetry, tmux, transcript
+from openbus import server as S
 from openbus import watcher as W
 
 
@@ -82,7 +84,8 @@ def test_server_uid_caches_when_tmux_proc_matches_and_invalidates_on_restart(mon
         return "4242\n"
 
     monkeypatch.setattr(tmux, "_server_uid", None)
-    monkeypatch.setattr(tmux, "_server_uid_check", None)
+    tmux._server_uids.clear()
+    tmux._server_uid_checks.clear()
     monkeypatch.setattr(tmux, "_run", fake_run)
     start = ["1000"]
     monkeypatch.setattr(tmux, "_tmux_proc_start", lambda pid: start[0] if pid == 4242 else None)
@@ -101,6 +104,25 @@ def test_server_uid_caches_when_tmux_proc_matches_and_invalidates_on_restart(mon
     # strict=True always re-queries tmux.
     tmux.server_uid(strict=True)
     assert calls == 3
+
+    # Switching TMUXRC_TMUX_SOCKET must not return the previous server's cached identity.
+    monkeypatch.setenv("TMUXRC_TMUX_SOCKET", "sock-a")
+    monkeypatch.setattr(tmux, "_run", lambda _args: "1111\n")
+    monkeypatch.setattr(tmux, "_tmux_proc_start", lambda pid: f"t-{pid}")
+    uid_a = tmux.server_uid()
+    assert uid_a.endswith(":1111")
+
+    monkeypatch.setenv("TMUXRC_TMUX_SOCKET", "sock-b")
+    monkeypatch.setattr(tmux, "_run", lambda _args: "2222\n")
+    uid_b = tmux.server_uid()
+    assert uid_b.endswith(":2222")
+    assert uid_b == tmux.server_uid(strict=True)
+
+    # prefix_key() reflects config reloads immediately without a stale TTL window.
+    keys = iter(["prefix C-b\n", "prefix C-a\n"])
+    monkeypatch.setattr(tmux, "_run", lambda _args: next(keys))
+    assert tmux.prefix_key() == "C-b"
+    assert tmux.prefix_key() == "C-a"
 
 
 def test_tick_inventory_batches_server_uid_panes_and_active(monkeypatch):
@@ -164,6 +186,38 @@ def test_transcript_incremental_tailer_and_thread_safety(tmp_path):
     rep4, _, _, _ = transcript._tail_summary(path, transcript._stamp(path))
     assert rep4 is None
 
+    # Same-inode overwrite with LONGER non-assistant content must not reuse deleted reply/model.
+    ov = tmp_path / "overwrite.jsonl"
+    ov.write_text(msg("assistant", "old-reply", ts1, model="claude-opus-5-5"))
+    r_old, _, m_old, s_old = transcript._tail_summary(ov, transcript._stamp(ov))
+    assert r_old == "old-reply" and m_old == "claude-opus-5-5" and s_old is not None
+    # Open in r+ mode and truncate in place (keeps exact same inode) with longer system records.
+    with ov.open("r+") as f:
+        f.seek(0)
+        f.truncate()
+        f.write(pad * 3)
+    r_new, t_new, m_new, s_new = transcript._tail_summary(ov, transcript._stamp(ov))
+    assert (r_new, t_new, m_new, s_new) == (None, None, None, None)
+
+    # Tail-window expiry: appending > _TAIL bytes of non-conversation records expires older
+    # reply/turn/model/said_at so warm cache matches a cold read.
+    exp = tmp_path / "expire.jsonl"
+    exp.write_text(msg("assistant", "will-expire", ts1, model="claude-opus-5-5"))
+    r_warm, t_warm, m_warm, s_warm = transcript._tail_summary(exp, transcript._stamp(exp))
+    assert r_warm == "will-expire" and m_warm == "claude-opus-5-5" and t_warm and s_warm
+    # Append in two steps (< _TAIL each, total > _TAIL) to exercise incremental expiry.
+    half = pad * 150  # ~600 KiB each -> 2 appends = ~1.2 MiB > 1 MiB _TAIL
+    with exp.open("a") as f:
+        f.write(half)
+    r_mid, _, _, _ = transcript._tail_summary(exp, transcript._stamp(exp))
+    assert r_mid == "will-expire"
+    with exp.open("a") as f:
+        f.write(half)
+    warm_after = transcript._tail_summary(exp, transcript._stamp(exp))
+    transcript._tail_cache.pop(exp, None)
+    cold_after = transcript._tail_summary(exp, transcript._stamp(exp))
+    assert warm_after == cold_after == (None, None, None, None)
+
 
 def test_transcript_tick_cache_deduplicates_registry_scans(tmp_path, monkeypatch):
     sessions = tmp_path / "sessions"
@@ -176,43 +230,122 @@ def test_transcript_tick_cache_deduplicates_registry_scans(tmp_path, monkeypatch
         nonlocal scans
         if str(p) == str(sessions):
             scans += 1
+            time.sleep(0.02)  # hold scan briefly so concurrent workers collide on cold cache
         return real_scandir(p)
 
     monkeypatch.setattr(os, "scandir", counted_scandir)
-    with transcript.tick_cache():
-        for _ in range(10):
-            transcript._claude_registry(tmp_path)
+    barrier = threading.Barrier(4)
+
+    def worker(_):
+        barrier.wait()
+        return transcript._claude_registry(tmp_path)
+
+    with transcript.tick_cache(), ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(worker, range(4)))
     assert scans == 1
+    assert len(set(results)) == 1
 
 
-def test_watcher_has_any_viewer_gates_fast_poll():
+def test_watcher_has_any_viewer_gates_fast_poll(monkeypatch):
     w = W.Watcher(target=None, use_llm=False)
     assert w.has_any_viewer() is False
     w.note_deck_poll()
     assert w.has_any_viewer() is True
     w._deck_seen = time.monotonic() - (w.LIVE_PRESENCE_WINDOW + 1)
     assert w.has_any_viewer() is False
-    w._state_waiters = 1
-    assert w.has_any_viewer() is True
+
+    # Internal observers (side_by_side, worktrees) and bg=1 tabs call wait_for_state_change
+    # with viewer=False and must NOT keep fast polling alive.
+    async def exercise_waiters():
+        w._state_version = 1
+        bg_task = asyncio.create_task(w.wait_for_state_change(1, 5.0))
+        await asyncio.sleep(0)
+        assert w.has_any_viewer() is False
+
+        fg_task = asyncio.create_task(w.wait_for_state_change(1, 5.0, viewer=True))
+        await asyncio.sleep(0)
+        assert w.has_any_viewer() is True
+
+        fg_task.cancel()
+        bg_task.cancel()
+        for t in (fg_task, bg_task):
+            try:
+                await t
+            except asyncio.CancelledError:
+                pass
+        assert w.has_any_viewer() is False
+
+    asyncio.run(exercise_waiters())
+
+    # Prepublish on startup checks p.secret for brand-new panes so a password prompt shows
+    # its password field immediately on the first card.
+    published: list[list[dict]] = []
+    pane = tmux.Pane("s", "0", "w", "0", "%1", "sudo", "t", "/", pid="123", tty="/dev/pts/9")
+    monkeypatch.setattr(tmux, "server_running", lambda: True)
+    monkeypatch.setattr(tmux, "list_panes", lambda: [pane])
+    monkeypatch.setattr(tmux, "active_pane_id", lambda: "%1")
+    monkeypatch.setattr(tmux, "_password_prompt", lambda pid_id, tty, pid: True)
+    monkeypatch.setattr(tmux, "capture_pane_for_tick", lambda p: "Password:")
+    orig_pub = w._publish_states
+
+    def capture_pub(states, **kw):
+        published.append([dict(s) for s in states])
+        return orig_pub(states, **kw)
+
+    monkeypatch.setattr(w, "_publish_states", capture_pub)
+    w._tick()
+    assert published and published[0][0]["secret"] is True
 
 
 def test_telemetry_disabled_skips_server_uid(monkeypatch):
     monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
     telemetry._provider.cache_clear()
     telemetry._logger.cache_clear()
-    monkeypatch.setattr(
-        tmux, "server_uid",
-        lambda **_: (_ for _ in ()).throw(AssertionError("server_uid should not run")),
-    )
+    calls: list[dict] = []
+    monkeypatch.setattr(tmux, "server_uid", lambda **kw: calls.append(kw) or "b:1")
     assert telemetry.live_enabled() is False
     telemetry.audit("send_keys", "%1", "local:127.0.0.1")
+    assert calls == []
+
+    # When live telemetry IS enabled, _queue_live_round returns immediately without awaiting.
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow_emit(*a, **kw):
+        started.set()
+        release.wait(timeout=2.0)
+
+    monkeypatch.setattr(telemetry, "live_enabled", lambda: True)
+    monkeypatch.setattr(S, "_emit_live_round", slow_emit)
+
+    async def check_nonblocking():
+        t0 = time.monotonic()
+        S._queue_live_round(None, "%1", "s1", 0.1, changed=True, raw_bytes=42)
+        elapsed = time.monotonic() - t0
+        assert elapsed < 0.2
+        release.set()
+        if S._LIVE_TELEMETRY_TASKS:
+            await asyncio.gather(*list(S._LIVE_TELEMETRY_TASKS))
+
+    asyncio.run(check_nonblocking())
+    assert started.is_set()
 
 
 def test_agent_history_entries_cache_and_invalidation(tmp_path, monkeypatch):
-    idx = tmp_path / "index" / "claude" / "2026"
-    idx.mkdir(parents=True)
-    entry = idx / "s1.md"
+    # First-level symlink (index/claude -> external storage) must be traversed while nested
+    # directory symlinks must not be recursed into.
+    external = tmp_path / "ext_claude" / "2026"
+    external.mkdir(parents=True)
+    entry = external / "s1.md"
     entry.write_text('---\nsession_id: "s1"\ncwd: "/tmp"\n---\nhello\n')
+    nested_target = tmp_path / "nested_loop"
+    nested_target.mkdir()
+    (nested_target / "hidden.md").write_text('---\nsession_id: "hidden"\n---\n')
+    (external / "nested_link").symlink_to(nested_target)
+
+    idx_root = tmp_path / "index"
+    idx_root.mkdir()
+    (idx_root / "claude").symlink_to(tmp_path / "ext_claude")
     agent_history._ENTRY_CACHE.clear()
 
     from pathlib import Path
@@ -223,7 +356,7 @@ def test_agent_history_entries_cache_and_invalidation(tmp_path, monkeypatch):
     def counted_open(self, *a, **kw):
         nonlocal opens
         mode = a[0] if a else kw.get("mode", "r")
-        if str(self) == str(entry) and "r" in str(mode):
+        if str(self).endswith("s1.md") and "r" in str(mode):
             opens += 1
         return real_open(self, *a, **kw)
 
@@ -231,10 +364,16 @@ def test_agent_history_entries_cache_and_invalidation(tmp_path, monkeypatch):
     first = list(agent_history._entries(tmp_path))
     second = list(agent_history._entries(tmp_path))
     assert first == second and len(first) == 1
-    assert opens == 1  # second call served from (mtime_ns, size) cache
+    assert first[0]["session_id"] == "s1"  # nested_link/hidden.md skipped, first-level link seen
+    assert opens == 1  # second call served from cache
 
-    # Editing file invalidates cache.
-    entry.write_text('---\nsession_id: "s1"\ncwd: "/var"\n---\nhello world\n')
+    # Equal-length replacement preserving mtime_ns (different inode/ctime) invalidates cache.
+    st_orig = entry.stat()
+    replacement = external / "s1.md.new"
+    replacement.write_text('---\nsession_id: "s1"\ncwd: "/var"\n---\nhello\n')
+    assert replacement.stat().st_size == st_orig.st_size
+    os.utime(replacement, ns=(st_orig.st_atime_ns, st_orig.st_mtime_ns))
+    replacement.replace(entry)
     third = list(agent_history._entries(tmp_path))
     assert third[0]["cwd"] == "/var"
     assert opens == 2
@@ -261,19 +400,93 @@ def test_scratch_files_for_batches_find_and_version_avoids_subprocess(tmp_path, 
     assert set(batched.keys()) == {"alpha", "beta", "gamma"}
     assert runs == 1  # 1 find for all 3 folders
 
+    # Large galleries split into bounded batches so ARG_MAX is never exceeded.
+    monkeypatch.setattr(scratch, "_FIND_BATCH_MAX", 2)
+    runs = 0
+    split = scratch.files_for(tmp_path, ["alpha", "beta", "gamma"])
+    assert set(split.keys()) == {"alpha", "beta", "gamma"}
+    assert runs == 2
+
     # scratch.version() runs in-process without spawning find.
     v = scratch.version(tmp_path, "alpha")
     assert v is not None and ":index.html:" in v
-    assert runs == 1
+    assert runs == 2
 
 
-def test_side_by_side_stamp_and_push_landed_smoke(tmp_path, monkeypatch):
-    monkeypatch.setattr(side_by_side, "root", lambda: tmp_path)
-    pdir = tmp_path / "p1"
+def test_side_by_side_stamp_and_push_landed(tmp_path, monkeypatch):
+    sbs_root = tmp_path / "sbs"
+    sbs_root.mkdir()
+    scratch_root = tmp_path / "scratch"
+    scratch_root.mkdir()
+    monkeypatch.setattr(side_by_side, "root", lambda: sbs_root)
+    monkeypatch.setenv("TMUXRC_SCRATCH_DIR", str(scratch_root))
+
+    # Register a run owning scratch page "run-1-a" and verify child-file changes move stamp().
+    (sbs_root / "runs.json").write_text(json.dumps([{
+        "id": "r1",
+        "entries": [{"branch": "run-1/a", "worktree": str(sbs_root / "r1-1-claude")}],
+    }]))
+    pdir = scratch_root / "run-1-a"
     pdir.mkdir()
-    (pdir / "index.html").write_text("ok")
+    page = pdir / "index.html"
+    page.write_text("<h1>v1</h1>")
     s1 = side_by_side.stamp()
-    assert isinstance(s1, str) and s1
-    # Verify PushManager.landed runs with batched files_for.
-    assert callable(push.PushManager.landed)
-    assert isinstance(threading.Lock(), type(agent_history._ENTRY_CACHE_LOCK))
+    time.sleep(0.01)
+    page.write_text("<h1>v2 longer</h1>")
+    s2 = side_by_side.stamp()
+    assert s1 != s2
+
+    # Drive PushManager.landed() across multiple folders: verifies 1 batched find, page
+    # detection, and retry of folders when a find batch fails with OSError.
+    for name in ("p1", "p2"):
+        d = scratch_root / name
+        d.mkdir()
+        (d / "meta.json").write_text(json.dumps({"title": name, "created": "2026-12-19T18:00:00Z"}))
+    class FakeSender:
+        def __init__(self):
+            self.sent: list[dict] = []
+
+        def send(self, payload: dict) -> bool:
+            self.sent.append(payload)
+            return True
+
+    sender = FakeSender()
+    mgr = push.PushManager(
+        W.Watcher(target=None, use_llm=False),
+        store=push.PushStore(tmp_path / "subs.json"),
+        sender=sender,
+        scratch=scratch_root,
+    )
+
+    # Simulate first tick failing with OSError: failed folders must stay eligible for retry.
+    real_run = subprocess.run
+    monkeypatch.setattr(
+        subprocess, "run",
+        lambda args, *a, **kw: (_ for _ in ()).throw(OSError("E2BIG"))
+        if args and args[0] == "find" else real_run(args, *a, **kw),
+    )
+    mgr.landed()
+    assert "p1" not in mgr._mtimes and "p2" not in mgr._mtimes
+
+    # Second tick succeeds in 1 find (both folders start as pending since index.html is missing).
+    find_calls = 0
+
+    def counted_run(args, *a, **kw):
+        nonlocal find_calls
+        if args and args[0] == "find":
+            find_calls += 1
+        return real_run(args, *a, **kw)
+
+    monkeypatch.setattr(subprocess, "run", counted_run)
+    mgr.landed()
+    assert find_calls == 1
+    assert any(k[0] == "p1" for k in mgr._waiting) and any(k[0] == "p2" for k in mgr._waiting)
+
+    # Landing both index.html files triggers batched detection and Ready notifications.
+    (scratch_root / "p1" / "index.html").write_text("<h1>p1</h1>")
+    (scratch_root / "p2" / "index.html").write_text("<h1>p2</h1>")
+    find_calls = 0
+    mgr.landed()
+    assert find_calls == 1
+    assert len(sender.sent) == 2
+    assert {s["title"] for s in sender.sent} == {"Ready: p1", "Ready: p2"}

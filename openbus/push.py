@@ -655,9 +655,18 @@ class PushManager:
         waiting = {name for (name, _), verb in self._waiting.items() if verb == "Updated"}
         to_read = [n for n, at in self._mtimes.items()
                    if (seen or {}).get(n) != at or n in waiting or n in self._published]
-        # One batched `find` across every changed/published folder instead of N spawns.
-        files_by_name = scratch.files_for(self.scratch, to_read) if to_read else {}
+        # Batched `find` across changed/published folders instead of N spawns; any folder
+        # whose batch fails to run stays eligible for retry on the next tick.
+        failed: set[str] = set()
+        files_by_name = scratch.files_for(self.scratch, to_read, failed=failed) if to_read else {}
+        for name in failed:
+            if seen is not None and name in seen:
+                self._mtimes[name] = seen[name]
+            else:
+                self._mtimes.pop(name, None)
         for name in to_read:
+            if name in failed:
+                continue
             item = scratch.read(self.scratch, self.scratch / name,
                                 files=files_by_name.get(name, []))
             key = item and (name, item["inode"])

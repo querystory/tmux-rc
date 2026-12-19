@@ -1009,7 +1009,7 @@ async def get_state(v: int | None = None, bg: int | None = None):
     # A client that sends ?v=0 before the deck has ever ticked (daemon startup, or the
     # legacy first-load behavior) must get the current state now, not hold for ~25s.
     if v is not None and v == version + (fleet.seq if fleet else 0) and version > 0:
-        wait = w.wait_for_state_change(version, STATE_HOLD_SECONDS)
+        wait = w.wait_for_state_change(version, STATE_HOLD_SECONDS, viewer=not bg)
         await (fleet.hold(wait) if fleet else wait)
     # Snapshot version and panes together, AFTER any wait: re-read the version so the echo
     # matches what we're about to serialize, and shallow-copy each pane dict so the worker
@@ -1047,7 +1047,8 @@ async def get_state(v: int | None = None, bg: int | None = None):
             "msg"
         ],  # transient; UI shows it subtly, not a big banner
         "usage": usage_totals(),  # running tokens/cost/calls/errors for the top-bar readout
-        "prefix": tmux.prefix_key(),  # auto-detected tmux prefix, so the phone button matches
+        # Auto-detected tmux prefix, so the phone button matches.
+        "prefix": await asyncio.to_thread(tmux.prefix_key),
         "tmux_running": w.tmux_running,  # False = no server at all (e.g. after a reboot)
         "host": host,
         "scratch": list(push.news) if push else [],  # the pages that landed last (push.py)
@@ -1235,16 +1236,14 @@ async def live_frame(
         # a changed frame onto the client's hash and stall the stream
         changed = h != frame
         if changed or time.monotonic() >= deadline:
-            if telemetry.live_enabled():
-                await asyncio.to_thread(
-                    _emit_live_round,
-                    request,
-                    pane_id,
-                    session,
-                    time.monotonic() - started,
-                    changed,
-                    len(text.encode()) if changed else None,
-                )
+            _queue_live_round(
+                request,
+                pane_id,
+                session,
+                time.monotonic() - started,
+                changed,
+                len(text.encode()) if changed else None,
+            )
             # changed ⇒ send the new colored frame; else unchanged, client re-holds. Every
             # answer says whether the app is full screen, so the view's Auto fit follows one
             # coming and going (openbus/fit.py), even when that leaves the text unchanged.
@@ -1284,6 +1283,31 @@ def _note_live_poll(pane_id: str) -> None:
         logger.debug("live presence stamp failed", exc_info=True)
 
 
+_LIVE_TELEMETRY_TASKS: set[asyncio.Task] = set()
+_LIVE_TELEMETRY_MAX_INFLIGHT = 32
+
+
+def _queue_live_round(
+    request: Request | None,
+    pane_id: str,
+    session: str,
+    hold_s: float,
+    changed: bool,
+    raw_bytes: int | None,
+) -> None:
+    """Queue best-effort live telemetry off the frame response path, dropping if backed up."""
+    if not telemetry.live_enabled() or len(_LIVE_TELEMETRY_TASKS) >= _LIVE_TELEMETRY_MAX_INFLIGHT:
+        return
+    actor = telemetry.tunnel_user(request) if request else None
+    task = asyncio.create_task(
+        asyncio.to_thread(
+            _emit_live_round, None, pane_id, session, hold_s, changed, raw_bytes, actor=actor,
+        )
+    )
+    _LIVE_TELEMETRY_TASKS.add(task)
+    task.add_done_callback(_LIVE_TELEMETRY_TASKS.discard)
+
+
 def _emit_live_round(
     request: Request | None,
     pane_id: str,
@@ -1291,6 +1315,8 @@ def _emit_live_round(
     hold_s: float,
     changed: bool,
     raw_bytes: int | None,
+    *,
+    actor: str | None = None,
 ) -> None:
     """Best-effort telemetry for one completed live round. Off the request's critical
     path (the response is already decided) and fully swallowed, so it can never break
@@ -1310,7 +1336,8 @@ def _emit_live_round(
             hold_s=hold_s,
             changed=changed,
             raw_bytes=raw_bytes,
-            actor=telemetry.tunnel_user(request) if request else None,
+            actor=(actor if actor is not None
+                   else (telemetry.tunnel_user(request) if request else None)),
         )
     except Exception:  # live telemetry must never break the stream
         logger.debug("live emit failed", exc_info=True)

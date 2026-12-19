@@ -222,16 +222,16 @@ def live(claude_home: str | None = None) -> dict | None:
     return result
 
 
-# path_str -> (mtime_ns, size, parsed_meta_dict); invalidated automatically on edit.
+# path_str -> ((st_dev, st_ino, st_mtime_ns, st_ctime_ns, st_size), parsed_meta_dict)
 _ENTRY_CACHE_LOCK = threading.Lock()
-_ENTRY_CACHE: dict[str, tuple[int, int, dict]] = {}
+_ENTRY_CACHE: dict[str, tuple[tuple[int, int, int, int, int], dict]] = {}
 
 
-def _read_entry(path_str: str, mtime_ns: int, size: int) -> dict | None:
+def _read_entry(path_str: str, stamp: tuple[int, int, int, int, int]) -> dict | None:
     with _ENTRY_CACHE_LOCK:
         cached = _ENTRY_CACHE.get(path_str)
-        if cached is not None and cached[0] == mtime_ns and cached[1] == size:
-            return cached[2]
+        if cached is not None and cached[0] == stamp:
+            return cached[1]
     meta: dict = {}
     try:
         with Path(path_str).open() as f:
@@ -245,7 +245,7 @@ def _read_entry(path_str: str, mtime_ns: int, size: int) -> dict | None:
         return None
     entry = {**meta, "entry": path_str}
     with _ENTRY_CACHE_LOCK:
-        _ENTRY_CACHE[path_str] = (mtime_ns, size, entry)
+        _ENTRY_CACHE[path_str] = (stamp, entry)
     return entry
 
 
@@ -254,22 +254,27 @@ def _entries(root: Path | None = None, only: set[str] | None = None):
     contract, see agent-history/README.md) rather than via the binary: no `resolve` call
     can list without a query, and reading a few header lines per entry takes milliseconds.
     `only` these sessions', by file name, opens no other: each of thousands of opens waits
-    on the GIL in a busy daemon. Parsed front matter is cached by (mtime_ns, size)."""
+    on the GIL in a busy daemon. Parsed front matter is cached by file identity and stats."""
     root = root or Path(os.environ.get("AGENT_HISTORY_DIR") or Path.home() / "agent-history")
     index_dir = root / "index"
     if not index_dir.is_dir():
         return
-    index_prefix = str(index_dir) + os.sep
+    index_root = str(index_dir)
+    index_prefix = index_root + os.sep
     seen_paths: set[str] | None = set() if only is None else None
-    stack = [str(index_dir)]
+    stack = [index_root]
     while stack:
         cur = stack.pop()
+        is_top = cur == index_root
         try:
             with os.scandir(cur) as it:
                 for de in it:
-                    if de.is_dir(follow_symlinks=False):
+                    # Match legacy `index/*/**/*.md`: follow symlinks at the first level
+                    # (e.g. `index/claude -> /other-disk/...`) without recursing through
+                    # nested directory symlinks.
+                    if de.is_dir(follow_symlinks=is_top):
                         stack.append(de.path)
-                    elif de.name.endswith(".md") and cur != str(index_dir):
+                    elif de.name.endswith(".md") and not is_top:
                         if only is not None and de.name[:-3] not in only:
                             continue
                         try:
@@ -278,7 +283,8 @@ def _entries(root: Path | None = None, only: set[str] | None = None):
                             continue
                         if seen_paths is not None:
                             seen_paths.add(de.path)
-                        entry = _read_entry(de.path, st.st_mtime_ns, st.st_size)
+                        stamp = (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
+                        entry = _read_entry(de.path, stamp)
                         if entry is not None:
                             yield dict(entry)
         except OSError:

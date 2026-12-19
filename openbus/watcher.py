@@ -478,14 +478,20 @@ class Watcher:
     # scope instead, but that changes the contract: this returns the current version on
     # timeout rather than raising, because the HTTP long-poll behind it has to answer
     # with a version either way.
-    async def wait_for_state_change(self, since: int, timeout: float) -> int:  # noqa: ASYNC109
+    async def wait_for_state_change(
+        self, since: int, timeout: float, *, viewer: bool = False,  # noqa: ASYNC109
+    ) -> int:
         """Hold until state_version() advances past `since`, or `timeout` elapses; return
         the current version either way. The version is the truth (the Event is only a
         wake nudge). We CLEAR the Event *before* re-checking the version, so a bump that
         lands after our check but before our wait() leaves the Event set and wait()
-        returns at once — no missed wakeup. (_bump only ever sets, never clears.)"""
+        returns at once — no missed wakeup. (_bump only ever sets, never clears.)
+
+        `viewer=True` marks a foreground browser hold (so fast focus polling stays active);
+        internal observers and hidden tabs leave it False."""
         deadline = time.monotonic() + timeout
-        self._state_waiters += 1
+        if viewer:
+            self._state_waiters += 1
         try:
             while True:
                 self._state_changed.clear()
@@ -499,7 +505,8 @@ class Watcher:
                 except TimeoutError:
                     break
         finally:
-            self._state_waiters -= 1
+            if viewer:
+                self._state_waiters -= 1
         return self._state_version
 
     def is_stale(self) -> bool:
@@ -1067,8 +1074,9 @@ class Watcher:
                                          {"tool": _host_tool(p) or "unknown", "activity": "unknown",
                                           "prs": [], "last_activity_at": _activity_ts(p)})}
                 s["tmux_active"] = p.id == focused
-                # Skip p.secret here: _read_pane collects it on the main capture batch.
-                _stamp_identity(s, p, read_secret=False)
+                # Check p.secret on brand-new/startup cards so a password prompt shows
+                # its password composer immediately; carried-over cards already have it.
+                _stamp_identity(s, p, read_secret=prior is None)
                 states.append(s)
             self._publish_states(states, record_history=False)
         # Drain the forced-reparse requests for THIS pass in one atomic swap, so a
