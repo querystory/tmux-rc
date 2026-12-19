@@ -45,6 +45,7 @@ logger = logging.getLogger(__name__)
 
 SEP = ":"
 STATE_READ = 40.0  # a peer holds /api/state ~25s before answering unchanged
+ANSWER_READ = 10.0  # a notification's answer: a stalled peer must not leave the tap with nothing
 FORWARD_READ = 300.0  # a forwarded call may hold as long (live frames) or work longer (compose)
 RETRY = 5.0  # after a failed poll: a peer that is down is retried, not hammered
 # A peer down no longer than this keeps its last panes: a tunnel relay that caps each
@@ -250,7 +251,8 @@ class Fleet:
         try:
             r = await self.client.post(
                 f"{peer.url}/api/panes/{quote(pane, safe='')}/send", json=body,
-                headers=[*headers, *(await peer_auth.headers_for(peer)).items()])
+                headers=[*headers, *(await peer_auth.headers_for(peer)).items()],
+                timeout=ANSWER_READ)
         except (httpx.HTTPError, peer_auth.AuthError) as e:
             raise ValueError(f"Machine {peer.name} is unreachable: {e}") from e
         if why := refusal(peer, r):
@@ -262,10 +264,12 @@ class Fleet:
                 why = None
             raise ValueError(why or f"Machine {peer.name}: HTTP {r.status_code}")
         try:
-            took = r.json().get("took", True)
-        except (ValueError, AttributeError):
-            took = True
-        if took is False:  # the peer typed it and its screen did not move: the tap opens the pane
+            doc = r.json()
+        except ValueError:
+            doc = None
+        if not isinstance(doc, dict) or doc.get("ok") is not True:  # a proxy's page, say
+            raise ValueError(f"Machine {peer.name}: no acknowledgement of that answer")
+        if doc.get("took") is False:  # typed, and its screen did not move: the tap opens the pane
             raise ValueError(f"Machine {peer.name}: the pane did not take that answer")
 
     async def forward(self, request: Request, peer: Peer, path: str, query: list,
