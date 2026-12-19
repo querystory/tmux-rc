@@ -353,9 +353,19 @@ holding on a moving screen held every message to every busy agent, the most comm
 to type to one. With no read in time the message is held as unread, with Send anyway on
 the phone and a retry for Live Mode; with no model at all (`TMUXRC_NO_LLM`) nothing
 reads choices, so nothing is held. That costs a few seconds and one read on a message to
-a busy pane, and nothing on one to a pane sitting still. A box opening between the last
-read and the keys going in can still take the Enter: tmux has no
-compare-and-send, the same gap a tapped answer has.
+a busy pane, and nothing on one to a pane sitting still.
+
+**The check holds the pane's send lock**, the one its keys then go in under, so no other
+send through tmux-rc (a tapped answer, a push action, Live Chat) can open a box between the
+check and the keys. Workspace restore is the exception: it types its resume line into the
+shell it just built without that lock. A Live Chat that ends during the check sends nothing. That lock can now be held for the few seconds of a fresh read, but only
+against other sends to that one pane, which would otherwise race the message. Splitting it
+into a cheap check outside the lock and a decisive one inside saves nothing: on a busy pane
+the screen has moved by the time the lock is taken, so the inside check reads again anyway.
+The hold is checked ahead of the send's invalidation of the pane's answer buttons, since a
+held message sends nothing. What remains is the agent itself: it can open a box between
+the read and the keys, and tmux has no compare-and-send to refuse them then, the same gap
+a tapped answer has.
 
 **The check is on the server**, so the pane composer, a sidebar Reply, a scratch page's
 box and its Send-to sheet all get it through the one route. **Send anyway** is offered

@@ -508,6 +508,10 @@ UNREAD = "Its screen could not be read to check for choices."
 FRESH_READ_SECONDS = 12
 
 
+class Held(Exception):  # noqa: N818 - a hold, not a fault: its message says why (typed_held)
+    """A typed message and its Enter were held, and nothing was sent."""
+
+
 def typed_held(watcher, pane_id: str) -> str | None:
     """Why a typed message and its Enter must not go to `pane_id` now, else None: the
     model's read shows a menu, cursor or key question. A read older than the screen is
