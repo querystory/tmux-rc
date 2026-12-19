@@ -30,7 +30,7 @@ const focusBy = {}, pickBy = {};
 // The accounts this view shows, by id (provider and dirs, or a Google login's email, whose
 // dirs grow as panes run under new homes); none is all. Its own, per browser:
 // the list's account filter scopes the list, and narrowing the charts should not hide panes.
-const KEY = 'tmuxrc-usage-accounts', idOf = a => `${a.provider} ${a.name || a.dirs}`;
+const KEY = 'tmuxrc-usage-accounts-2', OLD = 'tmuxrc-usage-accounts', idOf = a => `${a.provider} ${a.name || a.dirs}`;
 // An account by name, without the model family a Google login's row carries (usage.js who()).
 const nameOf = a => a.acct?.name || who({ ...a, family: null }) || a.provider;
 // A window's chart and quota: a model's own quota is a row's family (an Antigravity pool) or
@@ -40,14 +40,24 @@ const quotaOf = (a, w) => { const [span, ...model] = w.window.split(' '); return
 // forecast the same pattern opened out, so it is still told apart, and still reads as a forecast.
 const DASHES = [['solid', [6, 5]], [[2, 3], [2, 7]], [[8, 3, 2, 3], [8, 6, 2, 6]]];
 const swatch = m => `<svg class="uv-dash" width="20" height="8" aria-hidden="true"><line x1="1" y1="4" x2="19" y2="4" stroke="${m.color}" stroke-width="2.5"${m.dash === 'solid' ? '' : ` stroke-dasharray="${m.dash.join(' ')}"`}/></svg>`;
-let chosen = [];
-try { chosen = JSON.parse(localStorage.getItem(KEY)) || []; } catch {}
-// The picks among the accounts shown. One saved when a Google login's family was part of its id
-// ("<id> Gemini", whatever it reports now) reads as that login's, the longest id it starts with,
-// and so toggles as it; a pick of an account not shown now is kept.
+// Picks saved before quotas shared a chart (OLD), read once there are none under KEY: a Google
+// login's family was part of its id then ("<id> Gemini").
+let chosen = [], legacy = [];
+try { const kept = localStorage.getItem(KEY); chosen = JSON.parse(kept) || []; if (kept == null) legacy = JSON.parse(localStorage.getItem(OLD)) || []; } catch {}
+// The picks among the accounts shown. An old one becomes a pick of its login (the longest Google
+// login id it starts with) once that login shows; a pick of an account not shown now is kept.
 const GOOGLE = ['antigravity', 'gemini'];
-const saved = ids => (chosen = [...new Set(chosen.map(k => ids.includes(k) ? k
-  : ids.filter(i => GOOGLE.includes(i.split(' ')[0]) && k.startsWith(`${i} `)).sort((a, b) => b.length - a.length)[0] ?? k))]).filter(k => ids.includes(k));
+const saved = ids => {
+  const login = k => ids.includes(k) ? k : ids.filter(i => GOOGLE.includes(i.split(' ')[0]) && k.startsWith(`${i} `)).sort((a, b) => b.length - a.length)[0];
+  chosen = [...new Set([...chosen, ...legacy.map(login).filter(Boolean)])];
+  legacy = legacy.filter(k => !login(k));
+  return chosen.filter(k => ids.includes(k));
+};
+// Each row's pressed state, and the rest dimmed behind it, set in place: rewriting the rows drops focus.
+const mark = (head, type) => {
+  head.querySelectorAll('.uv-pick').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.id === pickBy[type])));
+  head.classList.toggle('uv-iso', !!pickBy[type]);
+};
 const rangeOf = () => picked || '7d';
 // How many days of ended windows the view asks the server for: a month covers every range
 // but All (every one, however old), so picking one does not wait on a fetch.
@@ -107,7 +117,7 @@ function bands(m, now) {
 
 // A meter's current window as numbers, for its chart's heading: the chip, the %, any "full
 // at", and the reset's countdown and clock time.
-function readout(m, now, type, on) {
+function readout(m, now, type) {
   const w = m.w, level = w.limit_at || w.pct >= 100 ? 'full' : (w.projected ?? 0) >= 90 ? 'warn' : '', live = w.resets_at > now;
   // Both, when it fills first: "full" says the room runs out, "resets" when it comes back. On a
   // phone each quota is one row (chip, %, status), so its times are short ("Thu 10:10p") and
@@ -116,7 +126,7 @@ function readout(m, now, type, on) {
   const reset = live ? `resets ${countdown(w.resets_at - now)}<span class="uv-at">, ${clock(w.resets_at, now)}</span>` : w.resets_at ? 'reset since this reading' : 'not started';
   const tip = [live && `resets ${stamp(w.resets_at)}`, m.as_of && `as of ${countdown(now - m.as_of)} ago`].filter(Boolean).join(' · ');
   // The row's key, the chip with its quota and line, picks that series out (on a phone, anywhere on its row).
-  return `<span class="uv-read" title="${esc(tip)}"><button type="button" class="uv-pick" data-type="${esc(type)}" data-id="${esc(m.id)}" aria-pressed="${on}" aria-label="Pick out ${esc(m.name)} (${esc([NAMES[m.provider], m.dirs].filter(Boolean).join(', '))})">${m.chip}${m.quota ? `<span class="uv-q"> · ${esc(m.quota)}</span>` : ''}${swatch(m)}</button><b class="${level}">${Math.round(w.pct)}%</b>`
+  return `<span class="uv-read" title="${esc(tip)}"><button type="button" class="uv-pick" data-type="${esc(type)}" data-id="${esc(m.id)}" aria-pressed="false" aria-label="Pick out ${esc(m.name)} (${esc([NAMES[m.provider], m.dirs].filter(Boolean).join(', '))})">${m.chip}${m.quota ? `<span class="uv-q"> · ${esc(m.quota)}</span>` : ''}${swatch(m)}</button><b class="${level}">${Math.round(w.pct)}%</b>`
     + `<span class="uv-status">${w.limit_at > now && live ? `<span class="out">full ${at(w.limit_at)}</span> · ` : ''}${reset}</span></span>`;
 }
 
@@ -251,10 +261,10 @@ export function renderUsageView(root, all, options) {
     if (card.meters.length && !card.meters.some(m => m.id === focusBy[card.type])) // the fullest shown
       focusBy[card.type] = card.meters.reduce((a, b) => b.w.pct > a.w.pct ? b : a).id; // by its dirs: names need not be unique
     if (!isolated(card)) delete pickBy[card.type]; // a pick the account filter hid
-    card.headEl.classList.toggle('uv-iso', !!isolated(card));
-    const head = `<h3>${esc(title(card.type))} <small>${esc(card.type)}</small></h3>${card.meters.map(m => readout(m, now, card.type, m.id === pickBy[card.type])).join('')
+    const head = `<h3>${esc(title(card.type))} <small>${esc(card.type)}</small></h3>${card.meters.map(m => readout(m, now, card.type)).join('')
       || '<span class="uv-none">Not reported for the accounts selected</span>'}`;
     if (card.head !== head) card.headEl.innerHTML = card.head = head; // against what was written: the DOM re-spells entities, and a rewrite drops focus
+    mark(card.headEl, card.type);
     // The chart in words: what the canvas shows past the heading's numbers.
     card.chartEl.setAttribute('aria-label', `${title(card.type)} usage over time. ${card.meters.map(m => `${m.name}: ${(m.w.past || []).length} earlier windows loaded, `
       + `${m.hits.length ? `${m.hits.length} hit the limit, the last ${stamp(Math.max(...m.hits))}` : 'none hit the limit'}; now ${Math.round(m.w.pct)}%`
@@ -297,8 +307,7 @@ function setup(root, refetch, icon) {
     if (!pick) return;
     const type = pick.dataset.type, head = pick.closest('.uv-head');
     pickBy[type] = pickBy[type] === pick.dataset.id ? null : pick.dataset.id; // a second tap lets go
-    head.querySelectorAll('.uv-pick').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.id === pickBy[type])));
-    head.classList.toggle('uv-iso', !!pickBy[type]);
+    mark(head, type);
     paint();
   });
   new MutationObserver(paint).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });

@@ -51,12 +51,12 @@ test("Plan usage folds each quota into its window's chart, and a row picks one o
     // Antigravity's Gemini, with only Claude & GPT reported; then only its error, as when its reads fail.
     // And of two Gemini CLI logins, one dir inside the other's name, the second's.
     const DIRS = ["/srv/cli/.gemini", "/srv/cli/.gemini work/.gemini"], SAVED = ["antigravity ~/.gemini/antigravity-cli Gemini", `gemini ${DIRS[1]} Pro`];
-    const picked = async (change) => {
+    const picked = async (change, dirs = DIRS, [key, saved] = ["tmuxrc-usage-accounts", SAVED]) => {
       const p = await api.open(demo.PHONE, "light", "#view=usage", undefined, async (p) => {
-        await p.addInitScript((saved) => localStorage.setItem("tmuxrc-usage-accounts", JSON.stringify(saved)), SAVED);
+        await p.addInitScript(([k, v]) => localStorage.setItem(k, JSON.stringify(v)), [key, saved]);
         await p.route("**/api/usage*", async (route) => {
           const response = await route.fetch(), data = await response.json(), codex = data.accounts.find((a) => a.provider === "codex");
-          data.accounts = change(data.accounts).concat(DIRS.map((d) => ({ ...codex, provider: "gemini", family: "Pro", dirs: [d] })));
+          data.accounts = change(data.accounts).concat(dirs.map((d) => ({ ...codex, provider: "gemini", family: "Pro", dirs: [d] })));
           await route.fulfill({ response, json: data });
         });
       });
@@ -67,10 +67,19 @@ test("Plan usage folds each quota into its window's chart, and a row picks one o
     assert.deepEqual(await picked((list) => list.filter((a) => a.family !== "Gemini")), ids);
     assert.deepEqual(await picked((list) => [...list.filter((a) => a.provider !== "antigravity"),
       { ...list.find((a) => a.provider === "antigravity"), family: undefined, windows: [], error: "unavailable" }]), ids);
-    // A quota row keeps focus over a redraw that changes nothing ("All accounts" again, clicked without moving focus).
+    // A pick saved by this version is never read as an old one: the longer login, offline, is not the shorter.
+    assert.deepEqual(await picked((list) => list, DIRS.slice(0, 1), ["tmuxrc-usage-accounts-2", [`gemini ${DIRS[1]}`]]), [""]); // "All accounts"
+    // A quota row keeps focus over redraws that change nothing ("All accounts" again, clicked without
+    // moving focus), before a pick and after one made by keyboard, so a second Enter lets go.
+    const redraw = () => page.locator(".uv-filter .acct-opt[data-id='']").evaluate((el) => el.click());
     await rows.first().focus();
-    await page.locator(".uv-filter .acct-opt[data-id='']").evaluate((el) => el.click());
+    await redraw();
     assert.ok(await rows.first().evaluate((el) => el === document.activeElement), "focus kept");
+    await page.keyboard.press("Enter");
+    await redraw();
+    assert.ok(await rows.first().evaluate((el) => el === document.activeElement && el.ariaPressed === "true"), "focus kept after a pick");
+    await page.keyboard.press("Enter");
+    assert.equal(await rows.first().getAttribute("aria-pressed"), "false");
     // A long account name: its row truncates the name, never the quota or the reset, and so does its touch reading.
     const long = await api.open(demo.PHONE, "light", "#view=usage", undefined, (p) => p.route("**/api/accounts", async (route) => {
       const response = await route.fetch(), data = await response.json();
