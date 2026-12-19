@@ -121,10 +121,8 @@ func TestAntigravity(t *testing.T) {
 	check(t, "title", entry(listed).Title, "Bird feeder")
 
 	// One the listing names a subagent only after it was indexed leaves the index, even
-	// read through another spelling of the home, or with its transcript gone.
+	// read through another spelling of the home, and with its transcript gone.
 	must(t, os.Remove(filepath.Join(antigravityDir(), "brain", unplaced, ".system_generated/logs/transcript.jsonl")))
-	writeAgy(t, "cache/conversation_metadata.json", `{"conversations":{"unplaced":{"is_internal":true}}}`)
-	reconcile()
 	home := os.Getenv("HOME")
 	spelled := filepath.Join(t.TempDir(), "home")
 	must(t, os.Symlink(home, spelled))

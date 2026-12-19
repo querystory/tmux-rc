@@ -88,7 +88,7 @@ func antigravitySessions() ([][]string, error) {
 		transcript := filepath.Join(brain, c.Name(), ".system_generated", "logs", "transcript.jsonl")
 		if antigravityNotes[c.Name()].internal { // and if indexed from this copy before the listing said so, no longer
 			entry := indexPath("antigravity", "", c.Name())
-			if e, err := ReadEntry(entry); err == nil && (e.Source == transcript || sameFile(e.Source, transcript)) {
+			if e, err := ReadEntry(entry); err == nil && sameFolder(e.Source, transcript) {
 				errs = append(errs, os.Remove(entry))
 			}
 			continue
@@ -98,11 +98,17 @@ func antigravitySessions() ([][]string, error) {
 	return out, errors.Join(errs...)
 }
 
-// sameFile says two paths name one file, however each is spelled.
-func sameFile(a, b string) bool {
-	x, errA := os.Stat(a)
-	y, errB := os.Stat(b)
-	return errA == nil && errB == nil && os.SameFile(x, y)
+// sameFolder says two transcripts are of one conversation folder, however the home is
+// spelled. The folder, unlike the file, outlives a deleted transcript.
+func sameFolder(a, b string) bool {
+	folder := func(transcript string) string {
+		dir := filepath.Dir(filepath.Dir(filepath.Dir(transcript)))
+		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+			return resolved
+		}
+		return dir
+	}
+	return folder(a) == folder(b)
 }
 
 // antigravityStale says a conversation's entry is not of this transcript, or does not
