@@ -98,6 +98,12 @@ def test_an_optional_question_may_be_missed_but_not_misshapen():
     pinned = {"question": {"answer_style": "text", "options": ["go"], "optional": True}}
     assert not score_structured({"question": {"answer_style": "text", "options": []}}, pinned)[0]
     assert not score_structured({}, {"question": {"answer_style": "text"}})[0]
+    # One that names no style is answered as text, and only as text.
+    unstyled = {"question": {"prompt": "Ship it?"}}
+    assert score_structured(unstyled, {"question": {"answer_style": "text"}})[0]
+    assert not score_structured(unstyled, {"question": {"answer_style": "menu"}})[0]
+    unstyled["question"]["answer_style"] = None  # names one, and no valid one
+    assert not score_structured(unstyled, {"question": {"answer_style": "text"}})[0]
 
 
 def test_empty_question_dict_counts_as_present():

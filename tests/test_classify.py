@@ -1493,6 +1493,105 @@ def test_a_finished_turn_is_over_and_a_draft_answers_nothing():
         assert result["question"]["prompt"] == ask and result["activity"] == "waiting"
 
 
+def test_codex_linked_closing_question_is_on_screen(monkeypatch):
+    # Codex hyperlinks its prose and draws a link "label (url)", both linked ("[label](url)"
+    # in the capture); the model quotes the question as it reads, plainly or with the link.
+    monkeypatch.setattr(classify_mod, "_host_tool", lambda _pane: "codex")
+    screen = _sample("353_codex_linked_closing_question")
+    url = "https://example-org.github.io/tiles/notes/v2-launch/#summary"
+    for prompt in ("Should I publish the release notes?",
+                   f"Should I publish the [release notes]({url})?",
+                   f"Should I publish the release notes ({url})?"):
+        asked = {"tool": "codex", "activity": "waiting", "waiting_on": "user",
+                 "question": {"prompt": prompt, "answer_style": "text"}}
+        result = classify(_pane("node"), screen, lambda _s, _t, asked=asked: dict(asked))
+        assert result["question"]["prompt"] == prompt and "parse_ok" not in result
+        assert not classify_mod.prompt_gone(screen, prompt)
+    # A target the model quotes must be the one in the question, not one elsewhere on screen.
+    draft = "[release notes](https://example-org.github.io/draft)"
+    screen = screen.replace("• Wrote", f"• Drafted {draft}.\n• Wrote")
+    wrong = {"tool": "codex", "activity": "waiting", "waiting_on": "user", "question": {
+        "prompt": f"Should I publish the {draft}?", "answer_style": "text"}}
+    assert "question" not in classify(_pane("node"), screen, lambda _s, _t: dict(wrong))
+
+
+def test_prompt_matches_read_links_as_labels_in_capture_order():
+    link = "[the plan?](https://example-org.github.io/p)"
+    screen = f"Proceed with the plan? (y/n)\nok\nProceed with {link} You can change it later.\n"
+    found = classify_mod._occurrences("Proceed with the plan?", screen, row=True)
+    assert [screen[m] for m in found] == ["Proceed with the plan?", f"Proceed with {link}"]
+    assert classify_mod._occurrences("[ ](https://example-org.github.io/p)", screen) == []
+    # Each quoted link is checked at its own label; one quoted as captured matches as before.
+    a, b = "(https://example-org.github.io/a)", "(https://example-org.github.io/b)"
+    swap = f"Use [this]{a} instead of [this]{b}?"
+    assert classify_mod._occurrences(f"Use [this]{b} instead of [this]{a}?", swap) == []
+    assert len(classify_mod._occurrences(f"Use this instead of [this]{b}?", swap)) == 1
+    assert len(classify_mod._occurrences(f"Use [this]{a} instead of this?", swap)) == 1
+    joined = f"Compare [v1]{a}/[v2]{b}?"  # two links in one word keep their own targets
+    assert classify_mod._occurrences(f"Compare [v1]{b}/[v2]{a}?", joined) == []
+    assert len(classify_mod._occurrences(f"Compare v1/[v2]{b}?", joined)) == 1
+    wrapped = f"Ship [the]{a}\n[notes]{a}?"  # a wrapped link is one link per row
+    assert len(classify_mod._occurrences(f"Ship [the notes]{a}?", wrapped)) == 1
+
+
+def test_a_quote_matches_whole_words_only():
+    def found(prompt, screen, **kw):
+        return [screen[m] for m in classify_mod._occurrences(prompt, screen, **kw)]
+    # Not a fragment of a longer word or number, nor words run together or split apart.
+    assert not found("Scale to 1", "Scale to 12 nodes?") and not found("Scale to 1", "Scale to\n12")
+    assert not found("Ship it", "Township item") and not found("2 nodes", "12 nodes")
+    assert not found("Go now here?", "Go nowhere?") and not found("Go nowhere?", "Go now\nhere?")
+    assert not found("Charge 15?", "Charge 1.5?") and not found("Proceed?", "I will proceed.")
+    assert not found("Use option -fast?", "Use option - fast?")
+    assert not found("Run build deploy?", "Run build │ deploy?")
+    for quote in ("Pass --dry-run now?", "Pass --dry- run now?"):  # wrapped after its hyphen
+        assert found(quote, "Pass --dry-\n  run now?") and (quote[11] == " ") != bool(
+            found(quote, "Pass --dry-run now?"))
+    assert found("Use İstanbul - now?", "Use istanbul -\n now?")
+    assert found("2 nodes", "12 nodes, then 2 nodes") == ["2 nodes"]
+    # A wrapped, framed row reads whole; the same words inside a command are no prompt.
+    assert found("Ship it now?", "│ Ship it │\n│ now?    │", row=True) == ["│ Ship it │\n│ now?"]
+    assert not found("Proceed?", 'printf "Proceed?"; rm -r build', row=True)
+    assert not found("Proceed?", "echo Proceed?", row=True)
+    assert not found("Proceed?", "[Proceed?", row=True)
+    assert found("Proceed?", "find ⌕\n⌕ Proceed?", row=True) == ["⌕ Proceed?"]
+    assert found("Proceed?", "find ⌕\nProceed?", row=True) == ["Proceed?"]
+    assert found("go go", "echo go\ngo go\n", row=True) == ["go go"]
+    assert not found("Deploy", "Deploy (production)", row=True)
+    assert found("Deploy", "Deploy (1 of 3)", row=True) == ["Deploy (1 of 3)"]
+
+
+def test_a_match_ends_where_its_row_does_before_a_link():
+    screen = "Resume session\n[1 of 2](https://example-org.github.io/p) (1 of 2)\n"
+    assert [screen[m] for m in classify_mod._occurrences("Resume session", screen, row=True)
+            ] == ["Resume session"]
+    spaced = "Ship [the notes? ](https://example-org.github.io/p)"  # its label ends in a space
+    for after in ("\n  1. Yes\n  2. No\n", " Then rest.\n", "", "\n\u3000Done\n"):
+        for row in (True, False):
+            assert [(spaced + after)[m] for m in classify_mod._occurrences(
+                "Ship the notes?", spaced + after, row=row)] == [spaced]
+    menu = f"{spaced}\n  make ship\n1. Yes\n"
+    assert classify_mod._widget_text("Ship the notes?", menu) == "make ship"
+
+
+def test_codex_link_repeat_must_spell_its_target():
+    url = "https://example-org.github.io/notes"
+    # A repeat whose label is the URL is captured bare, and still reads as the one link.
+    def link(label):
+        return f"\x1b]8;;{url}\x1b\\{label}\x1b]8;;\x1b\\"
+    bare = tmux._materialize_links(f"Publish the {link('notes')} ({link(url)})?")
+    assert bare == f"Publish the [notes]({url}) ({url})?"
+    assert len(classify_mod._occurrences("Publish the notes?", bare, row=True)) == 1
+    other = bare.replace(f"({url})?", f"({url.upper()})?")  # an address is case-sensitive
+    assert classify_mod._occurrences("Publish the notes?", other) == []
+    other = bare.replace(f" ({url})?", f" ({url[:-3]} {url[-3:]})?")  # nor is a spaced one it
+    assert classify_mod._occurrences("Publish the notes?", other) == []
+    # A parenthetical linking the same target in words of its own is not the repeat.
+    cond = f"Publish the [notes]({url}) ([after review only]({url}))?"
+    assert classify_mod._occurrences("Publish the notes?", cond, row=True) == []
+    assert len(classify_mod._occurrences("Publish the notes (after review only)?", cond)) == 1
+
+
 def test_codex_text_question_without_a_composer_is_not_typed(monkeypatch):
     monkeypatch.setattr(classify_mod, "_host_tool", lambda _pane: "codex")
     screen = _sample("98_codex_device_code_is_not_a_question")
@@ -2296,3 +2395,23 @@ def test_a_startup_banner_with_no_turn_under_it_is_fresh():
                 r = classify(_pane(tool), f"{VISIBLE_SCREEN}\n{shown}",
                              _llm({"tool": tool, "activity": "idle", **said}))
                 assert (r.get("fresh"), r.get("resumable")) == want, (tool, said, shown)
+
+
+def test_a_wrapped_shell_prompt_is_not_its_own_answer():
+    question = {"prompt": "Read the notes before continuing?", "answer_style": "text"}
+    screen = "Read the notes\nbefore continuing? "
+    assert classify_mod._answered_prompt(question, f"{screen}\n") is None
+    answered = classify_mod._answered_prompt(question, f"{screen}y\nok\n")
+    assert f"{screen}y\nok\n"[answered] == f"{screen}y"
+
+
+def test_omp_question_above_its_footer_is_not_a_title():
+    def asks(prompt, rows):
+        asked = {"tool": "omp", "activity": "waiting", "waiting_on": "user",
+                 "question": {"prompt": prompt}}
+        screen = f"Done.\n\n{rows}\n π > ◒ GPT-5.5 > 🌳 tiles"
+        return "question" in classify(_pane("bun", "π > omp-play"), screen, lambda *_: dict(asked))
+    ask = "Should I publish the release notes now?"
+    assert asks(ask, "  Should I publish the release\n  notes now?")
+    assert asks("Use this marker?", "  Use this marker? π > means idle.")
+    assert not asks(ask, f"          {ask}")
