@@ -7,7 +7,7 @@ unconfigured agent works. These settings make it work *better*, and two of them 
 work considerably cheaper.
 
 tmux-rc recognises Claude Code, Codex, Gemini CLI, Antigravity CLI (`agy`), OpenCode,
-omp, Freehand (`freehand`) and GitHub Copilot CLI (`copilot`), and the **+** menu launches each of them (`TMUXRC_LAUNCHERS` adds variants such as a
+omp, Freehand (`freehand`), GitHub Copilot CLI (`copilot`) and Grok Build (`grok`), and the **+** menu launches each of them (`TMUXRC_LAUNCHERS` adds variants such as a
 pinned model). Anything else is read as a shell.
 
 ## Why your agent's settings are tmux-rc's business at all
@@ -45,12 +45,11 @@ terminal title.
 
 ### Keep the model name on screen
 
-Include the model in the status line too. tmux-rc works out *which agent* a pane is
-running from what the pane shows, and the model name is the single most decisive clue:
-OpenAI names (`gpt-…`, `o3`) mean Codex, Anthropic ones (`Opus`, `Sonnet`, `Fable`) mean
-Claude Code. The agents otherwise look alike — both draw a box-framed input, both ask
-permission before running commands — so a pane that never names its model leans on
-weaker signals and can be filed under the wrong agent.
+Include the model in the status line too: it gives the classifier context and becomes
+part of the card's subtitle. But a model is not an agent identity: OpenCode, omp and
+Freehand can all run Claude, GPT or Gemini models. Keep the agent's own banner visible
+as well; tmux-rc uses the foreground process as evidence where it can, rather than
+relabeling a Freehand pane as Codex just because it runs a GPT model.
 
 For Codex that is `"model-with-reasoning"` in `status_line`, next to the
 `"thread-title"` above. A `~/.codex/config.toml` carrying both:
@@ -94,8 +93,8 @@ column of identical headings.
 
 "Looks deliberate" is judged on the name itself, not on who set it. tmux names a window
 after the command that launched it, so the rejected set names the shells and runtimes
-*and the agent CLIs it knows about* (`claude`, `codex`, `gemini`, `agy`, `antigravity`,
-`opencode`, `omp`, `freehand`, `aider`): they
+*and the agent CLIs it knows about* (every process name in `web/m/agents.js`, plus
+`aider`): they
 would otherwise be rows headed only by the command name, and a qualified coordinate tells
 them apart. It is a literal list, so a CLI that is not on it is taken at face value and
 its auto-name collides as before — one more reason to rename the window yourself. The
@@ -198,6 +197,42 @@ restricts watching to a *single* pane, so it is a blunt instrument: today it is 
 right answer when you have one agent you care about, and the wrong one when you have a
 fleet plus a stray `top`. Closing the `top` pane is often the better fix.
 
+## Freehand
+
+Install the CLI and sign in:
+
+```sh
+uv tool install freehand-ai
+freehand login
+```
+
+The **+** menu already includes Freehand. Its command must be on the **tmux server's
+PATH**, not just the daemon's; alternatively use an absolute command in
+`TMUXRC_LAUNCHERS`.
+
+Freehand reads `$FREEHAND_HOME/AGENTS.md` (default `~/.freehand/AGENTS.md`) at session
+start. Link it to your shared instructions using
+[the shared-file setup](deploy/previews.md#one-instruction-file-for-every-agent),
+checking that the target exists rather than just the symlink. Start a new session after
+linking it.
+
+Project instructions load from the Git root down to the starting directory, not from
+child repositories or a later shell `cd`. Start in the intended repository/worktree;
+untrusted projects omit their own instructions and skills, but not global instructions.
+
+For previews, follow [Scratch setup](deploy/previews.md#telling-agents-about-it) and
+[the agent snippet](scratch.md#the-agent-snippet). Environment advertising supplies the
+location, not instructions; only new panes inherit the advertised variables.
+
+`make install-agent-hooks` configures Claude Code, not Freehand safety hooks. **Do not
+point Freehand directly at `tmux-rc-agent-guard`: their event formats differ and the
+Claude guard ignores Freehand's payload.** A clean doctor result does not prove
+Freehand policy enforcement.
+
+For supported transcript readers, refresh hooks and resume limitations, see
+[agent-history](https://github.com/querystory/tmux-rc/tree/main/agent-history).
+Pane recognition alone does not imply automatic conversation recovery.
+
 ## Antigravity (`agy`): accounts and gcloud ADC
 
 Unlike Claude Code (`CLAUDE_CONFIG_DIR`) and Codex (`CODEX_HOME`), Antigravity CLI does not
@@ -227,6 +262,26 @@ restart the daemon (`systemctl --user restart tmux-rc`). Leading `VAR=value` ass
 accepted by the launcher preflight check as-is. Because `agy` still runs a shared local
 daemon under `~/.gemini/antigravity-cli/daemon/`, test both entries side by side if you plan
 to keep personal OAuth and ADC panes open simultaneously.
+
+That entry is also the way on when a personal-login pane runs out of quota. When the parser
+marks an `agy` pane quota-blocked, its card names what tmux-rc can tell without reading the
+screen (a pool the meters show spent, or the credits setting below) and offers to restart
+that pane on the ADC launcher in the same directory. It restarts the pane rather than opening
+a window beside it, because the blocked one can do nothing until its pool refills. The
+launcher is found by its `AGY_ADC_AUTH` assignment, so whatever you name it works; with no
+such entry the card gives only the reason. Both come from the plan meters of your personal
+login, so they need that login to be metered (below): with the keyring unreadable the card
+shows only the parser's "Quota blocked".
+
+### Google One AI credits are off until you turn them on
+
+A Google One AI plan's credits can carry `agy` past a spent 5-hour or weekly pool, but `agy`
+uses them only when `useG1Credits` is `true` in its `settings.json`, and it leaves that unset
+(off) until you set it. So an account with credits still blocks when a pool runs out, with
+nothing on screen saying why. tmux-rc reads that one setting and says "credits off" on the
+Antigravity meters in the session list's strip and the dashboard's Plan usage card, and
+`make doctor` prints a warning. Both are about the personal
+login only: an ADC session bills a Google Cloud project and has no credits to use.
 
 ## Plan usage for Antigravity (`agy`) and Gemini CLI
 
