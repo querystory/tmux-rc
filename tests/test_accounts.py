@@ -870,7 +870,8 @@ def test_an_antigravity_account_is_a_dir_its_flag_runs_on(client, home, monkeypa
         "env", "SSH_TTY=1", "agy", f"--gemini_dir={work}", "--conversation", SID]
     assert [antigravity.flag(a) for a in (["agy", "--gemini_dir", "/a"], ["agy", "-gemini_dir=/b"],
                                           ["agy", "-r", "x"])] == ["/a", "/b", None]
-    for fixed in ("AGY_ADC_AUTH=true agy", f"agy --gemini_dir={work}", "agy | tee x", 'agy "--"'):
+    for fixed in ("AGY_ADC_AUTH=true agy", f"agy --gemini_dir={work}", "agy | tee x", 'agy "--"',
+                  "agy --gemini_'dir'=/x"):
         assert S._launcher({"label": "x", "command": fixed, "icon": "antigravity",
                             "provider": "antigravity"})["provider"] == ""
     r = client.post("/api/windows", json={"session": "work", "launcher": "Antigravity",
@@ -1028,7 +1029,7 @@ def test_a_move_says_where_an_older_copy_was_kept(home, moving, monkeypatch):
     assert r.status_code == 500 and r.json()["detail"].endswith("is in ~/x")
 
 
-def test_an_antigravity_conversation_holding_only_its_lock_is_open(home, tmp_path):
+def test_an_antigravity_conversation_holding_only_its_lock_is_open(home, tmp_path, monkeypatch):
     work = _agy(home, ".gemini-work", "kay@example.org")
     elsewhere = tmp_path / "locks"  # its presence folder, linked elsewhere
     elsewhere.mkdir()
@@ -1040,6 +1041,12 @@ def test_an_antigravity_conversation_holding_only_its_lock_is_open(home, tmp_pat
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE) as p:
         p.stdout.readline()  # opened by /resume: no id on its command line
         try:
+            readlink = os.readlink
+            def first_closed(path):  # a descriptor closed between the listing and its read
+                if str(path).endswith("/fd/0"):
+                    raise FileNotFoundError(path)
+                return readlink(path)
+            monkeypatch.setattr(accounts.os, "readlink", first_closed)
             assert accounts.running(session, work, [str(p.pid)])
         finally:
             p.stdin.close()

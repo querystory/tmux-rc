@@ -63,5 +63,5 @@ def pinnable(cmd: str) -> bool:
         words = shlex.split(cmd)
     except ValueError:  # a quote left open
         return False
-    return not (set(cmd) & set("|&;<>()#`\n") or "--" in words
-                or "AGY_ADC_AUTH=" in cmd or FLAG[1:] in cmd)
+    return not (set(cmd) & set("|&;<>()#`\n") or "--" in words or flag(words) is not None
+                or any(w.startswith("AGY_ADC_AUTH=") for w in words))

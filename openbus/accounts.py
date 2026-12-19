@@ -532,9 +532,17 @@ def running(s: Session, target: Path, pids: list[str] | None = None) -> bool:
                     return True
         with contextlib.suppress(OSError):
             fds = Path(f"/proc/{pid}/fd")
-            if any(os.readlink(fds / fd) in held for fd in os.listdir(fds)):
+            if any(_link(fds / fd) in held for fd in os.listdir(fds)):
                 return True
     return False
+
+
+def _link(path: Path) -> str:
+    """Where a link points, or "" once it is gone (a descriptor closed meanwhile)."""
+    try:
+        return os.readlink(path)
+    except OSError:
+        return ""
 
 
 def _whole_records(log: Path) -> None:
