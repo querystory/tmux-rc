@@ -843,6 +843,37 @@ def test_save_prune_pre_session_purge_and_strict_launch_argv(tmp_path, monkeypat
     assert all(r["id"] not in (pre_id, alias_id) for r in handoff.lineage())
     assert any(r["id"] == conv_a_id for r in handoff.lineage())
 
+    # Unindexed brief whose account path contains ` -->` must still parse via _brief_meta and purge
+    weird_acct = tmp_path / "work --> test"
+    weird_acct.mkdir()
+    _, weird_path = handoff.save_brief(
+        "Handoff from Claude Code:\nUnusual path",
+        {"from_harness": "claude", "from_session": SID, "from_account": str(weird_acct)},
+    )
+    assert handoff.purge_session(SID, harness="claude", account=str(weird_acct)) == 1
+    assert not weird_path.exists()
+
+    # Shortened Claude and Codex tool results (> TOOL_RESULT_CHARS) MUST set truncated=True
+    claude_tool = tmp_path / "claude-tool.jsonl"
+    claude_tool.write_text("\n".join(json.dumps(x) for x in [
+        {"type": "user", "message": {"role": "user", "content": "Run check"}},
+        {"type": "user", "message": {"role": "user", "content": [
+            {"type": "tool_result", "content": "x" * (handoff.TOOL_RESULT_CHARS + 50) + "FAILED"},
+        ]}},
+    ]) + "\n")
+    _, c_trunc = handoff._claude_turns(claude_tool)
+    assert c_trunc is True
+    codex_tool = tmp_path / "codex-tool.jsonl"
+    codex_tool.write_text("\n".join(json.dumps(x) for x in [
+        {"type": "event_msg", "payload": {"type": "user_message", "message": "Run check"}},
+        {"type": "response_item", "payload": {
+            "type": "function_call_output",
+            "output": "y" * (handoff.TOOL_RESULT_CHARS + 50) + "FAILED",
+        }},
+    ]) + "\n")
+    _, x_trunc = handoff._codex_turns([codex_tool])
+    assert x_trunc is True
+
     # Purge propagates OSError instead of swallowing deletion failure
     _, path2 = handoff.save_brief("Handoff from Claude Code:\nDo Z", {"from_session": SID})
     real_unlink = Path.unlink
@@ -1254,24 +1285,53 @@ def test_server_handoff_lifecycle_guards_and_pending_lineage(tmp_path, monkeypat
         assert pinned_trav.root == Path(os.path.realpath(tree_target / ".claude"))
         assert pinned_trav.index == Path(os.path.realpath(tree_target / "idx"))
 
-        # Repeated A->B->A repointing of the shared alias during _pin_session() must NEVER yield
-        # a mixed (acct_a, acct_b/idx) snapshot because the shared prefix is resolved once.
-        real_canon = handoff.canonical_account
+        # Indirect alias (`history-active -> active/idx`) + repeated A->B->A flipping of `active`
+        # during _pin_session() must NEVER yield a mixed (acct_a, acct_b/idx) snapshot because
+        # symlink resolutions are cached across both path walks.
+        real_readlink = os.readlink
+        hist_alias = tmp_path / "history-active"
+        hist_alias.symlink_to(Path(alias.name) / "idx")
+        indirect_sess = expunge.Session("claude", exp_sid, alias, hist_alias, 6400, "800")
+        alias.unlink()
+        alias.symlink_to(acct_a)
         toggle_calls = [0]
 
-        def flip_aba(path):
-            out = real_canon(path)
-            toggle_calls[0] += 1
-            if alias.is_symlink():
+        def flip_aba_readlink(path):
+            out = real_readlink(path)
+            if os.path.normpath(str(path)) == str(alias):
+                toggle_calls[0] += 1
                 alias.unlink()
                 alias.symlink_to(acct_b if toggle_calls[0] == 1 else acct_a)
             return out
 
+        with monkeypatch.context() as mp_aba:
+            mp_aba.setattr(os, "readlink", flip_aba_readlink)
+            # First readlink sees acct_a and flips alias -> acct_b; second walk reuses cached
+            # acct_a for `alias`; post-check sees acct_b != acct_a -> refuses 409!
+            with pytest.raises(server.HTTPException) as exc:
+                server._pin_session(indirect_sess)
+            assert exc.value.status_code == 409
+
+        # Now flip A -> B after first readlink of `alias`, then flip BACK B -> A right before
+        # post-check: BOTH pinned root and pinned index MUST agree on acct_a (never mixed!).
         alias.unlink()
         alias.symlink_to(acct_a)
-        with monkeypatch.context() as mp_aba:
-            mp_aba.setattr(handoff, "canonical_account", flip_aba)
-            pinned_aba, acct_aba = server._pin_session(exp_sess)
+        step = [0]
+
+        def flip_aba_bounce(path):
+            out = real_readlink(path)
+            step[0] += 1
+            if step[0] == 1:  # right after reading `alias -> acct_a`
+                alias.unlink()
+                alias.symlink_to(acct_b)
+            elif step[0] == 2:  # right after reading `history-active -> alias/idx`, bounce back
+                alias.unlink()
+                alias.symlink_to(acct_a)
+            return out
+
+        with monkeypatch.context() as mp_bounce:
+            mp_bounce.setattr(os, "readlink", flip_aba_bounce)
+            pinned_aba, acct_aba = server._pin_session(indirect_sess)
         assert pinned_aba is not None
         assert acct_aba == os.path.realpath(acct_a)
         assert pinned_aba.root == Path(os.path.realpath(acct_a))
@@ -1284,15 +1344,15 @@ def test_server_handoff_lifecycle_guards_and_pending_lineage(tmp_path, monkeypat
         flipped = {"done": False}
 
         def flip_mid_pin(path):
-            out = real_canon(path)
-            if not flipped["done"] and alias.is_symlink():
+            out = real_readlink(path)
+            if not flipped["done"] and os.path.normpath(str(path)) == str(alias):
                 flipped["done"] = True
                 alias.unlink()
                 alias.symlink_to(acct_b)
             return out
 
         with monkeypatch.context() as mp_pin:
-            mp_pin.setattr(handoff, "canonical_account", flip_mid_pin)
+            mp_pin.setattr(os, "readlink", flip_mid_pin)
             r_mid = client.post("/api/panes/%259/expunge", json={
                 "birth": "4242", "session_id": exp_sid,
             })

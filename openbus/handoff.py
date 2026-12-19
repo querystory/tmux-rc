@@ -367,10 +367,12 @@ def _claude_turns(path: Path) -> tuple[list[tuple[str, str]], bool]:
                 results = []
                 for block in content:
                     if isinstance(block, dict) and block.get("type") == "tool_result":
-                        body = transcript._words(block.get("content")) or ""  # noqa: SLF001
-                        if body.strip():
+                        cleaned = (transcript._words(block.get("content")) or "").strip()  # noqa: SLF001
+                        if cleaned:
+                            if len(cleaned) > TOOL_RESULT_CHARS:
+                                omitted[0] = True
                             prefix = "[tool error] " if block.get("is_error") else "[tool] "
-                            results.append(prefix + body.strip()[:TOOL_RESULT_CHARS])
+                            results.append(prefix + cleaned[:TOOL_RESULT_CHARS])
                 if results:
                     buf.add("assistant", "\n".join(results))
         else:
@@ -414,12 +416,15 @@ def _codex_turns(rollouts: list[Path]) -> tuple[list[tuple[str, str]], bool]:
                     buf.add("assistant", text)
             elif t in agent_move.TOOL:
                 body = agent_move._text(p.get(agent_move.TOOL[t]))  # noqa: SLF001
+                if len(body) > 200:
+                    omitted[0] = True
                 buf.add("assistant", f"> {p.get('name') or 'tool'} {body[:200]}")
             elif t in ("function_call_output", "custom_tool_call_output"):
-                body = agent_move._text(p.get("output"))  # noqa: SLF001
-                if body.strip():
-                    out = body.strip()[:TOOL_RESULT_CHARS]
-                    buf.add("assistant", f"[tool] {out}")
+                cleaned = agent_move._text(p.get("output")).strip()  # noqa: SLF001
+                if cleaned:
+                    if len(cleaned) > TOOL_RESULT_CHARS:
+                        omitted[0] = True
+                    buf.add("assistant", f"[tool] {cleaned[:TOOL_RESULT_CHARS]}")
     turns, trunc = buf.finish()
     return turns, trunc or omitted[0]
 
@@ -1362,12 +1367,10 @@ def lineage(session_id: str | None = None) -> list[dict]:
 def _brief_meta(path: Path) -> dict:
     """Read the embedded metadata header from a saved handoff brief."""
     with path.open(encoding="utf-8", errors="replace") as f:
-        first = f.readline()
-    if not first.startswith(_HEADER_PREFIX):
+        first = f.readline().rstrip("\r\n")
+    if not first.startswith(_HEADER_PREFIX) or not first.endswith(" -->"):
         return {}
-    body, sep, _ = first[len(_HEADER_PREFIX):].partition(" -->")
-    if not sep:
-        return {}
+    body = first[len(_HEADER_PREFIX):-len(" -->")]
     try:
         meta = json.loads(body)
     except ValueError:

@@ -2411,31 +2411,58 @@ def _handoff_started(pane_id: str, to: str) -> str:
     return "pending"
 
 
+def _resolve_consistent(paths: tuple[Path, ...]) -> tuple[list[str], dict[str, str]]:
+    """Resolve POSIX `paths` using a shared symlink cache so every symlink encountered across
+    all paths (directly or indirectly) is read once and `..` waits for symlink expansion."""
+    links: dict[str, str] = {}
+    resolved: list[str] = []
+    cwd = os.getcwd()
+    for raw in paths:
+        s = str(raw)
+        if not s:
+            resolved.append("")
+            continue
+        cur = "/" if s.startswith("/") else cwd
+        queue = [p for p in s.split("/") if p and p != "."]
+        hops = 0
+        while queue:
+            part = queue.pop(0)
+            if part == "..":
+                cur = os.path.dirname(cur) or "/"
+                continue
+            cand = "/" + part if cur == "/" else f"{cur}/{part}"
+            target = links.get(cand)
+            if target is None:
+                try:
+                    target = os.readlink(cand)
+                except OSError:
+                    cur = cand
+                    continue
+                links[cand] = target
+            hops += 1
+            if hops > 40:
+                raise HTTPException(409, "the source account path contains a symlink loop")
+            if target.startswith("/"):
+                cur = "/"
+            queue = [p for p in target.split("/") if p and p != "."] + queue
+        resolved.append(cur)
+    return resolved, links
+
+
 def _pin_session(s: expunge.Session | None) -> tuple[expunge.Session | None, str]:
-    """Pin `s.root` and `s.index` from one consistent snapshot: resolve their longest common raw
-    prefix once (without collapsing `..` before symlinks) so even repeated A->B->A repointing
-    cannot mix accounts, and refuse 409 if either path drifts during pinning."""
+    """Pin `s.root` and `s.index` from one consistent snapshot by reusing symlink resolutions
+    across both walks (even via indirect aliases), refusing 409 if any traversed link changed."""
     if s is None:
         return None, ""
-    root_p = s.root if s.root.is_absolute() else Path.cwd() / s.root
-    idx_p = s.index if s.index.is_absolute() else Path.cwd() / s.index
-    n = 0
-    for a, b in zip(root_p.parts, idx_p.parts, strict=False):
-        if a != b:
-            break
-        n += 1
-    common_real = Path(handoff.canonical_account(Path(*root_p.parts[:n]))) if n else Path()
-    root_tail, idx_tail = root_p.parts[n:], idx_p.parts[n:]
-    acct = (
-        handoff.canonical_account(common_real.joinpath(*root_tail))
-        if root_tail else str(common_real)
-    )
-    idx = (
-        handoff.canonical_account(common_real.joinpath(*idx_tail))
-        if idx_tail else str(common_real)
-    )
-    if handoff.canonical_account(s.root) != acct or handoff.canonical_account(s.index) != idx:
-        raise HTTPException(409, "the source account changed while checking the session")
+    (acct, idx), links = _resolve_consistent((s.root, s.index))
+    for link_path, expected in links.items():
+        try:
+            if os.readlink(link_path) != expected:
+                raise HTTPException(409, "the source account changed while checking the session")
+        except OSError as e:
+            raise HTTPException(
+                409, "the source account changed while checking the session",
+            ) from e
     return replace(
         s,
         root=Path(acct) if acct else s.root,
