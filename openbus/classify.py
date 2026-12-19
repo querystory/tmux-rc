@@ -1715,8 +1715,9 @@ def classify(  # noqa: PLR0913
                 "While working, an activity line above the composer shows '● <status>…  <time> "
                 "· esc to interrupt', optional '$ <cmd>' output, and queued outgoing user "
                 "messages prefixed with '↳ … · at the next step' (never agent questions). "
-                "Modal pickers (/resume, /model, /effort, confirmations) mark the highlighted "
-                'row with "❯ " and are arrow-driven (answer_style "cursor").\n'
+                "Modal pickers (/resume, /model, /effort, confirmations, setup) mark the "
+                'highlighted row with "❯ " and are arrow-driven (answer_style "cursor"); '
+                'quote the picker\'s heading row (else opening row) as "prompt".\n'
             )
         if "1. Submit answers" in visible:
             prompt += _REVIEW_ANSWERS_HINT
