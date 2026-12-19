@@ -589,12 +589,14 @@ def test_live_snoozes_by_the_phones_path_and_says_what_it_did(
                for row in hist.load_snoozes().values())
     assert push.PushStore(tmp_path / "push.json").told("%4:100", "t2")
     (tmp_path / "bad.json").write_text("{not json")  # and one that can't even be read
-    for broken in [OSError, RecursionError]:  # too deeply nested to decode, too
+    for hours, broken in [(2, OSError), (3, RecursionError)]:  # too deeply nested, too
         push_mgr.store = push.PushStore(tmp_path / "bad.json")
         if broken is RecursionError:
             monkeypatch.setattr(push.json, "loads", MagicMock(side_effect=RecursionError))
-        told = call(pane_id="%4")
+        told = call(pane_id="%4", hours=hours)
         assert told["status"] == "snoozed" and "may not notify again" in told["note"]
+        assert any(hours * 3600 - 100 < (row["until"] or 0) - time.time() <= hours * 3600
+                   for row in hist.load_snoozes().values()), hours
     w._publish_states([_waiting_state(), _waiting_state("%5", birth="200", activity="idle")],
                       record_history=False)
     for args, reason in [({"pane_id": "%5"}, "pane does not need you right now"),
