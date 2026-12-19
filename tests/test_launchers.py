@@ -358,6 +358,7 @@ ADC = [{"label": "Antigravity", "command": "agy", "icon": "antigravity"},
     ("quota_blocked", "111", "", "Antigravity (gcloud)", True, 200),
     ("running", "111", "", "Antigravity (gcloud)", True, 409),
     ("quota_blocked/signed_out", "111", "", "Antigravity (gcloud)", True, 409),  # sign in instead
+    ("quota_blocked/no_credit", "111", "", "Antigravity (gcloud)", True, 409),  # or add credit
     ("quota_blocked", "222", "", "Antigravity (gcloud)", True, 409),
     ("quota_blocked", "111", "", "Antigravity", True, 409),  # not an ADC launcher (any more)
     ("quota_blocked", "111", "", "Antigravity (gcloud)", False, 409),  # agy gone, or on ADC

@@ -65,7 +65,8 @@ telemetry.
     `user` waits are the "actionable" panes.
   - `idle` — nothing happening; a bare shell prompt or a finished agent.
   - `compacting` — the agent is compacting its context; briefly busy, not actionable.
-  - `quota_blocked` — the agent hit its plan limit; `resets` carries the reset time.
+  - `quota_blocked` — the agent cannot go on: its plan limit (`resets` carries the reset
+    time), or, with `block`, an account signed out or out of credit.
   - `unknown` — the watcher couldn't classify the pane (e.g. a parse-failure stub);
     rare, but consumers should tolerate it.
   This is a property of the **screen being classified**, not of the API call. "Running
@@ -376,6 +377,8 @@ missing as "not shown on screen / not applicable," not zero):
 - **`waiting_on`** — only with `waiting`: `user` (the amber "needs you" badge) or `external`
   (a build, a background agent; shown as ordinary busy).
 - **`resets`** — only with `quota_blocked`: the reset time the agent printed.
+- **`block`** — only with `quota_blocked`: `signed_out` or `no_credit` when the tool itself
+  turns each message away for its sign-in or credit; absent, the block is a usage limit.
 - **`headline`** — one human sentence summarizing what's happening / being worked on. The
   main line of the card, written like a mobile push notification: it carries the SUBSTANCE
   (the actual question/decision/result), not a meta-description. Good for "what was the
