@@ -689,7 +689,7 @@ async def no_cache(request, call_next):
         resp = await call_next(request)
     # The version (a scan of web/) is computed only for a hit under /v/, never for the API.
     versioned = path.startswith("/v/") and resp.status_code < 400
-    if versioned and path.startswith(f"/v/{_web_version()}/"):
+    if versioned and path.startswith(f"/v/{await asyncio.to_thread(_web_version)}/"):
         resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
     else:
         resp.headers["Cache-Control"] = "no-store, must-revalidate"
@@ -743,10 +743,25 @@ app.add_middleware(TrustedHostMiddleware)
 
 def _web_version() -> str:
     h = hashlib.md5()
-    for p in sorted(WEB_DIR.rglob("*")):
-        if p.is_file():
-            h.update(p.relative_to(WEB_DIR).as_posix().encode())
-            h.update(str(p.stat().st_mtime_ns).encode())
+    root = str(WEB_DIR)
+    entries: list[tuple[str, int]] = []
+    stack = [root]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for e in it:
+                    if e.is_dir(follow_symlinks=False):
+                        stack.append(e.path)
+                    elif e.is_file():
+                        rel = os.path.relpath(e.path, root).replace(os.sep, "/")
+                        entries.append((rel, e.stat().st_mtime_ns))
+        except OSError:
+            continue
+    entries.sort()
+    for rel, mtime_ns in entries:
+        h.update(rel.encode())
+        h.update(str(mtime_ns).encode())
     return h.hexdigest()
 
 
@@ -1220,14 +1235,16 @@ async def live_frame(
         # a changed frame onto the client's hash and stall the stream
         changed = h != frame
         if changed or time.monotonic() >= deadline:
-            _emit_live_round(
-                request,
-                pane_id,
-                session,
-                time.monotonic() - started,
-                changed,
-                len(text.encode()) if changed else None,
-            )
+            if telemetry.live_enabled():
+                await asyncio.to_thread(
+                    _emit_live_round,
+                    request,
+                    pane_id,
+                    session,
+                    time.monotonic() - started,
+                    changed,
+                    len(text.encode()) if changed else None,
+                )
             # changed ⇒ send the new colored frame; else unchanged, client re-holds. Every
             # answer says whether the app is full screen, so the view's Auto fit follows one
             # coming and going (openbus/fit.py), even when that leaves the text unchanged.
@@ -1278,6 +1295,8 @@ def _emit_live_round(
     """Best-effort telemetry for one completed live round. Off the request's critical
     path (the response is already decided) and fully swallowed, so it can never break
     or slow the live stream."""
+    if not telemetry.live_enabled():
+        return
     try:
         w = app.state.watcher
         telemetry.emit_live(
@@ -2747,25 +2766,46 @@ def _part(upload_id: str) -> Path:
     return _stage_dir() / f"part-{int(upload_id, 16):032x}"  # a number: no client text in the path
 
 
+_UPLOAD_LOCK = threading.Lock()
+
+
+def _append_upload_slice(upload_id: str, data: bytearray) -> None:
+    with _UPLOAD_LOCK:
+        path = _part(upload_id)
+        with path.open("ab") as fh:
+            if fh.tell() + len(data) > UPLOAD_MAX_BYTES:
+                path.unlink(missing_ok=True)
+                raise HTTPException(413, "file too large")
+            fh.write(data)
+
+
+def _take_upload(upload_id: str) -> bytes:
+    with _UPLOAD_LOCK:
+        path = _part(upload_id)
+        try:
+            data = path.read_bytes()
+        except FileNotFoundError:
+            raise HTTPException(400, "upload not found") from None
+        path.unlink()
+        return data
+
+
 @app.post("/api/panes/{pane_id}/uploads/{upload_id}")
 async def upload_slice(pane_id: str, upload_id: str, request: Request):  # noqa: ARG001 (a hub routes by it)
     """Append one slice of a large attachment. The tunnel in front of the daemon carries
     about 7 MB a request, so the composer sends each file ahead in slices and its draft
     carries only the file's name and type, after the `upload` id these were appended under.
     The path names the pane, so a hub forwards the slices to the machine its draft goes to."""
-    path, data = _part(upload_id), bytearray()
+    if len(upload_id) != 32 or not set(upload_id) <= set("0123456789abcdef"):
+        raise HTTPException(400, "an upload id is 32 hex digits")
+    data = bytearray()
     async for chunk in request.stream():
         data += chunk
         if len(data) > UPLOAD_MAX_BYTES:
             break  # over on its own: refused below with the rest of the upload
-    # Received whole, then checked and appended with no await between: another request on
-    # this id, or the compose that reads it, never sees half a slice or slips past the cap.
-    # A refusal drops the whole upload, so no compose can take the part as a complete file.
-    with path.open("ab") as fh:
-        if fh.tell() + len(data) > UPLOAD_MAX_BYTES:
-            path.unlink(missing_ok=True)
-            raise HTTPException(413, "file too large")
-        fh.write(data)
+    # Received whole, then checked and appended under _UPLOAD_LOCK off the event loop so
+    # large slices never stall async handlers and concurrent requests never interleave.
+    await asyncio.to_thread(_append_upload_slice, upload_id, data)
     return {"ok": True}
 
 
@@ -2783,7 +2823,7 @@ async def compose(pane_id: str, request: Request):
 
 async def _compose(pane_id: str, request: Request):
     """Receive the entire ordered draft before locking or typing into its pane."""
-    pane = tmux.find_pane(pane_id)
+    pane = await asyncio.to_thread(tmux.find_pane, pane_id)
     if pane is None:
         raise HTTPException(404, "pane not found")
     segments, secret, birth, page, shot, view, head = [], None, None, None, None, "", b""
@@ -2798,12 +2838,7 @@ async def _compose(pane_id: str, request: Request):
                     raise HTTPException(413, "composer text too large")
                 segments.append(value)
             elif kind == "upload" and isinstance(value, str):  # the next file's bytes, sent ahead
-                path = _part(value)
-                try:
-                    head = path.read_bytes()
-                except FileNotFoundError:
-                    raise HTTPException(400, "upload not found") from None
-                path.unlink()
+                head = await asyncio.to_thread(_take_upload, value)
             elif kind == "file" and not isinstance(value, str):
                 mime = value.content_type or "application/octet-stream"
                 data, head = head + await value.read(UPLOAD_MAX_BYTES + 1 - len(head)), b""
@@ -2811,7 +2846,7 @@ async def _compose(pane_id: str, request: Request):
                     raise HTTPException(413, "file too large")
                 # Only an image's bytes stay in memory, for the clipboard; anything else
                 # is delivered by its path, so the draft holds no copy of it.
-                path = _stage_file(data, mime, value.filename)
+                path = await asyncio.to_thread(_stage_file, data, mime, value.filename)
                 segments.append((data if mime in _EXT else b"", path))
             elif kind == "birth" and isinstance(value, str):  # the incarnation the user confirmed
                 if not re.fullmatch(r"\d{1,10}", value):  # a pane's pid (tmux.py), nothing else

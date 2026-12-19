@@ -14,7 +14,10 @@ import json
 import os
 import re
 import sys
+import threading
 import time
+from collections import OrderedDict
+from contextlib import contextmanager
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
@@ -34,10 +37,41 @@ _SAID = frozenset({"user", "assistant", "response_item", "event_msg"})
 _UUID_RE = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 
+_TICK_LOCK = threading.Lock()
+_tick_state: dict | None = None
+
+
+@contextmanager
+def tick_cache():
+    """Share discovery scans (Claude session registries, pane environments, resolved
+    transcript paths) across all panes read during one watcher tick. Outside a tick
+    (direct callers and unit tests) nothing is cached across calls."""
+    global _tick_state  # noqa: PLW0603
+    state: dict = {"home": {}, "registry": {}, "claude": {}, "codex": {}}
+    with _TICK_LOCK:
+        prev, _tick_state = _tick_state, state
+    try:
+        yield
+    finally:
+        with _TICK_LOCK:
+            _tick_state = prev
+
+
 def _home(pane: Pane, tool: str) -> Path:
     """The config dir the pane's agent reads: CLAUDE_CONFIG_DIR / CODEX_HOME, else under
     HOME, from the agent's own environment (an inline override sets it only there)."""
-    return plan_usage.home(tool, plan_usage.pane_env(pane.pid, tool) if pane.pid else {})
+    state = _tick_state
+    key = (pane.pid, tool)
+    if state is not None:
+        with _TICK_LOCK:
+            cached = state["home"].get(key)
+        if cached is not None:
+            return cached
+    resolved = plan_usage.home(tool, plan_usage.pane_env(pane.pid, tool) if pane.pid else {})
+    if state is not None:
+        with _TICK_LOCK:
+            state["home"][key] = resolved
+    return resolved
 
 
 def _stamp(path: Path) -> tuple[int, int]:
@@ -51,8 +85,9 @@ def _stamp(path: Path) -> tuple[int, int]:
 UNREADABLE = "unreadable"  # a transcript line that isn't a JSON object
 
 
-# A pane's reply, turn and model each read the same tail as its file stands: one decode.
-@lru_cache(maxsize=8)
+# Used by turns()/told() when walking older history on demand; sized above typical fleet
+# concurrency so subagent/reader lookups do not thrash each other.
+@lru_cache(maxsize=64)
 def _entries(path: Path, _stat: tuple, tail: int = _TAIL) -> tuple[dict, ...]:
     try:
         with path.open("rb") as f:
@@ -70,6 +105,123 @@ def _entries(path: Path, _stat: tuple, tail: int = _TAIL) -> tuple[dict, ...]:
         # A line that isn't a record keeps its place: it may be the newest message (_said_at).
         entries.append(e if isinstance(e, dict) else {"type": UNREADABLE})
     return tuple(entries)
+
+
+_TAIL_CACHE_MAX = 128
+_TAIL_LOCK = threading.Lock()
+# path -> (ino, pos, mtime_ns, size, reply, turn_hash, claude_model, said_at)
+_tail_cache: OrderedDict[Path, tuple] = OrderedDict()
+
+
+def _apply_tail_entry(
+    e: object,
+    reply: str | None,
+    last_said: dict | None,
+    claude_model: str | None,
+    said_at_val: float | None,
+) -> tuple[str | None, dict | None, str | None, float | None]:
+    if not isinstance(e, dict):
+        return reply, last_said, claude_model, None
+    etype = e.get("type")
+    who, content = _spoken(e)
+    if who == "assistant":
+        reply = _words(content) or reply
+    elif who == "user":
+        reply = None
+    if (etype in _SAID and not e.get("isSidechain")
+            and not (isinstance(p := e.get("payload"), dict) and p.get("type") == "token_count")):
+        last_said = e
+    if etype == "assistant" and not e.get("isSidechain"):
+        msg = e.get("message")
+        ran = msg.get("model") if isinstance(msg, dict) else None
+        if isinstance(ran, str) and ran and not ran.startswith("<"):
+            claude_model = ran
+    if etype in ("user", "assistant"):
+        try:
+            said_at_val = datetime.fromisoformat(e["timestamp"]).timestamp()
+        except (KeyError, TypeError, ValueError):
+            said_at_val = None
+    return reply, last_said, claude_model, said_at_val
+
+
+def _hash_said(path_name: str, entry: dict | None, fallback: str | None) -> str | None:
+    if entry is None:
+        return fallback
+    last = json.dumps(entry, sort_keys=True).encode()
+    return f"{path_name}:{hashlib.sha256(last).hexdigest()}"
+
+
+def _tail_summary(
+    path: Path, stamp: tuple[int, int]
+) -> tuple[str | None, str | None, str | None, float | None]:
+    """Thread-safe incremental byte-offset tailer for a transcript's hot-path fields:
+    (reply, turn_hash, claude_model, said_at). Starts at max(0, size - _TAIL) on first
+    sighting (or truncation/replacement) and parses only newly appended lines thereafter."""
+    if stamp == (0, 0):
+        return None, None, None, None
+    with _TAIL_LOCK:
+        cached = _tail_cache.get(path)
+        if cached is not None and cached[2] == stamp[0] and cached[3] == stamp[1]:
+            _tail_cache.move_to_end(path)
+            return cached[4], cached[5], cached[6], cached[7]
+    try:
+        with path.open("rb") as f:
+            st = os.fstat(f.fileno())
+            ino, size, mtime_ns = st.st_ino, st.st_size, st.st_mtime_ns
+            with _TAIL_LOCK:
+                cached = _tail_cache.get(path)
+                if (cached is not None and cached[0] == ino
+                        and cached[2] == mtime_ns and cached[3] == size):
+                    _tail_cache.move_to_end(path)
+                    return cached[4], cached[5], cached[6], cached[7]
+                is_append = cached is not None and cached[0] == ino and size > cached[1]
+                if is_append:
+                    _, pos, _, _, reply, turn_hash, claude_model, said_at_val = cached
+                else:
+                    pos = max(0, size - _TAIL)
+                    reply = turn_hash = claude_model = said_at_val = None
+            f.seek(pos)
+            if pos > 0 and not is_append:
+                f.readline()  # drop cut-short first line when starting mid-file
+                pos = f.tell()
+            last_said: dict | None = None
+            trailing_said_at = None
+            has_trailing_partial = False
+            for raw_line in f:
+                if not raw_line.endswith(b"\n"):
+                    # Incomplete line at EOF: parse for this snapshot without advancing pos
+                    # so the completed line is re-read whole once flushed.
+                    try:
+                        parsed = json.loads(raw_line)
+                    except ValueError:
+                        parsed = None
+                    reply, last_said, claude_model, trailing_said_at = _apply_tail_entry(
+                        parsed, reply, last_said, claude_model, said_at_val,
+                    )
+                    has_trailing_partial = True
+                    break
+                pos += len(raw_line)
+                try:
+                    parsed = json.loads(raw_line)
+                except ValueError:
+                    parsed = None
+                reply, last_said, claude_model, said_at_val = _apply_tail_entry(
+                    parsed, reply, last_said, claude_model, said_at_val,
+                )
+    except OSError:
+        return None, None, None, None
+    turn_hash = _hash_said(path.name, last_said, turn_hash)
+    ret_said_at = trailing_said_at if has_trailing_partial else said_at_val
+    # Only persist clean state up to `pos` (before any partial EOF line).
+    if not has_trailing_partial:
+        with _TAIL_LOCK:
+            _tail_cache[path] = (
+                ino, pos, mtime_ns, size, reply, turn_hash, claude_model, said_at_val
+            )
+            _tail_cache.move_to_end(path)
+            while len(_tail_cache) > _TAIL_CACHE_MAX:
+                _tail_cache.popitem(last=False)
+    return reply, turn_hash, claude_model, ret_said_at
 
 
 def _started(pid: int) -> str | None:
@@ -143,12 +295,42 @@ def _text(blocks) -> str | None:
     return "\n\n".join(texts) or None
 
 
+def _claude_registry(claude: Path) -> tuple:
+    """Snapshot of `(name, (mtime_ns, size))` under `<claude>/sessions/*.json`, cached for
+    the active watcher tick so a fleet of panes scans the directory once per tick."""
+    state = _tick_state
+    if state is not None:
+        with _TICK_LOCK:
+            cached = state["registry"].get(claude)
+        if cached is not None:
+            return cached
+    items = []
+    try:
+        with os.scandir(claude / "sessions") as it:
+            for entry in it:
+                if not entry.name.endswith(".json"):
+                    continue
+                try:
+                    st = entry.stat()
+                    items.append((entry.name, (st.st_mtime_ns, st.st_size)))
+                except OSError:
+                    items.append((entry.name, (0, 0)))
+    except OSError:
+        pass
+    items.sort()
+    reg = tuple(items)
+    if state is not None:
+        with _TICK_LOCK:
+            state["registry"][claude] = reg
+    return reg
+
+
 def claude_session(pane: Pane) -> dict | None:
     """The registration of the one Claude running under the pane (sessions/<pid>.json:
     pid, sessionId, cwd, status, ...) with its config dir as `home` and its transcript's
     path, None until written, as `transcript`; or None."""
     claude = _home(pane, "claude")
-    registry = tuple((p.name, _stamp(p)) for p in sorted((claude / "sessions").glob("*.json")))
+    registry = _claude_registry(claude)
     # Checked afresh: a process can exit (and its pid be reused) and the transcript
     # appear after its registration, all with the registry unchanged. With several still
     # running under the pane (one suspended behind another), which is on screen is unknown.
@@ -161,7 +343,17 @@ def claude_session(pane: Pane) -> dict | None:
 
 
 def _claude_file(pane: Pane) -> Path | None:
-    return (reg := claude_session(pane)) and reg["transcript"]
+    state = _tick_state
+    key = (pane.id, pane.pid)
+    if state is not None:
+        with _TICK_LOCK:
+            if key in state["claude"]:
+                return state["claude"][key]
+    found = (reg := claude_session(pane)) and reg["transcript"]
+    if state is not None:
+        with _TICK_LOCK:
+            state["claude"][key] = found
+    return found
 
 
 def said_at(path: Path) -> float | None:
@@ -175,21 +367,41 @@ def said_at(path: Path) -> float | None:
     return None if None in times else max(times)
 
 
-@lru_cache(maxsize=1024)
-def _said_at(path: Path, _stat: tuple) -> float | None:
-    for e in reversed(_entries(path, _stat)):
-        if e.get("type") == UNREADABLE:
-            return None  # maybe a message, its time unknown: never an older one's
-        if e.get("type") in ("user", "assistant"):
-            try:
-                return datetime.fromisoformat(e["timestamp"]).timestamp()
-            except (KeyError, TypeError, ValueError):
-                return None  # the newest message's time unknown: never an older one's
-    return None
+def _said_at(path: Path, stamp: tuple) -> float | None:
+    return _tail_summary(path, stamp)[3]
 
 
 def _path(pane: Pane, text: str) -> Path | None:
     return _claude_file(pane) or _codex_file(pane, text)
+
+
+def _format_model(ran: str | None) -> str | None:
+    if not ran or not ran.startswith("claude-"):
+        return ran  # Codex shows its model's id as is
+    # Claude Code shows claude-opus-5-5 (or a dated claude-haiku-4-5-20251001) as Opus 5.5.
+    words: list[str] = []
+    for part in ran.split("-")[1:]:
+        if part.isdigit() and len(part) == 8:  # a release date, YYYYMMDD
+            continue
+        if part.isdigit() and words and words[-1][-1].isdigit():
+            words[-1] += f".{part}"
+        else:
+            words.append(part.capitalize())
+    return " ".join(words) or None
+
+
+def pane_state(pane: Pane, text: str) -> tuple[str | None, bool | None, str | None, str | None]:
+    """Resolve a pane's transcript once and return (reply, turn_live, turn, model)."""
+    claude = _claude_file(pane)
+    if claude:
+        rep, trn, ran, _ = _tail_summary(claude, _stamp(claude))
+        return rep, None, trn, _format_model(ran)
+    codex = _codex_file(pane, text)
+    if not codex:
+        return None, None, None, None
+    rep, trn, _, _ = _tail_summary(codex, _stamp(codex))
+    live, ran = _follow(codex)
+    return rep, live, trn, _format_model(ran)
 
 
 def last_reply(pane: Pane, text: str) -> str | None:
@@ -223,15 +435,12 @@ def turn(pane: Pane, text: str) -> str | None:
     return path and _turn(path, _stamp(path))
 
 
-@lru_cache(maxsize=256)
-def _turn(path: Path, _stat: tuple) -> str | None:
-    said = [e for e in _entries(path, _stat) if e.get("type") in _SAID and not e.get("isSidechain")
-            and not (isinstance(p := e.get("payload"), dict) and p.get("type") == "token_count")]
-    last = json.dumps(said[-1], sort_keys=True).encode() if said else None
-    return last and f"{path.name}:{hashlib.sha256(last).hexdigest()}"
+def _turn(path: Path, stamp: tuple) -> str | None:
+    return _tail_summary(path, stamp)[1]
 
 
 # rollout -> (file identity, bytes read, turn open, model)
+_READS_LOCK = threading.Lock()
 _reads: dict[Path, tuple[int, int, bool | None, str | None]] = {}
 
 
@@ -241,7 +450,8 @@ def _follow(path: Path) -> tuple[bool | None, str | None]:
     try:
         with path.open("rb") as f:
             ino, size = (st := os.fstat(f.fileno())).st_ino, st.st_size
-            seen, pos, live, model = _reads.get(path, (ino, 0, None, None))
+            with _READS_LOCK:
+                seen, pos, live, model = _reads.get(path, (ino, 0, None, None))
             if seen != ino or size < pos:  # replaced (a session copied over it): start over
                 pos, live, model = 0, None, None
             f.seek(pos)
@@ -262,7 +472,8 @@ def _follow(path: Path) -> tuple[bool | None, str | None]:
                     model = event["model"] or model
     except OSError:
         return None, None
-    _reads[path] = (ino, pos, live, model)
+    with _READS_LOCK:
+        _reads[path] = (ino, pos, live, model)
     return live, model
 
 
@@ -282,45 +493,33 @@ def model(pane: Pane, text: str) -> str | None:
     claude, codex = _claude_file(pane), None
     ran = (_claude_model(claude, _stamp(claude)) if claude
            else _follow(codex)[1] if (codex := _codex_file(pane, text)) else None)
-    if not ran or not ran.startswith("claude-"):
-        return ran  # Codex shows its model's id as is
-    # Claude Code shows claude-opus-5-5 (or a dated claude-haiku-4-5-20251001) as Opus 5.5.
-    words: list[str] = []
-    for part in ran.split("-")[1:]:
-        if part.isdigit() and len(part) == 8:  # a release date, YYYYMMDD
-            continue
-        if part.isdigit() and words and words[-1][-1].isdigit():
-            words[-1] += f".{part}"
-        else:
-            words.append(part.capitalize())
-    return " ".join(words) or None
+    return _format_model(ran)
 
 
-@lru_cache(maxsize=256)
-def _claude_model(path: Path, _stat: tuple) -> str | None:
+def _claude_model(path: Path, stamp: tuple) -> str | None:
     """The latest assistant record's model, from the tail `_reply` reads too: a reply is
     rarely a megabyte from the end, and none read falls back to the screen."""
-    for e in reversed(_entries(path, _stat)):
-        msg = e.get("message")
-        ran = msg.get("model") if isinstance(msg, dict) else None
-        # Claude stamps messages it wrote itself (an interrupt, an API error)
-        # "<synthetic>": no model ran them. A subagent's model is not the pane's.
-        if (e.get("type") == "assistant" and not e.get("isSidechain")
-                and isinstance(ran, str) and ran and not ran.startswith("<")):
-            return ran
-    return None
+    return _tail_summary(path, stamp)[2]
 
 
-@lru_cache(maxsize=256)
-def _reply(path: Path, _stat: tuple) -> str | None:
-    reply = None
-    for e in _entries(path, _stat):
-        who, content = _spoken(e)
-        if who == "assistant":
-            reply = _words(content) or reply
-        elif who == "user":
-            reply = None
-    return reply
+def _reply(path: Path, stamp: tuple) -> str | None:
+    return _tail_summary(path, stamp)[0]
+
+
+_LAST_REPLY = last_reply
+_TURN_LIVE = turn_live
+_TURN = turn
+_MODEL = model
+
+
+def can_batch_pane() -> bool:
+    """True when none of the individual transcript hooks have been patched."""
+    return (
+        last_reply is _LAST_REPLY
+        and turn_live is _TURN_LIVE
+        and turn is _TURN
+        and model is _MODEL
+    )
 
 
 # Codex has written both {item_completed, item: {type: AgentMessage, content}} and the older

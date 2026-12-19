@@ -150,21 +150,20 @@ def _when(stamp: str | None) -> float | None:
         return None
 
 
-def _files(root: Path, top: Path) -> dict[str, list[tuple[float, str]]]:
-    """{name: [(mtime, path)]} of every file in the folders of scratch under `top` (scratch
-    or one folder), never descending into a hidden directory (.git) nor following a
-    directory link, and a file link only to a file still in its folder. One `find` for
-    them all: walked in Python, each stat waited on the GIL behind the daemon's threads,
-    ten times slower. Its exit status is not checked: a file deleted mid-walk fails it,
-    and what it listed is still right."""
+def _find_files(root: Path, tops: list[Path]) -> dict[str, list[tuple[float, str]]]:
+    """Run one `find` across `tops` (scratch or selected folders), never descending into
+    a hidden directory (.git) nor following a directory link, and keeping a file link only
+    if it resolves inside its folder. Preserves GIL avoidance for large directory trees."""
     out: dict[str, list[tuple[float, str]]] = defaultdict(list)
+    if not tops:
+        return out
     try:
         listed = subprocess.run(
-            ["find", str(top), "-mindepth", "1", "-name", ".*", "-prune", "-o", "(",
+            ["find", *(str(t) for t in tops), "-mindepth", "1", "-name", ".*", "-prune", "-o", "(",
              "-type", "f", "-o", "-type", "l", ")", "-printf", r"%y %T@ %p\0"],
             capture_output=True, check=False).stdout
     except OSError as e:  # no find: an empty gallery, not a 500
-        logger.warning("scratch: cannot list %s: %s", top, e)
+        logger.warning("scratch: cannot list %s: %s", tops[0], e)
         listed = b""
     start = len(str(root)) + 1  # strings, not Paths: thousands of them, under the GIL too
     for row in listed.split(b"\0")[:-1]:
@@ -174,6 +173,55 @@ def _files(root: Path, top: Path) -> dict[str, list[tuple[float, str]]]:
             continue
         if kind == "f" or (inside(Path(path), root / name) and os.path.isfile(path)):
             out[name].append((float(at), path))
+    return out
+
+
+def _files(root: Path, top: Path) -> dict[str, list[tuple[float, str]]]:
+    """{name: [(mtime, path)]} of every file in the folders of scratch under `top` (scratch
+    or one folder). One `find` for them all."""
+    return _find_files(root, [top])
+
+
+def files_for(root: Path, names: list[str]) -> dict[str, list[tuple[float, str]]]:
+    """Batch `{name: [(mtime, path)]}` for a subset of folders under `root` in one `find`
+    invocation instead of spawning `find` per folder."""
+    tops = []
+    for name in names:
+        if name.startswith("."):
+            continue
+        folder = root / name
+        try:
+            if not folder.is_symlink() and folder.is_dir():
+                tops.append(folder)
+        except OSError:
+            continue
+    return _find_files(root, tops)
+
+
+def _folder_files(folder: Path) -> list[tuple[float, str]]:
+    """In-process walk of one folder for single-folder endpoints (`version()`), avoiding a
+    `find` subprocess spawn on every 5s viewer poll while matching `_find_files` rules."""
+    out: list[tuple[float, str]] = []
+    stack = [str(folder)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    if entry.name.startswith("."):
+                        continue
+                    try:
+                        if entry.is_symlink():
+                            if inside(Path(entry.path), folder) and os.path.isfile(entry.path):
+                                out.append((entry.stat(follow_symlinks=False).st_mtime, entry.path))
+                        elif entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif entry.is_file(follow_symlinks=False):
+                            out.append((entry.stat(follow_symlinks=False).st_mtime, entry.path))
+                    except OSError:
+                        continue
+        except OSError:
+            continue
     return out
 
 
@@ -990,7 +1038,7 @@ def _ask(seen, every: int) -> str:
     return f"<script>{script}</script>"
 
 
-def _at(root: Path, name: str) -> dict | None:
+def _at(root: Path, name: str, *, in_process: bool = False) -> dict | None:
     """The card of the folder a link to `name` answers with: an archived one's at
     ARCHIVE/<name>, and at <name> while that is not taken."""
     under = name.startswith(scratch_markdown.ARCHIVE + "/") or not os.path.lexists(root / name)
@@ -999,7 +1047,15 @@ def _at(root: Path, name: str) -> dict | None:
         base = archive(root) if under else root
     except PermissionError:
         return None
-    return read(base, base / name)
+    folder = base / name
+    if in_process:
+        try:
+            if not (folder.name.startswith(".") or folder.is_symlink()) and folder.is_dir():
+                return read(base, folder, files=_folder_files(folder))
+        except OSError:
+            return None
+        return None
+    return read(base, folder)
 
 
 def version(root: Path, name: str) -> str | None:
@@ -1007,7 +1063,8 @@ def version(root: Path, name: str) -> str | None:
     disk: its folder (a replacement is new), its page, how many files and the newest, never
     a sidecar. Archived, as placeholder's. None for no folder, or one in progress, whose
     placeholder reloads itself."""
-    i = folder_name(name.removeprefix(scratch_markdown.ARCHIVE + "/")) and _at(root, name)
+    i = (folder_name(name.removeprefix(scratch_markdown.ARCHIVE + "/"))
+         and _at(root, name, in_process=True))
     if not i or i["pending"]:
         return None
     return f'{i["inode"]}:{i["page"].name}:{i["files"]}:{i["updated"]}'

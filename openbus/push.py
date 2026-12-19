@@ -653,9 +653,13 @@ class PushManager:
         # in time alone that no mtime shows. And a published one: a file changed in place, or
         # below its top, changes neither its folder's mtime nor its meta.json.
         waiting = {name for (name, _), verb in self._waiting.items() if verb == "Updated"}
-        for name in [n for n, at in self._mtimes.items()
-                     if (seen or {}).get(n) != at or n in waiting or n in self._published]:
-            item = scratch.read(self.scratch, self.scratch / name)
+        to_read = [n for n, at in self._mtimes.items()
+                   if (seen or {}).get(n) != at or n in waiting or n in self._published]
+        # One batched `find` across every changed/published folder instead of N spawns.
+        files_by_name = scratch.files_for(self.scratch, to_read) if to_read else {}
+        for name in to_read:
+            item = scratch.read(self.scratch, self.scratch / name,
+                                files=files_by_name.get(name, []))
             key = item and (name, item["inode"])
             was = self._published.get(name)  # kept through a read that failed
             if item and item["publish"]:
