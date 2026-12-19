@@ -859,6 +859,9 @@ def test_an_antigravity_account_is_a_dir_its_flag_runs_on(client, home, monkeypa
     (bin_dir / "agy").chmod(0o755)
     path = {**os.environ, "PATH": f"{bin_dir}:/usr/bin:/bin"}
     assert antigravity.pinnable("agy -p 'Explain --gemini_dir'")  # a prompt, not the flag
+    assert antigravity.pinnable("command agy")
+    for fixed in ("agy --gemini_dir", "agy ${F:---gemini_dir=/x}"):  # a flag it may name itself
+        assert not antigravity.pinnable(fixed)
     for launcher in ("exec agy --model m", "X=1  ~/bin/agy --model m"):  # any form sh runs
         out = subprocess.run(accounts.command("antigravity", work, launcher), check=True,
                              text=True, capture_output=True, env=path).stdout

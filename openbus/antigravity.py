@@ -57,16 +57,17 @@ def command(config: str | None, cmd: str | list[str]) -> list[str]:
 
 def pinnable(cmd: str) -> bool:
     """Whether a launcher's agy can be put on an account, by the flag added last: one simple
-    command that runs agy itself (past any VAR=value and `exec`), not a wrapper that could
-    drop the flag (`sh -c`, `env`, a pipe or comment), naming no dir and no `--` of its own,
-    and not on gcloud ADC, which bills a project rather than a plan."""
+    command that runs agy itself (past any VAR=value, and `exec` or `command`), not a wrapper
+    that could drop the flag (`sh -c`, `env`, a pipe or comment), with nothing the shell
+    expands (`$`), naming no dir flag and no `--` of its own, and not on gcloud ADC, which
+    bills a project rather than a plan."""
     try:
         words = shlex.split(cmd)
     except ValueError:  # a quote left open
         return False
     at = next((i for i, w in enumerate(words)
                if "=" not in w or not w.partition("=")[0].isidentifier()), len(words))
-    lead, run = words[:at], words[at + (words[at:at + 1] == ["exec"]):]
-    return (not set(cmd) & set("|&;<>()#`\n") and Path(next(iter(run), "")).name == "agy"
-            and "--" not in run and flag(run) is None
+    lead, run = words[:at], words[at + (words[at:at + 1] in (["exec"], ["command"])):]
+    return (not set(cmd) & set("|&;<>()#`$\n") and Path(next(iter(run), "")).name == "agy"
+            and not any(w == "--" or w.partition("=")[0] in (FLAG, FLAG[1:]) for w in run)
             and not any(w.startswith("AGY_ADC_AUTH=") for w in lead))
