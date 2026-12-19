@@ -518,7 +518,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     // accounts, once it has several, each with its line under the name: one on the pane's
     // own login is listed, and says the copy would stay on that login. "Move to another
     // agent" asks for provider `to`'s: every signed-in one. None where the session runs `to` on gcloud.
-    moveTargets: (pane, to = pane.tool) => { const from = ofPane(pane.pane_id); return (to !== pane.tool || several(to)) && !cloud(pane.session, to) ? signedIn().filter((p) => p.provider === to && !p.panes.includes(pane.pane_id)).map((p) => ({ ...p,
+    moveTargets: (pane, to = pane.tool) => { const from = ofPane(pane.pane_id); return (to !== pane.tool || several(to)) && !cloud(pane.session, to) ? signedIn().filter((p) => p.provider === to && !p.panes.includes(pane.pane_id) && !p.holds?.includes(pane.pane_id)).map((p) => ({ ...p,
       sub: from?.same_as?.includes(p.dir) ? `Same login as ${from.name}: the copy stays on that login and its limits` : sub(p) })) : []; },
   };
 }

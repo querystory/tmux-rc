@@ -128,21 +128,21 @@ test("Plan usage's chip leads with its provider's logo, so two accounts on one e
 
 test("an agy login with its credits off says so on its meter and strip card", () => {
   // One login in two dirs, its credits off in /w: said on the row that shows /w, or no dir.
-  const agy = { provider: "antigravity", family: "Gemini", panes: [], credits_off: ["/w"], windows: [w("5h", 100)] };
-  for (const render of [renderUsage, renderStrip]) {
-    const el = {};
-    render(el, [{ ...agy, acct: { dir: "/w" } }, { ...agy, acct: { dir: "/p" } }, { ...agy, credits_off: undefined }]);
-    assert.equal(el.innerHTML.match(/credits off</g).length, 1); // the note, once
-    assert.equal(el.innerHTML.match(/aria-valuetext="[^"]*credits off/g).length, 1); // and to a screen reader
-  }
+  const agy = { provider: "antigravity", family: "Gemini", panes: [], credits_off_dirs: ["/w"], windows: [w("5h", 100)] };
+  const says = (render, row) => { const el = {}; render(el, [row]); return /credits off</.test(el.innerHTML) && /aria-valuetext="[^"]*credits off/.test(el.innerHTML); };
+  for (const render of [renderUsage, renderStrip]) // its note, and to a screen reader
+    assert.deepEqual([{ ...agy, acct: { dir: "/w" } }, { ...agy, acct: { dir: "/p" } }, agy, { ...agy, credits_off_dirs: undefined }]
+      .map((row) => says(render, row)), [true, false, true, false]);
 });
 
 test("a quota-blocked agy pane names why from its own login's meters and offers the ADC launcher", () => {
   const pane = { tool: "antigravity", activity: "quota_blocked", pane_id: "%7" };
   const later = Date.now() + 3600e3, spent = { ...w("5h", 100), resets_at: later };
   const login = { provider: "antigravity", family: "Gemini", panes: ["%7"], adc: "Antigravity (gcloud)", windows: [spent, w("7d", 40)] };
-  assert.deepEqual(quotaNext(pane, [login, { ...login, family: "Claude & GPT", windows: [w("5h", 20)], credits_off: ["/w"] }]),
+  assert.deepEqual(quotaNext(pane, [login, { ...login, family: "Claude & GPT", windows: [w("5h", 20)], credits_off_dirs: ["/w"] }]),
     { why: "5h Gemini pool spent · Google One AI credits off", launcher: "Antigravity (gcloud)" });
+  assert.equal(quotaNext({ ...pane, acct: { dir: "/p" } }, [{ ...login, credits_off_dirs: ["/w"] }]).why,
+    "5h Gemini pool spent"); // its own dir has them on
   assert.deepEqual(quotaNext(pane, [{ ...login, adc: undefined, windows: [] }]), { why: "", launcher: undefined });
   assert.equal(quotaNext(pane, [login], later + 1).why, ""); // a cached reading past its reset is spent no more
   assert.equal(quotaNext(pane, [{ ...login, panes: ["%8"] }]), null); // on ADC already: no metered login

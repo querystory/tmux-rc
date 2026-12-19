@@ -366,14 +366,18 @@ def report(states: list[dict], birth) -> dict:
              for tool, env, pane_id in plan_usage.pane_envs(states, birth, claude)
              if env.get(ENV[tool]) or _canonical(env.get("HOME") or mine) == _canonical(mine)]
     # agy's by the dir whose login it runs on, as its meter goes; none on ADC, billing a project.
-    panes += [(pane_id, tool, at) for tool, env, pane_id in plan_usage.google_envs(states, birth)
-              if tool == "antigravity" and not google_quota.adc(tool, env)
-              and (at := google_quota.login_dir(tool, env))]
+    agy = [(pane_id, tool, env) for tool, env, pane_id in plan_usage.google_envs(states, birth)
+           if tool == "antigravity" and not google_quota.adc(tool, env)]
+    panes += [(pane_id, tool, at) for pane_id, tool, env in agy
+              if (at := google_quota.login_dir(tool, env))]
     listed = profiles([(tool, config) for _, tool, config in panes])
     by_dir = {p["dir"]: p for p in listed}
     for pane_id, _, config in panes:
         if profile := by_dir.get(_canonical(str(config))):
             profile["panes"].append(pane_id)
+    for pane_id, _, env in agy:  # where its conversation is, which Move can't copy it to
+        if profile := by_dir.get(_canonical(env[antigravity.FLAG])):
+            profile.setdefault("holds", []).append(pane_id)
     several = any(sum(p["provider"] == t and p["signed_in"] for p in listed) > 1
                   for t in PROVIDERS)
     sessions = sorted({s["session"] for s in states if s.get("session")})

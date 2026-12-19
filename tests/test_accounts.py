@@ -1074,9 +1074,9 @@ def test_an_agy_pane_is_metered_on_the_login_ssh_tty_gives_it(home, monkeypatch)
     assert {k: a["panes"] for (t, k), a in found.items() if t == "antigravity"} == {
         "kay@example.org": ["%1"], "me@example.org": ["%2"]}
     monkeypatch.setattr(plan_usage, "google_envs", lambda *_: envs)
-    assert {p["tilde"]: p["panes"] for p in accounts.report([], str)["profiles"]
-            if p["provider"] == "antigravity"} == {
-        "~/.gemini-live": ["%1"], "~/.gemini": ["%2"]}
+    agy = [p for p in accounts.report([], str)["profiles"] if p["provider"] == "antigravity"]
+    assert {p["tilde"]: (p["panes"], p["holds"]) for p in agy} == {  # holds: its conversation
+        "~/.gemini-live": (["%1"], ["%1", "%2"]), "~/.gemini": (["%2"], ["%3"])}
     quota.hidden = lambda: [str(work)]
     assert {k: a["panes"] for (t, k), a in quota.accounts(envs).items()} == {
         "me@example.org": ["%2"]}
