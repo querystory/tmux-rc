@@ -64,6 +64,11 @@ export const AGENTS = {
     "commands": ["copilot"], "wheel": true, "multiVendor": true,
     "install": {"npm": "@github/copilot"}, "login": true
   },
+  "copilot": {
+    "label": "Copilot", "desc": "GitHub Copilot CLI", "icon": "/copilot.svg",
+    "commands": ["copilot"], "wheel": true, "multiVendor": true,
+    "install": {"npm": "@github/copilot"}, "login": true
+  },
   "grok": {
     "label": "Grok", "desc": "xAI Grok Build CLI", "icon": "/grok.svg",
     "commands": ["grok", "gork"],
