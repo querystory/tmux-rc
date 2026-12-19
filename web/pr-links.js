@@ -53,13 +53,10 @@ function groups(pane, pages) {
   return { prs, kept, transient };
 }
 
-// A pull request's identity in a link to it: a fragment (a review comment) is the same PR.
-export const prKey = (href) => href.split("#")[0].toLowerCase();
-
 // The pull requests a question is about: the pane's one it links, then each the parser says
 // it asks about (asked_prs: question.prs looked up), as the pane tracks it, else a plain row.
 export function askPrs(pane) {
-  const offered = askLink(pane), key = (pr) => prKey(pr.href), link = offered && prKey(offered.href); // its PR's row stands for it
+  const key = (pr) => pr.href.toLowerCase(), link = askLink(pane)?.href.toLowerCase();
   const tracked = new Map(groups(pane, []).prs.map((pr) => [key(pr), pr]));
   const named = groups({ prs: pane?.asked_prs }, []).prs.map(({ state, ...pr }) => tracked.get(key(pr)) || pr);
   const rows = [...tracked.has(link) ? [tracked.get(link)] : [], ...named.slice(0, 8)].toSorted((a, b) => (key(b) === link) - (key(a) === link));

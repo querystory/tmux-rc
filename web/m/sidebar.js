@@ -13,7 +13,7 @@ import { dismissable } from "/m/header-picker.js";
 import { dragToDismiss } from "/m/drag-dismiss.js";
 import { Composer, enterSubmits, sendBlock, block } from "/m/composer.js";
 import { needsYou, isRunning, isRecent, FILTERS, markWorking, paneName, newestFirst, paneActivity, paneHeadline, markLine, paneMeta, questionItems, since, age, markEnding, records, liveSubagents, subagentCount, sessionOf, oneSession, esc } from "/m/pane-model.js";
-import { paneLinks, askLink, askPrs, prKey } from "/pr-links.js";
+import { paneLinks, askLink, askPrs } from "/pr-links.js";
 
 const KEY = "tmuxrc-sidebar-list";
 const prefs = { by: "state", rail: false, fold: {}, cards: {}, subagents: true };
@@ -265,8 +265,8 @@ export function setupSidebar(ctx) {
     // Each PR it asks about: its entry where the export has one, else a link to it.
     const asked = asks ? askPrs(p) : [], about = asked.flatMap((pr) => ctx.prEntries.at(pr.href) || []);
     reconcile(node.querySelector(".sb-prs"), about, (pr) => pr.url, () => document.createElement("article"), (el, pr) => ctx.prEntries.paint(el, pr, `list ${p.pane_id}`));
-    const entry = (link) => about.some((pr) => prKey(pr.url) === prKey(link.href));
-    const named = asks && askLink(p), links = [...new Map([...named ? [named] : [], ...asked].filter((link) => !entry(link)).map((link) => [prKey(link.href), link])).values()];
+    const entry = (link) => about.some((pr) => pr.url.toLowerCase() === link.href.toLowerCase());
+    const named = asks && askLink(p), links = [...new Map([...named ? [named] : [], ...asked].filter((link) => !entry(link)).map((link) => [link.href.toLowerCase(), link])).values()];
     // A finished turn's first command offer rides every card, Needs you or not (app.js render shows all).
     const offers = ctx.offers(p).slice(0, 1).flatMap((offer) => ["text", "send", "copy"].map((part) => ({ offer, part, option: offer, index: -1 })));
     const items = [...links.map((link) => ({ link })), ...options, ...offers, ...(answered ? [{ note: answered.note }] : needsYou(p) ? [{ reply: true }] : [])];
