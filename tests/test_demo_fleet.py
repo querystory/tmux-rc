@@ -22,7 +22,8 @@ def _everything() -> str:
     fleet = demo.fleet()
     return json.dumps([fleet, demo.events_log(), [demo.capture(p) for p in fleet],
                        demo.restore_snapshot(), demo.SCRATCH, demo.SCRATCH_WRITERS,
-                       demo.SCRATCH_PUBLISHED, demo.PAGES, demo.DIGEST])
+                       demo.SCRATCH_PUBLISHED, demo.PAGES, demo.DIGEST, demo.side_by_side_runs(),
+                       demo.showcase_run()])
 
 
 def test_fleet_contains_nothing_private():

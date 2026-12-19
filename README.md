@@ -83,6 +83,9 @@ read the warning under [Run](#run) before you open it up to anything but this ma
   the machine your agents run on, with nothing to upload and no hosted, vendor-locked
   service. Artifacts for any model or harness: planning docs, drafts, mocks and reports, as
   HTML or in a Markdown viewer with tables, mermaid and callouts ([below](#review-agents-work)).
+- **Compare agents side by side.** One prompt to two to four agents or models at once, each
+  in its own worktree of the same commit. See what each one built, how long it took and
+  what it spent, then pick the one to keep ([below](#compare-agents-side-by-side)).
 
 <p align="center">
   <img src="docs/img/eyes-on-screen.svg" alt="Three tmux panes on a desk run Codex, a shell and Claude Code. A model reads each one. Away from the desk, the Claude pane reaches the phone as a Needs you card asking whether to merge a pull request, with Merge and Not yet buttons, and the answer is typed back into the pane. Below, the rest of the app: Live mode answering a spoken question, Chat proposing a message for approval, the fleet graph, plan usage with a forecast, the activity dashboard, Scratch pages and restore after a reboot." width="382">
@@ -196,6 +199,32 @@ go there (only a page without a description has its text sent to the parse model
 sentence). And nothing locks you to a vendor: any model, any harness, any script that writes
 a file can publish one. The full comparison with claude.ai Artifacts, and setup:
 [Scratch](docs/scratch.md#scratch-and-claudes-artifacts).
+
+## Compare agents side by side
+
+Which agent, or which model, is best at your work? Leaderboards rank them on other people's
+tasks, and your own history says little, since each agent got different work. The fair test
+is the same prompt, from the same commit, at the same moment, with you choosing the result.
+tmux-rc runs that test for you, from the phone.
+
+<img src="docs/img/website-compare.png" alt="A comparison in the wide layout: the prompt asked for a service map prototype, and three cards, Claude, Codex and Antigravity, each show a thumbnail of the page its agent built, its title and description, its time and tokens, and Open pane and Pick buttons">
+
+- **One prompt, several agents.** In New session, tap **Compare several agents**, write the
+  prompt once and add two to four entries: different harnesses, or one harness on two
+  models, each on an account of its own if you have several.
+- **Each in its own copy.** Every agent works in a git worktree of one pinned commit, on a
+  branch of its own, so none edits another's files. Only the files are separate: each is
+  told not to push or deploy, and the sheet says so before you start.
+- **Results you can see.** Each card leads with what its agent made: its Scratch pages as
+  thumbnails with their titles and descriptions (every agent is asked for a short report
+  page), else its closing message. Time and tokens come from the agent's own records.
+- **Pick one, then keep going.** Pick records your choice and merges nothing. **Continue
+  with** takes you to that agent: its pane, or its conversation resumed in its worktree for
+  the agents that can resume one.
+  When it has commits to push, a request to push the branch and open a pull request waits in
+  the composer, unsent.
+
+Why it works this way: [docs/design/side-by-side.md](docs/design/side-by-side.md).
 
 > **Status.** In daily use on real fleets: every pane on the server is watched,
 > classified and answerable from the phone, with push notifications, chat and voice over

@@ -190,8 +190,11 @@ function openScratch(name) {
 }
 
 // The website's Fleet graph, close up on the tmux-rc session that only its demo has
-// (TMUXRC_DEMO_GRAPH=1, demo_fleet.py): every label a node carries, readable.
-const GRAPH = [["website-graph", WIDE, "light", "#view=graph", closeUp("tmux-rc")]];
+// (TMUXRC_DEMO_GRAPH=1, demo_fleet.py): every label a node carries, readable. And its
+// comparison, three agents' prototypes of one prompt (demo_fleet.showcase_run).
+const GRAPH = [["website-graph", WIDE, "light", "#view=graph", closeUp("tmux-rc")],
+  ["website-compare", WIDE, "light", "#view=compare", compareRun],
+  ["website-compare-phone", PHONE, "light", "#view=compare", compareRun]];
 // Full screen, its neighbours folded, then Jump to the longest-waiting pane (the session's question), which flies
 // to it; Zoom in twice (x1.35 about the centre) passes 2, where each pane adds its
 // numbers. Then drag the session's hub, panes and sub-agents to the middle of the room the HUD
