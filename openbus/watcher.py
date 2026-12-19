@@ -78,7 +78,7 @@ DEAD_SERVER_RETENTION = 30 * 86400
 # Bump when classification or the fingerprint changes meaning: stored cards then miss
 # their hash once and every pane is re-read, instead of restoring an older parser's card.
 # Its clocks stand while its screen does.
-CARD_VERSION = 204
+CARD_VERSION = 205
 # LLM parse cadence. We capture every tick (cheap, for the snapshot buffer) but only
 # PARSE when the content fingerprint CHANGED vs. the last parse (or on a forced reparse).
 # `changed` compares against _prev_fp, which is written only on a SUCCESSFUL parse — so a
@@ -727,7 +727,7 @@ class Watcher:
             for x in self.states:
                 if x.get("pane_id") == pane_id:
                     card = dict(_latest({**s, "tmux_active": x.get("tmux_active"),
-                                         "pinned": x.get("pinned")}, x))
+                                          "pinned": x.get("pinned")}, x))
                     self._apply_snooze_locked(card, now)
                     merged.append(card)
                 else:
@@ -1206,6 +1206,16 @@ class Watcher:
                 if s.get("pane_id") in self._prs:  # a finished PR keeps its state, never read again
                     self._prs[s["pane_id"]] = known
             s["prs"] = shown(known, s.get("working_prs"))
+            # The PRs its question asks about, looked up the same way but kept out of the
+            # pane's own record: titled, and those found not to exist left out, while the
+            # parse's own list stands to be checked again.
+            q = s.get("question")
+            asked = (q.get("prs") if isinstance(q, dict) else None) or []
+            if asked := self._pr_titles.enrich([{**pr, "seen": s.get("parsed_at")}
+                                                for pr in asked]):
+                s["asked_prs"] = asked
+            else:
+                s.pop("asked_prs", None)
             if s["stale"]:  # the Stale view's overview lists them all, and its verdict reads them
                 s["stale"]["prs"] = self.session_prs(p.id, s["stale"]["session_id"])
                 said = {"headline": s.get("headline"),
@@ -1331,8 +1341,8 @@ class Watcher:
                 s.get("pinned"),
                 bool(s.get("stale")),  # crossing the line moves the pane to Stale; idle as ever
                 (s.get("stale") or {}).get("verdict"),  # judged off the tick: lands on a later one
-                tuple(tuple(map(p.get, ("repo", "number", "title", "draft", "state")))
-                      for p in (s.get("prs") or [])),
+                *(tuple(tuple(map(p.get, ("repo", "number", "title", "draft", "state")))
+                        for p in (s.get(field) or [])) for field in ("prs", "asked_prs")),
                 # The card renders it, and a refresh can land with no other deck
                 # change (idle pane, cadence elapsed) — the hold must still return.
                 s.get("session_summary"),
@@ -1514,7 +1524,8 @@ class Watcher:
         verdict (_finish) or its report. One whose number the session's transcript never has
         is refused: the model read it off the agent's status line, which names the PR of
         whatever branch the folder has checked out. `said` marks one found there, so it is
-        looked for once."""
+        looked for once. Each is stamped with when it was first seen (_add_prs): an export
+        that rules it out after then disproves it (pr_export.Export.title)."""
         if not candidates:
             return
         claude = (pane and transcript.claude_session(pane)) or {}
@@ -1561,7 +1572,8 @@ class Watcher:
             indexed = {(p["repo"].lower(), p["number"]): p for p in prs}
             for pr in found:
                 key = (pr["repo"].lower(), pr["number"])
-                known = indexed.pop(key, None) or pr
+                # A new one is stamped with when it was first seen (pr_export.Export.title).
+                known = indexed.pop(key, None) or {**pr, "seen": pr.get("seen", time.time())}
                 tie = {k: pr[k] for k in ("session", "said") if k in pr}
                 if known.get("said") and known.get("session") == pr.get("session"):
                     tie["said"] = True  # found once is found

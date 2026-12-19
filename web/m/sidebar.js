@@ -266,14 +266,16 @@ export function setupSidebar(ctx) {
   function replies(node, p) {
     const answered = ctx.answered(p);
     const options = ctx.answers(needsYou(p) ? p.question : null, p), asks = needsYou(p);
-    const about = (asks ? askPrs(p) : []).flatMap((pr) => ctx.prEntries.at(pr.href) || []);
+    // Each PR it asks about: its entry where the export has one, else a link to it.
+    const asked = asks ? askPrs(p) : [], about = asked.flatMap((pr) => ctx.prEntries.at(pr.href) || []);
     reconcile(node.querySelector(".sb-prs"), about, (pr) => pr.url, () => document.createElement("article"), (el, pr) => ctx.prEntries.paint(el, pr, `list ${p.pane_id}`));
-    const named = asks && askLink(p), link = named && !about.some((pr) => pr.url.toLowerCase() === named.href.toLowerCase()) && named;
+    const entry = (link) => about.some((pr) => pr.url.toLowerCase() === link.href.toLowerCase());
+    const named = asks && askLink(p), links = [...new Map([...named ? [named] : [], ...asked].filter((link) => !entry(link)).map((link) => [link.href.toLowerCase(), link])).values()];
     // A finished turn's first command offer rides every card, Needs you or not (app.js render shows all).
     const offers = ctx.offers(p).slice(0, 1).flatMap((offer) => ["text", "send", "copy"].map((part) => ({ offer, part, option: offer, index: -1 })));
     const snoozed = isSnoozed(p);
     const tail = answered ? [{ note: answered.note }] : snoozed ? [{ wake: true }, { snooze: true }] : needsYou(p) ? [{ reply: true }, { snooze: true }] : [];
-    const items = [...(link ? [{ link }] : []), ...options, ...offers, ...tail];
+    const items = [...links.map((link) => ({ link })), ...options, ...offers, ...tail];
     reconcile(node.querySelector(".sb-replies"), items, (o) => o.note != null ? "note" : o.reply ? "reply" : o.snooze ? "snooze" : o.wake ? "wake" : o.link ? `link:${o.link.href}` : o.part ? `${o.part}:${o.offer}` : `${o.index}:${o.option}`, (o) => {
       if (o.note != null) return Object.assign(document.createElement("span"), { className: "sb-note", role: "status" });
       if (o.part === "text") return Object.assign(document.createElement("code"), { className: "sb-offer" });

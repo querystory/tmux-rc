@@ -1735,7 +1735,7 @@ function renderRichContent(pane) {
   accounts.paneCard(pane, $("signin-section"));
   // The link the question asks you to open leads its card instead of waiting in Links.
   const asks = pane?.question && rawNeedsYou(pane), ask = asks ? askLink(pane) : null, about = asks ? askPrs(pane) : [];
-  const asked = (link) => about.some((pr) => pr.href === link.href);
+  const asked = (link) => about.some((pr) => pr.href.toLowerCase() === link.href.toLowerCase());
   const all = linkGroups(pane, pageLinks(pane)), [links, pages] = [all.screen, all.pages].map((list) => list.filter((link) => link.href !== ask?.href));
   const prs = all.prs.toSorted((a, b) => asked(b) - asked(a)); // what the question is about first, so it is in view
   renderLinks($("ask-link"), [...ask && !asked(ask) ? [ask] : [], ...about], true);

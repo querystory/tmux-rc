@@ -235,15 +235,25 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
         c, e = candidate.get(k), expected.get(k)
         if c != e:
             diffs.append(f"{k}: got {c!r} want {e!r}")
-    if "working_prs" in expected:
-        def pr_key(pr):
-            return (pr.get("repo"), pr.get("number")) if isinstance(pr, dict) else (None, None)
+    # The PRs the session works on, and those its question names: opt-in, exact.
+    def pr_key(pr):
+        return (pr.get("repo"), pr.get("number")) if isinstance(pr, dict) else (None, None)
 
-        candidate_prs = sorted(map(pr_key, candidate.get("working_prs") or []))
-        expected_prs = sorted(map(pr_key, expected.get("working_prs") or []))
-        required = {pr_key(pr) for pr in expected["working_prs"] or [] if not pr.get("optional")}
-        if not required <= set(candidate_prs) <= set(expected_prs):
-            diffs.append(f"working_prs: got {candidate_prs!r} want {expected_prs!r}")
+    def asked(owner):
+        return owner.get("question") if isinstance(owner.get("question"), dict) else {}
+
+    for name, got, want in (("working_prs", candidate, expected),
+                            ("prs", asked(candidate), asked(expected))):
+        if name not in want:
+            continue
+        got_prs, want_prs = ([pr_key(pr) for pr in d.get(name) or []] for d in (got, want))
+        if name != "prs":  # only a question's are in an order worth showing
+            got_prs, want_prs = sorted(got_prs), sorted(want_prs)
+        required = {pr_key(pr) for pr in want[name] or [] if not pr.get("optional")}
+        # A question's PRs are drawn in the order it names them, so that order is scored.
+        ordered = name != "prs" or [k for k in want_prs if k in got_prs] == got_prs
+        if not (required <= set(got_prs) <= set(want_prs) and ordered):
+            diffs.append(f"{name}: got {got_prs!r} want {want_prs!r}")
     subs = candidate.get("subagents")
     subs = [a for a in subs if isinstance(a, dict)] if isinstance(subs, list) else []
     if "subagent_states" in expected:

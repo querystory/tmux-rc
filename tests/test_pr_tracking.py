@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 import openbus.watcher as W
+from openbus import pr_titles
 from openbus.watcher import Watcher
 
 SAMPLES = Path(__file__).parent.parent / "research/eval/samples"
@@ -25,6 +26,11 @@ class _Pane:
     session_active = True
     current_command = "codex"
     window_activity = ""
+
+
+def refs(prs):
+    """The PRs without when each was first seen (watcher._accumulate_prs)."""
+    return [{k: v for k, v in pr.items() if k != "seen"} for pr in prs]
 
 
 def test_working_prs_accumulate_but_a_visible_pr_list_adds_nothing(monkeypatch):
@@ -50,17 +56,47 @@ def test_working_prs_accumulate_but_a_visible_pr_list_adds_nothing(monkeypatch):
     w._forced_this_tick = set()
 
     first = w._tick_pane(pane)
-    assert first["prs"] == [{"repo": "example-org/example-app", "number": 4955}]
-    assert first["working_prs"] == first["prs"]  # what this read works on (pr_titles.shown)
+    assert refs(first["prs"]) == [{"repo": "example-org/example-app", "number": 4955}]
+    assert first["working_prs"] == refs(first["prs"])  # what this read works on (pr_titles.shown)
 
     listed = w._tick_pane(pane)
     assert listed["prs"] == first["prs"]
 
     second = w._tick_pane(pane)
-    assert second["prs"] == [
+    assert refs(second["prs"]) == [
         {"repo": "example-org/example-app", "number": 4955},
         {"repo": "example-org/example-app", "number": 4960},
     ]
+
+
+def test_a_questions_prs_are_looked_up_beside_the_panes_own(monkeypatch):
+    """Titled where known, one found not to exist left out, the parse's own list kept, and
+    none added to the PRs the pane works on."""
+    asked = [{"repo": "example-org/example-app", "number": n} for n in (7, 8)]
+    monkeypatch.setattr(W.tmux, "capture_pane", lambda *args, **kwargs: "Merge #7, close #8?")
+    monkeypatch.setattr(W.tmux, "pane_uid", lambda pane: "server:%1")
+    monkeypatch.setattr(W, "github_repository", lambda cwd: "example-org/example-app")
+    monkeypatch.setattr(W, "classify", lambda *a, **k: {
+        "tool": "codex", "activity": "waiting", "events": [],
+        "question": {"prompt": "Merge #7, close #8?", "prs": asked}})
+    looked = []
+    monkeypatch.setattr(pr_titles, "fetch_pr", lambda repo, number, _stop, seen: looked.append(
+        (number, seen)) or ({"title": "Pots", "state": "OPEN"} if number == 7
+                            else {"title": None, "state": "MISSING"}))
+    w = Watcher(None, use_llm=True)
+    w._forced_this_tick = set()
+    pane = _Pane()
+    card = w._finish(dict(w._tick_pane(pane)), pane)
+    assert refs(card["asked_prs"]) == asked  # shown while they are looked up
+    for future in list(w._pr_titles._pending.values()):
+        future.result()
+    assert sorted(looked) == [(7, card["parsed_at"]), (8, card["parsed_at"])]
+    before = W.Watcher._deck_fp([card])
+    card = w._finish(card, pane)
+    assert W.Watcher._deck_fp([card]) != before  # the phone hears of it at once
+    assert refs(card["asked_prs"]) == [{**asked[0], "title": "Pots", "draft": False,
+                                        "state": "OPEN"}]
+    assert card["question"]["prs"] == asked and not w._prs.get("%1")
 
 
 def test_pr_associations_leave_with_the_pane(monkeypatch):
@@ -92,7 +128,7 @@ def test_unmatched_target_is_not_proof_of_pane_death(monkeypatch):
     monkeypatch.setattr(W.tmux, "find_pane", lambda target: None)
     w._prs["%1"] = [{"repo": "example-org/example-app", "number": 4955}]
     w._tick()
-    assert w._prs["%1"] == [{"repo": "example-org/example-app", "number": 4955}]
+    assert refs(w._prs["%1"]) == [{"repo": "example-org/example-app", "number": 4955}]
 
 
 def test_digest_exposes_accumulated_prs():
@@ -123,11 +159,14 @@ def test_associations_keep_recent_evidence_with_a_fixed_budget():
     w._accumulate_prs("%1", [{"repo": "EXAMPLE-ORG/example-app", "number": 1}])
     w._accumulate_prs("%1", [{"repo": "example-org/example-app", "number": 1000}])
     assert len(w._prs["%1"]) == W.MAX_PRS_PER_PANE
-    assert w._prs["%1"][-2:] == [
+    assert refs(w._prs["%1"][-2:]) == [
         {"repo": "example-org/example-app", "number": 1},
         {"repo": "example-org/example-app", "number": 1000},
     ]
     assert not any(p["number"] == 2 for p in w._prs["%1"])
+    first = w._prs["%1"][-2]["seen"]
+    w._accumulate_prs("%1", [{"repo": "example-org/example-app", "number": 1}])
+    assert w._prs["%1"][-1]["seen"] == first  # when it was first seen, not last
 
 
 def test_no_llm_mode_skips_repository_resolution(monkeypatch):
@@ -203,7 +242,7 @@ def test_scrollback_bootstrap_rehydrates_pr_associations(monkeypatch):
     w = Watcher(None)
     w._maybe_bootstrap([_Pane()])
 
-    assert w._prs["%1"] == [{"repo": "example-org/example-app", "number": 4955}]
+    assert refs(w._prs["%1"]) == [{"repo": "example-org/example-app", "number": 4955}]
     assert "working_prs" not in w._boot["%1"]
 
 
@@ -223,7 +262,7 @@ def test_a_pane_outside_a_checkout_publishes_only_the_pr_its_screen_names(monkey
     w._forced_this_tick = set()
     pane = _Pane()
     monkeypatch.setattr(pane, "cwd", "/home/dev/src/acme")
-    assert w._tick_pane(pane)["prs"] == [{"repo": "acme/shop", "number": 817}]
+    assert refs(w._tick_pane(pane)["prs"]) == [{"repo": "acme/shop", "number": 817}]
 
 
 def test_a_screen_link_keeps_when_it_first_showed_until_it_leaves():

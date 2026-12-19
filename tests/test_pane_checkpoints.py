@@ -118,7 +118,7 @@ def test_a_card_version_bump_keeps_the_clocks_and_prs(monkeypatch, tmp_path, bum
     w, calls = daemon(monkeypatch, db, now=20_000.0, activity="19000",
                       parsed={"activity": state})
     assert calls == (["parse"] if bump else [])  # the session's name stands too (#739)
-    assert w._prs["%1"] == [pr]
+    assert w._prs["%1"] == [{**pr, "seen": 10000.0}]  # when the first daemon saw it
     assert (card(w)["last_activity_at"], card(w)["state_since"]) == (9000.0, since)
 
 
@@ -159,7 +159,7 @@ def test_a_restart_keeps_the_sessions_name_over_a_failed_parse(monkeypatch, tmp_
     assert w.states[0]["bootstrap_title"] == "Flaky test"
     assert card(w)["session_summary"] == "Hunting a flaky test"
     assert w.events_log["%1"][0]["text"] == "found the race"
-    assert w._prs["%1"] == [{"repo": "acme/demo", "number": 212}]
+    assert w._prs["%1"] == [{"repo": "acme/demo", "number": 212, "seen": 10000.0}]
     assert card(w)["events_seq"] > seen, "a counter the phone already saw hides new events"
 
 
