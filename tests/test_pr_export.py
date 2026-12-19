@@ -187,7 +187,8 @@ def test_a_bucket_rules_out_a_number_named_before_its_repositorys_newest_opened(
     assert bucket.export.ruled_out(garden, 2, since=new - 1)
     assert not bucket.export.ruled_out(garden, 2, since=new + 1)
     assert not bucket.export.ruled_out(garden, 2)
-    bucket.export.newest[garden] = (1, "2026-01-0")  # half a date: the number decides
-    assert not bucket.export.ruled_out(garden, 2, since=new - 1)
     bucket.export.source = "~/export"
     assert not bucket.export.ruled_out(garden, 2, since=new - 1)
+    bucket.export.source, bucket.export.newest["example-org/orchard"] = "gs://b", (4, "")
+    bucket.export.newest[garden] = (1, "2026-01-0")  # half a date: the numbers decide
+    assert bucket.export.ruled_out(garden, 3, since=new + 1)  # nearer orchard's #4

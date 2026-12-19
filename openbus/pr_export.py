@@ -215,7 +215,8 @@ def _read(folder: Path, refs: set[tuple[str, int]]) -> tuple[dict[tuple[str, int
         for r in csv.DictReader(rows):
             repo = "/".join(r["pr_url"].split("/")[3:5])
             key = (repo.lower(), int(r["pr_number"]))
-            newest[key[0]] = max(newest.get(key[0], (0, "")), (key[1], r.get("pr_created_at", "")))
+            newest[key[0]] = max(newest.get(key[0], (0, "")),
+                                 (key[1], r.get("pr_created_at") or ""))  # a cut row: None
             if key not in refs:
                 continue
             total, resolved = r["pr_review_thread_count"], r["pr_resolved_thread_count"]
