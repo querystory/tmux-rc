@@ -471,7 +471,13 @@ def test_close_with_a_birth_kills_only_that_incarnation(monkeypatch):
     assert killed == ["999", "1234", None]
 
 
-def test_an_agy_pane_is_the_conversation_whose_lock_it_holds(tmp_path):
+def test_an_agy_pane_is_the_conversation_whose_lock_it_holds(tmp_path, monkeypatch):
+    readlink = os.readlink
+    def first_closed(path):  # a descriptor closed between the listing and its read
+        if path.endswith("/fd/0"):
+            raise FileNotFoundError(path)
+        return readlink(path)
+    monkeypatch.setattr(expunge.os, "readlink", first_closed)
     work = tmp_path / ".gemini-work"  # another account's dir (openbus/antigravity.py)
     (work / "antigravity-cli/presence").mkdir(parents=True)
     (work / "antigravity-cli/conversations").mkdir()

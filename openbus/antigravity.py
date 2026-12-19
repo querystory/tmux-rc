@@ -18,6 +18,7 @@ conversations stay in their dirs, indexed, and nothing here deletes one.
 """
 from __future__ import annotations
 
+import shlex
 from pathlib import Path
 
 MORE = ".gemini-*"  # other accounts' dirs in HOME
@@ -57,6 +58,10 @@ def command(config: str | None, cmd: str | list[str]) -> list[str]:
 def pinnable(cmd: str) -> bool:
     """Whether a launcher's agy can be put on an account: one simple command, so the flag
     added last reaches it (not a pipe, list or comment), neither on gcloud ADC, which bills
-    a project rather than a plan, nor naming its own dir."""
-    return not (set(cmd) & set("|&;<>()#`\n") or "--" in cmd.split()
+    a project rather than a plan, nor naming its own dir or ending its options (`--`)."""
+    try:
+        words = shlex.split(cmd)
+    except ValueError:  # a quote left open
+        return False
+    return not (set(cmd) & set("|&;<>()#`\n") or "--" in words
                 or "AGY_ADC_AUTH=" in cmd or FLAG[1:] in cmd)

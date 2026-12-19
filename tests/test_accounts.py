@@ -870,7 +870,7 @@ def test_an_antigravity_account_is_a_dir_its_flag_runs_on(client, home, monkeypa
         "env", "SSH_TTY=1", "agy", f"--gemini_dir={work}", "--conversation", SID]
     assert [antigravity.flag(a) for a in (["agy", "--gemini_dir", "/a"], ["agy", "-gemini_dir=/b"],
                                           ["agy", "-r", "x"])] == ["/a", "/b", None]
-    for fixed in ("AGY_ADC_AUTH=true agy", f"agy --gemini_dir={work}", "agy | tee x", "agy --"):
+    for fixed in ("AGY_ADC_AUTH=true agy", f"agy --gemini_dir={work}", "agy | tee x", 'agy "--"'):
         assert S._launcher({"label": "x", "command": fixed, "icon": "antigravity",
                             "provider": "antigravity"})["provider"] == ""
     r = client.post("/api/windows", json={"session": "work", "launcher": "Antigravity",
