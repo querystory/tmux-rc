@@ -13,7 +13,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import accounts, help_page, live, mentions, scratch, side_by_side, tmux
-from .history import AGENT_TOOLS
+from .agents import AGENTS
 
 PAGE = "help"  # its scratch folder
 WINDOW = "tmuxrc-catchup"  # its window, in the app's own session (live.INTERNAL)
@@ -136,7 +136,7 @@ def start(launcher: dict, root: Path, states: list[dict], app: str,
         if state.get("activity") == "quota_blocked":
             raise ValueError("its session is out of plan. Close it, and Catch up starts on an "
                              "account that has some left")
-        if found and (state.get("tool") not in AGENT_TOOLS or state.get("activity") != "idle"
+        if found and (state.get("tool") not in AGENTS or state.get("activity") != "idle"
                       or state.get("agents") or time.time() - _asked < SETTLE
                       or not _still_idle(found[0], state)):
             pane = found[0]
@@ -153,7 +153,7 @@ def start(launcher: dict, root: Path, states: list[dict], app: str,
                 draw=shlex.join([sys.executable, "-P", "-m", "openbus.help_page", str(data),
                                  str(folder), app]))
             command = mentions.argv(launcher["command"],
-                                    *side_by_side.AGENTS[launcher["icon"]][0], prompt)
+                                    *AGENTS[launcher["icon"]]["prompt"], prompt)
             if config := account(launcher, cwd, usage):
                 command = accounts.command(launcher["provider"], config, command)
             _anew(folder, data, found and found[0])
