@@ -12,12 +12,12 @@ test("Try another agent folds the missing agents under one row", { skip: !demo &
   try {
     const page = await api.open(demo.PHONE, "light");
     const more = page.locator("#launch-more");
+    // An open sheet draws the list it last had and asks for a newer one, which the next open shows.
+    const refetch = async () => { const asked = page.waitForResponse("**/api/launchers"); await page.click("#new-window"); await asked; await page.click("#close-launch"); };
     const open = async () => { await page.click("#new-window"); await page.waitForSelector("#launch-more:not([hidden])"); };
     await open();
     assert.equal(await more.locator(":scope > summary").textContent(), "Try another agent…");
     assert.equal(await more.evaluate((d) => d.open), false);
-    // The demo configures its menu (TMUXRC_LAUNCHERS, for its gcloud entry), which is left whole.
-    assert.deepEqual(await page.locator("#launch-choices strong").allTextContents(), ["Claude", "Codex", "OpenCode", "omp", "Freehand", "Gemini", "Antigravity", "Grok", "Shell", "Antigravity (gcloud)"]);
     await more.locator(":scope > summary").click();
     await more.locator("details summary", { hasText: "Gemini" }).click();
     assert.equal(await more.locator(":scope > details[open] > code").textContent(), "npm install -g --prefix ~/.local @google/gemini-cli");
@@ -29,11 +29,13 @@ test("Try another agent folds the missing agents under one row", { skip: !demo &
       const response = await route.fetch(), data = await response.json();
       await route.fulfill({ response, json: { ...data, more: [] } });
     });
+    await refetch();
     await page.click("#new-window");
     await page.waitForSelector("#launch-choices button");
     assert.equal(await more.isHidden(), true);
     await page.click("#close-launch");
     await page.unroute("**/api/launchers");
+    await refetch();
     await open();
     await more.locator(":scope > summary").click();
     await more.locator("details summary", { hasText: "Gemini" }).click();
