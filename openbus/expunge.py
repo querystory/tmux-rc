@@ -204,8 +204,11 @@ def _agent(pid: int, screen: str, title: str) -> Session | None:
     if tmux.proc_read(pid, "comm").strip() == "agy":  # holds presence/<id>.lock for the one shown
         home = config_dir(pid, "antigravity")
         presence = str((home / antigravity.DATA / "presence").resolve()) + os.sep
+        fds = []
         with contextlib.suppress(OSError):
-            for fd in os.listdir(f"/proc/{pid}/fd"):
+            fds = os.listdir(f"/proc/{pid}/fd")
+        for fd in fds:
+            with contextlib.suppress(OSError):  # closed meanwhile: the rest still count
                 held = os.readlink(f"/proc/{pid}/fd/{fd}")
                 if held.startswith(presence) and held.endswith(".lock"):
                     return Session("antigravity", held[len(presence):-5], home,

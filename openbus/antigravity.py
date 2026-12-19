@@ -58,4 +58,5 @@ def pinnable(cmd: str) -> bool:
     """Whether a launcher's agy can be put on an account: one simple command, so the flag
     added last reaches it (not a pipe, list or comment), neither on gcloud ADC, which bills
     a project rather than a plan, nor naming its own dir."""
-    return not set(cmd) & set("|&;<>()#`\n") and "AGY_ADC_AUTH=" not in cmd and FLAG[1:] not in cmd
+    return not (set(cmd) & set("|&;<>()#`\n") or "--" in cmd.split()
+                or "AGY_ADC_AUTH=" in cmd or FLAG[1:] in cmd)
