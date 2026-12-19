@@ -357,7 +357,8 @@ def _claude_tool_cut(block: dict) -> bool:
     if not texts:
         return True
     first = texts[0]
-    return len(args) > 1 or "\n" in first or "\r" in first or len(first) > 120
+    lines = first.splitlines()
+    return len(args) > 1 or len(lines) > 1 or len(lines[0]) > 120
 
 
 def _claude_turns(path: Path) -> tuple[list[tuple[str, str]], bool]:

@@ -24,6 +24,7 @@ import shlex
 import shutil
 import socket
 import sqlite3
+import stat
 import subprocess
 import sys
 import tempfile
@@ -2411,10 +2412,32 @@ def _handoff_started(pane_id: str, to: str) -> str:
     return "pending"
 
 
-def _resolve_consistent(paths: tuple[Path, ...]) -> tuple[list[str], dict[str, str | None]]:
-    """Resolve POSIX `paths` using a shared cache of EVERY traversed component (symlink target or
-    None for non-link/missing) so all paths share one snapshot and `..` waits for symlinks."""
-    seen: dict[str, str | None] = {}
+def _probe_path(cand: str) -> tuple[str, str | None]:
+    """Classify one path component without following it: link target, traversable dir, or other."""
+    try:
+        st = os.lstat(cand)
+    except OSError:
+        return ("missing", None)
+    if stat.S_ISLNK(st.st_mode):
+        try:
+            return ("link", os.readlink(cand))
+        except OSError:
+            return ("missing", None)
+    if stat.S_ISDIR(st.st_mode):
+        try:
+            os.stat(f"{cand}/.")
+        except OSError:
+            return ("inaccessible", None)
+        return ("dir", None)
+    return ("other", None)
+
+
+def _resolve_consistent(
+    paths: tuple[Path, ...],
+) -> tuple[list[str], dict[str, tuple[str, str | None]]]:
+    """Resolve POSIX `paths` using a shared component cache so all paths share one snapshot,
+    `..` waits for symlink expansion, and `..` through a missing/inaccessible component fails."""
+    seen: dict[str, tuple[str, str | None]] = {}
     resolved: list[str] = []
     cwd = os.getcwd()
     for raw in paths:
@@ -2428,18 +2451,22 @@ def _resolve_consistent(paths: tuple[Path, ...]) -> tuple[list[str], dict[str, s
         while queue:
             part = queue.pop(0)
             if part == "..":
+                if cur != "/":
+                    cur_state = seen.get(cur)
+                    if cur_state is None:
+                        cur_state = seen[cur] = _probe_path(cur)
+                    if cur_state != ("dir", None):
+                        raise HTTPException(
+                            409, "the source account path contains a missing or inaccessible dir",
+                        )
                 cur = os.path.dirname(cur) or "/"
                 continue
             cand = "/" + part if cur == "/" else f"{cur}/{part}"
-            if cand in seen:
-                target = seen[cand]
-            else:
-                try:
-                    target = os.readlink(cand)
-                except OSError:
-                    target = None
-                seen[cand] = target
-            if target is None:
+            state = seen.get(cand)
+            if state is None:
+                state = seen[cand] = _probe_path(cand)
+            kind, target = state
+            if kind != "link" or target is None:
                 cur = cand
                 continue
             hops += 1
@@ -2459,11 +2486,7 @@ def _pin_session(s: expunge.Session | None) -> tuple[expunge.Session | None, str
         return None, ""
     (acct, idx), seen = _resolve_consistent((s.root, s.index))
     for path_str, expected in seen.items():
-        try:
-            actual: str | None = os.readlink(path_str)
-        except OSError:
-            actual = None
-        if actual != expected:
+        if _probe_path(path_str) != expected:
             raise HTTPException(409, "the source account changed while checking the session")
     return replace(
         s,

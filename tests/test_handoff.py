@@ -885,6 +885,18 @@ def test_save_prune_pre_session_purge_and_strict_launch_argv(tmp_path, monkeypat
     ]) + "\n")
     _, cmd_trunc = handoff._claude_turns(claude_cmd)
     assert cmd_trunc is True
+    # Unicode line separator (\u2028) split by transcript._tool_line() also sets truncated
+    claude_uni = tmp_path / "claude-uni.jsonl"
+    claude_uni.write_text("\n".join(json.dumps(x) for x in [
+        {"type": "user", "origin": {"kind": "human"},
+         "message": {"role": "user", "content": "Write note"}},
+        {"type": "assistant", "message": {"role": "assistant", "content": [
+            {"type": "tool_use", "name": "Write",
+             "input": {"content": "first\u2028second"}},
+        ]}},
+    ]) + "\n")
+    _, uni_trunc = handoff._claude_turns(claude_uni)
+    assert uni_trunc is True
 
     # Purge propagates OSError instead of swallowing deletion failure
     _, path2 = handoff.save_brief("Handoff from Claude Code:\nDo Z", {"from_session": SID})
@@ -1349,27 +1361,41 @@ def test_server_handoff_lifecycle_guards_and_pending_lineage(tmp_path, monkeypat
         assert pinned_aba.root == Path(os.path.realpath(acct_a))
         assert pinned_aba.index == Path(os.path.realpath(acct_a / "idx"))
 
-        # Unlink-and-recreate gap: `active` is briefly missing during walk 1 (`/active/../.claude`)
-        # and recreated pointing to acct_b before walk 2 (`history-active -> active/idx`): MUST
-        # refuse 409 rather than mixing accounts.
-        gap_sess = expunge.Session(
-            "claude", exp_sid, alias / ".." / ".claude", hist_alias, 6400, "800",
-        )
+        # (1) Persistent missing dir before `..` (`active/../unintended-history`) must refuse 409
+        # BEFORE closing the pane so Expunge cannot walk back into an unrelated history dir.
+        unintended_hist = tmp_path / "unintended-history"
+        unintended_hist.mkdir()
+        (unintended_hist / f"{exp_sid}.md").write_text("# other history\n")
         alias.unlink()
+        missing_parent_sess = expunge.Session(
+            "claude", exp_sid, acct_a, alias / ".." / "unintended-history", 6400, "800",
+        )
+        with monkeypatch.context() as mp_miss:
+            mp_miss.setattr(expunge, "identify", lambda *_a, **_kw: missing_parent_sess)
+            r_miss = client.post("/api/panes/%259/expunge", json={
+                "birth": "4242", "session_id": exp_sid,
+            })
+        assert r_miss.status_code == 409 and killed_windows == []
+        assert (unintended_hist / f"{exp_sid}.md").exists()
+
+        # (2) Unlink-and-recreate gap: `active` is missing during walk 1 and recreated pointing
+        # to acct_b before walk 2 (`history-active -> active/idx`): MUST refuse 409.
+        gap_sess = expunge.Session("claude", exp_sid, alias, hist_alias, 6400, "800")
         recreated = {"done": False}
+        real_lstat = os.lstat
 
         def recreate_during_walk(path):
             if not recreated["done"] and os.path.normpath(str(path)) == str(alias):
                 try:
-                    return real_readlink(path)
+                    return real_lstat(path)
                 except OSError:
                     recreated["done"] = True
                     alias.symlink_to(acct_b)
                     raise
-            return real_readlink(path)
+            return real_lstat(path)
 
         with monkeypatch.context() as mp_gap:
-            mp_gap.setattr(os, "readlink", recreate_during_walk)
+            mp_gap.setattr(os, "lstat", recreate_during_walk)
             with pytest.raises(server.HTTPException) as exc_gap:
                 server._pin_session(gap_sess)
             assert exc_gap.value.status_code == 409
