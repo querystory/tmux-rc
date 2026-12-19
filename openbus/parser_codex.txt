@@ -23,4 +23,3 @@
   ("csv-export-retry", "Review 4745"). A "Thread renamed to <name>" line names
   it too. If every segment is an identifiable kind, there is no title: OMIT "session"
   rather than promoting a mode word, cwd, branch, or usage readout.
-  "Reviewing approval request (…)" is Codex's own reviewer at work, not a question.
