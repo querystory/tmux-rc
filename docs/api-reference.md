@@ -55,7 +55,8 @@ shaped for the phone and carries only the events new since the last parse.
 
 | Endpoint | Purpose |
 | --- | --- |
-| `GET /api/launchers` | The **+** menu's entries (labels only; commands stay in the daemon, `TMUXRC_LAUNCHERS`) |
+| `GET /api/launchers` | The **+** menu's entries (labels only; commands stay in the daemon, `TMUXRC_LAUNCHERS`), and `more`: each known agent that is missing, with its install command to show |
+| `POST /api/agents/{name}/install` | Install a missing known agent, by name only, in a new `install-<name>` session ([setup](agent-setup.md)) |
 | `POST /api/windows`, `POST /api/sessions`, `GET /api/sessions/dirs` | Open a window or session running a configured launcher; directory suggestions |
 | `POST /api/launchers/models` `{launcher, cwd}` | The models a side-by-side entry may name |
 | `GET`/`POST /api/side-by-side`, `POST /api/side-by-side/source` `{cwd}`, `/repos` | The runs, each entry with the scratch pages its agent made (`pages`), else its closing message (`reply`); start one, `{cwd, prompt, entries: [{launcher, model?}]}`; the commit one would start from and what is uncommitted ([design](design/side-by-side.md)) |

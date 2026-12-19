@@ -21,7 +21,7 @@ def _host(monkeypatch):
     monkeypatch.delenv("INVOCATION_ID", raising=False)
     monkeypatch.setattr(T, "server_path", lambda: PATH)
     monkeypatch.setattr(T, "server_env", dict)
-    present = {"claude", "omp", "freehand", "gemini", "agy", "npm", "uv", "curl"}
+    present = {"claude", "omp", "freehand", "gemini", "agy", "npm", "node", "uv", "curl", "bash"}
     monkeypatch.setattr(S.shutil, "which", lambda c, path=None: c if c in present else None)
     calls = []
     monkeypatch.setattr(T, "_run", lambda argv, **_: (calls.append(argv), "%5")[1])
@@ -69,17 +69,13 @@ def test_install_refuses_an_unknown_agent(_host, name):
     assert not any(a[0] == "new-session" for a in _host[1])
 
 
-def test_a_second_install_opens_beside_the_first(_host, monkeypatch):
-    def run(argv, **_):
-        _host[1].append(argv)
-        if argv[0] == "new-session":
-            raise S.subprocess.CalledProcessError(1, argv, stderr="duplicate session: x")
-        return "%6"
-    monkeypatch.setattr(T, "_run", run)
-    r = TestClient(S.app).post("/api/agents/codex/install")
-    assert r.status_code == 200 and r.json()["pane_id"] == "%6"
-    [argv] = [a for a in _host[1] if a[0] == "new-window"]
-    assert argv[argv.index("-t") + 1] == "install-codex:"
+def test_a_second_install_gets_a_session_of_its_own(_host, monkeypatch):
+    """Never another session that happens to carry the name: a fresh one beside it."""
+    monkeypatch.setattr(T, "list_panes", lambda: [T.Pane("install-codex", "1", "w", "0", "%9",
+                                                         "bash", "t")])
+    assert TestClient(S.app).post("/api/agents/codex/install").status_code == 200
+    [argv] = [a for a in _host[1] if a[0] == "new-session"]
+    assert argv[argv.index("-s") + 1] == "install-codex-2"
 
 
 def test_npm_on_the_daemons_path_alone_is_not_enough(monkeypatch):
@@ -93,18 +89,36 @@ def test_with_no_tmux_server_the_login_path_decides(monkeypatch):
     monkeypatch.setattr(T, "server_path", lambda: None)
     monkeypatch.setattr(T, "server_running", lambda: False)
     monkeypatch.setattr(T, "server_env", lambda: {"PATH": "/login/bin"})
-    monkeypatch.setattr(S.shutil, "which", lambda c, path=None: c if c == "npm" else None)
+    monkeypatch.setattr(S.shutil, "which", lambda c, path=None: c if c in ("npm", "node") else None)
     more = TestClient(S.app).get("/api/launchers").json()["more"]
     assert more and next(m for m in more if m["name"] == "codex").get("unavailable") is None
 
 
 def test_a_wedged_tmux_offers_nothing_and_still_lists_launchers(monkeypatch):
     def wedged():
-        raise S.subprocess.CalledProcessError(1, ["tmux"], stderr="lost server")
+        raise FileNotFoundError("tmux")
     monkeypatch.setattr(T, "server_path", lambda: None)
     monkeypatch.setattr(T, "server_running", wedged)
     got = TestClient(S.app).get("/api/launchers").json()
     assert got["more"] == [] and got["launchers"]
+
+
+def test_a_configured_launcher_stays_even_if_it_matches_a_default(monkeypatch):
+    monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps([{"label": "Codex", "command": "codex"}]))
+    got = TestClient(S.app).get("/api/launchers").json()
+    assert [e["label"] for e in got["launchers"]] == ["Codex"]
+    assert "codex" in got["launchers"][0]["unavailable"]
+
+
+def test_an_agent_on_the_daemons_path_alone_is_missing(monkeypatch):
+    """Its pane would get tmux's PATH, so More agents offers it."""
+    monkeypatch.setattr(S.shutil, "which", lambda c, path=None: c if path is None else None)
+    assert "codex" in [m["name"] for m in TestClient(S.app).get("/api/launchers").json()["more"]]
+
+
+def test_npm_without_node_is_not_enough(_host):
+    _host[0].discard("node")
+    assert TestClient(S.app).post("/api/agents/codex/install").status_code == 400
 
 
 def test_install_without_npm_is_refused_and_says_why(_host):

@@ -10,7 +10,7 @@ AGENTS: dict[str, dict] = json.loads(
     .partition("export const AGENTS =")[2].rstrip().removesuffix(";"))
 # How each install source puts an agent in the user's own home, never as root, and the programs
 # it needs. A script is the vendor's own installer, piped to bash as its docs say.
-INSTALLERS = {"npm": (("npm",), "npm install -g --prefix ~/.local {}"),
+INSTALLERS = {"npm": (("npm", "node"), "npm install -g --prefix ~/.local {}"),
               "uv": (("uv",), "uv tool install {}"),
               "script": (("curl", "bash"), "curl -fsSL {} | bash")}
 # The executable tmux or /proc names -> the agent it is.

@@ -1487,15 +1487,15 @@ def launchers():
     # `unavailable` (absent when the command resolves) lets the dialog say WHY a
     # configured launcher can't run instead of offering a button that opens a window
     # which dies in milliseconds. Never hide the entry: the user configured it, so the
-    # reason has to be visible. The exception is a stock entry of an agent More agents offers
-    # to install: nobody configured it, and More agents says it is missing and has the fix.
+    # reason has to be visible. The exception is a stock entry (TMUXRC_LAUNCHERS unset) of an
+    # agent More agents offers to install: nobody configured it, and More agents says it is
+    # missing and has the fix.
     out = []
     path = tmux.server_path()  # once: the same answer for every entry
     more = _more_agents(_install_path(path))
-    stock = {(d["label"], d["command"]) for d in _DEFAULT_LAUNCHERS if d["icon"] in
-             {m["name"] for m in more}}
+    hidden = set() if os.environ.get("TMUXRC_LAUNCHERS") else {m["name"] for m in more}
     for e in _launchers():
-        if (e["label"], e["command"]) in stock:
+        if e["icon"] in hidden:
             continue
         item = {"label": e["label"], "icon": e["icon"], "provider": e.get("provider", "")}
         why = _unavailable(e["command"], path)
@@ -1508,8 +1508,9 @@ def launchers():
 
 
 def _missing(name: str, path: str | None) -> bool:
-    """Whether none of the agent's commands can run here; not when that can't be told."""
-    return all(_unavailable(c, path) for c in AGENTS[name]["commands"])
+    """Whether none of the agent's commands is on `path`, the PATH its pane would get; not
+    when that can't be told."""
+    return all(_unavailable(c, path, daemon_path=False) for c in AGENTS[name]["commands"])
 
 
 def _more_agents(path: str | None) -> list[dict]:
@@ -1531,7 +1532,7 @@ def _install_path(path: str | None) -> str | None:
     shell's that new_session starts one with; None when tmux can't say either way."""
     try:
         return path if path is not None or tmux.server_running() else tmux.server_env().get("PATH")
-    except subprocess.CalledProcessError:  # a wedged server: not knowing is not evidence
+    except (subprocess.CalledProcessError, OSError):  # a wedged server, no tmux: don't know
         return None
 
 
@@ -1545,22 +1546,23 @@ def _needs(tools: tuple[str, ...], path: str | None) -> str | None:
 def install_agent(name: str, request: Request):
     """Install a known agent in a tmux session of its own, so the user watches it, sees any
     error and signs in there. The request names a registry key and nothing else: the command
-    is the registry's (agents.install), and the shell stays open once it ends, so a second
-    try opens beside the first rather than being refused."""
+    is the registry's (agents.install), and the shell stays open once it ends. A second try
+    gets a session of its own, beside the first."""
     refuse = partial(_refuse, request, "install_agent", f"agent={name[:40]!r}")
     _single_pane(refuse, "an install")
     if not (how := agents.install(name)):
         refuse(404, "unknown agent")
     if why := _needs(how[1], _install_path(tmux.server_path())):
         refuse(400, why)
-    session, label = f"install-{name}", AGENTS[name]["label"]
-    argv = ["sh", "-c", f'{how[2]}; exec "${{SHELL:-sh}}"']
     try:
-        pane_id = tmux.new_session(session, str(Path.home()), argv, label)
-    except subprocess.CalledProcessError as e:
-        if "duplicate session" not in (e.stderr or ""):
-            raise
-        pane_id = tmux.new_window(session, label, argv)
+        taken = {p.session for p in tmux.list_panes()}
+    except subprocess.CalledProcessError:  # no server yet: new_session starts one
+        taken = set()
+    session = next(s for n in itertools.count(1)
+                   if (s := f"install-{name}" + (f"-{n}" if n > 1 else "")) not in taken)
+    pane_id = tmux.new_session(session, str(Path.home()),
+                               ["sh", "-c", f'{how[2]}; exec "${{SHELL:-sh}}"'],
+                               AGENTS[name]["label"])
     _audit(request, "install_agent", pane_id, f"agent={name!r}")
     return _opened(pane_id)
 

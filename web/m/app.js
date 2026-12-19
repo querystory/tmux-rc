@@ -2924,9 +2924,11 @@ function moreAgents(more, machine) {
     const install = line.querySelector("button");
     if (agent.unavailable) { install.setAttribute("aria-disabled", "true"); install.dataset.why = agent.unavailable; }
     install.onclick = async () => {
-      text($("launch-error"), `Installing ${agent.label}...`);
-      try { const data = await post(onMachine(`/api/agents/${agent.name}/install`, machine), {}); $("launch-dialog").close(); openLaunched(data.pane_id, undefined, undefined, "terminal"); }
-      catch (error) { text($("launch-error"), error.detail || "The install could not be confirmed. Check sessions before retrying."); }
+      const load = launchLoad, current = () => load === launchLoad && $("launch-dialog").open; // a reply after a switch is dropped
+      install.disabled = true; text($("launch-error"), `Installing ${agent.label}...`);
+      try { const data = await post(onMachine(`/api/agents/${agent.name}/install`, machine), {}); if (current()) { $("launch-dialog").close(); openLaunched(data.pane_id, undefined, undefined, "terminal"); } }
+      catch (error) { if (current()) text($("launch-error"), error.detail || "The install could not be confirmed. Check sessions before retrying."); }
+      finally { install.disabled = false; }
     };
     return line;
   }));
