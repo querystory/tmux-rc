@@ -1,6 +1,6 @@
 import pytest
 
-from openbus import tmux, transcript, watcher
+from openbus import llm, tmux, transcript, watcher
 
 
 @pytest.fixture(autouse=True)
@@ -40,3 +40,11 @@ def _no_enter_settle(monkeypatch):
     monkeypatch.setattr(tmux, "pane_pid", lambda pane_id: "1234")
     monkeypatch.setattr(tmux, "at_password_prompt", lambda pane_id: False)
     monkeypatch.setattr(tmux, "_last_paste", {})
+
+
+@pytest.fixture(autouse=True)
+def _no_llm_brake(monkeypatch):
+    """The LLM failure brake (llm._backoff) is module state: a test that trips it would
+    otherwise leave it armed for up to 120s, and the watcher then treats every later
+    test's failed parse as an outage instead of spending its retry budget."""
+    monkeypatch.setattr(llm, "_backoff", {"delay": 0.0, "until": 0.0, "armed": 0.0, "reason": ""})
