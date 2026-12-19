@@ -55,6 +55,7 @@ def command(config: str | None, cmd: str | list[str]) -> list[str]:
 
 
 def pinnable(cmd: str) -> bool:
-    """Whether a launcher's agy can be put on an account: not one on gcloud ADC, which bills
-    a project rather than a plan, nor one naming its own dir."""
-    return "AGY_ADC_AUTH=" not in cmd and FLAG[1:] not in cmd
+    """Whether a launcher's agy can be put on an account: one simple command, so the flag
+    added last reaches it (not a pipe, list or comment), neither on gcloud ADC, which bills
+    a project rather than a plan, nor naming its own dir."""
+    return not set(cmd) & set("|&;<>()#`\n") and "AGY_ADC_AUTH=" not in cmd and FLAG[1:] not in cmd

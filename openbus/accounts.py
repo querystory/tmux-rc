@@ -587,14 +587,15 @@ def copy_session(s: Session, target: Path, *, replace: bool = False) -> list[str
         raise ValueError("the session's files include a link, which could lead out of the account")
     if old and not replace:
         raise FileExistsError("that account already has this session")
-    # All of it is copied into a fresh private folder in the target first, then put in
-    # place, so a copy that fails partway (a file or database that can't be read, a full
-    # disk) leaves an older copy as it was.
+    # All of it is copied into a fresh private folder in the target first, the older copy
+    # moved aside into it, and the new one put in place, so a failure at any step (a file
+    # or database that can't be read, a full disk) leaves the older copy where it was.
     stage = Path(tempfile.mkdtemp(prefix=".incoming-", dir=target))
+    new, aside, done = stage / "new", stage / "old", []
     try:
         moved = [p for p in paths if not p.name.endswith(("-wal", "-shm"))]  # in a snapshot
         for src in moved:
-            dst = stage / src.relative_to(s.root)
+            dst = new / src.relative_to(s.root)
             dst.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             if src.is_dir():
                 shutil.copytree(src, dst, symlinks=True)
@@ -605,17 +606,18 @@ def copy_session(s: Session, target: Path, *, replace: bool = False) -> list[str
             logs = dst.glob(LOGS.get(s.harness, "**/*.jsonl")) if src.is_dir() else [dst]
             for log in (p for p in logs if p.suffix == ".jsonl"):
                 _whole_records(log)
-        if old and running(s, target):  # opened there while this copied
-            raise LookupError("it opened on that account meanwhile: nothing was replaced")
-        for p in old:
-            if p.is_dir() and not p.is_symlink():
-                shutil.rmtree(p)
-            else:
-                p.unlink()
-        for src in moved:
-            rel = src.relative_to(s.root)
-            (target / rel).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            (stage / rel).replace(target / rel)
+        if running(s, target) or sorted(files(s, target)) != sorted(old):  # changed meanwhile
+            raise FileExistsError("that account's copy changed meanwhile: nothing was replaced")
+        for here, there in [*((p, aside / p.relative_to(target)) for p in old),
+                            *((new / p.relative_to(s.root), target / p.relative_to(s.root))
+                              for p in moved)]:
+            there.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            here.replace(there)
+            done.append((here, there))
+    except OSError:
+        for here, there in reversed(done):  # the older copy back where it was
+            there.replace(here)
+        raise
     finally:
         shutil.rmtree(stage, ignore_errors=True)
     return [p.name for p in moved]

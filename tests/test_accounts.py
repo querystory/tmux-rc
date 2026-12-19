@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -844,9 +845,15 @@ def test_an_antigravity_account_is_a_dir_its_flag_runs_on(client, home):
     assert (found["~/.gemini-work"]["provider"], found["~/.gemini-work"]["name"]) == (
         "antigravity", "kay@example.org")
     assert "~/.gemini" not in found and "~/.gemini-notes" not in found
-    for launcher in ("exec agy --model m", "X=1  ~/bin/agy"):  # any form sh runs, flag last
-        assert accounts.command("antigravity", work, launcher) == [
-            "env", "SSH_TTY=1", "sh", "-c", f'{launcher} "$@"', "sh", f"--gemini_dir={work}"]
+    bin_dir = home / "bin"  # an agy that says what it was given
+    bin_dir.mkdir()
+    (bin_dir / "agy").write_text('#!/bin/sh\necho "$SSH_TTY $*"\n')
+    (bin_dir / "agy").chmod(0o755)
+    path = {**os.environ, "PATH": f"{bin_dir}:/usr/bin:/bin"}
+    for launcher in ("exec agy --model m", "X=1  ~/bin/agy --model m"):  # any form sh runs
+        out = subprocess.run(accounts.command("antigravity", work, launcher), check=True,
+                             text=True, capture_output=True, env=path).stdout
+        assert out == f"1 --model m --gemini_dir={work}\n"
     assert accounts.command("antigravity", str(home / ".gemini"), ["agy", "-r", SID]) == [
         "agy", "-r", SID]  # the default runs as it always has
     source = f"{work}/antigravity-cli/brain/{SID}/.system_generated/logs/transcript.jsonl"
@@ -855,7 +862,7 @@ def test_an_antigravity_account_is_a_dir_its_flag_runs_on(client, home):
         "env", "SSH_TTY=1", "agy", f"--gemini_dir={work}", "--conversation", SID]
     assert [antigravity.flag(a) for a in (["agy", "--gemini_dir", "/a"], ["agy", "-gemini_dir=/b"],
                                           ["agy", "-r", "x"])] == ["/a", "/b", None]
-    for fixed in ("AGY_ADC_AUTH=true agy", f"agy --gemini_dir={work}"):  # no picker for these
+    for fixed in ("AGY_ADC_AUTH=true agy", f"agy --gemini_dir={work}", "agy | tee x", "agy #x"):
         assert S._launcher({"label": "x", "command": fixed, "icon": "antigravity",
                             "provider": "antigravity"})["provider"] == ""
     r = client.post("/api/windows", json={"session": "work", "launcher": "Antigravity",
@@ -896,11 +903,23 @@ def test_an_antigravity_conversation_moves_with_what_its_database_has_not_saved(
     assert sorted(p["dir"] for p in accounts.holders("antigravity", SID)) == [str(src), str(dst)]
     # A copy that can't be made whole replaces nothing: a file that can't be read, or a
     # database, corrupt or locked past SNAPSHOT_S (a slow one that finishes is kept).
+    (copied / f"brain/{SID}/only-here.txt").write_text("kept")
     unreadable = data / f"brain/{SID}/notes.jsonl"
     unreadable.chmod(0)
     with pytest.raises(OSError):  # shutil.Error, from copytree
         accounts.copy_session(session, dst, replace=True)
     unreadable.chmod(0o600)
+    assert (copied / f"brain/{SID}/only-here.txt").read_text() == "kept"
+    real = Path.replace
+    def full(path, to):  # the disk fills as the new copy goes in, the old one gone aside
+        if "new" in path.parts:
+            raise OSError(28, "No space left on device")
+        return real(path, to)
+    monkeypatch.setattr(Path, "replace", full)
+    with pytest.raises(OSError, match="No space"):
+        accounts.copy_session(session, dst, replace=True)
+    monkeypatch.setattr(Path, "replace", real)
+    assert (copied / f"brain/{SID}/only-here.txt").read_text() == "kept"
     monkeypatch.setattr(accounts, "SNAPSHOT_S", -1)
     assert accounts.copy_session(session, dst, replace=True)
     (data / f"conversations/{SID}.db").unlink()

@@ -1542,7 +1542,7 @@ def new_window(body: NewWindowBody, request: Request):
     if why:
         _audit(request, "new_window", "-", detail, outcome="rejected: command not found")
         raise HTTPException(400, why)
-    command = _on_account(entry, body.account)
+    command = _on_account(entry, body.account, body.session)
     if command is None:
         _audit(request, "new_window", "-", detail, outcome="rejected: unknown account")
         raise HTTPException(404, "unknown account")
@@ -1555,12 +1555,17 @@ def new_window(body: NewWindowBody, request: Request):
     return _opened(pane_id)
 
 
-def _on_account(entry: dict, account: str | None) -> str | list[str] | None:
+def _on_account(entry: dict, account: str | None, session: str | None = None
+                ) -> str | list[str] | None:
     """The launcher's command, pinned to `account` (a listed profile's dir) if one is
-    asked for; None when that is no account of the launcher's provider."""
+    asked for; None when that is no account of the launcher's provider, or for agy when
+    tmux puts the window's session on gcloud ADC, which would still bill the project."""
     if account is None:
         return entry["command"]
     provider = entry.get("provider")
+    if provider == "antigravity" and google_quota.adc(provider, {
+            **tmux.show_env(), **(tmux.show_env(session) if session else {})}):
+        return None
     profile = accounts.find(account, provider) if provider in accounts.PROVIDERS else None
     return profile and accounts.command(profile["provider"], profile["dir"], entry["command"])
 

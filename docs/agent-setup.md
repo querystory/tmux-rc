@@ -211,8 +211,9 @@ SSH_TTY=1 agy --gemini_dir ~/.gemini-work login --no-browser
 Open the link it prints, sign in to the other Google account, and paste the code back.
 `~/.gemini-work` then appears under Settings › Accounts, named by its email, with its own
 plan meters. The + menu asks which account each new Antigravity window runs on, and a pane's
-menu can move its conversation to the other account. An update to `agy` can break this; it
-then falls back to your usual login, and no conversation is lost.
+menu can move its conversation to the other account. An update to `agy` can break this: a
+window on another account then exits with agy's error, so start it without picking an
+account to use your usual login. No conversation is lost.
 
 You *can*, however, launch Antigravity with either your personal Google OAuth login or
 `gcloud` Application Default Credentials (`gcloud auth application-default login`, requires

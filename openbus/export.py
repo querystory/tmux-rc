@@ -430,7 +430,8 @@ def restore(src) -> list[str]:
         paths = [k for k in ("TMUXRC_HISTORY_DB", "TMUXRC_SCRATCH_DIR") if env.get(k)]
         # Unique per import: a second one within the second keeps the first's backups.
         stamp, done = f"{time.strftime('%Y%m%d-%H%M%S')}-{Path(tmp).name[-8:]}", []
-        known = set(accounts.load())  # this host's accounts: never the archive's word for it
+        known = {d for d, e in accounts.load().items()  # this host's: never the archive's word
+                 if e.get("provider") != "antigravity"}  # nor agy's, which no export holds
         for d in sorted(stage.glob("agents/*")):  # before any swap: HOME's other files aren't ours
             if not ((d.is_file() and d.name == ".claude.json") or (d.is_dir() and (
                     str(Path(home, d.name)) in known
