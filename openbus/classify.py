@@ -35,6 +35,7 @@ from .tmux import (
     PROMPT_GLYPHS,
     VISIBLE_SCREEN,
     Pane,
+    executable,
     is_interpreter,
     proc_stat,
     processes,
@@ -340,11 +341,28 @@ def _programs(pid: str, group: str | None = None) -> set[str]:
     return {program(p) for p in processes(pid) if group is None or proc_stat(p)[2:3] == [group]}
 
 
+def _omp_title(pane: Pane) -> re.Match | None:
+    """The pane's title as omp's, or None. pi titles itself "π - folder" in every state, and
+    "-" is also a frame of omp's ASCII spinner, so "-" is omp's only where the foreground group
+    holds omp, or the bun that runs it, and no pi: to mistake pi for omp hides its questions,
+    while omp's lost frame leaves the screen to say the same."""
+    title = OMP_TITLE_RE.match(pane.title)
+    if title and title["state"] == "-":
+        found = {pane.current_command}
+        if pane.pid and "pi" not in found:
+            group = proc_stat(pane.pid)[5:6]
+            found |= {name(p) for p in processes(pane.pid) if proc_stat(p)[2:3] == group
+                      for name in (executable, program)}
+        if "pi" in found or not found & {"omp", "bun"}:
+            return None
+    return title
+
+
 def _host_tool(pane: Pane) -> str | None:
     """The agent the pane's process or title proves it is running, else None."""
     if tool := _PROCESS_TOOLS.get(pane.current_command):
         return tool
-    omp_title = OMP_TITLE_RE.match(pane.title)
+    omp_title = _omp_title(pane)
     hosted = is_interpreter(pane.current_command)
     if pane.current_command in INTERPRETERS and omp_title:
         return "omp"
@@ -663,7 +681,7 @@ def _supported_question(question, text: str, tool, pane: Pane) -> bool:
     if prompt is None:
         return False
     if tool == "omp":
-        state = (omp := OMP_TITLE_RE.match(pane.title)) and omp["state"]
+        state = (omp := _omp_title(pane)) and omp["state"]
         # A held Ask/approval uses "!"; working titles cannot hold an old Ask open.
         if state and state not in (">", "!"):
             return False
@@ -735,7 +753,7 @@ def _ground_visible_fields(
     evidence = (visible[:box.end()] if box else visible) if bad_action else identity_chrome
     receipt = None
     if bad_question and host_tool == "omp" and (
-        (omp := OMP_TITLE_RE.match(pane.title)) and omp["state"] not in (None, "!")
+        (omp := _omp_title(pane)) and omp["state"] not in (None, "!")
     ):
         # Read beyond an answered Ask receipt; any other rejected text keeps the viewport.
         asked, kind = _question_prompt(result["question"]), "Ask receipt"
@@ -1167,7 +1185,7 @@ def _parser_context(pane: Pane, repository: str | None, host_tool: str | None,
     if mode := claude_mode(visible):
         context += f"; Claude Code's status line shows its mode: '{mode}'"
     # The title's live state must reach the model before an old Ask card can override it.
-    if host_tool == "omp" and (omp := OMP_TITLE_RE.match(pane.title)) and omp["state"]:
+    if host_tool == "omp" and (omp := _omp_title(pane)) and omp["state"]:
         state = omp["state"]
         state = "idle" if state == ">" else "waiting" if state == "!" else "running"
         context += f"; omp live run state is '{state}'"
@@ -1555,7 +1573,7 @@ def classify(  # noqa: PLR0913
     # has the answer controls, so it is kept and the screen retried. Any
     # other separator is its working spinner: running, including while it waits on its own
     # jobs (a parsed question still makes a user wait below); only compacting is finer.
-    omp = result.get("tool") == "omp" and OMP_TITLE_RE.match(pane.title)
+    omp = result.get("tool") == "omp" and _omp_title(pane)
     state = omp and omp["state"]
     if state == ">":
         result.pop("subagents", None)
