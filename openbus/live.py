@@ -369,7 +369,8 @@ def _pane_block(d: dict, screen: str | None, digest: list[dict] = ()) -> str:
     if d.get("activity") == "waiting" and d.get("ask_id"):
         head += f" (ask_id={_ask_token(d)})"  # what a snooze of this ask names
     snooze = d.get("snooze") or {}
-    if snooze and ((until := snooze.get("until")) is None or until > time.time()):
+    if snooze and d.get("activity") == "waiting" and (
+            (until := snooze.get("until")) is None or until > time.time()):
         head += " — snoozed by the user" + (
             f" until {time.strftime('%a %b %d %H:%M %Z', time.localtime(until))}" if until else "")
     if d.get("tmux_active"):

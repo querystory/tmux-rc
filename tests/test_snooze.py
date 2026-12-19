@@ -599,3 +599,5 @@ def test_live_shows_a_snooze_only_until_it_ends():
     for until, shown in [(None, True), (time.time() + 60, True), (time.time() - 1, False)]:
         head = live._pane_block({**pane, "snooze": {"until": until}}, None).splitlines()[0]
         assert ("snoozed by the user" in head) is shown, until
+    idle = live._pane_block({**pane, "activity": "idle", "snooze": {"until": None}}, None)
+    assert "snoozed" not in idle  # a snooze left on a pane that no longer asks is not shown

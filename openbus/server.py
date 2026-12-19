@@ -2145,7 +2145,11 @@ def snooze(watcher, push, pane_id: str, until: float | None, birth: str = "",
     with push.snooze_lock if push is not None else nullcontext():
         status, _ = watcher.snooze_pane(pane_id, until, birth=birth, ask_id=ask_id)
         if status == "ok" and push is not None:
-            push.forget_turn(pane_id, watcher.pane_birth(pane_id))
+            try:  # the snooze stands; a push store that can't be written only costs a resend
+                push.forget_turn(pane_id, watcher.pane_birth(pane_id))
+            except OSError:
+                logger.warning("snooze: could not clear the sent push for %s", pane_id,
+                               exc_info=True)
     return status if status == "ok" or status in SNOOZE_REFUSED else "not_needs_you"
 
 
