@@ -812,8 +812,11 @@ class PushManager:
                 self._rates.pop(key, None)
         with self._lock:
             for nonce, issued in list(self._nonces.items()):
+                # A peer out of sight keeps its panes' nonces: back with the same question,
+                # its turn is not told again, so the first push's buttons must still work.
                 if (issued["expires"] < now
-                        or (issued["pane_id"], issued["fingerprint"]) not in active):
+                        or ((issued["pane_id"], issued["fingerprint"]) not in active
+                            and issued["pane_id"].partition(":")[0] not in unseen)):
                     self._nonces.pop(nonce, None)
 
         for pane, fp, question, peer in candidates:
