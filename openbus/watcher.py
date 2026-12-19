@@ -31,6 +31,7 @@ from .classify import (
     prompt_gone,
     question_rows,
     screen_offers,
+    still,
 )
 from .history import pane_key
 from .llm import _DEADLINE_S, backing_off, classify_text, summarize_events
@@ -176,9 +177,6 @@ _VOLATILE_RE = re.compile(
     rf"|^ ?\S(?= [\dhms ]+ > {_OMP_ROW})"
     # Freehand's pen spinner, only where it leads a row with an elapsed time after it.
     r"|^ ?[◜◠◝◞◡◟](?= [^\n]*\b\d+[hms]\b)"
-    # Qwen Code's dots spinner, only leading its working row's "(8s ·" timer. Waiting for
-    # an answer, the row's glyph holds still, so it needs no rule.
-    r"|^ *[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏](?= \(\d+[hms] · )"
     r"|[⏳✳✻✶✷✽❋⣾⣽⣻⢿⡿⣟⣯⣷◐◓◑◒▰▱■⬝]"  # spinner glyphs (OpenCode's blocks too)
     # (Codex's moving "sparkle" animation needs more than deletion — see _SPARKLE_RE.)
     # trailing whitespace, outside the group so one run has one quantifier, and only from
@@ -233,7 +231,7 @@ def _fingerprint(text: str) -> str:
     collapsing spacing globally would erase the indentation that distinguishes one
     screen from another (a diff, a tree, nested output)."""
     text = text.rsplit(tmux.VISIBLE_SCREEN, 1)[-1]
-    text = _VOLATILE_RE.sub("", text)
+    text = still(_VOLATILE_RE.sub("", text))
     lines = text.split("\n")
     anchors = [i for i, ln in enumerate(lines) if _CODEX_INPUT_RE.match(ln)]
     if not anchors:
@@ -1481,8 +1479,8 @@ class Watcher:
     def frame_fp(self, text: str, question: dict | None = None) -> str:
         """A capture's hash, as _tick_pane keys its parses. The screen alone: a checkpoint
         keeps its clocks across a parser change, and only its card is versioned
-        (_card_version). With a menu `question`, only its own rows, verbatim
-        (classify.question_rows): the normalized screen can't tell "sleep 10s" from
+        (_card_version). With a `question` that has rows of its own (classify.question_rows),
+        only those, verbatim: the normalized screen can't tell "sleep 10s" from
         "sleep 20s", and an answer token must, yet output still streaming above the menu
         must not make it look stale."""
         rows = question_rows(question, text) if isinstance(question, dict) else ""
