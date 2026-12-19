@@ -272,6 +272,24 @@ const PEERS = [
   ["machines-mobile-list", PHONE, "light", ""],
   ["machines-mobile-list-dark", PHONE, "dark", ""],
 ];
+// Three agents missing (TMUXRC_DEMO_MISSING): New session's Try another agent, folded, then open on
+// one agent's install command.
+const MISSING = [
+  ["mobile-more-agents", PHONE, "light", "", moreAgents()],
+  ["mobile-more-agents-open", PHONE, "light", "", moreAgents("Gemini")],
+];
+function moreAgents(agent) {
+  return async (page) => {
+    await page.click("#new-window");
+    if (!await page.locator("#launch-more").count()) return; // a base without it
+    await loud(page.waitForSelector("#launch-more:not([hidden])"), "Try another agent did not appear");
+    if (agent) {
+      await page.click("#launch-more > summary");
+      await page.locator("#launch-more details summary", { hasText: agent }).click();
+    }
+    await page.locator(agent ? "#launch-more > details[open] > button" : "#launch-more").scrollIntoViewIfNeeded();
+  };
+}
 
 // The same fleet with a second Claude account (TMUXRC_DEMO_ACCOUNTS=2, demo_fleet.PERSONAL):
 // badges, the strip by urgency, grouped Plan usage, the picker, the filter and Accounts….
@@ -534,6 +552,7 @@ try {
   demos.push([TWO_ACCOUNTS, await startDemo(tree, { TMUXRC_DEMO_ACCOUNTS: "2" })]);
   demos.push([GRAPH, await startDemo(tree, { TMUXRC_DEMO_GRAPH: "1" })]);
   demos.push([PEERS, await startDemo(tree, { TMUXRC_DEMO_PEERS: "1" })]);
+  demos.push([MISSING, await startDemo(tree, { TMUXRC_DEMO_MISSING: "omp,freehand,gemini" })]);
   for (const [shots, demo] of demos) for (const [name, viewport, colorScheme, hash, step, crop] of shots) {
     const speaking = name === "website-voice" || name === "website-voice-phone";
     const page = await demo.open(viewport, colorScheme, hash, speaking ? stubVoice : undefined, async (page) => {

@@ -60,7 +60,8 @@ shaped for the phone and carries only the events new since the last parse.
 
 | Endpoint | Purpose |
 | --- | --- |
-| `GET /api/launchers` | The **+** menu's entries (labels only; commands stay in the daemon, `TMUXRC_LAUNCHERS`) |
+| `GET /api/launchers` | The **+** menu's entries (labels only; commands stay in the daemon, `TMUXRC_LAUNCHERS`), and `more`: each known agent that is missing and can be installed now, with its install command to show |
+| `POST /api/agents/{name}/install` | Install a missing known agent, by name only, in a new `install-<name>` session (`install-<name>-2` and on beside an earlier one; the answer names its `pane_id`) ([setup](agent-setup.md)) |
 | `POST /api/windows`, `POST /api/sessions`, `GET /api/sessions/dirs` | Open a window or session running a configured launcher; directory suggestions |
 | `POST /api/help` | Start the Catch up session, or start it afresh in its pane once it is done, and answer with its pane and scratch page, and whether a run already working has drawn it ([design](design/help.md)) |
 | `POST /api/launchers/models` `{launcher, cwd}` | The models a side-by-side entry may name |

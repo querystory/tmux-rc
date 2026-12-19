@@ -12,6 +12,13 @@ omp, Freehand (`freehand`), GitHub Copilot CLI (`copilot`), Grok Build (`grok`) 
 `TMUXRC_LAUNCHERS` list (variants such as a pinned model) replaces that default menu, so it must
 name every agent it should offer. Anything else is read as a shell.
 
+One of these that isn't installed sits under **Try another agent…** at the bottom of the **+**
+menu instead, if this machine has what installs it (npm and Node, uv, or curl and bash).
+Install runs the command its own docs give, shown before you tap, in a tmux session of its
+own, so you watch it, see any error and sign in there. It installs into your home
+(`npm --prefix ~/.local`, `uv tool`, or the vendor's script), never with sudo, and the agent
+joins the menu once its program is on the PATH tmux runs commands with.
+
 ## Why your agent's settings are tmux-rc's business at all
 
 tmux-rc never asks an agent what it is doing — it looks at the pane, the same pixels you
