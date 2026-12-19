@@ -36,11 +36,15 @@ const nameOf = a => a.acct?.name || who({ ...a, family: null }) || a.provider;
 // A window's chart and quota: a model's own quota is a row's family (an Antigravity pool) or
 // the model after a window's length ("7d Fable", plan_usage.claude_samples); the plain one is ''.
 const quotaOf = (a, w) => { const [span, ...model] = w.window.split(' '); return [span, a.family || model.join(' ')]; };
-// An account's quotas by line, in their order ('' first): solid, dotted, dash-dot.
-const DASHES = ['solid', [2, 3], [8, 3, 2, 3]];
+// An account's quotas by line, in their order ('' first): solid, dotted, dash-dot; each one's
+// forecast the same pattern opened out, so it is still told apart, and still reads as a forecast.
+const DASHES = [['solid', [6, 5]], [[2, 3], [2, 7]], [[8, 3, 2, 3], [8, 6, 2, 6]]];
 const swatch = m => `<svg class="uv-dash" width="20" height="8" aria-hidden="true"><line x1="1" y1="4" x2="19" y2="4" stroke="${m.color}" stroke-width="2.5"${m.dash === 'solid' ? '' : ` stroke-dasharray="${m.dash.join(' ')}"`}/></svg>`;
 let chosen = [];
 try { chosen = JSON.parse(localStorage.getItem(KEY)) || []; } catch {}
+// The picks among `ids`, one saved when a Google login's family was part of its id ("<id> Gemini")
+// read as its account's (and so toggled as it); a pick of an account not shown now is kept.
+const saved = ids => (chosen = [...new Set(chosen.map(k => ids.includes(k) ? k : ids.find(i => k.startsWith(`${i} `)) ?? k))]).filter(k => ids.includes(k));
 const rangeOf = () => picked || '7d';
 // How many days of ended windows the view asks the server for: a month covers every range
 // but All (every one, however old), so picking one does not wait on a fetch.
@@ -103,7 +107,7 @@ function bands(m, now) {
 function readout(m, now, type, on) {
   const w = m.w, level = w.limit_at || w.pct >= 100 ? 'full' : (w.projected ?? 0) >= 90 ? 'warn' : '', live = w.resets_at > now;
   // Both, when it fills first: "full" says the room runs out, "resets" when it comes back. On a
-  // phone each account is one row (chip, %, status), so its times are short ("Thu 10:10p") and
+  // phone each quota is one row (chip, %, status), so its times are short ("Thu 10:10p") and
   // the reset's clock time is left to the row's tooltip.
   const at = t => view.narrow ? clock(t, now).replace(/ ([AP])M$/, (_, x) => x.toLowerCase()) : clock(t, now);
   const reset = live ? `resets ${countdown(w.resets_at - now)}<span class="uv-at">, ${clock(w.resets_at, now)}</span>` : w.resets_at ? 'reset since this reading' : 'not started';
@@ -125,7 +129,7 @@ function strip(c, e) {
   const t = e.axesInfo?.[0]?.value, short = x => clock(x, view.now).replace(/ ([AP])M$/, (_, a) => a.toLowerCase());
   const on = view.narrow && c === view.touched && t != null;
   c.tipEl.hidden = !on;
-  if (on) c.tipEl.innerHTML = `<b>${short(t)}</b>${t > view.now ? ' forecast' : ''}${readings(c, t, view.now).map(({ m, v }) => ` <span>${key(m)}<em>${esc(m.name)}</em> ${Math.round(v)}%</span>`).join('')}`;
+  if (on) c.tipEl.innerHTML = `<b>${short(t)}</b>${t > view.now ? ' forecast' : ''}${readings(c, t, view.now).map(({ m, v }) => ` <span>${key(m)}<em>${esc(m.own)}</em>${m.quota ? ` · ${esc(m.quota)}` : ''} ${Math.round(v)}%</span>`).join('')}`;
 }
 
 function option(card, extent, now, slider, css) {
@@ -140,7 +144,7 @@ function option(card, extent, now, slider, css) {
     return [
       { ...base, z: 2, data: m.past, lineStyle: { color: m.color, width: on ? 2 : 1.5, opacity: (on ? 0.5 : 0.2) * fade, type: m.dash } },
       { ...base, z: on ? 5 : 4, data: m.cur, lineStyle: { color: m.color, width: on ? 3.5 : 2, opacity: (on ? 1 : 0.5) * fade, type: m.dash } },
-      { ...base, z: on ? 5 : 4, data: m.fc, lineStyle: { color: m.color, width: on ? 2.5 : 1.5, opacity: (on ? 1 : 0.5) * fade, type: [6, 5] } },
+      { ...base, z: on ? 5 : 4, data: m.fc, lineStyle: { color: m.color, width: on ? 2.5 : 1.5, opacity: (on ? 1 : 0.5) * fade, type: m.fcDash } },
       // Clipped as a scatter clips: a mark off the visible span is left out, never drawn past the axis.
       { name: m.name, type: 'scatter', z: 6, symbol: 'triangle', symbolRotate: 180, symbolSize: 11, symbolOffset: [0, -9],
         itemStyle: { color: red, borderColor: surface, borderWidth: 1.5, opacity: fade }, tooltip: { show: false },
@@ -197,7 +201,7 @@ export function renderUsageView(root, all, options) {
   const { now = Date.now(), refetch, icon } = options;
   if (!view) view = setup(root, refetch, icon);
   view.again = () => renderUsageView(root, all, options);
-  const ids = [...new Set(all.map(idOf))], on = chosen.filter(k => ids.includes(k));
+  const ids = [...new Set(all.map(idOf))], on = saved(ids);
   // An account's series colour, the same in the menu and the charts whatever the pick: its
   // profile's, else by its place among the rest, in a colour no profile has while one is left.
   const bare = ids.filter(k => !all.find(a => idOf(a) === k).acct), free = [0, 1, 2, 3, 4, 5].filter(c => !all.some(a => a.acct?.color === c)); // six colours (style.css)
@@ -221,11 +225,12 @@ export function renderUsageView(root, all, options) {
   const byType = {}, meters = accounts.flatMap(a => (a.windows || []).map(w => {
     const [span, quota] = quotaOf(a, w);
     return { span, w, as_of: a.as_of, chip: a.chip, provider: a.provider, acct: idOf(a), id: [idOf(a), quota].filter(Boolean).join(' '), quota, dirs: (a.dirs || []).join(', '),
-      name: [nameOf(a), quota].filter(Boolean).join(' · '), color: css.getPropertyValue(`--acct-${colorOf(a)}`).trim(), ...teeth(w, now) };
+      own: nameOf(a), name: [nameOf(a), quota].filter(Boolean).join(' · '), color: css.getPropertyValue(`--acct-${colorOf(a)}`).trim(), ...teeth(w, now) };
   }));
   for (const m of meters) {
     const mine = [...new Set(meters.filter(x => x.acct === m.acct).map(x => x.quota))].sort(); // one line per quota, the same in every chart
-    (byType[m.span] ||= []).push({ ...m, dash: DASHES[mine.indexOf(m.quota) % DASHES.length] });
+    const [dash, fcDash] = DASHES[mine.indexOf(m.quota) % DASHES.length];
+    (byType[m.span] ||= []).push({ ...m, dash, fcDash });
   }
   // Every window of every account, picked or not, so a chart the pick empties says so.
   const types = [...new Set([...all.flatMap(a => (a.windows || []).map(w => quotaOf(a, w)[0])), ...Object.keys(byType)])].sort((a, b) => order(a) - order(b) || a.localeCompare(b));

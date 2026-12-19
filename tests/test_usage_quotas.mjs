@@ -18,29 +18,38 @@ test("Plan usage folds each quota into its window's chart, and a row picks one o
     assert.deepEqual((await rows.allTextContents()).map((t) => t.trim()).sort(),
       ["Antigravity · Claude & GPT", "Antigravity · Gemini", "Codex", "Work", "Work · Fable"]);
     // One account, one colour; its quotas by their lines, the plain one solid.
-    const lines = () => weekly.locator(".uv-chart").evaluate((el) => window.echarts.getInstanceByDom(el).getOption().series // each one's first line: its earlier windows
-      .filter((s) => s.type === "line" && s.name).reduce((o, s) => ({ ...o, [s.name]: o[s.name] || s.lineStyle }), {}));
+    // Each one's lines: its earlier windows, its current one, its forecast.
+    const lines = () => weekly.locator(".uv-chart").evaluate((el) => window.echarts.getInstanceByDom(el).getOption().series
+      .filter((s) => s.type === "line" && s.name).reduce((o, s) => ({ ...o, [s.name]: [...o[s.name] || [], s.lineStyle] }), {}));
     let style = await lines();
-    assert.equal(style["Work · Fable"].color, style.Work.color);
-    assert.equal(style["Antigravity · Gemini"].color, style["Antigravity · Claude & GPT"].color);
-    assert.equal(style.Work.type, "solid");
-    assert.notDeepEqual(style["Work · Fable"].type, "solid");
-    assert.notDeepEqual(style["Antigravity · Gemini"].type, style["Antigravity · Claude & GPT"].type);
+    assert.equal(style["Work · Fable"][0].color, style.Work[0].color);
+    assert.equal(style["Antigravity · Gemini"][0].color, style["Antigravity · Claude & GPT"][0].color);
+    assert.equal(style.Work[0].type, "solid");
+    for (const i of [0, 2]) { // the line and its forecast, each its own
+      assert.notDeepEqual(style["Work · Fable"][i].type, style.Work[i].type);
+      assert.notDeepEqual(style["Antigravity · Gemini"][i].type, style["Antigravity · Claude & GPT"][i].type);
+    }
     // Picked out: pressed, the rest dimmed, and the touch reading is its alone.
     const fable = rows.filter({ hasText: "Fable" }), touch = async () => {
       await weekly.locator(".uv-chart").scrollIntoViewIfNeeded();
       const box = await weekly.locator(".uv-chart").boundingBox();
       await page.mouse.click(box.x + box.width * 0.6, box.y + box.height / 2);
       await weekly.locator(".uv-tip span").first().waitFor();
-      return (await weekly.locator(".uv-tip em").allTextContents()).sort();
+      return (await weekly.locator(".uv-tip span").allTextContents()).map((t) => t.trim().replace(/ \d+%$/, "")).sort();
     };
     await fable.click();
     assert.equal(await fable.getAttribute("aria-pressed"), "true");
     style = await lines();
-    assert.ok(style.Work.opacity < style["Work · Fable"].opacity / 2, JSON.stringify(style));
+    assert.ok(style.Work[0].opacity < style["Work · Fable"][0].opacity / 2, JSON.stringify(style));
     assert.deepEqual(await touch(), ["Work · Fable"]);
     await fable.click(); // a second tap lets go
     assert.equal(await fable.getAttribute("aria-pressed"), "false");
     assert.equal((await touch()).length, 5);
+    // The account filter a browser saved when a Google login's family was part of its id: still that login.
+    const old = await api.open(demo.PHONE, "light", "#view=usage", undefined, (p) => p.addInitScript(() =>
+      localStorage.setItem("tmuxrc-usage-accounts", JSON.stringify(["antigravity ~/.gemini/antigravity-cli Gemini"]))));
+    await old.locator(".uv-pick").first().waitFor();
+    assert.deepEqual((await old.locator(".uv-card:not(.empty) .uv-pick").allTextContents()).map((t) => t.trim()),
+      ["Antigravity · Claude & GPT", "Antigravity · Gemini", "Antigravity · Claude & GPT", "Antigravity · Gemini"]);
   } finally { await api.close(); }
 });

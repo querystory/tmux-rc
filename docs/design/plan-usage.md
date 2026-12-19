@@ -176,7 +176,8 @@ side. The tooltip interpolates each meter at the pointer's time instead.
 behind window tabs. That was a control where none was needed, and each chart came out tall
 and thin, the wrong shape for time. Now the charts stack as they do on a wide screen and
 the page scrolls. Each chart is landscape, about 180px tall at 390px wide, with its
-legend as a small table above it: a row per account with the chip, the %, and one status.
+legend as a small table above it: a row per quota with the chip, the quota, its line, the %, and one
+status (the filter menu, by contrast, lists each account once).
 5-hour fits on the first screen and Weekly is a scroll away. A drag on a
 phone's chart scrolls the page rather than panning it, because a stray pan once pushed
 the charts into the empty forecast. Zooming on a phone is the range control and the slider
