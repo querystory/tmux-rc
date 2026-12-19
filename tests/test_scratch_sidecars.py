@@ -150,6 +150,7 @@ def test_a_shot_runs_the_bundled_shell_in_a_throwaway_profile(tmp_path, monkeypa
     Image.new("RGB", (1280, 800), "red").save(red := tmp_path / "red.png")
     shell.write_text(f"""#!/bin/sh
 printf '%s\\n' "$0" "$@" > {shlex.quote(str(tmp_path / "argv"))}
+echo "$DBUS_SESSION_BUS_ADDRESS" > {shlex.quote(str(tmp_path / "bus"))}
 for a; do case $a in
   --user-data-dir=*) l=$(ls -A "${{a#*=}}") && [ -z "$l" ] || exit 3 ;;  # fresh and empty
   --screenshot=*) cp {shlex.quote(str(red))} "${{a#*=}}" ;;
@@ -158,11 +159,13 @@ esac; done
     shell.chmod(0o755)
     monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path / "ms-playwright"))
     monkeypatch.delenv("TMUXRC_THUMB_BROWSER", raising=False)
+    monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/inherited")
     monkeypatch.setattr(S, "urlopen", lambda url, timeout: open(os.devnull))  # noqa: SIM115
     out = tmp_path / "thumb.webp"
     assert S.shoot("http://127.0.0.1:1/scratch/p/", out, tmp_path, 1234)
     argv = (tmp_path / "argv").read_text().splitlines()
     assert argv[0] == str(shell) and "--headless" in argv
+    assert (tmp_path / "bus").read_text() == "disabled:\n"  # off the session bus
     assert "--proxy-bypass-list=<-loopback>;127.0.0.1:1" in argv  # nothing else reachable
     profile = next(a for a in argv if a.startswith("--user-data-dir="))[16:]
     assert Path(profile).parent == Path(tempfile.gettempdir()) and not Path(profile).exists()
@@ -181,14 +184,19 @@ def test_a_browser_that_hangs_or_cannot_start_draws_nothing(tmp_path, monkeypatc
     assert S.render("http://127.0.0.1:1/scratch/p/") is None
     assert S.whole("http://127.0.0.1:1/scratch/p/", (390, 844), 2, dark=False) is None
     shell = tmp_path / "shell"  # starts, then dies at once (a missing library, say)
-    shell.write_text("#!/bin/sh\necho 'FATAL: No usable sandbox!' >&2\nexit 1\n")
+    shell.write_text(f"""#!/bin/sh
+echo "$DBUS_SESSION_BUS_ADDRESS" > {shlex.quote(str(tmp_path / "bus"))}
+echo 'FATAL: No usable sandbox!' >&2; exit 1
+""")
     shell.chmod(0o755)
     monkeypatch.undo()  # the real Popen, with only the shell and the preflight stubbed
+    monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/inherited")
     monkeypatch.setattr(S, "browser", lambda: str(shell))
     monkeypatch.setattr(S, "urlopen", lambda url, timeout: open(os.devnull))  # noqa: SIM115
     started = time.monotonic()
     assert S.whole("http://127.0.0.1:1/scratch/p/", (390, 844), 2, dark=False) is None
     assert time.monotonic() - started < 5  # not the whole 20s
+    assert (tmp_path / "bus").read_text() == "disabled:\n"  # attachments too, off the bus
     assert S.render("http://127.0.0.1:1/scratch/p/") is None
     assert "No usable sandbox" in caplog.text  # says why, not just "No preview"
 
