@@ -464,9 +464,11 @@ test("with no page a card has its agent's closing message, and with neither it s
     await page.waitForFunction(() => /Blank rows are dropped/.test(document.querySelector(".sbs-grid")?.textContent));
     assert.equal(await reply.locator("strong").textContent(), "Two");
     assert.equal(await reply.locator("b").count(), 0); // an agent's HTML stays text
-    const folded = (await reply.boundingBox()).height;
+    // Measured in one step: the repaint git's facts bring may replace the card mid-call.
+    const height = () => reply.evaluate((e) => e.getBoundingClientRect().height);
+    const folded = await height();
     await reply.locator("summary").click();
-    assert.ok((await reply.boundingBox()).height > folded);
+    assert.ok(await height() > folded);
     assert.equal(await card(1).locator(".sbs-now").textContent(), "Filtered the blank rows");
     assert.match(await card(2).textContent(), /It left no page and no closing message\./);
   } finally { await api.close(); }
