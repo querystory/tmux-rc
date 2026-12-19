@@ -15,7 +15,7 @@ import { overscroll, overscrollState, RESIST_PX, IDLE_MS } from "/m/overscroll.j
 import { dragToDismiss } from "/m/drag-dismiss.js";
 import { tmuxKey, inputQueue } from "/m/keys.js";
 import { setupSidebar, SHOW, SORTS } from "/m/sidebar.js";
-import { renderUsage, renderStrip, byUrgency, shownUsage, moreUsage, staleUsage, bareChip } from "/m/usage.js";
+import { renderUsage, renderStrip, quotaNext, byUrgency, shownUsage, moreUsage, staleUsage, bareChip } from "/m/usage.js";
 import { renderUsageView, usageDays } from "/m/usage-view.js";
 import { setupAccounts, bareNames } from "/m/accounts.js";
 import { setupRestore } from "/m/restore.js";
@@ -1359,6 +1359,15 @@ function render() {
     ({ "plan mode": "Plan mode", "accept edits": "Accept edits", "bypass permissions": "Bypass permissions" })[pane?.mode],
     pane?.agents ? `${pane.agents} agents` : ""].filter(Boolean);
   reconcile($("session-chips"), chips, (_, i) => i, () => document.createElement("span"), (node, value) => text(node, value));
+  // A quota-blocked agy pane's reason, and a restart on gcloud ADC where a launcher sets it up.
+  const next = quotaNext(pane, usage);
+  show("quota-next", !!(next?.why || next?.launcher)); show("quota-restart", !!next?.launcher);
+  text($("quota-why"), next?.why || "");
+  html($("quota-restart"), next?.launcher ? `${licon("power", 18)}<span>Restart on ${esc(next.launcher)}</span>` : "");
+  $("quota-restart").onclick = async () => {
+    try { await post("/api/windows", { session: pane.session, launcher: next.launcher, replace: [pane.pane_id, pane.birth] }); notice(`Restarting on ${next.launcher}.`, 4000); }
+    catch (error) { notice(`Could not restart: ${error.detail || error.message}`, 6000); }
+  };
   // The card holds a question's answers and a finished turn's offers alike.
   // A snoozed pane still shows its prompt and options here so you can answer or wake it.
   const asking = !!pane?.question && rawNeedsYou(pane), offers = offersOf(pane).filter(isCommand);

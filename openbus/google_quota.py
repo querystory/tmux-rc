@@ -195,9 +195,19 @@ def _signed_in(home: Path) -> float:
         return 0
 
 
-def _adc(tool: str, env: dict) -> bool:
+def adc(tool: str, env: dict) -> bool:
     """An agy pane signed in by gcloud ADC: it neither uses nor refreshes the keyring login."""
     return tool == "antigravity" and env.get("AGY_ADC_AUTH", "").lower() in ("1", "true")
+
+
+def credits_off() -> bool:
+    """Whether agy leaves the account's Google One AI credits unused: its useG1Credits
+    setting is off unless set, and agy writes nothing while it is off, so a spent pool blocks
+    a pane with credits still in the account. False with no agy settings to read."""
+    try:
+        return not json.loads((AGY_DIR / "settings.json").read_text()).get("useG1Credits")
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -233,7 +243,7 @@ class GoogleQuota:
         """Every signed-in login, keyed by email, with the panes on it: each CLI's own slot
         whether or not a pane runs it, so the meters show before one starts. An agy pane
         on gcloud ADC (AGY_ADC_AUTH) is not on that login."""
-        envs = [(t, e, p) for t, e, p in envs if not _adc(t, e)]
+        envs = [(t, e, p) for t, e, p in envs if not adc(t, e)]
         homes = {Path.home(), *(_home(e) for t, e, _ in envs if t == "gemini")}
         self._homes |= homes
         # Gemini CLI's keyring slot is machine-wide like agy's: every home is on one login,
