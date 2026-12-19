@@ -17,8 +17,8 @@ type antigravityNote struct {
 	internal   bool // a subagent's
 }
 
-// antigravityNotes are those of the last listing, by conversation ID.
-var antigravityNotes map[string]antigravityNote
+// antigravityNotes are those of the last listing, by app folder and conversation ID.
+var antigravityNotes map[string]map[string]antigravityNote
 
 // ReadAntigravity parses a conversation's transcript. What the person typed is wrapped
 // in a USER_REQUEST tag, followed by context the CLI adds for the model.
@@ -51,7 +51,7 @@ func ReadAntigravity(path string) (Session, error) {
 	if len(s.Messages) == 0 { // or a subagent the CLI has not listed as one yet
 		return Session{}, errNotIndexed
 	}
-	note := antigravityNotes[s.ID]
+	note := antigravityNotes[antigravityRoot(path)][s.ID]
 	s.Cwd, s.Title = note.cwd, note.title
 	// Even with no directory known: agy opens a conversation from any.
 	s.ResumeArgv = antigravityResume(s.ID)
@@ -65,16 +65,34 @@ func antigravityIdentity(path string) (id, parent string) {
 	return filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(path)))), ""
 }
 
-// antigravitySessions leaves subagents out: which conversation started one is only in
-// the CLI's SQLite files, and they hold nothing a person typed.
+// antigravityRoot is the app folder (<dir> above) a transcript is in.
+func antigravityRoot(path string) string {
+	return filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(path)))))
+}
+
+// antigravitySessions lists every account's conversations, as claudeSessions does.
 func antigravitySessions() ([][]string, error) {
-	var err error
-	if antigravityNotes, err = readAntigravityNotes(); err != nil {
+	antigravityNotes = map[string]map[string]antigravityNote{}
+	var out [][]string
+	var errs []error
+	for _, dir := range antigravityDirs() {
+		found, err := antigravityConversations(dir)
+		out, errs = append(out, found...), append(errs, err)
+	}
+	return out, errors.Join(errs...)
+}
+
+// antigravityConversations leaves subagents out: which conversation started one is only
+// in the CLI's SQLite files, and they hold nothing a person typed.
+func antigravityConversations(dir string) ([][]string, error) {
+	notes, err := readAntigravityNotes(dir)
+	if err != nil {
 		return nil, err
 	}
+	antigravityNotes[dir] = notes
 	// Not find: beside its transcript, a conversation's folder holds whatever the agent
 	// made there, whole dependency trees included.
-	brain := filepath.Join(antigravityDir(), "brain")
+	brain := filepath.Join(dir, "brain")
 	conversations, err := os.ReadDir(brain)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -84,7 +102,7 @@ func antigravitySessions() ([][]string, error) {
 		if !c.IsDir() {
 			continue
 		}
-		if antigravityNotes[c.Name()].internal { // and if indexed before the listing said so, no longer
+		if notes[c.Name()].internal { // and if indexed before the listing said so, no longer
 			if rm := os.Remove(indexPath("antigravity", "", c.Name())); rm != nil && !errors.Is(rm, os.ErrNotExist) {
 				return nil, rm
 			}
@@ -100,7 +118,7 @@ func antigravitySessions() ([][]string, error) {
 // keep theirs, and the notes don't say when they learned them.
 func antigravityStale(transcript string) bool {
 	id, _ := antigravityIdentity(transcript)
-	note := antigravityNotes[id]
+	note := antigravityNotes[antigravityRoot(transcript)][id]
 	e, err := ReadEntry(indexPath("antigravity", "", id))
 	return err != nil || e.Harness != "antigravity" || e.ID != id || e.Source != transcript || e.Cwd != note.cwd || e.Title != note.title || !slices.Equal(e.ResumeArgv, antigravityResume(id))
 }
@@ -110,7 +128,7 @@ func antigravityStale(transcript string) bool {
 // workspaces), and the directory its last prompt was typed in. Each that has a word on
 // a conversation's directory replaces what the ones before it said. It is unknown when
 // none names a usable directory, or when the surest that speaks names several.
-func readAntigravityNotes() (map[string]antigravityNote, error) {
+func readAntigravityNotes(dir string) (map[string]antigravityNote, error) {
 	var listing struct {
 		Conversations map[string]struct {
 			Summary struct {
@@ -121,7 +139,7 @@ func readAntigravityNotes() (map[string]antigravityNote, error) {
 		}
 	}
 	var latest map[string]string
-	cache := filepath.Join(antigravityDir(), "cache")
+	cache := filepath.Join(dir, "cache")
 	if err := errors.Join(readJSON(filepath.Join(cache, "last_conversations.json"), &latest),
 		readJSON(filepath.Join(cache, "conversation_metadata.json"), &listing)); err != nil {
 		return nil, err
@@ -143,7 +161,7 @@ func readAntigravityNotes() (map[string]antigravityNote, error) {
 		}
 		notes[id] = note
 	}
-	err := scanLines(filepath.Join(antigravityDir(), "history.jsonl"), func(line []byte) error {
+	err := scanLines(filepath.Join(dir, "history.jsonl"), func(line []byte) error {
 		var r struct{ ConversationID, Workspace string }
 		if json.Unmarshal(line, &r) == nil && r.ConversationID != "" && r.Workspace != "" {
 			note := notes[r.ConversationID]
@@ -173,9 +191,13 @@ func readJSON(path string, v any) error {
 // RunningAntigravity lists open conversations: an agy process holds presence/<id>.lock
 // open, locked, for the one it shows, and leaves the file behind when it exits.
 func RunningAntigravity() (map[string]Running, error) {
-	return openTranscripts("agy", filepath.Join(antigravityDir(), "presence"), ".lock", antigravityProcess, func(path string) string {
+	var presence []string
+	for _, dir := range antigravityDirs() {
+		presence = append(presence, filepath.Join(dir, "presence"))
+	}
+	return openTranscripts("agy", ".lock", antigravityProcess, func(path string) string {
 		return strings.TrimSuffix(filepath.Base(path), ".lock")
-	})
+	}, presence...)
 }
 
 // antigravityProcess reads the conversation an agy command line resumes. An agy holding
@@ -195,7 +217,12 @@ func antigravityProcess(argv []string) (session string, r role) {
 	return "", opener
 }
 
-func antigravityDir() string {
+// antigravityDirs are the app folders of every account: ~/.gemini's, then each
+// ~/.gemini-<name>'s, the folder agy's undocumented --gemini_dir flag gives another
+// account (openbus/antigravity.py). Should agy stop honouring the flag, those folders
+// just stop changing; what is in them is still indexed.
+func antigravityDirs() []string {
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".gemini", "antigravity-cli")
+	more, _ := filepath.Glob(filepath.Join(home, ".gemini-*", "antigravity-cli"))
+	return append([]string{filepath.Join(home, ".gemini", "antigravity-cli")}, more...)
 }
