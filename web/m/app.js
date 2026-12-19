@@ -5,7 +5,7 @@ import { setupLiveMode } from "/m/live.js";
 import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, block } from "/m/composer.js";
 import { answerBody, pickCursorRow, STALE, UNTAKEN } from "/cursor-pick.js";
 import { setupPush } from "/push.js";
-import { linkGroups, askLink, askPrs } from "/pr-links.js";
+import { linkGroups, askLink, askPrs, prKey } from "/pr-links.js";
 import { needsYou, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, newestFirst, stillOnPane, paneName, AGENT_TOOLS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, loadedAssetVersion } from "/m/pane-model.js";
 import { tabIcon } from "/tab-icon.js";
 import { digestHtml } from "/m/digest.js";
@@ -1497,7 +1497,7 @@ function renderRichContent(pane) {
   accounts.paneCard(pane, $("signin-section"));
   // The link the question asks you to open leads its card instead of waiting in Links.
   const asks = pane?.question && needsYou(pane), ask = asks ? askLink(pane) : null, about = asks ? askPrs(pane) : [];
-  const asked = (link) => about.some((pr) => pr.href.toLowerCase() === link.href.toLowerCase());
+  const asked = (link) => about.some((pr) => prKey(pr.href) === prKey(link.href));
   const all = linkGroups(pane, pageLinks(pane)), [links, pages] = [all.screen, all.pages].map((list) => list.filter((link) => link.href !== ask?.href));
   const prs = all.prs.toSorted((a, b) => asked(b) - asked(a)); // what the question is about first, so it is in view
   renderLinks($("ask-link"), [...ask && !asked(ask) ? [ask] : [], ...about], true);
