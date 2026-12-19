@@ -1798,7 +1798,7 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 .sb-prs:not(:empty) { --in: 31px; padding: 0 10px 6px 41px; }
 .pane-card .sb-prs:not(:empty) { --in: 68px; padding: 0 16px 8px 84px; }
 .sb-prs > .pr-entry + .pr-entry { border-top: 1px solid color-mix(in oklab, var(--amber) 25%, transparent); }
-.sb-prs .pr-name[aria-expanded="false"] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; line-height: 1.35; }
+.sb-prs .pr-name:has([aria-expanded="false"]) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; line-height: 1.35; }
 .sb-prs .pr-row:has([aria-expanded="false"]) :is(.pr-chips, .pr-thumb) { display: none; } /* a card is short: they are a tap away */
 .sb-prs > .pr-entry:has(> .pr-body) { width: calc(100% + var(--in)); margin: 4px 0 4px calc(-1 * var(--in)); padding: 2px 12px 0; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .sb-prs .pr-row:has([aria-expanded="false"]) .pr-s { padding: 0; background: none; font-size: 12.5px; }
@@ -1824,9 +1824,10 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 .pr-head, .pr-wide { display: none; }
 :is(.prs-view, .link-group) .pr-entry { border-top: 1px solid var(--line); }
 .pr-row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 1px 10px; align-items: center; min-height: 54px; padding: 7px 0; }
-.pr-row .pr-name { display: block; width: 100%; height: auto; min-height: 0; padding: 0; border: 0; background: none; box-shadow: none; color: var(--fg); font-size: 14px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pr-row .pr-name[aria-expanded="true"] { white-space: normal; }
-.pr-name::after { content: ""; position: absolute; inset: 0; } /* the whole line opens it */
+.pr-row .pr-name { display: block; color: var(--fg); font-size: 14px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pr-row .pr-name:has([aria-expanded="true"]) { white-space: normal; }
+.pr-row button.pr-open { position: absolute; inset: 0; min-height: 0; padding: 0; background: none; } /* the whole line opens it, and a hover never paints over it */
+.pr-ref { position: relative; z-index: 1; } /* above that: #N opens it on GitHub */
 .pr-meta { grid-column: 1; display: flex; align-items: baseline; gap: 8px; white-space: nowrap; }
 .pr-meta > * { flex: none; }
 .pr-meta > .pr-from { flex: 0 1 auto; position: relative; z-index: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
