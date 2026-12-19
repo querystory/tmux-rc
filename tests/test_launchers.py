@@ -357,6 +357,8 @@ ADC = [{"label": "Antigravity", "command": "agy", "icon": "antigravity"},
 @pytest.mark.parametrize(("activity", "birth", "tmux_says", "launcher", "personal", "status"), [
     ("quota_blocked", "111", "", "Antigravity (gcloud)", True, 200),
     ("running", "111", "", "Antigravity (gcloud)", True, 409),
+    ("quota_blocked/signed_out", "111", "", "Antigravity (gcloud)", True, 409),  # sign in instead
+    ("quota_blocked/no_credit", "111", "", "Antigravity (gcloud)", True, 409),  # or add credit
     ("quota_blocked", "222", "", "Antigravity (gcloud)", True, 409),
     ("quota_blocked", "111", "", "Antigravity", True, 409),  # not an ADC launcher (any more)
     ("quota_blocked", "111", "", "Antigravity (gcloud)", False, 409),  # agy gone, or on ADC
@@ -373,7 +375,8 @@ def test_a_quota_blocked_pane_restarts_on_a_launcher(monkeypatch, activity, birt
     calls = []
     monkeypatch.setattr(T, "_run", lambda argv: calls.append(argv) or tmux_says)
     monkeypatch.setattr(S.plan_usage, "personal_agy", lambda pid: personal and pid == "111")
-    state = {"pane_id": "%9", "activity": activity, "birth": "111"}
+    activity, _, block = activity.partition("/")
+    state = {"pane_id": "%9", "activity": activity, "birth": "111", "block": block or None}
     S.app.state.watcher = type("W", (), {"states": [state],
                                          "pane_parse_valid": lambda self, pane_id: True,
                                          "request_reparse": lambda self, pane_id: None})()

@@ -1944,6 +1944,7 @@ def new_window(body: NewWindowBody, request: Request):
                       if pane and s.get("pane_id") == pane.id), {})
         if not (pane and pane.pid == body.replace[1] == state.get("birth")
                 and pane.session == body.session and state.get("activity") == "quota_blocked"
+                and not state.get("block")  # signed out or out of credit: a restart won't help
                 and app.state.watcher.pane_parse_valid(pane.id)):  # not a card kept from before
             _refuse(request, "new_window", detail, 409, "that pane is no longer quota-blocked")
         if not _adc_launcher(entry["command"]):  # the config changed since the card was drawn
