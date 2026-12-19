@@ -1247,6 +1247,11 @@ def is_interpreter(cmd: str) -> bool:
     return cmd in INTERPRETERS or cmd == "python" or cmd.startswith("python3")
 
 
+def executable(pid: int | str) -> str:
+    """The name a process runs under, as tmux's pane_current_command gives the foreground's."""
+    return os.path.basename(proc_read(pid, "cmdline").partition("\0")[0])
+
+
 def program(pid: int | str) -> str:
     """The program a process runs: its argv[0], or the script or -m module an interpreter
     runs. bun/node: the word after it. Python: past its own switches, which may share a

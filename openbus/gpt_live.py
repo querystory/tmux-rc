@@ -31,7 +31,7 @@ from . import live, live_providers
 # so the entry states its own hint rather than letting a per-1M card be rendered for a model
 # that does not bill that way.
 ENTRY = live_providers.LiveModel(
-    label="GPT-Live 1.1", model="gpt-live-1.1", backend="openai",
+    label="GPT-Live 1.2", model="gpt-live-1.2", backend="openai",
     flags={"hint": "OpenAI · $0.05/min + backend"},
 )
 BACKEND = "gpt-5.6-luna"
