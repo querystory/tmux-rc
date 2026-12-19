@@ -1367,9 +1367,10 @@ def test_forwarding_an_image_to_choices_is_held(monkeypatch, check):
     assert _forward(meter, ws)["status"] == ("rejected" if check else "error")
     assert events == []
     if not check:
-        session = _dispatch(_FC(args={"pane_id": "%1", "text": "hi", "press_enter": True}),
-                            monkeypatch)[2]
+        *_, session, typed = _dispatch(
+            _FC(args={"pane_id": "%1", "text": "hi", "press_enter": True}), monkeypatch)
         assert session.responses[0][1]["status"] == "error"
+        assert typed == []
 
 
 def _timeout(*_a):

@@ -1299,16 +1299,13 @@ def test_claude_code_takes_a_message_at_its_box(program):
 @pytest.mark.usefixtures("program")
 def test_a_screen_read_before_it_changed_is_read_again(_screen, monkeypatch):
     """A box may have opened since the last read: the pane is read now and that read
-    decides. With no read in time the last valid read decides, and with none, it is held."""
+    decides. With no read in time, it is held: the last read predates the screen."""
     monkeypatch.setattr(push, "FRESH_READ_SECONDS", 0.5)
     w = Watcher()
     w.states = [{**waiting(), "activity": "running", "parsed_at": 0}]
     _screen[0] = box("rm -r build")
-    assert typed_held(w, "%1") is None  # no read in time: the last one shows no choices
+    assert typed_held(w, "%1") == push.UNREAD  # no read in time, though the last showed none
     assert w.reparsed == ["%1"]
-    w.parse_valid = False
-    assert typed_held(w, "%1") == push.UNREAD  # and no valid read at all: held
-    w.parse_valid = True
 
     shown = box("rm -r build")
 

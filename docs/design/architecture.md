@@ -346,12 +346,13 @@ be a regex on each agent's chrome, which breaks the day an agent redraws it. The
 the read lagging the screen: a box that opened after the last read. So when the screen
 has changed since it was read, the pane is read again before the message goes, and that
 read decides. It is not compared with the screen again: a working agent keeps printing
-output (its whole-second clock alone is ignored), so no read would ever match, and holding on a moving screen held every
-message to every busy agent, the most common time to type to one. With no read in time
-the last valid read decides, and with none at all the message is held; with no model at
-all (`TMUXRC_NO_LLM`) nothing reads choices, so nothing is held. That costs a few seconds
-and one read on a message to a busy pane, and nothing on one to a pane sitting still. A box opening between
-the last read and the keys going in can still take the Enter: tmux has no
+output (its whole-second clock alone is ignored), so no read would ever match, and
+holding on a moving screen held every message to every busy agent, the most common time
+to type to one. With no read in time the message is held as unread, with Send anyway on
+the phone and a retry for Live Mode; with no model at all (`TMUXRC_NO_LLM`) nothing
+reads choices, so nothing is held. That costs a few seconds and one read on a message to
+a busy pane, and nothing on one to a pane sitting still. A box opening between the last
+read and the keys going in can still take the Enter: tmux has no
 compare-and-send, the same gap a tapped answer has.
 
 **The check is on the server**, so the pane composer, a sidebar Reply, a scratch page's

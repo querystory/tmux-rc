@@ -491,7 +491,7 @@ def typed_held(watcher, pane_id: str) -> str | None:
     not trusted either way (a box may have opened, or closed, since): the pane is read
     again and that read decides, even if the screen moved on during it, since a working
     agent keeps printing output and a moving screen is no question. With no read in
-    time the last one decides; with none at all, or no capture, the message is held. With
+    time, or no capture, the message is held. With
     no model (TMUXRC_NO_LLM) nothing reads choices: it goes. Runs in a worker thread."""
     def card() -> dict:
         return next((s for s in watcher.states if s.get("pane_id") == pane_id), {})
@@ -517,10 +517,8 @@ def typed_held(watcher, pane_id: str) -> str | None:
         watcher.request_reparse(pane_id)
         while ((state := card()).get("parsed_at", 0) < asked
                or not watcher.pane_parse_valid(pane_id)):
-            if time.monotonic() >= until:  # no read in time: the last valid one decides
-                if not watcher.pane_parse_valid(pane_id):
-                    return UNREAD
-                break
+            if time.monotonic() >= until:  # no read in time: what is on it is unknown
+                return UNREAD
             time.sleep(0.2)
     question = state.get("question")
     return PICKS if isinstance(question, dict) and question.get("answer_style") in (
