@@ -347,8 +347,12 @@ What it costs, and why it is still worth it:
   nothing deletes one. That is the fallback: a single account, as before.
 - **Commands `agy` runs see `SSH_TTY`** and may act as if remote (no browser opened, say).
 - **No session default and no side-by-side pick.** A tmux variable cannot add a flag after
-  a program, so an Antigravity account is picked per window in the + menu, and a side-by-side
-  run starts `agy` on its default account (a run's wrapper script hides where the flag would go).
+  a program, so an Antigravity account is picked per window in the + menu when two or more
+  are signed in; with one that is not `~/.gemini`, the server puts the window on it. A tmux
+  session on gcloud (`AGY_ADC_AUTH`) runs `agy` on its project with no pick, and only a
+  launcher that runs `agy` itself as one simple command is offered accounts, since the flag
+  is added last. A side-by-side run starts `agy` on its default account (a run's wrapper
+  script hides where the flag would go).
 - **Signing in is done in a window**, not in the Add account sheet: run
   `SSH_TTY=1 agy --gemini_dir ~/.gemini-<name> login --no-browser`, open the link it prints
   and paste the code back. The dir then shows up by itself, named by its login's email,
