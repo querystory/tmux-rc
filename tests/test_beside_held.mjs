@@ -141,12 +141,13 @@ test("multi-chunk besideHeld preserves colors, wraps, and boundary URLs with exa
   }
 
   // Open color meeting a default-style chunk in both directions (wraps=false and wraps=true)
-  // must reset at the boundary; compare against a hand-built capture with explicit reset.
+  // must reset at the boundary (preserving joinWrapped's separator side); compare against
+  // a hand-built capture with explicit reset.
   const red = "\x1b[31mred-0\nred-1";
   const plain = "plain-0\nplain-1";
   for (const wraps of [false, true]) {
     const sep = wraps ? "" : "\n";
-    const expected = render(`${red}\x1b[0m${sep}${plain}`);
+    const expected = render(`${red}${sep}\x1b[0m${plain}`);
     // Append default-style chunk below open-red held rows.
     const down = besideHeld(plain, red, true, wraps);
     assert.deepEqual(landed(render(red), down, true), expected, `append default after red wraps=${wraps}`);
@@ -157,6 +158,21 @@ test("multi-chunk besideHeld preserves colors, wraps, and boundary URLs with exa
     assert.deepEqual(render(down.raw), expected);
     assert.deepEqual(render(up.raw), expected);
   }
+
+  // Preserving separator before `\x1b[0m` keeps URL-wrap heuristics identical across color
+  // changes: prepending a 2-row colored wrapped URL stays linked, and appending 2 full-width
+  // plain rows after colored text does not glue row 2 onto row 1's complete URL.
+  const twoRowRedUrl = `\x1b[31m${"a".repeat(36)} https://ex.com/part1\n${"b".repeat(57)}`;
+  const prep = besideHeld(twoRowRedUrl, "plain tail", false, false);
+  const prepShown = landed(render("plain tail"), prep, false);
+  assert.equal(hrefs(prepShown)[0], `https://ex.com/part1${"b".repeat(57)}`);
+  assert.equal(hrefs(prepShown)[1], `https://ex.com/part1${"b".repeat(57)}`);
+
+  const twoRowPlain = `${"a".repeat(36)} https://ex.com/exact\n${"b".repeat(57)}`;
+  const app = besideHeld(twoRowPlain, "\x1b[31mcolored header", true, false);
+  const appShown = landed(render("\x1b[31mcolored header"), app, true);
+  assert.equal(hrefs(appShown)[1], "https://ex.com/exact");
+  assert.equal(hrefs(appShown)[2], undefined);
 
   // A URL whose "://" is split across a wraps=true join must still linkify (bypassing no-URL fast path).
   const split = besideHeld("\x1b[33m//ex.com/path\nnext", "\x1b[33msee https:", true, true);
