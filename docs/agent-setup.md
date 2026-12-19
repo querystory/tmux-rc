@@ -10,7 +10,9 @@ tmux-rc recognises Claude Code, Codex, Gemini CLI, Antigravity CLI (`agy`), Open
 omp, Freehand (`freehand`), GitHub Copilot CLI (`copilot`), Grok Build (`grok`) and Qwen Code
 (`qwen`) ([how well each is supported](agents.md)), and the **+** menu launches each of them. A
 `TMUXRC_LAUNCHERS` list (variants such as a pinned model) replaces that default menu, so it must
-name every agent it should offer. Anything else is read as a shell.
+name every agent it should offer. Devin, Amp, Droid (Factory), Kiro (`kiro-cli`) and Auggie are
+named and in the **+** menu too, but untested, since each needs a vendor account. Anything else
+is read as a shell.
 
 One of these that isn't installed sits under **Try another agent…** at the bottom of the **+**
 menu instead, if this machine has what installs it (npm and Node, uv, or curl and bash).
