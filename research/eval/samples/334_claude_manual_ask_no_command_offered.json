@@ -1,0 +1,15 @@
+{
+  "description": "Synthetic: a finished auto-mode turn sums up a PR and asks the user for two things: to check a page by hand or allow web fetches in the session, and who should review. An earlier tool call shows Claude Code's own blocked-action notice naming a slash command. The ask is manual: waiting on the user with a question, and no tap-to-send offer, since the final message hands over no command (the notice's slash command is not one, least of all as a \"! \" bash command).",
+  "current_command": "claude",
+  "capture": "\u001e[visible screen]\u001f\n● Fetching the shop's test page to check the new price tags.\n\n● fetch(https://shop.example.com/tags)\n  ⎿  1 action blocked by auto mode · /permissions to review\n\n● The fetch was blocked, so I can't check the page myself.\n\n● PR #42 is open: price tags now round to the nearest 5 cents, and the tests pass.\n\n  Still needed from you:\n  1. A look at the tags: open https://shop.example.com/tags, or allow web fetches in this\n     session and I'll check them.\n  2. Who should review the PR.\n\n✻ Worked for 2m 10s · done 4:12 PM\n\n────────────────────────────────────────────────────────────────────────────────────────────\n❯ \n────────────────────────────────────────────────────────────────────────────────────────────\n  ~/src/corner-shop on round-tags | Opus 5.5 | dev@example.com\n  session: +40/-6 lines · 22% ctx · 18m · $1.30\n  ⏵⏵ auto mode on (shift+tab to cycle)",
+  "expected": {
+    "tool": "claude",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "question": {
+      "answer_style": "text"
+    },
+    "headline": "PR #42 open; asking the user to check the price tags and name a reviewer",
+    "offers": null
+  }
+}
