@@ -203,11 +203,19 @@ def _home(env: dict) -> Path:
     return Path(env.get("GEMINI_CLI_HOME") or env.get("HOME") or Path.home())
 
 
-def _where(tool: str, env: dict) -> Path:
-    """The dir a pane's login is kept for: an agy pane's account dir (plan_usage.google_envs
-    reads it into the flag's key), a Gemini CLI pane's .gemini."""
-    return Path(env.get(antigravity.FLAG) or antigravity.default()) if tool == "antigravity" \
-        else _home(env) / ".gemini"
+def _where(tool: str, env: dict) -> Path | None:
+    """The dir a pane's login is kept for: a Gemini CLI pane's .gemini; an agy pane's account
+    dir (plan_usage.google_envs reads it into the flag's key) when SSH_TTY agrees, as agy
+    reads the keyring without it and the dir's token file with it (antigravity.py). So a dir
+    without SSH_TTY is on the default's keyring login, and the default with it on no
+    account's."""
+    if tool != "antigravity":
+        return _home(env) / ".gemini"
+    default = antigravity.default()
+    config = Path(env.get(antigravity.FLAG) or default)
+    if bool(env.get("SSH_TTY")) == (config != default):
+        return config
+    return None if env.get("SSH_TTY") else default
 
 
 def _signed_in(home: Path) -> float:
@@ -268,7 +276,9 @@ class GoogleQuota:
         # Only file logins are per home.
         shared = self.read(ITEMS["gemini"])
         gemini = sorted(self._homes)  # a closed pane's home keeps its login till it expires
-        groups = [*(("antigravity", [d]) for d in sorted({antigravity.default(), *agy_dirs})),
+        live = {_where(t, e) for t, e, _ in envs if t == "antigravity"} - {None}
+        agy = sorted({antigravity.default(), *agy_dirs, *live})
+        groups = [*(("antigravity", [d]) for d in agy),
                   *([("gemini", gemini)] if shared else [("gemini", [h]) for h in gemini])]
         out: dict[tuple[str, str], dict] = {}
         for tool, group in groups:

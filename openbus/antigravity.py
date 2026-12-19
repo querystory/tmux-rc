@@ -59,8 +59,8 @@ def pinnable(cmd: str) -> bool:
     """Whether a launcher's agy can be put on an account, by the flag added last: one simple
     command that runs agy itself (past any VAR=value, and `exec` or `command`), not a wrapper
     that could drop the flag (`sh -c`, `env`, a pipe or comment), with nothing the shell
-    expands (`$`), naming no dir flag and no `--` of its own, and not on gcloud ADC, which
-    bills a project rather than a plan."""
+    expands (`$`), naming no dir flag and no `--` of its own, setting no SSH_TTY (which picks
+    the login), and not on gcloud ADC, which bills a project rather than a plan."""
     try:
         words = shlex.split(cmd)
     except ValueError:  # a quote left open
@@ -70,4 +70,4 @@ def pinnable(cmd: str) -> bool:
     lead, run = words[:at], words[at + (words[at:at + 1] in (["exec"], ["command"])):]
     return (not set(cmd) & set("|&;<>()#`$\n") and Path(next(iter(run), "")).name == "agy"
             and not any(w == "--" or w.partition("=")[0] in (FLAG, FLAG[1:]) for w in run)
-            and not any(w.startswith("AGY_ADC_AUTH=") for w in lead))
+            and not any(w.startswith(("AGY_ADC_AUTH=", "SSH_TTY=")) for w in lead))

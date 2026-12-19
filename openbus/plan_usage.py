@@ -38,7 +38,7 @@ USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 CLAUDE_WINDOWS = {"five_hour": ("5h", 5 * 3600), "seven_day": ("7d", 7 * 86400)}
 ENV = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"}
 # The Google CLIs' processes, and the variables that pick their login (google_quota).
-GOOGLE_ENV = {"antigravity": ("agy", ("HOME", "AGY_ADC_AUTH")),
+GOOGLE_ENV = {"antigravity": ("agy", ("HOME", "AGY_ADC_AUTH", "SSH_TTY")),
               "gemini": ("gemini", ("HOME", "GEMINI_CLI_HOME", "GOOGLE_CLOUD_PROJECT",
                                     "GOOGLE_CLOUD_PROJECT_ID"))}
 OMP = ["usage", "--json", "--provider", "anthropic"]  # ~1s; every provider takes ~15s

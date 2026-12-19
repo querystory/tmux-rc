@@ -860,6 +860,7 @@ def test_an_antigravity_account_is_a_dir_its_flag_runs_on(client, home, monkeypa
     path = {**os.environ, "PATH": f"{bin_dir}:/usr/bin:/bin"}
     assert antigravity.pinnable("agy -p 'Explain --gemini_dir'")  # a prompt, not the flag
     assert antigravity.pinnable("command agy")
+    assert not antigravity.pinnable("SSH_TTY= agy")  # the keyring's login, not the account's
     for fixed in ("agy --gemini_dir", "agy ${F:---gemini_dir=/x}"):  # a flag it may name itself
         assert not antigravity.pinnable(fixed)
     for launcher in ("exec agy --model m", "X=1  ~/bin/agy --model m"):  # any form sh runs
@@ -918,6 +919,7 @@ def test_an_antigravity_conversation_moves_with_what_its_database_has_not_saved(
         live.close()
     copied = dst / antigravity.DATA
     assert [p.name for p in (copied / "conversations").iterdir()] == [f"{SID}.db"]  # no log
+    assert (copied / f"conversations/{SID}.db").stat().st_mode & 0o077 == 0  # private
     with contextlib.closing(sqlite3.connect(copied / f"conversations/{SID}.db")) as db:
         assert db.execute("SELECT said FROM steps").fetchall() == [("plan a bird feeder",)]
     assert (copied / f"brain/{SID}/.system_generated/logs/transcript.jsonl").exists()
@@ -1017,7 +1019,7 @@ def test_each_antigravity_account_meters_its_own_login(home):
         "token": {"access_token": "k", "expiry": "2099-01-01T00:00:00Z"},
         "id_token_email": "me@example.org"}).encode())
     (home / ".gemini" / antigravity.DATA).mkdir(parents=True)
-    envs = [("antigravity", {antigravity.FLAG: str(home / ".gemini-work")}, "%1"),
+    envs = [("antigravity", {antigravity.FLAG: str(home / ".gemini-work"), "SSH_TTY": "1"}, "%1"),
             ("antigravity", {antigravity.FLAG: str(home / ".gemini")}, "%2")]
     found = quota.accounts(envs, [home / ".gemini-work"])
     assert {k: (a["homes"], a["panes"]) for (t, k), a in found.items() if t == "antigravity"} == {
@@ -1054,3 +1056,32 @@ def test_an_antigravity_conversation_holding_only_its_lock_is_open(home, tmp_pat
             assert accounts.running(session, work, [str(p.pid)])
         finally:
             p.stdin.close()
+
+
+def test_an_agy_pane_is_metered_on_the_login_ssh_tty_gives_it(home):
+    """A dir without SSH_TTY reads the keyring, the default with it no account's token, and a
+    live dir no Accounts refresh has saved yet still counts."""
+    work, default = home / ".gemini-live", home / ".gemini"
+    _agy(home, ".gemini-live", "kay@example.org")
+    (default / antigravity.DATA).mkdir(parents=True)
+    quota = google_quota.GoogleQuota(read=lambda item: json.dumps({
+        "token": {"access_token": "k", "expiry": "2099-01-01T00:00:00Z"},
+        "id_token_email": "me@example.org"}).encode())
+    envs = [("antigravity", {antigravity.FLAG: str(work), "SSH_TTY": "1"}, "%1"),
+            ("antigravity", {antigravity.FLAG: str(work)}, "%2"),
+            ("antigravity", {antigravity.FLAG: str(default), "SSH_TTY": "1"}, "%3")]
+    found = quota.accounts(envs)
+    assert {k: a["panes"] for (t, k), a in found.items() if t == "antigravity"} == {
+        "kay@example.org": ["%1"], "me@example.org": ["%2"]}
+
+
+def test_no_agy_move_into_a_gcloud_session(home, moving, monkeypatch):
+    from dataclasses import replace
+    _agy(home, ".gemini", "me@example.org")
+    _agy(home, ".gemini-w", "kay@example.org")
+    pane, session, files = S._pane_session("%9", "1", SID)
+    monkeypatch.setattr(S, "_pane_session", lambda *_: (
+        pane, replace(session, harness="antigravity", root=home / ".gemini"), files))
+    monkeypatch.setattr(T, "show_env", lambda session=None: {"AGY_ADC_AUTH": "true"})
+    r = moving(".gemini-w")
+    assert r.status_code == 409 and "gcloud" in r.json()["detail"]

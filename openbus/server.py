@@ -1555,6 +1555,16 @@ def new_window(body: NewWindowBody, request: Request):
     return _opened(pane_id)
 
 
+ADC_ACCOUNT = ("This tmux session runs Antigravity on gcloud (AGY_ADC_AUTH), which bills the "
+               "project, not an account.")
+
+
+def _agy_adc(session: str | None) -> bool:
+    """Whether agy in a new window of `session` runs on gcloud ADC (tmux's environment)."""
+    return google_quota.adc("antigravity", {**tmux.show_env(),
+                                            **(tmux.show_env(session) if session else {})})
+
+
 def _on_account(entry: dict, account: str | None, session: str | None = None
                 ) -> str | list[str] | None:
     """The launcher's command, pinned to `account` (a listed profile's dir) if one is
@@ -1562,11 +1572,9 @@ def _on_account(entry: dict, account: str | None, session: str | None = None
     default to fall back on, goes on its one signed-in account when it has one and that is
     not ~/.gemini; but in a tmux session on gcloud ADC, which bills the project, on none."""
     provider = entry.get("provider")
-    adc = provider == "antigravity" and google_quota.adc(provider, {
-        **tmux.show_env(), **(tmux.show_env(session) if session else {})})
+    adc = provider == "antigravity" and _agy_adc(session)
     if adc and account:
-        raise HTTPException(409, "This tmux session runs Antigravity on gcloud (AGY_ADC_AUTH), "
-                                 "which bills the project, not an account.")
+        raise HTTPException(409, ADC_ACCOUNT)
     if account is None and provider == "antigravity" and not adc:
         lone = [p for p in accounts.profiles() if p["provider"] == provider and p["signed_in"]]
         account = lone[0]["dir"] if len(lone) == 1 and not lone[0]["default"] else None
@@ -2377,6 +2385,8 @@ def _move(pane_id: str, body: MoveBody, request: Request):
         _refuse(request, "move_session", detail, 409, "the session is already on that account")
     if body.replace and body.resume_existing:
         _refuse(request, "move_session", detail, 400, "replace or resume, not both")
+    if to == "antigravity" and _agy_adc(pane.session):  # it would start on gcloud, not there
+        _refuse(request, "move_session", detail, 409, ADC_ACCOUNT)
     # Before copying anything, and on the PATH the window inherits: its session's own, if
     # it sets one, else the tmux server's.
     env = tmux.show_env(pane.session)

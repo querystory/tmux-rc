@@ -570,6 +570,7 @@ def _snapshot(src: Path, dst: Path) -> None:
     def waited(status: int, *_) -> None:
         if status in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED) and time.monotonic() > deadline:
             raise TimeoutError("the conversation's database stayed locked: try again")
+    dst.touch(0o600)  # sqlite would create it by the umask: a conversation stays private
     try:
         with contextlib.closing(sqlite3.connect(f"{src.as_uri()}?mode=ro", uri=True)) as db, \
                 contextlib.closing(sqlite3.connect(dst)) as out:
