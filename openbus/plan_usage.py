@@ -524,7 +524,7 @@ class PlanUsage:
                      **({"name": account["name"]} if account.get("name") else {}),
                      # Only the keyring login is metered, never an ADC pane, which bills a project.
                      **({"credits_off": True} if tool == "antigravity"
-                        and google_quota.credits_off() else {}),
+                        and google_quota.credits_off(*account.get("homes", [])[:1]) else {}),
                      "panes": account["panes"], "error": error,
                      "as_of": newest * 1000 if rows and account["error"] else None,
                      "windows": [self._window(tool, key, row, now, past) for row in rows]}
