@@ -138,13 +138,14 @@ class PRTitles:
                 continue
             key = (pr["repo"].lower(), pr["number"])
             expires, info = self._cache.get(key, (0, None))
-            # One named since its absence was proven shows, unknown, and is checked for that
-            # mention when the entry is next due; the absence stands for older mentions.
-            if (info or {}).get("state") == "MISSING" \
-                    and (pr.get("seen") or 0) > (info.get("seen") or 0):
+            # An absence proven for a mention is final for it, never looked up again (its
+            # number is no PR); one named since shows, unknown, and is checked when due.
+            missing = (info or {}).get("state") == "MISSING"
+            proven = missing and (pr.get("seen") or 0) <= (info.get("seen") or 0)
+            if missing and not proven:
                 info = None
-            if (not self._closed and expires <= now and key not in self._pending
-                    and len(self._pending) < 2):
+            if (not self._closed and not proven and expires <= now
+                    and key not in self._pending and len(self._pending) < 2):
                 try:
                     self._pending[key] = self._pool.submit(_lookup, *key, self._stopping,
                                                           pr.get("seen"))
@@ -152,7 +153,7 @@ class PRTitles:
                     # stop() runs on the event loop while enrich() runs in a worker.
                     if not self._closed:
                         raise
-            if (info or {}).get("state") == "MISSING":
+            if proven:
                 continue  # never there: no link worth showing
             title = (info or {}).get("title")  # a draft marked ready stops being one
             out.append({**pr, **({"title": title} if title else {}),
