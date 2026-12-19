@@ -271,27 +271,20 @@ the menu was drawn for, and it is audited with the session id and the target dir
 
 ## Moving a session to another agent
 
-Pane "…" → **Move to another agent…** carries a conversation to another harness — either as
-an **AI Handoff** (across all supported harnesses, see
-[cross-harness handoff](cross-harness-handoff.md)) or as a **Full transcript** port between
-Claude Code and Codex on one of the other agent's signed-in accounts. It shares the move
-endpoint and guardrails (bound to the live incarnation and session, one move at a time, the
-PATH check, a new window in the same session and cwd, audit logging, never a kill), except
-that closing the old window is left manual after either cross-agent method so unsent drafts
-in the source composer are never submitted; **Exit the old pane** remains available for
-same-agent account moves. An earlier plan sent a short handoff file instead; the
-conversation itself replaced it once Codex's importer turned out to be scriptable with a
-session's path.
+Pane "…" → **Move to another agent…** offers two methods. **AI Handoff**, the default, starts
+any agent on a short brief the person edits first; it has its own endpoints and
+[design](cross-harness-handoff.md). **Full transcript**, described here, carries a Claude Code
+conversation to Codex, or a Codex one to Claude Code, on one of the other agent's signed-in
+accounts. It uses the account move's endpoint and guarantees (one request bound to the
+incarnation and session, one move at a time, the PATH check, a new window in the same session
+and cwd, the audit, never a kill); only what lands on the target differs. After either method
+the old pane is closed by hand.
 
-In **Full transcript** mode (Claude Code ↔ Codex), the target gets the conversation
-itself, not a summary (**AI Handoff** instead sends an editable summary brief, and
-screen-based handoffs may omit off-screen history; see
-[cross-harness handoff](cross-harness-handoff.md)). For Full transcript moves, Claude Code →
-Codex carries the person's messages and the replies word for word, while Codex → Claude Code
-fits long threads to a budget (dropping older middle turns and keeping only the beginning of
-individual oversized turns, including the first request). Both directions carry each tool
-call and result as a text note (a result cut to 4,000 characters), and leave reasoning
-behind, since each vendor signs or encrypts its own:
+The target gets the conversation itself, not a summary. The person's messages and the
+replies carry over word for word, each tool call and result as a text note (a result cut to
+4,000 characters), and reasoning stays behind, since each vendor signs or encrypts its own.
+Those are the rules of Codex's own Claude Code importer, and both directions follow them, so
+the history reads the same either way:
 
 - **Claude Code → Codex** calls that importer rather than reimplementing it: tmux-rc runs a
   short-lived `codex app-server` on stdio, asks it to import the transcript, and resumes the
@@ -305,10 +298,9 @@ behind, since each vendor signs or encrypts its own:
   project folder Claude Code keeps for the cwd, and resumes it with `claude --resume`. The
   person's messages come from Codex's events, since its user-role items also carry the
   context Codex injects. A long thread keeps its first message and the newest turns that
-  fit about 100k tokens (cutting individual oversized turns, including the first request, to
-  their beginning), with a note where turns were left out or shortened, so the first Claude
-  turn stays affordable. Claude's transcript format is undocumented, which is the risk of
-  this direction; a writer this small is cheap to follow when it changes.
+  fit about 100k tokens, with a note where turns were left out, so the first Claude turn
+  stays affordable. Claude's transcript format is undocumented, which is the risk of this
+  direction; a writer this small is cheap to follow when it changes.
 
 Writing structured tool calls instead of notes was rejected: a model that "remembers"
 calling a tool it does not have, under another vendor's schema, is worse off than one told
@@ -317,10 +309,8 @@ the quota that running out of is a main reason to move.
 
 Crossing vendors is a consent decision, unlike an account move. The last step of the sheet
 says the conversation, tool output included, goes from one vendor to the other, and gives
-the transcript's size; nothing is sent before that tap. AI-compacted handoff across all
-seven harnesses, editable briefs, target-only compaction, and fallback to AI Handoff when
-native import fails (opening the handoff configuration screen and requiring a separate
-confirmation before sending) are designed in [cross-harness handoff](cross-harness-handoff.md).
+the transcript's size; nothing is sent before that tap. If the import fails the move is
+refused, nothing is opened, and the sheet offers AI Handoff instead.
 
 ## Safety
 

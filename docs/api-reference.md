@@ -49,8 +49,8 @@ shaped for the phone and carries only the events new since the last parse.
 | `POST /api/panes/{id}/rename` | Rename the pane, its session, or both |
 | `POST /api/panes/{id}/close` | Kill the window that contains the pane |
 | `GET`/`POST /api/panes/{id}/expunge` | Preview, then kill the window and delete the agent session's local files ([design](design/expunge.md)) |
-| `POST /api/panes/{id}/move`, `/exit` | Copy a session to another account, port between Claude Code and Codex, or launch any harness with an AI-compacted handoff brief (`mode: "handoff"`); `/exit` types `/exit` into the old pane after a bound Claude/Codex account move (cross-harness handoff leaves the old pane open for manual close so unsent drafts are never submitted) ([accounts](design/agent-accounts.md), [handoff](design/cross-harness-handoff.md)) |
-| `GET /api/panes/{id}/handoff/options`, `POST /api/panes/{id}/handoff/preview` | Available target harnesses and source metadata for handoff; build an editable AI handoff brief via the daemon LLM or target-only headless compaction |
+| `POST /api/panes/{id}/move`, `/exit` | Resume the agent session on another account, or port it between Claude Code and Codex; type `/exit` into the pane an account move left behind ([design](design/agent-accounts.md)) |
+| `GET /api/panes/{id}/handoff/options`, `POST .../handoff/preview`, `POST .../handoff` | What a pane can hand off and to which agents; write an editable brief; start the chosen agent on the reviewed brief ([design](design/cross-harness-handoff.md)) |
 
 ### Sessions, accounts, workspace
 

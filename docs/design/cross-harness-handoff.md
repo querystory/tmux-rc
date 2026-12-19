@@ -5,84 +5,53 @@ Builds on [agent accounts](agent-accounts.md) ("Moving a session to another agen
 
 ## Why
 
-The first cross-agent move (`openbus/agent_move.py`) translates transcripts natively between
-Claude Code and Codex. That works when verbatim history is wanted, but leaves three gaps:
+The Claude Code ↔ Codex port (`openbus/agent_move.py`) carries a conversation verbatim. That
+leaves three gaps: the other five agents tmux-rc runs have no move at all, a long transcript
+costs the new vendor's quota in full on its first turn, and a failed import used to end with
+nothing opened. A short brief, written by a model and checked by the person, covers all three.
 
-- **Harness coverage:** tmux-rc watches and launches seven harnesses (Claude Code, Codex,
-  omp, OpenCode, Freehand, Gemini CLI, Antigravity). Maintaining private format writers for
-  all seven means chasing fourteen undocumented JSONL and SQLite schemas across CLI upgrades.
-- **Cold-cache quota shock and context rot:** Crossing vendors drops prompt-cache hits to
-  zero on turn one. Sending 100k+ raw tokens into a new vendor burns its quota immediately
-  and brings stale dead ends along with it.
-- **Fragility without fallback:** If Codex's experimental importer times out or Claude's
-  undocumented JSONL rules reject a long project path, the move used to fail with nothing
-  opened.
+## Design
 
-## Design: hybrid handoff with universal read, zero private writers
+**AI Handoff** is the default for "Move to another agent…", from and to any of the seven. The
+verbatim port stays one tap away as **Full transcript**, and offers the handoff if it fails.
 
-**AI Handoff** is the default for "Move to another agent…". The existing Claude ↔ Codex
-native port stays available one tap away as **Full transcript**, and any native import
-failure offers a one-tap **Fall back to AI Handoff** instead of ending at an error.
-
-1. **Read-only extraction off disk (plus screen fallback):** Claude Code, Codex, omp,
-   Freehand, Gemini CLI, and Antigravity read local transcripts off disk when the live
-   foreground process proves which conversation is open. When no transcript can be verified
-   for the pane (a fresh turn, an unbound Codex pane, or **OpenCode**, whose session picker
-   switches conversations in-process without a per-pane session file), handoff falls back to
-   `tmux capture-pane` (the visible screen plus up to 2,000 scrollback rows, capped at
-   32,000 characters, disclosed in the consent screen and marked trimmed when cut —
-   scrollback can include earlier terminal output still in that pane, and off-screen
-   OpenCode history does not carry over). Zero tokens are spent on the source account,
-   which is critical when moving off an exhausted plan.
-2. **Deterministic grounding:** Live `cwd`, git branch, `HEAD`, `git status --short`,
-   `git diff --stat`, pull request links, title, and the read-only source transcript path are
-   assembled directly by Python (with `GIT_OPTIONAL_LOCKS=0` and hooks/fsmonitor disabled).
-   The model never has to guess repo state, and the new agent can pull exact earlier output
-   from the source transcript on demand.
-3. **3-zone evidence selection:** Rather than dropping the middle of a long thread, the
-   extractor keeps turn 1 (up to 8k chars), subsequent human steering messages (up to 4k chars
-   each, 40k total), the newest 12 turns (up to 8k chars each), and sampled middle assistant
-   conclusions within a 160k-character budget, flagging `truncated` whenever any turn is cut
-   or omitted.
-4. **Two compaction backends, disclosed before send:**
-   - **Daemon LLM (default):** Uses the daemon's configured model (`openbus/llm.py`,
-     tagged `kind="handoff"`, with off-screen transcript content redacted from trace logs and
-     `TMUXRC_QSDEBUG` OTLP exports). Fast (~3s), cheap, and spends zero plan quota. Compatible
-     endpoints disclose their configured host rather than protocol name.
-   - **Target only:** Runs verified isolated target CLIs inside an empty temporary working
-     directory with hooks, plugins, MCP servers, and tools disabled
-     (`codex exec --ephemeral --sandbox read-only --ignore-user-config --disable hooks --disable plugins --disable shell_tool --disable apps -c mcp_servers={}`,
-     `claude -p --no-session-persistence --strict-mcp-config --setting-sources "" --settings '{"disableAllHooks": true}' --disable-slash-commands --tools ""`)
-     and a minimal environment so transcripts never touch a third vendor or project
-     customizations. Harnesses without verified isolated compaction do not offer target-only
-     compaction.
-5. **Human-in-the-loop review:** Following Sourcegraph Amp's handoff lesson, the brief opens
-   in an editable text area before launching so the user can correct a detail or steer the
-   next step with an optional focus note and optional model pick.
-6. **Inline delivery + private archive:** The brief is capped at 10 KB and passed inline as
-   the target harness's opening prompt (reusing `side_by_side.AGENTS`), so strict sandboxed
-   agents receive it without reading outside `cwd` and tmux's 16 KB argv cap is respected.
-   A `0600` copy and lineage entry are kept under `$XDG_STATE_HOME/tmux-rc/handoffs/`
-   (entries and briefs older than 30 days are pruned on handoff activity, and Expunge
-   removes a session's briefs and lineage rows immediately) — never inside the git working
-   tree, where a stray `HANDOFF.md` could leak into a public commit.
+1. **Reading the source.** Claude Code and Codex are read from their transcripts, once the
+   pane's running agent shows which conversation is its own. omp, OpenCode, Freehand, Gemini
+   CLI and Antigravity are read from the **screen only**: what is visible plus up to 2,000
+   scrollback rows, at most 32,000 characters. So is a Claude or Codex pane whose conversation
+   can't be told or has no turn saved. The sheet says which it will be before anything is sent,
+   and marks a cut source as trimmed. No tokens are spent on the source account, which matters
+   most when its plan is used up.
+2. **Choosing what to send.** The transcript is streamed, never held whole. It keeps the first
+   ask, the newest turns, the person's later messages and a sample of the replies between,
+   within about 160,000 characters.
+3. **Facts come from code.** Working directory, git branch, status and diff stat, pull requests
+   and the transcript's path are added by tmux-rc, so the model never has to guess them.
+4. **Two compactors, named before sending.** The daemon's configured model (the default, which
+   spends no plan quota), or the target's own CLI, so no third vendor sees the transcript. The
+   CLI runs in an empty folder with tools, hooks, plugins and MCP servers off; only Claude Code
+   and Codex can be isolated that way. A handoff's text never reaches the model trace log.
+5. **The person edits the brief**, at most 10 kB, before anything starts. The server launches
+   only a brief it is given. It is the new agent's opening prompt, so a sandboxed agent needs
+   no file outside its folder.
+6. **Nothing is saved.** The brief lives in the new agent's own conversation and nowhere else,
+   so there is no archive to expire or for Expunge to find.
 
 ## Safety
 
-- **Untrusted transcript data:** The compaction prompt frames `<transcript>` and `<screen>`
-  as untrusted historical data; target-only compaction disables tools or enforces read-only
-  sandboxing so prompt injections in tool output cannot execute.
-- **Non-destructive:** The source pane stays untouched and is always closed manually by the
-  user (never via automated `/exit` keystrokes that could submit an unsent draft).
-- **No silent failover:** Moving across vendors is always user-initiated with explicit vendor
-  disclosure.
+- **Bound to what was shown.** Preview and launch name the pane's process, agent process,
+  conversation and account (its real path); if any differs by then, nothing is sent or opened.
+- **Transcripts are untrusted.** The prompt marks them as data, and the target compactor has no
+  tools for an injected instruction to use.
+- **The source pane is left alone** and closed by hand: typing `/exit` could submit a draft.
 
 ## Alternatives rejected
 
-- **Writing native session files for all 7 harnesses:** High ongoing maintenance across
-  undocumented formats while keeping cold-cache token shock.
-- **Source-agent self-handoff (`/handoff` typed into the source pane):** Fails when the
-  source account is out of quota or mid-turn.
-- **Writing `HANDOFF.md` inside the repository:** Pollutes `git status` and risks committing
-  private session notes to public repositories.
-- **Automatic failover on 100% quota:** Crossing vendors is a billing and privacy choice.
+- **Transcript readers for the other five agents.** None keeps its transcript open while it
+  runs, so which of many saved conversations a pane is showing can't be proved, and guessing
+  would send the wrong one to another vendor. A reader belongs here once its agent offers a
+  link that holds on a live pane.
+- **Writing every agent's native session files.** Seven undocumented formats to follow.
+- **Asking the source agent to write the brief.** Fails when it is out of quota or mid-turn.
+- **A `HANDOFF.md` in the repository.** One `git add` from publishing private notes.
+- **Moving by itself at 100% quota.** Crossing vendors is the person's billing and privacy choice.

@@ -146,21 +146,19 @@ test("fallback opens configure without sending, review enforces 10 kB limit, and
       if (url.endsWith("handoff/preview")) {
         return {
           brief: "Handoff from Claude Code:\nFix valve.py",
-          bytes: 38,
           source_turns: 14,
           used_screen: false,
           truncated: false,
-          source_account: "/srv/accounts/claude-a",
           vendors: ["Anthropic", "Google Gemini", "OpenAI"],
         };
       }
-      if (url.endsWith("/move") && body.mode === "native") {
+      if (url.endsWith("/move")) {
         const err = new Error("Codex's importer refused it");
         err.status = 409;
         err.detail = "Codex's importer refused it";
         throw err;
       }
-      if (url.endsWith("/move")) return { pane_id: "%77", warning: "history not saved" };
+      if (url.endsWith("/handoff")) return { pane_id: "%77", started: true };
       return { ok: true };
     },
     accounts: {
@@ -184,12 +182,11 @@ test("fallback opens configure without sending, review enforces 10 kB limit, and
   assert.equal(box.hidden, false);
   assert.match(box.innerHTML, /Build handoff brief/);
 
-  // Switch to Full transcript -> trigger failure -> fallback button appears; native sends agent_token
+  // Switch to Full transcript -> trigger failure -> fallback button appears
   box.querySelector('[data-mode="native"]').onclick();
   await box.querySelector("[data-native-go]").onclick();
-  const nativeCall = calls.find((c) => c[0] === "POST" && c[1].endsWith("/move") && c[2].mode === "native");
-  assert.equal(nativeCall[2].agent_token, "claude:4243:100");
-  assert.equal(nativeCall[2].source_account, "/srv/accounts/claude-a");
+  const nativeCall = calls.find((c) => c[0] === "POST" && c[1].endsWith("/move"));
+  assert.deepEqual(nativeCall[2], { dir: "/home/u/.codex", birth: "4242", session_id: "sess-1", agent: "codex" });
   assert.match(box.innerHTML, /Fall back to AI Handoff/);
 
   // Tapping fallback MUST NOT send any network request — it opens AI Handoff config first
@@ -223,12 +220,11 @@ test("fallback opens configure without sending, review enforces 10 kB limit, and
   assert.equal(overEl.hidden, true);
   await launchBtn.onclick();
 
-  const moveCall = calls.find((c) => c[0] === "POST" && c[1].endsWith("/move") && c[2].mode === "handoff");
-  assert.ok(moveCall, "expected handoff move POST");
+  const moveCall = calls.find((c) => c[0] === "POST" && c[1].endsWith("/handoff"));
+  assert.ok(moveCall, "expected handoff POST");
   assert.match(moveCall[2].brief, /Keep brass valve/);
   assert.equal(moveCall[2].agent_token, "claude:4243:100");
   assert.equal(moveCall[2].source_account, "/srv/accounts/claude-a");
-  assert.match(byId.get("move-what").textContent, /history not saved/);
 
   // Done screen offers only navigation and leaves closing the old window manual (never calls /exit)
   const doneChoices = byId.get("move-choices").children;
@@ -315,7 +311,7 @@ test("pending slow launch returns Go to new window and withholds Exit the old pa
       if (url.endsWith("handoff/preview")) {
         return { brief: "Handoff from omp:\nCheck vent", bytes: 28, source_turns: 0, used_screen: true, truncated: false, vendors: ["OpenAI"] };
       }
-      return { pane_id: "%88", started: false, warning: "Codex is still starting" };
+      return { pane_id: "%88", started: false };
     },
     accounts: {
       refresh: async () => true,
@@ -339,5 +335,5 @@ test("pending slow launch returns Go to new window and withholds Exit the old pa
   const choices = byId.get("move-choices").children;
   assert.equal(choices.length, 1);
   assert.match(choices[0].innerHTML, /Go to the new window/);
-  assert.match(byId.get("move-what").textContent, /Codex is still starting/);
+  assert.match(byId.get("move-what").textContent, /has not finished starting yet/);
 });

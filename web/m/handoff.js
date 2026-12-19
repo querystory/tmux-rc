@@ -1,6 +1,6 @@
 // Cross-harness session handoff sheet (docs/design/cross-harness-handoff.md):
-// Default = AI-compacted editable brief across all 7 harnesses (zero source-quota burn),
-// with opt-in Full transcript port for Claude <-> Codex and one-tap fallback on failure.
+// an AI-compacted, editable brief for any agent, or the full transcript for Claude <-> Codex,
+// which offers the brief when it fails.
 import { esc } from "./pane-model.js";
 
 export const BRIEF_LIMIT = 10_000;
@@ -231,6 +231,16 @@ export function setupHandoff({ request, post, accounts, licon, notice, paneUrl, 
     };
   }
 
+  // What the sheet was drawn for: the server refuses if the pane holds anything else by now.
+  const bound = () => ({
+    birth: S.pane.birth,
+    agent: S.target.key,
+    dir: S.account?.dir || "",
+    agent_token: S.options.agent_token,
+    session_id: S.options.session_id,
+    source_account: S.options.source_account,
+  });
+
   async function buildPreview() {
     const mine = seq;
     S.error = "";
@@ -239,13 +249,8 @@ export function setupHandoff({ request, post, accounts, licon, notice, paneUrl, 
     if (btn) btn.textContent = "Building brief…";
     try {
       const r = await post(paneUrl(S.pane.pane_id, "handoff/preview"), {
-        birth: S.pane.birth,
-        agent: S.target.key,
-        dir: S.account?.dir || "",
-        session_id: S.options.session_id || "",
-        agent_token: S.options.agent_token || "",
-        source_account: S.options.source_account || "",
-        expected_evidence: S.options.evidence_kind || "",
+        ...bound(),
+        expected_evidence: S.options.evidence_kind,
         compactor: S.compactor,
         focus: S.focus,
       }, NO_TIMEOUT);
@@ -308,22 +313,13 @@ export function setupHandoff({ request, post, accounts, licon, notice, paneUrl, 
     const btn = box.querySelector("[data-launch]");
     if (btn) btn.textContent = "Starting…";
     try {
-      const r = await post(paneUrl(S.pane.pane_id, "move"), {
-        mode: "handoff",
-        dir: S.account?.dir || "",
-        birth: S.pane.birth,
-        session_id: S.options.session_id || "",
-        agent_token: S.options.agent_token || "",
-        source_account: S.preview?.source_account || S.options.source_account || "",
-        expected_evidence: S.options.evidence_kind || "",
-        agent: S.target.key,
-        compactor: S.compactor,
-        focus: S.focus,
+      const r = await post(paneUrl(S.pane.pane_id, "handoff"), {
+        ...bound(),
         brief: S.brief,
         model: S.model || null,
       }, NO_TIMEOUT);
       if (mine !== seq || !S) return;
-      renderDone(r.pane_id, r.warning, r.started !== false);
+      renderDone(r.pane_id, r.started !== false);
     } catch (error) {
       if (mine !== seq || !S) return;
       S.error = error.status === undefined ? "Connection lost; check for a new window before trying again." : (error.detail || error.message);
@@ -341,16 +337,13 @@ export function setupHandoff({ request, post, accounts, licon, notice, paneUrl, 
     if (btn) btn.textContent = "Moving…";
     try {
       const r = await post(paneUrl(S.pane.pane_id, "move"), {
-        mode: "native",
         dir: S.account?.dir || "",
         birth: S.pane.birth,
         session_id: S.options.session_id,
-        agent_token: S.options.agent_token || "",
-        source_account: S.options.source_account || "",
         agent: S.target.key,
       }, NO_TIMEOUT);
       if (mine !== seq || !S) return;
-      renderDone(r.pane_id, r.warning, r.started !== false);
+      renderDone(r.pane_id, r.started !== false);
     } catch (error) {
       if (mine !== seq || !S) return;
       S.nativeError = error.status === undefined
@@ -362,15 +355,14 @@ export function setupHandoff({ request, post, accounts, licon, notice, paneUrl, 
     }
   }
 
-  function renderDone(newPaneId, warning = "", started = true) {
+  function renderDone(newPaneId, started = true) {
     const t = S.target, acct = S.account;
     $("move-title").textContent = started ? `Moved to ${t.label}` : `Starting ${t.label}`;
-    const note = warning ? ` Note: ${warning}.` : "";
     // Cross-harness moves always leave the source pane untouched for manual close so an unsent
     // draft in the source composer is never submitted by automated keystrokes.
     const lead = started
-      ? `${t.label} is running it${acct ? ` on ${acct.name}` : ""} in a new window. Close the old window manually when you are ready.${note}`
-      : `${t.label} was opened${acct ? ` on ${acct.name}` : ""} in a new window, but has not finished starting yet. Check the new window before closing the old one manually.${note}`;
+      ? `${t.label} is running it${acct ? ` on ${acct.name}` : ""} in a new window. Close the old window manually when you are ready.`
+      : `${t.label} was opened${acct ? ` on ${acct.name}` : ""} in a new window, but has not finished starting yet. Check the new window before closing the old one manually.`;
     showChoices(lead, [["Go to the new window", "", () => go(newPaneId)]]);
   }
 
