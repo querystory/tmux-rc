@@ -1589,6 +1589,13 @@ def test_codex_text_question_without_a_composer_is_not_typed(monkeypatch):
         result = classify(_pane("node"), shown, asked)
         assert "question" not in result and result["copyables"] == code
         assert (result["activity"], result["waiting_on"]) == ("waiting", "external")
+    # Reply buttons made for a question that is then dropped leave its offer standing.
+    said = screen.replace("Welcome", "Say No to skip it.\n\nWelcome", 1)
+    def offered(_system, text):
+        return {**asked(_system, text), "offers": ["No"]}
+    result = classify(_pane("node"), said, offered,
+                      replies_fn=lambda *_: {"options": ["Yes, log in", "No, skip"]})
+    assert "question" not in result and result["offers"] == ["No"]
     # Read as text all the same: no answer_style, or a menu of the numbered steps.
     for style in ({}, {"answer_style": "menu", "options": ["Open this page", "Type in"]}):
         styled = {"question": {"prompt": "Enter code ABCD-12345", **style}}
@@ -1983,11 +1990,12 @@ def test_an_offer_that_is_a_reply_buttons_opening_answer_is_dropped(replies):
     make, _ = replies
     ask = 'You said "No, not yet" before. Say "push" and I will. Should I publish it now?'
     def read(offers, buttons=("Yes, publish it", "No, wait")):
-        model = {"question": {"prompt": "Should I publish it now?", "answer_style": "text"},
-                 "offers": offers}
+        model = {"question": {"prompt": "Should I publish it now?", "answer_style": "text",
+                              "free_text": 1}, "offers": offers}  # no field opens: dropped
         return classify(_pane("claude"), _auto_screen(ask), _llm(model),
                         replies_fn=make({"options": list(buttons)}))
-    assert read(["no", "push"])["offers"] == ["push"]
+    out = read(["no", "push"])
+    assert out["offers"] == ["push"] and "free_text" not in out["question"]
     assert "offers" not in read(["No"])
     assert read(["No, not yet"])["offers"] == ["No, not yet"]  # says more than "No"
     for buttons in (["Yes, publish it", "No thanks"], ["Yes\u2014publish it", "No\u2014wait"]):

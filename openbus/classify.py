@@ -1720,6 +1720,7 @@ def classify(  # noqa: PLR0913
             and (options := _reply_options(
                 _card_line(question.get("ask"), ASK_MAX) or asked.strip(), replies_fn))):
         question["options"] = generated = options
+        question.pop("free_text", None)  # neither button opens the agent's own text field
     if result.get("tool") == "claude" and _tabbed_panel_open(visible):
         # Authoritative over the model, a failed parse included: the screen is a settings
         # panel, so nothing is asked. Only a turn the model saw still running stays running
@@ -1996,7 +1997,8 @@ def classify(  # noqa: PLR0913
         result.pop("working_prs", None)
     # A one-word offer that opens a reply button the card still shows ("no" beside "No,
     # wait") is that answer again; "publish" beside "Yes, publish and notify" is another.
-    if generated and result.get("question") is question and question.get("options") == generated:
+    shown = result.get("question")
+    if generated and isinstance(shown, dict) and shown.get("options") == generated:
         heads = [[_opening(o)] for o in generated]
         if offers := [o for o in result.pop("offers", ()) if _words(o) not in heads]:
             result["offers"] = offers
