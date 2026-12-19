@@ -67,9 +67,9 @@ def list_price(model: str) -> tuple[float, float]:
                 _UNPRICED)
 
 
-# The daemon's own model, whose price the environment can set.
-_IN_PER_M = float(os.environ.get("TMUXRC_IN_PER_M", list_price(_MODEL)[0]))
-_OUT_PER_M = float(os.environ.get("TMUXRC_OUT_PER_M", list_price(_MODEL)[1]))
+# The daemon's own model's price, where the environment sets one; else its list price, now.
+_IN_PER_M = float(v) if (v := os.environ.get("TMUXRC_IN_PER_M")) else None
+_OUT_PER_M = float(v) if (v := os.environ.get("TMUXRC_OUT_PER_M")) else None
 _COMPAT_IN_PER_M = float(os.environ.get("TMUXRC_IN_PER_M", "0"))
 _COMPAT_OUT_PER_M = float(os.environ.get("TMUXRC_OUT_PER_M", "0"))
 
@@ -670,9 +670,11 @@ def one_sentence(prompt: str, kind: str = "summary") -> str | None:
 
 def rates(model: str | None = None) -> tuple[float, float]:
     """USD per 1M tokens, in and out, of a `model` a call named, now; with none, _MODEL's."""
-    if model in {None, _MODEL}:
-        return _IN_PER_M, _OUT_PER_M
-    return list_price(model)
+    listed = list_price(model or _MODEL)
+    if model not in {None, _MODEL}:
+        return listed
+    return (listed[0] if _IN_PER_M is None else _IN_PER_M,
+            listed[1] if _OUT_PER_M is None else _OUT_PER_M)
 
 
 def _tokens_cost(resp, model: str | None = None) -> tuple[int, int, int, float]:
