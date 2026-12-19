@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { renderUsage, renderStrip, staleUsage, byUrgency, shownUsage, moreUsage, quotaNext, HIGH_PCT } from "../web/m/usage.js";
+import { renderUsage, renderStrip, staleUsage, byUrgency, shownUsage, moreUsage, quotaNext, HIGH_PCT, logo } from "../web/m/usage.js";
+import { badge } from "../web/m/accounts.js";
+import { LOGOS } from "../web/m/pane-model.js";
 
 const w = (window, pct, limit_at = null) => ({ window, pct, limit_at });
 const ACCOUNTS = [
@@ -130,4 +132,12 @@ test("a quota-blocked agy pane names why from its own login's meters and offers 
   assert.equal(quotaNext(pane, [{ ...login, panes: ["%8"] }]), null); // on ADC already: no metered login
   assert.equal(quotaNext({ ...pane, activity: "running" }, [login]), null);
   assert.equal(quotaNext({ ...pane, tool: "claude" }, [login]), null);
+});
+
+test("Plan usage's chip leads with its provider's logo, so two accounts on one email tell apart", () => {
+  const p = { provider: "codex", name: "sam@example.com", tilde: "~/.codex", color: 2 };
+  const [claude, codex] = ["claude", "codex"].map((provider) => badge({ ...p, provider }, "", logo(provider)));
+  assert.notEqual(claude, codex);
+  assert.match(codex, new RegExp(`^<span class="acct-badge"[^>]*><img src="${LOGOS.codex}"[^>]*><i class="acct-dot"[^>]*></i><span>sam@example\\.com</span></span>$`));
+  assert.doesNotMatch(badge(p), /<img/); // the chip elsewhere is unchanged
 });
