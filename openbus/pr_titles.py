@@ -37,14 +37,16 @@ _PR_QUERY = ("query($owner:String!,$name:String!,$number:Int!){repository(owner:
              "{pullRequest(number:$number){title state isDraft}}}")
 
 
-def fetch_pr(repo: str, number: int, stopping: Event | None = None) -> dict | None:
+def fetch_pr(repo: str, number: int, stopping: Event | None = None,
+             seen: float | None = None) -> dict | None:
     """The PR's title and state; state MISSING only when GitHub itself answers that the
     repository has no such PR (a bare #N about another repo lands on the pane's own).
     None for every failure that proves nothing: network, auth, rate limit, a repository
     this login cannot see. With an export of GitHub configured (pr_export.py) it is read
-    there instead, at no API cost."""
+    there instead, at no API cost, and `seen` (when the pane first named it) lets the
+    export disprove it."""
     if pr_export.configured():
-        return pr_export.shared().title(repo, number)
+        return pr_export.shared().title(repo, number, seen)
     owner, _, name = repo.partition("/")
     stdout = run_gh(["api", "graphql", "-f", f"query={_PR_QUERY}", "-f", f"owner={owner}",
                      "-f", f"name={name}", "-F", f"number={number}"], 8, stopping)
@@ -64,6 +66,12 @@ def fetch_pr(repo: str, number: int, stopping: Event | None = None) -> dict | No
         }
     except (ValueError, AttributeError, LookupError, TypeError):
         return None
+
+
+def _lookup(repo: str, number: int, stopping: Event, seen: float | None) -> dict | None:
+    """fetch_pr's answer, an absence stamped with the mention it was proven for."""
+    info = fetch_pr(repo, number, stopping, seen)
+    return {**info, "seen": seen} if (info or {}).get("state") == "MISSING" else info
 
 
 def read_prs(refs: list[tuple[str, int]], fields: str) -> dict[tuple[str, int], dict]:
@@ -130,15 +138,22 @@ class PRTitles:
                 continue
             key = (pr["repo"].lower(), pr["number"])
             expires, info = self._cache.get(key, (0, None))
-            if (not self._closed and expires <= now and key not in self._pending
-                    and len(self._pending) < 2):
+            # An absence proven for a mention is final for it, never looked up again (its
+            # number is no PR); one named since shows, unknown, and is checked when due.
+            missing = (info or {}).get("state") == "MISSING"
+            proven = missing and (pr.get("seen") or 0) <= (info.get("seen") or 0)
+            if missing and not proven:
+                info = None
+            if (not self._closed and not proven and expires <= now
+                    and key not in self._pending and len(self._pending) < 2):
                 try:
-                    self._pending[key] = self._pool.submit(fetch_pr, *key, self._stopping)
+                    self._pending[key] = self._pool.submit(_lookup, *key, self._stopping,
+                                                          pr.get("seen"))
                 except RuntimeError:
                     # stop() runs on the event loop while enrich() runs in a worker.
                     if not self._closed:
                         raise
-            if (info or {}).get("state") == "MISSING":
+            if proven:
                 continue  # never there: no link worth showing
             title = (info or {}).get("title")  # a draft marked ready stops being one
             out.append({**pr, **({"title": title} if title else {}),

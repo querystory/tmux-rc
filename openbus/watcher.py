@@ -77,7 +77,7 @@ DEAD_SERVER_RETENTION = 30 * 86400
 # Bump when classification or the fingerprint changes meaning: stored cards then miss
 # their hash once and every pane is re-read, instead of restoring an older parser's card.
 # Its clocks stand while its screen does.
-CARD_VERSION = 190
+CARD_VERSION = 192
 # LLM parse cadence. We capture every tick (cheap, for the snapshot buffer) but only
 # PARSE when the content fingerprint CHANGED vs. the last parse (or on a forced reparse).
 # `changed` compares against _prev_fp, which is written only on a SUCCESSFUL parse — so a
@@ -1154,6 +1154,16 @@ class Watcher:
             s["prs"] = shown(known, s.get("working_prs"))
             if s.get("pane_id") in self._prs:  # a finished PR keeps its state, never read again
                 self._prs[s["pane_id"]] = known
+            # The PRs its question asks about, looked up the same way but kept out of the
+            # pane's own record: titled, and those found not to exist left out, while the
+            # parse's own list stands to be checked again.
+            q = s.get("question")
+            asked = (q.get("prs") if isinstance(q, dict) else None) or []
+            if asked := self._pr_titles.enrich([{**pr, "seen": s.get("parsed_at")}
+                                                for pr in asked]):
+                s["asked_prs"] = asked
+            else:
+                s.pop("asked_prs", None)
             if s["stale"]:  # the Stale view's overview lists them all, and its verdict reads them
                 s["stale"]["prs"] = self.session_prs(p.id, s["stale"]["session_id"])
                 said = {"headline": s.get("headline"),
@@ -1277,8 +1287,8 @@ class Watcher:
                 s.get("secret"),  # the composer mode: a tty change with an unchanged screen
                 bool(s.get("stale")),  # crossing the line moves the pane to Stale; idle as ever
                 (s.get("stale") or {}).get("verdict"),  # judged off the tick: lands on a later one
-                tuple(tuple(map(p.get, ("repo", "number", "title", "draft", "state")))
-                      for p in (s.get("prs") or [])),
+                *(tuple(tuple(map(p.get, ("repo", "number", "title", "draft", "state")))
+                        for p in (s.get(field) or [])) for field in ("prs", "asked_prs")),
                 # The card renders it, and a refresh can land with no other deck
                 # change (idle pane, cadence elapsed) — the hold must still return.
                 s.get("session_summary"),
@@ -1445,7 +1455,9 @@ class Watcher:
     def _accumulate_prs(self, pane_id: str, candidates: list[dict], pane=None) -> None:
         """Keep a bounded, most-recently-evidenced set of classifier-confirmed PR work, each
         tagged with the Claude session last seen on it: a new conversation in the same pane
-        must not inherit the last one's PRs into its stale verdict (_finish)."""
+        must not inherit the last one's PRs into its stale verdict (_finish), and with when it
+        was first seen: an export that doesn't list it, though it lists a PR of its repository
+        opened after then, disproves it (pr_export.Export.title)."""
         if not candidates:
             return
         sid = pane and (transcript.claude_session(pane) or {}).get("sessionId")
@@ -1455,7 +1467,8 @@ class Watcher:
             for pr in candidates:
                 key = (pr["repo"].lower(), pr["number"])
                 previous = indexed.pop(key, None)
-                indexed[key] = {**(previous or pr), **({"session": sid} if sid else {})}
+                indexed[key] = {**(previous or {**pr, "seen": time.time()}),
+                                **({"session": sid} if sid else {})}
             self._prs[pane_id] = list(indexed.values())[-MAX_PRS_PER_PANE:]
 
     def session_prs(self, pane_id: str, session_id: str) -> list[dict]:

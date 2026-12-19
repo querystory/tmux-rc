@@ -607,6 +607,18 @@ def test_working_prs_are_validated_bounded_and_deduped():
     )
 
 
+def test_a_questions_prs_are_grounded_as_working_prs_are():
+    asked = [{"repo": "acme/shop-app", "number": 7}, {"repo": "acme/guessed", "number": 8},
+             {"repo": "acme/ops", "number": 9}]
+    r = classify(_pane(), "Merge #7 and close acme/ops#9?", _llm(
+        {"activity": "waiting", "question": {"prompt": "Merge #7 and close acme/ops#9?",
+                                             "prs": asked}}), repository="acme/shop-app")
+    assert r["question"]["prs"] == [asked[0], asked[2]]
+    r = classify(_pane(), "Merge it?", _llm(
+        {"activity": "waiting", "question": {"prompt": "Merge it?", "prs": "#7"}}))
+    assert "prs" not in r["question"]
+
+
 def test_working_pr_repo_is_the_panes_origin_or_written_with_its_number():
     # A pane in a plain folder "demo" (no origin) whose agent opened acme/shop-app#215,
     # with other repos named elsewhere: the model guessed acme/demo from the folder and

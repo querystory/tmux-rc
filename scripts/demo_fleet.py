@@ -683,7 +683,8 @@ def _pane(i: int, line: str, window: int) -> dict:
         pane |= {"headline": extra, "status_line": extra, "session_summary": "",
                  "waiting_on": "user",
                  "question": {"prompt": extra, "options": text.split(",") if text else [],
-                              "answer_style": "text"}}
+                              "answer_style": "text"},
+                 "asked_prs": DETAIL.get(title, {}).get("prs", [])}  # it asks about each it has
     if title in STALE_PANES:
         days, mb = STALE_PANES[title]
         pane["stale"] = {"since": NOW - days * 86400, "rss": mb * 1_000_000, "cwd": pane["cwd"],
