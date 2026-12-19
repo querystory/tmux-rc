@@ -103,6 +103,7 @@ from . import (  # noqa: E402
     plan_usage,
     pr_export,
     pull_requests,
+    push,
     quick_read,
     report,
     restore,
@@ -3101,6 +3102,7 @@ async def _compose(pane_id: str, request: Request):
     if pane is None:
         raise HTTPException(404, "pane not found")
     segments, secret, birth, page, shot, view, head = [], None, None, None, None, "", b""
+    anyway = False
     # Multipart parsing finishes before delivery. Limits also bound the time a single
     # draft can occupy the pane lock; no client round trips happen inside that lock.
     async with request.form(max_files=16, max_fields=128, max_part_size=UPLOAD_MAX_BYTES) as form:
@@ -3140,6 +3142,8 @@ async def _compose(pane_id: str, request: Request):
                 shot = re.fullmatch(r"(\d{2,4})x(\d{2,4})@([1-3])( dark)?", value)  # WxH@dpr
             elif kind == "view" and isinstance(value, str):  # its path and query in the folder
                 view = value
+            elif kind == "anyway" and value == "1":  # the user saw it held, and sends it
+                anyway = True
             elif kind == "secret" and isinstance(value, str) and secret is None:
                 if len(value.encode()) > 4095:  # the tty's line, less its newline
                     raise HTTPException(413, "password too long")
@@ -3167,6 +3171,16 @@ async def _compose(pane_id: str, request: Request):
         png, height, full = drawn or (None, 0, 0)
         cut = [f" (screenshot cut at {height} of {full} px) "] if full > height else []
         segments[:0] = [line, *([(png, _stage_file(png, "image/png")), *cut] if png else [])]
+    # A message and its Enter at a picker answer it (push.typed_held): held, its staged
+    # files dropped (a rendered screenshot too: checked after it, as the screen may change
+    # meanwhile), and the phone says why and offers to send it anyway, into the pane it
+    # checked. A password is the answer its prompt asks for.
+    if not (secret or anyway) and (why := await asyncio.to_thread(
+            push.typed_held, app.state.watcher, pane.id)):
+        for staged in segments:
+            if isinstance(staged, tuple):
+                Path(staged[1]).unlink(missing_ok=True)
+        raise HTTPException(409, {"message": why, "held": True, "birth": pane.pid})
     deliver = ((tmux.send_secret, pane, secret) if secret else
                (_deliver_composer, pane.id, birth or pane.pid, segments))
     await asyncio.to_thread(partial(_input_attempt, reply=True), pane.id, *deliver)

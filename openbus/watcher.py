@@ -2351,7 +2351,7 @@ class Watcher:
             if read is not None:
                 self._prev_fp[pane_id] = read
             return state
-        held = dict(state)
+        held = dict(state, unconfirmed=state.get("question"))  # still held by push.typed_held
         self._drop_question(held, {key[1:]})
         if shown.get("state_since") is not None:  # the unread wait started no clock
             self._state_key[pane_id] = self._pending_key(shown)

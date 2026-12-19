@@ -9,7 +9,7 @@ os.environ["OTEL_EXPORTER_OTLP_ENDPOINT"] = ""  # set, so a later .env load can'
 
 import pytest
 
-from openbus import llm, session_pins, tmux, transcript, watcher
+from openbus import llm, push, session_pins, tmux, transcript, watcher
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -70,3 +70,5 @@ def _no_enter_settle(monkeypatch):
     monkeypatch.setattr(tmux, "pane_pid", lambda pane_id: "1234")
     monkeypatch.setattr(tmux, "at_password_prompt", lambda pane_id: False)
     monkeypatch.setattr(tmux, "_last_paste", {})
+    # No picker is open: a typed message goes (test_push tests the hold itself).
+    monkeypatch.setattr(push, "typed_held", lambda watcher, pane_id: None)

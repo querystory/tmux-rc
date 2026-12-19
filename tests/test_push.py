@@ -16,6 +16,7 @@ from pydantic import ValidationError
 from openbus import push
 from openbus.classify import _visible as visible
 from openbus.classify import _widget_text, question_rows
+from openbus.push import typed_held  # the real one: conftest stubs push.typed_held
 from openbus.watcher import Watcher as RealWatcher
 from openbus.watcher import _fingerprint, _turn
 
@@ -1762,3 +1763,99 @@ def test_send_refuses_a_menu_whose_file_write_lost_vertical_glyphs(monkeypatch, 
     _screen[0] = screen("\u2502\u2503")
     assert tap(token()).status_code == 409
     assert sent == []
+
+
+@pytest.fixture
+def program(monkeypatch):
+    """The program the pane runs, as tmux names it: a shell unless a test says. A model
+    reads the screen: with none, nothing is held."""
+    running = ["bash"]
+    monkeypatch.setattr(Watcher, "use_llm", True)
+    monkeypatch.setattr(push.tmux, "find_pane", lambda _pane: push.tmux.Pane(
+        "lab", "1", "x", "0", "%1", running[0], "", pid=""))
+    return running
+
+
+@pytest.mark.usefixtures("program")
+@pytest.mark.parametrize(("style", "is_held"), [
+    ("menu", True), ("cursor", True), ("key", True), ("text", False)])
+def test_a_typed_message_is_held_at_choices_only(style, is_held):
+    """A menu, cursor list or key notice takes a pick, and the Enter after typed text makes
+    one; a question answered in words takes the message."""
+    w = Watcher()
+    w.states = [waiting({**held(), "answer_style": style})]
+    assert typed_held(w, "%1") == (push.PICKS if is_held else None)
+    assert w.reparsed == []  # the read matched the screen: no new read
+    w.use_llm = False
+    assert typed_held(w, "%1") is None
+
+
+def test_claude_code_takes_a_message_at_its_box(program):
+    """It keeps its box open and queues the text, so nothing is held, by its process."""
+    w = Watcher()
+    w.states = [waiting(held())]
+    program[0] = "claude"
+    assert typed_held(w, "%1") is None
+
+
+@pytest.mark.usefixtures("program")
+def test_a_screen_read_before_it_changed_is_read_again(_screen, monkeypatch):
+    """A box may have opened since the last read: the pane is read now and that read
+    decides. With no read in time, it is held: the last read predates the screen."""
+    monkeypatch.setattr(push, "FRESH_READ_SECONDS", 0.5)
+    w = Watcher()
+    w.states = [{**waiting(), "activity": "running", "parsed_at": 0}]
+    _screen[0] = box("rm -r build")
+    assert typed_held(w, "%1") == push.UNREAD  # no read in time, though the last showed none
+    assert w.reparsed == ["%1"]
+
+    shown = box("rm -r build")
+
+    def reread(pane_id):  # the read lands, and shows the box
+        w.states = [{**waiting(held("rm -r build"), shown), "parsed_at": 2e9}]
+    w.request_reparse = reread
+    w.states = [{**waiting(), "activity": "running", "parsed_at": 0}]
+    assert typed_held(w, "%1") == push.PICKS
+    def unconfirmed(pane_id):  # read, but its recapture moved on: not shown, held unread
+        w.states = [{**waiting(None, shown), "unconfirmed": held("rm -r build"), "parsed_at": 2e9}]
+    w.request_reparse = unconfirmed
+    w.states = [{**waiting(), "activity": "running", "parsed_at": 0}]
+    assert typed_held(w, "%1") == push.UNREAD
+    w.states = [waiting(held())]  # choices read off a screen since answered: read again
+    _screen[0] = "$ "
+    w.request_reparse = lambda _p: setattr(w, "states", [{**waiting(None, "$ "), "parsed_at": 2e9}])
+    assert typed_held(w, "%1") is None
+
+
+@pytest.mark.usefixtures("program")
+def test_a_working_agent_s_moving_screen_never_holds_a_message(_screen):
+    """A busy agent's output keeps moving, so no read ever matches the screen it is
+    compared with: one fresh read with no choices lets the message go."""
+    w = Watcher()
+    reads = []
+
+    def moved_on(pane_id):  # each read is off a screen that has printed more since
+        reads.append(pane_id)
+        _screen[0] = f"compiled {40 + len(reads)} files"
+        w.states = [{**waiting(None, f"compiled {39 + len(reads)} files"),
+                     "activity": "running", "parsed_at": 2e9}]
+    w.request_reparse = moved_on
+    w.states = [{**waiting(), "activity": "running", "parsed_at": 0}]
+    _screen[0] = "compiled 40 files"
+    assert typed_held(w, "%1") is None
+    assert len(reads) == 1
+    assert w.frame_fp(_screen[0]) != w.states[0]["frame"]  # the read really is behind
+
+
+@pytest.mark.usefixtures("program")
+def test_a_tmux_timeout_holds(_screen, monkeypatch):
+    w = Watcher()
+    w.states = [waiting(held())]
+    def timeout(*_a, **_kw):
+        raise subprocess.CalledProcessError(1, "tmux")
+    monkeypatch.setattr(push.tmux, "capture_pane", timeout)
+    assert typed_held(w, "%1") == push.UNREAD  # nothing checked: held
+    monkeypatch.setattr(push.tmux, "find_pane", timeout)
+    assert typed_held(w, "%1") == push.UNREAD
+    w.use_llm = False  # with no model, no lookup to fail
+    assert typed_held(w, "%1") is None

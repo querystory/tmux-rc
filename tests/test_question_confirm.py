@@ -36,6 +36,7 @@ def test_a_flash_gone_on_the_second_capture_never_needs_you(monkeypatch):
     assert _tick(w)["activity"] == "running"
     card = _tick(w)  # read the flash; the recapture has moved on
     assert (card["activity"], card["question"], card["waiting_on"]) == ("running", None, None)
+    assert card["unconfirmed"] == ASK["question"]  # what push.typed_held still holds on
     assert _tick(w)["activity"] == "running"  # and the next parse never shows it at all
 
 

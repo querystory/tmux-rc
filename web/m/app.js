@@ -1360,7 +1360,7 @@ $("viewer-form").onsubmit = async (event) => {
   const value = viewerSent = viewerValue(p), sent = await compose(p.pane_id, value, p.birth, { scratch: viewerTo.folder, ...viewerShot() && { shot: viewerShot(), view: viewerTo.view } });
   viewerSent = null;
   // Only on the visit it was sent from, and "Sent" not over a next draft typed meanwhile.
-  if (viewer.open && $("viewer-out").href === href) text($("viewer-status"), !sent ? compose.why : value.segments().length ? "" : "Sent");
+  if (viewer.open && $("viewer-out").href === href) text($("viewer-status"), sent === null ? "Held" : !sent ? compose.why : value.segments().length ? "" : "Sent");
 };
 enterSubmits($("viewer-form"), (target) => $("viewer-form").contains(target) && target.closest("#viewer-reply"));
 $("close-viewer").onclick = () => viewer.close();
@@ -2541,10 +2541,11 @@ function cursorIO(id, committed) {
     committed,
   };
 }
+const same = (a, b) => a.length === b.length && a.every((s, i) => (s.file || s.text) === (b[i].file || b[i].text));
 const KEPT = "Delivery could not be confirmed. Draft kept; check the terminal before retrying.";
 const files = (segments) => segments.flatMap((segment) => segment.file ? [segment.file] : []);
 // Send a draft to pane `id`: the pane's own composer and a sidebar card's Reply both come
-// through here, so they share one endpoint and one confirmation. Resolves to delivered.
+// through here, so they share one endpoint and one confirmation. Resolves to delivered, or null when held.
 // `value` is a Composer, or the password input, whose text goes as the one "secret" field.
 // The draft is cleared as it goes, not when the reply lands: typing straight after Enter
 // is the next message, and clearing on the reply erased it. A failed send puts the sent
@@ -2581,18 +2582,25 @@ async function compose(id, value, birth, fields = {}) {
     settle(true); startState();
     return true;
   } catch (error) {
+    // Into whichever composer holds this pane's draft now: opening the pane mid-send moves
+    // a sidebar Reply's draft into the pane's own composer and detaches the Reply.
+    // The viewer's composer keeps its own.
+    const owner = secret || [...viewerDrafts.values(), renderSidebar.drafts.get(id)].includes(value) ? value : draft(id), typed = secret ? [] : owner.segments();
     if (secret) { if (active === id && !value.value) value.value = sent; } // the one field is the open pane's
-    else {
-      // Into whichever composer holds this pane's draft now: opening the pane mid-send moves
-      // a sidebar Reply's draft into the pane's own composer and detaches the Reply.
-      // The viewer's composer keeps its own.
-      const owner = [...viewerDrafts.values(), renderSidebar.drafts.get(id)].includes(value) ? value : draft(id), typed = owner.segments();
-      owner.replace([...owner.adopt(sent), ...typed.length ? [{ text: "\n" }] : [], ...typed]);
-    }
+    else owner.replace([...owner.adopt(sent), ...typed.length ? [{ text: "\n" }] : [], ...typed]);
     if (error?.status === 404 && launched?.id === id) leaveMissingPane(id);
+    // Held (push.typed_held): nothing went, and the draft is back. Where it went back alone
+    // into the composer it came from (not a scratch message, whose page and screenshot can
+    // change meanwhile), one more tap sends it into the incarnation the server checked,
+    // unchecked only while it is still that draft unedited. Cancelling the Reply withdraws it.
     // A 413, from the daemon or a proxy in front of it, is a refusal before anything was typed.
-    notice(compose.why = error?.status === 413 ? `Not sent: ${error.detail || "too large to upload"}. Draft kept.` : KEPT);
-    settle(false); return false; // last: it renders, and a render that throws must not lose the draft
+    if (!error?.held) notice(compose.why = error?.status === 413 ? `Not sent: ${error.detail || "too large to upload"}. Draft kept.` : KEPT);
+    else {
+      const offer = owner === value && !typed.length && !fields.scratch;
+      if (active === id) text($("draft-status"), "Held");
+      notice(`Held, not sent. ${error.detail} Pick on its card, or send it ${offer ? "anyway" : owner === value ? "again" : "from the pane, where it was kept"}.`, 0, offer && ["Send anyway", () => compose(id, owner, error.birth, same(owner.segments(), sent) ? { anyway: "1" } : {})]);
+    }
+    settle(false); return error?.held ? null : false; // last: it renders, and a render that throws must not lose the draft
   } finally { sending = false; render(); }
 }
 $("reply-form").onsubmit = (event) => {
