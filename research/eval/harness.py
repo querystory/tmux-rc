@@ -240,12 +240,13 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
         if name not in want:
             continue
         got_prs, want_prs = ([pr_key(pr) for pr in d.get(name) or []] for d in (got, want))
-        candidate_prs, expected_prs = sorted(got_prs), sorted(want_prs)
+        if name != "prs":  # only a question's are in an order worth showing
+            got_prs, want_prs = sorted(got_prs), sorted(want_prs)
         required = {pr_key(pr) for pr in want[name] or [] if not pr.get("optional")}
         # A question's PRs are drawn in the order it names them, so that order is scored.
         ordered = name != "prs" or [k for k in want_prs if k in got_prs] == got_prs
-        if not (required <= set(candidate_prs) <= set(expected_prs) and ordered):
-            diffs.append(f"{name}: got {candidate_prs!r} want {expected_prs!r}")
+        if not (required <= set(got_prs) <= set(want_prs) and ordered):
+            diffs.append(f"{name}: got {got_prs!r} want {want_prs!r}")
     subs = candidate.get("subagents")
     subs = [a for a in subs if isinstance(a, dict)] if isinstance(subs, list) else []
     if "subagent_states" in expected:
