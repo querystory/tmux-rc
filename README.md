@@ -84,8 +84,8 @@ read the warning under [Run](#run) before you open it up to anything but this ma
   service. Artifacts for any model or harness: planning docs, drafts, mocks and reports, as
   HTML or in a Markdown viewer with tables, mermaid and callouts ([below](#review-agents-work)).
 - **Compare agents side by side.** One prompt to two to four agents or models at once, each
-  in its own worktree of the same commit. See what each one built, how long it took and
-  what it spent, then pick the one to keep ([below](#compare-agents-side-by-side)).
+  in its own worktree of the same commit. See what each one built, and how long it took
+  and what it spent where its agent records that, then pick the one to keep ([below](#compare-agents-side-by-side)).
 
 <p align="center">
   <img src="docs/img/eyes-on-screen.svg" alt="Three tmux panes on a desk run Codex, a shell and Claude Code. A model reads each one. Away from the desk, the Claude pane reaches the phone as a Needs you card asking whether to merge a pull request, with Merge and Not yet buttons, and the answer is typed back into the pane. Below, the rest of the app: Live mode answering a spoken question, Chat proposing a message for approval, the fleet graph, plan usage with a forecast, the activity dashboard, Scratch pages and restore after a reboot." width="382">
@@ -216,8 +216,10 @@ tmux-rc runs that test for you, from the phone.
   branch of its own, so none edits another's files. Only the files are separate: each is
   told not to push or deploy, and the sheet says so before you start.
 - **Results you can see.** Each card leads with what its agent made: its Scratch pages as
-  thumbnails with their titles and descriptions (every agent is asked for a short report
-  page), else its closing message. Time and tokens come from the agent's own records.
+  thumbnails with their titles and descriptions (with Scratch set up, every agent is asked
+  for a short report page). Without a page it shows the agent's closing message, or its
+  pane's last headline. Time and tokens come from the agent's own records, where it keeps
+  them (Claude, Codex, Freehand and Antigravity do).
 - **Pick one, then keep going.** Pick records your choice and merges nothing. **Continue
   with** takes you to that agent: its pane, or its conversation resumed in its worktree for
   the agents that can resume one.

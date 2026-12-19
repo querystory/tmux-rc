@@ -842,14 +842,15 @@ blank lines; a new test covers an empty file.
 side-by-side-3c9e51d0-2-opencode|12,11|%44|Empty CSV now imports nothing|Blank rows are \
 filtered after the split. No test added.
 csv-edge-cases|14,13|%44|CSV edge cases, before and after|Six odd files and what each imports."""
-if WEBSITE:  # showcase_run's pages
-    SCRATCH += """
+SHOWCASE_SCRATCH = """
 side-by-side-5d27b9e4-1-claude|17,16|%43|Service map: failing first|Failing services lead as \
-large nodes; a tap opens the last deploy and alerts.
+large nodes, beside the selected one's last deploy and alerts.
 side-by-side-5d27b9e4-2-codex|15,14|%18|Service map as a ranked list|Every service a row, worst \
-first; a tap expands a row.
-side-by-side-5d27b9e4-3-antigravity|20,19|%38|Service map with dependencies|A dependency \
-graph; edges out of a failing service are drawn red."""
+first, with when each last changed.
+side-by-side-5d27b9e4-3-antigravity|20,19|%38|Service map with dependencies|What checkout-api \
+calls; its edge to the failing search is red."""
+if WEBSITE:  # showcase_run's pages
+    SCRATCH += SHOWCASE_SCRATCH
 # Published copies (scratch_publish): one served, one whose last copy failed.
 SCRATCH_PUBLISHED = {
     "cost-breakdown": {"publish": "https://example-org.github.io/scratch/cost-breakdown/"},
@@ -903,17 +904,19 @@ _EDGES = "".join(f'<line x1="380" y1="150" x2="{x}" y2="{y}" stroke-width="2" '
                  f'stroke="{"#c8d1cc" if i else "#d64545"}"/>'
                  for i, (x, y) in enumerate(_RING[1:]))  # from checkout-api; to search, red
 PAGES = {"side-by-side-5d27b9e4-1-claude": ("index.html", f"""\
-{_PROTO}<h1>Service map: failing first</h1><p>2 failing, 1 degraded, 6 healthy. Tap a node.</p>
+{_PROTO}<h1>Service map: failing first</h1><p>2 failing, 1 degraded, 6 healthy. \
+checkout-api selected.</p>
 <div style="display:flex;gap:20px"><svg viewBox="0 0 560 260" width="68%">
 {_nodes([(60 + i % 5 * 110, 50 + i // 5 * 120) for i in range(9)], 38, 26)}</svg>
 <div class="p"><b>checkout-api</b><p style="color:#d64545">Failing for 12m</p><p>Last deploy \
 v4.2.1, 14:02</p><p>3 open alerts: error rate, p99, queue depth</p></div></div>
 """), "side-by-side-5d27b9e4-2-codex": ("index.html", f"""\
-{_PROTO}<h1>Service map as a ranked list</h1><p>Worst first. Tap a row for its deploys and \
-alerts.</p><table style="width:100%;border-collapse:collapse" cellpadding="6">{_ROWS}</table>
+{_PROTO}<h1>Service map as a ranked list</h1><p>Worst first, with when each last \
+changed.</p><table style="width:100%;border-collapse:collapse" cellpadding="6">{_ROWS}</table>
 """), "side-by-side-5d27b9e4-3-antigravity": ("index.html", f"""\
-{_PROTO}<h1>Service map with dependencies</h1><p>Everything checkout-api calls; red edges \
-carry failures.</p><svg viewBox="0 0 760 300" width="100%">{_EDGES}{_nodes(_RING, 16, 16)}</svg>
+{_PROTO}<h1>Service map with dependencies</h1><p>Everything checkout-api calls; the edge \
+to failing search is red.</p>
+<svg viewBox="0 0 760 300" width="100%">{_EDGES}{_nodes(_RING, 16, 16)}</svg>
 """), "side-by-side-3c9e51d0-1-opencode": ("index.md", _REPORT.format(
     title="Empty CSV: zero rows, with a test",
     did="`parse` now drops blank lines before mapping rows, so an empty file gives `[]`.",

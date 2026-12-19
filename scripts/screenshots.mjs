@@ -193,8 +193,14 @@ function openScratch(name) {
 // (TMUXRC_DEMO_GRAPH=1, demo_fleet.py): every label a node carries, readable. And its
 // comparison, three agents' prototypes of one prompt (demo_fleet.showcase_run).
 const GRAPH = [["website-graph", WIDE, "light", "#view=graph", closeUp("tmux-rc")],
-  ["website-compare", WIDE, "light", "#view=compare", compareRun],
-  ["website-compare-phone", PHONE, "light", "#view=compare", compareRun]];
+  ["website-compare", WIDE, "light", "#view=compare", showcase],
+  ["website-compare-phone", PHONE, "light", "#view=compare", showcase]];
+// The showcase run itself with all three of its pages' thumbnails loaded, or no shot.
+function showcase(page) {
+  return loud(page.waitForFunction(() => document.querySelector(".sbs-card h2")?.textContent === "Service map prototype"
+    && [...document.querySelectorAll(".sbs-pages img")].filter((i) => !i.hidden && i.complete && i.naturalWidth).length === 3),
+  "the showcase run and its three pages");
+}
 // Full screen, its neighbours folded, then Jump to the longest-waiting pane (the session's question), which flies
 // to it; Zoom in twice (x1.35 about the centre) passes 2, where each pane adds its
 // numbers. Then drag the session's hub, panes and sub-agents to the middle of the room the HUD
