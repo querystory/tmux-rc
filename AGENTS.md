@@ -212,6 +212,19 @@ must pass); for a prompt edit, A/B it with `python -m research.eval --prompt <ca
 to confirm the fix without regressing other cases. See `research/eval/README.md` for the
 scoring model, adding a sample, and `--model`/`--prompt`.
 
+## LLM cost of a change
+
+A PR that adds an LLM call, or changes one's prompt, model or rate, comes with what the
+feature costs a month at the user's own usage: run `make llm-costs` in the live root (its
+`.env` names the ledger; it only reads), which prices each `kind` from the daemon's metrics
+log (a new kind: `--like` a similar feature, with an expected calls/day). For a new prompt
+or model, scale the kind's row by the candidate's cost per call over the current one's: the
+tokens each spends on the same few inputs, priced at its model's rates. A per-call price hides that a call made on every tick
+costs a thousand times one made per session, and only the user's own log knows the rates.
+The figures are the user's private spend and this repo is public, so they go only on the
+user's scratch decision page and in your report to the user, never in a PR body, commit or
+comment. The PR body says only that an estimate was made and where it lives, or "no LLM call".
+
 ## Parser
 
 An LLM reads each pane and decides what it means: whether the agent is working or waiting,

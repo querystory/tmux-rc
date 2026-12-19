@@ -7,8 +7,8 @@ sample fails (so it's CI-usable and A/B-usable).
     python -m research.eval --model gemini-3.5-flash-lite   # A/B a different model
     python -m research.eval --prompt path/to/candidate_prompt.txt  # A/B a prompt edit
 
-Needs the three Vertex vars in the environment (GOOGLE_CLOUD_PROJECT,
-VERTEX_AI_REGION_GEMINI, GOOGLE_APPLICATION_CREDENTIALS) — see research/eval/README.md.
+Runs on the daemon's own Google project or key unless the environment names another, and
+its calls are in the daemon's metrics log as `eval` — see research/eval/README.md.
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ from openbus import llm
 from openbus.classify import PARSER_SUMMARY_FIELDS, compose_prompt, parser_prompt
 from openbus.config import summary_language_prompt
 
+from . import use_daemon_google
 from .harness import evaluate, format_table, load_corpus
 
 
@@ -55,6 +56,7 @@ def _vertex_caller(model: str):
                 thinking_config=llm._thinking_config(None, types),
             ),
         )
+        llm._record(llm._tokens_cost(resp, model), llm.provider(), model, "eval")
         try:
             # Reuse production's tolerant parser (salvages the first object when the
             # model emits trailing garbage after valid JSON — happens even with
@@ -83,6 +85,7 @@ def main() -> int:
     )
     args = ap.parse_args()
 
+    use_daemon_google()
     samples = load_corpus(args.sample)
 
     # The classifier call uses the candidate prompt if given, else the production one.

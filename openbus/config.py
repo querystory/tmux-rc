@@ -76,6 +76,14 @@ def summary_language_prompt(fields: str) -> str:
     )
 
 
+def metrics_log() -> str:
+    """The per-call cost ledger openbus.llm appends to and scripts/llm_costs.py reads. A
+    call, not a constant: it must read the environment after the .env is loaded. The default
+    is the same from any checkout, so an eval run in a worktree is counted too."""
+    state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+    return os.environ.get("TMUXRC_METRICS_LOG") or str(state / "tmux-rc/llm-metrics.jsonl")
+
+
 def dotenv_path() -> Path:
     """The .env the daemon loads: the checkout's, beside the package, else tmux-rc's config
     dir's (installed as a wheel, or none yet: export's import writes it there)."""
