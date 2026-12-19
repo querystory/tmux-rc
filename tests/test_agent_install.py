@@ -69,6 +69,44 @@ def test_install_refuses_an_unknown_agent(_host, name):
     assert not any(a[0] == "new-session" for a in _host[1])
 
 
+def test_a_second_install_opens_beside_the_first(_host, monkeypatch):
+    def run(argv, **_):
+        _host[1].append(argv)
+        if argv[0] == "new-session":
+            raise S.subprocess.CalledProcessError(1, argv, stderr="duplicate session: x")
+        return "%6"
+    monkeypatch.setattr(T, "_run", run)
+    r = TestClient(S.app).post("/api/agents/codex/install")
+    assert r.status_code == 200 and r.json()["pane_id"] == "%6"
+    [argv] = [a for a in _host[1] if a[0] == "new-window"]
+    assert argv[argv.index("-t") + 1] == "install-codex:"
+
+
+def test_npm_on_the_daemons_path_alone_is_not_enough(monkeypatch):
+    """The pane runs with tmux's PATH, so that is where npm must be."""
+    monkeypatch.setattr(S.shutil, "which", lambda c, path=None: c if path is None else None)
+    r = TestClient(S.app).post("/api/agents/codex/install")
+    assert r.status_code == 400 and "npm" in r.json()["detail"]
+
+
+def test_with_no_tmux_server_the_login_path_decides(monkeypatch):
+    monkeypatch.setattr(T, "server_path", lambda: None)
+    monkeypatch.setattr(T, "server_running", lambda: False)
+    monkeypatch.setattr(T, "server_env", lambda: {"PATH": "/login/bin"})
+    monkeypatch.setattr(S.shutil, "which", lambda c, path=None: c if c == "npm" else None)
+    more = TestClient(S.app).get("/api/launchers").json()["more"]
+    assert more and next(m for m in more if m["name"] == "codex").get("unavailable") is None
+
+
+def test_a_wedged_tmux_offers_nothing_and_still_lists_launchers(monkeypatch):
+    def wedged():
+        raise S.subprocess.CalledProcessError(1, ["tmux"], stderr="lost server")
+    monkeypatch.setattr(T, "server_path", lambda: None)
+    monkeypatch.setattr(T, "server_running", wedged)
+    got = TestClient(S.app).get("/api/launchers").json()
+    assert got["more"] == [] and got["launchers"]
+
+
 def test_install_without_npm_is_refused_and_says_why(_host):
     _host[0].discard("npm")
     client = TestClient(S.app)
@@ -80,6 +118,7 @@ def test_install_without_npm_is_refused_and_says_why(_host):
 
 
 def test_each_source_installs_into_the_home():
-    assert agents.install("freehand") == ("uv", "uv", "uv tool install freehand-ai")
-    assert agents.install("omp") == ("script", "curl", "curl -fsSL https://omp.sh/install | bash")
+    assert agents.install("freehand") == ("uv", ("uv",), "uv tool install freehand-ai")
+    omp = "curl -fsSL https://omp.sh/install | bash"
+    assert agents.install("omp") == ("script", ("curl", "bash"), omp)
     assert agents.install("shell") is None

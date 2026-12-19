@@ -2864,7 +2864,7 @@ async function openLaunch(fresh, opener, kind) {
 }
 async function loadLaunch(load) {
   launchPick?.remove(); launchPick = null;
-  text($("launch-error"), "Loading agents..."); $("launch-choices").replaceChildren(); $("launch-dirs").replaceChildren();
+  text($("launch-error"), "Loading agents..."); $("launch-choices").replaceChildren(); $("launch-dirs").replaceChildren(); moreAgents([]);
   const machine = launchOn = launchMachine();
   show("launch-several", !machine); // a comparison's worktrees are this machine's
   // Suggestions only (open panes' and past agent sessions' directories); any path works.
@@ -2925,7 +2925,7 @@ function moreAgents(more, machine) {
     if (agent.unavailable) { install.setAttribute("aria-disabled", "true"); install.dataset.why = agent.unavailable; }
     install.onclick = async () => {
       text($("launch-error"), `Installing ${agent.label}...`);
-      try { const data = await post(onMachine(`/api/agents/${agent.name}/install`, machine), {}); $("launch-dialog").close(); openLaunched(data.pane_id); }
+      try { const data = await post(onMachine(`/api/agents/${agent.name}/install`, machine), {}); $("launch-dialog").close(); openLaunched(data.pane_id, undefined, undefined, "terminal"); }
       catch (error) { text($("launch-error"), error.detail || "The install could not be confirmed. Check sessions before retrying."); }
     };
     return line;
@@ -2964,7 +2964,7 @@ let launching = false, launched = null;
 // navigating to it: startState only *starts* a fetch, so the hashchange this triggers
 // reaches render() while `panes` is still the previous poll's, without the pane that was
 // created a moment ago. See awaitingLaunch. `at` is when the daemon reported it.
-function openLaunched(id, at = Date.now(), draft) {
+function openLaunched(id, at = Date.now(), draft, tab = "summary") {
   launched = { id, at };
   // The exemption expires on a clock, but only a render can act on it, and renders are
   // driven by /api/state — which may be parked on a 25s long poll. One scheduled render
@@ -2972,7 +2972,7 @@ function openLaunched(id, at = Date.now(), draft) {
   // extra render is idempotent, and both the pane-appeared and user-moved-on cases are
   // already handled (by the pane being found, and by leaveMissingPane's stillOnPane).
   setTimeout(render, at + LAUNCH_GRACE_MS - Date.now());
-  startState(); navigate(id, "summary", { draft });
+  startState(); navigate(id, tab, { draft });
 }
 async function launchWindow(launcher, button) {
   const session = $("launch-session").value, name = $("launch-name").value.trim() || $("launch-name").placeholder;
