@@ -364,7 +364,7 @@ export function setupHandoff({ request, post, accounts, licon, notice, paneUrl, 
     // Cross-harness moves always leave the source pane untouched for manual close so an unsent
     // draft in the source composer is never submitted by automated keystrokes.
     const lead = started
-      ? `${t.label} is open${acct ? ` on ${acct.name}` : ""} in a new window. If it has never opened this folder, it asks there whether to trust it before it starts. Close the old window manually when you are ready.`
+      ? `${t.label} is open${acct ? ` on ${acct.name}` : ""} in a new window. It may first ask whether to trust this folder. Close the old window manually once it has picked up the work.`
       : `${t.label} was opened${acct ? ` on ${acct.name}` : ""} in a new window, but has not finished starting yet. Check the new window before closing the old one manually.`;
     showChoices(lead, [["Go to the new window", "", () => go(newPaneId)]]);
   }
