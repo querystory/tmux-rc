@@ -134,3 +134,18 @@ def test_a_blank_cursor_row_beside_the_panel_still_ends_the_capture(monkeypatch)
     screen = "\n".join([*SCREEN[:6], _row("", "tail")])
     monkeypatch.setattr(tmux, "_run", lambda args: f"0\n{args[19]}\n{screen}\n-1 60\n")
     assert tmux.capture_pane("%1", mark_dim=True).endswith("\n  Run this: ! make migrate\n")
+
+
+def test_an_unchanged_screen_is_read_once_and_a_huge_one_is_not_kept(monkeypatch):
+    read = []
+    monkeypatch.setattr(tmux, "_bars", lambda row: read.append(row) or {})
+    raw = f"{tmux.VISIBLE_SCREEN}\nkept once"
+    for _ in range(3):
+        assert split_side_panel(raw, 61) == raw
+    assert read.count("kept once") == 1
+    # Too much to keep, the second only as the emoji makes each of its characters take four bytes.
+    for huge in (raw + "x" * tmux.SCREEN_MAX, raw + "x" * (tmux.SCREEN_MAX // 2) + "🍐"):
+        read.clear()
+        for _ in range(2):
+            split_side_panel(huge, 61)
+        assert len([r for r in read if r.startswith("kept oncex")]) == 2
