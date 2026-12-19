@@ -230,10 +230,12 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
 #fresh-meta:empty { display: none; }
 #fresh-recent:empty { display: none; }
 #fresh-recent { display: grid; gap: 8px; width: 100%; }
-#fresh-section button { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); text-align: left; overflow-wrap: anywhere; }
+:is(#fresh-section, #quota-next) button { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); text-align: left; overflow-wrap: anywhere; }
 #fresh-recent button { width: 100%; }
-#fresh-resume { font-weight: 600; }
-#fresh-section button:hover:not(:disabled, [aria-disabled="true"]) { border-color: var(--amber); }
+#fresh-resume, #quota-restart { font-weight: 600; }
+#quota-next { background: var(--amber-bg); }
+#quota-why:not(:empty) { margin-bottom: 12px; }
+:is(#fresh-section, #quota-next) button:hover:not(:disabled, [aria-disabled="true"]) { border-color: var(--amber); }
 #answer-status { color: var(--muted); font-size: 12px; padding-top: 10px; }
 #task-count { color: var(--muted); font-size: 12px; margin-left: 6px; }
 /* A title too long to share its line with the meta keeps the line beside its icon (the
@@ -1416,7 +1418,7 @@ button.picked:is(:disabled, [aria-disabled="true"]) { opacity: 1; }
 .ug-cells .usage-spark { height: 56px; margin-top: 6px; }
 /* The usage view (usage-view.js): a chart per window type filling the page, the range
    control at its top right; a phone shows one chart at a time, its tabs under the range. */
-#dash-page:has(> .usage-view) { container: dash-page / inline-size; display: flex; flex-direction: column; height: 100%; }
+#dash-page:has(> .usage-view) { container: dash-page / inline-size; display: flex; flex-direction: column; min-height: 100%; } /* grows, to scroll, past charts it cannot fit */
 .usage-view { flex: 1; min-height: 560px; display: flex; flex-direction: column; gap: 14px; padding: 18px 20px; }
 .uv-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px 16px; }
 .uv-bar .fleet-seg button { font-size: 13px; min-width: 40px; }
@@ -1424,8 +1426,8 @@ button.picked:is(:disabled, [aria-disabled="true"]) { opacity: 1; }
 .uv-span b { color: var(--fg); font-weight: 600; }
 .uv-errs { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-right: auto; } /* unreadable accounts, at the bar's left */
 .uv-errs:empty { display: none; }
-.uv-stack { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
-.uv-card { position: relative; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px 4px; }
+.uv-stack { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.uv-card { position: relative; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px 4px; }
 .uv-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 18px; padding: 0 4px; }
 .landing-inner .uv-head h3 { margin: 0; font-size: 16px; text-transform: none; letter-spacing: 0; color: var(--fg); }
 .uv-head h3 small { color: var(--muted); font-weight: 400; font-size: 13px; margin-left: 4px; }
@@ -1436,7 +1438,7 @@ button.picked:is(:disabled, [aria-disabled="true"]) { opacity: 1; }
 .uv-read b.warn { color: var(--amber); }
 .uv-status { white-space: nowrap; }
 .uv-read :is(b.full, .out) { color: var(--red); }
-.uv-chart { flex: 1; min-height: 140px; }
+.uv-chart { flex: 1; min-height: 140px; contain: size; } /* its canvas, sized to it, never holds it open */
 .uv-tip { position: absolute; left: 0; right: 0; display: flex; flex-wrap: wrap; gap: 0 7px; padding: 1px 4px; font-size: 11.5px; line-height: 18px; color: var(--fg); background: var(--surface); border-bottom: 1px solid var(--line); white-space: nowrap; pointer-events: none; }
 .uv-tip[hidden] { display: none; }
 .uv-tip em { display: inline-block; max-width: 4.5em; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; font-style: normal; color: var(--muted); }
@@ -1455,9 +1457,6 @@ button.picked:is(:disabled, [aria-disabled="true"]) { opacity: 1; }
 .uv-filter summary::after { display: none; }
 .uv-filter summary.on { color: var(--accent); border-color: var(--accent); background: var(--accent-bg); }
 .uv-filter .header-picker-menu { min-width: 180px; }
-/* A phone's page grows with its stacked charts. The container below is #dash-page itself, which
-   its own query cannot select, so the viewport decides this one. */
-@media (max-width: 699px) { #dash-page:has(> .usage-view) { height: auto; } }
 @container dash-page (max-width: 699px) {
   /* A phone: the charts stacked to scroll, each landscape, 5-hour and Weekly on the first screen. */
   #landing .usage-view { flex: none; min-height: 0; gap: 8px; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; } /* edge to edge under the head: no card */
@@ -1663,8 +1662,9 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 #viewer-move-picker .header-picker-menu { top: auto; bottom: calc(100% + 4px); left: 0; right: auto; max-height: 60vh; overflow-y: auto; }
 #viewer-to { color: var(--accent); }
 #viewer-status:empty { display: none; }
-#viewer-shot { min-height: 28px; font-size: 12px; padding: 2px 10px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); }
-#viewer-shot[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+:is(#viewer-shot, #viewer-quote) { min-height: 28px; font-size: 12px; padding: 2px 10px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); }
+:is(#viewer-shot[aria-pressed="true"], #viewer-quote) { color: var(--accent); border-color: var(--accent); }
+#viewer-quote { flex-basis: 100%; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } /* its own row: what a tap will quote */
 #viewer-resume { flex: 1 1 calc(100% - 56px); min-height: 44px; border: 1px solid var(--accent); border-radius: 6px; color: var(--accent); } /* where the box will be */
 #viewer-send[aria-disabled="true"] { opacity: .45; }
 #scratch-viewer iframe { flex: 1; width: 100%; border: 0; background: #fff; } /* a page with no background of its own reads as in a tab */
@@ -1813,3 +1813,23 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 .sbs-branch { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 36px; margin: 0 0 8px; padding: 0; border: 0; background: none; color: var(--muted); text-align: left; } .sbs-branch svg { flex: none; }
 .sbs-other { display: block; padding: 0 12px; } .sbs-other[open] { padding-bottom: 12px; } .sbs-other summary { align-items: center; min-height: 56px; margin: 0; list-style: none; cursor: pointer; } .sbs-other summary::-webkit-details-marker { display: none; } .sbs-other summary > svg { flex: none; color: var(--muted); } .sbs-other[open] summary > svg { transform: rotate(180deg); }
 .sbs-exit pre { max-height: 60vh; margin: 0 0 10px; overflow: auto; font: 12px/1.5 var(--mono); }
+/* Compare these: what a quick read found, short, or by question where each answer fits under its agent; then the agent sent to review them. */
+.cmp { scroll-margin: 12px 0 90px; margin: 0 0 12px; padding: 14px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); }
+.cmp-head { display: flex; align-items: center; gap: 8px; } .cmp-head > svg { flex: none; color: var(--accent); } .cmp .cmp-head h3 { margin: 0; font-size: 16px; color: var(--fg); text-transform: none; letter-spacing: 0; }
+.cmp p { margin: 6px 0 0; font-size: 14px; } .cmp .muted { color: var(--muted); font-size: 13px; } .cmp .cmp-failed { color: var(--red); }
+.cmp .stale-acts { margin: 12px 0 0; } .cmp .stale-acts button { padding: 0 12px; font-size: 14px; white-space: nowrap; } .cmp .stale-acts button:not(.primary) { border: 1px solid var(--line); background: var(--surface); color: var(--fg); } .cmp .stale-acts [aria-disabled="true"] { opacity: .45; }
+.cmp-busy { display: flex; align-items: center; gap: 10px; min-height: 44px; margin-top: 8px; font-size: 14px; } .cmp-busy .acct-spin { box-sizing: border-box; flex: none; width: 16px; height: 16px; }
+.cmp h4 { margin: 0 0 4px; font-size: 13px; font-weight: 600; color: var(--muted); } .cmp section { margin-top: 14px; } .cmp ul { margin: 0; padding: 0; list-style: none; } .cmp li { padding: 5px 0; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+.cmp-who { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; font-weight: 600; white-space: nowrap; vertical-align: bottom; } .cmp-who img { flex: none; border-radius: 3px; } .cmp-who > span { overflow: hidden; text-overflow: ellipsis; }
+.cmp-said { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; margin-top: 4px; } .cmp-said .cmp-who { font-weight: 400; color: var(--muted); }
+.cmp-pick { display: flex; gap: 10px; margin-top: 14px; padding: 10px 12px; border-radius: 9px; background: var(--raised); font-size: 14px; line-height: 1.45; } .cmp-pick > svg { flex: none; margin-top: 2px; color: var(--muted); } .cmp-pick small { display: block; color: var(--muted); font-size: 12.5px; }
+.cmp-agent { scroll-margin: 60px 0 120px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); } .cmp-agent .stale-head { align-items: center; margin: 0 0 8px; } .cmp-agent .stale-head b { display: block; font-size: 14.5px; overflow-wrap: anywhere; } .cmp-agent .stale-head > div { flex: 1; min-width: 0; }
+.cmp-agent .stale-head a { display: inline-flex; flex: none; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px; color: var(--fg); font-weight: 600; text-decoration: none; }
+#dash-page .cmp .sbs-pages a:first-child { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: none; } #dash-page .cmp .sbs-pages a:first-child img { grid-area: 1 / 1 / 3 / 2; width: 96px; height: 60px; margin: 0 12px 0 0; } #dash-page .cmp .sbs-pages a:first-child :is(span, small) { grid-column: 2; } #dash-page .cmp .sbs-pages a:first-child :is(.link-state, svg) { grid-area: 1 / 3 / 3 / 4; }
+.cmp-table { display: none; } .cmp-q { padding: 10px 0; border-top: 1px solid var(--line); } .cmp-q > b { display: block; margin: 0 13px; font-size: 14.5px; }
+.cmp-cells { display: grid; grid-template-columns: repeat(var(--of), minmax(0, 1fr)); gap: 12px; margin-top: 4px; } .cmp-cells > div { min-width: 0; padding: 0 13px; font-size: 14px; overflow-wrap: anywhere; } .cmp-cells b { display: block; } .cmp-cells small { display: block; margin-top: 2px; color: var(--muted); font-size: 13px; line-height: 1.4; } .cmp-cells[role="row"] { margin: 12px 0 8px; } .cmp-cells > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } /* its first header is for a screen reader alone */
+#compare-lead { margin: 12px 0 0; color: var(--muted); font-size: 14px; } #launch-dialog:not(.reviewing) :is(#compare-lead, #compare-transcripts) { display: none; }
+#launch-dialog.reviewing :is(#launch-several, #compare-past:not([hidden]), #compare-warn, .sbs-hint, [data-drop]), #launch-dialog.reviewing #compare-top > :not(#compare-lead, #compare-picks) { display: none; }
+#launch-dialog.reviewing #launch-choices svg { visibility: hidden; } #launch-dialog.reviewing #launch-choices [aria-pressed="true"] svg { visibility: visible; color: var(--accent); }
+@media (min-width: 700px) { .cmp { padding: 16px 18px; } .cmp .stale-acts button { flex: 0 1 200px; } .cmp-short { display: grid; grid-template-columns: 1fr 1fr; gap: 0 36px; } }
+@container (width >= 1000px) { .cmp-short { display: none; } .cmp-table { display: block; margin: 0 -18px; } .cmp-table h4 { margin: 0; padding: 6px 13px; background: var(--raised); } .cmp .cmp-table section { margin-top: 0; } }
