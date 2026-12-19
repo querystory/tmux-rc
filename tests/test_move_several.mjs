@@ -63,7 +63,10 @@ test("the sheet, from a full account's card to its old panes", { skip: !demo && 
       });
       await page.route("**/api/state*", async (r) => {
         const response = await r.fetch().catch(() => null), json = await response?.json(); // a long poll the close cuts
-        for (const p of json?.panes || []) p.birth = `born-${p.pane_id}`;
+        for (const p of json?.panes || []) {
+          p.birth = `born-${p.pane_id}`;
+          if (p.window_name === "pager rota sync") Object.assign(p, { activity: "quota_blocked", resets: "4:10pm" }); // a blocked pane of Work's own, whatever the fleet's is on
+        }
         if (json) await r.fulfill({ response, json });
       });
       await page.route("**/api/panes/*/expunge*", (r) => r.fulfill({ json: { session_id: `s-${paneOf(r)}`, size: 2e6 } }));
