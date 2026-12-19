@@ -30,11 +30,12 @@ changes across versions and tools):
   bottom)? Report "quota_blocked". The newest limit notice decides: one below the user's latest
   prompt means that prompt hit the limit, so the pane is quota_blocked even when an older
   message says the quota recovered or asks a question, and while the user types a draft.
-- Is a message the user SENT turned away by the tool itself — answered not by the model but
-  by a notice that they must sign in ("Please run /login") or add credit? Then nothing typed
-  reaches the model: report "quota_blocked" with "block" "signed_out" or "no_credit", and in
-  "offers" only the command that refusal says to type ("/login"). Once a sign-in is under
-  way (a menu, a link, a code to paste), its steps are the pane's live question as usual.
+  The same block, with "block" "signed_out" or "no_credit": the tool itself, not the model,
+  answers the user's latest message with a notice that the account must sign in again
+  ("Login expired · Please run /login", "Your sign-in has expired") or add credit, and that notice is the newest thing on screen, so nothing typed
+  reaches the model. Its "offers" hold only the command the notice says to type ("/login").
+  Read as usual any other stopped turn (an error, a busy model) and a sign-in the user has
+  opened (its login menu, URL or code on screen): that is the user's live step.
 - Is there a SELECTION MENU — a list of choices with one marked by a cursor/highlight
   (❯, ›, >, an arrow, a bold or colored line) that you'd move through with up/down?
 - Is there an INPUT PROMPT — a yes/no confirmation, a numbered choice, or a free-text
