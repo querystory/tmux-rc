@@ -101,7 +101,7 @@ async function waitUp(url, server) {
 // a page loads, which moved words in the dashboard's word cloud (it lays out by text pixels).
 // The fake media flags give Live Mode's voice a synthetic microphone, with no prompt. No
 // session bus: every launch would ask the desktop portal for the network status, and some
-// portals keep state for every caller forever (openbus/scratch_sidecars.py, _no_bus).
+// portals keep state for every caller forever (openbus/scratch_sidecars.py, _shell).
 export const launch = () => chromium.launch({ args: ["--disable-lcd-text", "--font-render-hinting=none", "--disable-font-subpixel-positioning",
   "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"], env: { ...process.env, DBUS_SESSION_BUS_ADDRESS: "disabled:" } });
 
