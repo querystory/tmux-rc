@@ -365,7 +365,11 @@ DETAIL = {
     # the question its _final_ask leaves (no reply options, since the command is the answer).
     "preview deploy": {"offers": ["! make test", "ship it"],
                        "headline": "Preview deployed; the checks are yours to run.",
-                       # A link the question points at: its card leads with it (and Copy link).
+                       # A link the question names: its card leads with it (and Copy link).
+                       "question": {"prompt": "Preview is up. Run the checks yourself before"
+                                              " I merge: ! make test", "options": [],
+                                    "answer_style": "text",
+                                    "link": f"https://{ORG}/shop-api/deployments/preview"},
                        "links": [{"href": f"https://{ORG}/shop-api/deployments/preview",
                                   "text": "Preview link"}]},
     # A finished turn whose reply holds code blocks: classify()'s copyables, each with Copy.
