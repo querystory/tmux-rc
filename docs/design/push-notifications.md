@@ -122,6 +122,17 @@ notified-set makes "fire once, whenever conditions first allow" fall out natural
 Fingerprints are forgotten when the question clears, so a *re*-blocked pane can
 notify again.
 
+What counts as a new occurrence is the pane's *turn* (the last transcript entry, or
+the screen for a pane with no transcript), so the same ask in a later conversation
+still buzzes. But a turn also moves while the card holds still: an agent writing to
+its log under an open question, or the user's own answer redrawing a shell. So the
+same fingerprint on the same pane stays quiet for ten minutes whatever the turn, and
+a pane the app sent input to in the last thirty seconds stays quiet entirely: the
+user is on it. The cost is that a genuinely repeated identical ask inside ten minutes
+shows only on its card. Both are kept in memory, not in the push store: a restart
+already keeps the told turn, and only an ask whose turn moved during the restart can
+buzz again.
+
 **3. Milestones will coalesce; blocking never waits.** A blocking push goes out
 immediately (modulo a short settle delay, below). Milestone events buffer ~60s and
 merge: three panes finishing inside a minute is one "3 tasks finished" push, not
