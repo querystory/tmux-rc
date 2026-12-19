@@ -22,6 +22,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from openbus import google_quota
+
 BIN = Path.home() / ".local/bin"
 GUARD_SRC = Path(__file__).resolve().parent / "agent_guard.py"
 GUARD = BIN / "tmux-rc-agent-guard"
@@ -35,6 +37,17 @@ HOOKS = {
     "SessionEnd":   (None, HISTORY_CMD, "agent-history hook"),
     "SubagentStop": (None, HISTORY_CMD, "agent-history hook"),
 }
+# opencode and Freehand take their hooks in their own config (agent-history/README.md):
+# without one, their sessions still arrive, only up to hours late with a reconcile.
+OTHER_HOOKS = {"opencode": ("opencode/plugin/*.[jt]s", "opencode/plugins/*.[jt]s"),
+               "freehand": ("config.json",)}
+
+
+def hook_dir(harness: str) -> Path:
+    """Where a harness's hook patterns are rooted: either's config home may be moved."""
+    if harness == "freehand":
+        return Path(os.environ.get("FREEHAND_HOME") or Path.home() / ".freehand")
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
 
 
 def settings_files() -> list[Path]:
@@ -96,6 +109,11 @@ def check() -> int:
             if tools := missing(settings, event, matcher, marker):
                 tail = f" for {', '.join(tools)}" if matcher else ""
                 problems.append(f"{path}: no {event} hook ({marker}){tail}")
+    for harness, patterns in OTHER_HOOKS.items():
+        hook = f"agent-history hook {harness}"
+        files = [f for p in patterns for f in hook_dir(harness).glob(p)]
+        if shutil.which(harness) and not any(hook in f.read_text() for f in files):
+            problems.append(f"{harness} never runs `{hook}` (agent-history/README.md)")
     # The digest timer is its own install: without it the dashboard's Digest card just
     # never appears, which reads as a missing feature rather than a missing setup step.
     units = (("is-active", "tmux-rc.service", "running", "install-units"),
@@ -106,6 +124,10 @@ def check() -> int:
             problems.append(f"{unit} is not {state} (make {fix})")
     for p in problems:
         print(f"MISSING  {p}")
+    # Advice, not a missing setup step, so it fails nothing (docs/agent-setup.md, agy).
+    if google_quota.credits_off():
+        print("WARN     agy leaves Google One AI credits unused on its personal login: set "
+              f'"useG1Credits": true in {google_quota.AGY_DIR / "settings.json"}')
     if problems:
         print("Fix with `make install-agent-hooks`, or the make target named beside a unit.")
         return 1
