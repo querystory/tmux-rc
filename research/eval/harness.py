@@ -228,7 +228,7 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
         c, e = candidate.get(k), expected.get(k)
         if c != e:
             diffs.append(f"{k}: got {c!r} want {e!r}")
-    # The PRs the session works on, and those its question asks about: opt-in, exact.
+    # The PRs the session works on, and those its question names: opt-in, exact.
     def pr_key(pr):
         return (pr.get("repo"), pr.get("number")) if isinstance(pr, dict) else (None, None)
 
@@ -239,10 +239,12 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
                             ("prs", asked(candidate), asked(expected))):
         if name not in want:
             continue
-        candidate_prs = sorted(map(pr_key, got.get(name) or []))
-        expected_prs = sorted(map(pr_key, want[name] or []))
+        got_prs, want_prs = ([pr_key(pr) for pr in d.get(name) or []] for d in (got, want))
+        candidate_prs, expected_prs = sorted(got_prs), sorted(want_prs)
         required = {pr_key(pr) for pr in want[name] or [] if not pr.get("optional")}
-        if not required <= set(candidate_prs) <= set(expected_prs):
+        # A question's PRs are drawn in the order it names them, so that order is scored.
+        ordered = name != "prs" or [k for k in want_prs if k in got_prs] == got_prs
+        if not (required <= set(candidate_prs) <= set(expected_prs) and ordered):
             diffs.append(f"{name}: got {candidate_prs!r} want {expected_prs!r}")
     subs = candidate.get("subagents")
     subs = [a for a in subs if isinstance(a, dict)] if isinstance(subs, list) else []

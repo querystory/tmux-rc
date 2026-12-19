@@ -76,8 +76,8 @@ strictness is correct:
   An explicit empty list pins the important negative case: PRs may be visible without
   this session actually working on any of them. An entry marked `"optional": true` may
   be reported or left out, for a PR whose association the model can fairly miss.
-- `question.prs` — opt-in, scored as `working_prs` is: the PRs the question asks the user
-  to decide on, whether or not the session works on them.
+- `question.prs` — opt-in, scored as `working_prs` is, and in order: every PR the question
+  names, in the order it names them, whether or not the session works on them.
 - `question` — compared by *shape*: present-or-absent, and if present its
   `answer_style` (`menu` vs `text` — the phone sends a keystroke vs typed text, so this
   is behavior). The prompt body is prose, left to the judge, unless the sample pins
