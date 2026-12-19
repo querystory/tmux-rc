@@ -5,7 +5,7 @@ import { renderCaptureLines, linkifyText, besideHeld, keptRows } from "/terminal
 import { setupLiveMode } from "/m/live.js";
 import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, block } from "/m/composer.js";
 import { answerBody, pickCursorRow, STALE, UNTAKEN } from "/cursor-pick.js";
-import { setupPush } from "/push.js";
+import { setupPush, tappedPush } from "/push.js";
 import { linkGroups, askLink } from "/pr-links.js";
 import { rawNeedsYou, isSnoozed, needsYou, snoozeUntilText, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, newestFirst, stillOnPane, paneName, AGENT_TOOLS, LOGOS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, loadedAssetVersion } from "/m/pane-model.js";
 import { tabIcon } from "/tab-icon.js";
@@ -3390,6 +3390,49 @@ const openLink = (url) => {
   const how = historyMode(location.hash, new URL(url, location.href).hash);
   history[`${how}State`](how === "replace" ? history.state : null, "", url); route();
 };
+// iOS opens a declarative push's address (push.py) only to start the app: tapped while the
+// home-screen app runs, in view or behind another app, it leaves the app on its screen, and
+// no worker code runs for the tap (sw.js). What a tap does leave is its notification gone from
+// the list. So a device that gets the pushes reads the list every second while in view, and
+// once back in view: a push whose notification was listed last time, or was sent while the
+// app was away, and is no longer listed (tapped, or swiped away: nothing tells the two apart)
+// opens, the newest first, unless the screen changed meanwhile (an iOS that did open it, or
+// the user). A failed lookup keeps the list and the time away for the next read to try again.
+const TAP_READ_MS = 1000;
+let away = null, retry = null, visit = 0, listed = { tags: [], at: -Infinity }, reading = Promise.resolve(), tapReads = 0;
+async function readTaps(left, seen) {
+  const current = () => seen === visit && !document.hidden; // a read from an earlier visit does nothing
+  const registration = await navigator.serviceWorker.ready, held = await registration.pushManager.getSubscription();
+  if (Notification.permission !== "granted" || !held || !current()) return;
+  const shown = { tags: (await registration.getNotifications()).map((n) => n.tag), at: Date.now() }, href = left?.href ?? location.href;
+  if (!current()) return;
+  if (!left && listed.tags.every((tag) => shown.tags.includes(tag))) { listed = shown; return; } // nothing left the list
+  // Only to a subscription the daemon still sends to: one it dropped never got the pushes.
+  const asked = Date.now(), answer = await request("/api/push/sent", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint: held.endpoint }) });
+  const { url, fresh } = tappedPush(answer, (asked + Date.now()) / 2, shown.tags, listed, left); // the answer's time, halfway
+  if (!current()) return;
+  listed = shown;
+  if (url && href === location.href) openLink(url);
+  else if (fresh) throw new Error("a push sent while away may still be on its way: read again");
+}
+// One read at a time, each on the list the last one left, and on a time away still to settle
+// as it stands when the read starts, not when it was queued.
+function checkTaps(left) {
+  if (navigator.standalone !== true || document.hidden) return; // iOS's home-screen app only: elsewhere a tap reaches sw.js
+  const seen = visit;
+  tapReads++;
+  reading = reading.then(async () => {
+    const pending = left ?? retry;
+    try { await readTaps(pending, seen); retry = null; } catch { retry = pending; } finally { tapReads--; }
+  });
+}
+document.addEventListener("visibilitychange", () => { // a read begun before is the last visit's
+  visit++; retry = null;
+  if (document.hidden) away = { at: Date.now(), href: location.href };
+  else { checkTaps(away && { ...away, back: Date.now() }); away = null; }
+});
+setInterval(() => tapReads || checkTaps(), TAP_READ_MS);
+checkTaps();
 // Pages that landed (push.py's news in /api/state), each told once: a notice with Open (a link
 // to the page itself, or to the gallery for several) and the Recent pages read again. A
 // notification is the push's alone, so a device that turned them off gets none, and two tabs
