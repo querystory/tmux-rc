@@ -242,10 +242,13 @@ def _shell(argv: list[str], **popen):
     """The headless shell running `argv`, killed on the way out with every helper it started,
     which share its new session: a timeout or error would otherwise leave them running. Its
     helpers quit on their own once it is gone, so only it need die with this process: armed,
-    then started only if this is still its parent (not if it died before the arming)."""
+    then started only if this is still its parent (not if it died before the arming). No
+    session bus: each launch asks the desktop portal for the network status, and some portals
+    (xdg-desktop-portal before 1.21.1) keep a little state for every caller, forever."""
     tied = ["setpriv", "--pdeathsig", "KILL", "--", "sh", "-c",
             f'[ "$PPID" = {os.getpid()} ] && exec "$@"', "sh"] if _orphanless() else []
-    with subprocess.Popen([*tied, *argv], start_new_session=True, **popen) as proc:
+    with subprocess.Popen([*tied, *argv], start_new_session=True, **popen,
+                          env={**os.environ, "DBUS_SESSION_BUS_ADDRESS": "disabled:"}) as proc:
         try:
             yield proc
         finally:
