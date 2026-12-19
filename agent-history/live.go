@@ -26,6 +26,10 @@ type Running struct {
 func LiveSessions() (map[string]Running, map[string]error) {
 	out, errs := map[string]Running{}, map[string]error{}
 	for _, h := range harnesses {
+		if h.running == nil { // nothing it leaves behind says which sessions are live
+			errs[h.name] = errors.New("no liveness signal")
+			continue
+		}
 		running, err := h.running()
 		if err != nil {
 			errs[h.name] = err

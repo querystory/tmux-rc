@@ -4,8 +4,7 @@
 // its bar for the window's trend, dashed on to the reset at the fitted pace (renderUsage).
 // See docs/design/plan-usage.md.
 const NAMES = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity', gemini: 'Gemini CLI' };
-const LOGOS = { claude: '/claude.png', codex: '/openai.svg', antigravity: '/antigravity.svg', gemini: '/gemini.svg' };
-import { esc } from './pane-model.js';
+import { esc, LOGOS } from './pane-model.js';
 
 export function countdown(ms) {
   const m = Math.max(0, Math.round(ms / 60000)), d = Math.floor(m / 1440), h = Math.floor(m / 60) % 24;

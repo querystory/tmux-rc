@@ -31,7 +31,7 @@ import threading
 import time
 import urllib.error
 from collections.abc import Callable
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager, nullcontext, suppress
 from dataclasses import replace
 from functools import partial
 from http import HTTPStatus
@@ -45,12 +45,12 @@ from urllib.parse import parse_qs, quote, urlencode
 # and every parse fails. Real environment vars still win over .env (override=False).
 from dotenv import load_dotenv
 
-from .config import dotenv_path, json_list
+from .config import FROM_CHECKOUT, WEB_DIR, dotenv_path, json_list
 
 # One spelling of the package dir and the dir above it, reused for .env / web/ / docs
 # resolution below. In a source checkout the parent is the repo root; in an installed
 # wheel it's site-packages. Which one we're in is decided by asset existence, not this
-# path alone (see WEB_DIR).
+# path alone (see config.WEB_DIR).
 _PKG_DIR = Path(__file__).resolve().parent  # .../openbus (checkout or site-packages)
 _REPO_ROOT = _PKG_DIR.parent
 
@@ -95,17 +95,20 @@ from . import (  # noqa: E402
     google_quota,
     mentions,
     plan_usage,
+    quick_read,
     report,
     restore,
     scratch,
     scratch_markdown,
     scratch_publish,
     scratch_sidecars,
+    side_by_side,
     stale,
     telemetry,
     teleport,
     tmux,
 )
+from .agents import AGENTS  # noqa: E402
 from .browser_security import BrowserOriginMiddleware  # noqa: E402
 from .classify import picker_digest, picker_read, prompt_gone  # noqa: E402
 from .history import History, default_path, pane_key  # noqa: E402
@@ -113,6 +116,7 @@ from .host_security import TrustedHostMiddleware  # noqa: E402
 from .llm import clear_trace, last_error, usage_totals  # noqa: E402
 from .peers import Fleet, PeerProxy  # noqa: E402
 from .plan_usage import ENV, PlanUsage, canonical  # noqa: E402
+from .pr_lines import PrLines  # noqa: E402
 from .push import ONE_KEY, PushManager, claim_question, contract, pane_input  # noqa: E402
 from .watcher import Watcher, _fingerprint  # noqa: E402
 from .worktrees import Worktrees  # noqa: E402
@@ -170,19 +174,6 @@ if _log_level != "DEBUG":
 
 logger = logging.getLogger(__name__)
 
-# Key on the actual asset, not a marker file: the repo-root web/ exists only in a source
-# checkout, since the wheel carries the UI bundled at openbus/web/ instead. Its presence is
-# therefore an unambiguous "running from a checkout" signal — a stray pyproject.toml beside
-# the package in a shared venv (or a `pip install --target` into such a dir) can't fake it.
-# Prefer the checkout copy so edits are served live (and /api/version's hash changes, so the
-# client self-reloads); fall back to the bundled copy when installed. Same asset-existence
-# predicate as the .env lookup above. Caveat: a *non-editable* `pip install .` from a
-# checkout has no openbus/-adjacent web/ and serves the bundled install-time snapshot, so
-# later edits to that checkout's web/ won't show — use an editable install or uvx for live
-# edits. _FROM_CHECKOUT reuses this predicate to gate reload in main().
-_repo_web = _REPO_ROOT / "web"
-_FROM_CHECKOUT = _repo_web.is_dir()
-WEB_DIR = _repo_web if _FROM_CHECKOUT else _PKG_DIR / "web"
 # Uploaded files land here so the agent can read them by path. Kept out of the repo.
 IMG_DIR = Path(tempfile.gettempdir()) / "tmux-rc-images"
 # Generous for phone photos and documents; blocks memory-ballooning uploads.
@@ -232,7 +223,7 @@ class PushSubscriptionBody(BaseModel):
     expiration_time: float | None = Field(default=None, alias="expirationTime")
 
 
-class PushUnsubscribeBody(BaseModel):
+class PushEndpointBody(BaseModel):
     endpoint: str = Field(min_length=1, max_length=4096)
 
 
@@ -254,6 +245,12 @@ class RenameBody(BaseModel):
     # The session the sheet showed, as it is (untrimmed): in a group, find_pane answers the
     # attached one, and " work " is another session than "work".
     was: Annotated[str, StringConstraints(strip_whitespace=False)] = ""
+
+
+class SnoozeBody(BaseModel):
+    until: float | None = None  # Unix epoch seconds, or None for "until new ask"
+    birth: str = ""
+    ask_id: str = ""  # digest of the question shown when the sheet opened
 
 
 class ClickBody(BaseModel):
@@ -292,6 +289,45 @@ class NewWindowBody(BaseModel):
     session: str
     launcher: str  # label of a configured launcher — never a raw command
     account: str | None = None  # a listed profile's config dir (accounts.py); None = inherit
+
+
+class SideBySideEntry(BaseModel):
+    launcher: str = Field(max_length=200)  # a configured label, as in NewWindowBody
+    model: str | None = Field(None, max_length=200)  # one its listing holds; None = its default
+    account: str | None = Field(None, max_length=4096)  # as in NewWindowBody
+
+
+class SourceBody(BaseModel):
+    cwd: str = Field(max_length=4096)
+    run: str | None = Field(None, max_length=20)  # for its reviewer: from its record, not `cwd`
+
+
+class ModelsBody(BaseModel):
+    launcher: str = Field(max_length=200)
+    cwd: str = Field("~", max_length=4096)
+    run: str | None = Field(None, max_length=20)  # as in SourceBody
+    account: str | None = Field(None, max_length=4096)  # as in NewWindowBody
+
+
+class SideBySideBody(BaseModel):
+    cwd: str = Field(max_length=4096)
+    prompt: str = Field(min_length=1, max_length=1_000_000)  # create says by how much it is over
+    entries: list[SideBySideEntry] = Field(min_length=2, max_length=side_by_side.MOST)
+    seen: tuple[str, int] | None = None  # the commit and uncommitted count the sheet showed
+    usual: dict[str, str] | None = None  # and the account of an entry that names none, as shown
+
+
+class SideBySidePick(BaseModel):
+    entry: int | None = Field(ge=side_by_side.NONE)  # None takes a pick back
+
+
+class SideBySideEntryBody(BaseModel):
+    entry: int = Field(ge=0)
+
+
+class ReviewBody(SideBySideEntry):
+    transcripts: bool = False
+    usual: dict[str, str] | None = None  # as in SideBySideBody
 
 
 class TeleportBody(BaseModel):
@@ -347,17 +383,11 @@ class SignInWindowBody(BaseModel):
 # model/provider variants ("Claude (Fable)" → `claude --model fable`); the phone sends
 # back only the LABEL and the daemon looks the command up here, so the HTTP surface
 # can't be asked to run arbitrary strings. `icon` names one of the web app's built-in
-# tool logos (claude/codex/gemini/antigravity/opencode/omp/freehand/shell) or any image URL
-# it serves.
+# tool logos (an agent of agents.AGENTS, or shell) or any image URL it serves.
 # TMUXRC_LAUNCHERS: inline JSON list, or a path to a JSON file containing one.
 _DEFAULT_LAUNCHERS = [
-    {"label": "Claude", "command": "claude", "icon": "claude"},
-    {"label": "Codex", "command": "codex", "icon": "codex"},
-    {"label": "OpenCode", "command": "opencode", "icon": "opencode"},
-    {"label": "omp", "command": "omp", "icon": "omp"},
-    {"label": "Freehand", "command": "freehand", "icon": "freehand"},
-    {"label": "Gemini", "command": "gemini", "icon": "gemini"},
-    {"label": "Antigravity", "command": "agy", "icon": "antigravity"},
+    *({"label": a["label"], "command": a["commands"][0], "icon": name}
+      for name, a in AGENTS.items()),
     {"label": "Shell", "command": "bash", "icon": "shell"},
 ]
 
@@ -482,8 +512,13 @@ def _launcher(e: dict) -> dict:
     provider = str(e.get("provider") or (icon if icon in accounts.ENV else ""))
     if provider and provider not in accounts.ENV:
         raise ValueError(f"launcher provider must be one of {', '.join(accounts.ENV)}")
-    return {"label": str(e["label"]), "command": str(e["command"]), "icon": icon,
-            "provider": provider}
+    out = {"label": str(e["label"]), "command": str(e["command"]), "icon": icon,
+           "provider": provider}
+    # Models to offer in a side-by-side run, in place of the ones the agent itself lists.
+    # A bare string would iterate letter by letter into one-letter models: reject it.
+    if e.get("models") and not isinstance(e["models"], list):
+        raise ValueError("launcher models must be a list")
+    return out | ({"models": [str(m) for m in e["models"]]} if e.get("models") else {})
 
 
 def _launchers() -> list[dict]:
@@ -553,6 +588,7 @@ async def lifespan(app: FastAPI):
         logger.warning("Pane history unavailable; recording disabled", exc_info=True)
         app.state.history = None
     app.state.watcher = Watcher(target=target, use_llm=use_llm, history=app.state.history)
+    names = side_by_side.kept_names(app.state.history)
     app.state.watcher.start()
     _advertise_scratch()
     app.state.push = PushManager(app.state.watcher, scratch=_scratch_dir and Path(_scratch_dir),
@@ -562,9 +598,11 @@ async def lifespan(app: FastAPI):
     app.state.usage = PlanUsage(app.state.history, profiles=accounts.metered,
                                 google=google_quota.GoogleQuota())
     app.state.worktrees = Worktrees()
+    app.state.pr_lines = PrLines()
     app.state.fleet = Fleet.from_env()  # other machines' daemons, shown beside this one's panes
     tasks = [asyncio.create_task(app.state.usage.run(app.state.watcher)),
-             asyncio.create_task(app.state.worktrees.run(app.state.watcher))]
+             asyncio.create_task(app.state.worktrees.run(app.state.watcher)),
+             asyncio.create_task(side_by_side.run(app.state.watcher, names))]
     if app.state.fleet:
         tasks.append(asyncio.create_task(app.state.fleet.run()))
     # Opt-in, and not in single-pane mode, which could not show the windows it opens.
@@ -905,14 +943,17 @@ def get_usage(past: float = 0):
 
 
 @app.get("/api/state")
-async def get_state(v: int | None = None):
+async def get_state(v: int | None = None, bg: int | None = None):
     """Deck state for the phone. With `?v=<version>` this LONG-POLLS: it holds until the
     watcher's state_version passes `v` (a pane switch, add/remove, label/activity change,
     or new events on any pane) or ~25s elapses, then returns the fresh state plus the new
     `version`. The client immediately re-holds with that version, so a pane switch shows
     up within the fast-poll cadence instead of a fixed 2s interval. Omitting `v` returns
-    immediately (unchanged legacy behavior)."""
+    immediately (unchanged legacy behavior). `bg=1` is a hidden tab's poll, kept up for its
+    icon: nobody is looking, so it does not count as a viewer."""
     w = app.state.watcher
+    if not bg:
+        w.note_deck_poll()
     push = getattr(app.state, "push", None)
     # With other machines (peers.py) the version adds their changes to this watcher's, so
     # either one ends the hold. Both only grow, and so does the sum.
@@ -966,6 +1007,7 @@ async def get_state(v: int | None = None):
         "scratch": list(push.news) if push else [],  # the pages that landed last (push.py)
         "memory": stale.memory(),  # the dashboard warns while it is tight
         "stopped": stale.stopped(),  # stale sessions stopped here, each with a Resume
+        "side_by_side": side_by_side.stamp(),  # changes with the runs: read them again
         "panes": panes,
     }
 
@@ -988,8 +1030,17 @@ def push_subscribe(body: PushSubscriptionBody, request: Request):
     return {"ok": True}
 
 
+@app.post("/api/push/sent")
+def push_sent(body: PushEndpointBody):
+    """The last pushes this device's relay took, and the server's ms clock now for the app to
+    place them on its own. POST: an endpoint stays out of the access log."""
+    push = getattr(app.state, "push", None)
+    return {"now": int(time.time() * 1000),
+            "sent": push.sender.delivered(body.endpoint) if push else []}
+
+
 @app.post("/api/push/unsubscribe")
-def push_unsubscribe(body: PushUnsubscribeBody, request: Request):
+def push_unsubscribe(body: PushEndpointBody, request: Request):
     removed = app.state.push.store.remove(body.endpoint)
     _audit(request, "push_unsubscribe", "push", detail=f"removed={removed}")
     return {"ok": True, "removed": removed}
@@ -1039,6 +1090,28 @@ def list_events(pane_id: str):
     # Snapshot copy: the watcher mutates this list from its worker thread (to_thread),
     # so serializing the live object could race a concurrent extend/trim.
     return list(app.state.watcher.events_log.get(pane_id, []))
+
+
+def _prs(pane_id: str) -> list[dict]:
+    return next((s.get("prs") or [] for s in app.state.watcher.states
+                 if s["pane_id"] == pane_id), [])
+
+
+@app.get("/api/panes/{pane_id}/prs")
+def pane_prs(pane_id: str):
+    """The lines each of the pane's pull requests changes, by file (pr_lines.py). Answers at
+    once with what is known."""
+    return app.state.pr_lines.read(_prs(pane_id), app.state.worktrees.rows)
+
+
+@app.get("/api/panes/{pane_id}/prs/diff")
+def pane_pr_diff(pane_id: str, repo: str, number: int, at: str, path: str):
+    """The changed lines of a file of one of them."""
+    diff = (repo, number) in ((pr["repo"], pr["number"]) for pr in _prs(pane_id)) \
+        and app.state.pr_lines.diff(repo, number, at, path)
+    if not diff:
+        raise HTTPException(404, "no such file in a pull request of this pane")
+    return diff
 
 
 @app.get("/api/panes/{pane_id}/snapshots")
@@ -1193,17 +1266,17 @@ def _emit_live_round(
         logger.debug("live emit failed", exc_info=True)
 
 
-def _pane_input(pane_id: str, *, invalidate: bool = True, watcher=None):
+def _pane_input(pane_id: str, *, invalidate: bool = True, watcher=None, reply: bool = False):
     """push.pane_input on the app's watcher unless one is given."""
     return pane_input(watcher or getattr(app.state, "watcher", None), pane_id,
-                      invalidate=invalidate)
+                      invalidate=invalidate, reply=reply)
 
 
-def _input_attempt(pane_id: str, deliver: Callable, *args, watcher=None):
+def _input_attempt(pane_id: str, deliver: Callable, *args, watcher=None, reply: bool = False):
     """deliver(*args) inside _pane_input, synchronously: run it in a worker thread whole.
     Cancelling an await does not stop the thread behind it, so a context held around
     `await asyncio.to_thread(...)` would reparse while the delivery is still typing."""
-    with _pane_input(pane_id, watcher=watcher):
+    with _pane_input(pane_id, watcher=watcher, reply=reply):
         return deliver(*args)
 
 
@@ -1261,7 +1334,8 @@ def send(pane_id: str, body: SendBody, request: Request):
             raise tmux.PaneChangedError(msg)
 
     try:
-        with _pane_input(pane.id, invalidate=not fp):  # a menu answer's claim bumps it
+        with _pane_input(pane.id, invalidate=not fp,  # a menu answer's claim bumps it
+                         reply=_is_reply(w, pane.id, body)):
             tmux.send_keys(pane.id, body.keys, enter=body.enter, literal=body.literal,
                            expected_pid=birth,
                            guard=claim if fp else None if body.picker is None else same_picker)
@@ -1305,6 +1379,21 @@ def _redrawn(pane_id: str, before: str) -> bool:
         if (now := _screen(pane_id)) is None or _fingerprint(now) != was:
             return True
     return False
+
+
+def _is_reply(w, pane_id: str, body: SendBody) -> bool:
+    """Whether these keys reply to the pane, which wakes a snoozed one even if the agent
+    ignores them: a menu answer, a submitted draft, an Enter, or a walk's select. Typing
+    and a walk's other steps do not."""
+    if body.question:
+        return True
+    if body.literal:  # only typed text gets the Enter (tmux.send_keys)
+        return body.enter
+    if body.picker is None:
+        return body.keys in ("Enter", "KPEnter", "C-m")
+    q = next((s.get("question") for s in w.states if s.get("pane_id") == pane_id), None)
+    keymap = q.get("keymap") if isinstance(q, dict) else None
+    return isinstance(keymap, dict) and body.keys == keymap.get("select")
 
 
 def _picker_after(pane_id: str, body: SendBody) -> dict:
@@ -1420,6 +1509,8 @@ def launchers():
         why = _unavailable(e["command"], path)
         if why:
             item["unavailable"] = why
+        if why := side_by_side.solo(e):
+            item["solo"] = why  # why it cannot join a side-by-side run
         out.append(item)
     return {"launchers": out}
 
@@ -1468,6 +1559,188 @@ def _on_account(entry: dict, account: str | None) -> str | list[str] | None:
     provider = entry.get("provider")
     profile = accounts.find(account, provider) if provider in accounts.ENV else None
     return profile and accounts.command(profile["provider"], profile["dir"], entry["command"])
+
+
+@app.post("/api/launchers/models")
+def launcher_models_route(body: ModelsBody):
+    """A POST, as it starts the agent: a foreign page must not (BrowserOriginMiddleware)."""
+    run = _side_by_side(None, side_by_side.get, body.run) if body.run else None
+    return launcher_models(body.launcher, body.cwd, body.account, run)
+
+
+def launcher_models(launcher: str, cwd: str = "~", account: str | None = None,
+                    run: dict | None = None):
+    """The models a side-by-side entry may name: the launcher's own, or what its agent lists."""
+    entry = next((e for e in _launchers() if e["label"] == launcher), None)
+    if entry is None:
+        raise HTTPException(404, "unknown launcher")
+    try:
+        return {"models": side_by_side.models(entry, os.path.expanduser(cwd),
+                                              side_by_side.account(
+                                                  launcher, account, entry.get("provider", "")),
+                                              run)}
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError) as e:
+        raise HTTPException(502, f"{launcher} did not list its models") from e
+
+
+@app.get("/api/side-by-side")
+def side_by_side_runs():
+    shoot = [_sidecars] if _scratch_dir else []  # as the gallery asks for what it lacks
+    return {"runs": side_by_side.listing(list(app.state.watcher.states), *shoot),
+            "most": side_by_side.MOST, "longest": side_by_side.LONGEST,
+            "server": tmux.server_uid(),  # an entry opened on another is on none of these panes
+            "quick": {"unset": quick_read.unset(), "cents": quick_read.cents()}}
+
+
+@app.post("/api/side-by-side/source")
+def side_by_side_source(body: SourceBody):
+    """The commit a run from `cwd` would start at, what is uncommitted there, and the account
+    each agent would be on. A POST: git
+    may run the folder's own helpers (fsmonitor), and a foreign page must not pick the folder."""
+    if body.run:  # its commit is kept in the repository, also once the checkout is gone
+        run = _side_by_side(None, side_by_side.get, body.run)
+        return {k: run[k] for k in ("repo", "base", "from")} | {
+            "accounts": side_by_side.starts_on(run["repo"])}
+    try:
+        found = side_by_side.source(os.path.expanduser(body.cwd))
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    return found | {"accounts": side_by_side.starts_on(found["repo"])}
+
+
+@app.get("/api/side-by-side/repos")
+def side_by_side_repos():
+    """Repositories to offer: main checkouts past sessions ran in, then those panes sit in."""
+    held = getattr(app.state, "worktrees", None)
+    seen = [*agent_history.recent_dirs(), *(w["path"] for w in (held.rows if held else []))]
+    return {"repos": side_by_side.repos(seen)}
+
+
+def _side_by_side_pick(e: SideBySideEntry, cwd: str, path: str | None, refuse,
+                       run: dict | None = None) -> tuple[dict, str | None, str | None]:
+    """The launcher, model and account a tap asked for, each checked against what is offered."""
+    entry = next((x for x in _launchers() if x["label"] == e.launcher), None)
+    if entry is None:
+        refuse(404, "unknown launcher")
+    if why := side_by_side.solo(entry) or _unavailable(entry["command"], path):
+        refuse(400, f"{e.launcher}: {why}")
+    try:
+        account = side_by_side.account(e.launcher, e.account, entry.get("provider", ""))
+    except ValueError as gone:
+        refuse(409, str(gone))
+    if e.model is not None and e.model not in launcher_models(
+            e.launcher, cwd, account, run)["models"]:
+        refuse(422, f"{e.launcher} does not list that model")
+    return entry, e.model, account
+
+
+@app.post("/api/side-by-side")
+def side_by_side_start(body: SideBySideBody, request: Request):
+    """Send one prompt to several configured launchers, each in a worktree of its own."""
+    detail = f"cwd={body.cwd[:120]!r} entries={[e.launcher[:40] for e in body.entries]!r}"
+    refuse = partial(_refuse, request, "side_by_side", detail)
+    _single_pane(refuse, "a side-by-side run")
+    if not body.prompt.strip():
+        refuse(422, "Write the prompt to send.")
+    path = tmux.server_path()
+    picks = [_side_by_side_pick(e, body.cwd, path, refuse) for e in body.entries]
+    try:
+        run = side_by_side.create(os.path.expanduser(body.cwd), body.prompt.strip(), picks,
+                                  body.seen, body.usual)
+    except (ValueError, OSError) as e:
+        refuse(409, str(e))
+    for e in run["entries"]:
+        _audit(request, "side_by_side", e.get("pane", "-"), f"run={run['id']}",
+               outcome=e.get("error", "ok"))
+        if e.get("pane"):
+            _opened(e["pane"])
+    app.state.watcher.nudge()  # the runs are no pane's: the other clients read them now
+    return side_by_side.shown(run["id"], list(app.state.watcher.states))
+
+
+def _side_by_side(request: Request | None, act: Callable, *args):
+    """One call on a run, its refusals as statuses, audited when it changes something."""
+    try:
+        return act(*args)
+    except (LookupError, ValueError, subprocess.CalledProcessError) as e:
+        status = 404 if isinstance(e, LookupError) else 409
+        why = str(e) if not isinstance(e, subprocess.CalledProcessError) else "tmux refused"
+        if request:
+            _refuse(request, f"side_by_side_{act.__name__}", f"{args}"[:80], status, why)
+        raise HTTPException(status, why) from e
+
+
+@app.post("/api/side-by-side/{run_id}/{entry:int}")
+def side_by_side_facts(run_id: str, entry: int):
+    """A POST, as another site's page can't send one: git may run the user's own filters."""
+    return _side_by_side(None, lambda: side_by_side.facts(side_by_side.get(run_id), entry))
+
+
+@app.post("/api/side-by-side/{run_id}/pick")
+def side_by_side_pick(run_id: str, body: SideBySidePick, request: Request):
+    run = _side_by_side(request, side_by_side.pick, run_id, body.entry)
+    _audit(request, "side_by_side_pick", "-", f"run={run['id']} entry={body.entry}")
+    app.state.watcher.nudge()
+    return side_by_side.shown(run["id"], list(app.state.watcher.states))
+
+
+@app.post("/api/side-by-side/{run_id}/read")
+def side_by_side_read(run_id: str, request: Request):
+    """Ask a model where a run's results agree and differ, on the user's tap: one paid call."""
+    _side_by_side(request, quick_read.read, run_id, list(app.state.watcher.states),
+                  app.state.watcher.nudge)
+    _audit(request, "side_by_side_read", "-", f"run={run_id[:20]}")
+    return side_by_side.shown(run_id, list(app.state.watcher.states))
+
+
+@app.post("/api/side-by-side/{run_id}/review")
+def side_by_side_review(run_id: str, body: ReviewBody, request: Request):
+    """Send one agent to review what a run's agents made, in a window of its own."""
+    refuse = partial(_refuse, request, "side_by_side_review",
+                     f"run={run_id[:20]} launcher={body.launcher[:40]!r}")
+    _single_pane(refuse, "a new window")
+    run = _side_by_side(request, side_by_side.get, run_id)
+    picked = _side_by_side_pick(body, run["repo"], tmux.server_path(), refuse, run)
+    try:
+        made = side_by_side.review(run_id, *picked, transcripts=body.transcripts,
+                                   usual=body.usual)["review"]
+    except (ValueError, OSError) as e:
+        refuse(409, str(e))
+    _audit(request, "side_by_side_review", made.get("pane", "-"), f"run={run_id[:20]}",
+           outcome=made.get("error", "ok"))
+    if made.get("pane"):
+        _opened(made["pane"])
+    app.state.watcher.nudge()
+    return side_by_side.shown(run_id, list(app.state.watcher.states))
+
+
+@app.post("/api/side-by-side/{run_id}/continue")
+async def side_by_side_continue(run_id: str, body: SideBySideEntryBody, request: Request):
+    """Go on with the pick, on the user's tap: its pane, its session resumed in a new window,
+    or a fresh agent in its folder."""
+    detail = f"run={run_id[:20]} entry={body.entry}"
+    refuse = partial(_refuse, request, "side_by_side_continue", detail)
+    _single_pane(refuse, "a new window")
+    try:
+        pane, how = await side_by_side.carry_on(run_id, body.entry, _launchers(),
+                                                app.state.watcher)
+    except LookupError as e:
+        refuse(404, str(e))
+    except (ValueError, OSError) as e:
+        refuse(409, str(e))
+    _audit(request, "side_by_side_continue", pane, f"{detail} {how}")
+    _opened(pane)
+    return {"pane": pane, "how": how, "run": await asyncio.to_thread(
+        side_by_side.shown, run_id, list(app.state.watcher.states))}
+
+
+@app.post("/api/side-by-side/{run_id}/commit")
+def side_by_side_commit(run_id: str, body: SideBySideEntryBody, request: Request):
+    """Commit an entry's uncommitted work to its branch, as the user, on their tap."""
+    run = _side_by_side(request, side_by_side.commit, run_id, body.entry)
+    _audit(request, "side_by_side_commit", "-", f"run={run['id']} entry={body.entry}")
+    app.state.watcher.nudge()
+    return side_by_side.shown(run["id"], list(app.state.watcher.states))
 
 
 @app.post("/api/teleport")
@@ -1884,6 +2157,59 @@ def close_window(pane_id: str, request: Request, birth: str | None = None):
     killed = _kill_window(request, pane_id, "kill_window", pid=birth or None)
     _audit(request, "kill_window", pane_id)
     return {"ok": True, "killed": killed}
+
+
+MAX_SNOOZE_SECONDS = 30 * 86400
+
+
+@app.post("/api/panes/{pane_id}/snooze")
+def snooze_pane(pane_id: str, body: SnoozeBody, request: Request):
+    """Snooze a Needs-you pane until `until` (or until its prompt changes / manual wake)."""
+    now = time.time()
+    if body.until is not None and (
+            not math.isfinite(body.until) or body.until <= now
+            or body.until > now + MAX_SNOOZE_SECONDS):
+        _audit(request, "snooze", pane_id, f"until={body.until}", outcome="rejected: invalid until")
+        raise HTTPException(400, "snooze deadline must be a finite time within 30 days")
+    push = getattr(app.state, "push", None)
+    guard = push.snooze_lock if push is not None else nullcontext()
+    with guard:
+        status, snooze = app.state.watcher.snooze_pane(
+            pane_id, body.until, birth=body.birth, ask_id=body.ask_id)
+        if status == "ok" and push is not None:
+            push.forget_turn(pane_id, app.state.watcher.pane_birth(pane_id))
+    if status == "not_found":
+        _audit(request, "snooze", pane_id, outcome="rejected: pane not found")
+        raise HTTPException(404, "pane not found")
+    if status == "birth_mismatch":
+        _audit(request, "snooze", pane_id, outcome="rejected: the pane changed")
+        raise HTTPException(409, "the pane changed")
+    if status == "ask_mismatch":
+        _audit(request, "snooze", pane_id, outcome="rejected: the question changed")
+        raise HTTPException(409, "the question changed")
+    if status == "unsaved":
+        _audit(request, "snooze", pane_id, outcome="error: tmux server unknown")
+        raise HTTPException(503, "tmux can't be identified right now; try again")
+    if status != "ok":
+        _audit(request, "snooze", pane_id, outcome="rejected: pane does not need you")
+        raise HTTPException(409, "pane does not need you right now")
+    _audit(request, "snooze", pane_id, f"until={body.until}")
+    return {"ok": True, "snooze": snooze}
+
+
+@app.delete("/api/panes/{pane_id}/snooze")
+def wake_pane(pane_id: str, request: Request, birth: str = ""):
+    """Wake a snoozed pane immediately."""
+    status = app.state.watcher.wake_pane(pane_id, birth=birth)
+    if status == "birth_mismatch":
+        _audit(request, "wake", pane_id, outcome="rejected: the pane changed")
+        raise HTTPException(409, "the pane changed")
+    if status == "unsaved":
+        _audit(request, "wake", pane_id, outcome="error: could not clear saved snooze")
+        raise HTTPException(503, "the pane is awake, but its saved snooze isn't cleared yet; "
+                                 "still trying")
+    _audit(request, "wake", pane_id)
+    return {"ok": True}
 
 
 @app.post("/api/panes/{pane_id}/rename")
@@ -2317,7 +2643,8 @@ async def attach_image(
             _input_attempt, pane_id, _deliver_image, pane_id, data, path, expected_pid)
     segments = [(data, path), *([caption] if caption else [])]
     return path, await asyncio.to_thread(
-        _input_attempt, pane_id, _deliver_composer, pane_id, expected_pid, segments)
+        partial(_input_attempt, reply=True),
+        pane_id, _deliver_composer, pane_id, expected_pid, segments)
 
 
 def _stage_file(data: bytes, mime: str, filename: str | None = None) -> str:
@@ -2474,11 +2801,9 @@ async def _compose(pane_id: str, request: Request):
         png, height, full = drawn or (None, 0, 0)
         cut = [f" (screenshot cut at {height} of {full} px) "] if full > height else []
         segments[:0] = [line, *([(png, _stage_file(png, "image/png")), *cut] if png else [])]
-    if secret:
-        await asyncio.to_thread(_input_attempt, pane.id, tmux.send_secret, pane, secret)
-    else:
-        await asyncio.to_thread(
-            _input_attempt, pane.id, _deliver_composer, pane.id, birth or pane.pid, segments)
+    deliver = ((tmux.send_secret, pane, secret) if secret else
+               (_deliver_composer, pane.id, birth or pane.pid, segments))
+    await asyncio.to_thread(partial(_input_attempt, reply=True), pane.id, *deliver)
     _audit(request, "compose", pane_id,
            detail="secret" if secret else f"{len(segments)} segments")
     return {"ok": True}
@@ -2858,7 +3183,7 @@ def main() -> None:
     # empty value from a `.env` line) as truthy and force a reloader onto immutable
     # site-packages on a wheel install.
     reload = os.environ.get(
-        "TMUXRC_RELOAD", "1" if _FROM_CHECKOUT else "0"
+        "TMUXRC_RELOAD", "1" if FROM_CHECKOUT else "0"
     ).strip().lower() in ("1", "true", "yes", "on")
     # proxy_headers=False: uvicorn's default rewrites request.client from
     # X-Forwarded-For on loopback connections — and the tunnel relay forwards Cloud
@@ -2872,6 +3197,10 @@ def main() -> None:
     # listener closed and pages loading mid-restart lost their scripts. Clients reconnect
     # anyway; the lifespan teardown still runs in full after the cut.
     host, port = _bind()
+    # A thread back from any system call waits this long for the GIL while another computes,
+    # so at Python's 5ms a page that reads thousands of small files took a minute whenever
+    # two threads were busy, and every request waited its turn at each read.
+    sys.setswitchinterval(0.0005)
     uvicorn.run(
         "openbus.server:app" if reload else app,
         proxy_headers=False,
