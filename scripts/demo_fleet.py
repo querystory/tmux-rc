@@ -34,7 +34,7 @@ ROWS = """\
 0|codex|run|migration planner|now||Mapping table dependencies before proposing an order.
 0|opencode|run|schema reviewer|now||Checking the new column constraints against live data.
 0|claude|run|api contract diff|now||Drafting the v3 migration note for the two changed endpoints.
-0|claude|need|preview deploy|6m|Preview is up. Run the checks yourself before I merge: ! make test|
+0|claude|need|preview deploy|6m|Preview is up. Open it, then check it before I merge: ! make test|
 0|shell|idle|zsh ~/src/shop-api|41m||git status: clean, on main.
 0|codex|idle|seed data refresh|5h||Refreshed 12 fixtures. Tests green.
 1|claude|idle|flaky test hunter|4m|u|Quarantined 2 flaky e2e specs. Issue filed for each.
@@ -280,7 +280,8 @@ CAPTURES = {
         f"{dim('-- INSERT --')} {mag('⏵⏵ accept edits on')} {dim('(shift+tab to cycle)')}",
     ]),
     "preview deploy": "\n".join([
-        f"{b('●')} Preview is up. Run the checks yourself before I merge:",
+        f"{b('●')} Preview is up at https://{ORG}/shop-api/deployments/preview",
+        "  Open it, then check it before I merge:",
         "", f"  {blu('! make test')}", "",
         '  Or say "ship it" and I\'ll merge it behind CI.', "",
         f"{dim('✻ Worked for 41s · done 2:14 PM')}", "", RULE, "❯ ", RULE,
@@ -366,8 +367,8 @@ DETAIL = {
     "preview deploy": {"offers": ["! make test", "ship it"],
                        "headline": "Preview deployed; the checks are yours to run.",
                        # A link the question names: its card leads with it (and Copy link).
-                       "question": {"prompt": "Preview is up. Run the checks yourself before"
-                                              " I merge: ! make test", "options": [],
+                       "question": {"prompt": "Preview is up. Open it, then check it"
+                                              " before I merge: ! make test", "options": [],
                                     "answer_style": "text",
                                     "link": f"https://{ORG}/shop-api/deployments/preview"},
                        "links": [{"href": f"https://{ORG}/shop-api/deployments/preview",
