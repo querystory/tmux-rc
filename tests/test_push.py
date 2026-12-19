@@ -1324,22 +1324,23 @@ def test_a_screen_read_before_it_changed_is_read_again(_screen, monkeypatch):
 
 
 @pytest.mark.usefixtures("program")
-def test_a_working_agent_s_moving_clock_never_holds_a_message(_screen):
-    """A busy agent redraws its timer every second, so no read ever matches the screen it
-    is compared with: one fresh read with no choices lets the message go."""
+def test_a_working_agent_s_moving_screen_never_holds_a_message(_screen):
+    """A busy agent's output keeps moving, so no read ever matches the screen it is
+    compared with: one fresh read with no choices lets the message go."""
     w = Watcher()
     reads = []
 
-    def moved_on(pane_id):  # each read is off a screen whose clock has ticked since
+    def moved_on(pane_id):  # each read is off a screen that has printed more since
         reads.append(pane_id)
-        _screen[0] = f"Thinking... {40 + len(reads)}s"
-        w.states = [{**waiting(None, f"Thinking... {39 + len(reads)}s"), "activity": "running",
-                     "parsed_at": 2e9}]
+        _screen[0] = f"compiled {40 + len(reads)} files"
+        w.states = [{**waiting(None, f"compiled {39 + len(reads)} files"),
+                     "activity": "running", "parsed_at": 2e9}]
     w.request_reparse = moved_on
     w.states = [{**waiting(), "activity": "running", "parsed_at": 0}]
-    _screen[0] = "Thinking... 40s"
+    _screen[0] = "compiled 40 files"
     assert typed_held(w, "%1") is None
     assert len(reads) == 1
+    assert w.frame_fp(_screen[0]) != w.states[0]["frame"]  # the read really is behind
 
 
 @pytest.mark.usefixtures("program")

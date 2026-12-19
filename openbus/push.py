@@ -490,7 +490,7 @@ def typed_held(watcher, pane_id: str) -> str | None:
     model's read shows a menu, cursor or key question. A read older than the screen is
     not trusted either way (a box may have opened, or closed, since): the pane is read
     again and that read decides, even if the screen moved on during it, since a working
-    agent's clock redraws every second and a moving screen is no question. With no read in
+    agent keeps printing output and a moving screen is no question. With no read in
     time the last one decides; with none at all, or no capture, the message is held. With
     no model (TMUXRC_NO_LLM) nothing reads choices: it goes. Runs in a worker thread."""
     def card() -> dict:
