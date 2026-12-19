@@ -111,6 +111,14 @@ test("two logins of one Google CLI are labelled by email, a lone one and profile
   assert.equal(rows[2].chip, undefined);
 });
 
+test("Plan usage's chip leads with its provider's logo, so two accounts on one email tell apart", () => {
+  const p = { provider: "codex", name: "sam@example.com", tilde: "~/.codex", color: 2 };
+  const [claude, codex] = ["claude", "codex"].map((provider) => badge({ ...p, provider }, "", logo(provider)));
+  assert.notEqual(claude, codex);
+  assert.match(codex, new RegExp(`^<span class="acct-badge"[^>]*><img src="${LOGOS.codex}"[^>]*><i class="acct-dot"[^>]*></i><span>sam@example\\.com</span></span>$`));
+  assert.doesNotMatch(badge(p), /<img/); // the chip elsewhere is unchanged
+});
+
 test("an agy login with its credits off says so on its meter and strip card", () => {
   const agy = { provider: "antigravity", family: "Gemini", panes: [], credits_off: true, windows: [w("5h", 100)] };
   for (const render of [renderUsage, renderStrip]) {
@@ -132,12 +140,4 @@ test("a quota-blocked agy pane names why from its own login's meters and offers 
   assert.equal(quotaNext(pane, [{ ...login, panes: ["%8"] }]), null); // on ADC already: no metered login
   assert.equal(quotaNext({ ...pane, activity: "running" }, [login]), null);
   assert.equal(quotaNext({ ...pane, tool: "claude" }, [login]), null);
-});
-
-test("Plan usage's chip leads with its provider's logo, so two accounts on one email tell apart", () => {
-  const p = { provider: "codex", name: "sam@example.com", tilde: "~/.codex", color: 2 };
-  const [claude, codex] = ["claude", "codex"].map((provider) => badge({ ...p, provider }, "", logo(provider)));
-  assert.notEqual(claude, codex);
-  assert.match(codex, new RegExp(`^<span class="acct-badge"[^>]*><img src="${LOGOS.codex}"[^>]*><i class="acct-dot"[^>]*></i><span>sam@example\\.com</span></span>$`));
-  assert.doesNotMatch(badge(p), /<img/); // the chip elsewhere is unchanged
 });

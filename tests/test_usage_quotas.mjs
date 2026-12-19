@@ -1,0 +1,141 @@
+// Plan usage draws every quota of a window on one chart: Claude's Fable on Weekly, and an
+// Antigravity login's two model families as one account, each told apart by its row's words and
+// its line. A tap on a row picks that quota out, and a second lets go. Needs the Makefile's
+// Playwright (make screenshots installs it); skipped without it.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+const demo = await import("../scripts/demo_browser.mjs").catch(() => null);
+
+test("Plan usage folds each quota into its window's chart, and a row picks one out", { skip: !demo && "no Playwright" }, async () => {
+  const api = await demo.startDemo();
+  try {
+    const page = await api.open(demo.PHONE, "light", "#view=usage", undefined, (p) => demo.editAccounts(p));
+    const weekly = page.locator(".uv-card", { has: page.locator("h3", { hasText: /^Weekly 7d$/ }) });
+    await weekly.locator(".uv-chart canvas").waitFor();
+    assert.deepEqual(await page.locator(".uv-card h3").allTextContents(), ["5-hour 5h", "Weekly 7d"]); // no Weekly Fable
+    const rows = weekly.locator(".uv-pick");
+    assert.deepEqual((await rows.allTextContents()).map((t) => t.trim()).sort(),
+      ["Claude", "Claude & GPT", "Codex", "Fable", "Gemini"]); // each provider's only account: its quota, or the provider
+    // One account, one colour; its quotas by their lines, the plain one solid.
+    // Each one's lines: its earlier windows, its current one, its forecast.
+    const lines = () => weekly.locator(".uv-chart").evaluate((el) => window.echarts.getInstanceByDom(el).getOption().series
+      .filter((s) => s.type === "line" && s.name).reduce((o, s) => ({ ...o, [s.name]: [...o[s.name] || [], s.lineStyle] }), {}));
+    let style = await lines();
+    assert.equal(style.Fable[0].color, style.Claude[0].color);
+    assert.equal(style.Gemini[0].color, style["Claude & GPT"][0].color);
+    assert.equal(style.Claude[0].type, "solid");
+    for (const i of [0, 2]) { // the line and its forecast, each its own
+      assert.notDeepEqual(style.Fable[i].type, style.Claude[i].type);
+      assert.notDeepEqual(style.Gemini[i].type, style["Claude & GPT"][i].type);
+    }
+    // Picked out: pressed, the rest dimmed, and the touch reading is its alone.
+    const fable = rows.filter({ hasText: "Fable" }), touch = async (on = page) => {
+      const chart = on.locator(".uv-card").nth(1).locator(".uv-chart"), tip = on.locator(".uv-card").nth(1).locator(".uv-tip span");
+      await chart.locator("canvas").waitFor(); // echarts loads late: a touch before it lands reads nothing
+      await chart.scrollIntoViewIfNeeded();
+      const box = await chart.boundingBox();
+      await on.mouse.click(box.x + box.width * 0.6, box.y + box.height / 2);
+      await tip.first().waitFor();
+      return (await tip.allTextContents()).map((t) => t.trim().replace(/ \d+%$/, "")).sort();
+    };
+    await fable.click();
+    assert.equal(await fable.getAttribute("aria-pressed"), "true");
+    style = await lines();
+    assert.ok(style.Claude[0].opacity < style.Fable[0].opacity / 2, JSON.stringify(style));
+    assert.deepEqual(await touch(), ["Fable"]);
+    await fable.click(); // a second tap lets go
+    assert.equal(await fable.getAttribute("aria-pressed"), "false");
+    assert.equal((await touch()).length, 5);
+    // A quota row keeps focus over redraws that change nothing ("All accounts" again, clicked without
+    // moving focus), before a pick and after one made by keyboard, so a second Enter lets go.
+    const redraw = () => page.locator(".uv-filter .acct-opt[data-id='']").evaluate((el) => el.click());
+    await rows.first().focus();
+    await redraw();
+    assert.ok(await rows.first().evaluate((el) => el === document.activeElement), "focus kept");
+    await page.keyboard.press("Enter");
+    await redraw();
+    assert.ok(await rows.first().evaluate((el) => el === document.activeElement && el.ariaPressed === "true"), "focus kept after a pick");
+    await page.keyboard.press("Enter");
+    assert.equal(await rows.first().getAttribute("aria-pressed"), "false");
+    // A filter saved when a Google login's id carried its family, beside a Codex pick: both still picked.
+    const old = await api.open(demo.PHONE, "light", "#view=usage", undefined, async (p) => {
+      await demo.editAccounts(p);
+      await p.addInitScript(() => localStorage.setItem("tmuxrc-usage-accounts", JSON.stringify(["codex ~/.codex", "antigravity ~/.gemini/antigravity-cli Gemini"])));
+    });
+    await old.click(".uv-filter summary");
+    assert.deepEqual(await old.locator(".uv-filter .acct-opt[aria-pressed=true]").evaluateAll((els) => els.map((e) => e.dataset.id)),
+      ["antigravity ~/.gemini/antigravity-cli", "codex ~/.codex"]);
+    assert.deepEqual(await old.evaluate(() => JSON.parse(localStorage.getItem("tmuxrc-usage-accounts"))), // as it was: nothing migrated
+      ["codex ~/.codex", "antigravity ~/.gemini/antigravity-cli Gemini"]);
+    await old.click(".uv-filter .acct-opt[data-id='antigravity ~/.gemini/antigravity-cli']"); // drops the login, both its rows
+    assert.deepEqual(await old.evaluate(() => JSON.parse(localStorage.getItem("tmuxrc-usage-accounts"))), ["codex ~/.codex"]);
+    await old.click(".uv-filter .acct-opt[data-id='antigravity ~/.gemini/antigravity-cli']"); // and picks it, both its rows
+    assert.deepEqual((await old.evaluate(() => JSON.parse(localStorage.getItem("tmuxrc-usage-accounts")))).sort(),
+      ["antigravity ~/.gemini/antigravity-cli Claude & GPT", "antigravity ~/.gemini/antigravity-cli Gemini", "codex ~/.codex"]);
+    // A login picked by a family it no longer reports, or by nothing but an error, stays picked; and
+    // dropping it drops that family's key too, so it does not come back when the family does.
+    const agy = "antigravity ~/.gemini/antigravity-cli";
+    for (const change of [(list) => list.filter((a) => a.family !== "Gemini"),
+      (list) => [...list.filter((a) => a.provider !== "antigravity"), { ...list.find((a) => a.provider === "antigravity"), family: undefined, windows: [], error: "unavailable" }]]) {
+      const p = await api.open(demo.PHONE, "light", "#view=usage", undefined, async (p) => {
+        await demo.editAccounts(p);
+        await p.addInitScript((agy) => localStorage.setItem("tmuxrc-usage-accounts", JSON.stringify(["codex ~/.codex", `${agy} Gemini`])), agy);
+        await p.route("**/api/usage*", async (route) => {
+          const response = await route.fetch(), data = await response.json();
+          await route.fulfill({ response, json: { ...data, accounts: change(data.accounts) } });
+        });
+      });
+      await p.click(".uv-filter summary");
+      assert.deepEqual(await p.locator(".uv-filter .acct-opt[aria-pressed=true]").evaluateAll((els) => els.map((e) => e.dataset.id).sort()), [agy, "codex ~/.codex"]);
+      await p.click(`.uv-filter .acct-opt[data-id='${agy}']`);
+      assert.deepEqual(await p.evaluate(() => JSON.parse(localStorage.getItem("tmuxrc-usage-accounts"))), ["codex ~/.codex"]);
+    }
+    // A Gemini CLI login offline, its dir inside a reporting one's name: its saved pick is not the other's,
+    // survives that one being picked and dropped, and is picked again when it reports again.
+    const LONG = "gemini /srv/cli/.gemini work/.gemini";
+    let back = false;
+    const nested = await api.open(demo.PHONE, "light", "#view=usage", undefined, async (p) => {
+      await demo.editAccounts(p);
+      await p.addInitScript((k) => localStorage.getItem("tmuxrc-usage-accounts") || localStorage.setItem("tmuxrc-usage-accounts", JSON.stringify(["codex ~/.codex", `${k} Pro`])), LONG);
+      await p.route("**/api/usage*", async (route) => {
+        const response = await route.fetch(), data = await response.json(), codex = data.accounts.find((a) => a.provider === "codex");
+        const gemini = (back ? ["/srv/cli/.gemini", "/srv/cli/.gemini work/.gemini"] : ["/srv/cli/.gemini"]).map((d) => ({ ...codex, provider: "gemini", family: "Pro", dirs: [d] }));
+        await route.fulfill({ response, json: { ...data, accounts: [...data.accounts, ...gemini] } });
+      });
+    });
+    const pressed = () => nested.locator(".uv-filter .acct-opt[aria-pressed=true]").evaluateAll((els) => els.map((e) => e.dataset.id).sort());
+    await nested.click(".uv-filter summary");
+    assert.deepEqual(await pressed(), ["codex ~/.codex"]);
+    for (let i = 0; i < 2; i++) await nested.click(".uv-filter .acct-opt[data-id='gemini /srv/cli/.gemini']"); // picked, then dropped
+    assert.deepEqual(await pressed(), ["codex ~/.codex"]);
+    back = true;
+    await nested.reload();
+    await nested.click(".uv-filter summary");
+    assert.deepEqual(await pressed(), ["codex ~/.codex", LONG]);
+    // A long account name, beside a second Claude account so the names show: its row truncates the
+    // name, never the quota or the reset, and so does its touch reading.
+    const long = await api.open(demo.PHONE, "light", "#view=usage", undefined, async (p) => {
+      await demo.editAccounts(p, (data) => {
+        const work = data.profiles.find((a) => a.provider === "claude");
+        data.profiles.push({ ...work, dir: "~/.claude-two", tilde: "~/.claude-two", name: "Two", label: "Two", color: 4, default: false });
+        work.name = "a-rather-long-account-name@example.com";
+      });
+      await p.route("**/api/usage*", async (route) => {
+        const response = await route.fetch(), data = await response.json(), work = data.accounts.find((a) => a.provider === "claude");
+        await route.fulfill({ response, json: { ...data, accounts: [...data.accounts, { ...work, dirs: ["~/.claude-two"] }] } });
+      });
+    });
+    const row = long.locator(".uv-card").nth(1).locator(".uv-read", { hasText: /a-rather.*Fable/ });
+    await row.locator(".uv-pick").click();
+    await touch(long);
+    const shown = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.right <= innerWidth && el.scrollWidth <= el.clientWidth + 1; };
+    assert.ok(await row.locator(".uv-q").evaluate(shown), "the quota label shows whole");
+    assert.match(await long.locator(".uv-card").nth(1).locator(".uv-read", { hasText: "Codex" }).locator(".uv-status").textContent(), /full .* · resets /);
+    for (const status of await long.locator(".uv-card").nth(1).locator(".uv-status").all()) // Codex's too, "full … · resets …", in the same narrow column
+      assert.ok(await status.evaluate((el) => /resets/.test(el.textContent) && el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth), "the reset shows whole");
+    const reading = long.locator(".uv-card").nth(1).locator(".uv-tip span").first();
+    assert.equal(await reading.locator("em").textContent(), "a-rather-long-account-name@example.com"); // the part that truncates
+    assert.match(await reading.evaluate((el) => [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("")), /· Fable/);
+  } finally { await api.close(); }
+});

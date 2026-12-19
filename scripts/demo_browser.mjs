@@ -20,6 +20,18 @@ for (const [signal, n] of [["SIGHUP", 1], ["SIGINT", 2], ["SIGTERM", 15]]) proce
 
 export const WIDE = { width: 1440, height: 900 }, PHONE = { width: 390, height: 844 };
 
+// /api/accounts changed by `change`, with the demo's Antigravity login as a profile, named by
+// its email as an agy account is: Plan usage tests then draw it the same with and without
+// Antigravity accounts (where a profile-less agy login draws no row).
+export const AGY_EMAIL = "ops@example.com";
+export const editAccounts = (page, change = () => {}) => page.route("**/api/accounts", async (route) => {
+  const response = await route.fetch(), data = await response.json(), dir = "~/.gemini/antigravity-cli";
+  data.profiles.push({ dir, tilde: dir, provider: "antigravity", name: AGY_EMAIL, label: AGY_EMAIL, who: AGY_EMAIL,
+    plan: "", color: 3, signed_in: true, default: true, panes: [] });
+  change(data);
+  await route.fulfill({ response, json: data });
+});
+
 // Motion off, and the UI font pinned to what Linux already renders for the app's stack:
 // resolving -apple-system / "Segoe UI" (absent here) races, and the loser shifts inline
 // icons and timestamps by a pixel from run to run.
