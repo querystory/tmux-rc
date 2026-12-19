@@ -120,12 +120,29 @@ func TestAntigravity(t *testing.T) {
 	reconcile()
 	check(t, "title", entry(listed).Title, "Bird feeder")
 
-	// One the listing names a subagent only after it was indexed leaves the index.
-	writeAgy(t, "cache/conversation_metadata.json", `{"conversations":{"fresh":{"is_internal":true}}}`)
+	// One the listing names a subagent only after it was indexed leaves the index, even
+	// read through another spelling of the home, and with its transcript gone.
+	must(t, os.Remove(filepath.Join(antigravityDirs()[0], "brain", unplaced, ".system_generated/logs/transcript.jsonl")))
+	home := os.Getenv("HOME")
+	spelled := filepath.Join(t.TempDir(), "home")
+	must(t, os.Symlink(home, spelled))
+	t.Setenv("HOME", spelled)
+	writeAgy(t, "cache/conversation_metadata.json", `{"conversations":{"fresh":{"is_internal":true},"unplaced":{"is_internal":true}}}`)
 	reconcile()
-	if _, err := os.Stat(indexPath("antigravity", "", fresh)); !os.IsNotExist(err) {
-		t.Errorf("a conversation listed as a subagent stayed indexed: %v", err)
+	t.Setenv("HOME", home)
+	for _, id := range []string{fresh, unplaced} {
+		if _, err := os.Stat(indexPath("antigravity", "", id)); !os.IsNotExist(err) {
+			t.Errorf("%s, listed as a subagent, stayed indexed: %v", id, err)
+		}
 	}
+	// Not when another home's copy, written later, made the entry.
+	t.Setenv("HOME", t.TempDir())
+	elsewhere := agyTranscript(t, moved, agyTyped("2026-12-03T09:00:00Z", "name a dog"))
+	reconcile()
+	t.Setenv("HOME", home)
+	writeAgy(t, "cache/conversation_metadata.json", `{"conversations":{"moved":{"is_internal":true}}}`)
+	reconcile()
+	check(t, "another home's copy", entry(moved).Source, elsewhere)
 	listing("Bird feeder")
 
 	// So is a transcript put back from an older backup.
@@ -168,7 +185,7 @@ func TestAntigravity(t *testing.T) {
 
 	// Another account's conversations are indexed from its own folder and listing, and a
 	// conversation copied to it (a move) is indexed once, from the copy written last.
-	home := os.Getenv("HOME")
+	home = os.Getenv("HOME")
 	copyTo := filepath.Join(home, ".gemini-work", "antigravity-cli", "brain", listed, ".system_generated/logs/transcript.jsonl")
 	must(t, os.MkdirAll(filepath.Dir(copyTo), 0o700))
 	data, err := os.ReadFile(now)
@@ -223,20 +240,21 @@ func TestRunningAntigravity(t *testing.T) {
 			t.Errorf("running = %+v, want only %s in pid %d", got, id, pid)
 		}
 	}
-	// One without the lock is on the conversation its command line names, unless another
-	// holds it: started first here, so that it is also the first one scanned.
-	named, stopNamed := start(os.DevNull, "--conversation", agyID)
-	running(agyID, named)
+	// Only the lock says: one started on a conversation, then moved with /resume to one
+	// held elsewhere, holds none, and its command line is stale.
+	_, stopNamed := start(os.DevNull, "--conversation", agyID)
 	holder, stopHolder := start(lock)
 	running(agyID, holder)
 	stopHolder()
-	running(agyID, named)
+	if got, err := RunningAntigravity(); err != nil || len(got) != 0 {
+		t.Errorf("running = %+v, %v; want none: a lockless agy shows no conversation", got, err)
+	}
 	stopNamed()
 	// One that moved on holds another's, whatever it was started with.
 	third, stopThird := start(writeAgy(t, "presence/other.lock", ""), "--resume="+agyID)
 	running("other", third)
 	stopThird()
-	// Another account's lock counts too, its holder before one naming it elsewhere.
+	// Another account's lock counts too: its holder runs it, not one naming it.
 	work := filepath.Join(os.Getenv("HOME"), ".gemini-work", "antigravity-cli", "presence", "work.lock")
 	must(t, os.MkdirAll(filepath.Dir(work), 0o700))
 	must(t, os.WriteFile(work, nil, 0o600))
