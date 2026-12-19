@@ -3,7 +3,7 @@
 // window (renderStrip); the dashboard's card draws a meter per window, each wide one swapping
 // its bar for the window's trend, dashed on to the reset at the fitted pace (renderUsage).
 // See docs/design/plan-usage.md.
-const NAMES = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity', gemini: 'Gemini CLI' };
+export const NAMES = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity', gemini: 'Gemini CLI' };
 import { esc, LOGOS } from './pane-model.js';
 
 export function countdown(ms) {
@@ -91,7 +91,8 @@ export function renderUsage(el, accounts, options = {}) {
 // that fills with what is used, "89% · resets 7h30m" (or "· full in 2d12h" in red), then the
 // account by the rows' chip, or with one account the provider by its logo, and the window.
 // Nothing in it truncates; the strip swipes, and the next card peeks in at its edge.
-const logo = provider => `<img src="${LOGOS[provider]}" alt="" width="12" height="12">`;
+// `named`: the provider in its alt, where the logo is all that tells two accounts apart (Plan usage).
+export const logo = (provider, named = false) => `<img src="${LOGOS[provider]}" alt="${named ? NAMES[provider] : ''}" width="12" height="12">`;
 // A chip for an account no profile names (an Antigravity or Gemini CLI login): its tool, its email on hover.
 export const bareChip = a => `<span class="acct-badge" title="${esc(a.name || '')}">${logo(a.provider)}<span>${esc(who(a))}</span></span>`;
 function card(w, a, now) {
