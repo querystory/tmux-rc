@@ -587,7 +587,8 @@ def test_live_snoozes_by_the_phones_path_and_says_what_it_did(
     assert 3500 < w.states[0]["snooze"]["until"] - time.time() <= 3600  # the new hour stands
     row = hist.load_snoozes()[pane_key("srv-1", "%4", "100")]  # saved, not only in memory
     assert 3500 < row["until"] - time.time() <= 3600
-    assert push.PushStore(tmp_path / "push.json").told("%4:100", "t2")
+    on_disk = json.loads((tmp_path / "push.json").read_text())["turns"]
+    assert on_disk.get("%4:100") == "t2"  # still recorded as sent
     (tmp_path / "bad.json").write_text("{not json")  # and one that can't even be read
     for hours, broken in [(2, OSError), (3, RecursionError)]:  # too deeply nested, too
         push_mgr.store = push.PushStore(tmp_path / "bad.json")
