@@ -231,6 +231,16 @@ def adc(tool: str, env: dict) -> bool:
     return tool == "antigravity" and env.get("AGY_ADC_AUTH", "").lower() in ("1", "true")
 
 
+def credits_off() -> bool:
+    """Whether agy leaves the account's Google One AI credits unused: its useG1Credits
+    setting is off unless set, and agy writes nothing while it is off, so a spent pool blocks
+    a pane with credits still in the account. False with no agy settings to read."""
+    try:
+        return not json.loads((AGY_DIR / "settings.json").read_text()).get("useG1Credits")
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *_):  # urllib would carry the token to any redirect target
         return None
