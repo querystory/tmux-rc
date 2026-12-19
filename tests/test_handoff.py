@@ -1254,9 +1254,33 @@ def test_server_handoff_lifecycle_guards_and_pending_lineage(tmp_path, monkeypat
         assert pinned_trav.root == Path(os.path.realpath(tree_target / ".claude"))
         assert pinned_trav.index == Path(os.path.realpath(tree_target / "idx"))
 
+        # Repeated A->B->A repointing of the shared alias during _pin_session() must NEVER yield
+        # a mixed (acct_a, acct_b/idx) snapshot because the shared prefix is resolved once.
+        real_canon = handoff.canonical_account
+        toggle_calls = [0]
+
+        def flip_aba(path):
+            out = real_canon(path)
+            toggle_calls[0] += 1
+            if alias.is_symlink():
+                alias.unlink()
+                alias.symlink_to(acct_b if toggle_calls[0] == 1 else acct_a)
+            return out
+
+        alias.unlink()
+        alias.symlink_to(acct_a)
+        with monkeypatch.context() as mp_aba:
+            mp_aba.setattr(handoff, "canonical_account", flip_aba)
+            pinned_aba, acct_aba = server._pin_session(exp_sess)
+        assert pinned_aba is not None
+        assert acct_aba == os.path.realpath(acct_a)
+        assert pinned_aba.root == Path(os.path.realpath(acct_a))
+        assert pinned_aba.index == Path(os.path.realpath(acct_a / "idx"))
+
         # Switching the shared alias MID-PINNING must refuse 409 before closing the pane or
         # touching either account's transcript, history index, or brief.
-        real_canon = handoff.canonical_account
+        alias.unlink()
+        alias.symlink_to(acct_a)
         flipped = {"done": False}
 
         def flip_mid_pin(path):

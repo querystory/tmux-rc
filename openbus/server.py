@@ -2412,12 +2412,28 @@ def _handoff_started(pane_id: str, to: str) -> str:
 
 
 def _pin_session(s: expunge.Session | None) -> tuple[expunge.Session | None, str]:
-    """Pin `s.root` and `s.index` to one consistent canonical snapshot, preserving `..` until
-    symlink resolution and refusing 409 if either path drifts mid-check."""
+    """Pin `s.root` and `s.index` from one consistent snapshot: resolve their longest common raw
+    prefix once (without collapsing `..` before symlinks) so even repeated A->B->A repointing
+    cannot mix accounts, and refuse 409 if either path drifts during pinning."""
     if s is None:
         return None, ""
-    acct = handoff.canonical_account(s.root)
-    idx = handoff.canonical_account(s.index)
+    root_p = s.root if s.root.is_absolute() else Path.cwd() / s.root
+    idx_p = s.index if s.index.is_absolute() else Path.cwd() / s.index
+    n = 0
+    for a, b in zip(root_p.parts, idx_p.parts, strict=False):
+        if a != b:
+            break
+        n += 1
+    common_real = Path(handoff.canonical_account(Path(*root_p.parts[:n]))) if n else Path()
+    root_tail, idx_tail = root_p.parts[n:], idx_p.parts[n:]
+    acct = (
+        handoff.canonical_account(common_real.joinpath(*root_tail))
+        if root_tail else str(common_real)
+    )
+    idx = (
+        handoff.canonical_account(common_real.joinpath(*idx_tail))
+        if idx_tail else str(common_real)
+    )
     if handoff.canonical_account(s.root) != acct or handoff.canonical_account(s.index) != idx:
         raise HTTPException(409, "the source account changed while checking the session")
     return replace(
