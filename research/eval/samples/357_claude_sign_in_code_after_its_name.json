@@ -1,0 +1,20 @@
+{
+  "description": "Synthetic: an agent waits on a device sign-in and prints its short code after a name, on a row of its own. The code alone is copyable: typing it on a phone is what the user would otherwise do.",
+  "current_command": "claude",
+  "reply": "The seed catalogue's sign-in has expired, and a new one is waiting. Open this link and approve it within five minutes:\n\nhttps://example.com/device\n\nCode: KELP-4821\n\nI'll carry on with the import once you're in.",
+  "capture": "\u001e[visible screen]\u001f\n❯ import the seed catalogue\n\n● The seed catalogue's sign-in has expired, and a new one is waiting. Open this link and approve it within five\n    minutes:\n\n  https://example.com/device\n\n  Code: KELP-4821\n\n  I'll carry on with the import once you're in.\n\n✻ Baked for 16s\n────────────────────────────────────────\n❯ \n────────────────────────────────────────\n  ⏵⏵ auto mode on\n  ~/src/garden | Opus 5.5 | 12% ctx",
+  "expected": {
+    "tool": "claude",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "question": {
+      "optional": true,
+      "answer_style": "text"
+    },
+    "copyables": true,
+    "copyable_texts": [
+      "KELP-4821"
+    ],
+    "headline": "Waiting for you to approve the seed catalogue sign-in with a code"
+  }
+}

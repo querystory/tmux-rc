@@ -256,6 +256,13 @@ def _told(path: Path, _stat: tuple) -> str:
                      if who == "assistant")
 
 
+def earlier_replies(pane: Pane, text: str) -> tuple[str, ...]:
+    """The few messages before last_reply in the same turn: a draft is still on screen when
+    a background agent's notice has had the agent say one thing more."""
+    path = _path(pane, text)
+    return _replies(path, _stamp(path))[:-1] if path else ()
+
+
 def turn(pane: Pane, text: str) -> str | None:
     """Where the agent's conversation stands: its transcript's last message or tool call.
     Only the conversation moving on changes it; bookkeeping (token counts, hook summaries),
@@ -352,16 +359,21 @@ def _claude_model(path: Path, _stat: tuple) -> str | None:
     return None
 
 
-@lru_cache(maxsize=256)
 def _reply(path: Path, _stat: tuple) -> str | None:
-    reply = None
+    return (_replies(path, _stat) or (None,))[-1]
+
+
+@lru_cache(maxsize=256)
+def _replies(path: Path, _stat: tuple) -> tuple[str, ...]:
+    """The agent's latest few messages since the user's last one, oldest first."""
+    said: list[str] = []
     for e in _entries(path, _stat):
         who, content = _spoken(e)
         if who == "assistant":
-            reply = _words(content) or reply
+            said += filter(None, [_words(content)])
         elif who == "user":
-            reply = None
-    return reply
+            said = []
+    return tuple(said[-5:])  # all a caller reads, and each revision of the file is cached
 
 
 # Codex has written both {item_completed, item: {type: AgentMessage, content}} and the older
