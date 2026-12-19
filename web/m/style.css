@@ -1434,14 +1434,18 @@ button.picked:is(:disabled, [aria-disabled="true"]) { opacity: 1; }
 .uv-read { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; font-size: 13px; color: var(--muted); }
 .uv-pick, .uv-pick:not(:disabled):hover { display: inline-flex; align-self: center; min-height: 0; padding: 6px 0; margin: -6px 0; background: none; border-radius: 999px; } /* the chip's size, a taller target */
 .uv-pick[aria-pressed="true"] .acct-badge { background: color-mix(in srgb, var(--a) 26%, transparent); border-color: var(--a); } /* the chart's bands follow it */
+.uv-q { flex: 0 1 auto; min-width: 2em; overflow: hidden; text-overflow: ellipsis; white-space: pre; color: var(--fg); } /* the quota, after its account's chip: the chip gives way first */
+.uv-dash { flex: none; align-self: center; margin-right: 6px; } /* its line, as drawn, leading so every row's lines line up */
+.uv-iso .uv-read:not(:has([aria-pressed="true"])) > * { opacity: 0.45; } /* the rows behind a picked one */
 .uv-read b { font-size: 18px; color: var(--fg); font-variant-numeric: tabular-nums; }
 .uv-read b.warn { color: var(--amber); }
 .uv-status { white-space: nowrap; }
 .uv-read :is(b.full, .out) { color: var(--red); }
 .uv-chart { flex: 1; min-height: 140px; contain: size; } /* its canvas, sized to it, never holds it open */
-.uv-tip { position: absolute; left: 0; right: 0; display: flex; flex-wrap: wrap; gap: 0 7px; padding: 1px 4px; font-size: 11.5px; line-height: 18px; color: var(--fg); background: var(--surface); border-bottom: 1px solid var(--line); white-space: nowrap; pointer-events: none; }
+.uv-tip { position: absolute; left: 0; right: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0 7px; padding: 1px 4px; font-size: 11.5px; line-height: 18px; color: var(--fg); background: var(--surface); border-bottom: 1px solid var(--line); white-space: nowrap; pointer-events: none; }
 .uv-tip[hidden] { display: none; }
-.uv-tip em { display: inline-block; max-width: 4.5em; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; font-style: normal; color: var(--muted); }
+.uv-tip > span { white-space: normal; overflow-wrap: anywhere; } /* a long quota wraps in its reading, not off the screen */
+.uv-tip em { display: inline-block; max-width: 6.5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; font-style: normal; color: var(--muted); }
 .uv-key { display: flex; flex-wrap: wrap; gap: 4px 16px; justify-content: flex-end; font-size: 11.5px; color: var(--muted); }
 .uv-key span { display: inline-flex; align-items: center; gap: 4px; }
 .uv-key i { width: 16px; height: 11px; border: 1px solid color-mix(in srgb, var(--muted) 45%, transparent); border-radius: 2px; }
@@ -1467,17 +1471,17 @@ button.picked:is(:disabled, [aria-disabled="true"]) { opacity: 1; }
   .uv-card { border: 0; padding: 0; }
   .uv-chart { flex: none; min-height: 0; height: 180px; }
   .uv-card.slid .uv-chart { height: 218px; } /* the zoom slider's room, under the chart that has it */
-  /* The legend as a table: a row per account (chip, %, one status), each row one height. */
-  .uv-head { display: grid; grid-template-columns: minmax(0, max-content) auto 1fr; align-items: center; gap: 0 10px; padding: 0 2px; }
+  /* The legend as a table: a row per quota (chip and quota, %, one status), the reset wrapping under its status when it does not fit. */
+  .uv-head { display: grid; grid-template-columns: fit-content(58%) auto 1fr; align-items: center; gap: 0 10px; padding: 0 2px; }
   .landing-inner .uv-head h3 { grid-column: 1 / -1; font-size: 14px; }
   .uv-read { display: contents; font-size: 13px; cursor: pointer; }
   .uv-read > * { min-height: 24px; display: flex; align-items: center; }
   .uv-read b { font-size: 15px; justify-content: flex-end; }
   .uv-read > span { white-space: nowrap; overflow: hidden; }
   .uv-pick { min-width: 0; }
-  .uv-pick .acct-badge { min-width: 0; }
+  .uv-pick .acct-badge { min-width: 0; flex: 0 1000 auto; } /* a long name truncates, before its quota (which then does) and line */
   .uv-at { display: none; }
-  .uv-read > .uv-status { display: block; line-height: 24px; overflow: hidden; text-overflow: ellipsis; }
+  .uv-read > .uv-status { display: block; line-height: 20px; padding: 2px 0; white-space: normal; } /* the reset on a line of its own when it does not fit */
   .uv-none { grid-column: 1 / -1; }
 }
 /* New window's picker and the Accounts dialog. */
