@@ -163,7 +163,7 @@ def live_agent(pane: tmux.Pane) -> LiveAgent | None:
     if len(pane_stat) <= 5:
         return None
     pane_tty, pane_tpgid = pane_stat[4], pane_stat[5]
-    proc_tools = classify._PROCESS_TOOLS  # noqa: SLF001 - shared process-to-harness map
+    proc_tools = classify.PROCESS_TOOLS
     found: dict[int, tuple[int, LiveAgent, bool]] = {}
     for pid_s in tmux.processes(pane.pid):
         stat = tmux.proc_stat(pid_s)
@@ -1592,7 +1592,7 @@ def launch_argv(
     spec = HARNESSES.get(target_harness)
     if spec is None:
         raise ValueError(f"unsupported target harness: {target_harness}")
-    prompt_flags = side_by_side.AGENTS[target_harness][0]
+    prompt_flags = side_by_side.AGENTS[target_harness]["prompt"]
     cleaned = normalize_brief(brief, strict=strict)
     argv = [spec.binary]
     if model and (m := model.strip()):
