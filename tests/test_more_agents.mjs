@@ -19,7 +19,7 @@ test("More agents folds the missing agents under one row", { skip: !demo && "no 
     assert.deepEqual(await page.locator("#launch-choices strong").allTextContents(), ["Claude", "Codex", "OpenCode", "Freehand", "Antigravity", "Shell"]);
     await more.locator(":scope > summary").click();
     await more.locator("details summary", { hasText: "Gemini" }).click();
-    assert.equal(await more.locator("details[open] code").textContent(), "npm install -g --prefix ~/.local @google/gemini-cli");
+    assert.equal(await more.locator(":scope > details[open] > code").textContent(), "npm install -g --prefix ~/.local @google/gemini-cli");
     await page.click("#close-launch");
     await open();
     assert.equal(await more.evaluate((d) => d.open), false); // never remembered as open
@@ -38,7 +38,7 @@ test("More agents folds the missing agents under one row", { skip: !demo && "no 
     await more.locator("details summary", { hasText: "Gemini" }).click();
     // Install opens the pane it made on its terminal.
     await page.route("**/api/agents/gemini/install", (route) => route.fulfill({ json: { ok: true, pane_id: "%9" } }));
-    await more.locator("details[open] button").click();
+    await more.locator(":scope > details[open] > button").click();
     await page.waitForFunction(() => location.hash.includes("%259") && location.hash.includes("terminal"));
     assert.equal(await page.locator("#launch-dialog").evaluate((d) => d.open), false);
   } finally { await api.close(); }
