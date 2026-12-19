@@ -8,7 +8,6 @@ offered at all. The scratch gallery reads the same index to say which session ma
 folder (openbus/scratch.py)."""
 
 import functools
-import glob
 import json
 import logging
 import os
@@ -17,7 +16,6 @@ import subprocess
 from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import unquote
 
 # resolve reads a few MB of index and answers in tens of ms; a slow disk shouldn't
 # stall a voice turn for long.
@@ -267,65 +265,3 @@ def recent_dirs(limit: int = 30) -> list[str]:
             latest[cwd] = max(latest.get(cwd, ""), str(meta.get("last_active", "")))
     dirs = sorted(latest, key=latest.__getitem__, reverse=True)
     return [d for d in dirs if os.path.isdir(d)][:limit]
-
-
-def _transcripts(e: dict) -> list[str]:
-    """Every file of an entry's conversation. A resumed Codex thread continues in a new
-    rollout under the same ID, sessions/<y>/<m>/<d>/rollout-<time>-<id>[_<n>].jsonl, and its
-    entry's source is only the latest one (agent-history/codex.go). A Freehand source is
-    the session's metadata; its conversation is the transcript.json beside it.
-    An opencode source is one database shared by every session, which can't say whose a
-    match is, so it has none."""
-    source, sid = Path(e["source"]), glob.escape(str(e.get("session_id")))
-    if e.get("harness") == "opencode":
-        return []
-    if e.get("harness") == "freehand":
-        return [str(source.parent / "transcript.json")]
-    if e.get("harness") != "codex" or len(source.parents) < 4:
-        return [e["source"]]
-    return sorted({e["source"], *map(str, source.parents[3].glob(f"*/*/*/*-{sid}*.jsonl"))})
-
-
-def _root(e: dict, by_id: dict) -> dict:
-    """The top-level session a (sub)agent's entry belongs to, as far as the index knows."""
-    seen = set()
-    while (parent := by_id.get(e.get("parent_session"))) and id(parent) not in seen:
-        seen.add(id(parent))
-        e = parent
-    return e
-
-
-def writers(pattern: str, due: dict[str, float], slack: float = 600) -> dict:
-    """{name: the top-level session that wrote it} for each name in `due` (name -> when it
-    appeared): the latest-started session active around that time whose transcript has a
-    match of `pattern` (an ERE) ending in "/<name>". Latest, because a long-lived session
-    that was merely open then (and passed the link on) started before the one that wrote
-    it. One grep reads every transcript active at some name's time, and no other: Python's
-    re took seconds per gigabyte."""
-    entries = sorted(_entries(), key=lambda e: -_when(e.get("started")))
-    by_id = {e.get("session_id"): e for e in entries}
-    wanted = {}
-    for e in entries:
-        start, end = _when(e.get("started")) - slack, _when(e.get("last_active")) + slack
-        if isinstance(e.get("source"), str) and (
-                names := {n for n, t in due.items() if start <= t <= end}):
-            for source in _transcripts(e):
-                wanted.setdefault(source, (e, names))
-    if not wanted:
-        return {}
-    try:  # -Z: a NUL after the file name, which may itself hold a colon
-        out = subprocess.run(["grep", "-oaHZE", "--", pattern, *wanted], capture_output=True,
-                             timeout=60, check=False, env={**os.environ, "LC_ALL": "C"}).stdout
-    except (subprocess.SubprocessError, OSError):
-        return {}
-    hits = set()
-    for line in out.splitlines():
-        source, _, match = line.partition(b"\0")
-        name = unquote(match.rpartition(b"/")[2].decode(errors="replace"))  # a URL's %20
-        hits.add((source.decode(errors="replace"), name))
-    found: dict[str, dict] = {}
-    for source, (e, names) in wanted.items():  # the latest started wins
-        for name in names - found.keys():
-            if (source, name) in hits:
-                found[name] = _root(e, by_id)
-    return found

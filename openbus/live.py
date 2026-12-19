@@ -457,8 +457,7 @@ def _scratch_index(watcher) -> str:
     if not (root := scratch.configured()):
         return ""
     listed = scratch.items(Path(root))[:SCRATCH_INDEX]
-    scratch.resolve(listed, list(watcher.states), [], lambda e: running_pane(e, watcher),
-                    wait=True)  # read once a connection, so never half known
+    scratch.resolve(listed, list(watcher.states), [], lambda e: running_pane(e, watcher))
     digest = watcher.digest()
     panes = {d["pane_id"]: d for d in digest}
 
