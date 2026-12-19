@@ -75,7 +75,7 @@ def test_highlighted_row_reads_the_pointer_row_below_the_prompt():
     # A label's own double space is kept: only the whole label, or the label then a gap.
     title, pick = "Fix  login bug", "Pick?\n❯ Fix  login bug"
     assert highlighted_row(pick, "Pick?", [title]) == title
-    assert highlighted_row(pick, "Pick?", ["Fix", title]) is None
+    assert highlighted_row(pick, "Pick?", ["Fix", title]) == title  # the row exactly first
     # The prompt's words again inside its own widget (an option, a footer) are not its anchor.
     assert highlighted_row("Pick?\n❯ No\n  Pick?", "Pick?", no_yes) == "No"
     old = "Pick?\n❯ Yes\n────────\nPick?\n  No\n  Yes"  # an earlier widget's match is history
@@ -86,6 +86,27 @@ def test_highlighted_row_reads_the_pointer_row_below_the_prompt():
     stacked = "│ Old?   │\n│ ❯ No   │\n╰───────╯\n│ New?   │\n│ ❯ Keep │\n╰───────╯"
     assert highlighted_row(stacked, "Old?", no_yes) is None
     assert highlighted_row(stacked, "New?", ["Keep"]) == "Keep"
+    # A description after a separator ("Pro plan · Billed monthly"), wrapped to a bare "·"
+    # in a narrow pane, is not part of the option; more words of a longer label are.
+    plans = "Choose a plan:\n\n❯ 1. Pro plan ·\n     Billed monthly\n  2. Team plan · Shared"
+    assert highlighted_row(plans, "Choose a plan:", ["Pro plan", "Team plan"]) == "Pro plan"
+    # The model may also join each description into its option: the wrapped row is its start.
+    joined = ["Pro plan · Billed monthly", "Team plan · Shared"]
+    assert highlighted_row(plans, "Choose a plan:", joined) == joined[0]
+    assert highlighted_row("Go?\n❯ Yes", "Go?", ["Yes please", "Yes"]) == "Yes"
+    # Cut mid-description, the row still shows its separator; with none on the row, a
+    # longer label is never inferred from a shorter row.
+    cut = "Choose a plan:\n❯ Pro plan · Billed\n   monthly"
+    assert highlighted_row(cut, "Choose a plan:", joined) == joined[0]
+    assert highlighted_row("Go?\n❯ Yes", "Go?", ["Yes please", "No"]) is None
+    assert highlighted_row(plans, "Choose a plan:", ["Pro plan Plus", "Team plan"]) is None
+    # A stepper row's arrow-less option is an exact match, so it wins over a prefix of it.
+    stepper = "Go?\n❯ Wait ‹ 30s ›"
+    assert highlighted_row(stepper, "Go?", ["Start", "Wait", "Wait 30s"]) == "Wait 30s"
+    # Beside a value column, the row could be either: it names neither.
+    column = "Go?\n❯ Wait ‹ 30s ›  timeout"
+    assert highlighted_row(column, "Go?", ["Start", "Wait", "Wait 30s"]) is None
+    assert highlighted_row("Go?\n❯ Yes please", "Go?", ["Yes", "No"]) is None
     # Only a row that opens with a frame loses a closing bar; a label's own bar is kept.
     assert highlighted_row("Pick?\n❯ Fix │", "Pick?", ["Fix │"]) == "Fix │"
     assert highlighted_row("│ Pick?   │\n│ ❯ a │   │", "Pick?", ["a │"]) == "a │"
@@ -311,7 +332,7 @@ def test_a_walk_down_a_counted_picker_is_sent(monkeypatch):
     monkeypatch.setattr(tmux, "capture_pane", lambda *a, **k: f"{tmux.VISIBLE_SCREEN}\n{RESUME}")
     monkeypatch.setattr(tmux, "at_password_prompt", lambda p: False)
     monkeypatch.setattr(tmux, "_run", lambda args, *a, **k: sent.append(args) or "")
-    server.app.state.watcher = SimpleNamespace(request_reparse=reparsed.append)
+    server.app.state.watcher = SimpleNamespace(request_reparse=reparsed.append, states=[])
     read = {"tool": "claude", "question": {
         "prompt": "Resume session (1 of 12)", "answer_style": "cursor", "options": SESSIONS,
         "selected": 1, "keymap": {"next": "Down", "prev": "Up", "select": "Enter"}}}

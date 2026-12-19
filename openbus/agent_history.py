@@ -14,6 +14,7 @@ import logging
 import os
 import shutil
 import subprocess
+from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import unquote
@@ -25,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 # Harnesses whose resume command the daemon will start. resume_argv comes from the
 # index, but it is still data from disk, so argv[0] must be a known agent.
-RESUMABLE = frozenset({"claude", "codex", "omp"})
+RESUMABLE = frozenset({"claude", "codex", "omp", "freehand"})
 
 
 def binary() -> str | None:
@@ -46,13 +47,13 @@ def offered() -> bool:
     return bool(binary()) and not os.environ.get("TMUXRC_TARGET")
 
 
-def _run(*args: str) -> dict | None:
+def _run(*args: str, env: dict | None = None) -> dict | None:
     exe = binary()
     if not exe:
         return None
     try:
         out = subprocess.run(
-            [exe, *args], capture_output=True, text=True, timeout=_TIMEOUT, check=True
+            [exe, *args], capture_output=True, text=True, timeout=_TIMEOUT, check=True, env=env
         )
         return json.loads(out.stdout)
     except (subprocess.SubprocessError, OSError, ValueError):
@@ -66,9 +67,43 @@ def resolve(query: str) -> list[dict] | None:
     return None if result is None else result.get("projects") or []
 
 
-def get(session_id: str) -> dict | None:
-    """One session by id, with `running` when a process has it open; None if unknown."""
-    return _run("get", session_id)
+def get(session_id: str, account: str | None = None) -> dict | None:
+    """One session by id, with `running` when a process has it open; None if unknown. Only
+    the threads of one CODEX_HOME are seen open, and of Claude's those of the dirs `scans`
+    says, so one elsewhere is asked after in its own, and is `running_unknown` when that
+    fails. With `account`, the copy there is meant: one open in another account is not it."""
+    found = _run("get", session_id) or {}
+    home = (account or account_of(found)) if found else None
+    var = {"codex": "CODEX_HOME", "claude": "CLAUDE_CONFIG_DIR"}.get(found.get("harness"))
+    if not (home and var) or (
+            var == "CLAUDE_CONFIG_DIR" and not account and scans(home)):
+        return found or None
+    return _run("get", session_id, env={**os.environ, var: home}) or {
+        **found, "running_unknown": True}
+
+
+def account_of(entry: dict) -> str | None:
+    """The config dir a Claude or Codex session was written in: Claude's is the one of
+    <home>/projects/<p>/<id>.jsonl."""
+    up = Path(entry.get("source") or "/").parents
+    return codex_home(entry) or (str(up[2]) if entry.get("harness") == "claude" and len(up) > 2
+                                 and up[1].name == "projects" else None)
+
+
+def scans(config: str) -> bool:
+    """Whether agent-history looks in this Claude config dir unasked: ~/.claude and each
+    ~/.claude-<name>, or only the one the daemon was started with."""
+    path = Path(config)
+    if only := os.environ.get("CLAUDE_CONFIG_DIR"):
+        return path == Path(only)
+    return path.parent == Path.home() and f"{path.name}-".startswith(".claude-")
+
+
+def codex_home(entry: dict) -> str | None:
+    """The config dir a Codex session was written in: <home>/sessions/<y>/<m>/<d>/<rollout>."""
+    up = Path(entry.get("source") or "/").parents
+    return str(up[4]) if entry.get("harness") == "codex" and len(up) > 4 \
+        and up[3].name == "sessions" else None
 
 
 def get_many(session_ids: list[str]) -> dict[str, dict] | None:
@@ -94,19 +129,36 @@ def get_many(session_ids: list[str]) -> dict[str, dict] | None:
 def indexed(session_ids: list[str]) -> dict[str, dict]:
     """get_many from the index on disk, for what the binary cannot give (it is missing, or
     the id is a subagent's): no liveness."""
-    return {e["session_id"]: e for e in _entries() if e.get("session_id") in session_ids}
+    return {e["session_id"]: e for e in _entries(only=set(session_ids))
+            if e.get("session_id") in session_ids}
 
 
-def reconcile() -> None:
-    """Bring the index up to date with every transcript: about a second cold, a fraction
-    warm. Without Claude Code's hook installed, nothing else refreshes it for hours, and a
-    restore judged on it saw sessions from that morning as days idle, or not at all."""
+def reconcile(codex_home: str | None = None, claude_home: str | None = None) -> None:
+    """Bring the index up to date with every transcript (of Codex's, those of one account,
+    and of Claude's those in `claude_home`, for a config dir it does not look in unasked: scans):
+    about a second cold, a fraction warm. Without Claude Code's hook installed, nothing else
+    refreshes it for hours, and a restore judged on it saw sessions from that morning as days
+    idle, or not at all."""
     exe = binary()
     if exe:
         try:  # a stale index judges worse, but must not fail the offer
-            subprocess.run([exe, "reconcile"], capture_output=True, timeout=60, check=False)
+            # Every harness: named, it would wait for another's, where this skips its turn.
+            subprocess.run([exe, "reconcile"], capture_output=True, timeout=60, check=False,
+                           env={**os.environ, **({"CODEX_HOME": codex_home} if codex_home else {}),
+                                **({"CLAUDE_CONFIG_DIR": claude_home} if claude_home else {})})
         except (subprocess.SubprocessError, OSError):
             pass
+
+
+def refresh(harness: str, session_id: str, transcript: Path, home: Path, root: Path) -> None:
+    """Bring one Claude or Codex session's entry, and its subagents', up to date from the
+    account dir it is in, in the index under `root`."""
+    which = transcript if harness == "claude" else session_id
+    if exe := binary():
+        with suppress(subprocess.SubprocessError, OSError):  # the entry as it was
+            subprocess.run([exe, "session", which], capture_output=True, timeout=60, check=False,
+                           env={**os.environ, "AGENT_HISTORY_DIR": str(root),
+                                **({"CODEX_HOME": str(home)} if harness == "codex" else {})})
 
 
 @functools.cache  # once per path, not every snapshot: the fix is a rebuild, not a retry
@@ -117,23 +169,31 @@ def _warn_unavailable(exe: str | None) -> None:
                    exe or "not installed")
 
 
-def live() -> dict | None:
+def live(claude_home: str | None = None) -> dict | None:
     """{"sessions": {id: {pid, harness, ...}}, "unknown": [harness]}: every live session,
     and the harnesses that couldn't tell. None if agent-history is unavailable, which is
     logged once: a binary built before this subcommand existed answered "unknown command"
-    with exit 0, and for weeks every restore snapshot silently bound nothing."""
-    result = _run("live")
+    with exit 0, and for weeks every restore snapshot silently bound nothing. With
+    `claude_home`, Claude's are that config dir's: a custom CLAUDE_CONFIG_DIR is in no
+    default scan (~/.claude and ~/.claude-*). Without it, every account: an override the
+    daemon inherited would narrow the scan to one."""
+    env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
+    result = _run("live", env={**env, "CLAUDE_CONFIG_DIR": claude_home} if claude_home else env)
     if result is None:
         _warn_unavailable(binary())
     return result
 
 
-def _entries():
+def _entries(root: Path | None = None, only: set[str] | None = None):
     """Every index entry's front matter, read straight from the index (its documented
     contract, see agent-history/README.md) rather than via the binary: no `resolve` call
-    can list without a query, and reading a few header lines per entry takes milliseconds."""
-    root = Path(os.environ.get("AGENT_HISTORY_DIR") or Path.home() / "agent-history")
+    can list without a query, and reading a few header lines per entry takes milliseconds.
+    `only` these sessions', by file name, opens no other: each of thousands of opens waits
+    on the GIL in a busy daemon."""
+    root = root or Path(os.environ.get("AGENT_HISTORY_DIR") or Path.home() / "agent-history")
     for path in (root / "index").glob("*/**/*.md"):
+        if only is not None and path.stem not in only:
+            continue
         meta = {}
         try:
             with path.open() as f:
@@ -145,7 +205,39 @@ def _entries():
                         meta[key] = json.loads(value)
         except (OSError, ValueError, UnicodeDecodeError):
             continue
-        yield meta
+        yield {**meta, "entry": str(path)}
+
+
+def family(session_id: str, root: Path) -> list[dict]:
+    """A session's own entry first, then its subagents', theirs included, from the index
+    under `root`."""
+    under: dict[str | None, list[dict]] = {}  # by parent, as a copied session's subagents
+    for e in _entries(root):  # keep their ids, so an id alone can name two of them
+        under.setdefault(e.get("parent_session"), []).append(e)
+    found = [e for e in under.get(None, []) if e.get("session_id") == session_id]
+    todo = [session_id]
+    while todo:
+        children = under.pop(todo.pop(), [])  # popped: a loop of parents ends
+        found += children
+        todo += [e["session_id"] for e in children]
+    return found
+
+
+def typed(entry: dict) -> list[str]:
+    """What the person typed into the session of this entry, oldest first: its body's
+    sections (agent-history/README.md), less a headless run's prompts and bare slash
+    commands (/model, /compact), which ask the agent for nothing."""
+    said, kind = [], ""
+    body = Path(entry["entry"]).read_text(encoding="utf-8").partition("\n---\n")[2]
+    for line in body.split("\n"):
+        stamp, sep, how = line.removeprefix("## ").partition(" · ")
+        if line.startswith("## ") and sep and _when(stamp):  # not a heading someone pasted
+            said.append("")
+            kind = how
+        elif said and kind not in ("sdk", "exec"):
+            said[-1] += line + "\n"
+    said = [t.strip() for t in said]
+    return [t for t in said if t and (not t.startswith("/") or len(t.split()) > 1)]
 
 
 def _when(stamp) -> float:
@@ -153,6 +245,16 @@ def _when(stamp) -> float:
         return datetime.fromisoformat(stamp).timestamp()
     except (TypeError, ValueError):
         return 0.0
+
+
+def first_in(dirs: dict[str, str]) -> dict[str, dict]:
+    """{dir: the first top-level session started there} for each dir of `dirs` (dir -> the
+    harness) that has one."""
+    found: dict[str, dict] = {}
+    for e in sorted(_entries(), key=lambda e: _when(e.get("started"))):
+        if not e.get("parent_session") and e.get("harness") == dirs.get(e.get("cwd"), ""):
+            found.setdefault(e["cwd"], e)
+    return found
 
 
 def recent_dirs(limit: int = 30) -> list[str]:
@@ -170,8 +272,15 @@ def recent_dirs(limit: int = 30) -> list[str]:
 def _transcripts(e: dict) -> list[str]:
     """Every file of an entry's conversation. A resumed Codex thread continues in a new
     rollout under the same ID, sessions/<y>/<m>/<d>/rollout-<time>-<id>[_<n>].jsonl, and its
-    entry's source is only the latest one (agent-history/codex.go)."""
+    entry's source is only the latest one (agent-history/codex.go). A Freehand source is
+    the session's metadata; its conversation is the transcript.json beside it.
+    An opencode source is one database shared by every session, which can't say whose a
+    match is, so it has none."""
     source, sid = Path(e["source"]), glob.escape(str(e.get("session_id")))
+    if e.get("harness") == "opencode":
+        return []
+    if e.get("harness") == "freehand":
+        return [str(source.parent / "transcript.json")]
     if e.get("harness") != "codex" or len(source.parents) < 4:
         return [e["source"]]
     return sorted({e["source"], *map(str, source.parents[3].glob(f"*/*/*/*-{sid}*.jsonl"))})

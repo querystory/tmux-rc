@@ -5,8 +5,10 @@ import json
 import os
 import re
 import shutil
+import threading
 import time
 from html import unescape
+from pathlib import Path
 
 import pytest
 
@@ -20,9 +22,20 @@ DAEMON_PANES = scratch.daemon_panes  # the real one: the fixture stubs it for ev
 @pytest.fixture(autouse=True)
 def _fresh_cache(monkeypatch):
     monkeypatch.setattr(scratch, "_missed", {})
+    monkeypatch.setattr(scratch, "_found", {})
     monkeypatch.setattr(agent_history, "get_many", lambda _ids: {})
     monkeypatch.setattr(agent_history, "reconcile", lambda: None)  # never this machine's index
     monkeypatch.setattr(scratch, "daemon_panes", set)  # nor this machine's Codex daemons
+    yield
+    _searched()  # none outlives its test's stubs
+
+
+def _searched():
+    """Wait for the author searches under way."""
+    for t in threading.enumerate():
+        if t.name == scratch.SEARCHER:
+            t.join(10)
+            assert not t.is_alive()
 
 
 def _folder(root, name, at, meta=None, page="<title>Its own title</title>"):
@@ -38,7 +51,7 @@ def _folder(root, name, at, meta=None, page="<title>Its own title</title>"):
 
 def _resolved(root, states=(), profiles=(), pane_of=lambda _entry: None):
     listed = scratch.items(root)
-    scratch.resolve(listed, list(states), list(profiles), pane_of)
+    scratch.resolve(listed, list(states), list(profiles), pane_of, wait=True)
     return {i["name"]: i for i in listed}, [i["name"] for i in listed]
 
 
@@ -116,6 +129,82 @@ def test_a_closed_pane_falls_back_to_the_transcript_once(tmp_path, monkeypatch):
     assert calls == [{"gone": 1000, "nobody": 2000}]  # nor ever again: a day old, never found
 
 
+def test_the_gallery_never_waits_for_the_author_search(tmp_path, monkeypatch):
+    asked, answer, searches = threading.Event(), threading.Event(), []
+
+    def writers(_pattern, due):
+        searches.append(set(due))
+        asked.set()
+        assert answer.wait(10)
+        return {n: {"session_id": f"s-{n}"} for n in due}
+
+    monkeypatch.setattr(agent_history, "writers", writers)
+    # Named by Codex's shared daemon, so %6 may not be its writer's: no card says so yet.
+    _folder(tmp_path, "tides", time.time(), {"pane": "%6"})
+    states = [{"pane_id": "%6", "tool": "codex", "session": "s", "window_name": "first"}]
+    try:
+        page = scratch.page(tmp_path, states, [], STYLE)  # answered while the search runs
+        assert asked.wait(10)
+        assert "tides" in page and "s:first" not in page
+        _folder(tmp_path, "late", time.time())  # landed meanwhile: searched for after
+        _folder(tmp_path, "later", time.time())  # and this one, in the same next search
+        scratch.page(tmp_path, states, [], STYLE)
+        assert sum(t.name == scratch.SEARCHER for t in threading.enumerate()) == 1
+        before = scratch.tag(scratch.items(tmp_path), states)
+    finally:
+        answer.set()
+    _searched()
+    assert searches == [{"tides"}, {"late", "later"}]
+    assert json.loads((tmp_path / "late" / "meta.json").read_text())["agent_session"] == "s-late"
+    assert scratch.tag(scratch.items(tmp_path), states) != before  # the open gallery reloads
+
+
+def test_folders_of_one_name_are_searched_for_apart(tmp_path, monkeypatch):
+    now, searches = time.time(), []
+    monkeypatch.setattr(agent_history, "writers", lambda _p, due: searches.append(due) or {
+        n: {"session_id": "old" if at < now - 50 else "new"} for n, at in due.items()})
+    archived, live = tmp_path / ".archive", tmp_path
+    archived.mkdir()
+    _folder(archived, "tides", now - 100)
+    _folder(live, "tides", now)
+    queued = {scratch._key(i): i for root in (archived, live) for i in scratch.items(root)}
+    monkeypatch.setattr(scratch, "_queued", queued)  # both came while a search ran
+    scratch._work()
+    assert [len(due) for due in searches] == [1, 1]
+    assert [json.loads((root / "tides" / "meta.json").read_text())["agent_session"]
+            for root in (archived, live)] == ["old", "new"]
+
+
+def test_a_search_that_ends_as_the_page_is_drawn_still_reloads_it(tmp_path, monkeypatch):
+    monkeypatch.setattr(agent_history, "writers", lambda *_: {})
+    _folder(tmp_path, "tides", time.time(), {"pane": "%6"})
+    states = [{"pane_id": "%6", "tool": "codex", "session": "s", "window_name": "first"}]
+    resolve = scratch.resolve
+    monkeypatch.setattr(scratch, "resolve", lambda *a, **k: (resolve(*a, **k), _searched()))
+    page = scratch.page(tmp_path, states, [], STYLE)
+    assert "s:first" not in page
+    assert f"seen={scratch.tag(scratch.items(tmp_path), states)}" not in page
+
+
+def test_a_page_being_made_has_not_stopped_while_its_writer_is_searched_for(tmp_path,
+                                                                          monkeypatch):
+    monkeypatch.setattr(agent_history, "writers", lambda *_: {})
+    (tmp_path / "wip").mkdir()
+    (tmp_path / "wip" / "meta.json").write_text(json.dumps({"pane": "%6"}))
+    listed = scratch.items(tmp_path)
+    states = [{"pane_id": "%6", "tool": "codex", "session": "s", "activity": "running"}]
+    scratch.resolve(listed, states, [])
+    assert (listed[0]["pane"], listed[0]["sure"], listed[0]["state"]) == (None, False, "working")
+    _searched()
+    scratch._missed.clear()
+    listed = scratch.items(tmp_path)
+    before = scratch.tag(listed)
+    scratch.resolve(listed, [], [])  # the pane it names closed: its writer may be in another
+    assert listed[0]["state"] == "working"
+    _searched()
+    assert scratch.tag(scratch.items(tmp_path)) != before  # nobody found: the card says so
+
+
 def test_a_codex_panes_meta_json_is_checked_against_the_transcript(tmp_path, monkeypatch):
     # Codex's shared app-server daemon writes the first Codex pane into every session's
     # meta.json: the transcript's writer wins, where it runs (named as the phone names that
@@ -178,6 +267,28 @@ def test_a_pane_id_from_an_earlier_tmux_server_is_not_trusted(tmp_path, monkeypa
     assert '<p class="by"><span class="tool">unknown</span><span' in page
 
 
+def test_a_pane_respawned_under_its_recorded_tmux_server_keeps_its_page(tmp_path, monkeypatch):
+    # A server never reuses a %N: once a listing has noted the pane's server in meta.json,
+    # the pane keeps its page after its program restarts (respawn-pane, a resume) younger
+    # than the folder; a record from before (another server's) is replaced. A page imported
+    # from another machine or boot names another server, whatever its pid and start.
+    monkeypatch.setattr(agent_history, "writers", lambda *_: {})
+    _folder(tmp_path, "kept", 1000, {"pane": "%7"})
+    _folder(tmp_path, "revised", 1000, {"pane": "%7", "server": "old-boot:3:3"})
+    started = {"41": 500, "40": 10}  # the pane's pid, then its server's
+    monkeypatch.setattr(scratch.tmux, "proc_stat",
+                        lambda pid: ["S", "40" if pid == "41" else "1", *["0"] * 17, str(pid)])
+    monkeypatch.setattr(scratch.tmux, "started_at", lambda ticks: started.get(ticks, 5000))
+    states = [{"pane_id": "%7", "tool": "antigravity", "session": "s", "window_name": "w",
+               "birth": "41"}]
+    _resolved(tmp_path, states)
+    started["41"] = 5000  # respawned since
+    _folder(tmp_path, "imported", 1000, {"pane": "%7", "server": "other-boot:40:40"})
+    items, _ = _resolved(tmp_path, states)
+    assert {n: (i["pane"], i["sure"]) for n, i in items.items()} == {
+        "kept": ("%7", True), "revised": ("%7", True), "imported": (None, False)}
+
+
 def test_nothing_outside_scratch_is_listed_or_read(tmp_path, monkeypatch):
     monkeypatch.setattr(agent_history, "writers", lambda *_: {})
     root, outside = tmp_path / "scratch", tmp_path / "outside"
@@ -210,6 +321,17 @@ def _entry(index, harness, sid, source, started, last, parent=None):
               "source": str(source), "title": sid, "started": started, "last_active": last}
     path.write_text("---\n" + "".join(f"{k}: {json.dumps(v)}\n" for k, v in fields.items() if v)
                     + "---\n\n# body\n")
+
+
+def test_indexed_opens_only_the_entries_asked_for(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path))
+    when = "2026-01-01T10:00:00Z"
+    for sid, parent in (("a", None), ("sub", "a"), ("other", None)):
+        _entry(tmp_path / "index", "claude", sid, "/none", when, when, parent)
+    real, opened = Path.open, []
+    monkeypatch.setattr(Path, "open", lambda p, *a: opened.append(p.stem) or real(p, *a))
+    assert set(agent_history.indexed(["a", "sub", "gone"])) == {"a", "sub"}
+    assert sorted(opened) == ["a", "sub"]
 
 
 def test_writers_finds_the_session_that_named_the_folder(tmp_path, monkeypatch):
@@ -263,9 +385,10 @@ def test_an_empty_gallery_says_how_agents_publish_there(tmp_path):
     assert '<section id="empty" hidden>' in scratch.page(tmp_path, [], [], STYLE)
 
 
-def test_the_tag_changes_with_what_the_open_gallery_shows(tmp_path):
+def test_the_tag_changes_with_what_the_open_gallery_shows(tmp_path, monkeypatch):
     """The open gallery reloads when its tag changes: a folder coming, its page or
     thumbnail landing, a folder archived. Nothing else, or it would reload for nothing."""
+    monkeypatch.setattr(scratch, "_writers", lambda _todo, **_: set())
     tag = lambda: scratch.tag(scratch.items(tmp_path))  # noqa: E731
     _folder(tmp_path, "one", 1000)
     before = tag()
@@ -320,6 +443,7 @@ def test_a_page_whose_writer_moved_changes_the_tag_when_that_writer_stops(tmp_pa
         "session_id": "t", "harness": "codex", "running": {"thread": "t"}}})
     _folder(tmp_path, "wip", time.time() - 60, {"updating": "more", "pane": "%6"})
     writer = [{"pane_id": "%44", "tool": "codex", "activity": "running", "birth": "1"}]
+    _resolved(tmp_path)  # its search, answered
     page = scratch.page(tmp_path, writer, [], STYLE, pane_of=lambda _e: "%44")  # %6 closed
     monkeypatch.setattr(agent_history, "writers", lambda *_: pytest.fail("no search"))
     tag = lambda states: scratch.tag(scratch.items(tmp_path), states)  # noqa: E731
@@ -408,7 +532,7 @@ def test_an_updating_page_keeps_its_thumbnail_and_says_so(tmp_path, monkeypatch)
         (tmp_path / name / "thumb.webp").write_bytes(b"")
     os.utime(tmp_path / "idle" / "meta.json", (now - scratch.STALL - 1,) * 2)  # marked long ago
     # a pane opened since the page was published, but before its update began
-    monkeypatch.setattr(scratch, "made_in", lambda _pane, at: at > now - scratch.STALL)
+    monkeypatch.setattr(scratch, "made_in", lambda _pane, at, *_: at > now - scratch.STALL)
     states = [{"pane_id": "%1", "activity": "running"},
               {"pane_id": "%3", "activity": "idle", "state_since": now - scratch.STALL - 1}]
     items, _ = _resolved(tmp_path, states)
@@ -645,3 +769,17 @@ def test_a_pane_keeps_its_sessions_pages_after_a_restore(tmp_path, monkeypatch):
     os.utime(tmp_path / "status" / "thumb.webp", (now + 5, now + 5))  # shot again: a new URL
     made = scratch.made_by(tmp_path, "%9", states, [], lambda e: e["running"]["tmux_pane"])
     assert made[0]["thumb"] == f"status/thumb.webp?v={int(now) + 5}"
+
+
+def test_freehand_writer_after_a_long_turn(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path))
+    source = tmp_path / "session.json"
+    source.write_text("{}")
+    (tmp_path / "transcript.json").write_text('{"items":[{"text":"/scratch/garden-chart/"}]}')
+    at = 1796121000  # 2026-12-01T10:30:00Z, half an hour after the last human message
+    index = tmp_path / "index"
+    _entry(index, "freehand", "garden", source, "2026-12-01T10:00:00Z", "2026-12-01T10:00:00Z")
+    assert agent_history.writers(scratch._MENTION, {"garden-chart": at}) == {}
+    _entry(index, "freehand", "garden", source, "2026-12-01T10:00:00Z", "2026-12-01T10:30:00Z")
+    found = agent_history.writers(scratch._MENTION, {"garden-chart": at})
+    assert found["garden-chart"]["session_id"] == "garden"

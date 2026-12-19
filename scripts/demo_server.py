@@ -105,17 +105,20 @@ class DemoWatcher:
         self.events_log = demo.events_log()
         self.snapshots = {}
         self.tmux_running = True
+        self._version = 1
 
     @property
     def states(self):
         return list(FLEET.values()) + ([SIGN_IN] if _signing_in else [])
 
-    def state_version(self): return 1
+    def state_version(self): return self._version
     def pane_birth(self, _pane_id): return None
     def is_stale(self): return False
     def booted(self): return True
+    def session_prs(self, pane_id, sid): return [{"session": sid, "pane_id": pane_id}]
     def snapshot_text(self, *_): return None
     def note_live_poll(self, *_): pass
+    def note_deck_poll(self): pass
     def label_for(self, pane_id): return pane_id
     def tool_for(self, _pane_id): return None
 
@@ -145,7 +148,7 @@ def _expunge_demo(root: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
     session = expunge.Session("claude", sid, root, root.parent / "agent-history", 0, "")
-    return lambda *_a: ("0", session, expunge.targets(session))
+    return lambda pane_id, *_a: (SimpleNamespace(id=pane_id), session, expunge.targets(session))
 
 
 @asynccontextmanager
@@ -161,6 +164,9 @@ async def lifespan(app):
         if Worktrees:
             app.state.worktrees = Worktrees()
             app.state.worktrees.rows = demo.worktrees()
+        app.state.pr_lines = SimpleNamespace(
+            read=lambda prs, _rows: {"pending": False, "prs": demo.pr_lines(prs)},
+            diff=lambda *asked: demo.pr_diff(asked[-1]))
         if restore and hasattr(demo, "seed_restore"):
             demo.seed_restore(app.state.history)
         yield
@@ -176,16 +182,43 @@ def install() -> None:
     if accounts:  # the fleet's own accounts, never a scan of this machine's config dirs
         accounts.report = lambda *_: {**demo.accounts(TWO_ACCOUNTS, _since_sign_in()),
                                       "shared": accounts.SHARED}
+        accounts.find = lambda config, provider=None: next(
+            (p for p in accounts.report()["profiles"] if p["dir"] == config
+             and provider in (None, p["provider"])), None)
     tmux.capture_pane = _capture
     tmux.capture_live = lambda pane_id: (_capture(pane_id), 0, "120")  # no history to page back
     if restore and hasattr(demo, "restore_seams"):
         for name, seam in demo.restore_seams().items():
             setattr(restore, name, seam)
+    if hasattr(server, "stale"):  # the fleet's memory and stopped sessions, never this host's
+        server.stale.memory = lambda: demo.MEMORY
+        server.stale.stopped = lambda: demo.STOPPED
+        server.stale.read = lambda sid, n, _path=None: demo.stale_read(sid, n, FLEET.values())
+    inodes = {}  # of the fleet's pages as seeded: one archived or deleted since is no error
+    if hasattr(server, "side_by_side"):  # the fleet's one run; its repositories are invented
+        server.side_by_side.runs = lambda: [
+            r | {"entries": [e | {"server": tmux.server_uid(), "made": {
+                n: inodes[n] for n in e.get("made", ())}} for e in r["entries"]]}
+            for r in demo.side_by_side_runs()]
+        server.side_by_side.facts = lambda _run, n: demo.side_by_side_facts(n)
+        server.side_by_side.source = lambda _cwd: {"repo": "/work/shop-api", "base": "7be41c09d2",
+                                                   "from": "main", "uncommitted": 2, "inside": "",
+                                                   "submodules": False,
+                                                   "ignored": [".env", "dist/"]}
+        server.side_by_side.stamp = lambda: "demo"
+        server.side_by_side.starts_on = lambda _repo: {"claude": "~/.claude", "codex": "~/.codex"}
+        server.side_by_side.models = lambda *_: ["example/large-2", "example/small-2"]
+        server.side_by_side.observe = lambda _states: None
+        server.side_by_side.repos = lambda _dirs: ["/work/shop-api", "/work/docs-site"]
+    if hasattr(server, "report"):  # no transcript, index or GitHub is read
+        server.report.build = lambda _s, _files, worked: (
+            demo.REPORT if worked[0]["pane_id"] == "%8" else demo.NO_PR_REPORT)
     # A fixed model menu, so the chat button shows on every machine whatever keys it holds;
     # the socket itself is dropped (the screenshot browser stubs it), so no provider is called.
     server.DOCS_MOUNTED = True  # the Docs link shows as on a real deploy, built or not
     if hasattr(demo, "seed_scratch") and hasattr(server, "scratch"):  # the fleet's previews
-        demo.seed_scratch(Path(os.environ["TMUXRC_SCRATCH_DIR"]))
+        demo.seed_scratch(made := Path(os.environ["TMUXRC_SCRATCH_DIR"]))
+        inodes |= {p.name: p.stat().st_ino for p in made.iterdir()}
         server.scratch.agent_history = SimpleNamespace(
             writers=lambda _pattern, due: {n: demo.SCRATCH_WRITERS[n] for n in due
                                            if n in demo.SCRATCH_WRITERS},
@@ -212,7 +245,11 @@ def install() -> None:
                                  "codex": False, "device": False, "session": SIGN_IN["session"],
                                  "url": "", "code": "", "others": []})
         # Scratch's Archive and Delete really run: its dir is the demo's own temp copy.
-        if request.method in ("GET", "HEAD") or request.url.path == "/api/scratch":
+        # Models, source and an entry's facts only read (all stubbed above), so a POST asks them.
+        path = request.url.path
+        if request.method in ("GET", "HEAD") or path in (
+                "/api/scratch", "/api/launchers/models", "/api/side-by-side/source") or (
+                path.startswith("/api/side-by-side/") and path[-1].isdigit()):
             return await call_next(request)
         if request.url.path == "/api/accounts" and request.method == "POST":  # the add flow
             return JSONResponse({"dir": (await request.json())["dir"], "existed": False})
@@ -221,6 +258,20 @@ def install() -> None:
         if request.url.path == "/api/accounts/login" and SIGN_IN:
             _signing_in.setdefault("at", time.time())
             return JSONResponse({"ok": True, "pane_id": SIGN_IN["pane_id"], "pid": "1"})
+        if request.url.path.startswith("/api/panes/") and request.url.path.endswith("/snooze"):
+            pane_id = request.url.path.removeprefix("/api/panes/").removesuffix("/snooze")
+            pane = FLEET.get(pane_id)
+            if pane is None:
+                return JSONResponse({"detail": "pane not found"}, status_code=404)
+            if request.method == "POST":
+                body = await request.json()
+                pane["snooze"] = {"until": body.get("until")}
+                server.app.state.watcher._version += 1  # noqa: SLF001
+                return JSONResponse({"ok": True, "snooze": pane["snooze"]})
+            if request.method == "DELETE":
+                pane.pop("snooze", None)
+                server.app.state.watcher._version += 1  # noqa: SLF001
+                return JSONResponse({"ok": True})
         return JSONResponse({"ok": True})
 
 
