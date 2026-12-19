@@ -1270,12 +1270,23 @@ def test_the_same_ask_under_a_churning_turn_buzzes_once(tmp_path):
     assert len(sender.payloads) == 1
     settle(held("rm"), "t3")  # a different ask is news at once
     assert len(sender.payloads) == 2
+    settle(held(), "t3b")  # and the first one back is still within its cooldown
+    assert len(sender.payloads) == 2
     watcher.invalidate_input_actions("%1")  # answered from the app: its echo is no news
     settle(held("cat"), "t4")
     assert len(sender.payloads) == 2
     clock[0] += push.ANSWERED_QUIET_SECONDS
     settle(held("cat"), "t5")  # still asking once the answer has had its time: news
     assert len(sender.payloads) == 3
+    # A plain wait whose turn a "Ready" covered stays told after both quiet windows end.
+    clock[0] += push.RATE_WINDOW_SECONDS  # past the rate cap
+    settle(None, "t6")
+    assert len(sender.payloads) == 4
+    service._ready[("%1", "123")] = clock[0]  # a page landed: its "Ready" went out
+    settle(None, "t7")
+    clock[0] += push.ASK_COOLDOWN_SECONDS + push.READY_QUIET_SECONDS
+    settle(None, "t7")
+    assert len(sender.payloads) == 4
 
 
 def test_a_screen_s_turn_is_the_same_under_any_card_version_or_width(monkeypatch):

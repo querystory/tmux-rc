@@ -526,7 +526,8 @@ class PushManager:
         self.wall_clock = wall_clock
         self._stable: dict[str, tuple[str, float, str | None]] = {}  # fp, since, turn
         self._rates: dict[tuple[str, str | None], deque[float]] = defaultdict(deque)
-        self._asked: dict[str, tuple[str, float]] = {}  # pane key -> fp last pushed, when
+        # (pane key, fp) -> when it was pushed; changed only under snooze_lock
+        self._asked: dict[tuple[str, str], float] = {}
         self._inputs: dict[str, tuple[int, float]] = {}  # pane key -> input generation, since
         self._nonces: dict[str, dict] = {}
         self._lock = threading.Lock()
@@ -695,7 +696,9 @@ class PushManager:
     def forget_turn(self, pane_id: str, birth: str | None) -> None:
         """Forget any sent push for this pane's current turn (used on snooze)."""
         if birth:
-            self.store.forget(f"{pane_id}:{birth}")
+            self.store.forget(key := f"{pane_id}:{birth}")
+            for asked in [k for k in self._asked if k[0] == key]:  # its cooldowns too
+                self._asked.pop(asked, None)
 
     def evaluate(self) -> None:
         if self._stopping.is_set() or self.watcher.is_stale():
@@ -741,8 +744,9 @@ class PushManager:
             self.store.keep({_pane_key(p) for p in panes if isinstance(p.get("pane_id"), str)})
         self._inputs = inputs
         self._ready = {k: at for k, at in self._ready.items() if now - at < READY_QUIET_SECONDS}
-        self._asked = {k: v for k, v in self._asked.items()
-                       if now - v[1] < ASK_COOLDOWN_SECONDS}
+        with self.snooze_lock:
+            for asked in [k for k, at in self._asked.items() if now - at >= ASK_COOLDOWN_SECONDS]:
+                self._asked.pop(asked, None)
         self._stable = {pid: value for pid, value in self._stable.items()
                         if (pid, value[0]) in active}
         # Keep only the rolling 15-minute cap. Pane ids are recycled, so the birth token
@@ -769,8 +773,10 @@ class PushManager:
             # with no transcript, the user's own answer among them; the ask on the card may
             # not. So the same ask is not news again for a while, whatever the turn, nor
             # is anything on a pane the user has just answered from the app.
-            if (self._asked.get(key, ("",))[0] == fp
-                    or now - inputs[key][1] < ANSWERED_QUIET_SECONDS):
+            if not question and (pane_id, pane.get("birth")) in self._ready:
+                self.store.tell(key, turn)  # a plain turn ended: "Ready" was the news
+                continue
+            if (key, fp) in self._asked or now - inputs[key][1] < ANSWERED_QUIET_SECONDS:
                 continue
             rate = self._rates[(pane_id, self.watcher.pane_birth(pane_id))]
             if len(rate) >= RATE_MAX:
@@ -800,9 +806,6 @@ class PushManager:
                     or (items and len(body) > PUSH_BODY_MAX)
                     or not self.watcher.pane_birth(pane_id)):
                 offered = []
-            if not question and (pane_id, pane.get("birth")) in self._ready:
-                self.store.tell(_pane_key(pane), turn)  # a plain turn ended: "Ready" was the news
-                continue
             nonce = secrets.token_urlsafe(24) if offered else None
             if nonce:
                 with self._lock:
@@ -847,5 +850,5 @@ class PushManager:
                             self._nonces.pop(nonce, None)
                     continue
                 self.store.tell(key, turn)
-                self._asked[key] = fp, now
+                self._asked[key, fp] = now
             rate.append(now)

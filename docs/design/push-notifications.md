@@ -129,9 +129,11 @@ its log under an open question, or the user's own answer redrawing a shell. So t
 same fingerprint on the same pane stays quiet for ten minutes whatever the turn, and
 a pane the app sent input to in the last thirty seconds stays quiet entirely: the
 user is on it. The cost is that a genuinely repeated identical ask inside ten minutes
-shows only on its card. Both are kept in memory, not in the push store: a restart
-already keeps the told turn, and only an ask whose turn moved during the restart can
-buzz again.
+buzzes only once its cooldown ends, if it is still waiting then. Snoozing a pane
+clears its cooldowns with its told turn, so a snooze that ends still reminds. Both
+are kept in memory, not in the push store, to keep the store a plain told-turn map:
+a restart forgets them, so an ask whose turn moved since its last push (during the
+restart or inside the cooldown before it) can buzz once more.
 
 **3. Milestones will coalesce; blocking never waits.** A blocking push goes out
 immediately (modulo a short settle delay, below). Milestone events buffer ~60s and
