@@ -56,9 +56,19 @@ export const AGENTS = {
     "commands": ["agy", "antigravity"], "resume": "/resume", "wheel": true, "multiVendor": true,
     "prompted": true, "prompt": ["--prompt-interactive"], "models": ["models"]
   },
+  "copilot": {
+    "label": "Copilot", "desc": "GitHub Copilot CLI", "icon": "/copilot.svg",
+    "commands": ["copilot"], "wheel": true, "multiVendor": true,
+    "install": {"npm": "@github/copilot"}, "login": true
+  },
   "grok": {
     "label": "Grok", "desc": "xAI Grok Build CLI", "icon": "/grok.svg",
     "commands": ["grok", "gork"],
     "install": {"script": "https://x.ai/cli/unified/install.sh"}, "login": true
+  },
+  "qwen": {
+    "label": "Qwen Code", "desc": "Alibaba Qwen Code CLI", "icon": "/qwen.svg",
+    "commands": ["qwen"], "wheel": true, "multiVendor": true,
+    "install": {"npm": "@qwen-code/qwen-code"}, "login": true
   }
 };

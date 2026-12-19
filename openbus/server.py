@@ -289,6 +289,8 @@ class NewWindowBody(BaseModel):
     session: str
     launcher: str  # label of a configured launcher — never a raw command
     account: str | None = None  # a listed profile's config dir (accounts.py); None = inherit
+    # (pane id, birth): restart that quota-blocked pane on the launcher, not a new window
+    replace: tuple[str, str] | None = None
 
 
 class SideBySideEntry(BaseModel):
@@ -939,7 +941,36 @@ def get_usage(past: float = 0):
     projection; with ?past=<days>, the windows that ended in those days too (the usage
     view's sawtooth)."""
     usage = getattr(app.state, "usage", None)
-    return {"accounts": usage.report(past=past) if usage else []}
+    # A spent agy login's way on: the launcher that signs agy in by gcloud ADC, if one is set up.
+    first = {e["label"]: e for e in reversed(_launchers())}  # new_window's lookup: first wins
+    adc = next((label for label, e in first.items() if _adc_launcher(e["command"])), None)
+    return {"accounts": [{**a, "adc": adc} if adc and a["provider"] == "antigravity" else a
+                         for a in (usage.report(past=past) if usage else [])]}
+
+
+def _adc_launcher(command: str) -> bool:
+    """A launcher that runs agy signed in by gcloud ADC: AGY_ADC_AUTH=true among its leading
+    assignments, then agy itself, so no other entry can stand in for it and kill the pane.
+    One plain command only: on a line of its own the assignment would not reach agy, and a
+    stray operator or expansion fails or changes the line after the pane is already killed."""
+    if set(command) & set("\n$`\\"):
+        return False
+    lex, words, at = shlex.shlex(command, posix=True, punctuation_chars=True), [], 0
+    lex.whitespace_split, lex.commenters = True, ""  # sh: agy#note is one word
+    try:  # each word as sh reads it, beside its text as written
+        for word in iter(lex.get_token, None):
+            words.append((word, command[at:lex.instream.tell()].lstrip()))
+            at = lex.instream.tell()
+    except ValueError:  # malformed quoting: sh would refuse the line
+        return False
+    if any(set(w) <= set(lex.punctuation_chars) for w, _ in words):  # ; && > ( and the like
+        return False
+    # An assignment's name is written unquoted: sh runs a quoted one as the command.
+    n = sum(1 for _ in itertools.takewhile(
+        lambda w: "=" in w[1] and w[1].split("=", 1)[0].isidentifier(), words))
+    env = dict(w.split("=", 1) for w, _ in words[:n])
+    rest = [w for w, _ in words[n:]]
+    return google_quota.adc("antigravity", env) and Path((rest or [""])[0]).name == "agy"
 
 
 @app.get("/api/state")
@@ -1523,7 +1554,8 @@ def new_window(body: NewWindowBody, request: Request):
     entry = next((e for e in _launchers() if e["label"] == body.launcher), None)
     # !r + a cap: both fields are client-supplied, and an audit line is one line. A
     # newline in `session` would otherwise forge a second record in the log.
-    detail = f"session={body.session[:80]!r} launcher={body.launcher[:80]!r}"
+    detail = f"session={body.session[:80]!r} launcher={body.launcher[:80]!r}" + (
+        f" replace={body.replace[0][:20]!r}" if body.replace else "")
     if entry is None:
         _audit(request, "new_window", "-", detail, outcome="rejected: unknown launcher")
         raise HTTPException(404, "unknown launcher")
@@ -1542,11 +1574,28 @@ def new_window(body: NewWindowBody, request: Request):
     if command is None:
         _audit(request, "new_window", "-", detail, outcome="rejected: unknown account")
         raise HTTPException(404, "unknown account")
+    if body.replace:
+        pane = tmux.find_pane(body.replace[0])
+        state = next((s for s in app.state.watcher.states
+                      if pane and s.get("pane_id") == pane.id), {})
+        if not (pane and pane.pid == body.replace[1] == state.get("birth")
+                and pane.session == body.session and state.get("activity") == "quota_blocked"
+                and app.state.watcher.pane_parse_valid(pane.id)):  # not a card kept from before
+            _refuse(request, "new_window", detail, 409, "that pane is no longer quota-blocked")
+        if not _adc_launcher(entry["command"]):  # the config changed since the card was drawn
+            _refuse(request, "new_window", detail, 409, "that launcher does not run agy on gcloud")
+        if not plan_usage.personal_agy(pane.pid):
+            _refuse(request, "new_window", detail, 409,
+                    "that pane no longer runs agy on its personal login")
     try:
-        pane_id = tmux.new_window(body.session, entry["label"], command)
+        restarted = body.replace and tmux.respawn(pane.id, command, pane.cwd, pane.pid)
+        pane_id = pane.id if body.replace else tmux.new_window(body.session, entry["label"],
+                                                               command)
     except Exception as e:
         _audit(request, "new_window", "-", detail, outcome=f"error: {e}"[:80])
         raise
+    if body.replace and not restarted:  # tmux found another process in it by then
+        _refuse(request, "new_window", detail, 409, "that pane is no longer quota-blocked")
     _audit(request, "new_window", pane_id, detail)
     return _opened(pane_id)
 
