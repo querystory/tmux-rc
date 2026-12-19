@@ -105,6 +105,12 @@ def _logger(scope: str = _SCOPE):
     return p.get_logger(scope) if p is not None else None
 
 
+def enabled(scope: str = _SCOPE) -> bool:
+    """True when an OTLP logger is configured for `scope`; cheap cached check so hot
+    callers can skip building attributes (e.g. tmux.server_uid) when telemetry is off."""
+    return _logger(scope) is not None
+
+
 def _emit_record(body: str, attrs: dict, scope: str = _SCOPE) -> None:
     """Emit one OTLP log record with these attributes under `scope`. No-op if telemetry
     is disabled; any failure is swallowed. The single place that touches the SDK — every
@@ -274,6 +280,8 @@ def audit(
         f" keys={keys[:80]!r}" if shown else "",
         "" if outcome == "ok" else f" [{esc(outcome)}]",
     )
+    if emit_action is _EMIT_ACTION and not enabled(_SCOPE):
+        return
     try:
         emit_action(
             action=action,
@@ -379,6 +387,9 @@ def emit_parse(  # noqa: PLR0913
     _emit_record("tmux-rc parse", attrs)
 
 
+_EMIT_ACTION = emit_action
+
+
 def emit_live(
     *,
     session: str | None,
@@ -438,6 +449,21 @@ def emit_live(
         logger.debug("emit_live attr build failed", exc_info=True)
         return
     _emit_record("tmux-rc live", attrs, _LIVE_SCOPE)
+
+
+_EMIT_LIVE = emit_live
+
+
+def live_configured() -> bool:
+    """Cheap non-blocking check for the event loop: True when live telemetry is patched
+    or an OTLP endpoint is configured, without importing the OTel SDK or building an
+    exporter synchronously."""
+    return emit_live is not _EMIT_LIVE or bool(os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT"))
+
+
+def live_enabled() -> bool:
+    """True when live-round telemetry should run (OTLP live scope active, or patched)."""
+    return emit_live is not _EMIT_LIVE or enabled(_LIVE_SCOPE)
 
 
 # PLR0913 suppressed, as emit_parse above — keyword-only fields of one telemetry record.

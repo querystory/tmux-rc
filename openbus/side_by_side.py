@@ -92,11 +92,19 @@ reading: set[str] = set()  # the runs a quick read (quick_read.py) is out for
 def stamp() -> str:
     """Changes with the record, so a client elsewhere knows to read it again."""
     # An exit capture, a page or its thumbnail changes what listing() says.
-    seen, pages = [*reading], [d for r in runs() for e in everyone(r) for d in _folders(e)]
+    pages = [d for r in runs() for e in everyone(r) for d in _folders(e)]
+    page_set = set(pages)
+    seen: list[object] = [*reading]
     for p in [store(), *root().glob("*/*.exit"), *pages]:
         with contextlib.suppress(OSError):  # gone as it is read, or not readable
-            seen += [(str(f), at.st_mtime_ns, at.st_ctime_ns)  # a copy can keep the first
-                     for f in ([p, *p.iterdir()] if p in pages else [p]) if (at := f.stat())]
+            at = p.stat()
+            seen.append((str(p), at.st_mtime_ns, at.st_ctime_ns))
+            if p in page_set:
+                with os.scandir(p) as it:
+                    for entry in it:
+                        with contextlib.suppress(OSError):
+                            eat = entry.stat()
+                            seen.append((entry.path, eat.st_mtime_ns, eat.st_ctime_ns))
     return str(hash(tuple(sorted(map(str, seen)))))  # not the newest time: one gone is a change too
 
 

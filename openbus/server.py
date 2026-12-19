@@ -31,6 +31,7 @@ import threading
 import time
 import urllib.error
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, nullcontext, suppress
 from dataclasses import replace
 from functools import partial
@@ -601,7 +602,7 @@ async def lifespan(app: FastAPI):
                                 google=google_quota.GoogleQuota())
     app.state.worktrees = Worktrees()
     app.state.pr_lines = PrLines()
-    app.state.fleet = Fleet.from_env()  # other machines' daemons, shown beside this one's panes
+    app.state.fleet = Fleet.from_env(has_viewer=app.state.watcher.has_any_viewer)
     tasks = [asyncio.create_task(app.state.usage.run(app.state.watcher)),
              asyncio.create_task(app.state.worktrees.run(app.state.watcher)),
              asyncio.create_task(side_by_side.run(app.state.watcher, names))]
@@ -689,7 +690,7 @@ async def no_cache(request, call_next):
         resp = await call_next(request)
     # The version (a scan of web/) is computed only for a hit under /v/, never for the API.
     versioned = path.startswith("/v/") and resp.status_code < 400
-    if versioned and path.startswith(f"/v/{_web_version()}/"):
+    if versioned and path.startswith(f"/v/{await asyncio.to_thread(_web_version)}/"):
         resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
     else:
         resp.headers["Cache-Control"] = "no-store, must-revalidate"
@@ -743,10 +744,25 @@ app.add_middleware(TrustedHostMiddleware)
 
 def _web_version() -> str:
     h = hashlib.md5()
-    for p in sorted(WEB_DIR.rglob("*")):
-        if p.is_file():
-            h.update(p.relative_to(WEB_DIR).as_posix().encode())
-            h.update(str(p.stat().st_mtime_ns).encode())
+    root = str(WEB_DIR)
+    entries: list[tuple[str, int]] = []
+    stack = [root]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for e in it:
+                    if e.is_dir(follow_symlinks=False):
+                        stack.append(e.path)
+                    elif e.is_file():
+                        rel = os.path.relpath(e.path, root).replace(os.sep, "/")
+                        entries.append((rel, e.stat().st_mtime_ns))
+        except OSError:
+            continue
+    entries.sort()
+    for rel, mtime_ns in entries:
+        h.update(rel.encode())
+        h.update(str(mtime_ns).encode())
     return h.hexdigest()
 
 
@@ -983,18 +999,21 @@ async def get_state(v: int | None = None, bg: int | None = None):
     immediately (unchanged legacy behavior). `bg=1` is a hidden tab's poll, kept up for its
     icon: nobody is looking, so it does not count as a viewer."""
     w = app.state.watcher
-    if not bg:
-        w.note_deck_poll()
     push = getattr(app.state, "push", None)
     # With other machines (peers.py) the version adds their changes to this watcher's, so
     # either one ends the hold. Both only grow, and so does the sum.
     fleet = getattr(app.state, "fleet", None)
+    if not bg:
+        was_watching = bool(fleet and w.has_any_viewer())
+        w.note_deck_poll()
+        if fleet and not was_watching:
+            fleet.wake_viewers()
     version = w.state_version()
     # Only long-poll once the watcher has produced an initial state (version > 0).
     # A client that sends ?v=0 before the deck has ever ticked (daemon startup, or the
     # legacy first-load behavior) must get the current state now, not hold for ~25s.
     if v is not None and v == version + (fleet.seq if fleet else 0) and version > 0:
-        wait = w.wait_for_state_change(version, STATE_HOLD_SECONDS)
+        wait = w.wait_for_state_change(version, STATE_HOLD_SECONDS, viewer=not bg)
         await (fleet.hold(wait) if fleet else wait)
     # Snapshot version and panes together, AFTER any wait: re-read the version so the echo
     # matches what we're about to serialize, and shallow-copy each pane dict so the worker
@@ -1032,7 +1051,8 @@ async def get_state(v: int | None = None, bg: int | None = None):
             "msg"
         ],  # transient; UI shows it subtly, not a big banner
         "usage": usage_totals(),  # running tokens/cost/calls/errors for the top-bar readout
-        "prefix": tmux.prefix_key(),  # auto-detected tmux prefix, so the phone button matches
+        # Auto-detected tmux prefix, so the phone button matches.
+        "prefix": await asyncio.to_thread(tmux.prefix_key),
         "tmux_running": w.tmux_running,  # False = no server at all (e.g. after a reboot)
         "host": host,
         "scratch": list(push.news) if push else [],  # the pages that landed last (push.py)
@@ -1199,7 +1219,8 @@ async def live_frame(
 
     `session` is the client's per-page-load UUID: the summable spine for live-time /
     usage telemetry (see docs/design/live-telemetry.md). We stamp presence once per
-    round after the first successful capture and emit ONE telemetry record per round."""
+    round after the first successful capture and queue a best-effort telemetry record
+    on a dedicated background executor so telemetry never delays frame delivery."""
     started = time.monotonic()
     deadline = started + LIVE_HOLD_SECONDS
     stamped = False
@@ -1220,7 +1241,7 @@ async def live_frame(
         # a changed frame onto the client's hash and stall the stream
         changed = h != frame
         if changed or time.monotonic() >= deadline:
-            _emit_live_round(
+            _queue_live_round(
                 request,
                 pane_id,
                 session,
@@ -1267,7 +1288,12 @@ def _note_live_poll(pane_id: str) -> None:
         logger.debug("live presence stamp failed", exc_info=True)
 
 
-def _emit_live_round(
+_LIVE_TELEMETRY_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="live-telemetry")
+_LIVE_TELEMETRY_TASKS: set[asyncio.Future] = set()
+_LIVE_TELEMETRY_MAX_INFLIGHT = 32
+
+
+def _queue_live_round(
     request: Request | None,
     pane_id: str,
     session: str,
@@ -1275,9 +1301,40 @@ def _emit_live_round(
     changed: bool,
     raw_bytes: int | None,
 ) -> None:
+    """Queue best-effort live telemetry on a dedicated pool off the frame response path,
+    rejecting newly completed rounds if the telemetry pool is backed up. Uses a cheap env
+    check on the event loop so OTel SDK/exporter startup runs in the worker pool."""
+    if (
+        not telemetry.live_configured()
+        or len(_LIVE_TELEMETRY_TASKS) >= _LIVE_TELEMETRY_MAX_INFLIGHT
+    ):
+        return
+    actor = telemetry.tunnel_user(request) if request else None
+    fut = asyncio.get_running_loop().run_in_executor(
+        _LIVE_TELEMETRY_POOL,
+        partial(
+            _emit_live_round, None, pane_id, session, hold_s, changed, raw_bytes, actor=actor,
+        ),
+    )
+    _LIVE_TELEMETRY_TASKS.add(fut)
+    fut.add_done_callback(_LIVE_TELEMETRY_TASKS.discard)
+
+
+def _emit_live_round(
+    request: Request | None,
+    pane_id: str,
+    session: str,
+    hold_s: float,
+    changed: bool,
+    raw_bytes: int | None,
+    *,
+    actor: str | None = None,
+) -> None:
     """Best-effort telemetry for one completed live round. Off the request's critical
     path (the response is already decided) and fully swallowed, so it can never break
     or slow the live stream."""
+    if not telemetry.live_enabled():
+        return
     try:
         w = app.state.watcher
         telemetry.emit_live(
@@ -1291,7 +1348,8 @@ def _emit_live_round(
             hold_s=hold_s,
             changed=changed,
             raw_bytes=raw_bytes,
-            actor=telemetry.tunnel_user(request) if request else None,
+            actor=(actor if actor is not None
+                   else (telemetry.tunnel_user(request) if request else None)),
         )
     except Exception:  # live telemetry must never break the stream
         logger.debug("live emit failed", exc_info=True)
@@ -2747,25 +2805,46 @@ def _part(upload_id: str) -> Path:
     return _stage_dir() / f"part-{int(upload_id, 16):032x}"  # a number: no client text in the path
 
 
+_UPLOAD_LOCK = threading.Lock()
+
+
+def _append_upload_slice(upload_id: str, data: bytearray) -> None:
+    with _UPLOAD_LOCK:
+        path = _part(upload_id)
+        with path.open("ab") as fh:
+            if fh.tell() + len(data) > UPLOAD_MAX_BYTES:
+                path.unlink(missing_ok=True)
+                raise HTTPException(413, "file too large")
+            fh.write(data)
+
+
+def _take_upload(upload_id: str) -> bytes:
+    with _UPLOAD_LOCK:
+        path = _part(upload_id)
+        try:
+            data = path.read_bytes()
+        except FileNotFoundError:
+            raise HTTPException(400, "upload not found") from None
+        path.unlink()
+        return data
+
+
 @app.post("/api/panes/{pane_id}/uploads/{upload_id}")
 async def upload_slice(pane_id: str, upload_id: str, request: Request):  # noqa: ARG001 (a hub routes by it)
     """Append one slice of a large attachment. The tunnel in front of the daemon carries
     about 7 MB a request, so the composer sends each file ahead in slices and its draft
     carries only the file's name and type, after the `upload` id these were appended under.
     The path names the pane, so a hub forwards the slices to the machine its draft goes to."""
-    path, data = _part(upload_id), bytearray()
+    if len(upload_id) != 32 or not set(upload_id) <= set("0123456789abcdef"):
+        raise HTTPException(400, "an upload id is 32 hex digits")
+    data = bytearray()
     async for chunk in request.stream():
         data += chunk
         if len(data) > UPLOAD_MAX_BYTES:
             break  # over on its own: refused below with the rest of the upload
-    # Received whole, then checked and appended with no await between: another request on
-    # this id, or the compose that reads it, never sees half a slice or slips past the cap.
-    # A refusal drops the whole upload, so no compose can take the part as a complete file.
-    with path.open("ab") as fh:
-        if fh.tell() + len(data) > UPLOAD_MAX_BYTES:
-            path.unlink(missing_ok=True)
-            raise HTTPException(413, "file too large")
-        fh.write(data)
+    # Received whole, then checked and appended under _UPLOAD_LOCK off the event loop so
+    # large slices never stall async handlers and concurrent requests never interleave.
+    await asyncio.to_thread(_append_upload_slice, upload_id, data)
     return {"ok": True}
 
 
@@ -2783,7 +2862,7 @@ async def compose(pane_id: str, request: Request):
 
 async def _compose(pane_id: str, request: Request):
     """Receive the entire ordered draft before locking or typing into its pane."""
-    pane = tmux.find_pane(pane_id)
+    pane = await asyncio.to_thread(tmux.find_pane, pane_id)
     if pane is None:
         raise HTTPException(404, "pane not found")
     segments, secret, birth, page, shot, view, head = [], None, None, None, None, "", b""
@@ -2798,12 +2877,7 @@ async def _compose(pane_id: str, request: Request):
                     raise HTTPException(413, "composer text too large")
                 segments.append(value)
             elif kind == "upload" and isinstance(value, str):  # the next file's bytes, sent ahead
-                path = _part(value)
-                try:
-                    head = path.read_bytes()
-                except FileNotFoundError:
-                    raise HTTPException(400, "upload not found") from None
-                path.unlink()
+                head = await asyncio.to_thread(_take_upload, value)
             elif kind == "file" and not isinstance(value, str):
                 mime = value.content_type or "application/octet-stream"
                 data, head = head + await value.read(UPLOAD_MAX_BYTES + 1 - len(head)), b""
@@ -2811,7 +2885,7 @@ async def _compose(pane_id: str, request: Request):
                     raise HTTPException(413, "file too large")
                 # Only an image's bytes stay in memory, for the clipboard; anything else
                 # is delivered by its path, so the draft holds no copy of it.
-                path = _stage_file(data, mime, value.filename)
+                path = await asyncio.to_thread(_stage_file, data, mime, value.filename)
                 segments.append((data if mime in _EXT else b"", path))
             elif kind == "birth" and isinstance(value, str):  # the incarnation the user confirmed
                 if not re.fullmatch(r"\d{1,10}", value):  # a pane's pid (tmux.py), nothing else
