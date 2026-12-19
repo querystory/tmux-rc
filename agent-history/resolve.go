@@ -64,8 +64,8 @@ func ReadEntry(path string) (Entry, error) {
 }
 
 // headless are the entrypoints of runs with no human at the keyboard: Claude's
-// `claude -p` and Agent SDK, and `codex exec`.
-var headless = []string{"sdk-cli", "exec"}
+// `claude -p` and Agent SDK, `codex exec`, and Freehand's non-interactive sessions.
+var headless = []string{"sdk-cli", "exec", "headless"}
 
 type Project struct {
 	Repo     string   `json:"repo"`
