@@ -32,6 +32,7 @@ from pywebpush import WebPushException, webpush
 
 from . import scratch, tmux
 from .classify import is_approval
+from .history import snoozed
 
 logger = logging.getLogger(__name__)
 
@@ -231,6 +232,14 @@ class PushStore:
                 turns[pane] = turn
                 self._save()
 
+    def forget(self, pane: str) -> None:
+        """Clear a pane's told-turn record so an expiring snooze can alert once more."""
+        with self._lock:
+            turns = self._load()["turns"]
+            if pane in turns:
+                turns.pop(pane, None)
+                self._save()
+
     def keep(self, panes: set[str]) -> None:
         """Forget the turns of panes gone (not in `panes`): what bounds the store."""
         with self._lock:
@@ -257,6 +266,10 @@ class PushSender:
         self._queue: queue.Queue[dict | None] = queue.Queue(maxsize=16)
         self._state_lock = threading.Lock()
         self._closed = False
+        # Each push a device's relay took (endpoint, tag, address, time), for an iPhone app
+        # a tap brings forward without opening its address (/api/push/sent, app.js): as many
+        # as a phone is likely to still be showing.
+        self._delivered: deque[dict] = deque(maxlen=200)
         self._thread = threading.Thread(target=self._run, name="tmux-rc-push", daemon=True)
         self._thread.start()
 
@@ -272,6 +285,12 @@ class PushSender:
                 logger.warning("push queue full; deferring notification")
                 return False
         return True
+
+    def delivered(self, endpoint: str) -> list[dict]:
+        """The pushes `endpoint`'s relay took, oldest first."""
+        with self._state_lock:
+            return [{k: v for k, v in d.items() if k != "endpoint"}
+                    for d in self._delivered if d["endpoint"] == endpoint]
 
     def close(self) -> None:
         with self._state_lock:
@@ -325,6 +344,10 @@ class PushSender:
                 ttl=600,
                 headers={"Urgency": "high"},
             )
+            if payload.get("url") and "chat" not in payload:  # a chat's tap is the worker's (sw.js)
+                with self._state_lock:  # at once: a tap may come back before slower relays answer
+                    _stamp(self._delivered, {"endpoint": subscription["endpoint"],
+                                             "tag": payload.get("tag"), "url": payload["url"]})
             return True
         except WebPushException as exc:
             status = getattr(getattr(exc, "response", None), "status_code", None)
@@ -431,7 +454,7 @@ def claim_question(watcher, pane_id: str, fingerprint: str, generation: int, fra
 
 
 @contextmanager
-def pane_input(watcher, pane_id: str, *, invalidate: bool = True):
+def pane_input(watcher, pane_id: str, *, invalidate: bool = True, reply: bool = False):
     """Wrap one input attempt on a pane. Before it, invalidate push actions and app menu
     tokens ahead of competing for the pane's send lock. After it, unless a claim refused
     it, invalidate them again before that lock is released: a parse that read the
@@ -441,14 +464,18 @@ def pane_input(watcher, pane_id: str, *, invalidate: bool = True):
     capture, and only a fresh parse reissues a token. Never reparse before delivery:
     that parse could stamp the new generation on the old screen. `pane_id` must be
     canonical: the watcher matches its forced set against pane.id, and the send lock is
-    keyed by it."""
+    keyed by it. A delivered `reply` ends the snooze the pane had as it went out, and no
+    later one: the question it brings up can be snoozed before the delivery returns."""
     bump = getattr(watcher, "invalidate_input_actions", None)
     if invalidate and bump is not None:
         tmux.before_send(pane_id, lambda: bump(pane_id))
     try:
         with tmux._pane_lock(pane_id):  # noqa: SLF001 - reentrant; the delivery retakes it
+            held = reply and getattr(watcher, "held_snooze", lambda _pane: None)(pane_id)
             try:
                 yield
+                if held:
+                    watcher.wake_pane(pane_id, only=held)
             except ValueError:  # a refused claim (claim_question): no key went out
                 bump = None
                 raise
@@ -500,24 +527,32 @@ def _push_text(value, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
+def _stamp(log: deque, entry: dict) -> None:
+    """Log `entry` at a ms clock, strictly increasing however the clock steps: the app's cursor."""
+    log.append({**entry, "at": max(int(time.time() * 1000), log[-1]["at"] + 1 if log else 0)})
+
+
 class PushManager:
     def __init__(self, watcher, store: PushStore | None = None, *, clock=time.monotonic,
-                 sender=None, scratch: Path | None = None, shoot=lambda _item: None,
-                 settled=lambda _item: None):
+                 wall_clock=time.time, sender=None, scratch: Path | None = None,
+                 shoot=lambda _item: None, settled=lambda _item: None):
         self.watcher = watcher
         self.store = store or PushStore()
         self.sender = sender or PushSender(self.store)
         self.clock = clock
+        self.wall_clock = wall_clock
         self._stable: dict[str, tuple[str, float, str | None]] = {}  # fp, since, turn
         self._rates: dict[tuple[str, str | None], deque[float]] = defaultdict(deque)
         self._nonces: dict[str, dict] = {}
         self._lock = threading.Lock()
+        self.snooze_lock = threading.Lock()  # orders push enqueue/tell against snooze+forget
         self._stopping = threading.Event()
         self._task: asyncio.Task | None = None
         self.scratch = scratch  # the scratch dir whose pending pages notify as they land
         self.shoot = shoot  # what queues a landed page's thumbnail (scratch_sidecars.queue)
         self.settled = settled  # told of every folder seen whole after a change, news or not
         self._mtimes: dict[str, tuple] | None = None
+        self._published: dict[str, int] = {}  # a published folder's files, as last read
         self._waiting: dict[tuple[str, int], str] = {}
         self._marked: dict[tuple[str, int], float] = {}  # when an update's mark was made
         self._done: set[tuple[str, int]] = set()
@@ -570,7 +605,8 @@ class PushManager:
             raise ValueError("the pane received newer input")
         question, birth = held_question(self.watcher, issued["pane_id"], issued["fingerprint"])
         keys = option_keys(question, option_index)
-        with pane_input(self.watcher, issued["pane_id"], invalidate=False):  # claim bumps
+        with pane_input(self.watcher, issued["pane_id"], invalidate=False,  # claim bumps
+                        reply=True):
             tmux.send_keys(
                 issued["pane_id"], keys, enter=question.get("answer_style") not in ONE_KEY,
                 literal=True, expected_pid=birth, guard=lambda: claim_question(
@@ -612,15 +648,25 @@ class PushManager:
         self._waiting = {k: v for k, v in self._waiting.items() if k[0] in self._mtimes}
         self._done = {k for k in self._done if k[0] in self._mtimes}
         self._marked = {k: v for k, v in self._marked.items() if k in self._waiting}
+        self._published = {k: v for k, v in self._published.items() if k in self._mtimes}
         # And an updating one each time: a fresh asset reads as pending for a minute, a change
-        # in time alone that no mtime shows.
+        # in time alone that no mtime shows. And a published one: a file changed in place, or
+        # below its top, changes neither its folder's mtime nor its meta.json.
         waiting = {name for (name, _), verb in self._waiting.items() if verb == "Updated"}
         for name in [n for n, at in self._mtimes.items()
-                     if (seen or {}).get(n) != at or n in waiting]:
+                     if (seen or {}).get(n) != at or n in waiting or n in self._published]:
             item = scratch.read(self.scratch, self.scratch / name)
             key = item and (name, item["inode"])
-            if item and not (item["pending"] or item["revising"]):
-                self.settled(item)  # its published copy follows (scratch_publish.ready)
+            was = self._published.get(name)  # kept through a read that failed
+            if item and item["publish"]:
+                self._published[name] = item["listing"]
+            elif item:
+                self._published.pop(name, None)
+            if item and not (item["pending"] or item["revising"]) and (
+                    (seen or {}).get(name) != self._mtimes[name] or item["publish_failed"]
+                    or was not in (None, item["listing"])):
+                self.settled(item)  # its published copy follows (scratch_publish.ready), or
+                # a failed one is tried again (when its backoff allows)
             if item:  # a folder replaced under its name: the old one's wait is over
                 self._waiting = {k: v for k, v in self._waiting.items()
                                  if k[0] != name or k == key}
@@ -639,9 +685,7 @@ class PushManager:
                 self._waiting.pop(key)  # its mark came and went, its page untouched: no news
             elif verb and item["read"] and (verb == "Updated" or item["href"].endswith("/")):
                 if message := self._ready_push(item, now, verb):
-                    # the app's cursor: a ms clock, strictly increasing however the clock steps
-                    at = max(int(time.time() * 1000), self.news[-1]["at"] + 1 if self.news else 0)
-                    self.news.append({**message, "at": at})
+                    _stamp(self.news, message)
                     self.watcher.nudge()
                     self.shoot(item)  # the gallery's spinner polls for it
                     self._waiting.pop(key, None)
@@ -672,10 +716,16 @@ class PushManager:
             self._ready[(item["pane"], pane.get("birth"))] = now
         return message if sent or not self.store.subscriptions() else None
 
+    def forget_turn(self, pane_id: str, birth: str | None) -> None:
+        """Forget any sent push for this pane's current turn (used on snooze)."""
+        if birth:
+            self.store.forget(f"{pane_id}:{birth}")
+
     def evaluate(self) -> None:
         if self._stopping.is_set() or self.watcher.is_stale():
             return
         now = self.clock()
+        wall_now = self.wall_clock()
         booted = self.watcher.booted()  # before the copy: then it lists every pane
         panes = [dict(s) for s in self.watcher.states]
         active: set[tuple[str, str]] = set()
@@ -689,6 +739,8 @@ class PushManager:
                     or pane.get("waiting_on") == "external"):
                 if pane.get("activity") in ("idle", "waiting"):  # it ended asking nothing
                     self.store.tell(_pane_key(pane), pane.get("turn"))
+                continue
+            if snoozed(pane, wall_now):
                 continue
             # The snapshot's own birth: held_question checks it against the live one, so
             # a recycled pane id can never inherit this question.
@@ -786,10 +838,19 @@ class PushManager:
                 "actions": [{"action": f"answer:{index}", "title": _push_text(text, 50)}
                             for index, text in offered],
             }
-            if self._stopping.is_set() or not self.sender.send(payload):
-                if nonce:
-                    with self._lock:
-                        self._nonces.pop(nonce, None)
-                continue
-            self.store.tell(_pane_key(pane), turn)
+            with self.snooze_lock:
+                # Recheck live snooze state under the same lock that serializes snooze+forget
+                # so a concurrent snooze never loses its forget_turn or gets a stray buzz.
+                is_snoozed = getattr(self.watcher, "is_snoozed", None)
+                if callable(is_snoozed) and is_snoozed(pane_id, self.wall_clock()):
+                    if nonce:
+                        with self._lock:
+                            self._nonces.pop(nonce, None)
+                    continue
+                if self._stopping.is_set() or not self.sender.send(payload):
+                    if nonce:
+                        with self._lock:
+                            self._nonces.pop(nonce, None)
+                    continue
+                self.store.tell(_pane_key(pane), turn)
             rate.append(now)
