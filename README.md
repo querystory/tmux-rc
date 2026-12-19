@@ -6,7 +6,8 @@ Watch and control whatever runs in a tmux pane — AI coding agents like Codex, 
 Code, Gemini CLI, OpenCode, omp, Freehand, Copilot CLI and Qwen Code, or any other program that prints text — from your
 phone. A small local service reads a `tmux` pane, figures out what's happening, and
 shows a phone-native dashboard: status at a glance, alerts when an agent is blocked on
-a question, tappable answers, and a snapshot timeline.
+a question, tappable answers, and a snapshot timeline. [Which agents, and how
+well](docs/agents.md).
 
 **Away for the holidays?** Your agents keep working while you are away from the laptop: a
 pane that needs you notifies your phone, and you answer it with a tap. And when the machine
