@@ -121,7 +121,7 @@ quota beside the provider's logo ("Gemini", "Claude & GPT"), or the provider for
 truncated differently on each. A provider with several keeps each account's chip, its quota
 after it. Each row leads with its line, so the lines align whatever the chips' widths. The
 patterns: an account's quotas
-take solid, dotted, then dash-dot in order, the plain quota first, so it is the solid one
+take solid, dotted, dash-dot, long dashes, then dash-dot-dot in order (`DASHES`), the plain quota first, so it is the solid one
 (Antigravity has none, so its "Claude & GPT" is solid and "Gemini" dotted). Each row draws its
 line as its key. The account filter still saves its picks by row, a Google login with its
 family ("<login> Gemini"), and its menu picks or drops a login's rows together; a login counts

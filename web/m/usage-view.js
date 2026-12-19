@@ -1,7 +1,7 @@
 // The usage view (#view=usage): every meter as a sawtooth over time, one chart per window
 // (5-hour, Weekly), each account's quota a series in its chip's colour, its quotas by line pattern
-// in order (solid, dotted, dash-dot; the plain one first, where there is one, so solid; a model's
-// own, "Fable" or an Antigravity family, after it), and a tap on a row picks one out. Past
+// in order (DASHES; the plain one first, where there is one, so solid; a model's own, "Fable" or
+// an Antigravity family, after it), and a tap on a row picks one out. Past
 // windows are the earlier teeth, muted; the current one is bold, dashed on to its reset at
 // the fitted pace. One range control over all of them, and they zoom and pan together.
 // See docs/design/plan-usage.md.
@@ -303,7 +303,7 @@ function setup(root, refetch, icon) {
     const k = e.target.closest('[data-id]')?.dataset.id;
     if (k == null) return;
     const its = r => mine(k, r, view.ids, view.rowsOf(k)); // dropped with every family it has saved, reported now or not
-    save(chosen = !k ? [] : chosen.some(its) ? chosen.filter(r => !its(r)) : [...chosen, ...view.rowsOf(k)]);
+    save(chosen = !k ? [] : chosen.some(its) ? chosen.filter(r => !its(r)) : [...new Set([...chosen, k, ...view.rowsOf(k)])]); // its id too: it holds with its rows gone
     view.again();
   });
   dismissable(v.picker);
