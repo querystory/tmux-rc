@@ -1159,7 +1159,7 @@ const viewerPane = () => panes.find((p) => p.pane_id === viewerTo?.pane && p.bir
 const viewerWhy = (p) => moving ? "Checking where this page goes…" : sending ? "Still sending the last message…" : p.secret ? "This pane is asking for a password: open it to answer." : !viewerDrafts.get(viewerKey(p)).segments().length ? "Nothing to send yet." : "";
 // The pane closed under an open viewer: who the page goes to now, or the conversation to resume.
 async function lostMaker(to) {
-  const now = await request(`/api/scratch/${encodeURIComponent(to.folder)}/pane`).catch(() => null);
+  const now = await request(`/api/scratch/${encodeURIComponent(to.folder)}/pane`, {}, 180000).catch(() => null); // its first transcript search can be slow, as findMaker's
   if (now && viewerTo === to && !moving) useMaker({ ...to, ...now });
 }
 function paintViewerForm() {
