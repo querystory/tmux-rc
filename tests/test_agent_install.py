@@ -109,8 +109,9 @@ def test_with_no_tmux_server_the_login_path_decides(monkeypatch):
     monkeypatch.setattr(T, "server_running", lambda: False)
     monkeypatch.setattr(T, "server_env", lambda: {"PATH": "/login/bin"})
     monkeypatch.setattr(S.shutil, "which", lambda c, path=None: c if c in ("npm", "node") else None)
-    more = TestClient(S.app).get("/api/launchers").json()["more"]
-    assert "codex" in [m["name"] for m in more]
+    got = TestClient(S.app).get("/api/launchers").json()
+    assert "codex" in [m["name"] for m in got["more"]]
+    assert "Codex" not in [e["label"] for e in got["launchers"]]  # not on the login PATH
 
 
 def test_a_wedged_tmux_offers_nothing_and_still_lists_launchers(monkeypatch):

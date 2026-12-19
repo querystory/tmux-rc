@@ -1496,8 +1496,10 @@ def launchers():
     missing = [name for name in AGENTS if agents.install(name) and _missing(name, ipath)]
     more = [] if os.environ.get("TMUXRC_TARGET") else _more_agents(missing, ipath)
     stock = not os.environ.get("TMUXRC_LAUNCHERS")
+    # With no server, a window runs on the login PATH alone, as create_session checks.
+    booted = path is not None or ipath is None
     for e in _launchers():
-        why = _unavailable(e["command"], path)
+        why = _unavailable(e["command"], path if booted else ipath, daemon_path=booted)
         if why and stock and e["icon"] in missing:
             continue
         item = {"label": e["label"], "icon": e["icon"], "provider": e.get("provider", "")}

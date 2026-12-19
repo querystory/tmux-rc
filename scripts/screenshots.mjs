@@ -252,7 +252,7 @@ function moreAgents(agent) {
       await page.click("#launch-more > summary");
       await page.locator("#launch-more details summary", { hasText: agent }).click();
     }
-    await page.locator(agent ? "#launch-more details[open] button" : "#launch-more").scrollIntoViewIfNeeded();
+    await page.locator(agent ? "#launch-more > details[open] > button" : "#launch-more").scrollIntoViewIfNeeded();
   };
 }
 
