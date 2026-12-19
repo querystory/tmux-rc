@@ -13,6 +13,10 @@
 //   prompt       the flags before an opening prompt that keeps it interactive: side-by-side
 //                can run it
 //   models       the arguments that list its models for side-by-side, if it can (it takes --model)
+//   install      how New session's More agents installs it, if it is missing: {"npm": package},
+//                {"uv": package} or {"script": the vendor's install script URL}, each from its
+//                official docs (agents.install builds the command)
+//   login        it needs an account or an API key before it does anything
 //   prompted     the prompt files already describe it. A new agent leaves this out: its own panes'
 //                prompts get agents.hint's line, and Live's prompt names it among the agents
 export const AGENTS = {
@@ -51,5 +55,10 @@ export const AGENTS = {
     "label": "Antigravity", "desc": "Google Antigravity CLI", "icon": "/antigravity.svg",
     "commands": ["agy", "antigravity"], "resume": "/resume", "wheel": true, "multiVendor": true,
     "prompted": true, "prompt": ["--prompt-interactive"], "models": ["models"]
+  },
+  "grok": {
+    "label": "Grok", "desc": "xAI Grok Build CLI", "icon": "/grok.svg",
+    "commands": ["grok", "gork"],
+    "install": {"script": "https://x.ai/cli/unified/install.sh"}, "login": true
   }
 };
