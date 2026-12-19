@@ -25,6 +25,10 @@ const PR_STATE = { MERGED: ["Merged", "gitMerge"], CLOSED: ["Closed", "pullReque
 // Shared with the session report (report.js): a verdict's chip, and a PR with its state.
 export const chip = (v, licon) => `<span class="stale-chip ${esc(v)}">${licon(VERDICT[v][1], 12)}${VERDICT[v][0]}</span>`;
 export const prWord = (p) => (p.draft && p.state === "OPEN" ? "Draft" : PR_STATE[p.state]?.[0]); // none until GitHub answers
+export const unknown = (why) => `<span class="muted">Can't tell: ${esc(why)}</span>`;
+export const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
+// PRs with no state: not looked up yet, or GitHub can't be asked (no gh). A session with one gets no verdict.
+export const unread = (prs) => { const n = prs.filter((p) => !prWord(p)).length; return n ? unknown(`no state from GitHub yet for ${plural(n, "pull request")}.`) : ""; };
 export const prRow = (p, licon) => `<a class="stale-pr" href="https://github.com/${esc(p.repo)}/pull/${esc(p.number)}" target="_blank" rel="noopener">${licon(PR_STATE[p.state]?.[1] || "pullRequest", 14)}<span>${esc(p.title || `#${p.number}`)}<small>${esc(p.repo)}#${esc(p.number)}</small></span>${prWord(p) ? `<span class="stale-state ${esc(p.state.toLowerCase())}">${prWord(p)}</span>` : ""}</a>`;
 const WHO = { user: "You", assistant: "Claude" };
 const TURNS = 6, MORE = 20, MOST = 200; // the turns the reader opens on, how many more each tap shows, and the server's limit
@@ -66,13 +70,13 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
     mount.title = `Old sessions: ${what}`;
     warning.hidden = !memory.high;
     warning.innerHTML = `${licon("alert", 16)}<span><strong>Memory is tight</strong><small>Swap ${esc(memory.swap_pct)}% used${memory.pressure ? `, ${esc(memory.pressure)}% stalled on memory` : ""}${panes.length ? ` · ${esc(what)}` : ""}</small></span>${licon("chevron", 16)}`;
-    const verdict = (v) => (VERDICT[v?.verdict] ? `<span class="stale-verdict">${chip(v.verdict, licon)}${esc(v.reason)}</span>` : "");
+    const verdict = (f) => { const v = f.verdict, said = VERDICT[v?.verdict] ? chip(v.verdict, licon) + esc(v.reason) : "stopped_at" in f ? "" : unread(f.prs || []); return said && `<span class="stale-verdict">${said}</span>`; };
     const logo = (size) => `<img src="${esc(logos.claude)}" alt="" width="${size}" height="${size}">`;
     // The checkbox picks an idle row for Stop; the rest of a row opens it in the reader.
     const row = (y) => `<div class="restore-pane stale-row">${y.stale ? `<input type="checkbox" data-pane="${esc(ident(y))}" aria-label="Select ${esc(title(y))}"${picked.has(ident(y)) ? " checked" : ""}${busy ? " disabled" : ""}>` : ""}
       <button type="button" class="stale-go" data-read="${esc(keyOf(y))}">${logo(16)}<span class="stale-body"><b>${esc(title(y))}</b>
       <small>${esc(home(facts(y).cwd))} · ${esc(when(y))}</small>
-      ${ended(y) ? `<span class="stale-ended">${esc(ended(y))}</span>` : ""}${verdict(facts(y).verdict)}</span>${licon("chevron", 16)}</button></div>`;
+      ${ended(y) ? `<span class="stale-ended">${esc(ended(y))}</span>` : ""}${verdict(facts(y))}</span>${licon("chevron", 16)}</button></div>`;
     search.hidden = !!x;
     if (x) {
       const f = facts(x), t = said[reading], dis = busy ? " disabled" : "";
@@ -82,7 +86,7 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
         ? `<a class="primary" data-go="${esc(x.pane_id)}">${licon("terminal", 16)}Open pane</a><button type="button" data-act="stop1"${dis}>${licon("power", 16)}Stop and keep resumable</button>`
         : `<button type="button" class="primary" data-resume="${esc(f.session_id)}"${dis}>${licon("play", 16)}Resume</button><button type="button" data-forget="${esc(f.session_id)}" title="Drop its Resume; the conversation stays on disk"${dis}>${licon("trash", 16)}Forget</button>`}</div>
         <div class="stale-over">${f.verdict?.about || x.session_summary ? `<p><span class="stale-k">About</span>${esc(f.verdict?.about || x.session_summary)}</p>` : ""}
-          ${ended(x) ? `<p><span class="stale-k">Where it ended</span>${esc(ended(x))}</p>` : ""}${verdict(f.verdict)}${(f.prs || []).map((p) => prRow(p, licon)).join("")}</div>
+          ${ended(x) ? `<p><span class="stale-k">Where it ended</span>${esc(ended(x))}</p>` : ""}${verdict(f)}${(f.prs || []).map((p) => prRow(p, licon)).join("")}</div>
         <h3>Last turns</h3>
         ${t?.more && t.n < MOST ? `<button type="button" class="stale-more" data-act="more">${licon("chevronUp", 14)}Show earlier turns</button>` : ""}
         ${t?.error ? `<p class="muted">${esc(t.error)}</p>` : ""}${!t ? '<p class="muted">Reading its transcript...</p>'
