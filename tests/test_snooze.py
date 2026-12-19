@@ -585,10 +585,13 @@ def test_live_snoozes_by_the_phones_path_and_says_what_it_did(
     told = call(pane_id="%4", hours=1)
     assert told["status"] == "snoozed" and "may not notify again" in told["note"]
     assert 3500 < w.states[0]["snooze"]["until"] - time.time() <= 3600  # the new hour stands
-    w._write_snoozes()
-    assert any(3500 < (row["until"] or 0) - time.time() <= 3600
+    assert any(3500 < (row["until"] or 0) - time.time() <= 3600  # saved, not only in memory
                for row in hist.load_snoozes().values())
     assert push.PushStore(tmp_path / "push.json").told("%4:100", "t2")
+    (tmp_path / "bad.json").write_text("{not json")  # and one that can't even be read
+    push_mgr.store = push.PushStore(tmp_path / "bad.json")
+    told = call(pane_id="%4")
+    assert told["status"] == "snoozed" and "may not notify again" in told["note"]
     w._publish_states([_waiting_state(), _waiting_state("%5", birth="200", activity="idle")],
                       record_history=False)
     for args, reason in [({"pane_id": "%5"}, "pane does not need you right now"),
