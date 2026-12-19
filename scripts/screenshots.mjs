@@ -212,7 +212,8 @@ async function showcase(page, read = false) {
   await loud(page.waitForFunction(() => document.querySelector(".sbs-card h2")?.textContent === "Service map prototype"
     && [...document.querySelectorAll(".sbs-entry")].filter((e) => [...e.querySelectorAll(".sbs-pages img")]
       .some((i) => !i.hidden && i.complete && i.naturalWidth)).length === 3), "the showcase run, a thumbnail on each card");
-  if (read) await loud(readThese(page), "no quick read");
+  if (read && await readRun(page) === SKIP) return SKIP;
+  if (read) await loud(page.waitForFunction(() => document.querySelectorAll(".cmp h4").length >= 3), "the quick read's findings");
 }
 // Full screen, its neighbours folded, then Jump to the longest-waiting pane (the session's question), which flies
 // to it; Zoom in twice (x1.35 about the centre) passes 2, where each pane adds its

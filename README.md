@@ -222,13 +222,15 @@ tmux-rc runs that test for you, from the phone.
   pane's last headline where there is one. An agent that exited shows its exit code and
   whatever it last printed, and one with nothing at all to show says so. Time and tokens come from the agent's own records, where it keeps
   them (Claude, Codex, Freehand and Antigravity do).
-- **Compare these.** Under the cards, one tap gets a quick read of the results: where the
-  agents agree, where they differ (each question with every agent's answer, and the quote it
-  rests on), what only some of them noticed, and, set apart, which one the model would pick
-  and why. It is not told which agent is which, and a finding whose quote is not in that
-  agent's own words is dropped. **Send to an agent** instead starts an agent of your choice
-  on the same commit to review the results in depth: it can open their pages and folders
-  and check what they claim, and is asked for a page of its own.
+- **Compare these.** Once two agents have a page or a closing message, and a model is set
+  up, one tap under the cards gets a quick read of the results: where the agents agree,
+  where they differ, what only some of them noticed, and, set apart, which one the model
+  would pick and why. A phone shows the short summary, each split with every agent's
+  answer; a wide screen shows a table with the quote under each answer it has. The model is
+  not told which agent is which, and a finding whose quote is not in that agent's own words
+  is dropped. **Send to an agent**, also once two have results, starts an agent of your
+  choice on the same commit to review them in depth: it can open their pages and folders and check what they
+  claim, and writes its review as a Scratch page, or as its closing message without Scratch.
 
 <img src="docs/img/website-compare-read.png" alt="Compare these in the wide layout: a table with a column for Claude, Codex and Antigravity. Under They split on, how each prototype shows a service's health and whether it shows the last deploy, each answer with its quote; under They agree on, that checkout-api is failing; under Only some noticed, its open alerts. Below, Its opinion: it would pick Claude, and a Send to an agent button">
 

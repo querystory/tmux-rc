@@ -575,13 +575,13 @@ def quick_read() -> dict:
                     "Each prototype shows health a different way.",
                     ("Node size and colour", "Failing services lead as large nodes"),
                     ("A list, worst first", "Every service a row, worst first"),
-                    ("Red dependency edges", "its edge to the failing search is red")),
+                    ("Red dependency edges", "the edge to failing search in red")),
             finding("differ", "Does it show the last deploy?", "Only one shows a deploy.",
                     ("Yes, v4.2.1 at 14:02", "Last deploy v4.2.1, 14:02"),
-                    ("Only when it changed", "with when each last changed"), None),
+                    ("No, its last change", "with when each last changed"), None),
             finding("agree", "Is checkout-api failing?", "checkout-api is failing.",
-                    ("Yes", "Failing for 12m"), ("Yes", "checkout-api Failing 2m ago"),
-                    ("Yes", "Everything checkout-api calls; the edge to failing search")),
+                    ("Yes", "checkout-api Failing for 12m"), ("Yes", "checkout-api Failing 2m ago"),
+                    ("Yes", "checkout-api is failing. Everything it calls")),
             finding("some", "What alerts are open on checkout-api?",
                     "checkout-api has alerts open on error rate, p99 and queue depth.",
                     ("Three", "3 open alerts: error rate, p99, queue depth"), None, None)],
@@ -951,18 +951,19 @@ _EDGES = "".join(f'<line x1="380" y1="150" x2="{x}" y2="{y}" stroke-width="2" '
                  f'stroke="{"#c8d1cc" if i else "#d64545"}"/>'
                  for i, (x, y) in enumerate(_RING[1:]))  # from checkout-api; to search, red
 PAGES = {"side-by-side-5d27b9e4-1-claude": ("index.html", f"""\
-{_PROTO}<h1>Service map: failing first</h1><p>2 failing, 1 degraded, 6 healthy. \
-checkout-api selected.</p>
+{_PROTO}<h1>Service map: failing first</h1><p>Failing services lead as large nodes: \
+2 failing, 1 degraded, 6 healthy. checkout-api selected.</p>
 <div style="display:flex;gap:20px"><svg viewBox="0 0 560 260" width="68%">
 {_nodes([(60 + i % 5 * 110, 50 + i // 5 * 120) for i in range(9)], 38, 26)}</svg>
 <div class="p"><b>checkout-api</b><p style="color:#d64545">Failing for 12m</p><p>Last deploy \
 v4.2.1, 14:02</p><p>3 open alerts: error rate, p99, queue depth</p></div></div>
 """), "side-by-side-5d27b9e4-2-codex": ("index.html", f"""\
-{_PROTO}<h1>Service map as a ranked list</h1><p>Worst first, with when each last \
-changed.</p><table style="width:100%;border-collapse:collapse" cellpadding="6">{_ROWS}</table>
+{_PROTO}<h1>Service map as a ranked list</h1><p>Every service a row, worst first, \
+with when each last changed.</p>
+<table style="width:100%;border-collapse:collapse" cellpadding="6">{_ROWS}</table>
 """), "side-by-side-5d27b9e4-3-antigravity": ("index.html", f"""\
-{_PROTO}<h1>Service map with dependencies</h1><p>Everything checkout-api calls; the edge \
-to failing search is red.</p>
+{_PROTO}<h1>Service map with dependencies</h1><p>checkout-api is failing. Everything it \
+calls, with the edge to failing search in red.</p>
 <svg viewBox="0 0 760 300" width="100%">{_EDGES}{_nodes(_RING, 16, 16)}</svg>
 """), "side-by-side-3c9e51d0-1-opencode": ("index.md", _REPORT.format(
     title="Empty CSV: zero rows, with a test",
