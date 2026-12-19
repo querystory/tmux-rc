@@ -27,8 +27,19 @@ test("compare mode adds the tapped agents to one run", { skip }, async () => {
     assert.equal(await why(), "Add at least two agents.");
     await agent("Shell");
     assert.match(await why(), /Shell: takes no opening prompt/);
+    let release; const held = new Promise((r) => { release = r; }); // Freehand's models land after Claude's model is chosen
+    const long = "example/large-2-with-a-long-context-window";
+    await page.route("**/api/launchers/models", async (r) => { const { launcher } = r.request().postDataJSON(); if (launcher === "Freehand") await held; return launcher === "Claude" ? r.fulfill({ json: { models: ["example/large-2", long] } }) : r.fallback(); });
     await agent("Claude"); await agent("Freehand");
+    const picker = await page.waitForSelector('[data-model="0"]'), kept = (s) => s.isConnected && s === document.activeElement && s.value === "example/large-2";
+    await picker.focus();
+    await page.selectOption('[data-model="0"]', long); // its full name shows below, the picker kept
+    assert.equal(await page.textContent(".sbs-pick .sbs-full:not([hidden])"), long);
     await page.selectOption('[data-model="0"]', "example/large-2");
+    assert.ok(await picker.evaluate(kept), "a choice keeps its picker and its focus: drawn anew and focused, iOS opens it again");
+    assert.equal(await page.$(".sbs-pick .sbs-full:not([hidden])"), null);
+    release(); await page.waitForSelector('[data-model="1"]');
+    assert.ok(await picker.evaluate(kept), "another agent's models leave this picker alone");
     await page.selectOption('[data-model="1"]', "example/small-2");
     await page.dispatchEvent("#compare-go", "click");
     assert.equal(await why(), "Write the prompt to send.");
@@ -133,6 +144,17 @@ test("a card names the account chosen for it, and only then", { skip }, async ()
       const d = await (await r.fetch()).json(); d.runs.find((x) => x.pick == null).entries[0].account = "~/.claude-personal"; await r.fulfill({ json: d }); }));
     await page.waitForFunction(() => /Personal/.test(document.querySelector(".sbs-entry h3")?.textContent));
     assert.deepEqual(await page.locator(".sbs-entry h3").allTextContents(), ["OpenCode · Large 2 · Personal", "OpenCode · Small 2", "Codex · GPT Example"]);
+  } finally { await api.close(); }
+});
+
+test("a run named by its long prompt keeps its title to two lines", { skip }, async () => {
+  const api = await demo.startDemo();
+  try {
+    const page = await api.open(demo.PHONE, "light", "#view=compare", undefined, (page) => page.route("**/api/side-by-side", async (r) => {
+      const d = await (await r.fetch()).json(); const run = d.runs.find((x) => x.pick == null); run.prompt = run.name = "Sort the rows of the table by date, newest first, and keep ties in their order. ".repeat(8); await r.fulfill({ json: d }); }));
+    const h2 = await page.waitForSelector(".sbs-card .landing-head h2:has-text('Sort the rows') >> visible=true");
+    const [height, line] = await h2.evaluate((h) => [h.clientHeight, parseFloat(getComputedStyle(h).lineHeight)]);
+    assert.ok(height <= 2.1 * line, `${height}px for ${line}px lines`);
   } finally { await api.close(); }
 });
 
