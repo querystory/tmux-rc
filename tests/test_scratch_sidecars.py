@@ -69,7 +69,7 @@ def test_only_pages_a_browser_can_draw_get_a_thumbnail(tmp_path):
 @pytest.fixture
 def model(monkeypatch):
     asked = []
-    monkeypatch.setattr(llm, "one_sentence", lambda prompt: asked.append(prompt) or "A chart.")
+    monkeypatch.setattr(llm, "one_sentence", lambda prompt, **_: asked.append(prompt) or "A chart.")
     return asked
 
 
