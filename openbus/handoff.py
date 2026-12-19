@@ -345,11 +345,9 @@ class _TurnBuffer:
             ev_idx, ev_role, ev_text = self._recent.popleft()
             if ev_idx not in self._users:
                 if ev_role == "assistant":
-                    if len(ev_text) > 2_000:
+                    cut, was_cut = _clip_turn("assistant", ev_text, 2_000)
+                    if was_cut:
                         self.truncated = True
-                        cut = ev_text[:2_000] + "\n[...cut...]"
-                    else:
-                        cut = ev_text
                     self._middle.append((ev_idx, ev_role, cut))
                     if len(self._middle) > MIDDLE_SAMPLE_CAP * 2:
                         self._middle = self._middle[::2]
@@ -736,16 +734,24 @@ def _freehand_home(agent: LiveAgent | None) -> Path | None:
     return Path(os.environ.get("FREEHAND_HOME") or Path.home() / ".freehand")
 
 
-def _resolve_freehand_dir(agent: LiveAgent | None) -> tuple[str, Path | None]:
-    """Resolve Freehand's live session ID and confined folder together from pane-specific proof."""
-    if agent is None:
-        return "", None
+def _freehand_sessions_root(agent: LiveAgent | None) -> Path | None:
     fh_home = _freehand_home(agent)
-    if fh_home is None:
-        return "", None
-    root = fh_home / "sessions"
+    return (fh_home / "sessions") if fh_home is not None else None
+
+
+def _resolve_freehand_dir(
+    agent: LiveAgent | None,
+    pinned_root: Path | None = None,
+) -> tuple[str, Path | None, Path | None]:
+    """Resolve Freehand's live session ID and confined folder under one pinned `sessions` dir."""
+    if agent is None:
+        return "", None, None
+    raw_root = pinned_root if pinned_root is not None else _freehand_sessions_root(agent)
+    if raw_root is None:
+        return "", None, None
+    root = Path(canonical_account(raw_root))
     if not root.is_dir():
-        return "", None
+        return "", None, None
     sid = ""
     if found := _open_fd_match(agent, root, ".json"):
         with contextlib.suppress(ValueError):
@@ -755,15 +761,15 @@ def _resolve_freehand_dir(agent: LiveAgent | None) -> tuple[str, Path | None]:
     if not sid:
         sid = _cmdline_flag(agent.pid, ("--resume", "-r"))
     if not _safe_id(sid):
-        return "", None
+        return "", None, None
     fh_dir = root / sid
     if not fh_dir.is_dir() or fh_dir.is_symlink():
-        return "", None
+        return "", None, None
     try:
         accounts.confined([fh_dir], root)
     except ValueError:
-        return "", None
-    return sid, fh_dir
+        return "", None, None
+    return sid, fh_dir, root
 
 
 def _resolve_opencode_session(_agent: LiveAgent | None) -> str:
@@ -799,13 +805,17 @@ def _agy_root(agent: LiveAgent | None) -> Path | None:
     return Path.home() / ".gemini/antigravity-cli/brain"
 
 
-def _resolve_agy_transcript(agent: LiveAgent | None) -> tuple[str, Path | None]:
-    """Resolve Antigravity's live conversation ID and transcript file together."""
+def _resolve_agy_transcript(
+    agent: LiveAgent | None,
+    pinned_root: Path | None = None,
+) -> tuple[str, Path | None]:
+    """Resolve Antigravity's live conversation ID and transcript file under one pinned root."""
     if agent is None:
         return "", None
-    root = _agy_root(agent)
-    if root is None:
+    raw_root = pinned_root if pinned_root is not None else _agy_root(agent)
+    if raw_root is None:
         return "", None
+    root = Path(canonical_account(raw_root))
     if found := _open_fd_match(agent, root, "transcript.jsonl"):
         with contextlib.suppress(ValueError):
             rel = found.resolve().relative_to(root.resolve())
@@ -827,7 +837,7 @@ def source_account(live: LiveAgent, session: expunge.Session | None = None) -> s
     if session is not None:
         return canonical_account(session.root)
     if live.tool == "freehand":
-        root = _freehand_home(live)
+        root = _freehand_sessions_root(live)
         return canonical_account(root) if root is not None else ""
     if live.tool == "antigravity":
         root = _agy_root(live)
@@ -892,6 +902,7 @@ def extract_source(
     agent: LiveAgent | None = None,
     *,
     include_screen: bool = True,
+    source_root: str = "",
 ) -> Source:
     """Gather bounded conversation turns (or screen fallback) from the live pane, read-only.
     Always resolves the conversation ID and transcript together from the live foreground agent."""
@@ -928,9 +939,9 @@ def extract_source(
             _, _, tail = found.stem.partition("_")
             sid = tail or found.stem
     elif harness == "freehand":
-        sid, fh_dir = _resolve_freehand_dir(agent)
-        if fh_dir is not None and (fh_home := _freehand_home(agent)):
-            fh_root = fh_home / "sessions"
+        pinned = Path(source_root) if source_root else None
+        sid, fh_dir, fh_root = _resolve_freehand_dir(agent, pinned_root=pinned)
+        if fh_dir is not None and fh_root is not None:
             with contextlib.suppress(ValueError):
                 turns, paths, truncated = _freehand_turns(fh_dir, root=fh_root)
                 raw_bytes = sum(p.stat().st_size for p in paths)
@@ -939,13 +950,15 @@ def extract_source(
         if _safe_id(sid):
             turns, raw_bytes, truncated = _opencode_turns(sid, agent=agent)
     elif harness == "gemini":
-        if (g_tmp := _gemini_tmp(agent)) and (found := _open_fd_match(agent, g_tmp, ".json")):
+        g_tmp = Path(source_root) if source_root else _gemini_tmp(agent)
+        if g_tmp and (found := _open_fd_match(agent, g_tmp, ".json")):
             paths = [found]
             turns, truncated = _gemini_turns(found)
             raw_bytes = found.stat().st_size
             sid = found.stem
     elif harness == "antigravity":
-        sid, found = _resolve_agy_transcript(agent)
+        pinned = Path(source_root) if source_root else None
+        sid, found = _resolve_agy_transcript(agent, pinned_root=pinned)
         if found:
             paths = [found]
             turns, truncated = _agy_turns(found)
@@ -1071,18 +1084,37 @@ def git_context(cwd: str) -> dict[str, object]:
         return {}
     raw_head = run("log", "-1", "--pretty=%h %s")
     head = _clean_line((raw_head or "").strip(), 160)
-    # Apply side_by_side._inert so repo-configured clean/process filters and hooks cannot execute
-    # when status or diff hashes modified tracked files.
-    try:
-        inert = side_by_side._inert(cwd)  # noqa: SLF001 - shared repo-filter neutralization
-    except ValueError:
-        inert = None
-    raw_status = run("status", "--short", extra_env=inert) if inert is not None else None
+    # Neutralize repo-configured clean/process filters and hooks WITHIN the shared 5s deadline,
+    # and skip submodule worktrees so submodule-local filters cannot execute either.
+    listed = run("config", "--includes", "--show-scope", "--name-only", "--list", "-z")
+    inert: dict[str, str] | None = None
+    if listed is not None:
+        fields = listed.split("\0")[:-1]
+        if len(fields) % 2 == 0:
+            off = {"core.fsmonitor": "false", "core.hooksPath": os.devnull}
+            for scope, key in zip(fields[::2], fields[1::2], strict=True):
+                if scope in ("local", "worktree") and key.startswith("filter."):
+                    off[key] = "false" if key.endswith(".required") else ""
+            had = int(env.get("GIT_CONFIG_COUNT") or 0)
+            inert = {
+                "GIT_CONFIG_COUNT": str(had + len(off)),
+                "GIT_NO_LAZY_FETCH": "1",
+                **{
+                    f"GIT_CONFIG_{part}_{n}": text
+                    for n, pair in enumerate(off.items(), had)
+                    for part, text in zip(("KEY", "VALUE"), pair, strict=True)
+                },
+            }
+    raw_status = (
+        run("status", "--short", "--ignore-submodules=all", extra_env=inert)
+        if inert is not None else None
+    )
     status_ok = raw_status is not None
     status_lines = [_clean_line(line, 160) for line in (raw_status or "").splitlines()[:40]
                     if line.strip()]
     raw_diff = (
-        run("diff", "--no-ext-diff", "--no-textconv", "--stat", extra_env=inert)
+        run("diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "--stat",
+            extra_env=inert)
         if inert is not None else None
     )
     diff_lines = [_clean_line(line, 160) for line in (raw_diff or "").splitlines()[:30]
@@ -1244,14 +1276,14 @@ def render_brief(
     git_extra: list[str] = []
     status_text = str(git.get("status") or "")
     if status_text:
-        git_extra.append(f"- Uncommitted changes:\n{status_text}")
+        git_extra.append(f"- Uncommitted changes (submodules not inspected):\n{status_text}")
     elif branch:
         if git.get("status_ok"):
-            git_extra.append("- Uncommitted changes: clean")
+            git_extra.append("- Uncommitted changes: clean (submodules not inspected)")
         else:
             git_extra.append("- Uncommitted changes: (unavailable; check git status)")
     if diff_stat := str(git.get("diff_stat") or ""):
-        git_extra.append(f"- Diff stat:\n{diff_stat}")
+        git_extra.append(f"- Diff stat (submodules not inspected):\n{diff_stat}")
     header_block = "\n".join(header)
     if git_extra:
         extra_block = _fit_bytes("\n".join(git_extra), grounding_cap, "\n[...git output trimmed]")

@@ -500,7 +500,7 @@ def test_confinement_symlinks_traversal_and_gemini_live_home(tmp_path, monkeypat
     monkeypatch.setattr(tmux, "proc_read", lambda _p, what: (
         "freehand\0--resume\0../escape\0" if what == "cmdline" else ""
     ))
-    assert handoff._resolve_freehand_dir(live_fh) == ("", None)
+    assert handoff._resolve_freehand_dir(live_fh) == ("", None, None)
     monkeypatch.setattr(tmux, "proc_read", lambda _p, what: (
         "freehand\0--resume\0sess-1\0" if what == "cmdline" else ""
     ))
@@ -642,6 +642,18 @@ def test_three_zone_selection_and_per_turn_truncation_flag():
     )
     assert ev_trunc is True and "FINAL_FAILURE_MARKER" in ev_tail
 
+    # Even when a 4,000-char assistant reply ages out of RECENT_TURNS into the middle sample,
+    # _TurnBuffer._flush() MUST retain its final failure marker via head+tail clipping.
+    buf2 = handoff._TurnBuffer()
+    buf2.add("user", "Initial ask")
+    buf2.add("assistant", "OLDER_OPENING: " + ("a" * 3_800) + "\nOLD_FINAL_FAILURE_MARKER")
+    for k in range(handoff.RECENT_TURNS + 2):
+        buf2.add("user", f"follow-up {k}")
+        buf2.add("assistant", f"short reply {k}")
+    aged_turns, aged_trunc = buf2.finish()
+    assert aged_trunc is True
+    assert any("OLD_FINAL_FAILURE_MARKER" in text for _, text in aged_turns)
+
 
 def test_git_context_status_unknown_and_oversized_sections_preserve_closing(tmp_path, monkeypatch):
     assert handoff.git_context(str(tmp_path)) == {}
@@ -665,6 +677,38 @@ def test_git_context_status_unknown_and_oversized_sections_preserve_closing(tmp_
     ctx = handoff.git_context(str(repo))
     assert ctx["branch"] == "vent-fix" and ctx["status_ok"] is True
     assert not marker.exists()
+
+    # Slow/timed-out git config filter inventory stays within GIT_TIMEOUT_S and skips status/diff
+    real_run = subprocess.run
+
+    def slow_config(cmd, *a, **kw):
+        if "config" in cmd:
+            raise subprocess.TimeoutExpired(cmd, 1.0)
+        assert "status" not in cmd and "diff" not in cmd
+        return real_run(cmd, *a, **kw)
+
+    with monkeypatch.context() as mp_cfg:
+        mp_cfg.setattr(subprocess, "run", slow_config)
+        ctx_cfg = handoff.git_context(str(repo))
+    assert ctx_cfg["branch"] == "vent-fix" and ctx_cfg["status_ok"] is False
+
+    # Verify status/diff always pass --ignore-submodules=all and render_brief discloses it
+    seen_cmds: list[list[str]] = []
+
+    def spy_run(cmd, *a, **kw):
+        seen_cmds.append(list(cmd))
+        return real_run(cmd, *a, **kw)
+
+    with monkeypatch.context() as mp_sub:
+        mp_sub.setattr(subprocess, "run", spy_run)
+        ctx_sub = handoff.git_context(str(repo))
+    assert any("status" in c and "--ignore-submodules=all" in c for c in seen_cmds)
+    assert any("diff" in c and "--ignore-submodules=all" in c for c in seen_cmds)
+    rendered_sub = handoff.render_brief(
+        handoff.Source("claude", SID, str(repo), "Valve", (), (("user", "check"),), "", 20),
+        ctx_sub, {"goal": "Check valve", "next_step": "Run pytest"},
+    )
+    assert "submodules not inspected" in rendered_sub
 
     real_run = subprocess.run
 
@@ -1765,7 +1809,7 @@ def test_options_to_preview_and_session_verification_for_codex_and_freehand(tmp_
                    lambda pid, _f: active_sid["id"] if pid == 6002 else "")
         fh_opts = client.get("/api/panes/%259/handoff/options?birth=4242").json()
         assert fh_opts["session_id"] == "fh-42" and fh_opts["evidence_kind"] == "transcript"
-        assert fh_opts["source_account"] == os.path.realpath(fh_home)
+        assert fh_opts["source_account"] == os.path.realpath(fh_home / "sessions")
 
         bad = client.post("/api/panes/%259/handoff/preview", json={
             "birth": "4242", "agent": "codex", "dir": str(codex_dir),
@@ -1776,21 +1820,26 @@ def test_options_to_preview_and_session_verification_for_codex_and_freehand(tmp_
         assert bad.status_code == 409
         assert all("OTHER SECRET" not in p for p in captured_payloads)
 
-        # Repointing a Freehand home symlink to another account with the same session ID MUST
-        # refuse preview (409) without sending the other account's transcript.
-        fh_other_acct = tmp_path / "freehand-home-b"
-        d_b = fh_other_acct / "sessions" / "fh-42"
-        d_b.mkdir(parents=True)
-        (d_b / "transcript.json").write_text(json.dumps({
+        # Repointing Freehand's `sessions` subdirectory symlink (even while FREEHAND_HOME itself
+        # stays unchanged) to another account with the same session ID MUST refuse preview (409).
+        fh_split = tmp_path / "freehand-split-home"
+        fh_split.mkdir()
+        sess_a = tmp_path / "freehand-sessions-a"
+        (sess_a / "fh-42").mkdir(parents=True)
+        (sess_a / "fh-42" / "transcript.json").write_text(json.dumps({
+            "items": [{"role": "user", "content": "SESSIONS A ASK"}],
+        }))
+        sess_b = tmp_path / "freehand-sessions-b"
+        (sess_b / "fh-42").mkdir(parents=True)
+        (sess_b / "fh-42" / "transcript.json").write_text(json.dumps({
             "items": [{"role": "user", "content": "ACCOUNT B FREEHAND SECRET"}],
         }))
-        fh_alias = tmp_path / "freehand-alias"
-        fh_alias.symlink_to(fh_home)
-        mp.setattr(handoff, "_proc_env", lambda _pid, _keys: {"FREEHAND_HOME": str(fh_alias)})
+        (fh_split / "sessions").symlink_to(sess_a)
+        mp.setattr(handoff, "_proc_env", lambda _pid, _keys: {"FREEHAND_HOME": str(fh_split)})
         fh_alias_opts = client.get("/api/panes/%259/handoff/options?birth=4242").json()
-        assert fh_alias_opts["source_account"] == os.path.realpath(fh_home)
-        fh_alias.unlink()
-        fh_alias.symlink_to(fh_other_acct)
+        assert fh_alias_opts["source_account"] == os.path.realpath(sess_a)
+        (fh_split / "sessions").unlink()
+        (fh_split / "sessions").symlink_to(sess_b)
         r_fh_swap = client.post("/api/panes/%259/handoff/preview", json={
             "birth": "4242", "agent": "codex", "dir": str(codex_dir),
             "session_id": "fh-42", "agent_token": live_fh.token,
@@ -1799,8 +1848,7 @@ def test_options_to_preview_and_session_verification_for_codex_and_freehand(tmp_
         })
         assert r_fh_swap.status_code == 409
         assert all("ACCOUNT B FREEHAND SECRET" not in p for p in captured_payloads)
-        fh_alias.unlink()
-        fh_alias.symlink_to(fh_home)
+        mp.setattr(handoff, "_proc_env", lambda _pid, _keys: {"FREEHAND_HOME": str(fh_home)})
 
         fh_prev = client.post("/api/panes/%259/handoff/preview", json={
             "birth": "4242", "agent": "codex", "dir": str(codex_dir),
@@ -1809,7 +1857,7 @@ def test_options_to_preview_and_session_verification_for_codex_and_freehand(tmp_
             "expected_evidence": "transcript",
         })
         assert fh_prev.status_code == 200 and fh_prev.json()["used_screen"] is False
-        assert fh_prev.json()["source_account"] == os.path.realpath(fh_home)
+        assert fh_prev.json()["source_account"] == os.path.realpath(fh_home / "sessions")
         assert "FREEHAND ORIGINAL ASK" in captured_payloads[-1]
 
         active_sid["id"] = "fh-other"

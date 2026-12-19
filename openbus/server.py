@@ -2582,10 +2582,11 @@ def handoff_options(pane_id: str, birth: str):
     pane, state, session, live, cwd, _ = _handoff_pane(pane_id, birth)
     tool = live.tool
     title = state.get("title") or pane.title or ""
+    source_acct = handoff.source_account(live, session)
     try:
         source = handoff.extract_source(
             replace(pane, cwd=cwd), tool, title=title, session=session,
-            prs=_pane_prs(pane.id, session), agent=live,
+            prs=_pane_prs(pane.id, session), agent=live, source_root=source_acct,
         )
     except ValueError as e:
         raise HTTPException(409, str(e)) from e
@@ -2611,7 +2612,7 @@ def handoff_options(pane_id: str, birth: str):
         "source_harness": tool,
         "session_id": source.session_id,
         "agent_token": live.token,
-        "source_account": handoff.source_account(live, session),
+        "source_account": source_acct,
         "evidence_kind": source.evidence_kind,
         "size": source.raw_bytes,
         "cwd": cwd,
@@ -2651,7 +2652,7 @@ def handoff_preview(pane_id: str, body: HandoffPreviewBody, request: Request):
     try:
         source = handoff.extract_source(
             replace(pane, cwd=cwd), tool, title=title, session=session,
-            prs=_pane_prs(pane.id, session), agent=live,
+            prs=_pane_prs(pane.id, session), agent=live, source_root=source_acct,
         )
         if source.session_id != live_sid:
             raise ValueError(  # noqa: TRY301
@@ -2734,7 +2735,7 @@ def _move_handoff(pane_id: str, body: MoveBody, request: Request):
         try:
             source = handoff.extract_source(
                 replace(pane, cwd=cwd), tool, title=title, session=session,
-                prs=_pane_prs(pane.id, session), agent=live,
+                prs=_pane_prs(pane.id, session), agent=live, source_root=source_acct,
             )
             if source.session_id != live_sid:
                 raise ValueError(  # noqa: TRY301
