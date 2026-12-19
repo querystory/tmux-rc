@@ -130,24 +130,30 @@ const (
 // holds its session's transcript open: the open files of the user's processes named
 // comm say which sessions are live, and where (see pane). Only those processes count:
 // an editor or `tail -f` on a transcript is not the session. id names the session a
-// transcript under dir, a file ending in ext, belongs to ("" for none). roles reads a
+// transcript under one of dirs, a file ending in ext, belongs to ("" for none). roles reads a
 // process's command line (every process is a client without it): its role, and the
 // session it names. A name is evidence, not a verdict: it says where the process
 // started, which it may have left since, so it only attributes a session some process
 // holds open, and only when one client names it; several, and the session stays live
 // with no process rather than guessed. A candidate whose files can't be read makes the
 // harness's liveness unknown.
-func openTranscripts(comm, dir, ext string, roles func(argv []string) (session string, r role), id func(path string) string) (map[string]Running, error) {
+func openTranscripts(comm, ext string, roles func(argv []string) (session string, r role), id func(path string) string, dirs ...string) (map[string]Running, error) {
 	out := map[string]Running{}
-	// Open files show resolved paths, so compare against the resolved directory.
-	resolved, err := filepath.EvalSymlinks(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return out, nil // no sessions directory, so no transcript can be open
+	// Open files show resolved paths, so compare against the resolved directories.
+	resolved := map[string]string{} // resolved -> as configured
+	for _, dir := range dirs {
+		r, err := filepath.EvalSymlinks(dir)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue // no sessions directory, so no transcript can be open there
+		}
+		if err != nil {
+			return nil, err
+		}
+		resolved[r+string(filepath.Separator)] = dir
 	}
-	if err != nil {
-		return nil, err
+	if len(resolved) == 0 {
+		return out, nil
 	}
-	resolved += string(filepath.Separator)
 	procs, err := os.ReadDir("/proc")
 	if err != nil {
 		return nil, err
@@ -213,11 +219,13 @@ func openTranscripts(comm, dir, ext string, roles func(argv []string) (session s
 				return nil, err
 			}
 			// Named under dir as configured, so id can tell where in it the file is.
-			if rel, ok := strings.CutPrefix(target, resolved); ok && strings.HasSuffix(rel, ext) {
-				if session := id(filepath.Join(dir, rel)); session != "" {
-					held = true
-					if cur, ok := out[session]; !ok || cur.PID == 0 && own != 0 {
-						out[session] = Running{PID: own}
+			for prefix, dir := range resolved {
+				if rel, ok := strings.CutPrefix(target, prefix); ok && strings.HasSuffix(rel, ext) {
+					if session := id(filepath.Join(dir, rel)); session != "" {
+						held = true
+						if cur, ok := out[session]; !ok || cur.PID == 0 && own != 0 {
+							out[session] = Running{PID: own}
+						}
 					}
 				}
 			}

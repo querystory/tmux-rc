@@ -6,7 +6,7 @@
 import { block } from "/m/composer.js";
 import { FILTERS, esc, isRunning, markWorking, newestFirst, paneHeadline, paneName, sessionOf, since } from "/m/pane-model.js";
 
-export const OTHER_AGENT = { claude: "codex", codex: "claude" }, AGENT = { claude: ["Claude Code", "Anthropic"], codex: ["Codex", "OpenAI"] };
+export const OTHER_AGENT = { claude: "codex", codex: "claude" }, AGENT = { claude: ["Claude Code", "Anthropic"], codex: ["Codex", "OpenAI"], antigravity: ["Antigravity", "Google"] };
 // What crosses to the other vendor, for both sheets' consent step.
 export const carries = (to) => `Messages carry over word for word; tool calls and their output as notes, each cut to 4,000 characters; reasoning stays behind.${to === "claude" ? " A long conversation keeps its first request and the newest turns that fit, and a very long turn only its start." : ""}`;
 // No status means no answer at all: the server may have done it, so never just "could not".

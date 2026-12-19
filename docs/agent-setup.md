@@ -244,14 +244,26 @@ Pane recognition alone does not imply automatic conversation recovery.
 
 ## Antigravity (`agy`): accounts and gcloud ADC
 
-Unlike Claude Code (`CLAUDE_CONFIG_DIR`) and Codex (`CODEX_HOME`), Antigravity CLI does not
-offer a config-dir environment variable or profile flag to isolate logins per pane: its
-settings live at `~/.gemini/antigravity-cli/settings.json`, its Google OAuth login lives in
-a single OS keyring slot (Secret Service / D-Bus on Linux, Keychain on macOS), and panes
-share a local daemon under `~/.gemini/antigravity-cli/daemon/`. Because there is no way to
-pin two separate Google OAuth logins to two panes at once (overriding `HOME` still hits the
-same keyring and breaks `git`/`ssh` in the pane), Antigravity does not participate in
-tmux-rc's [account picker](design/agent-accounts.md).
+Antigravity CLI documents no config-dir variable, but tmux-rc runs several of its accounts
+side by side on two switches it does not document (see [agent accounts](design/agent-accounts.md#antigravity)).
+Your usual `agy` login stays as it is. To add another account, sign it in from any window:
+
+```sh
+SSH_TTY=1 agy --gemini_dir ~/.gemini-work login --no-browser
+```
+
+Open the link it prints, sign in to the other Google account, and paste the code back.
+`~/.gemini-work` then appears under Settings › Accounts, named by its email, with its own
+plan meters. With two or more signed in, the + menu asks which account each new
+Antigravity window runs on; with one, a new window runs on it. Where a new window's
+`AGY_ADC_AUTH` is `true` (or `1`), it runs on the gcloud project instead, with no question:
+that is the tmux session's own value, else the global one when the session neither sets nor
+removes it. A pane's menu can move its
+conversation to the other account. An update to `agy` can break this in
+two ways: a window on another account exits with agy's error (run plain `agy` in a shell
+window to use your usual login), or it opens on your usual login instead;
+`SSH_TTY=1 agy --gemini_dir ~/.gemini-work login --status` says which login that dir gets.
+No conversation is lost.
 
 You *can*, however, launch Antigravity with either your personal Google OAuth login or
 `gcloud` Application Default Credentials (`gcloud auth application-default login`, requires
@@ -299,9 +311,11 @@ as Claude and Codex ones. Nothing needs setting up, but a few things decide what
 
 - **Each CLI's own sign-in, from the OS keyring.** `agy` keeps its Google login in one
   keyring slot for the whole machine, as does Gemini CLI (or in `~/.gemini/oauth_creds.json`
-  on older builds), so there is at most one account of each, named by its email. The daemon
-  reads the slot over the desktop's Secret Service; a locked keyring, or a machine with none
-  (a headless box without `gnome-keyring`), shows no meters.
+  on older builds), named by its email. The daemon reads the slot over the desktop's Secret
+  Service; a locked keyring, or a machine with none (a headless box without
+  `gnome-keyring`), shows no meter for it. Each further Antigravity account (above) keeps
+  its login in its own dir's token file instead, which is metered with or without a keyring,
+  as is the default dir's when `agy` signed in there to a file.
 - **The token is the CLI's, and only the CLI refreshes it.** An access token lasts about an
   hour and `agy` renews it while it runs. With no `agy` pane and an expired token the account
   drops out of the strip until `agy` runs again; with a pane, it reads "unavailable" until

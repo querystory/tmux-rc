@@ -5,6 +5,9 @@
 import { esc } from "./pane-model.js"; // relative, so node's tests can load this module
 import { bareChip } from "./usage.js";
 const ENV = { claude: "CLAUDE_CONFIG_DIR", codex: "CODEX_HOME" };
+// Providers with accounts: ENV's, and Antigravity's, whose account is a flag on its command
+// line (openbus/antigravity.py), so no session default, add flow or side-by-side pick.
+const PROFILED = [...Object.keys(ENV), "antigravity"];
 const LOGIN = { claude: "claude", codex: "codex login" };
 // Codex's two ways in from afar: its browser sign-in, whose localhost redirect the sheet
 // takes back by paste (server: /api/accounts/login/callback), or a device code.
@@ -53,15 +56,18 @@ const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g
 // A dir in one spelling, as the server folds it (os.path.normpath): no "//", ".", ".." or trailing "/".
 const norm = (d) => (d.startsWith("/") ? "/" : "") + d.split("/").reduce((o, s) => (s === ".." ? o.pop() : s && s !== "." && o.push(s), o), []).join("/");
 // Markup's text, for a tooltip that says what the markup does.
-const title = (provider) => provider === "codex" ? "Codex" : "Claude";
+const title = (provider) => ({ codex: "Codex", antigravity: "Antigravity" })[provider] || "Claude";
 
-// Antigravity and Gemini CLI logins have no profile (one keyring slot each, openbus/google_quota.py):
+// Gemini CLI logins have no profile (one keyring slot, openbus/google_quota.py):
 // the server names them by email, labelled only when a provider has several, as a profile's name is.
 export function bareNames(list) {
-  const bare = list.filter((a) => !(a.provider in ENV)), count = (p) => new Set(bare.filter((a) => a.provider === p).map((a) => a.name)).size;
+  const bare = list.filter((a) => !PROFILED.includes(a.provider)), count = (p) => new Set(bare.filter((a) => a.provider === p).map((a) => a.name)).size;
   const named = (a) => ({ ...a, chip: a.label ? bareChip(a) : "" }); // chipped as a profile is, when several
-  return list.map((a) => a.provider in ENV ? a : named({ ...a, label: count(a.provider) > 1 ? a.name : null }));
+  return list.map((a) => PROFILED.includes(a.provider) ? a : named({ ...a, label: count(a.provider) > 1 ? a.name : null }));
 }
+const dot = (p) => `<i class="acct-dot" style="--a:var(--acct-${p.color})"></i>`;
+// An account's chip: its colour and name, after `lead` (Plan usage's provider logo), before `after`.
+export const badge = (p, after = "", lead = "") => `<span class="acct-badge" style="--a:var(--acct-${p.color})" title="${esc(`${p.name}: ${p.tilde}`)}">${lead}${dot(p)}<span>${esc(p.name)}</span>${after}</span>`;
 export function setupAccounts({ request, post, licon, notice, repaint, navigate, sessions, paneAlive, openPane, query, clearQuery, chips, clearChip, clearAll }) {
   const $ = (id) => document.getElementById(id);
   // The filter is the URL's `acct` (url-state.js), a list of keys (none is every account):
@@ -69,12 +75,14 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
   let profiles = [], defaults = {}, shared = {}, filter = [];
   const signedIn = () => profiles.filter((p) => p.signed_in);
   const several = (provider) => signedIn().filter((p) => p.provider === provider).length > 1;
-  const any = () => Object.keys(ENV).some(several);
+  const any = () => PROFILED.some(several);
   // A merged account (openbus/peers.py merge_accounts) answers to its other machines' dirs too.
   const byDir = (dir) => profiles.find((p) => p.dir === dir || p.also?.includes(dir));
   // Its dir on machine `m` ("" the hub): what a call to that machine names. Without peers, `on`
   // is absent and every account is the hub's.
   const dirOn = (p, m = "") => p.on ? p.on[m] : m ? undefined : p.dir;
+  // A provider's accounts signed in on machine `m`: the ones a window opening there can be on.
+  const here = (provider, m = "") => signedIn().filter((p) => p.provider === provider && dirOn(p, m));
   const machineOfPane = (id) => String(id).includes(":") ? String(id).split(":")[0] : "";
   const owning = (id) => profiles.find((a) => a.panes.includes(id));
   // The account worth naming for a pane: only when its provider has several.
@@ -90,8 +98,6 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
   const sub = (p) => [p.who !== p.name && p.who, login(p), p.tilde].filter(Boolean).join(" · ");
   // Two dirs on one login (a /login in the wrong dir) look like two accounts: say so.
   const same = (p) => p.same_as?.length ? `<p class="acct-msg warn">Signed in as the same account as ${esc(p.same_as.map((d) => byDir(d)?.name).join(", "))}: sign this folder in again with <code>/login</code></p>` : "";
-  const dot = (p) => `<i class="acct-dot" style="--a:var(--acct-${p.color})"></i>`;
-  const badge = (p, after = "") => `<span class="acct-badge" style="--a:var(--acct-${p.color})" title="${esc(`${p.name}: ${p.tilde}`)}">${dot(p)}<span>${esc(p.name)}</span>${after}</span>`;
   // The account a new window in this session starts on: the dir its tmux environment sets,
   // else (nothing sets it) the provider's standard dir; null if that is no signed-in account.
   // On another machine, that machine's own: its global default for a new session (under
@@ -162,8 +168,8 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
   // drops out. Before the first answer the meters stand as they come.
   function usage(list) {
     list = bareNames(list);
-    const named = list.filter((a) => !(a.provider in ENV));
-    list = list.filter((a) => a.provider in ENV);
+    const named = list.filter((a) => !PROFILED.includes(a.provider));
+    list = list.filter((a) => PROFILED.includes(a.provider));
     if (!profiles.length) return [...list, ...named];
     const on = active();
     // A row's dirs can be several profiles of one login: the filtered one, if it is among them.
@@ -210,23 +216,24 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     box.className = "acct-picker";
     const picks = {}, done = new AbortController();
     let step = null; // { provider, start } while the account step shows
-    const here = (provider) => signedIn().filter((p) => p.provider === provider && dirOn(p, machine()));
-    const choose = (provider) => here(provider).length > 1;
+    // agy where tmux puts the session on gcloud (openbus/accounts.py): no account to pick.
+    const cloud = (provider) => defaults[select.value]?.[provider] === "gcloud";
+    const choose = (provider) => here(provider, machine()).length > 1;
     const paint = () => {
       const session = select.value;
       choices.hidden = !!step; box.hidden = !step;
-      box.innerHTML = Object.keys(ENV).filter(choose).map((provider) => {
-        const mine = here(provider), def = defaultOf(session, provider, machine());
+      box.innerHTML = PROFILED.filter(choose).map((provider) => {
+        const mine = here(provider, machine()), def = defaultOf(session, provider, machine());
         const pick = byDir(picks[provider]) || def || mine[0];
         picks[provider] = pick.dir;
         if (provider !== step?.provider) return "";
         return `<label>${title(provider)} account <small class="acct-why">${title(provider)} starts signed in as this account</small></label><div class="acct-pick">`
           + mine.map((p) => `<button type="button" data-provider="${provider}" data-dir="${esc(p.dir)}" aria-pressed="${p === pick}" style="--a:var(--acct-${p.color})" title="${esc(sub(p))}">${dot(p)}<strong>${esc(p.name)}</strong></button>`).join("")
           // Adding signs in on the hub: offered only when the window opens there.
-          + (machine() ? "" : `<button type="button" class="add" data-add>+ Add account</button>`) + "</div>"
+          + (machine() || !(provider in ENV) ? "" : `<button type="button" class="add" data-add>+ Add account</button>`) + "</div>"
           // The session's default, as a sentence: make the picked account every new window's
           // here (tmux set-environment on change), and what happens otherwise.
-          + (!session ? `<p class="acct-default">${startsOn(def)}</p>`
+          + (!(provider in ENV) ? "" : !session ? `<p class="acct-default">${startsOn(def)}</p>`
             : `<label class="acct-default"><input type="checkbox" data-default-for="${provider}" ${set(session, provider) && pick === def ? "checked" : ""}> Use <b>${esc(pick.name)}</b> for every new window in <b>${esc(session)}</b></label>`
             + `<small class="acct-else">${set(session, provider) && pick !== def ? `Now new windows use ${def ? `<b>${esc(def.name)}</b>` : esc(defaults[session][provider])}` : `Otherwise new windows use the standard ~/.${provider} login`}</small>`)
           + btns('<button type="button" data-back>Back</button>', '<button type="button" class="primary" data-start>Start</button>');
@@ -251,9 +258,9 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     choices.before(box); paint();
     return {
       // The dir as the machine it opens on knows it.
-      account: (provider) => choose(provider) ? dirOn(byDir(picks[provider]), machine()) : undefined,
+      account: (provider) => choose(provider) && !cloud(provider) ? dirOn(byDir(picks[provider]), machine()) : undefined,
       // An agent picked: its account step when it has several accounts there, else straight to start.
-      pick: (provider, start) => { if (!choose(provider)) return start(); step = { provider, start }; paint(); box.querySelector("[aria-pressed=true]")?.focus(); },
+      pick: (provider, start) => { if (!choose(provider) || cloud(provider)) return start(); step = { provider, start }; paint(); box.querySelector("[aria-pressed=true]")?.focus(); },
       back, // the agents again: the sheet changed what a tap on one does
       remove: () => { done.abort(); box.remove(); choices.hidden = false; },
     };
@@ -275,9 +282,9 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
       : F.removing === p.dir
         ? `<div class="acct-row col"><b>Remove ${esc(p.name)} from tmux-rc?</b><p class="acct-note">It leaves the meters, badges and pickers. <code>${esc(p.tilde)}</code>, its login and its transcripts stay on disk, and the panes running on it keep running.</p>${btns('<button data-goto="list">Keep</button>', '<button class="primary" data-remove-ok>Remove from list</button>')}</div>`
         : `<div class="acct-row">${p.signed_in ? dot(p) : '<i class="acct-dot none"></i>'}<div class="who"><b>${esc(p.name)}</b> <span class="muted">${p.provider}</span><small>${who(p)}</small>${same(p)}</div>`
-          + (p.machine ? "" : p.signed_in ? `<button data-rename="${esc(p.dir)}">Rename</button>` : `<button class="primary" data-finish="${esc(p.dir)}">Finish sign-in</button>`)
+          + (p.machine ? "" : p.signed_in ? `<button data-rename="${esc(p.dir)}">Rename</button>` : p.provider in ENV ? `<button class="primary" data-finish="${esc(p.dir)}">Finish sign-in</button>` : `<small>Sign in from a window: <code>SSH_TTY=1 agy --gemini_dir ${esc(shq(p.dir))} login --no-browser</code></small>`)
           + (p.default || p.machine ? "" : `<button data-remove="${esc(p.dir)}">Remove</button>`) + "</div>").join("")
-      + `<button class="acct-add" data-add>+ Add account</button><p class="acct-note">One account per config dir, found in <code>~/.claude</code>, <code>~/.claude-*</code>, <code>~/.codex*</code> and any dir a live pane uses. Names come from each dir's non-secret account info. tmux-rc never reads, copies or stores a login.</p>`;
+      + `<button class="acct-add" data-add>+ Add account</button><p class="acct-note">One account per config dir, found in <code>~/.claude</code>, <code>~/.claude-*</code>, <code>~/.codex*</code>, <code>~/.gemini*</code> and any dir a live pane uses. Names come from each dir's non-secret account info; Antigravity's from its login, read as its plan meter reads it. tmux-rc never copies or stores a login.</p>`;
     else if (s === "name") dlg.innerHTML = head("Add account", 1)
       + `<label for="acct-name">Name</label><input id="acct-name" value="${esc(F.name)}" autocomplete="off" placeholder="Personal">`
       + `<label>Provider</label><div class="acct-seg">${Object.keys(ENV).map((p) => `<button type="button" data-prov="${p}" aria-pressed="${F.provider === p}">${title(p)}</button>`).join("")}</div>`
@@ -480,16 +487,16 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     rows: () => profiles.map((p) => `<div class="set-row">${p.signed_in ? dot(p) : '<i class="acct-dot none"></i>'}<span><b>${esc(p.name)}</b><small>${who(p)}</small></span></div>`).join(""),
     // The URL's accounts in, and out for the next URL; follow says whether they changed.
     key: () => filter, follow: (k) => { if (JSON.stringify(k) === JSON.stringify(filter)) return false; filter = k; paintFilter(); return true; },
-    matches, profiled: (provider) => provider in ENV,
+    matches, profiled: (provider) => PROFILED.includes(provider),
     badge: (paneId) => { const p = ofPane(paneId); return p ? badge(p) : ""; },
     // A session's own default, per provider with several: where its dir differs from the
     // global environment's (under "", which the server folds into every session).
     sessionBadge: (session) => Object.keys(ENV).filter((pr) => several(pr) && set(session, pr) && defaults[session][pr] !== defaults[machineOfPane(session) && `${machineOfPane(session)}:`]?.[pr]).map((pr) => defaultOf(session, pr)).filter(Boolean).map((p) => badge(p)).join(""),
     // The consent card: which account a chat action lands on.
     consent: (paneId) => { const p = ofPane(paneId); return p ? `<small class="voice-meta acct-on">on ${badge(p)}</small>` : ""; },
-    // A provider's accounts, to choose from.
-    offered: (provider) => signedIn().filter((p) => p.provider === provider),
-    profile: byDir, list: () => profiles, chip: (p) => badge(p), owner: owning, // the Fleet graph's Account lens
+    // A provider's accounts to choose from in Compare agents, whose worktrees are this machine's.
+    offered: (provider) => provider in ENV ? here(provider) : [],
+    profile: byDir, list: () => profiles, chip: (p, lead) => badge(p, "", lead), owner: owning, // the Fleet graph's Account lens
     // A browser Codex sign-in window's own card (one this daemon opened, by the server's
     // word): the same paste field as the sheet's waiting step. Drawn once per pane, so a
     // poll never wipes what is being typed.

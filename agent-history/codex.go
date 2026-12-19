@@ -308,7 +308,7 @@ func IndexCodex(id string) error {
 func RunningCodex() (map[string]Running, error) {
 	out := map[string]Running{}
 	for _, dir := range codexDirs() {
-		found, err := openTranscripts("codex", filepath.Join(dir, "sessions"), ".jsonl", codexProcess, codexThreadID)
+		found, err := openTranscripts("codex", ".jsonl", codexProcess, codexThreadID, filepath.Join(dir, "sessions"))
 		if err != nil {
 			return nil, err
 		}

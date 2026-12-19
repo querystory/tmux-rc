@@ -1,4 +1,4 @@
-# Agent accounts: several Claude or Codex logins on one machine
+# Agent accounts: several Claude, Codex or Antigravity logins on one machine
 
 Status: implemented (`openbus/accounts.py`, `web/m/accounts.js`). Approved from the
 playable prototype in the scratch previews (`accounts/`).
@@ -14,12 +14,8 @@ A pane's account is fixed by the environment its agent started with, so nothing 
 transcripts and Expunge followed it. What was missing was naming the accounts, choosing
 one for a new pane, and adding a second one without leaving the phone.
 
-Other agents stay out of this model when they do not support per-dir isolation. In
-particular, Antigravity CLI (`agy`) has no config-dir override, stores one Google OAuth
-login in a single OS keyring slot, and shares a local daemon under
-`~/.gemini/antigravity-cli/daemon/`. To launch `agy` with personal OAuth alongside `gcloud`
-Application Default Credentials (`AGY_ADC_AUTH=true`), configure two `TMUXRC_LAUNCHERS`
-entries instead; see [agent setup](../agent-setup.md#antigravity-agy-accounts-and-gcloud-adc).
+Other agents stay out of this model when they do not support per-dir isolation. Antigravity
+CLI (`agy`) is in it on switches Google does not document; see "Antigravity" below.
 
 ## The model: a profile is a provider plus a config dir
 
@@ -393,13 +389,62 @@ sessions with no pull request.
 ## Safety
 
 - No credentials file is ever shared, copied or linked, and discovering, naming or adding
-  an account never reads one. The Plan usage meter is the exception it always was: it
-  reads each metered account's OAuth token in-process to fetch its limits
+  a Claude or Codex account never reads one. The Plan usage meter is the exception it
+  always was: it reads each metered account's OAuth token in-process to fetch its limits
   ([plan usage](plan-usage.md)), now for every listed account rather than only those a
-  pane uses.
+  pane uses. Antigravity is the other: it keeps no non-secret identity, so discovering one
+  of its accounts reads its login the same way, in-process, for the email alone.
 - Nothing switches accounts automatically, and nothing routes work to "the plan with
   headroom". A full plan is shown, never worked around.
 - Login and logout stay in the provider's own UI.
+
+## Antigravity
+
+`agy` documents no config dir and keeps its Google login in one OS keyring slot for the
+whole machine, so on its documented surface two accounts cannot run at once. Two switches in
+its binary make it possible, and everything that rests on them is in `openbus/antigravity.py`
+(and agent-history's `antigravityDirs`):
+
+- `--gemini_dir=<dir>` makes `agy` keep in `<dir>` everything it keeps in `~/.gemini`:
+  settings, conversations, its local server and its token file.
+- With `SSH_TTY` set, `agy` believes it runs over SSH, skips the keyring, and signs in to
+  that dir's token file. Without it every dir would share the keyring's login.
+
+So an Antigravity account is a `~/.gemini-<name>` dir run as
+`env SSH_TTY=1 agy --gemini_dir=<dir>`, and the default `~/.gemini` runs exactly as before:
+the user's existing login is never touched. Both were tested in sealed sandboxes with
+invented logins, on agy 1.5.32 and 1.6.1: two accounts ran side by side, a signed-out dir
+reached no keyring at all (no D-Bus traffic), and a sign-out in one dir left the keyring's
+login in place.
+
+What it costs, and why it is still worth it:
+
+- **An update can drop either switch.** Then `agy` refuses the unknown flag and the window
+  shows its error, or, with `SSH_TTY` ignored, a dir runs on the keyring's login. Only the
+  extra accounts stop working: their conversations stay in their dirs, still indexed, and
+  nothing deletes one. That is the fallback: a single account, as before.
+- **Commands `agy` runs see `SSH_TTY`** and may act as if remote (no browser opened, say).
+- **No session default and no side-by-side pick.** A tmux variable cannot add a flag after
+  a program, so an Antigravity account is picked per window in the + menu when two or more
+  are signed in; with one that is not `~/.gemini`, the server puts the window on it. A tmux
+  session on gcloud (`AGY_ADC_AUTH`) runs `agy` on its project with no pick, and only a
+  launcher that runs `agy` itself as one simple command is offered accounts, since the flag
+  is added last. A side-by-side run offers no Antigravity account: it runs the launcher as
+  configured, in its session's environment (a run's wrapper script hides where the flag
+  would go).
+- **Signing in is done in a window**, not in the Add account sheet: run
+  `SSH_TTY=1 agy --gemini_dir ~/.gemini-<name> login --no-browser`, open the link it prints
+  and paste the code back. The dir then shows up by itself, named by its login's email,
+  which is read from the same token file its meter reads.
+
+The rest is the shape Claude and Codex already have. Usage is metered per dir (each dir's
+token, the keyring's for the default). A move copies the conversation's database, by
+SQLite's own backup since `agy` may be writing it, and its `brain/` folder, then resumes it
+with `--conversation` on the other dir. A folder holding a link (a dependency tree's, say)
+refuses the move rather than carry a link out of the account. agent-history indexes every
+`~/.gemini-*/antigravity-cli`, and reboot restore resumes a conversation on the dir its copy
+was written last. Restore does not yet record which account a pane ran on, so of two copies
+the newer wins.
 
 ## Alternatives considered
 

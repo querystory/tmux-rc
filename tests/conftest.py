@@ -9,7 +9,7 @@ os.environ["OTEL_EXPORTER_OTLP_ENDPOINT"] = ""  # set, so a later .env load can'
 
 import pytest
 
-from openbus import llm, push, session_pins, tmux, transcript, watcher
+from openbus import google_quota, llm, push, session_pins, tmux, transcript, watcher
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -57,6 +57,16 @@ def _own_session_pins(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _no_agent_logins(monkeypatch, tmp_path):
+    """Logins are read in-process (google_quota): never the dev's keyring or token files."""
+    def no_bus(*_, **__):
+        raise OSError("no keyring in tests")
+    monkeypatch.setattr(google_quota, "open_dbus_connection", no_bus)
+    monkeypatch.setattr(google_quota, "_token", lambda path: path.read_bytes()
+                        if path.is_relative_to(tmp_path) and path.exists() else None)
+
+
+@pytest.fixture(autouse=True)
 def _no_enter_settle(monkeypatch):
     """send_keys waits before the Return so a TUI doesn't read it as a newline
     (tmux._ENTER_SETTLE_S). Real time in every send would tax the whole suite for a
@@ -72,3 +82,11 @@ def _no_enter_settle(monkeypatch):
     monkeypatch.setattr(tmux, "_last_paste", {})
     # No picker is open: a typed message goes (test_push tests the hold itself).
     monkeypatch.setattr(push, "typed_held", lambda watcher, pane_id: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_llm_brake(monkeypatch):
+    """The LLM failure brake (llm._backoff) is module state: a test that trips it would
+    otherwise leave it armed for up to 120s, and the watcher then treats every later
+    test's failed parse as an outage instead of spending its retry budget."""
+    monkeypatch.setattr(llm, "_backoff", {"delay": 0.0, "until": 0.0, "armed": 0.0, "reason": ""})
