@@ -179,6 +179,8 @@ export async function startDemo(tree = process.cwd(), env = {}, browse = launch)
     // stands in for Live Mode, and `prepare` adds routes before the page loads.
     async open(viewport, colorScheme, hash = "", socket = stubChat, prepare) {
       const page = await newPage(browser, viewport, colorScheme, now);
+      // As someone who has been here before: New session opens on the tmux session last looked at.
+      await page.addInitScript(() => localStorage.setItem("tmuxrc-last-session", "shop-api"));
       await page.routeWebSocket(/\/api\/live-mode/, socket);
       // History a beat late, as over a network. Served at once, its pages land in one frame
       // or several at random, and the heatmap view's grid paints a pixel higher or lower.

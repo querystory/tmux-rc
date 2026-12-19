@@ -128,6 +128,19 @@ or what it is. The row names no account, even preset: the account step comes nex
 account on the row read as already decided. It fits unscrolled at 900px tall; shorter, the body scrolls under
 the fixed title.
 
+The sheet holds still. Its agents used to land in the middle seconds after it opened, once the
+accounts had loaded, and a tap meant for the session dropdown started an agent in whichever
+session came first. So the agents are asked for ahead and drawn as it opens; a newer list
+waits for the next time it opens, since no update is worth moving a row under a finger; and
+only a pick that needs the accounts waits for them. Opened before
+any list has come, it has nothing to tap but the ×, over blank rows of the same size; waiting
+on another machine's, picked in the sheet, the session and machine stay, to switch back. Ignoring taps for a moment after
+each change was rejected as the main fix: it guesses at how long a person takes, and a still
+sheet needs no guess. What remains, a press that slides or a double tap that reaches something
+new, is told by what was under it. The dropdown opens on the session on screen, else the one
+the list is filtered to, else the one last there; with several and neither known it asks, since a window in the wrong session costs
+more than a tap.
+
 Its top row picks Session, Chat or Voice, so starting something is one place whatever it is.
 Chat and Voice hand over to their own buttons rather than repeating their start logic, and the
 row is a segmented control, not a first sheet, so the common case (a session) costs no extra
