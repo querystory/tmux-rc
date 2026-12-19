@@ -30,7 +30,7 @@ const focusBy = {}, pickBy = {};
 // The accounts this view shows, by id (provider and dirs, or a Google login's email, whose
 // dirs grow as panes run under new homes); none is all. Its own, per browser:
 // the list's account filter scopes the list, and narrowing the charts should not hide panes.
-const KEY = 'tmuxrc-usage-accounts-2', OLD = 'tmuxrc-usage-accounts', idOf = a => `${a.provider} ${a.name || a.dirs}`;
+const KEY = 'tmuxrc-usage-accounts', idOf = a => `${a.provider} ${a.name || a.dirs}`;
 // An account by name, without the model family a Google login's row carries (usage.js who()).
 const nameOf = a => a.acct?.name || who({ ...a, family: null }) || a.provider;
 // A window's chart and quota: a model's own quota is a row's family (an Antigravity pool) or
@@ -40,19 +40,10 @@ const quotaOf = (a, w) => { const [span, ...model] = w.window.split(' '); return
 // forecast the same pattern opened out, so it is still told apart, and still reads as a forecast.
 const DASHES = [['solid', [6, 5]], [[2, 3], [2, 7]], [[8, 3, 2, 3], [8, 6, 2, 6]]];
 const swatch = m => `<svg class="uv-dash" width="20" height="8" aria-hidden="true"><line x1="1" y1="4" x2="19" y2="4" stroke="${m.color}" stroke-width="2.5"${m.dash === 'solid' ? '' : ` stroke-dasharray="${m.dash.join(' ')}"`}/></svg>`;
-// Picks saved before quotas shared a chart (OLD), read once there are none under KEY: a Google
-// login's family was part of its id then ("<id> Gemini").
-let chosen = [], legacy = [];
-try { const kept = localStorage.getItem(KEY); chosen = JSON.parse(kept) || []; if (kept == null) legacy = JSON.parse(localStorage.getItem(OLD)) || []; } catch {}
-// The picks among the accounts shown. An old one becomes a pick of its login (the longest Google
-// login id it starts with) once that login shows; a pick of an account not shown now is kept.
-const GOOGLE = ['antigravity', 'gemini'];
-const saved = ids => {
-  const login = k => ids.includes(k) ? k : ids.filter(i => GOOGLE.includes(i.split(' ')[0]) && k.startsWith(`${i} `)).sort((a, b) => b.length - a.length)[0];
-  chosen = [...new Set([...chosen, ...legacy.map(login).filter(Boolean)])];
-  legacy = legacy.filter(k => !login(k));
-  return chosen.filter(k => ids.includes(k));
-};
+// A pick saved when a Google login's id carried its family ("<id> Gemini") matches no account now,
+// so that browser shows every account until it picks again (docs/design/plan-usage.md).
+let chosen = [];
+try { chosen = JSON.parse(localStorage.getItem(KEY)) || []; } catch {}
 // Each row's pressed state, and the rest dimmed behind it, set in place: rewriting the rows drops focus.
 const mark = (head, type) => {
   head.querySelectorAll('.uv-pick').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.id === pickBy[type])));
@@ -214,7 +205,7 @@ export function renderUsageView(root, all, options) {
   const { now = Date.now(), refetch, icon } = options;
   if (!view) view = setup(root, refetch, icon);
   view.again = () => renderUsageView(root, all, options);
-  const ids = [...new Set(all.map(idOf))], on = saved(ids);
+  const ids = [...new Set(all.map(idOf))], on = chosen.filter(k => ids.includes(k));
   // An account's series colour, the same in the menu and the charts whatever the pick: its
   // profile's, else by its place among the rest, in a colour no profile has while one is left.
   const bare = ids.filter(k => !all.find(a => idOf(a) === k).acct), free = [0, 1, 2, 3, 4, 5].filter(c => !all.some(a => a.acct?.color === c)); // six colours (style.css)

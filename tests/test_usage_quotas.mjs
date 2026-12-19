@@ -47,28 +47,6 @@ test("Plan usage folds each quota into its window's chart, and a row picks one o
     await fable.click(); // a second tap lets go
     assert.equal(await fable.getAttribute("aria-pressed"), "false");
     assert.equal((await touch()).length, 5);
-    // Filters a browser saved when a Google login's family was part of its id: still those logins.
-    // Antigravity's Gemini, with only Claude & GPT reported; then only its error, as when its reads fail.
-    // And of two Gemini CLI logins, one dir inside the other's name, the second's.
-    const DIRS = ["/srv/cli/.gemini", "/srv/cli/.gemini work/.gemini"], SAVED = ["antigravity ~/.gemini/antigravity-cli Gemini", `gemini ${DIRS[1]} Pro`];
-    const picked = async (change, dirs = DIRS, [key, saved] = ["tmuxrc-usage-accounts", SAVED]) => {
-      const p = await api.open(demo.PHONE, "light", "#view=usage", undefined, async (p) => {
-        await p.addInitScript(([k, v]) => localStorage.setItem(k, JSON.stringify(v)), [key, saved]);
-        await p.route("**/api/usage*", async (route) => {
-          const response = await route.fetch(), data = await response.json(), codex = data.accounts.find((a) => a.provider === "codex");
-          data.accounts = change(data.accounts).concat(dirs.map((d) => ({ ...codex, provider: "gemini", family: "Pro", dirs: [d] })));
-          await route.fulfill({ response, json: data });
-        });
-      });
-      await p.click(".uv-filter summary");
-      return p.locator(".uv-filter .acct-opt[aria-pressed=true]").evaluateAll((els) => els.map((e) => e.dataset.id));
-    };
-    const ids = ["antigravity ~/.gemini/antigravity-cli", `gemini ${DIRS[1]}`];
-    assert.deepEqual(await picked((list) => list.filter((a) => a.family !== "Gemini")), ids);
-    assert.deepEqual(await picked((list) => [...list.filter((a) => a.provider !== "antigravity"),
-      { ...list.find((a) => a.provider === "antigravity"), family: undefined, windows: [], error: "unavailable" }]), ids);
-    // A pick saved by this version is never read as an old one: the longer login, offline, is not the shorter.
-    assert.deepEqual(await picked((list) => list, DIRS.slice(0, 1), ["tmuxrc-usage-accounts-2", [`gemini ${DIRS[1]}`]]), [""]); // "All accounts"
     // A quota row keeps focus over redraws that change nothing ("All accounts" again, clicked without
     // moving focus), before a pick and after one made by keyboard, so a second Enter lets go.
     const redraw = () => page.locator(".uv-filter .acct-opt[data-id='']").evaluate((el) => el.click());

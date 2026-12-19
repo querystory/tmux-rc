@@ -118,8 +118,10 @@ are told apart twice over, never by colour alone: the row says the quota after t
 ("Work · Fable", "Antigravity · Gemini"), and the line's pattern differs: an account's quotas
 take solid, dotted, then dash-dot in order, the plain quota first, so it is the solid one
 (Antigravity has none, so its "Claude & GPT" is solid and "Gemini" dotted). Each row draws its
-line as its key. A saved account pick from before kept its Google family in the id; it is
-read once as a pick of its login. The quota comes from what `/api/usage` already says, a Google row's `family` or the
+line as its key. An account pick saved before this named a Google login with its family, and
+matches nothing now, so that browser shows every account once until it picks again. Migrating
+it was tried and dropped: a family name cannot be told from the end of a login's id without
+guessing, and each guess picked the wrong login in some case. The quota comes from what `/api/usage` already says, a Google row's `family` or the
 model after a window's length ("7d Fable"), so no server field was added. Splitting Claude's
 row by model on the server, as Google's are, was rejected: the strip and the dashboard name
 a meter by its window and would have needed the same change for no gain there.
