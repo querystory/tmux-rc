@@ -67,7 +67,7 @@ export function setupPrEntries({ request, html, text, repaint }) {
   function draw(p, isOpen, own) {
     const { code, tests, docs, all } = p.size;
     const sum = total(p.size);
-    const row = `<div class="pr-row"><button type="button" class="pr-name" data-pr-open aria-expanded="${isOpen}"><span class="muted"><span class="pr-wide">${esc(p.repo.split("/")[1])}</span>#${p.number}</span> <b>${esc(p.title)}</b></button>
+    const row = `<div class="pr-row"><button type="button" class="pr-name" data-pr-open aria-expanded="${isOpen}"><a class="muted pr-ref" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer"><span class="pr-wide">${esc(p.repo.split("/")[1])}</span>#${p.number}</a> <b>${esc(p.title)}</b></button>
       <span class="pr-meta"><span class="pr-s ${TONES[p.state] ?? (p.label === "Open" ? "ok" : "")}">${esc(words[p.state] || p.label)}</span><span class="pr-all">${sum ? lines(sum) : ""}</span><span class="pr-wide pr-code">${code || all ? lines(code || all) : ""}</span><span class="pr-wide pr-tests">${tests ? lines(tests) : ""}</span><span class="pr-wide pr-docs">${docs ? lines(docs) : ""}</span><span class="pr-wait muted"></span><span class="pr-from">${own.from || ""}</span></span>
       ${chips(p).length ? `<span class="pr-chips">${chips(p).map((c) => `<span class="${GOOD.includes(c) ? "good" : ""}">${esc(c)}</span>`).join("")}</span>` : ""}${p.shots[0] ? `<span class="pr-thumb">${pair(p.shots[0]).map((side) => img(p, side, p.shots[0][0])).join("")}</span>` : ""}<span class="pr-do">${own.act || ""}</span></div>`;
     if (!isOpen) return row;
@@ -93,7 +93,7 @@ export function setupPrEntries({ request, html, text, repaint }) {
     own.after?.(node);
   }
   document.addEventListener("click", (e) => {
-    const node = e.target.closest("[data-pr-open]")?.closest(".pr-entry");
+    const node = !e.target.closest(".pr-ref") && e.target.closest("[data-pr-open]")?.closest(".pr-entry"); // #N opens GitHub, not the row
     if (node) { open.delete(node._fold) || open.add(node._fold); node._paint(); }
   });
   document.addEventListener("toggle", async ({ target }) => { // a file opened: its lines are read now, and once
