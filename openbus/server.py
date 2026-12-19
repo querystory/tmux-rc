@@ -2411,10 +2411,10 @@ def _handoff_started(pane_id: str, to: str) -> str:
     return "pending"
 
 
-def _resolve_consistent(paths: tuple[Path, ...]) -> tuple[list[str], dict[str, str]]:
-    """Resolve POSIX `paths` using a shared symlink cache so every symlink encountered across
-    all paths (directly or indirectly) is read once and `..` waits for symlink expansion."""
-    links: dict[str, str] = {}
+def _resolve_consistent(paths: tuple[Path, ...]) -> tuple[list[str], dict[str, str | None]]:
+    """Resolve POSIX `paths` using a shared cache of EVERY traversed component (symlink target or
+    None for non-link/missing) so all paths share one snapshot and `..` waits for symlinks."""
+    seen: dict[str, str | None] = {}
     resolved: list[str] = []
     cwd = os.getcwd()
     for raw in paths:
@@ -2431,14 +2431,17 @@ def _resolve_consistent(paths: tuple[Path, ...]) -> tuple[list[str], dict[str, s
                 cur = os.path.dirname(cur) or "/"
                 continue
             cand = "/" + part if cur == "/" else f"{cur}/{part}"
-            target = links.get(cand)
-            if target is None:
+            if cand in seen:
+                target = seen[cand]
+            else:
                 try:
                     target = os.readlink(cand)
                 except OSError:
-                    cur = cand
-                    continue
-                links[cand] = target
+                    target = None
+                seen[cand] = target
+            if target is None:
+                cur = cand
+                continue
             hops += 1
             if hops > 40:
                 raise HTTPException(409, "the source account path contains a symlink loop")
@@ -2446,23 +2449,22 @@ def _resolve_consistent(paths: tuple[Path, ...]) -> tuple[list[str], dict[str, s
                 cur = "/"
             queue = [p for p in target.split("/") if p and p != "."] + queue
         resolved.append(cur)
-    return resolved, links
+    return resolved, seen
 
 
 def _pin_session(s: expunge.Session | None) -> tuple[expunge.Session | None, str]:
-    """Pin `s.root` and `s.index` from one consistent snapshot by reusing symlink resolutions
-    across both walks (even via indirect aliases), refusing 409 if any traversed link changed."""
+    """Pin `s.root` and `s.index` from one consistent snapshot by reusing component reads
+    across both walks (links and non-links alike), refusing 409 if any traversed entry changed."""
     if s is None:
         return None, ""
-    (acct, idx), links = _resolve_consistent((s.root, s.index))
-    for link_path, expected in links.items():
+    (acct, idx), seen = _resolve_consistent((s.root, s.index))
+    for path_str, expected in seen.items():
         try:
-            if os.readlink(link_path) != expected:
-                raise HTTPException(409, "the source account changed while checking the session")
-        except OSError as e:
-            raise HTTPException(
-                409, "the source account changed while checking the session",
-            ) from e
+            actual: str | None = os.readlink(path_str)
+        except OSError:
+            actual = None
+        if actual != expected:
+            raise HTTPException(409, "the source account changed while checking the session")
     return replace(
         s,
         root=Path(acct) if acct else s.root,

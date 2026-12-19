@@ -348,6 +348,18 @@ class _TurnBuffer:
         return ordered, self.truncated
 
 
+def _claude_tool_cut(block: dict) -> bool:
+    """True when `transcript._tool_line(block)` drops or shortens any tool-call argument."""
+    args = block.get("input") if isinstance(block.get("input"), dict) else {}
+    if not args:
+        return False
+    texts = [v.strip() for v in args.values() if isinstance(v, str) and v.strip()]
+    if not texts:
+        return True
+    first = texts[0]
+    return len(args) > 1 or "\n" in first or "\r" in first or len(first) > 120
+
+
 def _claude_turns(path: Path) -> tuple[list[tuple[str, str]], bool]:
     """Stream bounded (role, text) turns from a Claude Code JSONL transcript."""
     buf, omitted = _TurnBuffer(), [False]
@@ -387,6 +399,8 @@ def _claude_turns(path: Path) -> tuple[list[tuple[str, str]], bool]:
                         if block["text"].strip():
                             parts.append(block["text"].strip())
                     elif line := transcript._tool_line(block):  # noqa: SLF001
+                        if _claude_tool_cut(block):
+                            omitted[0] = True
                         parts.append(line)
             if parts:
                 buf.add("assistant", "\n".join(parts))
