@@ -934,6 +934,38 @@ def test_an_input_attempt_reparses_only_after_its_delivery():
     assert order == ["bump", "deliver", "bump", "reparse"]  # a failed delivery too
 
 
+def test_a_typed_message_is_checked_under_the_send_lock_its_keys_go_in_under(monkeypatch):
+    """No other send to the pane can land between the check for choices and the keys: it
+    waits for the lock the check took, until the delivery is done. A hold sends nothing."""
+    import threading
+    from types import SimpleNamespace
+
+    from openbus import server
+
+    order, other = [], []
+    def check(_w, pane_id):
+        other.append(threading.Thread(target=lambda: (
+            push.tmux.before_send(pane_id, lambda: order.append("other send")))))
+        other[0].start()
+        other[0].join(0.2)  # it cannot take the lock while the check holds it
+        order.append("check")
+        return held
+    watcher = SimpleNamespace(invalidate_input_actions=lambda _p: None,
+                              request_reparse=lambda _p: None)
+    monkeypatch.setattr(push, "typed_held", check)
+    held = None
+    server._input_attempt("%1", lambda: order.append("keys"), watcher=watcher, typed=True)
+    other[0].join()
+    assert order == ["check", "keys", "other send"]
+    order.clear()
+    other.clear()
+    held = push.PICKS
+    with pytest.raises(push.Held, match="choices"):
+        server._input_attempt("%1", lambda: order.append("keys"), watcher=watcher, typed=True)
+    other[0].join()
+    assert order == ["check", "other send"]
+
+
 def test_chat_card_notifies_without_answer_actions(tmp_path: Path):
     """A chat proposal is approved in the app, never from the notification: no nonce, no
     actions, and the chat flag tells sw.js to bring the chat back rather than navigate."""

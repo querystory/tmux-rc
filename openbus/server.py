@@ -1274,12 +1274,20 @@ def _pane_input(pane_id: str, *, invalidate: bool = True, watcher=None, reply: b
                       invalidate=invalidate, reply=reply)
 
 
-def _input_attempt(pane_id: str, deliver: Callable, *args, watcher=None, reply: bool = False):
+def _input_attempt(pane_id: str, deliver: Callable, *args, watcher=None, reply: bool = False,
+                   typed: bool = False):
     """deliver(*args) inside _pane_input, synchronously: run it in a worker thread whole.
     Cancelling an await does not stop the thread behind it, so a context held around
-    `await asyncio.to_thread(...)` would reparse while the delivery is still typing."""
-    with _pane_input(pane_id, watcher=watcher, reply=reply):
-        return deliver(*args)
+    `await asyncio.to_thread(...)` would reparse while the delivery is still typing.
+    `typed`, a message and its Enter: push.Held, and nothing sent, if the pane shows choices
+    (push.typed_held), checked under the send lock its keys then go in under, so no other
+    sender of ours lands in between; ahead of pane_input, as a hold sends nothing."""
+    watcher = watcher or getattr(app.state, "watcher", None)
+    with tmux._pane_lock(pane_id):  # noqa: SLF001 - reentrant; the delivery retakes it
+        if typed and (why := push.typed_held(watcher, pane_id)):
+            raise push.Held(why)
+        with _pane_input(pane_id, watcher=watcher, reply=reply):
+            return deliver(*args)
 
 
 @app.post("/api/panes/{pane_id}/send")
@@ -2601,9 +2609,7 @@ async def attach_image(
         return path, await asyncio.to_thread(
             _input_attempt, pane_id, _deliver_image, pane_id, data, path, expected_pid)
     segments = [(data, path), *([caption] if caption else [])]
-    return path, await asyncio.to_thread(
-        partial(_input_attempt, reply=True),
-        pane_id, _deliver_composer, pane_id, expected_pid, segments)
+    return path, await asyncio.to_thread(_draft_attempt, pane_id, expected_pid, segments)
 
 
 def _stage_file(data: bytes, mime: str, filename: str | None = None) -> str:
@@ -2763,22 +2769,32 @@ async def _compose(pane_id: str, request: Request):
         png, height, full = drawn or (None, 0, 0)
         cut = [f" (screenshot cut at {height} of {full} px) "] if full > height else []
         segments[:0] = [line, *([(png, _stage_file(png, "image/png")), *cut] if png else [])]
-    # A message and its Enter at a picker answer it (push.typed_held): held, its staged
-    # files dropped (a rendered screenshot too: checked after it, as the screen may change
-    # meanwhile), and the phone says why and offers to send it anyway, into the pane it
-    # checked. A password is the answer its prompt asks for.
-    if not (secret or anyway) and (why := await asyncio.to_thread(
-            push.typed_held, app.state.watcher, pane.id)):
-        for staged in segments:
-            if isinstance(staged, tuple):
-                Path(staged[1]).unlink(missing_ok=True)
-        raise HTTPException(409, {"message": why, "held": True, "birth": pane.pid})
-    deliver = ((tmux.send_secret, pane, secret) if secret else
-               (_deliver_composer, pane.id, birth or pane.pid, segments))
-    await asyncio.to_thread(partial(_input_attempt, reply=True), pane.id, *deliver)
+    # A message and its Enter at a picker answer it (push.typed_held): held (a rendered
+    # screenshot too: checked after it, as the screen may change meanwhile), and the phone
+    # says why and offers to send it anyway, into the pane it checked. A password is the
+    # answer its prompt asks for.
+    run, *args = ((partial(_input_attempt, reply=True), tmux.send_secret, pane, secret) if secret
+                  else (partial(_draft_attempt, typed=not anyway), birth or pane.pid, segments))
+    try:
+        await asyncio.to_thread(run, pane.id, *args)
+    except push.Held as held:
+        raise HTTPException(409, {"message": str(held), "held": True, "birth": pane.pid}) from None
     _audit(request, "compose", pane_id,
            detail="secret" if secret else f"{len(segments)} segments")
     return {"ok": True}
+
+
+def _draft_attempt(pane_id: str, expected_pid: str, segments: list, *, typed: bool = True):
+    """A composer draft and its Enter as one input attempt, held as _input_attempt holds a
+    `typed` one: its staged files are then dropped."""
+    try:
+        return _input_attempt(pane_id, _deliver_composer, pane_id, expected_pid, segments,
+                              reply=True, typed=typed)
+    except push.Held:
+        for staged in segments:
+            if isinstance(staged, tuple):
+                Path(staged[1]).unlink(missing_ok=True)
+        raise
 
 
 def _deliver_composer(pane_id: str, expected_pid: str, segments: list) -> str | None:

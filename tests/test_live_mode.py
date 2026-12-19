@@ -1359,13 +1359,21 @@ def test_forwarding_an_image_waits_for_send_and_binds_to_the_pane(monkeypatch):
 
 
 @pytest.mark.parametrize("check", [lambda _w, _p: L.push.PICKS, None])
-def test_forwarding_an_image_to_choices_is_held(monkeypatch, check):
-    """Its draft ends in Enter, which would pick the highlighted row; a check that fails
-    (None: tmux timed out) is a failed send, and the session goes on."""
+def test_forwarding_an_image_to_choices_is_held(monkeypatch, tmp_path, check):
+    """Its draft ends in Enter, which would pick the highlighted row: nothing typed, nothing
+    left staged. A check that fails (None: tmux timed out) is a failed send, and the session
+    goes on."""
+    from openbus import server
+
+    attach = server.attach_image  # the real one, which checks under the pane's send lock
     meter, ws, events, _ = _forwarding(monkeypatch, ok=True)
+    monkeypatch.setattr(server, "attach_image", attach)
+    monkeypatch.setattr(server, "IMG_DIR", tmp_path)
+    monkeypatch.setattr(server, "_deliver_composer", lambda *a: events.append(a))
     monkeypatch.setattr(L.push, "typed_held", check or _timeout)
     assert _forward(meter, ws)["status"] == ("rejected" if check else "error")
     assert events == []
+    assert not check or not [p for p in tmp_path.rglob("*") if p.is_file()]
     if not check:
         session = _dispatch(_FC(args={"pane_id": "%1", "text": "hi", "press_enter": True}),
                             monkeypatch)[2]
