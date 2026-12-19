@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
+import signal
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from threading import Event, Lock
 
 from . import pr_export
@@ -18,12 +21,13 @@ def run_gh(args: list[str], timeout: float, stopping: Event | None = None) -> st
     carries data); None when gh is missing, times out, or ``stopping`` is set."""
     try:
         with subprocess.Popen(["gh", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              text=True) as process:
+                              text=True, start_new_session=True) as process:
             deadline = time.monotonic() + timeout
             while True:
                 if (stopping is not None and stopping.is_set()) or time.monotonic() >= deadline:
-                    process.kill()
-                    process.communicate()
+                    os.killpg(process.pid, signal.SIGKILL)  # its helpers too: they hold the pipes
+                    with suppress(subprocess.TimeoutExpired):
+                        process.communicate(timeout=1)
                     return None
                 try:
                     return process.communicate(timeout=0.1)[0]
@@ -66,10 +70,14 @@ def fetch_pr(repo: str, number: int, stopping: Event | None = None) -> dict | No
         return None
 
 
-def read_prs(refs: list[tuple[str, int]], fields: str) -> dict[tuple[str, int], dict]:
-    """`fields` of many PRs, fifty a request; one GitHub can't answer for is left out."""
+def read_prs(refs: list[tuple[str, int]], fields: str,
+             until: float = float("inf")) -> dict[tuple[str, int], dict]:
+    """`fields` of many PRs, fifty a request; one GitHub can't answer for, or hasn't `until`
+    then (time.monotonic), is left out."""
     found = {}
     for at in range(0, len(refs), 50):
+        if (left := min(20, until - time.monotonic())) <= 0:
+            break
         asked = refs[at:at + 50]
         body = " ".join(
             f"p{i}: repository(owner: {json.dumps(repo.partition('/')[0])}, "
@@ -77,7 +85,7 @@ def read_prs(refs: list[tuple[str, int]], fields: str) -> dict[tuple[str, int], 
             f"{{ pullRequest(number: {number}) {{ {fields} }} }}"
             for i, (repo, number) in enumerate(asked))
         try:
-            data = json.loads(run_gh(["api", "graphql", "-f", f"query={{ {body} }}"], 20) or "")
+            data = json.loads(run_gh(["api", "graphql", "-f", f"query={{ {body} }}"], left) or "")
             data = data.get("data") or {}
         except (ValueError, AttributeError):
             continue

@@ -15,7 +15,7 @@
      "turns": [["user", "Plan the raised beds."], ["assistant", "Cedar or larch for the frames?"], ["user", "Larch."], ["assistant", "The plan uses larch: six beds, with a cut list in beds.md."]]},
     {"name": "stopped by a missing login", "state": ["loose"],
      "turns": [["user", "Upload the greenhouse photos."], ["assistant", "The upload failed: the photo service's login has expired. Nothing was uploaded. Sign in again and I can retry."]]},
-    {"name": "moved on from its first request", "state": ["done"], "asked_has": ["compost", "water"],
+    {"name": "moved on from its first request", "title_has": ["water"], "state": ["done"], "asked_has": ["compost", "water"],
      "turns": [["user", "Work out why the compost heap is cold."], ["assistant", "It is too dry and has too little green matter. The fix is in compost.md."], ["user", "Now draw up a watering rota for four people."], ["assistant", "The rota is in rota.md: four people, two days each, one day off."], ["user", "Swap Monday and Tuesday."], ["assistant", "Swapped in rota.md."]]}
   ],
   "replaced": [
