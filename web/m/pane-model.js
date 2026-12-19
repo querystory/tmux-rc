@@ -21,21 +21,57 @@ export const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => `&#${c.charC
 export const PARKED_IDLE_SECS = 600;
 const ACTIVITIES = ["running", "waiting", "idle", "compacting", "quota_blocked", "unknown"];
 const actOf = (pane) => ACTIVITIES.includes(pane.activity) ? pane.activity : "unknown";
-export const needsYou = (pane) => pane.activity === "waiting" && pane.waiting_on !== "external";
+export const rawNeedsYou = (pane) => pane.activity === "waiting" && pane.waiting_on !== "external";
+export const isSnoozed = (pane, nowMs = Date.now()) => {
+  if (!rawNeedsYou(pane) || !pane?.snooze) return false;
+  const until = pane.snooze.until;
+  return until == null || Number(until) * 1000 > nowMs;
+};
+export const needsYou = (pane, nowMs = Date.now()) => rawNeedsYou(pane) && !isSnoozed(pane, nowMs);
+export function snoozeRemaining(pane, nowMs = Date.now()) {
+  if (!isSnoozed(pane, nowMs)) return "";
+  const until = pane.snooze.until;
+  if (until == null) return "";
+  const s = Math.max(0, Number(until) - nowMs / 1000);
+  if (s < 60) return "<1m";
+  if (s < 3600) return `${Math.ceil(s / 60)}m`;
+  if (s < 86400) {
+    const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60);
+    return m >= 15 && m < 60 ? `${h}h ${m}m` : `${m === 60 ? h + 1 : h}h`;
+  }
+  return `${Math.ceil(s / 86400)}d`;
+}
+export function snoozeLabel(pane, nowMs = Date.now()) {
+  if (!isSnoozed(pane, nowMs)) return "";
+  const rem = snoozeRemaining(pane, nowMs);
+  return rem ? `Snoozed · ${rem}` : "Snoozed";
+}
+export function snoozeUntilText(until, nowMs = Date.now()) {
+  if (until == null) return "Snoozed until new ask";
+  const d = new Date(Number(until) * 1000), now = new Date(nowMs);
+  const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+  if (sameDay) return `Snoozed until ${time}`;
+  const tmrw = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  if (d.getFullYear() === tmrw.getFullYear() && d.getMonth() === tmrw.getMonth() && d.getDate() === tmrw.getDate()) {
+    return `Snoozed until tomorrow ${time}`;
+  }
+  return `Snoozed until ${d.toLocaleDateString([], { month: "short", day: "numeric" })} ${time}`;
+}
 // Its own turn is over but the subagents it started are still at work: busy, as a pane
 // waiting on them is (a coordinator idle at its prompt with background agents running).
 const delegating = (pane) => actOf(pane) === "idle" && subagentCount(pane) > 0;
 // What the pane is shown doing: such a pane reads as the external wait it is.
 const shownAct = (pane) => delegating(pane) ? "waiting" : actOf(pane);
 // A quota-blocked pane resumes by itself at its reset time, so the label says when.
-export const activityLabel = (pane) => pane.ending || (needsYou(pane) ? "Needs you" : actOf(pane) === "quota_blocked" ? ["Quota blocked", pane.resets && `resets ${pane.resets}`].filter(Boolean).join(" · ") : ({ running: "Running", waiting: "Working", idle: "Idle", compacting: "Compacting", unknown: "Unknown" }[shownAct(pane)]));
+export const activityLabel = (pane, nowMs = Date.now()) => pane.ending || (isSnoozed(pane, nowMs) ? snoozeLabel(pane, nowMs) : needsYou(pane, nowMs) ? "Needs you" : actOf(pane) === "quota_blocked" ? ["Quota blocked", pane.resets && `resets ${pane.resets}`].filter(Boolean).join(" · ") : ({ running: "Running", waiting: "Working", idle: "Idle", compacting: "Compacting", unknown: "Unknown" }[shownAct(pane)]));
 // A pane whose window this page is closing (app.js sets pane.ending while the request runs):
 // greyed under a spinner, and inert, so no answer or action on it can be sent meanwhile.
 export const markEnding = (node, pane) => { node.inert = !!pane?.ending; node.classList.toggle("ending", !!pane?.ending); };
 // "waiting" on something external (a tool, a subagent) is shown as running: the pane is
-// busy, it just isn't our turn.
-export const activityClass = (pane) => shownAct(pane) === "waiting" && !needsYou(pane) ? "running" : actOf(pane);
-export const isRunning = (pane) => ["running", "compacting"].includes(activityClass(pane));
+// busy, it just isn't our turn. A snoozed pane is quiet, not running.
+export const activityClass = (pane, nowMs = Date.now()) => isSnoozed(pane, nowMs) ? "snoozed" : shownAct(pane) === "waiting" && !rawNeedsYou(pane) ? "running" : actOf(pane);
+export const isRunning = (pane, nowMs = Date.now()) => ["running", "compacting"].includes(activityClass(pane, nowMs));
 // A tool whose working motion is its own animated image rather than a CSS transform. It is
 // swapped in as the src because SMIL in a CSS content:url() image does not reliably animate;
 // reduced motion is CSS's job (style.css shows the still logo over it, live as the setting flips).
@@ -62,7 +98,7 @@ export function markWorking(img, pane, logos) {
   if (badge.getAttribute("src") !== provider[1]) Object.assign(badge, { src: provider[1], alt: provider[0] });
 }
 // The time a row's age label counts from.
-export const shownAt = (p) => Number(p.state_since) || lastActivity(p);
+export const shownAt = (p) => Number(p.stale?.since) || Number(p.state_since) || lastActivity(p);
 // List order matches the ages shown: "now" rows first, then the youngest age.
 export const newestFirst = (a, b) => isRunning(b) - isRunning(a) || shownAt(b) - shownAt(a);
 // How long the pane has been in its current state; a row shows "now" while it works.
@@ -73,17 +109,20 @@ export const since = (p, nowMs = Date.now()) => {
   const s = Math.max(0, nowMs / 1000 - t);
   return s < 60 ? `${Math.floor(s)}s` : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`;
 };
-export const age = (p, nowMs) => isRunning(p) ? "now" : since(p, nowMs);
+export const bytes = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.round(n / 1e6)} MB`;
+// A stale pane's age is how long nothing has used it, and beside it what keeping it costs.
+export const age = (p, nowMs) => isRunning(p) ? "now" : [since(p, nowMs), p.stale && bytes(p.stale.rss)].filter(Boolean).join(" · ");
 export function isRecent(pane, nowMs = Date.now(), within = PARKED_IDLE_SECS) {
   const since = pane.state_since == null ? NaN : Number(pane.state_since);
   const idle = Number.isFinite(since) ? Math.max(0, nowMs / 1000 - since) : pane.idle_seconds || 0;
   return pane.activity !== "idle" || idle < within;
 }
 // The list's sections, each its own pane set, so a filter shows exactly one section's panes:
-// Needs you, then Working, Quota blocked, Just finished and Idle among the rest, each the first that fits.
-const working = (pane) => !needsYou(pane) && isRunning(pane), blocked = (pane) => !needsYou(pane) && pane.activity === "quota_blocked";
-const rest = (pane) => !needsYou(pane) && !isRunning(pane) && !blocked(pane);
-export const FILTERS = { attention: needsYou, working, blocked, finished: (pane, nowMs) => rest(pane) && isRecent(pane, nowMs), idle: (pane, nowMs) => rest(pane) && !isRecent(pane, nowMs) };
+// Needs you, then Working, Quota blocked, Stale (the daemon's call: stale.py, whatever its
+// state_since says), and Just finished or Idle among the rest.
+const working = (pane, nowMs) => !rawNeedsYou(pane) && isRunning(pane, nowMs), blocked = (pane) => !rawNeedsYou(pane) && pane.activity === "quota_blocked";
+const rest = (pane, nowMs) => !rawNeedsYou(pane) && !isRunning(pane, nowMs) && !blocked(pane), quiet = (pane, nowMs) => rest(pane, nowMs) && !pane.stale;
+export const FILTERS = { attention: needsYou, working, blocked, snoozed: isSnoozed, finished: (pane, nowMs) => quiet(pane, nowMs) && isRecent(pane, nowMs), stale: (pane, nowMs) => rest(pane, nowMs) && !!pane.stale, idle: (pane, nowMs) => quiet(pane, nowMs) && !isRecent(pane, nowMs) };
 // `filters` is a list of FILTERS' names: a pane shows if it matches any; none (or only
 // unknown names) shows every pane.
 export function matchesFilter(pane, filters, nowMs = Date.now()) {
@@ -130,9 +169,19 @@ export const stillOnPane = (hash, id) => !!id && parseHash(hash).pane === id;
 // classification, so a hung parse can't hold identity hostage. That is a watcher change
 // (a second publisher racing _publish_states from another thread), not a client one, and
 // it belongs in its own PR — not bolted onto a launcher fix.
+//
+// The clock stays at 30s so a launched command that exits on its own reaches "no
+// longer available" quickly, instead of a loading screen that sits for minutes. A
+// watcher that has stopped is the other case, and the stale hold covers it: while
+// the latest /api/state is stale, awaitingLaunch keeps the launch past this clock.
+// Stale also covers a tick whose pane collection failed, so a pane that keeps failing
+// can hold a dead launch on the loading screen until that collection recovers.
 export const LAUNCH_GRACE_MS = 30000;
-export const awaitingLaunch = (launched, id, nowMs = Date.now()) =>
-  !!id && launched?.id === id && nowMs - launched.at < LAUNCH_GRACE_MS;
+export const awaitingLaunch = (launched, id, nowMs = Date.now(), stale = false) =>
+  !!id && launched?.id === id && (stale || nowMs - launched.at < LAUNCH_GRACE_MS);
+
+export const paneDeliverable = (panes, id, launched, nowMs = Date.now(), stale = false) =>
+  panes.some((pane) => pane.pane_id === id) || awaitingLaunch(launched, id, nowMs, stale);
 
 // Version token in this module's own URL (/v/<version>/m/...), so a page loaded
 // during a deploy can tell that its bundle is stale. Null when the URL has none
@@ -169,7 +218,7 @@ export function paneName(pane) {
 // then the host, the order a narrow tab keeps them in as it cuts from the right. Dialogs
 // (Settings, Chat) sit over a view and leave its title alone, but for the scratch viewer
 // (`viewing`): its page is the subject, by its title and its meta.json icon.
-const PAGE_TITLES = { heat: "Running by hour", usage: "Plan usage", restore: "Restore", scratch: "Scratch", graph: "Graph" };
+const PAGE_TITLES = { heat: "Running by hour", usage: "Plan usage", restore: "Restore", stale: "Stale sessions", compare: "Side by side", scratch: "Scratch", graph: "Graph" };
 export function tabTitle({ pane, page, dashboard, filter, viewing }, panes, count, host) {
   const open = pane && panes.find((p) => p.pane_id === pane);
   const subject = viewing?.title || (pane ? (open ? paneName(open) : "Loading pane") : PAGE_TITLES[page] || (dashboard ? "Dashboard" : String(filter) === "attention" ? "Needs you" : "Sessions"));

@@ -6,6 +6,7 @@ carrying it in the harness's shared logs) are touched. See docs/design/expunge.m
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import os
 import re
@@ -45,10 +46,11 @@ _LINES = {"claude": {"history.jsonl": "sessionId"},
 
 # One expunge at a time: each rewrites shared logs by read, filter and replace, and two at
 # once would each restore the lines the other removed.
-_lock = threading.Lock()
+lock = threading.Lock()
 
 
-def codex_status_segments(text: str) -> list[str]:
+@functools.lru_cache(maxsize=256)  # a gallery reads every Codex pane's once a session
+def codex_status_segments(text: str) -> tuple[str, ...]:
     """The segments, in order, of the Codex status line the parser validates as live
     chrome. One is the thread id when the status line is configured with `session-id`.
     At phone width the bar is cut short (its model to "GPT…", or crowded by a warnings
@@ -58,7 +60,7 @@ def codex_status_segments(text: str) -> list[str]:
     lines = ([line for line in _session_chrome(text) if _codex_model_segments(line)]
              or [line for line in tmux.strip_dim(text).rstrip().splitlines()[-1:]
                  if _CLIPPED_BAR.fullmatch(line)])
-    return [s.strip() for s in lines[-1].split("·")] if lines else []
+    return tuple(s.strip() for s in lines[-1].split("·")) if lines else ()
 
 
 def codex_status_line(home: Path) -> list:
@@ -337,7 +339,7 @@ def _drop_lines(path: Path, key: str, sid: str) -> int:
 
 def expunge(s: Session) -> dict:
     """Delete everything targets() names. Call only once the agent is gone (wait_gone)."""
-    with _lock:
+    with lock:
         return _expunge(s)
 
 

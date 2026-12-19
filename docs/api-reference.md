@@ -24,8 +24,9 @@ shaped for the phone and carries only the events new since the last parse.
 | Endpoint | Purpose |
 | --- | --- |
 | `GET /api/digest` | Per pane: headline, activity, idle time, pending question, idle summary, recent events. The one call that gives the whole picture |
-| `GET /api/state` | The phone's deck; `?v=<version>` long-polls until something changes (~25s) |
+| `GET /api/state` | The phone's deck; `?v=<version>` long-polls until something changes (~25s). Add `bg=1` when nobody is looking (a hidden tab, a script), so the poll doesn't count as a viewer |
 | `GET /api/panes/{id}/events` | A pane's activity log ([design](design/activity-log.md)) |
+| `GET /api/panes/{id}/prs`, `/prs/diff?repo=&number=&at=&path=` | The lines each of a pane's pull requests changes, by file; the changed lines of one file ([design](design/pr-lines.md)) |
 | `GET /api/panes/{id}/snapshots`, `/snapshots/{snap_id}` | Saved screen captures; the second returns one as text |
 | `GET /api/panes/{id}/live` | Current colored frame; long-polls with `?frame=` |
 | `GET /api/panes/{id}/history` | Colored scrollback rows above a live frame (`?before=&lines=`) |
@@ -56,9 +57,14 @@ shaped for the phone and carries only the events new since the last parse.
 | --- | --- |
 | `GET /api/launchers` | The **+** menu's entries (labels only; commands stay in the daemon, `TMUXRC_LAUNCHERS`) |
 | `POST /api/windows`, `POST /api/sessions`, `GET /api/sessions/dirs` | Open a window or session running a configured launcher; directory suggestions |
+| `POST /api/launchers/models` `{launcher, cwd}` | The models a side-by-side entry may name |
+| `GET`/`POST /api/side-by-side`, `POST /api/side-by-side/source` `{cwd}`, `/repos` | The runs, each entry with the scratch pages its agent made (`pages`), else its closing message (`reply`); start one, `{cwd, prompt, entries: [{launcher, model?}]}`; the commit one would start from and what is uncommitted ([design](design/side-by-side.md)) |
+| `POST /api/side-by-side/{run}/{entry}`, `.../{run}/pick`, `.../{run}/continue`, `.../{run}/commit` | How much of an entry's work is committed to its branch, committed elsewhere or uncommitted, from git; record the pick; go to the pick's pane, or open its session again in a new window; commit an entry's leftover work to its branch |
 | `POST /api/teleport` | Continue a claude.ai/code session in a new window: `{cloud, session, account?}`, where `cloud` is the session's link or id ([design](design/teleport.md)) |
 | `GET`/`POST`/`PUT /api/accounts`, `/accounts/login`, `/accounts/default` | Agent accounts and their sign-in windows |
 | `GET`/`POST /api/restore`, `POST /api/restore/dismiss` | Offer and restore the workspace of a dead tmux server ([design](design/reboot-restore.md)) |
+| `POST /api/stale/stop`, `/stale/resume`, `/stale/forget` | Stop ticked stale sessions keeping each resumable, resume one, or drop its Resume ([design](design/stale-sessions.md)) |
+| `GET /api/stale/turns?session_id=&n=` | The Old sessions reader: the last `n` turns of a session in that view, tool calls one line each, and whether more are left |
 | `GET /api/export?part=…` | The parts named (repeat `part`; none means only what every archive carries), as a `.tgz`, like `tmux-rc export`'s flags |
 | `GET /api/export/parts` | JSON: each part's name, label, default and size on disk, what Settings › Export all… shows |
 | `PUT /api/history/goal` | The goal line shown on the dashboard |

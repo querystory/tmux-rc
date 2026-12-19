@@ -5,7 +5,7 @@ Live Mode can find past work across projects and resume it. It is independent of
 tmux-rc daemon: it indexes sessions that never ran in a pane (subagents, IDE sessions,
 headless runs), and runs whether or not the daemon is up.
 
-Status: Claude Code, Codex and omp. An OpenCode reader and summaries follow. Claude
+Status: Claude Code, Codex, omp, opencode and Freehand. Summaries follow. Claude
 sessions are read from every account in HOME (`~/.claude` and each `~/.claude-<name>`),
 or from `CLAUDE_CONFIG_DIR` alone when it is set; Codex reads `CODEX_HOME` only.
 
@@ -57,12 +57,14 @@ themselves when the last is more than six hours old, so no timer is needed.
 
 Codex and omp have no such hook here, so their sessions (`~/.codex/sessions` or
 `$CODEX_HOME`; `~/.omp/agent/sessions` or `$PI_CODING_AGENT_DIR/sessions`) arrive with reconcile, which `resolve` also starts in the background when one is due.
-No search waits for it, so a search after a long idle period answers from the index as
+`agent-history session <transcript|codex-thread-id>` indexes one session and its subagents now
+(a Codex thread from `$CODEX_HOME`) and nothing else, for tmux-rc's session report. No search waits for a reconcile, so a search after a long idle period answers from the index as
 it was and starts the refresh; a later search sees the result.
 
 An entry is one Codex thread, not one file: resuming a thread continues it in a new
 rollout file under the same ID, so its files are read together and the entry is fresh
-while none is newer. Its title is the thread name Codex keeps in `session_index.jsonl`;
+while none is newer. Its `prs` are read off the `gh pr create` commands that opened them,
+since Codex records none itself; PRs it only viewed or commented on are not its. Its title is the thread name Codex keeps in `session_index.jsonl`;
 renaming an idle thread touches no rollout, so the rename's time dates the entry as
 well. The source is the thread's latest file, the one Codex's retention deletes last.
 Work a thread delegates (`thread_spawn`) is indexed under it like a Claude subagent,
@@ -76,9 +78,40 @@ subagent's transcript sits in a folder named after its parent's file, and is nam
 the agent; its body is the task (`session_init`) the parent gave it. omp's custom
 session directories and profiles are not followed: sessions there are not indexed.
 
+opencode keeps every session in one SQLite database. It is read through opencode's own
+`opencode db` command rather than a SQLite driver, which would be this tool's first
+dependency and several megabytes of binary for one reader; the cost is one opencode
+start (well under a second) per refresh, so all sessions are read in a single query.
+An entry is fresh while its row's `time_updated` is, and its source is the database,
+so a session deleted inside it is not marked missing. Its subagents (task sessions)
+are indexed under their parent, with the task as their body. Freehand keeps each
+session in a folder (`~/.freehand/sessions/<id>`, or `$FREEHAND_HOME`), with what the
+person typed already separated out in `messages.json`.
+
+Neither says which of its sessions are running: opencode holds the database, not a
+session, open, and Freehand locks a session only during a turn. So their sessions are
+always `running_unknown`, and resolve offers no command to resume one.
+
+Both can refresh their own sessions after each turn, so a search needn't wait for a
+reconcile. `agent-history hook opencode` and `agent-history hook freehand` read nothing
+and return at once, refreshing that harness in the background (or reconciling every
+harness, when one is due). For opencode, a plugin file such as
+`~/.config/opencode/plugins/agent-history.js`:
+
+    export const AgentHistory = async ({ $ }) => ({
+      event: async ({ event }) => {
+        if (event.type === "session.idle")
+          await $`${process.env.HOME}/.local/bin/agent-history hook opencode`.quiet().nothrow()
+      },
+    })
+
+For Freehand, in `~/.freehand/config.json`:
+`"hooks": {"post_turn": ["$HOME/.local/bin/agent-history hook freehand"]}`.
+`make doctor` reports either missing where that harness is installed.
+
 ## Resolving a request
 
-`agent-history resolve [-json] [-harness claude|codex|omp] [-all] <query>` answers "where does
+`agent-history resolve [-json] [-harness claude|codex|omp|opencode|freehand] [-all] <query>` answers "where does
 this belong?" for a request like "fix live mode": the likeliest repos and, in each, the
 sessions to resume. It reads only the index, takes milliseconds, and calls no model.
 

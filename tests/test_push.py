@@ -746,6 +746,7 @@ def _send_app(monkeypatch, watcher):
 
     watcher.state_version, watcher.booted = lambda: 1, lambda: True
     watcher.tmux_running = True  # read by /api/state once the start-tmux PR lands
+    watcher.note_deck_poll = lambda: None
     monkeypatch.setattr(server.tmux, "list_panes", lambda: [
         Pane("work", "0", "Build", "0", "%1", "node", "t", "/x")])
     monkeypatch.setattr(server.tmux, "prefix_key", lambda: "C-b")
@@ -971,7 +972,7 @@ def test_a_page_being_made_notifies_once_as_it_lands(tmp_path, monkeypatch):
     service.scratch, shot = root, []
     service.shoot = shot.append  # its thumbnail, for the gallery's spinner to turn into
     service.store.upsert(subscription())
-    monkeypatch.setattr(push.scratch, "made_in", lambda _pane, _created: True)
+    monkeypatch.setattr(push.scratch, "made_in", lambda *_: True)
     watcher.states = [{**waiting(), "activity": "running", "tool": "claude", "session": "dev",
                        "window_name": "ui"}]
 

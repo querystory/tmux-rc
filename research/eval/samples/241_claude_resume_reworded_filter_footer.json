@@ -10,7 +10,6 @@
       "present": true,
       "answer_style": "cursor",
       "selected": 0,
-      "prompt": "Resume session",
       "keymap": {
         "next": "Down",
         "prev": "Up",

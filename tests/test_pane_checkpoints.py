@@ -33,8 +33,8 @@ def daemon(monkeypatch, db, *, screen=SCREEN, pid="101", now=10_000.0, activity=
         calls.append("parse")
         return {"pane_id": pane.id, "activity": "idle", "tool": "codex",
                 "headline": "Fixed the flaky test", "working_prs": [],
-                "parse_ok": "unreadable" not in text, **copy.deepcopy(parsed or {}),
-                "events": [{"text": "ran the suite"}]}
+                "events": [{"text": "ran the suite"}],
+                "parse_ok": "unreadable" not in text, **copy.deepcopy(parsed or {})}
 
     def boot(*_args, **_kwargs):
         calls.append("bootstrap")
@@ -161,6 +161,23 @@ def test_a_restart_keeps_the_sessions_name_over_a_failed_parse(monkeypatch, tmp_
     assert card(w)["events_seq"] > seen, "a counter the phone already saw hides new events"
 
 
+def test_a_restart_keeps_a_summary_refresh_that_is_still_owed(monkeypatch, tmp_path):
+    db = tmp_path / "h.db"
+    daemon(monkeypatch, db)
+    daemon(monkeypatch, db, screen="› new work", now=10_100.0,
+           parsed={"events": [{"text": "opened the pull request"}]})  # since the deep read
+    w, calls = daemon(monkeypatch, db, screen="› new work", now=10_200.0)
+    assert calls == []
+    for later in (W.SUMMARY_REFRESH_SECONDS, 2 * W.SUMMARY_REFRESH_SECONDS):
+        monkeypatch.setattr(W.time, "time", lambda later=later: 10_200.0 + later)
+        w._tick()
+        assert calls == ["bootstrap"], "owed once, and not again once read"
+    w, calls = daemon(monkeypatch, db, screen="› new work", now=11_000.0)
+    monkeypatch.setattr(W.time, "time", lambda: 11_000.0 + W.SUMMARY_REFRESH_SECONDS)
+    w._tick()
+    assert calls == [], "a reread that changed no words still counts after a restart"
+
+
 def test_database_failure_falls_back(monkeypatch, tmp_path):
     db = tmp_path / "h.db"
     daemon(monkeypatch, db)
@@ -246,7 +263,7 @@ def test_tmux_restart_mid_tick_writes_no_checkpoint(monkeypatch, tmp_path):
     assert w.history.load_checkpoints() == {}
 
 
-def test_retiring_a_pr_rewrites_the_checkpoint(monkeypatch, tmp_path):
+def test_a_pr_merging_rewrites_the_checkpoint(monkeypatch, tmp_path):
     w, _ = daemon(monkeypatch, tmp_path / "h.db")
     monkeypatch.setattr(W, "summarize_events", lambda texts: None)
     w._prs["%1"] = [{"repo": "o/r", "number": 1}]
@@ -256,7 +273,22 @@ def test_retiring_a_pr_rewrites_the_checkpoint(monkeypatch, tmp_path):
     monkeypatch.setattr(w.history, "save_checkpoints", lambda rows, now=None: saves.append(rows))
     w._pr_titles._cache[("o/r", 1)] = (float("inf"), {"title": "t", "state": "MERGED"})
     w._tick()
-    assert w._prs["%1"] == [] and len(saves) == 1
+    assert w._prs["%1"][0]["state"] == "MERGED" and len(saves) == 1  # kept, for stale.verdict
+    assert w.states[0]["prs"] == []  # but no longer a link
+
+
+def test_a_draft_marked_ready_rewrites_the_checkpoint(monkeypatch, tmp_path):
+    w, _ = daemon(monkeypatch, tmp_path / "h.db")
+    monkeypatch.setattr(W, "summarize_events", lambda texts: None)
+    w._prs["%1"] = [{"repo": "o/r", "number": 1}]
+    pr = {"title": "t", "state": "OPEN", "draft": True}
+    w._pr_titles._cache[("o/r", 1)] = (float("inf"), pr)
+    w._tick()
+    saves = []
+    monkeypatch.setattr(w.history, "save_checkpoints", lambda rows, now=None: saves.append(rows))
+    w._pr_titles._cache[("o/r", 1)] = (float("inf"), {**pr, "draft": False})
+    w._tick()
+    assert len(saves) == 1  # a restart reads it ready, as the verdict's key does
 
 
 def test_a_card_checkpointed_without_a_frame_is_parsed_again(monkeypatch, tmp_path):
