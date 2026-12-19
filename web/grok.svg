@@ -1,5 +1,7 @@
-<!-- A plain letter G drawn for tmux-rc, not xAI's mark: its logos need permission. -->
+<!-- An abstract hexagon drawn for tmux-rc, not xAI's mark: its brand terms ask permission for
+     logo use. Not a letter either: a plain "G" read as Google's. -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="64" height="64" role="img" aria-label="Grok">
 <rect width="24" height="24" rx="5.4" fill="#1f1f1f"/>
-<path d="M16.1 8.5A5.4 5.4 0 1 0 17.4 12.5H12.6" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M12 5.6l5.5 3.2v6.4L12 18.4l-5.5-3.2V8.8z" fill="none" stroke="#fff" stroke-width="1.9" stroke-linejoin="round"/>
+<circle cx="12" cy="12" r="1.7" fill="#fff"/>
 </svg>
