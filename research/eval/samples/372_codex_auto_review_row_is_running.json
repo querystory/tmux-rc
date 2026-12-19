@@ -1,0 +1,14 @@
+{
+  "description": "Codex's automatic approval review on a fresh turn: the live status row reads 'Reviewing approval request (11m 38s • esc to interrupt)' over the command it weighs, right under the '• Running …' cell, with no 'Working' in the footer, no menu and no earlier denial on screen. Codex's own reviewer is deciding; nothing waits on the user. Read as a user question ('Reviewing approval request'), the card flapped between Needs you and running. The contrast, a drawn 'Would you like to run…' menu, is 06_codex_permission_box. Synthetic.",
+  "current_command": "node",
+  "processes": [
+    "bash",
+    "node /opt/nvm/versions/node/v24/bin/codex",
+    "codex"
+  ],
+  "capture": "› Rename the tide-table exports so each file carries its harbour name\n\n• I'll read the export folder first, then rename the files in one pass.\n\n• Ran ls ~/tides/exports | head\n  └ export_001.csv\n    export_002.csv\n    … +14 lines\n\n• The station code sits in each file's first row, so I'll map codes to harbour names and rename.\n\n\u001e[visible screen]\u001f\n• Running for f in ~/tides/exports/*.csv; do mv \"$f\" \"$(./harbour_name.sh \"$f\")\"; done\n\nReviewing approval request (11m 38s • esc to interrupt)\n  └ /bin/bash -lc 'for f in ~/tides/exports/*.csv; do mv \"$f\" …\n\n\n› Ask Codex to do anything\n\n  gpt-6-astra high · ~/tides",
+  "expected": {
+    "tool": "codex",
+    "activity": "running"
+  }
+}
