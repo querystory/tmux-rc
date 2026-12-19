@@ -179,6 +179,7 @@ const windowOf = ({ min, max }, now) => {
 };
 
 // `all`: every account, named as app.js names them (acct, chip); the view shows `chosen`.
+// `now`: the instant the server read them at, so the charts end where the readings do.
 export function renderUsageView(root, all, options) {
   const { now = Date.now(), refetch, icon } = options;
   if (!view) view = setup(root, refetch, icon);

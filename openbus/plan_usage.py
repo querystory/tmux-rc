@@ -360,6 +360,8 @@ def by_family(entry: dict, used) -> list[dict]:
 class PlanUsage:
     """Discovers accounts from the panes, samples them into History, reports for the UI."""
 
+    clock = staticmethod(time.time)  # the demo fleet's runs at its own fixed instant
+
     def __init__(self, history, fetch=fetch_claude, read=read_codex, profiles=None, google=None):
         self.history, self.fetch, self.read, self.google = history, fetch, read, google
         # The config dirs worth metering with no pane on them: the daemon passes the listed
@@ -477,7 +479,7 @@ class PlanUsage:
                 "hit_at": next((t * 1000 for t, p in samples if p >= 100), None)}
 
     def report(self, now: float | None = None, past: float = 0) -> list[dict]:
-        now = time.time() if now is None else now
+        now = self.clock() if now is None else now
         accounts = self.accounts  # one snapshot: poll() swaps it from a worker thread
         out = []
         for (tool, key), account in accounts.items():
