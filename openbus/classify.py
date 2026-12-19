@@ -1864,11 +1864,14 @@ def classify(  # noqa: PLR0913
     # Dropped after the filter above, so a guess copied into status_entries goes too.
     if not _quoted(result.get("model"), visible):
         result.pop("model", None)
-    # The PRs a question asks about are grounded as the ones the session works on are.
+    # The PRs a question asks about are grounded as the ones the session works on are, and
+    # each number must be on the screen: one misread would link an unrelated PR.
     said = "\n".join([*(prior or []), text])
+    numbers = "".join(c if c.isdigit() else " " for c in text).split()
     for owner, field in ((result, "working_prs"), (result.get("question"), "prs")):
-        if isinstance(owner, dict) and (prs := _working_prs(owner.pop(field, None), repository,
-                                                            said, known)):
+        prs = _working_prs(owner.pop(field, None), repository, said, known) \
+            if isinstance(owner, dict) else []
+        if prs := [pr for pr in prs if field == "working_prs" or str(pr["number"]) in numbers]:
             owner[field] = prs
     _ground_fresh(result, text, visible)
     result["pane_id"] = pane.id

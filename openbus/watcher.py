@@ -969,6 +969,9 @@ class Watcher:
             s["prs"] = shown(known, s.get("working_prs"))
             if s.get("pane_id") in self._prs:  # a finished PR keeps its state, never read again
                 self._prs[s["pane_id"]] = known
+            if isinstance(q := s.get("question"), dict) and q.get("prs"):  # nor ask about one gone
+                s["question"] = {**q, "prs": [pr for pr in q["prs"]
+                                              if not self._pr_titles.missing(pr)]}
             if s["stale"]:  # the Stale view's overview lists them all, and its verdict reads them
                 s["stale"]["prs"] = self.session_prs(p.id, s["stale"]["session_id"])
                 said = {"headline": s.get("headline"),

@@ -150,6 +150,13 @@ class PRTitles:
         return out
 
 
+    def missing(self, pr: dict) -> bool:
+        """Whether a lookup has found there is no such PR."""
+        with self._lock:
+            info = self._cache.get((pr["repo"].lower(), pr["number"]), (0, None))[1]
+            return (info or {}).get("state") == "MISSING"
+
+
 def shown(prs: list[dict], current: list[dict] | None = None) -> list[dict]:
     """The PRs still worth a link: those finished upstream are not, unless the latest read
     still works on one (`current`, its working PRs): an ask about a PR merged meanwhile."""

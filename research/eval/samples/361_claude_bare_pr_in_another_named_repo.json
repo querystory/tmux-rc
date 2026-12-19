@@ -1,8 +1,8 @@
 {
-  "description": "Synthetic: the pane sits in garden-planner, but the conversation puts bare #2210 in weather-feed, a repository named without its owner and not among the local checkouts. #2210 is left out of working_prs and of the question's prs rather than put on the cwd repository; the bare #418 the conversation leaves in this repository keeps the cwd's.",
+  "description": "Synthetic: the pane sits in garden-planner, and the session itself worked in two repositories: it opened bare #2210 in weather-feed, a repository named without its owner and not among the local checkouts, and bare #418 here. #2210 is left out of working_prs and of the question's prs rather than put on the cwd repository; #418, which the conversation leaves in this repository, keeps the cwd's.",
   "current_command": "claude",
   "repository": "example-org/garden-planner",
-  "capture": "> why are the rain alerts late?\n\n● The delay is upstream: weather-feed batches its rain readings every 30\n  minutes. Its maintainers have a fix up as weather-feed #2210, which streams\n  them instead. On our side I opened #418 here, which shortens our own poll to\n  5 minutes so we pick the readings up as soon as #2210 lands.\n\n  Should I wait for weather-feed #2210 to merge before asking for review on #418?\n\n✻ Worked for 3m 05s\n\n────────────────────────────────────────────────────────────\n❯ \n────────────────────────────────────────────────────────────\n  ? for shortcuts",
+  "capture": "> why are the rain alerts late?\n\n● The delay is upstream: weather-feed batches its rain readings every 30\n  minutes. I cloned weather-feed, made it stream them instead and opened\n  weather-feed #2210 for that. Back here I opened #418, which shortens our own\n  poll to 5 minutes so we pick the readings up as soon as #2210 lands.\n\n  Should I ask for review on weather-feed #2210 first, then on #418?\n\n✻ Worked for 7m 15s\n\n────────────────────────────────────────────────────────────\n❯ \n────────────────────────────────────────────────────────────\n  ? for shortcuts",
   "expected": {
     "tool": "claude",
     "activity": "waiting",
@@ -23,6 +23,6 @@
         }
       ]
     },
-    "headline": "Asking whether to wait for weather-feed 2210 before requesting review on 418"
+    "headline": "Asking whether to request review on weather-feed 2210 before 418"
   }
 }

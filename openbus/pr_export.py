@@ -72,7 +72,7 @@ class Export:
         self.old, self._failed = old, {}  # a bucket's file -> why it can't be read
         self._copied: dict[str, tuple] = {}  # a bucket's file -> (when written, generation)
         self._checked: dict[str, float] = {}
-        self._titles: tuple = (None, {})
+        self._titles: tuple = (None, {}, {})
 
     def look_up(self, refs: set[tuple[str, int]]) -> None:
         """Find `refs` in the files, read again only if they changed or one of these was not
@@ -86,20 +86,21 @@ class Export:
     def title(self, repo: str, number: int, since: float | None = None) -> dict | None:
         """A pull request's title, state and whether it is a draft, whichever it is; None for
         one the export doesn't list, or can't be read for. State MISSING for one first named
-        at `since` that an export written after then still doesn't list, though it lists its
-        repository: no such pull request (a bare #N about another repo put on the pane's)."""
+        at `since` that the export doesn't list though it lists a pull request of its repository
+        opened after then: it lists every one a repository has, so the snapshot is newer than the
+        name and there is no such pull request (a bare #N about another repo put on the pane's).
+        The file's own age proves nothing: the job may have read GitHub well before writing it."""
         with self._lock:
             try:
                 folder, seen = self._files(FILES[0])
                 if seen != self._titles[0]:
-                    self._titles = (seen, _titles(folder))
+                    self._titles = (seen, *_titles(folder))
             except (OSError, ValueError, LookupError) as e:
                 if not self._failed:  # _copy has said so
                     logger.warning("pull request export: %s", e)
-            written, titles = self._titles
+            _, titles, newest = self._titles
             found = titles.get((repo.lower(), number))
-            if found is None and since and written and written[0][0] > since \
-                    and any(r == repo.lower() for r, _ in titles):
+            if found is None and since and newest.get(repo.lower(), 0) > since:
                 return {"title": None, "state": "MISSING"}
             return found
 
@@ -193,11 +194,17 @@ def moved(comment: str) -> list[str]:
     return sorted((name for name, share in found.items() if share), key=lambda n: -found[n])
 
 
-def _titles(folder: Path) -> dict[tuple[str, int], dict]:
+def _titles(folder: Path) -> tuple[dict[tuple[str, int], dict], dict[str, float]]:
+    """Each pull request's title, state and draft, and when each repository's newest opened."""
+    titles, newest = {}, {}
     with (folder / FILES[0]).open(newline="", encoding="utf-8") as rows:
-        return {("/".join(r["pr_url"].split("/")[3:5]).lower(), int(r["pr_number"])): {
-            "title": r["pr_title"].strip()[:300] or None, "state": r["pr_state"],
-            "draft": r["pr_is_draft"] == "True"} for r in csv.DictReader(rows)}
+        for r in csv.DictReader(rows):
+            repo = "/".join(r["pr_url"].split("/")[3:5]).lower()
+            titles[repo, int(r["pr_number"])] = {
+                "title": r["pr_title"].strip()[:300] or None, "state": r["pr_state"],
+                "draft": r["pr_is_draft"] == "True"}
+            newest[repo] = max(newest.get(repo, 0.0), when(r["pr_created_at"] or None))
+    return titles, newest
 
 
 def _read(folder: Path, refs: set[tuple[str, int]]) -> dict[tuple[str, int], dict]:

@@ -203,7 +203,7 @@ actually hit:
 | `104_bare_pr_numbers_beside_another_repos_link` | synthetic: outside a checkout, bare `#N`s beside a status-line link to another repo → only the PR whose github.com URL is on screen |
 | `331_claude_bare_prs_in_another_known_checkout` | synthetic: a pane in one checkout, bare `#N`s the screen ties to another known checkout by its short name → that repository, not the cwd's, not a third listed one merely mentioned |
 | `360_claude_question_decides_prs_it_never_worked_on` | synthetic: a question to merge one PR and close three others → `question.prs` lists all four, `working_prs` only the one worked on |
-| `361_claude_bare_pr_in_another_named_repo` | synthetic: bare `#N` the conversation puts in another repository named without its owner → left out, never put on the cwd repository; a bare `#N` left in this repository keeps it |
+| `361_claude_bare_pr_in_another_named_repo` | synthetic: the session's own bare `#N` in another repository named without its owner → left out of `working_prs` and the question's `prs`, never put on the cwd repository; a bare `#N` left in this repository keeps it |
 | `28_opencode_claude_model` | OpenCode using Claude/Bedrock → tool=opencode, not claude |
 | `29_opencode_interrupt_spinner` | OpenCode `esc interrupt` spinner → running, not idle |
 | `54_claude_user_turn_is_not_question` | the user's own ❯ turn above a live spinner → running, no question |

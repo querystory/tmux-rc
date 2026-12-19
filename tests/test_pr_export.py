@@ -8,7 +8,7 @@ from openbus.pr_export import Export
 ROW = ("repo_name,pr_number,pr_url,pr_title,pr_state,pr_author,pr_created_at,pr_is_draft,"
        "pr_base_branch,pr_head_branch,pr_additions,pr_deletions,pr_review_thread_count,"
        "pr_resolved_thread_count,pr_requested_reviewers,pr_review_decision\n"
-       "garden,1,https://github.com/example-org/garden/pull/1,Bed,OPEN,sam,,False,main,bed,1,0,"
+       "garden,1,https://github.com/example-org/garden/pull/1,Bed,OPEN,sam,2026-01-01T00:00:00Z,False,main,bed,1,0,"
        ",,[],\n")
 EVENTS = ("event_id,repo_name,parent_type,parent_number,event_type,actor,event_at,detail,url,text\n"
           "1,garden,pr,1,reviewed,ana,2026-01-01T00:00:00Z,APPROVED,,\n"
@@ -128,16 +128,17 @@ def test_a_panes_pr_links_take_their_titles_from_it(bucket, monkeypatch):
         pr_titles.fetch_pr("example-org/garden", 1)
 
 
-def test_an_export_written_since_a_pr_was_named_disproves_one_it_lacks(bucket, monkeypatch):
-    """A bare #N put on the pane's repository though it was another's: no such PR there."""
+def test_an_export_newer_than_a_prs_name_disproves_one_it_lacks(bucket, monkeypatch):
+    """A bare #N put on the pane's repository though it was another's: no such PR there. Only
+    a PR of that repository opened after the name was seen shows the snapshot is newer."""
     monkeypatch.setattr(pr_export, "shared", lambda: bucket.export)
-    written = 1767225600.0
-    assert pr_titles.fetch_pr("example-org/garden", 2, None, written - 1) == {
+    opened = 1767225600.0  # #1's, in the row below
+    assert pr_titles.fetch_pr("example-org/garden", 2, None, opened - 1) == {
         "title": None, "state": "MISSING"}
-    assert pr_titles.fetch_pr("example-org/garden", 2, None, written + 1) is None  # not yet
+    assert pr_titles.fetch_pr("example-org/garden", 2, None, opened + 1) is None  # maybe lagging
     assert pr_titles.fetch_pr("example-org/garden", 2) is None  # named when, unknown
-    assert pr_titles.fetch_pr("example-org/elsewhere", 2, None, written - 1) is None  # not covered
-    assert pr_titles.fetch_pr("example-org/garden", 1, None, written - 1)["title"] == "Bed"
+    assert pr_titles.fetch_pr("example-org/elsewhere", 2, None, opened - 1) is None  # not covered
+    assert pr_titles.fetch_pr("example-org/garden", 1, None, opened - 1)["title"] == "Bed"
 
 
 def test_a_bucket_out_of_reach_is_an_error_to_show(bucket, monkeypatch):
