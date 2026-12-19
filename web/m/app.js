@@ -2999,7 +2999,8 @@ document.addEventListener("click", (e) => {
   press.down = false; // a screen reader's click may come with no press
 }, true);
 // Compare mode (side-by-side.js): the repository starts as the open pane's folder.
-$("launch-several").onclick = () => { launchPick?.back(); sideBySide.compare(!sideBySide.comparing(), panes.find((p) => p.pane_id === active)?.cwd || $("launch-dir").value); };
+$("launch-several").onclick = () => { launchTap++; launchSay(...listSaid); launchPick?.back(); // a pick still waiting for the accounts is dropped
+  sideBySide.compare(!sideBySide.comparing(), panes.find((p) => p.pane_id === active)?.cwd || $("launch-dir").value); };
 $("close-launch").onclick = () => $("launch-dialog").close();
 // The Start row goes with the choice: Chat or Voice carries it to the top of their sheet,
 // pressed on the pick, so Session is one tap back (it reopens the sheet as its opener did).

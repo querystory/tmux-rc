@@ -225,6 +225,18 @@ for (const [engine, browse] of Object.entries(engines)) test(`${engine}: New ses
       assert.equal(await page.locator(".acct-pick").count(), 0);
       assert.deepEqual(sent, []);
     });
+    const comparing = gate("**/api/accounts");
+    await step("a pick still waiting for the accounts is dropped by a switch to Compare agents", comparing.hold, async (page) => {
+      const sent = posts(page);
+      await page.click("#new-window");
+      await agent(page, "Claude").click();
+      await page.click("#launch-several");
+      assert.deepEqual(await line(page), ["", false]);
+      comparing.go(); await answered(page);
+      assert.equal(await page.locator(".acct-pick").count(), 0);
+      assert.ok(await page.evaluate(() => document.getElementById("launch-dialog").open));
+      assert.deepEqual(sent, []);
+    });
     const slow = gate("**/api/accounts");
     await step("Claude picked before the accounts are in asks for one, and opens nothing", slow.hold, async (page) => {
       const sent = posts(page);
