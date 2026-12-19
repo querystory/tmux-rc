@@ -671,7 +671,7 @@ def _log_usage(kind: str, backend: str, model: str, usage) -> None:
     in_tok, cached, out_tok, cost = usage
     _metrics.info(json.dumps({
         "ts": time.time(), "kind": kind, "provider": backend, "model": model,
-        "in": in_tok, "cached": cached, "out": out_tok, "cost": round(cost, 6),
+        "in": in_tok, "cached": cached, "out": out_tok, "cost": cost,
     }))
 
 
