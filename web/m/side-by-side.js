@@ -228,7 +228,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   // --- New session's compare mode: the agents below are then added to a list, not started. ---
   const top = document.createElement("div"), foot = document.createElement("div");
   let picks = [], src = null, asked = 0, opens = 0, // the sheet, as opened this time
-     starting = false, repos = [];
+     starting = false, repos = [], picksHtml = [];
   let catalogs = Object.create(null); // launcher label, any word, and account -> its models for this folder, once asked
   top.id = "compare-top"; foot.id = "compare-foot";
   top.innerHTML = `<label for="compare-dir">Repository</label><input id="compare-dir" list="launch-dirs" autocomplete="off" autocapitalize="off" spellcheck="false"><p id="compare-src" class="muted" role="status"></p><div id="compare-repos" role="group" aria-label="Repositories"></div>
@@ -249,13 +249,14 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     return `<select data-account="${i}" aria-label="Account for ${esc(p.label)}"><option value="">Default account${usual ? ` (${esc(usual.name)})` : ""}</option>${list.map((a) => `<option value="${esc(a.dir)}">${esc(a.name)}</option>`).join("")}</select>`;
   }
   const why = () => (over() > 0 ? `The prompt is too long, by about ${over()} characters.` : picks.length < 2 ? "Add at least two agents." : !q("#compare-prompt").value.trim() ? "Write the prompt to send." : picks.some((p) => p.model && catalogs[keyOf(p)] == null) ? "Reading the models..." : !src?.base ? src?.error || (q("#compare-dir").value.trim() ? "Checking the repository..." : "Choose a git repository.") : "");
-  // The picks are drawn again only when they change, and their choices set after: a picker
+  // A pick's row is drawn again only when it changes, and its choices set after: a picker
   // drawn anew under the finger closes, and iOS opens one again when it is given focus.
-  let drawn = "";
   function paint() {
-    const box = q("#compare-picks"), html = picks.map((p, i) => { const read = catalogs[keyOf(p)], models = read?.length || !p.model ? read : [p.model]; // not read: the one chosen stays, for Start to check
-      return `<div class="sbs-pick">${logo(p.icon, 20)}<b>${esc(p.label)}</b>${models?.length ? `<select data-model="${i}" aria-label="Model for ${esc(p.label)}"><option value="">Default model</option>${models.map((m) => `<option>${esc(m)}</option>`).join("")}</select>${p.model?.length > 30 ? `<small class="sbs-full">${esc(p.model)}</small>` : ""}` : `<small>${read == null ? "Reading its models..." : "Default model"}</small>`}${onAccount(p, i)}<button type="button" class="icon-button" data-drop="${i}" aria-label="Remove ${esc(p.label)}">${licon("x", 16)}</button></div>`; }).join("");
-    if (html !== drawn) box.innerHTML = drawn = html;
+    const box = q("#compare-picks"), rows = picks.map((p, i) => { const read = catalogs[keyOf(p)], models = read?.length || !p.model ? read : [p.model]; // not read: the one chosen stays, for Start to check
+      return `<div class="sbs-pick">${logo(p.icon, 20)}<b>${esc(p.label)}</b>${models?.length ? `<select data-model="${i}" aria-label="Model for ${esc(p.label)}"><option value="">Default model</option>${models.map((m) => `<option>${esc(m)}</option>`).join("")}</select>${p.model?.length > 30 ? `<small class="sbs-full">${esc(p.model)}</small>` : ""}` : `<small>${read == null ? "Reading its models..." : "Default model"}</small>`}${onAccount(p, i)}<button type="button" class="icon-button" data-drop="${i}" aria-label="Remove ${esc(p.label)}">${licon("x", 16)}</button></div>`; });
+    rows.forEach((html, i) => { if (html === picksHtml[i]) return; const t = document.createElement("template"); t.innerHTML = html; if (box.children[i]) box.children[i].replaceWith(t.content); else box.append(t.content); });
+    while (box.children.length > rows.length) box.lastChild.remove();
+    picksHtml = rows;
     box.querySelectorAll("select").forEach((s) => { const [what, i] = Object.entries(s.dataset)[0]; s.value = picks[i][what] || ""; });
     q("#compare-warn").innerHTML = picks.length > 1 ? warning(picks.length, src).map((w) => `<p>${licon("alert", 16)}<span>${esc(w)}</span></p>`).join("") : "";
     q("#compare-src").textContent = src?.error ? `${src.error}${repos.length ? " Choose one of these, or type its path:" : ""}` : src?.base ? `Starts from ${src.from} at ${src.base.slice(0, 8)}.${src.inside ? ` The agents start at the top of the repository, ${home(src.repo)}, not in ${src.inside}.` : ""}` : "";

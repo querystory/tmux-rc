@@ -143,8 +143,9 @@ test("a run named by its long prompt keeps its title to two lines", { skip }, as
   try {
     const page = await api.open(demo.PHONE, "light", "#view=compare", undefined, (page) => page.route("**/api/side-by-side", async (r) => {
       const d = await (await r.fetch()).json(); d.runs.find((x) => x.pick == null).name = "Sort the rows of the table by date, newest first, and keep ties in their order. ".repeat(8); await r.fulfill({ json: d }); }));
-    const h2 = await page.waitForSelector(".sbs-card .landing-head h2:has-text('Sort the rows')");
-    assert.ok(await h2.evaluate((h) => h.clientHeight <= 2.1 * parseFloat(getComputedStyle(h).lineHeight)));
+    const h2 = await page.waitForSelector(".sbs-card .landing-head h2:has-text('Sort the rows') >> visible=true");
+    const [height, line] = await h2.evaluate((h) => [h.clientHeight, parseFloat(getComputedStyle(h).lineHeight)]);
+    assert.ok(height <= 2.1 * line, `${height}px for ${line}px lines`);
   } finally { await api.close(); }
 });
 
