@@ -42,9 +42,12 @@ const DASHES = [['solid', [6, 5]], [[2, 3], [2, 7]], [[8, 3, 2, 3], [8, 6, 2, 6]
 const swatch = m => `<svg class="uv-dash" width="20" height="8" aria-hidden="true"><line x1="1" y1="4" x2="19" y2="4" stroke="${m.color}" stroke-width="2.5"${m.dash === 'solid' ? '' : ` stroke-dasharray="${m.dash.join(' ')}"`}/></svg>`;
 let chosen = [];
 try { chosen = JSON.parse(localStorage.getItem(KEY)) || []; } catch {}
-// The picks among `ids`, one saved when a Google login's family was part of its id ("<id> Gemini")
-// read as its account's (and so toggled as it); a pick of an account not shown now is kept.
-const saved = ids => (chosen = [...new Set(chosen.map(k => ids.includes(k) ? k : ids.find(i => k.startsWith(`${i} `)) ?? k))]).filter(k => ids.includes(k));
+// The picks among the accounts shown, one saved when a Google login's family was part of its id
+// ("<id> Gemini") read as its login's (and so toggled as it); a pick of an account not shown now is kept.
+const saved = (all, ids) => {
+  const was = Object.fromEntries(all.filter(a => a.family).map(a => [`${idOf(a)} ${a.family}`, idOf(a)]));
+  return (chosen = [...new Set(chosen.map(k => was[k] ?? k))]).filter(k => ids.includes(k));
+};
 const rangeOf = () => picked || '7d';
 // How many days of ended windows the view asks the server for: a month covers every range
 // but All (every one, however old), so picking one does not wait on a fetch.
@@ -201,7 +204,7 @@ export function renderUsageView(root, all, options) {
   const { now = Date.now(), refetch, icon } = options;
   if (!view) view = setup(root, refetch, icon);
   view.again = () => renderUsageView(root, all, options);
-  const ids = [...new Set(all.map(idOf))], on = saved(ids);
+  const ids = [...new Set(all.map(idOf))], on = saved(all, ids);
   // An account's series colour, the same in the menu and the charts whatever the pick: its
   // profile's, else by its place among the rest, in a colour no profile has while one is left.
   const bare = ids.filter(k => !all.find(a => idOf(a) === k).acct), free = [0, 1, 2, 3, 4, 5].filter(c => !all.some(a => a.acct?.color === c)); // six colours (style.css)

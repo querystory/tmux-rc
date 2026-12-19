@@ -30,12 +30,14 @@ test("Plan usage folds each quota into its window's chart, and a row picks one o
       assert.notDeepEqual(style["Antigravity · Gemini"][i].type, style["Antigravity · Claude & GPT"][i].type);
     }
     // Picked out: pressed, the rest dimmed, and the touch reading is its alone.
-    const fable = rows.filter({ hasText: "Fable" }), touch = async () => {
-      await weekly.locator(".uv-chart").scrollIntoViewIfNeeded();
-      const box = await weekly.locator(".uv-chart").boundingBox();
-      await page.mouse.click(box.x + box.width * 0.6, box.y + box.height / 2);
-      await weekly.locator(".uv-tip span").first().waitFor();
-      return (await weekly.locator(".uv-tip span").allTextContents()).map((t) => t.trim().replace(/ \d+%$/, "")).sort();
+    const fable = rows.filter({ hasText: "Fable" }), touch = async (on = page) => {
+      const chart = on.locator(".uv-card").nth(1).locator(".uv-chart"), tip = on.locator(".uv-card").nth(1).locator(".uv-tip span");
+      await chart.locator("canvas").waitFor(); // echarts loads late: a touch before it lands reads nothing
+      await chart.scrollIntoViewIfNeeded();
+      const box = await chart.boundingBox();
+      await on.mouse.click(box.x + box.width * 0.6, box.y + box.height / 2);
+      await tip.first().waitFor();
+      return (await tip.allTextContents()).map((t) => t.trim().replace(/ \d+%$/, "")).sort();
     };
     await fable.click();
     assert.equal(await fable.getAttribute("aria-pressed"), "true");
@@ -51,5 +53,20 @@ test("Plan usage folds each quota into its window's chart, and a row picks one o
     await old.locator(".uv-pick").first().waitFor();
     assert.deepEqual((await old.locator(".uv-card:not(.empty) .uv-pick").allTextContents()).map((t) => t.trim()),
       ["Antigravity · Claude & GPT", "Antigravity · Gemini", "Antigravity · Claude & GPT", "Antigravity · Gemini"]);
+    // A long account name: its row truncates the name, never the quota or the reset, and so does its touch reading.
+    const long = await api.open(demo.PHONE, "light", "#view=usage", undefined, (p) => p.route("**/api/accounts", async (route) => {
+      const response = await route.fetch(), data = await response.json();
+      for (const a of data.profiles) if (a.provider === "claude") a.name = "a-rather-long-account-name@example.com";
+      await route.fulfill({ response, json: data });
+    }));
+    const row = long.locator(".uv-card").nth(1).locator(".uv-read", { hasText: "Fable" });
+    await row.locator(".uv-pick").click();
+    await touch(long);
+    const shown = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.right <= innerWidth && el.scrollWidth <= el.clientWidth + 1; };
+    assert.ok(await row.locator(".uv-q").evaluate(shown), "the quota label shows whole");
+    assert.ok(await row.locator(".uv-status").evaluate((el) => el.getBoundingClientRect().width > 40), "the reset keeps room");
+    const reading = long.locator(".uv-card").nth(1).locator(".uv-tip span").first();
+    assert.equal(await reading.locator("em").textContent(), "a-rather-long-account-name@example.com"); // the part that truncates
+    assert.match(await reading.evaluate((el) => [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("")), /· Fable/);
   } finally { await api.close(); }
 });
