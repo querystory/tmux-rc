@@ -54,6 +54,7 @@ export const AGENTS = {
   },
   "qwen": {
     "label": "Qwen Code", "desc": "Alibaba Qwen Code CLI", "icon": "/qwen.svg",
-    "commands": ["qwen"], "wheel": true, "multiVendor": true
+    "commands": ["qwen"], "wheel": true, "multiVendor": true,
+    "install": {"npm": "@qwen-code/qwen-code"}
   }
 };
