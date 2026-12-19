@@ -60,4 +60,6 @@ Each of these was tried on the real program unless noted.
 - **OpenHands:** left out. Its own docs say it is no longer actively maintained, and its
   documented install crashes at start.
 - **Aider:** not planned while its releases have stopped; the last was in February 2026.
-- **Cursor:** untested. It needs a vendor account or sign-in.
+- **Cursor:** no separate entry. cursor.com/cli now points to x.ai's unified installer, and an
+  installed Cursor CLI switches its `agent` and `cursor-agent` links to Grok Build's binary on
+  first use, so the Grok Build row covers it.
