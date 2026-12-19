@@ -671,7 +671,7 @@ def one_sentence(prompt: str, kind: str = "summary") -> str | None:
 def rates(model: str | None = None) -> tuple[float, float]:
     """USD per 1M tokens, in and out, of a `model` a call named, now; with none, _MODEL's."""
     listed = list_price(model or _MODEL)
-    if model not in {None, _MODEL}:
+    if model is not None:  # a model named is at its own list price, never the parser's
         return listed
     return (listed[0] if _IN_PER_M is None else _IN_PER_M,
             listed[1] if _OUT_PER_M is None else _OUT_PER_M)

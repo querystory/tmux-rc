@@ -22,9 +22,13 @@ def use_daemon_google() -> None:
     """Log where the daemon does, at its prices, and use its Google project or key unless the
     environment names one: from this checkout's .env, the main checkout's (a worktree has
     none of its own), or tmux-rc's config dir."""
-    git = subprocess.run(["git", "-C", _HERE, "rev-parse", "--path-format=absolute",
-                          "--git-common-dir"], capture_output=True, text=True, check=False)
-    places = [_HERE.parents[1] / ".env", Path(git.stdout.strip() or "/").parent / ".env"]
+    try:
+        common = subprocess.run(["git", "-C", _HERE, "rev-parse", "--path-format=absolute",
+                                 "--git-common-dir"], capture_output=True, text=True,
+                                check=False).stdout.strip()
+    except FileNotFoundError:  # no git: the other places still serve
+        common = ""
+    places = [_HERE.parents[1] / ".env", Path(common or "/").parent / ".env"]
     env = next(filter(Path.exists, places), dotenv_path())
     daemon = {**dotenv_values(Path.home() / ".config/tmux-rc/openai.env"), **dotenv_values(env)}
     for k in _FILES:
