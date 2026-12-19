@@ -53,6 +53,22 @@ def test_an_inherited_codex_home_in_home_does_not_narrow_the_scan(monkeypatch):
     assert len(seen) == 3 and not any("CODEX_HOME" in env for env in seen)
 
 
+def test_a_claude_session_outside_the_default_folders_is_asked_after_in_its_own(monkeypatch):
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    for home, own in (("/work/rye", True), (f"{Path.home()}/.claude-rye", False),
+                      (f"{Path.home()}/.claude", False)):
+        entry = {"session_id": "s-1", "harness": "claude", "source": f"{home}/projects/p/s-1.jsonl"}
+        monkeypatch.setattr(agent_history, "_run", lambda *_, env=None, e=entry: {
+            **e, **({"running": env["CLAUDE_CONFIG_DIR"]} if env else {})})
+        assert agent_history.get("s-1").get("running") == (home if own else None)
+    # The last is in a default folder: what counts is the copy in the account it resumes on,
+    # also where the first look covered that one, as it can't say which copy is open.
+    for account in ("/work/rye", f"{Path.home()}/.claude-rye"):
+        assert agent_history.get("s-1", account)["running"] == account
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", "/work/one")  # the daemon's own: all it looks in
+    assert agent_history.get("s-1")["running"] == f"{Path.home()}/.claude"
+
+
 def test_a_codex_session_its_own_account_cannot_answer_for_is_unknown(monkeypatch):
     """Another CODEX_HOME's threads never show as open, so "not running" there is no answer."""
     entry = {"session_id": "s-1", "harness": "codex",

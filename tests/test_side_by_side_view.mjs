@@ -37,7 +37,7 @@ test("compare mode adds the tapped agents to one run", { skip }, async () => {
     assert.match(warned, /happens twice/); assert.match(warned, /2 uncommitted changes/);
     await page.dispatchEvent("#compare-go", "click");
     await page.waitForFunction(() => document.getElementById("compare-why").textContent === "disk full");
-    assert.deepEqual(sent.slice(1), [["many", { cwd: "/work/shop-api", prompt: "Sort the rows", entries: [{ launcher: "Claude", model: "example/large-2" }, { launcher: "Freehand", model: "example/small-2" }], seen: ["7be41c09d2", 2] }]]);
+    assert.deepEqual(sent.slice(1), [["many", { cwd: "/work/shop-api", prompt: "Sort the rows", entries: [{ launcher: "Claude", model: "example/large-2" }, { launcher: "Freehand", model: "example/small-2" }], seen: ["7be41c09d2", 2], usual: { claude: "~/.claude", codex: "~/.codex" } }]]);
 
     await page.click("#compare-past"); // the way to a run the list no longer shows
     await page.waitForSelector(".sbs-entry");
@@ -69,6 +69,70 @@ test("a launcher may be named as any word, and an archived page only leaves its 
       return list.ok ? (await list.json()).runs.map((r) => r.entries.map((e) => e.pages.length)) : list.status;
     });
     assert.deepEqual(left[0], [1, 1, 0]);
+  } finally { await api.close(); }
+});
+
+test("each agent in a comparison can be put on an account of its own", { skip }, async () => {
+  const api = await demo.startDemo(undefined, { TMUXRC_DEMO_ACCOUNTS: "2" });
+  try {
+    const sent = [], page = await api.open(demo.PHONE, "light"), pick = (n, what) => page.locator(`[data-${what}="${n}"]`);
+    await page.route("**/api/launchers/models", (r) => { const { launcher, account } = r.request().postDataJSON(); return r.fulfill({ json: { models: ["example/large-2", ...(account ? [] : [`example/${launcher.toLowerCase()}-only`])] } }); });
+    await page.route("**/api/side-by-side", (r) => { if (r.request().method() === "GET") return r.fallback(); sent.push(r.request().postDataJSON().entries); return r.fulfill({ status: 409, json: { detail: "Claude: that account is no longer signed in here." } }); });
+    await page.click("#new-window"); await page.waitForSelector("#launch-dialog .acct-picker", { state: "attached" });
+    await page.click("#launch-several");
+    await page.fill("#compare-dir", "/work/shop-api"); await page.fill("#compare-prompt", "Sort the rows");
+    for (const name of ["Claude", "Claude", "Codex"]) await page.click(`#launch-choices button:has-text("${name}")`);
+    await page.waitForSelector('#compare-go[aria-disabled="false"]');
+    // What it gets unasked is named, and listed once; Codex, with one account, has no choice.
+    await page.waitForFunction(() => /Work/.test(document.querySelector('[data-account="1"]')?.textContent));
+    assert.deepEqual(await pick(1, "account").locator("option").allTextContents(), ["Default account (Work)", "Personal"]);
+    assert.equal(await pick(2, "account").count(), 0);
+    // Another account has its own models: one it lacks goes, one it has stays.
+    await pick(0, "model").selectOption("example/large-2"); await pick(1, "model").selectOption("example/claude-only");
+    for (const n of [0, 1]) await pick(n, "account").selectOption({ label: "Personal" });
+    await page.waitForFunction(() => [0, 1].every((n) => document.querySelector(`[data-model="${n}"]`)?.options.length === 2));
+    assert.deepEqual([await pick(0, "model").inputValue(), await pick(1, "model").inputValue()], ["example/large-2", ""]);
+    await pick(1, "account").selectOption("");
+    // Not read (a new folder asks again), the model chosen stays, for Start to check.
+    let down = true;
+    await page.route("**/api/launchers/models", (r) => down && r.request().postDataJSON().account ? r.fulfill({ status: 502, json: { detail: "down" } }) : r.fulfill({ json: { models: ["example/large-2"] } }));
+    await page.fill("#compare-dir", "/work/docs-site"); await page.locator("#compare-dir").blur();
+    await page.waitForFunction(() => document.querySelector('[data-model="1"]') && !document.querySelector('[data-model="0"]') && /Default model/.test(document.querySelector(".sbs-pick small").textContent));
+    await pick(0, "account").selectOption(""); await pick(0, "model").selectOption("example/large-2");
+    await pick(0, "account").selectOption({ label: "Personal" });
+    await page.waitForFunction(() => document.querySelector('[data-model="0"]')?.value === "example/large-2" && document.getElementById("compare-go").getAttribute("aria-disabled") === "false");
+    down = false;
+    // Signed out by the time Start is tapped: said, and still the account shown.
+    await page.route("**/api/accounts", async (r) => { const d = await (await r.fetch()).json(); d.profiles.find((p) => p.name === "Personal").signed_in = false; await r.fulfill({ json: d }); });
+    await page.click("#compare-go");
+    await page.waitForFunction(() => /Signed out/.test(document.querySelector('[data-account="0"]')?.textContent));
+    assert.match(await page.textContent("#compare-why"), /no longer signed in here/);
+    assert.deepEqual(await pick(0, "account").locator("option").allTextContents(), ["Default account (Work)", "Signed out"]);
+    assert.equal(await pick(0, "account").inputValue(), "~/.claude-personal");
+    assert.equal(await pick(1, "account").count(), 0); // one login left: no choice
+    await pick(0, "account").selectOption(""); // but the way back to it
+    await page.waitForFunction(() => !document.querySelector("[data-account]"));
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.drop), "0");
+    // The folder's default is another login by now: its models are asked for anew, and the one
+    // signed in is a choice again.
+    await page.route("**/api/side-by-side/source", async (r) => { const d = await (await r.fetch()).json(); d.accounts.claude = "~/.claude-gone"; await r.fulfill({ json: d }); });
+    const anew = page.waitForRequest("**/api/launchers/models");
+    await page.click("#compare-go"); await anew;
+    await page.waitForFunction(() => document.querySelector('[data-account="0"]'));
+    assert.deepEqual(await pick(0, "account").locator("option").allTextContents(), ["Default account", "Work"]);
+    const ask = (account) => page.request.post(new URL("/api/launchers/models", page.url()).href, { headers: { Origin: new URL(page.url()).origin }, data: { launcher: "Claude", account } }).then((r) => r.status());
+    assert.deepEqual([await ask("~/.claude-personal"), await ask("~/.codex")], [200, 502]); // the server's own answer
+    assert.deepEqual(sent.slice(0, 1), [[{ launcher: "Claude", model: "example/large-2", account: "~/.claude-personal" }, { launcher: "Claude", model: null }, { launcher: "Codex", model: null }]]);
+  } finally { await api.close(); }
+});
+
+test("a card names the account chosen for it, and only then", { skip }, async () => {
+  const api = await demo.startDemo(undefined, { TMUXRC_DEMO_ACCOUNTS: "2" });
+  try {
+    const page = await api.open(demo.PHONE, "light", "#view=compare", undefined, (page) => page.route("**/api/side-by-side", async (r) => {
+      const d = await (await r.fetch()).json(); d.runs.find((x) => x.pick == null).entries[0].account = "~/.claude-personal"; await r.fulfill({ json: d }); }));
+    await page.waitForFunction(() => /Personal/.test(document.querySelector(".sbs-entry h3")?.textContent));
+    assert.deepEqual(await page.locator(".sbs-entry h3").allTextContents(), ["OpenCode · Large 2 · Personal", "OpenCode · Small 2", "Codex · GPT Example"]);
   } finally { await api.close(); }
 });
 
