@@ -56,6 +56,11 @@ export const AGENTS = {
     "commands": ["agy", "antigravity"], "resume": "/resume", "wheel": true, "multiVendor": true,
     "prompted": true, "prompt": ["--prompt-interactive"], "models": ["models"]
   },
+  "grok": {
+    "label": "Grok", "desc": "xAI Grok Build CLI", "icon": "/grok.svg",
+    "commands": ["grok", "gork"],
+    "install": {"script": "https://x.ai/cli/unified/install.sh"}, "login": true
+  },
   "devin": {
     "label": "Devin", "desc": "Devin CLI", "icon": "/devin.svg", "commands": ["devin"],
     "install": {"script": "https://cli.devin.ai/install.sh"}, "login": true
