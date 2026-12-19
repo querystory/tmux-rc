@@ -1170,13 +1170,16 @@ _replies: dict[str, list[str]] = {}  # by question text: one call per question, 
 def _reply_options(prompt: str, replies_fn) -> list[str]:
     """The model's reply buttons for `prompt`, or [] without a model or on an unusable
     answer (not cached: retried when the screen next changes or the daemon restarts, since
-    an unchanged screen is never re-parsed). Only an accept and a decline are asked for, so
-    a longer answer keeps its first (the accept) and last (the decline)."""
+    an unchanged screen is never re-parsed). Only an accept starting "Yes" and a decline
+    starting "No" are asked for, so those are what is kept, in that order."""
     if prompt not in _replies and replies_fn:
         reply = replies_fn(_REPLIES_SYSTEM, prompt)
         if isinstance(reply, dict) and isinstance(reply.get("options"), list):
             got = _clean_options(reply["options"], prompt)
-            got = got[:1] + got[-1:] if len(got) > 2 else got
+            firsts: dict[str, str] = {}
+            for option in got:
+                firsts.setdefault(_words(option)[0], option)
+            got = [firsts[w] for w in ("yes", "no") if w in firsts]
             if len(got) != 1 and (got or not reply["options"]):  # lone or all-junk: unusable
                 if len(_replies) > 256:
                     _replies.clear()
@@ -1702,9 +1705,9 @@ def classify(  # noqa: PLR0913
             and (options := _reply_options(
                 _card_line(question.get("ask"), ASK_MAX) or asked.strip(), replies_fn))):
         question["options"] = options
-        # An offer that is a button's opening answer ("no" beside "No, wait") is that
-        # answer again; "publish" beside "Publish and notify" is a different reply.
-        heads = [_words(o.split(",")[0]) for o in options]
+        # A one-word offer that opens a button ("no" beside "No, wait") is that answer
+        # again; "publish" beside "Yes, publish and notify" is a different reply.
+        heads = [_words(o)[:1] for o in options]
         if offers := [o for o in result.pop("offers", ()) if _words(o) not in heads]:
             result["offers"] = offers
     if result.get("tool") == "claude" and _tabbed_panel_open(visible):

@@ -1924,9 +1924,9 @@ def _ask(replies_fn, model_q=None, message=ASK):
 
 def test_closing_question_gets_model_replies_accept_then_decline_once(replies):
     make, calls = replies
-    answer = {"options": ["Yes, do both", "Yes, but check before merging", "Hold off", ASK]}
+    answer = {"options": ["Yes, do both", "No, hold off", "Yes, but check before merging", ASK]}
     for _ in range(2):
-        assert _ask(make(answer))["options"] == ["Yes, do both", "Hold off"]
+        assert _ask(make(answer))["options"] == ["Yes, do both", "No, hold off"]
     assert calls == [ASK]  # one call per distinct question, and it sees only the question
 
 
@@ -1982,24 +1982,27 @@ def test_a_handed_over_command_gets_no_reply_buttons(replies):
 def test_an_offer_that_is_a_reply_buttons_opening_answer_is_dropped(replies):
     make, _ = replies
     ask = 'You said "No, not yet" before. Say "push" and I will. Should I publish it now?'
-    def read(offers):
+    def read(offers, buttons=("Yes, publish it", "No, wait")):
         model = {"question": {"prompt": "Should I publish it now?", "answer_style": "text"},
                  "offers": offers}
         return classify(_pane("claude"), _auto_screen(ask), _llm(model),
-                        replies_fn=make({"options": ["Yes, publish it", "No, wait"]}))
+                        replies_fn=make({"options": list(buttons)}))
     assert read(["no", "push"])["offers"] == ["push"]
     assert "offers" not in read(["No"])
     assert read(["No, not yet"])["offers"] == ["No, not yet"]  # says more than "No"
+    assert read(["no", "push"], ["Yes, publish it", "No thanks"])["offers"] == ["push"]
 
 
 def test_only_the_accept_and_decline_survive_and_a_lone_option_is_unusable(replies):
     make, calls = replies
     five = {"options": ["Yes, all", "Yes, but check a", "Check b", "Check c", "No"]}
     assert _ask(make(five))["options"] == ["Yes, all", "No"]
+    late = {"options": ["No", "Yes, publish it", "Yes, but wait for approval"]}
+    assert _ask(make(late), message="Should I go?")["options"] == ["Yes, publish it", "No"]
     assert "options" not in _ask(make({"options": ["Yes"]}), message="Should I stop?")
     assert "options" not in _ask(make({"options": ["Yes"]}), message="Should I stop?")
     assert "options" not in _ask(make({"options": ["\x1b", ""]}), message="Should I stop?")
-    assert len(calls) == 4  # neither the lone option nor all-junk was cached
+    assert len(calls) == 5  # neither the lone option nor all-junk was cached
 
 
 def test_reply_options_are_sanitized(replies):
