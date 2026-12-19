@@ -28,6 +28,8 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from functools import cached_property
 
+from .agents import PROCESS_TOOLS
+
 logger = logging.getLogger(__name__)
 
 _HOST = socket.gethostname()
@@ -248,14 +250,7 @@ _GENERIC_NAMES = {
     # agents self-names into a wall of "claude" / "codex" rows that identify nothing.
     # Someone who genuinely wants a window called "claude" is better served by the
     # qualified fallback than by three rows sharing one heading.
-    "claude",
-    "codex",
-    "gemini",
-    "agy",
-    "antigravity",
-    "opencode",
-    "omp",
-    "freehand",
+    *PROCESS_TOOLS,
     "aider",
 }
 
@@ -1250,6 +1245,11 @@ INTERPRETERS = ("bun", "node")  # an agent installed through npm or bun runs as 
 def is_interpreter(cmd: str) -> bool:
     """Whether `cmd` is a runtime (bun, node, python/python3/python3.x) that may host an agent."""
     return cmd in INTERPRETERS or cmd == "python" or cmd.startswith("python3")
+
+
+def executable(pid: int | str) -> str:
+    """The name a process runs under, as tmux's pane_current_command gives the foreground's."""
+    return os.path.basename(proc_read(pid, "cmdline").partition("\0")[0])
 
 
 def program(pid: int | str) -> str:

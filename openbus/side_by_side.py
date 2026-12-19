@@ -31,6 +31,7 @@ from . import (
     tmux,
     transcript,
 )
+from .agents import AGENTS
 
 logger = logging.getLogger(__name__)
 MOST = 4  # entries in a run: each is a full agent on the user's own plan, and a card on a phone
@@ -39,19 +40,6 @@ PROMPT_BYTES = 12_000  # tmux refuses a command over 16 KB, and the prompt trave
 MODELS_TTL = 600
 PROC = Path("/proc")
 RETRY, YOUNG = 60, 86400  # seconds between looks for an entry's transcript, and until when
-# How each agent takes an opening prompt and stays interactive (the flags before it), and
-# the arguments that make it list its own models. Every one of them takes `--model`.
-AGENTS = {
-    "claude": ([], ["-p", "--safe-mode", "--verbose", "--no-session-persistence",
-                    "--strict-mcp-config", "--input-format", "stream-json",
-                    "--output-format", "stream-json"]),
-    "codex": ([], ["debug", "models"]),
-    "freehand": ([], ["models"]),
-    "gemini": ([], ["--list-models", "--output-format", "json"]),
-    "omp": ([], ["models", "--json"]),
-    "opencode": (["--prompt"], ["models"]),
-    "antigravity": (["--prompt-interactive"], ["models"]),
-}
 # It opens on a word of ours: an agent reads an argument starting with "-", as a bullet list
 # does, as an option, and exits.
 PROMPT = ("Task:\n\n{prompt}\n\n---\nYou are in a new git worktree of this repository, on a branch "
@@ -239,7 +227,8 @@ def _git(cwd: str | Path, *args: str, env: dict | None = None, wait: float = 120
 
 def solo(entry: dict) -> str | None:
     """Why a launcher cannot join a run, or None."""
-    return None if entry["icon"] in AGENTS else "takes no opening prompt, so it can't be compared"
+    return None if "prompt" in AGENTS.get(entry["icon"], {}) else \
+        "takes no opening prompt, so it can't be compared"
 
 
 def home(repo: str) -> str:
@@ -328,7 +317,7 @@ def models(entry: dict, cwd: str, config: str | None = None,
     as for its reviewer: in that project even once its checkout is gone."""
     if entry.get("models"):
         return entry["models"]
-    if entry["icon"] not in AGENTS:
+    if "models" not in AGENTS.get(entry["icon"], {}):
         return []
     with contextlib.suppress(ValueError):  # no repository: create refuses it anyway
         cwd = _git(cwd, "rev-parse", "--show-toplevel").strip()  # what create opens near
@@ -353,9 +342,9 @@ def _listed(command: str, icon: str, cwd: str, env: tuple, _when: int) -> list[s
     # Claude's SDK initialization returns its picker. Close stdin after that one control
     # request: no user message, model turn, or session to resume.
     request = '{"type":"control_request","request_id":"1","request":{"subtype":"initialize"}}\n'
-    out = subprocess.run(mentions.argv(command, *AGENTS[icon][1]), capture_output=True, text=True,
-                         timeout=30, check=True, env=dict(env), cwd=cwd,
-                         input=request if icon == "claude" else "").stdout
+    out = subprocess.run(mentions.argv(command, *AGENTS[icon]["models"]),
+                         capture_output=True, text=True, timeout=30, check=True,
+                         env=dict(env), cwd=cwd, input=request if icon == "claude" else "").stdout
     if icon == "claude":
         for line in out.splitlines():
             event = json.loads(line)
@@ -461,7 +450,7 @@ def _open(run_id: str, n: int, launcher: dict, model: str | None, at: dict, repo
     run = get(run_id)
     started = _window(launcher, model, everyone(run)[n] | at,
                       str(n + 1) if n < len(run["entries"]) else "Review", repo,
-                      *AGENTS[launcher["icon"]][0], prompt)
+                      *AGENTS[launcher["icon"]]["prompt"], prompt)
     try:
         return change(run_id, lambda r: everyone(r)[n].update(started))
     except OSError:  # an agent the record can't name could never be found or closed from it
