@@ -25,11 +25,11 @@ under what works.
 | Gemini CLI | 2 of 4 | Plan usage; Resume opens its own picker | Indexed history, back after a reboot. Google ended it for consumer plans in June 2026, so no new work is planned | |
 | GitHub Copilot CLI | 2 of 4 with the PR | Name and icon; Yes and "don't ask again" land | A tapped No may only move the highlight: check it, then press Enter in the Keys row. Side by side misnames it | [#907](https://github.com/querystory/tmux-rc/pull/907) |
 | Qwen Code | 2 of 4 with the PR | Name and icon; permission and multiple-choice taps land | An error can show as a question | [#908](https://github.com/querystory/tmux-rc/pull/908) |
-| pi | 1 of 4 with the PRs | Its state and questions; Yes and No land | The card calls it omp | [#906](https://github.com/querystory/tmux-rc/pull/906), [#912](https://github.com/querystory/tmux-rc/pull/912) |
+| pi | 1 of 4 with the PR | Its state and questions; Yes and No land | The card calls it omp | [#912](https://github.com/querystory/tmux-rc/pull/912) |
 | Goose | 1 of 4 with the PR | Permission taps land | Not named; the card leaves out the command it asks about | [#912](https://github.com/querystory/tmux-rc/pull/912) |
-| Cline | 1 of 4 with the PR | Permission taps land while its spinner moves | Many permission boxes show no buttons; not named | [#909](https://github.com/querystory/tmux-rc/pull/909) |
-| Mistral Vibe | 1 of 4 with the PR | Permission taps land while its spinner moves | Multiple choice lands about half the time; not named | [#909](https://github.com/querystory/tmux-rc/pull/909) |
-| Hermes Agent | 1 of 4 with the PR | Permission taps land while its spinner moves | Multiple choice shows but can't be tapped; not named | [#909](https://github.com/querystory/tmux-rc/pull/909) |
+| Cline | 1 of 4 | Permission taps land while its spinner moves | Many permission boxes show no buttons; not named | |
+| Mistral Vibe | 1 of 4 | Permission taps land while its spinner moves | Multiple choice lands about half the time; not named | |
+| Hermes Agent | 1 of 4 | Permission taps land while its spinner moves | Multiple choice shows but can't be tapped; not named | |
 | Grok Build | 2 of 4 | Name, icon and a place in the **+** menu; installs with x.ai's unified installer | That installer also adds `agent` and `cursor-agent`, so tmux-rc names Grok only by `grok` or `gork` | |
 | Devin, Amp, Droid, Kiro, Auggie | Named, untested, with the PR | Name, icon and a place in the **+** menu, from each vendor's docs | Never run here: each needs a vendor account, so no level is claimed | [#927](https://github.com/querystory/tmux-rc/pull/927) |
 
