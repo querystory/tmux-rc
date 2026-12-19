@@ -180,6 +180,7 @@ class Board:
         `every` seconds after the last: a place that shows a PR or two can wait longer. With
         `rows` None, as the scan has yet to finish, none starts: without its clone, a PR's commits
         are unknown and its state comes out wrong."""
+        every = min(every, EVERY) if self._pending() else every  # to see a merge land
         if rows is not None and time.time() >= self._looked + every \
                 and not self._stopping.is_set() \
                 and (self._looking is None or self._looking.done()):
