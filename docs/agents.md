@@ -62,4 +62,6 @@ Each of these was tried on the real program unless noted.
 - **Aider:** not planned while its releases have stopped; the last was in February 2026.
 - **Cursor:** no separate entry. cursor.com/cli now points to x.ai's unified installer, and an
   installed Cursor CLI switches its `agent` and `cursor-agent` links to Grok Build's binary on
-  first use, so the Grok Build row covers it.
+  first use, so the Grok Build row covers it once started as `grok` (or Grok in the **+**
+  menu): a pane started as `agent` or `cursor-agent` runs the same binary but is not named
+  Grok, since those names are other programs' too.
