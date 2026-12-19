@@ -40,8 +40,9 @@ def tap(tmp_path, monkeypatch, request):
 
     def respawn(*a):
         sent.append(a)
-        respawned(*a)
+        done = respawned(*a)
         go.then()
+        return done
     respawned = tmux.respawn
     monkeypatch.setattr(tmux, "respawn", respawn)
 
@@ -100,7 +101,7 @@ def test_a_tap_once_it_is_done_starts_a_fresh_one_in_the_same_pane_and_nobody_el
     help_session._asked = 0.0
     assert tap(activity="idle") == (pane, "again")
     assert tap(activity="idle") == (pane, "working")  # the second of two quick taps
-    assert [s[:2] for s in tap.sent] == [first]
+    assert [(s[0], s[3]) for s in tap.sent] == [first]
     again = help_session.session()  # the same pane, still marked, a new process with the brief
     assert again[0] == pane and again[1] != first[1]
     assert "help_prompt.txt" in tmux.run("display-message", "-p", "-t", pane,
@@ -125,8 +126,7 @@ def test_a_note_never_claims_another_makers_page(tmp_path):
 
 def test_it_restarts_only_the_process_it_found(tap):
     pane, _ = tap()
-    with pytest.raises(tmux.PaneChangedError):
-        tmux.respawn(pane, "1", ["sleep", "30"], str(tap.work))
+    assert not tmux.respawn(pane, ["sleep", "30"], str(tap.work), "1")
     assert help_session.session()[1] == tmux.pane_pid(pane)
 
 

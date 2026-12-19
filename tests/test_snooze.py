@@ -203,7 +203,7 @@ def test_push_uses_wall_clock_and_rechecks_live_snooze(tmp_path: Path):
     mono += push.SETTLE_SECONDS + 1
     mgr.evaluate()
     assert sender.send.call_count == 0
-    assert not store.told("%4:100", "t1")
+    assert not store.told("t1")
 
     # Once wall passes until (while snapshot STILL carries stale snooze dict), push fires.
     wall += 61
@@ -211,7 +211,7 @@ def test_push_uses_wall_clock_and_rechecks_live_snooze(tmp_path: Path):
     mono += push.SETTLE_SECONDS + 1
     mgr.evaluate()
     assert sender.send.call_count == 1
-    assert store.told("%4:100", "t1")
+    assert store.told("t1")
 
     # If a concurrent snooze lands before enqueue, the live is_snoozed recheck blocks sending.
     mgr.forget_turn("%4", "100")
@@ -221,7 +221,7 @@ def test_push_uses_wall_clock_and_rechecks_live_snooze(tmp_path: Path):
     mono += push.SETTLE_SECONDS + 1
     mgr.evaluate()
     assert sender.send.call_count == 1
-    assert not store.told("%4:100", "t1")
+    assert not store.told("t1")
 
 
 def test_http_snooze_wake_and_reply_delivery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

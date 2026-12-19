@@ -5,10 +5,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
+import { AGENTS } from "../web/m/agents.js";
 
 const read = (file) => readFileSync(new URL(`../web/m/${file}`, import.meta.url), "utf8");
 const cut = (source, from, to) => source.slice(source.indexOf(from), source.indexOf(to, source.indexOf(from)) + to.length);
-const model = vm.createContext({ parseHash: () => ({}) });
+const model = vm.createContext({ parseHash: () => ({}), AGENTS });
 vm.runInContext(read("pane-model.js").replace(/^import .*$/gm, "").replace(/^export /gm, "") + "\nObject.assign(this, { needsYou, isRunning, isRecent, newestFirst, pinnedOf, FILTERS });", model);
 const { needsYou, isRunning, isRecent, newestFirst, pinnedOf, FILTERS } = model;
 
