@@ -1,4 +1,4 @@
-.PHONY: dev run test lint fmt docs docs-dev docs-check docs-clean install-units install-agent-hooks doctor install-apparmor digest digest-eval install-digest install-pr-steward demo screenshots screenshots-diff mock mock-check mock-live
+.PHONY: dev run test lint fmt docs docs-dev docs-check docs-clean install-units install-agent-hooks doctor install-apparmor digest digest-eval install-digest install-pr-steward demo screenshots screenshots-diff mock mock-check mock-live llm-costs
 
 # Dev server with auto-reload on source changes. Reload restarts the process (the
 # watcher's in-memory cache resets and rebuilds from tmux within a couple ticks — safe,
@@ -109,6 +109,10 @@ test:
 # reflowing them would bury real diffs under whitespace churn.
 lint:
 	uv run ruff check .
+
+# Each LLM feature's monthly cost at this machine's usage; private (AGENTS.md).
+llm-costs:
+	uv run python -m scripts.llm_costs $(ARGS)
 
 fmt:
 	uv run ruff check --fix .
