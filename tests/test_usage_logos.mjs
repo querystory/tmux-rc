@@ -37,9 +37,10 @@ test("Plan usage names each account's provider, even under one name", { skip: !d
       return `${provider} ${r.text.replace(ending, "")}`;
     }).sort();
     // A row per quota, an account once in the menu: Antigravity's two families, each Claude plan's Fable.
-    const ACCOUNTS = [`antigravity ${demo.AGY_EMAIL}`, "claude Personal", "claude Work", "codex Work", "gemini Gemini CLI"];
-    const ALL = [`antigravity ${demo.AGY_EMAIL} · Claude & GPT`, `antigravity ${demo.AGY_EMAIL} · Gemini`, "claude Personal", "claude Personal · Fable",
-      "claude Work", "claude Work · Fable", "codex Work", "gemini Gemini CLI"];
+    // A provider with several accounts names them; its only one is named by its quota, or the provider.
+    const ACCOUNTS = ["antigravity Antigravity", "claude Personal", "claude Work", "codex Codex", "gemini Gemini CLI"];
+    const ALL = ["antigravity Claude & GPT", "antigravity Gemini", "claude Personal", "claude Personal · Fable",
+      "claude Work", "claude Work · Fable", "codex Codex", "gemini Gemini CLI"];
     assert.deepEqual(await read(weekly.locator(".uv-pick"), "", true), ALL);
     await page.click(".uv-filter summary");
     assert.deepEqual(await read(page.locator(".uv-filter .acct-opt:not([data-id=''])")), ACCOUNTS);

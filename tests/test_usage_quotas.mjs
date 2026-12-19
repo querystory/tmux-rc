@@ -10,24 +10,24 @@ const demo = await import("../scripts/demo_browser.mjs").catch(() => null);
 test("Plan usage folds each quota into its window's chart, and a row picks one out", { skip: !demo && "no Playwright" }, async () => {
   const api = await demo.startDemo();
   try {
-    const A = demo.AGY_EMAIL, page = await api.open(demo.PHONE, "light", "#view=usage", undefined, (p) => demo.editAccounts(p));
+    const page = await api.open(demo.PHONE, "light", "#view=usage", undefined, (p) => demo.editAccounts(p));
     const weekly = page.locator(".uv-card", { has: page.locator("h3", { hasText: /^Weekly 7d$/ }) });
     await weekly.locator(".uv-chart canvas").waitFor();
     assert.deepEqual(await page.locator(".uv-card h3").allTextContents(), ["5-hour 5h", "Weekly 7d"]); // no Weekly Fable
     const rows = weekly.locator(".uv-pick");
     assert.deepEqual((await rows.allTextContents()).map((t) => t.trim()).sort(),
-      ["Codex", "Work", "Work · Fable", `${A} · Claude & GPT`, `${A} · Gemini`]);
+      ["Claude", "Claude & GPT", "Codex", "Fable", "Gemini"]); // each provider's only account: its quota, or the provider
     // One account, one colour; its quotas by their lines, the plain one solid.
     // Each one's lines: its earlier windows, its current one, its forecast.
     const lines = () => weekly.locator(".uv-chart").evaluate((el) => window.echarts.getInstanceByDom(el).getOption().series
       .filter((s) => s.type === "line" && s.name).reduce((o, s) => ({ ...o, [s.name]: [...o[s.name] || [], s.lineStyle] }), {}));
     let style = await lines();
-    assert.equal(style["Work · Fable"][0].color, style.Work[0].color);
-    assert.equal(style[`${A} · Gemini`][0].color, style[`${A} · Claude & GPT`][0].color);
-    assert.equal(style.Work[0].type, "solid");
+    assert.equal(style.Fable[0].color, style.Claude[0].color);
+    assert.equal(style.Gemini[0].color, style["Claude & GPT"][0].color);
+    assert.equal(style.Claude[0].type, "solid");
     for (const i of [0, 2]) { // the line and its forecast, each its own
-      assert.notDeepEqual(style["Work · Fable"][i].type, style.Work[i].type);
-      assert.notDeepEqual(style[`${A} · Gemini`][i].type, style[`${A} · Claude & GPT`][i].type);
+      assert.notDeepEqual(style.Fable[i].type, style.Claude[i].type);
+      assert.notDeepEqual(style.Gemini[i].type, style["Claude & GPT"][i].type);
     }
     // Picked out: pressed, the rest dimmed, and the touch reading is its alone.
     const fable = rows.filter({ hasText: "Fable" }), touch = async (on = page) => {
@@ -42,11 +42,22 @@ test("Plan usage folds each quota into its window's chart, and a row picks one o
     await fable.click();
     assert.equal(await fable.getAttribute("aria-pressed"), "true");
     style = await lines();
-    assert.ok(style.Work[0].opacity < style["Work · Fable"][0].opacity / 2, JSON.stringify(style));
-    assert.deepEqual(await touch(), ["Work · Fable"]);
+    assert.ok(style.Claude[0].opacity < style.Fable[0].opacity / 2, JSON.stringify(style));
+    assert.deepEqual(await touch(), ["Fable"]);
     await fable.click(); // a second tap lets go
     assert.equal(await fable.getAttribute("aria-pressed"), "false");
     assert.equal((await touch()).length, 5);
+    // A quota row keeps focus over redraws that change nothing ("All accounts" again, clicked without
+    // moving focus), before a pick and after one made by keyboard, so a second Enter lets go.
+    const redraw = () => page.locator(".uv-filter .acct-opt[data-id='']").evaluate((el) => el.click());
+    await rows.first().focus();
+    await redraw();
+    assert.ok(await rows.first().evaluate((el) => el === document.activeElement), "focus kept");
+    await page.keyboard.press("Enter");
+    await redraw();
+    assert.ok(await rows.first().evaluate((el) => el === document.activeElement && el.ariaPressed === "true"), "focus kept after a pick");
+    await page.keyboard.press("Enter");
+    assert.equal(await rows.first().getAttribute("aria-pressed"), "false");
     // A filter saved when a Google login's id carried its family, beside a Codex pick: both still picked.
     const old = await api.open(demo.PHONE, "light", "#view=usage", undefined, async (p) => {
       await demo.editAccounts(p);
@@ -102,22 +113,20 @@ test("Plan usage folds each quota into its window's chart, and a row picks one o
     await nested.reload();
     await nested.click(".uv-filter summary");
     assert.deepEqual(await pressed(), ["codex ~/.codex", LONG]);
-    // A quota row keeps focus over redraws that change nothing ("All accounts" again, clicked without
-    // moving focus), before a pick and after one made by keyboard, so a second Enter lets go.
-    const redraw = () => page.locator(".uv-filter .acct-opt[data-id='']").evaluate((el) => el.click());
-    await rows.first().focus();
-    await redraw();
-    assert.ok(await rows.first().evaluate((el) => el === document.activeElement), "focus kept");
-    await page.keyboard.press("Enter");
-    await redraw();
-    assert.ok(await rows.first().evaluate((el) => el === document.activeElement && el.ariaPressed === "true"), "focus kept after a pick");
-    await page.keyboard.press("Enter");
-    assert.equal(await rows.first().getAttribute("aria-pressed"), "false");
-    // A long account name: its row truncates the name, never the quota or the reset, and so does its touch reading.
-    const long = await api.open(demo.PHONE, "light", "#view=usage", undefined, (p) => demo.editAccounts(p, (data) => {
-      for (const a of data.profiles) if (a.provider === "claude") a.name = "a-rather-long-account-name@example.com";
-    }));
-    const row = long.locator(".uv-card").nth(1).locator(".uv-read", { hasText: "Fable" });
+    // A long account name, beside a second Claude account so the names show: its row truncates the
+    // name, never the quota or the reset, and so does its touch reading.
+    const long = await api.open(demo.PHONE, "light", "#view=usage", undefined, async (p) => {
+      await demo.editAccounts(p, (data) => {
+        const work = data.profiles.find((a) => a.provider === "claude");
+        data.profiles.push({ ...work, dir: "~/.claude-two", tilde: "~/.claude-two", name: "Two", label: "Two", color: 4, default: false });
+        work.name = "a-rather-long-account-name@example.com";
+      });
+      await p.route("**/api/usage*", async (route) => {
+        const response = await route.fetch(), data = await response.json(), work = data.accounts.find((a) => a.provider === "claude");
+        await route.fulfill({ response, json: { ...data, accounts: [...data.accounts, { ...work, dirs: ["~/.claude-two"] }] } });
+      });
+    });
+    const row = long.locator(".uv-card").nth(1).locator(".uv-read", { hasText: /a-rather.*Fable/ });
     await row.locator(".uv-pick").click();
     await touch(long);
     const shown = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.right <= innerWidth && el.scrollWidth <= el.clientWidth + 1; };

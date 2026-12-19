@@ -1435,7 +1435,7 @@ button.picked:is(:disabled, [aria-disabled="true"]) { opacity: 1; }
 .uv-pick, .uv-pick:not(:disabled):hover { display: inline-flex; align-self: center; min-height: 0; padding: 6px 0; margin: -6px 0; background: none; border-radius: 999px; } /* the chip's size, a taller target */
 .uv-pick[aria-pressed="true"] .acct-badge { background: color-mix(in srgb, var(--a) 26%, transparent); border-color: var(--a); } /* the chart's bands follow it */
 .uv-q { flex: none; white-space: pre; color: var(--fg); } /* the quota, after its account's chip */
-.uv-dash { flex: none; align-self: center; margin-left: 6px; } /* its line, as drawn */
+.uv-dash { flex: none; align-self: center; margin-right: 6px; } /* its line, as drawn, leading so every row's lines line up */
 .uv-iso .uv-read:not(:has([aria-pressed="true"])) > * { opacity: 0.45; } /* the rows behind a picked one */
 .uv-read b { font-size: 18px; color: var(--fg); font-variant-numeric: tabular-nums; }
 .uv-read b.warn { color: var(--amber); }

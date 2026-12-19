@@ -9,6 +9,7 @@ import { load } from './atlas-charts.js';
 import { segmented } from './atlas.js';
 import { dismissable } from './header-picker.js';
 import { countdown, logo, NAMES, who } from './usage.js';
+import { badge } from './accounts.js';
 import { esc } from './pane-model.js';
 
 const H = 3600e3, D = 24 * H, NARROW = 700;
@@ -125,8 +126,8 @@ function readout(m, now, type) {
   const at = t => view.narrow ? clock(t, now).replace(/ ([AP])M$/, (_, x) => x.toLowerCase()) : clock(t, now);
   const reset = live ? `resets ${countdown(w.resets_at - now)}<span class="uv-at">, ${clock(w.resets_at, now)}</span>` : w.resets_at ? 'reset since this reading' : 'not started';
   const tip = [live && `resets ${stamp(w.resets_at)}`, m.as_of && `as of ${countdown(now - m.as_of)} ago`].filter(Boolean).join(' · ');
-  // The row's key, the chip with its quota and line, picks that series out (on a phone, anywhere on its row).
-  return `<span class="uv-read" title="${esc(tip)}"><button type="button" class="uv-pick" data-type="${esc(type)}" data-id="${esc(m.id)}" aria-pressed="false" aria-label="Pick out ${esc(m.name)} (${esc([NAMES[m.provider], m.dirs].filter(Boolean).join(', '))})">${m.chip}${m.quota ? `<span class="uv-q"> · ${esc(m.quota)}</span>` : ''}${swatch(m)}</button><b class="${level}">${Math.round(w.pct)}%</b>`
+  // The row's key, its line then its chip (and a quota beside an account's name), picks that series out (on a phone, anywhere on its row).
+  return `<span class="uv-read" title="${esc(tip)}"><button type="button" class="uv-pick" data-type="${esc(type)}" data-id="${esc(m.id)}" aria-pressed="false" aria-label="Pick out ${esc(m.name)} (${esc([NAMES[m.provider], m.dirs].filter(Boolean).join(', '))})">${swatch(m)}${m.chip}${m.who && m.quota ? `<span class="uv-q"> · ${esc(m.quota)}</span>` : ''}</button><b class="${level}">${Math.round(w.pct)}%</b>`
     + `<span class="uv-status">${w.limit_at > now && live ? `<span class="out">full ${at(w.limit_at)}</span> · ` : ''}${reset}</span></span>`;
 }
 
@@ -142,7 +143,7 @@ function strip(c, e) {
   const t = e.axesInfo?.[0]?.value, short = x => clock(x, view.now).replace(/ ([AP])M$/, (_, a) => a.toLowerCase());
   const on = view.narrow && c === view.touched && t != null;
   c.tipEl.hidden = !on;
-  if (on) c.tipEl.innerHTML = `<b>${short(t)}</b>${t > view.now ? ' forecast' : ''}${readings(c, t, view.now).map(({ m, v }) => ` <span>${key(m)}<em>${esc(m.own)}</em>${m.quota ? ` · ${esc(m.quota)}` : ''} ${Math.round(v)}%</span>`).join('')}`;
+  if (on) c.tipEl.innerHTML = `<b>${short(t)}</b>${t > view.now ? ' forecast' : ''}${readings(c, t, view.now).map(({ m, v }) => ` <span>${key(m)}${m.who ? `<em>${esc(m.who)}</em>${m.quota ? ` · ${esc(m.quota)}` : ''}` : esc(m.name)} ${Math.round(v)}%</span>`).join('')}`;
 }
 
 function option(card, extent, now, slider, css) {
@@ -214,7 +215,7 @@ export function renderUsageView(root, all, options) {
   const { now = Date.now(), refetch, icon } = options;
   if (!view) view = setup(root, refetch, icon);
   view.again = () => renderUsageView(root, all, options);
-  const ids = [...new Set(all.map(idOf))];
+  const ids = [...new Set(all.map(idOf))], solo = a => ids.filter(k => k.startsWith(`${a.provider} `)).length < 2;
   view.ids = ids; view.rowsOf = k => all.filter(a => idOf(a) === k).map(rowOf); // a login picked is its rows saved
   const on = ids.filter(k => chosen.some(r => mine(k, r, ids, view.rowsOf(k))));
   // An account's series colour, the same in the menu and the charts whatever the pick: its
@@ -227,7 +228,7 @@ export function renderUsageView(root, all, options) {
   const menu = '<div role="group" aria-label="Account"><div class="menu-sec">Account</div>'
     + '<button type="button" class="acct-opt" data-id=""><i class="acct-dot none"></i><span>All accounts</span></button>'
     + ids.map(k => { const a = all.find(x => idOf(x) === k);
-      return `<button type="button" class="acct-opt" data-id="${esc(k)}">${logo(a.provider, true)}<i class="acct-dot" style="--a:var(--acct-${colorOf(a)})"></i><span>${esc(nameOf(a))}</span></button>`; }).join('') + '</div>';
+      return `<button type="button" class="acct-opt" data-id="${esc(k)}">${logo(a.provider, true)}<i class="acct-dot" style="--a:var(--acct-${colorOf(a)})"></i><span>${esc(solo(a) ? NAMES[a.provider] : nameOf(a))}</span></button>`; }).join('') + '</div>';
   // Redrawn only when the accounts change, and the picks marked in place: a click on a redrawn
   // button would read as outside the menu, and close it.
   if (view.menuHtml !== menu) view.menu.innerHTML = view.menuHtml = menu;
@@ -239,8 +240,10 @@ export function renderUsageView(root, all, options) {
   // A meter per account, window and quota, grouped by window: Codex's week and Fable's sit in Weekly.
   const byType = {}, meters = accounts.flatMap(a => (a.windows || []).map(w => {
     const [span, quota] = quotaOf(a, w);
-    return { span, w, as_of: a.as_of, chip: a.chip, provider: a.provider, acct: idOf(a), id: JSON.stringify([idOf(a), quota]), quota, dirs: (a.dirs || []).join(', '),
-      own: nameOf(a), name: [nameOf(a), quota].filter(Boolean).join(' · '), color: css.getPropertyValue(`--acct-${colorOf(a)}`).trim(), ...teeth(w, now) };
+    // A provider's only account goes unnamed: its chip says the quota, or the provider.
+    const shown = solo(a) ? '' : nameOf(a), name = [shown, quota].filter(Boolean).join(' · ') || NAMES[a.provider];
+    return { span, w, as_of: a.as_of, provider: a.provider, acct: idOf(a), id: JSON.stringify([idOf(a), quota]), quota, dirs: (a.dirs || []).join(', '), who: shown, name,
+      chip: shown ? a.chip : badge({ color: colorOf(a), name, tilde: nameOf(a) }, '', logo(a.provider, true)), color: css.getPropertyValue(`--acct-${colorOf(a)}`).trim(), ...teeth(w, now) };
   }));
   for (const m of meters) {
     const mine = [...new Set(meters.filter(x => x.acct === m.acct).map(x => x.quota))].sort(); // one line per quota, the same in every chart
