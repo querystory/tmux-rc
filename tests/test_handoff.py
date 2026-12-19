@@ -624,6 +624,24 @@ def test_three_zone_selection_and_per_turn_truncation_flag():
     ev2, trunc2 = handoff.select_evidence(short)
     assert trunc2 is True and "[...cut...]" in ev2
 
+    # Long assistant tool sequence (> TURN_READ_CAP) MUST retain its latest tool output/failure
+    # through both _TurnBuffer and select_evidence().
+    buf = handoff._TurnBuffer()
+    buf.add("user", "Fix failing build")
+    buf.add("assistant", "OPENING_ANALYSIS: inspecting valve")
+    for k in range(25):
+        buf.add("assistant", f"[tool] step {k}: " + ("x" * 700))
+    buf.add("assistant", "[tool error] FINAL_FAILURE_MARKER: exit 1")
+    buf_turns, buf_trunc = buf.finish()
+    assert buf_trunc is True
+    assert "OPENING_ANALYSIS" in buf_turns[1][1]
+    assert "FINAL_FAILURE_MARKER" in buf_turns[1][1]
+    ev_tail, ev_trunc = handoff.select_evidence(
+        handoff.Source("claude", SID, "/srv/greenhouse", "Build", (), tuple(buf_turns), "", 20_000,
+                       truncated=buf_trunc),
+    )
+    assert ev_trunc is True and "FINAL_FAILURE_MARKER" in ev_tail
+
 
 def test_git_context_status_unknown_and_oversized_sections_preserve_closing(tmp_path, monkeypatch):
     assert handoff.git_context(str(tmp_path)) == {}
@@ -637,8 +655,16 @@ def test_git_context_status_unknown_and_oversized_sections_preserve_closing(tmp_
     subprocess.run(["git", "commit", "-m", "initial valve"], cwd=repo, check=True, env=git_env)
     (repo / "valve.py").write_text("psi = 14\n")
     (repo / "notes.txt").write_text("pending\n")
+    # Repository-configured clean filter MUST NOT execute when git_context runs status/diff.
+    marker = tmp_path / "filter-ran"
+    (repo / ".gitattributes").write_text("*.py filter=evil\n")
+    subprocess.run(
+        ["git", "config", "--local", "filter.evil.clean", f"sh -c 'touch {marker}; cat'"],
+        cwd=repo, check=True, env=git_env,
+    )
     ctx = handoff.git_context(str(repo))
     assert ctx["branch"] == "vent-fix" and ctx["status_ok"] is True
+    assert not marker.exists()
 
     real_run = subprocess.run
 
@@ -897,6 +923,15 @@ def test_save_prune_pre_session_purge_and_strict_launch_argv(tmp_path, monkeypat
     ]) + "\n")
     _, uni_trunc = handoff._claude_turns(claude_uni)
     assert uni_trunc is True
+    # Antigravity PLANNER_RESPONSE with > 6 tool calls MUST set truncated=True
+    agy_log = tmp_path / "agy-many-tools.jsonl"
+    agy_log.write_text("\n".join(json.dumps(x) for x in [
+        {"type": "USER_INPUT", "content": "Audit pipes"},
+        {"type": "PLANNER_RESPONSE", "content": "Running tools",
+         "tool_calls": [{"name": f"tool_{i}"} for i in range(8)]},
+    ]) + "\n")
+    _, agy_trunc = handoff._agy_turns(agy_log)
+    assert agy_trunc is True
 
     # Purge propagates OSError instead of swallowing deletion failure
     _, path2 = handoff.save_brief("Handoff from Claude Code:\nDo Z", {"from_session": SID})
@@ -1730,21 +1765,51 @@ def test_options_to_preview_and_session_verification_for_codex_and_freehand(tmp_
                    lambda pid, _f: active_sid["id"] if pid == 6002 else "")
         fh_opts = client.get("/api/panes/%259/handoff/options?birth=4242").json()
         assert fh_opts["session_id"] == "fh-42" and fh_opts["evidence_kind"] == "transcript"
+        assert fh_opts["source_account"] == os.path.realpath(fh_home)
 
         bad = client.post("/api/panes/%259/handoff/preview", json={
             "birth": "4242", "agent": "codex", "dir": str(codex_dir),
             "session_id": "fh-other", "agent_token": live_fh.token,
+            "source_account": fh_opts["source_account"],
             "expected_evidence": "transcript",
         })
         assert bad.status_code == 409
         assert all("OTHER SECRET" not in p for p in captured_payloads)
 
+        # Repointing a Freehand home symlink to another account with the same session ID MUST
+        # refuse preview (409) without sending the other account's transcript.
+        fh_other_acct = tmp_path / "freehand-home-b"
+        d_b = fh_other_acct / "sessions" / "fh-42"
+        d_b.mkdir(parents=True)
+        (d_b / "transcript.json").write_text(json.dumps({
+            "items": [{"role": "user", "content": "ACCOUNT B FREEHAND SECRET"}],
+        }))
+        fh_alias = tmp_path / "freehand-alias"
+        fh_alias.symlink_to(fh_home)
+        mp.setattr(handoff, "_proc_env", lambda _pid, _keys: {"FREEHAND_HOME": str(fh_alias)})
+        fh_alias_opts = client.get("/api/panes/%259/handoff/options?birth=4242").json()
+        assert fh_alias_opts["source_account"] == os.path.realpath(fh_home)
+        fh_alias.unlink()
+        fh_alias.symlink_to(fh_other_acct)
+        r_fh_swap = client.post("/api/panes/%259/handoff/preview", json={
+            "birth": "4242", "agent": "codex", "dir": str(codex_dir),
+            "session_id": "fh-42", "agent_token": live_fh.token,
+            "source_account": fh_alias_opts["source_account"],
+            "expected_evidence": "transcript",
+        })
+        assert r_fh_swap.status_code == 409
+        assert all("ACCOUNT B FREEHAND SECRET" not in p for p in captured_payloads)
+        fh_alias.unlink()
+        fh_alias.symlink_to(fh_home)
+
         fh_prev = client.post("/api/panes/%259/handoff/preview", json={
             "birth": "4242", "agent": "codex", "dir": str(codex_dir),
             "session_id": "fh-42", "agent_token": live_fh.token,
+            "source_account": fh_opts["source_account"],
             "expected_evidence": "transcript",
         })
         assert fh_prev.status_code == 200 and fh_prev.json()["used_screen"] is False
+        assert fh_prev.json()["source_account"] == os.path.realpath(fh_home)
         assert "FREEHAND ORIGINAL ASK" in captured_payloads[-1]
 
         active_sid["id"] = "fh-other"

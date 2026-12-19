@@ -2550,11 +2550,11 @@ def _reverify_source(
     expected_account: str = "",
 ) -> None:
     """Re-verify the pane, foreground agent, conversation, and canonical source account."""
-    _, _, session, _, _, _ = _handoff_pane(
+    _, _, session, live, _, _ = _handoff_pane(
         pane_id, birth, expected_sid, expected_agent, check_session=True,
     )
     if expected_account:
-        live_acct = handoff.canonical_account(session.root) if session else ""
+        live_acct = handoff.source_account(live, session)
         if live_acct != expected_account:
             raise HTTPException(409, "the source account changed while moving; reopen Move")
 
@@ -2611,7 +2611,7 @@ def handoff_options(pane_id: str, birth: str):
         "source_harness": tool,
         "session_id": source.session_id,
         "agent_token": live.token,
-        "source_account": str(session.root) if session else "",
+        "source_account": handoff.source_account(live, session),
         "evidence_kind": source.evidence_kind,
         "size": source.raw_bytes,
         "cwd": cwd,
@@ -2644,7 +2644,7 @@ def handoff_preview(pane_id: str, body: HandoffPreviewBody, request: Request):
     path = env["PATH"] if "PATH" in env else tmux.server_path()
     tool = live.tool
     title = state.get("title") or pane.title or ""
-    source_acct = str(session.root) if session else ""
+    source_acct = handoff.source_account(live, session)
     if body.source_account and body.source_account != source_acct:
         _refuse(request, "handoff_preview", detail, 409,
                 "the source account changed since the menu opened; reopen Move")
@@ -2722,7 +2722,7 @@ def _move_handoff(pane_id: str, body: MoveBody, request: Request):
     title = state.get("title") or pane.title or ""
     edited = body.brief is not None
     source_sid = live_sid
-    source_acct = str(session.root) if session else ""
+    source_acct = handoff.source_account(live, session)
     if body.source_account and body.source_account != source_acct:
         _refuse(request, "move_session", detail, 409,
                 "the source account changed since the brief was built; reopen Move")

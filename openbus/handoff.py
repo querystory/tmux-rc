@@ -255,6 +255,22 @@ def _iter_json_lines(path: Path, omitted: list[bool] | None = None) -> Iterator[
                 yield row
 
 
+_OMIT_MARK = "\n[...cut...]\n"
+
+
+def _clip_turn(role: str, text: str, cap: int) -> tuple[str, bool]:
+    """Bound one turn to `cap` chars. User turns keep their beginning; assistant turns keep
+    both opening context and the rolling tail so late tool results/failures survive."""
+    if len(text) <= cap:
+        return text, False
+    if role != "assistant" or cap < 400:
+        return text[:cap] + "\n[...cut...]", True
+    budget = cap - len(_OMIT_MARK)
+    head = budget // 4
+    tail = budget - head
+    return text[:head].rstrip() + _OMIT_MARK + text[-tail:].lstrip(), True
+
+
 class _TurnBuffer:
     """Bounded streaming turn collector: keeps first ask, human steering up to HUMAN_TOTAL_CHARS,
     sampled middle assistant turns, and the latest RECENT_TURNS without holding the whole file."""
@@ -274,11 +290,23 @@ class _TurnBuffer:
         text = text.strip()
         if not text:
             return
-        if len(text) > TURN_READ_CAP:
-            text = text[:TURN_READ_CAP] + "\n[...cut...]"
+        text, was_cut = _clip_turn(role, text, TURN_READ_CAP)
+        if was_cut:
             self.truncated = True
         if self._active_role == role:
-            if len(self._active_text) < TURN_READ_CAP:
+            if role == "assistant":
+                if _OMIT_MARK in self._active_text:
+                    head, _, tail = self._active_text.partition(_OMIT_MARK)
+                    tail_budget = max(200, TURN_READ_CAP - len(head) - len(_OMIT_MARK))
+                    tail = (tail + "\n\n" + text)[-tail_budget:].lstrip()
+                    self._active_text = head + _OMIT_MARK + tail
+                    self.truncated = True
+                else:
+                    joined = self._active_text + "\n\n" + text
+                    self._active_text, cut = _clip_turn("assistant", joined, TURN_READ_CAP)
+                    if cut:
+                        self.truncated = True
+            elif len(self._active_text) < TURN_READ_CAP:
                 joined = self._active_text + "\n\n" + text
                 if len(joined) > TURN_READ_CAP:
                     joined = joined[:TURN_READ_CAP] + "\n[...cut...]"
@@ -651,9 +679,10 @@ def _agy_turns(path: Path) -> tuple[list[tuple[str, str]], bool]:
             if text := transcript._words(e.get("content")):  # noqa: SLF001
                 parts.append(text.strip())
             if isinstance(calls := e.get("tool_calls"), list):
-                parts.extend(
-                    f"> {c['name']}" for c in calls[:6] if isinstance(c, dict) and c.get("name")
-                )
+                named = [f"> {c['name']}" for c in calls if isinstance(c, dict) and c.get("name")]
+                if len(named) > 6:
+                    omitted[0] = True
+                parts.extend(named[:6])
             if parts:
                 buf.add("assistant", "\n".join(parts))
     turns, trunc = buf.finish()
@@ -790,6 +819,26 @@ def _resolve_agy_transcript(agent: LiveAgent | None) -> tuple[str, Path | None]:
                 _confine_files([cand], root)
                 return sid, cand
     return "", None
+
+
+def source_account(live: LiveAgent, session: expunge.Session | None = None) -> str:
+    """Canonical source storage root for `live`, used to bind options/preview/launch/reverify
+    across all transcript-reading harnesses so symlink repointing cannot swap accounts."""
+    if session is not None:
+        return canonical_account(session.root)
+    if live.tool == "freehand":
+        root = _freehand_home(live)
+        return canonical_account(root) if root is not None else ""
+    if live.tool == "antigravity":
+        root = _agy_root(live)
+        return canonical_account(root) if root is not None else ""
+    if live.tool == "omp":
+        root = _omp_root(live)
+        return canonical_account(root) if root is not None else ""
+    if live.tool == "gemini":
+        root = _gemini_tmp(live)
+        return canonical_account(root) if root is not None else ""
+    return ""
 
 
 def pane_session_id(
@@ -935,11 +984,9 @@ def select_evidence(source: Source, limit: int = INPUT_CHARS) -> tuple[str, bool
 
     def fmt(idx: int, role: str, text: str, cap: int) -> str:
         nonlocal truncated
-        if len(text) > cap:
+        cut, was_cut = _clip_turn(role, text, cap)
+        if was_cut:
             truncated = True
-            cut = text[:cap] + "\n[...cut...]"
-        else:
-            cut = text
         return f"[Turn {idx + 1} · {role.upper()}]\n{cut}"
 
     chosen: dict[int, str] = {}
@@ -995,8 +1042,8 @@ def select_evidence(source: Source, limit: int = INPUT_CHARS) -> tuple[str, bool
 
 
 def git_context(cwd: str) -> dict[str, object]:
-    """Read-only git snapshot (branch, head, status, diff stat) with zero hooks or index locks.
-    Distinguishes clean status from failed/timed-out status via `status_ok`."""
+    """Read-only git snapshot (branch, head, status, diff stat) with zero hooks, filters, or
+    index locks. Distinguishes clean status from failed/timed-out status via `status_ok`."""
     if not cwd or not os.path.isdir(cwd):
         return {}
     env = {**tmux.safe_env(), "GIT_OPTIONAL_LOCKS": "0"}
@@ -1005,14 +1052,14 @@ def git_context(cwd: str) -> dict[str, object]:
     base = ["git", "-C", cwd, "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false"]
     deadline = time.monotonic() + GIT_TIMEOUT_S
 
-    def run(*args: str) -> str | None:
+    def run(*args: str, extra_env: dict[str, str] | None = None) -> str | None:
         left = deadline - time.monotonic()
         if left <= 0.1:
             return None
         try:
             r = subprocess.run(
                 [*base, *args], capture_output=True, text=True, errors="replace",
-                timeout=left, check=False, env=env,
+                timeout=left, check=False, env={**env, **(extra_env or {})},
             )
             return r.stdout if r.returncode == 0 else None
         except (OSError, subprocess.SubprocessError):
@@ -1024,11 +1071,20 @@ def git_context(cwd: str) -> dict[str, object]:
         return {}
     raw_head = run("log", "-1", "--pretty=%h %s")
     head = _clean_line((raw_head or "").strip(), 160)
-    raw_status = run("status", "--short")
+    # Apply side_by_side._inert so repo-configured clean/process filters and hooks cannot execute
+    # when status or diff hashes modified tracked files.
+    try:
+        inert = side_by_side._inert(cwd)  # noqa: SLF001 - shared repo-filter neutralization
+    except ValueError:
+        inert = None
+    raw_status = run("status", "--short", extra_env=inert) if inert is not None else None
     status_ok = raw_status is not None
     status_lines = [_clean_line(line, 160) for line in (raw_status or "").splitlines()[:40]
                     if line.strip()]
-    raw_diff = run("diff", "--stat")
+    raw_diff = (
+        run("diff", "--no-ext-diff", "--no-textconv", "--stat", extra_env=inert)
+        if inert is not None else None
+    )
     diff_lines = [_clean_line(line, 160) for line in (raw_diff or "").splitlines()[:30]
                   if line.strip()]
     return {

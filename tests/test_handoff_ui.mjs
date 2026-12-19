@@ -19,25 +19,36 @@ test("vendorSummary discloses explicit evidence kind and 3-vendor vs 2-vendor", 
   assert.equal(byteLabel(1_500_000), "1.5 MB");
 });
 
-test("targetChoices marks unavailable PATH and missing signed-in accounts", () => {
+test("targetChoices marks unavailable PATH, missing accounts, and keeps shared omp->claude accounts", () => {
   const options = {
-    source_harness: "claude",
+    source_harness: "omp",
     targets: [
+      { key: "claude", label: "Claude Code", vendor: "Anthropic", binary: "claude", available: true, profiled: true, target_compact: true },
       { key: "codex", label: "Codex", vendor: "OpenAI", binary: "codex", available: true, profiled: true, target_compact: true },
       { key: "omp", label: "omp", vendor: "Anthropic/OpenAI", binary: "omp", available: false, profiled: false, target_compact: false },
       { key: "gemini", label: "Gemini CLI", vendor: "Google", binary: "gemini", available: true, profiled: false, target_compact: false },
     ],
   };
-  const none = targetChoices(options, () => [], "%1");
+  const none = targetChoices(options, () => []);
   assert.equal(none[0].disabled, true);
-  assert.match(none[0].reason, /No signed-in Codex account/);
+  assert.match(none[0].reason, /No signed-in Claude Code account/);
   assert.equal(none[1].disabled, true);
-  assert.match(none[1].reason, /omp not on PATH/);
-  assert.equal(none[2].disabled, false);
+  assert.match(none[1].reason, /No signed-in Codex account/);
+  assert.equal(none[2].disabled, true);
+  assert.match(none[2].reason, /omp not on PATH/);
+  assert.equal(none[3].disabled, false);
 
-  const some = targetChoices(options, () => [{ dir: "/home/u/.codex", name: "Work", sub: "~/.codex" }], "%1");
+  // Even when the sole Claude profile owns the source omp pane (%1), offered() still returns it
+  const some = targetChoices(options, (p) => (p === "claude"
+    ? [{ dir: "/home/u/.claude", name: "Work", who: "Greenhouse", login: "a@example.com", tilde: "~/.claude", panes: ["%1"] }]
+    : p === "codex"
+      ? [{ dir: "/home/u/.codex", name: "Work", tilde: "~/.codex", panes: [] }]
+      : []));
   assert.equal(some[0].disabled, false);
   assert.equal(some[0].accounts.length, 1);
+  assert.match(some[0].accounts[0].sub, /Greenhouse.*a@example\.com.*~\/\.claude/);
+  assert.equal(some[1].disabled, false);
+  assert.equal(some[1].accounts.length, 1);
 });
 
 // Minimal DOM stub matching the few elements setupHandoff uses.
@@ -154,7 +165,7 @@ test("fallback opens configure without sending, review enforces 10 kB limit, and
     },
     accounts: {
       refresh: async () => true,
-      moveTargets: () => [{ dir: "/home/u/.codex", name: "Codex", sub: "~/.codex" }],
+      offered: () => [{ dir: "/home/u/.codex", name: "Codex", tilde: "~/.codex" }],
       chip: (p) => p.name,
     },
     licon: () => "",
@@ -254,7 +265,7 @@ test("Codex to Claude native mode warns about truncation and stale open() is ign
     post: async () => ({ ok: true }),
     accounts: {
       refresh: async () => true,
-      moveTargets: () => [{ dir: "/home/u/.claude", name: "Claude", sub: "~/.claude" }],
+      offered: () => [{ dir: "/home/u/.claude", name: "Claude", tilde: "~/.claude" }],
       chip: (p) => p.name,
     },
     licon: () => "",
@@ -308,7 +319,7 @@ test("pending slow launch returns Go to new window and withholds Exit the old pa
     },
     accounts: {
       refresh: async () => true,
-      moveTargets: () => [{ dir: "/home/u/.codex", name: "Codex", sub: "~/.codex" }],
+      offered: () => [{ dir: "/home/u/.codex", name: "Codex", tilde: "~/.codex" }],
       chip: (p) => p.name,
     },
     licon: () => "",

@@ -18,10 +18,17 @@ export function vendorSummary(sourceLabel, target, compactor, daemonVendor, size
   return `Extracts ${what} from ${sourceLabel} and compacts it directly with ${target.label} (${target.vendor}) in no-persist mode — no third vendor sees the transcript. You review and edit the brief before launch.`;
 }
 
-export function targetChoices(options, moveTargets, paneId) {
-  const from = options.source_harness;
+const acctSub = (p) => p.sub || [
+  p.who !== p.name && p.who,
+  [p.who, p.name].some((s) => s?.includes(p.login)) ? "" : p.login,
+  p.tilde,
+].filter(Boolean).join(" · ");
+
+export function targetChoices(options, offeredProfiles) {
   return (options.targets || []).map((t) => {
-    const accts = t.profiled ? moveTargets(paneId, from, t.key) : [];
+    const accts = t.profiled
+      ? (offeredProfiles(t.key) || []).map((p) => ({ ...p, sub: acctSub(p) }))
+      : [];
     let reason = "";
     if (!t.available) reason = `${t.binary} not on PATH`;
     else if (t.profiled && !accts.length) reason = `No signed-in ${t.label} account`;
@@ -105,7 +112,7 @@ export function setupHandoff({ request, post, accounts, licon, notice, paneUrl, 
 
   function renderTargets() {
     S.step = "targets";
-    const items = targetChoices(S.options, accounts.moveTargets, S.pane.pane_id);
+    const items = targetChoices(S.options, accounts.offered);
     $("move-title").textContent = "Move to another agent";
     showChoices("Pick the agent to continue this work in a new window. This window keeps running until you exit it.", items.map((t) => {
       const sub = t.disabled ? t.reason
