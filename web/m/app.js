@@ -2860,7 +2860,9 @@ const LAST_DIR = "tmuxrc-last-dir";
 let launchPick = null, launchLoad = 0; // the account picker (accounts.js), with several accounts; the newest load
 let launchTap = 0; // the newest pick: one still waiting for the accounts is dropped by another, or by a change to the form
 const loadingAgents = () => launchBody.classList.contains("waiting");
-$("launch-dialog").addEventListener("input", () => { launchTap++; if (!launching) launchSay(...listSaid); });
+// A pick still waiting for the accounts is dropped; a launch under way keeps saying so.
+const dropPick = () => { launchTap++; if (!launching) launchSay(...listSaid); };
+$("launch-dialog").addEventListener("input", dropPick);
 // The launchers, by machine, as last answered: asked for ahead (warmAgents) so the sheet opens
 // with them. An open sheet keeps the list it drew; a newer one shows the next time it opens,
 // since a row that moved or changed could be under a finger.
@@ -2999,8 +3001,7 @@ document.addEventListener("click", (e) => {
   press.down = false; // a screen reader's click may come with no press
 }, true);
 // Compare mode (side-by-side.js): the repository starts as the open pane's folder.
-$("launch-several").onclick = () => { launchTap++; launchSay(...listSaid); launchPick?.back(); // a pick still waiting for the accounts is dropped
-  sideBySide.compare(!sideBySide.comparing(), panes.find((p) => p.pane_id === active)?.cwd || $("launch-dir").value); };
+$("launch-several").onclick = () => { dropPick(); launchPick?.back(); sideBySide.compare(!sideBySide.comparing(), panes.find((p) => p.pane_id === active)?.cwd || $("launch-dir").value); };
 $("close-launch").onclick = () => $("launch-dialog").close();
 // The Start row goes with the choice: Chat or Voice carries it to the top of their sheet,
 // pressed on the pick, so Session is one tap back (it reopens the sheet as its opener did).
