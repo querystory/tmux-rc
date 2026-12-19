@@ -27,6 +27,8 @@ def daemon(monkeypatch, db, *, screen=SCREEN, pid="101", now=10_000.0, activity=
     monkeypatch.setattr(W.tmux, "capture_pane", lambda *args, **kwargs: screen)
     monkeypatch.setattr(W.time, "time", lambda: now)
     monkeypatch.setattr(W, "backing_off", lambda: False)
+    # The idle summarizer too: a real call's failure armed the LLM brake for later tests.
+    monkeypatch.setattr(W, "summarize_events", lambda texts: None)
     calls = []
 
     def parse(pane, text, llm_fn=None, **_kwargs):
@@ -265,7 +267,6 @@ def test_tmux_restart_mid_tick_writes_no_checkpoint(monkeypatch, tmp_path):
 
 def test_a_pr_merging_rewrites_the_checkpoint(monkeypatch, tmp_path):
     w, _ = daemon(monkeypatch, tmp_path / "h.db")
-    monkeypatch.setattr(W, "summarize_events", lambda texts: None)
     w._prs["%1"] = [{"repo": "o/r", "number": 1}]
     w._pr_titles._cache[("o/r", 1)] = (float("inf"), {"title": "t", "state": "OPEN"})
     w._tick()  # the PR joins the card
@@ -279,7 +280,6 @@ def test_a_pr_merging_rewrites_the_checkpoint(monkeypatch, tmp_path):
 
 def test_a_draft_marked_ready_rewrites_the_checkpoint(monkeypatch, tmp_path):
     w, _ = daemon(monkeypatch, tmp_path / "h.db")
-    monkeypatch.setattr(W, "summarize_events", lambda texts: None)
     w._prs["%1"] = [{"repo": "o/r", "number": 1}]
     pr = {"title": "t", "state": "OPEN", "draft": True}
     w._pr_titles._cache[("o/r", 1)] = (float("inf"), pr)
@@ -308,7 +308,6 @@ def test_a_card_checkpointed_without_a_frame_is_parsed_again(monkeypatch, tmp_pa
 
 def test_an_expunged_pane_is_never_checkpointed_again(monkeypatch, tmp_path):
     w, _ = daemon(monkeypatch, tmp_path / "h.db")
-    monkeypatch.setattr(W, "summarize_events", lambda texts: None)
     assert w.history.load_checkpoints()
     delete = w.history.delete_checkpoints
     monkeypatch.setattr(w.history, "delete_checkpoints", lambda uids: (_ for _ in ()).throw(
