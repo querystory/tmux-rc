@@ -136,13 +136,14 @@ test("Plan usage folds each quota into its window's chart, and a row picks one o
     // Two Gemini CLI logins, one named by its dir with five quotas (one resource-style and long): five
     // lines and five forecasts all their own, each row's quota inside it, and a pick made of that
     // login holding after a reload where its quotas are gone and only its error is left.
-    const FIVE = ["Pro", "Flash", "Flash Lite", "Nano", RES], DIR = "/srv/cli/.gemini";
+    const FIVE = ["Pro", "Flash", "Flash Lite", "Nano", RES], DIR = "/srv/cli/.gemini", ONE = "/srv/one/.gemini";
     let gone = false;
     const five = await api.open(demo.PHONE, "light", "#view=usage", undefined, async (p) => {
       await demo.editAccounts(p);
       await p.route("**/api/usage*", async (route) => {
         const response = await route.fetch(), data = await response.json(), codex = data.accounts.find((a) => a.provider === "codex");
-        const login = gone ? [{ ...codex, provider: "gemini", dirs: [DIR], windows: [], error: "unavailable" }] : FIVE.map((family) => ({ ...codex, provider: "gemini", family, dirs: [DIR] }));
+        const login = [...FIVE.map((family) => ({ ...codex, provider: "gemini", family, dirs: [DIR] })), // and one with a resource-style quota alone, or its error
+          gone ? { ...codex, provider: "gemini", dirs: [ONE], windows: [], error: "unavailable" } : { ...codex, provider: "gemini", family: RES, dirs: [ONE] }];
         await route.fulfill({ response, json: { ...data, accounts: [...data.accounts, ...login, { ...codex, provider: "gemini", name: "sam@example.com", family: "Pro", dirs: [] }] } });
       });
     });
@@ -151,14 +152,19 @@ test("Plan usage folds each quota into its window's chart, and a row picks one o
     const fiveStyles = await fiveWeekly.locator(".uv-chart").evaluate((el) => window.echarts.getInstanceByDom(el).getOption().series
       .filter((s) => s.type === "line" && s.name?.startsWith("Gemini CLI · ")).reduce((o, s) => ({ ...o, [s.name]: [...o[s.name] || [], JSON.stringify(s.lineStyle.type)] }), {})); // the dir login, unnamed by a profile
     for (const i of [0, 2]) assert.equal(new Set(Object.values(fiveStyles).map((l) => l[i])).size, 5, JSON.stringify(fiveStyles));
-    for (const read of await fiveWeekly.locator(".uv-read", { hasText: "Gemini CLI ·" }).all()) // the quota ends before the %
-      assert.ok(await read.evaluate((el) => { const q = el.querySelector(".uv-q"); return !q || q.getBoundingClientRect().right <= el.querySelector("b").getBoundingClientRect().left; }), "the quota stays in its column");
+    const longRow = fiveWeekly.locator(".uv-read", { hasText: "Publishers" }).first(); // its quota shows, and ends before the %
+    assert.ok(await longRow.evaluate((el) => { const q = el.querySelector(".uv-q").getBoundingClientRect(); return q.width > 20 && q.right <= el.querySelector("b").getBoundingClientRect().left; }), "the quota stays in its column");
     await five.click(".uv-filter summary");
-    await five.click(`.uv-filter .acct-opt[data-id='gemini ${DIR}']`);
+    await five.click(`.uv-filter .acct-opt[data-id='gemini ${ONE}']`);
     gone = true;
     await five.reload();
     await five.click(".uv-filter summary");
-    assert.deepEqual(await five.locator(".uv-filter .acct-opt[aria-pressed=true]").evaluateAll((els) => els.map((e) => e.dataset.id)), [`gemini ${DIR}`]);
+    assert.deepEqual(await five.locator(".uv-filter .acct-opt[aria-pressed=true]").evaluateAll((els) => els.map((e) => e.dataset.id)), [`gemini ${ONE}`]);
+    await five.click(`.uv-filter .acct-opt[data-id='gemini ${ONE}']`); // dropped while only its error shows: its quota does not pick it again
+    gone = false;
+    await five.reload();
+    await five.click(".uv-filter summary");
+    assert.deepEqual(await five.locator(".uv-filter .acct-opt[aria-pressed=true]").evaluateAll((els) => els.map((e) => e.dataset.id)), [""]);
     // A long account name, beside a second Claude account so the names show: its row truncates the
     // name, never the quota or the reset, and so does its touch reading.
     const long = await api.open(demo.PHONE, "light", "#view=usage", undefined, async (p) => {

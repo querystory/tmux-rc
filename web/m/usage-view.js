@@ -52,9 +52,11 @@ const quotaOf = (a, w) => { const [span, ...model] = w.window.split(' '); return
 // forecast the same pattern opened out, so it is still told apart, and still reads as a forecast.
 const DASHES = [['solid', [6, 5]], [[2, 3], [2, 7]], [[8, 3, 2, 3], [8, 6, 2, 6]], [[14, 4], [14, 9]], [[6, 2, 1, 2, 1, 2], [6, 5, 1, 5, 1, 5]]];
 const swatch = m => `<svg class="uv-dash" width="20" height="8" aria-hidden="true"><line x1="1" y1="4" x2="19" y2="4" stroke="${m.color}" stroke-width="2.5"${m.dash === 'solid' ? '' : ` stroke-dasharray="${m.dash.join(' ')}"`}/></svg>`;
-let chosen = [];
-try { chosen = JSON.parse(localStorage.getItem(KEY)) || []; } catch {}
-const save = list => { try { localStorage.setItem(KEY, JSON.stringify(list)); } catch {} };
+// And beside them (KEY-rows), the rows each login was picked with, so dropping it drops them
+// all, whatever it reports by then.
+let chosen = [], rowsBy = {};
+try { chosen = JSON.parse(localStorage.getItem(KEY)) || []; rowsBy = JSON.parse(localStorage.getItem(`${KEY}-rows`)) || {}; } catch {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(chosen)); localStorage.setItem(`${KEY}-rows`, JSON.stringify(rowsBy)); } catch {} };
 // Each row's pressed state, and the rest dimmed behind it, set in place: rewriting the rows drops focus.
 const mark = (head, type) => {
   head.querySelectorAll('.uv-pick').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.id === pickBy[type])));
@@ -302,8 +304,11 @@ function setup(root, refetch, icon) {
   v.menu.addEventListener('click', e => {
     const k = e.target.closest('[data-id]')?.dataset.id;
     if (k == null) return;
-    const its = r => mine(k, r, view.ids, view.rowsOf(k)); // dropped with every family it has saved, reported now or not
-    save(chosen = !k ? [] : chosen.some(its) ? chosen.filter(r => !its(r)) : [...new Set([...chosen, k, ...view.rowsOf(k)])]); // its id too: it holds with its rows gone
+    const its = r => mine(k, r, view.ids, view.rowsOf(k)) || rowsBy[k]?.includes(r); // dropped with every family it has saved, reported now or not
+    if (!k) [chosen, rowsBy] = [[], {}];
+    else if (chosen.some(its)) { chosen = chosen.filter(r => !its(r)); delete rowsBy[k]; }
+    else { rowsBy[k] = view.rowsOf(k); chosen = [...new Set([...chosen, k, ...rowsBy[k]])]; } // its id too: it holds with its rows gone
+    save();
     view.again();
   });
   dismissable(v.picker);
