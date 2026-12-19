@@ -6,11 +6,11 @@ Builds on [agent accounts](agent-accounts.md) ("Moving a session to another agen
 ## Why
 
 The Claude Code ↔ Codex port (`openbus/agent_move.py`) carries the conversation itself:
-messages as written, tool calls and output as short notes, no reasoning, and a long one's older
-or oversized turns cut. That leaves three gaps: the other five agents tmux-rc runs have no move
-at all, a long transcript costs the new vendor's quota on its first turn, and a failed import
-used to end with nothing opened. A short brief, written by a model and checked by the person,
-covers all three.
+messages as written, tool calls and output as short notes, no reasoning. (Codex → Claude Code
+also cuts a long one's older or oversized turns to a budget.) That leaves three gaps: the other
+five agents tmux-rc runs have no move at all, a long transcript costs the new vendor's quota on
+its first turn, and a failed import used to end with nothing opened. A short brief, written by
+a model and checked by the person, covers all three.
 
 ## Design
 
