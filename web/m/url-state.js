@@ -4,8 +4,8 @@
 // or, with no pane, `#view=dashboard`, or one of PAGES: a dashboard card's own view (`#view=heat`, `#view=usage`). A hash (not a path) because the daemon serves /m and
 // nothing under it, and because the installed PWA's start_url stays the plain list. Unknown
 // fields (push's `from=push`) are ignored on read and dropped on write; `compose=1` is
-// read-only, set by push links to focus the reply box. `open` is the page the Scratch view's viewer
-// shows (`#view=scratch&open=/scratch/wip/`), so the URL bar is a link to it. `draft`, text a link offers for the
+// read-only, set by push links to focus the reply box. `open` is the page the scratch viewer
+// shows, over whichever view the rest names (`#view=scratch&open=/scratch/wip/`), so the URL bar is a link to it. `draft`, text a link offers for the
 // pane's composer (linkDraft), is read-only too. `filter`, `acct` and `agent` are lists (a
 // pane shows if it matches any state, any account and any agent; empty is all), comma-separated, so an old
 // single-value link reads as a list of one. The sort is a per-browser preference, not here.
@@ -55,7 +55,7 @@ export function formatHash({ pane = null, view = "summary", dashboard = false, p
   if (q.trim()) params.set("q", q.trim());
   if (pane) { params.set("pane", pane); if (view === "terminal") params.set("view", "terminal"); }
   else if (dashboard) params.set("view", page || "dashboard");
-  if (page === "scratch" && open) params.set("open", open);
+  if (open) params.set("open", open);
   const lists = Object.entries({ filter, acct, agent }).filter(([, v]) => v.length).map(([k, v]) => `${k}=${v.map(encodeURIComponent).join(",")}`);
   return [...lists, params.toString().replace(/%2F/g, "/")].filter(Boolean).join("&"); // a slash reads as one
 }

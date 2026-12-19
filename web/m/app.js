@@ -365,12 +365,16 @@ const leaveChatFull = () => $("voice-dialog").classList.contains("max") && $("vo
 // by hand reach route() through hashchange instead. Never call this from a poll.
 // `draft`: a scratch page's suggested reply, offered by route() as a link's would be.
 function navigate(id = null, nextView = "summary", { mode, acct = accounts.key(), draft } = {}) {
-  const next = hashFor(id, nextView, acct) + (typeof draft === "string" ? `&draft=${encodeURIComponent(draft)}` : "");
+  let next = hashFor(id, nextView, acct) + (typeof draft === "string" ? `&draft=${encodeURIComponent(draft)}` : "");
   const current = location.hash.slice(1);
+  // Replaced, it is the app's move (a pane closed, an offer came): the page being read over it stays
+  // open, and closing it shows this view, not the entry it was opened from.
+  const reading = mode === "replace" && parseHash(current).open;
+  if (reading) next = formatHash({ ...parseHash(next), open: reading });
   if (next !== current) {
     // A replaced entry keeps its state (a card's view stays "from its card"); a new screen starts bare.
     const how = mode || historyMode(current, next);
-    writeHash(next, how, how === "replace" ? history.state : null);
+    writeHash(next, how, how === "replace" && !reading ? history.state : null);
   }
   route();
 }
@@ -384,7 +388,7 @@ function navigate(id = null, nextView = "summary", { mode, acct = accounts.key()
 // The dashboard's views with a place of their own: the sidebar's rows and the phone's tabs.
 const PLACES = ["scratch-nav", "graph-nav", "scratch-tab", "usage-tab"];
 const openPage = (name) => { if (page !== name) { navigate(null, name); history.replaceState({ fromCard: true }, ""); } };
-const closePage = () => history.state?.fromCard ? history.back() : navigate(null, "dashboard", { mode: "replace" });
+const closePage = () => history.state?.fromCard && !viewer.open ? history.back() : navigate(null, "dashboard", { mode: "replace" });
 const stayPut = (opts) => navigate(active, active ? view : dashboard ? page || "dashboard" : "summary", opts);
 // Clear all: every filter (the states, the accounts and the search), not the grouping or the
 // sort, which are not filters; focus goes to the search box, else (a phone's dashboard or
@@ -438,9 +442,9 @@ function route() {
   if (accounts.follow(state.acct)) paintUsage(); // the strip and meters are filtered too
   if (page !== wasPage) { $("dash-page").replaceChildren(); $("dash-page")._signature = null; } // each view builds afresh
   if (changed || page !== wasPage || state.compose || state.draft) leaveChatFull(); // a push or draft link asks for the pane
-  // The viewer shows the URL's page (a link, a reload, a "Ready" push, Forward), and only on Scratch:
-  // Back, a push or Safari's swipe off it closes the viewer.
-  const opening = page === "scratch" && scratchUrl(state.open, location.href);
+  // The viewer shows the URL's page (a link, a reload, a "Ready" push, Forward), over whichever view
+  // the URL names: Back, a push or Safari's swipe off it closes the viewer.
+  const opening = scratchUrl(state.open, location.href);
   if (!opening) viewer.close(); else if (!viewer.open || viewer.querySelector("iframe")?.src !== opening) viewScratch(opening, "");
   if (page !== "scratch") scratchFrom = null; // and its pane filter
   if (state.draft || state.compose) writeHash(dropOneShots(location.hash)); // offered once: a reload or Back offers nothing
@@ -1029,10 +1033,10 @@ function viewScratch(href, title) {
   viewerFrame(href, title);
   viewer.showModal(); viewer.focus(); paintPins(pins); loadPins(); findMaker(href); // cached now, then as stored: a slot freed meanwhile
   const { pathname, search, hash } = new URL(href), to = formatHash({ ...parseHash(location.hash), open: pathname + search + hash });
-  // The URL bar names the page; Back is the gallery. The same page, spelled otherwise (an old push link), is replaced.
+  // The URL bar names the page; Back is the view it was opened from, still there under it. The same page, spelled otherwise (an old push link), is replaced.
   const how = scratchUrl(parseHash(location.hash).open, location.href) === href ? "replace" : historyMode(location.hash, to);
-  // `viewer` keys the gallery's entry (the Navigation API), the way back past any moves in the frame.
-  if (to !== location.hash.slice(1)) writeHash(to, how, how === "push" ? { ...history.state, viewer: globalThis.navigation?.currentEntry?.key || true } : history.state); // the gallery's way back (fromCard) too
+  // `viewer` keys that view's entry (the Navigation API), the way back past any moves in the frame.
+  if (to !== location.hash.slice(1)) writeHash(to, how, how === "push" ? { ...history.state, viewer: globalThis.navigation?.currentEntry?.key || true } : history.state); // the view's own way back (fromCard) too
 }
 // Scratch pages pinned to the menu (GET/PUT /api/pins: the daemon keeps them, so every device
 // shows the same): rows after the sidebar's nav, and a Pinned group in the phone's ☰, whose rows
@@ -1057,10 +1061,9 @@ function paintPins(list) {
 }
 const loadPins = () => request("/api/pins").then(paintPins, () => {});
 // Every scratch page's link in the app (a pin, a recent page, a pane's Links, a card's ask) opens
-// in the viewer, over Scratch as the gallery's own pages are: route() closes a viewer left
-// anywhere else. Not the viewer's own way out to a tab, nor a click handled already (the
+// in the viewer, over the view it is on, as the gallery's own pages do. Not the viewer's own way out to a tab, nor a click handled already (the
 // drawer's, which shuts first).
-const viewLink = (a) => { openPage("scratch"); viewScratch(a.href, a.title || a.firstChild.textContent); };
+const viewLink = (a) => viewScratch(a.href, a.title || a.firstChild.textContent);
 const scratchLink = (a) => !!scratchUrl(a?.href, location.href);
 addEventListener("click", (e) => { const a = e.target.closest?.("a"); if (!e.defaultPrevented && !["viewer-out", "viewer-get"].includes(a?.id) && scratchLink(a)) inApp(() => viewLink(a))(e); });
 // One save at a time: each reads the list the one before it wrote, so none drops another's pin.
@@ -1147,7 +1150,7 @@ function paintViewerForm() {
   // Last, so the size is the frame's beside the finished box (read now, it lays out).
   if (frame?.clientHeight && !document.documentElement.classList.contains("editing")) viewerSize = `${frame.clientWidth}x${frame.clientHeight}`;
 }
-$("viewer-to").onclick = inApp(() => navigate(viewerTo.pane)); // leaving Scratch closes the viewer (route)
+$("viewer-to").onclick = inApp(() => navigate(viewerTo.pane)); // its URL names no page, which closes the viewer (route)
 $("viewer-form").onsubmit = async (event) => {
   event.preventDefault();
   const p = viewerPane(), why = p ? viewerWhy(p) : "Choose the pane to send to.";
@@ -1187,8 +1190,8 @@ function askSend(ask) {
   $("send-dialog").showModal();
 }
 $("send-cancel").onclick = () => $("send-dialog").close();
-// The page leaves the URL: Back to the gallery when the viewer added the entry, else replaced. Straight
-// to the gallery's entry, over the page's own moves in its frame (each adds an entry, unseen from here);
+// The page leaves the URL: Back to the view it was opened from when the viewer added the entry, else
+// replaced. Straight to that view's entry, over the page's own moves in its frame (each adds an entry, unseen from here);
 // without the Navigation API a Back may land on one, still naming the page, so it is replaced then.
 // Not a close queued before a reopen.
 const unview = () => viewer.open || !parseHash(location.hash).open || writeHash(formatHash({ ...parseHash(location.hash), open: null }));
@@ -2463,7 +2466,7 @@ addEventListener("touchstart", (e) => {
       ids: [...$("pane-list").children].filter((n) => n._p && !ending.has(n._p.pane_id)).map((n) => n._p.pane_id) };
   }
   edge = standalone() && !(globalThis.navigation?.canGoBack ?? history.length > 1) && !WIDE.matches && e.touches.length === 1 && t.clientX < 20 && !scrolled(e.target) && !document.querySelector("dialog[open]:not(#scratch-viewer)") ? { x: t.clientX, y: t.clientY, href: location.href } : null;
-  drag = !WIDE.matches && e.touches.length === 1 && (drawer.open || edge && !active && !page) ? { x: t.clientX, y: t.clientY, at: t.clientX, t: e.timeStamp, v: 0, open: drawer.open } : null;
+  drag = !WIDE.matches && e.touches.length === 1 && (drawer.open || edge && !active && !page && !viewer.open) ? { x: t.clientX, y: t.clientY, at: t.clientX, t: e.timeStamp, v: 0, open: drawer.open } : null;
 }, { passive: true });
 // A gesture the page moved under (a touchcancel, or a route() mid-swipe) springs back to where it began.
 const dropGesture = () => { settleSwipe(); edge = null; if (drag?.live) settle(drag.open); drag = null; };
@@ -3416,7 +3419,8 @@ function scratchNews(news = []) {
   newsAt = Math.max(newsAt ?? 0, ...news.map((n) => n.at));
   const one = fresh.length === 1 && fresh[0]; // several at once: one notice, the gallery to open
   const gallery = () => { viewer.close(); scratchFrom = null; openLink("#view=scratch"); }; // all of it, out of any page
-  const open = one ? [() => openLink(one.url), parseHash(new URL(one.url, location.href).hash).open] : [gallery, "#view=scratch"];
+  const landed = one && scratchUrl(parseHash(new URL(one.url, location.href).hash).open, location.href);
+  const open = landed ? [() => viewScratch(landed, ""), landed] : [gallery, "#view=scratch"];
   if (fresh.length) { notice(one ? one.title : `Ready: ${fresh.length} pages`, 10000, ["Open", ...open]); openRecent(); }
 }
 // Only catch up a frame that was held for a selection; composer keystrokes also fire this.

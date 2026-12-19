@@ -88,7 +88,10 @@ card opens over the whole app in a viewer, a fresh frame under a slim bar. This 
 over a new tab because an installed phone app has no tab strip to come back from. The
 viewer's own frame can't drive the app, and the daemon's CSP sandboxes it as it does every
 scratch page. The bar keeps "Open in browser", a plain link, for a page that wants a whole
-window.
+window. A page linked from anywhere else in the app opens over that view, not over the
+gallery: the view stays as it was beneath, so closing the page is one step back to it, at
+the same scroll position, with nothing to remember or restore. The browser's own Back does
+the same, after undoing any links followed inside the page.
 
 A page opened in a tab of its own, as an agent's link usually is, is sent to the viewer
 rather than shown bare. The viewer is where the app's chrome lives, the message bar and the
