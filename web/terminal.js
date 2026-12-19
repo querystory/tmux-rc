@@ -178,7 +178,7 @@ export function besideHeld(rows, held, below, wraps) {
   const { nextRaw, trimmed } = trimHeld(raw, below);
   // Without URLs or non-SGR escapes, linkify() is pure escaping so only the single edge line
   // (when wrapped, or when an open color meets a mismatched style) can interact across chunks.
-  if (held != null && !raw.includes("://") && !NON_SGR_ESC.test(raw)) {
+  if (held != null && !raw.includes("://") && !raw.includes("\r") && !NON_SGR_ESC.test(raw)) {
     const headStyle = styleOf(sgrOf(below ? held : rows));
     const restStyle = styleOf(SGR_LEAD.exec(below ? rows : held)[0]);
     if (!wraps && (headStyle === "x" || headStyle === restStyle)) {

@@ -174,10 +174,19 @@ test("multi-chunk besideHeld preserves colors, wraps, and boundary URLs with exa
   assert.equal(hrefs(appShown)[1], "https://ex.com/exact");
   assert.equal(hrefs(appShown)[2], undefined);
 
-  // A URL whose "://" is split across a wraps=true join must still linkify (bypassing no-URL fast path).
+  // A URL whose "://" is split across a wraps=true join OR contains a carriage return
+  // (stripped by renderCapture) must still linkify rather than taking the no-URL fast path.
   const split = besideHeld("\x1b[33m//ex.com/path\nnext", "\x1b[33msee https:", true, true);
   assert.deepEqual(landed(render("\x1b[33msee https:"), split, true), render("\x1b[33msee https://ex.com/path\nnext"));
   assert.equal(hrefs(split.again)[0], "https://ex.com/path");
+
+  const crHead = `${"x".repeat(72)}\nshort\n${"a".repeat(44)} https:\r//ex.com/very/long/pa`;
+  const crTail = "th/continues\nshort";
+  const crRes = besideHeld(crTail, crHead, true, false);
+  const crOut = landed(render(crHead), crRes, true);
+  assert.deepEqual(crOut, render(`${crHead}\n${crTail}`));
+  assert.equal(hrefs(crOut)[2], "https://ex.com/very/long/path/continues");
+  assert.equal(hrefs(crOut)[3], "https://ex.com/very/long/path/continues");
 
   // A hard-wrapped colored URL split across an actual chunk boundary updates `again` cleanly.
   const c1 = `\x1b[31m${"x".repeat(72)}\nshort\n${"a".repeat(44)} https://ex.com/very/long/pa`;
