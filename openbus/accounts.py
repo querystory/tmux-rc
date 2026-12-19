@@ -308,6 +308,11 @@ def metered() -> list[tuple[str, Path]]:
     return [(p["provider"], Path(p["dir"])) for p in profiles() if p["signed_in"]]
 
 
+def hidden() -> list[str]:
+    """The dirs removed from the list: no meter reads them, even with a pane open there."""
+    return [config for config, entry in load().items() if entry.get("hidden")]
+
+
 def command(provider: str, config: str, cmd: str | list[str]) -> list[str]:
     """`cmd` on this account whatever the session's default: the provider's variable set
     to the dir, or unset for the default dir; agy's flag (antigravity.py). A string runs
@@ -360,9 +365,10 @@ def report(states: list[dict], birth) -> dict:
     panes = [(pane_id, tool, plan_usage.home(tool, env))
              for tool, env, pane_id in plan_usage.pane_envs(states, birth, claude)
              if env.get(ENV[tool]) or _canonical(env.get("HOME") or mine) == _canonical(mine)]
-    panes += [(pane_id, tool, Path(env[antigravity.FLAG])) for tool, env, pane_id
-              in plan_usage.google_envs(states, birth)
-              if tool == "antigravity" and not google_quota.adc(tool, env)]  # bills a project
+    # agy's by the dir whose login it runs on, as its meter goes; none on ADC, billing a project.
+    panes += [(pane_id, tool, at) for tool, env, pane_id in plan_usage.google_envs(states, birth)
+              if tool == "antigravity" and not google_quota.adc(tool, env)
+              and (at := google_quota.login_dir(tool, env))]
     listed = profiles([(tool, config) for _, tool, config in panes])
     by_dir = {p["dir"]: p for p in listed}
     for pane_id, _, config in panes:

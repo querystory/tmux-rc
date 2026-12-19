@@ -1307,9 +1307,9 @@ function render() {
   html($("snooze-pane"), `${licon("clock", 18)}<span>${snoozedPane ? "Wake" : "Snooze…"}</span>`);
   // Which account it runs on, when that needs saying: first on a phone, which ellipsizes the end.
   const account = pane && accounts.badge(pane.pane_id);
-  show("move-pane", !!pane && !onPeer(pane) && accounts.moveTargets(pane.pane_id, pane.tool).length > 0);
+  show("move-pane", !!pane && !onPeer(pane) && accounts.moveTargets(pane).length > 0);
   html($("move-pane"), `${licon("users", 18)}<span>Move to another account…${account ? `<small class="acct-on">Now on ${account}</small>` : ""}</span>`);
-  show("move-agent", !onPeer(pane) && !!OTHER_AGENT[pane?.tool] && accounts.moveTargets(pane.pane_id, pane.tool, OTHER_AGENT[pane.tool]).length > 0);
+  show("move-agent", !onPeer(pane) && !!OTHER_AGENT[pane?.tool] && accounts.moveTargets(pane, OTHER_AGENT[pane.tool]).length > 0);
   html($("move-agent"), `${licon("bot", 18)}<span>Move to another agent…</span>`);
   markEnding($("detail"), pane);
   text($("pane-location"), pane ? [sessionOf(pane), pane.window_name || pane.pane_id].filter(Boolean).join(" / ") : "Waiting for session state");
@@ -3321,7 +3321,7 @@ const moveSheet = (other) => async () => {
   const to = other ? OTHER_AGENT[pane.tool] : pane.tool, [name, vendor] = AGENT[to] || [];
   // Which account each pane runs on, fresh: a stale list offers the pane its own.
   if (!await accounts.refresh()) return notice("Could not load the accounts.", 6000);
-  const targets = accounts.moveTargets(pane.pane_id, pane.tool, to);
+  const targets = accounts.moveTargets(pane, to);
   if (!targets.length) return notice(other ? `No signed-in ${name} account to move it to.` : "No other signed-in account to move it to.", 6000);
   // No status means no answer at all: the server may have done it, so never just "could not".
   const failed = (what, maybe, error) => notice(error.status === undefined ? `Connection lost; ${maybe}` : `Could not ${what}: ${error.detail || error.message}`, 6000);

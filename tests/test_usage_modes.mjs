@@ -127,10 +127,11 @@ test("Plan usage's chip leads with its provider's logo, so two accounts on one e
 });
 
 test("an agy login with its credits off says so on its meter and strip card", () => {
-  const agy = { provider: "antigravity", family: "Gemini", panes: [], credits_off: true, windows: [w("5h", 100)] };
+  // One login in two dirs, its credits off in /w: said on the row that shows /w, or no dir.
+  const agy = { provider: "antigravity", family: "Gemini", panes: [], credits_off: ["/w"], windows: [w("5h", 100)] };
   for (const render of [renderUsage, renderStrip]) {
     const el = {};
-    render(el, [agy, { ...agy, credits_off: false }]);
+    render(el, [{ ...agy, acct: { dir: "/w" } }, { ...agy, acct: { dir: "/p" } }, { ...agy, credits_off: undefined }]);
     assert.equal(el.innerHTML.match(/credits off</g).length, 1); // the note, once
     assert.equal(el.innerHTML.match(/aria-valuetext="[^"]*credits off/g).length, 1); // and to a screen reader
   }
@@ -140,7 +141,7 @@ test("a quota-blocked agy pane names why from its own login's meters and offers 
   const pane = { tool: "antigravity", activity: "quota_blocked", pane_id: "%7" };
   const later = Date.now() + 3600e3, spent = { ...w("5h", 100), resets_at: later };
   const login = { provider: "antigravity", family: "Gemini", panes: ["%7"], adc: "Antigravity (gcloud)", windows: [spent, w("7d", 40)] };
-  assert.deepEqual(quotaNext(pane, [login, { ...login, family: "Claude & GPT", windows: [w("5h", 20)], credits_off: true }]),
+  assert.deepEqual(quotaNext(pane, [login, { ...login, family: "Claude & GPT", windows: [w("5h", 20)], credits_off: ["/w"] }]),
     { why: "5h Gemini pool spent · Google One AI credits off", launcher: "Antigravity (gcloud)" });
   assert.deepEqual(quotaNext(pane, [{ ...login, adc: undefined, windows: [] }]), { why: "", launcher: undefined });
   assert.equal(quotaNext(pane, [login], later + 1).why, ""); // a cached reading past its reset is spent no more

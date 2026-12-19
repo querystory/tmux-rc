@@ -333,8 +333,9 @@ its binary make it possible, and everything that rests on them is in `openbus/an
   that dir's token file. Without it every dir would share the keyring's login.
 
 So an Antigravity account is a `~/.gemini-<name>` dir run as
-`env SSH_TTY=1 agy --gemini_dir=<dir>`, and the default `~/.gemini` runs exactly as before:
-the user's existing login is never touched. Both were tested in sealed sandboxes with
+`env SSH_TTY=1 agy --gemini_dir=<dir>`, and the default `~/.gemini` runs as before, on the
+keyring, with an `SSH_TTY` inherited from tmux unset when it is picked by name: the user's
+existing login is never touched. Both were tested in sealed sandboxes with
 invented logins, on agy 1.5.32 and 1.6.1: two accounts ran side by side, a signed-out dir
 reached no keyring at all (no D-Bus traffic), and a sign-out in one dir left the keyring's
 login in place.

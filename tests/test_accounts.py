@@ -868,7 +868,7 @@ def test_an_antigravity_account_is_a_dir_its_flag_runs_on(client, home, monkeypa
                              text=True, capture_output=True, env=path).stdout
         assert out == f"1 --model m --gemini_dir={work}\n"
     assert accounts.command("antigravity", str(home / ".gemini"), ["agy", "-r", SID]) == [
-        "agy", "-r", SID]  # the default runs as it always has
+        "env", "-u", "SSH_TTY", "agy", "-r", SID]  # the default, on the keyring's login
     source = f"{work}/antigravity-cli/brain/{SID}/.system_generated/logs/transcript.jsonl"
     assert accounts.resume_command({"harness": "antigravity", "source": source,
                                     "resume_argv": ["agy", "--conversation", SID]}) == [
@@ -1058,12 +1058,12 @@ def test_an_antigravity_conversation_holding_only_its_lock_is_open(home, tmp_pat
             p.stdin.close()
 
 
-def test_an_agy_pane_is_metered_on_the_login_ssh_tty_gives_it(home):
+def test_an_agy_pane_is_metered_on_the_login_ssh_tty_gives_it(home, monkeypatch):
     """A dir without SSH_TTY reads the keyring, the default with it no account's token, and a
-    live dir no Accounts refresh has saved yet still counts."""
-    work, default = home / ".gemini-live", home / ".gemini"
-    _agy(home, ".gemini-live", "kay@example.org")
-    (default / antigravity.DATA).mkdir(parents=True)
+    live dir no Accounts refresh has saved yet still counts, unless it was removed. Its badge
+    goes by the same login."""
+    work = _agy(home, ".gemini-live", "kay@example.org")
+    default = _agy(home, ".gemini", "me@example.org")  # its token file stands in for the keyring
     quota = google_quota.GoogleQuota(read=lambda item: json.dumps({
         "token": {"access_token": "k", "expiry": "2099-01-01T00:00:00Z"},
         "id_token_email": "me@example.org"}).encode())
@@ -1073,6 +1073,13 @@ def test_an_agy_pane_is_metered_on_the_login_ssh_tty_gives_it(home):
     found = quota.accounts(envs)
     assert {k: a["panes"] for (t, k), a in found.items() if t == "antigravity"} == {
         "kay@example.org": ["%1"], "me@example.org": ["%2"]}
+    monkeypatch.setattr(plan_usage, "google_envs", lambda *_: envs)
+    assert {p["tilde"]: p["panes"] for p in accounts.report([], str)["profiles"]
+            if p["provider"] == "antigravity"} == {
+        "~/.gemini-live": ["%1"], "~/.gemini": ["%2"]}
+    quota.hidden = lambda: [str(work)]
+    assert {k: a["panes"] for (t, k), a in quota.accounts(envs).items()} == {
+        "me@example.org": ["%2"]}
 
 
 def test_no_agy_move_into_a_gcloud_session(home, moving, monkeypatch):

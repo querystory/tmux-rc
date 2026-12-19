@@ -10,11 +10,12 @@ its own:
   in to <dir>'s own token file instead. Every command agy runs sees it set too.
 
 So another account is a ~/.gemini-<name> dir, run as `env SSH_TTY=1 agy --gemini_dir=<dir>`,
-and the default ~/.gemini runs as agy always has. Everything that rests on the two is here
-and in agent-history's antigravityDirs. If an update drops them, it fails safe: agy refuses
-an unknown flag and exits, so the window shows why, and with SSH_TTY ignored a dir runs on
-the keyring's (default) login. Either way only the other accounts stop working: their
-conversations stay in their dirs, indexed, and nothing here deletes one.
+and the default ~/.gemini, when picked, as `env -u SSH_TTY agy`, on the keyring. Everything
+that rests on the two is here and in agent-history's antigravityDirs. If an update drops
+them, it fails safe: agy refuses an unknown flag and exits, so the window shows why, and
+with SSH_TTY ignored a dir runs on the keyring's (default) login. Either way only the other
+accounts stop working: their conversations stay in their dirs, indexed, and nothing here
+deletes one.
 """
 from __future__ import annotations
 
@@ -44,7 +45,8 @@ def flag(argv: list[str]) -> str | None:
 
 
 def command(config: str | None, cmd: str | list[str]) -> list[str]:
-    """`cmd`, an agy command line, on the account at `config`, or on the default one (None).
+    """`cmd`, an agy command line, on the account at `config`, or on the default one (None),
+    with SSH_TTY unset there, as one inherited from tmux would leave the keyring unread.
     An argv gets the flag after its program; a string (a launcher's, run by sh whatever its
     form: `exec agy`, `~/bin/agy`, `VAR=x agy`) gets it last, as side-by-side adds its
     arguments, and Go's flag package reads a flag after other flags alike."""
@@ -52,7 +54,7 @@ def command(config: str | None, cmd: str | list[str]) -> list[str]:
         run = ["sh", "-c", f'{cmd} "$@"', "sh", f"{FLAG}={config}"] if config else ["sh", "-c", cmd]
     else:
         run = [*cmd[:1], f"{FLAG}={config}", *cmd[1:]] if config else list(cmd)
-    return ["env", REMOTE, *run] if config else run
+    return ["env", *([REMOTE] if config else ["-u", "SSH_TTY"]), *run]  # the keyring for ~/.gemini
 
 
 def pinnable(cmd: str) -> bool:

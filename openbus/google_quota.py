@@ -203,7 +203,7 @@ def _home(env: dict) -> Path:
     return Path(env.get("GEMINI_CLI_HOME") or env.get("HOME") or Path.home())
 
 
-def _where(tool: str, env: dict) -> Path | None:
+def login_dir(tool: str, env: dict) -> Path | None:
     """The dir a pane's login is kept for: a Gemini CLI pane's .gemini; an agy pane's account
     dir (plan_usage.google_envs reads it into the flag's key) when SSH_TTY agrees, as agy
     reads the keyring without it and the dir's token file with it (antigravity.py). So a dir
@@ -266,8 +266,9 @@ class GoogleQuota:
     """The signed-in agy and Gemini CLI logins, and their quotas. Each login is read from
     its keyring slot at most once a minute (PlanUsage's poll), its quota at its TTL."""
 
-    def __init__(self, read=keyring, post=post):
+    def __init__(self, read=keyring, post=post, hidden=tuple):
         self.read, self.post = read, post
+        self.hidden = hidden  # the dirs removed from the list, which a pane there leaves unmetered
         self._projects: dict[str, str] = {}  # a Gemini CLI login's Code Assist project
         self._homes: set[Path] = set()  # every home a Gemini CLI pane has run under
 
@@ -291,7 +292,8 @@ class GoogleQuota:
         # Only file logins are per home.
         shared = self.read(ITEMS["gemini"])
         gemini = sorted(self._homes)  # a closed pane's home keeps its login till it expires
-        live = {_where(t, e) for t, e, _ in envs if t == "antigravity"} - {None}
+        live = {login_dir(t, e) for t, e, _ in envs if t == "antigravity"} - {
+            None, *map(Path, self.hidden())}
         agy = sorted({antigravity.default(), *agy_dirs, *live})
         groups = [*(("antigravity", [d]) for d in agy),
                   *([("gemini", gemini)] if shared else [("gemini", [h]) for h in gemini])]
@@ -299,7 +301,7 @@ class GoogleQuota:
         for tool, group in groups:
             login = self.login(tool, max(group, key=_signed_in))
             where = group if tool == "antigravity" else [h / ".gemini" for h in group]
-            running = any(t == tool and _where(t, e) in where for t, e, _ in envs)
+            running = any(t == tool and login_dir(t, e) in where for t, e, _ in envs)
             if not login or (login["expires"] <= time.time() and not running):
                 continue  # signed out, or a token left to expire by a CLI nobody runs
             key = login["email"] or str(where[0])
@@ -311,7 +313,7 @@ class GoogleQuota:
                 account["login"] = login
         for tool, env, pane_id in envs:
             for (t, _), account in out.items():
-                if t == tool and _where(tool, env) in account["homes"]:
+                if t == tool and login_dir(tool, env) in account["homes"]:
                     account["panes"] += [pane_id] if pane_id not in account["panes"] else []
                     account["project"] = account["project"] or env.get(
                         "GOOGLE_CLOUD_PROJECT") or env.get("GOOGLE_CLOUD_PROJECT_ID")  # as the CLI
