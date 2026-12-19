@@ -11,9 +11,9 @@ omp and Freehand (`freehand`), and the **+** menu launches each of them (`TMUXRC
 pinned model). Anything else is read as a shell.
 
 One of these that isn't installed sits under **Try another agent…** at the bottom of the **+**
-menu instead, if this machine has what installs it (npm and Node, uv, or curl). Install runs
-the command its own docs give, shown before you tap, in a tmux session of its own, so you
-watch it, see any error and sign in there. It installs into your home
+menu instead, if this machine has what installs it (npm and Node, uv, or curl and bash).
+Install runs the command its own docs give, shown before you tap, in a tmux session of its
+own, so you watch it, see any error and sign in there. It installs into your home
 (`npm --prefix ~/.local`, `uv tool`, or the vendor's script), never with sudo, and the agent
 joins the menu once its program is on the PATH tmux runs commands with.
 

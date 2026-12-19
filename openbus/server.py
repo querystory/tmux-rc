@@ -1487,20 +1487,20 @@ def launchers():
     # `unavailable` (absent when the command resolves) lets the dialog say WHY a
     # configured launcher can't run instead of offering a button that opens a window
     # which dies in milliseconds. Never hide the entry: the user configured it, so the
-    # reason has to be visible. The exception is a stock entry (TMUXRC_LAUNCHERS unset) of an
-    # missing agent that can be installed: nobody configured it, and Try another agent offers
-    # the fix when this machine has the installer.
+    # reason has to be visible. The exception is a stock entry (TMUXRC_LAUNCHERS unset) that
+    # can't run, of an agent with an installer: nobody configured it, and Try another agent
+    # offers it when this machine can install it. Single-pane mode installs nothing.
     out = []
     path = tmux.server_path()  # once: the same answer for every entry
     ipath = _install_path(path)
     missing = [name for name in AGENTS if agents.install(name) and _missing(name, ipath)]
-    more = _more_agents(missing, ipath)
-    hidden = set() if os.environ.get("TMUXRC_LAUNCHERS") else set(missing)
+    more = [] if os.environ.get("TMUXRC_TARGET") else _more_agents(missing, ipath)
+    stock = not os.environ.get("TMUXRC_LAUNCHERS")
     for e in _launchers():
-        if e["icon"] in hidden:
+        why = _unavailable(e["command"], path)
+        if why and stock and e["icon"] in missing:
             continue
         item = {"label": e["label"], "icon": e["icon"], "provider": e.get("provider", "")}
-        why = _unavailable(e["command"], path)
         if why:
             item["unavailable"] = why
         if why := side_by_side.solo(e):
@@ -1580,7 +1580,7 @@ def install_agent(name: str, request: Request):
     session = next(s for n in itertools.count(1)
                    if (s := f"install-{name}" + (f"-{n}" if n > 1 else "")) not in taken)
     pane_id = tmux.new_session(session, str(Path.home()),
-                               ["sh", "-c", f'{how[2]}; exec "${{SHELL:-sh}}"'],
+                               ["/bin/sh", "-c", f'{how[2]}; exec "${{SHELL:-sh}}"'],
                                AGENTS[name]["label"])
     _audit(request, "install_agent", pane_id, f"agent={name!r}")
     return _opened(pane_id)

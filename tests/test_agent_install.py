@@ -58,7 +58,7 @@ def test_install_runs_the_registry_command_in_its_own_session(_host):
     [argv] = [a for a in _host[1] if a[0] == "new-session"]
     assert argv[argv.index("-s") + 1] == "install-codex"
     npm = "npm install -g --prefix ~/.local @openai/codex"
-    assert argv[-3:] == ["sh", "-c", f'{npm}; exec "${{SHELL:-sh}}"']
+    assert argv[-3:] == ["/bin/sh", "-c", f'{npm}; exec "${{SHELL:-sh}}"']
     assert "rm -rf" not in " ".join(argv)
 
 
@@ -133,7 +133,14 @@ def test_an_agent_on_the_daemons_path_alone_is_missing(monkeypatch):
     """Its pane would get tmux's PATH, so Try another agent offers it."""
     monkeypatch.setattr(S.shutil, "which",
                         lambda c, path=None: c if path is None or c in ("npm", "node") else None)
-    assert "codex" in [m["name"] for m in TestClient(S.app).get("/api/launchers").json()["more"]]
+    got = TestClient(S.app).get("/api/launchers").json()
+    assert "codex" in [m["name"] for m in got["more"]]
+    assert "Codex" in [e["label"] for e in got["launchers"]]  # a session that has it still runs it
+
+
+def test_single_pane_mode_offers_no_install(monkeypatch):
+    monkeypatch.setenv("TMUXRC_TARGET", "%1")
+    assert TestClient(S.app).get("/api/launchers").json()["more"] == []
 
 
 def test_npm_without_node_is_not_enough(_host):
