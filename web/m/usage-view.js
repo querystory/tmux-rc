@@ -1,6 +1,7 @@
 // The usage view (#view=usage): every meter as a sawtooth over time, one chart per window
-// (5-hour, Weekly), each account's quota a series in its chip's colour: its plain one solid, a
-// model's own ("Fable", an Antigravity family) dotted, and a tap on a row picks one out. Past
+// (5-hour, Weekly), each account's quota a series in its chip's colour, its quotas by line pattern
+// in order (solid, dotted, dash-dot; the plain one first, where there is one, so solid; a model's
+// own, "Fable" or an Antigravity family, after it), and a tap on a row picks one out. Past
 // windows are the earlier teeth, muted; the current one is bold, dashed on to its reset at
 // the fitted pace. One range control over all of them, and they zoom and pan together.
 // See docs/design/plan-usage.md.
@@ -40,8 +41,6 @@ const quotaOf = (a, w) => { const [span, ...model] = w.window.split(' '); return
 // forecast the same pattern opened out, so it is still told apart, and still reads as a forecast.
 const DASHES = [['solid', [6, 5]], [[2, 3], [2, 7]], [[8, 3, 2, 3], [8, 6, 2, 6]]];
 const swatch = m => `<svg class="uv-dash" width="20" height="8" aria-hidden="true"><line x1="1" y1="4" x2="19" y2="4" stroke="${m.color}" stroke-width="2.5"${m.dash === 'solid' ? '' : ` stroke-dasharray="${m.dash.join(' ')}"`}/></svg>`;
-// A pick saved when a Google login's id carried its family ("<id> Gemini") matches no account now,
-// so that browser shows every account until it picks again (docs/design/plan-usage.md).
 let chosen = [];
 try { chosen = JSON.parse(localStorage.getItem(KEY)) || []; } catch {}
 // Each row's pressed state, and the rest dimmed behind it, set in place: rewriting the rows drops focus.
@@ -205,7 +204,11 @@ export function renderUsageView(root, all, options) {
   const { now = Date.now(), refetch, icon } = options;
   if (!view) view = setup(root, refetch, icon);
   view.again = () => renderUsageView(root, all, options);
-  const ids = [...new Set(all.map(idOf))], on = chosen.filter(k => ids.includes(k));
+  // A pick saved when a Google login's id carried its family ("<id> Gemini") becomes its login's
+  // once that family is reported, exactly as it was written; till then it waits, unguessed.
+  const ids = [...new Set(all.map(idOf))], was = Object.fromEntries(all.filter(a => a.family).map(a => [`${idOf(a)} ${a.family}`, idOf(a)]));
+  chosen = [...new Set(chosen.map(k => ids.includes(k) ? k : was[k] ?? k))];
+  const on = chosen.filter(k => ids.includes(k));
   // An account's series colour, the same in the menu and the charts whatever the pick: its
   // profile's, else by its place among the rest, in a colour no profile has while one is left.
   const bare = ids.filter(k => !all.find(a => idOf(a) === k).acct), free = [0, 1, 2, 3, 4, 5].filter(c => !all.some(a => a.acct?.color === c)); // six colours (style.css)
