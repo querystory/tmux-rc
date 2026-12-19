@@ -506,6 +506,14 @@ naming rows of the agent's message; this is a menu, so its question has prompt, 
 answer_style alone.
 """
 
+# Codex's automatic approval review draws a timed status row that the shared prompt can
+# read as the user's question. Said in the Codex fragment, every wording flipped
+# unrelated Claude samples, so it rides only on Codex's panes.
+_CODEX_REVIEW_HINT = """
+Codex can hand a command to its own automatic reviewer: a "Reviewing approval request (…)"
+row with a timer, over that command, is the reviewer at work, and the turn is "running".
+"""
+
 # The production parser prompt lives in parser_prompt.txt (a load-bearing ~120-line
 # artifact — kept as its own file so it can be edited/diffed as prose, not wrangled
 # inside a Python string). Stable between edits ⇒ hits Gemini's context cache.
@@ -1583,6 +1591,8 @@ def classify(  # noqa: PLR0913
             prompt += _BACKGROUND_TERMINALS_HINT
         if "1. Submit answers" in visible:
             prompt += _REVIEW_ANSWERS_HINT
+        if process_tool == "codex":
+            prompt += _CODEX_REVIEW_HINT
         result = llm_fn(prompt, payload)
     if not isinstance(result, dict):
         # A failed parse knows nothing about the screen, so it must not INVENT a state.
