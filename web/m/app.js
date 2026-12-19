@@ -153,17 +153,19 @@ const onPeer = (p) => String(p?.pane_id || "").includes(":");
 const onMachine = (url, machine) => machine ? `${url}?machine=${encodeURIComponent(machine)}` : url;
 // A peer's pane uploads to that machine, under its own cap (its /api/version), not the hub's.
 // Until its answer is in, none is presumed: the peer still refuses an oversized send with a 413.
-// Seen offline, its answer is forgotten: it may come back restarted under another cap.
+// Seen offline, its answer is forgotten: it may come back restarted under another cap. An ask
+// in flight holds its own token, so an answer from before the peer went offline is dropped.
 const peerLimits = new Map();
-const uploadLimit = (id) => { const peer = peerOf(id); return peer ? peerLimits.get(peer.name) ?? Infinity : uploads.limit; };
+const uploadLimit = (id) => { const peer = peerOf(id), cap = peer && peerLimits.get(peer.name); return !peer ? uploads.limit : typeof cap === "number" ? cap : Infinity; };
 function askPeerLimits() {
   for (const { name, online } of machines.slice(1)) {
     if (!online) { peerLimits.delete(name); continue; }
     if (peerLimits.has(name)) continue;
-    peerLimits.set(name, undefined);
+    const ask = {}, current = () => peerLimits.get(name) === ask;
+    peerLimits.set(name, ask);
     request(onMachine("/api/version", name)).then((data) => {
-      if (Number.isFinite(data.upload_max_bytes)) { peerLimits.set(name, data.upload_max_bytes); updateComposer(); }
-    }, () => peerLimits.delete(name)); // asked again on the next state
+      if (current() && Number.isFinite(data.upload_max_bytes)) { peerLimits.set(name, data.upload_max_bytes); updateComposer(); }
+    }, () => { if (current()) peerLimits.delete(name); }); // asked again on the next state
   }
 }
 const LOGOS = { claude: "/claude.png", codex: "/openai.svg", gemini: "/gemini.svg", antigravity: "/antigravity.svg", opencode: "/opencode.svg", omp: "/omp.svg", freehand: "/freehand.svg", shell: "/bash.png" };
