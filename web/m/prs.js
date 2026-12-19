@@ -88,7 +88,7 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   }
   // The confirm: the picks under the session each goes to; one with none open is left to resume.
   function confirm() {
-    const groups = bySession(picks(), to), going = groups.flatMap(([live, list]) => live ? list : []);
+    const groups = bySession(picks(), to), going = groups.flatMap(([live, list]) => live ? list.map((p) => [live, p]) : []);
     text($("h2"), `Merge ${going.length} pull request${going.length === 1 ? "" : "s"}`);
     $(".pr-sessions").innerHTML = groups.map(([live, list]) => `<section><h3>${live ? `<span class="pr-disc">${disc(live)}</span>${esc(paneName(live))}` : "No session open: resume it first"}</h3>${list.map((p) => `<p><span class="muted">#${p.number}</span> ${esc(p.title)}</p>`).join("")}</section>`).join("");
     $(".pr-sessions").querySelectorAll("img").forEach((img, i) => logo(img, groups[i][0]));
@@ -97,7 +97,7 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
     go.hidden = !going.length;
     go.onclick = async () => {
       $("dialog").close(); stop();
-      for (const p of going) await deliver(to(p), `merge ${p.url}`); // one at a time, as the Merge button sends each
+      for (const [live, p] of going) await deliver(live, `merge ${p.url}`); // to the pane shown, which deliver checks is still it; one at a time
     };
     $("dialog").showModal();
   }

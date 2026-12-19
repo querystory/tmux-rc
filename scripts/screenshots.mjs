@@ -62,8 +62,8 @@ const SHOTS = [
   // The Fleet graph (docs/design/fleet-graph.md): the Worktree lens wide, the default on a phone, under its bar.
   ["wide-graph", WIDE, "light", "#view=graph", (page) => page.click('.fg-lenses [data-lens="worktree"]')],
   ["mobile-graph", PHONE, "dark", "#view=graph"],
-  ["wide-prs", WIDE, "light", "#view=prs", (page) => page.waitForSelector(".pr-card")],
-  ["mobile-prs", PHONE, "light", "#view=prs", (page) => page.waitForSelector(".pr-card")],
+  ["wide-prs", WIDE, "light", "#view=prs", (page) => page.waitForSelector(".prs-view .pr-entry")],
+  ["mobile-prs", PHONE, "light", "#view=prs", (page) => page.waitForSelector(".prs-view .pr-entry")],
   ["mobile-sessions", PHONE, "dark", "#view=dashboard", reach(".atlas-multiples")],
   ["wide-activity", WIDE, "light", "#view=dashboard", reach(".atlas-pulse", true)],
   ["mobile-activity", PHONE, "dark", "#view=dashboard", reach(".atlas-pulse", true)],

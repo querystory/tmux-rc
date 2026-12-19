@@ -91,7 +91,7 @@ class Export:
                 folder, seen = self._files(FILES[0])
                 if seen != self._titles[0]:
                     self._titles = (seen, _titles(folder))
-            except (OSError, ValueError, LookupError) as e:
+            except (OSError, ValueError, LookupError, AttributeError, TypeError) as e:  # a half-written row too
                 if not self._failed:  # _copy has said so
                     logger.warning("pull request export: %s", e)
             return self._titles[1].get((repo.lower(), number))

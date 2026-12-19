@@ -128,6 +128,14 @@ def test_a_panes_pr_links_take_their_titles_from_it(bucket, monkeypatch):
         pr_titles.fetch_pr("example-org/garden", 1)
 
 
+def test_a_half_written_export_keeps_the_titles_it_had(bucket, monkeypatch):
+    assert bucket.export.title("example-org/garden", 1)["title"] == "Bed"
+    monkeypatch.setitem(globals(), "ROW", ROW + "garden,2,https://github.com/example-org/garden/pull/2\n")
+    bucket.generation, bucket.now = 2, bucket.now + 3600
+    assert bucket.export.title("example-org/garden", 1)["title"] == "Bed"
+    assert "github_prs.csv" in bucket.copied[1:]  # it was read again, and failed
+
+
 def test_a_bucket_out_of_reach_is_an_error_to_show(bucket, monkeypatch):
     def down(*_, **__): raise OSError("no route")
     monkeypatch.setattr(type(bucket), "get", down)
