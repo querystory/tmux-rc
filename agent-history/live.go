@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 // Running is a live harness process attached to a session. No PID means the session
@@ -122,20 +123,21 @@ const (
 	client role = iota // a session's own process: the transcripts it holds are live in it
 	holder             // holds transcripts for other sessions (a shared server): live, with no process
 	helper             // not a session at all; its files are not read
+	opener             // a client that, holding no file, still shows the session it names: another had it open first
 )
 
 // openTranscripts lists the live sessions of a harness that keeps no registry but
 // holds its session's transcript open: the open files of the user's processes named
 // comm say which sessions are live, and where (see pane). Only those processes count:
 // an editor or `tail -f` on a transcript is not the session. id names the session a
-// transcript under dir belongs to ("" for none). roles reads a process's command line
-// (every process is a client without it): its role, and the session it names. A name
-// is evidence, not a verdict: it says where the process started, which it may have
-// left since, so it only attributes a session some process holds open, and only when
-// one client names it; several, and the session stays live with no process rather
-// than guessed. A candidate whose files can't be read makes the harness's liveness
-// unknown.
-func openTranscripts(comm, dir string, roles func(argv []string) (session string, r role), id func(path string) string) (map[string]Running, error) {
+// transcript under dir, a file ending in ext, belongs to ("" for none). roles reads a
+// process's command line (every process is a client without it): its role, and the
+// session it names. A name is evidence, not a verdict: it says where the process
+// started, which it may have left since, so it only attributes a session some process
+// holds open, and only when one client names it; several, and the session stays live
+// with no process rather than guessed. A candidate whose files can't be read makes the
+// harness's liveness unknown.
+func openTranscripts(comm, dir, ext string, roles func(argv []string) (session string, r role), id func(path string) string) (map[string]Running, error) {
 	out := map[string]Running{}
 	// Open files show resolved paths, so compare against the resolved directory.
 	resolved, err := filepath.EvalSymlinks(dir)
@@ -151,6 +153,7 @@ func openTranscripts(comm, dir string, roles func(argv []string) (session string
 		return nil, err
 	}
 	names := map[string][]int{} // session -> the clients naming it
+	openers := map[string]int{} // session -> an opener holding no file
 	for _, p := range procs {
 		pid, err := strconv.Atoi(p.Name())
 		if err != nil {
@@ -161,6 +164,9 @@ func openTranscripts(comm, dir string, roles func(argv []string) (session string
 		// process's owner or dumpability, so only a real candidate's fds are read.
 		proc := func(name string) (string, error) {
 			b, err := os.ReadFile(filepath.Join("/proc", p.Name(), name))
+			if errors.Is(err, syscall.ESRCH) { // exited between the open and the read
+				err = fs.ErrNotExist
+			}
 			return string(b), err
 		}
 		name, err := proc("comm")
@@ -183,7 +189,7 @@ func openTranscripts(comm, dir string, roles func(argv []string) (session string
 		var fds []os.DirEntry
 		own := 0 // the process a held session is live in: none for a holder's
 		if err == nil && mine && r != helper {
-			if r == client {
+			if r != holder {
 				own = pid
 			}
 			if session != "" {
@@ -197,6 +203,7 @@ func openTranscripts(comm, dir string, roles func(argv []string) (session string
 		if err != nil {
 			return nil, err
 		}
+		held := false
 		for _, fd := range fds {
 			target, err := os.Readlink(filepath.Join("/proc", p.Name(), "fd", fd.Name()))
 			if errors.Is(err, fs.ErrNotExist) {
@@ -206,18 +213,27 @@ func openTranscripts(comm, dir string, roles func(argv []string) (session string
 				return nil, err
 			}
 			// Named under dir as configured, so id can tell where in it the file is.
-			if rel, ok := strings.CutPrefix(target, resolved); ok && strings.HasSuffix(rel, ".jsonl") {
+			if rel, ok := strings.CutPrefix(target, resolved); ok && strings.HasSuffix(rel, ext) {
 				if session := id(filepath.Join(dir, rel)); session != "" {
+					held = true
 					if cur, ok := out[session]; !ok || cur.PID == 0 && own != 0 {
 						out[session] = Running{PID: own}
 					}
 				}
 			}
 		}
+		if mine && r == opener && session != "" && !held {
+			openers[session] = pid
+		}
 	}
 	for session, pids := range names {
 		if cur, ok := out[session]; ok && cur.PID == 0 && len(pids) == 1 {
 			out[session] = Running{PID: pids[0]}
+		}
+	}
+	for session, pid := range openers {
+		if _, ok := out[session]; !ok { // whoever holds the file goes first
+			out[session] = Running{PID: pid}
 		}
 	}
 	for session, r := range out {

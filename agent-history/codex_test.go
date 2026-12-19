@@ -26,6 +26,7 @@ func TestMain(m *testing.M) {
 	os.Setenv("CLAUDE_CONFIG_DIR", dir)
 	os.Setenv("PI_CODING_AGENT_DIR", dir)
 	os.Setenv("FREEHAND_HOME", dir)
+	os.Setenv("HOME", dir) // Antigravity has no variable of its own
 	os.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	noDetach = true
 	code := m.Run()

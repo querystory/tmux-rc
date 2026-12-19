@@ -1,0 +1,201 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+// What Antigravity CLI keeps about a conversation outside its transcript, which names
+// neither its directory nor its title.
+type antigravityNote struct {
+	cwd, title string
+	internal   bool // a subagent's
+}
+
+// antigravityNotes are those of the last listing, by conversation ID.
+var antigravityNotes map[string]antigravityNote
+
+// ReadAntigravity parses a conversation's transcript. What the person typed is wrapped
+// in a USER_REQUEST tag, followed by context the CLI adds for the model.
+func ReadAntigravity(path string) (Session, error) {
+	s := Session{Harness: "antigravity", Source: path}
+	s.ID, _ = antigravityIdentity(path)
+	err := scanLines(path, func(line []byte) error {
+		var r struct {
+			Type, Source, Content string
+			At                    string `json:"created_at"`
+		}
+		if json.Unmarshal(line, &r) != nil {
+			return nil // a line cut short by a crash
+		}
+		s.seen(r.At, "", "")
+		if r.Type == "USER_INPUT" && r.Source == "USER_EXPLICIT" {
+			text := r.Content
+			if i := strings.LastIndex(text, "</USER_REQUEST>"); i >= 0 { // the last: a prompt may quote it
+				text = strings.TrimPrefix(text[:i], "<USER_REQUEST>")
+			}
+			if text = strings.TrimSpace(text); text != "" {
+				s.Messages = append(s.Messages, Message{r.At, "user", text})
+			}
+		}
+		return nil
+	})
+	if err != nil && !errors.Is(err, os.ErrNotExist) { // deleted, its folder left
+		return Session{}, err
+	}
+	if len(s.Messages) == 0 { // or a subagent the CLI has not listed as one yet
+		return Session{}, errNotIndexed
+	}
+	note := antigravityNotes[s.ID]
+	s.Cwd, s.Title = note.cwd, note.title
+	// Even with no directory known: agy opens a conversation from any.
+	s.ResumeArgv = antigravityResume(s.ID)
+	return s, nil
+}
+
+func antigravityResume(id string) []string { return []string{"agy", "--conversation", id} }
+
+// antigravityIdentity: <dir>/brain/<id>/.system_generated/logs/transcript.jsonl
+func antigravityIdentity(path string) (id, parent string) {
+	return filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(path)))), ""
+}
+
+// antigravitySessions leaves subagents out: which conversation started one is only in
+// the CLI's SQLite files, and they hold nothing a person typed.
+func antigravitySessions() ([][]string, error) {
+	var err error
+	if antigravityNotes, err = readAntigravityNotes(); err != nil {
+		return nil, err
+	}
+	// Not find: beside its transcript, a conversation's folder holds whatever the agent
+	// made there, whole dependency trees included.
+	brain := filepath.Join(antigravityDir(), "brain")
+	conversations, err := os.ReadDir(brain)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	var out [][]string
+	for _, c := range conversations {
+		if !c.IsDir() {
+			continue
+		}
+		if antigravityNotes[c.Name()].internal { // and if indexed before the listing said so, no longer
+			if rm := os.Remove(indexPath("antigravity", "", c.Name())); rm != nil && !errors.Is(rm, os.ErrNotExist) {
+				return nil, rm
+			}
+			continue
+		}
+		out = append(out, []string{filepath.Join(brain, c.Name(), ".system_generated", "logs", "transcript.jsonl")})
+	}
+	return out, err
+}
+
+// antigravityStale says a conversation's entry is not of this transcript, or does not
+// hold the directory and title the notes now give. No date tells either: files moved may
+// keep theirs, and the notes don't say when they learned them.
+func antigravityStale(transcript string) bool {
+	id, _ := antigravityIdentity(transcript)
+	note := antigravityNotes[id]
+	e, err := ReadEntry(indexPath("antigravity", "", id))
+	return err != nil || e.Harness != "antigravity" || e.ID != id || e.Source != transcript || e.Cwd != note.cwd || e.Title != note.title || !slices.Equal(e.ResumeArgv, antigravityResume(id))
+}
+
+// readAntigravityNotes merges three files, the surest word on the directory last: the
+// latest conversation of each directory, the CLI's listing (a conversation's
+// workspaces), and the directory its last prompt was typed in. Each that has a word on
+// a conversation's directory replaces what the ones before it said. It is unknown when
+// none names a usable directory, or when the surest that speaks names several.
+func readAntigravityNotes() (map[string]antigravityNote, error) {
+	var listing struct {
+		Conversations map[string]struct {
+			Summary struct {
+				Title         string
+				WorkspaceURIs []string
+			}
+			Internal bool `json:"is_internal"`
+		}
+	}
+	var latest map[string]string
+	cache := filepath.Join(antigravityDir(), "cache")
+	if err := errors.Join(readJSON(filepath.Join(cache, "last_conversations.json"), &latest),
+		readJSON(filepath.Join(cache, "conversation_metadata.json"), &listing)); err != nil {
+		return nil, err
+	}
+	notes := map[string]antigravityNote{}
+	for dir, id := range latest {
+		if _, again := notes[id]; again {
+			dir = ""
+		}
+		notes[id] = antigravityNote{cwd: dir}
+	}
+	for id, c := range listing.Conversations {
+		note := antigravityNote{notes[id].cwd, c.Summary.Title, c.Internal}
+		if uris := c.Summary.WorkspaceURIs; len(uris) > 0 {
+			note.cwd = ""
+			if u, err := url.Parse(uris[0]); len(uris) == 1 && err == nil && u.Scheme == "file" {
+				note.cwd = u.Path
+			}
+		}
+		notes[id] = note
+	}
+	err := scanLines(filepath.Join(antigravityDir(), "history.jsonl"), func(line []byte) error {
+		var r struct{ ConversationID, Workspace string }
+		if json.Unmarshal(line, &r) == nil && r.ConversationID != "" && r.Workspace != "" {
+			note := notes[r.ConversationID]
+			note.cwd = r.Workspace
+			notes[r.ConversationID] = note
+		}
+		return nil
+	})
+	if errors.Is(err, os.ErrNotExist) {
+		err = nil
+	}
+	return notes, err
+}
+
+// readJSON decodes a file into v, leaving v alone when there is no such file.
+func readJSON(path string, v any) error {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(data, v)
+}
+
+// RunningAntigravity lists open conversations: an agy process holds presence/<id>.lock
+// open, locked, for the one it shows, and leaves the file behind when it exits.
+func RunningAntigravity() (map[string]Running, error) {
+	return openTranscripts("agy", filepath.Join(antigravityDir(), "presence"), ".lock", antigravityProcess, func(path string) string {
+		return strings.TrimSuffix(filepath.Base(path), ".lock")
+	})
+}
+
+// antigravityProcess reads the conversation an agy command line resumes. An agy holding
+// no lock and naming none is taken for one with no conversation yet, though it may have
+// gone, with /resume, to one open elsewhere: the two look alike from outside, and calling
+// it unknown would refuse every resume while any idle agy is open.
+func antigravityProcess(argv []string) (session string, r role) {
+	for i, arg := range argv {
+		name, value, joined := strings.Cut(arg, "=")
+		if slices.Contains([]string{"--conversation", "--resume", "-r"}, name) {
+			if !joined && i+1 < len(argv) {
+				value = argv[i+1]
+			}
+			return value, opener
+		}
+	}
+	return "", opener
+}
+
+func antigravityDir() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".gemini", "antigravity-cli")
+}

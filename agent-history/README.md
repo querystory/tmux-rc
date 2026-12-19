@@ -5,8 +5,8 @@ Live Mode can find past work across projects and resume it. It is independent of
 tmux-rc daemon: it indexes sessions that never ran in a pane (subagents, IDE sessions,
 headless runs), and runs whether or not the daemon is up.
 
-Status: Claude Code, Codex, omp, opencode and Freehand. Summaries follow. Claude
-and Codex sessions are read from every account in HOME (`~/.claude` and each
+Status: Claude Code, Codex, omp, opencode, Freehand and Antigravity CLI. Summaries follow.
+Claude and Codex sessions are read from every account in HOME (`~/.claude` and each
 `~/.claude-<name>`, `~/.codex` and each `~/.codex-<name>`), or from `CLAUDE_CONFIG_DIR`
 or `CODEX_HOME` alone when it is set: a thread on a second Codex account is found and
 resumed like one on the first.
@@ -57,7 +57,7 @@ detached child and returns in milliseconds. `agent-history reconcile` repairs wh
 hooks missed (hard reboot, killed session, hooks not yet installed); hooks run one
 themselves when the last is more than six hours old, so no timer is needed.
 
-Codex and omp have no such hook here, so their sessions (each Codex account's `sessions/`; `~/.omp/agent/sessions` or `$PI_CODING_AGENT_DIR/sessions`) arrive with reconcile, which `resolve` also starts in the background when one is due.
+Codex, omp and Antigravity have no such hook here, so their sessions (each Codex account's `sessions/`; `~/.omp/agent/sessions` or `$PI_CODING_AGENT_DIR/sessions`; `~/.gemini/antigravity-cli`) arrive with reconcile, which `resolve` also starts in the background when one is due.
 `agent-history session <transcript|codex-thread-id>` indexes one session and its subagents now
 (a Codex thread from `$CODEX_HOME`) and nothing else, for tmux-rc's session report. No search waits for a reconcile, so a search after a long idle period answers from the index as
 it was and starts the refresh; a later search sees the result.
@@ -89,11 +89,23 @@ are indexed under their parent, with the task as their body. Freehand keeps each
 session in a folder (`~/.freehand/sessions/<id>`, or `$FREEHAND_HOME`), with what the
 person typed already separated out in `messages.json`.
 
-Neither says which of its sessions are running: opencode holds the database, not a
+Neither opencode nor Freehand says which of its sessions are running: opencode holds the database, not a
 session, open, and Freehand locks a session only during a turn. So their sessions are
 always `running_unknown`, and resolve offers no command to resume one.
 
-Both can refresh their own sessions after each turn, so a search needn't wait for a
+An Antigravity conversation is a folder under `~/.gemini/antigravity-cli/brain`. Its
+transcript gives the prompts and their times but names no directory or title, so those
+come from the JSON files the CLI keeps beside it. The directory is where its last prompt
+was typed, else the workspace the CLI's listing gives it, else the one directory whose
+latest conversation it is; with none of these, or where the one that decides names
+several, it has no `cwd`. `agy` can resume it from any
+directory, so reboot restore does, in its pane's own; Live Mode, with no pane to go by,
+declines rather than open an agent in a guessed one. Its SQLite files hold
+more (a subagent's parent, above all) and are not read, for opencode's reason, so
+subagents are left out, and a `-p` run is not told from a person's conversation: nothing
+on disk marks one. Custom app folders (its `--gemini_dir`) are not followed.
+
+Both opencode and Freehand can refresh their own sessions after each turn, so a search needn't wait for a
 reconcile. `agent-history hook opencode` and `agent-history hook freehand` read nothing
 and return at once, refreshing that harness in the background (or reconciling every
 harness, when one is due). For opencode, a plugin file such as
@@ -112,7 +124,7 @@ For Freehand, in `~/.freehand/config.json`:
 
 ## Resolving a request
 
-`agent-history resolve [-json] [-harness claude|codex|omp|opencode|freehand] [-all] <query>` answers "where does
+`agent-history resolve [-json] [-harness claude|codex|omp|opencode|freehand|antigravity] [-all] <query>` answers "where does
 this belong?" for a request like "fix live mode": the likeliest repos and, in each, the
 sessions to resume. It reads only the index, takes milliseconds, and calls no model.
 
@@ -140,7 +152,11 @@ files of the user's `codex` processes say which threads are live — proof that 
 start time check. Only codex processes count: an editor or `tail -f` on a rollout is
 not the session. The process's `TMUX_PANE` says where it runs. omp is read the same
 way: a running `omp` holds its session's file open, and its idle worker processes
-(also named `omp`) hold none.
+(also named `omp`) hold none. Antigravity holds a lock file named for the conversation it
+shows, `presence/<id>.lock`, but a second `agy` opened on a conversation that is already
+open (it warns) never takes the lock, so one holding none is on the conversation its
+command line resumes. The gap left is a second one that got there from inside, with
+`/resume`: once the first exits, that conversation reads as stopped.
 
 Which codex process holds the rollout has changed. Codex now runs its threads in a
 shared app-server daemon (`codex app-server`, one per user) that holds the rollout of
