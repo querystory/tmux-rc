@@ -268,6 +268,25 @@ TOOLS = [
         },
     },
     {
+        "name": "snooze_pane",
+        "description": (
+            "Snooze one pane that needs the user: it leaves their Needs you list and stops "
+            "notifying until the time given, or until its question changes. The same as Snooze "
+            "on the phone; it types nothing into the pane. Call it once per pane when the user "
+            "asks to snooze, hide, mute or put off panes that need them. Leave hours out to "
+            "snooze until the question changes."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {"pane_id": _PANE_ID, "ask_id": {
+                "type": "string", "description": "The ask_id in the pane's heading",
+            }, "hours": {
+                "type": "number", "description": "How long, in hours (up to 720)",
+            }},
+            "required": ["pane_id", "ask_id"],
+        },
+    },
+    {
         "name": "open_pane",
         "description": (
             "Give the user a button that takes their screen to one window. Call it whenever "
