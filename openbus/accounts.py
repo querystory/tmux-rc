@@ -567,6 +567,10 @@ def _snapshot(src: Path, dst: Path) -> None:
         raise OSError(f"the conversation's database could not be read: {e}") from e
 
 
+class Kept(OSError):  # noqa: N818 - an outcome: the older copy is kept, not lost
+    """A failed replace left some of the older copy in its staging folder, which it names."""
+
+
 def copy_session(s: Session, target: Path, *, replace: bool = False) -> list[str]:
     """Copy the session's files into another account's dir, at the same relative paths, so
     the agent there resumes it; the original stays. Refuses, copying nothing, when there
@@ -579,7 +583,10 @@ def copy_session(s: Session, target: Path, *, replace: bool = False) -> list[str
     src, dst = s.root.resolve(), target.resolve()
     if src.is_relative_to(dst) or dst.is_relative_to(src) or src.samefile(dst):  # a bind mount
         raise ValueError("one account's dir is inside the other's")
-    paths, old = files(s, s.root), files(s, target)
+    def state() -> list:  # the target's copy as it stands: every file, and when it changed
+        return sorted((str(p), st.st_ino, st.st_mtime_ns)
+                      for p in _tree(files(s, target)) for st in [p.lstat()])
+    before, paths, old = state(), files(s, s.root), files(s, target)
     if not resumable(paths):  # a session only registered so far
         raise LookupError("this session has no transcript to resume yet")
     confined([*old, *(target / p.relative_to(s.root) for p in paths)], target)
@@ -587,9 +594,6 @@ def copy_session(s: Session, target: Path, *, replace: bool = False) -> list[str
         raise ValueError("the session's files include a link, which could lead out of the account")
     if old and not replace:
         raise FileExistsError("that account already has this session")
-    def state() -> list:  # the target's copy as it stands: paths and when each last changed
-        return sorted((str(p), p.lstat().st_mtime_ns) for p in files(s, target))
-    before = state()
     # All of it is copied into a fresh private folder in the target first, the older copy
     # moved aside into it, and the new one put in place, so a failure at any step (a file
     # or database that can't be read, a full disk) leaves the older copy where it was.
@@ -618,13 +622,16 @@ def copy_session(s: Session, target: Path, *, replace: bool = False) -> list[str
             here.replace(there)
             done.append((here, there))
     except OSError:
+        lost = 0
         for here, there in reversed(done):  # the older copy back where it was
-            with contextlib.suppress(OSError):
+            try:
                 there.replace(here)
-        if lost := [h for h, _ in done if not (h.exists() or h.is_relative_to(stage))]:
+            except OSError:
+                lost += there.is_relative_to(aside)
+        if lost:
             stage = None  # kept, with the older copy's files that could not go back
-            raise OSError(f"the older copy could not all be put back: {len(lost)} item(s) "
-                          f"are in {tilde(str(aside))}") from None
+            raise Kept(f"the older copy could not all be put back: {lost} item(s) are in "
+                       f"{tilde(str(aside))}") from None
         raise
     finally:
         if stage:
