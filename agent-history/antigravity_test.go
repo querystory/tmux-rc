@@ -204,14 +204,15 @@ func TestRunningAntigravity(t *testing.T) {
 			t.Errorf("running = %+v, want only %s in pid %d", got, id, pid)
 		}
 	}
-	// One without the lock is on the conversation its command line names, unless another
-	// holds it: started first here, so that it is also the first one scanned.
-	named, stopNamed := start(os.DevNull, "--conversation", agyID)
-	running(agyID, named)
+	// Only the lock says: one started on a conversation, then moved with /resume to one
+	// held elsewhere, holds none, and its command line is stale.
+	_, stopNamed := start(os.DevNull, "--conversation", agyID)
 	holder, stopHolder := start(lock)
 	running(agyID, holder)
 	stopHolder()
-	running(agyID, named)
+	if got, err := RunningAntigravity(); err != nil || len(got) != 0 {
+		t.Errorf("running = %+v, %v; want none: a lockless agy shows no conversation", got, err)
+	}
 	stopNamed()
 	// One that moved on holds another's, whatever it was started with.
 	third, _ := start(writeAgy(t, "presence/other.lock", ""), "--resume="+agyID)

@@ -152,10 +152,11 @@ start time check. Only codex processes count: an editor or `tail -f` on a rollou
 not the session. The process's `TMUX_PANE` says where it runs. omp is read the same
 way: a running `omp` holds its session's file open, and its idle worker processes
 (also named `omp`) hold none. Antigravity holds a lock file named for the conversation it
-shows, `presence/<id>.lock`, but a second `agy` opened on a conversation that is already
-open (it warns) never takes the lock, so one holding none is on the conversation its
-command line resumes. The gap left is a second one that got there from inside, with
-`/resume`: once the first exits, that conversation reads as stopped.
+shows, `presence/<id>.lock`, but a second `agy` on a conversation that is already open
+(opened with `--conversation`, or reached with `/resume`) never takes the lock. Such a one
+shows no conversation, though its command line may name one: after `/resume` that name is
+stale, and a wrong conversation is worse than none, since Live Mode and reboot restore
+would then act on it. Once the holder exits, the conversation reads as stopped.
 
 Which codex process holds the rollout has changed. Codex now runs its threads in a
 shared app-server daemon (`codex app-server`, one per user) that holds the rollout of

@@ -171,28 +171,13 @@ func readJSON(path string, v any) error {
 }
 
 // RunningAntigravity lists open conversations: an agy process holds presence/<id>.lock
-// open, locked, for the one it shows, and leaves the file behind when it exits.
+// open, locked, for the one it shows, and leaves the file behind when it exits. One
+// holding no lock shows no conversation here, whatever its command line names: after
+// /resume that name is stale, and a wrong conversation is worse than none.
 func RunningAntigravity() (map[string]Running, error) {
-	return openTranscripts("agy", filepath.Join(antigravityDir(), "presence"), ".lock", antigravityProcess, func(path string) string {
+	return openTranscripts("agy", filepath.Join(antigravityDir(), "presence"), ".lock", nil, func(path string) string {
 		return strings.TrimSuffix(filepath.Base(path), ".lock")
 	})
-}
-
-// antigravityProcess reads the conversation an agy command line resumes. An agy holding
-// no lock and naming none is taken for one with no conversation yet, though it may have
-// gone, with /resume, to one open elsewhere: the two look alike from outside, and calling
-// it unknown would refuse every resume while any idle agy is open.
-func antigravityProcess(argv []string) (session string, r role) {
-	for i, arg := range argv {
-		name, value, joined := strings.Cut(arg, "=")
-		if slices.Contains([]string{"--conversation", "--resume", "-r"}, name) {
-			if !joined && i+1 < len(argv) {
-				value = argv[i+1]
-			}
-			return value, opener
-		}
-	}
-	return "", opener
 }
 
 func antigravityDir() string {
