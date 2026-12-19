@@ -311,10 +311,11 @@ these two, are left for later.
 ## Safety
 
 - No credentials file is ever shared, copied or linked, and discovering, naming or adding
-  an account never reads one. The Plan usage meter is the exception it always was: it
-  reads each metered account's OAuth token in-process to fetch its limits
+  a Claude or Codex account never reads one. The Plan usage meter is the exception it
+  always was: it reads each metered account's OAuth token in-process to fetch its limits
   ([plan usage](plan-usage.md)), now for every listed account rather than only those a
-  pane uses.
+  pane uses. Antigravity is the other: it keeps no non-secret identity, so discovering one
+  of its accounts reads its login the same way, in-process, for the email alone.
 - Nothing switches accounts automatically, and nothing routes work to "the plan with
   headroom". A full plan is shown, never worked around.
 - Login and logout stay in the provider's own UI.

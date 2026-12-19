@@ -101,6 +101,8 @@ def google_envs(panes: list[dict], birth) -> list[tuple[str, dict, str]]:
             if tool == "antigravity":
                 config = antigravity.flag(tmux.proc_read(agent, "cmdline").split("\0"))
                 home = Path(env.get("HOME") or Path.home())
+                with suppress(OSError):  # a relative dir is the agent's, never the daemon's
+                    config = config and os.path.join(os.readlink(f"/proc/{agent}/cwd"), config)
                 env[antigravity.FLAG] = canonical(config or str(home / ".gemini"))
             out.append((tool, env, p["pane_id"]))
     return out

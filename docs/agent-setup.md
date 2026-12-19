@@ -240,9 +240,11 @@ as Claude and Codex ones. Nothing needs setting up, but a few things decide what
 
 - **Each CLI's own sign-in, from the OS keyring.** `agy` keeps its Google login in one
   keyring slot for the whole machine, as does Gemini CLI (or in `~/.gemini/oauth_creds.json`
-  on older builds), so there is at most one account of each, named by its email. The daemon
-  reads the slot over the desktop's Secret Service; a locked keyring, or a machine with none
-  (a headless box without `gnome-keyring`), shows no meters.
+  on older builds), named by its email. The daemon reads the slot over the desktop's Secret
+  Service; a locked keyring, or a machine with none (a headless box without
+  `gnome-keyring`), shows no meter for it. Each further Antigravity account (above) keeps
+  its login in its own dir's token file instead, which is metered with or without a keyring,
+  as is the default dir's when `agy` signed in there to a file.
 - **The token is the CLI's, and only the CLI refreshes it.** An access token lasts about an
   hour and `agy` renews it while it runs. With no `agy` pane and an expired token the account
   drops out of the strip until `agy` runs again; with a pane, it reads "unavailable" until

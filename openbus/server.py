@@ -518,8 +518,10 @@ def _launcher(e: dict) -> dict:
     if not (e.get("label") and e.get("command")):
         raise ValueError("launcher needs label and command")
     icon = str(e.get("icon", ""))
-    # Which agent's accounts it can launch on: explicit, else read from a built-in icon.
-    provider = str(e.get("provider") or (icon if icon in accounts.PROVIDERS else ""))
+    # Which agent's accounts it can launch on: explicit, else read from a built-in icon, but
+    # for agy on gcloud ADC, which bills a project, not an account's plan.
+    derived = icon in accounts.PROVIDERS and "AGY_ADC_AUTH=" not in str(e["command"])
+    provider = str(e.get("provider") or (icon if derived else ""))
     if provider and provider not in accounts.PROVIDERS:
         raise ValueError(f"launcher provider must be one of {', '.join(accounts.PROVIDERS)}")
     out = {"label": str(e["label"]), "command": str(e["command"]), "icon": icon,
@@ -2278,6 +2280,8 @@ def expunge_session(pane_id: str, body: ExpungeBody, request: Request):
         _audit(request, "expunge", pane_id, detail, outcome="rejected: no tmux server id")
         raise HTTPException(409, "tmux can't name its server, so tmux-rc's own card for the "
                                  "pane couldn't be found: nothing was killed") from e
+    if s.harness == "antigravity":  # found for Move; its shared files aren't Expunge's yet
+        _refuse(request, "expunge", detail, 409, "Expunge does not cover Antigravity yet")
     # The kill's guard is the pane's process, usually a shell; the agent it ran is checked
     # here too, so one that was replaced since the preview never takes its successor down.
     if not expunge.alive(s):

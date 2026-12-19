@@ -843,10 +843,10 @@ def test_an_antigravity_account_is_a_dir_its_flag_runs_on(client, home):
     assert (found["~/.gemini-work"]["provider"], found["~/.gemini-work"]["name"]) == (
         "antigravity", "kay@example.org")
     assert "~/.gemini" not in found and "~/.gemini-notes" not in found
-    assert accounts.command("antigravity", work, "agy --model m") == [
-        "env", "SSH_TTY=1", "sh", "-c", f"agy --gemini_dir={work} --model m"]
-    assert accounts.command("antigravity", work, "AGY_ADC_AUTH=true agy")[-1] == (
-        f"AGY_ADC_AUTH=true agy --gemini_dir={work}")
+    assert accounts.command("antigravity", work, "'/opt/my agy'  --model m") == [
+        "env", "SSH_TTY=1", "/opt/my agy", f"--gemini_dir={work}", "--model", "m"]
+    assert accounts.command("antigravity", work, "X=1  agy")[2:] == [
+        "X=1", "agy", f"--gemini_dir={work}"]
     assert accounts.command("antigravity", str(home / ".gemini"), ["agy", "-r", SID]) == [
         "agy", "-r", SID]  # the default runs as it always has
     source = f"{work}/antigravity-cli/brain/{SID}/.system_generated/logs/transcript.jsonl"
@@ -855,12 +855,15 @@ def test_an_antigravity_account_is_a_dir_its_flag_runs_on(client, home):
         "env", "SSH_TTY=1", "agy", f"--gemini_dir={work}", "--conversation", SID]
     assert [antigravity.flag(a) for a in (["agy", "--gemini_dir", "/a"], ["agy", "-gemini_dir=/b"],
                                           ["agy", "-r", "x"])] == ["/a", "/b", None]
+    gcloud = S._launcher({"label": "agy (gcloud)", "command": "AGY_ADC_AUTH=true agy",
+                          "icon": "antigravity"})
+    assert gcloud["provider"] == ""  # bills a project, not an account's plan: no picker
     r = client.post("/api/windows", json={"session": "work", "launcher": "Antigravity",
                                           "account": work})
     assert r.status_code == 200, r.text
     argv = next(a for a in client.calls if a[0] == "new-window")
     assert argv[argv.index("--") + 1:] == [
-        "env", "SSH_TTY=1", "sh", "-c", f"agy --gemini_dir={work}"]
+        "env", "SSH_TTY=1", "agy", f"--gemini_dir={work}"]
 
 
 def test_an_antigravity_conversation_moves_with_what_its_database_has_not_saved(home):
@@ -868,6 +871,7 @@ def test_an_antigravity_conversation_moves_with_what_its_database_has_not_saved(
     data = src / antigravity.DATA
     (data / f"brain/{SID}/.system_generated/logs").mkdir(parents=True)
     (data / f"brain/{SID}/.system_generated/logs/transcript.jsonl").write_text("{}\n")
+    (data / f"brain/{SID}/notes.jsonl").write_text('{"made by": "the agent"}')  # no newline
     (data / "conversations").mkdir()
     live = sqlite3.connect(data / f"conversations/{SID}.db")  # agy's, still writing
     live.execute("PRAGMA journal_mode=WAL")
@@ -885,8 +889,17 @@ def test_an_antigravity_conversation_moves_with_what_its_database_has_not_saved(
     with sqlite3.connect(copied / f"conversations/{SID}.db") as db:
         assert db.execute("SELECT said FROM steps").fetchall() == [("plan a bird feeder",)]
     assert (copied / f"brain/{SID}/.system_generated/logs/transcript.jsonl").exists()
+    assert (copied / f"brain/{SID}/notes.jsonl").read_text() == '{"made by": "the agent"}'
     assert accounts.holds("antigravity", SID, str(dst))
     assert sorted(p["dir"] for p in accounts.holders("antigravity", SID)) == [str(src), str(dst)]
+    # A database that can't be read replaces nothing: the older copy stays whole.
+    (data / f"conversations/{SID}.db").write_bytes(b"not a database, but not empty either")
+    with pytest.raises(OSError, match="database"):
+        accounts.copy_session(session, dst, replace=True)
+    with sqlite3.connect(copied / f"conversations/{SID}.db") as db:
+        assert db.execute("SELECT said FROM steps").fetchall() == [("plan a bird feeder",)]
+    assert (copied / f"brain/{SID}/notes.jsonl").exists()
+    assert not list((copied / "conversations").glob("*.incoming"))
 
 
 def test_each_antigravity_account_meters_its_own_login(home):

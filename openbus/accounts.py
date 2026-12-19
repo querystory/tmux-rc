@@ -56,6 +56,10 @@ MOVED = {"claude": _FILES["claude"][:3], "codex": _FILES["codex"][:4],
 # Each provider's other config dirs in HOME, and what in one says it is the provider's.
 MORE = {"claude": ".claude-*", "codex": ".codex?*", "antigravity": antigravity.MORE}
 INSIDE = {"antigravity": antigravity.DATA}  # ~/.gemini is Gemini CLI's too
+# The logs in a session's folders an agent may be appending to as it is copied: all of
+# Claude's; of agy's (whose folder holds whatever the agent made), its transcript alone.
+LOGS = {"antigravity": ".system_generated/logs/*.jsonl"}
+SNAPSHOT_S = 10  # how long a move waits for a database another process has locked
 # One store transaction at a time: the PlanUsage thread and the API's worker threads all
 # read-modify-write it. Re-entrant, since add() and edit() look profiles up inside theirs.
 _LOCK = threading.RLock()
@@ -512,6 +516,8 @@ def running(s: Session, target: Path, pids: list[str] | None = None) -> bool:
                 and tmux.proc_stat(reg["pid"])[19:20] == [reg["procStart"]]):
             return True
     dst, held = target.resolve(), {str(p.resolve()) for p in _tree(files(s, target))}
+    if s.harness == "antigravity":  # or its lock, which is what says it is open (expunge)
+        held.add(str(dst / antigravity.DATA / "presence" / f"{s.session_id}.lock"))
     for pid in filter(str.isdigit, os.listdir("/proc") if pids is None else pids):
         if int(pid) == s.pid:
             continue
@@ -545,11 +551,16 @@ def _whole_records(log: Path) -> None:
 
 def _snapshot(src: Path, dst: Path) -> None:
     """A SQLite database as it stands, write-ahead log included, by SQLite's own backup: the
-    agent may be writing it (agy's conversation). A failure is an OSError, as a copy's."""
+    agent may be writing it (agy's conversation). A failure is an OSError, as a copy's, and
+    a lock held past SNAPSHOT_S a TimeoutError (backup would retry it forever)."""
+    deadline = time.monotonic() + SNAPSHOT_S
+    def waited(*_) -> None:
+        if time.monotonic() > deadline:
+            raise TimeoutError("the conversation's database stayed locked: try again")
     try:
         with contextlib.closing(sqlite3.connect(f"{src.as_uri()}?mode=ro", uri=True)) as db, \
                 contextlib.closing(sqlite3.connect(dst)) as out:
-            db.backup(out)
+            db.backup(out, progress=waited)
     except sqlite3.Error as e:
         raise OSError(f"the conversation's database could not be read: {e}") from e
 
@@ -573,12 +584,24 @@ def copy_session(s: Session, target: Path, *, replace: bool = False) -> list[str
         raise ValueError("the session's files include a link, which could lead out of the account")
     if old and not replace:
         raise FileExistsError("that account already has this session")
+    # A database is read first, beside where it goes: one that can't be (corrupt, or locked)
+    # then leaves an older copy untouched.
+    staged = {src: (target / src.relative_to(s.root)).with_suffix(".db.incoming")
+              for src in paths if src.suffix == ".db"}
+    try:
+        for src, tmp in staged.items():
+            tmp.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            _snapshot(src, tmp)
+    except OSError:
+        for tmp in staged.values():
+            tmp.unlink(missing_ok=True)
+        raise
     for p in old:
         if p.is_dir() and not p.is_symlink():
             shutil.rmtree(p)
         else:
             p.unlink()
-    made: list[Path] = []
+    made: list[Path] = [*staged.values()]
     try:
         for src in paths:
             dst = target / src.relative_to(s.root)
@@ -588,11 +611,12 @@ def copy_session(s: Session, target: Path, *, replace: bool = False) -> list[str
             made.append(dst)
             if src.is_dir():
                 shutil.copytree(src, dst, symlinks=True)
-            elif src.suffix == ".db":
-                _snapshot(src, dst)
+            elif src in staged:
+                staged[src].replace(dst)
             else:
                 shutil.copy2(src, dst)
-            for log in [dst] if dst.suffix == ".jsonl" else dst.rglob("*.jsonl"):
+            logs = dst.glob(LOGS.get(s.harness, "**/*.jsonl")) if src.is_dir() else [dst]
+            for log in (p for p in logs if p.suffix == ".jsonl"):
                 _whole_records(log)
     except OSError:
         for dst in made:
@@ -601,4 +625,4 @@ def copy_session(s: Session, target: Path, *, replace: bool = False) -> list[str
             else:
                 dst.unlink(missing_ok=True)
         raise
-    return [p.name for p in made]
+    return [p.name for p in made if p.exists()]

@@ -44,14 +44,13 @@ def flag(argv: list[str]) -> str | None:
 
 
 def command(config: str | None, cmd: str | list[str]) -> list[str]:
-    """`cmd`, an agy command line (a string runs through sh), on the account at `config`, or
-    on the default one (None). The flag goes after the program: its first word past any
-    VAR=value (a launcher's `AGY_ADC_AUTH=true agy`)."""
-    text = isinstance(cmd, str)
-    words = cmd.strip().split(" ") if text else list(cmd)
-    if config is not None:
-        at = next((i for i, w in enumerate(words)
-                   if "=" not in w or not w.partition("=")[0].isidentifier()), 0)
-        words.insert(at + 1, f"{FLAG}={shlex.quote(config) if text else config}")
-    run = ["sh", "-c", " ".join(words)] if text else words
-    return run if config is None else ["env", REMOTE, *run]
+    """`cmd`, an agy command line, on the account at `config`, or on the default one (None),
+    where a string runs through sh. On another, the flag goes after the program, its first
+    word past any VAR=value, which env sets: so a string is read as words, as sh would
+    (ValueError for a quote left open), and run as them, which env does without a shell."""
+    if config is None:
+        return ["sh", "-c", cmd] if isinstance(cmd, str) else list(cmd)
+    words = shlex.split(cmd) if isinstance(cmd, str) else list(cmd)
+    at = next((i for i, w in enumerate(words)
+               if "=" not in w or not w.partition("=")[0].isidentifier()), 0)
+    return ["env", REMOTE, *words[:at + 1], f"{FLAG}={config}", *words[at + 1:]]
