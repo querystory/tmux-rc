@@ -155,7 +155,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     // A repaint keeps the keyboard's place, or the heading when its control is gone.
     const on = card.contains(document.activeElement) ? document.activeElement : null, data = on && Object.entries(on.closest("[data-file]")?.dataset || on.dataset)[0];
     const prompt = `${run.id}/prompt`;
-    card.innerHTML = `<div class="landing-head">${runs.length > 1 ? `<button type="button" class="icon-button" data-act="runs" aria-label="All comparisons">${licon("back", 18)}</button>` : ""}<h2 tabindex="-1">${esc(run.name)}</h2></div>
+    card.innerHTML = `<div class="landing-head">${runs.length > 1 ? `<button type="button" class="icon-button" data-act="runs" aria-label="All comparisons">${licon("back", 18)}</button>` : ""}<h2 tabindex="-1"${run.prompt.startsWith(run.name) ? ' class="sbs-asked"' : ""}>${esc(run.name)}</h2></div>
       <details class="sbs-prompt" data-file="${esc(prompt)}"${opened.has(prompt) ? " open" : ""}><summary>Prompt</summary><p>${esc(run.prompt)}</p></details>
       <p class="muted" title="${esc(run.repo)}">${esc(repoOf(run))} · ${esc(run.from)} <code>${esc(run.base.slice(0, 7))}</code> · ${esc(since({ state_since: run.created }))} ago</p>
       <div class="sbs-grid">${run.entries.map((e, n) => [n !== run.pick, entry(run, e, n)]).sort((a, b) => a[0] - b[0]).map((x) => x[1]).join("")}</div>
@@ -249,15 +249,16 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     return `<select data-account="${i}" aria-label="Account for ${esc(p.label)}"><option value="">Default account${usual ? ` (${esc(usual.name)})` : ""}</option>${list.map((a) => `<option value="${esc(a.dir)}">${esc(a.name)}</option>`).join("")}</select>`;
   }
   const why = () => (over() > 0 ? `The prompt is too long, by about ${over()} characters.` : picks.length < 2 ? "Add at least two agents." : !q("#compare-prompt").value.trim() ? "Write the prompt to send." : picks.some((p) => p.model && catalogs[keyOf(p)] == null) ? "Reading the models..." : !src?.base ? src?.error || (q("#compare-dir").value.trim() ? "Checking the repository..." : "Choose a git repository.") : "");
-  // A pick's row is drawn again only when it changes, and its choices set after: a picker
+  // A pick's row is drawn again only when it changes, and its choices (and a long model's
+  // full name) set after: a picker
   // drawn anew under the finger closes, and iOS opens one again when it is given focus.
   function paint() {
     const box = q("#compare-picks"), rows = picks.map((p, i) => { const read = catalogs[keyOf(p)], models = read?.length || !p.model ? read : [p.model]; // not read: the one chosen stays, for Start to check
-      return `<div class="sbs-pick">${logo(p.icon, 20)}<b>${esc(p.label)}</b>${models?.length ? `<select data-model="${i}" aria-label="Model for ${esc(p.label)}"><option value="">Default model</option>${models.map((m) => `<option>${esc(m)}</option>`).join("")}</select>${p.model?.length > 30 ? `<small class="sbs-full">${esc(p.model)}</small>` : ""}` : `<small>${read == null ? "Reading its models..." : "Default model"}</small>`}${onAccount(p, i)}<button type="button" class="icon-button" data-drop="${i}" aria-label="Remove ${esc(p.label)}">${licon("x", 16)}</button></div>`; });
+      return `<div class="sbs-pick">${logo(p.icon, 20)}<b>${esc(p.label)}</b>${models?.length ? `<select data-model="${i}" aria-label="Model for ${esc(p.label)}"><option value="">Default model</option>${models.map((m) => `<option>${esc(m)}</option>`).join("")}</select><small class="sbs-full"></small>` : `<small>${read == null ? "Reading its models..." : "Default model"}</small>`}${onAccount(p, i)}<button type="button" class="icon-button" data-drop="${i}" aria-label="Remove ${esc(p.label)}">${licon("x", 16)}</button></div>`; });
     rows.forEach((html, i) => { if (html === picksHtml[i]) return; const t = document.createElement("template"); t.innerHTML = html; if (box.children[i]) box.children[i].replaceWith(t.content); else box.append(t.content); });
     while (box.children.length > rows.length) box.lastChild.remove();
     picksHtml = rows;
-    box.querySelectorAll("select").forEach((s) => { const [what, i] = Object.entries(s.dataset)[0]; s.value = picks[i][what] || ""; });
+    box.querySelectorAll("select").forEach((s) => { const [what, i] = Object.entries(s.dataset)[0], v = picks[i][what] || ""; s.value = v; if (what === "model") Object.assign(s.nextElementSibling, { textContent: v, hidden: v.length <= 30 }); });
     q("#compare-warn").innerHTML = picks.length > 1 ? warning(picks.length, src).map((w) => `<p>${licon("alert", 16)}<span>${esc(w)}</span></p>`).join("") : "";
     q("#compare-src").textContent = src?.error ? `${src.error}${repos.length ? " Choose one of these, or type its path:" : ""}` : src?.base ? `Starts from ${src.from} at ${src.base.slice(0, 8)}.${src.inside ? ` The agents start at the top of the repository, ${home(src.repo)}, not in ${src.inside}.` : ""}` : "";
     q("#compare-repos").innerHTML = src?.error ? repos.map((r) => `<button type="button" data-repo="${esc(r)}">${esc(home(r))}</button>`).join("") : "";

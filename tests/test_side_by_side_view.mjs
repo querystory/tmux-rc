@@ -27,10 +27,14 @@ test("compare mode adds the tapped agents to one run", { skip }, async () => {
     assert.equal(await why(), "Add at least two agents.");
     await agent("Shell");
     assert.match(await why(), /Shell: takes no opening prompt/);
+    let release; const held = new Promise((r) => { release = r; }); // Freehand's models land after Claude's model is chosen
+    await page.route("**/api/launchers/models", async (r) => { if (r.request().postDataJSON().launcher === "Freehand") await held; return r.fallback(); });
     await agent("Claude"); await agent("Freehand");
-    const picker = await page.$('[data-model="0"]');
+    const picker = await page.waitForSelector('[data-model="0"]'), kept = (s) => s.isConnected && s.value === "example/large-2";
     await page.selectOption('[data-model="0"]', "example/large-2");
-    assert.ok(await picker.evaluate((s) => s.isConnected && s.value === "example/large-2"), "a choice keeps its picker: drawn anew and focused, iOS opens it again");
+    assert.ok(await picker.evaluate(kept), "a choice keeps its picker: drawn anew and focused, iOS opens it again");
+    release(); await page.waitForSelector('[data-model="1"]');
+    assert.ok(await picker.evaluate(kept), "another agent's models leave this picker alone");
     await page.selectOption('[data-model="1"]', "example/small-2");
     await page.dispatchEvent("#compare-go", "click");
     assert.equal(await why(), "Write the prompt to send.");
@@ -142,7 +146,7 @@ test("a run named by its long prompt keeps its title to two lines", { skip }, as
   const api = await demo.startDemo();
   try {
     const page = await api.open(demo.PHONE, "light", "#view=compare", undefined, (page) => page.route("**/api/side-by-side", async (r) => {
-      const d = await (await r.fetch()).json(); d.runs.find((x) => x.pick == null).name = "Sort the rows of the table by date, newest first, and keep ties in their order. ".repeat(8); await r.fulfill({ json: d }); }));
+      const d = await (await r.fetch()).json(); const run = d.runs.find((x) => x.pick == null); run.prompt = run.name = "Sort the rows of the table by date, newest first, and keep ties in their order. ".repeat(8); await r.fulfill({ json: d }); }));
     const h2 = await page.waitForSelector(".sbs-card .landing-head h2:has-text('Sort the rows') >> visible=true");
     const [height, line] = await h2.evaluate((h) => [h.clientHeight, parseFloat(getComputedStyle(h).lineHeight)]);
     assert.ok(height <= 2.1 * line, `${height}px for ${line}px lines`);
