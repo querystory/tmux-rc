@@ -92,51 +92,69 @@ test("linkify fast-path matches exact escaping and case-insensitive schemes", ()
   assert.match(renderCapture("\x1b[32m[lbl\x1b[0m](\x1b[34mhttps://ex.com/a\x1b[0m)", { color: true }), /href="https:\/\/ex\.com\/a"/);
 });
 
-// Multi-chunk scroll exceeding KEEP=64 keeps exact parity with uncached rendering in both directions,
-// including ANSI color runs crossing the 64-line window boundary and boundary-wrapped URLs.
-test("multi-chunk besideHeld over >64 rows matches uncached rendering with colors and URLs", () => {
-  const mkChunk = (base, count, { openColor = false, urlAt = -1 } = {}) => {
-    const out = [];
-    for (let i = 0; i < count; i++) {
-      const n = base + i;
-      if (i === urlAt) {
-        out.push(`${"a".repeat(42)} https://ex.com/chunk/${n}/${"p".repeat(12)}`);
-        out.push(`${"q".repeat(40)} end`);
-        i++;
-      } else if (openColor) {
-        out.push(i === 0 ? `\x1b[31mline ${n}` : `line ${n}`);
-      } else {
-        out.push(`\x1b[32mline ${n}\x1b[0m plain ${n}`);
-      }
-    }
-    return out.join("\n");
-  };
+// First 500-row scrollback chunk retains all rows so loadEarlier's whole() initializes both
+// edges, and distant full-width evidence (76 rows back) still joins a wrapped URL across chunks.
+test("500-row chunk keeps both edges ready and preserves distant width evidence for wrapped URLs", () => {
+  const first = Array.from({ length: 500 }, (_, i) => `row ${i}`).join("\n");
+  assert.equal(besideHeld(first, null, false, false).raw.split("\n").length, 500);
+  assert.equal(besideHeld(first, null, true, false).raw.split("\n").length, 500);
 
+  const w = 72;
+  const head = [
+    "x".repeat(w),
+    ...Array.from({ length: 75 }, (_, i) => `short ${i}`),
+    `${"a".repeat(w - 25)} https://ex.com/long/part`,
+  ].join("\n");
+  const suffix = `suffix-here\nshort`;
+  const r = besideHeld(suffix, head, true, false);
+  const combined = landed(render(head), r, true);
+  assert.deepEqual(combined, render(`${head}\n${suffix}`));
+  assert.equal(hrefs(combined).at(-2), "https://ex.com/long/partsuffix-here");
+});
+
+// Multi-chunk scroll covering open colors, wraps=true/false, URLs split across chunk joins
+// (including `://` formed across a wraps=true edge), and verifying `again` via landed().
+test("multi-chunk besideHeld preserves colors, wraps, and boundary URLs with exact parity", () => {
   for (const below of [true, false]) {
     for (const openColor of [false, true]) {
-      const chunks = [
-        mkChunk(0, 80, { openColor }),
-        mkChunk(80, 80, { openColor, urlAt: 40 }),
-        mkChunk(160, 80, { openColor }),
-        mkChunk(240, 80, { openColor }),
-      ];
-      let held = null;
-      for (const chunk of chunks) {
-        const res = besideHeld(chunk, held, below, false);
-        assert.ok(res.raw.split("\n").length <= 64, "held raw stays bounded to KEEP=64");
-        // Verify exact parity against fresh uncached render of held.
-        if (held != null) {
-          const alone = render(held);
-          const sep = "\n";
-          const raw = below ? `${held}${sep}${chunk}` : `${chunk}${sep}${held}`;
-          if (!openColor) {
-            const full = render(raw);
-            const at = below ? 0 : full.length - alone.length;
-            assert.deepEqual(res.lines, below ? full.slice(alone.length) : full.slice(0, at));
-          }
+      for (const wraps of [false, true]) {
+        const mk = (base, count) => Array.from({ length: count }, (_, i) => {
+          const n = base + i;
+          if (openColor) return i === 0 ? `\x1b[31mline ${n}` : `line ${n}`;
+          return `\x1b[32mline ${n}\x1b[0m plain ${n}`;
+        }).join("\n");
+        const chunks = [mk(0, 80), mk(80, 80), mk(160, 80)];
+        let held = null, displayed = [], accRaw = null;
+        for (const chunk of chunks) {
+          const res = besideHeld(chunk, held, below, wraps);
+          displayed = held == null ? res.lines : landed(displayed, res, below);
+          const sep = wraps ? "" : "\n";
+          accRaw = accRaw == null ? chunk : below ? `${accRaw}${sep}${chunk}` : `${chunk}${sep}${accRaw}`;
+          held = res.raw;
         }
-        held = res.raw;
+        // Independent full render of all joined chunks matches the incrementally landed output
+        // (with openColor, joinWrapped drops duplicate leading SGR; compare against final res.raw).
+        assert.deepEqual(displayed, render(held), `below=${below} openColor=${openColor} wraps=${wraps}`);
+        assert.ok(displayed.length === (wraps ? 238 : 240));
       }
     }
+  }
+
+  // A URL whose "://" is split across a wraps=true join must still linkify (bypassing no-URL fast path).
+  const split = besideHeld("\x1b[33m//ex.com/path\nnext", "\x1b[33msee https:", true, true);
+  assert.deepEqual(landed(render("\x1b[33msee https:"), split, true), render("\x1b[33msee https://ex.com/path\nnext"));
+  assert.equal(hrefs(split.again)[0], "https://ex.com/path");
+
+  // A hard-wrapped colored URL split across an actual chunk boundary updates `again` cleanly.
+  const c1 = `\x1b[31m${"x".repeat(72)}\nshort\n${"a".repeat(44)} https://ex.com/very/long/pa`;
+  const c2 = `\x1b[31mth/continues\nshort`;
+  for (const below of [true, false]) {
+    const res = below ? besideHeld(c2, c1, true, false) : besideHeld(c1, c2, false, false);
+    assert.ok(res.again.length >= 1);
+    const out = landed(render(below ? c1 : c2), res, below);
+    const expected = render(besideHeld(c2, c1, true, false).raw);
+    assert.deepEqual(out, expected);
+    assert.equal(hrefs(out)[2], "https://ex.com/very/long/path/continues");
+    assert.equal(hrefs(out)[3], "https://ex.com/very/long/path/continues");
   }
 });

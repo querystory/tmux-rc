@@ -639,6 +639,24 @@ def test_query_eliminates_n_plus_1_and_matches_reference(tmp_path):
     assert len(statements) <= 8, f"expected O(1) SQL queries, got {len(statements)}"
 
 
+    # Verify "all" over a dense multi-month database stays indexed (no full interval scan).
+    dense = History(tmp_path / "dense.db")
+    p1 = json.dumps({"version": 2, "panes": [{"uid": "s:%1:1", "session": "w", "tool": "claude",
+                                              "state": 1, "foreground": [0, 1, 0, 0, 0, 0, 0],
+                                              "background": [0] * 7}]})
+    with dense.connect() as db:
+        db.execute("INSERT INTO inventory_payloads(panes) VALUES (?)", (p1,))
+        pid = db.execute("SELECT id FROM inventory_payloads").fetchone()[0]
+        # 20,000 distinct intervals spanning 200 days (one every ~14 minutes, full coverage).
+        db.executemany(
+            "INSERT INTO snapshot_intervals VALUES (?, ?, ?)",
+            [(1_700_000_000 + i * 864, 1_700_000_000 + i * 864 + 800, pid) for i in range(20_000)],
+        )
+    all_res = dense.query("all", now=1_700_000_000 + 20_000 * 864)
+    assert 190 <= len(all_res["samples"]) <= 250
+    assert sum(1 for s in all_res["samples"] if s["source"] == "daemon") >= 190
+
+
 def test_query_payload_cache_is_scoped_per_call(tmp_path):
     h = History(tmp_path / "h.db")
     for t in range(600, 1200, 60):

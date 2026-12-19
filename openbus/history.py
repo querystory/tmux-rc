@@ -487,30 +487,27 @@ class History:
             goal = db.execute("SELECT value FROM metadata WHERE key=?", (GOAL_KEY,)).fetchone()
             buckets = range(int(start), int(now) + 1, step)
             first_at = min(buckets[0] + step - 0.001, now) if buckets else now
-            last_at = min(buckets[-1] + step - 0.001, now) if buckets else now
             records = db.execute(
                 "SELECT t, uid, tool, state, valid_until FROM log_observations "
                 "WHERE t>=? AND t<=? AND valid_until IS NOT NULL ORDER BY t, uid",
                 (start - BACKFILL_TTL, min(now, live_start) if live_start else now),
             ).fetchall() if buckets and (live_start is None or first_at < live_start) else []
-            # Fetch the single anchor interval <= first_at plus all intervals in
-            # (first_at, last_at] in one sorted query, then sweep O(B + S).
-            intervals = db.execute(
-                "SELECT t, last_seen, payload_id FROM ("
-                "  SELECT t, last_seen, payload_id FROM snapshot_intervals "
-                "  WHERE t<=?1 ORDER BY t DESC LIMIT 1"
-                ") UNION ALL "
-                "SELECT t, last_seen, payload_id FROM snapshot_intervals "
-                "WHERE t>?1 AND t<=?2 ORDER BY t ASC",
-                (first_at, last_at),
-            ).fetchall() if buckets and live_start is not None else []
-            bucket_pids, iv_idx, live = [], 0, None
-            for bucket in buckets:
-                at = min(bucket + step - 0.001, now)
-                while iv_idx < len(intervals) and intervals[iv_idx][0] <= at:
-                    live = intervals[iv_idx]
-                    iv_idx += 1
-                bucket_pids.append(live[2] if live and at - live[1] <= COVERAGE else None)
+            # Resolve each bucket's covering interval via one indexed recursive-CTE query
+            # so work stays O(B log S) even for wide "all" queries over years of history.
+            bucket_pids = [
+                row[0] for row in db.execute(
+                    "WITH RECURSIVE b(bucket) AS ("
+                    "  SELECT ?1 UNION ALL SELECT bucket + ?2 FROM b WHERE bucket + ?2 <= ?3"
+                    ") SELECT ("
+                    "  SELECT CASE WHEN min(b.bucket + ?2 - 0.001, ?4) - s.last_seen <= ?5 "
+                    "         THEN s.payload_id END "
+                    "  FROM snapshot_intervals s "
+                    "  WHERE s.t <= min(b.bucket + ?2 - 0.001, ?4) "
+                    "  ORDER BY s.t DESC LIMIT 1"
+                    ") FROM b",
+                    (buckets[0], step, buckets[-1], now, COVERAGE),
+                )
+            ] if buckets and live_start is not None else [None] * len(buckets)
             # Decode and aggregate each distinct referenced payload_id once.
             needed = list({pid for pid in bucket_pids if pid is not None})
             agg_cache = {}

@@ -147,8 +147,8 @@ const SGR_ONE = /^\x1b\[([0-9;]*)m$/;
 // there). Each capture states its style from the default, so the rest's leading SGR is
 // dropped when it only restates the style the head left open (the usual case, and it keeps
 // a wrapped URL in one run); otherwise a reset goes between.
-const KEEP = 64;
-const SGR_ALL = /\x1b\[[0-9;]*m/g, SGR_LEAD = /^(?:\x1b\[[0-9;]*m)*/;
+const KEEP = 2000;
+const SGR_ALL = /\x1b\[[0-9;]*m/g, SGR_LEAD = /^(?:\x1b\[[0-9;]*m)*/, NON_SGR_ESC = /\x1b(?!\[[0-9;]*m)/;
 const MD_SGR_TAIL = new RegExp(`\\](?:\\x1b\\[[0-9;]*m)*\\((?:\\x1b\\[[0-9;]*m)*https?:\\/\\/[^)\\]\\s\\x1b]+(?:\\x1b\\[[0-9;]*m)*\\)`, "g");
 const sgrOf = (text) => { // what is still in force: from the last reset on
   const all = text.match(SGR_ALL) || [];
@@ -159,8 +159,15 @@ function joinWrapped(head, rest) {
   const lead = SGR_LEAD.exec(rest)[0];
   return styleOf(sgrOf(head)) === styleOf(lead) ? head + rest.slice(lead.length) : `${head}\x1b[0m${rest}`;
 }
-// Cache the last two held-window renders (head and tail) when their rendered lines are provably
-// identical to a slice of `lines`, avoiding a redundant full render of `held` on consecutive chunks.
+function trimHeld(raw, below) {
+  const rawLines = raw.split("\n");
+  if (rawLines.length <= KEEP) return { nextRaw: raw, trimmed: false };
+  if (!below) return { nextRaw: rawLines.slice(0, KEEP).join("\n"), trimmed: true };
+  const tail = rawLines.slice(-KEEP).join("\n");
+  return { nextRaw: sgrOf(raw.slice(0, raw.length - tail.length)) + tail, trimmed: true };
+}
+// Cache the last two full held-window renders (head and tail) so URL-bearing scrollback
+// avoids re-rendering `held` from scratch when the previous chunk was not trimmed.
 const _aloneCache = new Map();
 function cacheAlone(key, value) {
   if (_aloneCache.size >= 2 && !_aloneCache.has(key)) _aloneCache.delete(_aloneCache.keys().next().value);
@@ -168,27 +175,30 @@ function cacheAlone(key, value) {
 }
 export function besideHeld(rows, held, below, wraps) {
   const sep = wraps ? "" : "\n", raw = held == null ? rows : below ? joinWrapped(held + sep, rows) : joinWrapped(rows + sep, held);
+  const { nextRaw, trimmed } = trimHeld(raw, below);
+  // Without URLs or non-SGR escapes, linkify() is pure escaping and SGR state after joinWrapped
+  // matches each chunk's own leading style — so only the single wrapped edge line can change.
+  if (held != null && !raw.includes("://") && !NON_SGR_ESC.test(raw)) {
+    if (!wraps) return { lines: renderCaptureLines(rows, { color: true }), again: [], raw: nextRaw };
+    const edgeHeld = below
+      ? ((cut) => cut < 0 ? held : sgrOf(held.slice(0, cut + 1)) + held.slice(cut + 1))(held.lastIndexOf("\n"))
+      : ((cut) => cut < 0 ? held : held.slice(0, cut))(held.indexOf("\n"));
+    const edgeLines = renderCaptureLines(below ? joinWrapped(edgeHeld, rows) : joinWrapped(rows, edgeHeld), { color: true });
+    const edgeAlone = renderCaptureLines(edgeHeld, { color: true })[0];
+    const edgeNow = below ? edgeLines[0] : edgeLines.at(-1);
+    return {
+      lines: below ? edgeLines.slice(1) : edgeLines.slice(0, -1),
+      again: edgeNow === edgeAlone ? [] : [edgeNow],
+      raw: nextRaw,
+    };
+  }
   const lines = renderCaptureLines(raw, { color: true });
   const alone = held == null ? [] : (_aloneCache.get(held) ?? renderCaptureLines(held, { color: true }));
   const at = below ? 0 : lines.length - alone.length, now = lines.slice(at, at + alone.length);
   const [after, before] = below ? [now.reverse(), alone.slice().reverse()] : [now, alone];
   const same = after.findIndex((line, i) => line === before[i]), again = same < 0 ? after : after.slice(0, same);
-  const rawLines = raw.split("\n"), plainCut = lines.length === rawLines.length && !raw.includes("://") && !raw.includes("\x1b]");
-  if (!below) {
-    const nextRaw = rawLines.length <= KEEP ? raw : rawLines.slice(0, KEEP).join("\n");
-    if (rawLines.length <= KEEP) cacheAlone(nextRaw, lines);
-    else if (plainCut && styleOf(sgrOf(nextRaw)) === "x") cacheAlone(nextRaw, lines.slice(0, KEEP));
-    return { lines: lines.slice(0, at), again, raw: nextRaw };
-  }
-  if (rawLines.length <= KEEP) {
-    cacheAlone(raw, lines);
-    return { lines: lines.slice(alone.length), again, raw };
-  }
-  const tail = rawLines.slice(-KEEP).join("\n"), cut = raw.length - tail.length;
-  const prefixSgr = sgrOf(raw.slice(0, cut));
-  const nextRaw = prefixSgr + tail;
-  if (plainCut && styleOf(prefixSgr) === "x") cacheAlone(nextRaw, lines.slice(-KEEP));
-  return { lines: lines.slice(alone.length), again, raw: nextRaw };
+  if (!trimmed) cacheAlone(nextRaw, lines);
+  return { lines: below ? lines.slice(alone.length) : lines.slice(0, at), again, raw: nextRaw };
 }
 
 // A full-screen app in a tall window (500 rows, for scrollback) leaves most of it blank, so the
