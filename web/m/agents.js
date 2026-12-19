@@ -13,7 +13,7 @@
 //   prompt       the flags before an opening prompt that keeps it interactive: side-by-side
 //                can run it
 //   models       the arguments that list its models for side-by-side, if it can (it takes --model)
-//   install      how New session's More agents installs it, if it is missing: {"npm": package},
+//   install      how New session's Try another agent installs it, if it is missing: {"npm": package},
 //                {"uv": package} or {"script": the vendor's install script URL}, each from its
 //                official docs (agents.install builds the command)
 //   login        it needs an account or an API key before it does anything
@@ -23,38 +23,41 @@ export const AGENTS = {
   "claude": {
     "label": "Claude", "desc": "Claude Code", "icon": "/claude.png", "commands": ["claude"],
     "resume": "/resume", "wheel": true, "mention": true, "prompted": true, "prompt": [],
+    "install": {"script": "https://claude.ai/install.sh"}, "login": true,
     "models": ["-p", "--safe-mode", "--verbose", "--no-session-persistence", "--strict-mcp-config",
                "--input-format", "stream-json", "--output-format", "stream-json"]
   },
   "codex": {
     "label": "Codex", "desc": "OpenAI Codex CLI", "icon": "/openai.svg", "commands": ["codex"],
     "resume": "/resume", "mention": true, "prompted": true, "prompt": [],
-    "models": ["debug", "models"]
+    "install": {"npm": "@openai/codex"}, "login": true, "models": ["debug", "models"]
   },
   "opencode": {
     "label": "OpenCode", "desc": "OpenCode CLI", "icon": "/opencode.svg", "commands": ["opencode"],
     "resume": "/sessions", "wheel": true, "multiVendor": true, "prompted": true,
-    "prompt": ["--prompt"], "models": ["models"]
+    "prompt": ["--prompt"], "install": {"npm": "@opencode/cli"}, "models": ["models"]
   },
   "omp": {
     "label": "omp", "desc": "omp agent", "icon": "/omp.svg", "commands": ["omp"],
     "resume": "/resume", "multiVendor": true, "mention": true, "prompted": true, "prompt": [],
-    "models": ["models", "--json"]
+    "install": {"script": "https://omp.sh/install"}, "models": ["models", "--json"]
   },
   "freehand": {
     "label": "Freehand", "desc": "Microsoft Freehand CLI", "icon": "/freehand.svg",
     "commands": ["freehand"], "wheel": true, "multiVendor": true, "prompted": true, "prompt": [],
-    "models": ["models"]
+    "install": {"uv": "freehand-ai"}, "login": true, "models": ["models"]
   },
   "gemini": {
     "label": "Gemini", "desc": "Google Gemini CLI", "icon": "/gemini.svg", "commands": ["gemini"],
     "resume": "/resume", "wheel": true, "mention": true, "prompted": true, "prompt": [],
+    "install": {"npm": "@google/gemini-cli"}, "login": true,
     "models": ["--list-models", "--output-format", "json"]
   },
   "antigravity": {
     "label": "Antigravity", "desc": "Google Antigravity CLI", "icon": "/antigravity.svg",
     "commands": ["agy", "antigravity"], "resume": "/resume", "wheel": true, "multiVendor": true,
-    "prompted": true, "prompt": ["--prompt-interactive"], "models": ["models"]
+    "prompted": true, "prompt": ["--prompt-interactive"], "models": ["models"],
+    "install": {"script": "https://antigravity.google/cli/install.sh"}, "login": true
   },
   "grok": {
     "label": "Grok", "desc": "xAI Grok Build CLI", "icon": "/grok.svg",

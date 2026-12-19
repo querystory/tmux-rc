@@ -399,6 +399,19 @@ dialog::backdrop { background: #0008; opacity: var(--drag, 1); } /* fades as the
 .choice-list span { min-width: 0; flex: 1; overflow-wrap: anywhere; }
 .choice-list strong { display: block; font-size: 16px; font-weight: 550; }
 .choice-list small { display: block; color: var(--muted); font-size: 12px; margin-top: 3px; }
+/* New session's Try another agent (app.js moreAgents): one folded row, then a compact line per agent. */
+#launch-more summary { display: flex; align-items: center; gap: 10px; padding: 10px 4px; cursor: pointer; list-style: none; }
+#launch-more summary::-webkit-details-marker { display: none; }
+#launch-more > summary { justify-content: space-between; border-top: 1px solid var(--line); color: var(--muted); font-weight: 550; }
+#launch-more[open] > summary svg { transform: rotate(180deg); }
+#launch-more img { width: 20px; height: 20px; object-fit: contain; flex: none; }
+#launch-more span { flex: 1; min-width: 0; }
+#launch-more strong { font-size: 14px; font-weight: 550; }
+#launch-more small { display: block; color: var(--muted); font-size: 12px; }
+#launch-more em { font-style: normal; font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; }
+#launch-more code { display: block; margin: 0 4px 8px 34px; padding: 8px; border-radius: 6px; background: var(--raised); font: 12px var(--mono); overflow-wrap: anywhere; }
+#launch-more details button { display: inline-flex; align-items: center; gap: 6px; margin: 0 4px 12px 34px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 8px; }
+#launch-dialog.comparing #launch-more, #launch-choices[hidden] ~ #launch-more { display: none; }
 #voice-max, #voice-close { margin-left: auto; }
 /* Docked only (wide, below), and drawn before minimize though it comes last: a sheet's
    heading leads with its close button, which a phone's drag-to-dismiss clicks (app.js). */

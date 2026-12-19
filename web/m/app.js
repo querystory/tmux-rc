@@ -2886,7 +2886,7 @@ async function openLaunch(fresh, opener, kind) {
 }
 async function loadLaunch(load) {
   launchPick?.remove(); launchPick = null;
-  text($("launch-error"), "Loading agents..."); $("launch-choices").replaceChildren(); $("launch-dirs").replaceChildren();
+  text($("launch-error"), "Loading agents..."); $("launch-choices").replaceChildren(); $("launch-dirs").replaceChildren(); moreAgents([]);
   const machine = launchOn = launchMachine();
   show("launch-several", !machine); // a comparison's worktrees are this machine's
   // Suggestions only (open panes' and past agent sessions' directories); any path works.
@@ -2926,7 +2926,34 @@ async function loadLaunch(load) {
       return button;
     }));
     if (!machine) launchPick = accounts.picker($("launch-choices"), $("launch-session"));
+    moreAgents(data.more || [], machine);
   } catch { if (load === launchLoad) text($("launch-error"), "Could not load launchers. Close and try again."); }
+}
+// Known agents missing here that can be installed now, folded under one row that opens closed
+// every time. A line opens to the command its Install runs, in a session of its own; only the
+// agent's name goes back.
+const SOURCES = { npm: "npm", uv: "uv", script: "official script" };
+function moreAgents(more, machine) {
+  const box = $("launch-more"), head = document.createElement("summary");
+  box.open = false; box.hidden = !more.length;
+  head.append("Try another agent…"); head.insertAdjacentHTML("beforeend", licon("chevronDown"));
+  box.replaceChildren(head, ...more.map((agent) => {
+    const line = document.createElement("details");
+    line.innerHTML = `<summary><img alt=""><span><strong></strong><small></small></span>${agent.login ? "<em>Account</em>" : ""}</summary><code></code><button type="button">${licon("download")}Install</button>`;
+    line.querySelector("img").src = agent.icon;
+    line.querySelector("strong").textContent = agent.label;
+    line.querySelector("small").textContent = `${agent.desc} · ${SOURCES[agent.source]}`;
+    line.querySelector("code").textContent = agent.command;
+    const install = line.querySelector("button");
+    install.onclick = async () => {
+      const load = launchLoad, current = () => load === launchLoad && $("launch-dialog").open; // a reply after a switch is dropped
+      install.disabled = true; text($("launch-error"), `Installing ${agent.label}...`);
+      try { const data = await post(onMachine(`/api/agents/${agent.name}/install`, machine), {}); if (current()) { $("launch-dialog").close(); openLaunched(data.pane_id, undefined, undefined, "terminal"); } }
+      catch (error) { if (current()) text($("launch-error"), error.detail || "The install could not be confirmed. Check sessions before retrying."); }
+      finally { install.disabled = false; }
+    };
+    return line;
+  }));
 }
 // Compare mode (side-by-side.js): the repository starts as the open pane's folder.
 $("launch-several").onclick = () => { launchPick?.back(); sideBySide.compare(!sideBySide.comparing(), panes.find((p) => p.pane_id === active)?.cwd || $("launch-dir").value); };
@@ -2961,7 +2988,7 @@ let launching = false, launched = null;
 // navigating to it: startState only *starts* a fetch, so the hashchange this triggers
 // reaches render() while `panes` is still the previous poll's, without the pane that was
 // created a moment ago. See awaitingLaunch. `at` is when the daemon reported it.
-function openLaunched(id, at = Date.now(), draft) {
+function openLaunched(id, at = Date.now(), draft, tab = "summary") {
   launched = { id, at };
   // The exemption expires on a clock, but only a render can act on it, and renders are
   // driven by /api/state — which may be parked on a 25s long poll. One scheduled render
@@ -2969,7 +2996,7 @@ function openLaunched(id, at = Date.now(), draft) {
   // extra render is idempotent, and both the pane-appeared and user-moved-on cases are
   // already handled (by the pane being found, and by leaveMissingPane's stillOnPane).
   setTimeout(render, at + LAUNCH_GRACE_MS - Date.now());
-  startState(); navigate(id, "summary", { draft });
+  startState(); navigate(id, tab, { draft });
 }
 async function launchWindow(launcher, button) {
   const session = $("launch-session").value, name = $("launch-name").value.trim() || $("launch-name").placeholder;
