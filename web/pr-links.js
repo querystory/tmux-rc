@@ -55,10 +55,9 @@ function groups(pane, pages) {
 }
 
 // The link a question asks the user to open (a sign-in or device-login URL): the screen
-// link the parser names as the question's own (question.link), else the first link the
-// screen offers that is not a PR, since an asking pane's links are what it asks you to open
-// and a PR it merely mentions is not.
+// link the parser names as the question's own (question.link), and no other. The rest stay
+// in Links: neither their order nor their shape says which one the question is about.
 export function askLink(pane) {
-  const href = pane?.question?.link, links = paneLinks({ links: pane?.links });
-  return (href ? links.find((link) => link.href === href) : links.find((link) => !/^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+/i.test(link.href))) || null;
+  const href = pane?.question?.link;
+  return (href && paneLinks({ links: pane?.links }).find((link) => link.href === href)) || null;
 }

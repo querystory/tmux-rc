@@ -102,18 +102,15 @@ test("one tmux session drops its name; two keep it", () => {
   noteSessions([]);
 });
 
-test("a question leads with the screen link the parser names as its own, else the first offered", () => {
+test("a question leads with the screen link the parser names as its own, and no other", () => {
   const login = { href: "https://accounts.example/device", text: "Sign-in approval" };
-  const other = { href: "https://docs.example/setup", text: "Setup notes" };
-  const ask = (link) => ({ ...pane, question: { prompt: "Open the link, then paste the code here", link }, links: [other, login] });
+  const pr = { href: "https://github.com/example-org/example-app/pull/7", text: "#7" };
+  const ask = (link) => ({ ...pane, question: { prompt: "Open the link, then paste the code here", link }, links: [pr, login] });
   assert.deepEqual(askLink(ask(login.href)), login);
-  assert.deepEqual(askLink(ask(undefined)), other);  // names none: the first link the screen offers
-  assert.deepEqual(askLink({ ...ask(undefined), links: [{ href: "javascript:alert(1)" }, login] }), login);
+  assert.deepEqual(askLink(ask(pr.href)), pr);
+  assert.equal(askLink(ask(undefined)), null);  // names none: a PR merely mentioned never leads the card
+  assert.equal(askLink({ ...ask("javascript:alert(1)"), links: [{ href: "javascript:alert(1)" }] }), null);
   assert.equal(askLink(ask("https://elsewhere.example/")), null);  // not among the screen's links
-  assert.equal(askLink({ ...ask(undefined), links: [] }), null);
-  const pr = { href: "https://github.com/example-org/example-app/pull/7", text: "#7" };  // merely mentioned: never the ask's link
-  assert.deepEqual(askLink({ ...ask(undefined), links: [pr, other] }), other);
-  assert.deepEqual(askLink({ ...ask(pr.href), links: [pr, other] }), pr);  // unless the parser names it
 });
 
 test("a row falls back to the headline until a summary exists", () => {
