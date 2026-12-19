@@ -1,5 +1,6 @@
 // New session's More agents: one folded row with its count, closed every time the sheet opens,
-// a line that opens to its install command, and no row at all once every agent is installed.
+// a line that opens to its install command, no row at all once every agent is installed, and an
+// Install that opens the pane it made on its terminal.
 // Needs the Makefile's Playwright; skipped without it.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -30,5 +31,15 @@ test("More agents folds the missing agents under one row", { skip: !demo && "no 
     await page.click("#new-window");
     await page.waitForSelector("#launch-choices button");
     assert.equal(await more.isHidden(), true);
+    await page.click("#close-launch");
+    await page.unroute("**/api/launchers");
+    await open();
+    await more.locator(":scope > summary").click();
+    await more.locator("details summary", { hasText: "Gemini" }).click();
+    // Install opens the pane it made on its terminal.
+    await page.route("**/api/agents/gemini/install", (route) => route.fulfill({ json: { ok: true, pane_id: "%9" } }));
+    await more.locator("details[open] button").click();
+    await page.waitForFunction(() => location.hash.includes("%259") && location.hash.includes("terminal"));
+    assert.equal(await page.locator("#launch-dialog").evaluate((d) => d.open), false);
   } finally { await api.close(); }
 });

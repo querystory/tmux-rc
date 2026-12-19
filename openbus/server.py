@@ -1518,13 +1518,32 @@ def _more_agents(path: str | None) -> list[dict]:
     with the command that installs it, and why it can't yet if that command's program is
     missing too."""
     out = []
-    for name, a in AGENTS.items():
-        if (how := agents.install(name)) and _missing(name, path):
-            source, tools, line = how
-            out.append({"name": name, "label": a["label"], "desc": a["desc"], "icon": a["icon"],
-                        "source": source, "command": line, "login": bool(a.get("login"))}
-                       | ({"unavailable": why} if (why := _needs(tools, path)) else {}))
+    names = [name for name in AGENTS if agents.install(name) and _missing(name, path)]
+    panes = _panes() if names else []
+    for name in names:
+        a, (source, tools, line) = AGENTS[name], agents.install(name)
+        out.append({"name": name, "label": a["label"], "desc": a["desc"], "icon": a["icon"],
+                    "source": source, "command": line, "login": bool(a.get("login"))}
+                   | ({"unavailable": why} if (why := _busy(name, panes) or _needs(tools, path))
+                      else {}))
     return out
+
+
+def _panes() -> list:
+    """Every pane, or none when there is no tmux server to ask."""
+    try:
+        return tmux.list_panes()
+    except (subprocess.CalledProcessError, OSError):
+        return []
+
+
+def _busy(name: str, panes: list) -> str | None:
+    """Why agent `name` can't be installed again yet: its installer still runs, as the pane's
+    process is still the `sh -c` that runs the command rather than the shell it ends in."""
+    line = agents.install(name)[2]
+    session = next((p.session for p in panes if p.session.startswith(f"install-{name}")
+                    and line in tmux.proc_read(p.pid, "cmdline")), None)
+    return session and f"Still installing, in session {session}."
 
 
 def _install_path(path: str | None) -> str | None:
@@ -1552,12 +1571,14 @@ def install_agent(name: str, request: Request):
     _single_pane(refuse, "an install")
     if not (how := agents.install(name)):
         refuse(404, "unknown agent")
-    if why := _needs(how[1], _install_path(tmux.server_path())):
+    path, panes = _install_path(tmux.server_path()), _panes()
+    if path is not None and not _missing(name, path):
+        refuse(409, f"{AGENTS[name]['label']} is already installed.")
+    if why := _busy(name, panes):
+        refuse(409, why)
+    if why := _needs(how[1], path):
         refuse(400, why)
-    try:
-        taken = {p.session for p in tmux.list_panes()}
-    except subprocess.CalledProcessError:  # no server yet: new_session starts one
-        taken = set()
+    taken = {p.session for p in panes}
     session = next(s for n in itertools.count(1)
                    if (s := f"install-{name}" + (f"-{n}" if n > 1 else "")) not in taken)
     pane_id = tmux.new_session(session, str(Path.home()),

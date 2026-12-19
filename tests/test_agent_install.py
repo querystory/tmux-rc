@@ -78,6 +78,26 @@ def test_a_second_install_gets_a_session_of_its_own(_host, monkeypatch):
     assert argv[argv.index("-s") + 1] == "install-codex-2"
 
 
+def test_a_running_install_is_not_started_twice(_host, monkeypatch):
+    """Until its `sh -c` has become the shell it ends in; then a retry is fine."""
+    pane = T.Pane("install-codex", "1", "w", "0", "%9", "node", "t", pid="77")
+    monkeypatch.setattr(T, "list_panes", lambda: [pane])
+    cmdline = {"77": "sh\0-c\0npm install -g --prefix ~/.local @openai/codex; exec sh\0"}
+    monkeypatch.setattr(T, "proc_read", lambda pid, _name: cmdline.get(pid, ""))
+    client = TestClient(S.app)
+    codex = client.get("/api/launchers").json()["more"][0]
+    assert codex["unavailable"] == "Still installing, in session install-codex."
+    assert client.post("/api/agents/codex/install").status_code == 409
+    cmdline["77"] = "bash\0"
+    assert client.post("/api/agents/codex/install").status_code == 200
+
+
+def test_an_installed_agent_is_not_installed_again(_host):
+    _host[0].add("codex")
+    r = TestClient(S.app).post("/api/agents/codex/install")
+    assert r.status_code == 409 and not any(a[0] == "new-session" for a in _host[1])
+
+
 def test_npm_on_the_daemons_path_alone_is_not_enough(monkeypatch):
     """The pane runs with tmux's PATH, so that is where npm must be."""
     monkeypatch.setattr(S.shutil, "which", lambda c, path=None: c if path is None else None)
