@@ -133,6 +133,7 @@ class PaneState(BaseModel):
     activity: Activity = "unknown"
     waiting_on: WaitingOn | None = None  # only meaningful when activity == "waiting"
     resets: str | None = None  # quota_blocked only: when the usage limit resets, "2:10pm"
+    block: Literal["signed_out", "no_credit"] | None = None  # quota_blocked by sign-in or credit
     idle_seconds: int = 0
     status_line: str = ""  # one short human phrase: "Editing models.py", "14/52 tests"
     question: Question | None = None

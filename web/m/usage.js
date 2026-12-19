@@ -31,9 +31,9 @@ const CREDITS_OFF = 'credits off';
 // A quota-blocked agy pane's next step: why it is blocked, as far as the meters of the login it runs
 // on can tell (a pool spent, the credits off), and the gcloud ADC launcher to restart it on, if one
 // is set up (`adc`, from the server). The model decides it is blocked; this only names why. A pane on
-// no metered login (already on ADC) gets none.
+// no metered login (already on ADC) gets none, nor one signed out or out of credit (`block`).
 export function quotaNext(pane, accounts, now = Date.now()) {
-  if (pane?.tool !== 'antigravity' || pane.activity !== 'quota_blocked') return null;
+  if (pane?.tool !== 'antigravity' || pane.activity !== 'quota_blocked' || pane.block) return null;
   const mine = accounts.filter(a => a.provider === 'antigravity' && a.panes?.includes(pane.pane_id));
   const why = [...mine.flatMap(a => (a.windows || []).filter(w => w.pct >= 100 && w.resets_at > now).map(w => `${w.window} ${a.family} pool spent`)),
     ...mine.some(a => a.credits_off) ? ['Google One AI credits off'] : []];

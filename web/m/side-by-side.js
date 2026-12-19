@@ -4,7 +4,7 @@
 // (openbus/side_by_side.py); an agent's state is its pane's, in the list's own words.
 // Under the results, "Compare these": a model's quick read of them, or an agent sent to review them.
 // `row` is the list's way in, shown while a run still waits on a pick.
-import { esc, home, isRunning, needsYou, paneHeadline, panePending, since, FILTERS } from "/m/pane-model.js";
+import { activityLabel, esc, home, isRunning, needsYou, paneHeadline, panePending, since, FILTERS } from "/m/pane-model.js";
 import { block } from "/m/composer.js";
 import { renderChatMarkdown } from "/chat-markdown.js";
 
@@ -48,7 +48,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     if (e.exit) return e.exit.code ? "Exited" : ""; // before its pane: tmux can be told to keep an exited one
     if (p && (panePending(p) || (young && !needsYou(p) && p.activity === "idle" && !(f && changed(f))))) return "Starting";
     const is = p && Object.keys(FILTERS).find((f) => FILTERS[f](p));
-    if (p) return ["attention", "working", "blocked"].includes(is) ? states[is] : "";
+    if (p) return is === "blocked" ? activityLabel(p) : ["attention", "working"].includes(is) ? states[is] : ""; // blocked says why
     return !panes ? "Loading" : e.server === server && young ? "Starting" : "";
   }
   // What an agent produced leads: its scratch pages, else its closing message, else the headline

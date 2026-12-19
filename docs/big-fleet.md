@@ -13,7 +13,7 @@ one exception: resuming a stopped session, and restoring after a reboot, need th
 `agent-history` helper, which `make install-units` builds
 ([Run it as a service](https://github.com/querystory/tmux-rc#run-it-as-a-service)). They
 do need the model that reads each pane: with `TMUXRC_NO_LLM=1` no pane is classified, so
-nothing reaches Quota blocked or the Idle list.
+nothing reaches Blocked or the Idle list.
 
 <p align="center">
   <img src="../docs/img/website-usage-phone.png" alt="Plan usage on the phone, last 7 days: a 5-hour chart with the Claude plan at 15%, red triangles along the top where past windows hit the limit, and a Weekly chart with the Claude plan at 89% and Codex at 40% with a forecast in red, full Fri 3:36a, beside its reset time" width="280">
