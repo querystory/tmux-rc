@@ -128,5 +128,6 @@ test("a quota-blocked agy pane names why from its own login's meters and offers 
   assert.equal(quotaNext(pane, [login], later + 1).why, ""); // a cached reading past its reset is spent no more
   assert.equal(quotaNext(pane, [{ ...login, panes: ["%8"] }]), null); // on ADC already: no metered login
   assert.equal(quotaNext({ ...pane, activity: "running" }, [login]), null);
+  assert.equal(quotaNext({ ...pane, block: "signed_out" }, [login]), null); // signing in again is the way out
   assert.equal(quotaNext({ ...pane, tool: "claude" }, [login]), null);
 });
