@@ -574,6 +574,9 @@ def test_live_snoozes_by_the_phones_path_and_says_what_it_did(
     assert done["status"] == "snoozed" and done["until"] == "until its question changes"
     assert w.is_snoozed("%4") and w.is_snoozed("%5")
     assert 7100 < w.states[0]["snooze"]["until"] - time.time() <= 7200
+    monkeypatch.setattr(push_mgr, "forget_turn", MagicMock(side_effect=OSError("disk full")))
+    told = call(pane_id="%4", hours=1)  # snoozed all the same, and the user is told
+    assert told["status"] == "snoozed" and "may not notify again" in told["note"]
     w._publish_states([_waiting_state(), _waiting_state("%5", birth="200", activity="idle")],
                       record_history=False)
     for args, reason in [({"pane_id": "%5"}, "pane does not need you right now"),

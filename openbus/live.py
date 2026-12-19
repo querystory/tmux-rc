@@ -1213,11 +1213,18 @@ def _snooze(push, args: dict, watcher, rec: dict) -> dict:
     if ask != _ask_token(d):
         return {"status": "rejected", "reason": "the question changed; read its new one to the "
                 "user before snoozing it"}
-    status = snooze(watcher, push, pane, None if hours is None else time.time() + hours * 3600,
-                    d.get("birth") or "", d["ask_id"])
+    warn = {}
+    try:
+        status = snooze(watcher, push, pane, None if hours is None else time.time() + hours * 3600,
+                        d.get("birth") or "", d["ask_id"])
+    except OSError:  # the push store, written after the snooze is saved: the snooze stands
+        logger.warning("[live] snooze_pane: the sent push was not cleared", exc_info=True)
+        status, warn = "ok", {"note": "its notification could not be reset, so it may not "
+                              "notify again when the snooze ends: tell the user"}
     if status != "ok":
         return {"status": "rejected", "reason": SNOOZE_REFUSED[status][1]}
-    return {"status": "snoozed", "pane": _pane_name(d, digest), "question": d.get("question"),
+    return {**warn, "status": "snoozed", "pane": _pane_name(d, digest),
+            "question": d.get("question"),
             "until": ("until its question changes" if hours is None else
                       f"for {hours:g} hours, or until its question changes if that is sooner")}
 
