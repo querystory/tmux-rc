@@ -102,9 +102,9 @@ retried every tick, and the response reports the failure instead of claiming suc
 The structural pane history (counts and states per minute) holds no session content and
 is left alone.
 
-The model trace log, when `TMUXRC_LLM_LOG` turns one on, is emptied whole, along with
-the full log kept beside it (`<file>.1`). Each entry is the
-tail of a screen and the model's answer, and neither names its session, so removing only
+The model trace log, when `TMUXRC_LLM_LOG` turns one on, and the replay capture
+(`TMUXRC_LLM_CAPTURE`) are emptied whole, along with
+the full log kept beside each (`<file>.1`). Each entry is a screen and the model's answer, and neither names its session, so removing only
 this session's would be a guess. Losing the rest costs little in a debugging log. That cost
 is also why tracing is off by default: it used to run for everyone, in a world-readable
 file that Expunge never touched, and not writing the text protects it better than any
