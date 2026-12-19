@@ -31,7 +31,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from pywebpush import WebPushException, webpush
 
 from . import scratch, tmux
-from .classify import is_approval
+from .classify import _host_tool, is_approval
 from .history import snoozed
 
 logger = logging.getLogger(__name__)
@@ -490,6 +490,56 @@ def pane_input(watcher, pane_id: str, *, invalidate: bool = True, reply: bool = 
 # The styles answered by one keystroke alone: an Enter after it would confirm whatever
 # comes next.
 ONE_KEY = ("menu", "key")
+
+# A typed message is held while its pane shows choices to pick from: most agents' pickers
+# ignore the pasted text, and the Enter after it picks the highlighted row, usually Yes.
+# Claude Code is the exception (typed_held).
+PICKS = "It is showing choices to pick from, and Enter would pick the highlighted one."
+UNREAD = "Its screen could not be read to check for choices."
+FRESH_READ_SECONDS = 12
+
+
+def typed_held(watcher, pane_id: str) -> str | None:
+    """Why a typed message and its Enter must not go to `pane_id` now, else None: the
+    model's read shows a menu, cursor or key question. A read older than the screen is
+    not trusted either way (a box may have opened, or closed, since): the pane is read
+    again and that read decides, even if the screen moved on during it, since a working
+    agent keeps printing output and a moving screen is no question. With no read in
+    time, or no capture, the message is held. With
+    no model (TMUXRC_NO_LLM) nothing reads choices: it goes. Runs in a worker thread."""
+    def card() -> dict:
+        return next((s for s in watcher.states if s.get("pane_id") == pane_id), {})
+
+    # Claude Code keeps its box open and queues the text: a hold there only costs a tap.
+    # Known by its process, as classify knows it, never by what the screen says.
+    if not watcher.use_llm:
+        return None
+    try:
+        pane = tmux.find_pane(pane_id)
+    except subprocess.CalledProcessError:  # a tmux timeout: nothing was checked
+        return UNREAD
+    if not pane or _host_tool(pane) == "claude":
+        return None
+    state = card()
+    try:
+        screen = tmux.capture_pane(pane_id, mark_dim=True)
+    except subprocess.CalledProcessError:  # a tmux timeout too: nothing was checked
+        return UNREAD
+    if not (watcher.pane_parse_valid(pane_id) and not watcher.is_stale()
+            and watcher.frame_fp(screen, state.get("question")) == state.get("frame")):
+        asked, until = time.time(), time.monotonic() + FRESH_READ_SECONDS
+        watcher.request_reparse(pane_id)
+        while ((state := card()).get("parsed_at", 0) < asked
+               or not watcher.pane_parse_valid(pane_id)):
+            if time.monotonic() >= until:  # no read in time: what is on it is unknown
+                return UNREAD
+            time.sleep(0.2)
+    def picks(question) -> bool:
+        return isinstance(question, dict) and question.get("answer_style") in (*ONE_KEY, "cursor")
+    # Choices read but not yet confirmed (Watcher._confirmed) are not on the card to pick
+    # from: held as unread, with no pick advice.
+    return PICKS if picks(state.get("question")) else UNREAD if picks(
+        state.get("unconfirmed")) else None
 
 
 def option_keys(question: dict, index: int) -> str:
