@@ -316,15 +316,15 @@ def test_a_number_the_export_rules_out_for_the_panes_repository_is_not_shown(wor
     #4 is below the newest the export has, so an issue. #2000 may follow many issues."""
     world.prs += [exported(5), exported(4000, repo="example-org/orchard")]
     world.write()
-    world.pane(4, 8, 2000, 3990)
+    world.pane(4, 5, 8, 2000, 3990)
     world.states[0]["prs"][0]["session"] = "worker"
-    assert sorted(world.look()) == [8, 2000]
-    world.board._complete = False  # nor while a first look is under way, once the export is read
-    assert sorted(p["number"] for p in world.client.get("/api/prs").json()["prs"]) == [8, 2000]
+    assert sorted(world.look()) == [5, 8, 2000]
+    world.board._complete, world.board._found = False, {}  # nor in a first look, once it is read
+    assert sorted(p["number"] for p in world.client.get("/api/prs").json()["prs"]) == [5, 8, 2000]
     # Hidden, not forgotten while a pane lists it: an export read half written loses nothing.
     assert json.loads(world.board.store.read_text())[f"{REPO}#4"] == "worker"
     world.states = []
-    assert world.look() == {}
+    assert list(world.look()) == [5]  # the export's own open one stays
 
 
 def test_an_export_that_is_gone_keeps_the_last_and_one_never_set_says_so(world, monkeypatch):
