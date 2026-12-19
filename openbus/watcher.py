@@ -969,9 +969,16 @@ class Watcher:
             s["prs"] = shown(known, s.get("working_prs"))
             if s.get("pane_id") in self._prs:  # a finished PR keeps its state, never read again
                 self._prs[s["pane_id"]] = known
-            if isinstance(q := s.get("question"), dict) and q.get("prs"):  # nor ask about one gone
-                s["question"] = {**q, "prs": [pr for pr in q["prs"]
-                                              if not self._pr_titles.missing(pr)]}
+            # The PRs its question asks about, looked up the same way but kept out of the
+            # pane's own record: titled, and those found not to exist left out, while the
+            # parse's own list stands to be checked again.
+            q = s.get("question")
+            asked = (q.get("prs") if isinstance(q, dict) else None) or []
+            if asked := self._pr_titles.enrich([{**pr, "seen": s.get("parsed_at")}
+                                                for pr in asked]):
+                s["asked_prs"] = asked
+            else:
+                s.pop("asked_prs", None)
             if s["stale"]:  # the Stale view's overview lists them all, and its verdict reads them
                 s["stale"]["prs"] = self.session_prs(p.id, s["stale"]["session_id"])
                 said = {"headline": s.get("headline"),
@@ -1259,7 +1266,8 @@ class Watcher:
         """Keep a bounded, most-recently-evidenced set of classifier-confirmed PR work, each
         tagged with the Claude session last seen on it: a new conversation in the same pane
         must not inherit the last one's PRs into its stale verdict (_finish), and with when it
-        was first seen, so an export written since that doesn't list it disproves it."""
+        was first seen: an export that doesn't list it, though it lists a PR of its repository
+        opened after then, disproves it (pr_export.Export.title)."""
         if not candidates:
             return
         sid = pane and (transcript.claude_session(pane) or {}).get("sessionId")

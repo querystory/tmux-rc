@@ -66,7 +66,7 @@ test("the list is ordered by what was touched, waited or is to be read, not by n
 test("a question is about the PR it links and each the parser says it asks about", () => {
   const repo = "example-org/shop-api", href = (n) => `https://github.com/${repo}/pull/${n}`, pr = (number) => ({ repo, number });
   const prs = [{ ...pr(41), title: "Cart totals" }, pr(413)];
-  const about = (question, links = []) => askPrs({ prs, question, links });
+  const about = ({ prs: asked, ...question }, links = []) => askPrs({ prs, question, links, asked_prs: asked });
   assert.deepEqual(about({ prompt: "Merge #413 and #414?" }), []); // not read off its words
   assert.deepEqual(about({ prompt: "Merge it?", link: href(41) }, [{ href: href(41), text: "PR" }]).map((l) => l.href), [href(41)]);
   const rows = about({ prompt: "Approve #413 and close #500?", link: href(41), prs: [pr(413), pr(500), { repo: "../x", number: 1 }] }, [{ href: href(41), text: "PR" }]);

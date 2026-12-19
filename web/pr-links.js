@@ -54,11 +54,11 @@ function groups(pane, pages) {
 }
 
 // The pull requests a question is about: the pane's one it links, then each the parser says
-// it asks about (question.prs), as the pane tracks it, else a plain row with no state yet.
+// it asks about (asked_prs: question.prs looked up), as the pane tracks it, else a plain row.
 export function askPrs(pane) {
   const key = (pr) => pr.href.toLowerCase(), link = askLink(pane)?.href.toLowerCase();
   const tracked = new Map(groups(pane, []).prs.map((pr) => [key(pr), pr]));
-  const named = groups({ prs: pane?.question?.prs }, []).prs.map(({ state, ...pr }) => tracked.get(key(pr)) || pr);
+  const named = groups({ prs: pane?.asked_prs }, []).prs.map(({ state, ...pr }) => tracked.get(key(pr)) || pr);
   return [...new Map([...tracked.has(link) ? [tracked.get(link)] : [], ...named.slice(0, 8)].map((pr) => [key(pr), pr])).values()];
 }
 

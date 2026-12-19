@@ -8,7 +8,7 @@ from openbus.pr_export import Export
 ROW = ("repo_name,pr_number,pr_url,pr_title,pr_state,pr_author,pr_created_at,pr_is_draft,"
        "pr_base_branch,pr_head_branch,pr_additions,pr_deletions,pr_review_thread_count,"
        "pr_resolved_thread_count,pr_requested_reviewers,pr_review_decision\n"
-       "garden,1,https://github.com/example-org/garden/pull/1,Bed,OPEN,sam,2026-01-01T00:00:00Z,False,main,bed,1,0,"
+       "garden,1,https://github.com/example-org/garden/pull/1,Bed,OPEN,sam,2025-12-31T00:00:00Z,False,main,bed,1,0,"
        ",,[],\n")
 EVENTS = ("event_id,repo_name,parent_type,parent_number,event_type,actor,event_at,detail,url,text\n"
           "1,garden,pr,1,reviewed,ana,2026-01-01T00:00:00Z,APPROVED,,\n"
@@ -132,13 +132,21 @@ def test_an_export_newer_than_a_prs_name_disproves_one_it_lacks(bucket, monkeypa
     """A bare #N put on the pane's repository though it was another's: no such PR there. Only
     a PR of that repository opened after the name was seen shows the snapshot is newer."""
     monkeypatch.setattr(pr_export, "shared", lambda: bucket.export)
-    opened = 1767225600.0  # #1's, in the row below
+    opened = 1767139200.0  # #1's; the file was published a day later
     assert pr_titles.fetch_pr("example-org/garden", 2, None, opened - 1) == {
         "title": None, "state": "MISSING"}
-    assert pr_titles.fetch_pr("example-org/garden", 2, None, opened + 1) is None  # maybe lagging
+    # Named after the newest PR it lists but before it was published: maybe collected earlier.
+    assert pr_titles.fetch_pr("example-org/garden", 2, None, opened + 1) is None
     assert pr_titles.fetch_pr("example-org/garden", 2) is None  # named when, unknown
     assert pr_titles.fetch_pr("example-org/elsewhere", 2, None, opened - 1) is None  # not covered
     assert pr_titles.fetch_pr("example-org/garden", 1, None, opened - 1)["title"] == "Bed"
+
+
+def test_a_bad_date_proves_nothing_and_takes_no_title_away(bucket, monkeypatch):
+    monkeypatch.setattr(pr_export, "shared", lambda: bucket.export)
+    monkeypatch.setitem(globals(), "ROW", ROW.replace("2025-12-31T00:00:00Z", "soon"))
+    assert pr_titles.fetch_pr("example-org/garden", 1)["title"] == "Bed"
+    assert pr_titles.fetch_pr("example-org/garden", 2, None, 1.0) is None
 
 
 def test_a_bucket_out_of_reach_is_an_error_to_show(bucket, monkeypatch):

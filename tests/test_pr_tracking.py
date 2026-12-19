@@ -67,6 +67,27 @@ def test_working_prs_accumulate_but_a_visible_pr_list_adds_nothing(monkeypatch):
     ]
 
 
+def test_a_questions_prs_are_looked_up_beside_the_panes_own(monkeypatch):
+    """Titled where known, one found not to exist left out, the parse's own list kept, and
+    none added to the PRs the pane works on."""
+    asked = [{"repo": "example-org/example-app", "number": n} for n in (7, 8)]
+    monkeypatch.setattr(W.tmux, "capture_pane", lambda *args, **kwargs: "Merge #7, close #8?")
+    monkeypatch.setattr(W.tmux, "pane_uid", lambda pane: "server:%1")
+    monkeypatch.setattr(W, "github_repository", lambda cwd: "example-org/example-app")
+    monkeypatch.setattr(W, "classify", lambda *a, **k: {
+        "tool": "codex", "activity": "waiting", "events": [],
+        "question": {"prompt": "Merge #7, close #8?", "prs": asked}})
+    w = Watcher(None, use_llm=True)
+    w._forced_this_tick = set()
+    w._pr_titles._cache.update({
+        ("example-org/example-app", 7): (float("inf"), {"title": "Pots"}),
+        ("example-org/example-app", 8): (float("inf"), {"state": "MISSING"})})
+    pane = _Pane()
+    card = w._finish(dict(w._tick_pane(pane)), pane)
+    assert refs(card["asked_prs"]) == [{**asked[0], "title": "Pots", "draft": False}]
+    assert card["question"]["prs"] == asked and not w._prs.get("%1")
+
+
 def test_pr_associations_leave_with_the_pane(monkeypatch):
     w = Watcher(None)
     monkeypatch.setattr(w, "_pane_event", lambda *args, **kwargs: None)

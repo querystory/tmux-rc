@@ -1865,9 +1865,11 @@ def classify(  # noqa: PLR0913
     if not _quoted(result.get("model"), visible):
         result.pop("model", None)
     # The PRs a question asks about are grounded as the ones the session works on are, and
-    # each number must be on the screen: one misread would link an unrelated PR.
+    # each must be on the screen as a PR's number (#N, /pull/N): one misread would link an
+    # unrelated PR.
     said = "\n".join([*(prior or []), text])
-    numbers = "".join(c if c.isdigit() else " " for c in text).split()
+    numbers = {part[:len(part) - len(part.lstrip("0123456789"))]
+               for mark in ("#", "/pull/") for part in text.split(mark)[1:]}
     for owner, field in ((result, "working_prs"), (result.get("question"), "prs")):
         prs = _working_prs(owner.pop(field, None), repository, said, known) \
             if isinstance(owner, dict) else []

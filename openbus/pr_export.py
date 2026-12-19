@@ -89,7 +89,8 @@ class Export:
         at `since` that the export doesn't list though it lists a pull request of its repository
         opened after then: it lists every one a repository has, so the snapshot is newer than the
         name and there is no such pull request (a bare #N about another repo put on the pane's).
-        The file's own age proves nothing: the job may have read GitHub well before writing it."""
+        The file's own age proves nothing: the job may have read GitHub well before writing it.
+        Only a bucket's file proves it, being published whole; a folder's may be half written."""
         with self._lock:
             try:
                 folder, seen = self._files(FILES[0])
@@ -100,7 +101,8 @@ class Export:
                     logger.warning("pull request export: %s", e)
             _, titles, newest = self._titles
             found = titles.get((repo.lower(), number))
-            if found is None and since and newest.get(repo.lower(), 0) > since:
+            if found is None and since and newest.get(repo.lower(), 0) > since \
+                    and self.source.startswith("gs://"):  # a whole object, never half written
                 return {"title": None, "state": "MISSING"}
             return found
 
@@ -203,7 +205,10 @@ def _titles(folder: Path) -> tuple[dict[tuple[str, int], dict], dict[str, float]
             titles[repo, int(r["pr_number"])] = {
                 "title": r["pr_title"].strip()[:300] or None, "state": r["pr_state"],
                 "draft": r["pr_is_draft"] == "True"}
-            newest[repo] = max(newest.get(repo, 0.0), when(r["pr_created_at"] or None))
+            try:
+                newest[repo] = max(newest.get(repo, 0.0), when(r["pr_created_at"] or None))
+            except ValueError:
+                pass  # proves nothing, and takes no title away
     return titles, newest
 
 
