@@ -31,6 +31,8 @@ test("a ready PR with no session open sends nothing until one is chosen, which i
       await page.click("#send-cancel");
     }
     assert.equal(await line(377).getByRole("button", { name: "Resume its session" }).count(), 1);
+    await line(377).locator(".pr-name b").click({ force: true }); // a tap on the title: the row's cover button takes it, shutting the line
+    assert.equal(await line(377).getByRole("button", { name: "Resume its session" }).count(), 0);
   } finally { await demo.close(); }
 });
 

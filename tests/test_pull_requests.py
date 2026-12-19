@@ -319,6 +319,8 @@ def test_a_number_the_export_rules_out_for_the_panes_repository_is_not_shown(wor
     world.pane(4, 8, 2000, 3990)
     world.states[0]["prs"][0]["session"] = "worker"
     assert sorted(world.look()) == [8, 2000]
+    world.board._complete = False  # nor while a first look is under way, once the export is read
+    assert sorted(p["number"] for p in world.client.get("/api/prs").json()["prs"]) == [8, 2000]
     # Hidden, not forgotten while a pane lists it: an export read half written loses nothing.
     assert json.loads(world.board.store.read_text())[f"{REPO}#4"] == "worker"
     world.states = []

@@ -187,7 +187,8 @@ class Board:
             self._looking = self._pool.submit(self._look, states, rows)
         named = {} if self._complete else {
             key: unlisted(q["repo"], q["number"], q.get("title"))
-            for key, q in _refs(states).items() if key not in self._finished}
+            for key, q in _refs(states).items()
+            if key not in self._finished and not self.export.ruled_out(*key)}
         # `stale` first: a look that ends between the two leaves one too many, not too few.
         return {"merging": self._pending(),
                 "stale": self.clones.stale() if self.export.source else {},
