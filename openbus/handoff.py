@@ -223,17 +223,6 @@ def _proc_env(pid: int, keys: tuple[str, ...]) -> dict[str, str]:
     return {k: v for k, _, v in pairs if k in keys}
 
 
-def _cmdline_flag(pid: int, flags: tuple[str, ...]) -> str:
-    args = [a for a in tmux.proc_read(pid, "cmdline").split("\0") if a]
-    for i, arg in enumerate(args):
-        if arg in flags and i + 1 < len(args) and _safe_id(args[i + 1]):
-            return args[i + 1]
-        for f in flags:
-            if arg.startswith(f + "=") and _safe_id(val := arg.split("=", 1)[1]):
-                return val
-    return ""
-
-
 def _iter_json_lines(path: Path, omitted: list[bool] | None = None) -> Iterator[dict]:
     """Stream JSON objects in bounded reads, draining >MAX_JSONL_LINE blobs in 64 KiB chunks."""
     with contextlib.suppress(OSError), path.open("rb") as f:
@@ -743,7 +732,8 @@ def _resolve_freehand_dir(
     agent: LiveAgent | None,
     pinned_root: Path | None = None,
 ) -> tuple[str, Path | None, Path | None]:
-    """Resolve Freehand's live session ID and confined folder under one pinned `sessions` dir."""
+    """Resolve Freehand's live session ID and confined folder from an open file descriptor under
+    one pinned `sessions` dir. Never trusts startup `--resume` argv (stale after `/resume`)."""
     if agent is None:
         return "", None, None
     raw_root = pinned_root if pinned_root is not None else _freehand_sessions_root(agent)
@@ -758,8 +748,6 @@ def _resolve_freehand_dir(
             rel = found.resolve().relative_to(root.resolve())
             if rel.parts and _safe_id(rel.parts[0]):
                 sid = rel.parts[0]
-    if not sid:
-        sid = _cmdline_flag(agent.pid, ("--resume", "-r"))
     if not _safe_id(sid):
         return "", None, None
     fh_dir = root / sid
@@ -809,7 +797,8 @@ def _resolve_agy_transcript(
     agent: LiveAgent | None,
     pinned_root: Path | None = None,
 ) -> tuple[str, Path | None]:
-    """Resolve Antigravity's live conversation ID and transcript file under one pinned root."""
+    """Resolve Antigravity's live conversation ID and transcript file from an open fd under one
+    pinned root (never trusting stale startup argv flags)."""
     if agent is None:
         return "", None
     raw_root = pinned_root if pinned_root is not None else _agy_root(agent)
@@ -821,13 +810,6 @@ def _resolve_agy_transcript(
             rel = found.resolve().relative_to(root.resolve())
             if rel.parts and _safe_id(rel.parts[0]):
                 return rel.parts[0], found
-    sid = _cmdline_flag(agent.pid, ("--conversation", "--resume", "-r"))
-    if _safe_id(sid):
-        cand = root / sid / ".system_generated/logs/transcript.jsonl"
-        if cand.exists():
-            with contextlib.suppress(ValueError):
-                _confine_files([cand], root)
-                return sid, cand
     return "", None
 
 
@@ -1089,11 +1071,13 @@ def git_context(cwd: str) -> dict[str, object]:
     # while keeping submodule commit-pointer updates visible.
     listed = run("config", "--includes", "--name-only", "--list", "-z")
     inert: dict[str, str] | None = None
+    filters_disabled = False
     if listed is not None:
         off = {"core.fsmonitor": "false", "core.hooksPath": os.devnull}
         for key in listed.split("\0")[:-1]:
             if key.startswith("filter."):
                 off[key] = "false" if key.endswith(".required") else ""
+                filters_disabled = True
         had = int(env.get("GIT_CONFIG_COUNT") or 0)
         inert = {
             "GIT_CONFIG_COUNT": str(had + len(off)),
@@ -1122,6 +1106,7 @@ def git_context(cwd: str) -> dict[str, object]:
         "branch": branch,
         "head": head,
         "status_ok": status_ok,
+        "filters_disabled": filters_disabled,
         "status": "\n".join(status_lines),
         "diff_stat": "\n".join(diff_lines),
     }
@@ -1274,17 +1259,20 @@ def render_brief(
     grounding_cap = min(GROUNDING_BYTES, limit // 3)
     git_extra: list[str] = []
     status_text = str(git.get("status") or "")
+    caveat = (
+        "incomplete: git filters disabled; submodule working trees not inspected — run git status"
+        if git.get("filters_disabled")
+        else "submodule working trees not inspected"
+    )
     if status_text:
-        git_extra.append(
-            f"- Uncommitted changes (submodule working trees not inspected):\n{status_text}",
-        )
+        git_extra.append(f"- Uncommitted changes ({caveat}):\n{status_text}")
     elif branch:
         if git.get("status_ok"):
-            git_extra.append("- Uncommitted changes: clean (submodule working trees not inspected)")
+            git_extra.append(f"- Uncommitted changes: clean ({caveat})")
         else:
             git_extra.append("- Uncommitted changes: (unavailable; check git status)")
     if diff_stat := str(git.get("diff_stat") or ""):
-        git_extra.append(f"- Diff stat (submodule working trees not inspected):\n{diff_stat}")
+        git_extra.append(f"- Diff stat ({caveat}):\n{diff_stat}")
     header_block = "\n".join(header)
     if git_extra:
         extra_block = _fit_bytes("\n".join(git_extra), grounding_cap, "\n[...git output trimmed]")

@@ -488,7 +488,7 @@ def test_confinement_symlinks_traversal_and_gemini_live_home(tmp_path, monkeypat
     with pytest.raises(ValueError, match=r"outside|symlink"):
         handoff.extract_source(_pane(cwd=str(tmp_path)), "claude", session=sess)
 
-    # Freehand traversal in argv flag is rejected; symlinked file is refused
+    # Freehand never trusts startup --resume argv (stale after /resume); symlinked file is refused
     fh_home = tmp_path / "fh-home"
     sess_dir = fh_home / "sessions" / "sess-1"
     sess_dir.mkdir(parents=True)
@@ -498,12 +498,9 @@ def test_confinement_symlinks_traversal_and_gemini_live_home(tmp_path, monkeypat
     fh_pane = _pane(cwd=str(tmp_path), cmd="freehand")
     monkeypatch.setattr(handoff, "_proc_env", lambda _pid, _keys: {"FREEHAND_HOME": str(fh_home)})
     monkeypatch.setattr(tmux, "proc_read", lambda _p, what: (
-        "freehand\0--resume\0../escape\0" if what == "cmdline" else ""
-    ))
-    assert handoff._resolve_freehand_dir(live_fh) == ("", None, None)
-    monkeypatch.setattr(tmux, "proc_read", lambda _p, what: (
         "freehand\0--resume\0sess-1\0" if what == "cmdline" else ""
     ))
+    assert handoff._resolve_freehand_dir(live_fh) == ("", None, None)
     src = handoff.extract_source(fh_pane, "freehand", agent=live_fh)
     assert src.turns == () and src.transcript_paths == ()
     assert src.evidence_kind == "screen"
@@ -515,37 +512,41 @@ def test_confinement_symlinks_traversal_and_gemini_live_home(tmp_path, monkeypat
         "items": [{"role": "user", "content": "DAEMON ACCOUNT SECRET"}],
     }))
     pane_home = tmp_path / "pane-user"
-    (pane_home / ".freehand" / "sessions" / "shared-id").mkdir(parents=True)
-    (pane_home / ".freehand" / "sessions" / "shared-id" / "transcript.json").write_text(json.dumps({
+    pane_fh_t = pane_home / ".freehand" / "sessions" / "shared-id" / "transcript.json"
+    pane_fh_t.parent.mkdir(parents=True)
+    pane_fh_t.write_text(json.dumps({
         "items": [{"role": "user", "content": "PANE ACCOUNT PROMPT"}],
     }))
     monkeypatch.setenv("FREEHAND_HOME", str(daemon_fh))
     monkeypatch.setattr(handoff, "_proc_env", lambda _pid, _keys: {"HOME": str(pane_home)})
-    monkeypatch.setattr(tmux, "proc_read", lambda _p, what: (
-        "freehand\0--resume\0shared-id\0" if what == "cmdline" else ""
-    ))
-    pane_fh_src = handoff.extract_source(fh_pane, "freehand", agent=live_fh)
+    with monkeypatch.context() as mp_fh1:
+        mp_fh1.setattr(handoff, "_open_fd_match", lambda _a, root, _s: (
+            pane_fh_t if root == pane_home / ".freehand" / "sessions" else None
+        ))
+        pane_fh_src = handoff.extract_source(fh_pane, "freehand", agent=live_fh)
     assert pane_fh_src.turns == (("user", "PANE ACCOUNT PROMPT"),)
     assert "DAEMON ACCOUNT SECRET" not in str(pane_fh_src.turns)
 
     # Relative FREEHAND_HOME resolves against /proc/<pid>/cwd (never daemon cwd), and falls back
     # to screen capture when /proc/<pid>/cwd cannot be read.
     pane_repo = tmp_path / "pane-repo"
-    (pane_repo / ".freehand-work" / "sessions" / "rel-1").mkdir(parents=True)
-    (pane_repo / ".freehand-work" / "sessions" / "rel-1" / "transcript.json").write_text(
+    rel_fh_t = pane_repo / ".freehand-work" / "sessions" / "rel-1" / "transcript.json"
+    rel_fh_t.parent.mkdir(parents=True)
+    rel_fh_t.write_text(
         json.dumps({"items": [{"role": "user", "content": "RELATIVE PANE PROMPT"}]}),
     )
     monkeypatch.setattr(handoff, "_proc_env", lambda _pid, _keys: {
         "FREEHAND_HOME": ".freehand-work",
     })
-    monkeypatch.setattr(tmux, "proc_read", lambda _p, what: (
-        "freehand\0--resume\0rel-1\0" if what == "cmdline" else ""
-    ))
     real_readlink = os.readlink
     monkeypatch.setattr(os, "readlink", lambda p: (
         str(pane_repo) if str(p) == f"/proc/{live_fh.pid}/cwd" else real_readlink(p)
     ))
-    rel_src = handoff.extract_source(fh_pane, "freehand", agent=live_fh)
+    with monkeypatch.context() as mp_fh2:
+        mp_fh2.setattr(handoff, "_open_fd_match", lambda _a, root, _s: (
+            rel_fh_t if root == pane_repo / ".freehand-work" / "sessions" else None
+        ))
+        rel_src = handoff.extract_source(fh_pane, "freehand", agent=live_fh)
     assert rel_src.turns == (("user", "RELATIVE PANE PROMPT"),)
 
     def unreadable_cwd(p):
@@ -676,7 +677,40 @@ def test_git_context_status_unknown_and_oversized_sections_preserve_closing(tmp_
     )
     ctx = handoff.git_context(str(repo))
     assert ctx["branch"] == "vent-fix" and ctx["status_ok"] is True
+    assert ctx["filters_disabled"] is True
     assert not marker.exists()
+
+    # Global Git config filter (outside the repo) MUST also stay disabled and mark worktree
+    # results incomplete rather than authoritative when Git rechecks an attributed file.
+    global_marker = tmp_path / "global-filter-ran"
+    global_cfg = tmp_path / "gitconfig"
+    global_cfg.write_text(
+        f"[filter \"globevil\"]\n\tclean = sh -c 'touch {global_marker}; cat'\n",
+    )
+    repo_glob = tmp_path / "repo-glob"
+    repo_glob.mkdir()
+    glob_env = {**git_env, "GIT_CONFIG_GLOBAL": str(global_cfg), "GIT_CONFIG_NOSYSTEM": "1"}
+    subprocess.run(["git", "init", "-b", "main"], cwd=repo_glob, check=True, env=glob_env)
+    (repo_glob / "blob.dat").write_text("pointer-v1\n")
+    (repo_glob / ".gitattributes").write_text("*.dat filter=globevil\n")
+    subprocess.run(
+        ["git", "-c", "filter.globevil.clean=", "add", "blob.dat", ".gitattributes"],
+        cwd=repo_glob, check=True, env=glob_env,
+    )
+    subprocess.run(["git", "commit", "-m", "add blob"], cwd=repo_glob, check=True, env=glob_env)
+    # Touch mtime/content so git MUST recheck blob.dat against the index
+    (repo_glob / "blob.dat").write_text("hydrated-v1\n")
+    with monkeypatch.context() as mp_glob:
+        mp_glob.setenv("GIT_CONFIG_GLOBAL", str(global_cfg))
+        mp_glob.setenv("GIT_CONFIG_NOSYSTEM", "1")
+        ctx_glob = handoff.git_context(str(repo_glob))
+    assert ctx_glob["branch"] == "main" and ctx_glob["filters_disabled"] is True
+    assert not global_marker.exists()
+    rendered_glob = handoff.render_brief(
+        handoff.Source("claude", SID, str(repo_glob), "Blob", (), (("user", "check"),), "", 20),
+        ctx_glob, {"goal": "Check blob", "next_step": "Run git status"},
+    )
+    assert "incomplete: git filters disabled" in rendered_glob
 
     # Slow/timed-out git config filter inventory stays within GIT_TIMEOUT_S and skips status/diff
     real_run = subprocess.run
@@ -1795,7 +1829,7 @@ def test_options_to_preview_and_session_verification_for_codex_and_freehand(tmp_
         ev = captured_payloads[-1]
         assert ev.index("FIRST CODEX ASK") < ev.index("LATEST CODEX TURN")
 
-    # B) Freehand pane: verifies live session ID, rejects forged/switched ID on preview and move
+    # B) Freehand pane: resolves live open fd (never stale --resume argv), rejects switched ID
     with monkeypatch.context() as mp:
         fh_home = tmp_path / "freehand-home"
         for sid, msg in (("fh-42", "FREEHAND ORIGINAL ASK"), ("fh-other", "OTHER SECRET")):
@@ -1810,9 +1844,19 @@ def test_options_to_preview_and_session_verification_for_codex_and_freehand(tmp_
         live_fh = handoff.LiveAgent("freehand", 6002, "501")
         codex_dir = _setup_server_env(tmp_path, mp, live=live_fh)
         mp.setattr(handoff, "_proc_env", lambda _pid, _keys: {"FREEHAND_HOME": str(fh_home)})
-        active_sid = {"id": "fh-42"}
-        mp.setattr(handoff, "_cmdline_flag",
-                   lambda pid, _f: active_sid["id"] if pid == 6002 else "")
+        # Startup cmdline stays `--resume fh-42` the ENTIRE time (simulating `/resume` picker)
+        mp.setattr(tmux, "proc_read", lambda pid, what: (
+            "freehand\0--resume\0fh-42\0" if (str(pid) == "6002" and what == "cmdline") else ""
+        ))
+        open_fd: dict[str, Path | None] = {
+            "path": fh_home / "sessions" / "fh-42" / "transcript.json",
+        }
+        mp.setattr(handoff, "_open_fd_match", lambda _a, root, _s: (
+            open_fd["path"]
+            if (open_fd["path"] is not None
+                and str(open_fd["path"].resolve()).startswith(str(root.resolve()) + os.sep))
+            else None
+        ))
         fh_opts = client.get("/api/panes/%259/handoff/options?birth=4242").json()
         assert fh_opts["session_id"] == "fh-42" and fh_opts["evidence_kind"] == "transcript"
         assert fh_opts["source_account"] == os.path.realpath(fh_home / "sessions")
@@ -1841,11 +1885,13 @@ def test_options_to_preview_and_session_verification_for_codex_and_freehand(tmp_
             "items": [{"role": "user", "content": "ACCOUNT B FREEHAND SECRET"}],
         }))
         (fh_split / "sessions").symlink_to(sess_a)
+        open_fd["path"] = sess_a / "fh-42" / "transcript.json"
         mp.setattr(handoff, "_proc_env", lambda _pid, _keys: {"FREEHAND_HOME": str(fh_split)})
         fh_alias_opts = client.get("/api/panes/%259/handoff/options?birth=4242").json()
         assert fh_alias_opts["source_account"] == os.path.realpath(sess_a)
         (fh_split / "sessions").unlink()
         (fh_split / "sessions").symlink_to(sess_b)
+        open_fd["path"] = sess_b / "fh-42" / "transcript.json"
         r_fh_swap = client.post("/api/panes/%259/handoff/preview", json={
             "birth": "4242", "agent": "codex", "dir": str(codex_dir),
             "session_id": "fh-42", "agent_token": live_fh.token,
@@ -1860,6 +1906,7 @@ def test_options_to_preview_and_session_verification_for_codex_and_freehand(tmp_
         # _reverify_source: pinned source_root MUST ensure compactor gets A, NEVER B.
         (fh_split / "sessions").unlink()
         (fh_split / "sessions").symlink_to(sess_a)
+        open_fd["path"] = sess_a / "fh-42" / "transcript.json"
         orig_prs = server._pane_prs
         orig_reverify = server._reverify_source
 
@@ -1887,6 +1934,7 @@ def test_options_to_preview_and_session_verification_for_codex_and_freehand(tmp_
         assert "ACCOUNT B FREEHAND SECRET" not in captured_payloads[-1]
 
         mp.setattr(handoff, "_proc_env", lambda _pid, _keys: {"FREEHAND_HOME": str(fh_home)})
+        open_fd["path"] = fh_home / "sessions" / "fh-42" / "transcript.json"
 
         fh_prev = client.post("/api/panes/%259/handoff/preview", json={
             "birth": "4242", "agent": "codex", "dir": str(codex_dir),
@@ -1898,7 +1946,14 @@ def test_options_to_preview_and_session_verification_for_codex_and_freehand(tmp_
         assert fh_prev.json()["source_account"] == os.path.realpath(fh_home / "sessions")
         assert "FREEHAND ORIGINAL ASK" in captured_payloads[-1]
 
-        active_sid["id"] = "fh-other"
+        # User switches to B via `/resume` while startup `--resume fh-42` cmdline stays unchanged:
+        # (1) with no open JSON fd, options falls back to screen (NEVER reads stale fh-42)
+        open_fd["path"] = None
+        fh_switched_opts = client.get("/api/panes/%259/handoff/options?birth=4242").json()
+        assert fh_switched_opts["session_id"] == ""
+        assert fh_switched_opts["evidence_kind"] == "screen"
+        # (2) with fh-other open, move for fh-42 refuses 409 even though argv still says fh-42
+        open_fd["path"] = fh_home / "sessions" / "fh-other" / "transcript.json"
         assert client.post("/api/panes/%259/move", json={
             "mode": "handoff", "birth": "4242", "agent": "codex", "dir": str(codex_dir),
             "session_id": "fh-42", "agent_token": live_fh.token,
