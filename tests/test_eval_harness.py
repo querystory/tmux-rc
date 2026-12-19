@@ -466,3 +466,15 @@ def test_picker_expectation_requires_grounded_picker_digest():
     want = {"question": {"answer_style": "cursor", "picker": True}}
     assert score_structured({"question": {"answer_style": "cursor", "picker": "abc123"}}, want)[0]
     assert not score_structured({"question": {"answer_style": "cursor"}}, want)[0]
+
+
+def test_a_pinned_free_text_rejects_a_hidden_button():
+    """The phone hides the free_text row's button, so a sample pinning none (Qwen Code's
+    decline) must fail a model that marks one, and the phone's !== keeps false apart from 0."""
+    want = {"question": {"answer_style": "menu", "free_text": None}}
+    assert score_structured({"question": {"answer_style": "menu"}}, want)[0]
+    assert not score_structured({"question": {"answer_style": "menu", "free_text": 3}}, want)[0]
+    first = {"question": {"answer_style": "menu", "free_text": 0}}
+    assert not score_structured({"question": {"answer_style": "menu", "free_text": False}},
+                                first)[0]
+    assert score_structured({"question": {"answer_style": "menu", "free_text": 0.0}}, first)[0]

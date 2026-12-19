@@ -21,7 +21,7 @@ def test_default_launchers(monkeypatch):
     labels = [e["label"] for e in S._launchers()]
     assert labels == [
         "Claude", "Codex", "OpenCode", "omp", "Freehand", "Gemini", "Antigravity",
-        "Copilot", "Grok", "Shell",
+        "Copilot", "Grok", "Qwen Code", "Shell",
     ]
 
 

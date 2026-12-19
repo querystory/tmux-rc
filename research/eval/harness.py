@@ -202,7 +202,8 @@ def _shape(field: dict | list | None, extra: tuple[str, ...] = ()) -> object:
         vals = tuple(_keymap(field.get(k)) if k == "keymap" else _labels(field.get(k))
                      if k == "items" else bool(field.get(k))
                      if k in {"subject", "picker", "picker_layout"}
-                     else field.get(k) for k in extra)
+                     else (isinstance(v := field.get(k), bool), v) if k == "free_text"
+                     else field.get(k) for k in extra)  # free_text: JS false !== 0
         return ("present", field.get("answer_style"), *vals)
     return ("present", None) if field else None
 
