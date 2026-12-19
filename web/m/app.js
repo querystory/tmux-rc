@@ -153,11 +153,13 @@ const onPeer = (p) => String(p?.pane_id || "").includes(":");
 const onMachine = (url, machine) => machine ? `${url}?machine=${encodeURIComponent(machine)}` : url;
 // A peer's pane uploads to that machine, under its own cap (its /api/version), not the hub's.
 // Until its answer is in, none is presumed: the peer still refuses an oversized send with a 413.
+// Seen offline, its answer is forgotten: it may come back restarted under another cap.
 const peerLimits = new Map();
 const uploadLimit = (id) => { const peer = peerOf(id); return peer ? peerLimits.get(peer.name) ?? Infinity : uploads.limit; };
 function askPeerLimits() {
   for (const { name, online } of machines.slice(1)) {
-    if (!online || peerLimits.has(name)) continue;
+    if (!online) { peerLimits.delete(name); continue; }
+    if (peerLimits.has(name)) continue;
     peerLimits.set(name, undefined);
     request(onMachine("/api/version", name)).then((data) => {
       if (Number.isFinite(data.upload_max_bytes)) { peerLimits.set(name, data.upload_max_bytes); updateComposer(); }
