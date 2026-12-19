@@ -178,7 +178,7 @@ peer's own address (its app opened there directly) would hear from both.
 
 ## Not yet
 
-- **Scratch pages, pins, Recent and history** (the heatmap and usage) stay per machine.
+- **Scratch pages and their pins, Recent and history** (the heatmap and usage) stay per machine.
   The hub does not serve a peer's pages, so a peer pane's card lists none rather than
   links that would resolve against the hub's own Scratch.
 - **Live Mode** (voice) routes only to the hub's panes.

@@ -73,6 +73,13 @@ class Recorder:
         self._bound: dict[str, tuple[tuple, dict]] = {}  # pane id -> ((pid, start), binding)
         self._named: set[str] = set()  # panes _bound holds by what their screen named
         self._titles: dict[str, tuple] = {}  # pane id -> (title, client, own) last seen
+        # (pane id, its pid) -> the session it held at `sampled`, for session_pins
+        self.sessions: dict[tuple, str] = {}
+        self.sampled = 0.0
+
+    def due(self) -> None:
+        """Sample on the next tick rather than up to a minute on."""
+        self._at = 0.0
 
     def tick(self, states: list[dict], now: float | None = None,
              screens: dict | None = None) -> None:
@@ -106,7 +113,10 @@ class Recorder:
         rows = tmux.rows("list-panes", _PANES)
         # The title the agent set, never a name the user gave the pane (Pane.display_title).
         titles = {r[10]: "\t".join(r[16:]) for r in rows}
-        seen, bound = set(), self._bindings({r[10]: r[13] for r in rows}, screens, titles)
+        pids = {r[10]: r[13] for r in rows}
+        seen, bound = set(), self._bindings(pids, screens, titles)
+        self.sessions = {(p, pids[p]): b["session_id"] for p, b in bound.items()}
+        self.sampled = self._at
         for (name, path, group, wid, windex, current, wname, auto, zoomed, layout,
              pane, index, active, _pid, cwd, command, *_title) in rows:
             if name not in sessions:
