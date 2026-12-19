@@ -43,6 +43,7 @@ const DASHES = [['solid', [6, 5]], [[2, 3], [2, 7]], [[8, 3, 2, 3], [8, 6, 2, 6]
 const swatch = m => `<svg class="uv-dash" width="20" height="8" aria-hidden="true"><line x1="1" y1="4" x2="19" y2="4" stroke="${m.color}" stroke-width="2.5"${m.dash === 'solid' ? '' : ` stroke-dasharray="${m.dash.join(' ')}"`}/></svg>`;
 let chosen = [];
 try { chosen = JSON.parse(localStorage.getItem(KEY)) || []; } catch {}
+const save = list => { try { localStorage.setItem(KEY, JSON.stringify(list)); } catch {} };
 // Each row's pressed state, and the rest dimmed behind it, set in place: rewriting the rows drops focus.
 const mark = (head, type) => {
   head.querySelectorAll('.uv-pick').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.id === pickBy[type])));
@@ -205,9 +206,10 @@ export function renderUsageView(root, all, options) {
   if (!view) view = setup(root, refetch, icon);
   view.again = () => renderUsageView(root, all, options);
   // A pick saved when a Google login's id carried its family ("<id> Gemini") becomes its login's
-  // once that family is reported, exactly as it was written; till then it waits, unguessed.
+  // once that family is reported, exactly as it was written, and is saved so; till then it waits, unguessed.
   const ids = [...new Set(all.map(idOf))], was = Object.fromEntries(all.filter(a => a.family).map(a => [`${idOf(a)} ${a.family}`, idOf(a)]));
-  chosen = [...new Set(chosen.map(k => ids.includes(k) ? k : was[k] ?? k))];
+  const kept = [...new Set(chosen.map(k => ids.includes(k) ? k : was[k] ?? k))];
+  if (kept.join('\n') !== chosen.join('\n')) save(chosen = kept);
   const on = chosen.filter(k => ids.includes(k));
   // An account's series colour, the same in the menu and the charts whatever the pick: its
   // profile's, else by its place among the rest, in a colour no profile has while one is left.
@@ -290,8 +292,7 @@ function setup(root, refetch, icon) {
   v.menu.addEventListener('click', e => {
     const k = e.target.closest('[data-id]')?.dataset.id;
     if (k == null) return;
-    chosen = !k ? [] : chosen.includes(k) ? chosen.filter(x => x !== k) : [...chosen, k];
-    try { localStorage.setItem(KEY, JSON.stringify(chosen)); } catch {}
+    save(chosen = !k ? [] : chosen.includes(k) ? chosen.filter(x => x !== k) : [...chosen, k]);
     view.again();
   });
   dismissable(v.picker);

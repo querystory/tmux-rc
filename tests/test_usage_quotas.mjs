@@ -53,6 +53,8 @@ test("Plan usage folds each quota into its window's chart, and a row picks one o
     await old.click(".uv-filter summary");
     assert.deepEqual(await old.locator(".uv-filter .acct-opt[aria-pressed=true]").evaluateAll((els) => els.map((e) => e.dataset.id)),
       ["antigravity ~/.gemini/antigravity-cli", "codex ~/.codex"]);
+    assert.deepEqual(await old.evaluate(() => JSON.parse(localStorage.getItem("tmuxrc-usage-accounts"))), // saved so, for a reload
+      ["codex ~/.codex", "antigravity ~/.gemini/antigravity-cli"]);
     // A quota row keeps focus over redraws that change nothing ("All accounts" again, clicked without
     // moving focus), before a pick and after one made by keyboard, so a second Enter lets go.
     const redraw = () => page.locator(".uv-filter .acct-opt[data-id='']").evaluate((el) => el.click());
