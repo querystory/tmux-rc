@@ -9,6 +9,7 @@ from research.eval.harness import (
     Sample,
     evaluate,
     load_corpus,
+    run_classifier,
     score_structured,
 )
 
@@ -46,6 +47,19 @@ def test_an_optional_working_pr_may_be_missed_but_nothing_unlisted_passes():
     assert not score_structured({"working_prs": [pr]}, expected)[0]
     assert not score_structured({"working_prs": [{"repo": "acme/demo", "number": 8},
                                                  {"repo": "acme/app", "number": 8}]}, expected)[0]
+
+
+def test_the_summary_reads_prs_are_scored_and_a_failed_read_is_no_pass():
+    sample = _sample(bootstrap_prs=[], summary_excludes=["#8"])
+    sample.repository = "acme/app"
+    reads = [{"summary": "Read the catalog."},
+             {"summary": "On a PR.", "working_prs": [{"repo": "acme/app", "number": 8}]},
+             {"summary": "Work on PR #8."}, {"summary": "Read it.", "events": 7}, None]
+    for read, wrong in zip(reads, (False, True, True, True, True), strict=True):
+        card = run_classifier(sample, lambda system, _text, read=read: (
+            read if "bootstrapping" in system else {"tool": "claude", "activity": "idle"}))
+        diffs = score_structured(card, sample.expected)[1]
+        assert any(d.startswith("bootstrap_") for d in diffs) == wrong
 
 
 def test_successful_parse_model_and_cost_expectations_are_opt_in():

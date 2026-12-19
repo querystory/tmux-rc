@@ -76,6 +76,9 @@ strictness is correct:
   An explicit empty list pins the important negative case: PRs may be visible without
   this session actually working on any of them. An entry marked `"optional": true` may
   be reported or left out, for a PR whose association the model can fairly miss.
+- `bootstrap_prs` — opt-in, scored like `working_prs`: the sample also goes through the
+  summary read (`bootstrap()`), which adds to the same links. One more model call.
+  With it, `summary_excludes` lists strings that summary must not contain.
 - `question` — compared by *shape*: present-or-absent, and if present its
   `answer_style` (`menu` vs `text` — the phone sends a keystroke vs typed text, so this
   is behavior). The prompt body is prose, left to the judge, unless the sample pins
@@ -202,6 +205,9 @@ actually hit:
 | `101_bare_pr_numbers_outside_a_checkout` | synthetic: a pane outside any checkout → only the PR written with its repo; bare `#N`s get no repo guessed from the folder or another mention |
 | `104_bare_pr_numbers_beside_another_repos_link` | synthetic: outside a checkout, bare `#N`s beside a status-line link to another repo → only the PR whose github.com URL is on screen |
 | `331_claude_bare_prs_in_another_known_checkout` | synthetic: a pane in one checkout, bare `#N`s the screen ties to another known checkout by its short name → that repository, not the cwd's, not a third listed one merely mentioned |
+| `366_claude_new_session_status_line_names_a_pr` | synthetic: a new session about something else, Claude Code's status line naming the checked-out branch's PR → no `working_prs` |
+| `367_claude_works_on_the_pr_its_status_line_names` | synthetic: the same status line, the conversation addressing that PR's review → that PR from the summary read; the pane read can miss it today |
+| `368_claude_resolves_conflicts_of_the_pr_its_status_line_names` | synthetic: a session resolving the conflicts of the PR its status line names → that PR from both reads |
 | `28_opencode_claude_model` | OpenCode using Claude/Bedrock → tool=opencode, not claude |
 | `29_opencode_interrupt_spinner` | OpenCode `esc interrupt` spinner → running, not idle |
 | `54_claude_user_turn_is_not_question` | the user's own ❯ turn above a live spinner → running, no question |

@@ -1974,6 +1974,7 @@ def classify(  # noqa: PLR0913
         result["working_prs"] = working_prs
     else:
         result.pop("working_prs", None)
+    result.pop("branch_pr", None)  # only keeps the status line's PR out of working_prs
     _ground_fresh(result, text, visible)
     result["pane_id"] = pane.id
     # Prefer the agent's own session name (read from the pane by the LLM, e.g.

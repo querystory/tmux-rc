@@ -23,6 +23,18 @@ lists, searches, dashboards, notification summaries, triage, comparisons, exampl
 related changes, release notes, and logs are not work on those PRs. In particular,
 `gh pr list` can fill a screen without adding a single association.
 
+Nor does the PR an agent prints in its own status line. That is the PR of the branch its
+folder has checked out, whoever made it, so every session started there shows the same one.
+Both prompts therefore give that readout a field of its own, `branch_pr`, which nothing uses.
+Explaining it in the rules for `working_prs` was tried first and failed: shown a linked PR and
+only one field for PRs, the model filed it there whatever the rules said. Code does not cut the
+status line out either: where it begins is the model's reading of the screen.
+
+The pane read errs toward leaving a PR out: it can miss one the session does work on when the
+status line names it too. The summary read, which adds to the same set, is the second chance.
+This prevents new wrong links; one stored before it stays until GitHub retires it or the
+pane closes (see "Lifetime and restart behavior").
+
 False positives are costly because associations are sticky for the pane lifetime, so
 the classifier is deliberately conservative: ambiguity means no association.
 

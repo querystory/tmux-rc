@@ -1,0 +1,25 @@
+{
+  "description": "Synthetic: the counterpart of 366. The same status line names the same pull request, and the conversation is the session addressing its review, so it is this session's work. The pane read can miss it today; the summary read, which adds to the same links, must not.",
+  "current_command": "claude",
+  "repository": "example-org/seed-library",
+  "capture": "❯ the review on 418 is in, please address it\n\n● Bash(gh pr view 418 --comments)\n  ⎿  mossy-reviewer: labels longer than 40 characters run off the packet\n\n● Update(printing/labels.py)\n  ⎿  Added 6 lines, removed 2 lines\n\n● Bash(pytest -q tests/test_labels.py && git push)\n  ⎿  19 passed in 0.38s\n     label-printer -> label-printer\n\n● I addressed the review comment and pushed: a label over 40 characters now wraps onto a second line,\n  and a new test covers it. All 19 label tests pass.\n\n⟪dim⟫✻ Brewed for 2m 40s · done 9:31 AM⟪/dim⟫\n\n⟪dim⟫────────────────────────────────────────────────────────────────────────────────────────────────\n⟪/dim⟫❯ \n⟪dim⟫────────────────────────────────────────────────────────────────────────────────────────────────\n  ⟪/dim⟫~/src/seed-library ⟪dim⟫on ⟪/dim⟫label-printer ⟪dim⟫| ⟪/dim⟫Opus 5.5 ⟪dim⟫| dev@example.com\n  session: +0/-0 lines · ⟪/dim⟫6% ⟪dim⟫ctx · ⟪/dim⟫14m\n  ⟪/dim⟫⏵⏵ auto mode on⟪dim⟫ (shift+tab to cycle) · PR ⟪/dim⟫[#418](https://github.com/example-org/seed-library/pull/418)",
+  "expected": {
+    "tool": "claude",
+    "activity": "idle",
+    "question": null,
+    "working_prs": [
+      {
+        "repo": "example-org/seed-library",
+        "number": 418,
+        "optional": true
+      }
+    ],
+    "bootstrap_prs": [
+      {
+        "repo": "example-org/seed-library",
+        "number": 418
+      }
+    ],
+    "headline": "Addressed the review on PR 418: long labels now wrap, tests pass, pushed"
+  }
+}

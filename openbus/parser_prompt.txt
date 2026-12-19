@@ -164,6 +164,7 @@ Return ONLY compact JSON. Include a field only if you can determine it — do no
   "tasks": [{"text": "...", "done": true|false}],
   "subagents": [{"label": "...", "state": "running"|"waiting"|"idle"|"compacting"|"unknown"|"done", "elapsed": "...", "tokens": "..."}],
   "working_prs": [{"repo": "owner/name", "number": <positive int>}],
+  "branch_pr": <int>,   // the PR number in the status line under the input box: that of the branch checked out in the folder, whoever made it, listed here whether or not it is also in working_prs
   "links": [{"href": "https://...", "text": "short meaningful label"}],
   "offers": ["..."],
   "fresh": true,   // see FRESH SESSION below; omit otherwise
