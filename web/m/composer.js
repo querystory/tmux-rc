@@ -77,7 +77,7 @@ export class Composer {
     if (after?.nodeType === Node.TEXT_NODE && after.nodeValue.startsWith("\u200B")) after.deleteData(0, 1);
     chip.remove(); this.edited();
   }
-  edited() {
+  edited(typed = true) { // the user's edit, not replace()'s
     for (const [chip] of this.files) {
       if (!this.editor.contains(chip)) { URL.revokeObjectURL(chip.src); this.files.delete(chip); }
       // WebKit has no caret position after a non-editable chip that ends its block (iOS drew
@@ -87,7 +87,7 @@ export class Composer {
       }
     }
     if (!this.segments().length) this.editor.replaceChildren();
-    this.changed();
+    this.changed(typed);
   }
   saveCaret() {
     const selection = window.getSelection();
@@ -182,9 +182,16 @@ export class Composer {
     walk(this.editor); text += "\n".repeat(pending); flush();
     return segments;
   }
+  // What is lost if this draft goes unsent, for a person to read, or "": blank lines are nothing.
+  unsent(where) {
+    const segments = this.segments(), files = segments.filter((s) => s.file).length;
+    const attached = `${files} attached file${files === 1 ? "" : "s"}`;
+    if (!segments.some((s) => s.text?.trim())) return files ? attached + where : "";
+    return `a draft${where}${files ? ` with ${attached}` : ""}`;
+  }
   replace(segments) {
     this.editor.replaceChildren(...segments.flatMap((s) => s.chip ? [s.chip, spacer()] : [document.createTextNode(s.text)]));
-    this.edited();
+    this.edited(false);
   }
 }
 
