@@ -213,10 +213,13 @@ async function showcase(page, read = false) {
     && [...document.querySelectorAll(".sbs-entry")].filter((e) => [...e.querySelectorAll(".sbs-pages img")]
       .some((i) => !i.hidden && i.complete && i.naturalWidth)).length === 3), "the showcase run, a thumbnail on each card");
   if (read && await readRun(page) === SKIP) return SKIP;
-  // Its three groups and both splits, in the layout on screen (the other is hidden).
-  if (read) await loud(page.waitForFunction(() => [...document.querySelectorAll(".cmp h4")].filter((h) => h.checkVisibility()).length === 3
-    && ["How does the map show a service's health?", "Does it show the last deploy?"].every((q) => document.querySelector(".cmp").innerText.includes(q))),
-  "the quick read's three groups and two splits");
+  // Its three groups, as the phone or the wide table names them, and both splits, in the
+  // layout on screen (the other is hidden).
+  if (read) await loud(page.waitForFunction(() => {
+    const groups = [...document.querySelectorAll(".cmp h4")].filter((h) => h.checkVisibility()).map((h) => h.textContent).join("|");
+    return ["They agree|They differ|Only some noticed", "They split on|They agree on|Only some noticed"].includes(groups)
+      && ["How does the map show a service's health?", "Does it show the last deploy?"].every((q) => document.querySelector(".cmp").innerText.includes(q));
+  }), "the quick read's three groups and two splits");
 }
 // Full screen, its neighbours folded, then Jump to the longest-waiting pane (the session's question), which flies
 // to it; Zoom in twice (x1.35 about the centre) passes 2, where each pane adds its
