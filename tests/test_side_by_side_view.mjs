@@ -52,8 +52,8 @@ test("compare mode adds the tapped agents to one run", { skip }, async () => {
 test("a launcher may be named as any word, and an archived page only leaves its card", { skip }, async () => {
   const api = await demo.startDemo();
   try {
-    const page = await api.open(demo.PHONE, "light");
-    await page.route("**/api/launchers", async (r) => { const d = await (await r.fetch()).json(); d.launchers.find((x) => x.label === "OpenCode").label = "constructor"; await r.fulfill({ json: d }); });
+    const page = await api.open(demo.PHONE, "light", "", undefined, (page) => page.route("**/api/launchers", async (r) => { // asked for as the page boots
+      const d = await (await r.fetch()).json(); d.launchers.find((x) => x.label === "OpenCode").label = "constructor"; await r.fulfill({ json: d }); }));
     await page.route("**/api/launchers/models", (r) => r.fulfill({ json: { models: ["example/large-2"] } }));
     await page.click("#new-window"); await page.waitForSelector('#launch-choices button:has-text("constructor")');
     await page.click("#launch-several");
@@ -78,7 +78,7 @@ test("each agent in a comparison can be put on an account of its own", { skip },
     const sent = [], page = await api.open(demo.PHONE, "light"), pick = (n, what) => page.locator(`[data-${what}="${n}"]`);
     await page.route("**/api/launchers/models", (r) => { const { launcher, account } = r.request().postDataJSON(); return r.fulfill({ json: { models: ["example/large-2", ...(account ? [] : [`example/${launcher.toLowerCase()}-only`])] } }); });
     await page.route("**/api/side-by-side", (r) => { if (r.request().method() === "GET") return r.fallback(); sent.push(r.request().postDataJSON().entries); return r.fulfill({ status: 409, json: { detail: "Claude: that account is no longer signed in here." } }); });
-    await page.click("#new-window"); await page.waitForSelector("#launch-dialog .acct-picker", { state: "attached" });
+    await page.click("#new-window"); await page.waitForSelector("#launch-choices button");
     await page.click("#launch-several");
     await page.fill("#compare-dir", "/work/shop-api"); await page.fill("#compare-prompt", "Sort the rows");
     for (const name of ["Claude", "Claude", "Codex"]) await page.click(`#launch-choices button:has-text("${name}")`);
@@ -140,7 +140,7 @@ test("compare mode leaves a pending account step, and Start waits for a new fold
   const api = await demo.startDemo(undefined, { TMUXRC_DEMO_ACCOUNTS: "2" });
   try {
     const page = await api.open(demo.PHONE, "light");
-    await page.click("#new-window"); await page.waitForSelector("#launch-dialog .acct-picker", { state: "attached" });
+    await page.click("#new-window"); await page.waitForSelector("#launch-choices button");
     await page.click('#launch-choices button:has-text("Claude")');
     await page.waitForSelector("#launch-dialog .acct-picker:not([hidden])");
     await page.click("#launch-several");
