@@ -1314,6 +1314,11 @@ def test_a_screen_read_before_it_changed_is_read_again(_screen, monkeypatch):
     w.request_reparse = reread
     w.states = [{**waiting(), "activity": "running", "parsed_at": 0}]
     assert typed_held(w, "%1") == push.PICKS
+    def unconfirmed(pane_id):  # read, but its recapture moved on: not shown, still held
+        w.states = [{**waiting(None, shown), "unconfirmed": held("rm -r build"), "parsed_at": 2e9}]
+    w.request_reparse = unconfirmed
+    w.states = [{**waiting(), "activity": "running", "parsed_at": 0}]
+    assert typed_held(w, "%1") == push.PICKS
     w.states = [waiting(held())]  # choices read off a screen since answered: read again
     _screen[0] = "$ "
     w.request_reparse = lambda _p: setattr(w, "states", [{**waiting(None, "$ "), "parsed_at": 2e9}])

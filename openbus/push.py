@@ -520,7 +520,7 @@ def typed_held(watcher, pane_id: str) -> str | None:
             if time.monotonic() >= until:  # no read in time: what is on it is unknown
                 return UNREAD
             time.sleep(0.2)
-    question = state.get("question")
+    question = state.get("question") or state.get("unconfirmed")  # read, not yet shown
     return PICKS if isinstance(question, dict) and question.get("answer_style") in (
         *ONE_KEY, "cursor") else None
 
