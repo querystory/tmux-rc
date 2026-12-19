@@ -759,8 +759,8 @@ def _send_app(monkeypatch, watcher):
     monkeypatch.setattr(server.tmux, "send_keys", send)
     monkeypatch.setitem(server.app.state._state, "watcher", watcher)
     client = TestClient(server.app)
-    def tap(token):
-        body = {"keys": "1", "enter": False, "literal": True, "question": token}
+    def tap(token, key="1"):
+        body = {"keys": key, "enter": False, "literal": True, "question": token}
         return client.post("/api/panes/%1/send", json=body)
     def token():
         return client.get("/api/state").json()["panes"][0]["question"]["fp"]
