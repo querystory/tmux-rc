@@ -94,13 +94,14 @@ export function renderUsage(el, accounts, options = {}) {
 const logo = provider => `<img src="${LOGOS[provider]}" alt="" width="12" height="12">`;
 // A chip for an account no profile names (an Antigravity or Gemini CLI login): its tool, its email on hover.
 export const bareChip = a => `<span class="acct-badge" title="${esc(a.name || '')}">${logo(a.provider)}<span>${esc(who(a))}</span></span>`;
+// A full account's card (a.move: the account, app.js) also offers to move its sessions off it (move.js).
 function card(w, a, now) {
   const { used, level, when, full, title } = reading(w, a, now);
   const note = full ? ` <small class="out">· ${full}</small>` : when ? ` <small>· resets ${when}</small>` : '';
   const credits = a.credits_off ? ` <small class="out">· ${CREDITS_OFF}</small>` : '';
   return `<div class="usage-card ${level}" title="${esc(title)}" style="--p:${used}"><i class="usage-ring"></i>`
     + `<b role="meter" aria-label="${esc([NAMES[a.provider], a.family, a.acct?.name ?? a.label, w.window].filter(Boolean).join(' '))}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${used}" aria-valuetext="${esc(title)}">${Math.round(w.pct)}%${note}${credits}</b>`
-    + `<span>${a.chip || `${logo(a.provider)}${esc(who(a))}`} · ${esc(w.window)}</span></div>`;
+    + `<span>${a.chip || `${logo(a.provider)}${esc(who(a))}`} · ${esc(w.window)}</span>${a.move && Math.round(w.pct) >= FULL_PCT ? `<button type="button" class="mv-go" data-move="${esc(a.move.dir)}" data-window="${esc(w.window)}" aria-label="Move sessions off ${esc(a.move.name)} (${esc(w.window)})" title="Move sessions off ${esc(a.move.name)}">Move…</button>` : ''}</div>`;
 }
 export function renderStrip(el, accounts, { now = Date.now() } = {}) {
   el.hidden = !accounts.length;
@@ -125,7 +126,7 @@ export const byUrgency = list => list.flatMap(a => a.windows?.length ? a.windows
 // past HIGH_PCT, with the rest folded into the strip's "+N" (moreUsage); with none, the most
 // urgent one still shows, so the strip never stands empty. `list` is one meter per entry,
 // most urgent first (byUrgency).
-export const HIGH_PCT = 50;
+export const HIGH_PCT = 50, FULL_PCT = 90;
 export function shownUsage(list, mode) {
   if (mode !== 'auto') return { shown: mode === 'on' ? list : [], quiet: [] };
   const hot = list.filter(a => a.windows?.some(w => w.limit_at || w.pct >= HIGH_PCT)), shown = hot.length ? hot : list.slice(0, 1);
