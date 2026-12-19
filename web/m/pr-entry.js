@@ -4,7 +4,7 @@
 // (prs.js), in a pane's overview (app.js) and on a question that asks about one (sidebar.js).
 import { esc } from "/m/pane-model.js";
 
-const TONES = { call: "call", ready: "ok", fix: "bad", wait: "wait", notlive: "" };
+const TONES = { call: "call", ready: "ok", fix: "bad", wait: "wait", merging: "wait", notlive: "" };
 const FILES = 8; // listed at once, the rest a tap away
 const KEPT_MS = 60000, FIRST_MS = 5000; // between two asks about a PR outside its page
 

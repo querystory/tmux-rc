@@ -2800,6 +2800,8 @@ async def _compose(pane_id: str, request: Request):
     deliver = ((tmux.send_secret, pane, secret) if secret else
                (_deliver_composer, pane.id, birth or pane.pid, segments))
     await asyncio.to_thread(partial(_input_attempt, reply=True), pane.id, *deliver)
+    if len(segments) == 1 and isinstance(segments[0], str) and hasattr(app.state, "pr_board"):
+        app.state.pr_board.merging(segments[0])  # from any button or typed: shown as Merging
     _audit(request, "compose", pane_id,
            detail="secret" if secret else f"{len(segments)} segments")
     return {"ok": True}

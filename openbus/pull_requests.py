@@ -27,7 +27,10 @@ EVERY = 25  # seconds between two looks at the export and the branches, while th
 INDEX = 300  # and at what the open sessions opened
 # One word per state, everywhere.
 STATES = {"call": "Your call", "ready": "Ready", "notlive": "Not live", "fix": "Needs a fix",
-          "wait": "Waiting"}
+          "wait": "Waiting", "merging": "Merging"}
+# How long a merge sent to a session shows as Merging: a merge queue's run, CI included, and the
+# fetch after it. One the session couldn't do comes back as it was.
+MERGING = 1200
 SHOTS = 6  # screenshots shown of one, the largest changes
 DECIDE = ("call", "ready")  # the user's move
 
@@ -151,6 +154,13 @@ class Board:
         self._panes: dict[str, str] = {}  # session -> the pane it is open in
         self._openers: dict[tuple[str, int], tuple[str, float]] = {}  # agent_history.opened's
         self._failed, self._complete, self._finished = "", False, set()
+        self._merging: dict[tuple[str, int], float] = {}  # replaced whole, never changed: no lock
+
+    def merging(self, line: str) -> None:
+        """Note a draft sent to a session: "merge <link>" is a merge on its way."""
+        verb, _, link = line.strip().partition(" ")
+        if verb == "merge" and (key := key_of(link.strip())):
+            self._merging = {**self._merging, key: time.time()}
 
     def close(self) -> None:
         self._stopping.set()
@@ -170,8 +180,11 @@ class Board:
         named = {} if self._complete else {
             key: unlisted(q["repo"], q["number"], q.get("title"))
             for key, q in _refs(states).items() if key not in self._finished}
+        self._merging = {k: at for k, at in self._merging.items()
+                         if time.time() - at < MERGING and k not in self._finished}
         # `stale` first: a look that ends between the two leaves one too many, not too few.
-        return {"stale": self.clones.stale() if self.export.source else {},
+        return {"merging": self._merging,
+                "stale": self.clones.stale() if self.export.source else {},
                 "prs": {**named, **self._found}, "panes": self._panes,
                 "openers": self._openers, "read_at": self.export.at,
                 "complete": self._complete, "failed": self._failed,
@@ -228,7 +241,8 @@ class Board:
     def _fetched(self, tracked: dict[tuple[str, int], str | None],
                  states: list[dict]) -> Iterator[None]:
         return self.clones.refresh({repo: self._shown(repo, states) for repo, _ in tracked}
-                                   if self.export.source else {}, self._stopping)
+                                   if self.export.source else {}, self._stopping,
+                                   frozenset(repo for repo, _ in self._merging))
 
     def _fill(self, tracked: dict[tuple[str, int], str | None], rows: list[dict],
               states: list[dict]) -> None:
@@ -254,6 +268,9 @@ class Board:
             clone = self.clones.look(repo) if self.export.source else None
             for key in (k for k in tracked if k[0] == repo):
                 if row := self.export.prs.get(key):
+                    if row["state"] == "OPEN" and self.clones.landed(
+                            repo, row["base"], key[1], row["branch"], row["opened_at"]):
+                        row = {**row, "state": "MERGED"}  # the export is minutes behind git
                     found[key] = facts(row, self.clones.facts(repo, row["base"], row["branch"])
                                        if row["state"] == "OPEN" else None)
                 elif q := on_panes.get(key):
@@ -307,12 +324,15 @@ def report(read: dict, states: list[dict], of: set[tuple[str, int]] | None = Non
         state, why = status(f)
         if state == "ready" and not f["live"]:
             state, why = "notlive", "ready, but its latest commit is not in the running copy"
+        group = place(state, key in on_panes)  # where it was: Merging leaves it there
+        if key in read["merging"]:
+            state, why = "merging", "merge sent to its session, not on its base yet"
         out.append({**{k: f[k] for k in ("repo", "number", "title", "url", "size", "areas", "since",
                                          "flags", "impact", "at")},
                     "files": len(f["files"]), "shots": f.get("shots", []),
                     "moved": None if f["moved"] is None else len(f["moved"]),
                     "changed": f["files"][:60] if of or key in on_panes else [],
-                    "state": state, "why": why, "group": place(state, key in on_panes),
+                    "state": state, "why": why, "group": group,
                     "stale": read["stale"].get(key[0]),  # its clone can't be fetched (Clones.stale)
                     "people": list(f["people"]), "threads": f.get("threads", 0),
                     # Not before the index was read: a lister would pass for its session.

@@ -53,7 +53,7 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   try { sort.value = localStorage.getItem(SORT_KEY); } catch {}
   if (!SORTS[sort.value]) sort.value = "latest";
   picker(sort)();
-  let data = null, timer, asking = false, failed = false, folded = null; // what was open before a search
+  let data = null, timer, asking = false, again = false, failed = false, folded = null; // what was open before a search
   let picking = false, held = false, hold; const picked = new Set(); // select mode: the urls picked to merge
 
   // The user's one move, whoever is known to make it: each drafts a line in the send sheet.
@@ -138,10 +138,12 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   }
   async function refresh() {
     clearTimeout(timer);
-    if (!card.isConnected || document.hidden || asking) return;
+    if (!card.isConnected || document.hidden) return;
+    if (asking) { again = true; return; } // asked while an answer is on its way, which may predate a send: once more after it
     asking = true;
     try { data = await request("/api/prs"); entries.states(data.states); failed = false; } catch { failed = true; } finally { asking = false; }
     render();
+    if (again) { again = false; return refresh(); }
     timer = setTimeout(refresh, data?.complete || failed ? POLL_MS : FIRST_MS);
   }
   document.addEventListener("visibilitychange", refresh);

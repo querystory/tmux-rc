@@ -63,6 +63,36 @@ test("a long press selects Ready lines, and Merge sends each to its own session 
   } finally { await demo.close(); }
 });
 
+test("a merge sent shows its line as Merging at once, with no Merge and nothing to pick; the select bar leaves the last line in reach", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
+  const demo = await browser.startDemo();
+  try {
+    let sent = false; // the demo answers sends without a daemon: this stands for the one noting the merge
+    const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, async (p) => {
+      p.on("request", (r) => { if (r.url().endsWith("/compose")) sent = true; });
+      await p.route("**/api/prs", async (route) => {
+        const data = await (await route.fetch()).json();
+        if (sent) Object.assign(data.prs.find((p) => p.number === 414), { state: "merging", why: "merge sent to its session, not on its base yet" });
+        await route.fulfill({ json: data });
+      });
+    });
+    const line = (n) => page.locator(".prs-view article", { hasText: `#${n}` });
+    await line(414).locator("[data-pr-open]").click();
+    await line(414).getByRole("button", { name: "Merge" }).click();
+    await page.waitForFunction(() => !document.querySelector("#send-go").disabled);
+    await page.click("#send-go");
+    await line(414).locator(".pr-s", { hasText: "Merging" }).waitFor({ timeout: 5000 }); // not at the next poll, 30 s on
+    assert.equal(await line(414).locator("a.pr-disc, button", { hasText: "Merge" }).count(), 0);
+    const at = await line(377).locator(".pr-name").boundingBox(); // a long press starts select mode
+    await page.mouse.move(at.x + 40, at.y + 8); await page.mouse.down(); await page.waitForTimeout(700); await page.mouse.up();
+    await line(414).locator(".pr-name").click(); // Merging: not picked
+    assert.equal(await page.textContent(".pr-pick span"), "1 selected");
+    await page.evaluate(() => { document.querySelector(".pr-group[data-group=more]").open = true; });
+    await page.evaluate(() => { const l = document.querySelector("#landing"); l.scrollTop = l.scrollHeight; });
+    const [last, bar] = await page.evaluate(() => [[...document.querySelectorAll(".prs-view details[open] article")].at(-1), document.querySelector(".pr-pick")].map((n) => n.getBoundingClientRect().toJSON()));
+    assert.ok(last.bottom <= bar.top, `${last.bottom} > ${bar.top}`);
+  } finally { await demo.close(); }
+});
+
 test("a search finds a folded pull request by its number, and clearing it puts the page back", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
   const demo = await browser.startDemo();
   try {

@@ -72,7 +72,7 @@ def test_what_a_pr_waits_for(pr, git, state, why):
 
 def test_the_page_lists_what_a_pane_works_on_and_the_user_can_decide():
     assert [place(s, on_pane=True) for s in pull_requests.STATES] == [
-        "call", "ready", "more", "more", "more"]
+        "call", "ready", "more", "more", "more", "more"]
     assert {place(s, on_pane=False) for s in pull_requests.STATES} == {"more"}
 
 
@@ -213,6 +213,21 @@ def test_the_panes_prs_are_there_at_once_then_filled_in(world):
     card = world.look()[1]
     assert (card["title"], card["state"], card["group"]) == ("Bed 1", "ready", "ready")
     assert card["size"] == {"code": [1, 0], "tests": [1, 0]} and card["pane"] == "%1"
+
+
+def test_a_merge_sent_shows_merging_until_its_squash_is_on_the_base(world):
+    """No GitHub call: the export still says open, git says it landed."""
+    world.pane(1, 2)
+    assert world.look()[1]["state"] == "ready"
+    world.board.merging(f"merge {link(1)}\n")
+    world.board.merging(f"merge it, {link(2)}")  # no merge line: nothing is noted
+    got = world.look()
+    assert (got[1]["state"], got[1]["group"], got[2]["state"]) == ("merging", "ready", "ready")
+    world.git("merge", "-q", "--squash", "bed-1")
+    world.git("commit", "-q", "-m", "Bed 1 (#1)")
+    world.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    assert sorted(world.look()) == [2]
+    assert world.board.read(world.states, None)["merging"] == {}
 
 
 def test_only_what_comes_from_the_panes_is_shown(world, tmp_path):

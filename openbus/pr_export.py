@@ -21,7 +21,7 @@ from . import accounts
 
 logger = logging.getLogger(__name__)
 FILES = ("github_prs.csv", "activity.csv")
-CHECK = 900  # seconds between looks at a bucket: its files are large, and change every few minutes
+CHECK = 120  # seconds between looks at a bucket: only a new generation is downloaded (_fetch)
 # What a qs-review says a change does beyond its size: a table's rows, each one of its words.
 IMPACT = {"Complexity": {"lower", "same", "higher", "unclear"},
           "Irreversible": {"none", "yes", "unclear"},

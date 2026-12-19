@@ -1224,7 +1224,9 @@ function askSend(ask, by = new URL($("viewer-out").href).pathname, picked = null
 async function deliver(pane, line) {
   const now = sendIntent({ intent: "send", pane: pane.pane_id, text: line }, panes), name = paneName(pane);
   if (!now || now.pane.birth !== pane.birth) return notice(`${name} changed since you were asked. Nothing was sent.`);
-  if (await compose(pane.pane_id, { segments: () => [{ text: line }], replace() {} }, pane.birth)) notice(`Sent to ${name}.`, 8000, ["Open the pane", () => navigate(pane.pane_id), `#${hashFor(pane.pane_id)}`]);
+  if (!await compose(pane.pane_id, { segments: () => [{ text: line }], replace() {} }, pane.birth)) return;
+  prs.refresh(); // a merge sent shows as Merging at once
+  notice(`Sent to ${name}.`, 8000, ["Open the pane", () => navigate(pane.pane_id), `#${hashFor(pane.pane_id)}`]);
 }
 $("send-cancel").onclick = () => $("send-dialog").close();
 // The page leaves the URL: Back to the gallery when the viewer added the entry, else replaced. Straight

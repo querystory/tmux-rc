@@ -103,8 +103,8 @@ Not GitHub's API, whose quota a page that refreshes would keep drawing on. Inste
 - **An export** (`TMUXRC_PR_EXPORT`): two CSV files some job keeps fresh, `github_prs.csv` with a
   row for each pull request and `activity.csv` with one for each review and comment. It is a lookup by
   repository and number for what the panes brought, never a source of pull requests. A folder
-  is read when its files change; a bucket is looked at every fifteen minutes at most, and copied
-  when its files are new. The watcher's own lookup of titles reads the same export.
+  is read when its files change; a bucket is looked at every two minutes at most, and copied
+  only when its generation is new, so a look at an unchanged file costs one small request. The watcher's own lookup of titles reads the same export.
 - **Local git**, in the clones the panes work in or beside them: sizes, conflicts, and when the
   branch was last written to, after one ordinary fetch every five minutes at most. What the clones
   already hold is shown first, and they are fetched side by side after it: one whose login waits on
@@ -119,6 +119,28 @@ Not GitHub's API, whose quota a page that refreshes would keep drawing on. Inste
 Both only while someone looks. The export is minutes old, which the page says, and has no word
 on CI, which it says too rather than guess. The first answer is the panes' list as the watcher
 knows it, at once; the lookups fill it in, and the session index, the slowest, comes last.
+
+## After a merge
+
+A merge used to linger as Ready, with its button, long after it landed: the page learnt of it only
+from the export, which trails GitHub by the export job's own few minutes plus the time between two
+looks at the bucket (fifteen minutes then). Three sources now close that gap, fastest first.
+
+- **The send itself.** A draft "merge <link>" sent to any session, by a button or typed, marks that
+  pull request Merging on the daemon. It lives there rather than in the page because the daemon is
+  what fetches sooner for it, and so another device or a reload sees it too. It holds twenty
+  minutes, a merge queue's run with CI and a fetch after it; a merge the session could not do then
+  comes back as it was. It is held in memory only: after a restart git settles it within a minute.
+- **Local git.** A squash merge lands on the base as a commit whose subject ends "(#N)", and a
+  merge commit puts the branch's head in the base. Either, in the clone the page already fetches,
+  marks the pull request merged whoever merged it, without asking GitHub. While one is Merging its
+  clone is fetched every minute instead of every five, by the same fetch.
+- **The export**, looked at every two minutes, for what git can't see: a pull request closed
+  unmerged, or one whose repository has no clone here.
+
+Rejected: asking GitHub after each merge (the reason for the export is that the page never does),
+and dropping the line from the page the moment Merge is sent (a merge that fails, or waits in a
+queue, would vanish with nothing to say so).
 
 ## What "clean" means
 

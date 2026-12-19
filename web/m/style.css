@@ -1886,6 +1886,7 @@ a.pr-disc::after { content: ""; position: absolute; inset: -11px -10px; } /* a f
 .pr-go { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px 0 8px; border: 1px solid var(--line); border-radius: 6px; font-weight: 600; text-decoration: none; }
 .pr-pick { position: sticky; bottom: 8px; z-index: 2; display: flex; align-items: center; gap: 10px; height: 56px; margin-top: 12px; padding: 0 8px 0 6px; border: 1px solid var(--line); border-radius: 28px; background: var(--surface); box-shadow: 0 6px 24px rgb(0 0 0 / .14); }
 .pr-pick[hidden] { display: none; }
+.prs-view.picking { padding-bottom: 68px; } /* the last line scrolls clear of the bar */
 .pr-pick span { flex: 1; font-weight: 600; }
 .pr-pick button { min-height: 44px; padding: 0 16px; border-radius: 22px; font-weight: 600; }
 .pr-pick [data-pick=cancel] { border: 0; background: none; box-shadow: none; color: var(--accent); }
