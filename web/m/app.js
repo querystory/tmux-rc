@@ -1101,22 +1101,30 @@ function useMaker(to) {
 // The To chip: every open agent pane, named as the gallery's cards name them (scratch.where).
 // Picking one moves the page there, for every device, until that pane closes. Send waits for
 // the move (the chip names the pane it goes to till then), and only the latest pick lands, and
-// only on the visit it was made from.
+// only on the visit it was made from. Resume, offered when that pane has closed and its
+// conversation is known, reopens it and answers the same way, with the pane it is in now.
 let moving = null, moveSave = Promise.resolve(); // saved in the order picked, as pins are
 const paintMove = headerPicker($("viewer-move"));
 $("viewer-move-picker").ontoggle = (e) => e.target.querySelector(":checked")?.scrollIntoView({ block: "nearest" });
 const paneWhere = (p) => { const name = paneName(p); return name.startsWith(`${p.session}:`) ? name : `${p.session}:${name}`; };
-$("viewer-move").onchange = async () => {
-  const p = panes.find((q) => viewerKey(q) === $("viewer-move").value), { folder } = viewerTo || {};
-  if (!p || !folder) return;
-  const out = $("viewer-out").href, move = moving = moveSave = moveSave.catch(() => {}).then(() => request(`/api/scratch/${encodeURIComponent(folder)}/pane`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pane: p.pane_id, birth: p.birth }) }));
+// Only binding PUTs queue on moveSave: a lookup or Resume never holds up a pick behind it.
+async function moveTo(path, options, failure, timeout) {
+  const out = $("viewer-out").href, { folder } = viewerTo, send = () => request(`/api/scratch/${encodeURIComponent(folder)}/${path}`, options, timeout);
+  const move = moving = options.method === "PUT" ? (moveSave = moveSave.catch(() => {}).then(send)) : send();
   paintViewerForm();
   let failed; const to = await move.catch((e) => { failed = e; });
   // A later pick, another visit, or the page navigated (a page in progress reloading is the same visit: viewerFrame).
   if (moving !== move || !viewer.open || $("viewer-out").href !== out || viewer.querySelector("iframe")?.loads > 1) return;
-  moving = null;
-  if (to) return useMaker({ ...viewerTo, ...to });
-  text($("viewer-status"), `Could not move the page: ${failed.detail || failed.message}`); paintViewerForm();
+  moving = null; text($("viewer-status"), to ? "" : `${failure}: ${failed.detail || failed.message}`);
+  if (to) useMaker({ ...viewerTo, ...to }); else paintViewerForm();
+}
+$("viewer-move").onchange = () => {
+  const p = panes.find((q) => viewerKey(q) === $("viewer-move").value);
+  if (p && viewerTo?.folder) moveTo("pane", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pane: p.pane_id, birth: p.birth }) }, "Could not move the page");
+};
+$("viewer-resume").onclick = () => {
+  text($("viewer-status"), "Resuming its conversation…");
+  if (!moving) moveTo(`resume?session=${encodeURIComponent(viewerTo.session)}`, { method: "POST" }, "Could not resume its conversation", NO_TIMEOUT); // it waits for the agent's prompt
 };
 // The page as the user sees it goes with each send unless they take it off: the server draws it
 // (the sandboxed frame can't be read from here) at the frame's size (as last seen without the
@@ -1138,6 +1146,9 @@ function paintViewerForm() {
   html($("viewer-move"), (p ? "" : '<option value="">Choose a pane</option>') + panes.filter((q) => (AGENT_TOOLS.has(q.tool) && !onPeer(q)) || q === p).map((q) => `<option value="${esc(viewerKey(q))}">${esc(paneWhere(q))}</option>`).join(""));
   $("viewer-move").value = p ? viewerKey(p) : ""; paintMove();
   $("viewer-to").hidden = !p; $("viewer-send").setAttribute("aria-disabled", String(!p));
+  $("viewer-resume").hidden = !!p || !viewerTo.session;
+  if (p) viewerTo.lost = null; // seen: its closing is asked about
+  else if (viewerTo.pane && !moving && viewerTo.lost !== viewerTo.pane) { viewerTo.lost = viewerTo.pane; moveTo("pane", {}, "Could not check where this page goes", 180000); } // it closed (a transcript search can take a minute: findMaker): who has the page now, or Resume
   const frame = $("scratch-viewer").querySelector("iframe"), quote = p && !p.secret && frame?.quote;
   $("viewer-quote").hidden = !quote; text($("viewer-quote"), `Quote ${quote}`);
   if (!p) return form.querySelector("#viewer-reply")?.remove(); // no pane found, or it has closed: the chip picks one

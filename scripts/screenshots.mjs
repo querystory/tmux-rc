@@ -115,6 +115,7 @@ const SHOTS = [
   // app's viewer with the message box to its maker, and the daemon's own page.
   ["mobile-scratch", PHONE, "light", "#view=scratch", stillFrame],
   ["mobile-scratch-page", PHONE, "light", "#view=scratch", openScratch("ab-sweep-interim")],
+  ["mobile-scratch-stopped", PHONE, "light", "#view=scratch", openScratch("cost-breakdown", "#viewer-resume")], // its maker's pane closed: Resume
   ["mobile-scratch-quote", PHONE, "light", "#view=scratch", openScratch("ab-sweep-interim", "#viewer-quote", "article p")], // a sentence selected: its Quote chip
   ["mobile-scratch-dark", PHONE, "dark", "", scratch],
   ["wide-scratch", WIDE, "light", "#view=scratch", stillFrame],
