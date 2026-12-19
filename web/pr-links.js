@@ -59,7 +59,8 @@ export function askPrs(pane) {
   const key = (pr) => pr.href.toLowerCase(), link = askLink(pane)?.href.toLowerCase();
   const tracked = new Map(groups(pane, []).prs.map((pr) => [key(pr), pr]));
   const named = groups({ prs: pane?.asked_prs }, []).prs.map(({ state, ...pr }) => tracked.get(key(pr)) || pr);
-  return [...new Map([...tracked.has(link) ? [tracked.get(link)] : [], ...named.slice(0, 8)].map((pr) => [key(pr), pr])).values()];
+  const rows = [...tracked.has(link) ? [tracked.get(link)] : [], ...named.slice(0, 8)].toSorted((a, b) => (key(b) === link) - (key(a) === link));
+  return [...new Map(rows.map((pr) => [key(pr), pr])).values()];
 }
 
 // The link a question asks the user to open (a sign-in or device-login URL): the screen

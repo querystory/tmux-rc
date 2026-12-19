@@ -72,4 +72,6 @@ test("a question is about the PR it links and each the parser says it asks about
   const rows = about({ prompt: "Approve #413 and close #500?", link: href(41), prs: [pr(413), pr(500), { repo: "../x", number: 1 }] }, [{ href: href(41), text: "PR" }]);
   assert.deepEqual(rows.map((l) => l.href), [href(41), href(413), href(500)]); // the linked one first
   assert.deepEqual([rows[0].text, rows[2].text, rows[2].state], ["Cart totals", `${repo}#500`, undefined]); // one the pane doesn't track: no state yet
+  const offered = about({ prompt: "Given #398, merge #412?", link: href(412), prs: [pr(398), pr(412)] }, [{ href: href(412), text: "PR" }]);
+  assert.deepEqual(offered.map((l) => l.href), [href(412), href(398)]); // the linked one leads, tracked or not
 });
