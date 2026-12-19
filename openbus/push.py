@@ -520,9 +520,12 @@ def typed_held(watcher, pane_id: str) -> str | None:
             if time.monotonic() >= until:  # no read in time: what is on it is unknown
                 return UNREAD
             time.sleep(0.2)
-    question = state.get("question") or state.get("unconfirmed")  # read, not yet shown
-    return PICKS if isinstance(question, dict) and question.get("answer_style") in (
-        *ONE_KEY, "cursor") else None
+    def picks(question) -> bool:
+        return isinstance(question, dict) and question.get("answer_style") in (*ONE_KEY, "cursor")
+    # Choices read but not yet confirmed (Watcher._confirmed) are not on the card to pick
+    # from: held as unread, with no pick advice.
+    return PICKS if picks(state.get("question")) else UNREAD if picks(
+        state.get("unconfirmed")) else None
 
 
 def option_keys(question: dict, index: int) -> str:
