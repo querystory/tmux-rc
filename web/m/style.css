@@ -1826,7 +1826,7 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 .pr-row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 1px 10px; align-items: center; min-height: 54px; padding: 7px 0; }
 .pr-row .pr-name { display: block; color: var(--fg); font-size: 14px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pr-row .pr-name:has([aria-expanded="true"]) { white-space: normal; }
-.pr-row .pr-open { position: absolute; inset: 0; min-height: 0; padding: 0; } /* the whole line opens it */
+.pr-row button.pr-open { position: absolute; inset: 0; min-height: 0; padding: 0; background: none; } /* the whole line opens it, and a hover never paints over it */
 .pr-ref { position: relative; z-index: 1; } /* above that: #N opens it on GitHub */
 .pr-meta { grid-column: 1; display: flex; align-items: baseline; gap: 8px; white-space: nowrap; }
 .pr-meta > * { flex: none; }
