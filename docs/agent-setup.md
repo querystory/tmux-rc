@@ -212,8 +212,8 @@ Open the link it prints, sign in to the other Google account, and paste the code
 `~/.gemini-work` then appears under Settings › Accounts, named by its email, with its own
 plan meters. The + menu asks which account each new Antigravity window runs on, and a pane's
 menu can move its conversation to the other account. An update to `agy` can break this in
-two ways: a window on another account exits with agy's error (start it without picking an
-account to use your usual login), or it opens on your usual login instead;
+two ways: a window on another account exits with agy's error (run plain `agy` in a shell
+window to use your usual login), or it opens on your usual login instead;
 `SSH_TTY=1 agy --gemini_dir ~/.gemini-work login --status` says which login that dir gets.
 No conversation is lost.
 

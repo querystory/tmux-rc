@@ -839,7 +839,7 @@ def _agy(home, name, email):
     return home / name
 
 
-def test_an_antigravity_account_is_a_dir_its_flag_runs_on(client, home):
+def test_an_antigravity_account_is_a_dir_its_flag_runs_on(client, home, monkeypatch):
     work = str(_agy(home, ".gemini-work", "kay@example.org"))
     (home / ".gemini-notes").mkdir()  # no antigravity-cli: Gemini CLI's, say
     found = _by_dir(home)
@@ -872,6 +872,17 @@ def test_an_antigravity_account_is_a_dir_its_flag_runs_on(client, home):
     argv = next(a for a in client.calls if a[0] == "new-window")
     assert argv[argv.index("--") + 1:] == [
         "env", "SSH_TTY=1", "sh", "-c", 'agy "$@"', "sh", f"--gemini_dir={work}"]
+    def launched(**account):
+        client.calls.clear()
+        r = client.post("/api/windows", json={"session": "work", "launcher": "Antigravity",
+                                              **account})
+        argv = next((a for a in client.calls if a[0] == "new-window"), [])
+        return r.status_code, argv[-1:]
+    # Its one signed-in account, not ~/.gemini: no session default to fall back on, so it goes.
+    assert launched() == (200, [f"--gemini_dir={work}"])
+    monkeypatch.setattr(T, "show_env", lambda session=None: {"AGY_ADC_AUTH": "true"})
+    assert launched() == (200, ["agy"])  # tmux puts the session on gcloud: on no account
+    assert launched(account=work)[0] == 409  # an account it could not honour
 
 
 def test_an_antigravity_conversation_moves_with_what_its_database_has_not_saved(home, monkeypatch):
@@ -919,17 +930,22 @@ def test_an_antigravity_conversation_moves_with_what_its_database_has_not_saved(
     monkeypatch.setattr(Path, "replace", full)
     with pytest.raises(OSError, match="No space"):
         accounts.copy_session(session, dst, replace=True)
-    def stuck(path, to):  # and the older copy can't all go back: it is kept, and said where
-        if "new" in path.parts or ("old" in path.parts and "brain" in path.parts):
+    def stuck(path, to):  # the new database goes in, the folder after it can't, and
+        if "new" in path.parts and path.name == SID:  # neither database can go back
+            raise OSError(28, "No space left on device")
+        if "new" in to.parts or ("old" in path.parts and path.suffix == ".db"):
             raise OSError(13, "Permission denied")
         return real(path, to)
     monkeypatch.setattr(Path, "replace", stuck)
-    with pytest.raises(accounts.Kept, match="could not all be put back") as e:
+    with pytest.raises(accounts.Kept, match="could not be undone") as e:
         accounts.copy_session(session, dst, replace=True)
     monkeypatch.setattr(Path, "replace", real)
-    kept = Path(str(e.value).rsplit(" are in ", 1)[1].replace("~", str(home), 1))
-    assert (kept / f"antigravity-cli/brain/{SID}/only-here.txt").read_text() == "kept"
-    real(kept / f"antigravity-cli/brain/{SID}", copied / f"brain/{SID}")  # by hand
+    kept = Path(str(e.value).rsplit(" is in ", 1)[1].replace("~", str(home), 1))
+    old_db = kept / f"antigravity-cli/conversations/{SID}.db"
+    with contextlib.closing(sqlite3.connect(old_db)) as db:  # the older database, kept
+        assert db.execute("SELECT said FROM steps").fetchall() == [("plan a bird feeder",)]
+    assert (copied / f"brain/{SID}/only-here.txt").read_text() == "kept"  # this one went back
+    real(old_db, copied / f"conversations/{SID}.db")  # by hand
     shutil.rmtree(kept.parent)
     snapshot = accounts._snapshot
     def meanwhile(*a):  # a file of that copy is edited in place while this one is read
@@ -972,6 +988,14 @@ def test_each_antigravity_account_meters_its_own_login(home):
     assert {k: (a["homes"], a["panes"]) for (t, k), a in found.items() if t == "antigravity"} == {
         "me@example.org": ([home / ".gemini"], ["%2"]),  # the keyring's, for the default
         "kay@example.org": ([home / ".gemini-work"], ["%1"])}
+
+
+def test_a_move_says_where_an_older_copy_was_kept(home, moving, monkeypatch):
+    def kept(*_, **__):
+        raise accounts.Kept("the move stopped partway: the older one, if any, is in ~/x")
+    monkeypatch.setattr(accounts, "copy_session", kept)
+    r = moving(".claude-personal")
+    assert r.status_code == 500 and r.json()["detail"].endswith("is in ~/x")
 
 
 def test_an_antigravity_conversation_holding_only_its_lock_is_open(home, tmp_path):

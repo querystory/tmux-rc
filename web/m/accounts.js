@@ -241,9 +241,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     select.addEventListener("change", () => { for (const k of Object.keys(picks)) delete picks[k]; back(); }, { signal: done.signal });
     choices.before(box); paint();
     return {
-      // Antigravity has no session default to fall back on: its one signed-in account goes.
-      account: (provider) => several(provider) ? picks[provider] : provider in ENV ? undefined
-        : signedIn().find((p) => p.provider === provider && !p.default)?.dir,
+      account: (provider) => several(provider) ? picks[provider] : undefined,
       // An agent picked: its account step when it has several accounts, else straight to start.
       pick: (provider, start) => { if (!several(provider)) return start(); step = { provider, start }; paint(); box.querySelector("[aria-pressed=true]")?.focus(); },
       back, // the agents again: the sheet changed what a tap on one does

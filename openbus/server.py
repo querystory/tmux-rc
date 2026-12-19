@@ -1558,13 +1558,20 @@ def new_window(body: NewWindowBody, request: Request):
 def _on_account(entry: dict, account: str | None, session: str | None = None
                 ) -> str | list[str] | None:
     """The launcher's command, pinned to `account` (a listed profile's dir) if one is
-    asked for; None when that is no account of the launcher's provider."""
+    asked for; None when that is no account of the launcher's provider. agy, with no session
+    default to fall back on, goes on its one signed-in account when it has one and that is
+    not ~/.gemini; but in a tmux session on gcloud ADC, which bills the project, on none."""
+    provider = entry.get("provider")
+    adc = provider == "antigravity" and google_quota.adc(provider, {
+        **tmux.show_env(), **(tmux.show_env(session) if session else {})})
+    if adc and account:
+        raise HTTPException(409, "This tmux session runs Antigravity on gcloud (AGY_ADC_AUTH), "
+                                 "which bills the project, not an account.")
+    if account is None and provider == "antigravity" and not adc:
+        lone = [p for p in accounts.profiles() if p["provider"] == provider and p["signed_in"]]
+        account = lone[0]["dir"] if len(lone) == 1 and not lone[0]["default"] else None
     if account is None:
         return entry["command"]
-    provider = entry.get("provider")
-    if provider == "antigravity" and google_quota.adc(provider, {
-            **tmux.show_env(), **(tmux.show_env(session) if session else {})}):
-        return entry["command"]  # tmux puts it on gcloud, which bills the project: no account
     profile = accounts.find(account, provider) if provider in accounts.PROVIDERS else None
     return profile and accounts.command(profile["provider"], profile["dir"], entry["command"])
 

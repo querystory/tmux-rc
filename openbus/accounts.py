@@ -584,7 +584,7 @@ def copy_session(s: Session, target: Path, *, replace: bool = False) -> list[str
     if src.is_relative_to(dst) or dst.is_relative_to(src) or src.samefile(dst):  # a bind mount
         raise ValueError("one account's dir is inside the other's")
     def state() -> list:  # the target's copy as it stands: every file, and when it changed
-        return sorted((str(p), st.st_ino, st.st_mtime_ns)
+        return sorted((str(p), st.st_ino, st.st_mtime_ns, st.st_ctime_ns)
                       for p in _tree(files(s, target)) for st in [p.lstat()])
     before, paths, old = state(), files(s, s.root), files(s, target)
     if not resumable(paths):  # a session only registered so far
@@ -622,15 +622,16 @@ def copy_session(s: Session, target: Path, *, replace: bool = False) -> list[str
             here.replace(there)
             done.append((here, there))
     except OSError:
-        lost = 0
-        for here, there in reversed(done):  # the older copy back where it was
+        stuck = 0
+        for here, there in reversed(done):  # the older copy back where it was, the new gone
             try:
                 there.replace(here)
             except OSError:
-                lost += there.is_relative_to(aside)
-        if lost:
-            stage = None  # kept, with the older copy's files that could not go back
-            raise Kept(f"the older copy could not all be put back: {lost} item(s) are in "
+                stuck += 1
+        if stuck:
+            stage = None  # kept, with whatever of the older copy could not go back
+            raise Kept(f"the move stopped partway and {stuck} step(s) could not be undone: "
+                       f"check that account's copy; the older one, if any, is in "
                        f"{tilde(str(aside))}") from None
         raise
     finally:
