@@ -88,7 +88,8 @@ class Export:
     def title(self, repo: str, number: int, since: float | None = None) -> dict | None:
         """A pull request's title, state and whether it is a draft, whichever it is; None for
         one the export doesn't list, or can't be read for. State MISSING for one first named at
-        `since` that it rules out (ruled_out), which it can only once the board has read it."""
+        `since` that it rules out for certain (ruled_out, no guess: a lagging export must not
+        erase a real one), which it can only once the board has read it."""
         with self._lock:
             try:
                 folder, seen = self._files(FILES[0])
@@ -99,22 +100,23 @@ class Export:
                 if not self._failed:  # _copy has said so
                     logger.warning("pull request export: %s", e)
             found = self._titles[1].get((repo.lower(), number))
-            if found is None and self.ruled_out(repo, number, since):
+            if found is None and self.ruled_out(repo, number, since, guess=False):
                 return {"title": None, "state": "MISSING"}
             return found
 
-    def ruled_out(self, repo: str, number: int, since: float | None = None) -> bool:
+    def ruled_out(self, repo: str, number: int, since: float | None = None, *,
+                  guess: bool = True) -> bool:
         """Whether a number the export doesn't list is no PR of `repo` (a bare "#N" about another
         filed under it, or an issue). The export is late, never missing one: so if it passed the
-        number; given `since` and a bucket's dated newest, if that opened after; else, a guess, if
-        another's newest is nearer."""
+        number; given `since` and a bucket's dated newest, if that opened after; else, a guess
+        (unless `guess` is off), if another's newest is nearer."""
         if (mine := self.newest.get(repo.lower())) is None or number <= mine[0]:
             return mine is not None
         with suppress(ValueError):  # an unknown time proves nothing; a folder's half written?
             if since and mine[1] and self.source.startswith("gs://"):
                 return when(mine[1]) > since
-        return any(0 <= m - number < number - mine[0]
-                   for r, (m, _) in self.newest.items() if r != repo.lower())
+        return guess and any(0 <= m - number < number - mine[0]
+                             for r, (m, _) in self.newest.items() if r != repo.lower())
 
     @property
     def failed(self) -> bool:
