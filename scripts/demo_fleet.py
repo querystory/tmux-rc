@@ -53,7 +53,7 @@ ROWS = """\
 3|omp|idle|changelog bot|1h||Opened a draft entry for 0.15.
 3|opencode|idle|api reference regen|3h||Reference rebuilt, no broken links.
 3|shell|idle|zsh ~/src/docs|1d||Idle at the prompt.
-4|claude|idle|alert tuning|11m||Raised the build-02 disk alert to 90%. Paging is quiet.
+4|antigravity|idle|alert tuning|11m||Raised the build-02 disk alert to 90%. Paging is quiet.
 4|codex|run|cost report|now||Pulling last month's billing export.
 4|opencode|idle|log triage|3h||No new errors since the last check.
 4|claude|idle|pager rota sync|4h||Rota synced through next Friday.
@@ -149,6 +149,9 @@ PLANS = [
                                        ("7d Fable", 7 * 86400, 1 - 7.5 / 168, 52)]),
     ("codex", "~/.codex", SESSIONS, [("7d", 7 * 86400, 1 - 127 / 168, 40)]),
 ]
+# The Antigravity login the "alert tuning" pane runs on, keyed by its settings dir (no email).
+AGY = ("antigravity", "~/.gemini/antigravity-cli", ["ops"],
+       [("5h Gemini", 5 * 3600, 1 - 70 / 300, 100), ("7d Gemini", 7 * 86400, 1 - 50 / 168, 46)])
 # The two-account state (TMUXRC_DEMO_ACCOUNTS=2): a personal Claude plan beside the work
 # one, its default in two sessions. Named by label, as accounts.profiles() names them.
 PERSONAL = ("claude", "~/.claude-personal", ["research", "docs"],
@@ -163,7 +166,7 @@ USAGE_DAYS = 45
 FIVE_HOUR_STARTS = (7.5, 13, 18.5)  # o'clock, UTC
 PROFILES = {"~/.claude": ("Work", "Example Org", "Team", 0),
             "~/.claude-personal": ("Personal", "Sam Rivera", "Max", 1),
-            "~/.codex": ("Codex", "", "", 2)}
+            "~/.codex": ("Codex", "", "", 2), AGY[1]: ("Antigravity", "", "", 3)}
 
 
 # The add-account flow's new account (its sign-in window is sign_in_pane()).
@@ -372,8 +375,10 @@ DETAIL = {
     "lint autofix": {"copyables": [
         {"label": "Commit", "text": 'git commit -am "Lint: fix 38 warnings across 9 files"'},
         {"label": "Push", "text": "git push -u origin lint-autofix"}]},
+    # An agy pane on its personal login, its 5h Gemini pool spent and its credits off (AGY):
+    # the card names why and offers the gcloud launcher (demo_server's ADC_LAUNCHER).
     "alert tuning": {"activity": "quota_blocked", "resets": "4:10pm",
-                     "headline": "Usage limit reached; continuing automatically at 4:10pm",
+                     "headline": "Quota exhausted for the Gemini models; resets at 4:10pm",
                      "status_line": "Paused mid-way through tuning the disk alerts"},
     "cost report": {"activity": "compacting", "headline": "Compacting the conversation",
                         "status_line": "Compacting the conversation", "context_pct": 94},
@@ -732,7 +737,7 @@ def seed_usage(usage, two: bool = False):
     draw on, as discovery would find them. Claude's last read failed, so its samples stop
     STALE seconds short of NOW."""
     rows, panes = [], fleet()
-    for i, (tool, name, sessions, windows) in enumerate(plans(two)):
+    for i, (tool, name, sessions, windows) in enumerate([*plans(two), AGY]):
         last = NOW - STALE.get(tool, 0)
         for j, (window, seconds, share, pct) in enumerate(windows):
             start = NOW - share * seconds
