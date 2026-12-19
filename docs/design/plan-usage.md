@@ -126,7 +126,10 @@ take solid, dotted, dash-dot, long dashes, then dash-dot-dot in order (`DASHES`)
 line as its key. The account filter still saves its picks by row, a Google login with its
 family ("<login> Gemini"), and its menu picks or drops a login's rows together; a login counts
 as picked by any family's key saved for it, reported now or not. So a pick
-saved before this still works, with nothing to migrate. A pick made now saves the same row keys
+saved before this still works, with nothing to migrate. One kind cannot be read once its row is
+gone: an old pick of a dir-named Gemini CLI login's family with a "/" in it (a resource-style
+model name), which from the key alone looks like a login in a dir inside that one's; it applies
+again when that row reports, and is not guessed at meanwhile. A pick made now saves the same row keys
 the old view read (a rollback keeps every pick whose row the old view finds reported), plus the
 login's own id, so it holds while the login reports only an error, and, in a second key, which
 rows it was picked with, so dropping it drops them all even while they are not reported. Migrating saved picks to one id per login was tried first and dropped: each way of
