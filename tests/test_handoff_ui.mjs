@@ -232,6 +232,7 @@ test("fallback opens configure without sending, review enforces 10 kB limit, and
   assert.equal(doneChoices.length, 1);
   assert.match(doneChoices[0].innerHTML, /Go to the new window/);
   assert.match(byId.get("move-what").textContent, /Close the old window manually/);
+  assert.match(byId.get("move-what").textContent, /whether to trust it/); // an agent new to the folder has not read the brief yet
   await doneChoices[0].onclick();
   assert.equal(calls.some((c) => c[1].endsWith("/exit")), false);
   assert.deepEqual(launched, ["%77"]);
