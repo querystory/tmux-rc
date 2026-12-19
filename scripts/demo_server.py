@@ -220,6 +220,8 @@ def install() -> None:
              and provider in (None, p["provider"])), None)
     tmux.capture_pane = _capture
     tmux.capture_live = lambda pane_id: (_capture(pane_id), 0, "120")  # no history to page back
+    if hasattr(server, "footers"):  # read by hand: no model is called from here
+        server.footers.count = lambda pane_id, _text: demo.FOOTER.get(FLEET[pane_id]["title"], 0)
     if restore and hasattr(demo, "restore_seams"):
         for name, seam in demo.restore_seams().items():
             setattr(restore, name, seam)
