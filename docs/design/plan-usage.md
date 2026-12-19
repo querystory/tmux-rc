@@ -94,13 +94,15 @@ Weekly beside Claude's, since it is the same question. Past windows are the earl
 muted; the current one is bold and runs dashed on to its reset at the fitted pace. A red
 triangle marks each time a window hit the limit, and a hollow one where the current window
 will at this pace. Each chart's heading keeps the numbers the strip shows: the chip, the
-current %, any "full at", and the reset's countdown and clock time. Every chip here, and
-each row of the account menu and the touch reading, leads with its provider's logo: one
-chart mixes Claude and Codex, and an account named by its email can be signed in to both,
-so the name alone left two identical chips. The logo's alt names the provider too, so a
-screen reader tells them apart as well. The colour dot stays after the logo, since it is the
-series' colour on the chart; an account without a profile (a Google login) takes its colour
-from its place in the list, the same in the menu as on the chart whatever is picked.
+current %, any "full at", and the reset's countdown and clock time. Every account's chip
+here, and its row in the account menu and the touch reading, leads with its provider's
+logo ("All accounts" has none): one chart mixes Claude and Codex, and an account named by
+its email can be signed in to both, so the name alone left two identical chips. A profile's
+logo names the provider in its alt, and its chip's label does too, so a screen reader
+tells them apart as well; a Google login's chip already says its tool in words. The colour
+dot stays after the logo, since it is the series' colour on the chart; an account without a
+profile (a Google login) takes its colour from its place in the list, the same in the menu
+as on the chart whatever is picked.
 
 **One range control, not arrows per chart.** The first version stepped each meter back
 one window at a time with arrows in its corner. A week's trend at a time cannot show a
