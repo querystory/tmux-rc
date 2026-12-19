@@ -53,15 +53,15 @@ test("Plan usage names each account's provider, even under one name", { skip: !d
     const colours = () => Promise.all([google.locator(".acct-dot").evaluate((e) => getComputedStyle(e).backgroundColor),
       weekly.locator(".uv-chart").evaluate((el) => {
         // Its earlier, current and forecast lines, each as the browser reads its colour.
-        return [...new Set(window.echarts.getInstanceByDom(el).getOption().series.filter((s) => s.name === "Antigravity" && s.type === "line").map((s) => {
+        return window.echarts.getInstanceByDom(el).getOption().series.filter((s) => s.name === "Antigravity" && s.type === "line").map((s) => {
           const c = document.body.appendChild(document.createElement("i"));
-          c.style.color = s.lineStyle.color; const rgb = getComputedStyle(c).color; c.remove(); return rgb; }))]; })]);
+          c.style.color = s.lineStyle.color; const rgb = getComputedStyle(c).color; c.remove(); return rgb; }); })]);
     assert.deepEqual(await touch(), ALL);
     const [menu, lines] = await colours();
-    assert.deepEqual(lines, [menu]);
+    assert.deepEqual(lines, [menu, menu, menu]);
     await page.click(".uv-filter summary");
     await google.click(); // that login alone: its colour stays
     assert.deepEqual(await touch(), ["antigravity Antigravity"]);
-    assert.deepEqual(await colours(), [menu, [menu]]);
+    assert.deepEqual(await colours(), [menu, [menu, menu, menu]]);
   } finally { await api.close(); }
 });
