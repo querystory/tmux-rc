@@ -121,13 +121,18 @@ quota beside the provider's logo ("Gemini", "Claude & GPT"), or the provider for
 truncated differently on each. A provider with several keeps each account's chip, its quota
 after it. Each row leads with its line, so the lines align whatever the chips' widths. The
 patterns: an account's quotas
-take solid, dotted, then dash-dot in order, the plain quota first, so it is the solid one
+take solid, dotted, dash-dot, long dashes, then dash-dot-dot in order (`DASHES`), the plain quota first, so it is the solid one
 (Antigravity has none, so its "Claude & GPT" is solid and "Gemini" dotted). Each row draws its
 line as its key. The account filter still saves its picks by row, a Google login with its
 family ("<login> Gemini"), and its menu picks or drops a login's rows together; a login counts
 as picked by any family's key saved for it, reported now or not. So a pick
-saved before this still works, and one saved now is the same row keys the old view read, with
-nothing to migrate (a rollback keeps every pick whose row the old view finds reported). Migrating saved picks to one id per login was tried first and dropped: each way of
+saved before this still works, with nothing to migrate. One kind cannot be read once its row is
+gone: an old pick of a dir-named Gemini CLI login's family with a "/" in it (a resource-style
+model name), which from the key alone looks like a login in a dir inside that one's; it applies
+again when that row reports, and is not guessed at meanwhile. A pick made now saves the same row keys
+the old view read (a rollback keeps every pick whose row the old view finds reported), plus the
+login's own id, so it holds while the login reports only an error, and, in a second key, which
+rows it was picked with, so dropping it drops them all even while they are not reported. Migrating saved picks to one id per login was tried first and dropped: each way of
 reading a family off the end of an id guessed wrong in some case. The quota comes from what `/api/usage` already says, a Google row's `family` or the
 model after a window's length ("7d Fable"), so no server field was added. Splitting Claude's
 row by model on the server, as Google's are, was rejected: the strip and the dashboard name

@@ -1,7 +1,7 @@
 // The usage view (#view=usage): every meter as a sawtooth over time, one chart per window
 // (5-hour, Weekly), each account's quota a series in its chip's colour, its quotas by line pattern
-// in order (solid, dotted, dash-dot; the plain one first, where there is one, so solid; a model's
-// own, "Fable" or an Antigravity family, after it), and a tap on a row picks one out. Past
+// in order (DASHES; the plain one first, where there is one, so solid; a model's own, "Fable" or
+// an Antigravity family, after it), and a tap on a row picks one out. Past
 // windows are the earlier teeth, muted; the current one is bold, dashed on to its reset at
 // the fitted pace. One range control over all of them, and they zoom and pan together.
 // See docs/design/plan-usage.md.
@@ -36,24 +36,27 @@ const focusBy = {}, pickBy = {};
 // a chart, so a saved pick needs no migrating; the menu picks a login's rows together.
 const KEY = 'tmuxrc-usage-accounts', idOf = a => `${a.provider} ${a.name || a.dirs}`, rowOf = a => `${idOf(a)}${a.family ? ` ${a.family}` : ''}`;
 // Whether saved key r picks login k (of `ids`, its rows reported now `rows`): one of those, or for a
-// Google login a family's not reported now. Such a family has no "/" (a key going on into a path
-// is another login's, a dir inside this one's name), and of two logins whose ids both lead it,
-// the longer claims it.
+// Google login a family's not reported now. Of a login named by its dir, such a family has no "/"
+// (a key going on into a path is another login's, a dir inside this one's name; a login named by
+// email has no such neighbour), and of two logins whose ids both lead it, the longer claims it.
 const GOOGLE = ['antigravity', 'gemini'];
 const mine = (k, r, ids, rows) => r === k || rows.includes(r) || (GOOGLE.includes(k.split(' ')[0]) && r.startsWith(`${k} `)
-  && !r.slice(k.length).includes('/') && !ids.some(i => i.length > k.length && (r === i || r.startsWith(`${i} `))));
+  && !(k.includes('/') && r.slice(k.length).includes('/')) && !ids.some(i => i.length > k.length && (r === i || r.startsWith(`${i} `))));
 // An account by name, without the model family a Google login's row carries (usage.js who()).
 const nameOf = a => a.acct?.name || who({ ...a, family: null }) || a.provider;
 // A window's chart and quota: a model's own quota is a row's family (an Antigravity pool) or
 // the model after a window's length ("7d Fable", plan_usage.claude_samples); the plain one is ''.
 const quotaOf = (a, w) => { const [span, ...model] = w.window.split(' '); return [span, a.family || model.join(' ')]; };
-// An account's quotas by line, in their order ('' first): solid, dotted, dash-dot; each one's
+// An account's quotas by line, in their order ('' first): solid, dotted, dash-dot, long dashes,
+// dash-dot-dot (a sixth repeats the first); each one's
 // forecast the same pattern opened out, so it is still told apart, and still reads as a forecast.
-const DASHES = [['solid', [6, 5]], [[2, 3], [2, 7]], [[8, 3, 2, 3], [8, 6, 2, 6]]];
+const DASHES = [['solid', [6, 5]], [[2, 3], [2, 7]], [[8, 3, 2, 3], [8, 6, 2, 6]], [[14, 4], [14, 9]], [[6, 2, 1, 2, 1, 2], [6, 5, 1, 5, 1, 5]]];
 const swatch = m => `<svg class="uv-dash" width="20" height="8" aria-hidden="true"><line x1="1" y1="4" x2="19" y2="4" stroke="${m.color}" stroke-width="2.5"${m.dash === 'solid' ? '' : ` stroke-dasharray="${m.dash.join(' ')}"`}/></svg>`;
-let chosen = [];
-try { chosen = JSON.parse(localStorage.getItem(KEY)) || []; } catch {}
-const save = list => { try { localStorage.setItem(KEY, JSON.stringify(list)); } catch {} };
+// And beside them (KEY-rows), the rows each login was picked with, so dropping it drops them
+// all, whatever it reports by then.
+let chosen = [], rowsBy = {};
+try { chosen = JSON.parse(localStorage.getItem(KEY)) || []; rowsBy = JSON.parse(localStorage.getItem(`${KEY}-rows`)) || {}; } catch {}
+const save = () => { try { localStorage.setItem(`${KEY}-rows`, JSON.stringify(rowsBy)); localStorage.setItem(KEY, JSON.stringify(chosen)); } catch {} }; // the rows first: a pick never lands without them
 // Each row's pressed state, and the rest dimmed behind it, set in place: rewriting the rows drops focus.
 const mark = (head, type) => {
   head.querySelectorAll('.uv-pick').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.id === pickBy[type])));
@@ -301,8 +304,11 @@ function setup(root, refetch, icon) {
   v.menu.addEventListener('click', e => {
     const k = e.target.closest('[data-id]')?.dataset.id;
     if (k == null) return;
-    const its = r => mine(k, r, view.ids, view.rowsOf(k)); // dropped with every family it has saved, reported now or not
-    save(chosen = !k ? [] : chosen.some(its) ? chosen.filter(r => !its(r)) : [...chosen, ...view.rowsOf(k)]);
+    const its = r => mine(k, r, view.ids, view.rowsOf(k)) || rowsBy[k]?.includes(r); // dropped with every family it has saved, reported now or not
+    if (!k) [chosen, rowsBy] = [[], {}];
+    else if (chosen.some(its)) { chosen = chosen.filter(r => !its(r)); delete rowsBy[k]; }
+    else { rowsBy[k] = view.rowsOf(k); chosen = [...new Set([...chosen, k, ...rowsBy[k]])]; } // its id too: it holds with its rows gone
+    save();
     view.again();
   });
   dismissable(v.picker);
