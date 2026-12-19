@@ -285,8 +285,9 @@ audit, **Exit the old pane**, never a kill); only what lands on the target diffe
 earlier plan sent a short handoff file instead; the conversation itself replaced it once
 Codex's importer turned out to be scriptable with a session's path.
 
-The target gets the conversation itself, not a summary. The person's messages and the
-replies carry over word for word, each tool call and result as a text note (a result cut to
+The target gets the conversation itself: no summary is written for the move. What Claude
+Code had already compacted arrives as Claude's own summary of it (below). Otherwise the
+person's messages and the replies carry over word for word, each tool call and result as a text note (a result cut to
 4,000 characters), and reasoning stays behind, since each vendor signs or encrypts its own.
 Those are the rules of Codex's own Claude Code importer, and both directions follow them, so
 the history reads the same either way:
@@ -296,9 +297,28 @@ the history reads the same either way:
   thread it names. The importer reads only `$HOME/.claude/projects` and resolves links, so
   the app-server runs with `HOME` on a staging folder holding a copy, under tmux-rc's state
   dir, and `CODEX_HOME` on the chosen account; its environment is only those and `PATH`,
-  never the daemon's keys. The copy's path is fixed per source account because Codex's
-  import ledger keys on it: moving the same session again appends its new turns to the
-  first imported thread, which is refused while that thread runs.
+  never the daemon's keys.
+
+  The copy starts at the session's last compaction: its summary, the few messages Claude
+  Code kept word for word beside it, and everything since, which is what Claude itself was
+  working from. The importer would otherwise replay all that came before, often more than
+  Codex's own window, and Codex would spend quota compacting it again. The price is that
+  older words arrive only as Claude's summary. A compaction still being written has no
+  summary yet, so it does not count, and neither does a subagent's. The source is only read.
+
+  Moving the same session again appends its new turns to the thread it made before, since
+  the copy's path is fixed per source account and Codex's import ledger keys on it. A thread
+  that is running is refused. Codex extends a thread only while it ends as the importer left
+  it and the copy still begins the same. After a turn of Codex's own, or another compaction,
+  it imports nothing and reports neither success nor failure. Returning the old thread then
+  would silently drop the new turns, so tmux-rc compares the copy's hash with the one in the
+  ledger: the same means nothing was said, and the existing thread is right; a different one
+  is imported from a new path into a new thread, which later moves then extend. The earlier
+  thread stays as it was, with Codex's own turns, which the new one does not have: merging
+  the two histories would mean inventing an order for them. The copy holds only the
+  messages and the session's title, and the comparison allows for a new title, so what an
+  idle session logs about itself does not look like a change. A failure the importer does
+  report refuses the move.
 - **Codex → Claude Code** writes a new Claude transcript under the chosen account, in the
   project folder Claude Code keeps for the cwd, and resumes it with `claude --resume`. The
   person's messages come from Codex's events, since its user-role items also carry the
