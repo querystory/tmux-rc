@@ -969,11 +969,11 @@ async def _dispatch(
     if send_args is None:
         return {"status": "rejected", "reason": "malformed call"}
 
-    from .server import _input_attempt  # noqa: PLC0415 - server imports this module
+    from .server import _attempt, _input_attempt  # noqa: PLC0415 - server imports this module
 
     label = labels[pane_id]
     try:
-        await asyncio.to_thread(
+        await _attempt(
             _input_attempt, pane_id, lambda: tmux.send_keys(*send_args, expected_pid=expected_pid),
             watcher=watcher, reply=submitted, typed=fc.name == "type_in_pane" and submitted)
     except push.Held as held:

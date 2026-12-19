@@ -354,7 +354,8 @@ and one read on a message to a busy pane, and nothing on one to a pane sitting s
 
 **The check holds the pane's send lock**, the one its keys then go in under, so no other
 send through tmux-rc (a tapped answer, a push action, Live Chat) can open a box between the
-check and the keys. That lock can now be held for the few seconds of a fresh read, but only
+check and the keys. Workspace restore is the exception: it types its resume line into the
+shell it just built without that lock. A Live Chat that ends during the check sends nothing. That lock can now be held for the few seconds of a fresh read, but only
 against other sends to that one pane, which would otherwise race the message. Splitting it
 into a cheap check outside the lock and a decisive one inside saves nothing: on a busy pane
 the screen has moved by the time the lock is taken, so the inside check reads again anyway.

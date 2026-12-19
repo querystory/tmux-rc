@@ -1373,7 +1373,7 @@ def test_forwarding_an_image_to_choices_is_held(monkeypatch, tmp_path, check):
     monkeypatch.setattr(L.push, "typed_held", check or _timeout)
     assert _forward(meter, ws)["status"] == ("rejected" if check else "error")
     assert events == []
-    assert not check or not [p for p in tmp_path.rglob("*") if p.is_file()]
+    assert not [p for p in tmp_path.rglob("*") if p.is_file()]
     if not check:
         session = _dispatch(_FC(args={"pane_id": "%1", "text": "hi", "press_enter": True}),
                             monkeypatch)[2]

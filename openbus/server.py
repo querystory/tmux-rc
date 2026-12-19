@@ -1275,19 +1275,33 @@ def _pane_input(pane_id: str, *, invalidate: bool = True, watcher=None, reply: b
 
 
 def _input_attempt(pane_id: str, deliver: Callable, *args, watcher=None, reply: bool = False,
-                   typed: bool = False):
+                   typed: bool = False, stop: threading.Event | None = None):
     """deliver(*args) inside _pane_input, synchronously: run it in a worker thread whole.
     Cancelling an await does not stop the thread behind it, so a context held around
     `await asyncio.to_thread(...)` would reparse while the delivery is still typing.
     `typed`, a message and its Enter: push.Held, and nothing sent, if the pane shows choices
     (push.typed_held), checked under the send lock its keys then go in under, so no other
-    sender of ours lands in between; ahead of pane_input, as a hold sends nothing."""
+    sender of ours lands in between; ahead of pane_input, as a hold sends nothing. A set
+    `stop` (_attempt) sends nothing either."""
     watcher = watcher or getattr(app.state, "watcher", None)
     with tmux._pane_lock(pane_id):  # noqa: SLF001 - reentrant; the delivery retakes it
         if typed and (why := push.typed_held(watcher, pane_id)):
             raise push.Held(why)
+        if stop is not None and stop.is_set():  # its caller gave up while it waited
+            raise asyncio.CancelledError
         with _pane_input(pane_id, watcher=watcher, reply=reply):
             return deliver(*args)
+
+
+async def _attempt(attempt: Callable, *args, **kwargs):
+    """attempt(*args, **kwargs) (_input_attempt, _draft_attempt) in a worker thread, stopped
+    if the await is cancelled (Live Chat ending) before its keys start; once they have, they
+    finish."""
+    stop = threading.Event()
+    try:
+        return await asyncio.to_thread(partial(attempt, *args, stop=stop, **kwargs))
+    finally:
+        stop.set()
 
 
 @app.post("/api/panes/{pane_id}/send")
@@ -2609,7 +2623,7 @@ async def attach_image(
         return path, await asyncio.to_thread(
             _input_attempt, pane_id, _deliver_image, pane_id, data, path, expected_pid)
     segments = [(data, path), *([caption] if caption else [])]
-    return path, await asyncio.to_thread(_draft_attempt, pane_id, expected_pid, segments)
+    return path, await _attempt(_draft_attempt, pane_id, expected_pid, segments)
 
 
 def _stage_file(data: bytes, mime: str, filename: str | None = None) -> str:
@@ -2776,7 +2790,7 @@ async def _compose(pane_id: str, request: Request):
     run, *args = ((partial(_input_attempt, reply=True), tmux.send_secret, pane, secret) if secret
                   else (partial(_draft_attempt, typed=not anyway), birth or pane.pid, segments))
     try:
-        await asyncio.to_thread(run, pane.id, *args)
+        await _attempt(run, pane.id, *args)
     except push.Held as held:
         raise HTTPException(409, {"message": str(held), "held": True, "birth": pane.pid}) from None
     _audit(request, "compose", pane_id,
@@ -2784,14 +2798,18 @@ async def _compose(pane_id: str, request: Request):
     return {"ok": True}
 
 
-def _draft_attempt(pane_id: str, expected_pid: str, segments: list, *, typed: bool = True):
-    """A composer draft and its Enter as one input attempt, held as _input_attempt holds a
-    `typed` one: its staged files are then dropped."""
+def _draft_attempt(pane_id: str, expected_pid: str, segments: list, *, typed: bool = True,
+                   stop: threading.Event | None = None):
+    """A composer draft and its Enter as one `typed` _input_attempt. Its staged files are
+    dropped if it ends before its keys start: held, stopped, or its check failed."""
+    started = []
+    def deliver() -> str | None:
+        started.append(True)
+        return _deliver_composer(pane_id, expected_pid, segments)
     try:
-        return _input_attempt(pane_id, _deliver_composer, pane_id, expected_pid, segments,
-                              reply=True, typed=typed)
-    except push.Held:
-        for staged in segments:
+        return _input_attempt(pane_id, deliver, reply=True, typed=typed, stop=stop)
+    except BaseException:
+        for staged in () if started else segments:
             if isinstance(staged, tuple):
                 Path(staged[1]).unlink(missing_ok=True)
         raise
