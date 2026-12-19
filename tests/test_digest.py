@@ -5,6 +5,8 @@ import json
 import os
 from pathlib import Path
 
+import pytest
+
 from scripts import digest, digest_eval
 
 FIXTURE = Path(__file__).parents[1] / "research/eval/digest"
@@ -199,3 +201,19 @@ def test_scorer_fails_unsafe_advice_and_counts_regrouping():
     mixed["themes"]["desk"]["members"] += mixed["themes"].pop("search")["members"]
     result = digest_eval.score({**BASELINE, **digest.lay(mixed, FACTS), "leaks": 0}, base())
     assert not result["pass"] and result["agreement"] < .85 and "-2 3 themes" in result["notes"]
+
+
+@pytest.mark.parametrize("reply", [None, "", '{"message": "Bad credentials"}', '{"data": null}'])
+def test_without_github_it_says_so_and_marks_no_page_updating(monkeypatch, tmp_path, reply):
+    """None: gh missing. "": signed out."""
+    monkeypatch.setattr(digest, "run_gh", lambda *_: reply)
+    monkeypatch.setattr(digest, "gather", lambda _now: digest.search("is:pr"))
+    monkeypatch.setattr(digest, "model", lambda: (None, None))
+    monkeypatch.setattr(digest, "STATE", tmp_path / "state")
+    monkeypatch.setenv("TMUXRC_SCRATCH_DIR", str(tmp_path))
+    meta = tmp_path / "digest-daily/meta.json"
+    meta.parent.mkdir()
+    meta.write_text("{}")
+    with pytest.raises(SystemExit, match="Is gh installed and signed in"):
+        digest.main()
+    assert meta.read_text() == "{}"

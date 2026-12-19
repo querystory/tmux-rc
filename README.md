@@ -69,6 +69,9 @@ phone](#run), [keep it running as a service](#run-it-as-a-service), and
 [notifications](#phone-notifications-chat-and-voice). The daemon has no login of its own:
 read the warning under [Run](#run) before you open it up to anything but this machine.
 
+GitHub CLI (`gh`) is optional: signed in, it adds pull request titles and states, and the
+digest ([how to set it up](docs/getting-started.md#github-cli-optional)).
+
 ## What it does
 
 - **Drive tmux from anywhere.** Every pane, any agent, from a phone or a browser: the live
@@ -289,7 +292,7 @@ the tunnel client ship in [`deploy/systemd/`](deploy/systemd/):
 
 ```bash
 make install-units                        # copy units, enable + start them, enable-linger
-make install-digest                       # daily + weekly digest pages and the dashboard's Digest card
+make install-digest                       # optional, needs gh: daily + weekly digest pages and the Digest card
 make install-agent-hooks                  # Claude Code hooks: agent-history index + safety guard
 make doctor                               # what this host is missing (hooks, guard, units)
 journalctl --user -fu tmux-rc             # daemon logs (replaces watching a pane)
