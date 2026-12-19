@@ -10,6 +10,19 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
+# Key on the actual asset, not a marker file: the repo-root web/ exists only in a source
+# checkout, since the wheel carries the UI bundled at openbus/web/ instead. Its presence is
+# therefore an unambiguous "running from a checkout" signal — a stray pyproject.toml beside
+# the package in a shared venv (or a `pip install --target` into such a dir) can't fake it.
+# Prefer the checkout copy so edits are served live (and /api/version's hash changes, so the
+# client self-reloads); fall back to the bundled copy when installed. Same asset-existence
+# predicate as dotenv_path below. Caveat: a *non-editable* `pip install .` from a
+# checkout has no openbus/-adjacent web/ and serves the bundled install-time snapshot, so
+# later edits to that checkout's web/ won't show — use an editable install or uvx for live
+# edits. FROM_CHECKOUT reuses this predicate to gate reload in server.main().
+_PKG_DIR = Path(__file__).resolve().parent
+FROM_CHECKOUT = (_PKG_DIR.parent / "web").is_dir()
+WEB_DIR = (_PKG_DIR.parent if FROM_CHECKOUT else _PKG_DIR) / "web"
 
 _MAJOR_LANGUAGES = {
     "es": "Spanish",
