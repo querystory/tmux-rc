@@ -22,6 +22,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import partial
 
 from . import fit, stale, tmux, transcript
+from .agents import AGENTS
 from .classify import (
     _OMP_CTX_RE,
     _host_tool,
@@ -30,8 +31,9 @@ from .classify import (
     prompt_gone,
     question_rows,
     screen_offers,
+    still,
 )
-from .history import AGENT_TOOLS, pane_key
+from .history import pane_key
 from .llm import _DEADLINE_S, backing_off, classify_text, dated, summarize_events
 from .pr_titles import PRTitles, shown
 from .repository import github_repository
@@ -75,7 +77,7 @@ DEAD_SERVER_RETENTION = 30 * 86400
 # Bump when classification or the fingerprint changes meaning: stored cards then miss
 # their hash once and every pane is re-read, instead of restoring an older parser's card.
 # Its clocks stand while its screen does.
-CARD_VERSION = 189
+CARD_VERSION = 190
 # LLM parse cadence. We capture every tick (cheap, for the snapshot buffer) but only
 # PARSE when the content fingerprint CHANGED vs. the last parse (or on a forced reparse).
 # `changed` compares against _prev_fp, which is written only on a SUCCESSFUL parse — so a
@@ -229,7 +231,7 @@ def _fingerprint(text: str) -> str:
     collapsing spacing globally would erase the indentation that distinguishes one
     screen from another (a diff, a tree, nested output)."""
     text = text.rsplit(tmux.VISIBLE_SCREEN, 1)[-1]
-    text = _VOLATILE_RE.sub("", text)
+    text = still(_VOLATILE_RE.sub("", text))
     lines = text.split("\n")
     anchors = [i for i, ln in enumerate(lines) if _CODEX_INPUT_RE.match(ln)]
     if not anchors:
@@ -1482,8 +1484,8 @@ class Watcher:
     def frame_fp(self, text: str, question: dict | None = None) -> str:
         """A capture's hash, as _tick_pane keys its parses. The screen alone: a checkpoint
         keeps its clocks across a parser change, and only its card is versioned
-        (_card_version). With a menu `question`, only its own rows, verbatim
-        (classify.question_rows): the normalized screen can't tell "sleep 10s" from
+        (_card_version). With a `question` that has rows of its own (classify.question_rows),
+        only those, verbatim: the normalized screen can't tell "sleep 10s" from
         "sleep 20s", and an answer token must, yet output still streaming above the menu
         must not make it look stale."""
         rows = question_rows(question, text) if isinstance(question, dict) else ""
@@ -2128,7 +2130,7 @@ class Watcher:
         # missing read is bridged with an agent seen in the last few seconds, which covers
         # the moment a parse cannot tell while an agent shells out.
         tool = state.get("tool")
-        if tool in AGENT_TOOLS:
+        if tool in AGENTS:
             self._tool[pane.id] = (tool, now)
         elif tool in ("unknown", None):
             prev = self._tool.get(pane.id)

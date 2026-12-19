@@ -21,8 +21,8 @@ import tempfile
 import threading
 import time
 from collections import defaultdict
-from contextlib import contextmanager, suppress
-from functools import partial
+from contextlib import ExitStack, contextmanager, suppress
+from functools import cache, partial
 from html.parser import HTMLParser
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -227,6 +227,36 @@ def _isolated(exe: str, profile: str, url: str) -> list[str]:
             f"--proxy-bypass-list=<-loopback>;{urlsplit(url).netloc}"]
 
 
+@cache
+def _orphanless() -> bool:
+    """Whether setpriv (util-linux, so Linux) can have the kernel kill the shell when this
+    process dies (a test or a server killed mid-shot), which nothing else would ever do."""
+    with suppress(OSError, subprocess.TimeoutExpired):
+        return subprocess.run(["setpriv", "--pdeathsig", "KILL", "--", "true"],
+                              capture_output=True, check=False, timeout=5).returncode == 0
+    return False
+
+
+@contextmanager
+def _shell(argv: list[str], **popen):
+    """The headless shell running `argv`, killed on the way out with every helper it started,
+    which share its new session: a timeout or error would otherwise leave them running. Its
+    helpers quit on their own once it is gone, so only it need die with this process: armed,
+    then started only if this is still its parent (not if it died before the arming). No
+    session bus: each launch asks the desktop portal for the network status, and some portals
+    (xdg-desktop-portal before 1.21.1) keep a little state for every caller, forever."""
+    tied = ["setpriv", "--pdeathsig", "KILL", "--", "sh", "-c",
+            f'[ "$PPID" = {os.getpid()} ] && exec "$@"', "sh"] if _orphanless() else []
+    with subprocess.Popen([*tied, *argv], start_new_session=True, **popen,
+                          env={**os.environ, "DBUS_SESSION_BUS_ADDRESS": "disabled:"}) as proc:
+        try:
+            yield proc
+        finally:
+            with suppress(ProcessLookupError):  # all gone already
+                os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+
+
 def _served(url: str, timeout: float = 10) -> bool:
     """Served, or the shot would be of the browser's error page (a 404 raises too)."""
     try:
@@ -236,25 +266,26 @@ def _served(url: str, timeout: float = 10) -> bool:
     return True
 
 
-def render(url: str) -> bytes | None:
+def render(url: str, timeout: float = 60) -> bytes | None:
     """`url` as a PNG at VIEWPORT; None when it cannot be drawn."""
     if not (exe := browser()) or not _served(url):
         return None
-    with tempfile.TemporaryDirectory(prefix="tmux-rc-thumb-") as profile:
+    with tempfile.TemporaryDirectory(prefix="tmux-rc-thumb-",  # as in whole()
+                                     ignore_cleanup_errors=True) as profile:
         png = Path(profile) / "shot.png"
         try:
-            run = subprocess.run([*_isolated(exe, profile, url),
-                                  "--window-size={},{}".format(*VIEWPORT),
-                                  "--virtual-time-budget=3000", f"--screenshot={png}", url],
-                                 capture_output=True, text=True, timeout=60, check=False)
+            with _shell([*_isolated(exe, profile, url), "--window-size={},{}".format(*VIEWPORT),
+                         "--virtual-time-budget=3000", f"--screenshot={png}", url],
+                        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True) as proc:
+                err = proc.communicate(timeout=timeout)[1]
         except (OSError, subprocess.TimeoutExpired):
             return None
         if png.is_file():
             return png.read_bytes()
         # Say why, or every card just reads "No preview" (a sandbox AppArmor forbids, say:
         # docs/scratch.md, "Thumbnails").
-        logger.warning("Scratch thumbnail browser drew nothing (exit %s): %s", run.returncode,
-                       (run.stderr.strip().splitlines() or ["no output"])[-1][:300])
+        logger.warning("Scratch thumbnail browser drew nothing (exit %s): %s", proc.returncode,
+                       (err.strip().splitlines() or ["no output"])[-1][:300])
         return None
 
 
@@ -287,12 +318,13 @@ def whole(url: str, size: tuple[int, int], scale: int, *, dark: bool,
     if not (exe := browser()) or not _served(url, timeout / 4):
         return None
     # The shell's helpers may still be writing the profile when it is removed: no error then.
-    with tempfile.TemporaryDirectory(prefix="tmux-rc-shot-", ignore_cleanup_errors=True) as profile:
-        proc = None
+    with (tempfile.TemporaryDirectory(prefix="tmux-rc-shot-",
+                                      ignore_cleanup_errors=True) as profile,
+          ExitStack() as shell):  # left (the shell killed) before the profile is removed
         try:
-            proc = subprocess.Popen([*_isolated(exe, profile, url), "--remote-debugging-port=0",
-                                     "about:blank"], stdout=subprocess.DEVNULL,
-                                    stderr=subprocess.DEVNULL, start_new_session=True)
+            proc = shell.enter_context(_shell([*_isolated(exe, profile, url),
+                                               "--remote-debugging-port=0", "about:blank"],
+                                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
             port = Path(profile) / "DevToolsActivePort"  # the shell writes it once listening
             while not port.is_file() or len(port.read_text().split()) < 2:
                 if time.monotonic() > deadline or proc.poll() is not None:  # or it died
@@ -352,11 +384,6 @@ def whole(url: str, size: tuple[int, int], scale: int, *, dark: bool,
                 return base64.b64decode(png["data"]), drawn, height
         except (OSError, TimeoutError, WebSocketException, KeyError, ValueError):
             return None
-        finally:  # the shell and its helpers, which share its new session
-            if proc:
-                with suppress(ProcessLookupError):  # all gone already
-                    os.killpg(proc.pid, signal.SIGKILL)
-                proc.wait()
 
 
 def capture(root: Path, web: Path, name: str, view: str, size: tuple[int, int], scale: int, *,
@@ -426,6 +453,14 @@ def text(page: Path, root: Path, chars: int, *, markup: bool = True) -> tuple[st
     if not more:
         parser.close()  # flushes what it held back for a tag that might still be coming
     return seen()[:chars], more or len(seen()) > chars
+
+
+def visible(source: str) -> str:
+    """The words Markdown renders to, as a page's: no link's address, no comment."""
+    parser = _Text()
+    parser.feed(scratch_markdown.convert(source)[1])
+    parser.close()
+    return " ".join("".join(parser.parts).split())
 
 
 @llm.dated()  # before the page is read: an Expunge then keeps it out of the capture

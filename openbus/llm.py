@@ -54,6 +54,10 @@ _MODEL = os.environ.get("TMUXRC_GEMINI_MODEL", "gemini-3.1-flash-lite")
 # this daemon ever reported was ~2.5x under reality. Cached input bills at 10% of list.
 _IN_PER_M = float(os.environ.get("TMUXRC_IN_PER_M", "0.25"))
 _OUT_PER_M = float(os.environ.get("TMUXRC_OUT_PER_M", "1.50"))
+# The list prices of a model a call may name in place of _MODEL, each from when it applies: its
+# cost is its own, never _MODEL's. (from, USD per 1M tokens in, out); ai.google.dev, Dec 2026.
+QUALITY = "gemini-3.8-flash"
+_RATES = {QUALITY: ((0, 0.75, 3.75), (1798761600, 1.50, 7.50))}  # doubles on 2027-01-01
 _COMPAT_IN_PER_M = float(os.environ.get("TMUXRC_IN_PER_M", "0"))
 _COMPAT_OUT_PER_M = float(os.environ.get("TMUXRC_OUT_PER_M", "0"))
 
@@ -461,7 +465,7 @@ def _handle_llm_error(e: Exception, t0: float | None = None, backend: str = "Goo
     elif "Reauthentication is needed" in message or "RefreshError" in type(e).__name__:
         short = "Google auth expired — run: gcloud auth application-default login"
         _arm_backoff(short, t0)
-    elif "timeout" in message.lower():
+    elif "timeout" in message.lower() or "DEADLINE_EXCEEDED" in message:
         short = "Vertex request timed out" if google else f"{backend} request timed out"
         _arm_backoff(short, t0)
     else:
@@ -475,8 +479,8 @@ def _handle_llm_error(e: Exception, t0: float | None = None, backend: str = "Goo
 
 
 def _rate_limited(t0: float) -> str:
-    delay = _arm_backoff("rate limited (429)", t0)
-    short = f"rate limited (429) — backing off {delay:.0f}s"
+    delay = t0 and _arm_backoff("rate limited (429)", t0)  # 0: a call that waits for no one (ask)
+    short = "rate limited (429)" + (f" — backing off {delay:.0f}s" if delay else "")
     logger.warning("LLM %s", short)
     return short
 
@@ -512,14 +516,21 @@ def _complete(
     *,
     image_png: bytes | None = None,
     thinking: str | None = None,
+    model: str | None = None,
 ) -> tuple[str, tuple[int, int, int, float]]:
     if endpoint is not None:
-        answer, (in_tok, cached, out_tok) = _with_deadline(partial(
-            llm_compatible.complete, endpoint, system, text, image_png=image_png,
-            timeout=_TIMEOUT_MS / 1000,
-        ), endpoint.api)
-        cost = (in_tok * _COMPAT_IN_PER_M + out_tok * _COMPAT_OUT_PER_M) / 1e6
-        return answer, (in_tok, cached, out_tok, cost)
+        def priced(in_tok, cached, out_tok):
+            return in_tok, cached, out_tok, (
+                in_tok * _COMPAT_IN_PER_M + out_tok * _COMPAT_OUT_PER_M) / 1e6
+        try:
+            answer, usage = _with_deadline(partial(
+                llm_compatible.complete, endpoint, system, text, image_png=image_png,
+                timeout=_TIMEOUT_MS / 1000,
+            ), endpoint.api)
+        except llm_compatible.InvalidCompletionError as e:
+            e.usage = e.usage and priced(*e.usage)
+            raise
+        return answer, priced(*usage)
     types = genai_types()
     parts = [text]
     if image_png is not None:
@@ -528,11 +539,15 @@ def _complete(
     if system is not None:
         config.update(system_instruction=system, response_mime_type="application/json",
                       thinking_config=_thinking_config(thinking, types))
-    resp = _generate(model=_MODEL, contents=parts, config=types.GenerateContentConfig(**config))
+    resp = _generate(model=model or _MODEL, contents=parts,
+                     config=types.GenerateContentConfig(**config))
     answer = resp.text
+    usage = _tokens_cost(resp, model)
     if not isinstance(answer, str) or not answer.strip():
-        raise llm_compatible.InvalidCompletionError
-    return answer, _tokens_cost(resp)
+        e = llm_compatible.InvalidCompletionError()
+        e.usage = usage  # billed all the same: all of it thought, say
+        raise e
+    return answer, usage
 
 
 def _ask(endpoint, system: str | None, text: str, epoch: int | None = None, *,
@@ -557,7 +572,7 @@ def _failure(exc: Exception, t0: float, backend: str, kind: str, epoch: int) -> 
     msg = _handle_llm_error(exc, t0, backend)
     last_error["msg"] = msg
     _totals["errors"] += 1
-    _metrics.info(json.dumps({"ts": time.time(), "provider": backend, "error": msg}))
+    _metrics.info(json.dumps({"ts": time.time(), "kind": kind, "provider": backend, "error": msg}))
     _trace(epoch, f"{kind} provider={backend} latency={time.time() - t0:.3f}s error={msg}")
     return msg
 
@@ -626,7 +641,7 @@ def classify_text(
     epoch = trace_epoch() if epoch is None else epoch
     thinking = _thinking(thinking)
     who = pane_label
-    backend, model = "configuration", None
+    backend, model, usage = "configuration", None, None
     try:
         endpoint = llm_compatible.classifier_endpoint()
         backend, model = (endpoint.api, endpoint.model) if endpoint else (provider(), _MODEL)
@@ -636,14 +651,17 @@ def classify_text(
                f"OUT: {json.dumps(result)}")
     except Exception as e:  # noqa: BLE001 - parse pass must never break the watcher
         _trace(epoch, f"ERROR on IN [{who}]: {text[-500:]!r}")
+        usage = usage or getattr(e, "usage", None)
+        if usage:  # an answer that would not parse was still billed
+            _record(usage, backend, model, kind)
         msg = _failure(e, t0, backend, kind, epoch)
         if model is not None:
             _emit(
-                text, None, time.time() - t0, None, changed, pane_uid, pane_label, msg,
+                text, None, time.time() - t0, usage, changed, pane_uid, pane_label, msg,
                 kind, backend, model,
             )
         return None
-    _record(usage, backend, model)
+    _record(usage, backend, model, kind)
     if image_png is None:  # a screenshot call can't be replayed from text
         _capture(epoch, kind, endpoint, model, system, text, thinking, result, usage)
     _trace(epoch, f"{kind} provider={backend} latency={time.time() - t0:.3f}s ok")
@@ -652,6 +670,38 @@ def classify_text(
         kind, backend, model,
     )
     _success(t0)
+    return result
+
+
+def ask(system: str, text: str, *, kind: str, model: str, thinking: str | None = None) -> dict:
+    """One call a person asked for, on `model` (one of _RATES; a compatible endpoint answers with
+    its own): the parsed object, else a ValueError saying why. Unlike classify_text's, its
+    failures are told to who asked: they say nothing of the panes' model, so they neither pause
+    the panes' calls nor show as theirs, and a pause of those does not stop it."""
+    t0, epoch = time.time(), trace_epoch()
+    backend, used, usage = "configuration", model, None
+    try:
+        endpoint = llm_compatible.classifier_endpoint()
+        backend, used = (endpoint.api, endpoint.model) if endpoint else (provider(), model)
+        answer, usage = _complete(endpoint, system, text, thinking=thinking, model=model)
+        if endpoint is not None and endpoint.api == "anthropic":
+            answer = _unwrap_json_fence(answer)
+        result, msg = _parse_json(answer, epoch), None
+    except Exception as e:  # noqa: BLE001 - whatever it was, the person is told
+        result, msg = None, _handle_llm_error(e, 0, backend)  # at 0: before any pause, so none
+        usage = usage or getattr(e, "usage", None)
+    if usage:  # an answer of no use was still billed
+        _record(usage, backend, used, kind)
+    if msg:
+        _totals["errors"] += 1
+        _metrics.info(json.dumps(
+            {"ts": time.time(), "kind": kind, "provider": backend, "error": msg}))
+    _trace(epoch, f"{kind} provider={backend} latency={time.time() - t0:.3f}s {msg or 'ok'}")
+    # Its words are a person's pages, not the pane text the debug export is for.
+    _emit("", None, time.time() - t0, usage, changed=True, pane_uid="", pane_label="",
+          error=msg, kind=kind, backend=backend, model=used)
+    if msg:
+        raise ValueError(msg)
     return result
 
 
@@ -666,7 +716,7 @@ def summarize_events(event_texts: list[str]) -> str | None:
 
 def one_sentence(prompt: str, kind: str = "summary") -> str | None:
     """The model's one-line answer to `prompt` as plain text, or None on failure. Cheap: no
-    schema, tiny output. `kind` names the feature in the replay capture."""
+    schema, tiny output. `kind` names the feature in the metrics log and the replay capture."""
     if os.environ.get("TMUXRC_NO_LLM") == "1":
         return None
     wait, t0 = _admit()
@@ -682,16 +732,25 @@ def one_sentence(prompt: str, kind: str = "summary") -> str | None:
         backend, model = (endpoint.api, endpoint.model) if endpoint else (provider(), _MODEL)
         answer, usage = _ask(endpoint, None, prompt, thinking=(thinking := _thinking(None)))
     except Exception as e:  # noqa: BLE001
+        if billed := getattr(e, "usage", None):
+            _record(billed, backend, model, kind)
         _failure(e, t0, backend, kind, epoch)
         return None
-    _record(usage, backend, model)
+    _record(usage, backend, model, kind)
     _capture(epoch, kind, endpoint, model, None, prompt, thinking, answer, usage)
     _trace(epoch, f"{kind} provider={backend} latency={time.time() - t0:.3f}s ok")
     _success(t0)
     return answer
 
 
-def _tokens_cost(resp) -> tuple[int, int, int, float]:
+def rates(model: str | None = None) -> tuple[float, float]:
+    """USD per 1M tokens, in and out, of a `model` a call named, now; with none, _MODEL's."""
+    if model is None:
+        return _IN_PER_M, _OUT_PER_M
+    return next(r[1:] for r in reversed(_RATES[model]) if r[0] <= time.time())
+
+
+def _tokens_cost(resp, model: str | None = None) -> tuple[int, int, int, float]:
     """(in_tokens, cached_tokens, out_tokens, cost) off a Gemini response — one source of
     truth for how usage comes off the wire, shared by _record (running totals) and _emit
     (telemetry). prompt_token_count INCLUDES cached tokens, which bill at 10% of list —
@@ -702,32 +761,29 @@ def _tokens_cost(resp) -> tuple[int, int, int, float]:
     # Thinking is billed as output, and a thinking model spends most of its output there.
     out_tok = (getattr(u, "candidates_token_count", 0) or 0) + (
         getattr(u, "thoughts_token_count", 0) or 0)
-    cost = ((in_tok - cached) + cached * 0.1) / 1e6 * _IN_PER_M + out_tok / 1e6 * _OUT_PER_M
+    per_in, per_out = rates(model)
+    cost = ((in_tok - cached) + cached * 0.1) / 1e6 * per_in + out_tok / 1e6 * per_out
     return in_tok, cached, out_tok, cost
 
 
-def _record(usage, backend: str, model: str) -> None:
+def _log_usage(kind: str, backend: str, model: str, usage) -> None:
+    in_tok, cached, out_tok, cost = usage
+    _metrics.info(json.dumps({
+        "ts": time.time(), "kind": kind, "provider": backend, "model": model,
+        "in": in_tok, "cached": cached, "out": out_tok, "cost": round(cost, 6),
+    }))
+
+
+def _record(usage, backend: str, model: str, kind: str) -> None:
     """Update running totals and append a metrics line. Best-effort — metering must
     never break a parse."""
     try:
-        in_tok, cached, out_tok, cost = usage
+        in_tok, _cached, out_tok, cost = usage
         _totals["calls"] += 1
         _totals["in_tokens"] += in_tok
         _totals["out_tokens"] += out_tok
         _totals["cost"] += cost
-        _metrics.info(
-            json.dumps(
-                {
-                    "ts": time.time(),
-                    "provider": backend,
-                    "model": model,
-                    "in": in_tok,
-                    "cached": cached,
-                    "out": out_tok,
-                    "cost": round(cost, 6),
-                }
-            )
-        )
+        _log_usage(kind, backend, model, usage)
     except Exception:  # noqa: BLE001
         pass
 
