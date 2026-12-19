@@ -119,7 +119,8 @@ are told apart twice over, never by colour alone: the row says the quota after t
 take solid, dotted, then dash-dot in order, the plain quota first, so it is the solid one
 (Antigravity has none, so its "Claude & GPT" is solid and "Gemini" dotted). Each row draws its
 line as its key. The account filter still saves its picks by row, a Google login with its
-family ("<login> Gemini"), and its menu picks or drops a login's rows together. So a pick
+family ("<login> Gemini"), and its menu picks or drops a login's rows together; a login counts
+as picked by any family's key saved for it, reported now or not. So a pick
 saved before this still works, and one saved now still works after a rollback, with nothing
 to migrate. Migrating saved picks to one id per login was tried first and dropped: each way of
 reading a family off the end of an id guessed wrong in some case. The quota comes from what `/api/usage` already says, a Google row's `family` or the

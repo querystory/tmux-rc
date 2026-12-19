@@ -18,7 +18,7 @@ test("Plan usage names each account's provider, even under one name", { skip: !d
   });
   try {
     const page = await api.open(demo.PHONE, "light", "#view=usage", undefined, async (page) => {
-      await edit(page, "**/api/accounts", (data) => { for (const p of data.profiles) if (p.provider === "codex") p.name = p.label = "Work"; }); // Claude's Work's name
+      await demo.editAccounts(page, (data) => { for (const p of data.profiles) if (p.provider === "codex") p.name = p.label = "Work"; }); // Claude's Work's name
       // A Gemini CLI login (never a profile) after the profiled ones: its colour comes from its place.
       await edit(page, "**/api/usage*", (data) => { const codex = data.accounts.find((a) => a.provider === "codex");
         data.accounts.push({ ...codex, provider: "gemini", name: "sam@example.com", dirs: [] }); });
@@ -37,8 +37,8 @@ test("Plan usage names each account's provider, even under one name", { skip: !d
       return `${provider} ${r.text.replace(ending, "")}`;
     }).sort();
     // A row per quota, an account once in the menu: Antigravity's two families, each Claude plan's Fable.
-    const ACCOUNTS = ["antigravity Antigravity", "claude Personal", "claude Work", "codex Work", "gemini Gemini CLI"];
-    const ALL = ["antigravity Antigravity · Claude & GPT", "antigravity Antigravity · Gemini", "claude Personal", "claude Personal · Fable",
+    const ACCOUNTS = [`antigravity ${demo.AGY_EMAIL}`, "claude Personal", "claude Work", "codex Work", "gemini Gemini CLI"];
+    const ALL = [`antigravity ${demo.AGY_EMAIL} · Claude & GPT`, `antigravity ${demo.AGY_EMAIL} · Gemini`, "claude Personal", "claude Personal · Fable",
       "claude Work", "claude Work · Fable", "codex Work", "gemini Gemini CLI"];
     assert.deepEqual(await read(weekly.locator(".uv-pick"), "", true), ALL);
     await page.click(".uv-filter summary");

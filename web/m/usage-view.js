@@ -34,6 +34,10 @@ const focusBy = {}, pickBy = {};
 // Saved by row (`rowOf`: a Google login's family too, "<id> Gemini"), as before quotas shared
 // a chart, so a saved pick needs no migrating; the menu picks a login's rows together.
 const KEY = 'tmuxrc-usage-accounts', idOf = a => `${a.provider} ${a.name || a.dirs}`, rowOf = a => `${idOf(a)}${a.family ? ` ${a.family}` : ''}`;
+// Whether saved key r picks login k (of `ids`): its plain row, or for a Google login any family's,
+// reported now or not; of two logins whose ids both lead it, the longer claims it.
+const GOOGLE = ['antigravity', 'gemini'];
+const mine = (k, r, ids) => r === k || (GOOGLE.includes(k.split(' ')[0]) && r.startsWith(`${k} `) && !ids.some(i => i.length > k.length && (r === i || r.startsWith(`${i} `))));
 // An account by name, without the model family a Google login's row carries (usage.js who()).
 const nameOf = a => a.acct?.name || who({ ...a, family: null }) || a.provider;
 // A window's chart and quota: a model's own quota is a row's family (an Antigravity pool) or
@@ -208,8 +212,8 @@ export function renderUsageView(root, all, options) {
   if (!view) view = setup(root, refetch, icon);
   view.again = () => renderUsageView(root, all, options);
   const ids = [...new Set(all.map(idOf))];
-  view.rowsOf = k => all.filter(a => idOf(a) === k).map(rowOf); // a login picked is its rows, any one of them saved
-  const on = ids.filter(k => view.rowsOf(k).some(r => chosen.includes(r)));
+  view.ids = ids; view.rowsOf = k => all.filter(a => idOf(a) === k).map(rowOf); // a login picked is its rows saved
+  const on = ids.filter(k => chosen.some(r => mine(k, r, ids)));
   // An account's series colour, the same in the menu and the charts whatever the pick: its
   // profile's, else by its place among the rest, in a colour no profile has while one is left.
   const bare = ids.filter(k => !all.find(a => idOf(a) === k).acct), free = [0, 1, 2, 3, 4, 5].filter(c => !all.some(a => a.acct?.color === c)); // six colours (style.css)
@@ -291,8 +295,8 @@ function setup(root, refetch, icon) {
   v.menu.addEventListener('click', e => {
     const k = e.target.closest('[data-id]')?.dataset.id;
     if (k == null) return;
-    const rows = k ? view.rowsOf(k) : [];
-    save(chosen = !k ? [] : rows.some(r => chosen.includes(r)) ? chosen.filter(r => !rows.includes(r)) : [...chosen, ...rows]);
+    const its = r => mine(k, r, view.ids); // dropped with every family it has saved, reported now or not
+    save(chosen = !k ? [] : chosen.some(its) ? chosen.filter(r => !its(r)) : [...chosen, ...view.rowsOf(k)]);
     view.again();
   });
   dismissable(v.picker);
