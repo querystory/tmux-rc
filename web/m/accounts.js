@@ -204,6 +204,8 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     box.className = "acct-picker";
     const picks = {}, done = new AbortController();
     let step = null; // { provider, start } while the account step shows
+    // agy where tmux puts the session on gcloud (openbus/accounts.py): no account to pick.
+    const cloud = (provider) => defaults[select.value]?.[provider] === "gcloud";
     const paint = () => {
       const session = select.value;
       choices.hidden = !!step; box.hidden = !step;
@@ -241,9 +243,9 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     select.addEventListener("change", () => { for (const k of Object.keys(picks)) delete picks[k]; back(); }, { signal: done.signal });
     choices.before(box); paint();
     return {
-      account: (provider) => several(provider) ? picks[provider] : undefined,
+      account: (provider) => several(provider) && !cloud(provider) ? picks[provider] : undefined,
       // An agent picked: its account step when it has several accounts, else straight to start.
-      pick: (provider, start) => { if (!several(provider)) return start(); step = { provider, start }; paint(); box.querySelector("[aria-pressed=true]")?.focus(); },
+      pick: (provider, start) => { if (!several(provider) || cloud(provider)) return start(); step = { provider, start }; paint(); box.querySelector("[aria-pressed=true]")?.focus(); },
       back, // the agents again: the sheet changed what a tap on one does
       remove: () => { done.abort(); box.remove(); choices.hidden = false; },
     };

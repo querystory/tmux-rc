@@ -272,7 +272,10 @@ def test_report_maps_panes_and_asks_session_defaults_only_with_several(home, mon
     # A session that removed it (-CLAUDE_CONFIG_DIR) sets nothing, like one that never set it.
     shown["work"] = {"CLAUDE_CONFIG_DIR": ""}  # how show_env reads "-CLAUDE_CONFIG_DIR"
     assert accounts.report(states, lambda pane_id: pane_id[1:])["sessions"]["work"] == {
-        "claude": None, "codex": None}
+        "claude": None, "codex": None, "antigravity": None}
+    shown["work"] = {"AGY_ADC_AUTH": "true"}  # agy on gcloud there: no account to pick
+    assert accounts.report(states, lambda pane_id: pane_id[1:])["sessions"]["work"][
+        "antigravity"] == "gcloud"
     for extra in (".claude-personal", ".codex2"):
         accounts.edit(str(home / extra), forget=True)
     assert accounts.report(states, lambda pane_id: pane_id[1:])["sessions"] == {}
@@ -937,19 +940,29 @@ def test_an_antigravity_conversation_moves_with_what_its_database_has_not_saved(
             raise OSError(13, "Permission denied")
         return real(path, to)
     monkeypatch.setattr(Path, "replace", stuck)
-    with pytest.raises(accounts.Kept, match="could not be undone") as e:
-        accounts.copy_session(session, dst, replace=True)
+    def left(target):  # what Kept says it left, and where
+        with pytest.raises(accounts.Kept, match="stopped partway") as e:
+            accounts.copy_session(session, target, replace=True)
+        return [Path(p.replace("~", str(home), 1)) for p in str(e.value).split(": ")[1].split(", ")]
+    fresh = home / ".gemini-fresh"
+    fresh.mkdir()
+    # Into a fresh dir: the new database it could not take back is where it went.
+    assert left(fresh) == [fresh / antigravity.DATA / f"conversations/{SID}.db"]
+    assert [p.name for p in fresh.iterdir()] == [antigravity.DATA]  # no staging kept
+    new_db, old_db = left(dst)  # over an older copy: that database is kept aside, and named
+    assert new_db == copied / f"conversations/{SID}.db" and "old" in old_db.parts
     monkeypatch.setattr(Path, "replace", real)
-    kept = Path(str(e.value).rsplit(" is in ", 1)[1].replace("~", str(home), 1))
-    old_db = kept / f"antigravity-cli/conversations/{SID}.db"
     with contextlib.closing(sqlite3.connect(old_db)) as db:  # the older database, kept
         assert db.execute("SELECT said FROM steps").fetchall() == [("plan a bird feeder",)]
     assert (copied / f"brain/{SID}/only-here.txt").read_text() == "kept"  # this one went back
-    real(old_db, copied / f"conversations/{SID}.db")  # by hand
-    shutil.rmtree(kept.parent)
+    real(old_db, new_db)  # by hand
+    shutil.rmtree(old_db.parents[3])
     snapshot = accounts._snapshot
-    def meanwhile(*a):  # a file of that copy is edited in place while this one is read
-        (copied / f"brain/{SID}/only-here.txt").write_text("edited")
+    def meanwhile(*a):  # a file of that copy is edited in place while this one is read,
+        edited = copied / f"brain/{SID}/only-here.txt"  # its time put back as it was
+        was = edited.stat()
+        edited.write_text("edited")
+        os.utime(edited, ns=(was.st_atime_ns, was.st_mtime_ns))
         snapshot(*a)
     monkeypatch.setattr(accounts, "_snapshot", meanwhile)
     with pytest.raises(FileExistsError, match="changed meanwhile"):

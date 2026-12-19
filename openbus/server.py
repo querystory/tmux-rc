@@ -2407,7 +2407,7 @@ def _move(pane_id: str, body: MoveBody, request: Request):
     except (LookupError, ValueError, TimeoutError) as e:
         _refuse(request, "move_session", detail, 409, str(e))
     except accounts.Kept as e:  # says where the older copy is: to the user, not the audit
-        _audit(request, "move_session", pane_id, detail, outcome="error: older copy kept aside")
+        _audit(request, "move_session", pane_id, detail, outcome="error: stopped partway")
         raise HTTPException(500, str(e)) from e
     except (OSError, subprocess.SubprocessError) as e:  # only the type: it may hold a path
         _audit(request, "move_session", pane_id, detail, outcome=f"error: {type(e).__name__}")

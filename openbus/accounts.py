@@ -339,12 +339,14 @@ def session_defaults(sessions) -> dict[str, dict[str, str | None]]:
     """Each session's account per provider: the dir a new window there inherits from tmux,
     the session's environment over the global one; None when nothing sets it (unset, or
     removed with -r), so it falls back to the provider's default dir. Under "": a new
-    session's, from the global environment alone."""
+    session's, from the global environment alone. agy has no account default, but is
+    "gcloud" where AGY_ADC_AUTH puts it on a project, which no account pick changes."""
     glob = tmux.show_env()
     out = {}
     for session in ["", *sessions]:
         env = {**glob, **(tmux.show_env(session) if session else {})}
         out[session] = {t: _canonical(v) if (v := env.get(ENV[t])) else None for t in ENV}
+        out[session]["antigravity"] = "gcloud" if google_quota.adc("antigravity", env) else None
     return out
 
 
@@ -366,7 +368,8 @@ def report(states: list[dict], birth) -> dict:
     for pane_id, _, config in panes:
         if profile := by_dir.get(_canonical(str(config))):
             profile["panes"].append(pane_id)
-    several = any(sum(p["provider"] == t and p["signed_in"] for p in listed) > 1 for t in ENV)
+    several = any(sum(p["provider"] == t and p["signed_in"] for p in listed) > 1
+                  for t in PROVIDERS)
     sessions = sorted({s["session"] for s in states if s.get("session")})
     return {"profiles": listed, "sessions": session_defaults(sessions) if several else {},
             "shared": SHARED}
@@ -622,17 +625,17 @@ def copy_session(s: Session, target: Path, *, replace: bool = False) -> list[str
             here.replace(there)
             done.append((here, there))
     except OSError:
-        stuck = 0
+        left = []  # where each step that could not be undone left its file
         for here, there in reversed(done):  # the older copy back where it was, the new gone
             try:
                 there.replace(here)
             except OSError:
-                stuck += 1
-        if stuck:
-            stage = None  # kept, with whatever of the older copy could not go back
-            raise Kept(f"the move stopped partway and {stuck} step(s) could not be undone: "
-                       f"check that account's copy; the older one, if any, is in "
-                       f"{tilde(str(aside))}") from None
+                left.append(there)
+        if left:
+            if any(p.is_relative_to(aside) for p in left):
+                stage = None  # holds what of the older copy could not go back
+            raise Kept("the move stopped partway, and these are left where it put them: "
+                       + ", ".join(tilde(str(p)) for p in left)) from None
         raise
     finally:
         if stage:
