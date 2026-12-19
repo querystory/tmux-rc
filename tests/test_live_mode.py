@@ -8,6 +8,7 @@ import asyncio
 import dataclasses
 import logging
 import subprocess
+import threading
 import time
 from types import SimpleNamespace
 
@@ -1770,3 +1771,29 @@ def test_a_tool_call_that_raises_fails_the_receiver(monkeypatch):
         with pytest.raises(RuntimeError, match="tool bug"):
             _run(asyncio.wait_for(L._receiver(_WS(), session, _Watcher(),
                                               L._Meter("s", "a", P._DEFAULT[0])), 2))
+
+
+def test_a_cancelled_draft_still_queued_drops_its_staged_file(tmp_path):
+    """Cancelled while every worker thread is busy: the draft still runs once one frees,
+    sends nothing, and removes the image it staged."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from openbus import server
+
+    staged, gate = tmp_path / "shot.png", threading.Event()
+    staged.write_bytes(b"PNG")
+
+    async def main():
+        asyncio.get_running_loop().set_default_executor(pool := ThreadPoolExecutor(1))
+        pool.submit(gate.wait)  # the only worker, busy
+        task = asyncio.ensure_future(server._attempt(
+            server._draft_attempt, "%1", "1", [("image/png", str(staged))]))
+        await asyncio.sleep(0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        gate.set()
+        pool.shutdown(wait=True)
+
+    asyncio.run(main())
+    assert not staged.exists()

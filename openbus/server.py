@@ -1300,10 +1300,13 @@ def _input_attempt(pane_id: str, deliver: Callable, *args, watcher=None, reply: 
 async def _attempt(attempt: Callable, *args, **kwargs):
     """attempt(*args, **kwargs) (_input_attempt, _draft_attempt) in a worker thread, stopped
     if the await is cancelled (Live Chat ending) before its keys start; once they have, they
-    finish."""
+    finish. Shielded, so a worker still queued behind a busy executor runs anyway, sees `stop`
+    and drops what it staged; its late outcome is consumed."""
     stop = threading.Event()
+    work = asyncio.ensure_future(asyncio.to_thread(partial(attempt, *args, stop=stop, **kwargs)))
+    work.add_done_callback(lambda t: t.cancelled() or t.exception())
     try:
-        return await asyncio.to_thread(partial(attempt, *args, stop=stop, **kwargs))
+        return await asyncio.shield(work)
     finally:
         stop.set()
 
