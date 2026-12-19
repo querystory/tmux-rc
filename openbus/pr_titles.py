@@ -68,6 +68,12 @@ def fetch_pr(repo: str, number: int, stopping: Event | None = None,
         return None
 
 
+def _lookup(repo: str, number: int, stopping: Event, seen: float | None) -> dict | None:
+    """fetch_pr's answer, an absence stamped with the mention it was proven for."""
+    info = fetch_pr(repo, number, stopping, seen)
+    return {**info, "seen": seen} if (info or {}).get("state") == "MISSING" else info
+
+
 def read_prs(refs: list[tuple[str, int]], fields: str) -> dict[tuple[str, int], dict]:
     """`fields` of many PRs, fifty a request; one GitHub can't answer for is left out."""
     found = {}
@@ -135,10 +141,14 @@ class PRTitles:
                 continue
             key = (pr["repo"].lower(), pr["number"])
             expires, info = self._cache.get(key, (0, None))
+            # One named since its absence was proven shows, unknown, until checked again.
+            if (info or {}).get("state") == "MISSING" \
+                    and (pr.get("seen") or 0) > (info.get("seen") or 0):
+                expires, info = 0, None
             if (not self._closed and expires <= now and key not in self._pending
                     and len(self._pending) < 2):
                 try:
-                    self._pending[key] = self._pool.submit(fetch_pr, *key, self._stopping,
+                    self._pending[key] = self._pool.submit(_lookup, *key, self._stopping,
                                                           pr.get("seen"))
                 except RuntimeError:
                     # stop() runs on the event loop while enrich() runs in a worker.

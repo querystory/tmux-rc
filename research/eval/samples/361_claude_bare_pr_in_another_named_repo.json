@@ -18,8 +18,7 @@
       "prs": [
         {
           "repo": "example-org/garden-planner",
-          "number": 418,
-          "optional": true
+          "number": 418
         }
       ]
     },

@@ -192,6 +192,10 @@ def test_a_missing_pr_is_dropped_and_a_failed_lookup_keeps_the_link():
         cache._pending[(pr["repo"], pr["number"])] = future
     assert cache.enrich(prs) == prs[1:]
     assert cache.enrich(prs) == prs[1:]  # the model naming it again does not bring it back
+    named = {**prs[0], "seen": 5.0}  # but naming it after its absence was proven does
+    assert cache.enrich([named]) == [named]
+    cache._cache[(named["repo"], 9041)] = (float("inf"), {"state": "MISSING", "seen": 5.0})
+    assert cache.enrich([named]) == []  # until it is disproved for that mention too
 
 
 def test_merged_and_closed_prs_keep_their_state_unread_and_are_not_shown():

@@ -144,9 +144,12 @@ def test_an_export_newer_than_a_prs_name_disproves_one_it_lacks(bucket, monkeypa
 
 def test_a_bad_date_proves_nothing_and_takes_no_title_away(bucket, monkeypatch):
     monkeypatch.setattr(pr_export, "shared", lambda: bucket.export)
-    monkeypatch.setitem(globals(), "ROW", ROW.replace("2025-12-31T00:00:00Z", "soon"))
-    assert pr_titles.fetch_pr("example-org/garden", 1)["title"] == "Bed"
-    assert pr_titles.fetch_pr("example-org/garden", 2, None, 1.0) is None
+    for row in (ROW.replace("2025-12-31T00:00:00Z", "soon"),  # nor does no date at all
+                ROW.replace("pr_created_at,", "pr_opened,")):
+        monkeypatch.setitem(globals(), "ROW", row)
+        bucket.export = Export(bucket.export.cache.with_name(str(len(bucket.copied))))
+        assert pr_titles.fetch_pr("example-org/garden", 1)["title"] == "Bed"
+        assert pr_titles.fetch_pr("example-org/garden", 2, None, 1.0) is None
 
 
 def test_a_bucket_out_of_reach_is_an_error_to_show(bucket, monkeypatch):

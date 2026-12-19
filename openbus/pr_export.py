@@ -206,7 +206,7 @@ def _titles(folder: Path) -> tuple[dict[tuple[str, int], dict], dict[str, float]
                 "title": r["pr_title"].strip()[:300] or None, "state": r["pr_state"],
                 "draft": r["pr_is_draft"] == "True"}
             try:
-                newest[repo] = max(newest.get(repo, 0.0), when(r["pr_created_at"] or None))
+                newest[repo] = max(newest.get(repo, 0.0), when(r.get("pr_created_at") or None))
             except ValueError:
                 pass  # proves nothing, and takes no title away
     return titles, newest
