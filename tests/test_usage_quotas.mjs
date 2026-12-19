@@ -133,9 +133,10 @@ test("Plan usage folds each quota into its window's chart, and a row picks one o
     await named.reload();
     await named.click(".uv-filter summary");
     assert.deepEqual(await named.locator(".uv-filter .acct-opt[aria-pressed=true]").evaluateAll((els) => els.map((e) => e.dataset.id).sort()), ["codex ~/.codex", "gemini sam@example.com"]);
-    // Two Gemini CLI logins, one named by its dir with five quotas (one resource-style and long): five
-    // lines and five forecasts all their own, each row's quota inside it, and a pick made of that
-    // login holding after a reload where its quotas are gone and only its error is left.
+    // Three Gemini CLI logins. One named by its dir with five quotas (one resource-style and long):
+    // five lines and five forecasts all their own, and each row's quota inside its column. One whose
+    // only quota is resource-style: a pick of it holds after a reload where only its error is left,
+    // and dropping it then keeps its quota from picking it again. One named by email, so the names show.
     const FIVE = ["Pro", "Flash", "Flash Lite", "Nano", RES], DIR = "/srv/cli/.gemini", ONE = "/srv/one/.gemini";
     let gone = false;
     const five = await api.open(demo.PHONE, "light", "#view=usage", undefined, async (p) => {

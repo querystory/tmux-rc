@@ -56,7 +56,7 @@ const swatch = m => `<svg class="uv-dash" width="20" height="8" aria-hidden="tru
 // all, whatever it reports by then.
 let chosen = [], rowsBy = {};
 try { chosen = JSON.parse(localStorage.getItem(KEY)) || []; rowsBy = JSON.parse(localStorage.getItem(`${KEY}-rows`)) || {}; } catch {}
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify(chosen)); localStorage.setItem(`${KEY}-rows`, JSON.stringify(rowsBy)); } catch {} };
+const save = () => { try { localStorage.setItem(`${KEY}-rows`, JSON.stringify(rowsBy)); localStorage.setItem(KEY, JSON.stringify(chosen)); } catch {} }; // the rows first: a pick never lands without them
 // Each row's pressed state, and the rest dimmed behind it, set in place: rewriting the rows drops focus.
 const mark = (head, type) => {
   head.querySelectorAll('.uv-pick').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.id === pickBy[type])));
