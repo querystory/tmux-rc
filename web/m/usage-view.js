@@ -36,20 +36,21 @@ const focusBy = {}, pickBy = {};
 // a chart, so a saved pick needs no migrating; the menu picks a login's rows together.
 const KEY = 'tmuxrc-usage-accounts', idOf = a => `${a.provider} ${a.name || a.dirs}`, rowOf = a => `${idOf(a)}${a.family ? ` ${a.family}` : ''}`;
 // Whether saved key r picks login k (of `ids`, its rows reported now `rows`): one of those, or for a
-// Google login a family's not reported now. Such a family has no "/" (a key going on into a path
-// is another login's, a dir inside this one's name), and of two logins whose ids both lead it,
-// the longer claims it.
+// Google login a family's not reported now. Of a login named by its dir, such a family has no "/"
+// (a key going on into a path is another login's, a dir inside this one's name; a login named by
+// email has no such neighbour), and of two logins whose ids both lead it, the longer claims it.
 const GOOGLE = ['antigravity', 'gemini'];
 const mine = (k, r, ids, rows) => r === k || rows.includes(r) || (GOOGLE.includes(k.split(' ')[0]) && r.startsWith(`${k} `)
-  && !r.slice(k.length).includes('/') && !ids.some(i => i.length > k.length && (r === i || r.startsWith(`${i} `))));
+  && !(k.includes('/') && r.slice(k.length).includes('/')) && !ids.some(i => i.length > k.length && (r === i || r.startsWith(`${i} `))));
 // An account by name, without the model family a Google login's row carries (usage.js who()).
 const nameOf = a => a.acct?.name || who({ ...a, family: null }) || a.provider;
 // A window's chart and quota: a model's own quota is a row's family (an Antigravity pool) or
 // the model after a window's length ("7d Fable", plan_usage.claude_samples); the plain one is ''.
 const quotaOf = (a, w) => { const [span, ...model] = w.window.split(' '); return [span, a.family || model.join(' ')]; };
-// An account's quotas by line, in their order ('' first): solid, dotted, dash-dot; each one's
+// An account's quotas by line, in their order ('' first): solid, dotted, dash-dot, long dashes,
+// dash-dot-dot (a sixth repeats the first); each one's
 // forecast the same pattern opened out, so it is still told apart, and still reads as a forecast.
-const DASHES = [['solid', [6, 5]], [[2, 3], [2, 7]], [[8, 3, 2, 3], [8, 6, 2, 6]]];
+const DASHES = [['solid', [6, 5]], [[2, 3], [2, 7]], [[8, 3, 2, 3], [8, 6, 2, 6]], [[14, 4], [14, 9]], [[6, 2, 1, 2, 1, 2], [6, 5, 1, 5, 1, 5]]];
 const swatch = m => `<svg class="uv-dash" width="20" height="8" aria-hidden="true"><line x1="1" y1="4" x2="19" y2="4" stroke="${m.color}" stroke-width="2.5"${m.dash === 'solid' ? '' : ` stroke-dasharray="${m.dash.join(' ')}"`}/></svg>`;
 let chosen = [];
 try { chosen = JSON.parse(localStorage.getItem(KEY)) || []; } catch {}

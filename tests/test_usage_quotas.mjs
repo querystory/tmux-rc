@@ -113,6 +113,26 @@ test("Plan usage folds each quota into its window's chart, and a row picks one o
     await nested.reload();
     await nested.click(".uv-filter summary");
     assert.deepEqual(await pressed(), ["codex ~/.codex", LONG]);
+    // A Gemini CLI login named by email with a resource-style quota: its reading wraps on the screen,
+    // and a saved pick of it holds when that quota stops reporting.
+    const RES = "Publishers/Google/Models/Gemini Pro Preview With A Long Name";
+    let res = true;
+    const named = await api.open(demo.PHONE, "light", "#view=usage", undefined, async (p) => {
+      await demo.editAccounts(p);
+      await p.addInitScript((r) => localStorage.getItem("tmuxrc-usage-accounts") || localStorage.setItem("tmuxrc-usage-accounts", JSON.stringify(["codex ~/.codex", `gemini sam@example.com ${r}`])), RES);
+      await p.route("**/api/usage*", async (route) => {
+        const response = await route.fetch(), data = await response.json(), codex = data.accounts.find((a) => a.provider === "codex");
+        const gemini = { ...codex, provider: "gemini", name: "sam@example.com", family: res ? RES : "Flash", dirs: [] };
+        await route.fulfill({ response, json: { ...data, accounts: [...data.accounts, gemini] } });
+      });
+    });
+    await named.locator(".uv-card").nth(1).locator(".uv-pick", { hasText: "Publishers" }).click();
+    await touch(named);
+    assert.ok(await named.locator(".uv-card").nth(1).locator(".uv-tip span").last().evaluate((el) => el.getBoundingClientRect().right <= innerWidth), "the reading stays on the screen");
+    res = false;
+    await named.reload();
+    await named.click(".uv-filter summary");
+    assert.deepEqual(await named.locator(".uv-filter .acct-opt[aria-pressed=true]").evaluateAll((els) => els.map((e) => e.dataset.id).sort()), ["codex ~/.codex", "gemini sam@example.com"]);
     // A long account name, beside a second Claude account so the names show: its row truncates the
     // name, never the quota or the reset, and so does its touch reading.
     const long = await api.open(demo.PHONE, "light", "#view=usage", undefined, async (p) => {
