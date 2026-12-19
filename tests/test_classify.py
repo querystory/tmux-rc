@@ -1980,6 +1980,19 @@ def test_a_handed_over_command_gets_no_reply_buttons(replies):
     assert "options" not in shell["question"] and not calls  # a shell reads its own input
 
 
+def test_an_offer_that_begins_an_option_is_that_answer_again(replies):
+    make, _ = replies
+    ask = 'You said "No, not yet" before. Say "push" and I will. Should I publish it now?'
+    def read(offers):
+        model = {"question": {"prompt": "Should I publish it now?", "answer_style": "text"},
+                 "offers": offers}
+        return classify(_pane("claude"), _auto_screen(ask), _llm(model),
+                        replies_fn=make({"options": ["Yes, publish it", "No, wait"]}))
+    assert read(["no", "push"])["offers"] == ["push"]
+    assert "offers" not in read(["No"])
+    assert read(["No, not yet"])["offers"] == ["No, not yet"]  # not an option's start
+
+
 def test_decline_survives_the_cap_and_a_lone_option_is_unusable(replies):
     make, calls = replies
     five = {"options": ["Yes, all", "Check a", "Check b", "Check c", "No"]}

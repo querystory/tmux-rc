@@ -1080,6 +1080,11 @@ def _quoted(text, visible: str, *, rows: bool = False) -> int:
     return len(re.findall(exact, _FRAME_BARS_RE.sub("", visible), re.MULTILINE))
 
 
+def _words(text: str) -> list[str]:
+    """`text`'s words, lowercased, without the marks prose puts after them."""
+    return [t.strip(",.;:!?") for t in text.lower().split()]
+
+
 def _invited(reply: str, view: str) -> bool:
     """Whether `reply` reads off one paragraph of `view`: its words whole and in order,
     never assembled across the screen ("merge 415" from "PR 415 was merged … merge 416").
@@ -1092,9 +1097,8 @@ def _invited(reply: str, view: str) -> bool:
     named = any(re.search(r"[\d#]", w) for w in words)
     filler = {"and", "or", ",", *words}
     for paragraph in re.split(r"\n\s*\n", view):
-        tokens = [t.strip(",.;:!?") for t in paragraph.lower().split()]
         i = 0
-        for t in tokens:
+        for t in _words(paragraph):
             if i < len(words) and t == words[i]:
                 i += 1
             elif 0 < i < len(words) and named and not (t in filler or re.search(r"[\d#]", t)):
@@ -1157,9 +1161,8 @@ _REPLIES_SYSTEM = (
     '{"options": [...]} with reply buttons for it: short (under 8 words), distinct, each a '
     "complete reply the user could type. Use an EMPTY list when the question is open-ended "
     "(what, which, how, a choice between alternatives, a request for content). For a "
-    "yes/no question give the natural accept and decline. If it bundles several steps, "
-    'add between them one "Yes, but check with me before <step>" per step, naming only '
-    "steps the question names. The first option accepts; the last declines."
+    "yes/no question give the natural accept and decline. The first option accepts; the "
+    "last declines."
 )
 _replies: dict[str, list[str]] = {}  # by question text: one call per question, not per tick
 
@@ -1700,6 +1703,14 @@ def classify(  # noqa: PLR0913
             and (options := _reply_options(
                 _card_line(question.get("ask"), ASK_MAX) or asked.strip(), replies_fn))):
         question["options"] = options
+    # An offer that begins one of the question's options word for word ("no" beside "No,
+    # wait") is that answer again, which the card already draws as the option's button.
+    if isinstance(question, dict) and isinstance(opts := question.get("options"), list):
+        said = [_words(o) for o in opts if isinstance(o, str)]
+        offers = [o for o in result.pop("offers", ()) if not any(
+            w[:len(_words(o))] == _words(o) for w in said)]
+        if offers:
+            result["offers"] = offers
     if result.get("tool") == "claude" and _tabbed_panel_open(visible):
         # Authoritative over the model, a failed parse included: the screen is a settings
         # panel, so nothing is asked. Only a turn the model saw still running stays running
