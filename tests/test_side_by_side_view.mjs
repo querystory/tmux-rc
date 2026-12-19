@@ -28,7 +28,9 @@ test("compare mode adds the tapped agents to one run", { skip }, async () => {
     await agent("Shell");
     assert.match(await why(), /Shell: takes no opening prompt/);
     await agent("Claude"); await agent("Freehand");
+    const picker = await page.$('[data-model="0"]');
     await page.selectOption('[data-model="0"]', "example/large-2");
+    assert.ok(await picker.evaluate((s) => s.isConnected && s.value === "example/large-2"), "a choice keeps its picker: drawn anew and focused, iOS opens it again");
     await page.selectOption('[data-model="1"]', "example/small-2");
     await page.dispatchEvent("#compare-go", "click");
     assert.equal(await why(), "Write the prompt to send.");
@@ -133,6 +135,16 @@ test("a card names the account chosen for it, and only then", { skip }, async ()
       const d = await (await r.fetch()).json(); d.runs.find((x) => x.pick == null).entries[0].account = "~/.claude-personal"; await r.fulfill({ json: d }); }));
     await page.waitForFunction(() => /Personal/.test(document.querySelector(".sbs-entry h3")?.textContent));
     assert.deepEqual(await page.locator(".sbs-entry h3").allTextContents(), ["OpenCode · Large 2 · Personal", "OpenCode · Small 2", "Codex · GPT Example"]);
+  } finally { await api.close(); }
+});
+
+test("a run named by its long prompt keeps its title to two lines", { skip }, async () => {
+  const api = await demo.startDemo();
+  try {
+    const page = await api.open(demo.PHONE, "light", "#view=compare", undefined, (page) => page.route("**/api/side-by-side", async (r) => {
+      const d = await (await r.fetch()).json(); d.runs.find((x) => x.pick == null).name = "Sort the rows of the table by date, newest first, and keep ties in their order. ".repeat(8); await r.fulfill({ json: d }); }));
+    const h2 = await page.waitForSelector(".sbs-card .landing-head h2:has-text('Sort the rows')");
+    assert.ok(await h2.evaluate((h) => h.clientHeight <= 2.1 * parseFloat(getComputedStyle(h).lineHeight)));
   } finally { await api.close(); }
 });
 

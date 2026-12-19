@@ -1766,6 +1766,7 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 #compare-warn p { display: flex; gap: 8px; margin: 10px 0 0; padding: 10px; border-radius: 9px; background: var(--amber-bg); font-size: 13.5px; } #compare-warn svg { flex: none; color: var(--amber); }
 #compare-go { width: 100%; min-height: 44px; margin-top: 12px; border-radius: 8px; } #compare-go[aria-disabled="true"] { opacity: .45; }
 #compare-why { min-height: 1.4em; margin: 6px 0; color: var(--red); font-size: 13.5px; }
+.sbs-card .landing-head h2 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; } /* the prompt names a run until a session does: Prompt below has it whole */
 .sbs-prompt { margin: 0 0 4px; font-size: 14px; } .sbs-prompt summary { min-height: 36px; align-content: center; color: var(--muted); cursor: pointer; } .sbs-prompt p { margin: 0 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .sbs-now { margin: 4px 0 12px; font-size: 14px; } .sbs-ask-report { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; margin: 0 0 12px; padding: 0 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--fg); }
 /* Its first page's thumbnail is whole, as the pages are what is compared: the width of a narrow card, or beside its words on a wide one (below). Any more are rows. */
