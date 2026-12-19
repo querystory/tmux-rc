@@ -502,6 +502,51 @@ def test_free_text_question_deep_links_to_the_composer(tmp_path, monkeypatch):
     assert sender.payloads[0]["url"].endswith("&compose=1")
 
 
+def test_each_push_a_relay_took_is_logged_for_its_device(monkeypatch):
+    """iOS brings a running home-screen app forward without opening a push's address: the
+    app reads the pushes its own relay took (/api/push/sent), and none that failed to reach
+    it, nor any chat (its tap is the worker's)."""
+    from types import SimpleNamespace
+
+    from fastapi.testclient import TestClient
+
+    from openbus import server
+
+    one, two = (subscription(f"https://web.push.apple.com/Q1/{n}") for n in ("one", "two"))
+
+    class Store:
+        @staticmethod
+        def subscriptions():
+            return [one, two]
+
+        @staticmethod
+        def keys():
+            return push._new_keys()[0], "unused"
+
+        @staticmethod
+        def remove(_endpoint):
+            return False
+
+    def webpush(**kwargs):
+        if kwargs["subscription_info"] is two:
+            raise push.WebPushException("relay down")
+
+    monkeypatch.setattr(push, "webpush", webpush)
+    sender = push.PushSender(Store())
+    for payload in ({"title": "Q", "tag": "block:%1", "url": "/m#pane=%251&from=push"},
+                    {"title": "Chat needs you", "tag": "chat", "url": "/m", "chat": "card"}):
+        assert sender.send(payload)
+    sender.close()  # drains the queue first
+    monkeypatch.setitem(server.app.state._state, "push", SimpleNamespace(sender=sender))
+    def ask(endpoint):
+        return TestClient(server.app).post("/api/push/sent", json={"endpoint": endpoint}).json()
+    answer = ask(one["endpoint"])
+    took = [(d["tag"], d["url"]) for d in answer["sent"]]
+    assert took == [("block:%1", "/m#pane=%251&from=push")]
+    assert abs(answer["now"] - answer["sent"][0]["at"]) < 60_000  # one clock, in ms
+    assert ask(two["endpoint"])["sent"] == []  # its relay never took it
+
+
 def test_cursor_question_never_focuses_the_text_composer(tmp_path, monkeypatch):
     clock = [100.0]
     watcher = Watcher()
@@ -759,8 +804,8 @@ def _send_app(monkeypatch, watcher):
     monkeypatch.setattr(server.tmux, "send_keys", send)
     monkeypatch.setitem(server.app.state._state, "watcher", watcher)
     client = TestClient(server.app)
-    def tap(token):
-        body = {"keys": "1", "enter": False, "literal": True, "question": token}
+    def tap(token, key="1"):
+        body = {"keys": key, "enter": False, "literal": True, "question": token}
         return client.post("/api/panes/%1/send", json=body)
     def token():
         return client.get("/api/state").json()["panes"][0]["question"]["fp"]
