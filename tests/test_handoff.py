@@ -488,10 +488,14 @@ def test_confinement_symlinks_traversal_and_gemini_live_home(tmp_path, monkeypat
     with pytest.raises(ValueError, match=r"outside|symlink"):
         handoff.extract_source(_pane(cwd=str(tmp_path)), "claude", session=sess)
 
-    # Freehand never trusts startup --resume argv (stale after /resume); symlinked file is refused
+    # Freehand never trusts startup --resume argv (stale after /resume); when a live open fd in
+    # the session folder proves the conversation, BOTH escaping symlinks (rejected by
+    # _resolve_freehand_dir's accounts.confined) AND in-root symlinks to another session's
+    # transcript (rejected by _freehand_turns' _confine_files) MUST be refused.
     fh_home = tmp_path / "fh-home"
     sess_dir = fh_home / "sessions" / "sess-1"
     sess_dir.mkdir(parents=True)
+    (sess_dir / "session.json").write_text("{}")
     (sess_dir / "transcript.json").symlink_to(outside)
     monkeypatch.setattr(handoff, "_capture_screen", lambda _id: ("screen fallback", False))
     live_fh = handoff.LiveAgent("freehand", 5002, "11")
@@ -501,9 +505,46 @@ def test_confinement_symlinks_traversal_and_gemini_live_home(tmp_path, monkeypat
         "freehand\0--resume\0sess-1\0" if what == "cmdline" else ""
     ))
     assert handoff._resolve_freehand_dir(live_fh) == ("", None, None)
-    src = handoff.extract_source(fh_pane, "freehand", agent=live_fh)
+    with monkeypatch.context() as mp_sym:
+        mp_sym.setattr(handoff, "_open_fd_match", lambda _a, root, _s: (
+            sess_dir / "session.json" if root == fh_home / "sessions" else None
+        ))
+        # (1) Escaping symlink refused by accounts.confined inside _resolve_freehand_dir
+        assert handoff._resolve_freehand_dir(live_fh) == ("", None, None)
+        # (2) In-root symlink to another session's transcript passes _resolve_freehand_dir,
+        #     then MUST be refused by _freehand_turns / _confine_files!
+        other_sess = fh_home / "sessions" / "other-sess"
+        other_sess.mkdir()
+        (other_sess / "transcript.json").write_text(json.dumps({
+            "items": [{"role": "user", "content": "OTHER SESSION PRIVATE"}],
+        }))
+        (sess_dir / "transcript.json").unlink()
+        (sess_dir / "transcript.json").symlink_to(other_sess / "transcript.json")
+        assert handoff._resolve_freehand_dir(live_fh)[0] == "sess-1"
+        src = handoff.extract_source(fh_pane, "freehand", agent=live_fh)
     assert src.turns == () and src.transcript_paths == ()
-    assert src.evidence_kind == "screen"
+    assert src.evidence_kind == "screen" and "OTHER SESSION PRIVATE" not in src.screen_tail
+
+    # Antigravity never trusts stale --conversation argv after switching conversations: with a
+    # valid saved A transcript, unchanged --conversation A argv, and no open transcript fd,
+    # handoff MUST fall back to screen and never include A's saved text.
+    agy_home = tmp_path / "agy-home"
+    agy_t = (agy_home / ".gemini" / "antigravity-cli" / "brain" / "agy-conv-a"
+             / ".system_generated" / "logs" / "transcript.jsonl")
+    agy_t.parent.mkdir(parents=True)
+    agy_t.write_text(json.dumps({"type": "USER_INPUT", "content": "AGY A SECRET"}) + "\n")
+    live_agy = handoff.LiveAgent("antigravity", 5003, "12")
+    agy_pane = _pane(cwd=str(tmp_path), cmd="antigravity")
+    with monkeypatch.context() as mp_agy:
+        mp_agy.setattr(handoff, "_proc_env", lambda _pid, _keys: {"HOME": str(agy_home)})
+        mp_agy.setattr(tmux, "proc_read", lambda _p, what: (
+            "antigravity\0--conversation\0agy-conv-a\0" if what == "cmdline" else ""
+        ))
+        mp_agy.setattr(handoff, "_open_fd_match", lambda *_a: None)
+        assert handoff._resolve_agy_transcript(live_agy) == ("", None)
+        agy_src = handoff.extract_source(agy_pane, "antigravity", agent=live_agy)
+    assert agy_src.session_id == "" and agy_src.evidence_kind == "screen"
+    assert agy_src.turns == () and "AGY A SECRET" not in str(agy_src.turns)
 
     # Freehand pane with FREEHAND_HOME unset ignores daemon's FREEHAND_HOME even if same ID exists
     daemon_fh = tmp_path / "daemon-fh"
@@ -680,16 +721,18 @@ def test_git_context_status_unknown_and_oversized_sections_preserve_closing(tmp_
     assert ctx["filters_disabled"] is True
     assert not marker.exists()
 
-    # Global Git config filter (outside the repo) MUST also stay disabled and mark worktree
-    # results incomplete rather than authoritative when Git rechecks an attributed file.
+    # Global Git config filter (under a temp HOME inherited by tmux.safe_env, even on clean CI
+    # runners with no system/global Git LFS) MUST stay disabled and mark worktree results
+    # incomplete rather than authoritative when Git rechecks an attributed file.
     global_marker = tmp_path / "global-filter-ran"
-    global_cfg = tmp_path / "gitconfig"
-    global_cfg.write_text(
+    fake_home = tmp_path / "fake-home"
+    fake_home.mkdir()
+    (fake_home / ".gitconfig").write_text(
         f"[filter \"globevil\"]\n\tclean = sh -c 'touch {global_marker}; cat'\n",
     )
     repo_glob = tmp_path / "repo-glob"
     repo_glob.mkdir()
-    glob_env = {**git_env, "GIT_CONFIG_GLOBAL": str(global_cfg), "GIT_CONFIG_NOSYSTEM": "1"}
+    glob_env = {**git_env, "HOME": str(fake_home), "XDG_CONFIG_HOME": str(fake_home / ".config")}
     subprocess.run(["git", "init", "-b", "main"], cwd=repo_glob, check=True, env=glob_env)
     (repo_glob / "blob.dat").write_text("pointer-v1\n")
     (repo_glob / ".gitattributes").write_text("*.dat filter=globevil\n")
@@ -700,11 +743,22 @@ def test_git_context_status_unknown_and_oversized_sections_preserve_closing(tmp_
     subprocess.run(["git", "commit", "-m", "add blob"], cwd=repo_glob, check=True, env=glob_env)
     # Touch mtime/content so git MUST recheck blob.dat against the index
     (repo_glob / "blob.dat").write_text("hydrated-v1\n")
+    seen_glob_envs: list[dict[str, str]] = []
+    real_run = subprocess.run
+
+    def capture_glob_env(cmd, *a, **kw):
+        if "status" in cmd:
+            seen_glob_envs.append(dict(kw.get("env") or {}))
+        return real_run(cmd, *a, **kw)
+
     with monkeypatch.context() as mp_glob:
-        mp_glob.setenv("GIT_CONFIG_GLOBAL", str(global_cfg))
-        mp_glob.setenv("GIT_CONFIG_NOSYSTEM", "1")
+        mp_glob.setenv("HOME", str(fake_home))
+        mp_glob.setenv("XDG_CONFIG_HOME", str(fake_home / ".config"))
+        mp_glob.delenv("GIT_CONFIG_GLOBAL", raising=False)
+        mp_glob.setattr(subprocess, "run", capture_glob_env)
         ctx_glob = handoff.git_context(str(repo_glob))
     assert ctx_glob["branch"] == "main" and ctx_glob["filters_disabled"] is True
+    assert any("filter.globevil.clean" in e.values() for e in seen_glob_envs)
     assert not global_marker.exists()
     rendered_glob = handoff.render_brief(
         handoff.Source("claude", SID, str(repo_glob), "Blob", (), (("user", "check"),), "", 20),
