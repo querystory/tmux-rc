@@ -192,3 +192,5 @@ def test_a_bucket_rules_out_a_number_named_before_its_repositorys_newest_opened(
     bucket.export.source, bucket.export.newest["example-org/orchard"] = "gs://b", (4, "")
     bucket.export.newest[garden] = (1, "2026-01-0")  # half a date: the numbers decide
     assert bucket.export.ruled_out(garden, 3, since=new + 1)  # nearer orchard's #4
+    bucket.export.newest[garden] = (1, "2026-01-01T00:00:00Z")  # a date overrides that guess
+    assert not bucket.export.ruled_out(garden, 3, since=new + 1)

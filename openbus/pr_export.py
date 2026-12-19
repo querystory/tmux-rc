@@ -102,7 +102,8 @@ class Export:
     def ruled_out(self, repo: str, number: int, since: float | None = None) -> bool:
         """Whether a number the export doesn't list is no PR of `repo` (a bare "#N" about another
         filed under it, or an issue). The export is late, never missing one: so if it passed the
-        number, or the newest opened after `since`; else, a guess, if another's newest is nearer."""
+        number; given `since` and a bucket's dated newest, if that opened after; else, a guess, if
+        another's newest is nearer."""
         if (mine := self.newest.get(repo.lower())) is None or number <= mine[0]:
             return mine is not None
         with suppress(ValueError):  # an unknown time proves nothing; a folder's half written?
