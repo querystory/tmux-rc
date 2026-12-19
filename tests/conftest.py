@@ -16,6 +16,7 @@ def _vertex_project(monkeypatch):
     monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "test-project")
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)  # likewise: never the dev's key
     monkeypatch.delenv("TMUXRC_SCRATCH_DIR", raising=False)  # nor the scratch agent shells export
+    monkeypatch.delenv("TMUXRC_SUMMARY_LANGUAGE", raising=False)  # nor the dev's summary language
     monkeypatch.setenv("TMUXRC_LIVE_RECORD", "0")  # nor recordings in the dev's state dir
 
 
@@ -33,6 +34,8 @@ def _no_enter_settle(monkeypatch):
     zero by default here. test_send_enter_settle.py opts back in."""
     monkeypatch.setattr(tmux, "_ENTER_SETTLE_S", 0)
     monkeypatch.setattr(watcher, "CONFIRM_SECONDS", 0)  # likewise a new question's recapture
+    monkeypatch.setattr(watcher, "SUMMARY_UNVIEWED_SECONDS",  # never the dev's setting
+                        watcher.SUMMARY_REFRESH_SECONDS)
     # Unit tests never address a real pane. Identity-specific tests override this.
     monkeypatch.setattr(tmux, "pane_pid", lambda pane_id: "1234")
     monkeypatch.setattr(tmux, "at_password_prompt", lambda pane_id: False)

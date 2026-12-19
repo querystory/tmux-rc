@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { renderUsage, renderStrip, staleUsage, byUrgency, shownUsage, moreUsage, HIGH_PCT } from "../web/m/usage.js";
+import { renderUsage, renderStrip, staleUsage, byUrgency, shownUsage, moreUsage, quotaNext, HIGH_PCT } from "../web/m/usage.js";
 
 const w = (window, pct, limit_at = null) => ({ window, pct, limit_at });
 const ACCOUNTS = [
@@ -90,4 +90,43 @@ test("a kept reading's age is said once for the strip, by the oldest", () => {
   const now = Date.now();
   assert.equal(staleUsage([{ as_of: now - 6 * 60e3 }, {}, { as_of: now - 20 * 60e3 }], now), '<small class="usage-stale">as of 20m ago</small>');
   assert.equal(staleUsage([{}], now), "");
+});
+
+test("a Google login's model pool is a series named by its family, on the plain window", () => {
+  const quiet = [{ provider: "antigravity", family: "Gemini", windows: [w("5h", 30)] },
+    { provider: "antigravity", family: "Claude", windows: [w("5h", 5)] }];
+  assert.match(moreUsage(quiet), /title="Quiet: Antigravity · Gemini 5h 30%, Antigravity · Claude 5h 5%">\+2</);
+});
+
+test("two logins of one Google CLI are labelled by email, a lone one and profiles are not", async () => {
+  const { bareNames } = await import("../web/m/accounts.js");
+  const rows = bareNames([{ provider: "gemini", name: "a@example.com", family: "Pro" },
+    { provider: "gemini", name: "b@example.com", family: "Pro" },
+    { provider: "antigravity", name: "a@example.com" }, { provider: "claude" }]);
+  assert.deepEqual(rows.map((a) => a.label), ["a@example.com", "b@example.com", null, undefined]);
+  assert.match(rows[0].chip, /title="a@example.com"/); // the ungrouped meters' only identity
+  assert.equal(rows[2].chip, "");
+});
+
+test("an agy login with its credits off says so on its meter and strip card", () => {
+  const agy = { provider: "antigravity", family: "Gemini", panes: [], credits_off: true, windows: [w("5h", 100)] };
+  for (const render of [renderUsage, renderStrip]) {
+    const el = {};
+    render(el, [agy, { ...agy, credits_off: false }]);
+    assert.equal(el.innerHTML.match(/credits off</g).length, 1); // the note, once
+    assert.equal(el.innerHTML.match(/aria-valuetext="[^"]*credits off/g).length, 1); // and to a screen reader
+  }
+});
+
+test("a quota-blocked agy pane names why from its own login's meters and offers the ADC launcher", () => {
+  const pane = { tool: "antigravity", activity: "quota_blocked", pane_id: "%7" };
+  const later = Date.now() + 3600e3, spent = { ...w("5h", 100), resets_at: later };
+  const login = { provider: "antigravity", family: "Gemini", panes: ["%7"], adc: "Antigravity (gcloud)", windows: [spent, w("7d", 40)] };
+  assert.deepEqual(quotaNext(pane, [login, { ...login, family: "Claude & GPT", windows: [w("5h", 20)], credits_off: true }]),
+    { why: "5h Gemini pool spent · Google One AI credits off", launcher: "Antigravity (gcloud)" });
+  assert.deepEqual(quotaNext(pane, [{ ...login, adc: undefined, windows: [] }]), { why: "", launcher: undefined });
+  assert.equal(quotaNext(pane, [login], later + 1).why, ""); // a cached reading past its reset is spent no more
+  assert.equal(quotaNext(pane, [{ ...login, panes: ["%8"] }]), null); // on ADC already: no metered login
+  assert.equal(quotaNext({ ...pane, activity: "running" }, [login]), null);
+  assert.equal(quotaNext({ ...pane, tool: "claude" }, [login]), null);
 });
