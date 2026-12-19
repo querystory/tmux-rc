@@ -1418,7 +1418,8 @@ async def live_frame(
         h = tmux.frame_id(text, top, screen)  # full digest: a truncated hash could collide
         # a changed frame onto the client's hash and stall the stream
         changed = h != frame
-        if changed or token != (question or None) or under != footer or time.monotonic() >= deadline:
+        if (changed or token != (question or None) or under != footer
+                or time.monotonic() >= deadline):
             _emit_live_round(
                 request,
                 pane_id,
@@ -1432,7 +1433,8 @@ async def live_frame(
             # coming and going (openbus/fit.py), even when that leaves the text unchanged.
             alt = "a" in screen.partition(".")[0]  # the capture says (tmux.capture_rows)
             new = {"text": text, "top": top, "screen": screen} if changed else {}
-            return {"frame": h, "alt": alt, "footer": under, **new, **({"question": token} if token else {})}
+            return {"frame": h, "alt": alt, "footer": under, **new,
+                    **({"question": token} if token else {})}
         await asyncio.sleep(LIVE_CHECK_SECONDS)
 
 
