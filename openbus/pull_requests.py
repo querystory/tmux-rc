@@ -32,9 +32,6 @@ STATES = {"call": "Your call", "ready": "Ready", "notlive": "Not live", "fix": "
 # fetch after it. One the session couldn't do comes back as it was.
 MERGING = 1200
 SHOTS = 6  # screenshots shown of one, the largest changes
-# How far past a repository's newest PR in the export one it doesn't hold can be: issues share
-# the numbers, and this is far more of both than a repository opens while the export is behind.
-AHEAD = 1000
 DECIDE = ("call", "ready")  # the user's move
 
 
@@ -244,9 +241,12 @@ class Board:
     def _new(self, key: tuple[str, int]) -> bool:
         """Whether a pane's PR the export doesn't hold can be one opened since it was written.
         The export is behind, never missing one: a number it passed is no PR of that repository
-        but an issue, or another's PR the model filed under the pane's own (a bare "#N")."""
-        newest = self.export.newest.get(key[0])
-        return newest is None or newest < key[1] <= newest + AHEAD
+        but an issue. One past it that is nearer another repository's newest is that one's PR,
+        the model filed under the pane's own (a bare "#N"); issues share the numbers, so a gap
+        alone proves nothing."""
+        newest, (repo, n) = self.export.newest, key
+        return (mine := newest.get(repo)) is None or (n > mine and not any(
+            0 <= m - n < n - mine for r, m in newest.items() if r != repo))
 
     def _shown(self, repo: str, states: list[dict]) -> set[int]:
         """The repository's PRs whose screenshots are shown: open, on a pane, with some moved."""
@@ -306,7 +306,8 @@ class Board:
         self._found = {k: f for k, f in found.items() if f["state"] == "OPEN"}
         # One on no pane that the export doesn't list may be long finished: forgotten, unless
         # the export couldn't be read.
-        gone = self._finished | (set() if self._failed else tracked.keys() - found.keys())
+        gone = self._finished | (set() if self._failed else
+                                 tracked.keys() - found.keys() - on_panes.keys())
         keep = {f"{k[0]}#{k[1]}": sid for k, sid in tracked.items() if k not in gone}
         if keep != load(self.store, {}):
             save(self.store, keep)
