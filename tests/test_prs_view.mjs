@@ -31,6 +31,8 @@ test("a ready PR with no session open sends nothing until one is chosen, which i
       await page.click("#send-cancel");
     }
     assert.equal(await line(377).getByRole("button", { name: "Resume its session" }).count(), 1);
+    await line(377).locator(".pr-name b").click({ force: true }); // a tap on the title: the row's cover button takes it, shutting the line
+    assert.equal(await line(377).getByRole("button", { name: "Resume its session" }).count(), 0);
   } finally { await demo.close(); }
 });
 
@@ -126,7 +128,7 @@ test("a repository that can't be fetched is named on the page and in its entry, 
       await route.fulfill({ json: data });
     }));
     const line = page.locator(".prs-view article", { hasText: "#398" }), said = line.locator(".pr-late"), again = () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-    await line.locator("[data-pr-open]").click();
+    await line.locator(".pr-name b").click({ force: true });
     assert.equal(await page.textContent(".pr-behind"), "Lines may be old. Can't update from GitHub: example-org/shop-api (last 3 h ago).");
     assert.equal(await said.textContent(), "These lines may be old. Can't update example-org/shop-api from GitHub (last 3 h ago).");
     const link = line.getByRole("link", { name: "on GitHub" });
@@ -161,7 +163,7 @@ test("a question's pull request opens where it is asked, and reads a file's chan
     assert.match(await page.locator("#ask-link > a").textContent(), /Refund button/); // still its link, with nothing to open
     assert.match(await page.locator("#pr-links > *").first().textContent(), /Refund button|Partial refunds/);
     assert.equal(await page.locator("#ask-link .pr-do button").count(), 0); // the question has its own answers
-    await entry.locator("[data-pr-open]").click();
+    await entry.locator(".pr-name b").click({ force: true });
     assert.equal(await page.locator("#pr-links .pr-body").count(), 0); // open there, not in the list under it
     assert.equal(diffs.length, 0);
     const file = entry.locator(".pr-file").first();
