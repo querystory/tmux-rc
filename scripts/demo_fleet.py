@@ -503,8 +503,11 @@ def pr_lines(prs):
 
 # Side-by-side runs (openbus/side_by_side.py): one harness on two models, and another one,
 # two of them done with their reports in scratch (SCRATCH) and one still at work; and an
-# older run, so the view lists them.
+# older run, so the view lists them. The website's demo (TMUXRC_DEMO_GRAPH=1) has instead of
+# the first one prompt on three agents, each with the prototype it built (showcase_run).
 _RUN = "3c9e51d0"
+_SHOWCASE = "5d27b9e4"
+WEBSITE = os.environ.get("TMUXRC_DEMO_GRAPH") == "1"
 
 
 def _run_entry(n: int, icon: str, label: str, model: str | None, ran: str, pane: int,
@@ -515,51 +518,93 @@ def _run_entry(n: int, icon: str, label: str, model: str | None, ran: str, pane:
             "pane": f"%{pane}", "birth": None, "started": NOW - 1500}
 
 
-def side_by_side_runs() -> list[dict]:
+def _entry(n: int, icon: str, label: str, model: str | None, ran: str, title: str,
+           *more) -> dict:
+    """An entry working in the pane of that title."""
     titles = [line.split("|")[3] for line in ROWS.splitlines()]
-    def entry(n: int, icon: str, label: str, model: str | None, ran: str, title: str,
-              *more) -> dict:
-        return _run_entry(n, icon, label, model, ran, titles.index(title) + 1, *more)
+    return _run_entry(n, icon, label, model, ran, titles.index(title) + 1, *more)
+
+
+def side_by_side_runs() -> list[dict]:
     return [{"id": "8a41f2c7", "prompt": "Make every heading in the reference pages linkable.",
              "repo": "/work/docs-site", "base": "52e0b7a913", "from": "main", "uncommitted": 0,
              "created": NOW - 10800, "pick": 0, "entries": [
-                 entry(1, "opencode", "OpenCode", None, "Large 2", "api reference regen", None,
-                       "8a41f2c7", "docs-site"),
-                 entry(2, "omp", "omp", None, "Small 2", "changelog bot", None, "8a41f2c7",
-                       "docs-site")]},
-            {"id": _RUN, "prompt": ("Importing an empty CSV throws. Make it import zero rows, "
+                 _entry(1, "opencode", "OpenCode", None, "Large 2", "api reference regen", None,
+                        "8a41f2c7", "docs-site"),
+                 _entry(2, "omp", "omp", None, "Small 2", "changelog bot", None, "8a41f2c7",
+                        "docs-site")]},
+            showcase_run() if WEBSITE else {
+             "id": _RUN, "prompt": ("Importing an empty CSV throws. Make it import zero rows, "
                                     "and add a test."),
              "repo": "/work/shop-api", "base": "7be41c09d2", "from": "main", "uncommitted": 0,
              "created": NOW - 1500, "pick": None, "entries": [
-                 entry(1, "opencode", "OpenCode", "example/large-2", "Large 2", "log triage",
-                       "$0.31") | {
+                 _entry(1, "opencode", "OpenCode", "example/large-2", "Large 2", "log triage",
+                        "$0.31") | {
                            "name": "Empty CSV import fix",
                            "work": {"seconds": 372, "tokens": 118_400}},
-                 entry(2, "opencode", "OpenCode", "example/small-2", "Small 2",
-                       "invoice parser", "$0.04") | {
+                 _entry(2, "opencode", "OpenCode", "example/small-2", "Small 2",
+                        "invoice parser", "$0.04") | {
                            "made": {"csv-edge-cases": 0},
                            "work": {"seconds": 211, "tokens": 64_000}},
-                 entry(3, "codex", "Codex", None, "GPT Example", "dependency audit")]}]
+                 _entry(3, "codex", "Codex", None, "GPT Example", "dependency audit")]}]
+
+
+def showcase_run() -> dict:
+    """The website's comparison: three agents asked for one prototype, each page in SHOWCASE."""
+    def made(n: int, icon: str, label: str, ran: str, title: str, cost: str | None,
+             seconds: int, tokens: int) -> dict:
+        return _entry(n, icon, label, None, ran, title, cost, _SHOWCASE, "status-page") | {
+            "work": {"seconds": seconds, "tokens": tokens}}
+    return {"id": _SHOWCASE, "prompt": (
+                "Prototype a service map for the status page: every service a node, failing ones "
+                "first, and a tap on one shows its last deploy and open alerts. Invented data, "
+                "one page."),
+            "repo": "/work/status-page", "base": "e19c40b7a2", "from": "main", "uncommitted": 0,
+            "created": NOW - 1500, "pick": None, "entries": [
+                made(1, "claude", "Claude", "Opus Example", "rss digest", "$1.12", 494, 61_800)
+                | {"name": "Service map prototype"},
+                made(2, "codex", "Codex", "GPT Example", "tokenizer bench", None, 611, 88_300),
+                made(3, "antigravity", "Antigravity", "Gemini Example", "competitor scan", None,
+                     342, 47_500)]}
 
 
 def quick_read() -> dict:
-    """What a quick read of that run says: its third agent has nothing to read yet."""
+    """What a quick read of the run says: of the CSV run, whose third agent has nothing to read
+    yet, or in the website's demo of showcase_run."""
     def finding(kind: str, question: str, point: str, *answers: tuple[str, str] | None) -> dict:
         return {"kind": kind, "question": question, "point": point, "answers": [
-            *(a and {"answer": a[0], "quote": a[1]} for a in answers), None]}
+            a and {"answer": a[0], "quote": a[1]} for a in answers]}
+    if WEBSITE:
+        return {"unread": [], "cut": [], "findings": [
+            finding("differ", "How does the map show a service's health?",
+                    "Each prototype shows health a different way.",
+                    ("Node size and colour", "Failing services lead as large nodes"),
+                    ("A list, worst first", "Every service a row, worst first"),
+                    ("Red dependency edges", "the edge to failing search in red")),
+            finding("differ", "Does it show the last deploy?", "Only one shows a deploy.",
+                    ("Yes, v4.2.1 at 14:02", "Last deploy v4.2.1, 14:02"),
+                    ("No, its last change", "with when each last changed"), None),
+            finding("agree", "Is checkout-api failing?", "checkout-api is failing.",
+                    ("Yes", "checkout-api Failing for 12m"), ("Yes", "checkout-api Failing 2m ago"),
+                    ("Yes", "checkout-api is failing. Everything it calls")),
+            finding("some", "What alerts are open on checkout-api?",
+                    "checkout-api has alerts open on error rate, p99 and queue depth.",
+                    ("Three", "3 open alerts: error rate, p99, queue depth"), None, None)],
+            "opinion": {"entry": 0, "why": "It shows the failing services first, beside the "
+                                           "selected one's last deploy and alerts."}}
     return {"unread": [2], "cut": [], "findings": [
         finding("differ", "Where are blank lines dropped?", "Blank lines go at different steps.",
                 ("Before mapping rows", "now drops blank lines before mapping rows"),
-                ("After the split", "Blank rows are filtered out after the split")),
+                ("After the split", "Blank rows are filtered out after the split"), None),
         finding("differ", "Is there a new test?", "Only one change comes with a test.",
                 ("Yes", "The new test, an empty file has no rows, passes"),
-                ("No", "No test was added")),
+                ("No", "No test was added"), None),
         finding("agree", "What does an empty file import?", "An empty file imports zero rows.",
                 ("Zero rows", "so an empty file gives []"),
-                ("Zero rows", "so an empty file imports zero rows")),
+                ("Zero rows", "so an empty file imports zero rows"), None),
         finding("some", "What does a blank line at the end do?",
                 "A blank line at the end no longer adds a row.",
-                None, ("Adds no row", "Blank line at the end | 1 extra row | Right"))],
+                None, ("Adds no row", "Blank line at the end | 1 extra row | Right"), None)],
         "opinion": {"entry": 0, "why": "It comes with a test that would catch the same bug again."}}
 
 
@@ -849,6 +894,15 @@ blank lines; a new test covers an empty file.
 side-by-side-3c9e51d0-2-opencode|12,11|%44|Empty CSV now imports nothing|Blank rows are \
 filtered after the split. No test added.
 csv-edge-cases|14,13|%44|CSV edge cases, before and after|Six odd files and what each imports."""
+SHOWCASE_SCRATCH = """
+side-by-side-5d27b9e4-1-claude|17,16|%43|Service map: failing first|Failing services lead as \
+large nodes, beside the selected one's last deploy and alerts.
+side-by-side-5d27b9e4-2-codex|15,14|%18|Service map as a ranked list|Every service a row, worst \
+first, with when each last changed.
+side-by-side-5d27b9e4-3-antigravity|20,19|%38|Service map with dependencies|What checkout-api \
+calls; its edge to the failing search is red."""
+if WEBSITE:  # showcase_run's pages
+    SCRATCH += SHOWCASE_SCRATCH
 # Published copies (scratch_publish): one served, one whose last copy failed.
 SCRATCH_PUBLISHED = {
     "cost-breakdown": {"publish": "https://example-org.github.io/scratch/cost-breakdown/"},
@@ -877,7 +931,46 @@ _REPORT = """\
 
 {then}
 """
-PAGES = {"side-by-side-3c9e51d0-1-opencode": ("index.md", _REPORT.format(
+# Services for showcase_run's prototypes: name, state (0 failing, 1 degraded, 2 healthy).
+_SERVICES = [("checkout-api", 0), ("search", 0), ("payments", 1), ("cart", 2), ("auth", 2),
+             ("catalog", 2), ("images", 2), ("orders", 2), ("email", 2)]
+_HUE = ["#d64545", "#e0a21b", "#2f9e66"]
+_PROTO = ("<!doctype html><style>body{font:26px/1.4 system-ui,sans-serif;margin:28px auto;"
+          "max-width:1180px;color:#1f2a24}h1{font-size:40px;margin:0 0 4px}text{font-size:14px}"
+          ".p{border:1px solid #d5dcd8;border-radius:14px;padding:14px 18px}</style>")
+_ROWS = "".join(f'<tr><td><b style="color:{_HUE[s]}">&#9679;</b> {n}</td>'
+                f'<td>{["Failing", "Degraded", "Healthy"][s]}</td><td>{2 + i * 3}m ago</td></tr>'
+                for i, (n, s) in enumerate(_SERVICES))
+_RING = [(380, 150), *((380 + round(170 * math.cos(a)), 150 + round(110 * math.sin(a)))
+                       for a in (i / 8 * math.tau for i in range(8)))]
+
+
+def _nodes(spots: list[tuple[int, int]], big: int, small: int) -> str:
+    """Each service a circle at its spot, a failing one `big` and the rest `small`."""
+    return "".join(f'<circle cx="{x}" cy="{y}" r="{small if s else big}" fill="{_HUE[s]}"/>'
+                   f'<text x="{x}" y="{y + big + 16}" text-anchor="middle">{n}</text>'
+                   for (x, y), (n, s) in zip(spots, _SERVICES, strict=True))
+
+
+_EDGES = "".join(f'<line x1="380" y1="150" x2="{x}" y2="{y}" stroke-width="2" '
+                 f'stroke="{"#c8d1cc" if i else "#d64545"}"/>'
+                 for i, (x, y) in enumerate(_RING[1:]))  # from checkout-api; to search, red
+PAGES = {"side-by-side-5d27b9e4-1-claude": ("index.html", f"""\
+{_PROTO}<h1>Service map: failing first</h1><p>Failing services lead as large nodes: \
+2 failing, 1 degraded, 6 healthy. checkout-api selected.</p>
+<div style="display:flex;gap:20px"><svg viewBox="0 0 560 260" width="68%">
+{_nodes([(60 + i % 5 * 110, 50 + i // 5 * 120) for i in range(9)], 38, 26)}</svg>
+<div class="p"><b>checkout-api</b><p style="color:#d64545">Failing for 12m</p><p>Last deploy \
+v4.2.1, 14:02</p><p>3 open alerts: error rate, p99, queue depth</p></div></div>
+"""), "side-by-side-5d27b9e4-2-codex": ("index.html", f"""\
+{_PROTO}<h1>Service map as a ranked list</h1><p>Every service a row, worst first, \
+with when each last changed.</p>
+<table style="width:100%;border-collapse:collapse" cellpadding="6">{_ROWS}</table>
+"""), "side-by-side-5d27b9e4-3-antigravity": ("index.html", f"""\
+{_PROTO}<h1>Service map with dependencies</h1><p>checkout-api is failing. Everything it \
+calls, with the edge to failing search in red.</p>
+<svg viewBox="0 0 760 300" width="100%">{_EDGES}{_nodes(_RING, 16, 16)}</svg>
+"""), "side-by-side-3c9e51d0-1-opencode": ("index.md", _REPORT.format(
     title="Empty CSV: zero rows, with a test",
     did="`parse` now drops blank lines before mapping rows, so an empty file gives `[]`.",
     then="The new test, *an empty file has no rows*, passes with the other 14.")),
