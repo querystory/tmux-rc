@@ -858,6 +858,7 @@ def test_an_antigravity_account_is_a_dir_its_flag_runs_on(client, home, monkeypa
     (bin_dir / "agy").write_text('#!/bin/sh\necho "$SSH_TTY $*"\n')
     (bin_dir / "agy").chmod(0o755)
     path = {**os.environ, "PATH": f"{bin_dir}:/usr/bin:/bin"}
+    assert antigravity.pinnable("agy -p 'Explain --gemini_dir'")  # a prompt, not the flag
     for launcher in ("exec agy --model m", "X=1  ~/bin/agy --model m"):  # any form sh runs
         out = subprocess.run(accounts.command("antigravity", work, launcher), check=True,
                              text=True, capture_output=True, env=path).stdout
@@ -871,7 +872,7 @@ def test_an_antigravity_account_is_a_dir_its_flag_runs_on(client, home, monkeypa
     assert [antigravity.flag(a) for a in (["agy", "--gemini_dir", "/a"], ["agy", "-gemini_dir=/b"],
                                           ["agy", "-r", "x"])] == ["/a", "/b", None]
     for fixed in ("AGY_ADC_AUTH=true agy", f"agy --gemini_dir={work}", "agy | tee x", 'agy "--"',
-                  "agy --gemini_'dir'=/x", "sh -c 'exec env AGY_ADC_AUTH=true agy'"):
+                  "agy --gemini_'dir'=/x", "sh -c 'exec env AGY_ADC_\"AUTH\"=true agy'"):
         assert S._launcher({"label": "x", "command": fixed, "icon": "antigravity",
                             "provider": "antigravity"})["provider"] == ""
     r = client.post("/api/windows", json={"session": "work", "launcher": "Antigravity",
