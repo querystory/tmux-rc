@@ -898,4 +898,4 @@ def test_an_audio_rate_limit_does_not_end_the_session():
     voice = {"type": "session.output_audio.delta", "delta": base64.b64encode(bytes(4)).decode()}
     s = session([limited, voice])
     asyncio.run(drain(s))
-    assert [m["type"] for m in s.browser.messages] == ["audio"]
+    assert [(m["type"], m["continuous"]) for m in s.browser.messages] == [("audio", True)]
