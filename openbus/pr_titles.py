@@ -127,10 +127,7 @@ class PRTitles:
                 info = None if future.cancelled() else future.result()
                 old = self._cache.get(key, (0, None))[1]
                 self._cache.pop(key, None)
-                # A lookup that proves nothing keeps what was known, but not an absence: a
-                # PR named again since may exist now, and shows until it is disproved anew.
-                keep = None if (old or {}).get("state") == "MISSING" else old
-                self._cache[key] = (now + (900 if info else 60), info or keep)
+                self._cache[key] = (now + (900 if info else 60), info or old)
                 del self._pending[key]
         while len(self._cache) > 512:
             del self._cache[next(iter(self._cache))]
@@ -141,10 +138,11 @@ class PRTitles:
                 continue
             key = (pr["repo"].lower(), pr["number"])
             expires, info = self._cache.get(key, (0, None))
-            # One named since its absence was proven shows, unknown, until checked again.
+            # One named since its absence was proven shows, unknown, and is checked for that
+            # mention when the entry is next due; the absence stands for older mentions.
             if (info or {}).get("state") == "MISSING" \
                     and (pr.get("seen") or 0) > (info.get("seen") or 0):
-                expires, info = 0, None
+                info = None
             if (not self._closed and expires <= now and key not in self._pending
                     and len(self._pending) < 2):
                 try:

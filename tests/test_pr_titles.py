@@ -1,5 +1,6 @@
 from concurrent.futures import Future
 
+from openbus import pr_titles
 from openbus.pr_titles import PRTitles, fetch_pr, shown
 
 
@@ -192,10 +193,27 @@ def test_a_missing_pr_is_dropped_and_a_failed_lookup_keeps_the_link():
         cache._pending[(pr["repo"], pr["number"])] = future
     assert cache.enrich(prs) == prs[1:]
     assert cache.enrich(prs) == prs[1:]  # the model naming it again does not bring it back
-    named = {**prs[0], "seen": 5.0}  # but naming it after its absence was proven does
-    assert cache.enrich([named]) == [named]
-    cache._cache[(named["repo"], 9041)] = (float("inf"), {"state": "MISSING", "seen": 5.0})
-    assert cache.enrich([named]) == []  # until it is disproved for that mention too
+
+
+def test_an_absence_hides_older_mentions_and_a_newer_one_is_checked_again(monkeypatch):
+    """One export can disprove a mention older than its newest PR and say nothing of a newer."""
+    monkeypatch.setattr(pr_titles, "fetch_pr", lambda _repo, _number, _stop, seen: (
+        {"title": None, "state": "MISSING"} if seen < 10 else None))
+    cache = PRTitles()
+    older, newer = ({"repo": "o/r", "number": 7, "seen": seen} for seen in (5.0, 20.0))
+
+    def settled(prs):
+        cache.enrich(prs)
+        for future in list(cache._pending.values()):
+            future.result()
+        return cache.enrich(prs)
+
+    assert settled([older]) == []
+    assert cache.enrich([older, newer]) == [newer]  # shown, unknown, while not yet due
+    cache._cache[("o/r", 7)] = (0, cache._cache[("o/r", 7)][1])  # due
+    assert settled([newer]) == [newer]  # checked for it: proves nothing
+    assert cache.enrich([older, newer]) == [newer]  # and the older one stays disproved
+    cache.close()
 
 
 def test_merged_and_closed_prs_keep_their_state_unread_and_are_not_shown():
