@@ -15,6 +15,7 @@ test("a ready PR with no session open sends nothing until one is chosen, which i
       await route.fulfill({ json: data });
     }));
     const line = (n) => page.locator("article", { hasText: `#${n}` }), what = () => page.textContent("#send-what");
+    for (const n of [377, 412, 81]) await line(n).locator("[data-pr-open]").click(); // its Merge is in the opened line
     await line(377).getByRole("button", { name: "Merge" }).click();
     await page.waitForTimeout(700); // past the half second Send always waits
     assert.match(await what(), /to which session\?$/);
@@ -29,8 +30,36 @@ test("a ready PR with no session open sends nothing until one is chosen, which i
       assert.ok((await what()).endsWith(`to ${to}?`), await what());
       await page.click("#send-cancel");
     }
-    await line(377).locator('[data-pr-open]').click();
     assert.equal(await line(377).getByRole("button", { name: "Resume its session" }).count(), 1);
+  } finally { await demo.close(); }
+});
+
+test("a long press selects Ready lines, and Merge sends each to its own session after a confirm by session", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
+  const demo = await browser.startDemo();
+  try {
+    const sent = [];
+    const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, (p) => p.on("request", (r) => r.url().endsWith("/compose") && sent.push(r.url())));
+    const line = (n) => page.locator(".prs-view article", { hasText: `#${n}` }), bar = page.locator(".pr-pick");
+    await line(414).waitFor();
+    assert.deepEqual([await line(414).locator(".pr-s, .pr-do button, .pr-from a").count(), await line(398).locator(".pr-s").count()], [0, 1]); // a disc, not the pill, Merge or the session
+    await line(414).locator("a.pr-disc").click(); // the disc opens its session
+    await page.waitForFunction(() => location.hash.includes("pane=%2548"));
+    await page.goBack();
+    const at = await line(414).locator(".pr-name").boundingBox();
+    await page.mouse.move(at.x + 40, at.y + 8); await page.mouse.down(); await page.waitForTimeout(700); await page.mouse.up();
+    assert.equal(await page.locator(".prs-view .pr-body").count(), 0); // the press picked it, opened nothing
+    await line(413).locator(".pr-name").click();
+    await line(412).locator("a.pr-disc").click(); // in select mode the disc is a tick
+    await line(398).locator(".pr-name").click(); // not Ready: dimmed, and not picked
+    assert.deepEqual([await bar.locator("span").textContent(), await bar.locator("[data-pick=merge]").textContent(), await page.locator(".pr-picked").count()], ["3 selected", "Merge 3", 3]);
+    await bar.locator("[data-pick=merge]").click();
+    const groups = await page.locator(".pr-confirm section").evaluateAll((all) => all.map((s) => [s.querySelector("h3").textContent, [...s.querySelectorAll("p")].map((p) => p.textContent.match(/#\d+/)[0]).sort()]));
+    assert.deepEqual(groups.toSorted(), [["e2e triage", ["#412"]], ["refunds", ["#413", "#414"]]].toSorted()); // #413 and #414 are both refunds'
+    await page.click(".pr-confirm [data-pick=go]");
+    await page.waitForFunction(() => document.querySelectorAll(".pr-picked").length === 0);
+    assert.ok(await bar.isHidden());
+    for (let i = 0; sent.length < 3 && i < 100; i++) await page.waitForTimeout(100); // sent one after another
+    assert.deepEqual(sent.map((url) => decodeURIComponent(url).match(/%\d+/)[0]).sort(), ["%48", "%48", "%9"]); // one merge each, to its own session
   } finally { await demo.close(); }
 });
 

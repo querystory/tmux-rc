@@ -1870,23 +1870,46 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 .pr-diff span { display: block; padding: 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .diff-add { background: color-mix(in oklab, var(--accent) 14%, transparent); } .diff-del { background: color-mix(in oklab, var(--red) 12%, transparent); } .diff-at { color: var(--muted); }
 .pr-none { padding: 24px 0; }
+/* The page's lines (prs.js): a Ready one's session disc in its pill's place, a tick in select mode;
+   its moves and session are in the opened line, so nothing takes width from the title. */
+.prs-view :is(.pr-do, .pr-from) { display: none; }
+.prs-view .pr-row { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; } /* a long press selects */
+.pr-disc { position: relative; z-index: 1; flex: none; align-self: center; display: inline-grid; place-items: center; width: 22px; height: 22px; border: 1px solid var(--line); border-radius: 50%; box-sizing: border-box; background: var(--surface); color: var(--muted); }
+.pr-disc > * { grid-area: 1 / 1; }
+a.pr-disc::after { content: ""; position: absolute; inset: -11px -10px; } /* a finger's size */
+.pr-disc .pane-icon, .pr-go .pane-icon { width: 20px; height: 20px; }
+.pr-disc .pane-icon > img:first-child, .pr-go .pane-icon > img:first-child { padding: 2px; }
+:is(.pr-disc, .pr-go) .model-badge, .pr-disc > svg:last-child, .picking .pr-row .pr-disc > :not(:last-child) { display: none; }
+.picking .pr-row .pr-disc { border: 2px solid var(--muted); color: #fff; } .picking .pr-row .pr-disc > svg:last-child { display: block; visibility: hidden; }
+.picking .pr-picked .pr-row .pr-disc { border-color: var(--accent); background: var(--accent); } .picking .pr-picked .pr-row .pr-disc > svg:last-child { visibility: visible; }
+.pr-picked > .pr-row { background: var(--accent-bg); box-shadow: -14px 0 0 var(--accent-bg), 14px 0 0 var(--accent-bg); }
+.picking .pr-entry:not(:has(.pr-disc)) { opacity: .4; }
+.pr-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.pr-go { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px 0 8px; border: 1px solid var(--line); border-radius: 6px; font-weight: 600; text-decoration: none; }
+.pr-pick { position: sticky; bottom: 8px; z-index: 2; display: flex; align-items: center; gap: 10px; height: 56px; margin-top: 12px; padding: 0 8px 0 6px; border: 1px solid var(--line); border-radius: 28px; background: var(--surface); box-shadow: 0 6px 24px rgb(0 0 0 / .14); }
+.pr-pick[hidden] { display: none; }
+.pr-pick span { flex: 1; font-weight: 600; }
+.pr-pick button { min-height: 44px; padding: 0 16px; border-radius: 22px; font-weight: 600; }
+.pr-pick [data-pick=cancel] { border: 0; background: none; box-shadow: none; color: var(--accent); }
+.pr-pick [aria-disabled="true"] { opacity: .45; }
+.pr-confirm section { padding: 10px 0; border-top: 1px solid var(--line); }
+.pr-confirm h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 4px; font-size: 14px; text-transform: none; letter-spacing: 0; color: var(--fg); }
+.pr-confirm button { width: 100%; min-height: 48px; margin-top: 8px; border-radius: 6px; font-weight: 600; }
 @container prs (min-width: 900px) {
-  .pr-head, .pr-row { display: grid; grid-template-columns: 84px minmax(0, 1fr) 96px 70px 70px 146px 60px 118px 44px 82px; gap: 0 12px; }
+  .pr-head, .pr-row { display: grid; grid-template-columns: 84px minmax(0, 1fr) 96px 70px 70px 146px 60px 44px; gap: 0 12px; }
   .pr-head { padding: 8px 0 4px; color: var(--muted); font-size: 12px; font-weight: 600; }
   .pr-head :is(:nth-child(3), :nth-child(4), :nth-child(5), :last-child) { text-align: right; }
   .pr-row { min-height: 44px; padding: 3px 0; }
   .pr-meta { display: contents; }
   .pr-wide { display: inline; } .pr-all { display: none; } /* a column for each kind */
   .pr-row > *, .pr-meta > * { grid-row: 1; }
-  .pr-s { grid-column: 1; justify-self: start; }
+  :is(.pr-s, .pr-disc) { grid-column: 1; justify-self: start; }
   .pr-row .pr-name { grid-column: 2; }
   .pr-code { grid-column: 3; } .pr-tests { grid-column: 4; } .pr-docs { grid-column: 5; }
   .pr-meta > :is(.pr-code, .pr-tests, .pr-docs):has(> b) { display: grid; grid-template-columns: 1fr 1fr; } /* + under +, − under − */
   .pr-meta > :is(.pr-code, .pr-tests, .pr-docs, .pr-wait) { text-align: right; }
   .pr-chips { grid-column: 6; } .pr-thumb { grid-column: 7; }
-  .pr-from { grid-column: 8; } .pr-wait { grid-column: 9; }
-  .pr-do { grid-column: 10; justify-self: end; }
+  .pr-wait { grid-column: 8; }
   .pr-row .pr-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; line-height: 1.3; }
-  .pr-do button { min-height: 34px; }
   .pr-body { padding-left: 96px; }
 }

@@ -7,7 +7,7 @@ const inline = (code) => `data:text/javascript,${encodeURIComponent(code)}`;
 const read = (name) => readFileSync(new URL(`../web/${name}`, import.meta.url), "utf8").replace('"/m/pane-model.js"', '"data:text/javascript,export const esc = (s) => String(s).replaceAll(`<`, `%26lt;`);"');
 const entry = inline(read("m/pr-entry.js"));
 const { span, footprint, chips, diffLines, total } = await import(entry);
-const { find, SORTS, stale, within } = await import(inline(read("m/prs.js").replace('"/m/pr-entry.js"', JSON.stringify(entry))));
+const { find, SORTS, stale, within, bySession } = await import(inline(read("m/prs.js").replace('"/m/pr-entry.js"', JSON.stringify(entry))));
 const { askPrs } = await import("../web/pr-links.js");
 
 test("the folded line counts what it holds, finished work first", () => {
@@ -61,6 +61,11 @@ test("the list is ordered by what was touched, waited or is to be read, not by n
   const prs = [[5, 10, { code: [1, 1], tests: [50, 0] }], [93, 30, { code: [9, 9] }], [7, 20, {}]].map(([number, since, size]) => ({ number, since, size }));
   const order = (key) => prs.toSorted(SORTS[key][1]).map((p) => p.number);
   assert.deepEqual([order("latest"), order("waiting"), order("smallest")], [[93, 7, 5], [5, 7, 93], [93, 5, 7]]);
+});
+
+test("picks to merge are grouped by the session each goes to, those with none open last", () => {
+  const prs = [[1, "a"], [2, null], [3, "b"], [4, "a"]].map(([number, to]) => ({ number, to }));
+  assert.deepEqual(bySession(prs, (p) => p.to).map(([to, list]) => [to, list.map((p) => p.number)]), [["a", [1, 4]], ["b", [3]], [null, [2]]]);
 });
 
 test("a question is about the PR it links and those it names by number", () => {

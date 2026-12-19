@@ -18,10 +18,27 @@ is the part most likely to change.
 A search looks through all of them, the folded ones too, as a number is what people have in hand
 and it may be on any. It searches what the panes brought here, not GitHub.
 
-Each is one line that compares at a glance: lines added and removed, how long it has waited, the
-session to go back to, and the one move it needs. That drafts a line for the session, and only
-the user's tap in the send sheet sends it: the daemon merges nothing. A sentence opens under the
-line on a tap. Full cards were tried first and read as a wall of text.
+Each is one line that compares at a glance: lines added and removed and how long it has waited.
+A tap opens it on its one move and its session. The move drafts a line for the session, and only
+the user's tap in the send sheet sends it: the daemon merges nothing. Full cards were tried first
+and read as a wall of text.
+
+## Merging several at once
+
+A Ready line shows its session's agent as a small disc where the Ready pill was; inside the Ready
+group the pill only repeated the heading. Tapping the disc goes to the session. Holding a line
+starts select mode: the discs become ticks, a tap picks a line, and a bar above the tabs counts
+the picks and offers Merge. Lines that aren't Ready are dimmed and can't be picked. The confirm
+lists the picks under the session each goes to, so a wrong destination is seen before anything
+is sent; each pick then goes as its own message, the same one its Merge button sends, so there is
+one merge path to trust. Merge and the session name left the shut lines: the user's rule was that
+nothing takes width from the title.
+
+The other mocks lost on that rule or on reach. A to D put a tick column or a button beside every
+line, which narrowed every title for an action used a few times a day. F put an empty circle in
+the pill's place, which costs the same width as the disc but says nothing until tapped, and moves
+the session one tap deeper. G added nothing and relied on a hold alone, which nobody finds
+without a hint, and the hint is one more line on the page.
 
 ## What a change does
 
@@ -68,8 +85,8 @@ It is where Merge goes, so it has to be one that knows the work. In order:
 2. **The session that opened it**, by the agent-history index, a subagent's counted
    as its parent's. The index links one to every session that touched it, so this is the first
    of them to have started, and none if even that began after the pull request did.
-3. **A pane that lists it**, only with no opener known. The line then says "listed in": a session
-   that surveys pull requests has them all on screen and wrote none of them.
+3. **A pane that lists it**, only with no opener known. Its session button then says "Listed in": a session that
+   surveys pull requests has them all on screen and wrote none of them.
 
 Where the opener has ended, its line opens to Resume it, and Merge is still there: what is ready
 can always be merged from its line. The send sheet then opens on the session last picked for
