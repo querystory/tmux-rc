@@ -15,7 +15,7 @@ from pathlib import Path
 from threading import Event
 
 from . import agent_history, tmux
-from .history import AGENT_TOOLS
+from .agents import AGENTS
 from .pr_export import COPILOT, Export, bot
 from .pr_git import Clones, running
 from .pr_lines import patch
@@ -246,7 +246,7 @@ class Board:
         self.clones.find(rows, {repo for repo, _ in tracked})
         on_branch = {(at["key"], at["branch"]): s["pane_id"] for s in sorted(
                          states, key=lambda s: float(s.get("last_activity_at") or 0))
-                     if s.get("tool") in AGENT_TOOLS and (at := holding(rows, s.get("cwd")))}
+                     if s.get("tool") in AGENTS and (at := holding(rows, s.get("cwd")))}
         for repo in sorted({repo for repo, _ in tracked}):
             if self._stopping.is_set():
                 return

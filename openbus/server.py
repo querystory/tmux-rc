@@ -45,12 +45,12 @@ from urllib.parse import parse_qs, quote, urlencode
 # and every parse fails. Real environment vars still win over .env (override=False).
 from dotenv import load_dotenv
 
-from .config import dotenv_path, json_list
+from .config import FROM_CHECKOUT, WEB_DIR, dotenv_path, json_list
 
 # One spelling of the package dir and the dir above it, reused for .env / web/ / docs
 # resolution below. In a source checkout the parent is the repo root; in an installed
 # wheel it's site-packages. Which one we're in is decided by asset existence, not this
-# path alone (see WEB_DIR).
+# path alone (see config.WEB_DIR).
 _PKG_DIR = Path(__file__).resolve().parent  # .../openbus (checkout or site-packages)
 _REPO_ROOT = _PKG_DIR.parent
 
@@ -109,6 +109,7 @@ from . import (  # noqa: E402
     teleport,
     tmux,
 )
+from .agents import AGENTS  # noqa: E402
 from .browser_security import BrowserOriginMiddleware  # noqa: E402
 from .classify import picker_digest, picker_read, prompt_gone  # noqa: E402
 from .history import History, default_path, pane_key  # noqa: E402
@@ -174,19 +175,6 @@ if _log_level != "DEBUG":
 
 logger = logging.getLogger(__name__)
 
-# Key on the actual asset, not a marker file: the repo-root web/ exists only in a source
-# checkout, since the wheel carries the UI bundled at openbus/web/ instead. Its presence is
-# therefore an unambiguous "running from a checkout" signal — a stray pyproject.toml beside
-# the package in a shared venv (or a `pip install --target` into such a dir) can't fake it.
-# Prefer the checkout copy so edits are served live (and /api/version's hash changes, so the
-# client self-reloads); fall back to the bundled copy when installed. Same asset-existence
-# predicate as the .env lookup above. Caveat: a *non-editable* `pip install .` from a
-# checkout has no openbus/-adjacent web/ and serves the bundled install-time snapshot, so
-# later edits to that checkout's web/ won't show — use an editable install or uvx for live
-# edits. _FROM_CHECKOUT reuses this predicate to gate reload in main().
-_repo_web = _REPO_ROOT / "web"
-_FROM_CHECKOUT = _repo_web.is_dir()
-WEB_DIR = _repo_web if _FROM_CHECKOUT else _PKG_DIR / "web"
 # Uploaded files land here so the agent can read them by path. Kept out of the repo.
 IMG_DIR = Path(tempfile.gettempdir()) / "tmux-rc-images"
 # Generous for phone photos and documents; blocks memory-ballooning uploads.
@@ -236,7 +224,7 @@ class PushSubscriptionBody(BaseModel):
     expiration_time: float | None = Field(default=None, alias="expirationTime")
 
 
-class PushUnsubscribeBody(BaseModel):
+class PushEndpointBody(BaseModel):
     endpoint: str = Field(min_length=1, max_length=4096)
 
 
@@ -389,17 +377,11 @@ class SignInWindowBody(BaseModel):
 # model/provider variants ("Claude (Fable)" → `claude --model fable`); the phone sends
 # back only the LABEL and the daemon looks the command up here, so the HTTP surface
 # can't be asked to run arbitrary strings. `icon` names one of the web app's built-in
-# tool logos (claude/codex/gemini/antigravity/opencode/omp/freehand/shell) or any image URL
-# it serves.
+# tool logos (an agent of agents.AGENTS, or shell) or any image URL it serves.
 # TMUXRC_LAUNCHERS: inline JSON list, or a path to a JSON file containing one.
 _DEFAULT_LAUNCHERS = [
-    {"label": "Claude", "command": "claude", "icon": "claude"},
-    {"label": "Codex", "command": "codex", "icon": "codex"},
-    {"label": "OpenCode", "command": "opencode", "icon": "opencode"},
-    {"label": "omp", "command": "omp", "icon": "omp"},
-    {"label": "Freehand", "command": "freehand", "icon": "freehand"},
-    {"label": "Gemini", "command": "gemini", "icon": "gemini"},
-    {"label": "Antigravity", "command": "agy", "icon": "antigravity"},
+    *({"label": a["label"], "command": a["commands"][0], "icon": name}
+      for name, a in AGENTS.items()),
     {"label": "Shell", "command": "bash", "icon": "shell"},
 ]
 
@@ -1087,8 +1069,17 @@ def push_subscribe(body: PushSubscriptionBody, request: Request):
     return {"ok": True}
 
 
+@app.post("/api/push/sent")
+def push_sent(body: PushEndpointBody):
+    """The last pushes this device's relay took, and the server's ms clock now for the app to
+    place them on its own. POST: an endpoint stays out of the access log."""
+    push = getattr(app.state, "push", None)
+    return {"now": int(time.time() * 1000),
+            "sent": push.sender.delivered(body.endpoint) if push else []}
+
+
 @app.post("/api/push/unsubscribe")
-def push_unsubscribe(body: PushUnsubscribeBody, request: Request):
+def push_unsubscribe(body: PushEndpointBody, request: Request):
     removed = app.state.push.store.remove(body.endpoint)
     _audit(request, "push_unsubscribe", "push", detail=f"removed={removed}")
     return {"ok": True, "removed": removed}
@@ -3188,7 +3179,7 @@ def main() -> None:
     # empty value from a `.env` line) as truthy and force a reloader onto immutable
     # site-packages on a wheel install.
     reload = os.environ.get(
-        "TMUXRC_RELOAD", "1" if _FROM_CHECKOUT else "0"
+        "TMUXRC_RELOAD", "1" if FROM_CHECKOUT else "0"
     ).strip().lower() in ("1", "true", "yes", "on")
     # proxy_headers=False: uvicorn's default rewrites request.client from
     # X-Forwarded-For on loopback connections — and the tunnel relay forwards Cloud
