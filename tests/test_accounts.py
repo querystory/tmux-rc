@@ -1092,6 +1092,19 @@ def test_an_agy_pane_is_metered_on_the_login_ssh_tty_gives_it(home, monkeypatch)
     assert google_quota.login_dir("antigravity", envs[2][1]) is None
 
 
+def test_an_expired_login_over_ssh_keeps_its_pane_and_meter(home):
+    """A headless host: no keyring, the default's token file expired, its one pane over SSH."""
+    token = _agy(home, ".gemini", "me@example.org") / antigravity.TOKEN
+    token.write_text(token.read_text().replace("2099", "2001"))
+    quota = google_quota.GoogleQuota(read=lambda item: None)
+    found = quota.accounts([("antigravity", {antigravity.FLAG: str(home / ".gemini"),
+                                             "SSH_TTY": "1"}, "%1")])
+    account = found["antigravity", "me@example.org"]
+    assert account["panes"] == ["%1"]
+    with pytest.raises(PermissionError):  # PlanUsage reads it as "unavailable"
+        quota.fetch("antigravity", account, time.time(), {})
+
+
 def test_no_agy_move_into_a_gcloud_session(home, moving, monkeypatch):
     from dataclasses import replace
     _agy(home, ".gemini", "me@example.org")
