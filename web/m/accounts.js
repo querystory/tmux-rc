@@ -65,6 +65,9 @@ export function bareNames(list) {
   const named = (a) => ({ ...a, chip: a.label ? bareChip(a) : "" }); // chipped as a profile is, when several
   return list.map((a) => PROFILED.includes(a.provider) ? a : named({ ...a, label: count(a.provider) > 1 ? a.name : null }));
 }
+// A row of one login's model family (an Antigravity login's Gemini or Claude & GPT pool) is
+// its profile named with the family, as usage.js's series names it, so its chips differ.
+export const familied = (p, family) => family ? { ...p, name: `${p.name} · ${family}` } : p;
 export function setupAccounts({ request, post, licon, notice, repaint, navigate, sessions, paneAlive, openPane, query, clearQuery, chips, clearChip, clearAll }) {
   const $ = (id) => document.getElementById(id);
   // The filter is the URL's `acct` (url-state.js), a list of keys (none is every account):
@@ -165,7 +168,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     // A row's dirs can be several profiles of one login: the filtered one, if it is among them.
     return list.map((a) => { const mine = (a.dirs || []).map(byDir).filter((p) => p?.signed_in); return { ...a, acct: mine.find((p) => on.includes(p)) || mine[0] }; })
       .filter((a) => a.acct && (!on.length || on.includes(a.acct)))
-      .map((a) => several(a.provider) ? { ...a, label: a.acct.name, chip: badge(a.acct) } : { ...a, label: null })
+      .map((a) => several(a.provider) ? { ...a, label: a.acct.name, chip: badge(familied(a.acct, a.family)) } : { ...a, label: null })
       .concat(on.length ? [] : named); // a pick of profiles is a pick away from these
   }
   // One swipeable row: the edge fades only while there is more that way, rechecked on a
@@ -188,7 +191,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
       const p = a.acct;
       if (!p) return `<div class="ug" data-i="${i}" style="--n:${a.windows?.length || 1}"><div class="ug-label">${bareChip(a)}</div><div class="ug-cells"></div></div>`; // a Google login: no profile
       const tip = [p.name, p.who, p.plan, p.tilde, `${p.panes.length} pane${p.panes.length === 1 ? "" : "s"}`].filter(Boolean).join(" · ");
-      return `<div class="ug" data-i="${i}" style="--n:${a.windows?.length || 1}"><div class="ug-label" title="${esc(tip)}">${badge(p)}</div><div class="ug-cells"></div></div>`;
+      return `<div class="ug" data-i="${i}" style="--n:${a.windows?.length || 1}"><div class="ug-label" title="${esc(tip)}">${badge(familied(a.acct, a.family))}</div><div class="ug-cells"></div></div>`;
     }).join("");
     if (el._groups !== markup) { el.innerHTML = markup; el._groups = markup; }
     el.querySelectorAll(".ug").forEach((g) => render(g.lastChild, [{ ...list[g.dataset.i], label: null, chip: null }]));

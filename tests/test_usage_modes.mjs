@@ -109,6 +109,13 @@ test("two logins of one Google CLI are labelled by email, a lone one and profile
   assert.equal(rows[2].chip, undefined);
 });
 
+test("one profile's model families get chips named apart", async () => {
+  const { familied } = await import("../web/m/accounts.js");
+  const acct = { name: "Work", color: 1 };
+  assert.deepEqual(["Gemini", "Claude & GPT", undefined].map((family) => familied(acct, family).name),
+    ["Work · Gemini", "Work · Claude & GPT", "Work"]);
+});
+
 test("an agy login with its credits off says so on its meter and strip card", () => {
   const agy = { provider: "antigravity", family: "Gemini", panes: [], credits_off: true, windows: [w("5h", 100)] };
   for (const render of [renderUsage, renderStrip]) {
