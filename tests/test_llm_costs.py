@@ -1,9 +1,14 @@
 """Each metrics line names its feature, and scripts/llm_costs.py prices features from them."""
 import json
+from types import SimpleNamespace
 
 import pytest
 
-from openbus import llm
+import research.eval as evals
+from openbus import gpt_live, llm
+from openbus.config import metrics_log
+from research.eval.__main__ import _vertex_caller
+from research.eval.live.__main__ import _rates as live_rates
 from scripts import llm_costs
 
 NOW = 2_000_000_000.0
@@ -146,3 +151,83 @@ def test_the_total_spans_the_whole_log_when_only_recent_calls_are_in_it(tmp_path
     log.write_text("\n".join([_line(30, cost=0), _line(1, "digest", cost=0.14)]))
     llm_costs.main(["--log", str(log)])
     assert capsys.readouterr().out.split("\n")[-2].split() == ["total", "14.0", "0.30"]
+
+
+def _response(**usage):
+    return SimpleNamespace(text="{}", usage_metadata=SimpleNamespace(**usage))
+
+
+@pytest.mark.parametrize(("model", "cost"), [
+    ("gemini-3-flash-preview", 0.5 * 0.9 + 0.05 * 0.1 + 3.0), ("example-unlisted", 0)])
+def test_an_eval_logs_its_own_model_at_its_own_price(lines, monkeypatch, model, cost):
+    reply = _response(prompt_token_count=1_000_000, cached_content_token_count=100_000,
+                      candidates_token_count=600_000, thoughts_token_count=400_000)
+    monkeypatch.setattr(llm, "_client", lambda: SimpleNamespace(
+        models=SimpleNamespace(generate_content=lambda **_k: reply)))
+    assert _vertex_caller(model)("system", "the tomato bed") == {}
+    assert (lines[-1]["kind"], lines[-1]["model"], lines[-1]["in"]) == ("eval", model, 1_000_000)
+    assert lines[-1]["cost"] == pytest.approx(cost)
+
+
+def test_a_script_that_names_no_kind_is_not_a_daemon_read(lines, monkeypatch):
+    monkeypatch.setattr(llm, "_complete", lambda *_a, **_k: ('{"ok": 1}', (10, 2, 3, 0.5)))
+    llm.classify_text("system", "the tomato bed")
+    assert lines[-1]["kind"] == "eval"
+
+
+def test_the_log_is_the_same_private_file_from_any_checkout(monkeypatch, tmp_path):
+    monkeypatch.delenv("TMUXRC_METRICS_LOG")
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    log = tmp_path / "tmux-rc/llm-metrics.jsonl"
+    assert metrics_log() == str(log)
+    llm._record((10, 2, 3, 0.0000001), "openai", "example-model", "parse")
+    assert json.loads(log.read_text())["cost"] == 0.0000001
+    assert log.stat().st_mode & 0o777 == 0o600
+
+
+def test_a_log_that_cannot_be_written_costs_only_a_warning(monkeypatch, tmp_path, caplog):
+    (tmp_path / "file").write_text("")
+    monkeypatch.setenv("TMUXRC_METRICS_LOG", str(tmp_path / "file/metrics.jsonl"))
+    llm._metrics.info("{}")
+    assert "not written" in caplog.text
+
+
+@pytest.mark.parametrize("call", [
+    lambda: llm.classify_text("system", "the tomato bed"), lambda: llm.one_sentence("the bed")])
+def test_an_empty_reply_is_still_billed(lines, monkeypatch, call):
+    reply = SimpleNamespace(text=None, usage_metadata=SimpleNamespace(prompt_token_count=1000))
+    monkeypatch.setattr(llm.llm_compatible, "classifier_endpoint", lambda: None)
+    monkeypatch.setattr(llm, "_generate", lambda **_k: reply)
+    monkeypatch.setattr(llm, "last_error", {"msg": None})
+    assert call() is None
+    assert [(r.get("in"), "error" in r) for r in lines] == [(1000, False), (None, True)]
+
+
+def test_a_live_replay_is_priced_or_plainly_unpriced(monkeypatch):
+    assert live_rates(gpt_live.BACKEND).text_out > live_rates(gpt_live.BACKEND).text_in > 0
+    assert live_rates("gemini-3.1-flash-lite")[:2] == (0.25, 1.50)  # its list price, priced
+    assert not any(live_rates("example-unlisted"))
+    monkeypatch.setenv("TMUXRC_LIVE_MODELS", json.dumps([
+        {"label": label, "model": "gemini-3-flash-preview", "backend": backend,
+         "rates": {"text_in": rate, "text_out": rate * 4}}
+        for label, backend, rate in (("Other", "azure-openai", 7), ("Flash", "vertex-chat", 1))]))
+    assert live_rates("gemini-3-flash-preview")[:2] == (1, 4)  # the table's, by provider
+
+
+@pytest.mark.parametrize(("own", "project"), [
+    ("", "example-daemon"), ("example-own", "example-own")])
+def test_an_eval_in_a_worktree_uses_the_daemons_project(monkeypatch, tmp_path, own, project):
+    main, tree = tmp_path / "main", tmp_path / "tree"
+    (tree / "research/eval").mkdir(parents=True)
+    main.mkdir()
+    (main / ".env").write_text(
+        "GOOGLE_CLOUD_PROJECT=example-daemon\nTMUXRC_PORT=1\nTMUXRC_METRICS_LOG=state/log\n")
+    monkeypatch.setattr(evals, "_HERE", tree / "research/eval")
+    monkeypatch.setattr(evals.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(evals.subprocess, "run",
+                        lambda *_a, **_k: SimpleNamespace(stdout=f"{main}/.git\n"))
+    monkeypatch.setattr(evals.os, "environ", {"GOOGLE_CLOUD_PROJECT": own})
+    evals.use_daemon_google.__wrapped__()
+    log = f"{main}/state/log"
+    assert evals.os.environ == {"GOOGLE_CLOUD_PROJECT": project, "TMUXRC_METRICS_LOG": log}
+    assert metrics_log() == log  # read at each write, so the eval's calls go there too

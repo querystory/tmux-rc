@@ -14,7 +14,7 @@ A minimal DRY extension of research/probe.py — reuses the real openbus.llm cli
 runs against FROZEN pane captures under research/samples/ (so both the baseline and the
 patched call see the identical text — live panes drift between calls). Regenerate the
 captures with `openbus.tmux.capture_pane(pid, mark_dim=True)` if you want a fresh set.
-Run from the worktree root with the three Vertex env vars set:
+Run from the worktree root:
     python -m research.validate_question_overfire
 """
 
@@ -26,7 +26,9 @@ import sys
 from pathlib import Path
 
 from openbus.classify import compose_prompt, parser_prompt
-from openbus.llm import _MODEL, _client
+from openbus.llm import _MODEL, _client, _record, _tokens_cost, provider
+
+from .eval import use_daemon_google
 
 _HERE = Path(__file__).parent
 _SAMPLES = _HERE / "samples"
@@ -68,6 +70,7 @@ GENUINE_PROMPT_FIXTURE = _HERE / "samples" / "genuine_permission_prompt.txt"
 def _classify(text: str, prompt: str) -> dict:
     from google.genai import types
 
+    use_daemon_google()
     resp = _client().models.generate_content(
         model=_MODEL,
         contents=[text],
@@ -77,6 +80,7 @@ def _classify(text: str, prompt: str) -> dict:
             temperature=0.0,
         ),
     )
+    _record(_tokens_cost(resp), provider(), _MODEL, "eval")
     try:
         return json.loads(resp.text)
     except json.JSONDecodeError as e:
