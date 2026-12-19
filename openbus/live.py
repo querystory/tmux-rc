@@ -82,6 +82,7 @@ SCREEN_TAIL_CHARS = 4000
 # summary, pending question) and loses only its screen text. ~24k chars ≈ 7k tokens
 # leaves the rest of the window for the conversation itself.
 SCREEN_BUDGET_CHARS = 24_000
+ASK_BUDGET_CHARS = 12_000  # of approval widgets in the Needs you list, shared by its panes
 # After typing, wait this long before sending the acted-on pane's fresh screen — the
 # pane's app needs a beat to react before a capture shows anything new.
 POST_TYPE_REFRESH_SECONDS = 1.5
@@ -353,13 +354,43 @@ async def _focus_line(watcher, pane: str, birth: concurrent.futures.Future,
     return _FOCUS.format(json.dumps(_pane_name(d, digest), ensure_ascii=False), pane)
 
 
+def _handle(d: dict, digest: list[dict]) -> str:
+    """A pane's quoted name and its id. Quoted and escaped: the name is terminal-set text,
+    and must not forge an id or a flag."""
+    return f"{json.dumps(_pane_name(d, digest), ensure_ascii=False)} (id={d['pane_id']})"
+
+
+def _needs_you(digest: list[dict]) -> str:
+    """Every pane that needs the user, fleet-wide, ahead of the panes: on a big fleet the model
+    otherwise has to pick these out of a hundred blocks, and missed most of them. A question
+    nobody restated ("Do you want to proceed?") brings its widget, quoted as drawn; a long
+    one keeps both ends."""
+    needs = [d for d in digest if d.get("needs_you")]
+    widgets = {d["pane_id"]: str(d["context"]) for d in needs
+               if d.get("context") and not d.get("ask")}
+    end = ASK_BUDGET_CHARS // 2 // max(1, len(widgets))
+
+    def line(d: dict) -> str:
+        says = _flat(d.get("ask") or d.get("question") or d.get("headline") or "see its screen")
+        if widget := widgets.get(d["pane_id"]):
+            quoted, half = json.dumps(widget, ensure_ascii=False), end
+            while len(quoted) > 2 * end and half:  # cut as typed, measured as quoted
+                clipped = f"{widget[:half]} … {widget[-half:]}"
+                quoted, half = json.dumps(clipped, ensure_ascii=False), half * 9 // 10
+            says += f" {quoted}"
+        return f"- {_handle(d, digest)}: {says}"
+    return "\n".join([f"Needs you ({len(needs)}):", *map(line, needs)])
+
+
 def _pane_block(d: dict, screen: str | None, digest: list[dict] = ()) -> str:
     """One pane's state as prompt text. `d` is a watcher.digest() entry. The heading
     leads with the user-facing identity (_pane_name) and gives the internal pane id only
     as `id=%N` — the handle for tool calls, never spoken (see live_prompt)."""
-    # Quoted and escaped: the name is terminal-set text, and must not forge an id or a flag.
-    name = json.dumps(_pane_name(d, digest), ensure_ascii=False)
-    head = f"{name} (id={d['pane_id']}) — {d.get('activity') or 'unknown'}"
+    state = d.get("activity") or "unknown"
+    if state == "waiting":  # on the user, or on its own background work: the phone tells them apart
+        state = ("needs you" if d.get("needs_you") else "needs you, but the user snoozed it"
+                 if d.get("snoozed") else "waiting, but not on the user")
+    head = f"{_handle(d, digest)} — {state}"
     # Idle AGE, not just the state: "idle for 2d" and "idle for 40s" are different routing
     # candidates — the prompt tells the model a long-idle pane is rarely where a new
     # instruction is destined (see live_prompt's targeting ladder).
@@ -428,7 +459,7 @@ def _pane_context(watcher, screens: str) -> str:
                 tails[d["pane_id"]] = t
                 budget -= len(t)
     blocks = [_pane_block(d, tails.get(d["pane_id"]), digest) for d in digest]
-    return "\n\n".join(blocks) if blocks else "(no panes)"
+    return "\n\n".join([_needs_you(digest), *(blocks or ["(no panes)"])])
 
 
 # Appended in a text session, whose relayed messages are labelled by how the user really
@@ -1028,8 +1059,9 @@ async def _honest(meter: _Meter, fc) -> dict | None:
             said = " ".join("".join(meter.heard).split())[-300:]
             return {"status": "rejected", "reason": (
                 "not the user's words as transcribed; what they said ends "
-                f"{json.dumps(said, ensure_ascii=False)}. Send their words after the label, "
-                "and if that isn't what they asked, ask them to say it again")}
+                f"{json.dumps(said, ensure_ascii=False)}. If they were talking to you, answer "
+                "them yourself. Otherwise send their words after the label, and if that isn't "
+                "what they asked, ask them to say it again")}
         await asyncio.sleep(0.1)
     return None
 
@@ -1450,12 +1482,11 @@ def _background(task: asyncio.Task) -> None:
     task.add_done_callback(_done)
 
 
-async def _send_ambient(session, text: str) -> None:
-    """Inject context WITHOUT prompting a response — the model simply has current state
-    the next time the user speaks. This is the whole 'state is just always up to date'
-    mechanism; the prompt additionally fences [tmux update] messages off from replies."""
+@contextlib.contextmanager
+def _ambient():
+    """Around an ambient send mid-session: a failure is logged, never the session's end."""
     try:
-        await session.send_context(text)
+        yield
     except Exception as e:
         # A closed socket here is the normal stop/reconnect race (the updater lost to the
         # client's stop, or the session dropped — the reconnect loop's job); log it quietly.
@@ -1466,11 +1497,32 @@ async def _send_ambient(session, text: str) -> None:
                    "[live] ambient context update skipped: %s", e, exc_info=not closed)
 
 
-async def _context_updater(session, watcher) -> None:
+async def _send_ambient(session, text: str) -> None:
+    """Inject context WITHOUT prompting a response — the model simply has current state
+    the next time the user speaks. This is the whole 'state is just always up to date'
+    mechanism; the prompt additionally fences [tmux update] messages off from replies."""
+    with _ambient():
+        await session.send_context(text)
+
+
+async def _catch_up(session, watcher, version: int, tries: int = 1) -> int:
+    """Send the pane state if the deck moved past `version`; the version the model now has.
+    A new session does this before it takes questions (connecting takes seconds, and a pane
+    that asked meanwhile is not in the prompt), and a failure there is a failed connect. Its
+    `tries` cover a deck that moves again during the send, and end on one that never rests."""
+    for _ in range(tries):
+        if (now := watcher.state_version()) == version:
+            break
+        await session.send_context(
+            f"[tmux update] current pane state:\n\n{_pane_context(watcher, screens='active')}")
+        version = now
+    return version
+
+
+async def _context_updater(session, watcher, version: int) -> None:
     """Push digest-level [tmux update]s whenever the deck actually changes — driven by
     the same state_version the /api/state long-poll uses, throttled so a busy session
-    drips small updates instead of streaming screens."""
-    version = watcher.state_version()
+    drips small updates instead of streaming screens. `version` is what the model has."""
     while True:
         # wait_for_state_change returns the current version even on timeout — only a
         # real advance earns an update (no 30s heartbeat; see docs/design/parse-cadence.md).
@@ -1478,11 +1530,8 @@ async def _context_updater(session, watcher) -> None:
         if new == version:
             continue
         await asyncio.sleep(UPDATE_MIN_SECONDS)  # coalesce a burst into one update
-        version = watcher.state_version()  # whatever landed during the throttle window
-        await _send_ambient(
-            session,
-            f"[tmux update] current pane state:\n\n{_pane_context(watcher, screens='active')}",
-        )
+        with _ambient():  # one that failed leaves `version` behind, so it is sent again
+            version = await _catch_up(session, watcher, version)
 
 
 # A typed turn longer than this is refused, never cut: a cut can drop the very clause
@@ -1776,19 +1825,21 @@ async def _run_session(websocket: WebSocket, watcher, meter: _Meter) -> None:
             # pane snapshot — the connect snapshot is the only place full screens are sent
             # (ambient [tmux update]s omit them), so reusing a stale one would leave a
             # reconnected session answering/acting on minutes-old screen state.
+            version = watcher.state_version()
             prompt = await asyncio.to_thread(_system_prompt, watcher, text=meter.text)
             async with live_providers.connect(model, prompt) as session:
                 logger.info(
                     "[live] session up (model=%s via %s, actor=%s)",
                     model.model, model.backend, meter.actor,
                 )
+                version = await _catch_up(session, watcher, version, tries=3)
                 await websocket.send_json({"type": "status", "status": "listening"})
                 side = [
                     asyncio.create_task(
                         _receiver(websocket, session, watcher, meter), name="live-receiver"
                     ),
                     asyncio.create_task(
-                        _context_updater(session, watcher), name="live-context-updater"
+                        _context_updater(session, watcher, version), name="live-context-updater"
                     ),
                 ]
                 # The mic pump is RACED against the side tasks, not awaited alone. A

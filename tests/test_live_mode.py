@@ -6,14 +6,18 @@ tool call may touch a real terminal — the context builder and the reject paths
 
 import asyncio
 import dataclasses
+import json
 import logging
 import time
+from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
 
 import openbus.live as L
 import openbus.live_providers as P
+from openbus import gpt_live
+from openbus.watcher import Watcher
 
 
 def _run(coro):
@@ -28,14 +32,17 @@ class _Watcher:
         }
         self.reparsed = []
 
+    def state_version(self):
+        return 1
+
     def pane_birth(self, _pane_id):
         return None  # tmux is asked
 
     def digest(self):
         return [
             {"pane_id": "%1", "label": "work", "session": "dev", "window_index": "3",
-             "pane_index": "0", "tool": "claude", "activity": "waiting", "tmux_active": True,
-             "headline": "asking about tests", "summary": "ran the suite",
+             "pane_index": "0", "tool": "claude", "activity": "waiting", "needs_you": True,
+             "tmux_active": True, "headline": "asking about tests", "summary": "ran the suite",
              "prs": [{"repo": "example-org/example-app", "number": 4955}],
              "cwd": "/repo/worktree",
              "question": "Run them? 1) yes 2) no", "history": []},
@@ -106,7 +113,7 @@ def test_pane_context_carries_state_and_screens():
     ctx = L._pane_context(w, screens="all")
     # User-facing identity (name · tool, as the list row shows it) leads; the %id is the
     # tool-call handle. Name falls back to label here (stub has no self-published title).
-    assert '"work · claude in dev" (id=%1) — waiting' in ctx
+    assert '"work · claude in dev" (id=%1) — needs you' in ctx
     assert "ACTIVE" in ctx  # the focused pane is flagged for "here"/"this" resolution
     assert "PENDING QUESTION: Run them? 1) yes 2) no" in ctx
     assert "PRs this pane has worked on: example-org/example-app#4955" in ctx
@@ -119,6 +126,51 @@ def test_pane_context_carries_state_and_screens():
     active = L._pane_context(w, screens="active")
     assert "one\ntwo\nthree" in active  # %1 is tmux_active
     assert "idle-shell-screen" not in active  # %2 is not, so its screen stays out
+
+
+def test_needs_you_list_is_every_ask_and_current():
+    """Asked which panes needed the user, Live had one "waiting" for both an ask and a pane
+    waiting on its own background work, buried among every other pane, and answered wrong."""
+    w = Watcher(None, use_llm=False)
+    ask = {"pane_id": "%1", "title": "ferry times", "tool": "claude", "activity": "waiting",
+           "waiting_on": "user", "question": {"prompt": "Do you want to proceed?",
+                                              "ask": "Publish the winter\ntimetable?",
+                                              "context": "ferry publish winter"}}
+    busy = {"pane_id": "%2", "title": "harbour map", "tool": "claude", "activity": "waiting",
+            "waiting_on": "external", "headline": "Waiting for the tiles to render"}
+    w.states = [ask, busy, {**ask, "pane_id": "%3", "title": "buoys", "snooze": {"until": None}}]
+    ctx = L._pane_context(w, screens="none")
+    assert ctx.split("\n\n")[0] == (
+        'Needs you (1):\n- "ferry times · claude" (id=%1): Publish the winter timetable?')
+    assert '## "ferry times · claude" (id=%1) — needs you' in ctx
+    assert '## "harbour map · claude" (id=%2) — waiting, but not on the user' in ctx
+    assert '## "buoys · claude" (id=%3) — needs you, but the user snoozed it' in ctx
+    w.states[2]["snooze"] = {"until": 1.0}  # lapsed, though not yet republished
+    assert L._pane_context(w, screens="none").startswith("Needs you (2):")
+    w.states = [{**ask, "activity": "running"}, {**busy, "waiting_on": "user"}]
+    assert L._pane_context(w, screens="none").startswith(
+        'Needs you (1):\n- "harbour map · claude" (id=%2): Waiting for the tiles to render\n\n')
+    # Not restated: the widget says what is approved, spacing kept, both ends if it is long.
+    raw = {"%1": 'cp "ferry  times.txt"\n  pier/',
+           "%4": "publish " + "x" * 2 * L.ASK_BUDGET_CHARS + " --now"}
+    w.states = [{**ask, "pane_id": p, "question": {"prompt": "Do you want to proceed?",
+                                                   "context": c}} for p, c in raw.items()]
+    short, long = L._needs_you(w.digest()).splitlines()[1:]
+    assert short.endswith(r'proceed? "cp \"ferry  times.txt\"\n  pier/"')
+    assert ' "publish x' in long and "x … x" in long and long.endswith(' --now"')
+    many = [{**w.digest()[1], "pane_id": f"%{i}"} for i in range(80)]
+    assert len(L._needs_you(many)) < 2 * L.ASK_BUDGET_CHARS  # shared, not each
+    for lead in ("", "echo "):  # either side of an escape
+        widget = lead + '"\\' * L.ASK_BUDGET_CHARS
+        for line in L._needs_you([{**d, "context": widget} for d in many]).splitlines()[1:]:
+            quoted = line.split("proceed? ")[1]  # whole as a string, and within its share
+            assert " … " in json.loads(quoted) and len(quoted) <= L.ASK_BUDGET_CHARS // len(many)
+    restated = [{**d, "ask": "Publish?"} for d in many[1:]]  # these take none of it
+    assert L._needs_you([many[0], *restated]).count("x") > L.ASK_BUDGET_CHARS // 2
+    w.states = [{**ask, "activity": "idle"}]
+    assert L._pane_context(w, screens="none").startswith("Needs you (0):\n\n")
+    w.states = []  # the last pane closed: an explicit zero replaces an earlier list
+    assert L._pane_context(w, screens="none") == "Needs you (0):\n\n(no panes)"
 
 
 def test_pane_block_names_window_prefers_title_hides_id_role():
@@ -886,13 +938,121 @@ def test_context_updater_skips_timeouts(monkeypatch):
 
     async def run():
         w, s = _W(), _S()
-        task = asyncio.create_task(L._context_updater(s, w))
+        task = asyncio.create_task(L._context_updater(s, w, 1))
         await asyncio.sleep(0.05)
         task.cancel()
         return s.sent
 
     sent = _run(run())
     assert len(sent) == 1 and "[tmux update]" in sent[0]
+
+
+def test_a_failed_update_is_resent_and_a_failed_first_one_is_a_failed_connect(monkeypatch):
+    class Flaky:
+        tries = 0
+
+        async def send_context(self, _text):
+            self.tries += 1
+            if self.tries == 1:
+                raise RuntimeError("provider hiccup")
+
+    class Moved(_Watcher):
+        async def wait_for_state_change(self, since, timeout):
+            if since == 1:
+                await asyncio.Event().wait()
+            return 1
+
+    monkeypatch.setattr(L, "UPDATE_MIN_SECONDS", 0)
+    flaky = Flaky()
+    with pytest.raises(TimeoutError):  # it runs on, caught up after the second try
+        _run(asyncio.wait_for(L._context_updater(flaky, Moved(), 0), 0.05))
+    assert flaky.tries == 2
+    with pytest.raises(RuntimeError, match="hiccup"):  # before "listening": the reconnect's
+        _run(L._catch_up(Flaky(), _Watcher(), 0))
+
+
+@pytest.mark.parametrize(("moves", "sends"), [(0, 1), (1, 2), (99, 3)])
+def test_catching_up_covers_a_deck_that_moves_during_the_send(moves, sends):
+    w, sent = _Watcher(), []
+    w.state_version = lambda: 1 + min(len(sent), moves)
+
+    class Session:
+        async def send_context(self, text):
+            sent.append(text)
+
+    assert _run(L._catch_up(Session(), w, 0, tries=3)) == sends
+    assert len(sent) == sends  # a deck that never rests ends at three: the updater goes on
+
+
+@pytest.mark.parametrize("voice", [False, True])
+@pytest.mark.parametrize("fails", [False, True])
+def test_an_ask_that_lands_while_live_connects_reaches_it(monkeypatch, voice, fails):
+    """The prompt is built before the provider connects, which takes seconds. A pane that asked
+    in between was left out until the deck next changed: on a quiet one-pane deck, never.
+    It is there before the phone hears "listening" and sends what it has queued; a provider
+    that did not take it never gets that far."""
+    ask = {"pane_id": "%1", "title": "ferry times", "activity": "waiting", "waiting_on": "user",
+           "question": {"prompt": "Publish the winter timetable?"}}
+    w = Watcher(None, use_llm=False)
+    w.states = [{**ask, "activity": "running"}]
+
+    class Provider:
+        sent = ()
+
+        async def __aenter__(self):
+            w.states = [ask]
+            w.nudge()
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def send_context(self, text):
+            if fails:
+                raise RuntimeError("provider hiccup")
+            self.sent = (*self.sent, text)
+            if len(self.sent) == 1:  # a second pane asks during the first update
+                w.states = [ask, {**ask, "pane_id": "%2", "title": "buoys"}]
+                w.nudge()
+
+        async def send(self, raw):  # GPT-Live's socket
+            if '"session.update"' in raw:
+                await self.send_context(json.loads(raw)["session"]["delegation"]["responses"]
+                                        ["instructions"])
+
+        async def recv(self):
+            return '{"type": "session.started"}'
+
+        async def __aiter__(self):
+            await asyncio.Event().wait()
+            yield
+
+    class Phone(_WS):
+        heard = None  # what the provider had been sent when the phone heard "listening"
+
+        async def send_json(self, obj):
+            if obj.get("status") == "listening":
+                self.heard = provider.sent
+
+        async def receive_json(self):
+            return {"action": "stop"}
+
+    provider, phone = Provider(), Phone()
+    monkeypatch.setattr(L, "_receiver", _park)
+    monkeypatch.setattr(L.live_providers, "connect", lambda *_: provider)
+    monkeypatch.setattr(gpt_live.websockets, "connect", lambda *_a, **_k: provider)
+    monkeypatch.setattr(gpt_live.Session, "close", lambda _s: asyncio.sleep(0))
+    monkeypatch.setenv("OPENAI_API_KEY", "test-not-a-key")
+    run, entry = ((gpt_live.run_session, gpt_live.ENTRY) if voice else
+                  (L._run_session, P._DEFAULT[0]))
+    monkeypatch.setattr(L, "_hold", lambda *_: asyncio.sleep(0))  # the user stops the retry
+    with pytest.raises(RuntimeError, match="hiccup") if fails and voice else nullcontext():
+        _run(asyncio.wait_for(run(phone, w, L._Meter("s", "a", entry)), 10))
+    if fails:
+        assert phone.heard is None
+        return
+    assert 'Needs you (1):\n- "ferry times" (id=%1): Publish' in phone.heard[0]
+    assert "Needs you (2):" in phone.heard[1] and '"buoys" (id=%2)' in phone.heard[1]
 
 
 # --- _run_session teardown / reconnect ---------------------------------------
@@ -1526,9 +1686,10 @@ def test_a_relay_labelled_as_the_users_must_carry_their_words(monkeypatch):
         assert bool(typed) is sent, text
         reason = session.responses[0][1].get("reason", "")
         assert sent or reason == ("not the user's words as transcribed; what they said ends "
-                                  '"rebase onto main, then um merge it". Send their words after '
-                                  "the label, and if that isn't what they asked, ask them to "
-                                  "say it again"), text
+                                  '"rebase onto main, then um merge it". If they were talking '
+                                  "to you, answer them yourself. Otherwise send their words "
+                                  "after the label, and if that isn't what they asked, ask "
+                                  "them to say it again"), text
     chat = L._Meter("s1", "tester", P._DEFAULT[0], text=True)
     assert _run(L._honest(chat, _FC(args={"pane_id": "%1", "text": brief}))) is None
 
