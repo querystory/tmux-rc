@@ -27,7 +27,7 @@ test("a pull request opens on its files, and a file being read stays open when t
     assert.equal(tab.url(), "https://github.com/example-org/shop-web/pull/412");
     await tab.close();
     assert.equal(await row.getAttribute("aria-expanded"), "false");
-    await row.click();
+    await entry.locator(".pr-name b").click({ force: true }); // a tap on the title: the row's cover button takes it
     assert.match(await entry.locator(".pr-body p").first().textContent(), /^6 files · .*#412 on GitHub$/);
     assert.doesNotMatch(await entry.textContent(), /Impact|CI:|undefined/);
     await file.locator("summary").click();
