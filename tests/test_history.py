@@ -639,7 +639,8 @@ def test_query_eliminates_n_plus_1_and_matches_reference(tmp_path):
     assert len(statements) <= 8, f"expected O(1) SQL queries, got {len(statements)}"
 
 
-    # Verify "all" over a dense multi-month database stays indexed (no full interval scan).
+    # Verify "all" over a dense multi-month database stays indexed (bounded SQLite VM steps
+    # via progress handler so a regression to a full-span interval scan fails deterministically).
     dense = History(tmp_path / "dense.db")
     p1 = json.dumps({"version": 2, "panes": [{"uid": "s:%1:1", "session": "w", "tool": "claude",
                                               "state": 1, "foreground": [0, 1, 0, 0, 0, 0, 0],
@@ -652,9 +653,29 @@ def test_query_eliminates_n_plus_1_and_matches_reference(tmp_path):
             "INSERT INTO snapshot_intervals VALUES (?, ?, ?)",
             [(1_700_000_000 + i * 864, 1_700_000_000 + i * 864 + 800, pid) for i in range(20_000)],
         )
-    all_res = dense.query("all", now=1_700_000_000 + 20_000 * 864)
+    vm_ticks = [0]
+    orig_dense_connect = dense.connect
+
+    @contextmanager
+    def metered_connect():
+        db = sqlite3.connect(dense.path, timeout=0.5)
+        db.set_progress_handler(lambda: (vm_ticks.__setitem__(0, vm_ticks[0] + 1), 0)[1], 1000)
+        try:
+            with db:
+                yield db
+        finally:
+            db.set_progress_handler(None, 0)
+            db.close()
+
+    dense.connect = metered_connect
+    try:
+        all_res = dense.query("all", now=1_700_000_000 + 20_000 * 864)
+    finally:
+        dense.connect = orig_dense_connect
     assert 190 <= len(all_res["samples"]) <= 250
     assert sum(1 for s in all_res["samples"] if s["source"] == "daemon") >= 190
+    # Indexed CTE takes ~10k SQLite VM instructions (~10 ticks); full-span scan takes ~280k.
+    assert vm_ticks[0] < 80, f"expected indexed lookup (<80k VM steps), got {vm_ticks[0] * 1000}"
 
 
 def test_query_payload_cache_is_scoped_per_call(tmp_path):

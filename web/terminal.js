@@ -155,9 +155,9 @@ const sgrOf = (text) => { // what is still in force: from the last reset on
   return all.slice(Math.max(0, all.findLastIndex((c) => c === "\x1b[0m" || c === "\x1b[m"))).join("");
 };
 const styleOf = (sgr) => renderCapture(`${sgr}x`, { color: true });
-function joinWrapped(head, rest) {
+function joinWrapped(head, sep, rest) {
   const lead = SGR_LEAD.exec(rest)[0];
-  return styleOf(sgrOf(head)) === styleOf(lead) ? head + rest.slice(lead.length) : `${head}\x1b[0m${rest}`;
+  return styleOf(sgrOf(head)) === styleOf(lead) ? head + sep + rest.slice(lead.length) : `${head}\x1b[0m${sep}${rest}`;
 }
 function trimHeld(raw, below) {
   const rawLines = raw.split("\n");
@@ -174,7 +174,7 @@ function cacheAlone(key, value) {
   _aloneCache.set(key, value);
 }
 export function besideHeld(rows, held, below, wraps) {
-  const sep = wraps ? "" : "\n", raw = held == null ? rows : below ? joinWrapped(held + sep, rows) : joinWrapped(rows + sep, held);
+  const sep = wraps ? "" : "\n", raw = held == null ? rows : below ? joinWrapped(held, sep, rows) : joinWrapped(rows, sep, held);
   const { nextRaw, trimmed } = trimHeld(raw, below);
   // Without URLs or non-SGR escapes, linkify() is pure escaping and SGR state after joinWrapped
   // matches each chunk's own leading style — so only the single wrapped edge line can change.
@@ -183,7 +183,7 @@ export function besideHeld(rows, held, below, wraps) {
     const edgeHeld = below
       ? ((cut) => cut < 0 ? held : sgrOf(held.slice(0, cut + 1)) + held.slice(cut + 1))(held.lastIndexOf("\n"))
       : ((cut) => cut < 0 ? held : held.slice(0, cut))(held.indexOf("\n"));
-    const edgeLines = renderCaptureLines(below ? joinWrapped(edgeHeld, rows) : joinWrapped(rows, edgeHeld), { color: true });
+    const edgeLines = renderCaptureLines(below ? joinWrapped(edgeHeld, "", rows) : joinWrapped(rows, "", edgeHeld), { color: true });
     const edgeAlone = renderCaptureLines(edgeHeld, { color: true })[0];
     const edgeNow = below ? edgeLines[0] : edgeLines.at(-1);
     return {

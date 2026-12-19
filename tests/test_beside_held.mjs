@@ -140,6 +140,24 @@ test("multi-chunk besideHeld preserves colors, wraps, and boundary URLs with exa
     }
   }
 
+  // Open color meeting a default-style chunk in both directions (wraps=false and wraps=true)
+  // must reset at the boundary; compare against a hand-built capture with explicit reset.
+  const red = "\x1b[31mred-0\nred-1";
+  const plain = "plain-0\nplain-1";
+  for (const wraps of [false, true]) {
+    const sep = wraps ? "" : "\n";
+    const expected = render(`${red}\x1b[0m${sep}${plain}`);
+    // Append default-style chunk below open-red held rows.
+    const down = besideHeld(plain, red, true, wraps);
+    assert.deepEqual(landed(render(red), down, true), expected, `append default after red wraps=${wraps}`);
+    // Prepend open-red chunk above default-style held rows.
+    const up = besideHeld(red, plain, false, wraps);
+    assert.deepEqual(landed(render(plain), up, false), expected, `prepend red before default wraps=${wraps}`);
+    // Also verify the returned `raw` carries the reset when rendered independently.
+    assert.deepEqual(render(down.raw), expected);
+    assert.deepEqual(render(up.raw), expected);
+  }
+
   // A URL whose "://" is split across a wraps=true join must still linkify (bypassing no-URL fast path).
   const split = besideHeld("\x1b[33m//ex.com/path\nnext", "\x1b[33msee https:", true, true);
   assert.deepEqual(landed(render("\x1b[33msee https:"), split, true), render("\x1b[33msee https://ex.com/path\nnext"));
