@@ -254,6 +254,7 @@ export function setupHandoff({ request, post, accounts, licon, notice, paneUrl, 
         ...bound(),
         expected_evidence: S.options.evidence_kind,
         compactor: S.compactor,
+        daemon_vendor: S.options.daemon_vendor,
         focus: S.focus,
       }, NO_TIMEOUT);
       if (mine !== seq || !S) return;

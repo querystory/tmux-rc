@@ -320,7 +320,8 @@ def desk(tmp_path, monkeypatch):
 
     def post(step, **over):
         shown = {k: d.shown[k] for k in ("agent_token", "session_id", "source_account")}
-        extra = ({"expected_evidence": d.shown["evidence_kind"]} if step == "handoff/preview"
+        extra = ({"expected_evidence": d.shown["evidence_kind"],
+                  "daemon_vendor": d.shown["daemon_vendor"]} if step == "handoff/preview"
                  else {"brief": "Go on with the pump"})
         return client.post(f"/api/panes/%259/{step}", json={
             "birth": "4242", "agent": "codex", "dir": "/codex", **shown, **extra, **over})
@@ -417,6 +418,11 @@ def test_a_source_that_changes_while_it_is_read_is_not_sent(desk, monkeypatch):
 def test_a_transcript_is_not_sent_where_a_screen_was_shown(desk):
     assert desk.post("handoff/preview", expected_evidence="screen").status_code == 409
     assert desk.sent == []
+
+
+def test_nothing_is_sent_to_a_provider_the_sheet_did_not_name(desk, monkeypatch):
+    monkeypatch.setattr(handoff, "daemon_vendor", lambda: "models.example.org (m-2)")
+    assert desk.post("handoff/preview").status_code == 409 and desk.sent == []
 
 
 def test_launch_needs_a_reviewed_brief_an_account_and_the_program(desk):

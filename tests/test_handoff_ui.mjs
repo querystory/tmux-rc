@@ -202,6 +202,7 @@ test("fallback opens configure without sending, review enforces 10 kB limit, and
   assert.equal(prevCall[2].agent_token, "claude:4243:100");
   assert.equal(prevCall[2].source_account, "/srv/accounts/claude-a");
   assert.equal(prevCall[2].expected_evidence, "transcript");
+  assert.equal(prevCall[2].daemon_vendor, "Google Gemini (gemini-3.1-flash-lite)");
 
   // Review enforces 10 kB UTF-8 byte cap (including leading-dash prefix)
   const area = box.querySelector("#hf-brief");

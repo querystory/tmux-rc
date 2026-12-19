@@ -293,6 +293,7 @@ class HandoffBody(BaseModel):  # bound to the pane incarnation, agent, session a
 class HandoffPreviewBody(HandoffBody):
     expected_evidence: Literal["transcript", "screen"]
     compactor: Literal["daemon", "target"] = "daemon"
+    daemon_vendor: str | None = None  # who the sheet said the daemon's compactor sends to
     focus: str = Field(default="", max_length=1000)
 
 
@@ -2538,6 +2539,8 @@ def handoff_preview(pane_id: str, body: HandoffPreviewBody, request: Request):
         _handoff_source(pane_id, body.birth, body)  # still the one read, before it is sent
         _require(source.evidence_kind == body.expected_evidence, 409,
                  "what would be sent changed since it was shown: open Move again")
+        _require(body.compactor != "daemon" or body.daemon_vendor == handoff.daemon_vendor(), 409,
+                 "who would read it changed since it was shown: open Move again")
         preview = handoff.build_preview(
             source, body.agent, Path(profile["dir"]) if profile else None,
             compactor=body.compactor, focus=body.focus, path=_session_path(pane.session))
