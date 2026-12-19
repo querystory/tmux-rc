@@ -96,6 +96,7 @@ from . import (  # noqa: E402
     google_quota,
     mentions,
     plan_usage,
+    quick_read,
     report,
     restore,
     scratch,
@@ -289,6 +290,8 @@ class NewWindowBody(BaseModel):
     session: str
     launcher: str  # label of a configured launcher — never a raw command
     account: str | None = None  # a listed profile's config dir (accounts.py); None = inherit
+    # (pane id, birth): restart that quota-blocked pane on the launcher, not a new window
+    replace: tuple[str, str] | None = None
 
 
 class SideBySideEntry(BaseModel):
@@ -299,11 +302,13 @@ class SideBySideEntry(BaseModel):
 
 class SourceBody(BaseModel):
     cwd: str = Field(max_length=4096)
+    run: str | None = Field(None, max_length=20)  # for its reviewer: from its record, not `cwd`
 
 
 class ModelsBody(BaseModel):
     launcher: str = Field(max_length=200)
     cwd: str = Field("~", max_length=4096)
+    run: str | None = Field(None, max_length=20)  # as in SourceBody
     account: str | None = Field(None, max_length=4096)  # as in NewWindowBody
 
 
@@ -321,6 +326,11 @@ class SideBySidePick(BaseModel):
 
 class SideBySideEntryBody(BaseModel):
     entry: int = Field(ge=0)
+
+
+class ReviewBody(SideBySideEntry):
+    transcripts: bool = False
+    usual: dict[str, str] | None = None  # as in SideBySideBody
 
 
 class TeleportBody(BaseModel):
@@ -932,7 +942,36 @@ def get_usage(past: float = 0):
     projection; with ?past=<days>, the windows that ended in those days too (the usage
     view's sawtooth)."""
     usage = getattr(app.state, "usage", None)
-    return {"accounts": usage.report(past=past) if usage else []}
+    # A spent agy login's way on: the launcher that signs agy in by gcloud ADC, if one is set up.
+    first = {e["label"]: e for e in reversed(_launchers())}  # new_window's lookup: first wins
+    adc = next((label for label, e in first.items() if _adc_launcher(e["command"])), None)
+    return {"accounts": [{**a, "adc": adc} if adc and a["provider"] == "antigravity" else a
+                         for a in (usage.report(past=past) if usage else [])]}
+
+
+def _adc_launcher(command: str) -> bool:
+    """A launcher that runs agy signed in by gcloud ADC: AGY_ADC_AUTH=true among its leading
+    assignments, then agy itself, so no other entry can stand in for it and kill the pane.
+    One plain command only: on a line of its own the assignment would not reach agy, and a
+    stray operator or expansion fails or changes the line after the pane is already killed."""
+    if set(command) & set("\n$`\\"):
+        return False
+    lex, words, at = shlex.shlex(command, posix=True, punctuation_chars=True), [], 0
+    lex.whitespace_split, lex.commenters = True, ""  # sh: agy#note is one word
+    try:  # each word as sh reads it, beside its text as written
+        for word in iter(lex.get_token, None):
+            words.append((word, command[at:lex.instream.tell()].lstrip()))
+            at = lex.instream.tell()
+    except ValueError:  # malformed quoting: sh would refuse the line
+        return False
+    if any(set(w) <= set(lex.punctuation_chars) for w, _ in words):  # ; && > ( and the like
+        return False
+    # An assignment's name is written unquoted: sh runs a quoted one as the command.
+    n = sum(1 for _ in itertools.takewhile(
+        lambda w: "=" in w[1] and w[1].split("=", 1)[0].isidentifier(), words))
+    env = dict(w.split("=", 1) for w, _ in words[:n])
+    rest = [w for w, _ in words[n:]]
+    return google_quota.adc("antigravity", env) and Path((rest or [""])[0]).name == "agy"
 
 
 @app.get("/api/state")
@@ -1605,7 +1644,8 @@ def new_window(body: NewWindowBody, request: Request):
     entry = next((e for e in _launchers() if e["label"] == body.launcher), None)
     # !r + a cap: both fields are client-supplied, and an audit line is one line. A
     # newline in `session` would otherwise forge a second record in the log.
-    detail = f"session={body.session[:80]!r} launcher={body.launcher[:80]!r}"
+    detail = f"session={body.session[:80]!r} launcher={body.launcher[:80]!r}" + (
+        f" replace={body.replace[0][:20]!r}" if body.replace else "")
     if entry is None:
         _audit(request, "new_window", "-", detail, outcome="rejected: unknown launcher")
         raise HTTPException(404, "unknown launcher")
@@ -1624,11 +1664,28 @@ def new_window(body: NewWindowBody, request: Request):
     if command is None:
         _audit(request, "new_window", "-", detail, outcome="rejected: unknown account")
         raise HTTPException(404, "unknown account")
+    if body.replace:
+        pane = tmux.find_pane(body.replace[0])
+        state = next((s for s in app.state.watcher.states
+                      if pane and s.get("pane_id") == pane.id), {})
+        if not (pane and pane.pid == body.replace[1] == state.get("birth")
+                and pane.session == body.session and state.get("activity") == "quota_blocked"
+                and app.state.watcher.pane_parse_valid(pane.id)):  # not a card kept from before
+            _refuse(request, "new_window", detail, 409, "that pane is no longer quota-blocked")
+        if not _adc_launcher(entry["command"]):  # the config changed since the card was drawn
+            _refuse(request, "new_window", detail, 409, "that launcher does not run agy on gcloud")
+        if not plan_usage.personal_agy(pane.pid):
+            _refuse(request, "new_window", detail, 409,
+                    "that pane no longer runs agy on its personal login")
     try:
-        pane_id = tmux.new_window(body.session, entry["label"], command)
+        restarted = body.replace and tmux.respawn(pane.id, command, pane.cwd, pane.pid)
+        pane_id = pane.id if body.replace else tmux.new_window(body.session, entry["label"],
+                                                               command)
     except Exception as e:
         _audit(request, "new_window", "-", detail, outcome=f"error: {e}"[:80])
         raise
+    if body.replace and not restarted:  # tmux found another process in it by then
+        _refuse(request, "new_window", detail, 409, "that pane is no longer quota-blocked")
     _audit(request, "new_window", pane_id, detail)
     return _opened(pane_id)
 
@@ -1646,10 +1703,12 @@ def _on_account(entry: dict, account: str | None) -> str | list[str] | None:
 @app.post("/api/launchers/models")
 def launcher_models_route(body: ModelsBody):
     """A POST, as it starts the agent: a foreign page must not (BrowserOriginMiddleware)."""
-    return launcher_models(body.launcher, body.cwd, body.account)
+    run = _side_by_side(None, side_by_side.get, body.run) if body.run else None
+    return launcher_models(body.launcher, body.cwd, body.account, run)
 
 
-def launcher_models(launcher: str, cwd: str = "~", account: str | None = None):
+def launcher_models(launcher: str, cwd: str = "~", account: str | None = None,
+                    run: dict | None = None):
     """The models a side-by-side entry may name: the launcher's own, or what its agent lists."""
     entry = next((e for e in _launchers() if e["label"] == launcher), None)
     if entry is None:
@@ -1657,7 +1716,8 @@ def launcher_models(launcher: str, cwd: str = "~", account: str | None = None):
     try:
         return {"models": side_by_side.models(entry, os.path.expanduser(cwd),
                                               side_by_side.account(
-                                                  launcher, account, entry.get("provider", "")))}
+                                                  launcher, account, entry.get("provider", "")),
+                                              run)}
     except (OSError, subprocess.SubprocessError, ValueError, KeyError) as e:
         raise HTTPException(502, f"{launcher} did not list its models") from e
 
@@ -1667,7 +1727,8 @@ def side_by_side_runs():
     shoot = [_sidecars] if _scratch_dir else []  # as the gallery asks for what it lacks
     return {"runs": side_by_side.listing(list(app.state.watcher.states), *shoot),
             "most": side_by_side.MOST, "longest": side_by_side.LONGEST,
-            "server": tmux.server_uid()}  # an entry opened on another is on none of these panes
+            "server": tmux.server_uid(),  # an entry opened on another is on none of these panes
+            "quick": {"unset": quick_read.unset(), "cents": quick_read.cents()}}
 
 
 @app.post("/api/side-by-side/source")
@@ -1675,6 +1736,10 @@ def side_by_side_source(body: SourceBody):
     """The commit a run from `cwd` would start at, what is uncommitted there, and the account
     each agent would be on. A POST: git
     may run the folder's own helpers (fsmonitor), and a foreign page must not pick the folder."""
+    if body.run:  # its commit is kept in the repository, also once the checkout is gone
+        run = _side_by_side(None, side_by_side.get, body.run)
+        return {k: run[k] for k in ("repo", "base", "from")} | {
+            "accounts": side_by_side.starts_on(run["repo"])}
     try:
         found = side_by_side.source(os.path.expanduser(body.cwd))
     except ValueError as e:
@@ -1690,6 +1755,24 @@ def side_by_side_repos():
     return {"repos": side_by_side.repos(seen)}
 
 
+def _side_by_side_pick(e: SideBySideEntry, cwd: str, path: str | None, refuse,
+                       run: dict | None = None) -> tuple[dict, str | None, str | None]:
+    """The launcher, model and account a tap asked for, each checked against what is offered."""
+    entry = next((x for x in _launchers() if x["label"] == e.launcher), None)
+    if entry is None:
+        refuse(404, "unknown launcher")
+    if why := side_by_side.solo(entry) or _unavailable(entry["command"], path):
+        refuse(400, f"{e.launcher}: {why}")
+    try:
+        account = side_by_side.account(e.launcher, e.account, entry.get("provider", ""))
+    except ValueError as gone:
+        refuse(409, str(gone))
+    if e.model is not None and e.model not in launcher_models(
+            e.launcher, cwd, account, run)["models"]:
+        refuse(422, f"{e.launcher} does not list that model")
+    return entry, e.model, account
+
+
 @app.post("/api/side-by-side")
 def side_by_side_start(body: SideBySideBody, request: Request):
     """Send one prompt to several configured launchers, each in a worktree of its own."""
@@ -1698,21 +1781,8 @@ def side_by_side_start(body: SideBySideBody, request: Request):
     _single_pane(refuse, "a side-by-side run")
     if not body.prompt.strip():
         refuse(422, "Write the prompt to send.")
-    path, picks = tmux.server_path(), []
-    for e in body.entries:
-        entry = next((x for x in _launchers() if x["label"] == e.launcher), None)
-        if entry is None:
-            refuse(404, "unknown launcher")
-        if why := side_by_side.solo(entry) or _unavailable(entry["command"], path):
-            refuse(400, f"{e.launcher}: {why}")
-        try:
-            account = side_by_side.account(e.launcher, e.account, entry.get("provider", ""))
-        except ValueError as gone:
-            refuse(409, str(gone))
-        if e.model is not None and e.model not in launcher_models(
-                e.launcher, body.cwd, account)["models"]:
-            refuse(422, f"{e.launcher} does not list that model")
-        picks.append((entry, e.model, account))
+    path = tmux.server_path()
+    picks = [_side_by_side_pick(e, body.cwd, path, refuse) for e in body.entries]
     try:
         run = side_by_side.create(os.path.expanduser(body.cwd), body.prompt.strip(), picks,
                                   body.seen, body.usual)
@@ -1751,6 +1821,36 @@ def side_by_side_pick(run_id: str, body: SideBySidePick, request: Request):
     _audit(request, "side_by_side_pick", "-", f"run={run['id']} entry={body.entry}")
     app.state.watcher.nudge()
     return side_by_side.shown(run["id"], list(app.state.watcher.states))
+
+
+@app.post("/api/side-by-side/{run_id}/read")
+def side_by_side_read(run_id: str, request: Request):
+    """Ask a model where a run's results agree and differ, on the user's tap: one paid call."""
+    _side_by_side(request, quick_read.read, run_id, list(app.state.watcher.states),
+                  app.state.watcher.nudge)
+    _audit(request, "side_by_side_read", "-", f"run={run_id[:20]}")
+    return side_by_side.shown(run_id, list(app.state.watcher.states))
+
+
+@app.post("/api/side-by-side/{run_id}/review")
+def side_by_side_review(run_id: str, body: ReviewBody, request: Request):
+    """Send one agent to review what a run's agents made, in a window of its own."""
+    refuse = partial(_refuse, request, "side_by_side_review",
+                     f"run={run_id[:20]} launcher={body.launcher[:40]!r}")
+    _single_pane(refuse, "a new window")
+    run = _side_by_side(request, side_by_side.get, run_id)
+    picked = _side_by_side_pick(body, run["repo"], tmux.server_path(), refuse, run)
+    try:
+        made = side_by_side.review(run_id, *picked, transcripts=body.transcripts,
+                                   usual=body.usual)["review"]
+    except (ValueError, OSError) as e:
+        refuse(409, str(e))
+    _audit(request, "side_by_side_review", made.get("pane", "-"), f"run={run_id[:20]}",
+           outcome=made.get("error", "ok"))
+    if made.get("pane"):
+        _opened(made["pane"])
+    app.state.watcher.nudge()
+    return side_by_side.shown(run_id, list(app.state.watcher.states))
 
 
 @app.post("/api/side-by-side/{run_id}/continue")

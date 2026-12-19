@@ -58,5 +58,10 @@ export const AGENTS = {
     "commands": ["agy", "antigravity"], "resume": "/resume", "wheel": true, "multiVendor": true,
     "prompted": true, "prompt": ["--prompt-interactive"], "models": ["models"],
     "install": {"script": "https://antigravity.google/cli/install.sh"}, "login": true
+  },
+  "grok": {
+    "label": "Grok", "desc": "xAI Grok Build CLI", "icon": "/grok.svg",
+    "commands": ["grok", "gork"],
+    "install": {"script": "https://x.ai/cli/unified/install.sh"}, "login": true
   }
 };
