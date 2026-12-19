@@ -213,7 +213,7 @@ def _git(cwd: str | Path, *args: str, env: dict | None = None, wait: float = 120
     what a tmux session may see: a repository's hooks and filters run under it, so they get
     none of the daemon's keys, and no GIT_DIR of its own points it at another repository; on
     the PATH its shells have, as those hooks and filters may need the user's tools."""
-    path = {"PATH": p} if (p := tmux.server_path()) else {}
+    path = {"PATH": p} if "PATH" not in (env or {}) and (p := tmux.server_path()) else {}
     try:
         return subprocess.run(
             ["git", "-C", str(cwd), *args], capture_output=True, text=True, errors="replace",
@@ -687,11 +687,12 @@ def facts(run: dict, n: int) -> dict:
             "on": _git(at, "rev-parse", "--abbrev-ref", "HEAD").strip() if here else None}
 
 
-def _inert(wt: str) -> dict[str, str]:
+def _inert(wt: str, wait: float = 120, env: dict | None = None) -> dict[str, str]:
     """What keeps git from running a program the repository configures, for a look made
     without the user asking: its fsmonitor, hooks and content filters (git has no switch for all of
     those). The user's own, such as Git LFS's, are theirs and still run."""
-    listed = _git(wt, "config", "--includes", "--show-scope", "--name-only", "--list", "-z")
+    listed = _git(wt, "config", "--includes", "--show-scope", "--name-only", "--list", "-z",
+                  wait=wait, env=env)
     fields = listed.split("\0")[:-1]
     off = {"core.fsmonitor": "false", "core.hooksPath": os.devnull}
     for scope, key in zip(fields[::2], fields[1::2], strict=True):

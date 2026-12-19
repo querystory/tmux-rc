@@ -17,6 +17,7 @@ import re
 import signal
 import subprocess
 import threading
+import time
 import uuid
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
@@ -25,6 +26,8 @@ from typing import BinaryIO
 
 from .accounts import confined, files, store_path
 from .expunge import Session
+from .side_by_side import _git, _inert
+from .transcript import _entries, _stamp, _typed
 
 NOTE_CHARS = 4000  # a tool note's cut, as Codex's importer cuts a tool result
 BUDGET = 400_000  # characters a written Claude transcript keeps: about 100k tokens
@@ -32,6 +35,10 @@ TURN = BUDGET // 4  # and any one turn: the first ask and the newest turn always
 IMPORT_S = 60.0  # how long Codex's importer may take
 PROJECT_NAME = 200  # the longest project folder name Claude Code spells out whole
 TOOL = {"function_call": "arguments", "custom_tool_call": "input"}  # a Codex call's input field
+GIT_S = 5.0  # how long a handoff note may wait for git
+NAMES = {"claude": "Claude Code", "codex": "Codex"}
+# What the handoff note lists at most, as it travels in one tmux command (16 KB at most).
+FILES, CALLS, LINE, PATHS = 20, 5, 200, 4096  # changed files; open calls; characters a line; paths
 
 
 def move(s: Session, to: str, target: Path, cwd: str, agent: str, path: str | None,
@@ -39,13 +46,85 @@ def move(s: Session, to: str, target: Path, cwd: str, agent: str, path: str | No
     """Carry session `s` to agent `to` on the account at `target`; the new session's id.
     `agent` is the target's executable, run on `path` (the tmux session's PATH); `busy`
     says whether a thread id is running on the target (an earlier move's, appended to)."""
-    logs = sorted((p for p in files(s, s.root) if p.suffix == ".jsonl" and p.is_file()),
-                  key=lambda p: p.name)  # a Codex thread's rollout, then its later segments
-    if not logs:
+    if not (logs := _logs(s)):
         raise LookupError("this session has no transcript to move yet")
     if to == "codex":
         return to_codex(logs[0], agent, target, cwd, path, busy)
     return to_claude(logs, target, cwd)
+
+
+def _logs(s: Session) -> list[Path]:
+    """The session's transcript: one file, or a Codex thread's rollout, then its later segments."""
+    return sorted((p for p in files(s, s.root) if p.suffix == ".jsonl" and p.is_file()),
+                  key=lambda p: p.name)
+
+
+def note(s: Session, cwd: str, path: str | None) -> str:
+    """The moved session's first message: what carried over from `s`, where its full transcript
+    is, how `cwd` stands in git (run on `path`), and to check and then wait, as the old pane may
+    still be at work there. It goes on a command line, which any local user can read: paths,
+    git's file names and tool names, never the conversation. The source's id is only ever inside
+    a path, as a whole argument would read as that session running (accounts.running)."""
+    logs, agent = _logs(s), NAMES[s.harness]  # none, if the session was deleted since it was read
+    shown = logs[:]
+    while len(shown) > 1 and len(os.fsencode("\n".join(map(str, shown)))) > PATHS:
+        del shown[0]
+    # The agent may search the original before the person replies: the sheet's consent covers that,
+    # as the notes cut tool output it may need to see where things stand.
+    out = ["This is an automatic note.",
+           f"This conversation was carried over from {agent}.",
+           "Its tool calls and results appear as text notes, cut short.",
+           "The full original transcript, to search when the notes are not enough (it is long):"
+           if logs else "The original transcript is gone.", *map(str, shown)]
+    if len(shown) < len(logs):
+        out.append(f"({len(logs) - len(shown)} earlier parts have the same id in their names.)")
+    with contextlib.suppress(ValueError):  # no repository, or git is slow: the note goes without
+        # quotePath: git then escapes every control and non-ASCII character of a file name.
+        # With a PATH, _git needs no word from tmux, so GIT_S bounds it all: other moves wait.
+        end, env = time.monotonic() + GIT_S, {"PATH": path or os.environ.get("PATH", os.defpath)}
+        env |= _inert(cwd, GIT_S, env)
+        head, *changed = _git(cwd, "--no-optional-locks", "-c", "core.quotePath=true", "status",
+                              "--porcelain", "--branch", "--untracked-files=normal",
+                              "--ignore-submodules=dirty", env=env,
+                              wait=end - time.monotonic()).rstrip("\n").split("\n")
+        out += [f"Git branch: {_line(head.removeprefix('## '))}",
+                f"Uncommitted (git status lines, submodules aside): {len(changed) or 'nothing'}",
+                *map(_line, changed[:FILES])]
+        if len(changed) > FILES:
+            out.append(f"(and {len(changed) - FILES} more)")
+    if calls := logs and _open_calls(logs[-1]):
+        out.append("Tool calls with no result yet when it was moved, so possibly unfinished: "
+                   + ", ".join(map(_line, calls[-CALLS:])))
+    out += ["Please check where things stand, then say what is done and what is left.",
+            "Then wait for a reply before you edit anything:",
+            f"the {agent} window this came from may still be working in this folder."]
+    return "\n".join(out)
+
+
+def _line(text: str) -> str:
+    """Untrusted text as part of one line of the note."""
+    return "".join(c if c.isprintable() else "?" for c in text[:LINE])
+
+
+def _open_calls(log: Path) -> list[str]:
+    """The tools called since the person's last message that have no result in `log`'s tail."""
+    calls = {}
+    for d in _entries(log, _stamp(log)):
+        p = d.get("payload") or d.get("message")
+        if not isinstance(p, dict) or d.get("isSidechain"):
+            continue
+        if _typed(d):
+            calls.clear()
+        content = [p.get("item") or p] if "payload" in d else p.get("content")
+        for c in content if isinstance(content, list) else []:
+            kind = str(c.get("type")) if isinstance(c, dict) else ""
+            if kind in TOOL or kind == "tool_use":
+                calls[str(c.get("call_id") or c.get("id"))] = str(c.get("name"))
+            elif kind in ("function_call_output", "custom_tool_call_output", "tool_result"):
+                calls.pop(str(c.get("call_id") or c.get("tool_use_id")), None)
+            elif kind in ("UserMessage", "user_message"):
+                calls.clear()
+    return list(dict.fromkeys(calls.values()))
 
 
 def to_codex(transcript: Path, codex: str, home: Path, cwd: str, path: str | None,

@@ -327,6 +327,32 @@ the history reads the same either way:
   stays affordable. Claude's transcript format is undocumented, which is the risk of this
   direction; a writer this small is cheap to follow when it changes.
 
+The new session then gets one first message, a **handoff note** (`agent_move.note`),
+because the history alone does not tell the new agent that it moved, that the files may
+have changed since, or that a step was cut off. The note says which agent the conversation
+came from, where the full original transcript is, the git branch and the first lines of
+`git status` (a new folder is one line), and recent tool calls that had no result yet. It
+asks the agent to check where things stand, say what is done and what is left, and then
+wait: the old pane may still be running in the same folder, and two agents editing one
+checkout is the worst outcome of a move. Waiting is an instruction, not a lock. The turn
+is spent on the target account. The sheet says so, and that the branch, file names and the
+full transcript are within the new agent's reach: searching that file can show the new
+vendor what the notes leave out, uncut tool output and any reasoning saved as text. The
+path stays in because the notes are cut, and the agent is told to use it when they are not
+enough. An account move gets no note: it is the same agent with its whole transcript.
+
+Code builds the note, with no model call. What it says are facts tmux-rc can read for
+itself, and the conversation is already there. An AI summary would have to come from the
+old account, which is often out of quota when someone moves, or from the new one, which
+has to read the history anyway; and it can leave something out without anyone noticing.
+The note travels as an argument of the resume command, which both CLIs take as the first
+prompt, so it stays small (tmux refuses a command over 16 KB) and holds only what any
+local user may see in a process list: paths, branch and file names, and tool names, never
+the conversation or a tool's input or output. Nothing replays it, since a later resume is
+built from the session's id alone. Outside a repository, or when git is slow, the note
+goes without the git lines; git runs none of the repository's own helpers for it, as in
+side by side.
+
 Writing structured tool calls instead of notes was rejected: a model that "remembers"
 calling a tool it does not have, under another vendor's schema, is worse off than one told
 plainly what ran. Asking the source agent to summarise itself was rejected too: it spends
@@ -335,7 +361,7 @@ the quota that running out of is a main reason to move.
 Crossing vendors is a consent decision, unlike an account move. The last step of the sheet
 says the conversation, tool output included, goes from one vendor to the other, and gives
 the transcript's size; nothing is sent before that tap. If the import fails the move is
-refused and nothing is opened. A fallback handoff file for that case, and agents other than
+refused and nothing is opened. Starting fresh with only a note for that case, and agents other than
 these two, are left for later.
 
 ## Safety
