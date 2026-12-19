@@ -59,9 +59,9 @@ def test_plan_usage_reads_like_a_typical_day(tmp_path):
     report = demo.seed_usage(PlanUsage(History(tmp_path / "h.sqlite3"))).report(demo.NOW)
     assert not PRIVATE.findall(json.dumps(report))
     by = {(a["provider"], a.get("family"), w["window"]): w for a in report for w in a["windows"]}
+    agy = {("antigravity", f, w) for f in ("Gemini", "Claude & GPT") for w in ("5h", "7d")}
     assert set(by) == {("claude", None, "5h"), ("claude", None, "7d"), ("claude", None, "7d Fable"),
-                       ("codex", None, "7d"),  # weekly-only Codex
-                       *{("antigravity", f, w) for f in ("Gemini", "Claude & GPT") for w in ("5h", "7d")}}
+                       ("codex", None, "7d"), *agy}  # weekly-only Codex; agy's two families
     assert 90 <= by["claude", None, "7d"]["projected"] < 100  # amber, not out before the reset
     assert by["codex", None, "7d"]["limit_at"]  # red: out before the reset, which still shows
     assert [a["dirs"] for a in report] == [["~/.gemini/antigravity-cli"]] * 2 + [["~/.claude"],

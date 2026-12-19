@@ -153,7 +153,8 @@ PLANS = [
 # two model families, each its own quota, as google_quota stores them.
 AGY = ("antigravity", "~/.gemini/antigravity-cli", ["ops"],
        [("5h Gemini", 5 * 3600, 1 - 70 / 300, 100), ("7d Gemini", 7 * 86400, 1 - 50 / 168, 46),
-        ("5h Claude & GPT", 5 * 3600, 1 - 140 / 300, 31), ("7d Claude & GPT", 7 * 86400, 1 - 50 / 168, 18)])
+        ("5h Claude & GPT", 5 * 3600, 1 - 140 / 300, 31),
+        ("7d Claude & GPT", 7 * 86400, 1 - 50 / 168, 18)])
 # The two-account state (TMUXRC_DEMO_ACCOUNTS=2): a personal Claude plan beside the work
 # one, its default in two sessions. Named by label, as accounts.profiles() names them.
 PERSONAL = ("claude", "~/.claude-personal", ["research", "docs"],
