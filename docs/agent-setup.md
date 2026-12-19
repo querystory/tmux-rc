@@ -264,6 +264,26 @@ accepted by the launcher preflight check as-is. Because `agy` still runs a share
 daemon under `~/.gemini/antigravity-cli/daemon/`, test both entries side by side if you plan
 to keep personal OAuth and ADC panes open simultaneously.
 
+That entry is also the way on when a personal-login pane runs out of quota. When the parser
+marks an `agy` pane quota-blocked, its card names what tmux-rc can tell without reading the
+screen (a pool the meters show spent, or the credits setting below) and offers to restart
+that pane on the ADC launcher in the same directory. It restarts the pane rather than opening
+a window beside it, because the blocked one can do nothing until its pool refills. The
+launcher is found by its `AGY_ADC_AUTH` assignment, so whatever you name it works; with no
+such entry the card gives only the reason. Both come from the plan meters of your personal
+login, so they need that login to be metered (below): with the keyring unreadable the card
+shows only the parser's "Quota blocked".
+
+### Google One AI credits are off until you turn them on
+
+A Google One AI plan's credits can carry `agy` past a spent 5-hour or weekly pool, but `agy`
+uses them only when `useG1Credits` is `true` in its `settings.json`, and it leaves that unset
+(off) until you set it. So an account with credits still blocks when a pool runs out, with
+nothing on screen saying why. tmux-rc reads that one setting and says "credits off" on the
+Antigravity meters in the session list's strip and the dashboard's Plan usage card, and
+`make doctor` prints a warning. Both are about the personal
+login only: an ADC session bills a Google Cloud project and has no credits to use.
+
 ## Plan usage for Antigravity (`agy`) and Gemini CLI
 
 The plan meters (Settings › Plan usage) cover Antigravity CLI and Gemini CLI logins as well

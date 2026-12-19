@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import atexit
+import json
 import os
 import shutil
 import subprocess
@@ -76,6 +77,15 @@ except ImportError:
     restore = None
 
 from . import demo_fleet as demo
+
+# The shipped launchers and a gcloud one, which a blocked agy pane is offered (demo_fleet.AGY),
+# on both sides of a screenshot diff; and the Antigravity login's credits off, never this
+# machine's agy settings.
+os.environ["TMUXRC_LAUNCHERS"] = json.dumps([*server._DEFAULT_LAUNCHERS, {  # noqa: SLF001
+    "label": "Antigravity (gcloud)", "command": "AGY_ADC_AUTH=true agy", "icon": "antigravity"}])
+# A base tree that predates it reads none.
+if hasattr(getattr(server, "google_quota", None), "credits_off"):
+    server.google_quota.credits_off = lambda: True
 
 
 def _no_tmux(args, *_a, **_kw):
