@@ -3,6 +3,7 @@
 // Account, Machine, Repo / dir, Worktree, Tool / model) whose hubs fold. Switching lens glides each
 // node to its new place; a poll that changes nothing structural only recolours, and one that
 // adds a pane eases it in from its hub, so live updates never jump the layout.
+import { AGENTS } from './agents.js';
 import { STATES, stateOf, segmented } from './atlas.js';
 import { esc, paneName, paneHeadline, records, since, shownAt, home, modelProvider } from './pane-model.js';
 
@@ -15,7 +16,6 @@ const LEGEND = {
   worktree: 'Panes in one git worktree share a ring. Amber: two agents busy in one checkout.',
   tool: 'Tool, then model.',
 };
-const TOOLS = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', omp: 'omp', freehand: 'Freehand', gemini: 'Gemini', antigravity: 'Antigravity', shell: 'Shell' };
 const K_MIN = 0.05; // the farthest zoom out, Fit's and the user's alike
 const MAX_SUBS = 8; // satellites drawn per pane; the popover still counts them all
 const motion = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -63,7 +63,7 @@ const PATHS = {
   account: (p, owner) => { const a = owner(p.pane_id); return [a ? [a.dir, a.name] : agent(p) ? 'Own login' : 'No agent']; },
   repo: p => p.worktree ? [[p.worktree.key, p.worktree.repo], ...below(p)] : outside(p),
   worktree: ({ worktree: w, ...p }) => w ? [[w.key, w.repo], [w.path, w.branch || w.path.split('/').pop()]] : outside(p),
-  tool: p => [TOOLS[p.tool] || p.tool || 'Other', p.model],
+  tool: p => [AGENTS[p.tool]?.label || (p.tool === 'shell' ? 'Shell' : p.tool) || 'Other', p.model],
 };
 // The app's tokens as the graph sees them.
 function colors(box) {

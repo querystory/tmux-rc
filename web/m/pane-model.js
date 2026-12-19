@@ -1,9 +1,11 @@
+import { AGENTS } from "./agents.js";
 import { parseHash } from "./url-state.js";
 import { bareSession } from "./machines.js";
 // Pure pane predicates for the mobile UI: no DOM, no clock of their own (time is injected),
 // so tests/test_mobile_pane_model.py can run them under node against fixture panes.
 
-export const AGENT_TOOLS = new Set(["claude", "codex", "gemini", "antigravity", "opencode", "omp", "freehand"]); // history.py's AGENT_TOOLS
+export const AGENT_TOOLS = new Set(Object.keys(AGENTS));
+export const LOGOS = { ...Object.fromEntries(Object.entries(AGENTS).map(([name, a]) => [name, a.icon])), shell: "/bash.png" };
 // A scratch page's ask to send a line (app.js askSend), checked before the app shows its sheet.
 // The page is agent-written, so: one line of at most 500 characters with nothing hidden in it
 // (no control or format character: no Enter, escape or bidi override), to a pane in the feed
@@ -22,21 +24,57 @@ export const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => `&#${c.charC
 export const PARKED_IDLE_SECS = 600;
 const ACTIVITIES = ["running", "waiting", "idle", "compacting", "quota_blocked", "unknown"];
 const actOf = (pane) => ACTIVITIES.includes(pane.activity) ? pane.activity : "unknown";
-export const needsYou = (pane) => pane.activity === "waiting" && pane.waiting_on !== "external";
+export const rawNeedsYou = (pane) => pane.activity === "waiting" && pane.waiting_on !== "external";
+export const isSnoozed = (pane, nowMs = Date.now()) => {
+  if (!rawNeedsYou(pane) || !pane?.snooze) return false;
+  const until = pane.snooze.until;
+  return until == null || Number(until) * 1000 > nowMs;
+};
+export const needsYou = (pane, nowMs = Date.now()) => rawNeedsYou(pane) && !isSnoozed(pane, nowMs);
+export function snoozeRemaining(pane, nowMs = Date.now()) {
+  if (!isSnoozed(pane, nowMs)) return "";
+  const until = pane.snooze.until;
+  if (until == null) return "";
+  const s = Math.max(0, Number(until) - nowMs / 1000);
+  if (s < 60) return "<1m";
+  if (s < 3600) return `${Math.ceil(s / 60)}m`;
+  if (s < 86400) {
+    const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60);
+    return m >= 15 && m < 60 ? `${h}h ${m}m` : `${m === 60 ? h + 1 : h}h`;
+  }
+  return `${Math.ceil(s / 86400)}d`;
+}
+export function snoozeLabel(pane, nowMs = Date.now()) {
+  if (!isSnoozed(pane, nowMs)) return "";
+  const rem = snoozeRemaining(pane, nowMs);
+  return rem ? `Snoozed · ${rem}` : "Snoozed";
+}
+export function snoozeUntilText(until, nowMs = Date.now()) {
+  if (until == null) return "Snoozed until new ask";
+  const d = new Date(Number(until) * 1000), now = new Date(nowMs);
+  const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+  if (sameDay) return `Snoozed until ${time}`;
+  const tmrw = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  if (d.getFullYear() === tmrw.getFullYear() && d.getMonth() === tmrw.getMonth() && d.getDate() === tmrw.getDate()) {
+    return `Snoozed until tomorrow ${time}`;
+  }
+  return `Snoozed until ${d.toLocaleDateString([], { month: "short", day: "numeric" })} ${time}`;
+}
 // Its own turn is over but the subagents it started are still at work: busy, as a pane
 // waiting on them is (a coordinator idle at its prompt with background agents running).
 const delegating = (pane) => actOf(pane) === "idle" && subagentCount(pane) > 0;
 // What the pane is shown doing: such a pane reads as the external wait it is.
 const shownAct = (pane) => delegating(pane) ? "waiting" : actOf(pane);
 // A quota-blocked pane resumes by itself at its reset time, so the label says when.
-export const activityLabel = (pane) => pane.ending || (needsYou(pane) ? "Needs you" : actOf(pane) === "quota_blocked" ? ["Quota blocked", pane.resets && `resets ${pane.resets}`].filter(Boolean).join(" · ") : ({ running: "Running", waiting: "Working", idle: "Idle", compacting: "Compacting", unknown: "Unknown" }[shownAct(pane)]));
+export const activityLabel = (pane, nowMs = Date.now()) => pane.ending || (isSnoozed(pane, nowMs) ? snoozeLabel(pane, nowMs) : needsYou(pane, nowMs) ? "Needs you" : actOf(pane) === "quota_blocked" ? ["Quota blocked", pane.resets && `resets ${pane.resets}`].filter(Boolean).join(" · ") : ({ running: "Running", waiting: "Working", idle: "Idle", compacting: "Compacting", unknown: "Unknown" }[shownAct(pane)]));
 // A pane whose window this page is closing (app.js sets pane.ending while the request runs):
 // greyed under a spinner, and inert, so no answer or action on it can be sent meanwhile.
 export const markEnding = (node, pane) => { node.inert = !!pane?.ending; node.classList.toggle("ending", !!pane?.ending); };
 // "waiting" on something external (a tool, a subagent) is shown as running: the pane is
-// busy, it just isn't our turn.
-export const activityClass = (pane) => shownAct(pane) === "waiting" && !needsYou(pane) ? "running" : actOf(pane);
-export const isRunning = (pane) => ["running", "compacting"].includes(activityClass(pane));
+// busy, it just isn't our turn. A snoozed pane is quiet, not running.
+export const activityClass = (pane, nowMs = Date.now()) => isSnoozed(pane, nowMs) ? "snoozed" : shownAct(pane) === "waiting" && !rawNeedsYou(pane) ? "running" : actOf(pane);
+export const isRunning = (pane, nowMs = Date.now()) => ["running", "compacting"].includes(activityClass(pane, nowMs));
 // A tool whose working motion is its own animated image rather than a CSS transform. It is
 // swapped in as the src because SMIL in a CSS content:url() image does not reliably animate;
 // reduced motion is CSS's job (style.css shows the still logo over it, live as the setting flips).
@@ -45,9 +83,8 @@ const has = (map, key) => Object.prototype.hasOwnProperty.call(map, key);
 // omp and OpenCode drive any vendor's model, so their own logo can't say whose is running.
 // The families match how the parsers emit pane.model ("GPT-6.1-Sol", "Claude Opus 5.5",
 // "Opus 4.8"); anything else gets no badge rather than a guess.
-const MULTI_VENDOR = ["omp", "opencode", "antigravity", "freehand"];
 const PROVIDERS = [[/\b(claude|opus|sonnet|haiku|fable)\b/i, "Anthropic", "/claude.png"], [/\b(gpt|o\d|codex)/i, "OpenAI", "/openai.svg"], [/\bgemini\b/i, "Google", "/gemini.svg"]];
-export const modelProvider = (pane) => (MULTI_VENDOR.includes(pane.tool) && PROVIDERS.find(([re]) => re.test(pane.model || ""))?.slice(1)) || null;
+export const modelProvider = (pane) => (AGENTS[pane.tool]?.multiVendor && PROVIDERS.find(([re]) => re.test(pane.model || ""))?.slice(1)) || null;
 // Set a pane's logo and animate it while it works; CSS keys the motion off .working and data-tool.
 // The provider badge is the logo's sibling, so the working motion and crop never touch it.
 export function markWorking(img, pane, logos) {
@@ -85,9 +122,9 @@ export function isRecent(pane, nowMs = Date.now(), within = PARKED_IDLE_SECS) {
 // The list's sections, each its own pane set, so a filter shows exactly one section's panes:
 // Needs you, then Working, Quota blocked, Stale (the daemon's call: stale.py, whatever its
 // state_since says), and Just finished or Idle among the rest.
-const working = (pane) => !needsYou(pane) && isRunning(pane), blocked = (pane) => !needsYou(pane) && pane.activity === "quota_blocked";
-const rest = (pane) => !needsYou(pane) && !isRunning(pane) && !blocked(pane), quiet = (pane) => rest(pane) && !pane.stale;
-export const FILTERS = { attention: needsYou, working, blocked, finished: (pane, nowMs) => quiet(pane) && isRecent(pane, nowMs), stale: (pane) => rest(pane) && !!pane.stale, idle: (pane, nowMs) => quiet(pane) && !isRecent(pane, nowMs) };
+const working = (pane, nowMs) => !rawNeedsYou(pane) && isRunning(pane, nowMs), blocked = (pane) => !rawNeedsYou(pane) && pane.activity === "quota_blocked";
+const rest = (pane, nowMs) => !rawNeedsYou(pane) && !isRunning(pane, nowMs) && !blocked(pane), quiet = (pane, nowMs) => rest(pane, nowMs) && !pane.stale;
+export const FILTERS = { attention: needsYou, working, blocked, snoozed: isSnoozed, finished: (pane, nowMs) => quiet(pane, nowMs) && isRecent(pane, nowMs), stale: (pane, nowMs) => rest(pane, nowMs) && !!pane.stale, idle: (pane, nowMs) => quiet(pane, nowMs) && !isRecent(pane, nowMs) };
 // `filters` is a list of FILTERS' names: a pane shows if it matches any; none (or only
 // unknown names) shows every pane.
 export function matchesFilter(pane, filters, nowMs = Date.now()) {
@@ -183,7 +220,7 @@ export function paneName(pane) {
 // then the host, the order a narrow tab keeps them in as it cuts from the right. Dialogs
 // (Settings, Chat) sit over a view and leave its title alone, but for the scratch viewer
 // (`viewing`): its page is the subject, by its title and its meta.json icon.
-const PAGE_TITLES = { heat: "Running by hour", usage: "Plan usage", restore: "Restore", stale: "Stale sessions", scratch: "Scratch", graph: "Graph" };
+const PAGE_TITLES = { heat: "Running by hour", usage: "Plan usage", restore: "Restore", stale: "Stale sessions", compare: "Side by side", scratch: "Scratch", graph: "Graph" };
 export function tabTitle({ pane, page, dashboard, filter, viewing }, panes, count, host) {
   const open = pane && panes.find((p) => p.pane_id === pane);
   const subject = viewing?.title || (pane ? (open ? paneName(open) : "Loading pane") : PAGE_TITLES[page] || (dashboard ? "Dashboard" : String(filter) === "attention" ? "Needs you" : "Sessions"));

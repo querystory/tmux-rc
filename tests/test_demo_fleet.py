@@ -120,3 +120,15 @@ def test_a_demo_run_leaves_no_temp_dir_and_clears_those_a_kill_left(tmp_path):
     subprocess.run([sys.executable, "-c", "import scripts.demo_server"], check=True, timeout=60,
                    env={**os.environ, "TMPDIR": str(tmp_path)})
     assert set(tmp_path.iterdir()) == set(kept)
+
+
+def test_the_demos_compare_sheet_loads_without_tmux(tmp_path):
+    asked = subprocess.run([sys.executable, "-c", """
+import json
+from scripts import demo_server
+demo_server.install()
+from openbus import server
+print(json.dumps(server.side_by_side_source(server.SourceBody(cwd="/work/shop-api"))))
+"""], check=True, timeout=60, capture_output=True, text=True,
+                           env={**os.environ, "TMPDIR": str(tmp_path)})
+    assert set(json.loads(asked.stdout.splitlines()[-1])["accounts"]) == {"claude", "codex"}
