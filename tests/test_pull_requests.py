@@ -314,13 +314,15 @@ def test_one_the_export_does_not_have_shows_while_a_pane_has_it(world):
 def test_a_number_the_export_rules_out_for_the_panes_repository_is_not_shown(world):
     """The model filed another repository's PR, written as a bare #3990, under the pane's own;
     #4 is below the newest the export has, so an issue. #2000 may follow many issues."""
-    world.prs += [exported(5), exported(4000, repo="example-org/orchard")]
+    world.prs += [exported(3), exported(5), exported(4000, repo="example-org/orchard")]
     world.write()
     world.pane(4, 5, 8, 2000, 3990)
     world.states[0]["prs"][0]["session"] = "worker"
     assert sorted(world.look()) == [5, 8, 2000]
     world.board._complete, world.board._found = False, {}  # nor in a first look, once it is read
-    assert sorted(p["number"] for p in world.client.get("/api/prs").json()["prs"]) == [5, 8, 2000]
+    world.states[0]["prs"].append({"repo": REPO, "number": 3})  # one named since: not yet asked
+    named = world.client.get("/api/prs").json()["prs"]
+    assert sorted(p["number"] for p in named) == [3, 5, 8, 2000]
     # Hidden, not forgotten while a pane lists it: an export read half written loses nothing.
     assert json.loads(world.board.store.read_text())[f"{REPO}#4"] == "worker"
     world.states = []
