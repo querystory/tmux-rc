@@ -178,23 +178,35 @@ def _find_files(
     if cur:
         batches.append(cur)
     start = len(str(root)) + 1  # strings, not Paths: thousands of them, under the GIL too
-    for batch in batches:
+    # Binary-split any batch that fails (nonzero exit or E2BIG) when the caller tracks
+    # `failed`, isolating only the broken folder(s) without parsing locale-dependent stderr.
+    pending: list[list[Path]] = list(reversed(batches))
+    while pending:
+        batch = pending.pop()
         try:
             proc = subprocess.run(
                 ["find", *(str(t) for t in batch), "-mindepth", "1", "-name", ".*", "-prune",
                  "-o", "(", "-type", "f", "-o", "-type", "l", ")", "-printf", r"%y %T@ %p\0"],
                 capture_output=True, check=False)
-            listed = proc.stdout
-        except OSError as e:  # no find or exec failure: record failed folders for retry
+        except OSError as e:  # no find or exec failure (e.g. E2BIG)
+            if e.errno == errno.E2BIG and len(batch) > 1:
+                mid = len(batch) // 2
+                pending.append(batch[mid:])
+                pending.append(batch[:mid])
+                continue
             logger.warning("scratch: cannot list %s: %s", batch[0], e)
             if failed is not None:
                 failed.update(t.name for t in batch)
             continue
         if proc.returncode != 0 and failed is not None:
-            # Do not parse locale/escaping-dependent `find` stderr: retry the whole batch
-            # whenever `find` reports a nonzero exit so no failed folder can be missed.
-            failed.update(t.name for t in batch)
-        for row in listed.split(b"\0")[:-1]:
+            if len(batch) > 1:
+                mid = len(batch) // 2
+                pending.append(batch[mid:])
+                pending.append(batch[:mid])
+                continue
+            failed.add(batch[0].name)
+            continue
+        for row in proc.stdout.split(b"\0")[:-1]:
             kind, at, path = os.fsdecode(row).split(" ", 2)
             name, sub, _ = path[start:].partition("/")
             if not sub:  # a loose file of scratch, or a folder link, which find never enters

@@ -366,12 +366,13 @@ def test_demo_watcher_and_idle_peer_viewer_propagation(monkeypatch):
 
     from openbus import peers
 
-    # Run DemoWatcher /api/state + /api/state?v=1 in an isolated subprocess so importing
-    # scripts.demo_server never mutates google_quota.credits_off or env in pytest.
+    # Run DemoWatcher /api/state + /api/state?v=1 in an isolated subprocess using
+    # demo_server.install() so tmux is completely unplugged and pytest env stays clean.
     script = (
         "from fastapi.testclient import TestClient\n"
         "from scripts import demo_server\n"
         "import openbus.server as S\n"
+        "demo_server.install()\n"
         "S.STATE_HOLD_SECONDS = 0.05\n"
         "S.app.state.watcher, S.app.state.push = demo_server.DemoWatcher(), None\n"
         "S.app.state.fleet = S.app.state.worktrees = None\n"
@@ -389,60 +390,67 @@ def test_demo_watcher_and_idle_peer_viewer_propagation(monkeypatch):
     assert proc.returncode == 0, proc.stderr + proc.stdout
 
     # Idle hub + peer: Fleet._follow sends bg=1 when hub has no viewer (keeping peer idle),
-    # and opening a foreground viewer while a bg=1 hold is ALREADY IN FLIGHT wakes and
-    # immediately reissues the peer hold without bg=1.
-    hub_w = W.Watcher(target=None, use_llm=False)
-    peer_w = W.Watcher(target=None, use_llm=False)
-    seen_bg: list[str | None] = []
+    # and BOTH live_frame() AND get_state() wake an in-flight bg=1 peer hold immediately.
+    monkeypatch.setattr(S.app.state, "push", None, raising=False)
+    monkeypatch.setattr(S.app.state, "worktrees", None, raising=False)
+    monkeypatch.setattr(tmux, "prefix_key", lambda: "C-b")
+    monkeypatch.setattr(tmux, "capture_live", lambda _pid: ("hi", 0, "0:1"))
+    monkeypatch.setattr(S.fit, "alternate", lambda _pid: False)
+    monkeypatch.setattr(side_by_side, "stamp", lambda: "s")
+    for trigger in ("live", "deck"):
+        hub_w = W.Watcher(target=None, use_llm=False)
+        peer_w = W.Watcher(target=None, use_llm=False)
+        seen_bg: list[str | None] = []
 
-    async def exercise_peer():
-        bg_in_flight = asyncio.Event()
-        never = asyncio.Event()
+        async def exercise_peer(kind=trigger, hw=hub_w, pw=peer_w, log=seen_bg):
+            bg_in_flight = asyncio.Event()
+            never = asyncio.Event()
 
-        class BlockingTransport(httpx.AsyncBaseTransport):
-            async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-                bg = request.url.params.get("bg")
-                seen_bg.append(bg)
-                if not bg:
-                    peer_w.note_deck_poll()
-                if len(seen_bg) == 1:
-                    # Initial snapshot returns immediately with bg=1 -> peer stays idle.
-                    assert peer_w.has_any_viewer() is False
-                    return httpx.Response(200, json={"version": 1, "panes": []})
-                if len(seen_bg) == 2:
-                    # Second call is a long-running bg=1 hold; block until hub wakes it.
-                    assert bg == "1"
-                    bg_in_flight.set()
+            class BlockingTransport(httpx.AsyncBaseTransport):
+                async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+                    bg = request.url.params.get("bg")
+                    log.append(bg)
+                    if not bg:
+                        pw.note_deck_poll()
+                    if len(log) == 1:
+                        assert pw.has_any_viewer() is False
+                        return httpx.Response(200, json={"version": 1, "panes": []})
+                    if len(log) == 2:
+                        assert bg == "1"
+                        bg_in_flight.set()
+                        await never.wait()
+                    if len(log) == 3:
+                        assert bg is None and pw.has_any_viewer() is True
+                        return httpx.Response(200, json={"version": 2, "panes": []})
                     await never.wait()
-                # Third call arrives immediately after wake without bg=1 -> peer becomes active.
-                assert bg is None and peer_w.has_any_viewer() is True
-                return httpx.Response(200, json={"version": 2, "panes": []})
 
-        peer = peers.Peer(name="lab", url="http://lab.test", iap=False)
-        fleet = peers.Fleet([peer], has_viewer=hub_w.has_any_viewer)
-        await fleet.client.aclose()
-        fleet.client = httpx.AsyncClient(transport=BlockingTransport())
-        follow_task = asyncio.create_task(fleet._follow(peer))
-        try:
-            await asyncio.wait_for(bg_in_flight.wait(), timeout=2.0)
-            # Foreground viewer arrives on the hub while bg=1 hold is blocked in flight.
-            hub_w.note_deck_poll()
-            fleet.wake_viewers()
-            # Wait for the reissued foreground request to complete and update peer.state.
-            deadline = time.monotonic() + 2.0
-            while len(seen_bg) < 3 or (peer.state or {}).get("version") != 2:
-                assert time.monotonic() < deadline, f"peer did not wake: seen_bg={seen_bg}"
-                await asyncio.sleep(0.01)
-        finally:
-            follow_task.cancel()
+            peer = peers.Peer(name="lab", url="http://lab.test", iap=False)
+            fleet = peers.Fleet([peer], has_viewer=hw.has_any_viewer)
+            await fleet.client.aclose()
+            fleet.client = httpx.AsyncClient(transport=BlockingTransport())
+            monkeypatch.setitem(S.app.state._state, "watcher", hw)
+            monkeypatch.setitem(S.app.state._state, "fleet", fleet)
+            follow_task = asyncio.create_task(fleet._follow(peer))
             try:
-                await follow_task
-            except asyncio.CancelledError:
-                pass
-            await fleet.close()
+                await asyncio.wait_for(bg_in_flight.wait(), timeout=2.0)
+                if kind == "live":
+                    await S.live_frame("%1", request=None, frame="", session="s1")
+                else:
+                    await S.get_state()
+                deadline = time.monotonic() + 2.0
+                while len(log) < 3 or (peer.state or {}).get("version") != 2:
+                    assert time.monotonic() < deadline, f"{kind} did not wake peer: {log}"
+                    await asyncio.sleep(0.01)
+            finally:
+                follow_task.cancel()
+                try:
+                    await follow_task
+                except asyncio.CancelledError:
+                    pass
+                await fleet.close()
 
-    asyncio.run(exercise_peer())
-    assert seen_bg[:3] == ["1", "1", None]
+        asyncio.run(exercise_peer())
+        assert seen_bg[:3] == ["1", "1", None], f"{trigger}: {seen_bg}"
 
 
 def test_telemetry_disabled_skips_server_uid(monkeypatch):
@@ -671,20 +679,30 @@ def test_side_by_side_stamp_and_push_landed(tmp_path, monkeypatch):
     assert len(sender.sent) == 2
     assert {s["title"] for s in sender.sent} == {"Ready: p1", "Ready: p2"}
 
-    # Nonzero exit with partial stdout (including escaped names like "folder's name") retries
-    # the whole batch; startup suppression holds ONLY for unchanged complete pages, while a
-    # pending page that finishes landing during the retry still announces "Ready".
+    # Nonzero exit with one broken folder (even with an apostrophe in its name) binary-splits
+    # to scan healthy folders cleanly while isolating only the broken folder(s); startup
+    # suppression checks the page file's own mtime so adding a thumbnail/unrelated file does
+    # not cause a duplicate Ready push, while a page that lands after startup DOES announce.
     from datetime import UTC, datetime
 
     scratch2 = tmp_path / "scratch2"
     scratch2.mkdir()
     recent_iso = datetime.now(UTC).isoformat()
-    # "already-done": complete at startup -> must NOT notify after retry.
-    # "folder's name": pending (meta.json only) at startup -> lands before retry -> MUST notify.
+    # "healthy": readable at startup -> scanned immediately even when sibling fails.
+    # "already-done": complete at startup, fails startup scan, gets a thumb/unrelated file
+    #                 before retry -> page mtime <= startup_wall -> MUST NOT notify.
+    # "folder's name": pending (meta.json only) at startup, fails startup scan, index.html
+    #                  lands after startup -> page mtime > startup_wall -> MUST notify.
+    d_ok = scratch2 / "healthy"
+    d_ok.mkdir()
+    (d_ok / "index.html").write_text("<h1>ok</h1>")
+    (d_ok / "meta.json").write_text(json.dumps({"title": "ok", "created": recent_iso}))
+
     d_done = scratch2 / "already-done"
     d_done.mkdir()
     (d_done / "index.html").write_text("<h1>done</h1>")
     (d_done / "meta.json").write_text(json.dumps({"title": "done", "created": recent_iso}))
+
     d_pend = scratch2 / "folder's name"
     d_pend.mkdir()
     (d_pend / "meta.json").write_text(json.dumps({"title": "landed", "created": recent_iso}))
@@ -696,30 +714,29 @@ def test_side_by_side_stamp_and_push_landed(tmp_path, monkeypatch):
         sender=sender2,
         scratch=scratch2,
     )
-    partial_out = (
-        f"f 1000.0 {d_done / 'index.html'}\0"
-        f"f 1000.0 {d_done / 'meta.json'}\0"
-    ).encode()
-    partial_err = (
-        f"find: '{scratch2}/already-done': Permission denied\n"
-        f"find: '{scratch2}/folder\\'s name': Permission denied\n"
-    ).encode()
-    monkeypatch.setattr(
-        subprocess, "run",
-        lambda args, *a, **kw: subprocess.CompletedProcess(args, 1, partial_out, partial_err)
-        if args and args[0] == "find" else real_run(args, *a, **kw),
-    )
+    failing_dirs = {str(d_done), str(d_pend)}
+
+    def partial_find(args, *a, **kw):
+        if args and args[0] == "find" and any(p in failing_dirs for p in args[1:]):
+            return subprocess.CompletedProcess(args, 1, b"", b"find: Permission denied\n")
+        return real_run(args, *a, **kw)
+
+    monkeypatch.setattr(subprocess, "run", partial_find)
     mgr2.landed()
+    # Binary split isolated only the 2 failing dirs; "healthy" was scanned cleanly on tick 1.
+    assert "healthy" in mgr2._mtimes
     assert "already-done" not in mgr2._mtimes and "folder's name" not in mgr2._mtimes
     assert "already-done" in mgr2._startup_pending and "folder's name" in mgr2._startup_pending
     assert sender2.sent == []
 
-    # Before the retry succeeds, "folder's name" lands its index.html (updating dir mtime).
-    time.sleep(0.01)
+    # Before retry: an unrelated file + thumbnail are added to "already-done" (bumping dir
+    # mtime, NOT index.html's mtime), while "folder's name" lands its own index.html.
+    time.sleep(0.02)
+    (d_done / "thumb.webp").write_bytes(b"img")
+    (d_done / "notes.txt").write_text("extra")
     (d_pend / "index.html").write_text("<h1>landed</h1>")
 
-    # Retry succeeds: "already-done" (unchanged since startup) is suppressed; "folder's name"
-    # (landed during retry) announces "Ready: landed".
+    # Retry succeeds: "already-done" stays suppressed; "folder's name" announces "Ready: landed".
     monkeypatch.setattr(subprocess, "run", real_run)
     mgr2.landed()
     assert "already-done" in mgr2._mtimes and "folder's name" in mgr2._mtimes

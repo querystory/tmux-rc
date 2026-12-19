@@ -22,7 +22,7 @@ import threading
 import time
 from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from urllib.parse import urlencode, urlparse
 
@@ -552,10 +552,12 @@ class PushManager:
         self.shoot = shoot  # what queues a landed page's thumbnail (scratch_sidecars.queue)
         self.settled = settled  # told of every folder seen whole after a change, news or not
         self._mtimes: dict[str, tuple] | None = None
-        # Startup folders whose initial scan failed: name -> (ino, dir_mtime_ns, meta_mtime_ns).
-        # Keeping identity + mtimes suppresses unchanged complete pages after retry while still
-        # letting a page that finished landing during the retry announce "Ready".
-        self._startup_pending: dict[str, tuple[int, int, int]] = {}
+        # Startup folders whose initial scan failed: name -> folder inode, paired with the
+        # startup wall-clock timestamp so retry suppresses pages already written before
+        # startup (even if a thumbnail/sidecar arrives meanwhile) while announcing pages
+        # whose own file landed after startup.
+        self._startup_wall: float | None = None
+        self._startup_pending: dict[str, int] = {}
         self._published: dict[str, int] = {}  # a published folder's files, as last read
         self._waiting: dict[tuple[str, int], str] = {}
         self._marked: dict[tuple[str, int], float] = {}  # when an update's mark was made
@@ -646,17 +648,17 @@ class PushManager:
         if not self.scratch:
             return
         scanned = {}
-        identities = {}
+        inodes = {}
         for e in os.scandir(self.scratch):
             st = e.stat(follow_symlinks=False)
-            meta_mtime = _mtime(Path(e.path, "meta.json"))
-            scanned[e.name] = (st.st_mtime_ns, meta_mtime)
-            identities[e.name] = (st.st_ino, st.st_mtime_ns, meta_mtime)
+            scanned[e.name] = (st.st_mtime_ns, _mtime(Path(e.path, "meta.json")))
+            inodes[e.name] = st.st_ino
         seen, self._mtimes = self._mtimes, scanned
-        # Drop startup markers for folders that vanished or changed since startup.
+        if seen is None:
+            self._startup_wall = self.wall_clock()
+        # Keep startup markers only while the same folder inode still exists.
         self._startup_pending = {
-            n: ident for n, ident in self._startup_pending.items()
-            if identities.get(n) == ident
+            n: ino for n, ino in self._startup_pending.items() if inodes.get(n) == ino
         }
         # Removed: forgotten.
         self._waiting = {k: v for k, v in self._waiting.items() if k[0] in self._mtimes}
@@ -675,8 +677,8 @@ class PushManager:
         files_by_name = scratch.files_for(self.scratch, to_read, failed=failed) if to_read else {}
         if seen is None:
             for name in failed:
-                if name in identities:
-                    self._startup_pending[name] = identities[name]
+                if name in inodes:
+                    self._startup_pending[name] = inodes[name]
         for name in failed:
             if seen is not None and name in seen:
                 self._mtimes[name] = seen[name]
@@ -685,12 +687,21 @@ class PushManager:
         for name in to_read:
             if name in failed:
                 continue
-            startup_ident = self._startup_pending.pop(name, None)
-            is_startup = seen is None or (
-                startup_ident is not None and startup_ident == identities.get(name)
-            )
+            startup_ino = self._startup_pending.pop(name, None)
             item = scratch.read(self.scratch, self.scratch / name,
                                 files=files_by_name.get(name, []))
+            page_mtime = None
+            if item and item["page"]:
+                with suppress(OSError):
+                    page_mtime = item["page"].stat().st_mtime
+            is_startup = seen is None or (
+                startup_ino is not None
+                and item is not None
+                and item["inode"] == startup_ino
+                and self._startup_wall is not None
+                and page_mtime is not None
+                and page_mtime <= self._startup_wall
+            )
             key = item and (name, item["inode"])
             was = self._published.get(name)  # kept through a read that failed
             if item and item["publish"]:

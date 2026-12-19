@@ -1004,10 +1004,7 @@ async def get_state(v: int | None = None, bg: int | None = None):
     # either one ends the hold. Both only grow, and so does the sum.
     fleet = getattr(app.state, "fleet", None)
     if not bg:
-        was_watching = bool(fleet and w.has_any_viewer())
-        w.note_deck_poll()
-        if fleet and not was_watching:
-            fleet.wake_viewers()
+        _note_foreground_viewer(w.note_deck_poll)
     version = w.state_version()
     # Only long-poll once the watcher has produced an initial state (version > 0).
     # A client that sends ?v=0 before the deck has ever ticked (daemon startup, or the
@@ -1278,12 +1275,23 @@ async def pane_history(pane_id: str, before: Annotated[int, Query(ge=0, le=2**31
     return {"text": text, "start": start, "wraps": wraps, "screen": screen}
 
 
+def _note_foreground_viewer(mark: Callable[[], None]) -> None:
+    """Record foreground viewer presence and wake any in-flight unattended peer hold on
+    the idle -> viewing transition (shared by /api/state and /api/panes/{id}/live)."""
+    w = app.state.watcher
+    fleet = getattr(app.state, "fleet", None)
+    was_watching = bool(fleet and w.has_any_viewer())
+    mark()
+    if fleet and not was_watching:
+        fleet.wake_viewers()
+
+
 def _note_live_poll(pane_id: str) -> None:
     """Stamp live-viewer presence on the watcher, best-effort — the watcher may not be
     wired (e.g. the handler driven directly in a unit test), and presence must never
     break the live stream."""
     try:
-        app.state.watcher.note_live_poll(pane_id)
+        _note_foreground_viewer(lambda: app.state.watcher.note_live_poll(pane_id))
     except Exception:  # presence must never break the stream
         logger.debug("live presence stamp failed", exc_info=True)
 
