@@ -126,6 +126,15 @@ func TestAntigravity(t *testing.T) {
 	if _, err := os.Stat(indexPath("antigravity", "", fresh)); !os.IsNotExist(err) {
 		t.Errorf("a conversation listed as a subagent stayed indexed: %v", err)
 	}
+	// Not when another home's copy, written later, made the entry.
+	home := os.Getenv("HOME")
+	t.Setenv("HOME", t.TempDir())
+	elsewhere := agyTranscript(t, moved, agyTyped("2026-12-03T09:00:00Z", "name a dog"))
+	reconcile()
+	t.Setenv("HOME", home)
+	writeAgy(t, "cache/conversation_metadata.json", `{"conversations":{"moved":{"is_internal":true}}}`)
+	reconcile()
+	check(t, "another home's copy", entry(moved).Source, elsewhere)
 	listing("Bird feeder")
 
 	// So is a transcript put back from an older backup.

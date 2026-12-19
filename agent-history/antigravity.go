@@ -80,19 +80,22 @@ func antigravitySessions() ([][]string, error) {
 		return nil, nil
 	}
 	var out [][]string
+	errs := []error{err}
 	for _, c := range conversations {
 		if !c.IsDir() {
 			continue
 		}
-		if antigravityNotes[c.Name()].internal { // and if indexed before the listing said so, no longer
-			if rm := os.Remove(indexPath("antigravity", "", c.Name())); rm != nil && !errors.Is(rm, os.ErrNotExist) {
-				return nil, rm
+		transcript := filepath.Join(brain, c.Name(), ".system_generated", "logs", "transcript.jsonl")
+		if antigravityNotes[c.Name()].internal { // and if indexed from this copy before the listing said so, no longer
+			entry := indexPath("antigravity", "", c.Name())
+			if e, err := ReadEntry(entry); err == nil && e.Source == transcript {
+				errs = append(errs, os.Remove(entry))
 			}
 			continue
 		}
-		out = append(out, []string{filepath.Join(brain, c.Name(), ".system_generated", "logs", "transcript.jsonl")})
+		out = append(out, []string{transcript})
 	}
-	return out, err
+	return out, errors.Join(errs...)
 }
 
 // antigravityStale says a conversation's entry is not of this transcript, or does not
