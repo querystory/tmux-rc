@@ -118,10 +118,11 @@ are told apart twice over, never by colour alone: the row says the quota after t
 ("Work · Fable", "Antigravity · Gemini"), and the line's pattern differs: an account's quotas
 take solid, dotted, then dash-dot in order, the plain quota first, so it is the solid one
 (Antigravity has none, so its "Claude & GPT" is solid and "Gemini" dotted). Each row draws its
-line as its key. An account pick saved before this named a Google login with its family
-("<login> Gemini"); it becomes a pick of the login once that exact family is reported again,
-and waits till then. Reading the family off the end of the id instead was tried and dropped:
-families are open-ended and ids can nest, so each guess picked the wrong login in some case. The quota comes from what `/api/usage` already says, a Google row's `family` or the
+line as its key. The account filter still saves its picks by row, a Google login with its
+family ("<login> Gemini"), and its menu picks or drops a login's rows together. So a pick
+saved before this still works, and one saved now still works after a rollback, with nothing
+to migrate. Migrating saved picks to one id per login was tried first and dropped: each way of
+reading a family off the end of an id guessed wrong in some case. The quota comes from what `/api/usage` already says, a Google row's `family` or the
 model after a window's length ("7d Fable"), so no server field was added. Splitting Claude's
 row by model on the server, as Google's are, was rejected: the strip and the dashboard name
 a meter by its window and would have needed the same change for no gain there.

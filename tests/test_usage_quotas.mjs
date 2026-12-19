@@ -53,8 +53,13 @@ test("Plan usage folds each quota into its window's chart, and a row picks one o
     await old.click(".uv-filter summary");
     assert.deepEqual(await old.locator(".uv-filter .acct-opt[aria-pressed=true]").evaluateAll((els) => els.map((e) => e.dataset.id)),
       ["antigravity ~/.gemini/antigravity-cli", "codex ~/.codex"]);
-    assert.deepEqual(await old.evaluate(() => JSON.parse(localStorage.getItem("tmuxrc-usage-accounts"))), // saved so, for a reload
-      ["codex ~/.codex", "antigravity ~/.gemini/antigravity-cli"]);
+    assert.deepEqual(await old.evaluate(() => JSON.parse(localStorage.getItem("tmuxrc-usage-accounts"))), // as it was: nothing migrated
+      ["codex ~/.codex", "antigravity ~/.gemini/antigravity-cli Gemini"]);
+    await old.click(".uv-filter .acct-opt[data-id='antigravity ~/.gemini/antigravity-cli']"); // drops the login, both its rows
+    assert.deepEqual(await old.evaluate(() => JSON.parse(localStorage.getItem("tmuxrc-usage-accounts"))), ["codex ~/.codex"]);
+    await old.click(".uv-filter .acct-opt[data-id='antigravity ~/.gemini/antigravity-cli']"); // and picks it, both its rows
+    assert.deepEqual((await old.evaluate(() => JSON.parse(localStorage.getItem("tmuxrc-usage-accounts")))).sort(),
+      ["antigravity ~/.gemini/antigravity-cli Claude & GPT", "antigravity ~/.gemini/antigravity-cli Gemini", "codex ~/.codex"]);
     // A quota row keeps focus over redraws that change nothing ("All accounts" again, clicked without
     // moving focus), before a pick and after one made by keyboard, so a second Enter lets go.
     const redraw = () => page.locator(".uv-filter .acct-opt[data-id='']").evaluate((el) => el.click());

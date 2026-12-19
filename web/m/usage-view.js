@@ -31,7 +31,9 @@ const focusBy = {}, pickBy = {};
 // The accounts this view shows, by id (provider and dirs, or a Google login's email, whose
 // dirs grow as panes run under new homes); none is all. Its own, per browser:
 // the list's account filter scopes the list, and narrowing the charts should not hide panes.
-const KEY = 'tmuxrc-usage-accounts', idOf = a => `${a.provider} ${a.name || a.dirs}`;
+// Saved by row (`rowOf`: a Google login's family too, "<id> Gemini"), as before quotas shared
+// a chart, so a saved pick needs no migrating; the menu picks a login's rows together.
+const KEY = 'tmuxrc-usage-accounts', idOf = a => `${a.provider} ${a.name || a.dirs}`, rowOf = a => `${idOf(a)}${a.family ? ` ${a.family}` : ''}`;
 // An account by name, without the model family a Google login's row carries (usage.js who()).
 const nameOf = a => a.acct?.name || who({ ...a, family: null }) || a.provider;
 // A window's chart and quota: a model's own quota is a row's family (an Antigravity pool) or
@@ -205,12 +207,9 @@ export function renderUsageView(root, all, options) {
   const { now = Date.now(), refetch, icon } = options;
   if (!view) view = setup(root, refetch, icon);
   view.again = () => renderUsageView(root, all, options);
-  // A pick saved when a Google login's id carried its family ("<id> Gemini") becomes its login's
-  // once that family is reported, exactly as it was written, and is saved so; till then it waits, unguessed.
-  const ids = [...new Set(all.map(idOf))], was = Object.fromEntries(all.filter(a => a.family).map(a => [`${idOf(a)} ${a.family}`, idOf(a)]));
-  const kept = [...new Set(chosen.map(k => ids.includes(k) ? k : was[k] ?? k))];
-  if (kept.join('\n') !== chosen.join('\n')) save(chosen = kept);
-  const on = chosen.filter(k => ids.includes(k));
+  const ids = [...new Set(all.map(idOf))];
+  view.rowsOf = k => all.filter(a => idOf(a) === k).map(rowOf); // a login picked is its rows, any one of them saved
+  const on = ids.filter(k => view.rowsOf(k).some(r => chosen.includes(r)));
   // An account's series colour, the same in the menu and the charts whatever the pick: its
   // profile's, else by its place among the rest, in a colour no profile has while one is left.
   const bare = ids.filter(k => !all.find(a => idOf(a) === k).acct), free = [0, 1, 2, 3, 4, 5].filter(c => !all.some(a => a.acct?.color === c)); // six colours (style.css)
@@ -292,7 +291,8 @@ function setup(root, refetch, icon) {
   v.menu.addEventListener('click', e => {
     const k = e.target.closest('[data-id]')?.dataset.id;
     if (k == null) return;
-    save(chosen = !k ? [] : chosen.includes(k) ? chosen.filter(x => x !== k) : [...chosen, k]);
+    const rows = k ? view.rowsOf(k) : [];
+    save(chosen = !k ? [] : rows.some(r => chosen.includes(r)) ? chosen.filter(r => !rows.includes(r)) : [...chosen, ...rows]);
     view.again();
   });
   dismissable(v.picker);
