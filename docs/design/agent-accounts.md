@@ -286,11 +286,12 @@ session's path.
 In **Full transcript** mode (Claude Code ↔ Codex), the target gets the conversation
 itself, not a summary (**AI Handoff** instead sends an editable summary brief, and
 screen-based handoffs may omit off-screen history; see
-[cross-harness handoff](cross-harness-handoff.md)). For Full transcript moves, the person's
-messages and the replies carry over word for word, each tool call and result as a text note
-(a result cut to 4,000 characters), and reasoning stays behind, since each vendor signs or
-encrypts its own. Those are the rules of Codex's own Claude Code importer, and both
-directions follow them, so the history reads the same either way:
+[cross-harness handoff](cross-harness-handoff.md)). For Full transcript moves, Claude Code →
+Codex carries the person's messages and the replies word for word, while Codex → Claude Code
+fits long threads to a budget (dropping older middle turns and keeping only the beginning of
+individual oversized turns, including the first request). Both directions carry each tool
+call and result as a text note (a result cut to 4,000 characters), and leave reasoning
+behind, since each vendor signs or encrypts its own:
 
 - **Claude Code → Codex** calls that importer rather than reimplementing it: tmux-rc runs a
   short-lived `codex app-server` on stdio, asks it to import the transcript, and resumes the
@@ -304,9 +305,10 @@ directions follow them, so the history reads the same either way:
   project folder Claude Code keeps for the cwd, and resumes it with `claude --resume`. The
   person's messages come from Codex's events, since its user-role items also carry the
   context Codex injects. A long thread keeps its first message and the newest turns that
-  fit about 100k tokens, with a note where turns were left out, so the first Claude turn
-  stays affordable. Claude's transcript format is undocumented, which is the risk of this
-  direction; a writer this small is cheap to follow when it changes.
+  fit about 100k tokens (cutting individual oversized turns, including the first request, to
+  their beginning), with a note where turns were left out or shortened, so the first Claude
+  turn stays affordable. Claude's transcript format is undocumented, which is the risk of
+  this direction; a writer this small is cheap to follow when it changes.
 
 Writing structured tool calls instead of notes was rejected: a model that "remembers"
 calling a tool it does not have, under another vendor's schema, is worse off than one told

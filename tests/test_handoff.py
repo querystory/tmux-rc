@@ -1099,20 +1099,31 @@ def test_server_handoff_lifecycle_guards_and_pending_lineage(tmp_path, monkeypat
         mp.setattr(accounts, "files", lambda _s, _r: [])
         before_files = set(handoff.handoffs_dir().glob("*.md"))
 
-        # (b) Preview binds source_account=acct_a; repointing alias -> acct_b before tapping Start
-        # MUST refuse 409 and save no brief under acct_b.
+        # (b) Preview binds source_account=acct_a; repointing alias -> acct_b BEFORE preview,
+        # BEFORE tapping Start, or BEFORE confirming native move MUST refuse 409 without calling
+        # the compactor or importer.
         r_prev = client.post("/api/panes/%259/handoff/preview", json={
             "birth": "4242", "agent": "codex", "dir": str(codex_dir),
             "session_id": SID, "agent_token": live_c.token,
         })
         assert r_prev.status_code == 200
-        assert r_prev.json()["source_account"] == os.path.realpath(acct_a)
+        acct_a_real = os.path.realpath(acct_a)
+        assert r_prev.json()["source_account"] == acct_a_real
         alias.unlink()
         alias.symlink_to(acct_b)
+
+        before_calls = classify_calls
+        r_prev_stale = client.post("/api/panes/%259/handoff/preview", json={
+            "birth": "4242", "agent": "codex", "dir": str(codex_dir),
+            "session_id": SID, "agent_token": live_c.token,
+            "source_account": acct_a_real,
+        })
+        assert r_prev_stale.status_code == 409 and classify_calls == before_calls
+
         r_edited_repoint = client.post("/api/panes/%259/move", json={
             "mode": "handoff", "birth": "4242", "agent": "codex", "dir": str(codex_dir),
             "session_id": SID, "agent_token": live_c.token,
-            "source_account": r_prev.json()["source_account"],
+            "source_account": acct_a_real,
             "brief": r_prev.json()["brief"],
         })
         assert r_edited_repoint.status_code == 409
@@ -1138,10 +1149,10 @@ def test_server_handoff_lifecycle_guards_and_pending_lineage(tmp_path, monkeypat
         assert r_repoint.status_code == 409
         assert set(handoff.handoffs_dir().glob("*.md")) == before_files
 
-        # (c) Full transcript: repoint alias -> acct_b during PATH lookup (BEFORE agent_move.move):
-        # agent_move.move() MUST read from pinned acct_a AND lineage MUST record acct_a.
-        alias.unlink()
-        alias.symlink_to(acct_a)
+        # (c) Full transcript: first verify stale source_account (alias already moved to acct_b)
+        # refuses 409 without calling agent_move.move(); then repoint alias -> acct_b during PATH
+        # lookup (AFTER snapshot, BEFORE agent_move.move): importer MUST read pinned acct_a AND
+        # lineage MUST record acct_a.
         native_alias_sid = "55555555-6666-4777-8888-999999999999"
         nat_sess = expunge.Session("claude", native_alias_sid, alias, alias / "idx", 6400, "800")
         real_readlink = os.readlink
@@ -1154,33 +1165,49 @@ def test_server_handoff_lifecycle_guards_and_pending_lineage(tmp_path, monkeypat
             seen_move_roots.append(s.root)
             return "codex-imported-alias"
 
+        mp.setattr(agent_move, "move", record_move_root)
+        mp.setattr(server, "_pane_session", lambda *_a: (_pane(cwd=str(tmp_path)), nat_sess, {}))
+        mp.setattr(server, "_started", lambda *_a, **_kw: True)
+        # Alias currently points to acct_b while request claims acct_a -> 409, importer NOT called
+        r_nat_stale = client.post("/api/panes/%259/move", json={
+            "mode": "native", "birth": "4242", "agent": "codex", "dir": str(codex_dir),
+            "session_id": native_alias_sid, "agent_token": live_c.token,
+            "source_account": acct_a_real,
+        })
+        assert r_nat_stale.status_code == 409 and seen_move_roots == []
+
+        alias.unlink()
+        alias.symlink_to(acct_a)
         orig_show_env = tmux.show_env
 
         def repoint_during_path_check(sess_name=None):
-            if alias.is_symlink() and os.path.realpath(alias) == os.path.realpath(acct_a):
+            if alias.is_symlink() and os.path.realpath(alias) == acct_a_real:
                 alias.unlink()
                 alias.symlink_to(acct_b)
             return orig_show_env(sess_name)
 
         mp.setattr(tmux, "show_env", repoint_during_path_check)
-        mp.setattr(agent_move, "move", record_move_root)
-        mp.setattr(server, "_pane_session", lambda *_a: (_pane(cwd=str(tmp_path)), nat_sess, {}))
-        mp.setattr(server, "_started", lambda *_a, **_kw: True)
         r_nat_alias = client.post("/api/panes/%259/move", json={
             "mode": "native", "birth": "4242", "agent": "codex", "dir": str(codex_dir),
             "session_id": native_alias_sid, "agent_token": live_c.token,
-            "source_account": os.path.realpath(acct_a),
+            "source_account": acct_a_real,
         })
         assert r_nat_alias.status_code == 200
-        assert seen_move_roots == [Path(os.path.realpath(acct_a))]
+        assert seen_move_roots == [Path(acct_a_real)]
         rows = handoff.lineage(native_alias_sid)
-        assert len(rows) == 1 and rows[0]["from_account"] == os.path.realpath(acct_a)
+        assert len(rows) == 1 and rows[0]["from_account"] == acct_a_real
 
-        # (d) Expunge: repoint alias -> acct_b after _pane_session and BEFORE expunge.expunge():
-        # expunge.expunge() MUST receive pinned acct_a, and ONLY acct_a's brief is purged.
+        # (d) Expunge: pin BOTH root and index before targets()/expunge(); repointing alias -> B
+        # while waiting for exit MUST delete A's transcript, A's history index, and A's brief,
+        # while leaving B's transcript, B's history index, and B's brief intact.
         alias.unlink()
         alias.symlink_to(acct_a)
         exp_sid = "66666666-7777-4888-8999-aaaaaaaaaaaa"
+        for acct in (acct_a, acct_b):
+            (acct / "projects" / "p").mkdir(parents=True)
+            (acct / "projects" / "p" / f"{exp_sid}.jsonl").write_text("{}\n")
+            (acct / "idx").mkdir(parents=True)
+            (acct / "idx" / f"{exp_sid}.md").write_text(f"# {acct.name}\n")
         exp_sess = expunge.Session("claude", exp_sid, alias, alias / "idx", 6400, "800")
         _, brief_a = handoff.save_brief("Handoff from Claude Code:\nAccount A", {
             "from_harness": "claude", "from_session": exp_sid, "from_account": str(acct_a),
@@ -1188,30 +1215,32 @@ def test_server_handoff_lifecycle_guards_and_pending_lineage(tmp_path, monkeypat
         _, brief_b = handoff.save_brief("Handoff from Claude Code:\nAccount B", {
             "from_harness": "claude", "from_session": exp_sid, "from_account": str(acct_b),
         })
-        seen_expunge_roots: list[Path] = []
 
         def repoint_before_expunge(_s):
             alias.unlink()
             alias.symlink_to(acct_b)
             return True
 
-        def record_expunge_root(s):
-            seen_expunge_roots.append(s.root)
-            return {"deleted": 1}
-
-        mp.setattr(server, "_pane_session", lambda *_a: (_pane(cwd=str(tmp_path)), exp_sess, {}))
+        mp.undo()  # clear stubbed _pane_session/show_env/readlink above and use REAL _pane_session
+        mp.setattr(handoff, "live_agent", lambda p: (
+            live_c if p.id == "%9" else handoff.LiveAgent("codex", 9999, "99001")
+        ))
+        mp.setattr(expunge, "identify", lambda *_a, **_kw: exp_sess)
         mp.setattr(expunge, "alive", lambda _s: True)
         mp.setattr(server, "_kill_window", lambda *_a, **_kw: 1)
         mp.setattr(expunge, "wait_gone", repoint_before_expunge)
         mp.setattr(server, "clear_trace", lambda: True)
-        mp.setattr(expunge, "expunge", record_expunge_root)
         mp.setattr(stale, "expunged", lambda _sid: None)
         r_exp = client.post("/api/panes/%259/expunge", json={
             "birth": "4242", "session_id": exp_sid,
         })
         assert r_exp.status_code == 200
-        assert seen_expunge_roots == [Path(os.path.realpath(acct_a))]
-        assert not brief_a.exists() and brief_b.exists()
+        assert not (acct_a / "projects" / "p" / f"{exp_sid}.jsonl").exists()
+        assert not (acct_a / "idx" / f"{exp_sid}.md").exists()
+        assert not brief_a.exists()
+        assert (acct_b / "projects" / "p" / f"{exp_sid}.jsonl").exists()
+        assert (acct_b / "idx" / f"{exp_sid}.md").exists()
+        assert brief_b.exists()
 
 
 def test_expunge_and_handoff_move_race_serialized_on_lock(tmp_path, monkeypatch):

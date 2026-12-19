@@ -2244,7 +2244,7 @@ def _pane_session(pane_id: str, birth: str, expected: str | None = None):
     if pane.pid != birth:
         raise HTTPException(409, "this is a different window now")
     try:  # a screen from a newer pane under this id fails the pid guard on the kill
-        s = expunge.identify(pane.pid, screen, expected, pane.title)
+        s, _ = _pin_session(expunge.identify(pane.pid, screen, expected, pane.title))
         return pane, s, expunge.targets(s)
     except expunge.Refused as e:
         raise HTTPException(409, str(e)) from e
@@ -2412,12 +2412,17 @@ def _handoff_started(pane_id: str, to: str) -> str:
 
 
 def _pin_session(s: expunge.Session | None) -> tuple[expunge.Session | None, str]:
-    """Pin `s.root` to its canonical real path once so later symlink repointing cannot split
-    transcript reads/deletions from saved-brief ownership."""
+    """Pin `s.root` and `s.index` to their canonical real paths once so later symlink repointing
+    cannot split transcript, history-index, and saved-brief ownership."""
     if s is None:
         return None, ""
     acct = handoff.canonical_account(s.root)
-    return (replace(s, root=Path(acct)) if acct else s), acct
+    idx = handoff.canonical_account(s.index)
+    return replace(
+        s,
+        root=Path(acct) if acct else s.root,
+        index=Path(idx) if idx else s.index,
+    ), acct
 
 
 def _handoff_pane(
