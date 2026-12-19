@@ -112,15 +112,40 @@ def codex_home(entry: dict) -> str | None:
 
 def get_many(session_ids: list[str]) -> dict[str, dict] | None:
     """get for several sessions, sharing one liveness scan: {session_id: entry}, an
-    unknown id left out; None if agent-history is unavailable or failed."""
+    unknown id left out; None if agent-history is unavailable or failed. Liveness is
+    scanned across every default account, as for live(), and also in each Claude config
+    dir outside them that no default scan sees: an inherited CLAUDE_CONFIG_DIR, and the
+    account a writer not seen running was written in (one a pane chose for itself). A
+    writer is running if any scan finds it so, and has exited only if all say so. One
+    scan cannot vouch for another's account, so a writer an extra scan failed on, or
+    could not check (`running_unknown`), stays unknown rather than a confirmed exit."""
     exe = binary()
     if not exe:
         return None
     if not session_ids:
         return {}
+    env = _every_account()
+    found = _get(exe, session_ids, env)
+    if found is None:
+        return None
+    extras = {os.environ.get("CLAUDE_CONFIG_DIR")} | {
+        account_of(e) for e in found.values()
+        if e.get("harness") == "claude" and not e.get("running")}
+    for extra in sorted(d for d in extras if d and not _default_account(d)):
+        other = _get(exe, session_ids, {**env, "CLAUDE_CONFIG_DIR": extra})
+        for sid in session_ids if other is None else other:
+            e, mine = (other or {}).get(sid), found.get(sid)
+            if e and (e.get("running") or mine is None):
+                found[sid] = e
+            elif mine and not mine.get("running") and (e is None or e.get("running_unknown")):
+                found[sid] = {**mine, "running_unknown": True}
+    return found
+
+
+def _get(exe: str, session_ids: list[str], env: dict[str, str]) -> dict[str, dict] | None:
     try:  # exit 1 only means some id was unknown; the rest are still printed
         out = subprocess.run([exe, "get", *session_ids], capture_output=True, text=True,
-                             timeout=_TIMEOUT, check=False, env=_every_codex(os.environ))
+                             timeout=_TIMEOUT, check=False, env=env)
         found = [json.loads(line) for line in out.stdout.splitlines() if line]
     except (subprocess.SubprocessError, OSError, ValueError):
         return None
@@ -128,6 +153,12 @@ def get_many(session_ids: list[str]) -> dict[str, dict] | None:
         logger.warning("agent-history get exited %d: %s", out.returncode, out.stderr.strip())
         return None
     return {e["session_id"]: e for e in found if isinstance(e, dict) and "session_id" in e}
+
+
+def _default_account(path: str) -> bool:
+    """Whether the binary's default scan (~/.claude and each ~/.claude-<name>) covers path."""
+    p, home = Path(path).expanduser().resolve(), Path.home().resolve()
+    return p.parent == home and (p.name == ".claude" or p.name.startswith(".claude-"))
 
 
 def indexed(session_ids: list[str]) -> dict[str, dict]:
@@ -153,6 +184,13 @@ def reconcile(codex_home: str | None = None, claude_home: str | None = None) -> 
                                 **({"CLAUDE_CONFIG_DIR": claude_home} if claude_home else {})})
         except (subprocess.SubprocessError, OSError):
             pass
+
+
+def _every_account() -> dict[str, str]:
+    """The daemon's env minus an inherited CLAUDE_CONFIG_DIR, which would narrow the
+    binary's liveness scan to that one account: a writer under another looks exited.
+    A covered CODEX_HOME goes too, for the same reason (see _every_codex)."""
+    return {k: v for k, v in _every_codex(os.environ).items() if k != "CLAUDE_CONFIG_DIR"}
 
 
 def refresh(harness: str, session_id: str, transcript: Path, home: Path, root: Path) -> None:
@@ -192,7 +230,7 @@ def live(claude_home: str | None = None) -> dict | None:
     `claude_home`, Claude's are that config dir's: a custom CLAUDE_CONFIG_DIR is in no
     default scan (~/.claude and ~/.claude-*). Without it, every account: an override the
     daemon inherited would narrow the scan to one."""
-    env = {k: v for k, v in _every_codex(os.environ).items() if k != "CLAUDE_CONFIG_DIR"}
+    env = _every_account()
     result = _run("live", env={**env, "CLAUDE_CONFIG_DIR": claude_home} if claude_home else env)
     if result is None:
         _warn_unavailable(binary())
@@ -297,7 +335,8 @@ def _transcripts(e: dict) -> list[str]:
         return []
     if e.get("harness") == "freehand":
         return [str(source.parent / "transcript.json")]
-    if e.get("harness") != "codex" or len(source.parents) < 6:
+    if e.get("harness") != "codex" or len(source.parents) < 6 \
+            or source.parents[3].name != "sessions":  # not in a sessions tree: no copies
         return [e["source"]]
     # Every account's copy (Move leaves one in each): the page may be in the older's. Not
     # an import's backup of an account (accounts.in_home leaves those out too).

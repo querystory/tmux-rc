@@ -45,12 +45,12 @@ from urllib.parse import parse_qs, quote, urlencode
 # and every parse fails. Real environment vars still win over .env (override=False).
 from dotenv import load_dotenv
 
-from .config import dotenv_path, json_list
+from .config import FROM_CHECKOUT, WEB_DIR, dotenv_path, json_list
 
 # One spelling of the package dir and the dir above it, reused for .env / web/ / docs
 # resolution below. In a source checkout the parent is the repo root; in an installed
 # wheel it's site-packages. Which one we're in is decided by asset existence, not this
-# path alone (see WEB_DIR).
+# path alone (see config.WEB_DIR).
 _PKG_DIR = Path(__file__).resolve().parent  # .../openbus (checkout or site-packages)
 _REPO_ROOT = _PKG_DIR.parent
 
@@ -95,6 +95,7 @@ from . import (  # noqa: E402
     google_quota,
     mentions,
     plan_usage,
+    quick_read,
     report,
     restore,
     scratch,
@@ -107,6 +108,7 @@ from . import (  # noqa: E402
     teleport,
     tmux,
 )
+from .agents import AGENTS  # noqa: E402
 from .browser_security import BrowserOriginMiddleware  # noqa: E402
 from .classify import picker_digest, picker_read, prompt_gone  # noqa: E402
 from .history import History, default_path, pane_key  # noqa: E402
@@ -172,19 +174,6 @@ if _log_level != "DEBUG":
 
 logger = logging.getLogger(__name__)
 
-# Key on the actual asset, not a marker file: the repo-root web/ exists only in a source
-# checkout, since the wheel carries the UI bundled at openbus/web/ instead. Its presence is
-# therefore an unambiguous "running from a checkout" signal — a stray pyproject.toml beside
-# the package in a shared venv (or a `pip install --target` into such a dir) can't fake it.
-# Prefer the checkout copy so edits are served live (and /api/version's hash changes, so the
-# client self-reloads); fall back to the bundled copy when installed. Same asset-existence
-# predicate as the .env lookup above. Caveat: a *non-editable* `pip install .` from a
-# checkout has no openbus/-adjacent web/ and serves the bundled install-time snapshot, so
-# later edits to that checkout's web/ won't show — use an editable install or uvx for live
-# edits. _FROM_CHECKOUT reuses this predicate to gate reload in main().
-_repo_web = _REPO_ROOT / "web"
-_FROM_CHECKOUT = _repo_web.is_dir()
-WEB_DIR = _repo_web if _FROM_CHECKOUT else _PKG_DIR / "web"
 # Uploaded files land here so the agent can read them by path. Kept out of the repo.
 IMG_DIR = Path(tempfile.gettempdir()) / "tmux-rc-images"
 # Generous for phone photos and documents; blocks memory-ballooning uploads.
@@ -234,7 +223,7 @@ class PushSubscriptionBody(BaseModel):
     expiration_time: float | None = Field(default=None, alias="expirationTime")
 
 
-class PushUnsubscribeBody(BaseModel):
+class PushEndpointBody(BaseModel):
     endpoint: str = Field(min_length=1, max_length=4096)
 
 
@@ -310,11 +299,13 @@ class SideBySideEntry(BaseModel):
 
 class SourceBody(BaseModel):
     cwd: str = Field(max_length=4096)
+    run: str | None = Field(None, max_length=20)  # for its reviewer: from its record, not `cwd`
 
 
 class ModelsBody(BaseModel):
     launcher: str = Field(max_length=200)
     cwd: str = Field("~", max_length=4096)
+    run: str | None = Field(None, max_length=20)  # as in SourceBody
     account: str | None = Field(None, max_length=4096)  # as in NewWindowBody
 
 
@@ -332,6 +323,11 @@ class SideBySidePick(BaseModel):
 
 class SideBySideEntryBody(BaseModel):
     entry: int = Field(ge=0)
+
+
+class ReviewBody(SideBySideEntry):
+    transcripts: bool = False
+    usual: dict[str, str] | None = None  # as in SideBySideBody
 
 
 class TeleportBody(BaseModel):
@@ -387,17 +383,11 @@ class SignInWindowBody(BaseModel):
 # model/provider variants ("Claude (Fable)" → `claude --model fable`); the phone sends
 # back only the LABEL and the daemon looks the command up here, so the HTTP surface
 # can't be asked to run arbitrary strings. `icon` names one of the web app's built-in
-# tool logos (claude/codex/gemini/antigravity/opencode/omp/freehand/shell) or any image URL
-# it serves.
+# tool logos (an agent of agents.AGENTS, or shell) or any image URL it serves.
 # TMUXRC_LAUNCHERS: inline JSON list, or a path to a JSON file containing one.
 _DEFAULT_LAUNCHERS = [
-    {"label": "Claude", "command": "claude", "icon": "claude"},
-    {"label": "Codex", "command": "codex", "icon": "codex"},
-    {"label": "OpenCode", "command": "opencode", "icon": "opencode"},
-    {"label": "omp", "command": "omp", "icon": "omp"},
-    {"label": "Freehand", "command": "freehand", "icon": "freehand"},
-    {"label": "Gemini", "command": "gemini", "icon": "gemini"},
-    {"label": "Antigravity", "command": "agy", "icon": "antigravity"},
+    *({"label": a["label"], "command": a["commands"][0], "icon": name}
+      for name, a in AGENTS.items()),
     {"label": "Shell", "command": "bash", "icon": "shell"},
 ]
 
@@ -1040,8 +1030,17 @@ def push_subscribe(body: PushSubscriptionBody, request: Request):
     return {"ok": True}
 
 
+@app.post("/api/push/sent")
+def push_sent(body: PushEndpointBody):
+    """The last pushes this device's relay took, and the server's ms clock now for the app to
+    place them on its own. POST: an endpoint stays out of the access log."""
+    push = getattr(app.state, "push", None)
+    return {"now": int(time.time() * 1000),
+            "sent": push.sender.delivered(body.endpoint) if push else []}
+
+
 @app.post("/api/push/unsubscribe")
-def push_unsubscribe(body: PushUnsubscribeBody, request: Request):
+def push_unsubscribe(body: PushEndpointBody, request: Request):
     removed = app.state.push.store.remove(body.endpoint)
     _audit(request, "push_unsubscribe", "push", detail=f"removed={removed}")
     return {"ok": True, "removed": removed}
@@ -1565,10 +1564,12 @@ def _on_account(entry: dict, account: str | None) -> str | list[str] | None:
 @app.post("/api/launchers/models")
 def launcher_models_route(body: ModelsBody):
     """A POST, as it starts the agent: a foreign page must not (BrowserOriginMiddleware)."""
-    return launcher_models(body.launcher, body.cwd, body.account)
+    run = _side_by_side(None, side_by_side.get, body.run) if body.run else None
+    return launcher_models(body.launcher, body.cwd, body.account, run)
 
 
-def launcher_models(launcher: str, cwd: str = "~", account: str | None = None):
+def launcher_models(launcher: str, cwd: str = "~", account: str | None = None,
+                    run: dict | None = None):
     """The models a side-by-side entry may name: the launcher's own, or what its agent lists."""
     entry = next((e for e in _launchers() if e["label"] == launcher), None)
     if entry is None:
@@ -1576,7 +1577,8 @@ def launcher_models(launcher: str, cwd: str = "~", account: str | None = None):
     try:
         return {"models": side_by_side.models(entry, os.path.expanduser(cwd),
                                               side_by_side.account(
-                                                  launcher, account, entry.get("provider", "")))}
+                                                  launcher, account, entry.get("provider", "")),
+                                              run)}
     except (OSError, subprocess.SubprocessError, ValueError, KeyError) as e:
         raise HTTPException(502, f"{launcher} did not list its models") from e
 
@@ -1586,7 +1588,8 @@ def side_by_side_runs():
     shoot = [_sidecars] if _scratch_dir else []  # as the gallery asks for what it lacks
     return {"runs": side_by_side.listing(list(app.state.watcher.states), *shoot),
             "most": side_by_side.MOST, "longest": side_by_side.LONGEST,
-            "server": tmux.server_uid()}  # an entry opened on another is on none of these panes
+            "server": tmux.server_uid(),  # an entry opened on another is on none of these panes
+            "quick": {"unset": quick_read.unset(), "cents": quick_read.cents()}}
 
 
 @app.post("/api/side-by-side/source")
@@ -1594,6 +1597,10 @@ def side_by_side_source(body: SourceBody):
     """The commit a run from `cwd` would start at, what is uncommitted there, and the account
     each agent would be on. A POST: git
     may run the folder's own helpers (fsmonitor), and a foreign page must not pick the folder."""
+    if body.run:  # its commit is kept in the repository, also once the checkout is gone
+        run = _side_by_side(None, side_by_side.get, body.run)
+        return {k: run[k] for k in ("repo", "base", "from")} | {
+            "accounts": side_by_side.starts_on(run["repo"])}
     try:
         found = side_by_side.source(os.path.expanduser(body.cwd))
     except ValueError as e:
@@ -1609,6 +1616,24 @@ def side_by_side_repos():
     return {"repos": side_by_side.repos(seen)}
 
 
+def _side_by_side_pick(e: SideBySideEntry, cwd: str, path: str | None, refuse,
+                       run: dict | None = None) -> tuple[dict, str | None, str | None]:
+    """The launcher, model and account a tap asked for, each checked against what is offered."""
+    entry = next((x for x in _launchers() if x["label"] == e.launcher), None)
+    if entry is None:
+        refuse(404, "unknown launcher")
+    if why := side_by_side.solo(entry) or _unavailable(entry["command"], path):
+        refuse(400, f"{e.launcher}: {why}")
+    try:
+        account = side_by_side.account(e.launcher, e.account, entry.get("provider", ""))
+    except ValueError as gone:
+        refuse(409, str(gone))
+    if e.model is not None and e.model not in launcher_models(
+            e.launcher, cwd, account, run)["models"]:
+        refuse(422, f"{e.launcher} does not list that model")
+    return entry, e.model, account
+
+
 @app.post("/api/side-by-side")
 def side_by_side_start(body: SideBySideBody, request: Request):
     """Send one prompt to several configured launchers, each in a worktree of its own."""
@@ -1617,21 +1642,8 @@ def side_by_side_start(body: SideBySideBody, request: Request):
     _single_pane(refuse, "a side-by-side run")
     if not body.prompt.strip():
         refuse(422, "Write the prompt to send.")
-    path, picks = tmux.server_path(), []
-    for e in body.entries:
-        entry = next((x for x in _launchers() if x["label"] == e.launcher), None)
-        if entry is None:
-            refuse(404, "unknown launcher")
-        if why := side_by_side.solo(entry) or _unavailable(entry["command"], path):
-            refuse(400, f"{e.launcher}: {why}")
-        try:
-            account = side_by_side.account(e.launcher, e.account, entry.get("provider", ""))
-        except ValueError as gone:
-            refuse(409, str(gone))
-        if e.model is not None and e.model not in launcher_models(
-                e.launcher, body.cwd, account)["models"]:
-            refuse(422, f"{e.launcher} does not list that model")
-        picks.append((entry, e.model, account))
+    path = tmux.server_path()
+    picks = [_side_by_side_pick(e, body.cwd, path, refuse) for e in body.entries]
     try:
         run = side_by_side.create(os.path.expanduser(body.cwd), body.prompt.strip(), picks,
                                   body.seen, body.usual)
@@ -1670,6 +1682,36 @@ def side_by_side_pick(run_id: str, body: SideBySidePick, request: Request):
     _audit(request, "side_by_side_pick", "-", f"run={run['id']} entry={body.entry}")
     app.state.watcher.nudge()
     return side_by_side.shown(run["id"], list(app.state.watcher.states))
+
+
+@app.post("/api/side-by-side/{run_id}/read")
+def side_by_side_read(run_id: str, request: Request):
+    """Ask a model where a run's results agree and differ, on the user's tap: one paid call."""
+    _side_by_side(request, quick_read.read, run_id, list(app.state.watcher.states),
+                  app.state.watcher.nudge)
+    _audit(request, "side_by_side_read", "-", f"run={run_id[:20]}")
+    return side_by_side.shown(run_id, list(app.state.watcher.states))
+
+
+@app.post("/api/side-by-side/{run_id}/review")
+def side_by_side_review(run_id: str, body: ReviewBody, request: Request):
+    """Send one agent to review what a run's agents made, in a window of its own."""
+    refuse = partial(_refuse, request, "side_by_side_review",
+                     f"run={run_id[:20]} launcher={body.launcher[:40]!r}")
+    _single_pane(refuse, "a new window")
+    run = _side_by_side(request, side_by_side.get, run_id)
+    picked = _side_by_side_pick(body, run["repo"], tmux.server_path(), refuse, run)
+    try:
+        made = side_by_side.review(run_id, *picked, transcripts=body.transcripts,
+                                   usual=body.usual)["review"]
+    except (ValueError, OSError) as e:
+        refuse(409, str(e))
+    _audit(request, "side_by_side_review", made.get("pane", "-"), f"run={run_id[:20]}",
+           outcome=made.get("error", "ok"))
+    if made.get("pane"):
+        _opened(made["pane"])
+    app.state.watcher.nudge()
+    return side_by_side.shown(run_id, list(app.state.watcher.states))
 
 
 @app.post("/api/side-by-side/{run_id}/continue")
@@ -3141,7 +3183,7 @@ def main() -> None:
     # empty value from a `.env` line) as truthy and force a reloader onto immutable
     # site-packages on a wheel install.
     reload = os.environ.get(
-        "TMUXRC_RELOAD", "1" if _FROM_CHECKOUT else "0"
+        "TMUXRC_RELOAD", "1" if FROM_CHECKOUT else "0"
     ).strip().lower() in ("1", "true", "yes", "on")
     # proxy_headers=False: uvicorn's default rewrites request.client from
     # X-Forwarded-For on loopback connections — and the tunnel relay forwards Cloud
