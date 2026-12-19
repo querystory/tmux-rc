@@ -200,15 +200,17 @@ def _tail_summary(
                 if len(prior) == pos - start and hasher.digest() == prev_digest:
                     is_append = True
             if not is_append:
-                pos = max(0, size - _TAIL)
+                start = max(0, size - _TAIL)
+                pos = start
                 reply = turn_hash = claude_model = said_at_val = None
                 reply_off = turn_off = model_off = said_at_off = -1
-                f.seek(pos)
-                if pos > 0:
-                    f.readline()  # drop cut-short first line when starting mid-file
-                    pos = f.tell()
-                start = pos
+                f.seek(start)
                 hasher = hashlib.sha256()
+                if start > 0:
+                    # Include the skipped boundary line in the continuity hash so an
+                    # in-place rewrite turning those bytes into a full record invalidates.
+                    hasher.update(f.readline())
+                    pos = f.tell()
             last_said: dict | None = None
             last_said_off = turn_off
             trailing_said_at = said_at_val

@@ -454,6 +454,13 @@ def emit_live(
 _EMIT_LIVE = emit_live
 
 
+def live_configured() -> bool:
+    """Cheap non-blocking check for the event loop: True when live telemetry is patched
+    or an OTLP endpoint is configured, without importing the OTel SDK or building an
+    exporter synchronously."""
+    return emit_live is not _EMIT_LIVE or bool(os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT"))
+
+
 def live_enabled() -> bool:
     """True when live-round telemetry should run (OTLP live scope active, or patched)."""
     return emit_live is not _EMIT_LIVE or enabled(_LIVE_SCOPE)

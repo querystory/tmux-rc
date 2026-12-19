@@ -552,7 +552,10 @@ class PushManager:
         self.shoot = shoot  # what queues a landed page's thumbnail (scratch_sidecars.queue)
         self.settled = settled  # told of every folder seen whole after a change, news or not
         self._mtimes: dict[str, tuple] | None = None
-        self._startup_pending: set[str] = set()  # startup folders whose initial scan failed
+        # Startup folders whose initial scan failed: name -> (ino, dir_mtime_ns, meta_mtime_ns).
+        # Keeping identity + mtimes suppresses unchanged complete pages after retry while still
+        # letting a page that finished landing during the retry announce "Ready".
+        self._startup_pending: dict[str, tuple[int, int, int]] = {}
         self._published: dict[str, int] = {}  # a published folder's files, as last read
         self._waiting: dict[tuple[str, int], str] = {}
         self._marked: dict[tuple[str, int], float] = {}  # when an update's mark was made
@@ -642,10 +645,19 @@ class PushManager:
         now = self.clock()
         if not self.scratch:
             return
-        seen, self._mtimes = self._mtimes, {  # a meta.json finished in place: the folder's alone
-            e.name: (e.stat(follow_symlinks=False).st_mtime_ns, _mtime(Path(e.path, "meta.json")))
-            for e in os.scandir(self.scratch)}
-        self._startup_pending &= set(self._mtimes)
+        scanned = {}
+        identities = {}
+        for e in os.scandir(self.scratch):
+            st = e.stat(follow_symlinks=False)
+            meta_mtime = _mtime(Path(e.path, "meta.json"))
+            scanned[e.name] = (st.st_mtime_ns, meta_mtime)
+            identities[e.name] = (st.st_ino, st.st_mtime_ns, meta_mtime)
+        seen, self._mtimes = self._mtimes, scanned
+        # Drop startup markers for folders that vanished or changed since startup.
+        self._startup_pending = {
+            n: ident for n, ident in self._startup_pending.items()
+            if identities.get(n) == ident
+        }
         # Removed: forgotten.
         self._waiting = {k: v for k, v in self._waiting.items() if k[0] in self._mtimes}
         self._done = {k for k in self._done if k[0] in self._mtimes}
@@ -662,7 +674,9 @@ class PushManager:
         failed: set[str] = set()
         files_by_name = scratch.files_for(self.scratch, to_read, failed=failed) if to_read else {}
         if seen is None:
-            self._startup_pending.update(failed)
+            for name in failed:
+                if name in identities:
+                    self._startup_pending[name] = identities[name]
         for name in failed:
             if seen is not None and name in seen:
                 self._mtimes[name] = seen[name]
@@ -671,8 +685,10 @@ class PushManager:
         for name in to_read:
             if name in failed:
                 continue
-            is_startup = seen is None or name in self._startup_pending
-            self._startup_pending.discard(name)
+            startup_ident = self._startup_pending.pop(name, None)
+            is_startup = seen is None or (
+                startup_ident is not None and startup_ident == identities.get(name)
+            )
             item = scratch.read(self.scratch, self.scratch / name,
                                 files=files_by_name.get(name, []))
             key = item and (name, item["inode"])

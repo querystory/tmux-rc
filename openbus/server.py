@@ -999,12 +999,15 @@ async def get_state(v: int | None = None, bg: int | None = None):
     immediately (unchanged legacy behavior). `bg=1` is a hidden tab's poll, kept up for its
     icon: nobody is looking, so it does not count as a viewer."""
     w = app.state.watcher
-    if not bg:
-        w.note_deck_poll()
     push = getattr(app.state, "push", None)
     # With other machines (peers.py) the version adds their changes to this watcher's, so
     # either one ends the hold. Both only grow, and so does the sum.
     fleet = getattr(app.state, "fleet", None)
+    if not bg:
+        was_watching = bool(fleet and w.has_any_viewer())
+        w.note_deck_poll()
+        if fleet and not was_watching:
+            fleet.wake_viewers()
     version = w.state_version()
     # Only long-poll once the watcher has produced an initial state (version > 0).
     # A client that sends ?v=0 before the deck has ever ticked (daemon startup, or the
@@ -1299,8 +1302,12 @@ def _queue_live_round(
     raw_bytes: int | None,
 ) -> None:
     """Queue best-effort live telemetry on a dedicated pool off the frame response path,
-    dropping rounds if the telemetry pool is backed up."""
-    if not telemetry.live_enabled() or len(_LIVE_TELEMETRY_TASKS) >= _LIVE_TELEMETRY_MAX_INFLIGHT:
+    rejecting newly completed rounds if the telemetry pool is backed up. Uses a cheap env
+    check on the event loop so OTel SDK/exporter startup runs in the worker pool."""
+    if (
+        not telemetry.live_configured()
+        or len(_LIVE_TELEMETRY_TASKS) >= _LIVE_TELEMETRY_MAX_INFLIGHT
+    ):
         return
     actor = telemetry.tunnel_user(request) if request else None
     fut = asyncio.get_running_loop().run_in_executor(

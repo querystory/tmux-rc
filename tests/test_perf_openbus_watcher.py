@@ -214,6 +214,39 @@ def test_transcript_incremental_tailer_and_thread_safety(tmp_path):
     r_ip2, t_ip2, _, _ = transcript._tail_summary(inplace, transcript._stamp(inplace))
     assert r_ip2 == "A" * 120 + "other-answer" and t_ip2 != t_ip1
 
+    # Rewrite of the skipped boundary line at size - _TAIL (turning it into a pair of lines
+    # ending in an assistant reply while keeping all bytes after it unchanged + appending)
+    # must invalidate the continuity hash and match a cold read.
+    bnd = tmp_path / "boundary.jsonl"
+    big_pad = json.dumps({"type": "system", "pad": "p" * 4000}) + "\n"
+    bnd.write_text(big_pad * 300)  # ~1.2 MiB > _TAIL
+    orig_size = bnd.stat().st_size
+    assert transcript._tail_summary(bnd, transcript._stamp(bnd)) == (None, None, None, None)
+    # Find the line spanning `orig_size - _TAIL` and replace it with an equal-length pair
+    # of lines ending in an assistant reply, then append one more system record.
+    raw_bytes = bnd.read_bytes()
+    cut = orig_size - transcript._TAIL
+    line_start = raw_bytes.rfind(b"\n", 0, cut) + 1
+    line_end = raw_bytes.find(b"\n", cut) + 1
+    span_len = line_end - line_start
+    injected = msg("assistant", "boundary-reply", ts2, model="claude-opus-5-5").encode()
+    prefix_len = span_len - len(injected)
+    assert prefix_len > 30
+    first_half = (
+        '{"type":"system","p":"' + "q" * (prefix_len - 25) + '"}\n'
+    ).encode()
+    assert len(first_half) + len(injected) == span_len
+    with bnd.open("r+b") as f:
+        f.seek(line_start)
+        f.write(first_half + injected)
+        f.seek(0, os.SEEK_END)
+        f.write(b'{"type":"system","tail":1}\n')
+    warm_bnd = transcript._tail_summary(bnd, transcript._stamp(bnd))
+    transcript._tail_cache.pop(bnd, None)
+    cold_bnd = transcript._tail_summary(bnd, transcript._stamp(bnd))
+    assert warm_bnd == cold_bnd
+    assert warm_bnd[0] == "boundary-reply" and warm_bnd[2] == "claude-opus-5-5"
+
     # Tail-window expiry: appending > _TAIL bytes of non-conversation records expires older
     # reply/turn/model/said_at so warm cache matches a cold read.
     exp = tmp_path / "expire.jsonl"
@@ -327,57 +360,89 @@ def test_watcher_has_any_viewer_gates_fast_poll(monkeypatch):
 
 
 def test_demo_watcher_and_idle_peer_viewer_propagation(monkeypatch):
+    import sys
+
     import httpx
 
     from openbus import peers
-    from scripts.demo_server import DemoWatcher
 
-    # DemoWatcher must accept viewer=... on a second, versioned /api/state?v=1 hold.
-    dw = DemoWatcher()
-    monkeypatch.setattr(S.app.state, "watcher", dw, raising=False)
-    monkeypatch.setattr(S.app.state, "fleet", None, raising=False)
-    monkeypatch.setattr(S.app.state, "push", None, raising=False)
-    monkeypatch.setattr(S.app.state, "worktrees", None, raising=False)
-    monkeypatch.setattr(S, "STATE_HOLD_SECONDS", 0.01)
-    monkeypatch.setattr(tmux, "prefix_key", lambda: "C-b")
-    monkeypatch.setattr(side_by_side, "stamp", lambda: "s")
-    first = asyncio.run(S.get_state())
-    second = asyncio.run(S.get_state(v=first["version"]))
-    assert second["version"] == first["version"]
+    # Run DemoWatcher /api/state + /api/state?v=1 in an isolated subprocess so importing
+    # scripts.demo_server never mutates google_quota.credits_off or env in pytest.
+    script = (
+        "from fastapi.testclient import TestClient\n"
+        "from scripts import demo_server\n"
+        "import openbus.server as S\n"
+        "S.STATE_HOLD_SECONDS = 0.05\n"
+        "S.app.state.watcher, S.app.state.push = demo_server.DemoWatcher(), None\n"
+        "S.app.state.fleet = S.app.state.worktrees = None\n"
+        "c = TestClient(S.app)\n"
+        "r1 = c.get('/api/state')\n"
+        "assert r1.status_code == 200, r1.text\n"
+        "v = r1.json()['version']\n"
+        "r2 = c.get(f'/api/state?v={v}')\n"
+        "assert r2.status_code == 200 and r2.json()['version'] == v, r2.text\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True, text=True, check=False,
+    )
+    assert proc.returncode == 0, proc.stderr + proc.stdout
 
-    # Idle hub + peer: Fleet._follow sends bg=1 when hub has no viewer (keeping peer idle)
-    # and omits bg once a foreground viewer arrives on the hub.
+    # Idle hub + peer: Fleet._follow sends bg=1 when hub has no viewer (keeping peer idle),
+    # and opening a foreground viewer while a bg=1 hold is ALREADY IN FLIGHT wakes and
+    # immediately reissues the peer hold without bg=1.
     hub_w = W.Watcher(target=None, use_llm=False)
     peer_w = W.Watcher(target=None, use_llm=False)
     seen_bg: list[str | None] = []
 
     async def exercise_peer():
-        def handler(request: httpx.Request) -> httpx.Response:
-            bg = request.url.params.get("bg")
-            seen_bg.append(bg)
-            if not bg:
-                peer_w.note_deck_poll()
-            if len(seen_bg) == 1:
-                assert peer_w.has_any_viewer() is False
-                hub_w.note_deck_poll()
-            elif len(seen_bg) == 2:
-                assert peer_w.has_any_viewer() is True
-                raise asyncio.CancelledError
-            return httpx.Response(200, json={"version": len(seen_bg), "panes": []})
+        bg_in_flight = asyncio.Event()
+        never = asyncio.Event()
+
+        class BlockingTransport(httpx.AsyncBaseTransport):
+            async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+                bg = request.url.params.get("bg")
+                seen_bg.append(bg)
+                if not bg:
+                    peer_w.note_deck_poll()
+                if len(seen_bg) == 1:
+                    # Initial snapshot returns immediately with bg=1 -> peer stays idle.
+                    assert peer_w.has_any_viewer() is False
+                    return httpx.Response(200, json={"version": 1, "panes": []})
+                if len(seen_bg) == 2:
+                    # Second call is a long-running bg=1 hold; block until hub wakes it.
+                    assert bg == "1"
+                    bg_in_flight.set()
+                    await never.wait()
+                # Third call arrives immediately after wake without bg=1 -> peer becomes active.
+                assert bg is None and peer_w.has_any_viewer() is True
+                return httpx.Response(200, json={"version": 2, "panes": []})
 
         peer = peers.Peer(name="lab", url="http://lab.test", iap=False)
         fleet = peers.Fleet([peer], has_viewer=hub_w.has_any_viewer)
         await fleet.client.aclose()
-        fleet.client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        fleet.client = httpx.AsyncClient(transport=BlockingTransport())
+        follow_task = asyncio.create_task(fleet._follow(peer))
         try:
-            await fleet._follow(peer)
-        except asyncio.CancelledError:
-            pass
+            await asyncio.wait_for(bg_in_flight.wait(), timeout=2.0)
+            # Foreground viewer arrives on the hub while bg=1 hold is blocked in flight.
+            hub_w.note_deck_poll()
+            fleet.wake_viewers()
+            # Wait for the reissued foreground request to complete and update peer.state.
+            deadline = time.monotonic() + 2.0
+            while len(seen_bg) < 3 or (peer.state or {}).get("version") != 2:
+                assert time.monotonic() < deadline, f"peer did not wake: seen_bg={seen_bg}"
+                await asyncio.sleep(0.01)
         finally:
+            follow_task.cancel()
+            try:
+                await follow_task
+            except asyncio.CancelledError:
+                pass
             await fleet.close()
 
     asyncio.run(exercise_peer())
-    assert seen_bg == ["1", None]
+    assert seen_bg[:3] == ["1", "1", None]
 
 
 def test_telemetry_disabled_skips_server_uid(monkeypatch):
@@ -390,35 +455,60 @@ def test_telemetry_disabled_skips_server_uid(monkeypatch):
     telemetry.audit("send_keys", "%1", "local:127.0.0.1")
     assert calls == []
 
-    # When live telemetry IS enabled and blocked, live_frame() still returns immediately
-    # without waiting on telemetry or saturating the default executor used by capture_live.
-    started = threading.Event()
+    # With a 1-worker default executor and _LIVE_TELEMETRY_POOL completely blocked by prior
+    # jobs, live_frame() still returns immediately BEFORE releasing the telemetry workers,
+    # and _queue_live_round() never invokes telemetry._provider() on the event loop.
+    both_blocked = threading.Barrier(3)  # 2 telemetry workers + test coroutine wait
     release = threading.Event()
+    provider_on_loop: list[int] = []
+    loop_tid: list[int] = []
 
-    def slow_emit(*a, **kw):
-        started.set()
-        release.wait(timeout=2.0)
+    def blocked_emit(*a, **kw):
+        try:
+            both_blocked.wait(timeout=2.0)
+        except threading.BrokenBarrierError:
+            pass
+        release.wait(timeout=5.0)
 
-    monkeypatch.setattr(telemetry, "live_enabled", lambda: True)
-    monkeypatch.setattr(S, "_emit_live_round", slow_emit)
+    def guarded_provider():
+        if loop_tid and threading.get_ident() == loop_tid[0]:
+            provider_on_loop.append(1)
+
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4317")
+    monkeypatch.setattr(telemetry, "_provider", guarded_provider)
+    monkeypatch.setattr(S, "_emit_live_round", blocked_emit)
     monkeypatch.setattr(tmux, "capture_live", lambda _pid: ("hello", 0, "0:1"))
     monkeypatch.setattr(S.fit, "alternate", lambda _pid: False)
     monkeypatch.setattr(
         S.app.state, "watcher", W.Watcher(target=None, use_llm=False), raising=False,
     )
 
-    async def check_live_frame_nonblocking():
-        t0 = time.monotonic()
-        resp = await S.live_frame("%1", request=None, frame="", session="s1")
-        elapsed = time.monotonic() - t0
-        assert resp["text"] == "hello"
-        assert elapsed < 0.5
-        release.set()
-        if S._LIVE_TELEMETRY_TASKS:
-            await asyncio.gather(*list(S._LIVE_TELEMETRY_TASKS))
+    async def check_live_frame_isolated_from_blocked_telemetry():
+        loop = asyncio.get_running_loop()
+        loop_tid.append(threading.get_ident())
+        single_default = ThreadPoolExecutor(max_workers=1)
+        loop.set_default_executor(single_default)
+        try:
+            # Saturate both workers of _LIVE_TELEMETRY_POOL and wait until both are blocked.
+            S._queue_live_round(None, "%0", "s0", 0.1, changed=True, raw_bytes=1)
+            S._queue_live_round(None, "%0", "s0", 0.1, changed=True, raw_bytes=1)
+            await asyncio.to_thread(both_blocked.wait, 2.0)
 
-    asyncio.run(check_live_frame_nonblocking())
-    assert started.is_set()
+            # Now invoke live_frame() while telemetry pool is 100% blocked: it MUST complete
+            # immediately using the 1-worker default executor BEFORE release.set().
+            t0 = time.monotonic()
+            resp = await S.live_frame("%1", request=None, frame="", session="s1")
+            elapsed = time.monotonic() - t0
+            assert resp["text"] == "hello"
+            assert elapsed < 0.5
+            assert provider_on_loop == []
+        finally:
+            release.set()
+            if S._LIVE_TELEMETRY_TASKS:
+                await asyncio.gather(*list(S._LIVE_TELEMETRY_TASKS), return_exceptions=True)
+            single_default.shutdown(wait=True)
+
+    asyncio.run(check_live_frame_isolated_from_blocked_telemetry())
 
 
 def test_agent_history_entries_cache_and_invalidation(tmp_path, monkeypatch):
@@ -581,18 +671,24 @@ def test_side_by_side_stamp_and_push_landed(tmp_path, monkeypatch):
     assert len(sender.sent) == 2
     assert {s["title"] for s in sender.sent} == {"Ready: p1", "Ready: p2"}
 
-    # Nonzero exit with partial stdout keeps the affected folder eligible for retry AND
-    # preserves startup status so an already-complete recent page does not double-notify.
+    # Nonzero exit with partial stdout (including escaped names like "folder's name") retries
+    # the whole batch; startup suppression holds ONLY for unchanged complete pages, while a
+    # pending page that finishes landing during the retry still announces "Ready".
     from datetime import UTC, datetime
 
     scratch2 = tmp_path / "scratch2"
     scratch2.mkdir()
     recent_iso = datetime.now(UTC).isoformat()
-    for name in ("good", "bad"):
-        d = scratch2 / name
-        d.mkdir()
-        (d / "index.html").write_text(f"<h1>{name}</h1>")
-        (d / "meta.json").write_text(json.dumps({"title": name, "created": recent_iso}))
+    # "already-done": complete at startup -> must NOT notify after retry.
+    # "folder's name": pending (meta.json only) at startup -> lands before retry -> MUST notify.
+    d_done = scratch2 / "already-done"
+    d_done.mkdir()
+    (d_done / "index.html").write_text("<h1>done</h1>")
+    (d_done / "meta.json").write_text(json.dumps({"title": "done", "created": recent_iso}))
+    d_pend = scratch2 / "folder's name"
+    d_pend.mkdir()
+    (d_pend / "meta.json").write_text(json.dumps({"title": "landed", "created": recent_iso}))
+
     sender2 = FakeSender()
     mgr2 = push.PushManager(
         W.Watcher(target=None, use_llm=False),
@@ -601,22 +697,31 @@ def test_side_by_side_stamp_and_push_landed(tmp_path, monkeypatch):
         scratch=scratch2,
     )
     partial_out = (
-        f"f 1000.0 {scratch2 / 'good' / 'index.html'}\0"
-        f"f 1000.0 {scratch2 / 'good' / 'meta.json'}\0"
+        f"f 1000.0 {d_done / 'index.html'}\0"
+        f"f 1000.0 {d_done / 'meta.json'}\0"
     ).encode()
-    partial_err = f"find: '{scratch2 / 'bad'}': Permission denied\n".encode()
+    partial_err = (
+        f"find: '{scratch2}/already-done': Permission denied\n"
+        f"find: '{scratch2}/folder\\'s name': Permission denied\n"
+    ).encode()
     monkeypatch.setattr(
         subprocess, "run",
         lambda args, *a, **kw: subprocess.CompletedProcess(args, 1, partial_out, partial_err)
         if args and args[0] == "find" else real_run(args, *a, **kw),
     )
     mgr2.landed()
-    assert "good" in mgr2._mtimes and "bad" not in mgr2._mtimes
-    assert "bad" in mgr2._startup_pending
+    assert "already-done" not in mgr2._mtimes and "folder's name" not in mgr2._mtimes
+    assert "already-done" in mgr2._startup_pending and "folder's name" in mgr2._startup_pending
     assert sender2.sent == []
 
-    # When permissions return on the next tick, "bad" is scanned as startup (old news): 0 pushes.
+    # Before the retry succeeds, "folder's name" lands its index.html (updating dir mtime).
+    time.sleep(0.01)
+    (d_pend / "index.html").write_text("<h1>landed</h1>")
+
+    # Retry succeeds: "already-done" (unchanged since startup) is suppressed; "folder's name"
+    # (landed during retry) announces "Ready: landed".
     monkeypatch.setattr(subprocess, "run", real_run)
     mgr2.landed()
-    assert "bad" in mgr2._mtimes and "bad" not in mgr2._startup_pending
-    assert sender2.sent == []
+    assert "already-done" in mgr2._mtimes and "folder's name" in mgr2._mtimes
+    assert not mgr2._startup_pending
+    assert [s["title"] for s in sender2.sent] == ["Ready: landed"]

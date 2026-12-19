@@ -130,6 +130,7 @@ class DemoWatcher:
     def snapshot_text(self, *_): return None
     def note_live_poll(self, *_): pass
     def note_deck_poll(self): pass
+    def has_any_viewer(self): return False
     def nudge(self): pass
     def request_reparse(self, _pane_id): pass
     def label_for(self, pane_id): return pane_id
