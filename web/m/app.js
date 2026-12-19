@@ -1360,7 +1360,7 @@ function render() {
     pane?.agents ? `${pane.agents} agents` : ""].filter(Boolean);
   reconcile($("session-chips"), chips, (_, i) => i, () => document.createElement("span"), (node, value) => text(node, value));
   // A quota-blocked agy pane's reason, and a restart on gcloud ADC where a launcher sets it up.
-  const next = quotaNext(pane && { ...pane, acct: accounts.holder(pane.pane_id) }, usage); // its own dir's settings
+  const next = quotaNext(pane && { ...pane, credits_off: accounts.creditsOff(pane.pane_id) }, usage);
   show("quota-next", !!(next?.why || next?.launcher)); show("quota-restart", !!next?.launcher);
   text($("quota-why"), next?.why || "");
   html($("quota-restart"), next?.launcher ? `${licon("power", 18)}<span>Restart on ${esc(next.launcher)}</span>` : "");

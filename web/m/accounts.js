@@ -75,7 +75,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
   const $ = (id) => document.getElementById(id);
   // The filter is the URL's `acct` (url-state.js), a list of keys (none is every account):
   // app.js routes it here through follow().
-  let profiles = [], defaults = {}, shared = {}, filter = [];
+  let profiles = [], defaults = {}, shared = {}, filter = [], creditsOff = [];
   const signedIn = () => profiles.filter((p) => p.signed_in);
   const several = (provider) => signedIn().filter((p) => p.provider === provider).length > 1;
   const any = () => PROFILED.some(several);
@@ -111,7 +111,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     const data = await request("/api/accounts").catch(() => null);
     if (mine !== asked) return newest; // whether this one failed or not
     if (!data) return false;
-    ({ profiles, sessions: defaults, shared } = data);
+    ({ profiles, sessions: defaults, shared, credits_off: creditsOff = [] } = data);
     paintFilter(); repaint();
     if (dlg.open && F.step === "list" && !F.renaming) render();
     return true;
@@ -486,7 +486,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     consent: (paneId) => { const p = ofPane(paneId); return p ? `<small class="voice-meta acct-on">on ${badge(p)}</small>` : ""; },
     // A provider's accounts, to choose from.
     offered: (provider) => provider in ENV ? signedIn().filter((p) => p.provider === provider) : [],
-    profile: byDir, list: () => profiles, holder: (id) => profiles.find((p) => holds(p, id)), chip: (p, lead) => badge(p, "", lead), owner: owning, // the Fleet graph's Account lens
+    profile: byDir, list: () => profiles, creditsOff: (id) => creditsOff.includes(id), chip: (p, lead) => badge(p, "", lead), owner: owning, // the Fleet graph's Account lens
     // A browser Codex sign-in window's own card (one this daemon opened, by the server's
     // word): the same paste field as the sheet's waiting step. Drawn once per pane, so a
     // poll never wipes what is being typed.

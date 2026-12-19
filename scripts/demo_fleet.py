@@ -199,7 +199,8 @@ def accounts(two: bool = False, signing_in: float | None = None) -> dict:
                 for s in SESSIONS} if two else {}
     if signing_in is not None:
         profiles.append({**DEMO_ACCOUNT, "signed_in": signing_in >= SIGNED_IN_AFTER})
-    return {"profiles": profiles, "sessions": sessions}
+    return {"profiles": profiles, "sessions": sessions,
+            "credits_off": next(p["panes"] for p in profiles if p["provider"] == AGY[0])}
 
 
 STALE = {"claude": 360}  # a failed last read: the meter shows the reading from 6m before
