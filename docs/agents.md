@@ -30,6 +30,7 @@ under what works.
 | Cline | 1 of 4 with the PR | Permission taps land while its spinner moves | Many permission boxes show no buttons; not named | [#909](https://github.com/querystory/tmux-rc/pull/909) |
 | Mistral Vibe | 1 of 4 with the PR | Permission taps land while its spinner moves | Multiple choice lands about half the time; not named | [#909](https://github.com/querystory/tmux-rc/pull/909) |
 | Hermes Agent | 1 of 4 with the PR | Permission taps land while its spinner moves | Multiple choice shows but can't be tapped; not named | [#909](https://github.com/querystory/tmux-rc/pull/909) |
+| Devin, Amp, Droid, Kiro, Auggie | Named, untested, with the PR | Name, icon and a place in the **+** menu, from each vendor's docs | Never run here: each needs a vendor account, so no level is claimed | [#927](https://github.com/querystory/tmux-rc/pull/927) |
 
 **Tap, don't type, to answer a permission box.** In most agents the box ignores typed
 words, and the Enter after them accepts the highlighted answer, usually Yes. Claude Code is
@@ -57,5 +58,4 @@ Each of these was tried on the real program unless noted.
 - **OpenHands:** left out. Its own docs say it is no longer actively maintained, and its
   documented install crashes at start.
 - **Aider:** not planned while its releases have stopped; the last was in February 2026.
-- **Cursor, Grok Build, Devin, Amp, Droid, Kiro, Auggie:** untested. Each needs a vendor
-  account or sign-in.
+- **Cursor and Grok Build:** untested. Each needs a vendor account or sign-in.
