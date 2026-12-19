@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { LOGOS } from "../web/m/pane-model.js";
 
 const demo = await import("../scripts/demo_browser.mjs").catch(() => null);
-const NAMES = { Claude: "claude", Codex: "codex", "Gemini CLI": "gemini" };
+const NAMES = { Claude: "claude", Codex: "codex", Antigravity: "antigravity", "Gemini CLI": "gemini" };
 
 test("Plan usage names each account's provider, even under one name", { skip: !demo && "no Playwright" }, async () => {
   const api = await demo.startDemo(undefined, { TMUXRC_DEMO_ACCOUNTS: "2" });
@@ -36,7 +36,7 @@ test("Plan usage names each account's provider, even under one name", { skip: !d
       if (labelled) assert.match(r.label ?? "", new RegExp(`\\(${name}\\b`));
       return `${provider} ${r.text.replace(ending, "")}`;
     }).sort();
-    const ALL = ["claude Personal", "claude Work", "codex Work", "gemini Gemini CLI"];
+    const ALL = ["antigravity Antigravity · Gemini", "claude Personal", "claude Work", "codex Work", "gemini Gemini CLI"];
     assert.deepEqual(await read(weekly.locator(".uv-pick"), "", true), ALL);
     await page.click(".uv-filter summary");
     assert.deepEqual(await read(page.locator(".uv-filter .acct-opt:not([data-id=''])")), ALL);
