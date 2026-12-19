@@ -1221,20 +1221,49 @@ def test_server_handoff_lifecycle_guards_and_pending_lineage(tmp_path, monkeypat
             alias.symlink_to(acct_b)
             return True
 
+        killed_windows: list[str] = []
         mp.undo()  # clear stubbed _pane_session/show_env/readlink above and use REAL _pane_session
         mp.setattr(handoff, "live_agent", lambda p: (
             live_c if p.id == "%9" else handoff.LiveAgent("codex", 9999, "99001")
         ))
         mp.setattr(expunge, "identify", lambda *_a, **_kw: exp_sess)
         mp.setattr(expunge, "alive", lambda _s: True)
-        mp.setattr(server, "_kill_window", lambda *_a, **_kw: 1)
+        mp.setattr(server, "_kill_window", lambda _req, pid, *_a: killed_windows.append(pid) or 1)
         mp.setattr(expunge, "wait_gone", repoint_before_expunge)
         mp.setattr(server, "clear_trace", lambda: True)
         mp.setattr(stale, "expunged", lambda _sid: None)
+
+        # Switching the shared alias MID-PINNING must refuse 409 before closing the pane or
+        # touching either account's transcript, history index, or brief.
+        real_canon = handoff.canonical_account
+        flipped = {"done": False}
+
+        def flip_mid_pin(path):
+            out = real_canon(path)
+            if not flipped["done"] and alias.is_symlink():
+                flipped["done"] = True
+                alias.unlink()
+                alias.symlink_to(acct_b)
+            return out
+
+        with monkeypatch.context() as mp_pin:
+            mp_pin.setattr(handoff, "canonical_account", flip_mid_pin)
+            r_mid = client.post("/api/panes/%259/expunge", json={
+                "birth": "4242", "session_id": exp_sid,
+            })
+        assert r_mid.status_code == 409 and killed_windows == []
+        for acct in (acct_a, acct_b):
+            assert (acct / "projects" / "p" / f"{exp_sid}.jsonl").exists()
+            assert (acct / "idx" / f"{exp_sid}.md").exists()
+        assert brief_a.exists() and brief_b.exists()
+
+        # Steady during pinning, then switched during exit wait -> ONLY acct_a is deleted.
+        alias.unlink()
+        alias.symlink_to(acct_a)
         r_exp = client.post("/api/panes/%259/expunge", json={
             "birth": "4242", "session_id": exp_sid,
         })
-        assert r_exp.status_code == 200
+        assert r_exp.status_code == 200 and killed_windows == ["%9"]
         assert not (acct_a / "projects" / "p" / f"{exp_sid}.jsonl").exists()
         assert not (acct_a / "idx" / f"{exp_sid}.md").exists()
         assert not brief_a.exists()

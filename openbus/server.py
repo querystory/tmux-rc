@@ -2412,12 +2412,24 @@ def _handoff_started(pane_id: str, to: str) -> str:
 
 
 def _pin_session(s: expunge.Session | None) -> tuple[expunge.Session | None, str]:
-    """Pin `s.root` and `s.index` to their canonical real paths once so later symlink repointing
-    cannot split transcript, history-index, and saved-brief ownership."""
+    """Pin `s.root` and `s.index` from one consistent snapshot: resolve any shared lexical
+    ancestor once and verify neither path drifted during pinning, refusing 409 on a split."""
     if s is None:
         return None, ""
-    acct = handoff.canonical_account(s.root)
-    idx = handoff.canonical_account(s.index)
+    root_abs = os.path.abspath(s.root)
+    idx_abs = os.path.abspath(s.index)
+    common = os.path.commonpath([root_abs, idx_abs])
+    common_real = handoff.canonical_account(common)
+    root_rel = os.path.relpath(root_abs, common)
+    idx_rel = os.path.relpath(idx_abs, common)
+    acct = handoff.canonical_account(
+        common_real if root_rel == "." else os.path.join(common_real, root_rel),
+    )
+    idx = handoff.canonical_account(
+        common_real if idx_rel == "." else os.path.join(common_real, idx_rel),
+    )
+    if handoff.canonical_account(s.root) != acct or handoff.canonical_account(s.index) != idx:
+        raise HTTPException(409, "the source account changed while checking the session")
     return replace(
         s,
         root=Path(acct) if acct else s.root,
