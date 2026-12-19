@@ -227,6 +227,10 @@ def test_two_dirs_on_one_login_flag_each_other(home):
     assert found["~/.claude-demo"]["same_as"] == [str(home / ".claude")]
     assert found["~/.claude"]["login"] == "dev@example.com"
     assert [p for p, f in found.items() if f["same_as"]] == ["~/.claude", "~/.claude-demo"]
+    # The identity another machine's daemon reports for the same login (peers.merge_accounts).
+    assert found["~/.claude"]["identity"] == found["~/.claude-demo"]["identity"]
+    assert len({found[f"~/.claude-{d}"]["identity"] for d in "ab"}) == 2
+    assert found["~/.claude-side"]["identity"] is None
 
 
 def test_a_forgotten_dir_comes_back_when_added_again(home):

@@ -25,9 +25,10 @@ from starlette.staticfiles import StaticFiles
 
 _PAGE = Path(__file__).resolve().parent / "scratch_markdown.html"
 MERMAID = "/m/vendor/mermaid.min.js"  # the vendored build, under the app's static dir
-# The app's colours, its account chip so the gallery's cards wear the same one, and its
-# rule against iOS text autosizing (which boosts text after a rotation and keeps it).
-_TOKENS = re.compile(r"^(?::root(?:\.light)? \{.*?^\}|\.acct-(?:badge|dot)\b[^\n]*"
+# The app's colours, its account and machine chips so the gallery's cards wear the same
+# ones, and its rule against iOS text autosizing (which boosts text after a rotation and
+# keeps it).
+_TOKENS = re.compile(r"^(?::root(?:\.light)? \{.*?^\}|\.(?:acct-(?:badge|dot)|mach-chip)\b[^\n]*"
                      r"|html \{[^\n]*text-size-adjust[^\n]*)",
                      re.MULTILINE | re.DOTALL)
 _CALLOUT = re.compile(r"^ {0,3}> ?\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\] *$",
