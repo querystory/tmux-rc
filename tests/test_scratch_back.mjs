@@ -1,0 +1,99 @@
+// A scratch page opens over the view it was tapped in, and leaving it, by its Back or the
+// browser's, is one step back to that view where it was. In a real browser, since history,
+// scroll and the page's own moves in its frame are the browser's. Needs the Makefile's
+// Playwright; skipped without it.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+const demo = await import("../scripts/demo_browser.mjs").catch(() => null);
+const PANE = "#pane=%255", GALLERY = "#view=scratch", LINK = '#overview a[href$="/scratch/checkout-variants/"]';
+
+for (const [engine, browse] of Object.entries(demo?.ENGINES || { chromium: null }))
+test(`${engine}: leaving a scratch page returns to where it was opened`, { skip: !demo && "no Playwright" }, async (t) => {
+  const api = await demo.startDemo(undefined, {}, browse).catch((e) => engine === "chromium" || process.env.PLAYWRIGHT_WEBKIT_WS ? Promise.reject(e) : t.skip(`no ${engine}`));
+  if (!api) return;
+  const at = (page) => page.evaluate(() => ({ hash: location.hash, reading: document.getElementById("scratch-viewer").open, top: document.getElementById("overview").scrollTop }));
+  const open = (hash, prepare) => api.open(demo.PHONE, "light", hash, undefined, async (page) => {
+    await page.route("**/scratch/checkout-variants/**", (route) => route.fulfill({ contentType: "text/html", body: '<a href="next.html">Next</a>' }));
+    await prepare?.(page);
+  });
+  const reading = (page, yes = true) => page.waitForFunction((want) => document.getElementById("scratch-viewer").open === want, yes);
+  const frame = (page) => page.frameLocator("#scratch-viewer iframe").getByText("Next");
+  const tap = async (page) => { // the pane's link, scrolled to
+    await page.waitForSelector(LINK);
+    await page.evaluate(() => { document.getElementById("overview").scrollTop = 100; });
+    const before = await at(page);
+    assert.ok(before.top > 0, "the overview scrolls");
+    await page.tap(LINK); await frame(page).waitFor();
+    return before;
+  };
+  const ways = { "its Back": (page) => page.tap("#close-viewer"), "the browser's Back": (page) => page.evaluate(() => history.back()),
+    "its Back, once its page moved": async (page) => {
+      await frame(page).click(); await page.waitForFunction(() => document.querySelector("#scratch-viewer iframe").loads === 2);
+      await page.tap("#close-viewer");
+    },
+    "its Back, after a reload": async (page) => { await page.reload(); await reading(page); await page.tap("#close-viewer"); } };
+  const left = async (page, hash) => { await reading(page, false); await page.waitForFunction((h) => location.hash === h, hash); };
+  try {
+    for (const [way, leave] of Object.entries(ways)) await t.test(way, async () => {
+      const page = await open(PANE), before = await tap(page);
+      await leave(page); await left(page, before.hash);
+      if (!way.includes("reload")) assert.deepEqual(await at(page), before);
+      await page.evaluate(() => history.forward()); await reading(page);
+      await page.context().close();
+    });
+    await t.test("its Back, without the Navigation API", async () => {
+      const page = await open(PANE, (p) => p.addInitScript(() => { Object.defineProperty(globalThis, "navigation", { value: undefined }); }));
+      const before = await tap(page);
+      await page.tap("#close-viewer"); await left(page, before.hash);
+      assert.deepEqual(await at(page), before);
+      await page.context().close();
+    });
+    // /api/state through `edit`, once it is set; `refresh` has the app ask again.
+    const edited = (edit) => (p) => p.route("**/api/state*", async (route) => {
+      const response = await route.fetch().catch(() => null), state = await response?.json().catch(() => null);
+      if (!state) return route.abort().catch(() => {});
+      await route.fulfill({ response, json: edit(state) }).catch(() => {});
+    });
+    const refresh = (page) => page.evaluate(() => dispatchEvent(new Event("online")));
+    await t.test("its pane closing under it leaves the page open, over the list", async () => {
+      let panes = (all) => all;
+      const page = await open(PANE, edited((state) => ({ ...state, panes: panes(state.panes) })));
+      await tap(page);
+      panes = (all) => all.filter((p) => p.pane_id !== "%5"); await refresh(page);
+      await page.waitForFunction(() => !location.hash.includes("pane="));
+      assert.equal((await at(page)).reading, true);
+      await page.waitForSelector('#sessions a[href="#pane=%255"]', { state: "detached" });
+      panes = (all) => all.map((p) => p.pane_id === "%5" ? { ...p, birth: 1 } : p); await refresh(page); // another pane, its id reused
+      await page.waitForSelector('#sessions a[href="#pane=%255"]');
+      await page.tap("#close-viewer"); await left(page, "");
+      await page.context().close();
+    });
+    await t.test("a Restore offer spent under it leaves the page open, over the dashboard", async () => {
+      let spent = false;
+      const page = await open("#view=dashboard", async (p) => {
+        await edited((state) => spent ? { ...state, tmux_running: !state.tmux_running } : state)(p);
+        await p.route("**/api/pins", (route) => route.fulfill({ json: [{ name: "checkout-variants", href: "checkout-variants/", title: "Checkout", icon: "" }] }));
+        await p.route("**/api/restore", (route) => spent ? route.fulfill({ json: { candidate: null } }) : route.continue());
+      });
+      await page.waitForSelector("#restore:not([hidden])", { state: "attached" });
+      await page.evaluate(() => document.getElementById("restore").click());
+      await page.waitForFunction(() => location.hash === "#view=restore");
+      await page.evaluate(() => document.getElementById("pin-checkout-variants").click()); await frame(page).waitFor();
+      spent = true; await refresh(page);
+      await page.waitForFunction(() => location.hash.startsWith("#view=dashboard"));
+      assert.equal((await at(page)).reading, true);
+      await page.tap("#close-viewer"); await left(page, "#view=dashboard");
+      await page.context().close();
+    });
+    await t.test("the gallery's page, and a link's, return to the gallery", async () => {
+      const page = await open(GALLERY);
+      await page.frameLocator(".scratch-frame").locator('article[data-name="checkout-variants"] h2 a').click();
+      await frame(page).waitFor(); await page.tap("#close-viewer"); await left(page, GALLERY);
+      await page.context().close();
+      const linked = await open(`${GALLERY}&open=/scratch/checkout-variants/`);
+      await frame(linked).waitFor(); await linked.tap("#close-viewer"); await left(linked, GALLERY);
+      await linked.context().close();
+    });
+  } finally { await api.close(); }
+});
