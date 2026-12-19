@@ -45,12 +45,11 @@ terminal title.
 
 ### Keep the model name on screen
 
-Include the model in the status line too. tmux-rc works out *which agent* a pane is
-running from what the pane shows, and the model name is the single most decisive clue:
-OpenAI names (`gpt-…`, `o3`) mean Codex, Anthropic ones (`Opus`, `Sonnet`, `Fable`) mean
-Claude Code. The agents otherwise look alike — both draw a box-framed input, both ask
-permission before running commands — so a pane that never names its model leans on
-weaker signals and can be filed under the wrong agent.
+Include the model in the status line too: it gives the classifier context and becomes
+part of the card's subtitle. But a model is not an agent identity: OpenCode, omp and
+Freehand can all run Claude, GPT or Gemini models. Keep the agent's own banner visible
+as well; tmux-rc uses the foreground process as evidence where it can, rather than
+relabeling a Freehand pane as Codex just because it runs a GPT model.
 
 For Codex that is `"model-with-reasoning"` in `status_line`, next to the
 `"thread-title"` above. A `~/.codex/config.toml` carrying both:
@@ -197,6 +196,42 @@ for the accepted forms — a pane id is the one that is always unambiguous. Note
 restricts watching to a *single* pane, so it is a blunt instrument: today it is the
 right answer when you have one agent you care about, and the wrong one when you have a
 fleet plus a stray `top`. Closing the `top` pane is often the better fix.
+
+## Freehand
+
+Install the CLI and sign in:
+
+```sh
+uv tool install freehand-ai
+freehand login
+```
+
+The **+** menu already includes Freehand. Its command must be on the **tmux server's
+PATH**, not just the daemon's; alternatively use an absolute command in
+`TMUXRC_LAUNCHERS`.
+
+Freehand reads `$FREEHAND_HOME/AGENTS.md` (default `~/.freehand/AGENTS.md`) at session
+start. Link it to your shared instructions using
+[the shared-file setup](deploy/previews.md#one-instruction-file-for-every-agent),
+checking that the target exists rather than just the symlink. Start a new session after
+linking it.
+
+Project instructions load from the Git root down to the starting directory, not from
+child repositories or a later shell `cd`. Start in the intended repository/worktree;
+untrusted projects omit their own instructions and skills, but not global instructions.
+
+For previews, follow [Scratch setup](deploy/previews.md#telling-agents-about-it) and
+[the agent snippet](scratch.md#the-agent-snippet). Environment advertising supplies the
+location, not instructions; only new panes inherit the advertised variables.
+
+`make install-agent-hooks` configures Claude Code, not Freehand safety hooks. **Do not
+point Freehand directly at `tmux-rc-agent-guard`: their event formats differ and the
+Claude guard ignores Freehand's payload.** A clean doctor result does not prove
+Freehand policy enforcement.
+
+For supported transcript readers, refresh hooks and resume limitations, see
+[agent-history](https://github.com/querystory/tmux-rc/tree/main/agent-history).
+Pane recognition alone does not imply automatic conversation recovery.
 
 ## Antigravity (`agy`): accounts and gcloud ADC
 

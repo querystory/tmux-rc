@@ -266,6 +266,10 @@ class PushSender:
         self._queue: queue.Queue[dict | None] = queue.Queue(maxsize=16)
         self._state_lock = threading.Lock()
         self._closed = False
+        # Each push a device's relay took (endpoint, tag, address, time), for an iPhone app
+        # a tap brings forward without opening its address (/api/push/sent, app.js): as many
+        # as a phone is likely to still be showing.
+        self._delivered: deque[dict] = deque(maxlen=200)
         self._thread = threading.Thread(target=self._run, name="tmux-rc-push", daemon=True)
         self._thread.start()
 
@@ -281,6 +285,12 @@ class PushSender:
                 logger.warning("push queue full; deferring notification")
                 return False
         return True
+
+    def delivered(self, endpoint: str) -> list[dict]:
+        """The pushes `endpoint`'s relay took, oldest first."""
+        with self._state_lock:
+            return [{k: v for k, v in d.items() if k != "endpoint"}
+                    for d in self._delivered if d["endpoint"] == endpoint]
 
     def close(self) -> None:
         with self._state_lock:
@@ -334,6 +344,10 @@ class PushSender:
                 ttl=600,
                 headers={"Urgency": "high"},
             )
+            if payload.get("url") and "chat" not in payload:  # a chat's tap is the worker's (sw.js)
+                with self._state_lock:  # at once: a tap may come back before slower relays answer
+                    _stamp(self._delivered, {"endpoint": subscription["endpoint"],
+                                             "tag": payload.get("tag"), "url": payload["url"]})
             return True
         except WebPushException as exc:
             status = getattr(getattr(exc, "response", None), "status_code", None)
@@ -513,6 +527,11 @@ def _push_text(value, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
+def _stamp(log: deque, entry: dict) -> None:
+    """Log `entry` at a ms clock, strictly increasing however the clock steps: the app's cursor."""
+    log.append({**entry, "at": max(int(time.time() * 1000), log[-1]["at"] + 1 if log else 0)})
+
+
 class PushManager:
     def __init__(self, watcher, store: PushStore | None = None, *, clock=time.monotonic,
                  wall_clock=time.time, sender=None, scratch: Path | None = None,
@@ -655,9 +674,7 @@ class PushManager:
                 self._waiting.pop(key)  # its mark came and went, its page untouched: no news
             elif verb and item["read"] and (verb == "Updated" or item["href"].endswith("/")):
                 if message := self._ready_push(item, now, verb):
-                    # the app's cursor: a ms clock, strictly increasing however the clock steps
-                    at = max(int(time.time() * 1000), self.news[-1]["at"] + 1 if self.news else 0)
-                    self.news.append({**message, "at": at})
+                    _stamp(self.news, message)
                     self.watcher.nudge()
                     self.shoot(item)  # the gallery's spinner polls for it
                     self._waiting.pop(key, None)
