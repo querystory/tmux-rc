@@ -182,15 +182,11 @@ def test_plan_usage_polls_google_at_ttl_and_names_the_login(monkeypatch, tmp_pat
 @pytest.mark.parametrize(("settings", "off"), [(None, False), ("{}", True), ("[]", False),
                                                ('{"useG1Credits": false}', True),
                                                ('{"useG1Credits": true}', False)])
-def test_an_agy_login_says_its_credits_are_off(monkeypatch, tmp_path, settings, off):
+def test_an_agy_dir_says_its_credits_are_off(tmp_path, settings, off):
     if settings is not None:
         (tmp_path / "antigravity-cli").mkdir()
         (tmp_path / "antigravity-cli" / "settings.json").write_text(settings)
-    usage = PlanUsage(None, profiles=list)
-    usage.accounts = {(tool, "pat@example.com"): {"key": "pat@example.com", "homes": [tmp_path],
-                                                   "panes": [], "error": "unavailable"}
-                      for tool in ("antigravity", "gemini")}
-    assert [r.get("credits_off_dirs", []) for r in usage.report(NOW)] == [[str(tmp_path)] * off, []]
+    assert google_quota.credits_off(tmp_path) == off
 
 
 def test_a_family_used_once_stays_shown_after_its_window_ends(tmp_path):

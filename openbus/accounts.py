@@ -273,6 +273,9 @@ def _profiles(pane_dirs) -> list[dict]:
         out.append({"dir": config, "tilde": tilde(config), "provider": provider, "name": name,
                     "label": entry.get("label"), "color": entry["color"], "panes": [],
                     "signed_in": bool(ident), "default": Path(config) == default_dir(provider),
+                    # agy's setting, per dir: leaving the login's Google One AI credits unused.
+                    **({"credits_off": True} if provider == "antigravity"
+                       and google_quota.credits_off(config) else {}),
                     **(ident or {"who": "", "plan": ""})})
     if dirty:
         _save(store)
@@ -365,19 +368,20 @@ def report(states: list[dict], birth) -> dict:
     panes = [(pane_id, tool, plan_usage.home(tool, env))
              for tool, env, pane_id in plan_usage.pane_envs(states, birth, claude)
              if env.get(ENV[tool]) or _canonical(env.get("HOME") or mine) == _canonical(mine)]
+    agy = [(pane_id, env) for tool, env, pane_id in plan_usage.google_envs(states, birth)
+           if tool == "antigravity"]
     # agy's by the dir whose login it runs on, as its meter goes; none on ADC, billing a project.
-    agy = [(pane_id, tool, env) for tool, env, pane_id in plan_usage.google_envs(states, birth)
-           if tool == "antigravity" and not google_quota.adc(tool, env)]
-    panes += [(pane_id, tool, at) for pane_id, tool, env in agy
-              if (at := google_quota.login_dir(tool, env))]
+    panes += [(pane_id, "antigravity", at) for pane_id, env in agy
+              if not google_quota.adc("antigravity", env)
+              and (at := google_quota.login_dir("antigravity", env))]
     listed = profiles([(tool, config) for _, tool, config in panes])
     by_dir = {p["dir"]: p for p in listed}
     for pane_id, _, config in panes:
         if profile := by_dir.get(_canonical(str(config))):
             profile["panes"].append(pane_id)
-    for pane_id, _, env in agy:  # where its conversation is, which Move can't copy it to
-        if profile := by_dir.get(_canonical(env[antigravity.FLAG])):
-            profile.setdefault("holds", []).append(pane_id)
+    for p in listed:  # agy's panes by the dir their conversation is in, which Move can't copy to
+        if p["provider"] == "antigravity":
+            p["holds"] = [pane_id for pane_id, env in agy if env[antigravity.FLAG] == p["dir"]]
     several = any(sum(p["provider"] == t and p["signed_in"] for p in listed) > 1
                   for t in PROVIDERS)
     sessions = sorted({s["session"] for s in states if s.get("session")})

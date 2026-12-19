@@ -1064,6 +1064,7 @@ def test_an_agy_pane_is_metered_on_the_login_ssh_tty_gives_it(home, monkeypatch)
     goes by the same login."""
     work = _agy(home, ".gemini-live", "kay@example.org")
     default = _agy(home, ".gemini", "me@example.org")  # its token file stands in for the keyring
+    (work / antigravity.DATA / "settings.json").write_text("{}")  # credits off here alone
     quota = google_quota.GoogleQuota(read=lambda item: json.dumps({
         "token": {"access_token": "k", "expiry": "2099-01-01T00:00:00Z"},
         "id_token_email": "me@example.org"}).encode())
@@ -1075,8 +1076,8 @@ def test_an_agy_pane_is_metered_on_the_login_ssh_tty_gives_it(home, monkeypatch)
         "kay@example.org": ["%1"], "me@example.org": ["%2"]}
     monkeypatch.setattr(plan_usage, "google_envs", lambda *_: envs)
     agy = [p for p in accounts.report([], str)["profiles"] if p["provider"] == "antigravity"]
-    assert {p["tilde"]: (p["panes"], p["holds"]) for p in agy} == {  # holds: its conversation
-        "~/.gemini-live": (["%1"], ["%1", "%2"]), "~/.gemini": (["%2"], ["%3"])}
+    assert {p["tilde"]: (p["panes"], p["holds"], "credits_off" in p) for p in agy} == {
+        "~/.gemini-live": (["%1"], ["%1", "%2"], True), "~/.gemini": (["%2"], ["%3"], False)}
     quota.hidden = lambda: [str(work)]
     assert {k: a["panes"] for (t, k), a in quota.accounts(envs).items()} == {
         "me@example.org": ["%2"]}

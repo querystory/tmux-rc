@@ -518,15 +518,10 @@ class PlanUsage:
                 rows = []
             error = None if rows else account["error"] or (
                 "no data yet" if self.history else "unavailable")  # not "no limits": unknown
-            # The login's dirs whose agy leaves its credits unused (a setting per dir).
-            off = [str(h) for h in account.get("homes", [])
-                   if tool == "antigravity" and google_quota.credits_off(h)]
             # Named by the UI, from the profile its dirs belong to (accounts.py).
             entry = {"provider": tool, "dirs": [str(h) for h in account.get("homes", [])],
                      # A Google login's email: no profile names it (google_quota).
                      **({"name": account["name"]} if account.get("name") else {}),
-                     # Only the keyring login is metered, never an ADC pane, which bills a project.
-                     **({"credits_off_dirs": off} if off else {}),
                      "panes": account["panes"], "error": error,
                      "as_of": newest * 1000 if rows and account["error"] else None,
                      "windows": [self._window(tool, key, row, now, past) for row in rows]}

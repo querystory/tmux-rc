@@ -191,7 +191,7 @@ def accounts(two: bool = False, signing_in: float | None = None) -> dict:
     profiles = [{"dir": d, "tilde": d, "provider": tool, "name": PROFILES[d][0],
                  "label": PROFILES[d][0] if two else None, "who": PROFILES[d][1],
                  "plan": PROFILES[d][2], "color": PROFILES[d][3], "signed_in": True,
-                 "default": d != PERSONAL[1],
+                 "default": d != PERSONAL[1], **({"credits_off": True} if tool == AGY[0] else {}),
                  "panes": [p["pane_id"] for p in panes if p["tool"] == tool and p["session"] in ss]}
                 for tool, d, ss, _ in [*plans(two), AGY]]
     # Personal's sessions set it in their tmux environment; the rest set nothing.

@@ -26,11 +26,10 @@ function spark(w, now) {
 }
 
 // agy leaves the account's Google One AI credits unused until its useG1Credits setting is on, so a
-// spent pool blocks the pane with credits to spare (docs/agent-setup.md). The server says so per login.
+// spent pool blocks the pane with credits to spare (docs/agent-setup.md). The setting is per dir,
+// so the server says so on the profile: the one a meter is named by (accounts.js), or a pane runs in.
 const CREDITS_OFF = 'credits off';
-// The setting is per dir, the login's quota is not: off in the profile shown (or the dir a pane
-// runs in), else in any of its dirs.
-const creditsOff = a => (a.credits_off_dirs || []).some(d => !a.acct || d === a.acct.dir);
+const creditsOff = a => !!a.acct?.credits_off;
 // A quota-blocked agy pane's next step: why it is blocked, as far as the meters of the login it runs
 // on can tell (a pool spent, the credits off), and the gcloud ADC launcher to restart it on, if one
 // is set up (`adc`, from the server). The model decides it is blocked; this only names why. A pane on
@@ -39,7 +38,7 @@ export function quotaNext(pane, accounts, now = Date.now()) {
   if (pane?.tool !== 'antigravity' || pane.activity !== 'quota_blocked') return null;
   const mine = accounts.filter(a => a.provider === 'antigravity' && a.panes?.includes(pane.pane_id));
   const why = [...mine.flatMap(a => (a.windows || []).filter(w => w.pct >= 100 && w.resets_at > now).map(w => `${w.window} ${a.family} pool spent`)),
-    ...mine.some(a => creditsOff({ ...a, acct: pane.acct })) ? ['Google One AI credits off'] : []];
+    ...creditsOff(pane) ? ['Google One AI credits off'] : []];
   return mine.length ? { why: why.join(' · '), launcher: mine.find(a => a.adc)?.adc } : null;
 }
 
