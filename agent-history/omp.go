@@ -93,10 +93,10 @@ func ompSessions() ([][]string, error) {
 // RunningOmp lists live omp sessions: like Codex, an omp process holds its current
 // session's transcript open (and omp's idle worker processes hold none).
 func RunningOmp() (map[string]Running, error) {
-	return openTranscripts("omp", ompSessionsDir(), ".jsonl", nil, func(path string) string {
+	return openTranscripts("omp", ".jsonl", nil, func(path string) string {
 		id, parent := ompIdentity(path)
 		return cmp.Or(parent, id) // a subagent runs inside its parent's process
-	})
+	}, ompSessionsDir())
 }
 
 func ompSessionsDir() string {

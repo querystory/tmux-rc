@@ -56,7 +56,7 @@ hooks missed (hard reboot, killed session, hooks not yet installed); hooks run o
 themselves when the last is more than six hours old, so no timer is needed.
 
 Codex, omp and Antigravity have no such hook here, so their sessions (`~/.codex/sessions` or
-`$CODEX_HOME`; `~/.omp/agent/sessions` or `$PI_CODING_AGENT_DIR/sessions`; `~/.gemini/antigravity-cli`) arrive with reconcile, which `resolve` also starts in the background when one is due.
+`$CODEX_HOME`; `~/.omp/agent/sessions` or `$PI_CODING_AGENT_DIR/sessions`; `~/.gemini/antigravity-cli` and each `~/.gemini-*/antigravity-cli`) arrive with reconcile, which `resolve` also starts in the background when one is due.
 `agent-history session <transcript|codex-thread-id>` indexes one session and its subagents now
 (a Codex thread from `$CODEX_HOME`) and nothing else, for tmux-rc's session report. No search waits for a reconcile, so a search after a long idle period answers from the index as
 it was and starts the refresh; a later search sees the result.
@@ -102,7 +102,10 @@ directory, so reboot restore does, in its pane's own; Live Mode, with no pane to
 declines rather than open an agent in a guessed one. Its SQLite files hold
 more (a subagent's parent, above all) and are not read, for opencode's reason, so
 subagents are left out, and a `-p` run is not told from a person's conversation: nothing
-on disk marks one. Custom app folders (its `--gemini_dir`) are not followed.
+on disk marks one. Each `~/.gemini-<name>/antigravity-cli` is another account's (the folder
+its undocumented `--gemini_dir` flag gives one; docs/design/agent-accounts.md), indexed the
+same way from its own files, and a conversation copied to two is indexed from the copy
+written last, as a Claude session in two accounts is. Other folders are not followed.
 
 Both opencode and Freehand can refresh their own sessions after each turn, so a search needn't wait for a
 reconcile. `agent-history hook opencode` and `agent-history hook freehand` read nothing
