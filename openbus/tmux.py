@@ -28,6 +28,8 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from functools import cached_property
 
+from .agents import PROCESS_TOOLS
+
 logger = logging.getLogger(__name__)
 
 _HOST = socket.gethostname()
@@ -248,14 +250,7 @@ _GENERIC_NAMES = {
     # agents self-names into a wall of "claude" / "codex" rows that identify nothing.
     # Someone who genuinely wants a window called "claude" is better served by the
     # qualified fallback than by three rows sharing one heading.
-    "claude",
-    "codex",
-    "gemini",
-    "agy",
-    "antigravity",
-    "opencode",
-    "omp",
-    "freehand",
+    *PROCESS_TOOLS,
     "aider",
 }
 
