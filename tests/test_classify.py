@@ -1990,7 +1990,10 @@ def test_an_offer_that_is_a_reply_buttons_opening_answer_is_dropped(replies):
     assert read(["no", "push"])["offers"] == ["push"]
     assert "offers" not in read(["No"])
     assert read(["No, not yet"])["offers"] == ["No, not yet"]  # says more than "No"
-    assert read(["no", "push"], ["Yes, publish it", "No thanks"])["offers"] == ["push"]
+    for buttons in (["Yes, publish it", "No thanks"], ["Yes\u2014publish it", "No\u2014wait"]):
+        classify_mod._replies.clear()  # buttons are cached per question
+        out = read(["no", "push"], buttons)
+        assert (out["question"]["options"], out["offers"]) == (buttons, ["push"])
 
 
 def test_only_the_accept_and_decline_survive_and_a_lone_option_is_unusable(replies):
