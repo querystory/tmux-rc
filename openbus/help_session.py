@@ -21,17 +21,20 @@ MARK = "@tmuxrc_help"  # the tmux pane option on the session started here
 SETTLE = 60  # seconds a request just typed may take to show as work
 PROMPT = ("The person tapped Catch up. Follow {brief}\nThe app is at {app}\n"
           "Your data file is {data}\nDraw the page with: {draw}")
-_ONE = threading.Lock()  # two taps, one session
+_ONE = threading.RLock()  # two taps, one session
 _asked = 0.0
 
 
 def session() -> tuple[str, str] | None:
-    """(pane id, pid) of the Help session, while it is open."""
+    """(pane id, pid) of the Help session, while it is open: a marked pane in the app's own
+    session only. A mark elsewhere (an older build opened it among the person's sessions) is
+    a session of theirs by now, never restarted and never Catch up's (help.md)."""
     if not tmux.server_running():
         return None
-    rows = tmux.rows("list-panes", f"#{{{MARK}}}\t#{{pane_dead}}\t#{{pane_id}}\t#{{pane_pid}}")
-    return next(((pane, pid) for mark, dead, pane, pid in rows if mark == "1" and dead != "1"),
-                None)
+    rows = tmux.rows("list-panes", f"#{{{MARK}}}\t#{{pane_dead}}\t"
+                     f"#{{==:#{{session_name}},{live.INTERNAL}}}\t#{{pane_id}}\t#{{pane_pid}}")
+    return next(((pane, pid) for mark, dead, home, pane, pid in rows
+                 if mark == "1" and dead != "1" and home == "1"), None)
 
 
 def account(launcher: dict, cwd: str, usage: list[dict]) -> str | None:
@@ -88,9 +91,31 @@ def _anew(folder: Path, data: Path, pane: str | None = None) -> None:
         # Dated from this run, which scratch times its placeholder from; an update all the same
         help_page.note(folder, pane, held=True, made_by="help",
                        updating="Reading every session" if drawn else "",
-                       created=datetime.now().astimezone().isoformat("T", "seconds"),
+                       created=datetime.now().astimezone().isoformat("T"),  # to the
+                       # microsecond: a page announced a moment before is the last run's
                        description="What to decide, what is stuck behind it and what you get. "
                                    "Reading every session now.")
+
+
+def tap(launcher: dict, root: Path, states: list[dict], app: str, usage: list[dict]) -> dict:
+    """A tap's answer (start), read in one go with the run it started or found: its pane and
+    process, when it was asked for, which its page's news names too, and whether it is drawn."""
+    with _ONE:
+        pane, how = start(launcher, root, states, app, usage)
+        asked, drawn = run(root)
+        return {"pane": pane, "how": how, "birth": tmux.pane_pid(pane), "asked": asked,
+                "ready": how == "working" and drawn}
+
+
+def run(root: Path) -> tuple[float, bool]:
+    """When the last run was asked for (its meta.json's `created`, which _anew writes before
+    it starts, so a restart keeps it; 0 for none), and whether it has drawn its page since."""
+    folder = root / PAGE
+    started = scratch.when(scratch.load(folder / "meta.json", {}).get("created")) or 0.0
+    try:
+        return started, started > 0 and (folder / "index.html").stat().st_mtime >= started
+    except OSError:
+        return started, False
 
 
 def start(launcher: dict, root: Path, states: list[dict], app: str,

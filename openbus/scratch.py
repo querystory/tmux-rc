@@ -142,10 +142,10 @@ def _meta(folder: Path) -> dict | None:
     return {k: v.strip() for k, v in meta.items() if isinstance(v, str) and v.strip()}
 
 
-def _when(stamp: str | None) -> float | None:
+def when(stamp: str | None) -> float | None:
     try:
         return datetime.fromisoformat(stamp).timestamp() if stamp else None
-    except ValueError:
+    except (ValueError, TypeError):  # not a date, or not a string (a script's number)
         return None
 
 
@@ -207,7 +207,7 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
         with page.open(errors="replace") as f:
             m = _TITLE.search(f.read(65536))
         title = m and unescape(m.group(1)).strip()
-    created = _when(meta.get("created")) or min(files)[0]
+    created = when(meta.get("created")) or min(files)[0]
     named = (folder / "meta.json").stat().st_mtime if meta else created
     return {"name": folder.name, "title": title or folder.name,
             "description": meta.get("description", ""), "pane": meta.get("pane"),
@@ -218,7 +218,7 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
             "href": quote(page.relative_to(root).as_posix() if page != index and not pending
                           else folder.name + "/"),
             "created": created, "updated": max(files)[0], "updating": updating,
-            "stamped": _when(meta.get("created")),  # the agent's own word, never a guess
+            "stamped": when(meta.get("created")),  # the agent's own word, never a guess
             # when meta.json last named its pane (a reviser's, too), and what an update dates from
             "named": named, "since": named if updating else created,
             "inode": folder.stat().st_ino,  # the folder until replaced, however rewritten
@@ -822,7 +822,7 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
 def _claims(folder: str, _mtime: int) -> dict:
     meta = _meta(Path(folder)) or {}
     return {"name": Path(folder).name, "pane": meta.get("pane"), "server": meta.get("server"),
-            "created": _when(meta.get("created"))}
+            "created": when(meta.get("created"))}
 
 
 def stopped(i: dict, states: list[dict]) -> bool:

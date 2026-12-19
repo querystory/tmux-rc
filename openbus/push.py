@@ -657,7 +657,7 @@ class PushManager:
                 if message := self._ready_push(item, now, verb):
                     # the app's cursor: a ms clock, strictly increasing however the clock steps
                     at = max(int(time.time() * 1000), self.news[-1]["at"] + 1 if self.news else 0)
-                    self.news.append({**message, "at": at})
+                    self.news.append({**message, "at": at, "created": item["stamped"]})  # which run
                     self.watcher.nudge()
                     self.shoot(item)  # the gallery's spinner polls for it
                     self._waiting.pop(key, None)

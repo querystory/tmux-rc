@@ -32,7 +32,7 @@ test("quiet since the tap, it waits out a scratch scan before it says stopped", 
 });
 
 test("its session closing, or the tap refused, stops it with the reason", () => {
-  assert.match(catchUp({ at, pane: "%9" }, [], now).why, /closed/);
+  assert.match(catchUp({ t: at, at, pane: "%9" }, [], now).why, /closed/);
   assert.deepEqual(catchUp({ error: "It could not start: no agent" }, []),
                    { state: "stopped", label: "Catch up stopped", why: "It could not start: no agent" });
 });
@@ -42,12 +42,20 @@ test("its session asking something says so", () => {
   assert.equal(state({ at, pane: "%9" }, [pane({ activity: "waiting", waiting_on: "external" })]), "working");
 });
 
-test("a session not listed yet is given the launch grace before it counts as closed", () => {
-  assert.equal(state({ at: now - 5000, pane: "%9" }, []), "working");
-  assert.equal(state({ at: now - 60_000, pane: "%9" }, []), "stopped");
+test("a session not listed yet is given the launch grace from the tap before it counts as closed", () => {
+  assert.equal(state({ t: now - 5000, at: 0, pane: "%9" }, []), "working"); // a run another tab started
+  assert.equal(state({ t: now - 60_000, at, pane: "%9" }, []), "stopped");
 });
 
-test("a run found at work that has since gone quiet stops, however late the tap", () => {
+test("a run joined after it went quiet stops, however late the tap", () => {
   const quiet = pane({ activity: "idle", state_since: now / 1000 - 40 });
-  assert.equal(state({ at: 0, pane: "%9" }, [quiet]), "stopped");
+  assert.equal(state({ t: now, at: now - 100_000, pane: "%9" }, [quiet]), "stopped");
+  // the card of the process it replaced, quiet since before the run was asked for: still working
+  assert.equal(state({ t: now, at: now - 30_000, pane: "%9" }, [quiet]), "working");
+});
+
+test("the card of the process a fresh run replaced says nothing of the run", () => {
+  const old = pane({ activity: "waiting", waiting_on: "user", birth: "100" });
+  assert.equal(state({ t: now, at, pane: "%9", birth: "200" }, [old]), "working");
+  assert.equal(state({ t: now, at, pane: "%9", birth: "200" }, [{ ...old, birth: "200" }]), "asks");
 });

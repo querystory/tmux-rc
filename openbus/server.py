@@ -1578,18 +1578,15 @@ def help_start(request: Request):
     if launcher is None:
         refuse(409, "no agent in the New session list can be started with a request")
     try:
-        pane, how = help_session.start(launcher, Path(_scratch_dir),
-                                       list(app.state.watcher.states), _local_url(),
-                                       app.state.usage.report())
+        got = help_session.tap(launcher, Path(_scratch_dir), list(app.state.watcher.states),
+                               _local_url(), app.state.usage.report())
     except ValueError as e:
         refuse(409, str(e))
     except (OSError, subprocess.CalledProcessError, tmux.PaneChangedError) as e:
         refuse(502, f"its session did not start: {type(e).__name__}")
-    _audit(request, "help", pane, how)
-    _opened(pane)
-    page = Path(_scratch_dir, help_session.PAGE, "index.html")  # each run starts by removing it
-    return {"page": f"/scratch/{help_session.PAGE}/", "pane": pane, "how": how,
-            "ready": how == "working" and page.exists()}
+    _audit(request, "help", got["pane"], got["how"])
+    _opened(got["pane"])
+    return {"page": f"/scratch/{help_session.PAGE}/", **got}
 
 
 @app.post("/api/launchers/models")

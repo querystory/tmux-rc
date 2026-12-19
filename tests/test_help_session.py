@@ -2,8 +2,11 @@
 other pane (docs/design/help.md)."""
 
 import json
+import os
 import shutil
+import threading
 import time
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -287,12 +290,18 @@ def test_the_list_hides_the_same_session_the_app_opens_its_agents_in():
 
 
 @pytest.mark.parametrize(("how", "drawn", "ready"), [
-    ("working", True, True), ("working", False, False), ("again", True, False)])
-def test_a_tap_says_whether_a_working_run_has_drawn_its_page(monkeypatch, tmp_path, how, drawn,
-                                                             ready):
+    ("working", 10, True), ("working", -10, False), ("working", None, False), ("again", 10, False)])
+def test_a_tap_says_whether_the_run_it_found_has_drawn_its_page(monkeypatch, tmp_path, how, drawn,
+                                                               ready):
+    """Only a page drawn since the run was asked for, as its meta.json says, which a daemon
+    restart keeps: never an older one."""
     (tmp_path / "help").mkdir()
-    if drawn:
+    asked = int(time.time()) - 100
+    help_session.help_page.note(tmp_path / "help", made_by="help", created=datetime.fromtimestamp(
+        asked).astimezone().isoformat("T", "seconds"))
+    if drawn is not None:
         (tmp_path / "help" / "index.html").write_text("a page")
+        os.utime(tmp_path / "help" / "index.html", (asked + drawn, asked + drawn))
     monkeypatch.setattr(server, "_scratch_dir", str(tmp_path))
     monkeypatch.setattr(server, "_single_pane", lambda *_a: None)
     monkeypatch.setattr(server, "_launchers", lambda: [{"icon": "claude", "command": "claude"}])
@@ -302,7 +311,26 @@ def test_a_tap_says_whether_a_working_run_has_drawn_its_page(monkeypatch, tmp_pa
     monkeypatch.setitem(server.app.state._state, "watcher", watcher)
     monkeypatch.setitem(server.app.state._state, "usage", SimpleNamespace(report=list))
     got = TestClient(server.app, base_url="http://127.0.0.1").post("/api/help").json()
-    assert (got["pane"], got["ready"]) == ("%9", ready)
+    assert (got["pane"], got["ready"], got["asked"]) == ("%9", ready, asked)
+
+
+def test_a_marked_pane_outside_the_apps_session_is_not_reused(tap):
+    """An older build opened Catch up among the person's sessions and marked it there: that
+    pane is theirs now. A tap starts one in the app's own session and leaves it be."""
+    theirs = tmux.new_window("library", "theirs", ["sleep", "30"], str(tap.work))
+    tmux.run("set-option", "-p", "-t", theirs, help_session.MARK, "1")
+    pid = tmux.pane_pid(theirs)
+    tap.page.mkdir()
+    help_session.help_page.note(tap.page, theirs, made_by="help")  # it named that pane
+    old_page(tap)
+    pane, how = tap()
+    assert (how, pane != theirs) == ("started", True)
+    assert {p.session for p in tmux.list_panes() if p.id == pane} == {live.INTERNAL}
+    assert tmux.pane_pid(theirs) == pid and tap.sent == []
+    assert not (tap.page / "index.html").exists()  # the old page is gone, not shown
+    help_session._asked = 0.0
+    assert tap(activity="idle") == (pane, "again")  # the next tap: a fresh run, still there
+    assert tmux.pane_pid(theirs) == pid
 
 
 @pytest.mark.parametrize("page", ["index.html", "meta.json"])  # drawn, or still being made
@@ -361,5 +389,35 @@ def test_a_runs_page_is_told_once_and_not_again_after_a_restart(tmp_path):
     _, after_restart = daemon()
     assert [(p["tag"], p["url"]) for p in sender.payloads] == [
         ("scratch:help", "/m#view=scratch&open=%2Fscratch%2Fhelp%2F")]
-    assert [n["url"] for n in service.news] == [sender.payloads[0]["url"]]
+    # the news names the run, by when it was asked for, as the tap's answer does
+    assert [(n["url"], n["created"]) for n in service.news] == [
+        (sender.payloads[0]["url"], help_session.run(root)[0])]
     assert after_restart.payloads == []
+
+
+def test_a_taps_answer_is_read_under_the_lock_that_starts_the_run(monkeypatch, tmp_path):
+    """Two taps at once: each answer names one run's process, start and page, never the
+    first run's page with the process a second tap restarted meanwhile."""
+    runs, second = [], threading.Event()
+
+    def start(*_a):
+        runs.append(len(runs) + 1)
+        if len(runs) == 2:
+            second.set()
+        return "%9", "working" if len(runs) == 1 else "again"  # one joins a drawn run, one restarts
+
+    def pid(_pane):  # the first tap's lookup gives a second tap every chance to cut in
+        second.wait(0.5)
+        return f"p{runs[-1]}"
+    monkeypatch.setattr(help_session, "start", start)
+    monkeypatch.setattr(help_session, "run", lambda _root: (float(runs[-1]), runs[-1] == 1))
+    monkeypatch.setattr(help_session.tmux, "pane_pid", pid)
+    got = []
+    taps = [threading.Thread(target=lambda: got.append(help_session.tap({}, tmp_path, [], "", [])))
+            for _ in range(2)]
+    for t in taps:
+        t.start()
+    for t in taps:
+        t.join(5)
+    assert sorted((g["birth"], g["asked"], g["how"], g["ready"]) for g in got) == [
+        ("p1", 1.0, "working", True), ("p2", 2.0, "again", False)]
