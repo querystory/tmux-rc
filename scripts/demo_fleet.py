@@ -564,23 +564,42 @@ def showcase_run() -> dict:
 
 
 def quick_read() -> dict:
-    """What a quick read of that run says: its third agent has nothing to read yet."""
+    """What a quick read of the run says: of the CSV run, whose third agent has nothing to read
+    yet, or in the website's demo of showcase_run."""
     def finding(kind: str, question: str, point: str, *answers: tuple[str, str] | None) -> dict:
         return {"kind": kind, "question": question, "point": point, "answers": [
-            *(a and {"answer": a[0], "quote": a[1]} for a in answers), None]}
+            a and {"answer": a[0], "quote": a[1]} for a in answers]}
+    if WEBSITE:
+        return {"unread": [], "cut": [], "findings": [
+            finding("differ", "How does the map show a service's health?",
+                    "Each prototype shows health a different way.",
+                    ("Node size and colour", "Failing services lead as large nodes"),
+                    ("A list, worst first", "Every service a row, worst first"),
+                    ("Red dependency edges", "its edge to the failing search is red")),
+            finding("differ", "Does it show the last deploy?", "Only one shows a deploy.",
+                    ("Yes, v4.2.1 at 14:02", "Last deploy v4.2.1, 14:02"),
+                    ("Only when it changed", "with when each last changed"), None),
+            finding("agree", "Is checkout-api failing?", "checkout-api is failing.",
+                    ("Yes", "Failing for 12m"), ("Yes", "checkout-api Failing 2m ago"),
+                    ("Yes", "Everything checkout-api calls; the edge to failing search")),
+            finding("some", "What alerts are open on checkout-api?",
+                    "checkout-api has alerts open on error rate, p99 and queue depth.",
+                    ("Three", "3 open alerts: error rate, p99, queue depth"), None, None)],
+            "opinion": {"entry": 0, "why": "It puts the failing services, their last deploy "
+                                           "and their alerts on one screen."}}
     return {"unread": [2], "cut": [], "findings": [
         finding("differ", "Where are blank lines dropped?", "Blank lines go at different steps.",
                 ("Before mapping rows", "now drops blank lines before mapping rows"),
-                ("After the split", "Blank rows are filtered out after the split")),
+                ("After the split", "Blank rows are filtered out after the split"), None),
         finding("differ", "Is there a new test?", "Only one change comes with a test.",
                 ("Yes", "The new test, an empty file has no rows, passes"),
-                ("No", "No test was added")),
+                ("No", "No test was added"), None),
         finding("agree", "What does an empty file import?", "An empty file imports zero rows.",
                 ("Zero rows", "so an empty file gives []"),
-                ("Zero rows", "so an empty file imports zero rows")),
+                ("Zero rows", "so an empty file imports zero rows"), None),
         finding("some", "What does a blank line at the end do?",
                 "A blank line at the end no longer adds a row.",
-                None, ("Adds no row", "Blank line at the end | 1 extra row | Right"))],
+                None, ("Adds no row", "Blank line at the end | 1 extra row | Right"), None)],
         "opinion": {"entry": 0, "why": "It comes with a test that would catch the same bug again."}}
 
 

@@ -85,7 +85,8 @@ read the warning under [Run](#run) before you open it up to anything but this ma
   HTML or in a Markdown viewer with tables, mermaid and callouts ([below](#review-agents-work)).
 - **Compare agents side by side.** One prompt to two to four agents or models at once, each
   in its own worktree of the same commit. See what each one built, and how long it took
-  and what it spent where its agent records that, then pick the one to keep ([below](#compare-agents-side-by-side)).
+  and what it spent where its agent records that. A quick read says where they agree, where
+  they differ and which it would pick ([below](#compare-agents-side-by-side)).
 
 <p align="center">
   <img src="docs/img/eyes-on-screen.svg" alt="Three tmux panes on a desk run Codex, a shell and Claude Code. A model reads each one. Away from the desk, the Claude pane reaches the phone as a Needs you card asking whether to merge a pull request, with Merge and Not yet buttons, and the answer is typed back into the pane. Below, the rest of the app: Live mode answering a spoken question, Chat proposing a message for approval, the fleet graph, plan usage with a forecast, the activity dashboard, Scratch pages and restore after a reboot." width="382">
@@ -207,7 +208,7 @@ tasks, and your own history says little, since each agent got different work. Th
 is the same prompt, from the same commit, at the same moment, with you choosing the result.
 tmux-rc runs that test for you, from the phone.
 
-<img src="docs/img/website-compare.png" alt="A comparison in the wide layout: the prompt asked for a service map prototype, and three cards, Claude, Codex and Antigravity, each show a thumbnail of the page its agent built, its title and description, its time and tokens, and Open pane and Pick buttons">
+<img src="docs/img/website-compare.png" alt="A comparison in the wide layout: the prompt asked for a service map prototype, and three cards, Claude, Codex and Antigravity, each show a thumbnail of the page its agent built, its title and description, its time and tokens, and Open pane and Pick buttons; below them the Compare these box with Quick read and Send to an agent">
 
 - **One prompt, several agents.** In New session, tap **Compare several agents**, write the
   prompt once and add two to four entries: different harnesses, or one harness on two
@@ -221,6 +222,16 @@ tmux-rc runs that test for you, from the phone.
   pane's last headline where there is one. An agent that exited shows its exit code and
   whatever it last printed, and one with nothing at all to show says so. Time and tokens come from the agent's own records, where it keeps
   them (Claude, Codex, Freehand and Antigravity do).
+- **Compare these.** Under the cards, one tap gets a quick read of the results: where the
+  agents agree, where they differ (each question with every agent's answer, and the quote it
+  rests on), what only some of them noticed, and, set apart, which one the model would pick
+  and why. It is not told which agent is which, and a finding whose quote is not in that
+  agent's own words is dropped. **Send to an agent** instead starts an agent of your choice
+  on the same commit to review the results in depth: it can open their pages and folders
+  and check what they claim, and is asked for a page of its own.
+
+<img src="docs/img/website-compare-read.png" alt="Compare these in the wide layout: a table with a column for Claude, Codex and Antigravity. Under They split on, how each prototype shows a service's health and whether it shows the last deploy, each answer with its quote; under They agree on, that checkout-api is failing; under Only some noticed, its open alerts. Below, Its opinion: it would pick Claude, and a Send to an agent button">
+
 - **Pick one, then keep going.** Pick records your choice and merges nothing. **Continue
   with** takes you to that agent: its pane, or its conversation resumed in its worktree for
   the agents that can resume one.

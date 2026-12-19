@@ -202,15 +202,17 @@ function openScratch(name, shows, select) {
 // comparison, three agents' prototypes of one prompt (demo_fleet.showcase_run).
 const GRAPH = [["website-graph", WIDE, "light", "#view=graph", closeUp("tmux-rc")],
   ["website-compare", WIDE, "light", "#view=compare", showcase],
-  ["website-compare-phone", PHONE, "light", "#view=compare", showcase]];
-// The showcase run itself with a loaded thumbnail on each of its three cards, or no shot.
-// A base tree from before it is shot as it is.
-async function showcase(page) {
+  ["website-compare-read", WIDE, "light", "#view=compare", (page) => showcase(page, true)],
+  ["website-compare-phone", PHONE, "light", "#view=compare", (page) => showcase(page, true)]];
+// The showcase run itself with a loaded thumbnail on each of its three cards, and `read`, its
+// quick read. A base tree from before it has no such shot.
+async function showcase(page, read = false) {
   const run = () => document.querySelector(".sbs-card h2")?.textContent === "Service map prototype";
-  if (IS_BASE && !await page.waitForFunction(run, null, { timeout: 5000 }).catch(() => false)) return;
+  if (IS_BASE && !await page.waitForFunction(run, null, { timeout: 5000 }).catch(() => false)) return SKIP;
   await loud(page.waitForFunction(() => document.querySelector(".sbs-card h2")?.textContent === "Service map prototype"
     && [...document.querySelectorAll(".sbs-entry")].filter((e) => [...e.querySelectorAll(".sbs-pages img")]
       .some((i) => !i.hidden && i.complete && i.naturalWidth)).length === 3), "the showcase run, a thumbnail on each card");
+  if (read) await loud(readThese(page), "no quick read");
 }
 // Full screen, its neighbours folded, then Jump to the longest-waiting pane (the session's question), which flies
 // to it; Zoom in twice (x1.35 about the centre) passes 2, where each pane adds its
