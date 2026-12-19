@@ -218,7 +218,7 @@ def _signed_in(home: Path) -> float:
         return 0
 
 
-def _adc(tool: str, env: dict) -> bool:
+def adc(tool: str, env: dict) -> bool:
     """An agy pane signed in by gcloud ADC: it neither uses nor refreshes the keyring login."""
     return tool == "antigravity" and env.get("AGY_ADC_AUTH", "").lower() in ("1", "true")
 
@@ -259,7 +259,7 @@ class GoogleQuota:
         and each agy account dir's (`agy_dirs`, beside the default), whether or not a pane
         runs it, so the meters show before one starts. An agy pane on gcloud ADC
         (AGY_ADC_AUTH) is not on that login."""
-        envs = [(t, e, p) for t, e, p in envs if not _adc(t, e)]
+        envs = [(t, e, p) for t, e, p in envs if not adc(t, e)]
         homes = {Path.home(), *(_home(e) for t, e, _ in envs if t == "gemini")}
         self._homes |= homes
         # Gemini CLI's keyring slot is machine-wide like agy's: every home is on one login,

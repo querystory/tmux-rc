@@ -89,6 +89,7 @@ from . import (  # noqa: E402
     accounts,
     agent_history,
     agent_move,
+    antigravity,
     export,
     expunge,
     fit,
@@ -518,12 +519,12 @@ def _launcher(e: dict) -> dict:
     if not (e.get("label") and e.get("command")):
         raise ValueError("launcher needs label and command")
     icon = str(e.get("icon", ""))
-    # Which agent's accounts it can launch on: explicit, else read from a built-in icon, but
-    # for agy on gcloud ADC, which bills a project, not an account's plan.
-    derived = icon in accounts.PROVIDERS and "AGY_ADC_AUTH=" not in str(e["command"])
-    provider = str(e.get("provider") or (icon if derived else ""))
+    # Which agent's accounts it can launch on: explicit, else read from a built-in icon.
+    provider = str(e.get("provider") or (icon if icon in accounts.PROVIDERS else ""))
     if provider and provider not in accounts.PROVIDERS:
         raise ValueError(f"launcher provider must be one of {', '.join(accounts.PROVIDERS)}")
+    if provider == "antigravity" and not antigravity.pinnable(str(e["command"])):
+        provider = ""  # its account is fixed: no picker, and any account asked for is refused
     out = {"label": str(e["label"]), "command": str(e["command"]), "icon": icon,
            "provider": provider}
     # Models to offer in a side-by-side run, in place of the ones the agent itself lists.

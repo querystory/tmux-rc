@@ -1,6 +1,7 @@
 """Agent accounts: discovery and naming from non-secret files, the profile store, the
 add flow's dir and links, and launching a pane on an account. Every config dir here is a
 fictional one under tmp_path; no credentials file is ever written or read."""
+import contextlib
 import json
 import os
 import sqlite3
@@ -843,10 +844,9 @@ def test_an_antigravity_account_is_a_dir_its_flag_runs_on(client, home):
     assert (found["~/.gemini-work"]["provider"], found["~/.gemini-work"]["name"]) == (
         "antigravity", "kay@example.org")
     assert "~/.gemini" not in found and "~/.gemini-notes" not in found
-    assert accounts.command("antigravity", work, "'/opt/my agy'  --model m") == [
-        "env", "SSH_TTY=1", "/opt/my agy", f"--gemini_dir={work}", "--model", "m"]
-    assert accounts.command("antigravity", work, "X=1  agy")[2:] == [
-        "X=1", "agy", f"--gemini_dir={work}"]
+    for launcher in ("exec agy --model m", "X=1  ~/bin/agy"):  # any form sh runs, flag last
+        assert accounts.command("antigravity", work, launcher) == [
+            "env", "SSH_TTY=1", "sh", "-c", f'{launcher} "$@"', "sh", f"--gemini_dir={work}"]
     assert accounts.command("antigravity", str(home / ".gemini"), ["agy", "-r", SID]) == [
         "agy", "-r", SID]  # the default runs as it always has
     source = f"{work}/antigravity-cli/brain/{SID}/.system_generated/logs/transcript.jsonl"
@@ -855,23 +855,24 @@ def test_an_antigravity_account_is_a_dir_its_flag_runs_on(client, home):
         "env", "SSH_TTY=1", "agy", f"--gemini_dir={work}", "--conversation", SID]
     assert [antigravity.flag(a) for a in (["agy", "--gemini_dir", "/a"], ["agy", "-gemini_dir=/b"],
                                           ["agy", "-r", "x"])] == ["/a", "/b", None]
-    gcloud = S._launcher({"label": "agy (gcloud)", "command": "AGY_ADC_AUTH=true agy",
-                          "icon": "antigravity"})
-    assert gcloud["provider"] == ""  # bills a project, not an account's plan: no picker
+    for fixed in ("AGY_ADC_AUTH=true agy", f"agy --gemini_dir={work}"):  # no picker for these
+        assert S._launcher({"label": "x", "command": fixed, "icon": "antigravity",
+                            "provider": "antigravity"})["provider"] == ""
     r = client.post("/api/windows", json={"session": "work", "launcher": "Antigravity",
                                           "account": work})
     assert r.status_code == 200, r.text
     argv = next(a for a in client.calls if a[0] == "new-window")
     assert argv[argv.index("--") + 1:] == [
-        "env", "SSH_TTY=1", "agy", f"--gemini_dir={work}"]
+        "env", "SSH_TTY=1", "sh", "-c", 'agy "$@"', "sh", f"--gemini_dir={work}"]
 
 
-def test_an_antigravity_conversation_moves_with_what_its_database_has_not_saved(home):
+def test_an_antigravity_conversation_moves_with_what_its_database_has_not_saved(home, monkeypatch):
     src, dst = _agy(home, ".gemini", "me@example.org"), _agy(home, ".gemini-w", "kay@example.org")
     data = src / antigravity.DATA
     (data / f"brain/{SID}/.system_generated/logs").mkdir(parents=True)
     (data / f"brain/{SID}/.system_generated/logs/transcript.jsonl").write_text("{}\n")
-    (data / f"brain/{SID}/notes.jsonl").write_text('{"made by": "the agent"}')  # no newline
+    for made in ("notes.jsonl", ".system_generated/logs/steps.jsonl"):  # the agent's: no newline
+        (data / f"brain/{SID}/{made}").write_text('{"made by": "the agent"}')
     (data / "conversations").mkdir()
     live = sqlite3.connect(data / f"conversations/{SID}.db")  # agy's, still writing
     live.execute("PRAGMA journal_mode=WAL")
@@ -886,20 +887,36 @@ def test_an_antigravity_conversation_moves_with_what_its_database_has_not_saved(
         live.close()
     copied = dst / antigravity.DATA
     assert [p.name for p in (copied / "conversations").iterdir()] == [f"{SID}.db"]  # no log
-    with sqlite3.connect(copied / f"conversations/{SID}.db") as db:
+    with contextlib.closing(sqlite3.connect(copied / f"conversations/{SID}.db")) as db:
         assert db.execute("SELECT said FROM steps").fetchall() == [("plan a bird feeder",)]
     assert (copied / f"brain/{SID}/.system_generated/logs/transcript.jsonl").exists()
-    assert (copied / f"brain/{SID}/notes.jsonl").read_text() == '{"made by": "the agent"}'
+    for made in ("notes.jsonl", ".system_generated/logs/steps.jsonl"):
+        assert (copied / f"brain/{SID}/{made}").read_text() == '{"made by": "the agent"}'
     assert accounts.holds("antigravity", SID, str(dst))
     assert sorted(p["dir"] for p in accounts.holders("antigravity", SID)) == [str(src), str(dst)]
-    # A database that can't be read replaces nothing: the older copy stays whole.
+    # A copy that can't be made whole replaces nothing: a file that can't be read, or a
+    # database, corrupt or locked past SNAPSHOT_S (a slow one that finishes is kept).
+    unreadable = data / f"brain/{SID}/notes.jsonl"
+    unreadable.chmod(0)
+    with pytest.raises(OSError):  # shutil.Error, from copytree
+        accounts.copy_session(session, dst, replace=True)
+    unreadable.chmod(0o600)
+    monkeypatch.setattr(accounts, "SNAPSHOT_S", -1)
+    assert accounts.copy_session(session, dst, replace=True)
+    (data / f"conversations/{SID}.db").unlink()
+    with contextlib.closing(sqlite3.connect(data / f"conversations/{SID}.db")) as held:
+        held.execute("CREATE TABLE steps (said TEXT)")
+        held.execute("BEGIN EXCLUSIVE")
+        with pytest.raises(TimeoutError):
+            accounts.copy_session(session, dst, replace=True)
+        held.rollback()
     (data / f"conversations/{SID}.db").write_bytes(b"not a database, but not empty either")
     with pytest.raises(OSError, match="database"):
         accounts.copy_session(session, dst, replace=True)
-    with sqlite3.connect(copied / f"conversations/{SID}.db") as db:
+    with contextlib.closing(sqlite3.connect(copied / f"conversations/{SID}.db")) as db:
         assert db.execute("SELECT said FROM steps").fetchall() == [("plan a bird feeder",)]
     assert (copied / f"brain/{SID}/notes.jsonl").exists()
-    assert not list((copied / "conversations").glob("*.incoming"))
+    assert [p.name for p in dst.iterdir()] == [antigravity.DATA]  # no staging left behind
 
 
 def test_each_antigravity_account_meters_its_own_login(home):
@@ -914,3 +931,20 @@ def test_each_antigravity_account_meters_its_own_login(home):
     assert {k: (a["homes"], a["panes"]) for (t, k), a in found.items() if t == "antigravity"} == {
         "me@example.org": ([home / ".gemini"], ["%2"]),  # the keyring's, for the default
         "kay@example.org": ([home / ".gemini-work"], ["%1"])}
+
+
+def test_an_antigravity_conversation_holding_only_its_lock_is_open(home, tmp_path):
+    work = _agy(home, ".gemini-work", "kay@example.org")
+    elsewhere = tmp_path / "locks"  # its presence folder, linked elsewhere
+    elsewhere.mkdir()
+    (work / antigravity.DATA / "presence").symlink_to(elsewhere)
+    (elsewhere / f"{SID}.lock").touch()
+    session = expunge.Session("antigravity", SID, home / ".gemini", home / "agent-history", 0, "")
+    assert not accounts.running(session, work)
+    with subprocess.Popen(["sh", "-c", 'exec 3<"$0"; echo; read -r _', elsewhere / f"{SID}.lock"],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as p:
+        p.stdout.readline()  # opened by /resume: no id on its command line
+        try:
+            assert accounts.running(session, work, [str(p.pid)])
+        finally:
+            p.stdin.close()

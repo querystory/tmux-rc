@@ -48,7 +48,8 @@ SECRETS = ("push.json", "config", ".env")  # the VAPID key and push endpoints; c
 LOGINS = (".credentials.json", "auth.json")  # an agent dir's sign-in: Claude's, Codex's
 IDENTITY = (*LOGINS, ".claude.json")  # the sign-in and who it is: they stay together
 # What an agent rebuilds in its dir, left out: caches, debug logs, shell snapshots.
-AGENT_DIRS = (".claude", ".codex", *accounts.MORE.values())  # what an import may replace in HOME
+# What an import may replace in HOME: not agy's dirs, which an export leaves out (_agent_dirs).
+AGENT_DIRS = (".claude", ".codex", *(accounts.MORE[p] for p in accounts.ENV))
 DBS = (".sqlite", ".sqlite3", ".db")  # an agent's SQLite DB: snapshotted, not copied
 CACHES = ("cache", "debug", "statsig", "shell-snapshots", "shell_snapshots", "log", "tmp", ".tmp")
 

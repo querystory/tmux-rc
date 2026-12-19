@@ -19,6 +19,7 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -58,7 +59,7 @@ MORE = {"claude": ".claude-*", "codex": ".codex?*", "antigravity": antigravity.M
 INSIDE = {"antigravity": antigravity.DATA}  # ~/.gemini is Gemini CLI's too
 # The logs in a session's folders an agent may be appending to as it is copied: all of
 # Claude's; of agy's (whose folder holds whatever the agent made), its transcript alone.
-LOGS = {"antigravity": ".system_generated/logs/*.jsonl"}
+LOGS = {"antigravity": ".system_generated/logs/transcript.jsonl"}
 SNAPSHOT_S = 10  # how long a move waits for a database another process has locked
 # One store transaction at a time: the PlanUsage thread and the API's worker threads all
 # read-modify-write it. Re-entrant, since add() and edit() look profiles up inside theirs.
@@ -358,7 +359,8 @@ def report(states: list[dict], birth) -> dict:
              for tool, env, pane_id in plan_usage.pane_envs(states, birth, claude)
              if env.get(ENV[tool]) or _canonical(env.get("HOME") or mine) == _canonical(mine)]
     panes += [(pane_id, tool, Path(env[antigravity.FLAG])) for tool, env, pane_id
-              in plan_usage.google_envs(states, birth) if tool == "antigravity"]
+              in plan_usage.google_envs(states, birth)
+              if tool == "antigravity" and not google_quota.adc(tool, env)]  # bills a project
     listed = profiles([(tool, config) for _, tool, config in panes])
     by_dir = {p["dir"]: p for p in listed}
     for pane_id, _, config in panes:
@@ -517,7 +519,7 @@ def running(s: Session, target: Path, pids: list[str] | None = None) -> bool:
             return True
     dst, held = target.resolve(), {str(p.resolve()) for p in _tree(files(s, target))}
     if s.harness == "antigravity":  # or its lock, which is what says it is open (expunge)
-        held.add(str(dst / antigravity.DATA / "presence" / f"{s.session_id}.lock"))
+        held.add(str((dst / antigravity.DATA / "presence" / f"{s.session_id}.lock").resolve()))
     for pid in filter(str.isdigit, os.listdir("/proc") if pids is None else pids):
         if int(pid) == s.pid:
             continue
@@ -554,8 +556,8 @@ def _snapshot(src: Path, dst: Path) -> None:
     agent may be writing it (agy's conversation). A failure is an OSError, as a copy's, and
     a lock held past SNAPSHOT_S a TimeoutError (backup would retry it forever)."""
     deadline = time.monotonic() + SNAPSHOT_S
-    def waited(*_) -> None:
-        if time.monotonic() > deadline:
+    def waited(status: int, *_) -> None:
+        if status in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED) and time.monotonic() > deadline:
             raise TimeoutError("the conversation's database stayed locked: try again")
     try:
         with contextlib.closing(sqlite3.connect(f"{src.as_uri()}?mode=ro", uri=True)) as db, \
@@ -570,9 +572,10 @@ def copy_session(s: Session, target: Path, *, replace: bool = False) -> list[str
     the agent there resumes it; the original stays. Refuses, copying nothing, when there
     is no transcript yet, when either dir holds the other or a folder on the way links out
     of the target, or when the target already has the session, unless `replace`: then that
-    session's files there, and nothing else, are deleted first. Undoes a copy that fails
-    partway. The caller runs one at a time (server._MOVES), so two moves can never both
-    pass the check and then overwrite, or roll back, each other's copy."""
+    session's files there, and nothing else, are deleted, once the new copy is whole and the
+    session is still not open there. A copy that fails partway changes nothing. The caller
+    runs one at a time (server._MOVES), so two moves can never both pass the check and then
+    overwrite each other's copy."""
     src, dst = s.root.resolve(), target.resolve()
     if src.is_relative_to(dst) or dst.is_relative_to(src) or src.samefile(dst):  # a bind mount
         raise ValueError("one account's dir is inside the other's")
@@ -584,45 +587,35 @@ def copy_session(s: Session, target: Path, *, replace: bool = False) -> list[str
         raise ValueError("the session's files include a link, which could lead out of the account")
     if old and not replace:
         raise FileExistsError("that account already has this session")
-    # A database is read first, beside where it goes: one that can't be (corrupt, or locked)
-    # then leaves an older copy untouched.
-    staged = {src: (target / src.relative_to(s.root)).with_suffix(".db.incoming")
-              for src in paths if src.suffix == ".db"}
+    # All of it is copied into a fresh private folder in the target first, then put in
+    # place, so a copy that fails partway (a file or database that can't be read, a full
+    # disk) leaves an older copy as it was.
+    stage = Path(tempfile.mkdtemp(prefix=".incoming-", dir=target))
     try:
-        for src, tmp in staged.items():
-            tmp.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            _snapshot(src, tmp)
-    except OSError:
-        for tmp in staged.values():
-            tmp.unlink(missing_ok=True)
-        raise
-    for p in old:
-        if p.is_dir() and not p.is_symlink():
-            shutil.rmtree(p)
-        else:
-            p.unlink()
-    made: list[Path] = [*staged.values()]
-    try:
-        for src in paths:
-            dst = target / src.relative_to(s.root)
-            if src.name.endswith(("-wal", "-shm")):  # in its database's snapshot
-                continue
+        moved = [p for p in paths if not p.name.endswith(("-wal", "-shm"))]  # in a snapshot
+        for src in moved:
+            dst = stage / src.relative_to(s.root)
             dst.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            made.append(dst)
             if src.is_dir():
                 shutil.copytree(src, dst, symlinks=True)
-            elif src in staged:
-                staged[src].replace(dst)
+            elif src.suffix == ".db":
+                _snapshot(src, dst)
             else:
                 shutil.copy2(src, dst)
             logs = dst.glob(LOGS.get(s.harness, "**/*.jsonl")) if src.is_dir() else [dst]
             for log in (p for p in logs if p.suffix == ".jsonl"):
                 _whole_records(log)
-    except OSError:
-        for dst in made:
-            if dst.is_dir():
-                shutil.rmtree(dst)
+        if old and running(s, target):  # opened there while this copied
+            raise LookupError("it opened on that account meanwhile: nothing was replaced")
+        for p in old:
+            if p.is_dir() and not p.is_symlink():
+                shutil.rmtree(p)
             else:
-                dst.unlink(missing_ok=True)
-        raise
-    return [p.name for p in made if p.exists()]
+                p.unlink()
+        for src in moved:
+            rel = src.relative_to(s.root)
+            (target / rel).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            (stage / rel).replace(target / rel)
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+    return [p.name for p in moved]

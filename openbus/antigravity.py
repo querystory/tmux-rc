@@ -18,7 +18,6 @@ conversations stay in their dirs, indexed, and nothing here deletes one.
 """
 from __future__ import annotations
 
-import shlex
 from pathlib import Path
 
 MORE = ".gemini-*"  # other accounts' dirs in HOME
@@ -44,13 +43,18 @@ def flag(argv: list[str]) -> str | None:
 
 
 def command(config: str | None, cmd: str | list[str]) -> list[str]:
-    """`cmd`, an agy command line, on the account at `config`, or on the default one (None),
-    where a string runs through sh. On another, the flag goes after the program, its first
-    word past any VAR=value, which env sets: so a string is read as words, as sh would
-    (ValueError for a quote left open), and run as them, which env does without a shell."""
-    if config is None:
-        return ["sh", "-c", cmd] if isinstance(cmd, str) else list(cmd)
-    words = shlex.split(cmd) if isinstance(cmd, str) else list(cmd)
-    at = next((i for i, w in enumerate(words)
-               if "=" not in w or not w.partition("=")[0].isidentifier()), 0)
-    return ["env", REMOTE, *words[:at + 1], f"{FLAG}={config}", *words[at + 1:]]
+    """`cmd`, an agy command line, on the account at `config`, or on the default one (None).
+    An argv gets the flag after its program; a string (a launcher's, run by sh whatever its
+    form: `exec agy`, `~/bin/agy`, `VAR=x agy`) gets it last, as side-by-side adds its
+    arguments, and Go's flag package reads a flag after other flags alike."""
+    if isinstance(cmd, str):
+        run = ["sh", "-c", f'{cmd} "$@"', "sh", f"{FLAG}={config}"] if config else ["sh", "-c", cmd]
+    else:
+        run = [*cmd[:1], f"{FLAG}={config}", *cmd[1:]] if config else list(cmd)
+    return ["env", REMOTE, *run] if config else run
+
+
+def pinnable(cmd: str) -> bool:
+    """Whether a launcher's agy can be put on an account: not one on gcloud ADC, which bills
+    a project rather than a plan, nor one naming its own dir."""
+    return "AGY_ADC_AUTH=" not in cmd and FLAG[1:] not in cmd
