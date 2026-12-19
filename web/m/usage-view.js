@@ -42,13 +42,12 @@ const DASHES = [['solid', [6, 5]], [[2, 3], [2, 7]], [[8, 3, 2, 3], [8, 6, 2, 6]
 const swatch = m => `<svg class="uv-dash" width="20" height="8" aria-hidden="true"><line x1="1" y1="4" x2="19" y2="4" stroke="${m.color}" stroke-width="2.5"${m.dash === 'solid' ? '' : ` stroke-dasharray="${m.dash.join(' ')}"`}/></svg>`;
 let chosen = [];
 try { chosen = JSON.parse(localStorage.getItem(KEY)) || []; } catch {}
-// The picks among the accounts shown, one saved when a Google login's family was part of its id
-// ("<id> Gemini", whichever families it reports now) read as its login's (and so toggled as it);
-// a pick of an account not shown now is kept.
-const saved = (all, ids) => (chosen = [...new Set(chosen.map(k => {
-  const a = all.find(x => x.family && k.startsWith(`${idOf(x)} `));
-  return a ? idOf(a) : k;
-}))]).filter(k => ids.includes(k));
+// The picks among the accounts shown. One saved when a Google login's family was part of its id
+// ("<id> Gemini", whatever it reports now) reads as that login's, the longest id it starts with,
+// and so toggles as it; a pick of an account not shown now is kept.
+const GOOGLE = ['antigravity', 'gemini'];
+const saved = ids => (chosen = [...new Set(chosen.map(k => ids.includes(k) ? k
+  : ids.filter(i => GOOGLE.includes(i.split(' ')[0]) && k.startsWith(`${i} `)).sort((a, b) => b.length - a.length)[0] ?? k))]).filter(k => ids.includes(k));
 const rangeOf = () => picked || '7d';
 // How many days of ended windows the view asks the server for: a month covers every range
 // but All (every one, however old), so picking one does not wait on a fetch.
@@ -205,7 +204,7 @@ export function renderUsageView(root, all, options) {
   const { now = Date.now(), refetch, icon } = options;
   if (!view) view = setup(root, refetch, icon);
   view.again = () => renderUsageView(root, all, options);
-  const ids = [...new Set(all.map(idOf))], on = saved(all, ids);
+  const ids = [...new Set(all.map(idOf))], on = saved(ids);
   // An account's series colour, the same in the menu and the charts whatever the pick: its
   // profile's, else by its place among the rest, in a colour no profile has while one is left.
   const bare = ids.filter(k => !all.find(a => idOf(a) === k).acct), free = [0, 1, 2, 3, 4, 5].filter(c => !all.some(a => a.acct?.color === c)); // six colours (style.css)
@@ -255,7 +254,7 @@ export function renderUsageView(root, all, options) {
     card.headEl.classList.toggle('uv-iso', !!isolated(card));
     const head = `<h3>${esc(title(card.type))} <small>${esc(card.type)}</small></h3>${card.meters.map(m => readout(m, now, card.type, m.id === pickBy[card.type])).join('')
       || '<span class="uv-none">Not reported for the accounts selected</span>'}`;
-    if (card.headEl.innerHTML !== head) card.headEl.innerHTML = head;
+    if (card.head !== head) card.headEl.innerHTML = card.head = head; // against what was written: the DOM re-spells entities, and a rewrite drops focus
     // The chart in words: what the canvas shows past the heading's numbers.
     card.chartEl.setAttribute('aria-label', `${title(card.type)} usage over time. ${card.meters.map(m => `${m.name}: ${(m.w.past || []).length} earlier windows loaded, `
       + `${m.hits.length ? `${m.hits.length} hit the limit, the last ${stamp(Math.max(...m.hits))}` : 'none hit the limit'}; now ${Math.round(m.w.pct)}%`

@@ -47,14 +47,30 @@ test("Plan usage folds each quota into its window's chart, and a row picks one o
     await fable.click(); // a second tap lets go
     assert.equal(await fable.getAttribute("aria-pressed"), "false");
     assert.equal((await touch()).length, 5);
-    // The account filter a browser saved when a Google login's family was part of its id: still that
-    // login, even with that family no longer reported.
-    const old = await api.open(demo.PHONE, "light", "#view=usage", undefined, async (p) => {
-      await p.addInitScript(() => localStorage.setItem("tmuxrc-usage-accounts", JSON.stringify(["antigravity ~/.gemini/antigravity-cli Flash"])));
-    });
-    await old.locator(".uv-pick").first().waitFor();
-    assert.deepEqual((await old.locator(".uv-card:not(.empty) .uv-pick").allTextContents()).map((t) => t.trim()),
-      ["Antigravity · Claude & GPT", "Antigravity · Gemini", "Antigravity · Claude & GPT", "Antigravity · Gemini"]);
+    // Filters a browser saved when a Google login's family was part of its id: still those logins.
+    // Antigravity's Gemini, with only Claude & GPT reported; then only its error, as when its reads fail.
+    // And of two Gemini CLI logins, one dir inside the other's name, the second's.
+    const DIRS = ["/srv/cli/.gemini", "/srv/cli/.gemini work/.gemini"], SAVED = ["antigravity ~/.gemini/antigravity-cli Gemini", `gemini ${DIRS[1]} Pro`];
+    const picked = async (change) => {
+      const p = await api.open(demo.PHONE, "light", "#view=usage", undefined, async (p) => {
+        await p.addInitScript((saved) => localStorage.setItem("tmuxrc-usage-accounts", JSON.stringify(saved)), SAVED);
+        await p.route("**/api/usage*", async (route) => {
+          const response = await route.fetch(), data = await response.json(), codex = data.accounts.find((a) => a.provider === "codex");
+          data.accounts = change(data.accounts).concat(DIRS.map((d) => ({ ...codex, provider: "gemini", family: "Pro", dirs: [d] })));
+          await route.fulfill({ response, json: data });
+        });
+      });
+      await p.click(".uv-filter summary");
+      return p.locator(".uv-filter .acct-opt[aria-pressed=true]").evaluateAll((els) => els.map((e) => e.dataset.id));
+    };
+    const ids = ["antigravity ~/.gemini/antigravity-cli", `gemini ${DIRS[1]}`];
+    assert.deepEqual(await picked((list) => list.filter((a) => a.family !== "Gemini")), ids);
+    assert.deepEqual(await picked((list) => [...list.filter((a) => a.provider !== "antigravity"),
+      { ...list.find((a) => a.provider === "antigravity"), family: undefined, windows: [], error: "unavailable" }]), ids);
+    // A quota row keeps focus over a redraw that changes nothing ("All accounts" again, clicked without moving focus).
+    await rows.first().focus();
+    await page.locator(".uv-filter .acct-opt[data-id='']").evaluate((el) => el.click());
+    assert.ok(await rows.first().evaluate((el) => el === document.activeElement), "focus kept");
     // A long account name: its row truncates the name, never the quota or the reset, and so does its touch reading.
     const long = await api.open(demo.PHONE, "light", "#view=usage", undefined, (p) => p.route("**/api/accounts", async (route) => {
       const response = await route.fetch(), data = await response.json();
@@ -66,6 +82,7 @@ test("Plan usage folds each quota into its window's chart, and a row picks one o
     await touch(long);
     const shown = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.right <= innerWidth && el.scrollWidth <= el.clientWidth + 1; };
     assert.ok(await row.locator(".uv-q").evaluate(shown), "the quota label shows whole");
+    assert.match(await long.locator(".uv-card").nth(1).locator(".uv-read", { hasText: "Codex" }).locator(".uv-status").textContent(), /full .* · resets /);
     for (const status of await long.locator(".uv-card").nth(1).locator(".uv-status").all()) // Codex's too, "full … · resets …", in the same narrow column
       assert.ok(await status.evaluate((el) => /resets/.test(el.textContent) && el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth), "the reset shows whole");
     const reading = long.locator(".uv-card").nth(1).locator(".uv-tip span").first();

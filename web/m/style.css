@@ -1470,7 +1470,7 @@ button.picked:is(:disabled, [aria-disabled="true"]) { opacity: 1; }
   .uv-card { border: 0; padding: 0; }
   .uv-chart { flex: none; min-height: 0; height: 180px; }
   .uv-card.slid .uv-chart { height: 218px; } /* the zoom slider's room, under the chart that has it */
-  /* The legend as a table: a row per account (chip, %, one status), each row one height. */
+  /* The legend as a table: a row per quota (chip and quota, %, one status), the reset wrapping under its status when it does not fit. */
   .uv-head { display: grid; grid-template-columns: fit-content(58%) auto 1fr; align-items: center; gap: 0 10px; padding: 0 2px; }
   .landing-inner .uv-head h3 { grid-column: 1 / -1; font-size: 14px; }
   .uv-read { display: contents; font-size: 13px; cursor: pointer; }

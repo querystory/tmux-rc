@@ -103,8 +103,8 @@ logo names the provider in its alt, and its chip's label does too, so a screen r
 tells them apart as well; a Google login's chip already says its tool in words. The colour
 dot stays after the logo, since it is the series' colour on the chart; an account without a
 profile (a Google login) takes its colour from its place in the list, the same in the menu
-as on the chart whatever is picked, and a colour no profile has while one is left, so a
-Google login never wears a profiled account's colour.
+as on the chart whatever is picked, and a colour no profile has while one is left (with
+all six taken by profiles, colours repeat).
 
 **A quota type is a series, not a chart.** Some plans meter a model on its own: Claude's
 weekly limit for Fable beside the plain weekly one, and an Antigravity login's two pools
