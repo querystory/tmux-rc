@@ -298,9 +298,10 @@ the history reads the same either way:
   project folder Claude Code keeps for the cwd, and resumes it with `claude --resume`. The
   person's messages come from Codex's events, since its user-role items also carry the
   context Codex injects. A long thread keeps its first message and the newest turns that
-  fit about 100k tokens, with a note where turns were left out, so the first Claude turn
-  stays affordable. Claude's transcript format is undocumented, which is the risk of this
-  direction; a writer this small is cheap to follow when it changes.
+  fit about 100k tokens, with a note where turns were left out, and a turn over a quarter of
+  that keeps only its start, so the first Claude turn stays affordable. Claude's transcript
+  format is undocumented, which is the risk of this direction; a writer this small is cheap
+  to follow when it changes.
 
 Writing structured tool calls instead of notes was rejected: a model that "remembers"
 calling a tool it does not have, under another vendor's schema, is worse off than one told

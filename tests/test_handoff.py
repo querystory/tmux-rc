@@ -364,6 +364,29 @@ def test_an_agent_without_a_session_is_read_from_the_screen(desk):
     assert desk.post("handoff").status_code == 200
 
 
+def test_a_running_codex_thread_is_read_across_its_rollouts(desk, tmp_path):
+    day = tmp_path / "codex-home/sessions/2026/01/02"
+    _jsonl(day / f"rollout-2026-01-02T03-00-00-{SID}.jsonl", CODEX_ROWS)
+    _jsonl(day / f"rollout-2026-01-02T04-00-00-{SID}_2.jsonl", [
+        {"type": "event_msg", "payload": {"type": "user_message", "message": "Now the vent"}}])
+    desk.live = handoff.LiveAgent("codex", 4243, "77")
+    desk.session = _session(tmp_path / "codex-home", "codex")
+    desk.shown = desk.options().json()
+    assert desk.shown["native_targets"] == ["claude"]
+    assert desk.post("handoff/preview", agent="omp").json()["source_turns"] == 3
+    assert desk.sent[0].index("Check the fan") < desk.sent[0].index("Now the vent")
+
+
+def test_an_unreadable_screen_is_never_summarized(desk, monkeypatch):
+    desk.live, desk.session = handoff.LiveAgent("omp", 4243, "77"), None
+    desk.shown = desk.options().json()
+
+    def gone(_id):
+        raise subprocess.TimeoutExpired("tmux", 5)
+    monkeypatch.setattr(handoff, "_capture_screen", gone)
+    assert desk.post("handoff/preview").status_code == 409 and desk.sent == []
+
+
 @pytest.mark.parametrize("change", ["agent", "conversation", "account", "pane"])
 def test_nothing_is_sent_or_opened_once_the_source_changed(desk, change, tmp_path):
     over = {}

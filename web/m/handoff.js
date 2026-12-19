@@ -146,6 +146,8 @@ export function setupHandoff({ request, post, accounts, licon, notice, paneUrl, 
     showChoices(`Which ${S.target.label} account should it move to?`, [
       ...S.target.accounts.map((p) => [accounts.chip(p), p.sub, () => {
         S.account = p;
+        S.model = "";
+        S.models = [];
         loadModels(S.target, p, ++seq);
         renderConfigure();
       }]),

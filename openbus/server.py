@@ -2451,8 +2451,8 @@ def _handoff_source(pane_id: str, birth: str, expected: HandoffBody | None = Non
         with suppress(expunge.Refused, OSError, subprocess.CalledProcessError):
             found = expunge.identify(pane.pid, tmux.capture_pane(pane.id), None, pane.title)
             if (found.harness, found.pid, found.start) == (live.tool, live.pid, live.start):
-                session = found
-    account = os.path.realpath(session.root) if session else ""
+                session = replace(found, root=found.root.resolve())
+    account = str(session.root) if session else ""
     if expected and (live.token, session.session_id if session else "", account) != (
             expected.agent_token, expected.session_id, expected.source_account):
         raise HTTPException(409, "the agent, conversation or account in this pane changed "
@@ -2471,8 +2471,8 @@ def _handoff_extract(pane, live, session) -> handoff.Source:
     try:
         return handoff.extract_source(pane, live.tool, state.get("title") or pane.title, session,
                                       prs)
-    except (OSError, ValueError) as e:  # only the type: it may hold a path
-        raise HTTPException(409, f"the transcript can't be read ({type(e).__name__})") from e
+    except (OSError, ValueError, subprocess.SubprocessError) as e:  # its type: it may hold a path
+        raise HTTPException(409, f"the source can't be read ({type(e).__name__})") from e
 
 
 def _handoff_profile(body: HandoffBody) -> dict | None:

@@ -5,15 +5,16 @@ Builds on [agent accounts](agent-accounts.md) ("Moving a session to another agen
 
 ## Why
 
-The Claude Code ↔ Codex port (`openbus/agent_move.py`) carries a conversation verbatim. That
-leaves three gaps: the other five agents tmux-rc runs have no move at all, a long transcript
-costs the new vendor's quota in full on its first turn, and a failed import used to end with
-nothing opened. A short brief, written by a model and checked by the person, covers all three.
+The Claude Code ↔ Codex port (`openbus/agent_move.py`) carries the conversation itself,
+cutting only a long one's older or oversized turns. That leaves three gaps: the other five
+agents tmux-rc runs have no move at all, a long transcript costs the new vendor's quota on its
+first turn, and a failed import used to end with nothing opened. A short brief, written by a
+model and checked by the person, covers all three.
 
 ## Design
 
 **AI Handoff** is the default for "Move to another agent…", from and to any of the seven. The
-verbatim port stays one tap away as **Full transcript**, and offers the handoff if it fails.
+port stays one tap away as **Full transcript**, and offers the handoff if it fails.
 
 1. **Reading the source.** Claude Code and Codex are read from their transcripts, once the
    pane's running agent shows which conversation is its own. omp, OpenCode, Freehand, Gemini

@@ -339,8 +339,8 @@ def extract_source(
             turns, truncated = _codex_turns(paths)
         size = sum(p.stat().st_size for p in paths)
     if not turns:
-        with contextlib.suppress(OSError, subprocess.SubprocessError):
-            screen, truncated = _capture_screen(pane.id)
+        screen, cut = _capture_screen(pane.id)
+        truncated |= cut
         size = len(screen.encode("utf-8", errors="replace"))
     return Source(harness, pane.cwd, _clean_line(title, 120), tuple(paths), tuple(turns), screen,
                   size, tuple(dict.fromkeys(prs or ())), truncated)
