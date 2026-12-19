@@ -7,7 +7,7 @@ unconfigured agent works. These settings make it work *better*, and two of them 
 work considerably cheaper.
 
 tmux-rc recognises Claude Code, Codex, Gemini CLI, Antigravity CLI (`agy`), OpenCode,
-omp, Freehand (`freehand`) and Grok Build (`grok`), and the **+** menu launches each of them (`TMUXRC_LAUNCHERS` adds variants such as a
+omp, Freehand (`freehand`), GitHub Copilot CLI (`copilot`) and Grok Build (`grok`), and the **+** menu launches each of them (`TMUXRC_LAUNCHERS` adds variants such as a
 pinned model). Anything else is read as a shell.
 
 ## Why your agent's settings are tmux-rc's business at all
