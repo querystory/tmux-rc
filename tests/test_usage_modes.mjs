@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { renderUsage, renderStrip, staleUsage, byUrgency, shownUsage, moreUsage, HIGH_PCT } from "../web/m/usage.js";
+import { renderUsage, renderStrip, staleUsage, byUrgency, shownUsage, moreUsage, HIGH_PCT, logo } from "../web/m/usage.js";
+import { badge } from "../web/m/accounts.js";
+import { LOGOS } from "../web/m/pane-model.js";
 
 const w = (window, pct, limit_at = null) => ({ window, pct, limit_at });
 const ACCOUNTS = [
@@ -106,4 +108,12 @@ test("two logins of one Google CLI are labelled by email, a lone one and profile
   assert.deepEqual(rows.map((a) => a.label), ["a@example.com", "b@example.com", null, undefined]);
   assert.match(rows[0].chip, /title="a@example.com"/); // the ungrouped meters' only identity
   assert.equal(rows[2].chip, "");
+});
+
+test("Plan usage's chip leads with its provider's logo, so two accounts on one email tell apart", () => {
+  const p = { provider: "codex", name: "sam@example.com", tilde: "~/.codex", color: 2 };
+  const [claude, codex] = ["claude", "codex"].map((provider) => badge({ ...p, provider }, "", logo(provider)));
+  assert.notEqual(claude, codex);
+  assert.match(codex, new RegExp(`^<span class="acct-badge"[^>]*><img src="${LOGOS.codex}"[^>]*><i class="acct-dot"[^>]*></i><span>sam@example\\.com</span></span>$`));
+  assert.doesNotMatch(badge(p), /<img/); // the chip elsewhere is unchanged
 });

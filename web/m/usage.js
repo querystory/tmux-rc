@@ -76,7 +76,7 @@ export function renderUsage(el, accounts, options = {}) {
 // that fills with what is used, "89% · resets 7h30m" (or "· full in 2d12h" in red), then the
 // account by the rows' chip, or with one account the provider by its logo, and the window.
 // Nothing in it truncates; the strip swipes, and the next card peeks in at its edge.
-const logo = provider => `<img src="${LOGOS[provider]}" alt="" width="12" height="12">`;
+export const logo = provider => `<img src="${LOGOS[provider]}" alt="" width="12" height="12">`;
 // A chip for an account no profile names (an Antigravity or Gemini CLI login): its tool, its email on hover.
 export const bareChip = a => `<span class="acct-badge" title="${esc(a.name || '')}">${logo(a.provider)}<span>${esc(who(a))}</span></span>`;
 function card(w, a, now) {
