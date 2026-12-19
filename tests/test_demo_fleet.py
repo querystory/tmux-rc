@@ -8,6 +8,7 @@ import os
 import re
 import subprocess
 import sys
+from unittest.mock import patch
 
 from openbus import quick_read, scratch_sidecars
 from openbus.history import History
@@ -19,22 +20,22 @@ from tests.test_public_data import IDENTITY
 PRIVATE = re.compile(rf"/home/|querystory|tmux-rc|{IDENTITY}", re.IGNORECASE)
 
 
+def _website() -> dict:
+    """The website demo's quick read of its showcase run."""
+    with patch.object(demo, "WEBSITE", new=True):
+        return demo.quick_read()
+
+
 def _everything() -> str:
     fleet = demo.fleet()
     return json.dumps([fleet, demo.events_log(), [demo.capture(p) for p in fleet],
                        demo.restore_snapshot(), demo.SCRATCH, demo.SCRATCH_WRITERS,
                        demo.SCRATCH_PUBLISHED, demo.SHOWCASE_SCRATCH, demo.PAGES, demo.DIGEST,
-                       demo.side_by_side_runs(), demo.showcase_run()])
+                       demo.side_by_side_runs(), demo.showcase_run(), demo.quick_read(),
+                       _website()])
 
 
-def _website(monkeypatch) -> dict:
-    """The website demo's quick read of its showcase run."""
-    monkeypatch.setattr(demo, "WEBSITE", True)
-    return demo.quick_read()
-
-
-def test_fleet_contains_nothing_private(monkeypatch):
-    assert not PRIVATE.findall(json.dumps([demo.quick_read(), _website(monkeypatch)]))
+def test_fleet_contains_nothing_private():
     assert not PRIVATE.findall(_everything())
 
 
@@ -132,7 +133,7 @@ print(json.dumps(server.side_by_side_source(server.SourceBody(cwd="/work/shop-ap
     assert set(json.loads(asked.stdout.splitlines()[-1])["accounts"]) == {"claude", "codex"}
 
 
-def test_the_showcase_read_quotes_its_pages(monkeypatch, tmp_path):
+def test_the_showcase_read_quotes_its_pages(tmp_path):
     """Every quote in it is on its agent's page, as the real quick read would require."""
     texts = []
     for name, _, _, title, _ in (line.split("|") for line in demo.SHOWCASE_SCRATCH.split("\n")[1:]):
@@ -141,7 +142,7 @@ def test_the_showcase_read_quotes_its_pages(monkeypatch, tmp_path):
         (tmp_path / name / index).write_text(body)
         words, _ = scratch_sidecars.text(tmp_path / name / index, tmp_path, 20_000, markup=False)
         texts.append(f"PAGE: {title}\n{words}")
-    quotes = [(n, a["quote"]) for f in _website(monkeypatch)["findings"]
+    quotes = [(n, a["quote"]) for f in _website()["findings"]
               for n, a in enumerate(f["answers"]) if a]
     assert quotes
     assert all(quick_read._bears(texts[n], q) for n, q in quotes)

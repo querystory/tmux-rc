@@ -585,8 +585,8 @@ def quick_read() -> dict:
             finding("some", "What alerts are open on checkout-api?",
                     "checkout-api has alerts open on error rate, p99 and queue depth.",
                     ("Three", "3 open alerts: error rate, p99, queue depth"), None, None)],
-            "opinion": {"entry": 0, "why": "It puts the failing services, their last deploy "
-                                           "and their alerts on one screen."}}
+            "opinion": {"entry": 0, "why": "It shows the failing services first, beside the "
+                                           "selected one's last deploy and alerts."}}
     return {"unread": [2], "cut": [], "findings": [
         finding("differ", "Where are blank lines dropped?", "Blank lines go at different steps.",
                 ("Before mapping rows", "now drops blank lines before mapping rows"),

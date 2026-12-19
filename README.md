@@ -225,8 +225,8 @@ tmux-rc runs that test for you, from the phone.
 - **Compare these.** Once two agents have a page or a closing message, and a model is set
   up, one tap under the cards gets a quick read of the results: where the agents agree,
   where they differ, what only some of them noticed, and, set apart, which one the model
-  would pick and why. A phone shows the short summary, each split with every agent's
-  answer; a wide screen shows a table with the quote under each answer it has. The model is
+  would pick and why. A phone shows the short summary, each split with the answers it has;
+  a wide screen shows a table with the quote under each answer it has. The model is
   not told which agent is which, and a finding whose quote is not in that agent's own words
   is dropped. **Send to an agent**, also once two have results, starts an agent of your
   choice on the same commit to review them in depth: it can open their pages and folders and check what they
