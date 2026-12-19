@@ -94,8 +94,8 @@ always `running_unknown`, and resolve offers no command to resume one.
 
 An Antigravity conversation is a folder under `~/.gemini/antigravity-cli/brain`. Its
 transcript gives the prompts and their times but names no directory or title, so those
-come from the JSON files the CLI keeps beside it. The directory is where its last prompt
-was typed, else the workspace the CLI's listing gives it, else the one directory whose
+come from the JSON files the CLI keeps beside it. The directory is the last one its prompt history records
+(a prompt may record none), else the workspace the CLI's listing gives it, else the one directory whose
 latest conversation it is; with none of these, or where the one that decides names
 several, it has no `cwd`. `agy` can resume it from any
 directory, so reboot restore does, in its pane's own; Live Mode, with no pane to go by,
@@ -155,10 +155,11 @@ start time check. Only codex processes count: an editor or `tail -f` on a rollou
 not the session. The process's `TMUX_PANE` says where it runs. omp is read the same
 way: a running `omp` holds its session's file open, and its idle worker processes
 (also named `omp`) hold none. Antigravity holds a lock file named for the conversation it
-shows, `presence/<id>.lock`, but a second `agy` opened on a conversation that is already
-open (it warns) never takes the lock, so one holding none is on the conversation its
-command line resumes. The gap left is a second one that got there from inside, with
-`/resume`: once the first exits, that conversation reads as stopped.
+shows, `presence/<id>.lock`, but a second `agy` on a conversation that is already open
+(opened with `--conversation`, or reached with `/resume`) never takes the lock. Its pane is left with no
+conversation, though it shows one and its command line may name one: after `/resume` that
+name is stale, and a wrong conversation is worse than none, since Live Mode and reboot
+restore would then act on it. Once the holder exits, the conversation reads as stopped.
 
 Which codex process holds the rollout has changed. Codex now runs its threads in a
 shared app-server daemon (`codex app-server`, one per user) that holds the rollout of

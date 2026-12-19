@@ -98,19 +98,35 @@ func antigravityConversations(dir string) ([][]string, error) {
 		return nil, nil
 	}
 	var out [][]string
+	errs := []error{err}
 	for _, c := range conversations {
 		if !c.IsDir() {
 			continue
 		}
-		if notes[c.Name()].internal { // and if indexed before the listing said so, no longer
-			if rm := os.Remove(indexPath("antigravity", "", c.Name())); rm != nil && !errors.Is(rm, os.ErrNotExist) {
-				return nil, rm
+		transcript := filepath.Join(brain, c.Name(), ".system_generated", "logs", "transcript.jsonl")
+		if notes[c.Name()].internal { // and if indexed from this copy before the listing said so, no longer
+			entry := indexPath("antigravity", "", c.Name())
+			if e, err := ReadEntry(entry); err == nil && sameFolder(e.Source, transcript) {
+				errs = append(errs, os.Remove(entry))
 			}
 			continue
 		}
-		out = append(out, []string{filepath.Join(brain, c.Name(), ".system_generated", "logs", "transcript.jsonl")})
+		out = append(out, []string{transcript})
 	}
-	return out, err
+	return out, errors.Join(errs...)
+}
+
+// sameFolder says two transcripts are of one conversation folder, however the home is
+// spelled. The folder, unlike the file, outlives a deleted transcript.
+func sameFolder(a, b string) bool {
+	folder := func(transcript string) string {
+		dir := filepath.Dir(filepath.Dir(filepath.Dir(transcript)))
+		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+			return resolved
+		}
+		return dir
+	}
+	return folder(a) == folder(b)
 }
 
 // antigravityStale says a conversation's entry is not of this transcript, or does not
@@ -189,32 +205,17 @@ func readJSON(path string, v any) error {
 }
 
 // RunningAntigravity lists open conversations: an agy process holds presence/<id>.lock
-// open, locked, for the one it shows, and leaves the file behind when it exits.
+// open, locked, for the one it shows, and leaves the file behind when it exits. One
+// holding no lock shows no conversation here, whatever its command line names: after
+// /resume that name is stale, and a wrong conversation is worse than none.
 func RunningAntigravity() (map[string]Running, error) {
 	var presence []string
 	for _, dir := range antigravityDirs() {
 		presence = append(presence, filepath.Join(dir, "presence"))
 	}
-	return openTranscripts("agy", ".lock", antigravityProcess, func(path string) string {
+	return openTranscripts("agy", ".lock", nil, func(path string) string {
 		return strings.TrimSuffix(filepath.Base(path), ".lock")
 	}, presence...)
-}
-
-// antigravityProcess reads the conversation an agy command line resumes. An agy holding
-// no lock and naming none is taken for one with no conversation yet, though it may have
-// gone, with /resume, to one open elsewhere: the two look alike from outside, and calling
-// it unknown would refuse every resume while any idle agy is open.
-func antigravityProcess(argv []string) (session string, r role) {
-	for i, arg := range argv {
-		name, value, joined := strings.Cut(arg, "=")
-		if slices.Contains([]string{"--conversation", "--resume", "-r"}, name) {
-			if !joined && i+1 < len(argv) {
-				value = argv[i+1]
-			}
-			return value, opener
-		}
-	}
-	return "", opener
 }
 
 // antigravityDirs are the app folders of every account: ~/.gemini's, then each
