@@ -5,6 +5,7 @@ import json
 import os
 import threading
 import time
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -12,6 +13,7 @@ from fastapi import HTTPException
 
 from openbus import accounts, agent_history, pr_titles, report, server, stale, transcript
 from openbus.expunge import Session
+from openbus.watcher import Watcher
 
 SID = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
 REPO = "example-org/garden"
@@ -378,6 +380,19 @@ def test_one_pr_spelled_two_ways_is_one(world):
     entry(world.root, f"claude/{SID}.md", session_id=SID, prs=[url(1).replace("garden", "Garden")])
     world.github = {1: pr(1, "OPEN")}
     assert len(world.build([{"repo": REPO, "number": 1}])["prs"]) == 1
+
+
+def test_a_codex_sessions_report_lists_the_pr_its_pane_worked_on(world, monkeypatch):
+    w, pane = Watcher(None, use_llm=False), SimpleNamespace(id="%5")
+    world.session = replace(world.session, harness="codex", index=world.root / "index/codex")
+    world.github = {4: pr(4, "OPEN")}
+    monkeypatch.setattr(transcript, "claude_session", lambda pane: None)
+    monkeypatch.setattr(transcript, "codex_session", lambda pane, text: (world.path.parent, SID))
+    monkeypatch.setattr(server, "_pane_session", lambda *_: (pane, world.session,
+                                                             ([world.path], [])))
+    monkeypatch.setattr(server.app.state, "watcher", w, raising=False)
+    w._accumulate_prs("%5", [{"repo": REPO, "number": 4}], pane, "the thread's screen")
+    assert [p["number"] for p in server.session_report("%5", "1")["prs"]] == [4]
 
 
 def test_the_route_reports_on_the_panes_own_session(world, monkeypatch):

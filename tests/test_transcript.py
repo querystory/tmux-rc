@@ -241,6 +241,7 @@ def test_codex_turn_open_from_its_rollout(homes, monkeypatch):
     assert transcript.turn_live(titled, bare) is None  # no index yet
     _write(homes / "codex/session_index.jsonl", [{"id": SID, "thread_name": "Plan a garden"}])
     assert transcript.turn_live(titled, bare) is True
+    assert transcript.codex_session(titled, bare) == (homes / "codex", SID)
     assert transcript.turn_live(replace(titled, title="Bake bread | app"), bare) is None
 
 
