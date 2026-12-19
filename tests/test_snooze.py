@@ -544,7 +544,7 @@ def test_live_snoozes_by_the_phones_path_and_says_what_it_did(
 ):
     """Asked to snooze two panes, Live had no way to and typed the request into one of them,
     whose agent took it as an instruction. snooze_pane is the phone's own snooze, typing nothing."""
-    w, _ = _watcher(tmp_path)
+    w, hist = _watcher(tmp_path)
     w._birth["%5"] = "200"
     w._publish_states([_waiting_state(), _waiting_state("%5", birth="200")],
                       record_history=False)
@@ -560,8 +560,10 @@ def test_live_snoozes_by_the_phones_path_and_says_what_it_did(
         shown = {d["pane_id"]: live._ask_token(d) for d in w.digest() if d.get("ask_id")}
         fc = SimpleNamespace(id="c", name="snooze_pane",
                              args={"ask_id": shown.get(args["pane_id"], "x"), **args})
+        session.send_tool_result.reset_mock()
         asyncio.run(live._handle_tool_call(ws, session, fc, w, meter))
-        return session.send_tool_result.await_args.args[1]
+        [(_, reply)] = [c.args for c in session.send_tool_result.await_args_list]
+        return reply
 
     # Two panes in one request: both go, unlike typing, which holds a request to one window.
     forgot = []  # the push already sent for its ask is forgotten, as the phone's snooze does
@@ -574,10 +576,19 @@ def test_live_snoozes_by_the_phones_path_and_says_what_it_did(
     assert done["status"] == "snoozed" and done["until"] == "until its question changes"
     assert w.is_snoozed("%4") and w.is_snoozed("%5")
     assert 7100 < w.states[0]["snooze"]["until"] - time.time() <= 7200
-    monkeypatch.setattr(push_mgr, "forget_turn", MagicMock(side_effect=OSError("disk full")))
-    told = call(pane_id="%4", hours=1)  # snoozed all the same, and the user is told
+    # A push store that can't be written: the snooze is saved all the same, the record of the
+    # push sent stays on disk, and the user is told it may not notify again.
+    monkeypatch.undo()  # the real forget_turn again
+    monkeypatch.setattr(tmux, "send_keys", lambda *_a, **_kw: pytest.fail("typed into a pane"))
+    push_mgr.store.tell("%4:100", "t2")
+    monkeypatch.setattr(push_mgr.store, "_save", MagicMock(side_effect=OSError("disk full")))
+    told = call(pane_id="%4", hours=1)
     assert told["status"] == "snoozed" and "may not notify again" in told["note"]
     assert 3500 < w.states[0]["snooze"]["until"] - time.time() <= 3600  # the new hour stands
+    w._write_snoozes()
+    assert any(3500 < (row["until"] or 0) - time.time() <= 3600
+               for row in hist.load_snoozes().values())
+    assert push.PushStore(tmp_path / "push.json").told("%4:100", "t2")
     w._publish_states([_waiting_state(), _waiting_state("%5", birth="200", activity="idle")],
                       record_history=False)
     for args, reason in [({"pane_id": "%5"}, "pane does not need you right now"),
