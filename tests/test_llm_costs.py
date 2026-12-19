@@ -114,11 +114,14 @@ def test_an_unpriced_kind_is_flagged_not_counted_as_free(tmp_path, capsys, monke
     monkeypatch.setattr(llm_costs.time, "time", lambda: NOW)
     log = tmp_path / "metrics.jsonl"
     log.write_text("\n".join([_line(1, "parse", cost=0, out=3), _line(1, "parse"),
-                              _line(1, "digest"), _line(1, "digest", cost=0, out=0)]))
+                              _line(1, "digest"), _line(1, "digest", cost=0, out=0),
+                              _line(1, "live", cost=0, out=0), _line(1, "live")]))
     llm_costs.main(["--log", str(log)])
-    assert "some calls unpriced, so short of the total: parse " in capsys.readouterr().out
-    with pytest.raises(SystemExit):
-        llm_costs.main(["--log", str(log), "--like", "parse", "--calls-per-day", "5"])
+    assert "some calls unpriced, so short of the total: digest, parse " in capsys.readouterr().out
+    for kind in ("parse", "digest"):  # a reply with no token counts is no free call either
+        with pytest.raises(SystemExit):
+            llm_costs.main(["--log", str(log), "--like", kind, "--calls-per-day", "5"])
+    llm_costs.main(["--log", str(log), "--like", "live", "--calls-per-day", "5"])
 
 
 def test_like_needs_a_known_kind(tmp_path):
