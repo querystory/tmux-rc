@@ -345,12 +345,13 @@ screen: a pane that merely looks like Claude Code is still held.
 be a regex on each agent's chrome, which breaks the day an agent redraws it. The risk is
 the read lagging the screen: a box that opened after the last read. So when the screen
 has changed since it was read, the pane is read again before the message goes, and that
-read decides. It is not compared with the screen again: a working agent redraws its clock
-every second, so no read would ever match, and holding on a moving screen held every
-message to every busy agent, the most common time to type to one. With no read in time
-the last valid read decides, and with none at all the message is held; with no model at
-all (`TMUXRC_NO_LLM`) nothing reads choices, so nothing is held. That costs a few seconds
-and one read on a message to a busy pane, and nothing on one to a pane sitting still.
+read decides. It is not compared with the screen again: a working agent keeps printing
+output (its whole-second clock alone is ignored), so no read would ever match, and
+holding on a moving screen held every message to every busy agent, the most common time
+to type to one. With no read in time the message is held as unread, with Send anyway on
+the phone and a retry for Live Mode; with no model at all (`TMUXRC_NO_LLM`) nothing
+reads choices, so nothing is held. That costs a few seconds and one read on a message to
+a busy pane, and nothing on one to a pane sitting still.
 
 **The check holds the pane's send lock**, the one its keys then go in under, so no other
 send through tmux-rc (a tapped answer, a push action, Live Chat) can open a box between the
@@ -365,13 +366,15 @@ the read and the keys, and tmux has no compare-and-send to refuse them then, the
 a tapped answer has.
 
 **The check is on the server**, so the pane composer, a sidebar Reply, a scratch page's
-box and its Send-to sheet all get it through the one route. **Send anyway** is offered only
-in the pane's composer and a sidebar Reply, and only while that composer holds the held
-draft alone: a scratch message also carries a page and a screenshot the user can change
-while it is checked, so there it says Held and goes again as a new, checked send. Live Mode types for the
-user too: there `type_in_pane` with its Enter is refused with the reason, and the model is
-told to type the option's own number or key without Enter, or press keys, which are
-deliberate picks. A push notification's buttons are answers, so they are not held.
+box and its Send-to sheet all get it through the one route. **Send anyway** is offered
+only in the pane's composer and a sidebar Reply, and only while that composer holds the
+held draft alone: a scratch message also carries a page and a screenshot the user can
+change while it is checked, so there it says Held and goes again as a new, checked send.
+Live Mode types for the user too: there `type_in_pane` with its Enter is refused with
+the reason, and the model is told to type the option's own number or key without Enter,
+or press keys, which are deliberate picks; a screen that could not be read is refused as
+nothing sent, to try again. A push notification's buttons are answers, so they are not
+held.
 
 An agent whose No asks for a reason (a text field after No) needs no special case: once
 that field opens it is read as a question answered in words, and the typed reason goes

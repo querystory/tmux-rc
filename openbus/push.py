@@ -266,6 +266,10 @@ class PushSender:
         self._queue: queue.Queue[dict | None] = queue.Queue(maxsize=16)
         self._state_lock = threading.Lock()
         self._closed = False
+        # Each push a device's relay took (endpoint, tag, address, time), for an iPhone app
+        # a tap brings forward without opening its address (/api/push/sent, app.js): as many
+        # as a phone is likely to still be showing.
+        self._delivered: deque[dict] = deque(maxlen=200)
         self._thread = threading.Thread(target=self._run, name="tmux-rc-push", daemon=True)
         self._thread.start()
 
@@ -281,6 +285,12 @@ class PushSender:
                 logger.warning("push queue full; deferring notification")
                 return False
         return True
+
+    def delivered(self, endpoint: str) -> list[dict]:
+        """The pushes `endpoint`'s relay took, oldest first."""
+        with self._state_lock:
+            return [{k: v for k, v in d.items() if k != "endpoint"}
+                    for d in self._delivered if d["endpoint"] == endpoint]
 
     def close(self) -> None:
         with self._state_lock:
@@ -334,6 +344,10 @@ class PushSender:
                 ttl=600,
                 headers={"Urgency": "high"},
             )
+            if payload.get("url") and "chat" not in payload:  # a chat's tap is the worker's (sw.js)
+                with self._state_lock:  # at once: a tap may come back before slower relays answer
+                    _stamp(self._delivered, {"endpoint": subscription["endpoint"],
+                                             "tag": payload.get("tag"), "url": payload["url"]})
             return True
         except WebPushException as exc:
             status = getattr(getattr(exc, "response", None), "status_code", None)
@@ -494,8 +508,8 @@ def typed_held(watcher, pane_id: str) -> str | None:
     model's read shows a menu, cursor or key question. A read older than the screen is
     not trusted either way (a box may have opened, or closed, since): the pane is read
     again and that read decides, even if the screen moved on during it, since a working
-    agent's clock redraws every second and a moving screen is no question. With no read in
-    time the last one decides; with none at all, or no capture, the message is held. With
+    agent keeps printing output and a moving screen is no question. With no read in
+    time, or no capture, the message is held. With
     no model (TMUXRC_NO_LLM) nothing reads choices: it goes. Runs in a worker thread."""
     def card() -> dict:
         return next((s for s in watcher.states if s.get("pane_id") == pane_id), {})
@@ -521,14 +535,15 @@ def typed_held(watcher, pane_id: str) -> str | None:
         watcher.request_reparse(pane_id)
         while ((state := card()).get("parsed_at", 0) < asked
                or not watcher.pane_parse_valid(pane_id)):
-            if time.monotonic() >= until:  # no read in time: the last valid one decides
-                if not watcher.pane_parse_valid(pane_id):
-                    return UNREAD
-                break
+            if time.monotonic() >= until:  # no read in time: what is on it is unknown
+                return UNREAD
             time.sleep(0.2)
-    question = state.get("question")
-    return PICKS if isinstance(question, dict) and question.get("answer_style") in (
-        *ONE_KEY, "cursor") else None
+    def picks(question) -> bool:
+        return isinstance(question, dict) and question.get("answer_style") in (*ONE_KEY, "cursor")
+    # Choices read but not yet confirmed (Watcher._confirmed) are not on the card to pick
+    # from: held as unread, with no pick advice.
+    return PICKS if picks(state.get("question")) else UNREAD if picks(
+        state.get("unconfirmed")) else None
 
 
 def option_keys(question: dict, index: int) -> str:
@@ -566,6 +581,11 @@ def _push_text(value, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
+def _stamp(log: deque, entry: dict) -> None:
+    """Log `entry` at a ms clock, strictly increasing however the clock steps: the app's cursor."""
+    log.append({**entry, "at": max(int(time.time() * 1000), log[-1]["at"] + 1 if log else 0)})
+
+
 class PushManager:
     def __init__(self, watcher, store: PushStore | None = None, *, clock=time.monotonic,
                  wall_clock=time.time, sender=None, scratch: Path | None = None,
@@ -586,6 +606,7 @@ class PushManager:
         self.shoot = shoot  # what queues a landed page's thumbnail (scratch_sidecars.queue)
         self.settled = settled  # told of every folder seen whole after a change, news or not
         self._mtimes: dict[str, tuple] | None = None
+        self._published: dict[str, int] = {}  # a published folder's files, as last read
         self._waiting: dict[tuple[str, int], str] = {}
         self._marked: dict[tuple[str, int], float] = {}  # when an update's mark was made
         self._done: set[tuple[str, int]] = set()
@@ -681,15 +702,25 @@ class PushManager:
         self._waiting = {k: v for k, v in self._waiting.items() if k[0] in self._mtimes}
         self._done = {k for k in self._done if k[0] in self._mtimes}
         self._marked = {k: v for k, v in self._marked.items() if k in self._waiting}
+        self._published = {k: v for k, v in self._published.items() if k in self._mtimes}
         # And an updating one each time: a fresh asset reads as pending for a minute, a change
-        # in time alone that no mtime shows.
+        # in time alone that no mtime shows. And a published one: a file changed in place, or
+        # below its top, changes neither its folder's mtime nor its meta.json.
         waiting = {name for (name, _), verb in self._waiting.items() if verb == "Updated"}
         for name in [n for n, at in self._mtimes.items()
-                     if (seen or {}).get(n) != at or n in waiting]:
+                     if (seen or {}).get(n) != at or n in waiting or n in self._published]:
             item = scratch.read(self.scratch, self.scratch / name)
             key = item and (name, item["inode"])
-            if item and not (item["pending"] or item["revising"]):
-                self.settled(item)  # its published copy follows (scratch_publish.ready)
+            was = self._published.get(name)  # kept through a read that failed
+            if item and item["publish"]:
+                self._published[name] = item["listing"]
+            elif item:
+                self._published.pop(name, None)
+            if item and not (item["pending"] or item["revising"]) and (
+                    (seen or {}).get(name) != self._mtimes[name] or item["publish_failed"]
+                    or was not in (None, item["listing"])):
+                self.settled(item)  # its published copy follows (scratch_publish.ready), or
+                # a failed one is tried again (when its backoff allows)
             if item:  # a folder replaced under its name: the old one's wait is over
                 self._waiting = {k: v for k, v in self._waiting.items()
                                  if k[0] != name or k == key}
@@ -708,9 +739,7 @@ class PushManager:
                 self._waiting.pop(key)  # its mark came and went, its page untouched: no news
             elif verb and item["read"] and (verb == "Updated" or item["href"].endswith("/")):
                 if message := self._ready_push(item, now, verb):
-                    # the app's cursor: a ms clock, strictly increasing however the clock steps
-                    at = max(int(time.time() * 1000), self.news[-1]["at"] + 1 if self.news else 0)
-                    self.news.append({**message, "at": at})
+                    _stamp(self.news, message)
                     self.watcher.nudge()
                     self.shoot(item)  # the gallery's spinner polls for it
                     self._waiting.pop(key, None)

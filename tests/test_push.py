@@ -503,6 +503,51 @@ def test_free_text_question_deep_links_to_the_composer(tmp_path, monkeypatch):
     assert sender.payloads[0]["url"].endswith("&compose=1")
 
 
+def test_each_push_a_relay_took_is_logged_for_its_device(monkeypatch):
+    """iOS brings a running home-screen app forward without opening a push's address: the
+    app reads the pushes its own relay took (/api/push/sent), and none that failed to reach
+    it, nor any chat (its tap is the worker's)."""
+    from types import SimpleNamespace
+
+    from fastapi.testclient import TestClient
+
+    from openbus import server
+
+    one, two = (subscription(f"https://web.push.apple.com/Q1/{n}") for n in ("one", "two"))
+
+    class Store:
+        @staticmethod
+        def subscriptions():
+            return [one, two]
+
+        @staticmethod
+        def keys():
+            return push._new_keys()[0], "unused"
+
+        @staticmethod
+        def remove(_endpoint):
+            return False
+
+    def webpush(**kwargs):
+        if kwargs["subscription_info"] is two:
+            raise push.WebPushException("relay down")
+
+    monkeypatch.setattr(push, "webpush", webpush)
+    sender = push.PushSender(Store())
+    for payload in ({"title": "Q", "tag": "block:%1", "url": "/m#pane=%251&from=push"},
+                    {"title": "Chat needs you", "tag": "chat", "url": "/m", "chat": "card"}):
+        assert sender.send(payload)
+    sender.close()  # drains the queue first
+    monkeypatch.setitem(server.app.state._state, "push", SimpleNamespace(sender=sender))
+    def ask(endpoint):
+        return TestClient(server.app).post("/api/push/sent", json={"endpoint": endpoint}).json()
+    answer = ask(one["endpoint"])
+    took = [(d["tag"], d["url"]) for d in answer["sent"]]
+    assert took == [("block:%1", "/m#pane=%251&from=push")]
+    assert abs(answer["now"] - answer["sent"][0]["at"]) < 60_000  # one clock, in ms
+    assert ask(two["endpoint"])["sent"] == []  # its relay never took it
+
+
 def test_cursor_question_never_focuses_the_text_composer(tmp_path, monkeypatch):
     clock = [100.0]
     watcher = Watcher()
@@ -760,8 +805,8 @@ def _send_app(monkeypatch, watcher):
     monkeypatch.setattr(server.tmux, "send_keys", send)
     monkeypatch.setitem(server.app.state._state, "watcher", watcher)
     client = TestClient(server.app)
-    def tap(token):
-        body = {"keys": "1", "enter": False, "literal": True, "question": token}
+    def tap(token, key="1"):
+        body = {"keys": key, "enter": False, "literal": True, "question": token}
         return client.post("/api/panes/%1/send", json=body)
     def token():
         return client.get("/api/state").json()["panes"][0]["question"]["fp"]
@@ -1104,6 +1149,21 @@ def test_every_folder_seen_whole_after_a_change_is_settled(tmp_path):
     service.landed()
     service.landed()  # nothing changed since
     assert settled == ["page", "page"]
+    meta.write_text('{"publish": "https://pages.example/page/"}')
+    service.landed()
+    (root / "page" / "index.html").write_text("v3")  # rewritten in place: only its mtime says
+    os.utime(root / "page" / "index.html", (5e9, 5e9))
+    service.landed()
+    (root / "page" / "old").mkdir()  # and a file deleted below its top
+    (root / "page" / "old" / "a.js").write_text("")
+    service.landed()
+    (root / "page" / "old" / "a.js").unlink()
+    service.landed()
+    meta.write_text('{"publish": "https://pages.example/page/", "publish_failed": "full"}')
+    os.utime(meta, ns=(1, 1))
+    service.landed()
+    service.landed()  # failed: offered again each scan, scratch_publish.ready backs off
+    assert settled == ["page"] * 8
 
 
 def test_a_page_being_updated_notifies_once_its_mark_is_gone(tmp_path, monkeypatch):
@@ -1352,16 +1412,13 @@ def test_claude_code_takes_a_message_at_its_box(program):
 @pytest.mark.usefixtures("program")
 def test_a_screen_read_before_it_changed_is_read_again(_screen, monkeypatch):
     """A box may have opened since the last read: the pane is read now and that read
-    decides. With no read in time the last valid read decides, and with none, it is held."""
+    decides. With no read in time, it is held: the last read predates the screen."""
     monkeypatch.setattr(push, "FRESH_READ_SECONDS", 0.5)
     w = Watcher()
     w.states = [{**waiting(), "activity": "running", "parsed_at": 0}]
     _screen[0] = box("rm -r build")
-    assert typed_held(w, "%1") is None  # no read in time: the last one shows no choices
+    assert typed_held(w, "%1") == push.UNREAD  # no read in time, though the last showed none
     assert w.reparsed == ["%1"]
-    w.parse_valid = False
-    assert typed_held(w, "%1") == push.UNREAD  # and no valid read at all: held
-    w.parse_valid = True
 
     shown = box("rm -r build")
 
@@ -1370,6 +1427,11 @@ def test_a_screen_read_before_it_changed_is_read_again(_screen, monkeypatch):
     w.request_reparse = reread
     w.states = [{**waiting(), "activity": "running", "parsed_at": 0}]
     assert typed_held(w, "%1") == push.PICKS
+    def unconfirmed(pane_id):  # read, but its recapture moved on: not shown, held unread
+        w.states = [{**waiting(None, shown), "unconfirmed": held("rm -r build"), "parsed_at": 2e9}]
+    w.request_reparse = unconfirmed
+    w.states = [{**waiting(), "activity": "running", "parsed_at": 0}]
+    assert typed_held(w, "%1") == push.UNREAD
     w.states = [waiting(held())]  # choices read off a screen since answered: read again
     _screen[0] = "$ "
     w.request_reparse = lambda _p: setattr(w, "states", [{**waiting(None, "$ "), "parsed_at": 2e9}])
@@ -1377,22 +1439,23 @@ def test_a_screen_read_before_it_changed_is_read_again(_screen, monkeypatch):
 
 
 @pytest.mark.usefixtures("program")
-def test_a_working_agent_s_moving_clock_never_holds_a_message(_screen):
-    """A busy agent redraws its timer every second, so no read ever matches the screen it
-    is compared with: one fresh read with no choices lets the message go."""
+def test_a_working_agent_s_moving_screen_never_holds_a_message(_screen):
+    """A busy agent's output keeps moving, so no read ever matches the screen it is
+    compared with: one fresh read with no choices lets the message go."""
     w = Watcher()
     reads = []
 
-    def moved_on(pane_id):  # each read is off a screen whose clock has ticked since
+    def moved_on(pane_id):  # each read is off a screen that has printed more since
         reads.append(pane_id)
-        _screen[0] = f"Thinking... {40 + len(reads)}s"
-        w.states = [{**waiting(None, f"Thinking... {39 + len(reads)}s"), "activity": "running",
-                     "parsed_at": 2e9}]
+        _screen[0] = f"compiled {40 + len(reads)} files"
+        w.states = [{**waiting(None, f"compiled {39 + len(reads)} files"),
+                     "activity": "running", "parsed_at": 2e9}]
     w.request_reparse = moved_on
     w.states = [{**waiting(), "activity": "running", "parsed_at": 0}]
-    _screen[0] = "Thinking... 40s"
+    _screen[0] = "compiled 40 files"
     assert typed_held(w, "%1") is None
     assert len(reads) == 1
+    assert w.frame_fp(_screen[0]) != w.states[0]["frame"]  # the read really is behind
 
 
 @pytest.mark.usefixtures("program")
