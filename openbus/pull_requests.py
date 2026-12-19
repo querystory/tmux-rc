@@ -32,6 +32,9 @@ STATES = {"call": "Your call", "ready": "Ready", "notlive": "Not live", "fix": "
 # fetch after it. One the session couldn't do comes back as it was.
 MERGING = 1200
 SHOTS = 6  # screenshots shown of one, the largest changes
+# How far past a repository's newest PR in the export one it doesn't hold can be: far more than
+# a repository opens while the export is behind.
+AHEAD = 100
 DECIDE = ("call", "ready")  # the user's move
 
 
@@ -238,6 +241,13 @@ class Board:
                 out[key] = opener
         self._openers = out
 
+    def _new(self, key: tuple[str, int]) -> bool:
+        """Whether a pane's PR the export doesn't hold can be one opened since it was written.
+        The export is behind, never missing one: a number it passed is no PR of that repository
+        but an issue, or another's PR the model filed under the pane's own (a bare "#N")."""
+        newest = self.export.newest.get(key[0])
+        return newest is None or newest < key[1] <= newest + AHEAD
+
     def _shown(self, repo: str, states: list[dict]) -> set[int]:
         """The repository's PRs whose screenshots are shown: open, on a pane, with some moved."""
         on_panes = _refs(states)
@@ -279,7 +289,7 @@ class Board:
                         row = {**row, "state": "MERGED"}  # the export is minutes behind git
                     found[key] = facts(row, self.clones.facts(repo, row["base"], row["branch"])
                                        if row["state"] == "OPEN" else None)
-                elif q := on_panes.get(key):
+                elif (q := on_panes.get(key)) and self._new(key):
                     found[key] = unlisted(q["repo"], key[1], q.get("title"))
                 if key in found:
                     has = self.clones.shots(*key) if key[1] in shot else {}

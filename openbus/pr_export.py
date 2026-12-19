@@ -60,13 +60,14 @@ def shared() -> Export:
 
 
 class Export:
-    """`prs` are the rows of the pull requests asked for, as {(repo, number): row}; `at` is when
-    the files were written. `old` is whether a copy from before will do while a bucket can't be
-    read: for a page that says its age, not for a report that would pass it off as today's."""
+    """`prs` are the rows of the pull requests asked for, as {(repo, number): row}; `newest` is
+    each repository's highest number listed, as {repo: number}; `at` is when the files were
+    written. `old` is whether a copy from before will do while a bucket can't be read: for a
+    page that says its age, not for a report that would pass it off as today's."""
 
     def __init__(self, cache: Path, *, old: bool = False):
         self.source = os.environ.get("TMUXRC_PR_EXPORT", "").strip().rstrip("/")
-        self.cache, self.prs, self.at = cache, {}, None
+        self.cache, self.prs, self.newest, self.at = cache, {}, {}, None
         self._seen, self._http, self._lock = None, None, threading.Lock()
         self._asked: set[tuple[str, int]] = set()
         self.old, self._failed = old, {}  # a bucket's file -> why it can't be read
@@ -80,7 +81,7 @@ class Export:
         with self._lock:
             folder, seen = self._files(*FILES)
             if seen != self._seen or refs - self._asked:
-                self.prs, self._asked = _read(folder, refs), refs
+                (self.prs, self.newest), self._asked = _read(folder, refs), refs
                 self._seen, self.at = seen, min(at for at, _ in seen)
 
     def title(self, repo: str, number: int) -> dict | None:
@@ -194,12 +195,15 @@ def _titles(folder: Path) -> dict[tuple[str, int], dict]:
             "draft": r["pr_is_draft"] == "True"} for r in csv.DictReader(rows)}
 
 
-def _read(folder: Path, refs: set[tuple[str, int]]) -> dict[tuple[str, int], dict]:
-    prs = {}
+def _read(folder: Path, refs: set[tuple[str, int]]) -> tuple[dict[tuple[str, int], dict],
+                                                              dict[str, int]]:
+    prs, newest = {}, {}
     with (folder / FILES[0]).open(newline="", encoding="utf-8") as rows:
         for r in csv.DictReader(rows):
             repo = "/".join(r["pr_url"].split("/")[3:5])
-            if (repo.lower(), int(r["pr_number"])) not in refs:
+            key = (repo.lower(), int(r["pr_number"]))
+            newest[key[0]] = max(newest.get(key[0], 0), key[1])
+            if key not in refs:
                 continue
             total, resolved = r["pr_review_thread_count"], r["pr_resolved_thread_count"]
             prs[repo.lower(), int(r["pr_number"])] = {
@@ -216,7 +220,7 @@ def _read(folder: Path, refs: set[tuple[str, int]]) -> dict[tuple[str, int], dic
                 "decision": r["pr_review_decision"] or None, "reviews": [], "moved": None}
     by_name = {(repo.rpartition("/")[2], str(number)): pr for (repo, number), pr in prs.items()}
     if not prs:
-        return prs
+        return prs, newest
     with (folder / FILES[1]).open(newline="", encoding="utf-8") as lines:
         # Positions, not a dict for each row: nearly all of a hundred thousand are skipped.
         rows = csv.reader(lines)
@@ -236,4 +240,4 @@ def _read(folder: Path, refs: set[tuple[str, int]]) -> dict[tuple[str, int], dic
                 pr["moved"] = moved(r[text])
     for pr in prs.values():
         pr["reviews"].sort(key=lambda r: r["at"])
-    return prs
+    return prs, newest
