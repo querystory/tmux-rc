@@ -120,7 +120,7 @@ new tab. Share a link from another app into a pane and the list asks which pane
 <p align="center">
   <img src="docs/img/mobile-copy-block.png" alt="A pane's Overview on the phone with From the terminal: a commit command and a push command, each in a code block with a Copy button" width="240">
   <img src="docs/img/mobile-attach.png" alt="The phone composer with a file attached: a checkout-trace.zip chip in the message box, ready to send to the pane" width="240">
-  <img src="docs/img/mobile-new-session.png" alt="The New session sheet on the phone: Session, Chat and Voice at the top, a session picker, then Claude, Codex, OpenCode, omp, Gemini, Antigravity and Shell, each with a + button" width="240">
+  <img src="docs/img/mobile-new-session.png" alt="The New session sheet on the phone: Session, Chat and Voice at the top, a session picker, then Claude, Codex, OpenCode, omp, Freehand, Gemini, Antigravity and Shell, each with a + button" width="240">
 </p>
 
 Switch a pane to the **Terminal** tab for the live screen, plus a key row for the
@@ -230,7 +230,7 @@ key** rather than developer ADC (which expires and needs a browser reauth — se
 does not expand `~` (`.env.example` has the mint command).
 
 **Live Mode (voice) with GPT-Live:** set `OPENAI_API_KEY` and `TMUXRC_LIVE_MODE=1`, and
-voice uses `gpt-live-1.1` by default. Without the key it
+voice uses `gpt-live-1.2` by default. Without the key it
 falls back to Gemini on Vertex ([details](docs/design/live-mode.md#gpt-live)).
 
 ```bash
@@ -385,7 +385,7 @@ to the model unchanged (for example `ko`, `Korean`, `한국어`).
 | `GOOGLE_CLOUD_PROJECT` | — | GCP project for Vertex, the alternative to `GEMINI_API_KEY`; when set, Vertex is used |
 | `GOOGLE_APPLICATION_CREDENTIALS` | — | absolute path to the Vertex service-account key ([why](docs/design/durable-vertex-auth.md)) |
 | `VERTEX_AI_REGION_GEMINI` | `global` | Vertex region |
-| `TMUXRC_GEMINI_MODEL` | `gemini-3.1-flash-lite` | the classifier model |
+| `TMUXRC_GEMINI_MODEL` | `gemini-3.1-flash-lite` | the classifier model. A comparison's quick read uses `gemini-3.8-flash` instead (its box says about what one costs), or a compatible endpoint's own model where one is set |
 | `TMUXRC_LLM_API` | unset | `openai` for Chat Completions or `anthropic` for Messages. With these settings unset or blank, the classifier uses Vertex or AI Studio |
 | `TMUXRC_LLM_BASE_URL` | unset | API base URL including any path prefix |
 | `TMUXRC_LLM_MODEL` | unset | model ID as advertised by the configured endpoint |
@@ -394,6 +394,7 @@ to the model unchanged (for example `ko`, `Korean`, `한국어`).
 | `TMUXRC_LLM_TIMEOUT_MS` | `20000` | HTTP timeout in milliseconds. The overall call deadline adds 10 seconds |
 | `TMUXRC_NO_LLM` | unset | `1` runs heuristics-only (no model calls) |
 | `TMUXRC_SUMMARY_LANGUAGE` | unset (English) | language for model-written summaries: any BCP-47 tag or language name. Built in: English, German, French, Spanish, Japanese, Simplified Chinese, Traditional Chinese and Portuguese; other values pass through unchanged |
+| `TMUXRC_SUMMARY_UNVIEWED_S` | unset (300) | seconds between session-summary rereads of a busy pane while nobody has the app open and visible; under 300 keeps 300 |
 | `TMUXRC_TARGET` | unset (all panes) | watch one pane: a pane id (`%3`) or `session:window[.pane]` by index. The derived labels `.env.example` describes also work; a card's title does not |
 | `TMUXRC_TMUX_SOCKET` | unset (default server) | a `tmux -L` socket name, for a dev daemon that must not touch your real server |
 | `TMUXRC_HOST` / `TMUXRC_PORT` | `127.0.0.1` / `18030` | HTTP bind |
@@ -405,12 +406,12 @@ to the model unchanged (for example `ko`, `Korean`, `한국어`).
 | `TMUXRC_API_DOCS` | unset | `1` serves `/apidocs` and `/apiredoc` (they load third-party JS); `/openapi.json` is always on |
 | `TMUXRC_DOCS_DIR` | `docs-site/serve` beside the package | the built docs site served at `/docs/` (`make docs`); absent = no Docs button |
 | `TMUXRC_ENTER_SETTLE_S` | `0.3` | pause between typed text and the Return that submits it; agent TUIs read a Return inside a paste burst as a newline. Raise it if a TUI swallows submits, `0` disables |
-| `TMUXRC_LAUNCHERS` | Claude, Codex, OpenCode, omp, Freehand, Gemini, Antigravity, Shell | New session entries, inline JSON or a path to it: `[{"label":"Codex (high)","command":"codex -c model_reasoning_effort=high","icon":"codex"}]`. `icon`: a built-in logo (claude/codex/gemini/antigravity/opencode/omp/freehand/shell) or an image URL; `provider` (`claude`/`codex`) picks whose [accounts](docs/design/agent-accounts.md) it runs on when the icon does not say |
+| `TMUXRC_LAUNCHERS` | Claude, Codex, OpenCode, omp, Freehand, Gemini, Antigravity, Grok, Shell | New session entries, inline JSON or a path to it: `[{"label":"Codex (high)","command":"codex -c model_reasoning_effort=high","icon":"codex"}]`. `icon`: a built-in logo (claude/codex/gemini/antigravity/opencode/omp/freehand/grok/shell) or an image URL; `provider` (`claude`/`codex`) picks whose [accounts](docs/design/agent-accounts.md) it runs on when the icon does not say; `models` (a list) replaces the ones a [side-by-side run](docs/design/side-by-side.md) offers |
 | `TMUXRC_LIVE_MODE` | unset (off) | `1` enables Chat and Voice ([Live Mode](docs/design/live-mode.md)) |
 | `TMUXRC_LIVE_REGION` | `us-central1` | Vertex region for voice models (needs one that serves them; not `global`) |
 | `TMUXRC_LIVE_MODELS` | Gemini 2.5 voice on Vertex, plus the chat defaults | the models Chat and Voice offer, inline JSON or a path (`.env.example` has the shape, backends and rates) |
 | `GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `AZURE_OPENAI_API_KEY` + `AZURE_OPENAI_ENDPOINT` | — | keys for the other Live backends, read from `~/.config/tmux-rc/openai.env`, never `.env`; a model whose key is missing is listed greyed with the reason |
-| `TMUXRC_GPT_LIVE_VOICE` / `TMUXRC_GPT_LIVE_BACKEND` | `marin` / `gpt-5.6-luna` | GPT-Live's voice and backend model; `OPENAI_API_KEY` makes GPT-Live 1.1 the default voice model ([details](docs/design/live-mode.md#gpt-live)); `TMUXRC_GPT_LIVE_{INPUT,CACHED,OUTPUT}_PER_M` price a backend override |
+| `TMUXRC_GPT_LIVE_VOICE` / `TMUXRC_GPT_LIVE_BACKEND` | `marin` / `gpt-5.6-luna` | GPT-Live's voice and backend model; `OPENAI_API_KEY` makes GPT-Live 1.2 the default voice model ([details](docs/design/live-mode.md#gpt-live)); `TMUXRC_GPT_LIVE_{INPUT,CACHED,OUTPUT}_PER_M` price a backend override |
 | `TMUXRC_PUSH_SUBJECT` | `mailto:tmux-rc@openbus.io` | VAPID contact; a real `mailto:`, or Apple rejects delivery |
 | `TMUXRC_PUSH_ALLOWED_HOSTS` | Apple, Google, Mozilla, Microsoft relays | push endpoints accepted at subscribe, hosts or `.suffix`es |
 | `TMUXRC_SCRATCH_DIR` | unset (not served) | directory served read-only at `/scratch/` for agents' previews — [docs/scratch.md](docs/scratch.md) |
