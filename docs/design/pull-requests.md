@@ -18,10 +18,27 @@ is the part most likely to change.
 A search looks through all of them, the folded ones too, as a number is what people have in hand
 and it may be on any. It searches what the panes brought here, not GitHub.
 
-Each is one line that compares at a glance: lines added and removed, how long it has waited, the
-session to go back to, and the one move it needs. That drafts a line for the session, and only
-the user's tap in the send sheet sends it: the daemon merges nothing. A sentence opens under the
-line on a tap. Full cards were tried first and read as a wall of text.
+Each is one line that compares at a glance: lines added and removed and how long it has waited.
+A tap opens it on its one move and its session. The move drafts a line for the session, and only
+the user's tap in the send sheet sends it: the daemon merges nothing. Full cards were tried first
+and read as a wall of text.
+
+## Merging several at once
+
+A Ready line shows its session's agent as a small disc where the Ready pill was; inside the Ready
+group the pill only repeated the heading. Tapping the disc goes to the session. Holding a line
+starts select mode: the discs become ticks, a tap picks a line, and a bar above the tabs counts
+the picks and offers Merge. Lines that aren't Ready are dimmed and can't be picked. The confirm
+lists the picks under the session each goes to, so a wrong destination is seen before anything
+is sent; each pick then goes as its own message, the same one its Merge button sends, so there is
+one merge path to trust. Merge and the session name left the shut lines: the user's rule was that
+nothing takes width from the title.
+
+The other mocks lost on that rule or on reach. A to D put a tick column or a button beside every
+line, which narrowed every title for an action used a few times a day. F put an empty circle in
+the pill's place, which costs the same width as the disc but says nothing until tapped, and moves
+the session one tap deeper. G added nothing and relied on a hold alone, which nobody finds
+without a hint, and the hint is one more line on the page.
 
 ## What a change does
 
@@ -47,7 +64,7 @@ you card. A question is where the decision is made, and a link to GitHub there w
 go on. There it is text, never a shape: on a card a shape is an answer that gets sent, and drawn
 as one the line read as an action. The question keeps its own answers: a second Merge beside them would be two ways to say
 one thing. In a pane's overview a ready one has Merge, which asks the pane you are in, as any
-message typed there would go. A question is about the pull request it links and every one it names, the session's own or not, up to eight (the linked one leads, the rest follow in the question's order; its Needs you card lists those with an entry first, then the plain links): which PRs a question concerns is the model's judgement, since matching numbers in its words also caught counts and colours and missed PRs the session never touched. One with no entry is a plain link with its title where a lookup found one. One a bucket export shows does not exist is left out: it lists every pull request a repository has, so one it lacks, though it lists one of that repository opened after the question named it, is no pull request. A link the screen itself offers stays, as the screen's own.
+message typed there would go. A question is about the pull request it links and every one it names, the session's own or not, up to eight (the linked one leads, the rest follow in the question's order; its Needs you card lists those with an entry first, then the plain links): which PRs a question concerns is the model's judgement, since matching numbers in its words also caught counts and colours and missed PRs the session never touched. One with no entry is a plain link with its title where a lookup found one. One the export rules out (the same rule as the board's, once the board has read it) is left out. A link the screen itself offers stays, as the screen's own.
 
 Opened, an entry reads in the order a change is judged: lines, impact, the screen before and
 after, then its files, each opening on its changed lines. Those come out of local git one file at
@@ -68,8 +85,8 @@ It is where Merge goes, so it has to be one that knows the work. In order:
 2. **The session that opened it**, by the agent-history index, a subagent's counted
    as its parent's. The index links one to every session that touched it, so this is the first
    of them to have started, and none if even that began after the pull request did.
-3. **A pane that lists it**, only with no opener known. The line then says "listed in": a session
-   that surveys pull requests has them all on screen and wrote none of them.
+3. **A pane that lists it**, only with no opener known. Its session button then says "Listed in": a session that
+   surveys pull requests has them all on screen and wrote none of them.
 
 Where the opener has ended, its line opens to Resume it, and Merge is still there: what is ready
 can always be merged from its line. The send sheet then opens on the session last picked for
@@ -86,8 +103,8 @@ Not GitHub's API, whose quota a page that refreshes would keep drawing on. Inste
 - **An export** (`TMUXRC_PR_EXPORT`): two CSV files some job keeps fresh, `github_prs.csv` with a
   row for each pull request and `activity.csv` with one for each review and comment. It is a lookup by
   repository and number for what the panes brought, never a source of pull requests. A folder
-  is read when its files change; a bucket is looked at every fifteen minutes at most, and copied
-  when its files are new. The watcher's own lookup of titles reads the same export.
+  is read when its files change; a bucket is looked at every two minutes at most, and copied
+  only when its generation is new, so a look at an unchanged file costs one small request. The watcher's own lookup of titles reads the same export.
 - **Local git**, in the clones the panes work in or beside them: sizes, conflicts, and when the
   branch was last written to, after one ordinary fetch every five minutes at most. What the clones
   already hold is shown first, and they are fetched side by side after it: one whose login waits on
@@ -101,7 +118,30 @@ Not GitHub's API, whose quota a page that refreshes would keep drawing on. Inste
 
 Both only while someone looks. The export is minutes old, which the page says, and has no word
 on CI, which it says too rather than guess. The first answer is the panes' list as the watcher
-knows it, at once; the lookups fill it in, and the session index, the slowest, comes last.
+knows it, at once, less what the export was asked for, lacks and rules out (a bare "#N"
+of another repository filed under the pane's); the lookups fill it in, and the session index, the slowest, comes last.
+
+## After a merge
+
+A merge used to linger as Ready, with its button, long after it landed: the page learnt of it only
+from the export, which trails GitHub by the export job's own few minutes plus the time between two
+looks at the bucket (fifteen minutes then). Three sources now close that gap, fastest first.
+
+- **The send itself.** A draft "merge <link>" sent to any session, by a button or typed, marks that
+  pull request Merging on the daemon. It lives there rather than in the page because the daemon is
+  what fetches sooner for it, and so another device or a reload sees it too. It holds twenty
+  minutes, a merge queue's run with CI and a fetch after it; a merge the session could not do then
+  comes back as it was. It is held in memory only: after a restart git settles it within a minute.
+- **Local git.** A squash merge lands on the base as a commit whose subject ends "(#N)", and a
+  merge commit puts the branch's head in the base. Either, in the clone the page already fetches,
+  marks the pull request merged whoever merged it, without asking GitHub. While one is Merging its
+  clone is fetched every minute instead of every five, by the same fetch.
+- **The export**, looked at every two minutes, for what git can't see: a pull request closed
+  unmerged, or one whose repository has no clone here.
+
+Rejected: asking GitHub after each merge (the reason for the export is that the page never does),
+and dropping the line from the page the moment Merge is sent (a merge that fails, or waits in a
+queue, would vanish with nothing to say so).
 
 ## What "clean" means
 

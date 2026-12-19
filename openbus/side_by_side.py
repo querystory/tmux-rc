@@ -29,6 +29,7 @@ from . import (
     tmux,
     transcript,
 )
+from .agents import AGENTS
 
 logger = logging.getLogger(__name__)
 MOST = 4  # entries in a run: each is a full agent on the user's own plan, and a card on a phone
@@ -37,19 +38,6 @@ PROMPT_BYTES = 12_000  # tmux refuses a command over 16 KB, and the prompt trave
 MODELS_TTL = 600
 PROC = Path("/proc")
 RETRY, YOUNG = 60, 86400  # seconds between looks for an entry's transcript, and until when
-# How each agent takes an opening prompt and stays interactive (the flags before it), and
-# the arguments that make it list its own models. Every one of them takes `--model`.
-AGENTS = {
-    "claude": ([], ["-p", "--safe-mode", "--verbose", "--no-session-persistence",
-                    "--strict-mcp-config", "--input-format", "stream-json",
-                    "--output-format", "stream-json"]),
-    "codex": ([], ["debug", "models"]),
-    "freehand": ([], ["models"]),
-    "gemini": ([], ["--list-models", "--output-format", "json"]),
-    "omp": ([], ["models", "--json"]),
-    "opencode": (["--prompt"], ["models"]),
-    "antigravity": (["--prompt-interactive"], ["models"]),
-}
 # It opens on a word of ours: an agent reads an argument starting with "-", as a bullet list
 # does, as an option, and exits.
 PROMPT = ("Task:\n\n{prompt}\n\n---\nYou are in a new git worktree of this repository, on a branch "
@@ -191,7 +179,8 @@ def _git(cwd: str | Path, *args: str, env: dict | None = None, wait: float = 120
 
 def solo(entry: dict) -> str | None:
     """Why a launcher cannot join a run, or None."""
-    return None if entry["icon"] in AGENTS else "takes no opening prompt, so it can't be compared"
+    return None if "prompt" in AGENTS.get(entry["icon"], {}) else \
+        "takes no opening prompt, so it can't be compared"
 
 
 def home(repo: str) -> str:
@@ -238,22 +227,54 @@ def _changed(top: str | Path, untracked: str = "normal", *more: str,
                 f"--untracked-files={untracked}", *more, env=env).splitlines()
 
 
-def models(entry: dict, cwd: str) -> list[str]:
+def account(label: str, config: str | None, provider: str | None = None) -> str | None:
+    """The config dir of the account an entry asks for (accounts.py), None for whichever its
+    window's tmux session gives it. Refused once that account is gone or signed out, or if it
+    is not `provider`'s, when given."""
+    if config is None:
+        return None
+    profile = accounts.find(config, provider)
+    if not (profile and profile["signed_in"]):
+        raise ValueError(f"{label}: that account is no longer signed in here.")
+    return profile["dir"]
+
+
+def session_env(repo: str) -> dict[str, str]:
+    """The environment of the tmux session a run from `repo` opens in."""
+    if not tmux.server_running():
+        return tmux.server_env()
+    there = live.session_for(tmux.list_panes(), repo, home(repo))
+    return {**tmux.show_env(), **tmux.show_env(there)}
+
+
+def starts_on(repo: str, env: dict[str, str] | None = None) -> dict[str, str]:
+    """{provider: the config dir of the account an entry gets unless it asks for another}, in
+    `env`, else the one (session_env) a run from `repo` opens in, and its variable as set (""
+    unset): to Claude, ~/.claude named is another login than nothing set, though the dir is
+    the same. Empty with no tmux server: the user's tmux configuration may name one as it starts."""
+    if not tmux.server_running():
+        return {}
+    env = session_env(repo) if env is None else env
+    return {k: v for provider, var in accounts.ENV.items()
+            for k, v in ((provider, str(plan_usage.home(provider, env))),
+                         (var, env.get(var) or ""))}
+
+
+def models(entry: dict, cwd: str, config: str | None = None) -> list[str]:
     """The models a launcher may be given: those its configuration names, else those the
-    agent itself lists, run in that repository, whose own configuration may add some, and in
-    the environment of the tmux session a run from `cwd` opens in, so signed in to the same
-    account. Empty when it lists none: its default."""
+    agent itself lists, run in that repository, whose own configuration may add some, and on
+    the account at `config`, else in the environment of the tmux session a run from `cwd`
+    opens in, so signed in to the same one. Empty when it lists none: its default."""
     if entry.get("models"):
         return entry["models"]
-    if entry["icon"] not in AGENTS:
+    if "models" not in AGENTS.get(entry["icon"], {}):
         return []
     with contextlib.suppress(ValueError):  # no repository: create refuses it anyway
         cwd = _git(cwd, "rev-parse", "--show-toplevel").strip()  # what create opens near
-    if tmux.server_running():
-        there = live.session_for(tmux.list_panes(), cwd, home(cwd))
-        env = {**tmux.show_env(), **tmux.show_env(there)}
-    else:
-        env = tmux.server_env()
+    env = session_env(cwd)
+    if config:
+        env.pop(accounts.ENV[entry["provider"]], None)
+        env |= plan_usage.env_for(entry["provider"], Path(config))
     return _listed(entry["command"], entry["icon"], cwd, tuple(sorted(env.items())),
                    int(time.time() // MODELS_TTL))
 
@@ -263,9 +284,9 @@ def _listed(command: str, icon: str, cwd: str, env: tuple, _when: int) -> list[s
     # Claude's SDK initialization returns its picker. Close stdin after that one control
     # request: no user message, model turn, or session to resume.
     request = '{"type":"control_request","request_id":"1","request":{"subtype":"initialize"}}\n'
-    out = subprocess.run(mentions.argv(command, *AGENTS[icon][1]), capture_output=True, text=True,
-                         timeout=30, check=True, env=dict(env), cwd=cwd,
-                         input=request if icon == "claude" else "").stdout
+    out = subprocess.run(mentions.argv(command, *AGENTS[icon]["models"]),
+                         capture_output=True, text=True, timeout=30, check=True,
+                         env=dict(env), cwd=cwd, input=request if icon == "claude" else "").stdout
     if icon == "claude":
         for line in out.splitlines():
             event = json.loads(line)
@@ -284,12 +305,13 @@ def _listed(command: str, icon: str, cwd: str, env: tuple, _when: int) -> list[s
             if m.get("visibility", "list") == "list" and m.get("kind", "chat") == "chat"]
 
 
-def create(cwd: str, prompt: str, picks: list[tuple[dict, str | None]],
-           seen: tuple[str, int] | None = None) -> dict:
-    """Start a run: one worktree and window per (launcher, model). Every worktree exists
+def create(cwd: str, prompt: str, picks: list[tuple[dict, str | None, str | None]],
+           seen: tuple[str, int] | None = None, usual: dict[str, str] | None = None) -> dict:
+    """Start a run: one worktree and window per (launcher, model, account). Every worktree exists
     before any agent starts, so a failure there undoes them all with nothing lost; the
     record is saved before the windows open, so none is ever unaccounted for. `seen` is the
-    commit and count of uncommitted changes the user was shown: refused if either moved."""
+    commit and count of uncommitted changes the user was shown, and `usual` the accounts
+    (starts_on): refused if either moved."""
     if (over := len(prompt.encode()) - LONGEST) > 0:
         raise ValueError(f"The prompt is too long, by about {over} characters.")
     src, run_id = source(cwd), secrets.token_hex(4)
@@ -299,16 +321,30 @@ def create(cwd: str, prompt: str, picks: list[tuple[dict, str | None]],
                          "notes above, then start again.")
     folder = root() / run_id
     entries = []
-    for n, (launcher, model) in enumerate(picks, 1):
+    for n, (launcher, model, config) in enumerate(picks, 1):
         name = f"{n}-{launcher['icon']}"
         entries.append({"label": launcher["label"], "icon": launcher["icon"], "model": model,
                         # Flat: under "side-by-side/", a branch side-by-side would block them all.
                         "branch": f"side-by-side-{run_id}-{name}",
-                        "worktree": str(folder / f"{Path(src['repo']).name}-{name}")})
+                        "worktree": str(folder / f"{Path(src['repo']).name}-{name}"),
+                        **({"account": config} if config else {})})  # only one that was chosen
     run = {"id": run_id, "prompt": prompt, **{k: src[k] for k in ("repo", "base", "git", "from")},
            "created": time.time(), "entries": entries, "pick": None}
     # Held until each window is on record, as a pick, and so a Continue, would find no pane.
     with _LOCK:
+        for launcher, _, config in picks:  # again: the wait was not short
+            account(launcher["label"], config, launcher.get("provider", ""))
+        unasked = {launcher.get("provider") for launcher, _, config in picks if not config}
+        unasked |= {accounts.ENV[p] for p in unasked if p in accounts.ENV}
+        env = session_env(src["repo"])
+        # Empty once tmux has stopped: an account shown before then is a change too.
+        now = starts_on(src["repo"], env)
+        if usual and any(usual.get(k) != now.get(k) for k in unasked):
+            raise ValueError("The default account changed while this was open. Check which account "
+                             "each agent is on, then start again.")
+        # On that default, whatever the tmux session says by then; with no server yet, on what
+        # the user's tmux configuration says once the first window starts one.
+        at = {"env": env} if tmux.server_running() else {}
         made = []
         root().mkdir(mode=0o700, parents=True, exist_ok=True)
         folder.mkdir()  # outside the undo: if it exists it is another run's
@@ -325,8 +361,8 @@ def create(cwd: str, prompt: str, picks: list[tuple[dict, str | None]],
                     _git(src["git"], "update-ref", "-d", f"refs/heads/{e['branch']}", src["base"])
             shutil.rmtree(folder, ignore_errors=True)
             raise
-        for n, (launcher, model) in enumerate(picks):
-            started = _open(launcher, model, entries[n], n, prompt, src["repo"])
+        for n, (launcher, model, _) in enumerate(picks):
+            started = _open(launcher, model, entries[n] | at, n, prompt, src["repo"])
             try:
                 run = change(run_id, lambda r, n=n, s=started: r["entries"][n].update(s))
             except OSError:  # an agent the record can't name could never be found or closed from it
@@ -337,7 +373,7 @@ def create(cwd: str, prompt: str, picks: list[tuple[dict, str | None]],
 
 
 def _open(launcher: dict, model: str | None, entry: dict, n: int, prompt: str, repo: str) -> dict:
-    return _window(launcher, model, entry, n, repo, *AGENTS[launcher["icon"]][0],
+    return _window(launcher, model, entry, n, repo, *AGENTS[launcher["icon"]]["prompt"],
                    PROMPT.format(prompt=prompt)
                    + (REPORT.format(folder=folder) if (folder := report(entry)) else ""))
 
@@ -352,6 +388,12 @@ def _window(launcher: dict, model: str | None, entry: dict, n: int, repo: str,
     capture = {"capture": f"{n + 1}-{secrets.token_hex(3)}.exit"}
     command = ["sh", "-c", script, str(_exit_file(entry | capture)),
                *(["--model", model] if model else []), *args]
+    provider, env = launcher.get("provider"), entry.get("env")
+    if config := entry.get("account"):
+        command = accounts.command(provider, config, command)
+    elif env is not None and provider in accounts.ENV:
+        # As it is set: to Claude, ~/.claude named is another login than nothing set.
+        command = accounts.pinned(provider, env.get(accounts.ENV[provider]), command)
     # Numbered, and the model without its provider: a long one is cut where they differ.
     short = model.split("/")[-1] if model else ""
     name = f"{n + 1} {launcher['label']} {short}".strip()[:40]
@@ -365,11 +407,13 @@ def _window(launcher: dict, model: str | None, entry: dict, n: int, repo: str,
             if e.returncode == 124 or tmux.server_running():  # 124: tmux timed out
                 raise
             pane, at = live.open_window(name, command, entry["worktree"], repo, home(repo))
-        # The account its tmux session gives a Codex: its transcript is in there.
-        account = {"home": str(plan_usage.home("codex", {**tmux.show_env(), **tmux.show_env(at)}))
-                   } if launcher["icon"] == "codex" else {}
+        # The account a Codex runs on, its own or its tmux session's: its transcript is in there.
+        if env is None:
+            env = {**tmux.show_env(), **tmux.show_env(at)}
+        where = {"home": config or str(plan_usage.home("codex", env))
+                 } if launcher["icon"] == "codex" else {}
         return {"pane": pane, "birth": tmux.pane_pid(pane), "server": tmux.server_uid(),
-                "started": time.time(), **capture, **account}
+                "started": time.time(), **capture, **where}
     except Exception as e:  # noqa: BLE001 - the others still start, and this card says why
         # Not the exception itself: tmux's carries the command line, and so the prompt.
         logger.warning("side-by-side window failed: %s", type(e).__name__)
@@ -426,13 +470,15 @@ async def carry_on(run_id: str, n: int, launchers: list[dict], watcher) -> tuple
             return pane.id, "open"
         if not os.path.isdir(e["worktree"]):
             raise ValueError("Its folder is gone, so there is nothing to continue in.")
+        await asyncio.to_thread(account, e["label"], e.get("account"))  # or refused
         if e.get("session") and e["icon"] in agent_history.RESUMABLE:
             # Freehand keeps no list of what runs: whether anything does in its folder says.
             alone = e["icon"] == "freehand"
             if alone and (why := await asyncio.to_thread(_running, e["worktree"])):
                 raise ValueError(f"Not resumed: {why}.")
             got = await live.resume(e["session"], watcher, {}, near=run["repo"],
-                                    home=home(run["repo"]), model=e["model"], alone=alone)
+                                    home=home(run["repo"]), model=e["model"], alone=alone,
+                                    account=e.get("account"))
             if not got.get("pane_id"):
                 raise ValueError(f"Its session could not be resumed: {got['reason']}.")
             pane_id, how = got["pane_id"], "resumed"
@@ -445,6 +491,8 @@ async def carry_on(run_id: str, n: int, launchers: list[dict], watcher) -> tuple
             launcher = next((x for x in launchers if x["label"] == e["label"]), None)
             if not launcher:
                 raise ValueError(f"{e['label']} is no longer in the New session list.")
+            await asyncio.to_thread(account, e["label"], e.get("account"),
+                                    launcher.get("provider", ""))  # as the launcher is now
             args = ["--conversation", e["session"]] if e.get("session") else []  # Antigravity's
             opened = await asyncio.to_thread(_window, launcher, e["model"], e, n, run["repo"],
                                              *args)
@@ -620,6 +668,9 @@ def _sessions(entries: list[dict]) -> dict[str, dict]:
         if h]
     for home in dict.fromkeys(live_in and [*live_in, *accounts.codex_homes()]) or [None]:
         agent_history.reconcile(home)
+    for home in {e["account"] for e in entries if due.get(e["worktree"]) == "claude"
+                 and e.get("account") and not agent_history.scans(e["account"])}:
+        agent_history.reconcile(claude_home=home)
     found = {cwd: {"session": s["session_id"], "source": s.get("source")}
              for cwd, s in agent_history.first_in(due).items()}
     if "antigravity" in due.values():

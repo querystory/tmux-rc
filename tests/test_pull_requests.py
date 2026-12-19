@@ -72,7 +72,7 @@ def test_what_a_pr_waits_for(pr, git, state, why):
 
 def test_the_page_lists_what_a_pane_works_on_and_the_user_can_decide():
     assert [place(s, on_pane=True) for s in pull_requests.STATES] == [
-        "call", "ready", "more", "more", "more"]
+        "call", "ready", "more", "more", "more", "more"]
     assert {place(s, on_pane=False) for s in pull_requests.STATES} == {"more"}
 
 
@@ -215,6 +215,22 @@ def test_the_panes_prs_are_there_at_once_then_filled_in(world):
     assert card["size"] == {"code": [1, 0], "tests": [1, 0]} and card["pane"] == "%1"
 
 
+def test_a_merge_sent_shows_merging_until_its_squash_is_on_the_base(world):
+    """No GitHub call: the export still says open, git says it landed."""
+    world.pane(1, 2)
+    assert world.look()[1]["state"] == "ready"
+    world.board.merging(f"merge {link(1)}\n")
+    world.board.merging(f"merge it, {link(2)}")  # no merge line: nothing is noted
+    world.board.merging(f"merge {link(2)}{'9' * 5000}")  # a pasted mess sent: no error after
+    got = world.look()
+    assert (got[1]["state"], got[1]["group"], got[2]["state"]) == ("merging", "ready", "ready")
+    world.git("merge", "-q", "--squash", "bed-1")
+    world.git("commit", "-q", "-m", "Bed 1 (#1)")
+    world.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    assert sorted(world.look()) == [2]
+    assert world.board.read(world.states, None)["merging"] == {}
+
+
 def test_only_what_comes_from_the_panes_is_shown(world, tmp_path):
     """The export lists three open PRs; the third was opened by a session in no pane."""
     world.pane(1)
@@ -293,6 +309,24 @@ def test_one_the_export_does_not_have_shows_while_a_pane_has_it(world):
     assert (card["title"], card["why"]) == (f"{REPO}#8", "not in the export yet")
     world.states = []
     assert world.look() == {}
+
+
+def test_a_number_the_export_rules_out_for_the_panes_repository_is_not_shown(world):
+    """The model filed another repository's PR, written as a bare #3990, under the pane's own;
+    #4 is below the newest the export has, so an issue. #2000 may follow many issues."""
+    world.prs += [exported(3), exported(5), exported(4000, repo="example-org/orchard")]
+    world.write()
+    world.pane(4, 5, 8, 2000, 3990)
+    world.states[0]["prs"][0]["session"] = "worker"
+    assert sorted(world.look()) == [5, 8, 2000]
+    world.board._complete, world.board._found = False, {}  # nor in a first look, once it is read
+    world.states[0]["prs"].append({"repo": REPO, "number": 3})  # one named since: not yet asked
+    named = world.client.get("/api/prs").json()["prs"]
+    assert sorted(p["number"] for p in named) == [3, 5, 8, 2000]
+    # Hidden, not forgotten while a pane lists it: an export read half written loses nothing.
+    assert json.loads(world.board.store.read_text())[f"{REPO}#4"] == "worker"
+    world.states = []
+    assert list(world.look()) == [5]  # the export's own open one stays
 
 
 def test_an_export_that_is_gone_keeps_the_last_and_one_never_set_says_so(world, monkeypatch):

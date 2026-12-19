@@ -3,6 +3,7 @@ CORPUS integrity, with NO Vertex calls (stub llm_fns), so `make test` / CI prote
 harness itself without needing credentials or network. The live model runs are the
 harness's job; these tests keep its plumbing honest."""
 
+from openbus.agents import AGENTS
 from research.eval.harness import (
     _JUDGE_SYSTEM,
     Sample,
@@ -12,9 +13,7 @@ from research.eval.harness import (
 )
 
 _VALID_ACTIVITY = {"running", "waiting", "idle", "compacting", "quota_blocked"}
-_VALID_TOOL = {
-    "claude", "codex", "gemini", "antigravity", "opencode", "omp", "freehand", "shell", "unknown",
-}
+_VALID_TOOL = {*AGENTS, "shell", "unknown"}
 
 
 def _sample(**expected) -> Sample:
@@ -111,6 +110,13 @@ def test_an_optional_question_may_be_missed_but_not_misshapen():
     pinned = {"question": {"answer_style": "text", "options": ["go"], "optional": True}}
     assert not score_structured({"question": {"answer_style": "text", "options": []}}, pinned)[0]
     assert not score_structured({}, {"question": {"answer_style": "text"}})[0]
+
+
+def test_prompt_is_pins_the_quoted_line():
+    want = {"question": {"prompt_is": "Decisions for you:"}}
+    assert score_structured({"question": {"prompt": " Decisions for you:\n"}}, want)[0]
+    assert not score_structured({"question": {"prompt": "Run the trial?"}}, want)[0]
+    assert not score_structured({}, want)[0]
 
 
 def test_empty_question_dict_counts_as_present():

@@ -10,6 +10,7 @@ import path from "node:path";
 import { PHONE, STILL, WIDE, chat, pace, settle, start, startDemo } from "./demo_browser.mjs";
 
 const [out = ".screenshots", tree = process.cwd()] = process.argv.slice(2);
+const IS_BASE = process.env.TMUXRC_SHOT_SIDE === "base";
 const HD = { width: 1920, height: 1080 };
 // A wait a shot requires: its failure fails the run (the runner shoots past any other step error).
 const loud = (wait, what) => wait.catch((e) => { throw Object.assign(new Error(`${what}: ${e.message}`), { loud: true }); });
@@ -61,8 +62,8 @@ const SHOTS = [
   // The Fleet graph (docs/design/fleet-graph.md): the Worktree lens wide, the default on a phone, under its bar.
   ["wide-graph", WIDE, "light", "#view=graph", (page) => page.click('.fg-lenses [data-lens="worktree"]')],
   ["mobile-graph", PHONE, "dark", "#view=graph"],
-  ["wide-prs", WIDE, "light", "#view=prs", (page) => page.waitForSelector(".pr-card")],
-  ["mobile-prs", PHONE, "light", "#view=prs", (page) => page.waitForSelector(".pr-card")],
+  ["wide-prs", WIDE, "light", "#view=prs", (page) => page.waitForSelector(".prs-view .pr-entry")],
+  ["mobile-prs", PHONE, "light", "#view=prs", (page) => page.waitForSelector(".prs-view .pr-entry")],
   ["mobile-sessions", PHONE, "dark", "#view=dashboard", reach(".atlas-multiples")],
   ["wide-activity", WIDE, "light", "#view=dashboard", reach(".atlas-pulse", true)],
   ["mobile-activity", PHONE, "dark", "#view=dashboard", reach(".atlas-pulse", true)],
@@ -113,6 +114,7 @@ const SHOTS = [
   // app's viewer with the message box to its maker, and the daemon's own page.
   ["mobile-scratch", PHONE, "light", "#view=scratch", stillFrame],
   ["mobile-scratch-page", PHONE, "light", "#view=scratch", openScratch("ab-sweep-interim")],
+  ["mobile-scratch-quote", PHONE, "light", "#view=scratch", openScratch("ab-sweep-interim", "#viewer-quote", "article p")], // a sentence selected: its Quote chip
   ["mobile-scratch-dark", PHONE, "dark", "", scratch],
   ["wide-scratch", WIDE, "light", "#view=scratch", stillFrame],
   // New session's sheet, a file on the pane's composer, and a reply's code blocks with Copy.
@@ -126,7 +128,26 @@ const SHOTS = [
   ["wide-compare", WIDE, "light", "#view=compare", compareRun],
   ["mobile-attach", PHONE, "light", "#pane=%259", attachFile],
   ["mobile-copy-block", PHONE, "light", "#pane=%2510"],
+  // Snooze for Needs you: duration sheet on phone, snoozed pane overview, and desktop Snoozed group.
+  ["mobile-snooze-sheet", PHONE, "light", "#pane=%2548", openSnoozeSheet],
+  ["mobile-snoozed-pane", PHONE, "light", "#pane=%2548", snoozePane],
+  ["wide-snoozed", WIDE, "light", "#pane=%2548", snoozePane],
 ];
+
+async function openSnoozeSheet(page) {
+  if (IS_BASE && !await page.locator("#snooze-dialog").count()) return; // base tree predates snooze
+  await loud(page.click("#question-snooze"), "could not click Snooze button");
+  await loud(page.waitForSelector("#snooze-dialog[open]"), "snooze sheet did not open");
+}
+async function snoozePane(page) {
+  if (IS_BASE && !await page.locator("#snooze-dialog").count()) return; // base tree predates snooze
+  if (!await page.locator("#snooze-bar").isVisible()) {
+    await loud(page.click("#question-snooze"), "could not click Snooze button");
+    await loud(page.waitForSelector("#snooze-dialog[open]"), "snooze sheet did not open");
+    await loud(page.locator("#snooze-choices button", { hasText: "2 hours" }).click(), "could not pick 2 hours");
+  }
+  await loud(page.waitForSelector("#snooze-bar:not([hidden])"), "snooze bar did not appear");
+}
 
 // The gallery's badge and an updating page's bar spin: STILL again for the daemon's own page,
 // and for the app's frames of them (sandboxed, so the app's copy does not reach them).
@@ -162,12 +183,15 @@ async function attachFile(page) {
   await (await chooser).setFiles({ name: "checkout-trace.zip", mimeType: "application/zip", buffer: Buffer.from("demo") });
 }
 // A card's page in the app's viewer, its message box shown once the maker's pane is found.
-function openScratch(name) {
+// With `shows`, that control must show where the tree has it; `select`, that text selected first.
+function openScratch(name, shows, select) {
   return async (page) => {
     await (await stillFrame(page)).locator(`article[data-name="${name}"] h2 a`).click();
-    await stillFrame(page, "#scratch-viewer iframe");
+    const shown = await stillFrame(page, "#scratch-viewer iframe");
     await page.waitForSelector("#viewer-form:not([hidden])") // the shot is the reply box: no gallery in its place
       .catch((e) => { throw Object.assign(new Error(`no reply box: ${e.message}`), { loud: true }); });
+    if (select) await shown.locator(select).first().selectText();
+    if (shows && await page.$(shows)) await loud(page.waitForSelector(`${shows}:not([hidden])`), `no ${shows}`); // a base without it still shoots
   };
 }
 
@@ -247,6 +271,7 @@ const TWO_ACCOUNTS = [
   ["accounts-mobile-move", PHONE, "light", "#pane=%2513", moveMenu("#move-pane"), "#move-dialog"],
   ["accounts-mobile-moved", PHONE, "light", "#pane=%2513", moveMenu("#move-pane", "Exit the old pane"), "#move-dialog"],
   ["accounts-mobile-new-window", PHONE, "light", "", two(accountStep)],
+  ["accounts-mobile-compare-new", PHONE, "light", "", two(accountRun)],
   ["accounts-mobile-consent", PHONE, "light", "", two(chat("Tell e2e triage to rerun it headed", "#voice-log .propose .acct-badge"))],
   ["accounts-mobile-accounts", PHONE, "dark", "", two(async (page) => { await phoneSettings(page); await page.click("#accounts-open"); })],
   ["accounts-mobile-add", PHONE, "light", "", two(async (page) => { await phoneSettings(page); await page.click("#accounts-open"); await page.click("#acct-dialog [data-add]"); await page.fill("#acct-name", "Side project"); })],
@@ -308,6 +333,17 @@ function moveMenu(item, done) {
     if (item) { await page.click(item); await page.waitForSelector("#move-dialog[open]"); }
     if (done) { await page.click("#move-choices button"); await page.getByText(done).waitFor(); } // the demo's move succeeds
   };
+}
+
+// Compare agents with one agent on two accounts. A base from before the choice is shot as it is.
+async function accountRun(page) {
+  await composeRun(page);
+  for (const n of [0, 1]) await page.click(`#compare-picks [data-drop="0"]`);
+  for (const n of [0, 1]) await page.click('#launch-choices button:has-text("Claude")');
+  const accounts = page.locator("#compare-picks [data-account]");
+  if (await accounts.count()) await accounts.nth(1).selectOption({ label: "Personal" });
+  for (const n of [0, 1]) await page.selectOption(`#compare-picks [data-model="${n}"]`, { index: 1 });
+  await page.locator("#compare-prompt").blur();
 }
 
 // Once the accounts have arrived (after the panes), the step. A base from before accounts

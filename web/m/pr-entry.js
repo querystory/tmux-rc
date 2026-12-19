@@ -4,7 +4,7 @@
 // (prs.js), in a pane's overview (app.js) and on a question that asks about one (sidebar.js).
 import { esc } from "/m/pane-model.js";
 
-const TONES = { call: "call", ready: "ok", fix: "bad", wait: "wait", notlive: "" };
+const TONES = { call: "call", ready: "ok", fix: "bad", wait: "wait", merging: "wait", notlive: "" };
 const FILES = 8; // listed at once, the rest a tap away
 const KEPT_MS = 60000, FIRST_MS = 5000; // between two asks about a PR outside its page
 
@@ -63,18 +63,18 @@ export function setupPrEntries({ request, html, text, repaint }) {
     const rest = p.changed.slice(FILES), left = p.files - p.changed.length;
     return `<p class="muted">${esc(footprint(p))}${link}</p>${p.changed.slice(0, FILES).map(row).join("")}${rest.length ? `<details class="pr-rest" data-k="/rest"><summary>${rest.length} more files</summary>${rest.map(row).join("")}</details>` : ""}${left && p.changed.length ? `<p class="muted">${left} more, not listed here</p>` : ""}`;
   }
-  // `own` is the page's own markup on it: its session (`from`), its button (`act`), and `foot`.
+  // `own` is the page's own markup on it: its session or button (`from`), what stands for its state (`pill`), and its moves atop the opened line (`acts`).
   function draw(p, isOpen, own) {
     const { code, tests, docs, all } = p.size;
     const sum = total(p.size);
     const row = `<div class="pr-row"><button type="button" class="pr-name" data-pr-open aria-expanded="${isOpen}"><span class="muted"><span class="pr-wide">${esc(p.repo.split("/")[1])}</span>#${p.number}</span> <b>${esc(p.title)}</b></button>
-      <span class="pr-meta"><span class="pr-s ${TONES[p.state] ?? (p.label === "Open" ? "ok" : "")}">${esc(words[p.state] || p.label)}</span><span class="pr-all">${sum ? lines(sum) : ""}</span><span class="pr-wide pr-code">${code || all ? lines(code || all) : ""}</span><span class="pr-wide pr-tests">${tests ? lines(tests) : ""}</span><span class="pr-wide pr-docs">${docs ? lines(docs) : ""}</span><span class="pr-wait muted"></span><span class="pr-from">${own.from || ""}</span></span>
-      ${chips(p).length ? `<span class="pr-chips">${chips(p).map((c) => `<span class="${GOOD.includes(c) ? "good" : ""}">${esc(c)}</span>`).join("")}</span>` : ""}${p.shots[0] ? `<span class="pr-thumb">${pair(p.shots[0]).map((side) => img(p, side, p.shots[0][0])).join("")}</span>` : ""}<span class="pr-do">${own.act || ""}</span></div>`;
+      <span class="pr-meta">${own.pill || `<span class="pr-s ${TONES[p.state] ?? (p.label === "Open" ? "ok" : "")}">${esc(words[p.state] || p.label)}</span>`}<span class="pr-all">${sum ? lines(sum) : ""}</span><span class="pr-wide pr-code">${code || all ? lines(code || all) : ""}</span><span class="pr-wide pr-tests">${tests ? lines(tests) : ""}</span><span class="pr-wide pr-docs">${docs ? lines(docs) : ""}</span><span class="pr-wait muted"></span><span class="pr-from">${own.from || ""}</span></span>
+      ${chips(p).length ? `<span class="pr-chips">${chips(p).map((c) => `<span class="${GOOD.includes(c) ? "good" : ""}">${esc(c)}</span>`).join("")}</span>` : ""}${p.shots[0] ? `<span class="pr-thumb">${pair(p.shots[0]).map((side) => img(p, side, p.shots[0][0])).join("")}</span>` : ""}<span class="pr-do"></span></div>`;
     if (!isOpen) return row;
     const link = `<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${esc(p.repo)}#${p.number} on GitHub</a>`;
     if (!p.state) return `${row}<div class="pr-body">${files(p, ` · ${link}`)}</div>`;
-    return `${row}<div class="pr-body"><p>${[["Code", code || all], ["Tests", tests], ["Docs", docs]].filter(([, n]) => n).map(([kind, n]) => `${kind} ${lines(n)}`).join(" · ")}</p><p class="pr-late"></p>${effects(p)}${screens(p)}${files(p)}
-      <p class="muted"><b>${esc(words[p.state])}:</b> ${esc(p.why)} · CI: not in this data · ${link}</p>${own.foot || ""}</div>`;
+    return `${row}<div class="pr-body">${own.acts || ""}<p>${[["Code", code || all], ["Tests", tests], ["Docs", docs]].filter(([, n]) => n).map(([kind, n]) => `${kind} ${lines(n)}`).join(" · ")}</p><p class="pr-late"></p>${effects(p)}${screens(p)}${files(p)}
+      <p class="muted"><b>${esc(words[p.state])}:</b> ${esc(p.why)} · CI: not in this data · ${link}</p></div>`;
   }
   // Whether each thing inside an entry is unfolded, kept apart from its node: a list that draws
   // anew makes another, and must not shut the file being read.
@@ -131,5 +131,7 @@ export function setupPrEntries({ request, html, text, repaint }) {
     repaint();
     if (data && !data.complete) setTimeout(repaint, FIRST_MS);
   }
-  return { paint, at, states: (s) => { words = s; } };
+  // Ask again at the next paint, as after a merge sent: a PR shown here may be Merging now.
+  const forget = () => { for (const had of known.values()) had.until = 0; repaint(); };
+  return { paint, at, forget, states: (s) => { words = s; } };
 }

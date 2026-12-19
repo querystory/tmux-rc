@@ -8,7 +8,7 @@ from openbus.pr_export import Export
 ROW = ("repo_name,pr_number,pr_url,pr_title,pr_state,pr_author,pr_created_at,pr_is_draft,"
        "pr_base_branch,pr_head_branch,pr_additions,pr_deletions,pr_review_thread_count,"
        "pr_resolved_thread_count,pr_requested_reviewers,pr_review_decision\n"
-       "garden,1,https://github.com/example-org/garden/pull/1,Bed,OPEN,sam,2025-12-31T00:00:00Z,False,main,bed,1,0,"
+       "garden,1,https://github.com/example-org/garden/pull/1,Bed,OPEN,sam,2026-01-01T00:00:00Z,False,main,bed,1,0,"
        ",,[],\n")
 EVENTS = ("event_id,repo_name,parent_type,parent_number,event_type,actor,event_at,detail,url,text\n"
           "1,garden,pr,1,reviewed,ana,2026-01-01T00:00:00Z,APPROVED,,\n"
@@ -128,28 +128,25 @@ def test_a_panes_pr_links_take_their_titles_from_it(bucket, monkeypatch):
         pr_titles.fetch_pr("example-org/garden", 1)
 
 
-def test_an_export_newer_than_a_prs_name_disproves_one_it_lacks(bucket, monkeypatch):
-    """A bare #N put on the pane's repository though it was another's: no such PR there. Only
-    a PR of that repository opened after the name was seen shows the snapshot is newer."""
+def test_a_pr_the_export_rules_out_is_missing_once_the_board_has_read_it(bucket, monkeypatch):
+    """A bare #N put on the pane's repository though it was another's (Export.ruled_out)."""
     monkeypatch.setattr(pr_export, "shared", lambda: bucket.export)
-    opened = 1767139200.0  # #1's; the file was published a day later
-    assert pr_titles.fetch_pr("example-org/garden", 2, None, opened - 1) == {
+    named = pr_export.when("2026-01-01T00:00:00Z") - 1  # before the newest it lists opened
+    assert pr_titles.fetch_pr("example-org/garden", 2, None, named) is None  # not read yet
+    assert pr_titles.fetch_pr("example-org/garden", 1, None, named)["title"] == "Bed"
+    bucket.export.look_up(REFS)
+    assert pr_titles.fetch_pr("example-org/garden", 2, None, named) == {
         "title": None, "state": "MISSING"}
-    # Named after the newest PR it lists but before it was published: maybe collected earlier.
-    assert pr_titles.fetch_pr("example-org/garden", 2, None, opened + 1) is None
-    assert pr_titles.fetch_pr("example-org/garden", 2) is None  # named when, unknown
-    assert pr_titles.fetch_pr("example-org/elsewhere", 2, None, opened - 1) is None  # not covered
-    assert pr_titles.fetch_pr("example-org/garden", 1, None, opened - 1)["title"] == "Bed"
+    assert pr_titles.fetch_pr("example-org/garden", 2, None, named + 2) is None  # maybe new
+    assert pr_titles.fetch_pr("example-org/garden", 1, None, named)["title"] == "Bed"
 
 
-def test_a_bad_date_proves_nothing_and_takes_no_title_away(bucket, monkeypatch):
-    monkeypatch.setattr(pr_export, "shared", lambda: bucket.export)
-    for row in (ROW.replace("2025-12-31T00:00:00Z", "soon"),  # nor does no date at all
-                ROW.replace("pr_created_at,", "pr_opened,")):
-        monkeypatch.setitem(globals(), "ROW", row)
-        bucket.export = Export(bucket.export.cache.with_name(str(len(bucket.copied))))
-        assert pr_titles.fetch_pr("example-org/garden", 1)["title"] == "Bed"
-        assert pr_titles.fetch_pr("example-org/garden", 2, None, 1.0) is None
+def test_a_half_written_export_keeps_the_titles_it_had(bucket, monkeypatch):
+    assert bucket.export.title("example-org/garden", 1)["title"] == "Bed"
+    monkeypatch.setitem(globals(), "ROW", ROW + "garden,2,https://github.com/example-org/garden/pull/2\n")
+    bucket.generation, bucket.now = 2, bucket.now + 3600
+    assert bucket.export.title("example-org/garden", 1)["title"] == "Bed"
+    assert "github_prs.csv" in bucket.copied[1:]  # it was read again, and failed
 
 
 def test_a_bucket_out_of_reach_is_an_error_to_show(bucket, monkeypatch):
@@ -193,3 +190,20 @@ def test_a_bucket_that_refuses_is_not_asked_again_at_once(monkeypatch, tmp_path)
         with pytest.raises(OSError, match=r"403|not asked again"):
             export.look_up({("org/app", 1)})
     assert len(asked) == 1
+
+
+def test_a_bucket_rules_out_a_number_named_before_its_repositorys_newest_opened(bucket):
+    """#1 opened at NEW is listed and #2 isn't: named before then, it is no PR of garden. With
+    no time, #2 past #1 may be new; a folder's file proves nothing by its time."""
+    bucket.export.look_up(REFS)
+    new, garden = pr_export.when("2026-01-01T00:00:00Z"), "example-org/garden"
+    assert bucket.export.ruled_out(garden, 2, since=new - 1)
+    assert not bucket.export.ruled_out(garden, 2, since=new + 1)
+    assert not bucket.export.ruled_out(garden, 2)
+    bucket.export.source = "~/export"
+    assert not bucket.export.ruled_out(garden, 2, since=new - 1)
+    bucket.export.source, bucket.export.newest["example-org/orchard"] = "gs://b", (4, "")
+    bucket.export.newest[garden] = (1, "2026-01-0")  # half a date: the numbers decide
+    assert bucket.export.ruled_out(garden, 3, since=new + 1)  # nearer orchard's #4
+    bucket.export.newest[garden] = (1, "2026-01-01T00:00:00Z")  # a date overrides that guess
+    assert not bucket.export.ruled_out(garden, 3, since=new + 1)
