@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { FILTERS } from "../web/m/pane-model.js";
 import { dropOneShots, formatHash, historyMode, linkDraft, parseHash, scratchUrl } from "../web/m/url-state.js";
 
 test("every addressable state round-trips", () => {
@@ -46,6 +47,9 @@ test("the filters are comma lists: a union within each, old single values still 
   assert.equal(formatHash({ filter: ["working", "finished"], acct: ["claude-work", "claude-personal"] }), "filter=working,finished&acct=claude-work,claude-personal");
   assert.deepEqual(parseHash("#filter=finished,working&acct=claude-work,claude-personal"), { ...parseHash(""), filter: ["working", "finished"], acct: ["claude-work", "claude-personal"] });
   assert.deepEqual(parseHash("#filter=working,bogus,working,").filter, ["working"]);
+  // Every section the list can filter by survives the address bar.
+  const all = { ...parseHash(""), filter: Object.keys(FILTERS) };
+  assert.deepEqual(parseHash(`#${formatHash(all)}`).filter, all.filter);
   assert.deepEqual(parseHash("#filter=attention&acct=work"), { ...parseHash(""), filter: ["attention"], acct: ["work"] });
   assert.deepEqual(parseHash("#acct=work,work").acct, ["work"]);
   // A key with its own comma (or %) is one item, however the list is joined.

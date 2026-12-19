@@ -53,7 +53,7 @@ ROWS = """\
 3|omp|idle|changelog bot|1h||Opened a draft entry for 0.15.
 3|opencode|idle|api reference regen|3h||Reference rebuilt, no broken links.
 3|shell|idle|zsh ~/src/docs|1d||Idle at the prompt.
-4|claude|idle|alert tuning|11m||Raised the build-02 disk alert to 90%. Paging is quiet.
+4|antigravity|idle|alert tuning|11m||Raised the build-02 disk alert to 90%. Paging is quiet.
 4|codex|run|cost report|now||Pulling last month's billing export.
 4|opencode|idle|log triage|3h||No new errors since the last check.
 4|claude|idle|pager rota sync|4h||Rota synced through next Friday.
@@ -149,6 +149,9 @@ PLANS = [
                                        ("7d Fable", 7 * 86400, 1 - 7.5 / 168, 52)]),
     ("codex", "~/.codex", SESSIONS, [("7d", 7 * 86400, 1 - 127 / 168, 40)]),
 ]
+# The Antigravity login the "alert tuning" pane runs on, keyed by its settings dir (no email).
+AGY = ("antigravity", "~/.gemini/antigravity-cli", ["ops"],
+       [("5h Gemini", 5 * 3600, 1 - 70 / 300, 100), ("7d Gemini", 7 * 86400, 1 - 50 / 168, 46)])
 # The two-account state (TMUXRC_DEMO_ACCOUNTS=2): a personal Claude plan beside the work
 # one, its default in two sessions. Named by label, as accounts.profiles() names them.
 PERSONAL = ("claude", "~/.claude-personal", ["research", "docs"],
@@ -163,7 +166,7 @@ USAGE_DAYS = 45
 FIVE_HOUR_STARTS = (7.5, 13, 18.5)  # o'clock, UTC
 PROFILES = {"~/.claude": ("Work", "Example Org", "Team", 0),
             "~/.claude-personal": ("Personal", "Sam Rivera", "Max", 1),
-            "~/.codex": ("Codex", "", "", 2)}
+            "~/.codex": ("Codex", "", "", 2), AGY[1]: ("Antigravity", "", "", 3)}
 
 
 # The add-account flow's new account (its sign-in window is sign_in_pane()).
@@ -407,8 +410,10 @@ DETAIL = {
     "lint autofix": {"copyables": [
         {"label": "Commit", "text": 'git commit -am "Lint: fix 38 warnings across 9 files"'},
         {"label": "Push", "text": "git push -u origin lint-autofix"}]},
+    # An agy pane on its personal login, its 5h Gemini pool spent and its credits off (AGY):
+    # the card names why and offers the gcloud launcher (demo_server's ADC_LAUNCHER).
     "alert tuning": {"activity": "quota_blocked", "resets": "4:10pm",
-                     "headline": "Usage limit reached; continuing automatically at 4:10pm",
+                     "headline": "Quota exhausted for the Gemini models; resets at 4:10pm",
                      "status_line": "Paused mid-way through tuning the disk alerts"},
     "cost report": {"activity": "compacting", "headline": "Compacting the conversation",
                         "status_line": "Compacting the conversation", "context_pct": 94},
@@ -442,7 +447,8 @@ EVENTS = {
 _UNITS = {"m": 60, "h": 3600, "d": 86400}
 # Stale sessions (openbus/stale.py): idle Claude panes nobody has used for days, days idle and
 # MB held each; one already stopped; and the memory reading the dashboard warns on.
-STALE_PANES = {"paper notes": (9, 412), "k8s upgrade notes": (12, 338), "rss digest": (8, 296)}
+STALE_PANES = {"paper notes": (9, 412), "k8s upgrade notes": (12, 338), "rss digest": (8, 296),
+               "dns cleanup": (10, 367), "launch email": (15, 321)}
 # The model's verdict on each (stale.verdict), and the PRs each worked on with their states.
 VERDICTS = {
     "k8s upgrade notes": ({"verdict": "done", "reason": "Checklist merged; you said thanks",
@@ -459,6 +465,16 @@ VERDICTS = {
                      "about": "Notes on a paper about queueing in web services.",
                      "ask": "Summarise sections 3 and 4.",
                      "answer": "Summarised both and offered to do section 5 next."}, []),
+    "dns cleanup": ({"verdict": "done", "reason": "Records removed; PR merged",
+                     "about": "Removing DNS records that pointed at retired hosts.",
+                     "ask": "Remove the ones nothing resolves any more.",
+                     "answer": "Removed 9 records; the change was merged."},
+                    [{"repo": "example-org/infra", "number": 207, "state": "MERGED",
+                      "title": "Remove 9 stale DNS records"}]),
+    "launch email": ({"verdict": "done", "reason": "Copy sent; you said it went out",
+                      "about": "The announcement email for the 0.15 launch.",
+                      "ask": "Send the final copy for review.",
+                      "answer": "Sent. You replied that it went out on Tuesday."}, []),
 }
 STOPPED = [{"session_id": "5e1f0c2a-7b3d-4c8e-9a6f-2d4b8e1c7a90", "cwd": "/work/notes",
             "title": "reading list", "stopped_at": NOW - 2 * 3600, "rss": 287_000_000,
@@ -485,6 +501,114 @@ def stale_read(session_id: str, n: int, panes) -> dict:
     v = pane["stale"]["verdict"] if pane else None
     said = [("user", v["ask"]), ("assistant", v["answer"])] if v else STOPPED_TURNS
     return {"turns": said[-n:], "more": len(said) > n}
+
+
+# The files some pull requests change, and what one of them opens on (openbus/pr_lines.py).
+PR_FILES = {412: [["src/cart/coupon.ts", 18, 6], ["tests/e2e/coupon.spec.ts", 31, 12]],
+            413: [["payments/refunds.py", 96, 11], ["payments/ledger.py", 14, 3],
+                  ["tests/test_refunds.py", 71, 0]],
+            414: [["src/orders/RefundButton.tsx", 54, 0], ["src/orders/OrderPage.tsx", 9, 2]]}
+PR_DIFFS = {"src/cart/coupon.ts": [
+    "@@ -12,4 +12,5 @@ export async function applyCoupon(code: string) {",
+    "   const frame = paymentFrame();", "-  await frame.load();",
+    "+  await frame.ready({ timeout: SLOW_FRAME_MS });",
+    "+  if (!frame.open) throw new FrameClosed(code);",
+    "   return frame.post({ coupon: code });"], "tests/e2e/coupon.spec.ts": [
+    '@@ -8,3 +8,3 @@ test("applies a coupon before payment", async ({ page }) => {',
+    '-  await page.waitForLoadState("networkidle");',
+    '+  await page.frameLocator("#payment").waitFor();',
+    '   await page.fill("#coupon", "SPRING");']}
+PR_DIFF = [
+    "@@ -40,5 +40,6 @@ def refund(order, amount):", "     paid = ledger.total(order)",
+    "-    if amount != paid:", '-        raise ValueError("only full refunds")',
+    "+    if amount > paid - ledger.refunded(order):",
+    '+        raise ValueError("more than is left to refund")',
+    "+    ledger.record(order, -amount)",
+    "     return gateway.refund(order.charge, amount)"]
+
+
+def pr_diff(path):
+    return {"more": 0, "lines": PR_DIFFS.get(path, PR_DIFF)}
+
+
+def pr_lines(prs):
+    return {f"https://github.com/{pr['repo']}/pull/{pr['number']}": {
+        "at": "demo", "files": PR_FILES[pr["number"]]} for pr in prs if pr["number"] in PR_FILES}
+
+
+# Side-by-side runs (openbus/side_by_side.py): one harness on two models, and another one,
+# two of them done with their reports in scratch (SCRATCH) and one still at work; and an
+# older run, so the view lists them.
+_RUN = "3c9e51d0"
+
+
+def _run_entry(n: int, icon: str, label: str, model: str | None, ran: str, pane: int,
+               cost: str | None = None, run: str = _RUN, repo: str = "shop-api") -> dict:
+    return {"label": label, "icon": icon, "model": model, "ran": ran, "cost": cost,
+            "branch": f"side-by-side-{run}-{n}-{icon}",
+            "worktree": f"/work/side-by-side/{run}/{repo}-{n}-{icon}",
+            "pane": f"%{pane}", "birth": None, "started": NOW - 1500}
+
+
+def side_by_side_runs() -> list[dict]:
+    titles = [line.split("|")[3] for line in ROWS.splitlines()]
+    def entry(n: int, icon: str, label: str, model: str | None, ran: str, title: str,
+              *more) -> dict:
+        return _run_entry(n, icon, label, model, ran, titles.index(title) + 1, *more)
+    return [{"id": "8a41f2c7", "prompt": "Make every heading in the reference pages linkable.",
+             "repo": "/work/docs-site", "base": "52e0b7a913", "from": "main", "uncommitted": 0,
+             "created": NOW - 10800, "pick": 0, "entries": [
+                 entry(1, "opencode", "OpenCode", None, "Large 2", "api reference regen", None,
+                       "8a41f2c7", "docs-site"),
+                 entry(2, "omp", "omp", None, "Small 2", "changelog bot", None, "8a41f2c7",
+                       "docs-site")]},
+            {"id": _RUN, "prompt": ("Importing an empty CSV throws. Make it import zero rows, "
+                                    "and add a test."),
+             "repo": "/work/shop-api", "base": "7be41c09d2", "from": "main", "uncommitted": 0,
+             "created": NOW - 1500, "pick": None, "entries": [
+                 entry(1, "opencode", "OpenCode", "example/large-2", "Large 2", "log triage",
+                       "$0.31") | {
+                           "name": "Empty CSV import fix",
+                           "work": {"seconds": 372, "tokens": 118_400}},
+                 entry(2, "opencode", "OpenCode", "example/small-2", "Small 2",
+                       "invoice parser", "$0.04") | {
+                           "made": {"csv-edge-cases": 0},
+                           "work": {"seconds": 211, "tokens": 64_000}},
+                 entry(3, "codex", "Codex", None, "GPT Example", "dependency audit")]}]
+
+
+def quick_read() -> dict:
+    """What a quick read of that run says: its third agent has nothing to read yet."""
+    def finding(kind: str, question: str, point: str, *answers: tuple[str, str] | None) -> dict:
+        return {"kind": kind, "question": question, "point": point, "answers": [
+            *(a and {"answer": a[0], "quote": a[1]} for a in answers), None]}
+    return {"unread": [2], "cut": [], "findings": [
+        finding("differ", "Where are blank lines dropped?", "Blank lines go at different steps.",
+                ("Before mapping rows", "now drops blank lines before mapping rows"),
+                ("After the split", "Blank rows are filtered out after the split")),
+        finding("differ", "Is there a new test?", "Only one change comes with a test.",
+                ("Yes", "The new test, an empty file has no rows, passes"),
+                ("No", "No test was added")),
+        finding("agree", "What does an empty file import?", "An empty file imports zero rows.",
+                ("Zero rows", "so an empty file gives []"),
+                ("Zero rows", "so an empty file imports zero rows")),
+        finding("some", "What does a blank line at the end do?",
+                "A blank line at the end no longer adds a row.",
+                None, ("Adds no row", "Blank line at the end | 1 extra row | Right"))],
+        "opinion": {"entry": 0, "why": "It comes with a test that would catch the same bug again."}}
+
+
+def review(launcher: dict, model: str | None, *, transcripts: bool) -> dict:
+    """An agent sent to review them: the fleet's busiest pane stands in for it."""
+    titles = [line.split("|")[3] for line in ROWS.splitlines()]
+    return _run_entry(9, launcher["icon"], launcher["label"], model, None,
+                      titles.index("e2e triage") + 1) | {"transcripts": transcripts}
+
+
+def side_by_side_facts(n: int) -> dict:
+    """What each entry changed: the first is committed, the second is not, the third nothing."""
+    return {"commits": int(n == 0), "elsewhere": 0, "uncommitted": int(n == 1), "pushable": True,
+            "submodules": False}
 
 
 # The session report (openbus/report.py) on the pane its screenshots open, a closed PR
@@ -648,7 +772,7 @@ def seed_usage(usage, two: bool = False):
     draw on, as discovery would find them. Claude's last read failed, so its samples stop
     STALE seconds short of NOW."""
     rows, panes = [], fleet()
-    for i, (tool, name, sessions, windows) in enumerate(plans(two)):
+    for i, (tool, name, sessions, windows) in enumerate([*plans(two), AGY]):
         last = NOW - STALE.get(tool, 0)
         for j, (window, seconds, share, pct) in enumerate(windows):
             start = NOW - share * seconds
@@ -754,7 +878,12 @@ Adding runs 61 to 120
 release-notes-draft|190,190|%19|-|Merged PRs since v0.14, grouped by area.
 digest-daily|540,540|%19|Daily digest|What moved yesterday, and what needs you.
 cost-breakdown|1500,1380|%77|Monthly cost breakdown|Compute, storage and egress by team.
-latency-heatmap|4400,4300|%18|-|p50 and p99 by endpoint over the long-input bench."""
+latency-heatmap|4400,4300|%18|-|p50 and p99 by endpoint over the long-input bench.
+side-by-side-3c9e51d0-1-opencode|8,6|%26|Empty CSV: zero rows, with a test|The parser drops \
+blank lines; a new test covers an empty file.
+side-by-side-3c9e51d0-2-opencode|12,11|%44|Empty CSV now imports nothing|Blank rows are \
+filtered after the split. No test added.
+csv-edge-cases|14,13|%44|CSV edge cases, before and after|Six odd files and what each imports."""
 # Published copies (scratch_publish): one served, one whose last copy failed.
 SCRATCH_PUBLISHED = {
     "cost-breakdown": {"publish": "https://example-org.github.io/scratch/cost-breakdown/"},
@@ -772,7 +901,36 @@ SCRATCH_WRITERS = {"cost-breakdown": {"harness": "claude", "session_id": "demo-c
 _HEAT = "".join(f'<rect x="{150 + c * 52}" y="{20 + r * 40}" width="50" height="38" '
                 f'fill="hsl({200 - (r * 7 + c * 13) % 90 * 2}, 70%, 55%)"/>'
                 for r in range(6) for c in range(9))
-PAGES = {"checkout-variants": ("index.html", """\
+_REPORT = """\
+# {title}
+
+{did}
+
+## How to see it
+
+    npm test -- csv
+
+{then}
+"""
+PAGES = {"side-by-side-3c9e51d0-1-opencode": ("index.md", _REPORT.format(
+    title="Empty CSV: zero rows, with a test",
+    did="`parse` now drops blank lines before mapping rows, so an empty file gives `[]`.",
+    then="The new test, *an empty file has no rows*, passes with the other 14.")),
+    "side-by-side-3c9e51d0-2-opencode": ("index.md", _REPORT.format(
+        title="Empty CSV now imports nothing",
+        did="Blank rows are filtered out after the split, so an empty file imports zero rows.",
+        then="No test was added; the existing 14 still pass.")),
+    "csv-edge-cases": ("index.md", """\
+# CSV edge cases, before and after
+
+| File | Before | After |
+|---|---|---|
+| Empty | Throws | 0 rows |
+| One blank line | Throws | 0 rows |
+| Header only | 0 rows | 0 rows |
+| Blank line at the end | 1 extra row | Right |
+"""),
+    "checkout-variants": ("index.html", """\
 <!doctype html><title>Checkout flow, two variants</title>
 <style>body{font:15px/1.5 system-ui,sans-serif;margin:32px auto;max-width:760px;color:#1f2a24}
 h1{font-size:22px}main{display:flex;gap:32px}section{flex:1;border:1px solid #d5dcd8;
