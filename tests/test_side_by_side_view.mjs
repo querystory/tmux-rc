@@ -462,10 +462,11 @@ test("with no page a card has its agent's closing message, and with neither it s
     }));
     const card = (n) => page.locator(".sbs-entry").nth(n), reply = card(0).locator(".sbs-reply");
     await page.waitForFunction(() => /Blank rows are dropped/.test(document.querySelector(".sbs-grid")?.textContent));
+    // Git's facts repaint the cards, and the third reads "No files changed" once they have.
+    await page.waitForFunction(() => /No files changed/.test(document.querySelectorAll(".sbs-entry")[2]?.textContent));
     assert.equal(await reply.locator("strong").textContent(), "Two");
     assert.equal(await reply.locator("b").count(), 0); // an agent's HTML stays text
-    // Found and measured in the page in one step: the repaint git's facts bring may replace
-    // the card between two calls, and a repaint keeps a reply open once it was.
+    // Found and measured in the page in one step, should anything repaint the card between calls.
     const height = () => page.evaluate(() => document.querySelector(".sbs-reply").getBoundingClientRect().height);
     const folded = await height();
     await reply.locator("summary").click();
