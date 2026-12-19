@@ -24,10 +24,13 @@ def _git(*args: str) -> str | None:
         return None
 
 
-def holding(worktrees: list[dict], cwd: str | None) -> dict | None:
-    """The innermost worktree holding cwd."""
-    hits = [w for w in worktrees if cwd and (cwd + "/").startswith(w["path"] + "/")]
-    return max(hits, key=lambda w: len(w["path"]), default=None)
+def holding(places: dict[str, dict], cwd: str | None) -> dict | None:
+    """The innermost worktree holding cwd; `places`: each worktree by its path."""
+    while cwd:
+        if cwd in places:
+            return places[cwd]
+        cwd = cwd.rpartition("/")[0]
+    return None
 
 
 def scan(cwds: list[str], stopping: Event, previous: list[dict] = ()) -> list[dict]:
@@ -35,13 +38,13 @@ def scan(cwds: list[str], stopping: Event, previous: list[dict] = ()) -> list[di
     matter, and each repository's own list finds worktrees wherever they live. A row names
     its repository by GitHub's name, else its folder, and keys it by its git common dir,
     which no two repositories share. Where git fails, the previous scan's rows stand in."""
-    keys, out = set(), []
+    keys, out, placed = set(), [], {w["path"]: w for w in previous}
     for cwd in filter(None, set(cwds)):
         if stopping.is_set():  # each git call can take seconds; shutdown makes no more
             return out
         found = _git("-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
         # Discovery failed: the repository a previous scan placed this cwd in still counts.
-        keys |= {found.strip()} if found else {w["key"] for w in [holding(previous, cwd)] if w}
+        keys |= {found.strip()} if found else {w["key"] for w in [holding(placed, cwd)] if w}
     for key in sorted(keys - {""}):
         if stopping.is_set():
             return out
@@ -63,7 +66,7 @@ def scan(cwds: list[str], stopping: Event, previous: list[dict] = ()) -> list[di
 
 
 class Worktrees:
-    """Owns the cache. run() rescans on a worker thread; where() only reads."""
+    """Owns the cache. run() rescans on a worker thread."""
 
     def __init__(self):
         self.rows, self.stopping = [], Event()  # set on shutdown, so a scan stops early
@@ -83,6 +86,3 @@ class Worktrees:
                 await asyncio.sleep(REFRESH)
         finally:  # cancelling the task cannot stop its thread; this lets the thread stop
             self.stopping.set()
-
-    def where(self, cwd: str | None) -> dict | None:
-        return holding(self.rows, cwd)
