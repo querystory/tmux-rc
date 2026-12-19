@@ -8,7 +8,7 @@ from openbus.pr_export import Export
 ROW = ("repo_name,pr_number,pr_url,pr_title,pr_state,pr_author,pr_created_at,pr_is_draft,"
        "pr_base_branch,pr_head_branch,pr_additions,pr_deletions,pr_review_thread_count,"
        "pr_resolved_thread_count,pr_requested_reviewers,pr_review_decision\n"
-       "garden,1,https://github.com/example-org/garden/pull/1,Bed,OPEN,sam,,False,main,bed,1,0,"
+       "garden,1,https://github.com/example-org/garden/pull/1,Bed,OPEN,sam,2026-01-01T00:00:00Z,False,main,bed,1,0,"
        ",,[],\n")
 EVENTS = ("event_id,repo_name,parent_type,parent_number,event_type,actor,event_at,detail,url,text\n"
           "1,garden,pr,1,reviewed,ana,2026-01-01T00:00:00Z,APPROVED,,\n"
@@ -180,11 +180,12 @@ def test_a_bucket_that_refuses_is_not_asked_again_at_once(monkeypatch, tmp_path)
 
 
 def test_a_bucket_rules_out_a_number_named_before_its_repositorys_newest_opened(bucket):
-    """Named at 50 though #9, opened at 100, is listed and #10 isn't: no PR of garden. With no
-    time, #10 past #9 may be new; a folder's file proves nothing by its time."""
-    bucket.export.newest = {"example-org/garden": (9, 100.0)}
-    assert bucket.export.ruled_out("example-org/garden", 10, since=50)
-    assert not bucket.export.ruled_out("example-org/garden", 10, since=150)
-    assert not bucket.export.ruled_out("example-org/garden", 10)
+    """#1 opened at NEW is listed and #2 isn't: named before then, it is no PR of garden. With
+    no time, #2 past #1 may be new; a folder's file proves nothing by its time."""
+    assert bucket.export.title("example-org/garden", 1)
+    new, garden = pr_export.when("2026-01-01T00:00:00Z"), "example-org/garden"
+    assert bucket.export.ruled_out(garden, 2, since=new - 1)
+    assert not bucket.export.ruled_out(garden, 2, since=new + 1)
+    assert not bucket.export.ruled_out(garden, 2)
     bucket.export.source = "~/export"
-    assert not bucket.export.ruled_out("example-org/garden", 10, since=50)
+    assert not bucket.export.ruled_out(garden, 2, since=new - 1)
