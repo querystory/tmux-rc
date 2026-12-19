@@ -279,6 +279,10 @@ def test_report_maps_panes_and_asks_session_defaults_only_with_several(home, mon
     for extra in (".claude-personal", ".codex2"):
         accounts.edit(str(home / extra), forget=True)
     assert accounts.report(states, lambda pane_id: pane_id[1:])["sessions"] == {}
+    _agy(home, ".gemini-a", "a@example.org")  # two agy accounts alone ask too
+    _agy(home, ".gemini-b", "b@example.org")
+    assert accounts.report(states, lambda pane_id: pane_id[1:])["sessions"]["work"][
+        "antigravity"] == "gcloud"
 
 
 def test_an_omp_pane_wears_the_chip_of_the_claude_account_it_signs_in_to(home, monkeypatch):
@@ -949,6 +953,19 @@ def test_an_antigravity_conversation_moves_with_what_its_database_has_not_saved(
     # Into a fresh dir: the new database it could not take back is where it went.
     assert left(fresh) == [fresh / antigravity.DATA / f"conversations/{SID}.db"]
     assert [p.name for p in fresh.iterdir()] == [antigravity.DATA]  # no staging kept
+    def undo_fails(path, to):  # the new database can't go back, but the older comes back over it
+        if "new" in path.parts and path.name == SID:
+            raise OSError(28, "No space left on device")
+        if "new" in to.parts:
+            raise OSError(13, "Permission denied")
+        return real(path, to)
+    older = (copied / f"conversations/{SID}.db").stat().st_ino
+    monkeypatch.setattr(Path, "replace", undo_fails)
+    with pytest.raises(OSError, match="No space") as e:  # all back as it was: nothing to name
+        accounts.copy_session(session, dst, replace=True)
+    assert not isinstance(e.value, accounts.Kept)
+    assert (copied / f"conversations/{SID}.db").stat().st_ino == older
+    monkeypatch.setattr(Path, "replace", stuck)
     new_db, old_db = left(dst)  # over an older copy: that database is kept aside, and named
     assert new_db == copied / f"conversations/{SID}.db" and "old" in old_db.parts
     monkeypatch.setattr(Path, "replace", real)

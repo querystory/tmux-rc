@@ -629,6 +629,7 @@ def copy_session(s: Session, target: Path, *, replace: bool = False) -> list[str
         for here, there in reversed(done):  # the older copy back where it was, the new gone
             try:
                 there.replace(here)
+                left = [p for p in left if p != here]  # what was left there is back as it was
             except OSError:
                 left.append(there)
         if left:
