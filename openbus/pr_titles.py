@@ -121,7 +121,10 @@ class PRTitles:
                 info = None if future.cancelled() else future.result()
                 old = self._cache.get(key, (0, None))[1]
                 self._cache.pop(key, None)
-                self._cache[key] = (now + (900 if info else 60), info or old)
+                # A lookup that proves nothing keeps what was known, but not an absence: a
+                # PR named again since may exist now, and shows until it is disproved anew.
+                keep = None if (old or {}).get("state") == "MISSING" else old
+                self._cache[key] = (now + (900 if info else 60), info or keep)
                 del self._pending[key]
         while len(self._cache) > 512:
             del self._cache[next(iter(self._cache))]

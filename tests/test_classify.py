@@ -572,11 +572,11 @@ def test_working_prs_are_validated_bounded_and_deduped():
 
 def test_a_questions_prs_are_grounded_as_working_prs_are():
     asked = [{"repo": "acme/shop-app", "number": 7}, {"repo": "acme/guessed", "number": 8},
-             {"repo": "acme/ops", "number": 9}, {"repo": "acme/shop-app", "number": 77}]
-    r = classify(_pane(), "Merge #7 and close acme/ops#9? All 77 tests pass.", _llm(
+             {"repo": "acme/ops", "number": 9}]
+    r = classify(_pane(), "Merge #7 and close acme/ops#9?", _llm(
         {"activity": "waiting", "question": {"prompt": "Merge #7 and close acme/ops#9?",
                                              "prs": asked}}), repository="acme/shop-app")
-    assert r["question"]["prs"] == [asked[0], asked[2]]  # 77 is on screen, but not as a PR
+    assert r["question"]["prs"] == [asked[0], asked[2]]
     r = classify(_pane(), "Merge it?", _llm(
         {"activity": "waiting", "question": {"prompt": "Merge it?", "prs": "#7"}}))
     assert "prs" not in r["question"]

@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 import openbus.watcher as W
+from openbus import pr_titles
 from openbus.watcher import Watcher
 
 SAMPLES = Path(__file__).parent.parent / "research/eval/samples"
@@ -77,14 +78,21 @@ def test_a_questions_prs_are_looked_up_beside_the_panes_own(monkeypatch):
     monkeypatch.setattr(W, "classify", lambda *a, **k: {
         "tool": "codex", "activity": "waiting", "events": [],
         "question": {"prompt": "Merge #7, close #8?", "prs": asked}})
+    looked = []
+    monkeypatch.setattr(pr_titles, "fetch_pr", lambda repo, number, _stop, seen: looked.append(
+        (number, seen)) or ({"title": "Pots", "state": "OPEN"} if number == 7
+                            else {"title": None, "state": "MISSING"}))
     w = Watcher(None, use_llm=True)
     w._forced_this_tick = set()
-    w._pr_titles._cache.update({
-        ("example-org/example-app", 7): (float("inf"), {"title": "Pots"}),
-        ("example-org/example-app", 8): (float("inf"), {"state": "MISSING"})})
     pane = _Pane()
     card = w._finish(dict(w._tick_pane(pane)), pane)
-    assert refs(card["asked_prs"]) == [{**asked[0], "title": "Pots", "draft": False}]
+    assert refs(card["asked_prs"]) == asked  # shown while they are looked up
+    for future in list(w._pr_titles._pending.values()):
+        future.result()
+    assert sorted(looked) == [(7, card["parsed_at"]), (8, card["parsed_at"])]
+    card = w._finish(card, pane)
+    assert refs(card["asked_prs"]) == [{**asked[0], "title": "Pots", "draft": False,
+                                        "state": "OPEN"}]
     assert card["question"]["prs"] == asked and not w._prs.get("%1")
 
 
