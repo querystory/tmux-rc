@@ -1488,12 +1488,14 @@ def launchers():
     # configured launcher can't run instead of offering a button that opens a window
     # which dies in milliseconds. Never hide the entry: the user configured it, so the
     # reason has to be visible. The exception is a stock entry (TMUXRC_LAUNCHERS unset) of an
-    # agent More agents offers to install: nobody configured it, and More agents says it is
-    # missing and has the fix.
+    # missing agent that can be installed: nobody configured it, and Try another agent offers
+    # the fix when this machine has the installer.
     out = []
     path = tmux.server_path()  # once: the same answer for every entry
-    more = _more_agents(_install_path(path))
-    hidden = set() if os.environ.get("TMUXRC_LAUNCHERS") else {m["name"] for m in more}
+    ipath = _install_path(path)
+    missing = [name for name in AGENTS if agents.install(name) and _missing(name, ipath)]
+    more = _more_agents(missing, ipath)
+    hidden = set() if os.environ.get("TMUXRC_LAUNCHERS") else set(missing)
     for e in _launchers():
         if e["icon"] in hidden:
             continue
@@ -1513,20 +1515,16 @@ def _missing(name: str, path: str | None) -> bool:
     return all(_unavailable(c, path, daemon_path=False) for c in AGENTS[name]["commands"])
 
 
-def _more_agents(path: str | None) -> list[dict]:
-    """New session's More agents: each known agent that is missing and has an install field,
-    with the command that installs it, and why it can't yet if that command's program is
-    missing too."""
-    out = []
-    names = [name for name in AGENTS if agents.install(name) and _missing(name, path)]
+def _more_agents(names: list[str], path: str | None) -> list[dict]:
+    """New session's Try another agent: each of the missing agents `names` that can be
+    installed now (its installer's programs are found and no install of it still runs), with
+    the command that installs it."""
     panes = _panes() if names else []
-    for name in names:
-        a, (source, tools, line) = AGENTS[name], agents.install(name)
-        out.append({"name": name, "label": a["label"], "desc": a["desc"], "icon": a["icon"],
-                    "source": source, "command": line, "login": bool(a.get("login"))}
-                   | ({"unavailable": why} if (why := _busy(name, panes) or _needs(tools, path))
-                      else {}))
-    return out
+    return [{"name": name, "label": a["label"], "desc": a["desc"], "icon": a["icon"],
+             "source": source, "command": line, "login": bool(a.get("login"))}
+            for name in names
+            for a, (source, tools, line) in [(AGENTS[name], agents.install(name))]
+            if not (_busy(name, panes) or _needs(tools, path))]
 
 
 def _panes() -> list:

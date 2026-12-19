@@ -237,7 +237,7 @@ function closeUp(session) {
   };
 }
 
-// Three agents missing (TMUXRC_DEMO_MISSING): New session's More agents, folded, then open on
+// Three agents missing (TMUXRC_DEMO_MISSING): New session's Try another agent, folded, then open on
 // one agent's install command.
 const MISSING = [
   ["mobile-more-agents", PHONE, "light", "", moreAgents()],
@@ -247,7 +247,7 @@ function moreAgents(agent) {
   return async (page) => {
     await page.click("#new-window");
     if (!await page.locator("#launch-more").count()) return; // a base without it
-    await loud(page.waitForSelector("#launch-more:not([hidden])"), "More agents did not appear");
+    await loud(page.waitForSelector("#launch-more:not([hidden])"), "Try another agent did not appear");
     if (agent) {
       await page.click("#launch-more > summary");
       await page.locator("#launch-more details summary", { hasText: agent }).click();

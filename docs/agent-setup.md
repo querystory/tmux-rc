@@ -10,9 +10,10 @@ tmux-rc recognises Claude Code, Codex, Gemini CLI, Antigravity CLI (`agy`), Open
 omp and Freehand (`freehand`), and the **+** menu launches each of them (`TMUXRC_LAUNCHERS` adds variants such as a
 pinned model). Anything else is read as a shell.
 
-One of these that isn't installed sits under **More agents** at the bottom of the **+** menu
-instead. Install runs the command its own docs give, shown before you tap, in a tmux session
-of its own, so you watch it, see any error and sign in there. It installs into your home
+One of these that isn't installed sits under **Try another agent…** at the bottom of the **+**
+menu instead, if this machine has what installs it (npm and Node, uv, or curl). Install runs
+the command its own docs give, shown before you tap, in a tmux session of its own, so you
+watch it, see any error and sign in there. It installs into your home
 (`npm --prefix ~/.local`, `uv tool`, or the vendor's script), never with sudo, and the agent
 joins the menu once its program is on the PATH tmux runs commands with.
 

@@ -1,4 +1,4 @@
-// New session's More agents: one folded row with its count, closed every time the sheet opens,
+// New session's Try another agent: one folded row, closed every time the sheet opens,
 // a line that opens to its install command, no row at all once every agent is installed, and an
 // Install that opens the pane it made on its terminal.
 // Needs the Makefile's Playwright; skipped without it.
@@ -7,14 +7,14 @@ import { test } from "node:test";
 
 const demo = await import("../scripts/demo_browser.mjs").catch(() => null);
 
-test("More agents folds the missing agents under one row", { skip: !demo && "no Playwright" }, async () => {
+test("Try another agent folds the missing agents under one row", { skip: !demo && "no Playwright" }, async () => {
   const api = await demo.startDemo(undefined, { TMUXRC_DEMO_MISSING: "omp,gemini" });
   try {
     const page = await api.open(demo.PHONE, "light");
     const more = page.locator("#launch-more");
     const open = async () => { await page.click("#new-window"); await page.waitForSelector("#launch-more:not([hidden])"); };
     await open();
-    assert.equal(await more.locator(":scope > summary").textContent(), "More agents (2)");
+    assert.equal(await more.locator(":scope > summary").textContent(), "Try another agent…");
     assert.equal(await more.evaluate((d) => d.open), false);
     assert.deepEqual(await page.locator("#launch-choices strong").allTextContents(), ["Claude", "Codex", "OpenCode", "Freehand", "Antigravity", "Shell"]);
     await more.locator(":scope > summary").click();

@@ -2907,22 +2907,22 @@ async function loadLaunch(load) {
     moreAgents(data.more || [], machine);
   } catch { if (load === launchLoad) text($("launch-error"), "Could not load launchers. Close and try again."); }
 }
-// Known agents missing here, folded under one row that opens closed every time. A line opens
-// to the command its Install runs, in a session of its own; only the agent's name goes back.
+// Known agents missing here that can be installed now, folded under one row that opens closed
+// every time. A line opens to the command its Install runs, in a session of its own; only the
+// agent's name goes back.
 const SOURCES = { npm: "npm", uv: "uv", script: "official script" };
 function moreAgents(more, machine) {
   const box = $("launch-more"), head = document.createElement("summary");
   box.open = false; box.hidden = !more.length;
-  head.append(`More agents (${more.length})`); head.insertAdjacentHTML("beforeend", licon("chevronDown"));
+  head.append("Try another agent…"); head.insertAdjacentHTML("beforeend", licon("chevronDown"));
   box.replaceChildren(head, ...more.map((agent) => {
     const line = document.createElement("details");
     line.innerHTML = `<summary><img alt=""><span><strong></strong><small></small></span>${agent.login ? "<em>Account</em>" : ""}</summary><code></code><button type="button">${licon("download")}Install</button>`;
     line.querySelector("img").src = agent.icon;
     line.querySelector("strong").textContent = agent.label;
-    line.querySelector("small").textContent = agent.unavailable || `${agent.desc} · ${SOURCES[agent.source]}`;
+    line.querySelector("small").textContent = `${agent.desc} · ${SOURCES[agent.source]}`;
     line.querySelector("code").textContent = agent.command;
     const install = line.querySelector("button");
-    if (agent.unavailable) { install.setAttribute("aria-disabled", "true"); install.dataset.why = agent.unavailable; }
     install.onclick = async () => {
       const load = launchLoad, current = () => load === launchLoad && $("launch-dialog").open; // a reply after a switch is dropped
       install.disabled = true; text($("launch-error"), `Installing ${agent.label}...`);

@@ -397,7 +397,7 @@ dialog::backdrop { background: #0008; opacity: var(--drag, 1); } /* fades as the
 .choice-list span { min-width: 0; flex: 1; overflow-wrap: anywhere; }
 .choice-list strong { display: block; font-size: 16px; font-weight: 550; }
 .choice-list small { display: block; color: var(--muted); font-size: 12px; margin-top: 3px; }
-/* New session's More agents (app.js moreAgents): one folded row, then a compact line per agent. */
+/* New session's Try another agent (app.js moreAgents): one folded row, then a compact line per agent. */
 #launch-more summary { display: flex; align-items: center; gap: 10px; padding: 10px 4px; cursor: pointer; list-style: none; }
 #launch-more summary::-webkit-details-marker { display: none; }
 #launch-more > summary { justify-content: space-between; border-top: 1px solid var(--line); color: var(--muted); font-weight: 550; }

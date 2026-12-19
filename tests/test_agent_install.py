@@ -1,4 +1,4 @@
-"""New session's More agents: the missing agents it lists, and the install route, which runs
+"""New session's Try another agent: the missing agents it lists, and the install route, which runs
 only the registry's command for an agent named in its path."""
 
 import json
@@ -33,7 +33,7 @@ def test_more_agents_lists_the_missing_and_drops_their_launchers():
     assert [m["name"] for m in got["more"]] == ["codex", "opencode"]
     codex = got["more"][0]
     assert codex["command"] == "npm install -g --prefix ~/.local @openai/codex"
-    assert codex["source"] == "npm" and codex["login"] and "unavailable" not in codex
+    assert codex["source"] == "npm" and codex["login"]
     assert {"Codex", "OpenCode"}.isdisjoint(e["label"] for e in got["launchers"])
 
 
@@ -85,8 +85,7 @@ def test_a_running_install_is_not_started_twice(_host, monkeypatch):
     cmdline = {"77": "sh\0-c\0npm install -g --prefix ~/.local @openai/codex; exec sh\0"}
     monkeypatch.setattr(T, "proc_read", lambda pid, _name: cmdline.get(pid, ""))
     client = TestClient(S.app)
-    codex = client.get("/api/launchers").json()["more"][0]
-    assert codex["unavailable"] == "Still installing, in session install-codex."
+    assert "codex" not in [m["name"] for m in client.get("/api/launchers").json()["more"]]
     assert client.post("/api/agents/codex/install").status_code == 409
     cmdline["77"] = "bash\0"
     assert client.post("/api/agents/codex/install").status_code == 200
@@ -111,7 +110,7 @@ def test_with_no_tmux_server_the_login_path_decides(monkeypatch):
     monkeypatch.setattr(T, "server_env", lambda: {"PATH": "/login/bin"})
     monkeypatch.setattr(S.shutil, "which", lambda c, path=None: c if c in ("npm", "node") else None)
     more = TestClient(S.app).get("/api/launchers").json()["more"]
-    assert more and next(m for m in more if m["name"] == "codex").get("unavailable") is None
+    assert "codex" in [m["name"] for m in more]
 
 
 def test_a_wedged_tmux_offers_nothing_and_still_lists_launchers(monkeypatch):
@@ -131,8 +130,9 @@ def test_a_configured_launcher_stays_even_if_it_matches_a_default(monkeypatch):
 
 
 def test_an_agent_on_the_daemons_path_alone_is_missing(monkeypatch):
-    """Its pane would get tmux's PATH, so More agents offers it."""
-    monkeypatch.setattr(S.shutil, "which", lambda c, path=None: c if path is None else None)
+    """Its pane would get tmux's PATH, so Try another agent offers it."""
+    monkeypatch.setattr(S.shutil, "which",
+                        lambda c, path=None: c if path is None or c in ("npm", "node") else None)
     assert "codex" in [m["name"] for m in TestClient(S.app).get("/api/launchers").json()["more"]]
 
 
@@ -144,10 +144,10 @@ def test_npm_without_node_is_not_enough(_host):
 def test_install_without_npm_is_refused_and_says_why(_host):
     _host[0].discard("npm")
     client = TestClient(S.app)
-    codex = client.get("/api/launchers").json()["more"][0]
-    assert codex["unavailable"].startswith("Needs npm")
+    got = client.get("/api/launchers").json()
+    assert got["more"] == [] and "Codex" not in [e["label"] for e in got["launchers"]]
     r = client.post("/api/agents/codex/install")
-    assert r.status_code == 400 and r.json()["detail"] == codex["unavailable"]
+    assert r.status_code == 400 and r.json()["detail"].startswith("Needs npm")
     assert not any(a[0] == "new-session" for a in _host[1])
 
 

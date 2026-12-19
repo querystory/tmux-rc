@@ -13,7 +13,7 @@
 //   prompt       the flags before an opening prompt that keeps it interactive: side-by-side
 //                can run it
 //   models       the arguments that list its models for side-by-side, if it can (it takes --model)
-//   install      how New session's More agents installs it, if it is missing: {"npm": package},
+//   install      how New session's Try another agent installs it, if it is missing: {"npm": package},
 //                {"uv": package} or {"script": the vendor's install script URL}, each from its
 //                official docs (agents.install builds the command)
 //   login        it needs an account or an API key before it does anything
