@@ -108,7 +108,8 @@ def test_with_no_tmux_server_the_login_path_decides(monkeypatch):
     monkeypatch.setattr(T, "server_path", lambda: None)
     monkeypatch.setattr(T, "server_running", lambda: False)
     monkeypatch.setattr(T, "server_env", lambda: {"PATH": "/login/bin"})
-    monkeypatch.setattr(S.shutil, "which", lambda c, path=None: c if c in ("npm", "node") else None)
+    monkeypatch.setattr(S.shutil, "which", lambda c, path=None: c if c in ("npm", "node")
+                        or (c == "codex" and path is None) else None)  # the daemon's alone
     got = TestClient(S.app).get("/api/launchers").json()
     assert "codex" in [m["name"] for m in got["more"]]
     assert "Codex" not in [e["label"] for e in got["launchers"]]  # not on the login PATH
