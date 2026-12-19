@@ -2,6 +2,7 @@
 what a description may overwrite, and that a shot never runs in the user's browser
 profile."""
 
+import contextlib
 import io
 import json
 import os
@@ -209,12 +210,24 @@ time.sleep(300)
     return shell
 
 
+def _running(group: int) -> bool:
+    """Whether a process in `group` has not exited. On Linux a zombie counts as exited:
+    where PID 1 never reaps orphans, they would otherwise linger forever."""
+    try:
+        os.killpg(group, 0)
+    except ProcessLookupError:
+        return False
+    stats = []
+    for stat in Path("/proc").glob("[0-9]*/stat"):
+        with contextlib.suppress(OSError):  # exited while we looked
+            stats.append(stat.read_text().rsplit(")", 1)[1].split())  # state, ppid, pgrp...
+    return not stats or any(s[2] == str(group) and s[0] != "Z" for s in stats)
+
+
 def _gone(group: int) -> bool:
-    """Whether every process in `group` has exited (and been reaped), waiting up to 5s."""
+    """Whether every process in `group` has exited, waiting up to 5s."""
     for _ in range(100):
-        try:
-            os.killpg(group, 0)
-        except ProcessLookupError:
+        if not _running(group):
             return True
         time.sleep(0.05)
     os.killpg(group, signal.SIGKILL)  # only what this test started
