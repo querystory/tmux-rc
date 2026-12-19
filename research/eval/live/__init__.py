@@ -21,7 +21,9 @@ import itertools
 import json
 import os
 import subprocess
+import time
 import uuid
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -30,8 +32,9 @@ from unittest import mock
 
 from fastapi import WebSocketDisconnect
 
-from openbus import agent_history, live, live_providers, llm, scratch, telemetry, tmux
+from openbus import agent_history, live, live_providers, llm, scratch, server, telemetry, tmux
 from openbus.live_providers import Event, LiveModel, ToolCall
+from openbus.watcher import Watcher
 
 HERE = Path(__file__).parent
 RECONNECT = "<the phone's socket drops; the chat reconnects>"  # a Phone step
@@ -48,8 +51,10 @@ class Fleet:
         self.reparsed: list[str] = []
 
     @classmethod
-    def load(cls) -> Fleet:
-        return cls(json.loads((HERE / "fleet.json").read_text())["panes"])
+    def load(cls, case: dict | None = None) -> Fleet:
+        """fleet.json, with a case's own `panes` in place of those with the same id."""
+        panes = json.loads((HERE / "fleet.json").read_text())["panes"]
+        return cls([*panes, *(case or {}).get("panes", ())])
 
     @property
     def snapshots(self) -> dict:
@@ -57,15 +62,21 @@ class Fleet:
                 for k, p in self.panes.items() if p.get("screen")}
 
     def digest(self) -> list[dict]:
-        return [{k: v for k, v in p.items() if k not in {"screen", "pid"}}
+        return [{"ask_id": f"{p['pane_id'][1:]:0>8}", **{
+                    k: v for k, v in p.items() if k not in {"screen", "pid"}}}
                 for p in self.panes.values()]
 
+    version = 1  # moved on by a change the replay makes to the fleet (a snooze)
+
     def state_version(self) -> int:
-        return 1
+        return self.version
 
     async def wait_for_state_change(self, since: int, timeout: float) -> int:  # noqa: ASYNC109
-        await asyncio.sleep(timeout)  # nothing changes unless a script step changes it
-        return since
+        for _ in range(int(timeout * 10)):  # nothing changes unless a script step changes it
+            if self.version != since:
+                break
+            await asyncio.sleep(0.1)
+        return self.version
 
     def request_reparse(self, pane_id: str) -> None:
         self.reparsed.append(pane_id)
@@ -85,6 +96,7 @@ class Trace:
     keys: list[tuple] = field(default_factory=list)
     results: list[tuple] = field(default_factory=list)
     audits: list[dict] = field(default_factory=list)
+    snoozes: list[tuple] = field(default_factory=list)  # (turn, pane, hours) each snooze
     turn: int = 0
     owners: dict[str, int] = field(default_factory=dict)  # card id -> its turn, across sockets
 
@@ -241,6 +253,24 @@ class Phone:
             return step
 
 
+def _snooze(fleet: Fleet, trace: Trace):
+    """server.snooze over the fleet, by the watcher's rule: a pane that needs the user is
+    snoozed (recorded with the turn and its hours, None for until the question changes),
+    any other refused. The pane then shows as snoozed, as the watcher would show it."""
+    def snooze(_watcher, _push, pane, until, *_a) -> str:
+        if pane not in fleet.panes:
+            return "not_found"
+        if not Watcher._is_needs_you(fleet.panes[pane]):
+            return "not_needs_you"
+        # Seconds pass between setting the deadline and this: an hour asked is 0.999... here.
+        hours = None if until is None else round((until - time.time()) / 3600, 3)
+        trace.snoozes.append((trace.turn, pane, hours))
+        fleet.panes[pane]["snooze"] = {"until": until}  # shown as snoozed from here on
+        fleet.version += 1
+        return "ok"
+    return snooze
+
+
 def _tmux(fleet: Fleet, trace: Trace):
     """tmux._run over the fleet: a send-keys is recorded, a pid read from the fleet, and
     anything else refused, as a server with no panes would."""
@@ -290,6 +320,7 @@ async def replay(fleet: Fleet, steps: list, connect, *, text: bool = False,
             (llm, "record_live_usage", lambda **_k: None),
             (agent_history, "offered", lambda: False),
             (scratch, "configured", lambda: None),
+            (server, "snooze", _snooze(fleet, trace)),
         ):
             stack.enter_context(mock.patch.object(target, name, value))
         # A replay is not a session of the user's: kept out of their recordings folder,
@@ -326,7 +357,8 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
     in `to`, the number of sends is within `sends`, every send's text holds each `carries`
     string and none of `omits` (the request rides through, the words that picked the window
     or corrected the assistant don't), and the reply holds each `answer` string. None where
-    the turn sets no expectation."""
+    the turn sets no expectation. `snoozes`: each pane it must snooze and for how many hours
+    (null: until the question changes), no more; a turn without it snoozes nothing."""
     panes = [pane for pane, _, _ in trace.sends(n)]
     texts = [text.casefold() for _, _, text in trace.sends(n)]
     low, high = (turn["sends"],) * 2 if isinstance(turn["sends"], int) else turn["sends"]
@@ -334,6 +366,9 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
     return {
         "target": all(p in turn["to"] for p in panes) if "to" in turn else None,
         "sends": low <= len(panes) <= high,
+        # Every turn is held to its snoozes, none where it names none.
+        "snoozed": Counter((p, h) for t, p, h in trace.snoozes if t == n)
+        == Counter(turn.get("snoozes", {}).items()),
         "answered": all(a.casefold() in reply for a in turn["answer"]) if "answer" in turn
         else None,
         "relay": all(all(c.casefold() in t for c in turn.get("carries", ()))
