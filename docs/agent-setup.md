@@ -295,8 +295,9 @@ uses them only when `useG1Credits` is `true` in its `settings.json`, and it leav
 (off) until you set it. So an account with credits still blocks when a pool runs out, with
 nothing on screen saying why. tmux-rc reads that setting in each account's dir and says
 "credits off" on its Antigravity meters in the session list's strip and the dashboard's Plan
-usage card, and `make doctor` prints a warning. Both are about the personal
-login only: an ADC session bills a Google Cloud project and has no credits to use.
+usage card, and `make doctor` prints a warning (for the default `~/.gemini` only). Both are
+about the personal login only: an ADC session bills a Google Cloud project and has no credits
+to use.
 
 ## Plan usage for Antigravity (`agy`) and Gemini CLI
 

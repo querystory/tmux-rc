@@ -381,8 +381,7 @@ def report(states: list[dict], birth) -> dict:
             profile["panes"].append(pane_id)
     for p in listed:  # agy's panes by the dir their conversation is in, which Move can't copy to
         if p["provider"] == "antigravity":
-            p["holds"] = [pane_id for pane_id, env in agy
-                          if Path(env[antigravity.FLAG]).resolve() == Path(p["dir"]).resolve()]
+            p["holds"] = [pane_id for pane_id, env in agy if _same(env[antigravity.FLAG], p["dir"])]
     several = any(sum(p["provider"] == t and p["signed_in"] for p in listed) > 1
                   for t in PROVIDERS)
     sessions = sorted({s["session"] for s in states if s.get("session")})
@@ -391,6 +390,13 @@ def report(states: list[dict], birth) -> dict:
             # The personal agy panes whose own dir, listed or not, leaves the credits unused.
             "credits_off": [pane_id for pane_id, env in agy if not google_quota.adc(
                 "antigravity", env) and google_quota.credits_off(env[antigravity.FLAG])]}
+
+
+def _same(a: str, b: str) -> bool:
+    """Whether two paths are one dir, through a link or a bind mount, as Move checks."""
+    with contextlib.suppress(OSError):  # gone meanwhile
+        return os.path.samefile(a, b)
+    return False
 
 
 def add(provider: str, config: str, label: str, link: list[str]) -> dict:
