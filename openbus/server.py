@@ -1283,12 +1283,16 @@ def _input_attempt(pane_id: str, deliver: Callable, *args, watcher=None, reply: 
     (push.typed_held), checked under the send lock its keys then go in under, so no other
     sender of ours lands in between; ahead of pane_input, as a hold sends nothing. A set
     `stop` (_attempt) sends nothing either."""
+    def stopped() -> None:  # its caller gave up while it waited
+        if stop is not None and stop.is_set():
+            raise asyncio.CancelledError
+
     watcher = watcher or getattr(app.state, "watcher", None)
     with tmux._pane_lock(pane_id):  # noqa: SLF001 - reentrant; the delivery retakes it
+        stopped()
         if typed and (why := push.typed_held(watcher, pane_id)):
             raise push.Held(why)
-        if stop is not None and stop.is_set():  # its caller gave up while it waited
-            raise asyncio.CancelledError
+        stopped()
         with _pane_input(pane_id, watcher=watcher, reply=reply):
             return deliver(*args)
 
