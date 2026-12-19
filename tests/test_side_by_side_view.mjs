@@ -28,11 +28,16 @@ test("compare mode adds the tapped agents to one run", { skip }, async () => {
     await agent("Shell");
     assert.match(await why(), /Shell: takes no opening prompt/);
     let release; const held = new Promise((r) => { release = r; }); // Freehand's models land after Claude's model is chosen
-    await page.route("**/api/launchers/models", async (r) => { if (r.request().postDataJSON().launcher === "Freehand") await held; return r.fallback(); });
+    const long = "example/large-2-with-a-long-context-window";
+    await page.route("**/api/launchers/models", async (r) => { const { launcher } = r.request().postDataJSON(); if (launcher === "Freehand") await held; return launcher === "Claude" ? r.fulfill({ json: { models: ["example/large-2", long] } }) : r.fallback(); });
     await agent("Claude"); await agent("Freehand");
-    const picker = await page.waitForSelector('[data-model="0"]'), kept = (s) => s.isConnected && s.value === "example/large-2";
+    const picker = await page.waitForSelector('[data-model="0"]'), kept = (s) => s.isConnected && s === document.activeElement && s.value === "example/large-2";
+    await picker.focus();
+    await page.selectOption('[data-model="0"]', long); // its full name shows below, the picker kept
+    assert.equal(await page.textContent(".sbs-pick .sbs-full:not([hidden])"), long);
     await page.selectOption('[data-model="0"]', "example/large-2");
-    assert.ok(await picker.evaluate(kept), "a choice keeps its picker: drawn anew and focused, iOS opens it again");
+    assert.ok(await picker.evaluate(kept), "a choice keeps its picker and its focus: drawn anew and focused, iOS opens it again");
+    assert.equal(await page.$(".sbs-pick .sbs-full:not([hidden])"), null);
     release(); await page.waitForSelector('[data-model="1"]');
     assert.ok(await picker.evaluate(kept), "another agent's models leave this picker alone");
     await page.selectOption('[data-model="1"]', "example/small-2");
