@@ -13,6 +13,7 @@ const [out = ".screenshots", tree = process.cwd()] = process.argv.slice(2);
 const IS_BASE = process.env.TMUXRC_SHOT_SIDE === "base";
 const HD = { width: 1920, height: 1080 };
 // A wait a shot requires: its failure fails the run (the runner shoots past any other step error).
+const SKIP = Symbol("no such view in this tree");
 const loud = (wait, what) => wait.catch((e) => { throw Object.assign(new Error(`${what}: ${e.message}`), { loud: true }); });
 
 // name, viewport, colour scheme, URL hash, and an optional step before the shot.
@@ -124,6 +125,9 @@ const SHOTS = [
   ["mobile-compare-runs", PHONE, "light", "#view=compare", async (page) => { await page.click('[data-act="runs"]'); await page.waitForSelector(".sbs-run"); }],
   ["mobile-compare", PHONE, "light", "#view=compare", compareRun],
   ["wide-compare", WIDE, "light", "#view=compare", compareRun],
+  ["mobile-compare-read", PHONE, "light", "#view=compare", readRun], // Compare these, once it is read
+  ["mobile-compare-send", PHONE, "light", "#view=compare", async (page) => { if (await readRun(page) === SKIP) return SKIP; await loud(page.click('.cmp [data-act="review"]').then(() => page.waitForSelector(".sbs-pick select")), "the sheet to send an agent did not open"); }],
+  ["wide-compare-read", WIDE, "light", "#view=compare", readRun],
   ["mobile-attach", PHONE, "light", "#pane=%259", attachFile],
   ["mobile-copy-block", PHONE, "light", "#pane=%2510"],
   // Snooze for Needs you: duration sheet on phone, snoozed pane overview, and desktop Snoozed group.
@@ -481,6 +485,20 @@ function stubVoice(socket) {
 }
 
 mkdirSync(out, { recursive: true });
+async function readRun(page) {
+  const had = !IS_BASE || await loud(page.request.get(new URL("/m/side-by-side.js", page.url()).href).then(async (r) => {
+    if (!r.ok() && r.status() !== 404) throw new Error(`HTTP ${r.status()}`);
+    return r.ok() && (await r.text()).includes("Compare these");
+  }), "the base's view could not be read");
+  if (!had) return SKIP; // the base tree predates it: a new shot, not a changed one
+  await loud(page.waitForSelector(".cmp"), "no comparison"); // not its thumbnails: CI's demo has none
+  await loud(readThese(page), "no quick read");
+}
+async function readThese(page) {
+  if (await page.locator('.cmp [data-act="read"]').count()) await page.click('.cmp [data-act="read"]'); // the demo keeps it for the next shot
+  await page.waitForSelector(".cmp-pick");
+  await page.evaluate(() => document.querySelector(".cmp").scrollIntoView());
+}
 // One demo per account state: the demo fleet's accounts are fixed when it starts.
 const demos = [];
 try {
@@ -514,7 +532,8 @@ try {
       });
     });
     // A step written against one UI may not fit another; shoot what is there, unless it says otherwise.
-    await step?.(page).catch((e) => { if (e.loud) throw e; console.warn(`${name}: step failed, shooting as is: ${e.message}`); });
+    const got = await step?.(page).catch((e) => { if (e.loud) throw e; console.warn(`${name}: step failed, shooting as is: ${e.message}`); });
+    if (got === SKIP) { await page.unrouteAll({ behavior: "ignoreErrors" }); await page.context().close(); continue; }
     await page.evaluate(() => document.fonts.ready);
     // `crop`: just that sheet, when it is open (a base without it is shot whole).
     const target = crop && await page.locator(crop).isVisible() ? page.locator(crop) : page;

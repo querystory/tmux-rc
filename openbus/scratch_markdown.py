@@ -107,18 +107,23 @@ _CONFIG = {"toc": {"permalink": "¶"},
                {"name": "mermaid", "class": "mermaid", "format": _mermaid}]}}
 
 
-@lru_cache(maxsize=64)
-def _render(path: str, _mtime: float, _size: int) -> tuple[str, str, str | None]:
+def convert(source: str) -> tuple[markdown.Markdown, str]:
     md = markdown.Markdown(extensions=_EXTENSIONS, extension_configs=_CONFIG)
+    return md, md.convert(source)
+
+
+@lru_cache(maxsize=64)
+def _render(path: str, *_version: int) -> tuple[str, str, str | None]:
     source = Path(path).read_text(errors="replace")
-    return source, md.convert(source), unescape(md.toc_tokens[0]["name"]) if md.toc_tokens else None
+    md, html = convert(source)
+    return source, html, unescape(md.toc_tokens[0]["name"]) if md.toc_tokens else None
 
 
 def render(path: Path) -> tuple[str, str, str | None]:
     """The file's Markdown, its HTML and its first heading (None without one), kept until
     the file changes."""
     st = path.stat()
-    return _render(str(path), st.st_mtime, st.st_size)
+    return _render(str(path), st.st_mtime_ns, st.st_ctime_ns, st.st_size)
 
 
 # A link off the site leaves the app as the app's own do (a tab: iOS hands a github.com one
