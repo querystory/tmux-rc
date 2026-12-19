@@ -98,6 +98,11 @@ pixels), so "the chart on the right is wrong" needs no further description;
 **Screenshot attached** toggles it off. The box sends only while
 that very pane is still open, never to another pane that later took its id.
 
+To point at one sentence, select it on the page (press and hold, on a phone): a **Quote**
+chip appears above the box, and a tap puts those words, in quotation marks, into your
+message. The agent finds the sentence by its words, so nothing else is stored. A page's own
+script can offer a quote the same way; like a draft, it only reaches the box at your tap.
+
 Its **To** chip names that pane. The maker is the one the gallery's card names: for a Codex
 page, whose meta.json names whichever pane started Codex's shared app-server, the pane
 showing the thread its transcript says wrote the page. When no open pane can be confirmed
