@@ -25,7 +25,7 @@ from datetime import datetime
 from functools import partial
 from pathlib import Path
 
-from . import google_quota, tmux
+from . import antigravity, google_quota, tmux
 
 logger = logging.getLogger(__name__)
 POLL = 60  # Codex logs are local and cheap; the Claude endpoint is still CLAUDE_TTL
@@ -38,7 +38,7 @@ USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 CLAUDE_WINDOWS = {"five_hour": ("5h", 5 * 3600), "seven_day": ("7d", 7 * 86400)}
 ENV = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"}
 # The Google CLIs' processes, and the variables that pick their login (google_quota).
-GOOGLE_ENV = {"antigravity": ("agy", ("HOME", "AGY_ADC_AUTH")),
+GOOGLE_ENV = {"antigravity": ("agy", ("HOME", "AGY_ADC_AUTH", "SSH_TTY")),
               "gemini": ("gemini", ("HOME", "GEMINI_CLI_HOME", "GOOGLE_CLOUD_PROJECT",
                                     "GOOGLE_CLOUD_PROJECT_ID"))}
 OMP = ["usage", "--json", "--provider", "anthropic"]  # ~1s; every provider takes ~15s
@@ -108,10 +108,21 @@ def pane_env(pid: str, tool: str) -> dict:
 
 
 def google_envs(panes: list[dict], birth) -> list[tuple[str, dict, str]]:
-    """(tool, the variables picking its login, pane id) for each live agy or Gemini CLI pane."""
-    return [(p["tool"], _environ(_agent(pid, GOOGLE_ENV[p["tool"]][0]), GOOGLE_ENV[p["tool"]][1]),
-             p["pane_id"])
-            for p in panes if p.get("tool") in GOOGLE_ENV and (pid := birth(p["pane_id"]))]
+    """(tool, the variables picking its login, pane id) for each live agy or Gemini CLI pane.
+    An agy pane's account is its dir (antigravity.py), under the flag's name."""
+    out = []
+    for p in panes:
+        if (tool := p.get("tool")) in GOOGLE_ENV and (pid := birth(p["pane_id"])):
+            agent = _agent(pid, GOOGLE_ENV[tool][0])
+            env = _environ(agent, GOOGLE_ENV[tool][1])
+            if tool == "antigravity":
+                config = antigravity.flag(tmux.proc_read(agent, "cmdline").split("\0"))
+                home = Path(env.get("HOME") or Path.home())
+                with suppress(OSError):  # a relative dir is the agent's, never the daemon's
+                    config = config and os.path.join(os.readlink(f"/proc/{agent}/cwd"), config)
+                env[antigravity.FLAG] = canonical(config or str(home / ".gemini"))
+            out.append((tool, env, p["pane_id"]))
+    return out
 
 
 def omp_launch(pid: str) -> tuple[list[str], tuple]:
@@ -390,7 +401,7 @@ class PlanUsage:
         """Every account a live agent pane uses, plus the known profiles' (accounts.py)."""
         found: dict[tuple[str, str], dict] = {}
         listed = self.profiles()
-        sources = [(t, env_for(t, d), None) for t, d in listed] + pane_envs(
+        sources = [(t, env_for(t, d), None) for t, d in listed if t in ENV] + pane_envs(
             panes, birth, [d for t, d in listed if t == "claude"], fresh=True)
         for tool, env, pane_id in sources:
             config = home(tool, env)
@@ -405,7 +416,8 @@ class PlanUsage:
                 account["homes"] += [config] if config not in account["homes"] else []
                 account["panes"] += [pane_id] if pane_id not in (None, *account["panes"]) else []
         if self.google:  # off unless the daemon passes it: a test must not read the keyring
-            found |= self.google.accounts(google_envs(panes, birth))
+            found |= self.google.accounts(google_envs(panes, birth),
+                                          [d for t, d in listed if t == "antigravity"])
         return found
 
     def _fetch_any(self, homes: list[Path], now: float) -> list[dict]:
@@ -512,7 +524,7 @@ class PlanUsage:
                      **({"name": account["name"]} if account.get("name") else {}),
                      # Only the keyring login is metered, never an ADC pane, which bills a project.
                      **({"credits_off": True} if tool == "antigravity"
-                        and google_quota.credits_off() else {}),
+                        and google_quota.credits_off(*account.get("homes", [])[:1]) else {}),
                      "panes": account["panes"], "error": error,
                      "as_of": newest * 1000 if rows and account["error"] else None,
                      "windows": [self._window(tool, key, row, now, past) for row in rows]}

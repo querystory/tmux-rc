@@ -85,7 +85,7 @@ os.environ["TMUXRC_LAUNCHERS"] = json.dumps([*server._DEFAULT_LAUNCHERS, {  # no
     "label": "Antigravity (gcloud)", "command": "AGY_ADC_AUTH=true agy", "icon": "antigravity"}])
 # A base tree that predates it reads none.
 if hasattr(getattr(server, "google_quota", None), "credits_off"):
-    server.google_quota.credits_off = lambda: True
+    server.google_quota.credits_off = lambda *_: True
 
 
 def _no_tmux(args, *_a, **_kw):

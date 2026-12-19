@@ -17,7 +17,7 @@ const agyID = "0a1b2c3d-0000-4000-8000-00000000000a"
 // writeAgy writes a file under a fresh Antigravity folder's path.
 func writeAgy(t *testing.T, name, body string) string {
 	t.Helper()
-	path := filepath.Join(antigravityDir(), name)
+	path := filepath.Join(antigravityDirs()[0], name)
 	must(t, os.MkdirAll(filepath.Dir(path), 0o700))
 	must(t, os.WriteFile(path, []byte(body), 0o600))
 	return path
@@ -112,7 +112,7 @@ func TestAntigravity(t *testing.T) {
 	reconcile()
 	check(t, "a directory learned later", entry(moved).Cwd, "/x")
 	unchanged()
-	must(t, os.Remove(filepath.Join(antigravityDir(), "cache/last_conversations.json")))
+	must(t, os.Remove(filepath.Join(antigravityDirs()[0], "cache/last_conversations.json")))
 	reconcile()
 	check(t, "a directory no file gives any more", entry(fresh).Cwd, "")
 
@@ -122,7 +122,7 @@ func TestAntigravity(t *testing.T) {
 
 	// One the listing names a subagent only after it was indexed leaves the index, even
 	// read through another spelling of the home, and with its transcript gone.
-	must(t, os.Remove(filepath.Join(antigravityDir(), "brain", unplaced, ".system_generated/logs/transcript.jsonl")))
+	must(t, os.Remove(filepath.Join(antigravityDirs()[0], "brain", unplaced, ".system_generated/logs/transcript.jsonl")))
 	home := os.Getenv("HOME")
 	spelled := filepath.Join(t.TempDir(), "home")
 	must(t, os.Symlink(home, spelled))
@@ -161,7 +161,7 @@ func TestAntigravity(t *testing.T) {
 	must(t, os.Rename(filepath.Join(os.Getenv("HOME"), ".gemini"), filepath.Join(moveTo, ".gemini")))
 	t.Setenv("HOME", moveTo)
 	reconcile()
-	now := filepath.Join(antigravityDir(), "brain", listed, ".system_generated/logs/transcript.jsonl")
+	now := filepath.Join(antigravityDirs()[0], "brain", listed, ".system_generated/logs/transcript.jsonl")
 	check(t, "source after a move", entry(listed).Source, now)
 	if kept, err := os.Stat(now); err != nil || !kept.ModTime().Equal(stamped.ModTime()) {
 		t.Fatalf("the move did not keep the transcript's time: %v", err)
@@ -182,6 +182,25 @@ func TestAntigravity(t *testing.T) {
 			t.Errorf("an entry without %s was kept: %+v", key, e)
 		}
 	}
+
+	// Another account's conversations are indexed from its own folder and listing, and a
+	// conversation copied to it (a move) is indexed once, from the copy written last.
+	home = os.Getenv("HOME")
+	copyTo := filepath.Join(home, ".gemini-work", "antigravity-cli", "brain", listed, ".system_generated/logs/transcript.jsonl")
+	must(t, os.MkdirAll(filepath.Dir(copyTo), 0o700))
+	data, err := os.ReadFile(now)
+	must(t, err)
+	must(t, os.WriteFile(copyTo, data, 0o600))
+	must(t, os.WriteFile(filepath.Join(home, ".gemini-work", "antigravity-cli", "history.jsonl"),
+		[]byte(`{"workspace":"/src/work","conversationId":"`+listed+`"}`+"\n"), 0o600))
+	later := stamped.ModTime().Add(time.Hour)
+	must(t, os.Chtimes(copyTo, later, later))
+	reconcile()
+	if e := entry(listed); e.Source != copyTo || e.Cwd != "/src/work" || e.Title != "" {
+		t.Errorf("the other account's copy was not indexed from its own folder: %+v", e)
+	}
+	must(t, os.RemoveAll(filepath.Join(home, ".gemini-work")))
+	reconcile()
 
 	// A listing that can't be read leaves the entries as they are.
 	writeAgy(t, "cache/conversation_metadata.json", `{"conv`)
@@ -232,6 +251,14 @@ func TestRunningAntigravity(t *testing.T) {
 	}
 	stopNamed()
 	// One that moved on holds another's, whatever it was started with.
-	third, _ := start(writeAgy(t, "presence/other.lock", ""), "--resume="+agyID)
+	third, stopThird := start(writeAgy(t, "presence/other.lock", ""), "--resume="+agyID)
 	running("other", third)
+	stopThird()
+	// Another account's lock counts too: its holder runs it, not one naming it.
+	work := filepath.Join(os.Getenv("HOME"), ".gemini-work", "antigravity-cli", "presence", "work.lock")
+	must(t, os.MkdirAll(filepath.Dir(work), 0o700))
+	must(t, os.WriteFile(work, nil, 0o600))
+	start(os.DevNull, "--conversation", "work")
+	held, _ := start(work)
+	running("work", held)
 }
