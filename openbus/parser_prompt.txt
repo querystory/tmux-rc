@@ -30,6 +30,11 @@ changes across versions and tools):
   bottom)? Report "quota_blocked". The newest limit notice decides: one below the user's latest
   prompt means that prompt hit the limit, so the pane is quota_blocked even when an older
   message says the quota recovered or asks a question, and while the user types a draft.
+- Is a message the user SENT turned away by the tool itself — answered not by the model but
+  by a notice that they must sign in ("Please run /login") or add credit? Then nothing typed
+  reaches the model: report "quota_blocked" with "block" "signed_out" or "no_credit", and in
+  "offers" only the command that refusal says to type ("/login"). Once a sign-in is under
+  way (a menu, a link, a code to paste), its steps are the pane's live question as usual.
 - Is there a SELECTION MENU — a list of choices with one marked by a cursor/highlight
   (❯, ›, >, an arrow, a bold or colored line) that you'd move through with up/down?
 - Is there an INPUT PROMPT — a yes/no confirmation, a numbered choice, or a free-text
@@ -140,6 +145,7 @@ Return ONLY compact JSON. Include a field only if you can determine it — do no
                   compact" means REMAINING -> convert to 100-N>,
   "cost": "$...", "mode": "plan|accept-edits|bypass|normal",
   "resets": "...",   // ONLY when activity is "quota_blocked": the reset time, e.g. "2:10pm"
+  "block": "signed_out"|"no_credit",   // ONLY when activity is "quota_blocked" by a sign-in or credit notice, not a usage limit
   "status_entries": [<OTHER short readouts from the agent's own status line that have no
                 dedicated field here, passed through as-is (the UI shows each as a small
                 chip). E.g. a usage-limit readout of limit: 36%/30% 5h/7d becomes the

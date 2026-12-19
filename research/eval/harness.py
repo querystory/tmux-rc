@@ -62,8 +62,8 @@ _STRUCT_SCALAR = ("tool", "activity", "waiting_on")
 # match — but it is read off agent chrome that most screens don't show, so it is scored
 # only when a sample states an expectation (including an explicit null for "must omit").
 # Silently ignoring it would let a naming regression pass with the expectation in place.
-_STRUCT_OPTIONAL = ("session", "agents", "model", "cost", "mode", "offers", "resets", "fresh",
-                    "recent_sessions", "resumable")
+_STRUCT_OPTIONAL = ("session", "agents", "model", "cost", "mode", "offers", "resets", "block",
+                    "fresh", "recent_sessions", "resumable")
 
 
 @dataclass
@@ -295,6 +295,8 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
               and not o.startswith("! ") and o.strip().lower() not in said]
     if len(pills) > expected.get("buttons_at_most", len(pills)):
         diffs.append(f"buttons: {len(pills)} over {expected['buttons_at_most']}: {pills!r}")
+    if "buttons" in expected and pills != expected["buttons"]:
+        diffs.append(f"buttons: got {pills!r} want {expected['buttons']!r}")
     # Opt-in exact question text. Most prompts are prose and stay unscored; a sample
     # that names `prompt` is pinning the words the user would send, so a translation fails.
     if isinstance(want_q, dict) and "prompt" in want_q:
