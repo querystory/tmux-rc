@@ -34,6 +34,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from . import (
     accounts,
     agent_history,
+    agents,
     live_providers,
     live_record,
     llm,
@@ -492,6 +493,8 @@ def _system_prompt(watcher, *, text: bool = False, spoken: bool = True) -> str:
         prompt = prompt.replace("(via voice)", "(via text)") + _TEXT_NOTE
     elif spoken:
         prompt += _SPOKEN_NOTE
+    if added := agents.added():
+        prompt += f"\nThese are AI coding agents too, read as agent panes: {', '.join(added)}.\n"
     pages = _scratch_index(watcher)
     return (
         f"{prompt}\nNow: {stamp}"
@@ -1875,7 +1878,7 @@ def offered() -> list[live_providers.LiveModel]:
     GPT-Live is added rather than configured: the seam opens a CONNECTION and hands it
     to the shared coroutines, while the adapter owns a whole SESSION, so it cannot be a
     table entry. The TABLE wins a label collision — an operator who names an entry
-    "GPT-Live 1.1" gets the entry they configured, not a second row shadowing it — and it
+    "GPT-Live 1.2" gets the entry they configured, not a second row shadowing it — and it
     wins even while that entry is KEYLESS and therefore off the menu. A label is owned by
     whoever configured it, not by whoever currently has credentials: otherwise a remembered
     pick would silently change which model answers as keys come and go, which is the one
