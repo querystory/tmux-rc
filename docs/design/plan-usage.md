@@ -97,8 +97,10 @@ will at this pace. Each chart's heading keeps the numbers the strip shows: the c
 current %, any "full at", and the reset's countdown and clock time. Every chip here, and
 each row of the account menu and the touch reading, leads with its provider's logo: one
 chart mixes Claude and Codex, and an account named by its email can be signed in to both,
-so the name alone left two identical chips. The colour dot stays after the logo, since it
-is the series' colour on the chart.
+so the name alone left two identical chips. The logo's alt names the provider too, so a
+screen reader tells them apart as well. The colour dot stays after the logo, since it is the
+series' colour on the chart; an account without a profile (a Google login) takes its colour
+from its place in the list, the same in the menu as on the chart whatever is picked.
 
 **One range control, not arrows per chart.** The first version stepped each meter back
 one window at a time with arrows in its corner. A week's trend at a time cannot show a

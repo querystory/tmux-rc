@@ -888,7 +888,7 @@ const paintUsage = steady(() => {
   // Named and chipped as the list names them, the provider's logo leading: two logins on one email tell apart.
   const list = bareNames(usage).map((a) => {
     const p = (a.dirs || []).map(accounts.profile).find((p) => p?.signed_in);
-    return { ...a, acct: p, chip: p ? accounts.chip(p, providerLogo(a.provider)) : accounts.profiled(a.provider) ? "" : bareChip(a) };
+    return { ...a, acct: p, chip: p ? accounts.chip(p, providerLogo(a.provider, true)) : accounts.profiled(a.provider) ? "" : bareChip(a) };
   }).filter((a) => a.acct || !accounts.profiled(a.provider) || !accounts.list().length); // a removed account drops out, as in accounts.usage()
   renderUsageView(cardView("Plan usage", usageView), list, { refetch: () => refreshCached(true), icon: licon("filter", 16) });
 });
