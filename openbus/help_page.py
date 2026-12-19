@@ -526,7 +526,10 @@ class Page:
         wait = f"Waiting {ago(self.now - min(asked))}" if asked else ""
         seen = self.evidence(d)
         who = "".join(self.session(p, watch=waits(self.panes[p])) for p in d.panes)
-        waiting = [p for p in d.panes if waits(self.panes[p])]
+        # A button may target a pane outside d.panes; the app counts it toward Snoozed, so
+        # it gets a Snooze too, or the decision could never rest (help_page.js).
+        waiting = [p for p in dict.fromkeys([*d.panes, *(b.pane for b in d.buttons)])
+                   if waits(self.panes[p])]
         return (f'<article class="dec" id="d-{escape(d.id)}"><button class="head" '
                 f'aria-expanded="false"><b>{escape(d.question)}</b>'
                 f'<span class="why">{escape(d.advice)}</span><span class="wt">{wait}</span>'

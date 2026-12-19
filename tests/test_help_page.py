@@ -190,6 +190,13 @@ def test_nothing_from_an_agent_or_a_diff_becomes_markup(sample, monkeypatch):
     assert re.findall(r'class="btn alt snz" data-pane="([^"]+)"', page) == ["%1", "%2"]
 
 
+def test_a_waiting_pane_only_a_button_targets_gets_a_snooze(sample, monkeypatch):
+    # The app counts every button's pane toward Snoozed, so each needs a way to snooze it.
+    monkeypatch.setattr(help_page, "run_gh", gh)
+    sample["decisions"][1]["buttons"][0]["pane"] = "%1"
+    page = draw(sample)
+    assert re.findall(r'class="btn alt snz" data-pane="([^"]+)"', page) == ["%1", "%2", "%1"]
+
 def test_names_that_lead_nowhere_are_listed(sample):
     sample["stuck"][0].update(after=["fxi"], gives=["lat"])
     sample["decisions"][1]["id"] = "fix"
