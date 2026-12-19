@@ -25,19 +25,19 @@ test("Plan usage names each account's provider, even under one name", { skip: !d
     });
     const weekly = page.locator(".uv-card", { has: page.locator("h3", { hasText: /^Weekly 7d$/ }) });
     await weekly.locator(".uv-pick", { hasText: "Personal" }).waitFor();
-    // Each row as drawn: exactly one logo, named by its src, then its text. A logo with an alt
-    // must name the provider its src draws; a chip's label must too.
+    // Each row as drawn: exactly one logo, named by its src, then its text. The provider is said
+    // aloud too: by the logo's alt, or a Google chip's own words; a chart chip's label names it.
     const BY_SRC = Object.fromEntries(Object.entries(LOGOS).map(([k, v]) => [v, k]));
-    const read = async (rows, ending = "") => (await rows.evaluateAll((els) => els.map((e) => ({ label: e.getAttribute("aria-label"), text: e.textContent.trim(),
+    const read = async (rows, ending = "", labelled = false) => (await rows.evaluateAll((els) => els.map((e) => ({ label: e.getAttribute("aria-label"), text: e.textContent.trim(),
       logos: [...e.querySelectorAll("img")].map((i) => [i.alt, new URL(i.src).pathname]) })))).map((r) => {
       assert.equal(r.logos.length, 1, r.text);
-      const [[alt, src]] = r.logos, provider = BY_SRC[src];
-      if (alt) assert.equal(NAMES[alt], provider);
-      if (r.label) assert.match(r.label, new RegExp(`\\(${Object.keys(NAMES).find((n) => NAMES[n] === provider)}\\b`));
+      const [[alt, src]] = r.logos, provider = BY_SRC[src], name = Object.keys(NAMES).find((n) => NAMES[n] === provider);
+      assert.ok(alt ? NAMES[alt] === provider : r.text.startsWith(name), `${r.text}: ${alt}`);
+      if (labelled) assert.match(r.label ?? "", new RegExp(`\\(${name}\\b`));
       return `${provider} ${r.text.replace(ending, "")}`;
     }).sort();
     const ALL = ["antigravity Antigravity", "claude Personal", "claude Work", "codex Work"];
-    assert.deepEqual(await read(weekly.locator(".uv-pick")), ALL);
+    assert.deepEqual(await read(weekly.locator(".uv-pick"), "", true), ALL);
     await page.click(".uv-filter summary");
     assert.deepEqual(await read(page.locator(".uv-filter .acct-opt:not([data-id=''])")), ALL);
     // The touch reading over the weekly chart, and the Google login's menu dot against its plotted line.
@@ -51,15 +51,17 @@ test("Plan usage names each account's provider, even under one name", { skip: !d
     };
     const google = page.locator(".uv-filter .acct-opt", { hasText: "Antigravity" });
     const colours = () => Promise.all([google.locator(".acct-dot").evaluate((e) => getComputedStyle(e).backgroundColor),
-      weekly.locator(".uv-chart").evaluate((el) => { const c = document.createElement("i");
-        c.style.color = window.echarts.getInstanceByDom(el).getOption().series.find((s) => s.name === "Antigravity" && s.type === "line").lineStyle.color;
-        document.body.append(c); const rgb = getComputedStyle(c).color; c.remove(); return rgb; })]);
+      weekly.locator(".uv-chart").evaluate((el) => {
+        // Its earlier, current and forecast lines, each as the browser reads its colour.
+        return [...new Set(window.echarts.getInstanceByDom(el).getOption().series.filter((s) => s.name === "Antigravity" && s.type === "line").map((s) => {
+          const c = document.body.appendChild(document.createElement("i"));
+          c.style.color = s.lineStyle.color; const rgb = getComputedStyle(c).color; c.remove(); return rgb; }))]; })]);
     assert.deepEqual(await touch(), ALL);
-    const [menu, line] = await colours();
-    assert.equal(line, menu);
+    const [menu, lines] = await colours();
+    assert.deepEqual(lines, [menu]);
     await page.click(".uv-filter summary");
     await google.click(); // that login alone: its colour stays
     assert.deepEqual(await touch(), ["antigravity Antigravity"]);
-    assert.deepEqual(await colours(), [menu, menu]);
+    assert.deepEqual(await colours(), [menu, [menu]]);
   } finally { await api.close(); }
 });
