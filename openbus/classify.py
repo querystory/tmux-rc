@@ -33,10 +33,12 @@ from .tmux import (
     PLACEHOLDER_CLOSE,
     PLACEHOLDER_OPEN,
     PROMPT_GLYPHS,
+    SHELLS,
     VISIBLE_SCREEN,
     Pane,
     is_interpreter,
     proc_stat,
+    proc_stdin,
     processes,
     program,
     strip_dim,
@@ -328,16 +330,31 @@ _PROCESS_TOOLS = {
 }
 # An agent installed through npm or bun runs as `node`/`bun`, so the foreground executable
 # proves nothing; the agent that interpreter runs, found under the pane, does. omp's title
-# (OMP_TITLE_RE) proves it outright under bun. Launched behind a wrapper (`omp …; exec
-# bash`, a script, `uv run`) the foreground is a shell, and the title alone can't be
-# trusted there because it outlives omp, but the title plus a live omp process under the
-# pane can. Other agents get no such shell walk: without a title to corroborate it, a
-# suspended or backgrounded agent under an idle shell would claim the pane. For the same
-# reason an interpreter's walk counts only the terminal's foreground group, so a stopped
-# agent beside a foreground `python3 server.py` proves nothing.
-def _programs(pid: str, group: str | None = None) -> set[str]:
-    """Programs among `pid` and its descendants, only those in process `group` if given."""
-    return {program(p) for p in processes(pid) if group is None or proc_stat(p)[2:3] == [group]}
+# (OMP_TITLE_RE) proves it outright under bun. Launched behind a wrapper (`sh -c 'agy …'`,
+# as side-by-side does, a script, `omp …; exec bash`) the foreground is a shell, and the
+# agent it runs sits in the shell's own process group, the terminal's foreground one. So
+# both walks count only that group: a job suspended or backgrounded under an idle shell,
+# or beside a foreground `python3 server.py`, has a group of its own and proves nothing.
+# A shell without job control keeps its background jobs in its group but points their
+# stdin at /dev/null, so a shell's walk also counts only processes reading the pane's
+# terminal. An interpreter in front is itself the foreground job, so its walk keeps an
+# agent reading a pipe (`printf task | node …/claude -p`).
+# The outermost agent wins: omp running `codex exec` is still omp. Agents side by side
+# (a wrapper running `claude` and `codex` both) prove neither, so the model decides. omp's
+# title outlives omp, so it proves omp only with a live omp process under the pane.
+def _members(pid: str, group: str | None = None, *, on_tty: bool = False) -> list[str]:
+    """`pid` and its descendants, each before its own; given the terminal's foreground
+    `group`, only those in it, and `on_tty`, only those reading `pid`'s stdin."""
+    tty = proc_stdin(pid) if on_tty else ""
+    if on_tty and not tty.startswith("/dev/pts/"):  # its stdin is no terminal: nothing to match
+        return []
+    return [p for p in processes(pid) if group is None or (
+        proc_stat(p)[2:3] == [group] and (not on_tty or proc_stdin(p) == tty))]
+
+
+def _programs(pid: str) -> list[str]:
+    """Programs among `pid` and its descendants, outermost first."""
+    return list(dict.fromkeys(program(p) for p in _members(pid)))
 
 
 def _host_tool(pane: Pane) -> str | None:
@@ -348,11 +365,16 @@ def _host_tool(pane: Pane) -> str | None:
     hosted = is_interpreter(pane.current_command)
     if pane.current_command in INTERPRETERS and omp_title:
         return "omp"
+    hosted |= pane.current_command in SHELLS
     if not pane.pid or not (hosted or omp_title):
         return None
     group = proc_stat(pane.pid)[5:6] if hosted else []  # the terminal's foreground group
-    found = _programs(pane.pid, *group) & (_PROCESS_TOOLS.keys() if hosted else {"omp"})
-    return _PROCESS_TOOLS[found.pop()] if len(found) == 1 else None
+    names = {p: program(p) for p in _members(pane.pid, *group,
+                                              on_tty=pane.current_command in SHELLS)}
+    agents = [p for p, name in names.items() if name in (_PROCESS_TOOLS if hosted else {"omp"})]
+    if not agents or not set(agents) <= set(processes(agents[0])):  # none, or side by side
+        return None
+    return _PROCESS_TOOLS[names[agents[0]]]
 
 
 # omp's status row is fixed-format chrome (status-line/metrics.ts), read here rather than
@@ -1159,7 +1181,9 @@ def _auto_mode_trailer(visible: str) -> str:
 
 def _parser_context(pane: Pane, repository: str | None, host_tool: str | None,
                     visible: str = "", known: tuple[str, ...] = ()) -> str:
-    context = f"[tmux: this pane's foreground process is '{pane.current_command}'"
+    # A wrapper shell's agent is the pane's program: the prompt reads a shell as a shell pane.
+    fg = host_tool if host_tool and pane.current_command in SHELLS else pane.current_command
+    context = f"[tmux: this pane's foreground process is '{fg}'"
     if repository:
         context += f"; GitHub repository is '{repository}'"
     if others := sorted(set(known) - {repository}):
