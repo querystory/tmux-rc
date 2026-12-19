@@ -82,8 +82,10 @@ test("a merge sent shows its line as Merging at once, with no Merge and nothing 
     await page.click("#send-go");
     await line(414).locator(".pr-s", { hasText: "Merging" }).waitFor({ timeout: 5000 }); // not at the next poll, 30 s on
     assert.equal(await line(414).locator("a.pr-disc, button", { hasText: "Merge" }).count(), 0);
-    const at = await line(377).locator(".pr-name").boundingBox(); // a long press starts select mode
-    await page.mouse.move(at.x + 40, at.y + 8); await page.mouse.down(); await page.waitForTimeout(700); await page.mouse.up();
+    const press = async (n) => { const at = await line(n).locator(".pr-name").boundingBox(); await page.mouse.move(at.x + 40, at.y + 8); await page.mouse.down(); await page.waitForTimeout(700); await page.mouse.up(); };
+    await press(414); // Merging: no select mode
+    assert.ok(await page.locator(".pr-pick").isHidden());
+    await press(377); // a Ready one starts it
     await line(414).locator(".pr-name").click(); // Merging: not picked
     assert.equal(await page.textContent(".pr-pick span"), "1 selected");
     await page.evaluate(() => { document.querySelector(".pr-group[data-group=more]").open = true; });

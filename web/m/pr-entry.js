@@ -131,5 +131,7 @@ export function setupPrEntries({ request, html, text, repaint }) {
     repaint();
     if (data && !data.complete) setTimeout(repaint, FIRST_MS);
   }
-  return { paint, at, states: (s) => { words = s; } };
+  // Ask again at the next paint, as after a merge sent: a PR shown here may be Merging now.
+  const forget = () => { for (const had of known.values()) had.until = 0; repaint(); };
+  return { paint, at, forget, states: (s) => { words = s; } };
 }

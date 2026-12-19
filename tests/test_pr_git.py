@@ -112,6 +112,7 @@ def test_a_pr_has_landed_when_its_squash_or_its_head_is_on_the_base(clone):
     clone("update-ref", "refs/remotes/origin/main", "HEAD")
     clones.look(REPO)
     assert clones.landed(REPO, "main", 10, "row", since)
+    assert not clones.landed(REPO, "main", 11, "main", since)  # a fork's main is not ours
 
 
 def test_a_clone_is_found_beside_one_a_pane_is_in(clone, tmp_path):

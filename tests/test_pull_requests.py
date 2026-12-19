@@ -221,6 +221,7 @@ def test_a_merge_sent_shows_merging_until_its_squash_is_on_the_base(world):
     assert world.look()[1]["state"] == "ready"
     world.board.merging(f"merge {link(1)}\n")
     world.board.merging(f"merge it, {link(2)}")  # no merge line: nothing is noted
+    world.board.merging(f"merge {link(2)}{'9' * 5000}")  # a pasted mess sent: no error after
     got = world.look()
     assert (got[1]["state"], got[1]["group"], got[2]["state"]) == ("merging", "ready", "ready")
     world.git("merge", "-q", "--squash", "bed-1")

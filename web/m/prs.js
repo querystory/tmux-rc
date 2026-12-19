@@ -156,7 +156,7 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   card.addEventListener("pointerdown", (e) => {
     held = false; clearTimeout(hold);
     const node = line(e);
-    if (node) hold = setTimeout(() => { held = picking = true; pick(node._pr); navigator.vibrate?.(15); }, HOLD_MS);
+    if (node) hold = setTimeout(() => { held = true; picking ||= node._pr.state === "ready"; pick(node._pr); navigator.vibrate?.(15); }, HOLD_MS);
   });
   for (const type of ["pointerup", "pointercancel"]) card.addEventListener(type, () => clearTimeout(hold)); // a scroll cancels it
   card.addEventListener("contextmenu", (e) => line(e) && e.preventDefault());

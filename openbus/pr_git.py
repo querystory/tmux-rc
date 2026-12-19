@@ -154,7 +154,8 @@ class Clones:
         whose subject ends "(#N)", or the branch's head in it. Merged from anywhere, it is
         known here before the export says so."""
         heads = self._heads.get(repo) or {}
-        ours, head, mark = heads.get(base), heads.get(branch), f"(#{number})"
+        # A fork's PR from its own copy of the base names a branch that is the base here.
+        ours, head, mark = heads.get(base), branch != base and heads.get(branch), f"(#{number})"
         if not ours:
             return False
         if (key := (repo, ours, number, head, since)) not in self._landed:

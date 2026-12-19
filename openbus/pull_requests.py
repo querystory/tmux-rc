@@ -135,7 +135,8 @@ def _refs(states: list[dict]) -> dict[tuple[str, int], dict]:
 def key_of(link: str) -> tuple[str, int] | None:
     """The PR a GitHub link is to."""
     repo, _, number = link.removeprefix("https://github.com/").partition("/pull/")
-    return (repo.lower(), int(number)) if repo.count("/") == 1 and number.isdecimal() else None
+    return (repo.lower(), int(number)) if repo.count("/") == 1 and number.isdecimal() \
+        and len(number) < 10 else None
 
 
 class Board:
@@ -155,6 +156,12 @@ class Board:
         self._openers: dict[tuple[str, int], tuple[str, float]] = {}  # agent_history.opened's
         self._failed, self._complete, self._finished = "", False, set()
         self._merging: dict[tuple[str, int], float] = {}  # replaced whole, never changed: no lock
+
+    def _pending(self) -> dict[tuple[str, int], float]:
+        """The merges sent that have neither landed nor run out of time. Only merging() writes
+        the whole, so a send between two reads is never lost."""
+        return {k: at for k, at in self._merging.items()
+                if time.time() - at < MERGING and k not in self._finished}
 
     def merging(self, line: str) -> None:
         """Note a draft sent to a session: "merge <link>" is a merge on its way."""
@@ -180,10 +187,8 @@ class Board:
         named = {} if self._complete else {
             key: unlisted(q["repo"], q["number"], q.get("title"))
             for key, q in _refs(states).items() if key not in self._finished}
-        self._merging = {k: at for k, at in self._merging.items()
-                         if time.time() - at < MERGING and k not in self._finished}
         # `stale` first: a look that ends between the two leaves one too many, not too few.
-        return {"merging": self._merging,
+        return {"merging": self._pending(),
                 "stale": self.clones.stale() if self.export.source else {},
                 "prs": {**named, **self._found}, "panes": self._panes,
                 "openers": self._openers, "read_at": self.export.at,
@@ -242,7 +247,7 @@ class Board:
                  states: list[dict]) -> Iterator[None]:
         return self.clones.refresh({repo: self._shown(repo, states) for repo, _ in tracked}
                                    if self.export.source else {}, self._stopping,
-                                   frozenset(repo for repo, _ in self._merging))
+                                   frozenset(repo for repo, _ in self._pending()))
 
     def _fill(self, tracked: dict[tuple[str, int], str | None], rows: list[dict],
               states: list[dict]) -> None:

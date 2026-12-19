@@ -1225,7 +1225,7 @@ async function deliver(pane, line) {
   const now = sendIntent({ intent: "send", pane: pane.pane_id, text: line }, panes), name = paneName(pane);
   if (!now || now.pane.birth !== pane.birth) return notice(`${name} changed since you were asked. Nothing was sent.`);
   if (!await compose(pane.pane_id, { segments: () => [{ text: line }], replace() {} }, pane.birth)) return;
-  prs.refresh(); // a merge sent shows as Merging at once
+  prs.refresh(); prEntries.forget(); // a merge sent shows as Merging at once, wherever its PR is
   notice(`Sent to ${name}.`, 8000, ["Open the pane", () => navigate(pane.pane_id), `#${hashFor(pane.pane_id)}`]);
 }
 $("send-cancel").onclick = () => $("send-dialog").close();
