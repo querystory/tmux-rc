@@ -1355,7 +1355,7 @@ def _forwarding(monkeypatch, *, ok, text=True, images=((("image/png", b"PNG")),)
             if obj["type"] == "propose":
                 meter.approvals[obj["id"]].set_result(ok)
 
-    async def attach(pane_id, pid, data, mime, caption):
+    async def attach(pane_id, pid, data, mime, caption, _watcher):
         events.append(("attach", pane_id, pid, data, mime, caption))
         return "/tmp/x.png", "path"
 
@@ -1398,8 +1398,14 @@ def test_forwarding_an_image_to_choices_is_held(monkeypatch, tmp_path, check):
     monkeypatch.setattr(server, "attach_image", attach)
     monkeypatch.setattr(server, "IMG_DIR", tmp_path)
     monkeypatch.setattr(server, "_deliver_composer", lambda *a: events.append(a))
-    monkeypatch.setattr(L.push, "typed_held", check or _timeout)
+    # Under `python -m openbus.server` this imported module's app never starts: the check
+    # gets Live Chat's own watcher.
+    monkeypatch.delattr(server.app.state, "watcher", raising=False)
+    seen = []
+    monkeypatch.setattr(L.push, "typed_held",
+                        lambda w, p: seen.append(w) or (check or _timeout)(w, p))
     assert _forward(meter, ws)["status"] == ("rejected" if check else "error")
+    assert [type(w) for w in seen] == [_Watcher]
     assert events == []
     assert not [p for p in tmp_path.rglob("*") if p.is_file()]
     if not check:

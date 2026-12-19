@@ -2614,20 +2614,23 @@ async def send_image(pane_id: str, file: UploadFile, request: Request):
 
 
 async def attach_image(
-    pane_id: str, expected_pid: str, data: bytes, mime: str, caption: str | None = None
+    pane_id: str, expected_pid: str, data: bytes, mime: str, caption: str | None = None,
+    watcher=None,
 ) -> tuple[str, str]:
     """Stage an already-validated image and deliver it to the pane, bound to the process
     the caller saw there (PaneChangedError if it changed). Returns (path, mode). The one
     delivery path for the pane composer's endpoint and Live Chat's send_image_to_pane.
     With a caption (even ""), the image, the caption and the submitting Enter go in as one
-    composer draft under a single pane lock, so no other sender can land between them."""
+    composer draft under a single pane lock, so no other sender can land between them.
+    Live Chat passes its `watcher`: under `python -m`, this module's app is not the one
+    serving."""
     path = _stage_file(data, mime)
     # Delivery blocks (Pillow/subprocess waits), so run it outside the event loop.
     if caption is None:
         return path, await asyncio.to_thread(
             _input_attempt, pane_id, _deliver_image, pane_id, data, path, expected_pid)
     segments = [(data, path), *([caption] if caption else [])]
-    return path, await _attempt(_draft_attempt, pane_id, expected_pid, segments)
+    return path, await _attempt(_draft_attempt, pane_id, expected_pid, segments, watcher=watcher)
 
 
 def _stage_file(data: bytes, mime: str, filename: str | None = None) -> str:
@@ -2803,15 +2806,16 @@ async def _compose(pane_id: str, request: Request):
 
 
 def _draft_attempt(pane_id: str, expected_pid: str, segments: list, *, typed: bool = True,
-                   stop: threading.Event | None = None):
-    """A composer draft and its Enter as one `typed` _input_attempt. Its staged files are
-    dropped if it ends before its keys start: held, stopped, or its check failed."""
+                   **kwargs):
+    """A composer draft and its Enter as one `typed` _input_attempt (its `watcher`, `stop`).
+    Its staged files are dropped if it ends before its keys start: held, stopped, or its
+    check failed."""
     started = []
     def deliver() -> str | None:
         started.append(True)
         return _deliver_composer(pane_id, expected_pid, segments)
     try:
-        return _input_attempt(pane_id, deliver, reply=True, typed=typed, stop=stop)
+        return _input_attempt(pane_id, deliver, reply=True, typed=typed, **kwargs)
     except BaseException:
         for staged in () if started else segments:
             if isinstance(staged, tuple):

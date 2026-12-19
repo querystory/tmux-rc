@@ -1128,7 +1128,7 @@ async def _send_image(websocket, args: dict, watcher, rec: dict, expected_pid, m
     rec["detail"] = f"{mime} {len(data)}B into {labels[pane_id]}"
     rec["keys"] = caption  # speech, like typed text
     try:
-        _, mode = await attach_image(pane_id, expected_pid, data, mime, caption)
+        _, mode = await attach_image(pane_id, expected_pid, data, mime, caption, watcher)
     except push.Held as held:
         return _held(held)
     except Exception as e:  # report, don't kill the session
