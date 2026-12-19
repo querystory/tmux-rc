@@ -313,7 +313,7 @@ DETAIL = {
                     "elapsed": "1m", "tokens": "4.0k"}],
         "agents": 1,
         "prs": [{"repo": "example-org/shop-web", "number": 412,
-              "title": "Stabilize checkout.spec under slow iframes"}],
+              "title": "Stabilize checkout.spec under slow iframes", "state": "OPEN"}],
         "links": [{"href": f"https://{ORG}/shop-web/actions/runs/1029384756", "text": "CI run"}]},
     # Idle at its own prompt while its background agents work: the graph shows it as waiting.
     "release notes agent": {
@@ -330,7 +330,7 @@ DETAIL = {
         "session_summary": "Moving money fields to a structured type changed two public "
                         "endpoints. Both break existing clients, so they move to a v3 API.",
         "prs": [{"repo": "example-org/shop-api", "number": 409,
-              "title": "Structured money type for order totals", "draft": True}]},
+              "title": "Structured money type for order totals", "draft": True, "state": "OPEN"}]},
     # The tmux-rc session (TMUXRC_DEMO_GRAPH=1): what the zoomed Fleet graph labels.
     "graph zoom controls": {"model": "Opus 5", "context_pct": 52, "cost": "$1.12"},
     "docs screenshot refresh": {
@@ -358,9 +358,9 @@ DETAIL = {
         "session_summary": "Both PRs passed CI and have an approving review. #414 builds on "
                            "#413, so merging both ships partial refunds end to end.",
         "prs": [{"repo": "example-org/shop-api", "number": 413,
-                 "title": "Partial refunds in the payments service"},
+                 "title": "Partial refunds in the payments service", "state": "OPEN"},
                 {"repo": "example-org/shop-api", "number": 414,
-                 "title": "Refund button on the order page"}]},
+                 "title": "Refund button on the order page", "state": "OPEN"}]},
     # A finished turn in auto mode that hands the user a command: classify()'s offers, and
     # the question its _final_ask leaves (no reply options, since the command is the answer).
     "preview deploy": {"offers": ["! make test", "ship it"],
