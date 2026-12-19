@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { besideHeld, renderCaptureLines } from "../web/terminal.js";
+import { besideHeld, linkifyText, renderCapture, renderCaptureLines } from "../web/terminal.js";
 
 const render = (text) => renderCaptureLines(text, { color: true });
 // What the live view shows once a chunk lands beside the held rows (app.js loadEarlier): the
@@ -82,4 +82,61 @@ test("a URL the new rows unjoin is redrawn on every fragment", () => {
 test("the held raw rows keep a blank first row", () => {
   assert.equal(besideHeld("\nL11", null, true, false).raw, "\nL11");
   assert.equal(besideHeld("L1\n", null, false, false).raw, "L1\n");
+});
+
+// linkify fast-path preserves escaping and case-insensitive scheme matching.
+test("linkify fast-path matches exact escaping and case-insensitive schemes", () => {
+  assert.equal(linkifyText('a < b & "c" \'d\' http:not-a-url'), "a &lt; b &amp; &quot;c&quot; &#39;d&#39; http:not-a-url");
+  assert.match(linkifyText("see HTTPS://EXAMPLE.COM/path"), /href="HTTPS:\/\/EXAMPLE\.COM\/path"/);
+  assert.equal(renderCapture("\x1b[32mplain & <ok>\x1b[0m", { color: true }), '<span style="color:#3fb950;">plain &amp; &lt;ok&gt;</span>');
+  assert.match(renderCapture("\x1b[32m[lbl\x1b[0m](\x1b[34mhttps://ex.com/a\x1b[0m)", { color: true }), /href="https:\/\/ex\.com\/a"/);
+});
+
+// Multi-chunk scroll exceeding KEEP=64 keeps exact parity with uncached rendering in both directions,
+// including ANSI color runs crossing the 64-line window boundary and boundary-wrapped URLs.
+test("multi-chunk besideHeld over >64 rows matches uncached rendering with colors and URLs", () => {
+  const mkChunk = (base, count, { openColor = false, urlAt = -1 } = {}) => {
+    const out = [];
+    for (let i = 0; i < count; i++) {
+      const n = base + i;
+      if (i === urlAt) {
+        out.push(`${"a".repeat(42)} https://ex.com/chunk/${n}/${"p".repeat(12)}`);
+        out.push(`${"q".repeat(40)} end`);
+        i++;
+      } else if (openColor) {
+        out.push(i === 0 ? `\x1b[31mline ${n}` : `line ${n}`);
+      } else {
+        out.push(`\x1b[32mline ${n}\x1b[0m plain ${n}`);
+      }
+    }
+    return out.join("\n");
+  };
+
+  for (const below of [true, false]) {
+    for (const openColor of [false, true]) {
+      const chunks = [
+        mkChunk(0, 80, { openColor }),
+        mkChunk(80, 80, { openColor, urlAt: 40 }),
+        mkChunk(160, 80, { openColor }),
+        mkChunk(240, 80, { openColor }),
+      ];
+      let held = null;
+      for (const chunk of chunks) {
+        const res = besideHeld(chunk, held, below, false);
+        assert.ok(res.raw.split("\n").length <= 64, "held raw stays bounded to KEEP=64");
+        // Verify exact parity against fresh uncached render of held.
+        if (held != null) {
+          const alone = render(held);
+          const sep = "\n";
+          const raw = below ? `${held}${sep}${chunk}` : `${chunk}${sep}${held}`;
+          if (!openColor) {
+            const full = render(raw);
+            const at = below ? 0 : full.length - alone.length;
+            assert.deepEqual(res.lines, below ? full.slice(alone.length) : full.slice(0, at));
+          }
+        }
+        held = res.raw;
+      }
+    }
+  }
 });

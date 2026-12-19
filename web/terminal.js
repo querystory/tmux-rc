@@ -72,6 +72,7 @@ const anchor = (href, shown) =>
 // fixed width, so "these two lines are the same length" carries no meaning there and the
 // heuristic mistakes coincidence for wrapping.
 function linkify(text, join = true) {
+  if (!text.includes("://")) return esc(text);
   // Cross-line URL joining: a URL that reaches a full-width line's end continues on the
   // next line (that's wrapping). Only join when the frame shows real wrapping — a
   // plausible width (>=40) and >=2 full-width lines — so a lone long line ending in a
@@ -146,8 +147,9 @@ const SGR_ONE = /^\x1b\[([0-9;]*)m$/;
 // there). Each capture states its style from the default, so the rest's leading SGR is
 // dropped when it only restates the style the head left open (the usual case, and it keeps
 // a wrapped URL in one run); otherwise a reset goes between.
-const KEEP = 2000;
+const KEEP = 64;
 const SGR_ALL = /\x1b\[[0-9;]*m/g, SGR_LEAD = /^(?:\x1b\[[0-9;]*m)*/;
+const MD_SGR_TAIL = new RegExp(`\\](?:\\x1b\\[[0-9;]*m)*\\((?:\\x1b\\[[0-9;]*m)*https?:\\/\\/[^)\\]\\s\\x1b]+(?:\\x1b\\[[0-9;]*m)*\\)`, "g");
 const sgrOf = (text) => { // what is still in force: from the last reset on
   const all = text.match(SGR_ALL) || [];
   return all.slice(Math.max(0, all.findLastIndex((c) => c === "\x1b[0m" || c === "\x1b[m"))).join("");
@@ -157,15 +159,36 @@ function joinWrapped(head, rest) {
   const lead = SGR_LEAD.exec(rest)[0];
   return styleOf(sgrOf(head)) === styleOf(lead) ? head + rest.slice(lead.length) : `${head}\x1b[0m${rest}`;
 }
+// Cache the last two held-window renders (head and tail) when their rendered lines are provably
+// identical to a slice of `lines`, avoiding a redundant full render of `held` on consecutive chunks.
+const _aloneCache = new Map();
+function cacheAlone(key, value) {
+  if (_aloneCache.size >= 2 && !_aloneCache.has(key)) _aloneCache.delete(_aloneCache.keys().next().value);
+  _aloneCache.set(key, value);
+}
 export function besideHeld(rows, held, below, wraps) {
   const sep = wraps ? "" : "\n", raw = held == null ? rows : below ? joinWrapped(held + sep, rows) : joinWrapped(rows + sep, held);
-  const lines = renderCaptureLines(raw, { color: true }), alone = held == null ? [] : renderCaptureLines(held, { color: true });
+  const lines = renderCaptureLines(raw, { color: true });
+  const alone = held == null ? [] : (_aloneCache.get(held) ?? renderCaptureLines(held, { color: true }));
   const at = below ? 0 : lines.length - alone.length, now = lines.slice(at, at + alone.length);
-  const [after, before] = below ? [now.reverse(), alone.reverse()] : [now, alone];
+  const [after, before] = below ? [now.reverse(), alone.slice().reverse()] : [now, alone];
   const same = after.findIndex((line, i) => line === before[i]), again = same < 0 ? after : after.slice(0, same);
-  if (!below) return { lines: lines.slice(0, at), again, raw: raw.split("\n").slice(0, KEEP).join("\n") };
-  const tail = raw.split("\n").slice(-KEEP).join("\n"), cut = raw.length - tail.length;
-  return { lines: lines.slice(alone.length), again, raw: sgrOf(raw.slice(0, cut)) + tail };
+  const rawLines = raw.split("\n"), plainCut = lines.length === rawLines.length && !raw.includes("://") && !raw.includes("\x1b]");
+  if (!below) {
+    const nextRaw = rawLines.length <= KEEP ? raw : rawLines.slice(0, KEEP).join("\n");
+    if (rawLines.length <= KEEP) cacheAlone(nextRaw, lines);
+    else if (plainCut && styleOf(sgrOf(nextRaw)) === "x") cacheAlone(nextRaw, lines.slice(0, KEEP));
+    return { lines: lines.slice(0, at), again, raw: nextRaw };
+  }
+  if (rawLines.length <= KEEP) {
+    cacheAlone(raw, lines);
+    return { lines: lines.slice(alone.length), again, raw };
+  }
+  const tail = rawLines.slice(-KEEP).join("\n"), cut = raw.length - tail.length;
+  const prefixSgr = sgrOf(raw.slice(0, cut));
+  const nextRaw = prefixSgr + tail;
+  if (plainCut && styleOf(prefixSgr) === "x") cacheAlone(nextRaw, lines.slice(-KEEP));
+  return { lines: lines.slice(alone.length), again, raw: nextRaw };
 }
 
 // A full-screen app in a tall window (500 rows, for scrollback) leaves most of it blank, so the
@@ -214,8 +237,8 @@ export function renderCaptureLines(text, opts) {
   const lines = [];
   const open = []; // [{name, full}] — innermost last
   let cur = "", pos = 0, m;
-  const reopen = () => open.map((o) => o.full).join("");
-  const closeAll = () => open.map((o) => `</${o.name}>`).reverse().join("");
+  const reopen = () => open.length ? open.map((o) => o.full).join("") : "";
+  const closeAll = () => open.length ? open.map((o) => `</${o.name}>`).reverse().join("") : "";
   TAG_RE.lastIndex = 0;
   // Walk tag boundaries; between them, text may contain newlines to break on.
   const flushText = (s) => {
@@ -264,14 +287,15 @@ export function renderCapture(text, { color = false } = {}) {
   // (\s* absorbs them between ]/( and anywhere inside), then strip that SGR so the
   // token is atomic for linkify. Anchor color comes from CSS, so dropping it is fine.
   // mdLinks finds the token linearly; its tail lets SGR sit around "](" and the URL.
-  const S = "(?:\\x1b\\[[0-9;]*m)*"; // any run of SGR
-  let atomic = "", at = 0;
-  for (const [open, m] of mdLinks(clean, new RegExp(`\\]${S}\\(${S}https?:\\/\\/[^)\\]\\s\\x1b]+${S}\\)`, "g"))) {
-    const end = m.index + m[0].length;
-    atomic += clean.slice(at, open) + clean.slice(open, end).replace(SGR_ALL, "");
-    at = end;
+  if (clean.includes("://")) {
+    let atomic = "", at = 0;
+    for (const [open, m] of mdLinks(clean, MD_SGR_TAIL)) {
+      const end = m.index + m[0].length;
+      atomic += clean.slice(at, open) + clean.slice(open, end).replace(SGR_ALL, "");
+      at = end;
+    }
+    if (at) clean = atomic + clean.slice(at);
   }
-  clean = atomic + clean.slice(at);
   const st = { b: 0, d: 0, i: 0, u: 0, fg: "", bg: "" };
   const styleAttr = () => {
     let s = "";

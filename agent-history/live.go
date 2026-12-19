@@ -25,12 +25,13 @@ type Running struct {
 // that can't tell: only that harness's sessions are unknown.
 func LiveSessions() (map[string]Running, map[string]error) {
 	out, errs := map[string]Running{}, map[string]error{}
+	var procs procCache
 	for _, h := range harnesses {
 		if h.running == nil { // nothing it leaves behind says which sessions are live
 			errs[h.name] = errors.New("no liveness signal")
 			continue
 		}
-		running, err := h.running()
+		running, err := h.running(&procs)
 		if err != nil {
 			errs[h.name] = err
 			report(fmt.Errorf("%s liveness: %w", h.name, err))
@@ -41,6 +42,51 @@ func LiveSessions() (map[string]Running, map[string]error) {
 		}
 	}
 	return out, errs
+}
+
+// procSnapshot indexes /proc once by comm name so harnesses sharing a LiveSessions
+// call do not each rescan every PID's /proc/<pid>/comm.
+type procSnapshot struct {
+	byComm map[string][]int
+	err    error
+}
+
+type procCache struct {
+	snap *procSnapshot
+}
+
+func (c *procCache) get() *procSnapshot {
+	if c == nil {
+		return readProcSnapshot()
+	}
+	if c.snap == nil {
+		c.snap = readProcSnapshot()
+	}
+	return c.snap
+}
+
+func readProcSnapshot() *procSnapshot {
+	procs, err := os.ReadDir("/proc")
+	if err != nil {
+		return &procSnapshot{err: err}
+	}
+	byComm := make(map[string][]int)
+	for _, p := range procs {
+		pid, err := strconv.Atoi(p.Name())
+		if err != nil {
+			continue // not a process
+		}
+		b, err := os.ReadFile(filepath.Join("/proc", p.Name(), "comm"))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue // exited while we looked
+		}
+		if err != nil {
+			return &procSnapshot{err: err}
+		}
+		name := strings.TrimSpace(string(b))
+		byComm[name] = append(byComm[name], pid)
+	}
+	return &procSnapshot{byComm: byComm}
 }
 
 // RunningClaude lists live Claude Code sessions by session ID. Claude Code registers
@@ -135,7 +181,7 @@ const (
 // one client names it; several, and the session stays live with no process rather
 // than guessed. A candidate whose files can't be read makes the harness's liveness
 // unknown.
-func openTranscripts(comm, dir string, roles func(argv []string) (session string, r role), id func(path string) string) (map[string]Running, error) {
+func openTranscripts(procs *procCache, comm, dir string, roles func(argv []string) (session string, r role), id func(path string) string) (map[string]Running, error) {
 	out := map[string]Running{}
 	// Open files show resolved paths, so compare against the resolved directory.
 	resolved, err := filepath.EvalSymlinks(dir)
@@ -146,36 +192,28 @@ func openTranscripts(comm, dir string, roles func(argv []string) (session string
 		return nil, err
 	}
 	resolved += string(filepath.Separator)
-	procs, err := os.ReadDir("/proc")
-	if err != nil {
-		return nil, err
+	snap := procs.get()
+	if snap.err != nil {
+		return nil, snap.err
 	}
+	myUID := strconv.Itoa(os.Getuid()) + "\t"
 	names := map[string][]int{} // session -> the clients naming it
-	for _, p := range procs {
-		pid, err := strconv.Atoi(p.Name())
-		if err != nil {
-			continue // not a process
-		}
+	for _, pid := range snap.byComm[comm] {
+		pidStr := strconv.Itoa(pid)
 		// Each read runs only if the last succeeded; any failure but the process exiting
-		// makes liveness unknown. comm, status and cmdline are readable whatever the
+		// makes liveness unknown. status and cmdline are readable whatever the
 		// process's owner or dumpability, so only a real candidate's fds are read.
 		proc := func(name string) (string, error) {
-			b, err := os.ReadFile(filepath.Join("/proc", p.Name(), name))
+			b, err := os.ReadFile(filepath.Join("/proc", pidStr, name))
 			return string(b), err
 		}
-		name, err := proc("comm")
-		if err == nil && strings.TrimSpace(name) != comm {
-			continue
-		}
-		var status, cmdline string
-		if err == nil {
-			status, err = proc("status")
-		}
+		status, err := proc("status")
+		var cmdline string
 		if err == nil {
 			cmdline, err = proc("cmdline")
 		}
 		_, uid, _ := strings.Cut(status, "\nUid:\t") // real, effective, saved, fs
-		mine := strings.HasPrefix(uid, strconv.Itoa(os.Getuid())+"\t")
+		mine := strings.HasPrefix(uid, myUID)
 		session, r := "", client
 		if roles != nil {
 			session, r = roles(strings.Split(strings.TrimSuffix(cmdline, "\x00"), "\x00"))
@@ -189,7 +227,7 @@ func openTranscripts(comm, dir string, roles func(argv []string) (session string
 			if session != "" {
 				names[session] = append(names[session], pid)
 			}
-			fds, err = os.ReadDir(filepath.Join("/proc", p.Name(), "fd"))
+			fds, err = os.ReadDir(filepath.Join("/proc", pidStr, "fd"))
 		}
 		if errors.Is(err, fs.ErrNotExist) {
 			continue // exited while we looked
@@ -198,7 +236,7 @@ func openTranscripts(comm, dir string, roles func(argv []string) (session string
 			return nil, err
 		}
 		for _, fd := range fds {
-			target, err := os.Readlink(filepath.Join("/proc", p.Name(), "fd", fd.Name()))
+			target, err := os.Readlink(filepath.Join("/proc", pidStr, "fd", fd.Name()))
 			if errors.Is(err, fs.ErrNotExist) {
 				continue // closed while we looked
 			}

@@ -160,15 +160,34 @@ func codexThreadID(path string) string {
 	return id
 }
 
+// codexParentCache memoizes each rollout file's parent_thread_id from line 1
+// (session_meta, immutable once created) across codexSessions, latestCopies,
+// IndexCodex, and indexFile.
+var codexParentCache = map[string]string{}
+
 // codexIdentity adds a subagent's parent, from the rollout's first line.
 func codexIdentity(path string) (id, parent string) {
+	id = codexThreadID(path)
+	if p, ok := codexParentCache[path]; ok {
+		return id, p
+	}
+	var parsed bool
 	scanLines(path, func(line []byte) error {
-		var rec codexRecord
-		json.Unmarshal(line, &rec)
-		parent = rec.Payload.Parent
+		var rec struct {
+			Payload struct {
+				Parent string `json:"parent_thread_id"`
+			} `json:"payload"`
+		}
+		if json.Unmarshal(line, &rec) == nil {
+			parent = rec.Payload.Parent
+			parsed = true
+		}
 		return io.EOF // just the first line
 	})
-	return codexThreadID(path), parent
+	if parsed {
+		codexParentCache[path] = parent
+	}
+	return id, parent
 }
 
 type codexName struct {
@@ -244,6 +263,7 @@ func codexSessions() ([][]string, error) {
 		id, parent := codexIdentity(files[0])
 		parents[id] = parent
 	}
+	var indexed map[string]bool
 	return slices.DeleteFunc(out, func(files []string) bool {
 		id := codexThreadID(files[0])
 		for range out { // at most one step up per thread, however the parents loop
@@ -255,8 +275,14 @@ func codexSessions() ([][]string, error) {
 		if _, there := parents[id]; there {
 			return false
 		}
-		entry, _ := find(filepath.Join(Root(), "index", "codex"), id+".md", 1, 2)
-		return len(entry) == 0
+		if indexed == nil {
+			indexed = map[string]bool{}
+			entries, _ := find(filepath.Join(Root(), "index", "codex"), ".md", 1, 2)
+			for _, p := range entries {
+				indexed[strings.TrimSuffix(filepath.Base(p), ".md")] = true
+			}
+		}
+		return !indexed[id]
 	}), err
 }
 
@@ -289,7 +315,11 @@ func IndexCodex(id string) error {
 // names its pane when it can (codexProcess). A fresh thread (`codex` with no ID) stays
 // live with no process until the daemon exits.
 func RunningCodex() (map[string]Running, error) {
-	return openTranscripts("codex", codexSessionsDir(), codexProcess, codexThreadID)
+	return runningCodex(nil)
+}
+
+func runningCodex(procs *procCache) (map[string]Running, error) {
+	return openTranscripts(procs, "codex", codexSessionsDir(), codexProcess, codexThreadID)
 }
 
 // codexProcess reads a codex command line: the app-server daemon holds every client's

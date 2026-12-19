@@ -513,3 +513,142 @@ def test_lead_cannot_outgrow_the_bucket_budget(tmp_path):
     now = 100 * 86400
     assert len(h.query("1h", now=now, lead="90d")["samples"]) <= LEAD_BUCKETS + 1
     assert h.query("24h", now=now, lead="7d")["step"] == h.query("24h", now=now)["step"]
+
+
+def test_query_eliminates_n_plus_1_and_matches_reference(tmp_path):
+    import sqlite3
+
+    from openbus.history import COVERAGE, grouped
+
+    h = History(tmp_path / "h.db")
+    # Pre-live log observations (some expiring mid-range, some outliving live_start).
+    h.import_logs([
+        (1000, "s:%1:1", "claude", 1, 2200),
+        (1300, "s:%2:2", "codex", 0, 5000),
+    ])
+    # Legacy v1 snapshots (non-empty and empty) + gap + v2 snapshots with repeated payloads.
+    v1_panes = json.dumps([{"uid": "s:%1:1", "session": "legacy", "tool": "claude", "state": 1}])
+    with h.connect() as db:
+        for raw, start_t, end_t in ((v1_panes, 3000, 3300), ("[]", 3600, 3660)):
+            db.execute("INSERT OR IGNORE INTO inventory_payloads(panes) VALUES (?)", (raw,))
+            pid = db.execute(
+                "SELECT id FROM inventory_payloads WHERE panes=?", (raw,),
+            ).fetchone()[0]
+            db.execute("INSERT INTO snapshot_intervals VALUES (?, ?, ?)", (start_t, end_t, pid))
+    # Version 2 snapshots spanning 8 days so 24h+7d hits ~2,300+ buckets with anchor interval.
+    base = 10_000
+    p_run = [pane("%1", activity="running", subagents=[{"state": "running"}])]
+    p_idle = [pane("%1", activity="idle"), pane("%2", tool="codex", activity="waiting")]
+    for day in range(8):
+        t0 = base + day * 86400
+        # Anchor & continuous coverage for 4 hours, then an outage gap, then empty fleet.
+        for offset in range(0, 4 * 3600, 60):
+            h.record(p_run if (offset // 1800) % 2 == 0 else p_idle, "s", t0 + offset)
+        h.record([], "s", t0 + 6 * 3600)
+        h.record([], "s", t0 + 6 * 3600 + 60)
+
+    def reference_query(window, now, lead=None):
+        """Exact per-bucket SQL reference matching pre-optimization semantics."""
+        import math
+
+        from openbus.history import GOAL_KEY, LEAD_BUCKETS, STATES, duration
+        with h.connect() as db:
+            live_start = db.execute("SELECT min(t) FROM snapshots").fetchone()[0]
+            log_start = db.execute(
+                "SELECT min(t) FROM log_observations WHERE valid_until IS NOT NULL",
+            ).fetchone()[0]
+            first = min((t for t in (live_start, log_start) if t is not None), default=now)
+            span = max(60, now - first) if window == "all" else duration(window)
+            start = max(first, now - span)
+            lead_span = duration(lead) if lead else 0
+            desired = max(60, (now - start) / 360, (now - start + lead_span) / LEAD_BUCKETS)
+            step = next((s for s in (60, 300, 900, 1800, 3600, 21600, 86400) if s >= desired),
+                        math.ceil(desired / 86400) * 86400)
+            start = math.floor(max(first, start - lead_span) / step) * step
+            goal = db.execute("SELECT value FROM metadata WHERE key=?", (GOAL_KEY,)).fetchone()
+            records = db.execute(
+                "SELECT t, uid, tool, state, valid_until FROM log_observations "
+                "WHERE t>=? AND t<=? AND valid_until IS NOT NULL ORDER BY t, uid",
+                (start - BACKFILL_TTL, min(now, live_start) if live_start else now),
+            ).fetchall()
+            samples, known, cursor = [], {}, 0
+            for bucket in range(int(start), int(now) + 1, step):
+                at = min(bucket + step - 0.001, now)
+                live = db.execute(
+                    "SELECT last_seen, panes FROM snapshots WHERE t<=? ORDER BY t DESC LIMIT 1",
+                    (at,),
+                ).fetchone()
+                source, panes, versioned = "gap", None, False
+                if live and at - live[0] <= COVERAGE:
+                    source, payload = "daemon", json.loads(live[1])
+                    versioned = isinstance(payload, dict) and payload.get("version") == 2
+                    panes = payload["panes"] if versioned else payload
+                elif live_start is None or at < live_start:
+                    while cursor < len(records) and records[cursor][0] <= at:
+                        t, uid, tool, state, valid_until = records[cursor]
+                        known[uid] = {"t": t, "uid": uid, "tool": tool, "state": state,
+                                      "session": None, "valid_until": valid_until}
+                        cursor += 1
+                    panes = [p for p in known.values()
+                             if at - p["t"] <= BACKFILL_TTL and at < p["valid_until"]]
+                    if panes: source = "logs"
+                    else: panes = None
+                counts, groups = grouped(panes) if panes is not None else (None, [])
+                samples.append({"t": bucket * 1000, "n": counts, "groups": groups, "source": source,
+                                **{key: sum_counts(groups, key) if panes or versioned else None
+                                   for key in ("foreground", "background")}})
+        return {"samples": samples, "step": step * 1000, "first": first * 1000, "now": now * 1000,
+                "goal": int(goal[0]) if goal else None, "states": STATES,
+                "backfill_ttl": BACKFILL_TTL,
+                "backfill_note": ("Log reconstruction (lighter bars) is partial; "
+                                  "matched states carried "
+                                  "forward up to 4 hours within verified pane lifetimes. "
+                                  "Historical tmux sessions are unknown.")}
+
+    now = base + 7 * 86400 + 2 * 3600
+    for window, lead, at in (
+        ("all", None, now),
+        ("24h", None, now),
+        ("24h", "7d", now),
+        ("1h", None, 4000),
+    ):
+        assert h.query(window, now=at, lead=lead) == reference_query(window, at, lead=lead)
+
+    # Verify SQL statement count stays O(1) even with >2,000 buckets.
+    statements = []
+    orig_connect = h.connect
+
+    from contextlib import contextmanager
+
+    @contextmanager
+    def traced_connect():
+        db = sqlite3.connect(h.path, timeout=0.5)
+        db.set_trace_callback(statements.append)
+        try:
+            with db:
+                yield db
+        finally:
+            db.close()
+
+    h.connect = traced_connect
+    try:
+        res = h.query("24h", now=now, lead="7d")
+    finally:
+        h.connect = orig_connect
+    assert len(res["samples"]) > 2000
+    assert len(statements) <= 8, f"expected O(1) SQL queries, got {len(statements)}"
+
+
+def test_query_payload_cache_is_scoped_per_call(tmp_path):
+    h = History(tmp_path / "h.db")
+    for t in range(600, 1200, 60):
+        h.record([pane("%1", activity="running", subagents=[{"state": "running"}])], "s", t)
+    first = [s for s in h.query("1h", now=1140)["samples"] if s["source"] == "daemon"]
+    assert len(first) >= 2
+    assert first[0] is not first[1]  # each sample is a fresh dict
+    first[0]["n"][0] = 99
+    first[0]["groups"][0]["n"][0] = 99
+    # A subsequent query call starts with a fresh per-call cache and is unaffected.
+    second = [s for s in h.query("1h", now=1140)["samples"] if s["source"] == "daemon"]
+    assert second[0]["n"] == [0, 1, 0, 0, 0, 0, 0]
+    assert second[0]["groups"][0]["n"] == [0, 1, 0, 0, 0, 0, 0]
