@@ -34,8 +34,9 @@ under what works.
 
 **Tap, don't type, to answer a permission box.** In most agents the box ignores typed
 words, and the Enter after them accepts the highlighted answer, usually Yes. Claude Code is
-the exception. [#911](https://github.com/querystory/tmux-rc/pull/911) holds a typed message
-while tmux-rc sees a pick list open, which needs its model reads on.
+the exception. Today nothing stops such an Enter; once
+[#911](https://github.com/querystory/tmux-rc/pull/911) merges, tmux-rc holds a typed message
+while it sees a pick list open, which needs its model reads on.
 
 Levels 1 and 2 are where a new agent starts, because they need only the screen and one
 entry in the shared agent list (`web/m/agents.js`). Level 3 is added only where an agent
