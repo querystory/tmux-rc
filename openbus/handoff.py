@@ -1082,38 +1082,37 @@ def git_context(cwd: str) -> dict[str, object]:
     branch = _clean_line((raw_branch or "").strip(), 120)
     if not branch:
         return {}
-    raw_head = run("log", "-1", "--pretty=%h %s")
+    raw_head = run("log", "-1", "--no-show-signature", "--pretty=%h %s")
     head = _clean_line((raw_head or "").strip(), 160)
-    # Neutralize repo-configured clean/process filters and hooks WITHIN the shared 5s deadline,
-    # and skip submodule worktrees so submodule-local filters cannot execute either.
-    listed = run("config", "--includes", "--show-scope", "--name-only", "--list", "-z")
+    # Neutralize clean/process filters at EVERY effective config scope (including global/system
+    # Git LFS filters) and hooks WITHIN the shared 5s deadline; ignore submodule working trees
+    # while keeping submodule commit-pointer updates visible.
+    listed = run("config", "--includes", "--name-only", "--list", "-z")
     inert: dict[str, str] | None = None
     if listed is not None:
-        fields = listed.split("\0")[:-1]
-        if len(fields) % 2 == 0:
-            off = {"core.fsmonitor": "false", "core.hooksPath": os.devnull}
-            for scope, key in zip(fields[::2], fields[1::2], strict=True):
-                if scope in ("local", "worktree") and key.startswith("filter."):
-                    off[key] = "false" if key.endswith(".required") else ""
-            had = int(env.get("GIT_CONFIG_COUNT") or 0)
-            inert = {
-                "GIT_CONFIG_COUNT": str(had + len(off)),
-                "GIT_NO_LAZY_FETCH": "1",
-                **{
-                    f"GIT_CONFIG_{part}_{n}": text
-                    for n, pair in enumerate(off.items(), had)
-                    for part, text in zip(("KEY", "VALUE"), pair, strict=True)
-                },
-            }
+        off = {"core.fsmonitor": "false", "core.hooksPath": os.devnull}
+        for key in listed.split("\0")[:-1]:
+            if key.startswith("filter."):
+                off[key] = "false" if key.endswith(".required") else ""
+        had = int(env.get("GIT_CONFIG_COUNT") or 0)
+        inert = {
+            "GIT_CONFIG_COUNT": str(had + len(off)),
+            "GIT_NO_LAZY_FETCH": "1",
+            **{
+                f"GIT_CONFIG_{part}_{n}": text
+                for n, pair in enumerate(off.items(), had)
+                for part, text in zip(("KEY", "VALUE"), pair, strict=True)
+            },
+        }
     raw_status = (
-        run("status", "--short", "--ignore-submodules=all", extra_env=inert)
+        run("status", "--short", "--ignore-submodules=dirty", extra_env=inert)
         if inert is not None else None
     )
     status_ok = raw_status is not None
     status_lines = [_clean_line(line, 160) for line in (raw_status or "").splitlines()[:40]
                     if line.strip()]
     raw_diff = (
-        run("diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "--stat",
+        run("diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", "--stat",
             extra_env=inert)
         if inert is not None else None
     )
@@ -1276,14 +1275,16 @@ def render_brief(
     git_extra: list[str] = []
     status_text = str(git.get("status") or "")
     if status_text:
-        git_extra.append(f"- Uncommitted changes (submodules not inspected):\n{status_text}")
+        git_extra.append(
+            f"- Uncommitted changes (submodule working trees not inspected):\n{status_text}",
+        )
     elif branch:
         if git.get("status_ok"):
-            git_extra.append("- Uncommitted changes: clean (submodules not inspected)")
+            git_extra.append("- Uncommitted changes: clean (submodule working trees not inspected)")
         else:
             git_extra.append("- Uncommitted changes: (unavailable; check git status)")
     if diff_stat := str(git.get("diff_stat") or ""):
-        git_extra.append(f"- Diff stat (submodules not inspected):\n{diff_stat}")
+        git_extra.append(f"- Diff stat (submodule working trees not inspected):\n{diff_stat}")
     header_block = "\n".join(header)
     if git_extra:
         extra_block = _fit_bytes("\n".join(git_extra), grounding_cap, "\n[...git output trimmed]")

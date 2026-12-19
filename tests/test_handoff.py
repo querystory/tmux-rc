@@ -680,9 +680,12 @@ def test_git_context_status_unknown_and_oversized_sections_preserve_closing(tmp_
 
     # Slow/timed-out git config filter inventory stays within GIT_TIMEOUT_S and skips status/diff
     real_run = subprocess.run
+    config_timeouts: list[float] = []
 
     def slow_config(cmd, *a, **kw):
         if "config" in cmd:
+            config_timeouts.append(kw["timeout"])
+            assert 0 < kw["timeout"] <= handoff.GIT_TIMEOUT_S
             raise subprocess.TimeoutExpired(cmd, 1.0)
         assert "status" not in cmd and "diff" not in cmd
         return real_run(cmd, *a, **kw)
@@ -690,9 +693,11 @@ def test_git_context_status_unknown_and_oversized_sections_preserve_closing(tmp_
     with monkeypatch.context() as mp_cfg:
         mp_cfg.setattr(subprocess, "run", slow_config)
         ctx_cfg = handoff.git_context(str(repo))
+    assert len(config_timeouts) == 1
     assert ctx_cfg["branch"] == "vent-fix" and ctx_cfg["status_ok"] is False
 
-    # Verify status/diff always pass --ignore-submodules=all and render_brief discloses it
+    # Verify log uses --no-show-signature, status/diff pass --ignore-submodules=dirty, and
+    # render_brief discloses that submodule working trees were not inspected.
     seen_cmds: list[list[str]] = []
 
     def spy_run(cmd, *a, **kw):
@@ -702,13 +707,14 @@ def test_git_context_status_unknown_and_oversized_sections_preserve_closing(tmp_
     with monkeypatch.context() as mp_sub:
         mp_sub.setattr(subprocess, "run", spy_run)
         ctx_sub = handoff.git_context(str(repo))
-    assert any("status" in c and "--ignore-submodules=all" in c for c in seen_cmds)
-    assert any("diff" in c and "--ignore-submodules=all" in c for c in seen_cmds)
+    assert any("log" in c and "--no-show-signature" in c for c in seen_cmds)
+    assert any("status" in c and "--ignore-submodules=dirty" in c for c in seen_cmds)
+    assert any("diff" in c and "--ignore-submodules=dirty" in c for c in seen_cmds)
     rendered_sub = handoff.render_brief(
         handoff.Source("claude", SID, str(repo), "Valve", (), (("user", "check"),), "", 20),
         ctx_sub, {"goal": "Check valve", "next_step": "Run pytest"},
     )
-    assert "submodules not inspected" in rendered_sub
+    assert "submodule working trees not inspected" in rendered_sub
 
     real_run = subprocess.run
 
@@ -1848,6 +1854,38 @@ def test_options_to_preview_and_session_verification_for_codex_and_freehand(tmp_
         })
         assert r_fh_swap.status_code == 409
         assert all("ACCOUNT B FREEHAND SECRET" not in p for p in captured_payloads)
+
+        # Mid-extraction bounce: switch `sessions` A -> B right AFTER the account check passes
+        # (inside _pane_prs, right before extract_source runs), then restore A right BEFORE
+        # _reverify_source: pinned source_root MUST ensure compactor gets A, NEVER B.
+        (fh_split / "sessions").unlink()
+        (fh_split / "sessions").symlink_to(sess_a)
+        orig_prs = server._pane_prs
+        orig_reverify = server._reverify_source
+
+        def flip_before_extract(pid, sess):
+            (fh_split / "sessions").unlink()
+            (fh_split / "sessions").symlink_to(sess_b)
+            return orig_prs(pid, sess)
+
+        def restore_before_reverify(*a, **kw):
+            (fh_split / "sessions").unlink()
+            (fh_split / "sessions").symlink_to(sess_a)
+            return orig_reverify(*a, **kw)
+
+        with monkeypatch.context() as mp_bounce_fh:
+            mp_bounce_fh.setattr(server, "_pane_prs", flip_before_extract)
+            mp_bounce_fh.setattr(server, "_reverify_source", restore_before_reverify)
+            r_fh_bounce = client.post("/api/panes/%259/handoff/preview", json={
+                "birth": "4242", "agent": "codex", "dir": str(codex_dir),
+                "session_id": "fh-42", "agent_token": live_fh.token,
+                "source_account": fh_alias_opts["source_account"],
+                "expected_evidence": "transcript",
+            })
+        assert r_fh_bounce.status_code == 200
+        assert "SESSIONS A ASK" in captured_payloads[-1]
+        assert "ACCOUNT B FREEHAND SECRET" not in captured_payloads[-1]
+
         mp.setattr(handoff, "_proc_env", lambda _pid, _keys: {"FREEHAND_HOME": str(fh_home)})
 
         fh_prev = client.post("/api/panes/%259/handoff/preview", json={
