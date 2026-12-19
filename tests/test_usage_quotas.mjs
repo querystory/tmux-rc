@@ -47,9 +47,11 @@ test("Plan usage folds each quota into its window's chart, and a row picks one o
     await fable.click(); // a second tap lets go
     assert.equal(await fable.getAttribute("aria-pressed"), "false");
     assert.equal((await touch()).length, 5);
-    // The account filter a browser saved when a Google login's family was part of its id: still that login.
-    const old = await api.open(demo.PHONE, "light", "#view=usage", undefined, (p) => p.addInitScript(() =>
-      localStorage.setItem("tmuxrc-usage-accounts", JSON.stringify(["antigravity ~/.gemini/antigravity-cli Gemini"]))));
+    // The account filter a browser saved when a Google login's family was part of its id: still that
+    // login, even with that family no longer reported.
+    const old = await api.open(demo.PHONE, "light", "#view=usage", undefined, async (p) => {
+      await p.addInitScript(() => localStorage.setItem("tmuxrc-usage-accounts", JSON.stringify(["antigravity ~/.gemini/antigravity-cli Flash"])));
+    });
     await old.locator(".uv-pick").first().waitFor();
     assert.deepEqual((await old.locator(".uv-card:not(.empty) .uv-pick").allTextContents()).map((t) => t.trim()),
       ["Antigravity · Claude & GPT", "Antigravity · Gemini", "Antigravity · Claude & GPT", "Antigravity · Gemini"]);
@@ -64,7 +66,8 @@ test("Plan usage folds each quota into its window's chart, and a row picks one o
     await touch(long);
     const shown = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.right <= innerWidth && el.scrollWidth <= el.clientWidth + 1; };
     assert.ok(await row.locator(".uv-q").evaluate(shown), "the quota label shows whole");
-    assert.ok(await row.locator(".uv-status").evaluate((el) => el.getBoundingClientRect().width > 40), "the reset keeps room");
+    for (const status of await long.locator(".uv-card").nth(1).locator(".uv-status").all()) // Codex's too, "full … · resets …", in the same narrow column
+      assert.ok(await status.evaluate((el) => /resets/.test(el.textContent) && el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth), "the reset shows whole");
     const reading = long.locator(".uv-card").nth(1).locator(".uv-tip span").first();
     assert.equal(await reading.locator("em").textContent(), "a-rather-long-account-name@example.com"); // the part that truncates
     assert.match(await reading.evaluate((el) => [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("")), /· Fable/);

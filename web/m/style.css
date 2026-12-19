@@ -1480,7 +1480,7 @@ button.picked:is(:disabled, [aria-disabled="true"]) { opacity: 1; }
   .uv-pick { min-width: 0; }
   .uv-pick .acct-badge { min-width: 0; flex: 0 1 auto; } /* a long name truncates, before its quota and line */
   .uv-at { display: none; }
-  .uv-read > .uv-status { display: block; line-height: 24px; overflow: hidden; text-overflow: ellipsis; }
+  .uv-read > .uv-status { display: block; line-height: 20px; padding: 2px 0; white-space: normal; } /* the reset on a line of its own when it does not fit */
   .uv-none { grid-column: 1 / -1; }
 }
 /* New window's picker and the Accounts dialog. */

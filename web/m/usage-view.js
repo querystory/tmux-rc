@@ -43,11 +43,12 @@ const swatch = m => `<svg class="uv-dash" width="20" height="8" aria-hidden="tru
 let chosen = [];
 try { chosen = JSON.parse(localStorage.getItem(KEY)) || []; } catch {}
 // The picks among the accounts shown, one saved when a Google login's family was part of its id
-// ("<id> Gemini") read as its login's (and so toggled as it); a pick of an account not shown now is kept.
-const saved = (all, ids) => {
-  const was = Object.fromEntries(all.filter(a => a.family).map(a => [`${idOf(a)} ${a.family}`, idOf(a)]));
-  return (chosen = [...new Set(chosen.map(k => was[k] ?? k))]).filter(k => ids.includes(k));
-};
+// ("<id> Gemini", whichever families it reports now) read as its login's (and so toggled as it);
+// a pick of an account not shown now is kept.
+const saved = (all, ids) => (chosen = [...new Set(chosen.map(k => {
+  const a = all.find(x => x.family && k.startsWith(`${idOf(x)} `));
+  return a ? idOf(a) : k;
+}))]).filter(k => ids.includes(k));
 const rangeOf = () => picked || '7d';
 // How many days of ended windows the view asks the server for: a month covers every range
 // but All (every one, however old), so picking one does not wait on a fetch.
@@ -227,7 +228,7 @@ export function renderUsageView(root, all, options) {
   // A meter per account, window and quota, grouped by window: Codex's week and Fable's sit in Weekly.
   const byType = {}, meters = accounts.flatMap(a => (a.windows || []).map(w => {
     const [span, quota] = quotaOf(a, w);
-    return { span, w, as_of: a.as_of, chip: a.chip, provider: a.provider, acct: idOf(a), id: [idOf(a), quota].filter(Boolean).join(' '), quota, dirs: (a.dirs || []).join(', '),
+    return { span, w, as_of: a.as_of, chip: a.chip, provider: a.provider, acct: idOf(a), id: JSON.stringify([idOf(a), quota]), quota, dirs: (a.dirs || []).join(', '),
       own: nameOf(a), name: [nameOf(a), quota].filter(Boolean).join(' · '), color: css.getPropertyValue(`--acct-${colorOf(a)}`).trim(), ...teeth(w, now) };
   }));
   for (const m of meters) {

@@ -88,7 +88,8 @@ Tapping the panel opens the usage view, below.
 Every meter climbs toward 100% and drops to zero at its reset, so over weeks it is a
 sawtooth, and the questions the view answers are about that shape: am I using more than
 last week, how often do I hit the 5h wall, when does this window run out. So the view
-(#view=usage) draws one chart per window (5-hour, Weekly), stacked to fill the page, with
+(#view=usage) draws one chart per window the accounts report (5-hour, Weekly, and Daily for a
+Gemini CLI login), stacked to fill the page, with
 each account's quota a series in its chip's colour. Codex's week sits in Weekly beside
 Claude's, since it is the same question, and so do the model-specific quotas (below). Past windows are the earlier teeth,
 muted; the current one is bold and runs dashed on to its reset at the fitted pace. A red
