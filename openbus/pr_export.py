@@ -91,7 +91,8 @@ class Export:
                 folder, seen = self._files(FILES[0])
                 if seen != self._titles[0]:
                     self._titles = (seen, _titles(folder))
-            except (OSError, ValueError, LookupError, AttributeError, TypeError) as e:  # a half-written row too
+            # A half-written row (a cell missing) raises AttributeError or TypeError.
+            except (OSError, ValueError, LookupError, AttributeError, TypeError) as e:
                 if not self._failed:  # _copy has said so
                     logger.warning("pull request export: %s", e)
             return self._titles[1].get((repo.lower(), number))
