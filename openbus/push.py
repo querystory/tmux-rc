@@ -769,17 +769,17 @@ class PushManager:
             # and a new one can be.
             if self.store.told(key := _pane_key(pane), turn := pane.get("turn")):
                 continue
+            rate = self._rates[(pane_id, self.watcher.pane_birth(pane_id))]
+            if len(rate) >= RATE_MAX:
+                continue
+            if not question and (pane_id, pane.get("birth")) in self._ready:
+                self.store.tell(key, turn)  # a plain turn ended: "Ready" was the news
+                continue
             # A turn moves with every line the agent writes and every capture of a pane
             # with no transcript, the user's own answer among them; the ask on the card may
             # not. So the same ask is not news again for a while, whatever the turn, nor
             # is anything on a pane the user has just answered from the app.
-            if not question and (pane_id, pane.get("birth")) in self._ready:
-                self.store.tell(key, turn)  # a plain turn ended: "Ready" was the news
-                continue
             if (key, fp) in self._asked or now - inputs[key][1] < ANSWERED_QUIET_SECONDS:
-                continue
-            rate = self._rates[(pane_id, self.watcher.pane_birth(pane_id))]
-            if len(rate) >= RATE_MAX:
                 continue
             offered = renderable_options(question)[:2] if question else []
             # A widget's plain restatement ("Do you want to proceed?" alone says
