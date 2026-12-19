@@ -88,7 +88,7 @@ func antigravitySessions() ([][]string, error) {
 		transcript := filepath.Join(brain, c.Name(), ".system_generated", "logs", "transcript.jsonl")
 		if antigravityNotes[c.Name()].internal { // and if indexed from this copy before the listing said so, no longer
 			entry := indexPath("antigravity", "", c.Name())
-			if e, err := ReadEntry(entry); err == nil && sameFile(e.Source, transcript) {
+			if e, err := ReadEntry(entry); err == nil && (e.Source == transcript || sameFile(e.Source, transcript)) {
 				errs = append(errs, os.Remove(entry))
 			}
 			continue

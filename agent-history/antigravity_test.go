@@ -121,16 +121,21 @@ func TestAntigravity(t *testing.T) {
 	check(t, "title", entry(listed).Title, "Bird feeder")
 
 	// One the listing names a subagent only after it was indexed leaves the index, even
-	// read through another spelling of the home.
+	// read through another spelling of the home, or with its transcript gone.
+	must(t, os.Remove(filepath.Join(antigravityDir(), "brain", unplaced, ".system_generated/logs/transcript.jsonl")))
+	writeAgy(t, "cache/conversation_metadata.json", `{"conversations":{"unplaced":{"is_internal":true}}}`)
+	reconcile()
 	home := os.Getenv("HOME")
 	spelled := filepath.Join(t.TempDir(), "home")
 	must(t, os.Symlink(home, spelled))
 	t.Setenv("HOME", spelled)
-	writeAgy(t, "cache/conversation_metadata.json", `{"conversations":{"fresh":{"is_internal":true}}}`)
+	writeAgy(t, "cache/conversation_metadata.json", `{"conversations":{"fresh":{"is_internal":true},"unplaced":{"is_internal":true}}}`)
 	reconcile()
 	t.Setenv("HOME", home)
-	if _, err := os.Stat(indexPath("antigravity", "", fresh)); !os.IsNotExist(err) {
-		t.Errorf("a conversation listed as a subagent stayed indexed: %v", err)
+	for _, id := range []string{fresh, unplaced} {
+		if _, err := os.Stat(indexPath("antigravity", "", id)); !os.IsNotExist(err) {
+			t.Errorf("%s, listed as a subagent, stayed indexed: %v", id, err)
+		}
 	}
 	// Not when another home's copy, written later, made the entry.
 	t.Setenv("HOME", t.TempDir())
